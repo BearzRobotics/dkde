@@ -106,7 +106,8 @@ pub const Geometry = struct {
             b.as(gtk.Widget).setTooltipText(t(entry.tip));
             if (leader) |l| b.setGroup(l) else leader = b;
             if (entry.tool == .move) b.setActive(1);
-            const ctx = try gpa.create(ToolCtx);
+            // Freed by onToolDestroy, which has only the C allocator.
+            const ctx = try std.heap.c_allocator.create(ToolCtx);
             ctx.* = .{ .geo = self, .tool = entry.tool };
             _ = gtk.ToggleButton.signals.toggled.connect(b, *ToolCtx, &onTool, ctx, .{});
             _ = gtk.Widget.signals.destroy.connect(b, *ToolCtx, &onToolDestroy, ctx, .{});
@@ -157,7 +158,7 @@ pub const Geometry = struct {
                 first_swatch = b;
                 b.setActive(1);
             }
-            const ctx = try gpa.create(ColourCtx);
+            const ctx = try std.heap.c_allocator.create(ColourCtx);
             ctx.* = .{ .geo = self, .index = ci };
             _ = gtk.ToggleButton.signals.toggled.connect(b, *ColourCtx, &onColour, ctx, .{});
             _ = gtk.Widget.signals.destroy.connect(b, *ColourCtx, &onColourDestroy, ctx, .{});
