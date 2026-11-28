@@ -27,6 +27,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 const core = @import("core");
+const log = std.log.scoped(.admin);
 const tr = core.i18n.tr;
 const dialogs = @import("dialogs.zig");
 
@@ -240,6 +241,9 @@ fn start(
     callback: *const fn (*Data, Outcome, []const u8) void,
     data: *Data,
 ) void {
+    var line_buf: [400]u8 = undefined;
+    // Never the password, and never what the command is given to read.
+    log.info("asked: {s}: {s}", .{ reason, core.proc.describeForLog(&line_buf, argv) });
     const job = makeJob(parent, reason, argv, stdin_data, capture, Data, callback, data) orelse return;
     // Unlocked: no dialog. If sudo refuses the kept password (it changed), the lock closes and the dialog comes.
     if (session_password) |pw| {
@@ -307,6 +311,11 @@ fn finish(job: *Job, outcome: Outcome, message: []const u8) void {
     const callback = job.callback;
     const target = job.target;
     const data = job.data;
+    switch (outcome) {
+        .ok => log.info("done: {s}", .{job.reason}),
+        .cancelled => log.info("cancelled: {s}", .{job.reason}),
+        .failed => log.warn("failed: {s}: {s}", .{ job.reason, message }),
+    }
     unwatchParent(job);
     if (job.window) |w| w.destroy();
     forgetSecret(job);
@@ -581,6 +590,7 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
     _ = close(job.stderr_fd);
 
     if (job.probing and status != 0 and wantsPassword(stderr_text)) {
+        log.debug("sudo asks for the password for this command", .{});
         job.probing = false;
         return spawnSudo(job);
     }

@@ -223,6 +223,12 @@ pub fn logFn(
     if (settings.fd >= 0 and !settings.redirected) _ = write(settings.fd, line.ptr, line.len);
 }
 
+/// Whether debug messages are being written.
+pub fn wantsDebug() bool {
+    if (!read_env) init();
+    return settings.level == .debug;
+}
+
 /// Closes the log file; programs may call it just before they exit.
 pub fn deinit() void {
     if (settings.fd >= 0) _ = close(settings.fd);

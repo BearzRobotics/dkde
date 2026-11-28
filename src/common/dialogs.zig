@@ -11,6 +11,8 @@ const gtk = @import("gtk4");
 
 /// Shows `message` with an OK button. Both strings are copied by GTK.
 pub fn showError(parent: ?*gtk.Window, message: [:0]const u8, detail: ?[:0]const u8) void {
+    // What the person saw, so a report can say it too.
+    std.log.scoped(.dialog).err("shown: {s}{s}{s}", .{ message, if (detail != null) ": " else "", detail orelse "" });
     const dialog = gtk.AlertDialog.new("%s", message.ptr);
     defer dialog.as(gobject.Object).unref();
     if (detail) |d| dialog.setDetail(d);

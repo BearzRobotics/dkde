@@ -8,6 +8,70 @@ const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 
+const log = std.log.scoped(.command);
+
+/// Words after one of these are passwords or keys.
+const secret_words = [_][]const u8{ "password", "psk", "passphrase", "wifi-sec.psk", "802-11-wireless-security.psk", "802-1x.password", "sae_password", "wep_key0" };
+/// Programs whose arguments are not logged beyond the first: they take secrets
+/// in positions that cannot be told apart.
+const secret_programs = [_][]const u8{ "wpa_cli", "chpasswd", "wpa_passphrase" };
+
+/// `argv` as one line for the log, with anything secret left out. Shell
+/// scripts are shortened: their text says little and their arguments may hold
+/// anything.
+pub fn describeForLog(buf: []u8, argv: []const []const u8) []const u8 {
+    if (argv.len == 0) return "";
+    var w: std.Io.Writer = .fixed(buf);
+    const program = std.fs.path.basename(argv[0]);
+    for (secret_programs) |p| if (std.mem.eql(u8, program, p)) {
+        w.print("{s} {s} ...", .{ argv[0], if (argv.len > 1) argv[1] else "" }) catch {};
+        return w.buffered();
+    };
+    if ((std.mem.eql(u8, program, "sh") or std.mem.eql(u8, program, "bash")) and argv.len > 2 and std.mem.eql(u8, argv[1], "-c")) {
+        const script = argv[2][0..@min(argv[2].len, 60)];
+        w.print("{s} -c '{s}{s}' (+{d} arguments)", .{ argv[0], script, if (argv[2].len > 60) "..." else "", argv.len - 3 }) catch {};
+        return w.buffered();
+    }
+    for (argv, 0..) |word, i| {
+        if (i > 0) w.writeAll(" ") catch break;
+        writeWord(&w, word) catch break;
+        for (secret_words) |s| if (std.ascii.eqlIgnoreCase(word, s) and i + 1 < argv.len) {
+            w.writeAll(" ***") catch {};
+            return w.buffered();
+        };
+    }
+    return w.buffered();
+}
+
+/// An address may carry a name and password (`smb://who:secret@host`); those
+/// are left out, wherever in the word it is.
+fn writeWord(w: *std.Io.Writer, word: []const u8) !void {
+    const scheme = std.mem.find(u8, word, "://") orelse return w.writeAll(word);
+    const start = scheme + 3;
+    const end = std.mem.findScalarPos(u8, word, start, '/') orelse word.len;
+    const at = std.mem.findScalarLast(u8, word[start..end], '@') orelse return w.writeAll(word);
+    try w.writeAll(word[0..start]);
+    try w.writeAll("***");
+    try w.writeAll(word[start + at ..]);
+}
+
+/// Programs that have already been reported as failing, so one that is polled
+/// does not fill the log.
+var failing: std.StringHashMapUnmanaged(void) = .empty;
+
+fn noteResult(line: []const u8, ok: bool, status: c_int) void {
+    var words = std.mem.splitScalar(u8, line, ' ');
+    const program = words.first();
+    if (ok) {
+        if (failing.fetchRemove(program)) |old| std.heap.c_allocator.free(old.key);
+        return;
+    }
+    if (failing.contains(program)) return log.debug("failed again ({d}): {s}", .{ status, line });
+    log.warn("failed ({d}): {s}", .{ status, line });
+    const key = std.heap.c_allocator.dupe(u8, program) catch return;
+    failing.put(std.heap.c_allocator, key, {}) catch std.heap.c_allocator.free(key);
+}
+
 pub fn hasProgram(name: [:0]const u8) bool {
     const found = glib.findProgramInPath(name) orelse return false;
     glib.free(found);
@@ -46,6 +110,8 @@ const Run = struct {
     data: *anyopaque,
     alive: *bool,
     release: *const fn (*anyopaque) void,
+    /// The command as the log names it.
+    line: []u8,
 };
 
 /// Runs `argv` and calls `callback(guard.page, ok, stdout)` when it ends; `ok`
@@ -97,14 +163,21 @@ pub fn runInput(
     }
     z[argv.len] = null;
 
+    var line_buf: [400]u8 = undefined;
+    const line = describeForLog(&line_buf, argv);
+    log.debug("run: {s}", .{line});
+    // With debug logging the command's own error output is kept (it goes
+    // wherever ours does); otherwise it is dropped.
+    const verbose = std.log.logEnabled(.debug, .command) and @import("log.zig").wantsDebug();
     var err: ?*glib.Error = null;
-    const proc = gio.Subprocess.newv(@ptrCast(z.ptr), .{ .stdout_pipe = true, .stderr_silence = true, .stdin_pipe = input != null }, &err) orelse {
+    const proc = gio.Subprocess.newv(@ptrCast(z.ptr), .{ .stdout_pipe = true, .stderr_silence = !verbose, .stdin_pipe = input != null }, &err) orelse {
+        log.warn("could not start: {s}: {s}", .{ line, if (err) |e| std.mem.span(e.f_message orelse "?") else "?" });
         if (err) |e| e.free();
         callback(guard.page, false, "");
         return;
     };
     const job = a.create(Run) catch return;
-    job.* = .{ .callback = Thunk.call, .target = @ptrCast(callback), .data = guard, .alive = Thunk.dead(guard), .release = Thunk.release };
+    job.* = .{ .callback = Thunk.call, .target = @ptrCast(callback), .data = guard, .alive = Thunk.dead(guard), .release = Thunk.release, .line = a.dupe(u8, line) catch &.{} };
     guard.pending += 1;
     var stdin_z: ?[]u8 = null;
     if (input) |text| {
@@ -136,9 +209,23 @@ fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque)
     if (err) |e| e.free();
     const out: ?[*:0]u8 = if (finished) buf else null;
     defer if (out) |o| glib.free(o);
-    const ok = finished and proc.getIfExited() != 0 and proc.getExitStatus() == 0;
+    const exited = finished and proc.getIfExited() != 0;
+    const ok = exited and proc.getExitStatus() == 0;
+    noteResult(job.line, ok, if (exited) proc.getExitStatus() else -1);
+    std.heap.c_allocator.free(job.line);
     const dead = job.alive.*;
     const text: []const u8 = if (out) |o| std.mem.span(o) else "";
     if (!dead) job.callback(job.data, job.target, ok, text);
     job.release(job.data);
+}
+
+test "passwords are left out of the log" {
+    var buf: [400]u8 = undefined;
+    try std.testing.expectEqualStrings("nmcli device wifi connect Home password ***", describeForLog(&buf, &.{ "nmcli", "device", "wifi", "connect", "Home", "password", "hunter2" }));
+    try std.testing.expectEqualStrings("/sbin/wpa_cli -i ...", describeForLog(&buf, &.{ "/sbin/wpa_cli", "-i", "wlan0", "set_network", "0", "psk", "hunter2" }));
+    const script = describeForLog(&buf, &.{ "sh", "-c", "echo \"$1\" | chpasswd", "sh", "hunter2" });
+    try std.testing.expect(std.mem.indexOf(u8, script, "hunter2") == null);
+    try std.testing.expectEqualStrings("lsblk -J", describeForLog(&buf, &.{ "lsblk", "-J" }));
+    try std.testing.expectEqualStrings("lpadmin -v smb://***@server/queue", describeForLog(&buf, &.{ "lpadmin", "-v", "smb://who:p@ss@server/queue" }));
+    try std.testing.expectEqualStrings("open https://host/a@b", describeForLog(&buf, &.{ "open", "https://host/a@b" }));
 }
