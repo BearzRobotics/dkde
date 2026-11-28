@@ -935,6 +935,10 @@ fn onNewLock(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     }
     server.locked = true;
     server.lock = self;
+    // An open menu's grab would keep the lock screen from getting the keyboard and pointer.
+    c.wlr_seat_keyboard_end_grab(server.seat);
+    c.wlr_seat_pointer_end_grab(server.seat);
+    c.wlr_seat_touch_end_grab(server.seat);
     // Nothing keeps the keyboard while locked until the lock surface takes it.
     c.wlr_seat_keyboard_clear_focus(server.seat);
     c.wlr_seat_pointer_clear_focus(server.seat);
@@ -972,12 +976,23 @@ fn lockSurfaceFor(surface: *c.wlr_session_lock_surface_v1) void {
     if (c.wlr_scene_subsurface_tree_create(tree, surface.surface)) |sub| {
         c.wlr_scene_node_set_position(&sub.*.node, box.x, box.y);
     }
+    keyboardEnter(surface.surface);
+}
+
+/// The one way a surface is given the keyboard. While the screen is locked only the lock screen's own
+/// surfaces may have it: anything else would receive the password as it is typed.
+fn keyboardEnter(surface: *c.wlr_surface) void {
+    if (server.locked) {
+        if (c.wlr_session_lock_surface_v1_try_from_wlr_surface(surface) == null) return;
+        // A menu opened since the screen was locked must not hold on to the keyboard either.
+        c.wlr_seat_keyboard_end_grab(server.seat);
+    }
     if (c.wlr_seat_get_keyboard(server.seat)) |kb| {
-        c.wlr_seat_keyboard_notify_enter(server.seat, surface.surface, kb.*.keycodes[0..].ptr, kb.*.num_keycodes, &kb.*.modifiers);
+        c.wlr_seat_keyboard_notify_enter(server.seat, surface, kb.*.keycodes[0..].ptr, kb.*.num_keycodes, &kb.*.modifiers);
     } else {
-        // Coming back from another console the outputs can be here before the keyboards: the lock screen
+        // Coming back from another console the outputs can be here before the keyboards: the surface
         // still gets the focus, so that the keyboard that follows types into it.
-        c.wlr_seat_keyboard_notify_enter(server.seat, surface.surface, null, 0, null);
+        c.wlr_seat_keyboard_notify_enter(server.seat, surface, null, 0, null);
     }
 }
 
@@ -2583,9 +2598,7 @@ fn focus(t: *Toplevel) void {
     for (server.toplevels.items) |other| {
         if (other.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_activated(h, other == t);
     }
-    if (c.wlr_seat_get_keyboard(seat)) |keyboard| {
-        c.wlr_seat_keyboard_notify_enter(seat, surface, keyboard.*.keycodes[0..].ptr, keyboard.*.num_keycodes, &keyboard.*.modifiers);
-    }
+    keyboardEnter(surface);
     updateStacking();
     if (server.inactive_opacity < 1.0 or server.effects.trailfocus or server.effects.opacify) refreshOpacity();
 }
@@ -2641,9 +2654,7 @@ const LayerSurface = struct {
             const top = server.toplevels.items[server.toplevels.items.len - 1];
             c.wlr_seat_keyboard_clear_focus(server.seat);
             const surface = top.surf() orelse return;
-            if (c.wlr_seat_get_keyboard(server.seat)) |kb| {
-                c.wlr_seat_keyboard_notify_enter(server.seat, surface, kb.*.keycodes[0..].ptr, kb.*.num_keycodes, &kb.*.modifiers);
-            }
+            keyboardEnter(surface);
         }
         arrangeLayers();
     }
@@ -2707,9 +2718,7 @@ fn focusLayer(ls: *LayerSurface) void {
     const mode = ls.surface.*.current.keyboard_interactive;
     if (mode == c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) return;
     if (!ls.surface.*.surface.*.mapped) return;
-    if (c.wlr_seat_get_keyboard(server.seat)) |kb| {
-        c.wlr_seat_keyboard_notify_enter(server.seat, ls.surface.*.surface, kb.*.keycodes[0..].ptr, kb.*.num_keycodes, &kb.*.modifiers);
-    }
+    keyboardEnter(ls.surface.*.surface);
 }
 
 /// Lays out every layer surface on the primary output and works out what is left for windows.
