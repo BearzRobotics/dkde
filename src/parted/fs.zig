@@ -34,10 +34,16 @@ pub const Fs = struct {
 
 const mounted_run = "( M=$(mktemp -d); trap 'umount \"$M\" 2>/dev/null; rmdir \"$M\"' EXIT; mount \"$DEV\" \"$M\"; ";
 
+/// The check an ext filesystem needs before resizing. e2fsck ends with 1 or 2 after repairing, which is
+/// not a failure; 4 and up leave errors, and must stop the script. Written as commands of their own and not
+/// joined to the resize with `&&`: `set -e` does not act on a failure on the left of `&&`, so the script
+/// went on to cut the partition around a filesystem that had not been made smaller.
+const ext_checked = "{ e2fsck -f -y \"$DEV\" || [ $? -le 2 ]; }; ";
+
 pub const table = [_]Fs{
-    .{ .id = "ext4", .name = "ext4", .mkfs = "mkfs.ext4", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\"", .shrink = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
-    .{ .id = "ext3", .name = "ext3", .mkfs = "mkfs.ext3", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\"", .shrink = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
-    .{ .id = "ext2", .name = "ext2", .mkfs = "mkfs.ext2", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\"", .shrink = "e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
+    .{ .id = "ext4", .name = "ext4", .mkfs = "mkfs.ext4", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
+    .{ .id = "ext3", .name = "ext3", .mkfs = "mkfs.ext3", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
+    .{ .id = "ext2", .name = "ext2", .mkfs = "mkfs.ext2", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
     .{ .id = "btrfs", .name = "btrfs", .mkfs = "mkfs.btrfs", .mkfs_flags = &.{ "-q", "-f" }, .label_flag = "-L", .check = &.{ "btrfs", "check", "--readonly" }, .relabel = "btrfs filesystem label \"$DEV\" $LABEL", .grow = mounted_run ++ "btrfs filesystem resize max \"$M\" )", .shrink = mounted_run ++ "btrfs filesystem resize {M}M \"$M\" )", .package = "btrfs-progs" },
     .{ .id = "xfs", .name = "xfs", .mkfs = "mkfs.xfs", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .check = &.{ "xfs_repair", "-n" }, .relabel = "xfs_admin -L $LABEL \"$DEV\"", .grow = mounted_run ++ "xfs_growfs \"$M\" )", .no_resize_reason = "xfs cannot be shrunk.", .package = "xfsprogs" },
     .{ .id = "vfat", .name = "FAT32", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "32" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .grow = "fatresize -s max \"$DEV\"", .shrink = "fatresize -s {M}M \"$DEV\"", .package = "dosfstools (fatresize to resize)" },

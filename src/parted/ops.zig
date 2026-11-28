@@ -340,12 +340,62 @@ test "every operation becomes exactly its command" {
     try expectCommand(a, .{ .format = .{ .number = 2, .fs = fs.byId("ext4").?, .label = "it's new" } }, &.{ "sh", "-c", on_part_2 ++ "'mkfs.ext4' '-q' '-F' '-L' 'it'\\''s new' \"$DEV\"" });
     try expectCommand(a, .{ .label = .{ .number = 2, .label = "x y" } }, &.{ "sh", "-c", on_part_2 ++ "e2label \"$DEV\" 'x y'" });
     // Partition 2 starts at 101 MiB. Shrinking: the filesystem first, then the partition.
-    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 601 } }, &.{ "sh", "-c", "set -e; DEV='/dev/sdb2'; e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\" 500M; echo Yes | parted ---pretend-input-tty '/dev/sdb' resizepart 2 601MiB" });
+    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 601 } }, &.{ "sh", "-c", "set -e; DEV='/dev/sdb2'; { e2fsck -f -y \"$DEV\" || [ $? -le 2 ]; }; resize2fs \"$DEV\" 500M; echo Yes | parted ---pretend-input-tty '/dev/sdb' resizepart 2 601MiB" });
     // Growing: the partition first, then the filesystem.
-    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 2101 } }, &.{ "sh", "-c", "set -e; parted -s '/dev/sdb' resizepart 2 2101MiB; DEV='/dev/sdb2'; e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\"" });
+    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 2101 } }, &.{ "sh", "-c", "set -e; parted -s '/dev/sdb' resizepart 2 2101MiB; DEV='/dev/sdb2'; { e2fsck -f -y \"$DEV\" || [ $? -le 2 ]; }; resize2fs \"$DEV\"" });
 
     const both = try master(a, &.{ (try commands(a, twoPartDisk(), .{ .delete = .{ .number = 2 } })).?, (try commands(a, twoPartDisk(), .{ .new_table = .{ .kind = "gpt" } })).? });
     try std.testing.expectEqualStrings("set -e; 'parted' '-s' '/dev/sdb' 'rm' '2'; 'parted' '-s' '/dev/sdb' 'mklabel' 'gpt'", both[2]);
+}
+
+/// Runs a resize script with stand-ins for every tool: `fails` ends with `status`, and `parted` leaves a
+/// mark. True when the partition would have been changed.
+fn reachesParted(a: Allocator, argv: []const []const u8, fails: []const u8, status: u8) !bool {
+    var script: std.ArrayList(u8) = .empty;
+    try script.appendSlice(a, "exec 2>/dev/null\n");
+    for ([_][]const u8{ "e2fsck", "resize2fs", "btrfs", "mount", "umount", "ntfsresize", "fatresize", "resize_reiserfs", "udevadm", "losetup" }) |tool| {
+        const ends = if (std.mem.eql(u8, tool, fails)) status else 0;
+        try script.print(a, "{s}() {{ return {d}; }}\n", .{ tool, ends });
+    }
+    try script.appendSlice(a, "parted() { exit 77; }\n");
+    // The script as it stands, in this shell, so that the stand-ins are what it calls.
+    try script.appendSlice(a, argv[2]);
+    const z = try a.dupeSentinel(u8, script.items, 0);
+    return system(z.ptr) >> 8 == 77;
+}
+
+test "no partition is cut unless the filesystem was made smaller first" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for (fs.table) |kind| {
+        if (kind.shrink == null) continue;
+        var d = twoPartDisk();
+        d.parts = &.{.{ .path = "/dev/sdb2", .number = 2, .start = 206848, .size = 1000 << 20, .fstype = if (std.mem.eql(u8, kind.id, "vfat16")) "vfat" else kind.id, .label = "", .mounts = &.{} }};
+        const argv = (try commands(a, d, .{ .resize = .{ .number = 2, .new_end_mib = 601 } })).?.argv;
+        errdefer std.debug.print("{s}: {s}\n", .{ kind.id, argv[2] });
+        // With every tool working, the partition is changed.
+        try std.testing.expect(try reachesParted(a, argv, "none", 0));
+        for ([_][]const u8{ "resize2fs", "btrfs", "mount", "ntfsresize", "fatresize", "resize_reiserfs" }) |tool| {
+            if (std.mem.indexOf(u8, kind.shrink.?, tool) == null and !(std.mem.eql(u8, tool, "mount") and std.mem.indexOf(u8, argv[2], "mount \"$DEV\"") != null)) continue;
+            try std.testing.expect(!try reachesParted(a, argv, tool, 1));
+        }
+        if (std.mem.indexOf(u8, kind.shrink.?, "e2fsck") != null) {
+            // 4: errors left in place. 8 and up: the check itself failed.
+            for ([_]u8{ 4, 8, 16 }) |bad| try std.testing.expect(!try reachesParted(a, argv, "e2fsck", bad));
+            // 1 and 2 mean errors were found and repaired: the shrink goes on, and does shrink.
+            for ([_]u8{ 1, 2 }) |repaired| {
+                try std.testing.expect(try reachesParted(a, argv, "e2fsck", repaired));
+                try std.testing.expect(!try reachesParted(a, try withRepair(a, argv, repaired), "resize2fs", 1));
+            }
+        }
+    }
+}
+
+/// `argv` with the check ending as `status`: used to see that a repaired filesystem is still resized.
+fn withRepair(a: Allocator, argv: []const []const u8, status: u8) ![]const []const u8 {
+    const script = try std.fmt.allocPrint(a, "e2fsck() {{ return {d}; }}\n{s}", .{ status, argv[2] });
+    return a.dupe([]const u8, &.{ "sh", "-c", script });
 }
 
 test "the master script runs everything once and stops on failure" {
