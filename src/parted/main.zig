@@ -1397,6 +1397,10 @@ const Parted = struct {
     }
 
     fn logText(self: *Parted, tag: []const u8, text: []const u8) void {
+        // Also in the program's own log, in order with everything else.
+        const note = std.log.scoped(.apply);
+        const failed = std.mem.eql(u8, tag, "FAILED") or std.mem.eql(u8, tag, "NOT APPLIED");
+        if (failed) note.warn("{s}: {s}", .{ tag, text }) else note.info("{s}: {s}", .{ tag, text });
         const path = self.logPath() orelse return;
         defer self.allocator.free(path);
         var old: []u8 = &.{};

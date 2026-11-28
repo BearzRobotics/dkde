@@ -490,6 +490,7 @@ const Help = struct {
 
     fn show(self: *Help, path: []const u8) void {
         const rendered = index.load(self.allocator, common.fsio.io(), path, self.dirs) catch |err| {
+            std.log.warn("cannot show {s}: {s}", .{ path, @errorName(err) });
             var buf: [256:0]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&buf, "Cannot show {s}: {s}", .{ path, @errorName(err) }, 0) catch "Cannot show this page.";
             self.message(text);

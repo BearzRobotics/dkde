@@ -980,6 +980,7 @@ const Viewer = struct {
         self.failed = true;
         self.canvas.show(null, false);
         const name = if (self.index < self.items.items.len) self.items.items[self.index].name else "";
+        std.log.warn("cannot show {s}: {s}", .{ name, message orelse "unknown reason" });
         var buf: [1024]u8 = undefined;
         self.showMessage(std.fmt.bufPrintSentinel(&buf, "{s}\n\n{s}", .{ name, message orelse "" }, 0) catch null);
         self.updateStatus();

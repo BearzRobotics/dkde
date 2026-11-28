@@ -1569,6 +1569,7 @@ const DocView = struct {
 
     /// Reports an editing failure to the user.
     fn editFailed(self: *DocView, err: anyerror) void {
+        std.log.warn("the document could not be changed: {s}", .{@errorName(err)});
         const msg: [:0]const u8 = switch (err) {
             error.CannotEdit => common.tr("This file cannot be edited in place."),
             error.ReadOnly => common.tr("This field is read-only."),
@@ -2563,6 +2564,7 @@ const DocView = struct {
             spec.what = .{ .image = .{ .file = bytes, .position = choice.position, .width = choice.width } };
         }
         s.addStamp(indices, spec) catch |e| {
+            std.log.warn("stamp not added: {s}", .{@errorName(e)});
             const why: [:0]const u8 = switch (e) {
                 error.EmptyText => common.tr("Write the text to put on the pages."),
                 error.Unsupported, error.UnsupportedImage, error.BadImage => common.tr("This kind of picture is not supported. PNG and JPEG work."),
