@@ -124,6 +124,18 @@ fn init() void {
     if (settings.fd >= 0) writeContext(settings.fd);
 }
 
+/// Makes the folder `path` and any missing above it: a new account may not have
+/// `~/.local` yet.
+fn makeFolders(path: []const u8) void {
+    var buf: [512]u8 = undefined;
+    var end: usize = 1;
+    while (end <= path.len) : (end += 1) {
+        if (end < path.len and path[end] != '/') continue;
+        const folder = std.fmt.bufPrintSentinel(&buf, "{s}", .{path[0..end]}, 0) catch return;
+        _ = mkdir(folder.ptr, 0o755);
+    }
+}
+
 fn openLogFile(spec: []const u8) c_int {
     var buf: [512]u8 = undefined;
     const path: [:0]const u8 = if (std.mem.eql(u8, spec, "auto")) blk: {
@@ -133,8 +145,7 @@ fn openLogFile(spec: []const u8) c_int {
         };
         var dir_buf: [300]u8 = undefined;
         const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}/dkde", .{state}, 0) catch return -1;
-        _ = mkdir(std.fmt.bufPrintSentinel(buf[0..250], "{s}", .{state}, 0) catch return -1, 0o755);
-        _ = mkdir(dir, 0o755);
+        makeFolders(dir);
         break :blk std.fmt.bufPrintSentinel(&buf, "{s}/{s}.log", .{ dir, std.mem.span(program_invocation_short_name) }, 0) catch return -1;
     } else std.fmt.bufPrintSentinel(&buf, "{s}", .{spec}, 0) catch return -1;
     rotate(path, rotate_bytes);
@@ -265,4 +276,18 @@ test "a log past its limit is set aside, and a small one is not" {
     rotate(path, 9);
     try std.testing.expect(std.c.access(path.ptr, 0) != 0);
     try std.testing.expect(std.c.access(old.ptr, 0) == 0);
+}
+
+test "folders are made however many are missing" {
+    var path_buf: [128]u8 = undefined;
+    const base = try std.fmt.bufPrint(&path_buf, "/tmp/dkde-mkdirs-{d}", .{getpid()});
+    var deep_buf: [160]u8 = undefined;
+    const deep = try std.fmt.bufPrintSentinel(&deep_buf, "{s}/a/b/c", .{base}, 0);
+    makeFolders(deep);
+    try std.testing.expect(std.c.access(deep.ptr, 0) == 0);
+    var rm_buf: [160]u8 = undefined;
+    for ([_][]const u8{ "/a/b/c", "/a/b", "/a", "" }) |tail| {
+        const z = try std.fmt.bufPrintSentinel(&rm_buf, "{s}{s}", .{ base, tail }, 0);
+        _ = std.c.rmdir(z.ptr);
+    }
 }
