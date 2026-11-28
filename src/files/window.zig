@@ -300,6 +300,10 @@ pub const FilesWindow = struct {
     fn pruneArchiveCache(self: *FilesWindow) void {
         const cache = self.archiveCache() orelse return;
         defer self.allocator.free(cache);
+        const cachez = self.allocator.dupeSentinel(u8, cache, 0) catch return;
+        defer self.allocator.free(cachez);
+        // Nothing has been opened yet.
+        if (glib.fileTest(cachez, .{ .is_dir = true }) == 0) return;
         common.proc.run(FilesWindow, self.proc_guard, &.{ "find", cache, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+3", "-exec", "rm", "-rf", "--", "{}", "+" }, onPruned);
     }
 
