@@ -232,7 +232,7 @@ test "ECB, CoinGecko and Goldback feeds are read" {
     try std.testing.expectEqualStrings("BTC", cg[0].code);
     const gb = try parseGoldback(a, "{\"success\":true,\"timestamp\":1794497409,\"quotes\":{\"USDUSD\":7.75}}");
     try std.testing.expectEqualStrings("7.75", gb[0].usd);
-    try std.testing.expectEqualStrings("2026-11-14 14:30 UTC", gb[0].date);
+    try std.testing.expectEqualStrings("2026-11-12 15:30 UTC", gb[0].date);
     try std.testing.expectError(error.BadFeed, parseGoldback(a, "{\"quotes\":{}}"));
 }
 

@@ -3546,4 +3546,5 @@ test {
     _ = @import("session.zig");
     _ = @import("pageops.zig");
     _ = @import("stamp.zig");
+    _ = @import("fonts.zig");
 }

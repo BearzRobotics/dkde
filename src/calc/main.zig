@@ -4397,4 +4397,6 @@ test {
     _ = @import("ode.zig");
     _ = @import("series.zig");
     _ = @import("laplace.zig");
+    _ = @import("rates.zig");
+    _ = @import("scene.zig");
 }

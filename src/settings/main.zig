@@ -71,4 +71,5 @@ test {
 
 test {
     _ = @import("users.zig");
+    _ = @import("window.zig");
 }

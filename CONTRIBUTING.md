@@ -28,6 +28,7 @@ as the code when the code changes the design.
 zig build               # everything, with the compositor and window manager; needs Zig 0.17.1 and the README's libraries (Debug build)
 zig build --release=small   # what to install: far smaller and faster
 zig build test          # unit tests
+tests/test-reach.py     # no file's tests are left out (add a new one to its program's `test {}` list)
 zig build -Dapp=term    # one program (or -Dapp=term,edit; each has src/<name>/build.zig)
 zig fmt src build.zig   # formatting is mandatory
 ```

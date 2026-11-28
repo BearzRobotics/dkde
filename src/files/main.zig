@@ -107,4 +107,5 @@ test {
     _ = @import("folder.zig");
     _ = @import("arc.zig");
     _ = @import("search.zig");
+    _ = @import("archive.zig");
 }

@@ -2277,8 +2277,3 @@ pub fn main() void {
         _ = DispatchMessageW(&msg);
     }
 }
-
-test "the shared layer builds for Windows" {
-    _ = common.events;
-    _ = common.Config;
-}

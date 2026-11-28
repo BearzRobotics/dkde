@@ -540,4 +540,5 @@ test {
 
 test {
     _ = @import("quick.zig");
+    _ = @import("taskbar_pins.zig");
 }

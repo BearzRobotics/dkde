@@ -111,12 +111,18 @@ pub fn build(b: *std.Build) void {
 
     // The pieces with no wlroots in them (layout, settings) are tested on their own.
     const test_step = b.step("test", "Run the tests");
-    inline for (.{ "src/layout.zig", "src/config.zig", "src/keys.zig", "src/place.zig", "src/rules.zig", "src/anim.zig", "src/overview.zig", "src/filters.zig", "src/wobble.zig", "src/cube.zig", "src/snow.zig", "src/fire.zig", "src/gesture.zig" }) |file| {
+    inline for (.{ "src/layout.zig", "src/config.zig", "src/keys.zig", "src/place.zig", "src/rules.zig", "src/anim.zig", "src/overview.zig", "src/filters.zig", "src/wobble.zig", "src/cube.zig", "src/snow.zig", "src/fire.zig", "src/gesture.zig", "src/developer.zig" }) |file| {
         const test_mod = b.createModule(.{ .root_source_file = b.path(file), .target = target, .optimize = optimize });
         test_mod.addImport("toml", toml);
         const t = b.addTest(.{ .root_module = test_mod });
         test_step.dependOn(&b.addRunArtifact(t).step);
     }
+    // gfx.zig talks to the renderer, so its tests are built like the compositor itself.
+    const gfx_mod = b.createModule(.{ .root_source_file = b.path("src/gfx.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    gfx_mod.addImport("c", translate_c.createModule());
+    gfx_mod.addImport("toml", toml);
+    for ([_][]const u8{ wlroots, "wayland-server", "xkbcommon", "libinput", "pixman-1", "glesv2", "egl" }) |library| gfx_mod.linkSystemLibrary(library, .{});
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gfx_mod })).step);
 
     const run = b.addRunArtifact(exe);
     b.step("run", "Run the compositor").dependOn(&run.step);
