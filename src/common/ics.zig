@@ -109,9 +109,31 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
             try line(&out, allocator, try std.fmt.allocPrint(a, "DTSTART:{s}", .{dateTimeStamp(&b1, ev.date, ev.start)}));
             try line(&out, allocator, try std.fmt.allocPrint(a, "DTEND:{s}", .{dateTimeStamp(&b2, ev.end_date, ev.end)}));
         }
-        switch (ev.repeat) {
-            .none => {},
-            else => try line(&out, allocator, try std.fmt.allocPrint(a, "RRULE:FREQ={s}", .{upper(a, ev.repeat.name())})),
+        if (ev.recurrence.len == 0) {
+            // The rule as imported, while it still matches how the event repeats.
+            if (ev.rrule.len > 0 and parseRule(ev.rrule) == ev.repeat and std.mem.indexOfAny(u8, ev.rrule, "\r\n") == null) {
+                try line(&out, allocator, try std.fmt.allocPrint(a, "RRULE:{s}", .{ev.rrule}));
+            } else if (ev.repeat != .none) {
+                try line(&out, allocator, try std.fmt.allocPrint(a, "RRULE:FREQ={s}", .{upper(a, ev.repeat.name())}));
+            }
+            // Removed days. A day with a changed occurrence is said by that event's RECURRENCE-ID instead.
+            var removed = std.mem.tokenizeScalar(u8, ev.except, ',');
+            while (removed.next()) |text| {
+                const day = events.parseDate(text) orelse continue;
+                if (replaced(list, &ev, text)) continue;
+                if (ev.all_day) {
+                    try line(&out, allocator, try std.fmt.allocPrint(a, "EXDATE;VALUE=DATE:{s}", .{dateStamp(&b1, day)}));
+                } else try line(&out, allocator, try std.fmt.allocPrint(a, "EXDATE:{s}", .{dateTimeStamp(&b1, day, ev.start)}));
+            }
+        } else if (events.parseDate(ev.recurrence)) |day| {
+            // Names the occurrence as the series has it: the series' own time of day.
+            var series: *const Event = &ev;
+            for (list) |*other| if (other.recurrence.len == 0 and events.sameUid(other, &ev)) {
+                series = other;
+            };
+            if (series.all_day) {
+                try line(&out, allocator, try std.fmt.allocPrint(a, "RECURRENCE-ID;VALUE=DATE:{s}", .{dateStamp(&b1, day)}));
+            } else try line(&out, allocator, try std.fmt.allocPrint(a, "RECURRENCE-ID:{s}", .{dateTimeStamp(&b1, day, series.start)}));
         }
         if (ev.location.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "LOCATION:{s}", .{try escaped(a, ev.location)}));
         if (ev.notes.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "DESCRIPTION:{s}", .{try escaped(a, ev.notes)}));
@@ -128,6 +150,14 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
     }
     try line(&out, allocator, "END:VCALENDAR");
     return out.toOwnedSlice(allocator);
+}
+
+/// Whether another event in `list` replaces the occurrence of `series` on `day`.
+fn replaced(list: []const Event, series: *const Event, day: []const u8) bool {
+    for (list) |*other| {
+        if (std.mem.eql(u8, other.recurrence, day) and events.sameUid(series, other)) return true;
+    }
+    return false;
 }
 
 fn upper(a: std.mem.Allocator, text: []const u8) []const u8 {
@@ -256,8 +286,10 @@ pub const Options = struct {
     /// When set, repeats are worked out for this range of days: a rule with a
     /// COUNT, UNTIL, INTERVAL or weekdays (and any repeat with removed or
     /// changed days) becomes one event per day, cancelled events are dropped
-    /// and a changed occurrence replaces the original. Without it, a repeat is
-    /// only its FREQ and goes on forever.
+    /// and a changed occurrence replaces the original. Without it (an import),
+    /// a series stays one repeating event that keeps its rule and the days it
+    /// skips, and each changed occurrence is an event of its own with
+    /// `recurrence` set; cancelled events are dropped.
     window: ?Window = null,
 };
 
@@ -353,9 +385,7 @@ pub fn parseWith(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?
                     .color = draft.color,
                     .remind = draft.remind,
                 };
-                if (opts.window == null) {
-                    try result.append(a, ev);
-                } else try raws.append(a, .{
+                try raws.append(a, .{
                     // Repeats and changed days are matched by UID, so every event needs one.
                     .ev = blk: {
                         var withuid = ev;
@@ -407,8 +437,50 @@ pub fn parseWith(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?
             draft.color = events.Color.parse(lower(a, value));
         }
     }
-    if (opts.window) |w| try expandRepeats(a, raws.items, w, &result);
+    if (opts.window) |w| try expandRepeats(a, raws.items, w, &result) else try keepSeries(a, raws.items, &result);
     return .{ .arena = arena, .events = try result.toOwnedSlice(a) };
+}
+
+/// The events as an import stores them: see `Options.window`.
+fn keepSeries(a: std.mem.Allocator, raws: []const Raw, result: *std.ArrayList(Event)) !void {
+    for (raws) |r| {
+        if (r.cancelled) continue;
+        var ev = r.ev;
+        var buf: [16]u8 = undefined;
+        if (r.recurrence_id) |day| {
+            ev.repeat = .none;
+            ev.recurrence = try a.dupe(u8, events.formatDate(&buf, Date.fromDays(day)));
+        } else if (r.draft_rrule.len > 0) {
+            const rule = rrule.parse(r.draft_rrule);
+            if (rule == null or !rule.?.isPlain()) ev.rrule = r.draft_rrule;
+            // Skipped days: the removed ones, and those a changed or cancelled occurrence stands for.
+            var skipped: std.ArrayList(u8) = .empty;
+            for (r.exdates) |day| try addDay(a, &skipped, day);
+            for (raws) |o| if (o.recurrence_id) |day| {
+                if (std.mem.eql(u8, o.ev.uid, r.ev.uid)) try addDay(a, &skipped, day);
+            };
+            ev.except = skipped.items;
+        }
+        try result.append(a, ev);
+    }
+}
+
+fn addDay(a: std.mem.Allocator, list: *std.ArrayList(u8), day: i64) !void {
+    var buf: [16]u8 = undefined;
+    const text = events.formatDate(&buf, Date.fromDays(day));
+    if (std.mem.indexOf(u8, list.items, text) != null) return;
+    if (list.items.len > 0) try list.append(a, ',');
+    try list.appendSlice(a, text);
+}
+
+/// Gives imported events their ids (allocated from `a`): the same file gives the same ids, and a changed
+/// occurrence never takes the id of its series.
+pub fn assignIds(a: std.mem.Allocator, list: []Event) !void {
+    for (list) |*ev| {
+        var buf: [32]u8 = undefined;
+        const key = if (ev.recurrence.len > 0) try std.fmt.allocPrint(a, "{s}#{s}", .{ ev.uid, ev.recurrence }) else ev.uid;
+        ev.id = try a.dupe(u8, idForUid(&buf, key));
+    }
 }
 
 /// Turns the events read into the ones to show: see `Options.window`.
@@ -485,7 +557,8 @@ pub fn idForUid(buf: []u8, uid: []const u8) []const u8 {
         const head = uid[0 .. uid.len - uid_suffix.len];
         if (head.len > 0 and head.len <= buf.len) {
             var all_hex = true;
-            for (head) |c| if (!std.ascii.isHex(c)) {
+            // "i<hex>" is an id made from another program's UID; it comes back as itself too.
+            for (head[@intFromBool(head[0] == 'i' and head.len > 1)..]) |c| if (!std.ascii.isHex(c)) {
                 all_hex = false;
             };
             if (all_hex) {
@@ -603,13 +676,47 @@ test "a feed: counts, removed days, changed days and cancelled events" {
     for (parsed.events, 0..) |x, i| for (parsed.events[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.uid, y.uid));
 }
 
-test "parse without a window keeps the old behaviour" {
+test "an import keeps a series, its changed day and its removed day, through a write" {
     const a = std.testing.allocator;
-    const text = "BEGIN:VEVENT\r\nUID:x\r\nDTSTART:20261103T100000\r\nSUMMARY:S\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n";
-    var parsed = try parse(a, text, null);
-    defer parsed.deinit();
-    try std.testing.expectEqual(@as(usize, 1), parsed.events.len);
-    try std.testing.expectEqual(events.Repeat.weekly, parsed.events[0].repeat);
+    const text =
+        "BEGIN:VCALENDAR\r\n" ++
+        "BEGIN:VEVENT\r\nUID:series\r\nDTSTART:20261103T100000\r\nDTEND:20261103T110000\r\nSUMMARY:Series\r\n" ++
+        "RRULE:FREQ=WEEKLY;COUNT=5\r\nEXDATE:20261110T100000\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID:20261117T100000\r\nDTSTART:20261118T120000\r\nDTEND:20261118T130000\r\nSUMMARY:Moved once\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID:20261124T100000\r\nDTSTART:20261124T100000\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:gone\r\nDTSTART:20261104T100000\r\nSUMMARY:Cancelled\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n" ++
+        "END:VCALENDAR\r\n";
+    var first = try parse(a, text, null);
+    defer first.deinit();
+    try assignIds(first.arena.allocator(), first.events);
+    // Writing what was read, and reading that, must give the same two events again.
+    const written = try write(a, first.events, "20261101T000000Z");
+    defer a.free(written);
+    var second = try parse(a, written, null);
+    defer second.deinit();
+    try assignIds(second.arena.allocator(), second.events);
+    for ([_][]const Event{ first.events, second.events }) |list| {
+        try std.testing.expectEqual(@as(usize, 2), list.len);
+        const series = list[0];
+        const moved = list[1];
+        try std.testing.expectEqualStrings("Series", series.title);
+        try std.testing.expectEqual(events.Repeat.weekly, series.repeat);
+        try std.testing.expectEqualStrings("FREQ=WEEKLY;COUNT=5", series.rrule);
+        try std.testing.expectEqualStrings("Moved once", moved.title);
+        try std.testing.expectEqualStrings("2026-11-17", moved.recurrence);
+        try std.testing.expect(!std.mem.eql(u8, series.id, moved.id));
+        // Of Nov 3, 10, 17, 24 and Dec 1: the 10th and 24th are gone and the 17th has moved.
+        const want = [_]struct { u8, u8, bool }{ .{ 11, 3, true }, .{ 11, 10, false }, .{ 11, 17, false }, .{ 11, 24, false }, .{ 12, 1, true }, .{ 12, 8, false } };
+        for (want) |w| try std.testing.expectEqual(w[2], events.startsOn(&series, .{ .year = 2026, .month = w[0], .day = w[1] }));
+    }
+    try std.testing.expect(std.mem.indexOf(u8, written, "RECURRENCE-ID:20261117T100000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "EXDATE:20261117") == null);
+    try std.testing.expect(std.mem.indexOf(u8, written, "EXDATE:20261110T100000") != null);
+}
+
+test "ids made here come back from their own UID" {
+    var b: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("i3fa9", idForUid(&b, "i3fa9@dkde"));
 }
 
 test "events without a UID get their own, so two repeats on one day stay apart" {

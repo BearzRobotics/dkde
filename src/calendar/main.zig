@@ -1368,7 +1368,8 @@ pub const CalendarApp = struct {
                 defer self.app.allocator.destroy(self);
                 defer self.app.allocator.free(self.id);
                 if (index != 1) return;
-                events.remove(self.app.allocator, &self.app.cfg, self.id) catch return;
+                const gone = self.app.list.find(self.id) orelse return;
+                events.removeWithChanges(self.app.allocator, &self.app.cfg, self.app.list.items, gone) catch return;
                 self.app.eventsChanged();
             }
         };
@@ -1388,7 +1389,8 @@ pub const CalendarApp = struct {
     /// Re-reads the events after the editor or a delete changed them.
     pub fn eventsChanged(self: *CalendarApp) void {
         self.reloadEvents();
-        self.exportToSyncFile();
+        // A full sync, not just a write: the file may have changed since it was last read.
+        self.syncNow(false);
         self.rebuildGrid();
         self.showEvents();
     }
@@ -1568,6 +1570,8 @@ pub const CalendarApp = struct {
     }
 
     fn exportTo(self: *CalendarApp, path: []const u8) !void {
+        // The calendar looks empty while its file cannot be read.
+        if (self.cfg.user_malformed) return error.MalformedConfig;
         const now = glib.DateTime.newNowUtc() orelse return error.NoClock;
         defer now.unref();
         const stamp = now.format("%Y%m%dT%H%M%SZ") orelse return error.NoClock;
@@ -1602,16 +1606,12 @@ pub const CalendarApp = struct {
         defer parsed.deinit();
         const a = parsed.arena.allocator();
         for (parsed.events) |*ev| {
-            var idbuf: [32]u8 = undefined;
-            var uid = ev.uid;
-            if (uid.len == 0) {
-                var gen: [96]u8 = undefined;
-                var db: [16]u8 = undefined;
-                uid = try a.dupe(u8, std.fmt.bufPrint(&gen, "{s}-{s}-{d}", .{ ev.title, events.formatDate(&db, ev.date), ev.start }) catch "x");
-                ev.uid = uid;
-            }
-            ev.id = try a.dupe(u8, common.ics.idForUid(&idbuf, uid));
+            if (ev.uid.len > 0) continue;
+            var gen: [96]u8 = undefined;
+            var db: [16]u8 = undefined;
+            ev.uid = try a.dupe(u8, std.fmt.bufPrint(&gen, "{s}-{s}-{d}", .{ ev.title, events.formatDate(&db, ev.date), ev.start }) catch "x");
         }
+        try common.ics.assignIds(a, parsed.events);
         try events.saveMany(self.allocator, &self.cfg, parsed.events);
         self.reloadEvents();
         return parsed.events.len;
@@ -1623,30 +1623,28 @@ pub const CalendarApp = struct {
         self.list = fresh;
     }
 
-    fn exportToSyncFile(self: *CalendarApp) void {
-        const path = self.syncPath() orelse return;
-        defer self.allocator.free(path);
-        self.exportTo(path) catch |err| {
-            std.log.warn("sync file not written: {s}", .{@errorName(err)});
-            self.say("The sync file could not be written.");
-        };
-    }
-
     /// Brings in what changed in the sync file (a phone may have edited it),
-    /// then writes the merged calendar back.
+    /// then writes the merged calendar back. See common/calsync.zig.
     fn syncNow(self: *CalendarApp, show: bool) void {
         const path = self.syncPath() orelse return;
         defer self.allocator.free(path);
-        const z = self.allocator.dupeSentinel(u8, path, 0) catch return;
-        defer self.allocator.free(z);
-        if (glib.fileTest(z, .{ .exists = true }) != 0) {
-            const n = self.importFrom(path) catch 0;
+        const now = glib.DateTime.newNowUtc() orelse return;
+        defer now.unref();
+        const stamp = now.format("%Y%m%dT%H%M%SZ") orelse return;
+        defer glib.free(stamp);
+        const outcome = common.calsync.run(self.allocator, &self.cfg, path, utcToLocal, std.mem.span(stamp));
+        self.reloadEvents();
+        if (outcome) |done| {
+            if (done.removed > 0) std.log.info("sync removed {d} events deleted from the file; a copy is next to calendar.toml", .{done.removed});
             if (show) {
-                var b: [64]u8 = undefined;
-                self.say(bufZ(&b, "Synced: {d} events read.", .{n}) catch "Synced.");
+                var b: [96]u8 = undefined;
+                self.say(bufZ(&b, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.");
             }
+        } else |err| {
+            // Said even when not asked for: the file is now out of date.
+            std.log.warn("calendar sync with {s} stopped: {s}", .{ path, @errorName(err) });
+            self.say(common.calsync.describe(err));
         }
-        self.exportToSyncFile();
         if (show) {
             self.rebuildGrid();
             self.showEvents();

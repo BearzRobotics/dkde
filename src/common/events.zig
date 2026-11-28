@@ -11,6 +11,7 @@
 const std = @import("std");
 const civil = @import("civil.zig");
 const config_mod = @import("config.zig");
+const rrule_mod = @import("rrule.zig");
 
 pub const Date = civil.Date;
 
@@ -89,6 +90,14 @@ pub const Event = struct {
     /// user's own events. An event with a source is read-only: the next sync
     /// would bring it back.
     source: []const u8 = "",
+    /// The iCalendar RRULE as imported, when it says more than `repeat` can ("every other week until
+    /// March"). Empty means `repeat` is the whole rule.
+    rrule: []const u8 = "",
+    /// Days the series skips, as "2026-11-10,2026-11-17": removed occurrences, and occurrences that
+    /// another event (same UID, with `recurrence`) replaces.
+    except: []const u8 = "",
+    /// Set on an event that replaces one occurrence of the series with the same UID: that occurrence's day.
+    recurrence: []const u8 = "",
 };
 
 /// An all-day event's reminder counts back from this time of day.
@@ -147,6 +156,14 @@ pub fn startsOn(ev: *const Event, d: Date) bool {
     const dn = d.days();
     const first = ev.date.days();
     if (dn < first) return false;
+    if (ev.except.len > 0) {
+        var buf: [16]u8 = undefined;
+        if (std.mem.indexOf(u8, ev.except, formatDate(&buf, d)) != null) return false;
+    }
+    if (ev.rrule.len > 0 and ev.repeat != .none) {
+        if (rrule_mod.parse(ev.rrule)) |rule| return rrule_mod.fallsOn(rule, ev.date, dn);
+        // A rule dkde cannot work out is shown as its plain frequency; it is still exported as it was.
+    }
     return switch (ev.repeat) {
         .none => dn == first,
         .daily => true,
@@ -285,12 +302,15 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const config_mod.Config) !List {
             .notes = notes,
             .date = date,
             .end_date = end_date,
-            .all_day = cfg.getBool(group, "all-day", false),
+            .all_day = cfg.getBoolOrText(group, "all-day", false),
             .start = parseTime(start_text) orelse 9 * 60,
             .end = parseTime(end_time_text) orelse 10 * 60,
             .repeat = Repeat.parse(repeat_text),
             .color = Color.parse(color_text),
-            .remind = cfg.getInt(group, "remind", -1),
+            .remind = cfg.getIntOrText(group, "remind", -1),
+            .rrule = try cfg.getString(a, group, "rrule", ""),
+            .except = try cfg.getString(a, group, "except", ""),
+            .recurrence = try cfg.getString(a, group, "recurrence", ""),
         });
     }
     return .{ .arena = arena, .items = try items.toOwnedSlice(a) };
@@ -304,21 +324,59 @@ fn pairsFor(a: std.mem.Allocator, ev: Event) !config_mod.Config.GroupItem {
     var de: [16]u8 = undefined;
     var tb: [8]u8 = undefined;
     var te: [8]u8 = undefined;
-    const pairs = try a.dupe(Pair, &.{
+    var pairs: std.ArrayList(Pair) = .empty;
+    try pairs.appendSlice(a, &.{
         .{ .key = "title", .value = try a.dupeSentinel(u8, ev.title, 0) },
         .{ .key = "location", .value = try a.dupeSentinel(u8, ev.location, 0) },
         .{ .key = "notes", .value = try a.dupeSentinel(u8, ev.notes, 0) },
         .{ .key = "uid", .value = try a.dupeSentinel(u8, ev.uid, 0) },
         .{ .key = "date", .value = try a.dupeSentinel(u8, formatDate(&db, ev.date), 0) },
         .{ .key = "end-date", .value = try a.dupeSentinel(u8, formatDate(&de, ev.end_date), 0) },
-        .{ .key = "all-day", .value = if (ev.all_day) "true" else "false" },
+        .{ .key = "all-day", .value = if (ev.all_day) "true" else "false", .kind = .boolean },
         .{ .key = "start", .value = try a.dupeSentinel(u8, formatTime(&tb, ev.start), 0) },
         .{ .key = "end", .value = try a.dupeSentinel(u8, formatTime(&te, ev.end), 0) },
         .{ .key = "repeat", .value = try a.dupeSentinel(u8, ev.repeat.name(), 0) },
         .{ .key = "color", .value = try a.dupeSentinel(u8, ev.color.name(), 0) },
-        .{ .key = "remind", .value = try std.fmt.allocPrintSentinel(a, "{d}", .{ev.remind}, 0) },
+        .{ .key = "remind", .value = try std.fmt.allocPrintSentinel(a, "{d}", .{ev.remind}, 0), .kind = .integer },
     });
-    return .{ .group = group, .pairs = pairs };
+    // Only imported series have these; the group is replaced whole, so leaving one out clears it.
+    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence } }) |extra| {
+        if (extra[1].len > 0) try pairs.append(a, .{ .key = extra[0], .value = try a.dupeSentinel(u8, extra[1], 0) });
+    }
+    return .{ .group = group, .pairs = pairs.items };
+}
+
+/// Whether two events belong to one series: the same UID, where an event without one goes out as
+/// "<id>@dkde".
+pub fn sameUid(x: *const Event, y: *const Event) bool {
+    const suffix = "@dkde";
+    if (x.uid.len > 0 and y.uid.len > 0) return std.mem.eql(u8, x.uid, y.uid);
+    if (x.uid.len == 0 and y.uid.len == 0) return std.mem.eql(u8, x.id, y.id);
+    const named = if (x.uid.len > 0) x else y;
+    const bare = if (x.uid.len > 0) y else x;
+    return std.mem.endsWith(u8, named.uid, suffix) and std.mem.eql(u8, named.uid[0 .. named.uid.len - suffix.len], bare.id);
+}
+
+/// What an editor does not show must survive an edit. `new` is `old` as just edited.
+pub fn carryOver(old: *const Event, new: *Event) void {
+    new.uid = old.uid;
+    new.recurrence = old.recurrence;
+    // The rule and the skipped days only mean something while the series starts and repeats as before.
+    if (old.repeat == new.repeat and old.date.eql(new.date)) {
+        new.rrule = old.rrule;
+        new.except = old.except;
+    }
+}
+
+/// Removes an event. Removing a series also removes its changed occurrences, which would otherwise stay
+/// behind on their own. `all` is the loaded list that holds `ev`.
+pub fn removeWithChanges(allocator: std.mem.Allocator, cfg: *config_mod.Config, all: []const Event, ev: *const Event) !void {
+    if (ev.recurrence.len == 0) {
+        for (all) |*other| {
+            if (other.source.len == 0 and other.recurrence.len > 0 and sameUid(ev, other)) try remove(allocator, cfg, other.id);
+        }
+    }
+    try remove(allocator, cfg, ev.id);
 }
 
 /// Writes (or replaces) one event.
@@ -417,6 +475,85 @@ test "reminders fire once, in order" {
     try std.testing.expectEqual(@as(usize, 0), later.len);
     try std.testing.expectEqual(@as(?i64, base + 9 * 60 + 30), nextFire(&events, base, 30));
     try std.testing.expectEqual(@as(?i64, base + 1440 + 600), nextFire(&events, base + 600, 30));
+}
+
+test "what is saved is what is loaded" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/calendar.toml", .{tmp.sub_path}, 0);
+    defer a.free(path);
+    var cfg: config_mod.Config = .{ .allocator = a, .name = try a.dupe(u8, "calendar.toml"), .doc = try @import("toml").Document.init(a), .user_path_override = path };
+    defer cfg.deinit();
+    const day: Date = .{ .year = 2026, .month = 11, .day = 3 };
+    var ev = testEvent(day, .weekly, 30);
+    ev.all_day = true;
+    ev.rrule = "FREQ=WEEKLY;COUNT=4";
+    ev.except = "2026-11-10";
+    ev.uid = "series@elsewhere";
+    var plain = testEvent(day, .none, -1);
+    plain.id = "plain";
+    try saveMany(a, &cfg, &.{ ev, plain });
+    var list = try load(a, &cfg);
+    defer list.deinit();
+    const back = list.find("t").?;
+    try std.testing.expect(back.all_day);
+    try std.testing.expectEqual(@as(i32, 30), back.remind);
+    try std.testing.expectEqualStrings(ev.rrule, back.rrule);
+    try std.testing.expectEqualStrings(ev.except, back.except);
+    try std.testing.expectEqualStrings(ev.uid, back.uid);
+    try std.testing.expect(!list.find("plain").?.all_day);
+    try std.testing.expectEqual(@as(i32, -1), list.find("plain").?.remind);
+}
+
+test "events written with quoted values are read as they were meant" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/calendar.toml", .{tmp.sub_path}, 0);
+    defer a.free(path);
+    try @import("fsio.zig").writeFileAtomic(path, "[\"event.old\"]\ntitle = \"x\"\ndate = \"2026-11-03\"\nall-day = \"true\"\nremind = \"30\"\n");
+    var cfg: config_mod.Config = .{ .allocator = a, .name = try a.dupe(u8, "calendar.toml"), .doc = try @import("toml").Document.init(a), .user_path_override = path };
+    defer cfg.deinit();
+    try cfg.reload();
+    var list = try load(a, &cfg);
+    defer list.deinit();
+    try std.testing.expect(list.find("old").?.all_day);
+    try std.testing.expectEqual(@as(i32, 30), list.find("old").?.remind);
+}
+
+test "a series with a rule and skipped days falls only where it should" {
+    // Every other Tuesday, three times: Nov 3, 17 and Dec 1; Nov 17 is removed.
+    var ev = testEvent(.{ .year = 2026, .month = 11, .day = 3 }, .weekly, -1);
+    ev.rrule = "FREQ=WEEKLY;INTERVAL=2;COUNT=3";
+    ev.except = "2026-11-17";
+    var days: [3]Date = undefined;
+    var n: usize = 0;
+    var dn = ev.date.days() - 7;
+    while (dn < ev.date.days() + 90) : (dn += 1) {
+        if (!startsOn(&ev, Date.fromDays(dn))) continue;
+        days[n] = Date.fromDays(dn);
+        n += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), n);
+    try std.testing.expect(days[0].eql(ev.date));
+    try std.testing.expect(days[1].eql(.{ .year = 2026, .month = 12, .day = 1 }));
+}
+
+test "an edit keeps what the editor does not show" {
+    var old = testEvent(.{ .year = 2026, .month = 11, .day = 3 }, .weekly, -1);
+    old.uid = "u@x";
+    old.rrule = "FREQ=WEEKLY;COUNT=4";
+    old.except = "2026-11-10";
+    var same = testEvent(old.date, .weekly, 10);
+    carryOver(&old, &same);
+    try std.testing.expectEqualStrings("u@x", same.uid);
+    try std.testing.expectEqualStrings(old.rrule, same.rrule);
+    var daily = testEvent(old.date, .daily, 10);
+    carryOver(&old, &daily);
+    try std.testing.expectEqualStrings("u@x", daily.uid);
+    try std.testing.expectEqualStrings("", daily.rrule);
+    try std.testing.expectEqualStrings("", daily.except);
 }
 
 test "an early reminder reaches back over midnight" {

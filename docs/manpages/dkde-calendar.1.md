@@ -223,7 +223,14 @@ New event opens the event editor: title, place, start and end dates and times (o
 
 The Notes box under the day holds one free-text note per civil day, saved when the day changes or the window closes.
 
-Import and Export read and write an iCalendar (.ics) file. Import merges: an event whose UID is already present replaces it, and the others are added. A file chosen for sync is read again whenever Sync now is used. Times in an imported file are converted from UTC to the local zone.
+Import and Export read and write an iCalendar (.ics) file. Import merges: an event whose UID is already present replaces it, and the others are added. Times in an imported file are converted from UTC to the local zone. A repeating event keeps its repeat rule and the days it skips, and a changed occurrence becomes an event of its own beside the series; cancelled events are not imported. Rules with an interval, a count, an end date or weekly weekdays are followed; other rules are shown as daily, weekly, monthly or yearly, and exported as they were. Deleting a series also deletes its changed occurrences. Changing how a series repeats, or its first day, drops the imported rule and skipped days.
+
+SYNC FILE
+A sync file is an iCalendar file that something else also reads and writes, such as a file in a synchronised folder. It is synced when it is chosen, when the calendar starts, on Sync now, and (in dkde-calendar) after an event is added, changed or deleted. A sync reads the file, merges, and then writes it. An event changed on one side takes that change; changed on both, the file's version wins; deleted on one side and unchanged on the other, it is deleted on both. Events deleted here because they left the file are first saved to calendar-removed-by-sync-TIME.ics beside calendar.toml. What was last synced is recorded in calendar.toml.sync-state; without it (a new sync file, or a missing one) nothing is deleted.
+
+Nothing is written when the sync file is incomplete, damaged, empty where it had events, not UTF-8 or larger than 16 MiB, or when calendar.toml cannot be read. The calendar says so.
+
+The sync file is rewritten from the events dkde holds. Time zones, to-do items, attendees, attachments, extra reminders and other details dkde does not have are not kept. A file written by another program is copied to FILE.before-dkde before the first time it is replaced.
 
 ONLINE CALENDARS
 Optional. An online calendar is a private https link to an iCalendar (.ics) feed, such as Google Calendar's "Secret address in iCal format", a Nextcloud or Fastmail subscription link, or an Outlook published calendar. Its events are shown with the user's own, in the grid, the day panel and the panel's reminders, with a "From NAME" line and in the colour chosen for it. They are read-only: they have no Edit or Delete buttons, because the next update would undo the change, and they are left out of Export and of the sync file. Nothing is ever sent to the server.
@@ -287,7 +294,10 @@ FILES
 : Optional replacements for the built-in liturgical tables.
 
 An iCalendar file of the user's choice
-: Kept in sync when sync.ics-file is set.
+: Kept in sync when sync.ics-file is set. See SYNC FILE.
+
+~/.config/dkde/calendar.toml.sync-state, calendar-removed-by-sync-TIME.ics
+: What the last sync saw, and events a sync deleted here.
 
 ~/.config/dkde/dkde.toml
 : Holds the online calendars, as [account.ID] groups. Written by dkde-settings; the calendar only reads it. The link in it is a secret (anyone who has it can read that calendar), so keep the file private on a shared computer.
@@ -323,7 +333,7 @@ view.twelve-hour	Boolean	true	12-hour clock.
 location.latitude	Number	42.7889	Degrees north of the place the moon is seen from (Lake Odessa, Michigan).
 location.longitude	Number	-85.1417	Degrees east (west is negative).
 location.timezone	String	America/Detroit	IANA zone name of that place's clock, daylight saving included. Empty: local mean solar time from the longitude, rounded to a whole hour, with no daylight saving.
-sync.ics-file	String	(empty)	An .ics file to read events from. Empty: none.
+sync.ics-file	String	(empty)	An .ics file kept in sync with the events (see SYNC FILE). Empty: none.
 event:ID, notes	Groups	-	Events and notes written by the calendar. Do not edit them while the program is running.
 
 Unknown keys are kept and ignored. Values of the wrong type are ignored with a warning.

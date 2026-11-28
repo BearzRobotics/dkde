@@ -12,6 +12,7 @@ pub const appinfo = @import("appinfo.zig");
 pub const autostart = @import("autostart.zig");
 pub const apps = @import("apps.zig");
 pub const audio = @import("audio.zig");
+pub const calsync = @import("calsync.zig");
 pub const civil = @import("civil.zig");
 pub const rosquin = @import("rosquin.zig");
 pub const rrule = @import("rrule.zig");

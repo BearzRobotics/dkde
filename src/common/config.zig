@@ -100,7 +100,8 @@ pub const Config = struct {
         return self;
     }
 
-    fn userPath(self: *const Config) ![:0]u8 {
+    /// Where the user's own copy of this file is (owned by the caller).
+    pub fn userPath(self: *const Config) ![:0]u8 {
         if (self.user_path_override) |path| return self.allocator.dupeSentinel(u8, path, 0);
         return paths.userConfigFile(self.allocator, self.name);
     }
@@ -305,6 +306,25 @@ pub const Config = struct {
         };
     }
 
+    /// `getBool` that also takes "true" and "false" in quotes, for files that were written that way.
+    pub fn getBoolOrText(self: *const Config, group: [:0]const u8, key: [:0]const u8, default: bool) bool {
+        const v = self.find(group, key) orelse return default;
+        if (v == .string) {
+            if (std.mem.eql(u8, v.string, "true")) return true;
+            if (std.mem.eql(u8, v.string, "false")) return false;
+        }
+        return self.getBool(group, key, default);
+    }
+
+    /// `getInt` that also takes a number in quotes, for files that were written that way.
+    pub fn getIntOrText(self: *const Config, group: [:0]const u8, key: [:0]const u8, default: i32) i32 {
+        const v = self.find(group, key) orelse return default;
+        if (v == .string) {
+            if (std.fmt.parseInt(i32, v.string, 10)) |n| return n else |_| {}
+        }
+        return self.getInt(group, key, default);
+    }
+
     pub fn getInt(self: *const Config, group: [:0]const u8, key: [:0]const u8, default: i32) i32 {
         const v = self.find(group, key) orelse return default;
         switch (v) {
@@ -450,7 +470,12 @@ pub const Config = struct {
         try self.finishWrite(&user);
     }
 
-    pub const Pair = struct { key: [:0]const u8, value: [:0]const u8 };
+    pub const Pair = struct {
+        key: [:0]const u8,
+        value: [:0]const u8,
+        /// What `value` is written as. For `.integer` and `.boolean` it holds the value's text.
+        kind: enum { string, integer, boolean } = .string,
+    };
 
     /// Replaces a whole group in the user's file with `pairs` in one write
     /// (one file change, so a watcher reloads once). Not for staged configs.
@@ -742,7 +767,11 @@ fn setList(doc: *toml.Document, group: []const u8, key: []const u8, values: anyt
 fn replaceGroup(doc: *toml.Document, group: []const u8, pairs: []const Config.Pair) !void {
     _ = doc.root.remove(group);
     const t = try groupTable(doc, group);
-    for (pairs) |pair| try t.put(doc.allocator(), try doc.dupe(pair.key), .{ .string = try doc.dupe(pair.value) });
+    for (pairs) |pair| try t.put(doc.allocator(), try doc.dupe(pair.key), switch (pair.kind) {
+        .string => .{ .string = try doc.dupe(pair.value) },
+        .integer => .{ .integer = std.fmt.parseInt(i64, pair.value, 10) catch return error.InvalidValue },
+        .boolean => .{ .boolean = std.mem.eql(u8, pair.value, "true") },
+    });
 }
 
 /// Copies a value into `doc`'s arena.

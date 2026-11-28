@@ -95,6 +95,15 @@ fn mondayOf(n: i64) i64 {
     return n - @mod(wd + 6, 7);
 }
 
+/// Whether the rule has an occurrence on day `day` (days since 1970-01-01).
+pub fn fallsOn(rule: Rule, first: Date, day: i64) bool {
+    var memory: [256]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&memory);
+    var out: std.ArrayList(i64) = .empty;
+    occurrences(fixed.allocator(), rule, first, day, day, &out) catch return false;
+    return out.items.len > 0;
+}
+
 /// Appends to `out` the days (days since 1970-01-01) on which the rule falls,
 /// starting at `first`, that lie in [from, to]. COUNT counts from `first`, so
 /// occurrences before `from` are counted but not listed.

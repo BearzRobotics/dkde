@@ -745,7 +745,7 @@ fn saveEditor() void {
         const secs = civil.daysFromCivil(now.year, @intCast(now.month), @intCast(now.day)) * 86400 + @as(i64, now.hour) * 3600 + @as(i64, now.minute) * 60 + now.second;
         id = events.newId(&idbuf, secs * 1000000 + @as(i64, now.ms) * 1000);
     }
-    const ev: events.Event = .{
+    var ev: events.Event = .{
         .id = id,
         .uid = ed_uid[0..ed_uid_len],
         .title = title,
@@ -760,6 +760,7 @@ fn saveEditor() void {
         .color = @enumFromInt(@min(comboSel(w, ID_COLOR), 9)),
         .remind = remind_minutes[@min(comboSel(w, ID_REMIND), remind_minutes.len - 1)],
     };
+    if (st.list) |*list| if (list.find(id)) |old| events.carryOver(old, &ev);
     events.save(gpa, c, ev) catch {
         _ = MessageBoxW(w, lit("The event could not be saved."), lit("Event"), 0x10);
         return;
@@ -771,7 +772,9 @@ fn saveEditor() void {
 fn deleteEvent(id: []const u8) void {
     const c = &(st.cfg orelse return);
     if (MessageBoxW(st.hwnd, lit("Delete this event?"), lit("Delete"), 0x34) != 6) return; // YES/NO + warning
-    events.remove(gpa, c, id) catch {};
+    if (st.list) |*list| {
+        if (list.find(id)) |gone| events.removeWithChanges(gpa, c, list.items, gone) catch {};
+    }
     reloadEvents();
 }
 
@@ -824,6 +827,12 @@ fn pickFileOf(save: bool, out: *[520]u16, filter: [*:0]const u16, ext: [*:0]cons
     return gpa.dupe(u8, text) catch null;
 }
 
+fn utcStamp(buf: *[20]u8) []const u8 {
+    var now: SYSTEMTIME = undefined;
+    GetSystemTime(&now);
+    return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}{d:0>2}Z", .{ now.year, now.month, now.day, now.hour, now.minute, now.second }) catch "19700101T000000Z";
+}
+
 /// Merges the events of an iCalendar file in: an event with a UID already here
 /// replaces that event, the others are added. Returns how many were read.
 fn importFrom(path: []const u8) !usize {
@@ -834,28 +843,23 @@ fn importFrom(path: []const u8) !usize {
     defer parsed.deinit();
     const a = parsed.arena.allocator();
     for (parsed.events) |*ev| {
-        var idbuf: [32]u8 = undefined;
-        var uid = ev.uid;
-        if (uid.len == 0) {
-            var gen: [96]u8 = undefined;
-            var db: [16]u8 = undefined;
-            uid = try a.dupe(u8, std.fmt.bufPrint(&gen, "{s}-{s}-{d}", .{ ev.title, events.formatDate(&db, ev.date), ev.start }) catch "x");
-            ev.uid = uid;
-        }
-        ev.id = try a.dupe(u8, ics.idForUid(&idbuf, uid));
+        if (ev.uid.len > 0) continue;
+        var gen: [96]u8 = undefined;
+        var db: [16]u8 = undefined;
+        ev.uid = try a.dupe(u8, std.fmt.bufPrint(&gen, "{s}-{s}-{d}", .{ ev.title, events.formatDate(&db, ev.date), ev.start }) catch "x");
     }
+    try ics.assignIds(a, parsed.events);
     try events.saveMany(gpa, c, parsed.events);
     reloadEvents();
     return parsed.events.len;
 }
 
 fn exportTo(path: []const u8) !void {
+    // The calendar looks empty while its file cannot be read.
+    if (st.cfg) |c| if (c.user_malformed) return error.MalformedConfig;
     const list = st.list orelse return;
-    var now: SYSTEMTIME = undefined;
-    GetSystemTime(&now);
     var stamp: [20]u8 = undefined;
-    const s = std.fmt.bufPrint(&stamp, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}{d:0>2}Z", .{ now.year, now.month, now.day, now.hour, now.minute, now.second }) catch "19700101T000000Z";
-    const text = try ics.write(gpa, list.items, s);
+    const text = try ics.write(gpa, list.items, utcStamp(&stamp));
     defer gpa.free(text);
     try fsio.writeFileAtomic(path, text);
 }
@@ -876,15 +880,20 @@ fn syncNow(show: bool) void {
         return;
     };
     defer gpa.free(path);
-    var read: usize = 0;
-    if (fsio.exists(path)) read = importFrom(path) catch 0;
-    exportTo(path) catch {};
-    if (show) {
-        var mb: [96]u8 = undefined;
-        var w16: [96]u16 = undefined;
-        const msg = wide(&w16, std.fmt.bufPrint(&mb, "Synced: {d} events read.", .{read}) catch "Synced.");
-        _ = msg;
+    const c = &(st.cfg orelse return);
+    var stamp: [20]u8 = undefined;
+    const outcome = common.calsync.run(gpa, c, path, &utcToLocal, utcStamp(&stamp));
+    reloadEvents();
+    var mb: [160]u8 = undefined;
+    var w16: [160]u16 = undefined;
+    if (outcome) |done| {
+        if (!show) return;
+        _ = wide(&w16, std.fmt.bufPrint(&mb, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.");
         _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Sync"), 0x40);
+    } else |err| {
+        // Said even when not asked for: the file is now out of date.
+        _ = wide(&w16, common.calsync.describe(err));
+        _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Sync"), 0x10);
     }
 }
 

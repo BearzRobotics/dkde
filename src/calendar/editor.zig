@@ -328,7 +328,7 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
 
     var idbuf: [24]u8 = undefined;
     const id: []const u8 = if (self.id) |existing| existing else events.newId(&idbuf, glib.getRealTime());
-    const ev: events.Event = .{
+    var ev: events.Event = .{
         .id = id,
         .title = std.mem.trim(u8, std.mem.span(self.title.as(gtk.Editable).getText()), " "),
         .location = std.mem.trim(u8, std.mem.span(self.location.as(gtk.Editable).getText()), " "),
@@ -342,6 +342,7 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .color = colors[@min(self.color.getSelected(), colors.len - 1)].value,
         .remind = reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
+    if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
     events.save(a, &self.app.cfg, ev) catch return fail(self, "The event could not be saved.");
     self.app.eventsChanged();
     self.window.destroy();
