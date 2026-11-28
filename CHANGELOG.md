@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Dependencies**
+- **Optional**: `udisks2` (named `udisks` on some distributions). Files uses it to mount removable drives; without it, mounting asks for the administrator password. Drives are listed without it.
 - **Removed**: util-unix and util-core, for now. dkde reads `/etc/passwd` and `/etc/group` with its own small parser. Using a library for account changes is a proposal to discuss later (`docs/roadmap/account-management.md`).
 
 **dkde-files**

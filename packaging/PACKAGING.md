@@ -119,6 +119,9 @@ packages are added). As a safety net, every dkde program compiles the system's s
 remembers the last choice in `/var/cache/dkde-greeter/last-session` (the install step creates the
 folder, owned by the greeter account).
 
+**udisks** (`udisks2` on some distributions; optional): Files mounts removable drives with
+`udisksctl`. Without it, mounting asks for the administrator password. Drives are listed either way.
+
 **Optional** (each feature hides itself or says what is missing): see
 `README.md`, "Recommended software". The commands it looks for are `wpa_cli`
 (wpa_supplicant), `ip`, `bluetoothctl`, `rfkill`, `brightnessctl`, `wpctl` or `pactl`,

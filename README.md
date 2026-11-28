@@ -190,7 +190,7 @@ sudo apt install \
 | Printers | `cups`, `cups-client`, `cups-filters` | Printers page says what to install |
 | Phones and cameras in Files (Android MTP, PTP, iOS) | `gvfs-backends`, `libmtp-common` (udev rules), `gvfs-fuse` for other programs | The Phones and cameras sidebar section is hidden. The phone must be unlocked and set to File transfer |
 | Servers in Files (sftp, ftp, smb) | `gvfs`, `gvfs-backends` (sftp, ftp), `gvfs-smb` or `smbclient` as your distribution splits them | File > Connect to Server says what to install; the Network sidebar section is hidden |
-| Removable drives | `gvfs`, `udisks2` | no automatic drive list |
+| Mounting removable drives (Files) | `udisks2` (optional; some distributions name it `udisks`) | drives are still listed (with `lsblk`); mounting them asks for the administrator password |
 | Date and time | `chrony` (clock sync; use `ntpd`, `chronyd` or `systemd-timesyncd`, whichever your system has) | the clock is only as right as you set it |
 | Images, icons, fonts | `webp-pixbuf-loader`, `librsvg2-common`, `papirus-icon-theme`, `fonts-noto-*` | missing formats and glyphs |
 | Elevated actions, user and group management | `sudo`, `passwd` (provides `useradd`, `usermod`, `userdel`, `chpasswd`, `groupadd`, `groupdel`, `gpasswd`; installed by default on Ubuntu) | the admin-password dialog and the User page cannot work |
