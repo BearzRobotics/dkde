@@ -13,6 +13,9 @@
 //! `log-files`, `glib-debug`), which programs started afterwards read when the environment names none.
 //!
 //! With a log file, stderr itself is sent to it, so a crash trace and GTK's own warnings are kept too.
+//! Every start writes a header there whatever the level (messages of the `startup` scope), saying
+//! which version ran, when, and in what kind of session. A file past `rotate_bytes` is renamed to
+//! `<name>.log.1`, replacing the older one, before it is added to.
 //!
 //! Lines go to stderr (which is lost when the session starts a program, hence
 //! the file) as "HH:MM:SS level(scope) program[pid]: message". GLib and GTK
@@ -30,6 +33,8 @@ extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 extern fn time(t: ?*i64) i64;
+extern fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
+extern fn lseek(fd: c_int, offset: i64, whence: c_int) i64;
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
 extern fn localtime_r(t: *const i64, out: *Tm) ?*Tm;
 extern const program_invocation_short_name: [*:0]const u8;
@@ -116,6 +121,7 @@ fn init() void {
     // With a log file, everything the program prints on stderr goes there too: a crash's stack trace and the
     // toolkit's warnings are what a bug report needs most.
     if (settings.fd >= 0 and dup2(settings.fd, 2) >= 0) settings.redirected = true;
+    if (settings.fd >= 0) writeContext(settings.fd);
 }
 
 fn openLogFile(spec: []const u8) c_int {
@@ -131,8 +137,58 @@ fn openLogFile(spec: []const u8) c_int {
         _ = mkdir(dir, 0o755);
         break :blk std.fmt.bufPrintSentinel(&buf, "{s}/{s}.log", .{ dir, std.mem.span(program_invocation_short_name) }, 0) catch return -1;
     } else std.fmt.bufPrintSentinel(&buf, "{s}", .{spec}, 0) catch return -1;
+    rotate(path, rotate_bytes);
     // O_WRONLY | O_CREAT | O_APPEND
     return open(path, 0o1 | 0o100 | 0o2000, @as(c_uint, 0o644));
+}
+
+/// How large a log may grow before a new one is begun.
+const rotate_bytes = 4 << 20;
+
+/// Renames `path` to `path.1` when it holds more than `limit` bytes.
+fn rotate(path: [:0]const u8, limit: i64) void {
+    const fd = open(path.ptr, 0); // O_RDONLY
+    if (fd < 0) return;
+    const size = lseek(fd, 0, 2);
+    _ = close(fd);
+    if (size <= limit) return;
+    var buf: [520]u8 = undefined;
+    const old = std.fmt.bufPrintSentinel(&buf, "{s}.1", .{path}, 0) catch return;
+    _ = rename(path.ptr, old.ptr);
+}
+
+/// The scope whose messages are always written to a log file, whatever the level.
+const startup_scope = .startup;
+
+fn env(name: [*:0]const u8) []const u8 {
+    return if (getenv(name)) |v| std.mem.span(v) else "-";
+}
+
+/// What a report needs to make sense of the rest of a run: when it was, and
+/// on what. Written to a log file as soon as it is opened.
+fn writeContext(fd: c_int) void {
+    var now_s: i64 = time(null);
+    var tm: Tm = undefined;
+    if (localtime_r(&now_s, &tm) == null) tm = std.mem.zeroes(Tm);
+    var uts: std.c.utsname = undefined;
+    const have_uts = std.c.uname(&uts) == 0;
+    var buf: [1024]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "---- {d}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2} {s}[{d}]: kernel {s}; session {s}, compositor {s}, WAYLAND_DISPLAY={s} DISPLAY={s}; log level {s}\n", .{
+        @as(u32, @intCast(@max(tm.year + 1900, 0))),
+        @as(u32, @intCast(@max(tm.mon + 1, 0))),
+        @as(u32, @intCast(@max(tm.mday, 0))),
+        @as(u32, @intCast(@max(tm.hour, 0))),
+        @as(u32, @intCast(@max(tm.min, 0))),
+        std.mem.span(program_invocation_short_name),
+        getpid(),
+        if (have_uts) std.mem.sliceTo(&uts.release, 0) else "-",
+        env("XDG_SESSION_TYPE"),
+        env("DKDE_SESSION_COMPOSITOR"),
+        env("WAYLAND_DISPLAY"),
+        env("DISPLAY"),
+        @tagName(settings.level),
+    }) catch return;
+    _ = write(fd, line.ptr, line.len);
 }
 
 pub fn logFn(
@@ -142,7 +198,9 @@ pub fn logFn(
     args: anytype,
 ) void {
     if (!read_env) init();
-    if (@backingInt(level) > @backingInt(settings.level)) return;
+    // A log file always says what started; a terminal is not told unless asked.
+    const header = scope == startup_scope and settings.fd >= 0;
+    if (!header and @backingInt(level) > @backingInt(settings.level)) return;
 
     // Local time, as the clock on the desktop shows it.
     const now_s: i64 = time(null);
@@ -182,4 +240,23 @@ test "level names" {
     try std.testing.expectEqual(std.log.Level.debug, levelFromName("debug").?);
     try std.testing.expectEqual(std.log.Level.warn, levelFromName("warning").?);
     try std.testing.expect(levelFromName("loud") == null);
+}
+
+test "a log past its limit is set aside, and a small one is not" {
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dkde-rotate-test-{d}.log", .{getpid()}, 0);
+    var old_buf: [100]u8 = undefined;
+    const old = try std.fmt.bufPrintSentinel(&old_buf, "{s}.1", .{path}, 0);
+    defer _ = std.c.unlink(path.ptr);
+    defer _ = std.c.unlink(old.ptr);
+    const fd = open(path.ptr, 0o1 | 0o100 | 0o1000, @as(c_uint, 0o600));
+    try std.testing.expect(fd >= 0);
+    _ = write(fd, "0123456789", 10);
+    _ = close(fd);
+    rotate(path, 10);
+    try std.testing.expect(std.c.access(path.ptr, 0) == 0);
+    try std.testing.expect(std.c.access(old.ptr, 0) != 0);
+    rotate(path, 9);
+    try std.testing.expect(std.c.access(path.ptr, 0) != 0);
+    try std.testing.expect(std.c.access(old.ptr, 0) == 0);
 }

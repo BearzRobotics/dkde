@@ -198,8 +198,9 @@ pub fn handle(args: std.process.Args, info: Info) void {
     const argv = args.vector;
     switch (classify(argv, info)) {
         .run => {
-            // Starts the program's logging (and its log file, when Settings > For developers asks for one).
-            std.log.scoped(.cli).debug("{s} {s} starting", .{ info.name, build_options.version });
+            // Starts the program's logging (and its log file, when Settings > For developers asks
+            // for one). The `startup` scope is written to a log file at any level.
+            std.log.scoped(.startup).info("{s} {s} starting", .{ info.name, build_options.version });
             sudoDisplay();
             ensureSchemas();
             return;
