@@ -70,6 +70,7 @@ const App = struct {
         const editor = host.addTab() orelse return;
         if (self.file) |path| editor.openPath(path);
         host.window.as(gtk.Window).present();
+        common.runapp.quitAfterEnv(app);
         if (self.device) |dev| editor.openDevice(dev) else editor.autoDetect();
     }
 };

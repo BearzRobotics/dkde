@@ -711,9 +711,11 @@ pub const Panel = struct {
         return self;
     }
 
+    /// Frees the panel's own data. This runs while its tab is being torn
+    /// down, when the widgets are already gone: they must not be touched.
     pub fn destroy(self: *Panel) void {
         if (self.scroll_source != 0) _ = glib.Source.remove(self.scroll_source);
-        self.clear();
+        self.release();
         self.rows.deinit(self.allocator);
         self.expanded.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -728,6 +730,12 @@ pub const Panel = struct {
         self.syncing = true;
         self.list.removeAll();
         self.syncing = false;
+        self.release();
+        self.heading.setText(common.tr("Structure"));
+    }
+
+    /// Lets go of what is shown.
+    fn release(self: *Panel) void {
         self.rows.clearRetainingCapacity();
         self.expanded.clearRetainingCapacity();
         self.scroll_to = null;
@@ -735,7 +743,6 @@ pub const Panel = struct {
         if (self.engine) |e| e.deinit();
         self.result = null;
         self.engine = null;
-        self.heading.setText(common.tr("Structure"));
     }
 
     /// Takes over `engine` and `result`.
