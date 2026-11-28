@@ -192,14 +192,15 @@ var drag: ?Drag = null;
 const log_prefix = "dkde-wm: ";
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print(log_prefix ++ fmt ++ "\n", args);
+    var time_buf: [8]u8 = undefined;
+    std.debug.print("{s} " ++ log_prefix ++ fmt ++ "\n", .{shared.developer.stamp(&time_buf)} ++ args);
 }
 
 /// Only with log level "debug" (Settings > For developers, or DKDE_DEBUG): what the window manager is doing.
 var debug_on = false;
 
 fn debugLog(comptime fmt: []const u8, args: anytype) void {
-    if (debug_on) std.debug.print(log_prefix ++ "debug: " ++ fmt ++ "\n", args);
+    if (debug_on) warn("debug: " ++ fmt, args);
 }
 
 // ---- small helpers --------------------------------------------------------------------------------------------

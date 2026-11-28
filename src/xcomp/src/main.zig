@@ -30,11 +30,12 @@ const gpa = std.heap.c_allocator;
 var debug_on = false;
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print("dkde-xcomp: " ++ fmt ++ "\n", args);
+    var time_buf: [8]u8 = undefined;
+    std.debug.print("{s} dkde-xcomp: " ++ fmt ++ "\n", .{shared.developer.stamp(&time_buf)} ++ args);
 }
 
 fn debugLog(comptime fmt: []const u8, args: anytype) void {
-    if (debug_on) std.debug.print("dkde-xcomp: " ++ fmt ++ "\n", args);
+    if (debug_on) warn(fmt, args);
 }
 
 // ---- state ------------------------------------------------------------------------------------------------
@@ -917,6 +918,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const dev = shared.developer.read_file();
     shared.developer.redirectStderr(dev, "dkde-xcomp");
     debug_on = dev.debug();
+    warn("{s} starting (log level {s})", .{ version, @tagName(dev.level) });
 
     var screen_num: c_int = 0;
     conn = c.xcb_connect(null, &screen_num) orelse fail("cannot connect to the X server", .{});

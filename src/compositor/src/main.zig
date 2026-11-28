@@ -266,6 +266,7 @@ const Output = struct {
 
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Output = @fieldParentPtr("destroy", listener.?);
+        c._wlr_log(c.WLR_INFO, "output %s removed", self.output.name);
         for (server.outputs.items, 0..) |o, i| {
             if (o == self) {
                 _ = server.outputs.orderedRemove(i);
@@ -314,10 +315,13 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         c.wlr_output_state_set_transform(&state, s.transform);
     }
     if (mode != null) c.wlr_output_state_set_mode(&state, mode);
-    if (!c.wlr_output_commit_state(output, &state) and mode != preferred) {
+    var shown = c.wlr_output_commit_state(output, &state);
+    if (!shown and mode != preferred) {
+        c._wlr_log(c.WLR_ERROR, "output %s: the saved mode was refused; trying its preferred one", output.name);
         c.wlr_output_state_set_mode(&state, preferred);
-        _ = c.wlr_output_commit_state(output, &state);
+        shown = c.wlr_output_commit_state(output, &state);
     }
+    c._wlr_log(c.WLR_INFO, "output %s added: %dx%d at %d mHz, scale %.2f%s%s", output.name, output.width, output.height, output.refresh, @as(f64, output.scale), @as([*:0]const u8, if (saved != null) ", settings restored" else ""), @as([*:0]const u8, if (shown) "" else ", COULD NOT BE TURNED ON"));
     c.wlr_output_state_finish(&state);
 
     const out = gpa.create(Output) catch return;
@@ -907,9 +911,11 @@ fn onNewLock(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const lock: *c.wlr_session_lock_v1 = @ptrCast(@alignCast(data));
     // One lock client at a time; but when the last one died without unlocking, another may take over.
     if (server.lock != null) {
+        c._wlr_log(c.WLR_ERROR, "a second screen-lock program was refused");
         c.wlr_session_lock_v1_destroy(lock);
         return;
     }
+    c._wlr_log(c.WLR_INFO, "screen locking");
     const self = gpa.create(Lock) catch {
         c.wlr_session_lock_v1_destroy(lock);
         return;
@@ -983,6 +989,7 @@ fn Lock_onNewSurface(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) 
 
 fn Lock_onUnlock(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     _ = listener;
+    c._wlr_log(c.WLR_INFO, "screen unlocked");
     server.locked = false;
     if (server.lock_tree) |tree| c.wlr_scene_node_destroy(&tree.*.node);
     server.lock_tree = null;
@@ -997,6 +1004,7 @@ fn Lock_onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     unlisten(&self.unlock);
     unlisten(&self.destroy);
     // Destroyed without unlocking: the screen stays locked (the cover stays), and a new lock client may start.
+    if (server.locked) c._wlr_log(c.WLR_ERROR, "the screen-lock program ended without unlocking; the screen stays locked until another one unlocks it");
     server.lock = null;
     gpa.destroy(self);
 }
@@ -3195,6 +3203,7 @@ const Keyboard = struct {
             const vt = keys.consoleOf(syms[i]) orelse continue;
             self.vt_key = event.keycode;
             server.super_pending = false;
+            c._wlr_log(c.WLR_INFO, "switching to console %u", vt);
             if (!c.wlr_session_change_vt(session, vt)) c._wlr_log(c.WLR_ERROR, "cannot switch to console %u", vt);
             return true;
         }
@@ -3517,6 +3526,7 @@ fn addPointer(device: *c.wlr_input_device) void {
 
 fn onNewInput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const device: *c.wlr_input_device = @ptrCast(@alignCast(data));
+    c._wlr_log(c.WLR_INFO, "input device added: %s (type %d)", @as([*c]const u8, device.name), @as(c_int, @intCast(device.type)));
     switch (device.type) {
         c.WLR_INPUT_DEVICE_KEYBOARD => addKeyboard(device, true),
         c.WLR_INPUT_DEVICE_POINTER => {
