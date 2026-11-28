@@ -472,6 +472,7 @@ const Toplevel = struct {
     tree: *c.wlr_scene_tree,
     /// The surface drawn for an X11 window (it exists while the window is associated with a wl_surface).
     x_scene: ?*c.wlr_scene_surface = null,
+    x_scene_destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_associate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_dissociate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_request_configure: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -715,7 +716,15 @@ const Toplevel = struct {
         unlisten(&self.request_resize);
         unlisten(&self.request_maximize);
         unlisten(&self.request_fullscreen);
+        // X11 windows only. wlroots aborts when a window it destroys still has anyone listening.
+        unlisten(&self.x_associate);
+        unlisten(&self.x_dissociate);
+        unlisten(&self.x_request_configure);
         dropHandle(self);
+        // The tree must not go on pointing at the window. An xdg window's tree goes with its xdg_surface,
+        // which a program may keep; an X11 window's tree is ours to destroy.
+        self.tree.*.node.data = null;
+        if (self.xs != null) c.wlr_scene_node_destroy(&self.tree.*.node);
         gpa.destroy(self);
     }
 
@@ -1229,6 +1238,8 @@ fn onXAssociate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const xs = t.xs.?;
     const surface = xs.surface orelse return;
     t.x_scene = c.wlr_scene_surface_create(t.tree, surface);
+    // wlroots removes this node by itself when the wl_surface is destroyed, which can come before dissociate.
+    if (t.x_scene) |scene| listen(&scene.*.buffer.*.node.events.destroy, &t.x_scene_destroy, onXSceneDestroy);
     listen(&surface.*.events.map, &t.map, Toplevel.onMap);
     listen(&surface.*.events.unmap, &t.unmap, Toplevel.onUnmap);
 }
@@ -1238,6 +1249,12 @@ fn onXDissociate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     unlisten(&t.map);
     unlisten(&t.unmap);
     if (t.x_scene) |scene| c.wlr_scene_node_destroy(&scene.*.buffer.*.node);
+    t.x_scene = null;
+}
+
+fn onXSceneDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    const t: *Toplevel = @fieldParentPtr("x_scene_destroy", listener.?);
+    unlisten(&t.x_scene_destroy);
     t.x_scene = null;
 }
 
