@@ -19,6 +19,7 @@ const folder_model = @import("folder.zig");
 const progress = @import("progress.zig");
 const props = @import("props.zig");
 const pure = @import("pure.zig");
+const trashcan = @import("trash.zig");
 const search_mod = @import("search.zig");
 
 const log = std.log.scoped(.files);
@@ -2188,68 +2189,27 @@ pub const FilesWindow = struct {
         }
     }
 
-    /// Restores trashed items to where they came from, using the `.trashinfo`
-    /// files, because browsing `trash:///` would need gvfs.
+    /// Restores trashed items to where they came from (see trash.zig).
     fn restoreSelection(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
+        const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
+        defer self.allocator.free(dir);
         for (files.items) |f| {
-            const base = f.getBasename() orelse continue;
-            defer glib.free(base);
-            const info_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/Trash/info/{s}.trashinfo", .{ std.mem.span(glib.getUserDataDir()), std.mem.span(base) }, 0) catch continue;
-            defer self.allocator.free(info_path);
-
-            var contents: [*]u8 = undefined;
-            var length: usize = 0;
-            if (glib.fileGetContents(info_path, &contents, &length, null) == 0) continue;
-            defer glib.free(contents);
-            const original = (pure.trashOriginalPath(self.allocator, contents[0..length]) catch null) orelse continue;
-            defer self.allocator.free(original);
-            const originalz = self.allocator.dupeSentinel(u8, original, 0) catch continue;
-            defer self.allocator.free(originalz);
-
-            const dest = gio.File.newForPath(originalz);
-            defer dest.as(gobject.Object).unref();
             var err: ?*glib.Error = null;
-            if (f.move(dest, .{}, null, null, null, &err) != 0) {
-                const info_file = gio.File.newForPath(info_path);
-                defer info_file.as(gobject.Object).unref();
-                _ = info_file.delete(null, null);
-            } else {
-                const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
+            trashcan.restore(self.allocator, dir, f, &err) catch |e| {
+                if (e != error.MoveFailed) continue;
+                const message = if (err) |x| x.f_message orelse "unknown error" else "unknown error";
                 common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot restore this item"), std.mem.span(message));
-                if (err) |e| e.free();
-            }
+                if (err) |x| x.free();
+            };
         }
     }
 
     fn emptyTrash(self: *FilesWindow) void {
-        const trash = trashFilesDir(self.allocator) catch return;
-        defer self.allocator.free(trash);
-        const dir = gio.File.newForPath(trash);
-        defer dir.as(gobject.Object).unref();
-        if (dir.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null)) |children| {
-            defer children.as(gobject.Object).unref();
-            while (children.nextFile(null, null)) |child| {
-                defer child.as(gobject.Object).unref();
-                const f = dir.getChild(child.getName());
-                defer f.as(gobject.Object).unref();
-                ops.deleteTree(f);
-            }
-        }
-        const info_dir_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/Trash/info", .{std.mem.span(glib.getUserDataDir())}, 0) catch return;
-        defer self.allocator.free(info_dir_path);
-        const info_dir = gio.File.newForPath(info_dir_path);
-        defer info_dir.as(gobject.Object).unref();
-        if (info_dir.enumerateChildren("standard::name", .{}, null, null)) |children| {
-            defer children.as(gobject.Object).unref();
-            while (children.nextFile(null, null)) |child| {
-                defer child.as(gobject.Object).unref();
-                const f = info_dir.getChild(child.getName());
-                defer f.as(gobject.Object).unref();
-                _ = f.delete(null, null);
-            }
-        }
+        const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
+        defer self.allocator.free(dir);
+        trashcan.empty(self.allocator, dir) catch return;
     }
 
     fn renameSelection(self: *FilesWindow) void {

@@ -95,7 +95,14 @@ pub const Observer = struct {
     progress: *const fn (data: *anyopaque, job: *Job) void,
     /// Called once with the final numbers; the job frees itself right afterwards.
     finished: *const fn (data: *anyopaque, cancelled: bool, final: Status) void,
+    /// Answers "this name is taken" and hears of failures. Null: the person is asked, and shown, in
+    /// dialogs.
+    ask: ?*const fn (data: *anyopaque, name: []const u8) Answer = null,
+    failed: ?*const fn (data: *anyopaque, text: []const u8) void = null,
 };
+
+/// What to do with an item whose destination exists. The numbers are the dialog's buttons.
+pub const Answer = enum(c_int) { skip = 0, keep_both = 1, replace = 2, replace_all = 3, skip_all = 4, cancel = 5, _ };
 
 pub const Phase = enum { counting, working };
 
@@ -493,7 +500,8 @@ pub const Job = struct {
         var buf: [768]u8 = undefined;
         const text = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ if (name) |n| std.mem.span(n) else "?", why }, 0) catch "operation failed";
         log.warn("{s}", .{text});
-        common.dialogs.showError(self.parent, common.tr("Could not finish copying or moving"), text);
+        const told = if (self.observer) |o| o.failed else null;
+        if (told) |tell| tell(self.observer.?.data, text) else common.dialogs.showError(self.parent, common.tr("Could not finish copying or moving"), text);
         self.advance();
     }
 
@@ -509,11 +517,10 @@ pub const Job = struct {
 
     // ---- conflicts -------------------------------------------------------
 
-    const Answer = enum(c_int) { skip = 0, keep_both = 1, replace = 2, replace_all = 3, skip_all = 4, cancel = 5, _ };
-
     fn askConflict(self: *Job, item: Item) void {
         const name = item.dst.getBasename() orelse return self.advance();
         defer glib.free(name);
+        if (self.observer) |o| if (o.ask) |ask| return self.onAnswer(@backingInt(ask(o.data, std.mem.span(name))));
         var buf: [512]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "\"{s}\" already exists here", .{std.mem.span(name)}, 0) catch "File already exists";
         common.dialogs.choose(
@@ -618,6 +625,148 @@ fn readFile(dir: []const u8, name: []const u8) ![]u8 {
     if (glib.fileGetContents(path, &contents, &length, null) == 0) return error.ReadFailed;
     defer glib.free(contents);
     return std.testing.allocator.dupe(u8, contents[0..length]);
+}
+
+/// A job whose questions get `answer`, run to its end.
+const Answered = struct {
+    run: TestRun,
+    answer: Answer,
+    asked: u32 = 0,
+    failures: u32 = 0,
+
+    fn onAsk(data: *anyopaque, _: []const u8) Answer {
+        const run: *TestRun = @ptrCast(@alignCast(data));
+        const self: *Answered = @fieldParentPtr("run", run);
+        self.asked += 1;
+        return self.answer;
+    }
+
+    fn onFailed(data: *anyopaque, _: []const u8) void {
+        const run: *TestRun = @ptrCast(@alignCast(data));
+        const self: *Answered = @fieldParentPtr("run", run);
+        self.failures += 1;
+    }
+
+    fn go(mode: Mode, base: []const u8, sources: []const []const u8, dest: []const u8, answer: Answer) !Answered {
+        var self: Answered = .{ .run = .{ .loop = glib.MainLoop.new(null, 0) }, .answer = answer };
+        defer self.run.loop.unref();
+        var files: [4]*gio.File = undefined;
+        for (sources, 0..) |name, i| files[i] = try fileAt(base, name);
+        defer for (files[0..sources.len]) |f| f.as(gobject.Object).unref();
+        const to = try fileAt(base, dest);
+        defer to.as(gobject.Object).unref();
+        _ = try Job.start(std.testing.allocator, mode, files[0..sources.len], to, null, .{
+            .data = &self.run,
+            .progress = TestRun.progress,
+            .finished = TestRun.finished,
+            .ask = onAsk,
+            .failed = onFailed,
+        });
+        self.run.loop.run();
+        return self;
+    }
+};
+
+/// "from" with a and b, and "to" with older files of the same names.
+fn clash(base: []const u8) !void {
+    try makeFolder(base, "from");
+    try makeFolder(base, "to");
+    try writeFile(base, "from/a", "new a");
+    try writeFile(base, "from/b", "new b");
+    try writeFile(base, "to/a", "old a");
+    try writeFile(base, "to/b", "old b");
+}
+
+fn expectGone(base: []const u8, name: []const u8) !void {
+    const f = try fileAt(base, name);
+    defer f.as(gobject.Object).unref();
+    try std.testing.expect(f.queryExists(null) == 0);
+}
+
+fn scratch() ![*:0]u8 {
+    return glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse error.NoTmp;
+}
+
+fn removeScratch(root: [*:0]u8) void {
+    const f = gio.File.newForPath(root);
+    defer f.as(gobject.Object).unref();
+    deleteTree(f);
+    glib.free(root);
+}
+
+test "an existing file is changed only as the answer says, copying or moving" {
+    const Case = struct { answer: Answer, asked: u32, a: []const u8, b: []const u8, cancelled: bool = false };
+    const cases = [_]Case{
+        .{ .answer = .skip, .asked = 2, .a = "old a", .b = "old b" },
+        .{ .answer = .skip_all, .asked = 1, .a = "old a", .b = "old b" },
+        .{ .answer = .replace, .asked = 2, .a = "new a", .b = "new b" },
+        .{ .answer = .replace_all, .asked = 1, .a = "new a", .b = "new b" },
+        .{ .answer = .keep_both, .asked = 2, .a = "old a", .b = "old b" },
+        .{ .answer = .cancel, .asked = 1, .a = "old a", .b = "old b", .cancelled = true },
+    };
+    for ([_]Mode{ .copy, .move }) |mode| for (cases) |case| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try clash(base);
+        errdefer std.debug.print("{t} {t}\n", .{ mode, case.answer });
+        const r = try Answered.go(mode, base, &.{ "from/a", "from/b" }, "to", case.answer);
+        try std.testing.expectEqual(case.asked, r.asked);
+        try std.testing.expectEqual(@as(u32, 0), r.failures);
+        try std.testing.expectEqual(case.cancelled, r.run.cancelled);
+        try expectContent(base, "to/a", case.a);
+        try expectContent(base, "to/b", case.b);
+        // A source goes only when it was moved: replaced, or kept under another name.
+        const taken = case.answer == .replace or case.answer == .replace_all or case.answer == .keep_both;
+        if (mode == .move and taken) {
+            try expectGone(base, "from/a");
+            try expectGone(base, "from/b");
+        } else {
+            try expectContent(base, "from/a", "new a");
+            try expectContent(base, "from/b", "new b");
+        }
+    };
+}
+
+test "a move that skips a file keeps it, and the folder that holds it" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "from");
+    try makeFolder(base, "from/dir");
+    try makeFolder(base, "to");
+    try makeFolder(base, "to/dir");
+    try writeFile(base, "from/dir/taken", "mine");
+    try writeFile(base, "from/dir/free", "free");
+    try writeFile(base, "to/dir/taken", "theirs");
+    _ = try Answered.go(.move, base, &.{"from/dir"}, "to", .skip);
+    try expectContent(base, "from/dir/taken", "mine");
+    try expectContent(base, "to/dir/taken", "theirs");
+    try expectContent(base, "to/dir/free", "free");
+    try expectGone(base, "from/dir/free");
+}
+
+test "a copy or move that fails leaves the source" {
+    // Root writes anywhere, so there is nothing to see.
+    if (std.os.linux.geteuid() == 0) return error.SkipZigTest;
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try makeFolder(base, "from");
+        try makeFolder(base, "from/dir");
+        try makeFolder(base, "locked");
+        try writeFile(base, "from/a", "a");
+        try writeFile(base, "from/dir/b", "b");
+        const locked = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/locked", .{base}, 0);
+        defer std.testing.allocator.free(locked);
+        _ = std.c.chmod(locked, 0o500);
+        defer _ = std.c.chmod(locked, 0o700);
+        const r = try Answered.go(mode, base, &.{ "from/a", "from/dir" }, "locked", .replace_all);
+        try std.testing.expectEqual(@as(u32, 2), r.failures);
+        try expectContent(base, "from/a", "a");
+        try expectContent(base, "from/dir/b", "b");
+    }
 }
 
 test "copying a directory tree copies every file and keeps the source" {
