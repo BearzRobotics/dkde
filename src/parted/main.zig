@@ -1296,7 +1296,14 @@ const Parted = struct {
         for (self.pending.items) |p| {
             if (self.realDisk(p.disk_path)) |d| devices = devices or !d.image;
         }
-        if (!devices) return self.runPlan();
+        if (!devices) {
+            // The buttons already refuse such a disk; this is the check that does not depend on them.
+            for (self.pending.items) |p| {
+                const d = self.realDisk(p.disk_path) orelse continue;
+                if (model.refuseReason(d)) |why| return self.notApplied(why);
+            }
+            return self.runPlan();
+        }
         // The queue was made from an earlier reading: look again first.
         self.busy = true;
         self.updateButtons();
@@ -1314,24 +1321,18 @@ const Parted = struct {
         for (self.pending.items) |p| {
             const then = self.realDisk(p.disk_path) orelse continue;
             if (then.image) continue;
-            const found: ?model.Disk = for (now) |d| {
-                if (std.mem.eql(u8, d.path, then.path)) break d;
-            } else null;
-            const why: ?[]const u8 = if (found) |d|
-                (if (!model.sameDisk(then, d)) "A disk changed since it was read" else model.refuseReason(d))
-            else
-                "A disk is no longer there";
-            if (why) |text| {
-                self.logText("NOT APPLIED", text);
-                self.updateButtons();
-                // The queue no longer fits what is there: read again, then say why.
-                self.rescan();
-                var buf: [240]u8 = undefined;
-                common.dialogs.choose(self.window.as(gtk.Window), common.tr("Nothing was applied"), std.fmt.bufPrintSentinel(&buf, "{s}. The disks have been read again; check them and queue the changes again.", .{std.mem.trimEnd(u8, text, ".")}, 0) catch "The disks changed.", &.{"Close"}, 0, Parted, onNotApplied, self);
-                return;
-            }
+            if (model.applyRefusal(then, now)) |why| return self.notApplied(why);
         }
         self.runPlan();
+    }
+
+    fn notApplied(self: *Parted, why: []const u8) void {
+        self.logText("NOT APPLIED", why);
+        self.updateButtons();
+        // The queue no longer fits what is there: read again, then say why.
+        self.rescan();
+        var buf: [240]u8 = undefined;
+        common.dialogs.choose(self.window.as(gtk.Window), common.tr("Nothing was applied"), std.fmt.bufPrintSentinel(&buf, "{s} The disks have been read again; check them and queue the changes again.", .{why}, 0) catch "The disks changed.", &.{"Close"}, 0, Parted, onNotApplied, self);
     }
 
     fn onNotApplied(_: *Parted, _: c_int) void {}

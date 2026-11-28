@@ -309,6 +309,45 @@ test "a partition off the MiB marks never gets a filesystem bigger than itself" 
     try std.testing.expectEqual(@as(u64, 3001), resizeEnd(model.mib, 3000, false));
 }
 
+/// Partition 2 is the one the tests act on: a command naming another number or device would show.
+fn twoPartDisk() model.Disk {
+    return .{ .path = "/dev/sdb", .name = "sdb", .model = "", .size = 8 << 30, .sector = 512, .table = "gpt", .removable = false, .readonly = false, .parts = &.{
+        .{ .path = "/dev/sdb1", .number = 1, .start = 2048, .size = 100 << 20, .fstype = "vfat", .label = "efi", .mounts = &.{} },
+        .{ .path = "/dev/sdb2", .number = 2, .start = 206848, .size = 1000 << 20, .fstype = "ext4", .label = "data", .mounts = &.{} },
+    } };
+}
+
+fn expectCommand(a: Allocator, op: Op, want: []const []const u8) !void {
+    const got = (try commands(a, twoPartDisk(), op)).?;
+    try std.testing.expect(got.root);
+    try std.testing.expectEqual(want.len, got.argv.len);
+    for (want, got.argv) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+/// How a script for partition 2 begins.
+const on_part_2 = "set -e; DEV='/dev/sdb2'; udevadm settle 2>/dev/null || true; i=0; while [ ! -b \"$DEV\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; ";
+
+test "every operation becomes exactly its command" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try expectCommand(a, .{ .new_table = .{ .kind = "msdos" } }, &.{ "parted", "-s", "/dev/sdb", "mklabel", "msdos" });
+    try expectCommand(a, .{ .create = .{ .start_mib = 1200, .end_mib = 1300 } }, &.{ "parted", "-s", "-a", "optimal", "/dev/sdb", "mkpart", "primary", "1200MiB", "1300MiB" });
+    try expectCommand(a, .{ .delete = .{ .number = 2 } }, &.{ "parted", "-s", "/dev/sdb", "rm", "2" });
+    try expectCommand(a, .{ .flag = .{ .number = 2, .flag = "esp", .on = true } }, &.{ "parted", "-s", "/dev/sdb", "set", "2", "esp", "on" });
+    try expectCommand(a, .{ .flag = .{ .number = 2, .flag = "boot", .on = false } }, &.{ "parted", "-s", "/dev/sdb", "set", "2", "boot", "off" });
+    try expectCommand(a, .{ .wipe = .{ .number = 2 } }, &.{ "sh", "-c", on_part_2 ++ "wipefs -a \"$DEV\"" });
+    try expectCommand(a, .{ .format = .{ .number = 2, .fs = fs.byId("ext4").?, .label = "it's new" } }, &.{ "sh", "-c", on_part_2 ++ "'mkfs.ext4' '-q' '-F' '-L' 'it'\\''s new' \"$DEV\"" });
+    try expectCommand(a, .{ .label = .{ .number = 2, .label = "x y" } }, &.{ "sh", "-c", on_part_2 ++ "e2label \"$DEV\" 'x y'" });
+    // Partition 2 starts at 101 MiB. Shrinking: the filesystem first, then the partition.
+    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 601 } }, &.{ "sh", "-c", "set -e; DEV='/dev/sdb2'; e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\" 500M; echo Yes | parted ---pretend-input-tty '/dev/sdb' resizepart 2 601MiB" });
+    // Growing: the partition first, then the filesystem.
+    try expectCommand(a, .{ .resize = .{ .number = 2, .new_end_mib = 2101 } }, &.{ "sh", "-c", "set -e; parted -s '/dev/sdb' resizepart 2 2101MiB; DEV='/dev/sdb2'; e2fsck -f -y \"$DEV\" && resize2fs \"$DEV\"" });
+
+    const both = try master(a, &.{ (try commands(a, twoPartDisk(), .{ .delete = .{ .number = 2 } })).?, (try commands(a, twoPartDisk(), .{ .new_table = .{ .kind = "gpt" } })).? });
+    try std.testing.expectEqualStrings("set -e; 'parted' '-s' '/dev/sdb' 'rm' '2'; 'parted' '-s' '/dev/sdb' 'mklabel' 'gpt'", both[2]);
+}
+
 test "the master script runs everything once and stops on failure" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -349,6 +349,17 @@ pub fn refuseReason(d: Disk) ?[]const u8 {
     return null;
 }
 
+/// Why changes queued for the device `then` must not be applied, now that the disks have been read again
+/// as `now`; null if they still may.
+pub fn applyRefusal(then: Disk, now: []const Disk) ?[]const u8 {
+    for (now) |d| {
+        if (!std.mem.eql(u8, d.path, then.path)) continue;
+        if (!sameDisk(then, d)) return "A disk changed since it was read.";
+        return refuseReason(d);
+    }
+    return "A disk is no longer there.";
+}
+
 /// Free stretches of at least 1 MiB, aligned to 1 MiB, in sector order.
 pub fn freeSpace(arena: Allocator, d: Disk) Allocator.Error![]const Gap {
     // A filesystem on the bare disk leaves nothing to partition.
@@ -634,3 +645,72 @@ test "missing core tools are named with the packages to install" {
     // util-linux is named once although two of its programs are missing.
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, all[std.mem.indexOf(u8, all, "Install:").?..], "util-linux"));
 }
+
+fn guardDisk(parts: []const Part) Disk {
+    return .{ .path = "/dev/sdz", .name = "sdz", .model = "M", .size = 1000, .sector = 512, .table = "gpt", .removable = false, .readonly = false, .parts = parts, .serial = "S1", .ptuuid = "P1" };
+}
+
+fn guardPart(mounts: []const []const u8, held: bool) Part {
+    return .{ .path = "/dev/sdz1", .number = 1, .start = 2048, .size = 100, .fstype = "ext4", .label = "", .mounts = mounts, .held = held };
+}
+
+test "every reason to refuse a disk" {
+    const expect = std.testing.expectEqualStrings;
+    const free = [_]Part{guardPart(&.{}, false)};
+    try std.testing.expect(refuseReason(guardDisk(&free)) == null);
+
+    var readonly = guardDisk(&free);
+    readonly.readonly = true;
+    try expect("This disk is read-only.", refuseReason(readonly).?);
+
+    const system = "This disk holds your running system, so it cannot be changed here.";
+    for ([_][]const u8{ "/", "/boot", "/boot/efi", "/usr", "/var", "/home", "[SWAP]" }) |at| {
+        const mounted = [_]Part{guardPart(&.{at}, false)};
+        try expect(system, refuseReason(guardDisk(&mounted)).?);
+        try std.testing.expect(isSystemDisk(guardDisk(&mounted)));
+        // Written straight onto the disk, with no partition.
+        var whole = guardDisk(&free);
+        whole.mounts = &.{at};
+        try expect(system, refuseReason(whole).?);
+    }
+
+    const elsewhere = [_]Part{guardPart(&.{"/media/stick"}, false)};
+    try std.testing.expect(!isSystemDisk(guardDisk(&elsewhere)));
+    try expect("A partition of this disk is mounted. Unmount it first.", refuseReason(guardDisk(&elsewhere)).?);
+    var whole = guardDisk(&free);
+    whole.mounts = &.{"/srv"};
+    try expect("A partition of this disk is mounted. Unmount it first.", refuseReason(whole).?);
+
+    const in_use = "This disk is in use by encryption, LVM, RAID or a storage pool. Close that first.";
+    const held = [_]Part{guardPart(&.{}, true)};
+    try expect(in_use, refuseReason(guardDisk(&held)).?);
+    var held_whole = guardDisk(&free);
+    held_whole.held = true;
+    try expect(in_use, refuseReason(held_whole).?);
+}
+
+test "a queue is applied only to the same disk, still free" {
+    const expect = std.testing.expectEqualStrings;
+    const free = [_]Part{guardPart(&.{}, false)};
+    const then = guardDisk(&free);
+    try std.testing.expect(applyRefusal(then, &.{then}) == null);
+    try expect("A disk is no longer there.", applyRefusal(then, &.{}).?);
+
+    var other_drive = then;
+    other_drive.serial = "S2";
+    var other_table = then;
+    other_table.ptuuid = "P2";
+    var other_size = then;
+    other_size.size += 1;
+    const moved = [_]Part{.{ .path = "/dev/sdz1", .number = 1, .start = 4096, .size = 100, .fstype = "ext4", .label = "", .mounts = &.{} }};
+    var other_layout = then;
+    other_layout.parts = &moved;
+    for ([_]Disk{ other_drive, other_table, other_size, other_layout }) |now| try expect("A disk changed since it was read.", applyRefusal(then, &.{now}).?);
+
+    const mounted = [_]Part{guardPart(&.{"/media/x"}, false)};
+    try expect("A partition of this disk is mounted. Unmount it first.", applyRefusal(then, &.{guardDisk(&mounted)}).?);
+    var turned_readonly = then;
+    turned_readonly.readonly = true;
+    try expect("This disk is read-only.", applyRefusal(then, &.{turned_readonly}).?);
+}
+
