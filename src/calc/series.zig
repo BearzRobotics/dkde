@@ -27,8 +27,51 @@ fn zero(a: std.mem.Allocator) Error!Number {
     return num.fromInt(a, 0);
 }
 
+/// The most parts of derivatives one expansion works through. Reaching it takes some tens of megabytes;
+/// without a bound an ordinary quotient could take all the memory of the machine.
+const derivative_budget: u32 = 120_000;
+
+/// The value of a derivative at x = center. Its parts are shared many times over, so each is worked out
+/// once: from the values of what it is made of, put to the evaluator as numbers.
+const AtPoint = struct {
+    ev: *eval.Eval,
+    memo: *calculus.Memo,
+    x: []const u8,
+    center: Number,
+    values: std.AutoHashMapUnmanaged(*const Node, Number) = .empty,
+
+    fn value(self: *AtPoint, n: *const Node) Error!Number {
+        if (self.values.get(n)) |v| return v;
+        const a = self.ev.a;
+        const v: Number = switch (n.*) {
+            .number => |v| v,
+            .name => |nm| if (std.mem.eql(u8, nm.text, self.x)) self.center else try self.ev.eval(n, null),
+            .unary => |u| try self.ev.eval(&Node{ .unary = .{ .op = u.op, .arg = try self.constant(u.arg) } }, null),
+            .binary => |b| try self.ev.eval(&Node{ .binary = .{ .op = b.op, .l = try self.constant(b.l), .r = try self.constant(b.r) } }, null),
+            .call => |c| blk: {
+                // These work out their own arguments, some of them many times over.
+                for ([_][]const u8{ "if", "diff", "derivative", "integral", "integrate", "limit", "sum", "prod" }) |lazy| {
+                    if (std.ascii.eqlIgnoreCase(c.name, lazy)) {
+                        const point = try calculus.mk(a, .{ .number = self.center });
+                        break :blk try self.ev.eval(try calculus.substitute(a, n, self.x, point), null);
+                    }
+                }
+                const args = try a.alloc(*Node, c.args.len);
+                for (c.args, 0..) |arg, i| args[i] = try self.constant(arg);
+                break :blk try self.ev.eval(&Node{ .call = .{ .name = c.name, .args = args, .pos = c.pos } }, null);
+            },
+        };
+        try self.values.put(a, n, v);
+        return v;
+    }
+
+    fn constant(self: *AtPoint, n: *const Node) Error!*Node {
+        return calculus.mk(self.ev.a, .{ .number = try self.value(n) });
+    }
+};
+
 /// The series of f about x = at, known up to order `top` (relative to the point).
-fn leaf(ev: *eval.Eval, f: *const Node, x: []const u8, center: Number, count: usize) Error!Series {
+fn leaf(ev: *eval.Eval, f: *const Node, x: []const u8, center: Number, count: usize, budget: *u32) Error!Series {
     const a = ev.a;
     // A polynomial is shifted to the point exactly (its high derivatives are zero, not worth evaluating).
     const actx: algebra.Ctx = .{ .a = a, .session = ev.session };
@@ -53,17 +96,17 @@ fn leaf(ev: *eval.Eval, f: *const Node, x: []const u8, center: Number, count: us
             return .{ .lo = 0, .c = coefs, .top = @intCast(count) };
         }
     }
-    const point = try calculus.mk(a, .{ .number = center });
+    var memo: calculus.Memo = .{ .a = a, .budget = budget };
+    var at_point: AtPoint = .{ .ev = ev, .memo = &memo, .x = x, .center = center };
     var coefs = try a.alloc(Number, count);
     var d: *const Node = f;
     var fact = try num.fromInt(a, 1);
     for (0..count) |k| {
         if (k > 0) {
-            d = try calculus.derivative(a, ev, d, x);
+            d = try calculus.differentiate(a, ev, d, x, &memo);
             fact = try num.mul(a, fact, try num.fromInt(a, @as(i64, @intCast(k))));
         }
-        const at_point = try calculus.substitute(a, d, x, point);
-        const v = ev.eval(at_point, null) catch return error.Domain;
+        const v = at_point.value(d) catch |e| return if (e == error.OutOfMemory) e else error.Domain;
         coefs[k] = try num.div(a, v, fact);
     }
     return .{ .lo = 0, .c = coefs, .top = @intCast(count) };
@@ -135,36 +178,45 @@ fn div(a: std.mem.Allocator, x_in: Series, y_in: Series) Error!Series {
 /// The series of the expression: sums, differences, products and quotients are combined,
 /// everything else is expanded from its derivatives.
 pub fn of(ev: *eval.Eval, f: *const Node, x: []const u8, point: Number, count: usize) Error!Series {
+    var budget = derivative_budget;
+    return expansion(ev, f, x, point, count, &budget);
+}
+
+fn expansion(ev: *eval.Eval, f: *const Node, x: []const u8, point: Number, count: usize, budget: *u32) Error!Series {
     const a = ev.a;
     switch (f.*) {
         .binary => |b| switch (b.op) {
             .add, .sub => {
-                const l = try of(ev, b.l, x, point, count);
-                const r = try of(ev, b.r, x, point, count);
+                const l = try expansion(ev, b.l, x, point, count, budget);
+                const r = try expansion(ev, b.r, x, point, count, budget);
                 return add(a, l, r, if (b.op == .add) 1 else -1);
             },
             .mul => {
-                const l = try of(ev, b.l, x, point, count);
-                const r = try of(ev, b.r, x, point, count);
+                const l = try expansion(ev, b.l, x, point, count, budget);
+                const r = try expansion(ev, b.r, x, point, count, budget);
                 return mul(a, l, r);
             },
             .div => {
-                const l = try of(ev, b.l, x, point, count + 4);
-                const r = try of(ev, b.r, x, point, count + 4);
+                // Extra terms for the leading ones a division cancels; nested divisions do not add up without end.
+                const more = @min(count + 4, @max(count, 14));
+                const l = try expansion(ev, b.l, x, point, more, budget);
+                const r = try expansion(ev, b.r, x, point, more, budget);
                 return div(a, l, r);
             },
             else => {},
         },
         else => {},
     }
-    return leaf(ev, f, x, point, count);
+    return leaf(ev, f, x, point, count, budget);
 }
 
 pub const Limit = union(enum) { finite: Number, infinite, undefined };
 
 /// The exact limit as x → at (a number): from the lowest power of the series.
 pub fn limit(ev: *eval.Eval, f: *const Node, x: []const u8, point: Number) Error!?Number {
-    const s = trim(ev.a, of(ev, f, x, point, 6) catch return null) catch return null;
+    // No series (too costly, or there is none) leaves the limit to be found numerically.
+    const found = of(ev, f, x, point, 6) catch |e| return if (e == error.OutOfMemory) e else null;
+    const s = trim(ev.a, found) catch return null;
     if (s.c.len == 0) return try zero(ev.a); // zero to the order known
     if (s.lo > 0) return try zero(ev.a);
     if (s.lo == 0) return s.c[0];
@@ -223,7 +275,10 @@ pub fn text(a: std.mem.Allocator, s: Series, var_name: []const u8) Error![]const
 /// taylor(f, x, a, n): the terms up to x^n about x = a, as text.
 pub fn taylorText(ev: *eval.Eval, f: *const Node, x: []const u8, point: Number, n: usize) Error!?[]const u8 {
     const a = ev.a;
-    var s = of(ev, f, x, point, n + 1) catch return null;
+    var s = of(ev, f, x, point, n + 1) catch |e| switch (e) {
+        error.OutOfMemory, error.TooLarge => return e,
+        else => return null,
+    };
     if (s.top > @as(i32, @intCast(n)) + 1) {
         s.top = @intCast(n + 1);
         const keep: usize = @intCast(@max(0, s.top - s.lo));
@@ -264,6 +319,50 @@ test "taylor series" {
     try run("x − x³/6 + O(x⁴)", "taylor(sin(x), x, 0, 3)");
     try run("1 − x²/2 + x⁴/24 + O(x⁵)", "taylor(cos(x), x, 0, 4)");
     try run("1 − x + x² − x³ + O(x⁴)", "taylor(1/(1+x), x, 0, 3)");
+}
+
+/// `run` that also holds the memory used to a bound.
+fn runWithin(megabytes: usize, want: []const u8, source: []const u8, mode: eval.Mode) !void {
+    const memory = try std.testing.allocator.alloc(u8, megabytes << 20);
+    defer std.testing.allocator.free(memory);
+    var fixed = std.heap.FixedBufferAllocator.init(memory);
+    var arena = std.heap.ArenaAllocator.init(fixed.allocator());
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: eval.Problem = .{};
+    const o = eval.run(arena.allocator(), &session, source, mode, &problem) catch |e| {
+        if (e != error.TooLarge) std.debug.print("for {s}\n", .{source});
+        return e;
+    };
+    const got = switch (o) {
+        .simplified => |s| s,
+        .value => |v| try num.format(arena.allocator(), v, .{ .decimals = 8 }),
+        else => "?",
+    };
+    std.testing.expectEqualStrings(want, got) catch |e| {
+        std.debug.print("for {s}\n", .{source});
+        return e;
+    };
+}
+
+test "quotients and high orders stay within memory" {
+    const radians: eval.Mode = .{ .angle = .radians };
+    const limits = [_][2][]const u8{
+        .{ "1", "limit(tan(x)/x, x, 0)" },
+        .{ "1", "limit(x/tan(x), x, 0)" },
+        .{ "1", "limit(tan(x)/sin(x), x, 0)" },
+        .{ "2", "limit(tan(2x)/x, x, 0)" },
+        .{ "1", "limit(tanh(x)/x, x, 0)" },
+        .{ "1", "limit(sin(x)/cos(x)/x, x, 0)" },
+        .{ "0.33333333", "limit((tan(x) - x)/x^3, x, 0)" },
+        .{ "-0.5", "limit(ln(cos(x))/x^2, x, 0)" },
+        .{ "0.25", "limit((sqrt(x + 4) - 2)/x, x, 0)" },
+    };
+    for (limits) |case| try runWithin(256, case[0], case[1], radians);
+    try runWithin(256, "0.01745329", "limit(tan(x)/x, x, 0)", .{ .angle = .degrees });
+    try runWithin(256, "x + x³/3 + 2x⁵/15 + 17x⁷/315 + 62x⁹/2835 + O(x¹⁰)", "taylor(tan(x), x, 0, 9)", radians);
+    // Past the bound the answer is that it is too much, not that there is none.
+    try std.testing.expectError(error.TooLarge, runWithin(512, "", "taylor(tan(x), x, 0, 20)", radians));
 }
 
 test "exact limits" {

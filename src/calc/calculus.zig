@@ -70,46 +70,117 @@ pub fn substitute(a: std.mem.Allocator, n: *const Node, x: []const u8, value: *N
     };
 }
 
+/// What lets a high derivative be taken without running out of memory. A derivative shares subtrees with
+/// what it came from, and again with every further one: walked as a tree it grows exponentially with the
+/// order. With a memo each shared part is worked once, terms that are plainly 0 or factors that are
+/// plainly 1 are left out, and the work is bounded.
+pub const Memo = struct {
+    a: std.mem.Allocator,
+    derivatives: std.AutoHashMapUnmanaged(*const Node, *Node) = .empty,
+    depends: std.AutoHashMapUnmanaged(*const Node, bool) = .empty,
+    /// Parts that may still be differentiated.
+    budget: *u32,
+
+    /// `uses`, remembered per part.
+    pub fn uses(self: *Memo, n: *const Node, x: []const u8) Error!bool {
+        if (self.depends.get(n)) |known| return known;
+        const found = switch (n.*) {
+            .number => false,
+            .name => |nm| std.mem.eql(u8, nm.text, x),
+            .unary => |u| try self.uses(u.arg, x),
+            .binary => |b| try self.uses(b.l, x) or try self.uses(b.r, x),
+            .call => |c| for (c.args) |arg| {
+                if (try self.uses(arg, x)) break true;
+            } else false,
+        };
+        try self.depends.put(self.a, n, found);
+        return found;
+    }
+};
+
+fn isNumber(n: *const Node, comptime which: enum { zero, one }, a: std.mem.Allocator) Error!bool {
+    if (n.* != .number) return false;
+    return switch (which) {
+        .zero => n.number.isZero(),
+        .one => n.number.isExact() and (try num.sub(a, n.number, try num.fromInt(a, 1))).isZero(),
+    };
+}
+
+/// `bin`, leaving out what a memoised derivative need not carry.
+fn join(memo: ?*Memo, a: std.mem.Allocator, op: eval.Op, l: *Node, r: *Node) Error!*Node {
+    if (memo != null) switch (op) {
+        .mul => {
+            if (try isNumber(l, .zero, a)) return l;
+            if (try isNumber(r, .zero, a)) return r;
+            if (try isNumber(l, .one, a)) return r;
+            if (try isNumber(r, .one, a)) return l;
+        },
+        .add => {
+            if (try isNumber(l, .zero, a)) return r;
+            if (try isNumber(r, .zero, a)) return l;
+        },
+        .sub => if (try isNumber(r, .zero, a)) return l,
+        .div => if (try isNumber(l, .zero, a)) return l,
+        else => {},
+    };
+    return bin(a, op, l, r);
+}
+
 /// The derivative of `n` by `x`, as a tree (not tidied).
 pub fn derivative(a: std.mem.Allocator, ev: *eval.Eval, n: *const Node, x: []const u8) Error!*Node {
-    if (!uses(n, x)) return int(a, 0);
+    return differentiate(a, ev, n, x, null);
+}
+
+/// `derivative` for repeated use: see `Memo`. The result is meant to be evaluated part by part.
+pub fn differentiate(a: std.mem.Allocator, ev: *eval.Eval, n: *const Node, x: []const u8, memo: ?*Memo) Error!*Node {
+    const m = memo orelse return differentiateOne(a, ev, n, x, null);
+    if (m.derivatives.get(n)) |done| return done;
+    if (m.budget.* == 0) return error.TooLarge;
+    m.budget.* -= 1;
+    const result = try differentiateOne(a, ev, n, x, m);
+    try m.derivatives.put(m.a, n, result);
+    return result;
+}
+
+fn differentiateOne(a: std.mem.Allocator, ev: *eval.Eval, n: *const Node, x: []const u8, memo: ?*Memo) Error!*Node {
+    if (!(if (memo) |m| try m.uses(n, x) else uses(n, x))) return int(a, 0);
     switch (n.*) {
         .number => return int(a, 0),
         .name => return int(a, 1),
         .unary => |u| switch (u.op) {
-            .neg => return neg(a, try derivative(a, ev, u.arg, x)),
-            .pct => return bin(a, .div, try derivative(a, ev, u.arg, x), try int(a, 100)),
+            .neg => return neg(a, try differentiate(a, ev, u.arg, x, memo)),
+            .pct => return join(memo, a, .div, try differentiate(a, ev, u.arg, x, memo), try int(a, 100)),
             else => return error.Domain,
         },
         .binary => |b| {
-            const du = try derivative(a, ev, b.l, x);
-            const dv = try derivative(a, ev, b.r, x);
+            const du = try differentiate(a, ev, b.l, x, memo);
+            const dv = try differentiate(a, ev, b.r, x, memo);
             switch (b.op) {
-                .add => return bin(a, .add, du, dv),
-                .sub => return bin(a, .sub, du, dv),
+                .add => return join(memo, a, .add, du, dv),
+                .sub => return join(memo, a, .sub, du, dv),
                 // (uv)' = u'v + uv'
-                .mul => return bin(a, .add, try bin(a, .mul, du, b.r), try bin(a, .mul, b.l, dv)),
+                .mul => return join(memo, a, .add, try join(memo, a, .mul, du, b.r), try join(memo, a, .mul, b.l, dv)),
                 // (u/v)' = (u'v − uv') / v²
-                .div => return bin(a, .div, try bin(a, .sub, try bin(a, .mul, du, b.r), try bin(a, .mul, b.l, dv)), try bin(a, .pow, b.r, try int(a, 2))),
+                .div => return join(memo, a, .div, try join(memo, a, .sub, try join(memo, a, .mul, du, b.r), try join(memo, a, .mul, b.l, dv)), try join(memo, a, .pow, b.r, try int(a, 2))),
                 .pow => {
-                    if (!uses(b.r, x)) {
+                    if (!(if (memo) |m| try m.uses(b.r, x) else uses(b.r, x))) {
                         // (u^n)' = n·u^(n−1)·u'
-                        return bin(a, .mul, try bin(a, .mul, b.r, try bin(a, .pow, b.l, try bin(a, .sub, b.r, try int(a, 1)))), du);
+                        return join(memo, a, .mul, try join(memo, a, .mul, b.r, try join(memo, a, .pow, b.l, try join(memo, a, .sub, b.r, try int(a, 1)))), du);
                     }
-                    if (!uses(b.l, x)) {
+                    if (!(if (memo) |m| try m.uses(b.l, x) else uses(b.l, x))) {
                         // (c^v)' = c^v·ln(c)·v'
-                        return bin(a, .mul, try bin(a, .mul, @constCast(n), try call1(a, "ln", b.l)), dv);
+                        return join(memo, a, .mul, try join(memo, a, .mul, @constCast(n), try call1(a, "ln", b.l)), dv);
                     }
                     // (u^v)' = u^v·(v'·ln(u) + v·u'/u)
-                    const inner = try bin(a, .add, try bin(a, .mul, dv, try call1(a, "ln", b.l)), try bin(a, .div, try bin(a, .mul, b.r, du), b.l));
-                    return bin(a, .mul, @constCast(n), inner);
+                    const inner = try join(memo, a, .add, try join(memo, a, .mul, dv, try call1(a, "ln", b.l)), try join(memo, a, .div, try join(memo, a, .mul, b.r, du), b.l));
+                    return join(memo, a, .mul, @constCast(n), inner);
                 },
-                .add_pct => return bin(a, .add, du, try bin(a, .div, try bin(a, .add, try bin(a, .mul, du, b.r), try bin(a, .mul, b.l, dv)), try int(a, 100))),
-                .sub_pct => return bin(a, .sub, du, try bin(a, .div, try bin(a, .add, try bin(a, .mul, du, b.r), try bin(a, .mul, b.l, dv)), try int(a, 100))),
+                .add_pct => return join(memo, a, .add, du, try join(memo, a, .div, try join(memo, a, .add, try join(memo, a, .mul, du, b.r), try join(memo, a, .mul, b.l, dv)), try int(a, 100))),
+                .sub_pct => return join(memo, a, .sub, du, try join(memo, a, .div, try join(memo, a, .add, try join(memo, a, .mul, du, b.r), try join(memo, a, .mul, b.l, dv)), try int(a, 100))),
                 else => return error.Domain,
             }
         },
-        .call => |c| return callDerivative(a, ev, c.name, c.args, x),
+        .call => |c| return callDerivative(a, ev, c.name, c.args, x, memo),
     }
 }
 
@@ -122,18 +193,18 @@ fn angleFactor(a: std.mem.Allocator, ev: *eval.Eval) Error!?*Node {
     };
 }
 
-fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: []const *Node, x: []const u8) Error!*Node {
+fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: []const *Node, x: []const u8, memo: ?*Memo) Error!*Node {
     // A function of one's own: its body with the arguments put in.
     if (ev.session.funcs.get(name)) |f| {
         if (f.params.len != args.len) return error.WrongArguments;
         var p: eval.Problem = .{};
         var body = try eval.parseExpr(a, f.body, ev.mode, &p);
         for (f.params, args) |param, arg| body = try substitute(a, body, param, arg);
-        return derivative(a, ev, body, x);
+        return differentiate(a, ev, body, x, memo);
     }
     if (args.len != 1) return error.Domain;
     const u = args[0];
-    const du = try derivative(a, ev, u, x);
+    const du = try differentiate(a, ev, u, x, memo);
     const eql = std.mem.eql;
     const f = name;
     // Chain rule: f(u)' = f'(u)·u'.
@@ -169,7 +240,7 @@ fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: 
         if (eql(u8, f, "abs")) break :blk try call1(a, "sign", u);
         return error.Domain;
     };
-    return bin(a, .mul, outer, du);
+    return join(memo, a, .mul, outer, du);
 }
 
 /// Replaces diff(f, x) with the derivative's tree, and diff(f, x, a) with
