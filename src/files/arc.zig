@@ -4,8 +4,10 @@
 //! can never take the file manager down. libarchive's C interface is declared
 //! by hand below (only what is used), and the library is linked by the build.
 //!
-//! Unpacking refuses what libarchive's secure flags refuse: names with `..`,
-//! absolute names and symlinks that lead out of the destination. It also stops
+//! Unpacking refuses what libarchive's secure flags refuse (names with `..`,
+//! absolute names, writing through a symlink), then removes every link that
+//! leads out of the destination. Setuid, setgid and sticky bits and write
+//! access for others are not kept. What is left out is reported. It also stops
 //! at a size and an entry limit, against archives made to fill the disk.
 
 const std = @import("std");
@@ -22,7 +24,19 @@ const warn = -20;
 
 extern fn archive_read_new() ?*Archive;
 extern fn archive_read_support_filter_all(*Archive) c_int;
-extern fn archive_read_support_format_all(*Archive) c_int;
+extern fn archive_read_support_format_7zip(*Archive) c_int;
+extern fn archive_read_support_format_ar(*Archive) c_int;
+extern fn archive_read_support_format_cpio(*Archive) c_int;
+extern fn archive_read_support_format_empty(*Archive) c_int;
+extern fn archive_read_support_format_gnutar(*Archive) c_int;
+extern fn archive_read_support_format_iso9660(*Archive) c_int;
+extern fn archive_read_support_format_rar(*Archive) c_int;
+extern fn archive_read_support_format_rar5(*Archive) c_int;
+extern fn archive_read_support_format_tar(*Archive) c_int;
+extern fn archive_read_support_format_zip(*Archive) c_int;
+extern fn archive_errno(*Archive) c_int;
+extern fn archive_entry_perm(*Entry) c_uint;
+extern fn archive_entry_set_perm(*Entry, c_uint) void;
 extern fn archive_read_open_filename(*Archive, [*:0]const u8, usize) c_int;
 extern fn archive_read_next_header(*Archive, *?*Entry) c_int;
 extern fn archive_read_next_header2(*Archive, *Entry) c_int;
@@ -63,8 +77,50 @@ const extract_flags: c_int = 0x0002 | 0x0004 | 0x0100 | 0x0200 | 0x10000;
 const ae_ifmt = 0o170000;
 const ae_ifreg = 0o100000;
 
-pub const max_bytes: u64 = 16 * 1024 * 1024 * 1024;
-pub const max_entries: u64 = 1_000_000;
+/// What an unpack may come to at most.
+pub const Limits = struct {
+    bytes: u64 = 16 * 1024 * 1024 * 1024,
+    entries: u64 = 1_000_000,
+};
+
+/// What an unpack left out. The first few are named.
+pub const Report = struct {
+    skipped: u64 = 0,
+    buffer: [1200]u8 = undefined,
+    len: usize = 0,
+
+    const named = 8;
+
+    fn add(self: *Report, name: []const u8, why: []const u8) void {
+        self.skipped += 1;
+        if (self.skipped > named) return;
+        var shown: [100]u8 = undefined;
+        const n = @min(name.len, shown.len);
+        // Names come from the archive: only plain characters are shown as they are.
+        const plain = std.unicode.utf8ValidateSlice(name[0..n]);
+        for (name[0..n], 0..) |c, i| shown[i] = if (c < 0x20 or c == 0x7f or (!plain and c >= 0x80)) '?' else c;
+        const line = std.fmt.bufPrint(self.buffer[self.len..], "\n\u{2022} {s}: {s}", .{ shown[0..n], why[0..@min(why.len, 80)] }) catch return;
+        self.len += line.len;
+    }
+
+    /// A sentence and the names, for a person; null when nothing was left out. Written into `out`.
+    pub fn message(self: *const Report, out: []u8) ?[]const u8 {
+        if (self.skipped == 0) return null;
+        return std.fmt.bufPrint(out, "Unpacked, but {d} {s} left out:{s}{s}", .{ self.skipped, if (self.skipped == 1) "item was" else "items were", self.buffer[0..self.len], if (self.skipped > named) "\n\u{2026}" else "" }) catch "Unpacked, but some items were left out.";
+    }
+};
+
+/// The errors that mean the disk, not the one entry: going on would only lose more.
+fn diskFailed(a: *Archive) bool {
+    const E = std.os.linux.E;
+    const n = archive_errno(a);
+    for ([_]E{ .NOSPC, .DQUOT, .ROFS, .IO, .NOMEM }) |bad| if (n == @intFromEnum(bad)) return true;
+    return false;
+}
+
+fn reasonFrom(a: *Archive) []const u8 {
+    return if (archive_error_string(a)) |text| std.mem.span(text) else "could not be written";
+}
 
 pub const Error = error{
     OpenFailed,
@@ -98,7 +154,11 @@ fn passwordMessage(a: *Archive) bool {
 /// Unpacks `archive_path` into `dest` (created). It is built in a new folder of
 /// its own beside `dest` and then renamed, so a failed unpack leaves nothing
 /// behind, and nothing that was already there is touched.
-pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []const u8) !void {
+pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []const u8) !Report {
+    return extractWithin(gpa, archive_arg, dest_arg, .{});
+}
+
+pub fn extractWithin(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []const u8, limits: Limits) !Report {
     // The unpack runs inside the destination, so every path must be absolute first.
     const archive_path = try absolute(gpa, archive_arg);
     defer gpa.free(archive_path);
@@ -119,7 +179,14 @@ pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []c
     const reader = archive_read_new() orelse return error.OutOfMemory;
     defer _ = archive_read_free(reader);
     _ = archive_read_support_filter_all(reader);
-    _ = archive_read_support_format_all(reader);
+    // The formats of archive.zig's list, and no others: libarchive also reads text descriptions of
+    // files (mtree) that can name anything on the disk.
+    for ([_]*const fn (*Archive) callconv(.c) c_int{
+        archive_read_support_format_zip,     archive_read_support_format_tar,   archive_read_support_format_gnutar,
+        archive_read_support_format_7zip,    archive_read_support_format_rar,   archive_read_support_format_rar5,
+        archive_read_support_format_iso9660, archive_read_support_format_cpio,  archive_read_support_format_ar,
+        archive_read_support_format_empty,
+    }) |enable| _ = enable(reader);
     if (archive_read_open_filename(reader, src_z, 64 * 1024) != ok) return error.OpenFailed;
 
     const writer = archive_write_disk_new() orelse return error.OutOfMemory;
@@ -127,6 +194,7 @@ pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []c
     _ = archive_write_disk_set_options(writer, extract_flags);
     _ = archive_write_disk_set_standard_lookup(writer);
 
+    var report: Report = .{};
     var total: u64 = 0;
     var count: u64 = 0;
     while (true) {
@@ -136,17 +204,24 @@ pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []c
         if (r < warn) return if (passwordMessage(reader)) error.PasswordNeeded else error.Damaged;
         const e = entry orelse break;
         count += 1;
-        if (count > max_entries) return error.TooBig;
+        if (count > limits.entries) return error.TooBig;
         if (archive_entry_is_encrypted(e) != 0) return error.PasswordNeeded;
         const size = archive_entry_size(e);
-        if (size > 0) total +|= @intCast(size);
-        if (total > max_bytes) return error.TooBig;
+        const declared: u64 = if (size > 0) @intCast(size) else 0;
+        total +|= declared;
+        if (total > limits.bytes) return error.TooBig;
+        archive_entry_set_perm(e, archive_entry_perm(e) & 0o755);
+        const name = if (archive_entry_pathname(e)) |text| std.mem.span(text) else "?";
 
         if (archive_write_header(writer, e) < warn) {
-            // A name the secure flags refuse is skipped, not fatal.
+            if (diskFailed(writer)) return error.WriteFailed;
+            // A name the secure flags refuse, or one this disk cannot take.
+            report.add(name, reasonFrom(writer));
             continue;
         }
         if ((archive_entry_filetype(e) & ae_ifmt) == ae_ifreg) {
+            // An entry may hold more than it says: what arrives is counted too.
+            var beyond: u64 = 0;
             while (true) {
                 var buf: ?*const anyopaque = null;
                 var len: usize = 0;
@@ -154,15 +229,93 @@ pub fn extractAll(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: []c
                 const rr = archive_read_data_block(reader, &buf, &len, &offset);
                 if (rr == eof) break;
                 if (rr < warn) return if (passwordMessage(reader)) error.PasswordNeeded else error.Damaged;
+                const reaches = @as(u64, @intCast(@max(offset, 0))) +| len;
+                if (reaches > declared +| beyond) {
+                    total +|= reaches - declared - beyond;
+                    beyond = reaches - declared;
+                    if (total > limits.bytes) return error.TooBig;
+                }
                 if (archive_write_data_block(writer, buf, len, offset) < 0) return error.WriteFailed;
             }
         }
-        _ = archive_write_finish_entry(writer);
+        // Some failures only show when the entry is finished.
+        if (archive_write_finish_entry(writer) < warn) {
+            if (diskFailed(writer)) return error.WriteFailed;
+            report.add(name, reasonFrom(writer));
+        }
     }
-    _ = archive_write_close(writer);
+    // Folder times and permissions are set now.
+    if (archive_write_close(writer) < warn) return error.WriteFailed;
 
     if (std.c.chdir("/") != 0) {}
+    try removeOutwardLinks(gpa, std.mem.span(part.ptr), "", &report);
     try publish(part, dest_z);
+    return report;
+}
+
+/// Whether the link at `link` (relative to `root`) leads out of `root`, following any links on the way as
+/// the system would. A target that does not exist is judged by where it would be.
+fn leadsOutside(gpa: std.mem.Allocator, root: []const u8, link: []const u8, target: []const u8) !bool {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    if (std.fs.path.isAbsolute(target)) return true;
+    // Where we are, as folders below the root.
+    var at: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.tokenizeScalar(u8, std.fs.path.dirname(link) orelse "", '/');
+    while (parts.next()) |p| try at.append(a, p);
+    var rest: []const u8 = target;
+    var follows: u32 = 0;
+    while (rest.len > 0) {
+        const cut = std.mem.indexOfScalar(u8, rest, '/') orelse rest.len;
+        const step = rest[0..cut];
+        rest = if (cut < rest.len) rest[cut + 1 ..] else "";
+        if (step.len == 0 or std.mem.eql(u8, step, ".")) continue;
+        if (std.mem.eql(u8, step, "..")) {
+            if (at.pop() == null) return true;
+            continue;
+        }
+        try at.append(a, step);
+        const here = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ root, try std.mem.join(a, "/", at.items) }, 0);
+        var buffer: [4096]u8 = undefined;
+        const n = std.c.readlink(here, &buffer, buffer.len);
+        if (n < 0) continue; // not a link
+        follows += 1;
+        if (follows > 40 or n == buffer.len) return true;
+        _ = at.pop();
+        const next = buffer[0..@intCast(n)];
+        if (std.fs.path.isAbsolute(next)) return true;
+        rest = try std.mem.concat(a, u8, &.{ next, "/", rest });
+    }
+    return false;
+}
+
+/// Looks through everything unpacked, since a link can also arrive as a hard link to a link.
+fn removeOutwardLinks(gpa: std.mem.Allocator, root: []const u8, below: []const u8, report: *Report) !void {
+    const path = try std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ root, below }, 0);
+    defer gpa.free(path);
+    const folder = gio.File.newForPath(path);
+    defer folder.as(gobject.Object).unref();
+    const children = folder.enumerateChildren("standard::name,standard::type", .{ .nofollow_symlinks = true }, null, null) orelse return;
+    defer children.as(gobject.Object).unref();
+    while (children.nextFile(null, null)) |child| {
+        defer child.as(gobject.Object).unref();
+        const kind = child.getFileType();
+        if (kind != .directory and kind != .symbolic_link) continue;
+        const inner = if (below.len == 0) try gpa.dupe(u8, std.mem.span(child.getName())) else try std.fmt.allocPrint(gpa, "{s}/{s}", .{ below, std.mem.span(child.getName()) });
+        defer gpa.free(inner);
+        if (kind == .directory) {
+            try removeOutwardLinks(gpa, root, inner, report);
+            continue;
+        }
+        const full = try std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ root, inner }, 0);
+        defer gpa.free(full);
+        var target: [4096]u8 = undefined;
+        const n = std.c.readlink(full, &target, target.len);
+        if (n >= 0 and n < target.len and !try leadsOutside(gpa, root, inner, target[0..@intCast(n)])) continue;
+        if (std.c.unlink(full) != 0) return error.WriteFailed;
+        report.add(inner, "a link that leads outside the folder");
+    }
 }
 
 extern fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
@@ -393,7 +546,7 @@ test "every format packs and unpacks again, keeping folders and file contents" {
         const dest = try std.fmt.allocPrint(std.testing.allocator, "{s}/x{s}", .{ base, extension(format) });
         defer std.testing.allocator.free(dest);
         try packAll(std.testing.allocator, format, out, src, &.{ "a file.txt", "sub" });
-        try extractAll(std.testing.allocator, out, dest);
+        _ = try extractAll(std.testing.allocator, out, dest);
         const a = try readTestFile(dest, "a file.txt");
         defer std.testing.allocator.free(a);
         try std.testing.expectEqualStrings("hello", a);
@@ -438,7 +591,7 @@ test "sparse files come out of every format byte for byte" {
         const dest = try std.fmt.allocPrint(alloc, "{s}/y-{s}", .{ base, @tagName(format) });
         defer alloc.free(dest);
         try packAll(alloc, format, out, src, &.{"disk.img"});
-        try extractAll(alloc, out, dest);
+        _ = try extractAll(alloc, out, dest);
         const got = try readTestFile(dest, "disk.img");
         defer alloc.free(got);
         try std.testing.expectEqual(want.len, got.len);
@@ -490,7 +643,7 @@ test "files that happen to be named like work files are left alone" {
     try packAll(alloc, .zip, zip, src, &.{"a.txt"});
     const dest = try std.fmt.allocPrint(alloc, "{s}/project", .{base});
     defer alloc.free(dest);
-    try extractAll(alloc, zip, dest);
+    _ = try extractAll(alloc, zip, dest);
 
     const kept = try readTestFile(base, "docs.zip.part");
     defer alloc.free(kept);
@@ -522,7 +675,7 @@ test "an item named like the archive is packed, and the archive never is" {
     try packAll(alloc, .zip, out, src, &.{ "Archive.zip", "notes.txt" });
     const first = try std.fmt.allocPrint(alloc, "{s}/first", .{base});
     defer alloc.free(first);
-    try extractAll(alloc, out, first);
+    _ = try extractAll(alloc, out, first);
     try std.testing.expectEqual(@as(usize, 2), try countIn(first));
 
     // Packing the folder the archive is written into leaves the archive out.
@@ -531,8 +684,227 @@ test "an item named like the archive is packed, and the archive never is" {
     try packAll(alloc, .tar_gz, whole, base, &.{"sub"});
     const second = try std.fmt.allocPrint(alloc, "{s}/second", .{base});
     defer alloc.free(second);
-    try extractAll(alloc, whole, second);
+    _ = try extractAll(alloc, whole, second);
     const inside = try std.fmt.allocPrint(alloc, "{s}/sub", .{second});
     defer alloc.free(inside);
     try std.testing.expectEqual(@as(usize, 2), try countIn(inside));
+}
+
+// ---- hostile archives ---------------------------------------------------------------------------
+
+extern fn archive_write_set_options(*Archive, [*:0]const u8) c_int;
+extern fn archive_write_set_passphrase(*Archive, [*:0]const u8) c_int;
+extern fn archive_entry_set_pathname(*Entry, [*:0]const u8) void;
+extern fn archive_entry_set_filetype(*Entry, c_uint) void;
+extern fn archive_entry_set_size(*Entry, i64) void;
+extern fn archive_entry_set_symlink(*Entry, [*:0]const u8) void;
+extern fn archive_entry_set_hardlink(*Entry, [*:0]const u8) void;
+
+const Item = struct {
+    name: [:0]const u8,
+    data: []const u8 = "x",
+    symlink: ?[:0]const u8 = null,
+    hardlink: ?[:0]const u8 = null,
+    folder: bool = false,
+    perm: c_uint = 0o644,
+};
+
+/// A scratch folder with "outside/keep" and "victim", beside which hostile archives are unpacked. All
+/// they try to reach is inside it.
+const Hostile = struct {
+    arena: std.heap.ArenaAllocator,
+    root: [*:0]u8,
+
+    fn init() !Hostile {
+        const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
+        var self: Hostile = .{ .arena = std.heap.ArenaAllocator.init(std.testing.allocator), .root = root };
+        if (glib.mkdirWithParents(try self.path("outside"), 0o755) != 0) return error.NoFolder;
+        try writeTestFile(std.mem.span(root), "outside/keep", "keep");
+        try writeTestFile(std.mem.span(root), "victim", "victim");
+        return self;
+    }
+
+    fn deinit(self: *Hostile) void {
+        removeWork(self.root);
+        glib.free(self.root);
+        self.arena.deinit();
+    }
+
+    fn path(self: *Hostile, name: []const u8) ![:0]u8 {
+        return std.fmt.allocPrintSentinel(self.arena.allocator(), "{s}/{s}", .{ std.mem.span(self.root), name }, 0);
+    }
+
+    /// Writes `items` as the archive `name` and returns its path.
+    fn make(self: *Hostile, name: []const u8, items: []const Item, password: ?[*:0]const u8) ![:0]u8 {
+        const out = try self.path(name);
+        const w = archive_write_new() orelse return error.OutOfMemory;
+        defer _ = archive_write_free(w);
+        if (password) |secret| {
+            _ = archive_write_set_format_zip(w);
+            if (archive_write_set_options(w, "zip:encryption=zipcrypt") != ok or archive_write_set_passphrase(w, secret) != ok) return error.SkipZigTest;
+        } else _ = archive_write_set_format_pax_restricted(w);
+        if (archive_write_open_filename(w, out) != ok) return error.WriteFailed;
+        for (items) |item| {
+            const e = archive_entry_new() orelse return error.OutOfMemory;
+            defer archive_entry_free(e);
+            archive_entry_set_pathname(e, item.name);
+            archive_entry_set_perm(e, item.perm);
+            const plain = !item.folder and item.symlink == null and item.hardlink == null;
+            archive_entry_set_filetype(e, if (item.folder) 0o040000 else if (item.symlink != null) 0o120000 else ae_ifreg);
+            archive_entry_set_size(e, if (plain) @intCast(item.data.len) else 0);
+            if (item.symlink) |to| archive_entry_set_symlink(e, to);
+            if (item.hardlink) |to| archive_entry_set_hardlink(e, to);
+            if (archive_write_header(w, e) < warn) return error.WriteFailed;
+            if (plain) try writeAll(w, item.data);
+        }
+        if (archive_write_close(w) != ok) return error.WriteFailed;
+        return out;
+    }
+
+    fn kind(self: *Hostile, name: []const u8) !gio.FileType {
+        const f = gio.File.newForPath(try self.path(name));
+        defer f.as(gobject.Object).unref();
+        return f.queryFileType(.{ .nofollow_symlinks = true }, null);
+    }
+
+    fn expect(self: *Hostile, name: []const u8, text: []const u8) !void {
+        const got = try readTestFile(std.mem.span(self.root), name);
+        defer std.testing.allocator.free(got);
+        try std.testing.expectEqualStrings(text, got);
+    }
+
+    /// Nothing around the destination has changed or appeared.
+    fn expectUntouched(self: *Hostile, entries: usize) !void {
+        try self.expect("victim", "victim");
+        try self.expect("outside/keep", "keep");
+        // A hard link to it from inside the destination would let it be changed from there.
+        for ([_][]const u8{ "victim", "outside/keep" }) |name| {
+            const linux = std.os.linux;
+            var st: linux.Statx = undefined;
+            if (linux.errno(linux.statx(std.c.AT.FDCWD, try self.path(name), linux.AT.SYMLINK_NOFOLLOW, .{ .NLINK = true }, &st)) != .SUCCESS) return error.NoStat;
+            try std.testing.expectEqual(@as(u32, 1), st.nlink);
+        }
+        try std.testing.expectEqual(@as(usize, 1), try countIn(try self.path("outside")));
+        try std.testing.expectEqual(entries, try countIn(std.mem.span(self.root)));
+    }
+};
+
+test "nothing is written outside the destination" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const bad = try h.make("bad.tar", &.{
+        .{ .name = "../escaped", .data = "bad" },
+        .{ .name = try h.path("absolute"), .data = "bad" },
+        .{ .name = "out", .symlink = try h.path("outside") },
+        .{ .name = "out/through", .data = "bad" },
+        .{ .name = "up", .symlink = "../outside" },
+        .{ .name = "up/through-up", .data = "bad" },
+        .{ .name = "hard", .hardlink = "../victim" },
+        .{ .name = "hard-absolute", .hardlink = try h.path("victim") },
+        .{ .name = "ok", .data = "fine" },
+    }, null);
+    const report = try extractAll(std.testing.allocator, bad, try h.path("dest"));
+    try h.expect("dest/ok", "fine");
+    // The archive, the destination, "outside" and "victim".
+    try h.expectUntouched(4);
+    try std.testing.expect(report.skipped >= 4);
+    for ([_][]const u8{ "dest/up", "dest/hard", "dest/hard-absolute" }) |name| {
+        if (try h.kind(name) == .symbolic_link) return error.OutwardLinkKept;
+    }
+}
+
+test "links that lead out are removed, by whatever route, and the others kept" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const bad = try h.make("links.tar", &.{
+        .{ .name = "sub", .folder = true, .perm = 0o755 },
+        .{ .name = "sub/file", .data = "inside" },
+        .{ .name = "absolute", .symlink = "/etc/hostname" },
+        .{ .name = "relative", .symlink = "../victim" },
+        .{ .name = "sub/deep", .symlink = "../../victim" },
+        // "here/.." reads as the folder itself, but "here" is a link, and above it is outside.
+        .{ .name = "here", .symlink = "." },
+        .{ .name = "through", .symlink = "here/../victim" },
+        .{ .name = "loop", .symlink = "loop" },
+        .{ .name = "good", .symlink = "sub/file" },
+        .{ .name = "sub/good-up", .symlink = "../sub/file" },
+        .{ .name = "not-yet", .symlink = "sub/missing" },
+    }, null);
+    const report = try extractAll(std.testing.allocator, bad, try h.path("dest"));
+    for ([_][]const u8{ "dest/absolute", "dest/relative", "dest/sub/deep", "dest/through", "dest/loop" }) |name| {
+        errdefer std.debug.print("{s}\n", .{name});
+        try std.testing.expectEqual(gio.FileType.unknown, try h.kind(name));
+    }
+    for ([_][]const u8{ "dest/here", "dest/good", "dest/sub/good-up", "dest/not-yet" }) |name| {
+        errdefer std.debug.print("{s}\n", .{name});
+        try std.testing.expectEqual(gio.FileType.symbolic_link, try h.kind(name));
+    }
+    try std.testing.expectEqual(@as(u64, 5), report.skipped);
+    var buffer: [1600]u8 = undefined;
+    try std.testing.expect(std.mem.indexOf(u8, report.message(&buffer).?, "5 items were left out") != null);
+}
+
+fn modeOf(path: [*:0]const u8) !u32 {
+    const linux = std.os.linux;
+    var st: linux.Statx = undefined;
+    if (linux.errno(linux.statx(std.c.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW, .{ .MODE = true }, &st)) != .SUCCESS) return error.NoStat;
+    return st.mode & 0o7777;
+}
+
+test "setuid, setgid and write access for others are not kept" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const bad = try h.make("modes.tar", &.{
+        .{ .name = "setuid", .perm = 0o4755 },
+        .{ .name = "setgid", .perm = 0o2755 },
+        .{ .name = "everyone", .perm = 0o666 },
+        .{ .name = "private", .perm = 0o600 },
+        .{ .name = "folder", .folder = true, .perm = 0o1777 },
+    }, null);
+    _ = try extractAll(std.testing.allocator, bad, try h.path("dest"));
+    try std.testing.expectEqual(@as(u32, 0o755), try modeOf(try h.path("dest/setuid")));
+    try std.testing.expectEqual(@as(u32, 0o755), try modeOf(try h.path("dest/setgid")));
+    try std.testing.expectEqual(@as(u32, 0o644), try modeOf(try h.path("dest/everyone")));
+    try std.testing.expectEqual(@as(u32, 0o600), try modeOf(try h.path("dest/private")));
+    try std.testing.expectEqual(@as(u32, 0o755), try modeOf(try h.path("dest/folder")));
+}
+
+test "entries that cannot be written are named, not silently dropped" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const long_name: [300:0]u8 = @splat('n');
+    const long: [:0]const u8 = &long_name;
+    const bad = try h.make("partial.tar", &.{ .{ .name = "a" }, .{ .name = "a/under-a-file" }, .{ .name = long }, .{ .name = "ok", .data = "fine" } }, null);
+    const report = try extractAll(std.testing.allocator, bad, try h.path("dest"));
+    try h.expect("dest/ok", "fine");
+    try std.testing.expectEqual(@as(u64, 2), report.skipped);
+    var buffer: [1600]u8 = undefined;
+    try std.testing.expect(std.mem.indexOf(u8, report.message(&buffer).?, "a/under-a-file") != null);
+}
+
+test "the size and entry limits stop an unpack and leave nothing" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const big = try h.make("big.tar", &.{ .{ .name = "one", .data = "0123456789" }, .{ .name = "two", .data = "0123456789" }, .{ .name = "three", .data = "x" } }, null);
+    const dest = try h.path("dest");
+    try std.testing.expectError(error.TooBig, extractWithin(std.testing.allocator, big, dest, .{ .bytes = 20 }));
+    try std.testing.expectError(error.TooBig, extractWithin(std.testing.allocator, big, dest, .{ .entries = 2 }));
+    try h.expectUntouched(3);
+    _ = try extractWithin(std.testing.allocator, big, dest, .{ .bytes = 21, .entries = 3 });
+}
+
+test "a text list of files is not unpacked as an archive" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    try writeTestFile(std.mem.span(h.root), "m.tar", "#mtree\n./grab type=link link=/etc/hostname\n");
+    try std.testing.expectError(error.OpenFailed, extractAll(std.testing.allocator, try h.path("m.tar"), try h.path("dest")));
+    try h.expectUntouched(3);
+}
+
+test "an encrypted archive is refused and leaves nothing" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const locked = try h.make("locked.zip", &.{.{ .name = "secret", .data = "hidden" }}, "password");
+    try std.testing.expectError(error.PasswordNeeded, extractAll(std.testing.allocator, locked, try h.path("dest")));
+    try h.expectUntouched(3);
 }

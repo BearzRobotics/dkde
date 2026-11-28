@@ -46,7 +46,9 @@ fn archiveHelper(init: std.process.Init.Minimal) ?u8 {
     const gpa = std.heap.c_allocator;
     var out: [1024]u8 = undefined;
     if (std.mem.eql(u8, mode, "--archive-extract") and args.len == 4) {
-        arc.extractAll(gpa, std.mem.span(args[2]), std.mem.span(args[3])) catch |err| return fail(&out, err);
+        const report = arc.extractAll(gpa, std.mem.span(args[2]), std.mem.span(args[3])) catch |err| return fail(&out, err);
+        var said: [1600]u8 = undefined;
+        if (report.message(&said)) |text| _ = std.c.write(1, text.ptr, text.len);
         return 0;
     }
     if (std.mem.eql(u8, mode, "--archive-pack") and args.len >= 6) {

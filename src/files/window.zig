@@ -2871,6 +2871,15 @@ pub const FilesWindow = struct {
         common.proc.run(FilesWindow, self.proc_guard, &.{ exe, "--archive-extract", path, contents }, onArchiveOpened);
     }
 
+    fn showArchiveNote(self: *FilesWindow, out: []const u8) void {
+        const note = std.mem.trim(u8, out, " \n");
+        if (note.len == 0) return;
+        log.warn("{s}", .{note});
+        const text = self.allocator.dupeSentinel(u8, note, 0) catch return;
+        defer self.allocator.free(text);
+        common.dialogs.showError(self.window.as(gtk.Window), common.tr("Archive"), text);
+    }
+
     fn onArchiveOpened(self: *FilesWindow, ok: bool, out: []const u8) void {
         const pending = self.opening orelse return;
         self.opening = null;
@@ -2881,6 +2890,7 @@ pub const FilesWindow = struct {
             defer self.allocator.free(text);
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), text);
         }
+        self.showArchiveNote(out);
         self.showArchive(pending.dest, pending.mode);
     }
 
@@ -3003,7 +3013,11 @@ pub const FilesWindow = struct {
     }
 
     fn onArchiveDone(self: *FilesWindow, ok: bool, out: []const u8) void {
-        if (ok) return self.status.setText(common.tr("Done."));
+        if (ok) {
+            self.status.setText(common.tr("Done."));
+            // It worked, but not all of it: say what is missing.
+            return self.showArchiveNote(out);
+        }
         self.updateStatus();
         const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else "The archive command failed.", 0) catch return;
         defer self.allocator.free(text);
