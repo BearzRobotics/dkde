@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! dkde-wm: DKDE's own X11 window manager (experimental; ai/COMPOSITOR-SPEC.md
-//! section 5). Plain XCB, no compositing. Windows are not reparented and get
-//! no frame: DKDE's programs draw their own title bars, and the layout,
-//! shortcuts and settings are the compositor's (shared source, compositor.toml).
+//! section 5). Plain XCB, no compositing. A window whose program draws its own
+//! title bar (DKDE's all do) is not reparented; any other is put in a frame with
+//! one. The layout, shortcuts and settings are the compositor's (shared source,
+//! compositor.toml).
 //!
 //! Standards: ICCCM basics (WM_PROTOCOLS delete and take-focus, WM_STATE,
 //! synthetic ConfigureNotify) and EWMH (supporting WM check, client lists,
@@ -859,6 +860,9 @@ fn createFrame(cl: *Client) void {
     const ins = deco.insets(false, false);
     const mask = c.XCB_EVENT_MASK_EXPOSURE | c.XCB_EVENT_MASK_BUTTON_PRESS | c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_BUTTON_MOTION | c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
     _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, f, root, @intCast(cl.x), @intCast(cl.y), @intCast(clampSize(cl.w + ins.l + ins.r)), @intCast(clampSize(cl.h + ins.t + ins.b)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, c.XCB_CW_EVENT_MASK, &[_]u32{mask});
+    // The save-set, first: if this process ends in any way, a crash or kill -9 included, the X server moves
+    // the window back to the root and shows it, instead of destroying it along with the frame.
+    _ = c.xcb_change_save_set(conn, c.XCB_SET_MODE_INSERT, cl.win);
     _ = c.xcb_reparent_window(conn, cl.win, f, @intCast(ins.l), @intCast(ins.t));
     cl.frame = f;
     const extents = [_]u32{ @intCast(ins.l), @intCast(ins.r), @intCast(ins.t), @intCast(ins.b) };
@@ -1129,6 +1133,8 @@ fn unmanage(cl: *Client) void {
     if (cl.frame != 0) {
         // The client goes back to the root if it is still there; the frame is ours to remove.
         _ = c.xcb_reparent_window(conn, cl.win, root, @intCast(cl.x), @intCast(cl.y));
+        // Out of the save-set, or a window its program has withdrawn would reappear when we end.
+        _ = c.xcb_change_save_set(conn, c.XCB_SET_MODE_DELETE, cl.win);
         _ = c.xcb_destroy_window(conn, cl.frame);
     }
     gpa.free(cl.title);
@@ -2584,6 +2590,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
     }
     clearBindings();
+    // Show what is hidden (other workspaces, minimized): nothing else will, and the next window manager only
+    // takes on windows it can see. Framed windows go back to the root through the save-set as we disconnect.
+    for (clients.items) |cl| {
+        if (cl.frame == 0 and !cl.mapped) _ = c.xcb_map_window(conn, cl.win);
+    }
     _ = c.xcb_flush(conn);
     c.xcb_disconnect(conn);
 }
