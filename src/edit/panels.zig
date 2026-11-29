@@ -460,10 +460,12 @@ pub const GrepPanel = struct {
         const folder = self.folder orelse "";
         var rel = path;
         if (std.mem.startsWith(u8, path, folder) and path.len > folder.len) rel = std.mem.trimStart(u8, path[folder.len..], "/");
+        // A row is found again by its place in the list, so a result and its row
+        // are added together or not at all.
+        const shown = std.fmt.allocPrintSentinel(gpa, "{s}:{d}:  {s}", .{ rel, line, content[0..@min(content.len, 400)] }, 0) catch return;
+        defer gpa.free(shown);
         const owned = gpa.dupeSentinel(u8, path, 0) catch return;
         self.results.append(gpa, .{ .path = owned, .line = line }) catch return gpa.free(owned);
-        var buf: [600]u8 = undefined;
-        const shown = std.fmt.bufPrintSentinel(&buf, "{s}:{d}:  {s}", .{ rel, line, content[0..@min(content.len, 400)] }, 0) catch return;
         // Text that is not UTF-8 is shown without its odd bytes.
         const label = gtk.Label.new(if (std.unicode.utf8ValidateSlice(shown)) shown.ptr else "(binary text)");
         label.setXalign(0);

@@ -46,6 +46,9 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
         key.as(gtk.Widget).addCssClass("dim-label");
         grid.attach(key.as(gtk.Widget), 0, row, 1, 1);
         edit.name.as(gtk.Editable).setText(info.getDisplayName());
+        // What the field held to begin with: for a name that is not UTF-8 it is
+        // only a likeness, and must not be taken for a new name.
+        edit.first_text = std.fmt.allocPrint(std.heap.c_allocator, "{s}", .{std.mem.span(edit.name.as(gtk.Editable).getText())}) catch "";
         edit.name.as(gtk.Widget).setHexpand(1);
         grid.attach(edit.name.as(gtk.Widget), 1, row, 1, 1);
         row += 1;
@@ -135,6 +138,7 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
 
 /// What the dialog can change: the name and the nine permission bits.
 const Edit = struct {
+    first_text: []const u8 = "",
     file: *gio.File,
     window: *gtk.Window,
     name: *gtk.Entry,
@@ -149,6 +153,7 @@ fn onCancel(_: *gtk.Button, edit: *Edit) callconv(.c) void {
 
 fn onDestroy(_: *gtk.Window, edit: *Edit) callconv(.c) void {
     edit.file.as(gobject.Object).unref();
+    std.heap.c_allocator.free(edit.first_text);
     std.heap.c_allocator.destroy(edit);
 }
 
@@ -169,9 +174,7 @@ fn onOk(_: *gtk.Button, edit: *Edit) callconv(.c) void {
         }
     }
     const new_name = std.mem.span(edit.name.as(gtk.Editable).getText());
-    const base = edit.file.getBasename();
-    defer if (base) |b| glib.free(b);
-    if (new_name.len > 0 and (base == null or !std.mem.eql(u8, new_name, std.mem.span(base.?))) and std.mem.indexOfScalar(u8, new_name, '/') == null) {
+    if (new_name.len > 0 and !std.mem.eql(u8, new_name, edit.first_text) and std.mem.indexOfScalar(u8, new_name, '/') == null) {
         if (edit.file.setDisplayName(edit.name.as(gtk.Editable).getText(), null, &err)) |renamed| {
             renamed.as(gobject.Object).unref();
         } else return fail(edit, common.tr("Cannot rename the item"), err);

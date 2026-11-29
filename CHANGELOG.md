@@ -4,6 +4,16 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Files and editor**
+- **Fixed**: copying or moving a folder onto a link of the same name wrote into the link's target.
+- **Fixed**: Restore from Trash worked anywhere and could move an unrelated file of the same name; it now only restores what is in the Trash.
+- **Fixed**: Properties > OK renamed files whose names are not valid UTF-8, even when only changing permissions.
+- **Fixed**: selecting a folder together with items found inside it (search results) moved the items out on their own, or stopped partway through trashing.
+- **Fixed**: a file with one stray CR could be saved with every line end turned into CR.
+- **Fixed**: Replace All stopped at 100000 matches without saying so.
+- **Fixed**: a Find in Files result with a long path made later rows open the wrong file.
+- **Fixed**: adding an AppImage could miss its name and settings (a memory error).
+
 **Packaging**
 - **Fixed**: `packaging/build.sh install` overwrote existing system files under `/etc` (greetd, its PAM file, dinit services) with no copy kept. Yours now stay and the new version goes beside as `.dkde-new`. `PAM_FORM` is chosen from what the system has, so a Debian-style system no longer gets a login setup that cannot sign anyone in.
 

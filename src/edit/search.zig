@@ -76,8 +76,8 @@ const CharCounter = struct {
     }
 };
 
-/// Every match of `re` in `buffer`, in order (at most `max_matches`).
-pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, out: *std.ArrayList(Match)) !void {
+/// Every match of `re` in `buffer`, in order (at most `limit`).
+pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, out: *std.ArrayList(Match), limit: usize) !void {
     out.clearRetainingCapacity();
     const raw = bufferText(buffer);
     defer glib.free(raw);
@@ -95,7 +95,7 @@ pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex,
             const cs = counter.at(@intCast(s));
             const ce = counter.at(@intCast(e));
             try out.append(gpa, .{ .start = cs, .end = ce });
-            if (out.items.len >= max_matches) break;
+            if (out.items.len >= limit) break;
         }
         if (info.next(null) == 0) break;
     }
@@ -151,7 +151,9 @@ pub fn replacementFor(gpa: std.mem.Allocator, re: *glib.Regex, matched: []const 
 pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, replacement: []const u8, opts: Options) !usize {
     var matches: std.ArrayList(Match) = .empty;
     defer matches.deinit(gpa);
-    try findAll(gpa, buffer, re, &matches);
+    // All of them: the cap is for highlighting, and a file half replaced is
+    // worse than a slow replacement.
+    try findAll(gpa, buffer, re, &matches, std.math.maxInt(usize));
     if (matches.items.len == 0) return 0;
     buffer.beginUserAction();
     defer buffer.endUserAction();

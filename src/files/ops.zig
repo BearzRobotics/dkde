@@ -130,6 +130,61 @@ const Item = struct {
     dst: *gio.File,
 };
 
+/// Takes out of a selection whatever is inside another file in it (search
+/// results list a folder and the files found in it side by side). Acting on both
+/// would move the inner one out first, or fail on it once its folder had gone.
+/// The files taken out are released.
+pub fn dropNested(a: std.mem.Allocator, files: *std.ArrayList(*gio.File)) !void {
+    var chosen: std.StringHashMapUnmanaged(void) = .empty;
+    defer {
+        var keys = chosen.keyIterator();
+        while (keys.next()) |k| a.free(k.*);
+        chosen.deinit(a);
+    }
+    for (files.items) |f| {
+        const uri = f.getUri();
+        defer glib.free(uri);
+        const got = try chosen.getOrPut(a, std.mem.span(uri));
+        if (!got.found_existing) got.key_ptr.* = try a.dupe(u8, std.mem.span(uri));
+    }
+    var kept: usize = 0;
+    for (files.items) |f| {
+        var inside = false;
+        var up = f.getParent();
+        while (up) |parent| {
+            const uri = parent.getUri();
+            if (chosen.contains(std.mem.span(uri))) inside = true;
+            glib.free(uri);
+            up = if (inside) null else parent.getParent();
+            parent.as(gobject.Object).unref();
+        }
+        if (inside) {
+            f.as(gobject.Object).unref();
+        } else {
+            files.items[kept] = f;
+            kept += 1;
+        }
+    }
+    files.shrinkRetainingCapacity(kept);
+}
+
+test "a selection holding a folder and something inside it is the folder" {
+    const a = std.testing.allocator;
+    var files: std.ArrayList(*gio.File) = .empty;
+    defer {
+        for (files.items) |f| f.as(gobject.Object).unref();
+        files.deinit(a);
+    }
+    for ([_][*:0]const u8{ "/s/photos/deep/one.jpg", "/s/photos", "/s/photos-2/two.jpg", "/s/photos/one.jpg", "/s/note" }) |path| try files.append(a, gio.File.newForPath(path));
+    try dropNested(a, &files);
+    try std.testing.expectEqual(@as(usize, 3), files.items.len);
+    for (files.items, [_][]const u8{ "/s/photos", "/s/photos-2/two.jpg", "/s/note" }) |f, want| {
+        const path = f.getPath().?;
+        defer glib.free(path);
+        try std.testing.expectEqualStrings(want, std.mem.span(path));
+    }
+}
+
 pub const Job = struct {
     allocator: std.mem.Allocator,
     mode: Mode,
@@ -387,7 +442,10 @@ pub const Job = struct {
         if (info.getFileType() == .directory) {
             // Copying a folder into itself would never end.
             if (insideItself(item.src, item.dst)) return self.fail(item, "cannot copy or move a folder into itself");
-            self.expandDirectory(item) catch |err| return self.fail(item, @errorName(err));
+            self.expandDirectory(item) catch |err| return self.fail(item, if (err == error.NotAFolderThere)
+                "a file or a link of this name is in the way, so the folder was left out"
+            else
+                @errorName(err));
             return self.advance();
         }
         self.current_small = info.getFileType() == .regular and info.getSize() < small_file and
@@ -424,6 +482,9 @@ pub const Job = struct {
             const exists = if (err) |e| e.matches(gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.exists)) != 0 else false;
             if (err) |e| e.free();
             if (!exists) return error.MakeDirectoryFailed;
+            // Only a real folder: a link of that name, even to a folder, would
+            // send what is copied somewhere else, and "Replace" would overwrite there.
+            if (item.dst.queryFileType(.{ .nofollow_symlinks = true }, null) != .directory) return error.NotAFolderThere;
         } else {
             // Private while it is filled: the source may be a private folder.
             _ = item.dst.setAttributeUint32("unix::mode", 0o700, .{ .nofollow_symlinks = true }, null, null);
@@ -720,6 +781,35 @@ fn removeScratch(root: [*:0]u8) void {
     defer f.as(gobject.Object).unref();
     deleteTree(f);
     glib.free(root);
+}
+
+test "a folder is not merged through a link or onto a file of its name" {
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        for ([_][]const u8{ "from", "from/photos", "from/empty", "to", "elsewhere" }) |name| try makeFolder(base, name);
+        try writeFile(base, "from/photos/one", "new");
+        try writeFile(base, "elsewhere/one", "must stay");
+        try writeFile(base, "to/empty", "a file where a folder would go");
+        const link_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/to/photos", .{base}, 0);
+        defer std.testing.allocator.free(link_path);
+        const link = gio.File.newForPath(link_path);
+        defer link.as(gobject.Object).unref();
+        const target = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/elsewhere", .{base}, 0);
+        defer std.testing.allocator.free(target);
+        try std.testing.expect(link.makeSymbolicLink(target, null, null) != 0);
+        errdefer std.debug.print("{t}\n", .{mode});
+        const r = try Answered.go(mode, base, &.{ "from/photos", "from/empty" }, "to", .replace_all);
+        try std.testing.expectEqual(@as(u32, 2), r.failures);
+        try expectContent(base, "elsewhere/one", "must stay");
+        try expectContent(base, "to/empty", "a file where a folder would go");
+        // Nothing was taken from the source, the empty folder included.
+        try expectContent(base, "from/photos/one", "new");
+        const empty = try fileAt(base, "from/empty");
+        defer empty.as(gobject.Object).unref();
+        try std.testing.expect(empty.queryExists(null) != 0);
+    }
 }
 
 test "an existing file is changed only as the answer says, copying or moving" {

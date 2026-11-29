@@ -161,12 +161,13 @@ pub fn encode(gpa: std.mem.Allocator, text: []const u8, format: Format) Error![]
     return std.mem.concat(gpa, u8, &.{ bom, body });
 }
 
-/// The first line end in `text`, which sets the file's style.
+/// The file's style, by its first line feed. CR alone is the style only of a
+/// file with no line feed at all: one stray CR (a progress bar caught in a log)
+/// must not turn every line end into CR when the file is saved.
 fn firstNewline(text: []const u8) Newline {
-    const i = std.mem.indexOfAny(u8, text, "\r\n") orelse return .lf;
-    if (text[i] == '\n') return .lf;
-    if (i + 1 < text.len and text[i + 1] == '\n') return .crlf;
-    return .cr;
+    const i = std.mem.indexOfScalar(u8, text, '\n') orelse
+        return if (std.mem.indexOfScalar(u8, text, '\r') != null) .cr else .lf;
+    return if (i > 0 and text[i - 1] == '\r') .crlf else .lf;
 }
 
 fn convert(gpa: std.mem.Allocator, in: []const u8, to: [:0]const u8, from: [:0]const u8) ![]u8 {
@@ -197,6 +198,7 @@ test "files keep their format through opening and saving" {
     try roundTrip("one\ntwo\n", "one\ntwo\n", .{});
     try roundTrip("one\r\ntwo\r\n", "one\ntwo\n", .{ .newline = .crlf });
     try roundTrip("one\rtwo", "one\ntwo", .{ .newline = .cr });
+    try roundTrip("a\rb\nc\n", "a\rb\nc\n", .{});
     try roundTrip("\xEF\xBB\xBFcaf\xC3\xA9\n", "café\n", .{ .bom = true });
     try roundTrip("caf\xE9 \x80\r\n", "café €\n", .{ .encoding = .windows1252, .newline = .crlf });
     // 0x81 is not a Windows-1252 character: Latin-1 takes it.

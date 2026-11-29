@@ -14,6 +14,9 @@ const ops = @import("ops.zig");
 pub const Error = error{
     /// There is no readable .trashinfo for the item, or it names no place.
     NoRecord,
+    /// The item is not one of the Trash's own: an ordinary file, or something
+    /// inside a trashed folder. A record found by its name would be another's.
+    NotInTrash,
     MoveFailed,
     OutOfMemory,
 };
@@ -21,6 +24,13 @@ pub const Error = error{
 /// Moves `item`, which is in `trash_dir`/files, back to where its record says it came from. Nothing there is
 /// overwritten. On `error.MoveFailed`, `why` holds the reason (the caller frees it with `glib.Error.free`).
 pub fn restore(a: std.mem.Allocator, trash_dir: []const u8, item: *gio.File, why: ?*?*glib.Error) Error!void {
+    const files_path = try std.fmt.allocPrintSentinel(a, "{s}/files", .{trash_dir}, 0);
+    defer a.free(files_path);
+    const files_dir = gio.File.newForPath(files_path);
+    defer files_dir.as(gobject.Object).unref();
+    const parent = item.getParent() orelse return error.NotInTrash;
+    defer parent.as(gobject.Object).unref();
+    if (parent.equal(files_dir) == 0) return error.NotInTrash;
     const base = item.getBasename() orelse return error.NoRecord;
     defer glib.free(base);
     const info_path = try std.fmt.allocPrintSentinel(a, "{s}/info/{s}.trashinfo", .{ trash_dir, std.mem.span(base) }, 0);
@@ -32,6 +42,8 @@ pub fn restore(a: std.mem.Allocator, trash_dir: []const u8, item: *gio.File, why
     defer glib.free(contents);
     const original = (pure.trashOriginalPath(a, contents[0..length]) catch return error.NoRecord) orelse return error.NoRecord;
     defer a.free(original);
+    // A relative path would be taken from wherever this program happens to be.
+    if (!std.fs.path.isAbsolute(original)) return error.NoRecord;
     const originalz = try a.dupeSentinel(u8, original, 0);
     defer a.free(originalz);
 
@@ -191,6 +203,28 @@ test "restoring puts an item back and overwrites nothing" {
     try t.expect("home/note", "trashed");
     try testing.expect(!try t.has("Trash/files/note"));
     try testing.expect(!try t.has("Trash/info/note.trashinfo"));
+}
+
+test "only what lies in the Trash itself is restored" {
+    const t = try Tree.init();
+    defer t.deinit();
+    // A record for a trashed "report", and other files of that name.
+    try t.record("report", "home/where-it-was");
+    try t.write("Trash/files/report", "the trashed one");
+    try t.folder("Trash/files/folder");
+    try t.write("Trash/files/folder/report", "inside a trashed folder");
+    try t.write("outside/report", "an ordinary file");
+    const trash_dir = try t.path("Trash");
+    defer testing.allocator.free(trash_dir);
+    for ([_][]const u8{ "outside/report", "Trash/files/folder/report" }) |name| {
+        const p = try t.path(name);
+        defer testing.allocator.free(p);
+        const f = gio.File.newForPath(p);
+        defer f.as(gobject.Object).unref();
+        try testing.expectError(error.NotInTrash, restore(testing.allocator, trash_dir, f, null));
+        try testing.expect(try t.has(name));
+    }
+    try testing.expect(try t.has("Trash/info/report.trashinfo"));
 }
 
 test "restoring a link moves the link, and an item without a record stays" {

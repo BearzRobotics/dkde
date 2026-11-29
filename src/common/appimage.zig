@@ -245,12 +245,12 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
         defer glib.free(tmp_c);
         const tmp = std.mem.span(tmp_c);
         defer std.Io.Dir.cwd().deleteTree(fsio.io(), tmp) catch {};
-        const out_dir = try std.fmt.allocPrint(gpa, "{s}/x", .{tmp});
+        const out_dir = try std.fmt.allocPrintSentinel(gpa, "{s}/x", .{tmp}, 0);
         defer gpa.free(out_dir);
         _ = extract(path, offset, out_dir, &.{ ".DirIcon", "*.desktop" });
 
         // The entry: the first .desktop file at the top of the image.
-        if (glib.Dir.open(@ptrCast(out_dir.ptr), 0, null)) |dir| {
+        if (glib.Dir.open(out_dir, 0, null)) |dir| {
             defer dir.close();
             while (g_dir_read_name(dir)) |name_c| {
                 const name = std.mem.span(name_c);

@@ -1992,7 +1992,7 @@ pub const Editor = struct {
             search.highlight(self.cur.buffer, &.{});
             return;
         };
-        if (self.regex) |re| search.findAll(self.allocator, self.cur.buffer, re, &self.matches) catch {};
+        if (self.regex) |re| search.findAll(self.allocator, self.cur.buffer, re, &self.matches, search.max_matches) catch {};
         search.highlight(self.cur.buffer, self.matches.items);
         if (jump and self.matches.items.len > 0) {
             var it: gtk.TextIter = undefined;

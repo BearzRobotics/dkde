@@ -1364,7 +1364,9 @@ pub const FilesWindow = struct {
         defer self.allocator.free(trash);
         const path = self.current.getPath() orelse return false;
         defer glib.free(path);
-        return std.mem.startsWith(u8, std.mem.span(path), trash);
+        const here = std.mem.span(path);
+        // Whole names: ".../files-old" is not inside ".../files".
+        return std.mem.startsWith(u8, here, trash) and (here.len == trash.len or here[trash.len] == '/');
     }
 
     /// The Trash's files folder. The Trash is made when it is first looked at, not only when
@@ -1981,6 +1983,7 @@ pub const FilesWindow = struct {
             const file = fileOf(info) orelse continue;
             try out.append(self.allocator, @ptrCast(file.as(gobject.Object).ref()));
         }
+        try ops.dropNested(self.allocator, &out);
         return out;
     }
 
@@ -2296,6 +2299,10 @@ pub const FilesWindow = struct {
         for (files.items) |f| {
             var err: ?*glib.Error = null;
             trashcan.restore(self.allocator, dir, f, &err) catch |e| {
+                if (e == error.NotInTrash) {
+                    common.dialogs.showError(self.window.as(gtk.Window), common.tr("Nothing to restore"), common.tr("Only what lies directly in the Trash can be restored. Open the Trash and choose the item there."));
+                    break;
+                }
                 if (e != error.MoveFailed) continue;
                 const message = if (err) |x| x.f_message orelse "unknown error" else "unknown error";
                 common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot restore this item"), std.mem.span(message));
