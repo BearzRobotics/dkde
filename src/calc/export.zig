@@ -19,6 +19,30 @@ pub const Session = struct {
 pub const Format = enum { text, html };
 
 /// The format a file name asks for: .html and .htm are HTML, anything else text.
+/// Whether `data` is a saved session (.dkcalc): at least one record, and no
+/// line that is anything else. A record is a kind (history, variable, rich
+/// variable, function, own formula, last answer, memory), a tab and its fields.
+pub fn isSessionFile(data: []const u8) bool {
+    var records: usize = 0;
+    var lines = std.mem.splitScalar(u8, data, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (line.len < 2 or line[1] != '\t' or std.mem.indexOfScalar(u8, "hvrfuam", line[0]) == null) return false;
+        records += 1;
+    }
+    return records > 0;
+}
+
+test "only a saved session is taken for one" {
+    try std.testing.expect(isSessionFile("h\t1+1\t2\nv\tx\t3\n"));
+    try std.testing.expect(isSessionFile("u\tE = m c^2\n"));
+    try std.testing.expect(!isSessionFile(""));
+    try std.testing.expect(!isSessionFile("\n\n"));
+    try std.testing.expect(!isSessionFile("# Notes\nsome text\n"));
+    try std.testing.expect(!isSessionFile("h\t1+1\t2\nsomething else\n"));
+    try std.testing.expect(!isSessionFile("\x7fELF\x02\x01"));
+}
+
 pub fn formatOf(path: []const u8) Format {
     if (std.ascii.endsWithIgnoreCase(path, ".html") or std.ascii.endsWithIgnoreCase(path, ".htm")) return .html;
     return .text;

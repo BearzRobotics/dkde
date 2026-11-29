@@ -4151,13 +4151,27 @@ const Calc = struct {
         defer glib.free(path);
         const text = (common.fsio.readFile(self.gpa, std.mem.span(path), 4 << 20) catch null) orelse return self.preview.setText(t("The session could not be read."));
         defer self.gpa.free(text);
+        if (!export_session.isSessionFile(text)) return self.preview.setText(t("This is not a saved calculator session. Nothing was changed."));
+        if (!self.backUpState()) return self.preview.setText(t("The session was not opened: what is here now could not be backed up first."));
         self.resetState();
         self.applyState(text);
         self.fillHistory();
         self.fillVars();
         self.graph.refresh();
         self.saveState();
-        self.preview.setText(t("Session opened."));
+        self.preview.setText(t("Session opened. What was here before is saved as calc-state-before-open.dkcalc in the dkde state folder."));
+    }
+
+    /// Keeps what opening a session is about to replace.
+    fn backUpState(self: *Calc) bool {
+        const path = self.statePath("calc-state-before-open.dkcalc") orelse return false;
+        defer self.gpa.free(path);
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const text = self.stateText(arena.allocator()) orelse return false;
+        if (std.fs.path.dirname(path)) |dir| common.fsio.makePath(dir) catch return false;
+        common.fsio.writeFileAtomic(path, text) catch return false;
+        return true;
     }
 
     fn statePath(self: *Calc, name: []const u8) ?[:0]u8 {
@@ -4211,7 +4225,8 @@ const Calc = struct {
         self.applyState(text);
     }
 
-    /// Forgets the history, variables, functions, answer, memory and own formulas.
+    /// Forgets the history, variables, functions, answer and memory. My Formulas
+    /// stay: they are the user's own library, not part of one session.
     fn resetState(self: *Calc) void {
         for (self.history.items) |h| {
             self.gpa.free(h.expr);
@@ -4225,8 +4240,6 @@ const Calc = struct {
         self.session.ans = null;
         if (self.memory) |mm| mm.deinit(self.gpa);
         self.memory = null;
-        for (self.own_formulas.items) |f| self.gpa.free(f);
-        self.own_formulas.clearRetainingCapacity();
     }
 
     fn applyState(self: *Calc, text: []const u8) void {
@@ -4283,8 +4296,13 @@ const Calc = struct {
                 self.session.define(name, params[0..n], body) catch {};
             } else if (std.mem.eql(u8, kind, "u")) {
                 const f_text = f.next() orelse continue;
-                const owned = self.gpa.dupe(u8, f_text) catch continue;
-                self.own_formulas.append(self.gpa, owned) catch self.gpa.free(owned);
+                // A session's formulas join the ones already there.
+                for (self.own_formulas.items) |have| {
+                    if (std.mem.eql(u8, have, f_text)) break;
+                } else {
+                    const owned = self.gpa.dupe(u8, f_text) catch continue;
+                    self.own_formulas.append(self.gpa, owned) catch self.gpa.free(owned);
+                }
             } else if (std.mem.eql(u8, kind, "a") or std.mem.eql(u8, kind, "m")) {
                 const stored = eval.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
                 if (kind[0] == 'a') {
