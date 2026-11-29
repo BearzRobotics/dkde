@@ -5,6 +5,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Window manager (dkde-compositor)**
+- **Fixed**: closing or minimizing the only window you could see could leave typing going to a hidden or minimized window, or one on another desktop.
+- **Fixed**: a window that appeared or was clicked took the keyboard from a launcher or prompt that had asked to have it.
+- **Fixed**: while locked, gestures and the shelf still worked, a taskbar could switch desktops (leaving the lock screen unable to take typing), a closing window's picture was drawn over the lock cover, and an overview left open took the clicks.
+- **Fixed**: after a typing tool exited, the next change of focus might not reach the program.
+- **Fixed**: the minimize button of programs that draw their own title bar did nothing.
 - **Changed**: sandboxed programs (Flatpak and others that use the security-context protocol) can no longer record the screen, type or click for you, manage windows or outputs, draw panels or lock the screen. Other programs are as before.
 - **Changed**: while the screen is locked, input from programs (wtype, virtual keyboards and pointers, on-screen keyboards) is ignored; only real devices reach the lock screen.
 

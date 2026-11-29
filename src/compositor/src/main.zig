@@ -238,7 +238,9 @@ const Output = struct {
         const sprites = currentSprites(nowMs(&now), self.output);
         const ghosts = currentGhosts(nowMs(&now));
         updateTabUi();
-        if (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved()) {
+        // A locked screen is drawn from the scene alone, under its black cover:
+        // the effects draw windows on top of the scene.
+        if (!server.locked and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
             const drawn = if (server.gfx) |g|
                 g.compose(self.output, server.output_layout, &server.scene.*.tree, xfOf, post, cube, sprites, ghosts)
             else
@@ -531,6 +533,7 @@ const Toplevel = struct {
     request_resize: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_maximize: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_fullscreen: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    request_minimize: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
 
     fn surf(self: *const Toplevel) ?*c.wlr_surface {
@@ -653,9 +656,9 @@ const Toplevel = struct {
         const self: *Toplevel = @fieldParentPtr("unmap", listener.?);
         if (!self.listed) return;
         startGhost(self);
+        const had_keyboard = holdsKeyboard(self);
         self.unlist();
-        // Give the focus to the window now on top.
-        if (server.toplevels.items.len > 0) focus(server.toplevels.items[server.toplevels.items.len - 1]);
+        if (had_keyboard) refocus();
         arrange();
     }
 
@@ -732,6 +735,7 @@ const Toplevel = struct {
         unlisten(&self.request_resize);
         unlisten(&self.request_maximize);
         unlisten(&self.request_fullscreen);
+        unlisten(&self.request_minimize);
         // X11 windows only. wlroots aborts when a window it destroys still has anyone listening.
         unlisten(&self.x_associate);
         unlisten(&self.x_dissociate);
@@ -753,6 +757,18 @@ const Toplevel = struct {
         const self: *Toplevel = @fieldParentPtr("request_resize", listener.?);
         const event: *c.wlr_xdg_toplevel_resize_event = @ptrCast(@alignCast(data));
         beginGrab(self, .resize, event.edges);
+    }
+
+    /// A program's own minimize button.
+    fn onRequestMinimize(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+        const self: *Toplevel = @fieldParentPtr("request_minimize", listener.?);
+        var minimize = true;
+        if (self.xs) |x| {
+            const event: *c.wlr_xwayland_minimize_event = @ptrCast(@alignCast(data));
+            minimize = event.minimize;
+            c.wlr_xwayland_surface_set_minimized(x, minimize);
+        }
+        if (self.listed) setMinimized(self, minimize);
     }
 
     fn onRequestMaximize(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
@@ -819,6 +835,7 @@ fn onSetAppId(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
 
 fn onHandleActivate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *Toplevel = @fieldParentPtr("handle_activate", listener.?);
+    if (server.locked) return;
     // Asking for a window on another workspace goes there first.
     if (!onActiveWorkspace(t)) switchWorkspace(t.workspace);
     setMinimized(t, false);
@@ -839,6 +856,7 @@ fn onHandleMinimize(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) v
 /// Hides a window (the taskbar shows it as minimized) or brings it back.
 fn setMinimized(t: *Toplevel, minimized: bool) void {
     if (t.minimized == minimized) return;
+    const had_keyboard = holdsKeyboard(t);
     t.minimized = minimized;
     if (server.effects.animations and onActiveWorkspace(t)) {
         // Minimizing: the window stays drawn until the animation ends (finishAnimation hides it).
@@ -851,17 +869,7 @@ fn setMinimized(t: *Toplevel, minimized: bool) void {
         }
     } else showIfVisible(t);
     if (t.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_minimized(h, minimized);
-    if (minimized) {
-        // The window now on top (not minimized) gets the keyboard.
-        var i = server.toplevels.items.len;
-        while (i > 0) : (i -= 1) {
-            const other = server.toplevels.items[i - 1];
-            if (other != t and !other.minimized) {
-                focus(other);
-                break;
-            }
-        }
-    }
+    if (minimized and had_keyboard) refocus();
     arrange();
 }
 
@@ -960,6 +968,14 @@ fn onNewLock(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     }
     server.locked = true;
     server.lock = self;
+    // Nothing begun before the lock goes on under it: no drag, gesture,
+    // painting, overview or turning cube.
+    resetCursorMode();
+    server.gesture_on = false;
+    server.gesture_pts.clearRetainingCapacity();
+    server.paint_down = false;
+    destroyOverview();
+    server.cube = null;
     // An open menu's grab would keep the lock screen from getting the keyboard and pointer.
     c.wlr_seat_keyboard_end_grab(server.seat);
     c.wlr_seat_pointer_end_grab(server.seat);
@@ -1062,6 +1078,30 @@ fn showIfVisible(t: *Toplevel) void {
     c.wlr_scene_node_set_enabled(&t.tree.*.node, shown);
 }
 
+/// Whether the keyboard goes to `t`, or to nothing a window could be missed by.
+fn holdsKeyboard(t: *Toplevel) bool {
+    const focused = server.seat.*.keyboard_state.focused_surface orelse return true;
+    return t.surf() == @as(?*c.wlr_surface, focused);
+}
+
+/// The window on top of what can be seen takes the keyboard. When there is
+/// none, nothing has it: what is typed must never reach a window that is not
+/// there to be seen.
+fn refocus() void {
+    if (server.locked) return;
+    if (exclusiveLayer()) |ls| return focusLayer(ls);
+    if (topWindow()) |t| {
+        // focus() does nothing for the window that already has the keyboard.
+        c.wlr_seat_keyboard_clear_focus(server.seat);
+        return focus(t);
+    }
+    c.wlr_seat_keyboard_clear_focus(server.seat);
+    for (server.toplevels.items) |t| {
+        t.activate(false);
+        if (t.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_activated(h, false);
+    }
+}
+
 /// The window on top among those on the current workspace, if any.
 fn topWindow() ?*Toplevel {
     var i = server.toplevels.items.len;
@@ -1073,6 +1113,8 @@ fn topWindow() ?*Toplevel {
 }
 
 fn switchWorkspace(index: usize) void {
+    // A taskbar or workspace switcher asking while locked is not obeyed.
+    if (server.locked) return;
     if (index >= server.ws.count or index == server.ws.active) return;
     if (server.effects.cube and server.gfx != null and server.ws.count >= 3 and server.overview == null) {
         server.cube = .{ .from = server.ws.active, .to = index, .start_ms = currentMs() };
@@ -1080,16 +1122,7 @@ fn switchWorkspace(index: usize) void {
     }
     server.ws.active = index;
     for (server.toplevels.items) |t| showIfVisible(t);
-    if (topWindow()) |t| {
-        // focus() does nothing for the window that already has it, so clear first.
-        c.wlr_seat_keyboard_clear_focus(server.seat);
-        focus(t);
-    } else {
-        c.wlr_seat_keyboard_clear_focus(server.seat);
-        for (server.toplevels.items) |t| {
-            if (t.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_activated(h, false);
-        }
-    }
+    refocus();
     arrange();
     workspaces.refresh();
 }
@@ -1100,10 +1133,7 @@ fn moveWindowToWorkspace(index: usize) void {
     const t = topWindow() orelse return;
     t.workspace = index;
     showIfVisible(t);
-    if (topWindow()) |next| {
-        c.wlr_seat_keyboard_clear_focus(server.seat);
-        focus(next);
-    }
+    refocus();
     arrange();
 }
 
@@ -1184,8 +1214,7 @@ fn restore(t: *Toplevel) void {
 
 /// Alt+Shift+Space: keeps the focused window out of the tiling, or puts it back in.
 fn toggleWindowFloating() void {
-    if (server.toplevels.items.len == 0) return;
-    const t = server.toplevels.items[server.toplevels.items.len - 1];
+    const t = topWindow() orelse return;
     t.floating = !t.floating;
     if (t.floating) restore(t);
     arrange();
@@ -1225,6 +1254,7 @@ fn onNewToplevel(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&xdg.events.request_resize, &t.request_resize, Toplevel.onRequestResize);
     listen(&xdg.events.request_maximize, &t.request_maximize, Toplevel.onRequestMaximize);
     listen(&xdg.events.request_fullscreen, &t.request_fullscreen, Toplevel.onRequestFullscreen);
+    listen(&xdg.events.request_minimize, &t.request_minimize, Toplevel.onRequestMinimize);
 }
 
 // ---- X11 programs (Xwayland) -----------------------------------------------------------------------------------
@@ -1244,6 +1274,7 @@ fn onNewXSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&xs.events.request_configure, &t.x_request_configure, onXRequestConfigure);
     listen(&xs.events.request_maximize, &t.request_maximize, Toplevel.onRequestMaximize);
     listen(&xs.events.request_fullscreen, &t.request_fullscreen, Toplevel.onRequestFullscreen);
+    listen(&xs.events.request_minimize, &t.request_minimize, Toplevel.onRequestMinimize);
     // Already associated with a surface (it can happen before we hear of it)?
     if (xs.surface != null) onXAssociate(&t.x_associate, null);
 }
@@ -1385,7 +1416,7 @@ fn toggleShelf(t: *Toplevel) void {
     t.shelved = !t.shelved;
     showIfVisible(t);
     if (t.shelved) {
-        if (topWindow()) |next| focus(next);
+        refocus();
     } else focus(t);
     arrange();
     wakeOutputs();
@@ -2631,7 +2662,9 @@ fn focus(t: *Toplevel) void {
     for (server.toplevels.items) |other| {
         if (other.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_activated(h, other == t);
     }
-    keyboardEnter(surface);
+    // A window that appears or is clicked does not take what is being typed
+    // into a launcher or prompt; it gets the keyboard when that closes.
+    if (exclusiveLayer() == null) keyboardEnter(surface);
     updateStacking();
     if (server.inactive_opacity < 1.0 or server.effects.trailfocus or server.effects.opacify) refreshOpacity();
 }
@@ -2686,12 +2719,10 @@ const LayerSurface = struct {
 
     fn onUnmap(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *LayerSurface = @fieldParentPtr("unmap", listener.?);
-        // A layer surface that held the keyboard gives it to the window on top.
-        if (server.seat.*.keyboard_state.focused_surface == self.surface.*.surface and server.toplevels.items.len > 0) {
-            const top = server.toplevels.items[server.toplevels.items.len - 1];
+        // A layer surface that held the keyboard gives it to what is next.
+        if (server.seat.*.keyboard_state.focused_surface == self.surface.*.surface) {
             c.wlr_seat_keyboard_clear_focus(server.seat);
-            const surface = top.surf() orelse return;
-            keyboardEnter(surface);
+            refocus();
         }
         arrangeLayers();
     }
@@ -2755,7 +2786,24 @@ fn focusLayer(ls: *LayerSurface) void {
     const mode = ls.surface.*.current.keyboard_interactive;
     if (mode == c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) return;
     if (!ls.surface.*.surface.*.mapped) return;
+    if (exclusiveLayer()) |holder| if (holder != ls and !wantsExclusive(ls)) return;
     keyboardEnter(ls.surface.*.surface);
+}
+
+/// A panel-level or overlay surface that asked to have the keyboard to itself
+/// (a launcher, a password prompt).
+fn wantsExclusive(ls: *LayerSurface) bool {
+    return ls.surface.*.surface.*.mapped and ls.surface.*.current.layer >= c.ZWLR_LAYER_SHELL_V1_LAYER_TOP and
+        ls.surface.*.current.keyboard_interactive == c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+}
+
+/// The newest of those: while it is there, no window takes the keyboard.
+fn exclusiveLayer() ?*LayerSurface {
+    var i = server.layer_surfaces.items.len;
+    while (i > 0) : (i -= 1) {
+        if (wantsExclusive(server.layer_surfaces.items[i - 1])) return server.layer_surfaces.items[i - 1];
+    }
+    return null;
 }
 
 /// Lays out every layer surface on the primary output and works out what is left for windows.
@@ -2950,7 +2998,7 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
 fn processCursorMotion(time: u32) void {
     const cursor = server.cursor;
     if (server.zoom_now > 1.001) wakeOutputs();
-    if (server.overview != null) {
+    if (server.overview != null and !server.locked) {
         overviewMotion();
         return;
     }
@@ -2959,7 +3007,7 @@ fn processCursorMotion(time: u32) void {
         wakeOutputs();
         return;
     }
-    if (server.paint_on) {
+    if (server.paint_on and !server.locked) {
         c.wlr_cursor_set_xcursor(cursor, server.cursor_mgr, "crosshair");
         if (server.paint_down) paintPoint();
         wakeOutputs();
@@ -3061,6 +3109,11 @@ fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_pointer_button_event = @ptrCast(@alignCast(data));
     noteActivity();
     if (heldBack(event.pointer)) return;
+    if (server.locked) {
+        // Only the lock screen is told of the click.
+        _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
+        return;
+    }
     if (server.overview != null) {
         _ = overviewButton(event.state == c.WL_POINTER_BUTTON_STATE_PRESSED);
         return;
@@ -3274,6 +3327,16 @@ const Keyboard = struct {
                 break;
             }
         }
+        // The seat must keep a keyboard, or the next change of focus is not
+        // told to the program, and what is typed next goes to the old one.
+        const current = c.wlr_seat_get_keyboard(server.seat);
+        if (current == null or current == self.keyboard) {
+            var next: ?*c.wlr_keyboard = null;
+            for (server.keyboards.items) |k| {
+                if (next == null or !k.virtual) next = k.keyboard;
+            }
+            if (next) |kb| c.wlr_seat_set_keyboard(server.seat, kb);
+        }
         gpa.destroy(self);
     }
 };
@@ -3367,6 +3430,8 @@ fn runCommand(cmd: []const u8) void {
 }
 
 fn perform(action: keys.Action) void {
+    // Whatever asks (a gesture, a corner), no action runs on a locked screen.
+    if (server.locked) return;
     switch (action) {
         .none => {},
         .quit => c.wl_display_terminate(server.display),
