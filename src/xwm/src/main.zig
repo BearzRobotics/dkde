@@ -897,7 +897,10 @@ fn grabClientButtons(win: c.xcb_window_t) void {
 fn createFrame(cl: *Client) void {
     const f = c.xcb_generate_id(conn);
     const ins = deco.insets(false, false);
-    const mask = c.XCB_EVENT_MASK_EXPOSURE | c.XCB_EVENT_MASK_BUTTON_PRESS | c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_BUTTON_MOTION | c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
+    const mask = c.XCB_EVENT_MASK_EXPOSURE | c.XCB_EVENT_MASK_BUTTON_PRESS | c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_BUTTON_MOTION | c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY |
+        // Inside a frame too, a program's own resize or map is a request to
+        // the window manager, not something that simply happens.
+        c.XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT;
     _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, f, root, pos16(cl.x), pos16(cl.y), @intCast(clampSize(cl.w + ins.l + ins.r)), @intCast(clampSize(cl.h + ins.t + ins.b)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, c.XCB_CW_EVENT_MASK, &[_]u32{mask});
     // The save-set, first: if this process ends in any way, a crash or kill -9 included, the X server moves
     // the window back to the root and shows it, instead of destroying it along with the frame.
@@ -1974,6 +1977,12 @@ fn dragMotion(root_x: i32, root_y: i32) void {
 // ---- events -------------------------------------------------------------------------------------------------
 
 fn onMapRequest(ev: *const c.xcb_map_request_event_t) void {
+    // A window already looked after that asks to be shown wants to come back
+    // from being minimized.
+    if (findClient(ev.window)) |cl| {
+        if (cl.minimized) setMinimized(cl, false);
+        return;
+    }
     manage(ev.window);
 }
 
@@ -2039,6 +2048,12 @@ fn onUnmap(ev: *const c.xcb_unmap_notify_event_t) void {
     if (cl.frame != 0 and ev.window == cl.frame) {
         if (ev.event == root and cl.ignore_unmap > 0) cl.ignore_unmap -= 1;
         return;
+    }
+    // A program giving up a window that is not shown (a minimized one) can
+    // only say so by sending the notice itself, to the root (ICCCM 4.1.4).
+    if (ev.response_type & 0x80 != 0 and ev.event == root) {
+        cl.mapped = false;
+        return unmanage(cl);
     }
     // The client's own unmap is reported to its frame (framed) or to the root; only one copy counts.
     const expected = if (cl.frame != 0) cl.frame else root;

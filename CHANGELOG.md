@@ -30,6 +30,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: lowering the number of desktops left windows on the removed ones unreachable.
 - **Fixed**: X11 programs could not be moved or resized by title bars they draw themselves, or bring their own windows forward.
 - **Fixed**: with several screens, every panel and wallpaper was laid out on one of them, and maximize, fullscreen and edge snapping ignored which screen the window was on.
+- **Fixed**: after switching consoles or unplugging a monitor, a screen you had switched off could come back over another, or every screen stay dark. Settings now stay with the monitor, not the socket.
+- **Fixed**: after a resolution change the lock screen kept its old size, and the password box could be off screen.
+- **Fixed**: programs with virtual keyboards could switch to another console, also while locked.
+- **Fixed** (X11, dkde-wm): programs that resize themselves left their frame the old size.
+- **Fixed** (X11, dkde-xcomp): it follows resolution and monitor changes, no longer leaks server resources, and skips absurdly large windows instead of stalling.
 - **Fixed**: closing or minimizing the only window you could see could leave typing going to a hidden or minimized window, or one on another desktop.
 - **Fixed**: a window that appeared or was clicked took the keyboard from a launcher or prompt that had asked to have it.
 - **Fixed**: while locked, gestures and the shelf still worked, a taskbar could switch desktops (leaving the lock screen unable to take typing), a closing window's picture was drawn over the lock cover, and an overview left open took the clicks.

@@ -221,6 +221,9 @@ fn dropWin(w: *Win, animate: bool) void {
         renderer.deleteTexture(w.tex);
     }
     w.tex = 0;
+    // For a window that is gone the server has dropped it already, and says
+    // so with an error that does no harm.
+    _ = c.xcb_damage_destroy(conn, w.damage);
     if (indexOf(w)) |i| _ = wins.orderedRemove(i);
     gpa.destroy(w);
     need_paint = true;
@@ -285,6 +288,15 @@ fn repaintClients() void {
 /// Fetches what changed of a window's picture and puts it in its texture.
 fn refresh(w: *Win) void {
     if (!w.mapped or w.w <= 0 or w.h <= 0) return;
+    const side = renderer.maxTextureSize();
+    if (w.w > side or w.h > side or @as(u64, @intCast(w.w)) * @as(u64, @intCast(w.h)) > most_copied_pixels) {
+        // Not drawn, and its damage taken so that it is not tried at every frame.
+        _ = c.xcb_damage_subtract(conn, w.damage, c.XCB_NONE, c.XCB_NONE);
+        w.dw = 0;
+        renderer.deleteTexture(w.tex);
+        w.tex = 0;
+        return;
+    }
     if (w.tex == 0) {
         w.tex = renderer.newTexture();
         w.full = true;
@@ -312,7 +324,7 @@ fn refresh(w: *Win) void {
         return;
     };
     defer std.c.free(reply);
-    const len: usize = @intCast(c.xcb_get_image_data_length(reply));
+    const len: usize = std.math.cast(usize, c.xcb_get_image_data_length(reply)) orelse return;
     const need: usize = @as(usize, @intCast(rw)) * @as(usize, @intCast(rh)) * 4;
     if (len != need) {
         warn("window {x}: a {d}-bit picture is not handled", .{ w.id, reply.*.depth });
@@ -330,6 +342,21 @@ fn refresh(w: *Win) void {
         renderer.subImage(gpa, w.tex, rx, ry, rw, rh, data);
     }
 }
+
+/// A new resolution, or a screen plugged in or taken away.
+fn screenResized(width: u16, height: u16) void {
+    if (width == screen_w and height == screen_h) return;
+    screen_w = width;
+    screen_h = height;
+    if (!active) return;
+    renderer.resize(screen_w, screen_h);
+    loadBackground();
+    need_paint = true;
+}
+
+/// The largest window whose picture is copied: more would take hundreds of
+/// megabytes at a time, and a program may make a window of any size.
+const most_copied_pixels = 8192 * 8192;
 
 fn loadBackground() void {
     renderer.deleteTexture(bg_tex);
@@ -657,6 +684,7 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         },
         c.XCB_CONFIGURE_NOTIFY => {
             const e: *c.xcb_configure_notify_event_t = @ptrCast(ev);
+            if (e.window == root) return screenResized(e.width, e.height);
             const w = findWin(e.window) orelse return;
             if (e.x != w.x or e.y != w.y) motion_ms = nowMs();
             if (e.width != w.w or e.height != w.h) w.full = true;
@@ -860,6 +888,7 @@ fn deactivate() void {
     active = false;
     for (wins.items) |w| {
         renderer.deleteTexture(w.tex);
+        _ = c.xcb_damage_destroy(conn, w.damage);
         gpa.destroy(w);
     }
     wins.clearRetainingCapacity();
@@ -966,7 +995,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.signal(c.SIGINT, onSignal);
     watchConfig();
     // Watch the root for requests and desktop changes; compositing starts when a setting wants it.
-    _ = c.xcb_change_window_attributes(conn, root, c.XCB_CW_EVENT_MASK, &[_]u32{c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | c.XCB_EVENT_MASK_PROPERTY_CHANGE});
+    _ = c.xcb_change_window_attributes(conn, root, c.XCB_CW_EVENT_MASK, &[_]u32{c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | c.XCB_EVENT_MASK_STRUCTURE_NOTIFY | c.XCB_EVENT_MASK_PROPERTY_CHANGE});
     warn("{s} starting", .{version});
     loadConfig();
     _ = c.xcb_flush(conn);

@@ -65,6 +65,7 @@ const Server = struct {
     outputs: std.ArrayList(*Output) = .empty,
     /// How output management last set each output up, by name.
     saved_outputs: std.ArrayList(SavedOutput) = .empty,
+    settle_queued: bool = false,
     pointers: std.ArrayList(*Pointer) = .empty,
     /// The seat session, for console (VT) switching: null when nested in another session or headless.
     session: ?*c.wlr_session = null,
@@ -285,6 +286,8 @@ const Output = struct {
         const output = self.output;
         gpa.destroy(self);
         closeLayersOn(output);
+        // The screen that went may have been the only lit one.
+        queueSettle();
     }
 };
 
@@ -309,7 +312,8 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 
     // An output that has been here before (after a switch to another console they all come back as new
     // ones) gets the mode, scale, rotation and place it was last given.
-    const saved = savedOutput(std.mem.span(output.name));
+    var nb: [512]u8 = undefined;
+    const saved = savedOutput(screenName(&nb, output));
     var state: c.wlr_output_state = undefined;
     c.wlr_output_state_init(&state);
     c.wlr_output_state_set_enabled(&state, true);
@@ -337,26 +341,22 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&output.events.destroy, &out.destroy, Output.onDestroy);
 
     server.outputs.append(gpa, out) catch {};
-    const layout_output = if (saved) |s| c.wlr_output_layout_add(server.output_layout, output, s.x, s.y) else c.wlr_output_layout_add_auto(server.output_layout, output);
+    const layout_output = if (saved != null and saved.?.placed) c.wlr_output_layout_add(server.output_layout, output, saved.?.x, saved.?.y) else c.wlr_output_layout_add_auto(server.output_layout, output);
     const scene_output = c.wlr_scene_output_create(server.scene, output);
     c.wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
-    // An output that was switched off stays off, unless that would leave every screen dark.
-    if (saved) |s| {
-        if (!s.enabled and anyOtherOutputOn(output)) {
-            var off: c.wlr_output_state = undefined;
-            c.wlr_output_state_init(&off);
-            c.wlr_output_state_set_enabled(&off, false);
-            if (c.wlr_output_commit_state(output, &off)) c.wlr_output_layout_remove(server.output_layout, output);
-            c.wlr_output_state_finish(&off);
-        }
-    }
+    // Which should be off is decided when all that are coming have come.
+    queueSettle();
     publishOutputs();
 }
 
 /// An output's setup, as output management (Settings > Display, wlr-randr) last left it.
 const SavedOutput = struct {
+    /// The connector and the screen on it: another screen on the same socket
+    /// does not take over these settings.
     name: []u8,
     enabled: bool = true,
+    /// Whether a place was ever chosen for it (x, y).
+    placed: bool = false,
     width: i32 = 0,
     height: i32 = 0,
     refresh: i32 = 0,
@@ -365,6 +365,11 @@ const SavedOutput = struct {
     x: i32 = 0,
     y: i32 = 0,
 };
+
+fn screenName(buf: []u8, output: *const c.wlr_output) []const u8 {
+    const connector = std.mem.span(output.name);
+    return std.fmt.bufPrint(buf, "{s}|{s}|{s}|{s}", .{ connector, spanOrEmpty(output.make), spanOrEmpty(output.model), spanOrEmpty(output.serial) }) catch connector;
+}
 
 fn savedOutput(name: []const u8) ?*SavedOutput {
     for (server.saved_outputs.items) |*s| {
@@ -375,7 +380,8 @@ fn savedOutput(name: []const u8) ?*SavedOutput {
 
 fn rememberOutput(head: *const c.wlr_output_head_v1_state) void {
     const output: *c.wlr_output = head.output orelse return;
-    const name = std.mem.span(output.name);
+    var nb: [512]u8 = undefined;
+    const name = screenName(&nb, output);
     const s = savedOutput(name) orelse blk: {
         const copy = gpa.dupe(u8, name) catch return;
         server.saved_outputs.append(gpa, .{ .name = copy }) catch {
@@ -394,6 +400,68 @@ fn rememberOutput(head: *const c.wlr_output_head_v1_state) void {
     s.transform = output.transform;
     s.x = head.x;
     s.y = head.y;
+    s.placed = true;
+}
+
+/// Once the screens that are coming or going have done so: those switched off
+/// by choice are off again, and whatever was chosen, one is lit.
+fn settleOutputs(_: ?*anyopaque) callconv(.c) void {
+    server.settle_queued = false;
+    if (server.outputs.items.len == 0) return;
+    const wanted = struct {
+        fn on(output: *c.wlr_output) bool {
+            var nb: [512]u8 = undefined;
+            const saved = savedOutput(screenName(&nb, output)) orelse return true;
+            return saved.enabled;
+        }
+    };
+    var any_wanted = false;
+    for (server.outputs.items) |o| {
+        if (wanted.on(o.output)) any_wanted = true;
+    }
+    var lit = false;
+    for (server.outputs.items) |o| {
+        if (wanted.on(o.output) and o.output.enabled) lit = true;
+    }
+    if (!lit) {
+        // Light one that is wanted, or, when none is, the first.
+        for (server.outputs.items) |o| {
+            if (any_wanted and !wanted.on(o.output)) continue;
+            if (setOutputEnabled(o.output, true)) {
+                lit = true;
+                break;
+            }
+        }
+    }
+    if (!lit or !any_wanted) return;
+    for (server.outputs.items) |o| {
+        if (!wanted.on(o.output) and o.output.enabled) _ = setOutputEnabled(o.output, false);
+    }
+    publishOutputs();
+}
+
+fn setOutputEnabled(output: *c.wlr_output, on: bool) bool {
+    var state: c.wlr_output_state = undefined;
+    c.wlr_output_state_init(&state);
+    defer c.wlr_output_state_finish(&state);
+    c.wlr_output_state_set_enabled(&state, on);
+    if (on) {
+        if (c.wlr_output_preferred_mode(output)) |mode| c.wlr_output_state_set_mode(&state, mode);
+    }
+    if (!c.wlr_output_commit_state(output, &state)) return false;
+    if (on) {
+        if (c.wlr_output_layout_get(server.output_layout, output) == null) {
+            const layout_output = c.wlr_output_layout_add_auto(server.output_layout, output);
+            if (c.wlr_scene_get_scene_output(server.scene, output)) |scene_output| c.wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
+        }
+    } else c.wlr_output_layout_remove(server.output_layout, output);
+    return true;
+}
+
+fn queueSettle() void {
+    if (server.settle_queued) return;
+    const events = c.wl_display_get_event_loop(server.display) orelse return;
+    if (c.wl_event_loop_add_idle(events, settleOutputs, null) != null) server.settle_queued = true;
 }
 
 fn findMode(output: *c.wlr_output, s: *const SavedOutput) ?*c.wlr_output_mode {
@@ -405,12 +473,6 @@ fn findMode(output: *c.wlr_output, s: *const SavedOutput) ?*c.wlr_output_mode {
     return null;
 }
 
-fn anyOtherOutputOn(output: *c.wlr_output) bool {
-    for (server.outputs.items) |o| {
-        if (o.output != output and o.output.enabled) return true;
-    }
-    return false;
-}
 
 // ---- output management (wlr-randr, Settings > Display, screen off) ---------------------------------------------
 
@@ -1069,6 +1131,8 @@ fn lockSurfaceFor(surface: *c.wlr_session_lock_surface_v1) void {
     _ = c.wlr_session_lock_surface_v1_configure(surface, @intCast(box.width), @intCast(box.height));
     if (c.wlr_scene_subsurface_tree_create(tree, surface.surface)) |sub| {
         c.wlr_scene_node_set_position(&sub.*.node, box.x, box.y);
+        // Kept to be moved when the screens change; both go with the surface.
+        surface.data = sub;
     }
     keyboardEnter(surface.surface);
 }
@@ -1279,8 +1343,26 @@ fn onSessionDestroy(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     server.session = null;
 }
 
+/// A new size, scale or arrangement of the screens: the lock screen's surfaces
+/// follow, or the password box could be off the screen.
+fn fitLockSurfaces() void {
+    const lock = server.lock orelse return;
+    var node: *c.struct_wl_list = @ptrCast(lock.lock.surfaces.next);
+    while (node != &lock.lock.surfaces) : (node = @ptrCast(node.next)) {
+        const surface: *c.wlr_session_lock_surface_v1 = @fieldParentPtr("link", node);
+        const output = surface.output orelse continue;
+        var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+        c.wlr_output_layout_get_box(server.output_layout, output, &box);
+        if (box.width <= 0 or box.height <= 0) continue;
+        _ = c.wlr_session_lock_surface_v1_configure(surface, @intCast(box.width), @intCast(box.height));
+        const tree: *c.wlr_scene_tree = @ptrCast(@alignCast(surface.data orelse continue));
+        c.wlr_scene_node_set_position(&tree.*.node, box.x, box.y);
+    }
+}
+
 fn onLayoutChange(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     coverOutputs();
+    fitLockSurfaces();
     arrangeLayers();
     arrange();
     publishOutputs();
@@ -3381,6 +3463,9 @@ const Keyboard = struct {
     /// Ctrl+Alt+F1..F12. True when the key was one of these and must go no further. With no session
     /// (nested, headless) it is an ordinary key.
     fn switchConsole(self: *Keyboard, event: *const c.wlr_keyboard_key_event, keycode: u32) bool {
+        // A program's keyboard has whatever keys the program gave it; only a
+        // person at the machine changes console.
+        if (self.virtual) return false;
         if (event.state != c.WL_KEYBOARD_KEY_STATE_PRESSED) {
             if (self.vt_key != event.keycode) return false;
             self.vt_key = null;

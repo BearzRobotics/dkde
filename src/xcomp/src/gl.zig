@@ -393,6 +393,12 @@ pub const Renderer = struct {
         t.* = .{};
     }
 
+    pub fn maxTextureSize(_: *const Renderer) i32 {
+        var size: c.GLint = 0;
+        c.glGetIntegerv(c.GL_MAX_TEXTURE_SIZE, &size);
+        return if (size > 0) size else 2048;
+    }
+
     /// The screen changed size: the buffers sized to it are made again when next needed.
     pub fn resize(self: *Renderer, w: i32, h: i32) void {
         if (w == self.w and h == self.h) return;
