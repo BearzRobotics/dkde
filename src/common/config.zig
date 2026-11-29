@@ -227,9 +227,10 @@ pub const Config = struct {
         var user = try self.beginWrite();
         defer user.end();
         for (self.ops.items) |op| applyOp(&user.doc, op);
+        // Written first: a change that could not be saved is still pending.
+        try self.finishWrite(&user);
         self.clearOps();
         self.notifyStaged();
-        try self.finishWrite(&user);
     }
 
     /// Drops the queued changes and returns to what is on disk.
@@ -1185,6 +1186,34 @@ test "staged changes show at once and are written only on apply" {
     try std.testing.expect(std.mem.indexOf(u8, after, "height = 70") != null);
     try std.testing.expect(changes >= 3);
     _ = std.c.unlink(path);
+}
+
+test "changes that cannot be written stay pending" {
+    if (std.c.getuid() == 0) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(fsio.io(), "locked");
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(fsio.io(), &dir_buf)];
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/locked/user.toml", .{dir}, 0);
+    defer a.free(path);
+    const folder = try std.fmt.allocPrintSentinel(a, "{s}/locked", .{dir}, 0);
+    defer a.free(folder);
+    var cfg = try testConfig(a, path);
+    defer cfg.deinit();
+    cfg.staged = true;
+    try cfg.setInt("panel", "height", 52);
+    if (std.c.chmod(folder, 0o500) != 0) return error.NoMode;
+    defer _ = std.c.chmod(folder, 0o755);
+    try std.testing.expect(std.meta.isError(cfg.apply()));
+    try std.testing.expectEqual(@as(usize, 1), cfg.pendingCount());
+    try std.testing.expectEqual(@as(i32, 52), cfg.getInt("panel", "height", 40));
+    // Once it can be written, the same change goes in.
+    _ = std.c.chmod(folder, 0o755);
+    try cfg.apply();
+    try std.testing.expectEqual(@as(usize, 0), cfg.pendingCount());
+    try std.testing.expectEqual(@as(i32, 52), cfg.getInt("panel", "height", 40));
 }
 
 test "two configs saving different keys do not lose each other's change" {

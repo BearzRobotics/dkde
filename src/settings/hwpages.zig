@@ -526,6 +526,9 @@ pub const DisplayPage = struct {
 
     fn onApply(_: *gtk.Button, row: *Row) callconv(.c) void {
         const self = row.page;
+        // A change still waiting to be kept: applying another would forget what
+        // the first goes back to, and make the unconfirmed mode the safe one.
+        if (self.revert_source != 0) return self.status.setText(common.tr("Keep or revert the last change first."));
         const index = row.mode_drop.getSelected();
         if (index >= row.modes.len) return;
         var change: common.desktop.OutputChange = .{ .mode = row.modes[index] };

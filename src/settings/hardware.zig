@@ -231,10 +231,15 @@ pub const wifi_connect_script =
     \\  if [ -z "$2" ]; then w set_network "$id" key_mgmt NONE >/dev/null || exit 1; fi
     \\fi
     \\if [ -n "$2" ]; then w set_network "$id" psk "\"$2\"" >/dev/null || exit 1; fi
+    \\# select_network turns every other network off. Those that were on are turned on
+    \\# again however this ends, and before the configuration is saved.
+    \\enabled=$(w list_networks | awk -F'\t' '$1 ~ /^[0-9]+$/ && $4 !~ /DISABLED/ { print $1 }')
+    \\again() { for n in $enabled; do wpa_cli enable_network "$n" >/dev/null 2>&1; done; }
+    \\trap again EXIT
     \\w select_network "$id" >/dev/null || exit 1
     \\i=0
     \\while [ "$i" -lt 20 ]; do
-    \\  case "$(wpa_cli status)" in *wpa_state=COMPLETED*) w save_config >/dev/null; exit 0;; esac
+    \\  case "$(wpa_cli status)" in *wpa_state=COMPLETED*) again; w save_config >/dev/null; exit 0;; esac
     \\  i=$((i + 1)); sleep 1
     \\done
     \\if [ -n "$new" ]; then w remove_network "$id" >/dev/null; fi

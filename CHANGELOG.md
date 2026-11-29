@@ -4,6 +4,12 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Settings**
+- **Fixed**: when Apply could not write a settings file, the changes were thrown away although the message said they were still pending.
+- **Fixed**: Revert listed every pinned Start menu app twice.
+- **Fixed**: connecting to Wi-Fi without NetworkManager turned off every other saved network, even when the password was wrong.
+- **Fixed**: applying a second display change while the first awaited confirmation made Revert keep the unconfirmed mode.
+
 **Files and editor**
 - **Fixed**: errors while deleting were ignored, and Empty Trash dropped the records of items it could not delete (they could no longer be restored). Failures are now reported; trashing a selection carries on past one that fails. The editor refuses pipes and devices, which could freeze it.
 - **Fixed**: saving in the editor broke hard links, could change a shared file's owner or group, and dropped access lists and other attributes. A settings file that is a link (as dotfile tools make) was replaced by an ordinary file.

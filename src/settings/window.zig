@@ -1929,6 +1929,10 @@ pub const SettingsWindow = struct {
         heading.as(gtk.Widget).addCssClass("heading");
         page.append(heading.as(gtk.Widget));
 
+        // The page is built again on Revert: from the settings, not on top of
+        // what the last build left.
+        common.state.freeList(self.allocator, &self.pinned);
+        self.pinned = .empty;
         const configured = self.panel.getStringList(self.allocator, "menu", "pinned") catch null;
         if (configured) |list| {
             defer common.config.freeStringList(self.allocator, list);
