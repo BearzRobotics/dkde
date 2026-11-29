@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Administrator actions**
+- **Fixed**: a command that failed with a message about authentication was taken for a wrong password, and run again after it had already run as administrator.
+
 **Calculator**
 - **Fixed**: in degree or gradian mode, `integral`, `taylor`, `laplace` and `ilaplace` worked in radians without saying so; results involving angles now say it, and Show Work for a derivative follows your angle unit like the answer does.
 - **Fixed**: `dsolve` ignored conditions it could not use, or moved them to another point; they are now refused.

@@ -15,6 +15,11 @@
 //! command with input, a marker line the shell discards up to separates the
 //! two as well.
 //!
+//! Whether the password is right is settled first, by `sudo -S -k -v`, which
+//! is given the password and nothing else. Only that run's failure is a wrong
+//! password: the command's own messages may speak of authentication too, and a
+//! command that has run as administrator must not be run again.
+//!
 //! Anything the command should read from stdin is passed in `stdin_data`.
 //! Its standard output is dropped unless captured, and its error output goes
 //! to a temporary file: with pipes, a command that printed would be killed
@@ -54,6 +59,8 @@ const Job = struct {
     running: bool = false,
     /// The running attempt is the one without a password (`sudo -n`).
     probing: bool = false,
+    /// The running attempt only checks the password (`sudo -v`).
+    verifying: bool = false,
     /// The password, from that attempt until the one that may need it.
     secret: ?[]u8 = null,
     /// runCapture: the command's output goes to this temporary file (a
@@ -434,6 +441,7 @@ fn attempt(job: *Job, password: []const u8) void {
     forgetSecret(job);
     job.secret = gpa.dupe(u8, password) catch return finish(job, .failed, "out of memory");
     job.probing = true;
+    job.verifying = false;
     spawnSudo(job);
 }
 
@@ -471,15 +479,15 @@ fn scratchFile() c_int {
 fn spawnSudo(job: *Job) void {
     const a = std.heap.c_allocator;
     const password = job.secret orelse "";
-    const marked = !job.probing and job.stdin_data.len > 0 and job.argv.len > 0 and std.mem.eql(u8, job.argv[0], "sh");
+    const marked = !job.probing and !job.verifying and job.stdin_data.len > 0 and job.argv.len > 0 and std.mem.eql(u8, job.argv[0], "sh");
 
     var words: std.ArrayList([]const u8) = .empty;
     defer words.deinit(a);
-    const options: []const []const u8 = if (job.probing) &.{ "-k", "-n", "--" } else &.{ "-S", "-k", "-p", "", "--" };
+    const options: []const []const u8 = if (job.probing) &.{ "-k", "-n", "--" } else if (job.verifying) &.{ "-S", "-k", "-p", "", "-v" } else &.{ "-S", "-k", "-p", "", "--" };
     words.append(a, sudo_program) catch return finish(job, .failed, "out of memory");
     words.appendSlice(a, options) catch return finish(job, .failed, "out of memory");
     if (marked) words.appendSlice(a, &.{ "sh", "-c", skip_to_marker, input_marker }) catch return finish(job, .failed, "out of memory");
-    for (job.argv) |arg| words.append(a, arg) catch return finish(job, .failed, "out of memory");
+    if (!job.verifying) for (job.argv) |arg| words.append(a, arg) catch return finish(job, .failed, "out of memory");
 
     const argv = a.alloc(?[*:0]u8, words.items.len + 1) catch return finish(job, .failed, "out of memory");
     defer a.free(argv);
@@ -498,8 +506,12 @@ fn spawnSudo(job: *Job) void {
     defer glib.strfreev(envp);
 
     // The password line comes first, and only for the attempt that asks for one.
+    // Checking the password, sudo gets it alone: after a wrong one it reads on,
+    // and the command's input would be tried as further passwords.
     const parts: []const []const u8 = if (job.probing)
         &.{job.stdin_data}
+    else if (job.verifying)
+        &.{ password, "\n" }
     else if (marked)
         &.{ password, "\n", input_marker, "\n", job.stdin_data }
     else
@@ -592,6 +604,12 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
     if (job.probing and status != 0 and wantsPassword(stderr_text)) {
         log.debug("sudo asks for the password for this command", .{});
         job.probing = false;
+        job.verifying = true;
+        return spawnSudo(job);
+    }
+
+    if (job.verifying and status == 0) {
+        job.verifying = false;
         return spawnSudo(job);
     }
 
@@ -620,7 +638,7 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
         return finish(job, .ok, "");
     }
 
-    const wrong = !job.probing and (std.ascii.findIgnoreCase(stderr_text, "incorrect password") != null or
+    const wrong = job.verifying and (std.ascii.findIgnoreCase(stderr_text, "incorrect password") != null or
         std.ascii.findIgnoreCase(stderr_text, "sorry, try again") != null or
         std.ascii.findIgnoreCase(stderr_text, "authentication failure") != null);
     if (wrong and job.from_session) {
@@ -786,6 +804,25 @@ test "a wrong password is reported once attempts run out" {
     const r = try runFake(.password, "nope", "", &.{"true"}, max_attempts, false);
     try std.testing.expectEqual(Outcome.failed, r.outcome);
     try std.testing.expect(std.ascii.findIgnoreCase(r.message[0..r.message_len], "wrong password") != null);
+}
+
+test "a command that speaks of authentication is not run again" {
+    const dir = glib.Dir.makeTmp("dkde-elevate-count-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(dir);
+    defer _ = std.c.rmdir(dir);
+    var buf: [512]u8 = undefined;
+    const runs = try std.fmt.bufPrintSentinel(&buf, "{s}/runs", .{std.mem.span(dir)}, 0);
+    defer _ = std.c.unlink(runs);
+    const script = try std.fmt.allocPrintSentinel(std.testing.allocator, "echo ran >> '{s}'; echo 'chpasswd: pam_chauthtok() failed, error: Authentication failure' >&2; echo 'The password could not be set.' >&2; exit 1", .{runs}, 0);
+    defer std.testing.allocator.free(script);
+    const r = try runFake(.password, "secret", "new-password\n", &.{ "sh", "-c", script }, 1, false);
+    try std.testing.expectEqual(Outcome.failed, r.outcome);
+    try std.testing.expectEqualStrings("The password could not be set.", r.message[0..r.message_len]);
+    var contents: [*]u8 = undefined;
+    var len: usize = 0;
+    try std.testing.expect(glib.fileGetContents(runs, @ptrCast(&contents), &len, null) != 0);
+    defer glib.free(contents);
+    try std.testing.expectEqualStrings("ran\n", contents[0..len]);
 }
 
 test "a failing command reports its last error line" {
