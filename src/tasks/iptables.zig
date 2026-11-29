@@ -194,6 +194,25 @@ pub fn insertAt(argv: *[20][]const u8, n: usize, position: []const u8) usize {
     return n + 1;
 }
 
+/// What reads the rules of both families; `parse` takes the output. The IPv6
+/// listing follows a line "#ip6", or "#ip6-failed" when it could not be read.
+pub const list_script =
+    \\v4=$(iptables -S) || exit 1
+    \\printf '%s\n' "$v4"
+    \\if command -v ip6tables >/dev/null 2>&1; then
+    \\    if v6=$(ip6tables -S); then printf '#ip6\n%s\n' "$v6"; else echo '#ip6-failed'; fi
+    \\fi
+    \\echo ====
+    \\echo 'IPv4'; iptables -L -n -v --line-numbers
+    \\if command -v ip6tables >/dev/null 2>&1; then echo; echo 'IPv6'; ip6tables -L -n -v --line-numbers; fi
+    \\exit 0
+;
+
+/// The program that changes the rules of `family` ("ip" or "ip6").
+fn tool(family: []const u8) []const u8 {
+    return if (std.mem.eql(u8, family, "ip6")) "ip6tables" else "iptables";
+}
+
 /// `iptables -S`: "-P INPUT DROP", "-N mychain", "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT". A rule's
 /// handle is its position in its chain (what `-D CHAIN N` takes).
 pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
@@ -201,8 +220,14 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
     var rules: std.ArrayList(Row) = .empty;
     var counts: std.StringHashMapUnmanaged(u64) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
+    var family: []const u8 = "ip";
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
+        if (std.mem.eql(u8, line, "#ip6")) {
+            family = "ip6";
+            counts.clearRetainingCapacity();
+            continue;
+        }
         if (line.len < 4 or line[0] != '-') continue;
         var words = try splitWords(a, line);
         if (words.items.len < 2) continue;
@@ -211,24 +236,24 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
         if (std.mem.eql(u8, flag, "-P") and words.items.len >= 3) {
             try chains.append(a, .{
                 .kind = .chain,
-                .family = "ip",
+                .family = family,
                 .table = "filter",
                 .chain = try a.dupe(u8, chain),
                 .text = try std.fmt.allocPrint(a, "{s}: built-in chain, policy {s}", .{ chain, words.items[2] }),
                 .policy = try std.ascii.allocLowerString(a, words.items[2]),
             });
         } else if (std.mem.eql(u8, flag, "-N")) {
-            try chains.append(a, .{ .kind = .chain, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try std.fmt.allocPrint(a, "{s}: chain you jump to from another", .{chain}), .managed = managedChain(chain) });
+            try chains.append(a, .{ .kind = .chain, .family = family, .table = "filter", .chain = try a.dupe(u8, chain), .text = try std.fmt.allocPrint(a, "{s}: chain you jump to from another", .{chain}), .managed = managedChain(chain) });
         } else if (std.mem.eql(u8, flag, "-A")) {
             const n = (counts.get(chain) orelse 0) + 1;
             try counts.put(a, try a.dupe(u8, chain), n);
-            try rules.append(a, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .spec = words.items[2..], .managed = managedChain(chain), .catch_all = matchesEverything(words.items[2..]) });
+            try rules.append(a, .{ .kind = .rule, .family = family, .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .spec = words.items[2..], .managed = managedChain(chain), .catch_all = matchesEverything(words.items[2..]) });
         }
     }
     var ordered: std.ArrayList(Row) = .empty;
     for (chains.items) |c| {
         try ordered.append(a, c);
-        for (rules.items) |r| if (std.mem.eql(u8, r.chain, c.chain)) try ordered.append(a, r);
+        for (rules.items) |r| if (std.mem.eql(u8, r.chain, c.chain) and std.mem.eql(u8, r.family, c.family)) try ordered.append(a, r);
     }
     return ordered.items;
 }
@@ -243,6 +268,8 @@ pub const RuleSpec = struct {
     /// "22", "80,443", "8000:8100".
     port: []const u8 = "",
     saddr: []const u8 = "",
+    /// The chain is an IPv6 one. An IPv6 address makes the rule IPv6 anyway.
+    ipv6_chain: bool = false,
 };
 
 pub const SpecError = nft.SpecError;
@@ -265,9 +292,11 @@ fn validPorts(text: []const u8) bool {
     return n > 0 and n <= 15;
 }
 
-/// Whether the rule is for IPv6 (an address with colons): it needs ip6tables.
+/// Whether the rule is for IPv6 (an address with colons, or an IPv6 chain and
+/// no address): it needs ip6tables.
 pub fn isV6(spec: RuleSpec) bool {
-    return std.mem.indexOfScalar(u8, spec.saddr, ':') != null;
+    if (spec.saddr.len > 0) return std.mem.indexOfScalar(u8, spec.saddr, ':') != null;
+    return spec.ipv6_chain;
 }
 
 /// Arguments for `iptables -A CHAIN ...` (or ip6tables), into `argv`; returns how many.
@@ -275,6 +304,7 @@ pub fn addRuleArgs(spec: RuleSpec, argv: *[20][]const u8) SpecError!usize {
     if (!nft.validName(spec.chain)) return error.BadName;
     if (spec.port.len > 0 and !validPorts(spec.port)) return error.BadPort;
     if (spec.saddr.len > 0 and !validAddressText(spec.saddr)) return error.BadAddress;
+    if (spec.ipv6_chain and !isV6(spec)) return error.BadAddress;
     if (spec.proto != .any and spec.port.len == 0) return error.ProtoNeedsPort;
     if (spec.proto == .any and spec.saddr.len == 0 and spec.port.len == 0) return error.Empty;
     var n: usize = 0;
@@ -335,7 +365,7 @@ pub const max_delete_args = 96;
 pub fn deleteArgs(row: Row, argv: *[max_delete_args][]const u8) SpecError!usize {
     if (row.kind != .rule or row.spec.len == 0 or row.spec.len > max_delete_args - 3) return error.Empty;
     if (!nft.validName(row.chain)) return error.BadName;
-    argv[0] = "iptables";
+    argv[0] = tool(row.family);
     argv[1] = "-D";
     argv[2] = row.chain;
     @memcpy(argv[3..][0..row.spec.len], row.spec);
@@ -345,7 +375,7 @@ pub fn deleteArgs(row: Row, argv: *[max_delete_args][]const u8) SpecError!usize 
 pub fn policyArgs(row: Row, accept: bool, argv: *[5][]const u8) SpecError!usize {
     if (row.kind != .chain or row.policy.len == 0) return error.Empty;
     if (!nft.validName(row.chain)) return error.BadName;
-    argv[0] = "iptables";
+    argv[0] = tool(row.family);
     argv[1] = "-P";
     argv[2] = row.chain;
     argv[3] = if (accept) "ACCEPT" else "DROP";
@@ -414,6 +444,31 @@ test "iptables -S in plain words" {
         managed += 1;
     };
     try std.testing.expectEqual(@as(usize, 2), managed);
+}
+
+test "both families are listed, and each is changed with its own program" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = try parse(arena.allocator(), "-P INPUT DROP\n-A INPUT -i lo -j ACCEPT\n#ip6\n-P INPUT ACCEPT\n-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n-A INPUT -j DROP\n");
+    try std.testing.expectEqual(@as(usize, 5), rows.len);
+    try std.testing.expectEqualStrings("ip", rows[1].family);
+    try std.testing.expectEqualStrings("ip6", rows[2].family);
+    try std.testing.expectEqual(@as(u64, 1), rows[3].handle);
+    var del: [max_delete_args][]const u8 = undefined;
+    _ = try deleteArgs(rows[3], &del);
+    try std.testing.expectEqualStrings("ip6tables", del[0]);
+    _ = try deleteArgs(rows[1], &del);
+    try std.testing.expectEqualStrings("iptables", del[0]);
+    var pol: [5][]const u8 = undefined;
+    _ = try policyArgs(rows[2], false, &pol);
+    try std.testing.expectEqualStrings("ip6tables", pol[0]);
+    // The catch-all of one family says nothing of the other.
+    try std.testing.expectEqual(@as(?u64, null), nft.beforeCatchAll(rows, rows[0]));
+    try std.testing.expectEqual(@as(?u64, 2), nft.beforeCatchAll(rows, rows[2]));
+    var argv: [20][]const u8 = undefined;
+    _ = try addRuleArgs(.{ .chain = "INPUT", .port = "443", .ipv6_chain = true }, &argv);
+    try std.testing.expectEqualStrings("ip6tables", argv[0]);
+    try std.testing.expectError(error.BadAddress, addRuleArgs(.{ .chain = "INPUT", .port = "443", .saddr = "10.0.0.1", .ipv6_chain = true }, &argv));
 }
 
 test "iptables arguments" {

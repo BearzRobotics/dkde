@@ -311,7 +311,7 @@ pub const Page = struct {
             },
             // One command, one password: the rules as data, a separator, the same as text for the Raw tab.
             .nft => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", "nft -j list ruleset; echo; echo ====; nft list ruleset" }, Page, onNetfilterRead, self),
-            .iptables => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", "iptables -S; echo ====; iptables -L -n -v --line-numbers" }, Page, onNetfilterRead, self),
+            .iptables => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", iptables.list_script }, Page, onNetfilterRead, self),
             .none => {},
         }
         common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "nft", "list", "ruleset" }, Page, onRaw, self);
@@ -472,7 +472,8 @@ pub const Page = struct {
             if (r.kind == .chain and std.mem.eql(u8, r.policy, "drop")) drops = true;
         }
         var buf: [320]u8 = undefined;
-        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d} chains, {d} rules.{s} Changes apply at once; use Save for restart to keep them after a reboot.", .{ chains, rules, if (drops) " Some chains drop traffic no rule allows." else "" }, 0) catch "");
+        const unread: []const u8 = if (std.mem.indexOf(u8, data, "#ip6-failed") != null) " The IPv6 rules could not be read." else "";
+        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d} chains, {d} rules.{s}{s} Changes apply at once; use Save for restart to keep them after a reboot.", .{ chains, rules, if (drops) " Some chains drop traffic no rule allows." else "", unread }, 0) catch "");
         self.add_button.as(gtk.Widget).setSensitive(@intFromBool(chains > 0));
         self.save_button.as(gtk.Widget).setSensitive(1);
         self.list.update(self.rows.len);
@@ -832,12 +833,14 @@ pub const Page = struct {
                 self.runArgs("Add a firewall rule", argv[0..n]);
             } else {
                 var argv: [20][]const u8 = undefined;
-                var n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
-                // Only the IPv4 rules are listed here, so only their positions are known.
-                if (std.mem.eql(u8, argv[0], "iptables")) if (nft.beforeCatchAll(self.rows, chain)) |position| {
+                var n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source, .ipv6_chain = std.mem.eql(u8, chain.family, "ip6") }, &argv) catch |err| break :blk specMessage(err);
+                // The position is in the chain of the family the rule is for.
+                var target = chain;
+                target.family = if (std.mem.eql(u8, argv[0], "ip6tables")) "ip6" else "ip";
+                if (nft.beforeCatchAll(self.rows, target)) |position| {
                     const place = std.fmt.allocPrint(a, "{d}", .{position}) catch break :blk "The rule could not be built.";
                     n = iptables.insertAt(&argv, n, place);
-                };
+                }
                 d.window.destroy();
                 self.runArgs("Add a firewall rule", argv[0..n]);
             }
