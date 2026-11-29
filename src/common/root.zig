@@ -35,6 +35,7 @@ pub const paths = core.paths;
 pub const perf = core.perf;
 pub const pixels = core.pixels;
 pub const power = core.power;
+pub const screenlock = core.screenlock;
 pub const proc = core.proc;
 pub const session = core.session;
 pub const state = core.state;

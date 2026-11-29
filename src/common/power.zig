@@ -65,7 +65,8 @@ pub fn resolve(allocator: std.mem.Allocator, cfg: *const Config, key: [:0]const 
     return allocator.dupe(u8, found) catch null;
 }
 
-/// Starts the lock or sleep command; false when there is none or it cannot be parsed.
+/// Starts a power command; false when there is none or it cannot be started. Locking and sleeping go
+/// through screenlock.zig.
 pub fn run(allocator: std.mem.Allocator, cfg: *const Config, key: [:0]const u8, detect: Detect) bool {
     const command = resolve(allocator, cfg, key, detect) orelse return false;
     defer allocator.free(command);
@@ -78,8 +79,7 @@ pub fn run(allocator: std.mem.Allocator, cfg: *const Config, key: [:0]const u8, 
     var list: std.ArrayList([]const u8) = .empty;
     defer list.deinit(allocator);
     for (argv[0..@intCast(argc)]) |arg| list.append(allocator, std.mem.span(arg.?)) catch return false;
-    appinfo.spawn(allocator, list.items);
-    return true;
+    return appinfo.trySpawn(allocator, list.items, null);
 }
 
 // ---- battery and dimming -------------------------------------------------------------------------------

@@ -131,11 +131,11 @@ const App = struct {
         }
         // Bound to Ctrl+Alt+L, and used by anything that wants to lock.
         if (std.mem.eql(u8, command, "lock")) {
-            if (!common.power.run(self.allocator, &self.config, "lock-command", common.power.detectLock)) return "error: no lock command";
+            if (!common.screenlock.lockNow(self.allocator, &self.config)) return "error: no lock command";
             return "ok";
         }
         if (std.mem.eql(u8, command, "sleep")) {
-            if (!common.power.run(self.allocator, &self.config, "sleep-command", common.power.detectSleep)) return "error: no sleep command";
+            if (!common.screenlock.sleep(self.allocator, &self.config, .stay_awake)) return "error: no sleep command";
             return "ok";
         }
         if (std.mem.eql(u8, command, "reload")) {

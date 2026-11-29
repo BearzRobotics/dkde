@@ -7,7 +7,7 @@
 //!   [power] dim-after, lock-after, screen-off-after, sleep-after   minutes; 0 = never
 //!   [power] dim-level                                   percent the backlight is dimmed to (needs brightnessctl or light)
 //!   [power] battery-separate, <key>-battery             other times while running on the battery
-//!   [power] lock-before-sleep                           default true
+//!   [power] lock-before-sleep                           default true: no sleep until the screen is locked
 //!   [menu]  lock-command, sleep-command                 empty = detect
 
 const std = @import("std");
@@ -17,6 +17,7 @@ const wayland = @import("wayland");
 const core = @import("core");
 const wldesktop = @import("wldesktop");
 const x11desktop = @import("x11desktop");
+const SleepWatch = @import("sleepwatch.zig").SleepWatch;
 
 const wl = wayland.client.wl;
 const ext = wayland.client.ext;
@@ -119,22 +120,6 @@ const Idle = struct {
         }
     }
 
-    fn lockCommand(self: *Idle) ?[]u8 {
-        const configured = self.config.getString(self.allocator, "menu", "lock-command", "") catch return null;
-        if (configured.len > 0) return configured;
-        self.allocator.free(configured);
-        const found = core.power.detectLock(core.power.system_probe) orelse return null;
-        return self.allocator.dupe(u8, found) catch null;
-    }
-
-    fn sleepCommand(self: *Idle) ?[]u8 {
-        const configured = self.config.getString(self.allocator, "menu", "sleep-command", "") catch return null;
-        if (configured.len > 0) return configured;
-        self.allocator.free(configured);
-        const found = core.power.detectSleep(core.power.system_probe) orelse return null;
-        return self.allocator.dupe(u8, found) catch null;
-    }
-
     fn onScreens(_: ?*anyopaque, ok: bool) void {
         log.debug("switching the screens: {s}", .{if (ok) "done" else "refused"});
     }
@@ -186,10 +171,7 @@ const Idle = struct {
                 }
             },
             .lock => if (idled) {
-                const cmd = self.lockCommand() orelse return log.warn("no lock command: install swaylock or set [menu] lock-command", .{});
-                defer self.allocator.free(cmd);
-                log.info("locking", .{});
-                self.shell(cmd);
+                _ = core.screenlock.lockNow(self.allocator, &self.config);
             },
             .screen_off => {
                 log.info("screen {s}", .{if (idled) "off" else "on"});
@@ -211,17 +193,7 @@ const Idle = struct {
                 _ = self.display.?.flush();
             },
             .sleep => if (idled) {
-                const cmd = self.sleepCommand() orelse return log.warn("no sleep command found: set [menu] sleep-command", .{});
-                defer self.allocator.free(cmd);
-                // Lock first (unless told not to), so the machine wakes locked.
-                if (self.config.getBool("power", "lock-before-sleep", true)) {
-                    if (self.lockCommand()) |lock| {
-                        defer self.allocator.free(lock);
-                        self.shell(lock);
-                    }
-                }
-                log.info("sleeping", .{});
-                self.shell(cmd);
+                if (!core.screenlock.sleep(self.allocator, &self.config, .stay_awake)) log.warn("no sleep command found: set [menu] sleep-command", .{});
             },
         }
     }
@@ -297,6 +269,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     idle.on_battery = core.power.onBattery();
     idle.brightness = core.power.detectBrightness(core.power.system_probe);
     _ = glib.timeoutAddSeconds(15, Idle.onPowerPoll, &idle);
+
+    var sleep_watch: SleepWatch = undefined;
+    if (core.power.system_probe.has_logind(null)) _ = sleep_watch.start(allocator, &idle.config);
 
     // Under a Wayland compositor the idle notifier does the work; without one, on X11, the time since the
     // last input is polled.

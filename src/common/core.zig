@@ -16,6 +16,7 @@ pub const calsync = @import("calsync.zig");
 pub const civil = @import("civil.zig");
 pub const rosquin = @import("rosquin.zig");
 pub const rrule = @import("rrule.zig");
+pub const screenlock = @import("screenlock.zig");
 pub const config = @import("config.zig");
 pub const desktop = @import("desktop.zig");
 pub const fsio = @import("fsio.zig");

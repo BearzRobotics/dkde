@@ -223,7 +223,7 @@ pub const PowerWatch = struct {
         log.warn("battery still critical; running the action: {s}", .{@tagName(action)});
         switch (action) {
             .none => {},
-            .sleep => if (!common.power.run(self.allocator, self.config, "sleep-command", common.power.detectSleep))
+            .sleep => if (!common.screenlock.sleep(self.allocator, self.config, .sleep_anyway))
                 log.warn("no sleep command found; set [menu] sleep-command", .{}),
             .poweroff => _ = common.power.run(self.allocator, self.config, "shutdown-command", common.power.detectPoweroff),
         }

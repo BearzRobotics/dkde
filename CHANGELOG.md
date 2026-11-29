@@ -7,6 +7,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **dkde-edit**
 - **Fixed**: with several editors running, one could show, overwrite or delete another's unsaved text, and after a crash only one editor's text came back. Each now has its own session; a new one takes over only those of editors that have ended.
 
+**Locking and sleep**
+- **Fixed**: the computer could sleep without the screen being locked: nothing checked whether the lock command worked, sleep did not wait for it, and only the idle timer locked at all (not Start > Sleep, `dkde-panel msg sleep`, a low battery, the lid or the power key).
+- **Changed**: with Lock before sleeping on, dkde does not put the computer to sleep when the screen cannot be locked (no locker installed, or the command fails), and says so. A critically low battery still sleeps. With logind or elogind, a lid or power-key suspend waits for the lock; that suspend cannot be stopped if locking fails.
+
 **Login screen**
 - **Fixed**: signing in through the login screen came straight back to it, with the dkde sessions (every release since 0.3.3). greetd joins the session command into a shell line, so `env ... dkde-session` ran only `env`; the X11 entry lost `--x11`. To get in with an older version, set `Exec=dkde-session` in `/usr/share/wayland-sessions/dkde.desktop`.
 - **Fixed**: `~/.local/state/dkde/session.log` and `/tmp/dkde-greeter-<uid>.log` were never written under greetd, which connects its sessions to a terminal. For greetd's `initial_session`, use `env DKDE_SESSION_LOG=1 dkde-session`.

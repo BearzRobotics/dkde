@@ -76,7 +76,9 @@ startup-apps = true
 lock-after = 0
 screen-off-after = 0
 sleep-after = 0
-# Lock before sleeping, so the machine wakes locked.
+# Lock before sleeping, so the machine wakes locked. The computer is not put to
+# sleep when the screen cannot be locked (except on a critically low battery),
+# and with logind a lid or power-key suspend waits for the lock too.
 lock-before-sleep = true
 # Battery warnings (laptops; a desktop has no battery and never checks).
 # A notification at this percent while running on the battery; 0 turns the

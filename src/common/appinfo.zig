@@ -117,22 +117,27 @@ pub fn spawn(allocator: std.mem.Allocator, argv: []const []const u8) void {
 
 /// Like `spawn`, with `cwd` as the working directory.
 pub fn spawnIn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) void {
+    _ = trySpawn(allocator, argv, cwd);
+}
+
+/// `spawnIn`, saying whether the program could be started.
+pub fn trySpawn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) bool {
     // dkde binaries sit next to each other; this also covers uninstalled builds.
     const sibling = siblingBinary(allocator, argv[0]);
     defer if (sibling) |path| allocator.free(path);
 
-    const z = allocator.alloc(?[*:0]u8, argv.len + 1) catch return;
+    const z = allocator.alloc(?[*:0]u8, argv.len + 1) catch return false;
     defer allocator.free(z);
     var made: usize = 0;
     defer for (z[0..made]) |p| allocator.free(std.mem.span(p.?));
     for (argv, 0..) |arg, i| {
-        const copy = allocator.dupeSentinel(u8, if (i == 0) sibling orelse arg else arg, 0) catch return;
+        const copy = allocator.dupeSentinel(u8, if (i == 0) sibling orelse arg else arg, 0) catch return false;
         z[i] = copy.ptr;
         made += 1;
     }
     z[argv.len] = null;
 
-    const cwd_z: ?[:0]u8 = if (cwd) |c| allocator.dupeSentinel(u8, c, 0) catch return else null;
+    const cwd_z: ?[:0]u8 = if (cwd) |c| allocator.dupeSentinel(u8, c, 0) catch return false else null;
     defer if (cwd_z) |c| allocator.free(c);
     var err: ?*glib.Error = null;
     if (glib.spawnAsync(if (cwd_z) |c| c.ptr else null, @ptrCast(z.ptr), null, .{ .search_path = true }, null, null, null, &err) == 0) {
@@ -140,7 +145,9 @@ pub fn spawnIn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]c
             std.log.warn("cannot start {s}: {s}", .{ argv[0], e.f_message orelse "unknown error" });
             e.free();
         }
+        return false;
     }
+    return true;
 }
 
 /// Launches a desktop entry. `Terminal=true` entries run inside `dkde-term`

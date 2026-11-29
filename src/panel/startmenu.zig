@@ -739,19 +739,17 @@ pub const StartMenu = struct {
     }
 
     fn onLock(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        self.runPowerCommand("lock-command", common.power.detectLock);
+        _ = common.screenlock.lockNow(self.allocator, self.config);
+        self.close();
     }
 
     fn onSleep(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        self.runPowerCommand("sleep-command", common.power.detectSleep);
+        if (!common.screenlock.sleep(self.allocator, self.config, .stay_awake)) log.warn("no sleep command found; set [menu] sleep-command", .{});
+        self.close();
     }
 
     fn powerCommand(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) ?[]u8 {
         return common.power.resolve(self.allocator, self.config, key, detect);
-    }
-
-    fn runPowerCommand(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) void {
-        if (common.power.run(self.allocator, self.config, key, detect)) self.close();
     }
 
     fn onLogoff(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
