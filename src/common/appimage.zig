@@ -52,7 +52,8 @@ pub fn squashfsOffset(header: []const u8) ?u64 {
             const shoff = std.mem.readInt(u64, header[0x28..0x30], endian);
             const shentsize = std.mem.readInt(u16, header[0x3A..0x3C], endian);
             const shnum = std.mem.readInt(u16, header[0x3C..0x3E], endian);
-            return shoff + @as(u64, shentsize) * shnum;
+            // The numbers are whatever the file says: a sum past the end of u64 is not an offset.
+            return std.math.add(u64, shoff, @as(u64, shentsize) * shnum) catch null;
         },
         1 => {
             const shoff = std.mem.readInt(u32, header[0x20..0x24], endian);
@@ -394,6 +395,20 @@ test "AppImage headers and the squashfs offset" {
     try std.testing.expectEqual(Kind.type2, kindOf(&h));
     try std.testing.expectEqual(@as(?u64, 0x1000 + 64 * 30), squashfsOffset(&h));
     try std.testing.expectEqual(Kind.none, kindOf("#!/bin/sh"));
+}
+
+test "section headers that add up past any file give no offset" {
+    var h: [64]u8 = @splat(0);
+    @memcpy(h[0..4], "\x7fELF");
+    h[4] = 2;
+    h[5] = 1;
+    h[8] = 'A';
+    h[9] = 'I';
+    h[10] = 2;
+    std.mem.writeInt(u64, h[0x28..0x30], std.math.maxInt(u64) - 10, .little);
+    std.mem.writeInt(u16, h[0x3A..0x3C], 64, .little);
+    std.mem.writeInt(u16, h[0x3C..0x3E], 30, .little);
+    try std.testing.expectEqual(@as(?u64, null), squashfsOffset(&h));
 }
 
 test "ids are tidy and differ by folder" {

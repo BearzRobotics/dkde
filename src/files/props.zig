@@ -79,17 +79,11 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
     addTime(allocator, grid, &row, common.tr("Created"), info.getCreationDateTime());
 
     if (info.hasAttribute("unix::mode") != 0) {
-        var perm_buf: [32]u8 = undefined;
-        var bits: [9]u8 = undefined;
+        var owner_buf: [512]u8 = undefined;
         const mode = info.getAttributeUint32("unix::mode");
         const owner = info.getAttributeString("owner::user");
         const group = info.getAttributeString("owner::group");
-        const text = std.fmt.bufPrint(&perm_buf, "{s}  {s}:{s}", .{
-            permissions(&bits, mode),
-            if (owner) |o| std.mem.span(o) else "?",
-            if (group) |g| std.mem.span(g) else "?",
-        }) catch "";
-        addRow(grid, &row, common.tr("Owner"), text[11..]);
+        addRow(grid, &row, common.tr("Owner"), ownerText(&owner_buf, if (owner) |o| std.mem.span(o) else "?", if (group) |g| std.mem.span(g) else "?"));
         edit.original_mode = mode & 0o777;
         edit.has_mode = true;
         const perm = gtk.Grid.new();
@@ -216,18 +210,14 @@ fn addTime(allocator: std.mem.Allocator, grid: *gtk.Grid, row: *c_int, label: [:
     addRow(grid, row, label, std.mem.span(text));
 }
 
-/// "rwxr-xr-x" for the low nine bits of a Unix mode.
-fn permissions(buf: *[9]u8, mode: u32) []const u8 {
-    const bits = "rwxrwxrwx";
-    for (buf, 0..) |*c, i| {
-        const shift: u5 = @intCast(8 - i);
-        c.* = if ((mode >> shift) & 1 == 1) bits[i] else '-';
-    }
-    return buf;
+/// "owner:group". Account names can be long: `systemd-network:systemd-network`, or a domain's.
+fn ownerText(buf: []u8, owner: []const u8, group: []const u8) []const u8 {
+    return std.fmt.bufPrint(buf, "{s}:{s}", .{ owner, group }) catch owner[0..@min(owner.len, buf.len)];
 }
 
-test "permissions string" {
-    var buf: [9]u8 = undefined;
-    try std.testing.expectEqualStrings("rwxr-xr-x", permissions(&buf, 0o755));
-    try std.testing.expectEqualStrings("rw-r--r--", permissions(&buf, 0o644));
+test "long owner and group names are shown whole" {
+    var buf: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("systemd-network:systemd-network", ownerText(&buf, "systemd-network", "systemd-network"));
+    var tiny: [4]u8 = undefined;
+    try std.testing.expectEqualStrings("long", ownerText(&tiny, "longer", "group"));
 }
