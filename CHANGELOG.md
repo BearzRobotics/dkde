@@ -2,7 +2,18 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.8 (2026-11-29)
+
+**Pre-release, for testing on real hardware.** Every audit finding for the compositor, dkde-wm and dkde-xcomp, the terminal, and the panel and desktop services is now fixed, along with many elsewhere: 225 of the audit's 328 findings, counting 0.3.7's 49.
+
+**The main one to try:** in 0.3.7 and earlier the compositor and the panel could talk to each other without end, more so with the Start menu open. It is a likely cause of a desktop that froze when the Start menu was opened, but no full freeze was reproduced, so only real hardware can confirm it.
+
+Checked by tests and, for much of the window work, in a headless compositor (once with GPU rendering). **Not yet tried on a real boot or real hardware:** the login screen with a real greetd, real `sudo`, firewalls, AppArmor and SELinux, sleep and the screen lock, switching consoles, plugging and unplugging monitors, several real screens, partitions on real disks, and Wi-Fi against a real access point.
+
+**If something freezes or fails:** Settings > For developers can save a report with the logs.
+
+**Behaviour changes worth knowing:** sandboxed programs can no longer capture the screen or send input; while the screen is locked only real keyboards and pointers work (no on-screen keyboard); Task Manager asks before actions that can lock you out; pasting a line that ends in a line break asks first; links in the terminal that are not plain web or mail addresses are shown before they open.
+
 
 **Panel**
 - **Fixed**: the snap menu could press the wrong keys after you rebound them, or none on DKDE's own window managers.
