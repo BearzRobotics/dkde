@@ -476,6 +476,10 @@ const Toplevel = struct {
     x_associate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_dissociate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_request_configure: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// In the lists of windows: set at map and taken back at unmap. Whether an X11
+    /// window is override-redirect may change while it is mapped, so it is this
+    /// record, not that flag, that says what there is to undo.
+    listed: bool = false,
     /// Kept out of the tiling (a dialog, or a window the user floated).
     floating: bool = false,
     /// Where it was before tiling took it, to put it back.
@@ -620,6 +624,7 @@ const Toplevel = struct {
         }
         server.toplevels.append(gpa, self) catch return;
         server.managed.append(gpa, self) catch {};
+        self.listed = true;
         // A window with a parent (a dialog) or a fixed size is not tiled.
         if (self.hasParent() or (self.xs != null and self.xs.?.override_redirect)) self.floating = true;
         self.workspace = server.ws.active;
@@ -644,14 +649,24 @@ const Toplevel = struct {
 
     fn onUnmap(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Toplevel = @fieldParentPtr("unmap", listener.?);
-        if (self.unmanaged()) return;
+        if (!self.listed) return;
+        startGhost(self);
+        self.unlist();
+        // Give the focus to the window now on top.
+        if (server.toplevels.items.len > 0) focus(server.toplevels.items[server.toplevels.items.len - 1]);
+        arrange();
+    }
+
+    /// Takes the window out of everything that remembers it.
+    fn unlist(self: *Toplevel) void {
+        if (!self.listed) return;
+        self.listed = false;
         if (server.grabbed == self) resetCursorMode();
         overviewForget(self);
         freeWobble(self);
         if (server.opacify_for == self) server.opacify_for = null;
         leaveGroup(self);
         self.shelved = false;
-        startGhost(self);
         if (self.anim != null) {
             self.anim = null;
             if (server.animating > 0) server.animating -= 1;
@@ -659,9 +674,6 @@ const Toplevel = struct {
         dropHandle(self);
         removeFromList(self);
         removeManaged(self);
-        // Give the focus to the window now on top.
-        if (server.toplevels.items.len > 0) focus(server.toplevels.items[server.toplevels.items.len - 1]);
-        arrange();
     }
 
     fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
@@ -707,6 +719,8 @@ const Toplevel = struct {
 
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Toplevel = @fieldParentPtr("destroy", listener.?);
+        // Normally done at unmap; nothing may be left pointing at what is freed below.
+        self.unlist();
         self.releaseSnap();
         unlisten(&self.map);
         unlisten(&self.unmap);
@@ -2639,10 +2653,14 @@ fn windowAt(lx: f64, ly: f64) ?Hit {
         }
         const data = t.node.data orelse continue;
         const parent = t.node.parent orelse return null;
+        // Overlay layer surfaces share a tree with fullscreen windows: which of
+        // the two this is, is settled by the list, never by where it hangs.
+        for (server.layer_surfaces.items) |ls| if (@intFromPtr(ls) == @intFromPtr(data)) {
+            return .{ .toplevel = null, .layer = ls, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
+        };
         if (parent == server.trees[2] or parent == server.trees[4]) {
             return .{ .toplevel = @ptrCast(@alignCast(data)), .layer = null, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
         }
-        return .{ .toplevel = null, .layer = @ptrCast(@alignCast(data)), .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
     }
     return null;
 }

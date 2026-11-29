@@ -69,6 +69,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: editing an event with notes of 1024 bytes or more emptied them on Save, and long titles and places were cut.
 - **Fixed**: the files holding secret calendar addresses and your appointments could be read by other users of the computer. They are now private, also ones written before.
 
+**dkde-compositor**
+- **Fixed**: any program could crash the compositor, ending the session, through the workspace protocol; tiling with a wide gap or very many windows aborted it; and clicking an overlay (the panel’s menus and notifications use one), or an X11 window changing its kind while open, could corrupt its memory.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

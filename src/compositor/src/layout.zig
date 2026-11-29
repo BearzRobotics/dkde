@@ -49,12 +49,17 @@ pub fn tile(area: Rect, n: usize, options: Options, out: []Rect) void {
     const stack_x = inner.x + master_w + gap;
     const stack_w = @max(1, inner.x + inner.w - stack_x);
     const rows: i32 = @intCast(n - 1);
-    const row_h = @max(1, @divFloor(inner.h - gap * (rows - 1), rows));
+    // With many windows or a wide gap the rows and gaps do not fit: the gap
+    // gives way, and no window is ever less than a pixel high.
+    const row_gap = if (rows > 1) @min(gap, @max(0, @divFloor(inner.h - rows, rows - 1))) else gap;
+    const row_h = @max(1, @divFloor(inner.h - row_gap * (rows - 1), rows));
     for (1..n) |i| {
         const row: i32 = @intCast(i - 1);
-        out[i] = .{ .x = stack_x, .y = inner.y + row * (row_h + gap), .w = stack_w, .h = row_h };
+        // More windows than pixels: the ones too many lie on the last.
+        const y = @min(inner.y + row * (row_h + row_gap), inner.y + inner.h - 1);
+        out[i] = .{ .x = stack_x, .y = y, .w = stack_w, .h = @min(row_h, inner.y + inner.h - y) };
         // The last row takes what rounding left over.
-        if (i == n - 1) out[i].h = inner.y + inner.h - out[i].y;
+        if (i == n - 1) out[i].h = @max(1, inner.y + inner.h - y);
     }
 }
 
@@ -282,4 +287,19 @@ test "regions" {
     try std.testing.expectEqual(Rect{ .x = 500, .y = 300, .w = 500, .h = 300 }, regionRect(area, .bottom_right));
     const mid = regionRect(area, .middle_third);
     try std.testing.expectEqual(@as(i32, 330), mid.x);
+}
+
+test "no tiled window gets a size below one, however many or however wide the gap" {
+    var out: [900]Rect = undefined;
+    const area: Rect = .{ .x = 0, .y = 0, .w = 1280, .h = 720 };
+    for ([_]i32{ 0, 8, 200, 600 }) |gap| for ([_]usize{ 2, 4, 5, 100, 900 }) |n| {
+        tile(area, n, .{ .gap = gap }, &out);
+        for (out[0..n]) |cell| {
+            try std.testing.expect(cell.w >= 1 and cell.h >= 1);
+            try std.testing.expect(cell.y >= 0 and cell.y + cell.h <= area.h);
+        }
+    };
+    // Where they fit, the gap is as asked.
+    tile(area, 4, .{ .gap = 10 }, &out);
+    try std.testing.expectEqual(@as(i32, 10), out[2].y - (out[1].y + out[1].h));
 }

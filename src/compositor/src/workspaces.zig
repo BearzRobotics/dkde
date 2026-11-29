@@ -25,6 +25,8 @@ const Client = struct {
     manager: *c.wl_resource,
     group: ?*c.wl_resource = null,
     handles: [max_workspaces]?*c.wl_resource = @splat(null),
+    /// Workspaces whose handle the program destroyed.
+    dropped: [max_workspaces]bool = @splat(false),
     /// A workspace the client asked for; applied at `commit`.
     pending: ?usize = null,
 };
@@ -60,13 +62,15 @@ fn stateOf(index: usize) u32 {
 fn sendAll(cl: *Client) void {
     const client = c.wl_resource_get_client(cl.manager);
     const version: c_int = c.wl_resource_get_version(cl.manager);
-    const group = cl.group orelse return;
     var buf: [16]u8 = undefined;
     for (0..max_workspaces) |i| {
+        if (i >= state.count) cl.dropped[i] = false;
         if (i < state.count) {
+            // A handle the program destroyed is not given to it again.
+            if (cl.dropped[i]) continue;
             if (cl.handles[i] == null) {
                 const h = c.wl_resource_create(client, &c.ext_workspace_handle_v1_interface, version, 0) orelse continue;
-                c.wl_resource_set_implementation(h, &handle_impl, @ptrFromInt(i + 1), null);
+                c.wl_resource_set_implementation(h, &handle_impl, @ptrFromInt(i + 1), onHandleDestroy);
                 cl.handles[i] = h;
                 c.ext_workspace_manager_v1_send_workspace(cl.manager, h);
                 const name = nameOf(i, &buf);
@@ -77,11 +81,11 @@ fn sendAll(cl: *Client) void {
                 c.ext_workspace_handle_v1_send_coordinates(h, &coords);
                 c.wl_array_release(&coords);
                 c.ext_workspace_handle_v1_send_capabilities(h, c.EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE);
-                c.ext_workspace_group_handle_v1_send_workspace_enter(group, h);
+                if (cl.group) |group| c.ext_workspace_group_handle_v1_send_workspace_enter(group, h);
             }
             c.ext_workspace_handle_v1_send_state(cl.handles[i].?, stateOf(i));
         } else if (cl.handles[i]) |h| {
-            c.ext_workspace_group_handle_v1_send_workspace_leave(group, h);
+            if (cl.group) |group| c.ext_workspace_group_handle_v1_send_workspace_leave(group, h);
             c.ext_workspace_handle_v1_send_removed(h);
             cl.handles[i] = null;
         }
@@ -97,7 +101,7 @@ fn onBind(client: ?*c.wl_client, _: ?*anyopaque, version: u32, id: u32) callconv
     state.clients.append(gpa, cl) catch {};
 
     const group = c.wl_resource_create(client, &c.ext_workspace_group_handle_v1_interface, @intCast(version), 0) orelse return;
-    c.wl_resource_set_implementation(group, &group_impl, cl, null);
+    c.wl_resource_set_implementation(group, &group_impl, cl, onGroupDestroy);
     cl.group = group;
     c.ext_workspace_manager_v1_send_workspace_group(manager, group);
     c.ext_workspace_group_handle_v1_send_capabilities(group, 0);
@@ -106,6 +110,8 @@ fn onBind(client: ?*c.wl_client, _: ?*anyopaque, version: u32, id: u32) callconv
 
 fn onManagerDestroy(resource: ?*c.wl_resource) callconv(.c) void {
     const cl: *Client = @ptrCast(@alignCast(c.wl_resource_get_user_data(resource)));
+    // The group may outlive its manager: it must not lead back to what is freed.
+    if (cl.group) |group| c.wl_resource_set_user_data(group, null);
     for (state.clients.items, 0..) |item, i| {
         if (item == cl) {
             _ = state.clients.orderedRemove(i);
@@ -113,6 +119,25 @@ fn onManagerDestroy(resource: ?*c.wl_resource) callconv(.c) void {
         }
     }
     gpa.destroy(cl);
+}
+
+// A resource the program destroys is forgotten at once: sending to it later
+// was a use of freed memory that any program could bring about.
+fn onGroupDestroy(resource: ?*c.wl_resource) callconv(.c) void {
+    const data = c.wl_resource_get_user_data(resource) orelse return;
+    const cl: *Client = @ptrCast(@alignCast(data));
+    cl.group = null;
+}
+
+fn onHandleDestroy(resource: ?*c.wl_resource) callconv(.c) void {
+    for (state.clients.items) |cl| {
+        for (&cl.handles, &cl.dropped) |*handle, *dropped| {
+            if (handle.* != null and handle.*.? == resource.?) {
+                handle.* = null;
+                dropped.* = true;
+            }
+        }
+    }
 }
 
 // ---- requests ------------------------------------------------------------------------------------------------
