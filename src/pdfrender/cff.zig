@@ -180,24 +180,24 @@ pub const Font = struct {
         var pos: usize = 0;
         while (nextDictEntry(top, &pos)) |e| switch (e.op) {
             15 => if (e.n > 0) {
-                charset_off = @intFromFloat(@max(e.args[0], 0));
+                charset_off = offsetOf(e.args[0], data.len);
             },
             16 => if (e.n > 0) {
-                encoding_off = @intFromFloat(@max(e.args[0], 0));
+                encoding_off = offsetOf(e.args[0], data.len);
             },
             17 => if (e.n > 0) {
-                cs_off = @intFromFloat(@max(e.args[0], 0));
+                cs_off = offsetOf(e.args[0], data.len);
             },
             18 => if (e.n > 1) {
-                priv_size = @intFromFloat(@max(e.args[0], 0));
-                priv_off = @intFromFloat(@max(e.args[1], 0));
+                priv_size = offsetOf(e.args[0], data.len);
+                priv_off = offsetOf(e.args[1], data.len);
             },
             0x0c1e => f.is_cid = true, // ROS
             0x0c24 => if (e.n > 0) {
-                fdarray_off = @intFromFloat(@max(e.args[0], 0));
+                fdarray_off = offsetOf(e.args[0], data.len);
             },
             0x0c25 => if (e.n > 0) {
-                fdselect_off = @intFromFloat(@max(e.args[0], 0));
+                fdselect_off = offsetOf(e.args[0], data.len);
             },
             0x0c07 => if (e.n > 0 and e.args[0] > 0) {
                 matrix = e.args[0];
@@ -219,7 +219,7 @@ pub const Font = struct {
                 var q: usize = 0;
                 while (nextDictEntry(fd, &q)) |e| switch (e.op) {
                     18 => if (e.n > 1) {
-                        p.* = readPrivate(data, @intFromFloat(@max(e.args[0], 0)), @intFromFloat(@max(e.args[1], 0)));
+                        p.* = readPrivate(data, offsetOf(e.args[0], data.len), offsetOf(e.args[1], data.len));
                     },
                     0x0c07 => if (matrix == null and e.n > 0 and e.args[0] > 0) {
                         matrix = e.args[0];
@@ -416,6 +416,21 @@ pub const Font = struct {
     }
 };
 
+/// A DICT operand as an offset or size in data of `len` bytes. Operands may be
+/// reals: negative, huge or not a number (1E999 reads as infinity). Anything
+/// outside the data becomes its end, where every read fails.
+fn offsetOf(v: f64, len: usize) usize {
+    if (!(v > 0)) return 0;
+    if (!(v < @as(f64, @floatFromInt(len)))) return len;
+    return @intFromFloat(v);
+}
+
+test "offsets from a damaged font stay inside it" {
+    try std.testing.expectEqual(@as(usize, 7), offsetOf(7.9, 100));
+    for ([_]f64{ -1, 0, std.math.nan(f64), -std.math.inf(f64) }) |v| try std.testing.expectEqual(@as(usize, 0), offsetOf(v, 100));
+    for ([_]f64{ 100, 1e30, std.math.inf(f64) }) |v| try std.testing.expectEqual(@as(usize, 100), offsetOf(v, 100));
+}
+
 fn readPrivate(d: []const u8, size: usize, off: usize) Private {
     var p: Private = .{};
     if (off >= d.len) return p;
@@ -424,7 +439,7 @@ fn readPrivate(d: []const u8, size: usize, off: usize) Private {
     var subrs: usize = 0;
     while (nextDictEntry(dict, &pos)) |e| switch (e.op) {
         19 => if (e.n > 0) {
-            subrs = @intFromFloat(@max(e.args[0], 0));
+            subrs = offsetOf(e.args[0], d.len);
         },
         20 => if (e.n > 0) {
             p.default_width = e.args[0];
@@ -695,7 +710,10 @@ const Interp = struct {
                     if (self.sp == 0) return error.BadFont;
                     self.sp -= 1;
                     const idx = if (b == 10) self.priv.subrs else self.font.global_subrs;
-                    const n = @as(i64, @intFromFloat(self.stack[self.sp])) + bias(idx.count);
+                    // Charstring arithmetic can leave any number here.
+                    const wanted = self.stack[self.sp];
+                    if (!(wanted >= -1e6 and wanted <= 1e6)) return error.BadFont;
+                    const n = @as(i64, @intFromFloat(wanted)) + bias(idx.count);
                     if (n < 0) return error.BadFont;
                     const sub = idx.item(self.font.data, @intCast(n)) orelse return error.BadFont;
                     try self.exec(sub, sink, depth + 1);

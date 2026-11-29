@@ -414,6 +414,7 @@ pub const View = struct {
     pub fn refresh(self: *View) void {
         self.cursor = @min(self.cursor, self.buffer.len());
         self.anchor = null;
+        self.nibble = 0;
         self.updateScrollRange();
         self.ensureVisible();
         self.notify();
@@ -490,13 +491,17 @@ pub const View = struct {
     pub fn selectAll(self: *View) void {
         self.anchor = 0;
         self.cursor = self.buffer.len();
+        self.nibble = 0;
         self.notify();
     }
 
     /// Selects `len` bytes at `offset` and shows them (a find result).
     pub fn select(self: *View, offset: usize, len: usize) void {
-        self.anchor = offset;
-        self.cursor = @min(offset + len, self.buffer.len());
+        // Both ends inside the buffer: a bookmark or a found string may be past
+        // the end of what is there now, and the selection is used to slice it.
+        const size = self.buffer.len();
+        self.anchor = @min(offset, size);
+        self.cursor = @min(offset +| len, size);
         self.nibble = 0;
         self.ensureVisible();
         self.notify();
@@ -603,6 +608,8 @@ pub const View = struct {
         if (self.fixed_size and (self.cursor >= self.buffer.len() or self.insert_mode)) return;
         self.anchor = null;
         const bytes = self.buffer.slice();
+        // There is no second half of a byte past the end.
+        if (self.cursor >= bytes.len) self.nibble = 0;
         if (self.nibble == 0) {
             const low: u8 = if (self.cursor < bytes.len and !self.insert_mode) bytes[self.cursor] & 0x0f else 0;
             const value = digit << 4 | low;

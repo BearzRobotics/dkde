@@ -126,6 +126,31 @@ pub fn stepZoom(current: f64, up: bool) f64 {
     return zoom_steps[0];
 }
 
+/// A page's size as the viewer uses it. The file's boxes may be anything, and
+/// what is computed from them has to fit in pixel counts: sides are kept to
+/// the 200 inches PDF allows, and neither more than 100 times the other.
+pub fn usableSize(w: f64, h: f64) Size {
+    const side = struct {
+        fn clamp(v: f64, default: f64) f64 {
+            if (!(v > 0)) return default;
+            return std.math.clamp(v, 1, 14400);
+        }
+    };
+    var size: Size = .{ .w = side.clamp(w, 612), .h = side.clamp(h, 792) };
+    size.w = @max(size.w, size.h / 100);
+    size.h = @max(size.h, size.w / 100);
+    return size;
+}
+
+test "absurd page boxes are made usable" {
+    try std.testing.expectEqual(Size{ .w = 612, .h = 792 }, usableSize(612, 792));
+    try std.testing.expectEqual(Size{ .w = 14400, .h = 14400 }, usableSize(1e14, 1e14));
+    try std.testing.expectEqual(Size{ .w = 144, .h = 14400 }, usableSize(100, 7.5e9));
+    try std.testing.expectEqual(Size{ .w = 612, .h = 792 }, usableSize(std.math.nan(f64), -1));
+    const thin = usableSize(0.0001, 500);
+    try std.testing.expect(thin.w == 5 and thin.h == 500);
+}
+
 /// Zoom that makes a page `page_w` points wide fill `available` pixels at 96 dpi.
 pub fn fitWidth(page_w: f64, available: f64) f64 {
     return std.math.clamp(available / (page_w * 96.0 / 72.0), 0.1, 8.0);

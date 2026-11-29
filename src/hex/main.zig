@@ -3068,7 +3068,7 @@ const HexEditor = struct {
         ctx.editor.pushBack();
         if (ctx.editor.disk != null) {
             ctx.editor.diskGoto(b.start);
-        } else ctx.editor.view.select(@intCast(b.start), @intCast(@max(b.len, 1)));
+        } else ctx.editor.view.select(std.math.cast(usize, b.start) orelse std.math.maxInt(usize), std.math.cast(usize, @max(b.len, 1)) orelse 1);
     }
 
     fn onBookmarkEdit(_: *gtk.Button, ctx: *BookmarkList) callconv(.c) void {

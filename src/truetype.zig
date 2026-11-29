@@ -156,7 +156,8 @@ pub const Font = struct {
                         lo = mid + 1;
                     } else {
                         const first = u32At(d, g + 8) catch return null;
-                        const gid = first + (code - start);
+                        // `first` is the file's: added where it cannot overflow.
+                        const gid = @as(u64, first) + (code - start);
                         return if (gid == 0 or gid > 0xFFFF) null else @intCast(gid);
                     }
                 }

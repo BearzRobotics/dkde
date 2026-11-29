@@ -230,7 +230,8 @@ fn readBinary(a: std.mem.Allocator, tz: *Tokens, len_tok: []const u8, len_iv: us
     const len = std.fmt.parseInt(usize, len_tok, 10) catch return null;
     _ = tz.next() orelse return null; // RD or -|
     const start = tz.pos + 1; // exactly one space
-    if (start + len > tz.d.len) return null;
+    // `len` is the file's and may be anything.
+    if (start > tz.d.len or len > tz.d.len - start) return null;
     const bytes = tz.d[start .. start + len];
     tz.pos = start + len;
     return decrypt(a, bytes, 4330, len_iv) catch null;
@@ -444,7 +445,8 @@ const Interp = struct {
                 },
                 10 => { // callsubr
                     const n = self.pop();
-                    if (n < 0 or n >= @as(f64, @floatFromInt(self.font.subrs.len))) return error.BadFont;
+                    // Written so that "not a number" fails too.
+                    if (!(n >= 0 and n < @as(f64, @floatFromInt(self.font.subrs.len)))) return error.BadFont;
                     try self.exec(self.font.subrs[@intFromFloat(n)], sink, depth + 1);
                 },
                 11 => return,
@@ -510,6 +512,7 @@ const Interp = struct {
             16 => { // callothersubr: arg1 ... argn n othersubr#
                 const n_which = self.pop();
                 const n_args_f = self.pop();
+                if (!(n_which >= -1e6 and n_which <= 1e6) or std.math.isNan(n_args_f)) return error.BadFont;
                 const which: i32 = @intFromFloat(n_which);
                 const n_args: usize = @intFromFloat(std.math.clamp(n_args_f, 0, 8));
                 switch (which) {
@@ -661,4 +664,9 @@ test "a real Type 1 font draws glyphs" {
     }
     // The built-in encoding knows 'A' at 65.
     try std.testing.expectEqual(@as(?u16, gid), f.glyphForCode('A'));
+}
+
+test "a charstring length past the file is refused" {
+    var tz: Tokens = .{ .d = "RD abc" };
+    try std.testing.expect(readBinary(std.testing.allocator, &tz, "18446744073709551615", 4) == null);
 }

@@ -564,7 +564,7 @@ const DocView = struct {
         self.page_points = self.allocator.alloc(layout_mod.Size, count) catch return .failed;
         for (0..count) |i| {
             const size = render.pageSize(session.doc, i);
-            self.page_points[i] = if (size) |sz| .{ .w = sz.w, .h = sz.h } else .{ .w = 612, .h = 792 };
+            self.page_points[i] = if (size) |sz| layout_mod.usableSize(sz.w, sz.h) else .{ .w = 612, .h = 792 };
         }
         const owned = self.allocator.dupeSentinel(u8, path, 0) catch return .failed;
         if (self.path) |old| self.allocator.free(old);
