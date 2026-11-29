@@ -382,9 +382,16 @@ pub const Tray = struct {
         field.* = self.allocator.dupeSentinel(u8, v, 0) catch null;
     }
 
+    /// The largest icon an application may send, in pixels each way.
+    const max_icon = 1024;
+
     /// `IconPixmap` is a(iiay): width, height and ARGB32 bytes (network order).
+    /// It comes from any program on the session bus: asked for without its
+    /// type, a value of another one made GLib abort the panel.
     fn pixmapProp(dict: *glib.Variant) ?*gdk.Texture {
-        const value = g_variant_lookup_value(dict, "IconPixmap", null) orelse return null;
+        const wanted = glib.VariantType.new("a(iiay)");
+        defer wanted.free();
+        const value = g_variant_lookup_value(dict, "IconPixmap", wanted) orelse return null;
         defer value.unref();
         const count = value.nChildren();
         if (count == 0) return null;
@@ -415,8 +422,10 @@ pub const Tray = struct {
         const height = hv.getInt32();
         var n: usize = 0;
         const raw: [*]const u8 = @ptrCast(bytes.getFixedArray(&n, 1));
-        if (width <= 0 or height <= 0 or n < @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4) return null;
-        const gbytes = glib.Bytes.new(raw, n);
+        if (width <= 0 or height <= 0 or width > max_icon or height > max_icon) return null;
+        const needed = @as(usize, @intCast(width)) * @as(usize, @intCast(height)) * 4;
+        if (n < needed) return null;
+        const gbytes = glib.Bytes.new(raw, needed);
         defer gbytes.unref();
         const texture = gdk.MemoryTexture.new(width, height, .a8r8g8b8, gbytes, @as(usize, @intCast(width)) * 4);
         return @ptrCast(texture);
@@ -428,8 +437,16 @@ pub const Tray = struct {
         for (self.boxes.items) |box| self.populate(box);
     }
 
+    const holder_class = "dkde-tray-item";
+
     fn populate(self: *Tray, box: *gtk.Box) void {
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        // Only the icons: an open menu is a child of the box too.
+        var next = box.as(gtk.Widget).getFirstChild();
+        while (next) |child| {
+            next = child.getNextSibling();
+            if (child.hasCssClass(holder_class) != 0) box.remove(child);
+        }
+        var shown = false;
         for (self.items.items) |item| {
             if (item.status == .passive) continue;
             const image = gtk.Image.new();
@@ -443,7 +460,7 @@ pub const Tray = struct {
             if (item.icon_name == null and item.texture == null) image.setFromIconName("application-x-executable");
 
             const holder = gtk.Box.new(.horizontal, 0);
-            holder.as(gtk.Widget).addCssClass("dkde-tray-item");
+            holder.as(gtk.Widget).addCssClass(holder_class);
             if (item.status == .attention) holder.as(gtk.Widget).addCssClass("attention");
             holder.append(image.as(gtk.Widget));
             if (item.title) |t| holder.as(gtk.Widget).setTooltipText(t);
@@ -456,8 +473,9 @@ pub const Tray = struct {
             _ = gtk.Widget.signals.destroy.connect(holder, *Click, &onClickDestroy, ctx, .{});
             holder.as(gtk.Widget).addController(click.as(gtk.EventController));
             box.append(holder.as(gtk.Widget));
+            shown = true;
         }
-        box.as(gtk.Widget).setVisible(@intFromBool(box.as(gtk.Widget).getFirstChild() != null));
+        box.as(gtk.Widget).setVisible(@intFromBool(shown));
     }
 
     const Click = struct { tray: *Tray, key: u64 };
@@ -491,13 +509,24 @@ pub const Tray = struct {
 
     // ---- the app's menu (com.canonical.dbusmenu) -------------------------------------------------
 
-    const MenuRequest = struct { tray: *Tray, key: u64, widget: *gtk.Widget, x: f64, y: f64 };
+    /// `anchor` is the tray's box, not the clicked icon: any change an
+    /// application announces rebuilds the icons while its menu is on the way.
+    /// Referenced until the answer comes.
+    const MenuRequest = struct { tray: *Tray, key: u64, anchor: *gtk.Widget, x: f64, y: f64 };
 
     fn openMenu(self: *Tray, item: *Item, widget: *gtk.Widget, x: f64, y: f64) void {
         const connection = self.connection orelse return;
         const menu = item.menu_path orelse return;
+        var anchor = widget;
+        var at_x = x;
+        var at_y = y;
+        if (widget.hasCssClass(holder_class) != 0) {
+            anchor = widget.getParent() orelse return;
+            if (widget.translateCoordinates(anchor, x, y, &at_x, &at_y) == 0) return;
+        }
         const request = self.allocator.create(MenuRequest) catch return;
-        request.* = .{ .tray = self, .key = item.key, .widget = widget, .x = x, .y = y };
+        request.* = .{ .tray = self, .key = item.key, .anchor = anchor, .x = at_x, .y = at_y };
+        _ = anchor.as(gobject.Object).ref();
         // Some apps build their menu lazily; ask for it to be ready, then fetch.
         var about = [_]*glib.Variant{glib.Variant.newInt32(0)};
         connection.call(item.service, menu, "com.canonical.dbusmenu", "AboutToShow", glib.Variant.newTuple(&about, 1), null, .{}, 2000, null, null, null);
@@ -517,7 +546,10 @@ pub const Tray = struct {
     fn onLayout(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const request: *MenuRequest = @ptrCast(@alignCast(data.?));
         const self = request.tray;
-        defer self.allocator.destroy(request);
+        defer {
+            request.anchor.as(gobject.Object).unref();
+            self.allocator.destroy(request);
+        }
         const connection: *gio.DBusConnection = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
         const reply = connection.callFinish(result, &err) orelse {
@@ -534,22 +566,52 @@ pub const Tray = struct {
         }
         const root = reply.getChildValue(1);
         defer root.unref();
-        self.collect(root, 0, &entries);
+        collect(self.allocator, root, 0, &entries);
         if (entries.items.len == 0) return;
 
         var items: std.ArrayList(common.contextmenu.Item) = .empty;
         defer items.deinit(self.allocator);
-        for (entries.items) |e| items.append(self.allocator, .{ .label = e.label, .id = @intCast(e.id), .enabled = e.enabled }) catch return;
+        // The application's ids are signed; the menu carries their bits.
+        for (entries.items) |e| items.append(self.allocator, .{ .label = e.label, .id = menuId(e.id), .enabled = e.enabled }) catch return;
+        // The taskbar may have been rebuilt meanwhile.
+        if (request.anchor.getRoot() == null) return;
 
         self.menu_key = item.key;
         if (self.menu_target_path) |p| self.allocator.free(p);
         self.menu_target_path = self.allocator.dupeSentinel(u8, item.menu_path orelse return, 0) catch null;
-        common.contextmenu.show(request.widget, request.x, request.y, items.items, Tray, onMenuChosen, self);
+        common.contextmenu.show(request.anchor, request.x, request.y, items.items, Tray, onMenuChosen, self);
+    }
+
+    fn menuId(id: i32) usize {
+        return @as(u32, @bitCast(id));
+    }
+
+    fn appId(id: usize) i32 {
+        return @bitCast(@as(u32, @truncate(id)));
+    }
+
+    /// More of either is not a menu a person can use.
+    const max_menu_depth = 8;
+    const max_menu_entries = 500;
+
+    fn isType(value: *glib.Variant, comptime signature: [:0]const u8) bool {
+        return std.mem.eql(u8, std.mem.span(value.getTypeString()), signature);
+    }
+
+    fn boolProp(dict: *glib.Variant, key: [*:0]const u8, default: bool) bool {
+        const wanted = glib.VariantType.new("b");
+        defer wanted.free();
+        const value = g_variant_lookup_value(dict, key, wanted) orelse return default;
+        defer value.unref();
+        return value.getBoolean() != 0;
     }
 
     /// Flattens a dbusmenu layout `(ia{sv}av)` into entries; submenus are
     /// indented under their parent. Separators and hidden entries are skipped.
-    fn collect(self: *Tray, node: *glib.Variant, depth: usize, out: *std.ArrayList(Entry)) void {
+    /// The reply's type fixes only the outermost node: each child is a variant
+    /// that may hold anything.
+    fn collect(gpa: std.mem.Allocator, node: *glib.Variant, depth: usize, out: *std.ArrayList(Entry)) void {
+        if (!isType(node, "(ia{sv}av)")) return;
         const id_value = node.getChildValue(0);
         defer id_value.unref();
         const props = node.getChildValue(1);
@@ -557,23 +619,21 @@ pub const Tray = struct {
         const children = node.getChildValue(2);
         defer children.unref();
 
-        if (depth > 0) self.addEntry(id_value.getInt32(), props, depth, out);
+        if (depth > 0) addEntry(gpa, id_value.getInt32(), props, depth, out);
+        if (depth >= max_menu_depth) return;
         const count = children.nChildren();
         var i: usize = 0;
-        while (i < count) : (i += 1) {
+        while (i < count and out.items.len < max_menu_entries) : (i += 1) {
             const boxed = children.getChildValue(i);
             defer boxed.unref();
             const child = boxed.getVariant();
             defer child.unref();
-            self.collect(child, depth + 1, out);
+            collect(gpa, child, depth + 1, out);
         }
     }
 
-    fn addEntry(self: *Tray, id: i32, props: *glib.Variant, depth: usize, out: *std.ArrayList(Entry)) void {
-        if (g_variant_lookup_value(props, "visible", null)) |v| {
-            defer v.unref();
-            if (v.getBoolean() == 0) return;
-        }
+    fn addEntry(gpa: std.mem.Allocator, id: i32, props: *glib.Variant, depth: usize, out: *std.ArrayList(Entry)) void {
+        if (!boolProp(props, "visible", true)) return;
         if (stringProp(props, "type")) |t| {
             defer glib.free(t.ptr);
             if (std.mem.eql(u8, t, "separator")) return;
@@ -581,27 +641,23 @@ pub const Tray = struct {
         const raw = stringProp(props, "label") orelse return;
         defer glib.free(raw.ptr);
         var text: std.ArrayList(u8) = .empty;
-        defer text.deinit(self.allocator);
-        for (0..(depth -| 1)) |_| text.appendSlice(self.allocator, "    ") catch return;
+        defer text.deinit(gpa);
+        for (0..(depth -| 1)) |_| text.appendSlice(gpa, "    ") catch return;
         // A single underscore marks the mnemonic and "__" is a literal one.
         var i: usize = 0;
         while (i < raw.len) : (i += 1) {
             if (raw[i] == '_') {
                 if (i + 1 < raw.len and raw[i + 1] == '_') {
-                    text.append(self.allocator, '_') catch return;
+                    text.append(gpa, '_') catch return;
                     i += 1;
                 }
                 continue;
             }
-            text.append(self.allocator, raw[i]) catch return;
+            text.append(gpa, raw[i]) catch return;
         }
-        var enabled = true;
-        if (g_variant_lookup_value(props, "enabled", null)) |v| {
-            defer v.unref();
-            enabled = v.getBoolean() != 0;
-        }
-        const label = self.allocator.dupeSentinel(u8, text.items, 0) catch return;
-        out.append(self.allocator, .{ .label = label, .id = id, .enabled = enabled }) catch self.allocator.free(label);
+        const enabled = boolProp(props, "enabled", true);
+        const label = gpa.dupeSentinel(u8, text.items, 0) catch return;
+        out.append(gpa, .{ .label = label, .id = id, .enabled = enabled }) catch gpa.free(label);
     }
 
     fn onMenuChosen(self: *Tray, id: usize) void {
@@ -610,7 +666,7 @@ pub const Tray = struct {
         const path = self.menu_target_path orelse return;
         const zero = glib.Variant.newVariant(glib.Variant.newInt32(0));
         var args = [_]*glib.Variant{
-            glib.Variant.newInt32(@intCast(id)),
+            glib.Variant.newInt32(appId(id)),
             glib.Variant.newString("clicked"),
             zero,
             glib.Variant.newUint32(0),
@@ -618,3 +674,78 @@ pub const Tray = struct {
         connection.call(item.service, path, "com.canonical.dbusmenu", "Event", glib.Variant.newTuple(&args, 4), null, .{}, 5000, null, null, null);
     }
 };
+
+fn testVariant(text: [:0]const u8) !*glib.Variant {
+    var err: ?*glib.Error = null;
+    return glib.Variant.parse(null, text, null, null, &err) orelse {
+        if (err) |e| e.free();
+        return error.BadTestData;
+    };
+}
+
+test "icon pixels of the wrong type or size are left out" {
+    const cases = [_][:0]const u8{
+        "@a{sv} {'IconPixmap': <int32 7>}",
+        "@a{sv} {'IconPixmap': <'text'>}",
+        "@a{sv} {'IconPixmap': <[1, 2]>}",
+        "@a{sv} {'IconPixmap': <@a(iiay) []>}",
+        // Sizes that are zero, huge, or more than the bytes sent.
+        "@a{sv} {'IconPixmap': <[(0, 0, @ay [])]>}",
+        "@a{sv} {'IconPixmap': <[(2147483647, 2147483647, @ay [1])]>}",
+        "@a{sv} {'IconPixmap': <[(16, 16, [byte 1, 2, 3, 4])]>}",
+    };
+    for (cases) |text| {
+        const dict = try testVariant(text);
+        defer dict.unref();
+        try std.testing.expect(Tray.pixmapProp(dict) == null);
+    }
+}
+
+test "a menu layout with wrong types keeps what is well formed" {
+    const gpa = std.testing.allocator;
+    const root = try testVariant(
+        "@(ia{sv}av) (0, {}, [" ++
+            "<(int32 -1, @a{sv} {'label': <'Minus _one'>}, @av [])>," ++
+            "<'not a menu entry'>," ++
+            "<int32 9>," ++
+            "<(int32 5, @a{sv} {'label': <'Five'>, 'visible': <'yes'>, 'enabled': <int32 0>}, @av [])>," ++
+            "<(int32 6, @a{sv} {'label': <int32 3>}, @av [])>," ++
+            "<(int32 7, @a{sv} {'label': <'Off'>, 'enabled': <false>}, @av [])>," ++
+            "<(int32 8, @a{sv} {'label': <'Hidden'>, 'visible': <false>}, @av [])>])",
+    );
+    defer root.unref();
+    var out: std.ArrayList(Tray.Entry) = .empty;
+    defer {
+        for (out.items) |e| gpa.free(e.label);
+        out.deinit(gpa);
+    }
+    Tray.collect(gpa, root, 0, &out);
+    try std.testing.expectEqual(@as(usize, 3), out.items.len);
+    try std.testing.expectEqualStrings("Minus one", out.items[0].label);
+    try std.testing.expectEqual(@as(i32, -1), Tray.appId(Tray.menuId(out.items[0].id)));
+    // A property of the wrong type counts as absent.
+    try std.testing.expectEqualStrings("Five", out.items[1].label);
+    try std.testing.expect(out.items[1].enabled);
+    try std.testing.expect(!out.items[2].enabled);
+}
+
+test "a menu nested without end stops" {
+    const gpa = std.testing.allocator;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    const levels = 20;
+    for (0..levels) |_| try text.appendSlice(gpa, "(int32 1, @a{sv} {'label': <'x'>}, @av [<");
+    try text.appendSlice(gpa, "(int32 1, @a{sv} {}, @av [])");
+    for (0..levels) |_| try text.appendSlice(gpa, ">])");
+    const z = try gpa.dupeSentinel(u8, text.items, 0);
+    defer gpa.free(z);
+    const root = try testVariant(z);
+    defer root.unref();
+    var out: std.ArrayList(Tray.Entry) = .empty;
+    defer {
+        for (out.items) |e| gpa.free(e.label);
+        out.deinit(gpa);
+    }
+    Tray.collect(gpa, root, 0, &out);
+    try std.testing.expectEqual(@as(usize, Tray.max_menu_depth), out.items.len);
+}
