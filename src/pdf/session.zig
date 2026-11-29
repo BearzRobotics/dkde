@@ -71,6 +71,9 @@ pub const Session = struct {
         return self.doc.pageCount();
     }
 
+    /// `saved_at` when no state of the history is what the file holds.
+    const never_saved = std.math.maxInt(usize);
+
     pub fn dirty(self: *const Session) bool {
         return self.history.items.len != self.saved_at;
     }
@@ -119,13 +122,20 @@ pub const Session = struct {
         defer out.deinit();
         try upd.write(self.gpa, &out.writer);
         const old_len = self.doc.bytes.len;
+        // Undone past the saved version and edited anew: that version cannot be
+        // come back to, whatever length the history has later.
+        const lost = self.saved_at > self.history.items.len;
         try self.history.append(self.gpa, old_len);
         errdefer _ = self.history.pop();
         try self.reopen(out.written());
+        if (lost) self.saved_at = never_saved;
         // Keep the undo list bounded; the oldest edits become permanent.
         if (self.history.items.len > max_undo) {
             _ = self.history.orderedRemove(0);
-            self.saved_at -|= 1;
+            if (self.saved_at == 0) {
+                // The version before the oldest edit was the saved one.
+                self.saved_at = never_saved;
+            } else if (self.saved_at != never_saved) self.saved_at -= 1;
         }
     }
 
@@ -184,7 +194,7 @@ pub const Session = struct {
     pub fn replaceAll(self: *Session, new_bytes: []const u8) Error!void {
         try self.reopen(new_bytes);
         self.history.clearRetainingCapacity();
-        self.saved_at = std.math.maxInt(usize);
+        self.saved_at = never_saved;
     }
 
     /// The annotations of a page; allocated from `arena`.
@@ -552,6 +562,31 @@ test "edits append, undo cuts them, and the dirty flag follows" {
     try testing.expectEqualSlices(u8, original, s.bytes());
     try testing.expect(!s.dirty());
     try testing.expectError(error.NothingToUndo, s.undo());
+}
+
+test "an edit made after undoing past the save is not taken for the saved file" {
+    const gpa = testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const s = try Session.openBytes(gpa, try testPdf(arena.allocator()));
+    defer s.close();
+    try s.addNote(0, 100, 100, .{ .contents = "first" });
+    s.markSaved();
+    try testing.expect(!s.dirty());
+    try s.undo();
+    try testing.expect(s.dirty());
+    try s.addNote(0, 100, 20, .{ .contents = "second" });
+    // As long as the saved history, and another file.
+    try testing.expect(s.dirty());
+    try s.undo();
+    try testing.expect(s.dirty());
+    s.markSaved();
+    try testing.expect(!s.dirty());
+
+    // The saved version trimmed off the end of the undo list.
+    for (0..max_undo + 1) |_| try s.addNote(0, 10, 10, .{ .contents = "more" });
+    while (s.canUndo()) try s.undo();
+    try testing.expect(s.dirty());
 }
 
 test "form fields can be filled and the value survives an undo of a later edit" {

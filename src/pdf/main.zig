@@ -518,6 +518,29 @@ const DocView = struct {
 
     const OpenResult = enum { opened, failed, password };
 
+    fn reload(self: *DocView) void {
+        const path = self.path orelse return;
+        const copy = self.allocator.dupeSentinel(u8, path, 0) catch return;
+        defer self.allocator.free(copy);
+        _ = self.openPath(copy, null);
+    }
+
+    /// Reading the file again drops what is not saved, past any Undo: ask first.
+    fn askReload(self: *DocView) void {
+        if (!self.isDirty()) return self.reload();
+        const ask = self.allocator.create(Window.CloseAsk) catch return;
+        ask.* = .{ .window = self.host, .doc = self };
+        common.dialogs.choose(self.window.as(gtk.Window), common.tr("Reload and discard the changes?"), common.tr("Your annotations, bookmarks, form entries and recognised text are not saved. Reading the file again loses them, and Undo cannot bring them back."), &.{ "Cancel", "Reload and Discard" }, 0, Window.CloseAsk, onReloadChoice, ask);
+    }
+
+    fn onReloadChoice(ask: *Window.CloseAsk, choice: c_int) void {
+        const owner = ask.window;
+        const doc = ask.doc;
+        owner.allocator.destroy(ask);
+        // The tab may have gone while the question was open.
+        if (choice == 1 and owner.indexOf(doc) != null) doc.reload();
+    }
+
     pub fn openPath(self: *DocView, path: [:0]const u8, password: ?[:0]const u8) OpenResult {
         const session = Session.open(self.allocator, path, if (password) |p| p else "") catch |e| {
             const title = common.tr("Cannot open the file");
@@ -2654,13 +2677,7 @@ const DocView = struct {
             defer dialog.as(gobject.Object).unref();
             return dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
         }
-        if (eql(u8, action, "reload")) {
-            const path = self.path orelse return;
-            const copy = self.allocator.dupeSentinel(u8, path, 0) catch return;
-            defer self.allocator.free(copy);
-            _ = self.openPath(copy, null);
-            return;
-        }
+        if (eql(u8, action, "reload")) return self.askReload();
         if (eql(u8, action, "ocr")) return self.startOcr();
         if (eql(u8, action, "undo")) {
             const s = self.session orelse return;

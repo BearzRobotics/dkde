@@ -38,6 +38,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **dkde-settings**
 - **Fixed**: three crashes: ticking a second calendar while one was updating; reopening the Bluetooth page while it was still reading; and leaving the Display page (or a screen changing) during the Keep changes countdown, which also lost the Keep button.
 
+**dkde-pdf**
+- **Fixed**: after Undo past the last save and a new edit, the file could be shown as saved and closed without asking, losing the edit.
+- **Fixed**: Reload (F5) discarded unsaved annotations, form entries and recognised text without asking.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.
