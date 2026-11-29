@@ -2,7 +2,11 @@
 //! Desktop icons (SPEC.md 5.1): the contents of the Desktop folder, drawn on
 //! the primary output's wallpaper surface. Icons are placed freely: drag one
 //! and it snaps to the grid and the position is remembered in `desktop.conf`.
-//! Double-click opens an item; a `.desktop` launcher starts its app.
+//! Double-click opens an item; a trusted `.desktop` launcher starts its app.
+//! One is trusted when it is executable, or is (a link to) a file of root's,
+//! as installed applications are. Any other shows its real file name, and
+//! opening it asks first: a downloaded one can call itself "Invoice.pdf",
+//! wear a document's icon and run any command.
 //! Right-click on an icon offers Open and Move to Trash; right-click on empty
 //! space belongs to the wallpaper.
 
@@ -313,12 +317,69 @@ pub const Desktop = struct {
         return std.fmt.allocPrintSentinel(self.allocator, "{s}/{s}", .{ self.dir_path, name }, 0) catch null;
     }
 
-    /// The app a `.desktop` file on the desktop launches, if it is one.
+    /// Whether a launcher may run without asking, from the mode and owner of
+    /// the file itself (a link's target).
+    fn trusted(mode: u32, owner: u32) bool {
+        return mode & 0o111 != 0 or owner == 0;
+    }
+
+    fn isTrusted(path: [:0]const u8) bool {
+        const file = gio.File.newForPath(path);
+        defer file.as(gobject.Object).unref();
+        const info = file.queryInfo("unix::mode,unix::uid", .{}, null, null) orelse return false;
+        defer info.as(gobject.Object).unref();
+        // A file system with no owners and modes gives nothing to trust.
+        if (info.hasAttribute("unix::mode") == 0 or info.hasAttribute("unix::uid") == 0) return false;
+        return trusted(info.getAttributeUint32("unix::mode"), info.getAttributeUint32("unix::uid"));
+    }
+
+    /// An untrusted launcher waiting for an answer. It holds nothing of the
+    /// Desktop, which may be rebuilt while the question is open.
+    const Question = struct {
+        path: [:0]u8,
+
+        fn answered(q: *Question, button: c_int) void {
+            const gpa = std.heap.c_allocator;
+            defer {
+                gpa.free(q.path);
+                gpa.destroy(q);
+            }
+            if (button != 1) return;
+            // Trusted from now on: executable, as the person asked.
+            const file = gio.File.newForPath(q.path);
+            defer file.as(gobject.Object).unref();
+            const info = file.queryInfo("unix::mode", .{}, null, null) orelse return;
+            defer info.as(gobject.Object).unref();
+            var err: ?*glib.Error = null;
+            if (file.setAttributeUint32("unix::mode", info.getAttributeUint32("unix::mode") | 0o100, .{}, null, &err) == 0) {
+                if (err) |e| {
+                    std.log.warn("cannot mark {s} as trusted: {s}", .{ q.path, e.f_message orelse "unknown error" });
+                    e.free();
+                }
+            }
+            const app = giounix.DesktopAppInfo.newFromFilename(q.path) orelse return;
+            defer app.as(gobject.Object).unref();
+            common.appinfo.launch(gpa, @ptrCast(app));
+        }
+    };
+
+    fn askToRun(path: [:0]const u8, name: []const u8, app: *gio.AppInfo) void {
+        const gpa = std.heap.c_allocator;
+        const q = gpa.create(Question) catch return;
+        q.* = .{ .path = gpa.dupeSentinel(u8, path, 0) catch return gpa.destroy(q) };
+        var buf: [1024]u8 = undefined;
+        const command: []const u8 = if (app.getCommandline()) |c| std.mem.span(c) else "(no command)";
+        const detail = std.fmt.bufPrintSentinel(&buf, "\"{s}\" is a program launcher that has not been marked as trusted. It would run:\n\n{s}\n\nRun it only if you know where it came from.", .{ name, command[0..@min(command.len, 600)] }, 0) catch "This launcher has not been marked as trusted. Run it only if you know where it came from.";
+        common.dialogs.choose(null, common.tr("Run this launcher?"), detail, &.{ common.tr("Cancel"), common.tr("Trust and Run") }, 0, Question, Question.answered, q);
+    }
+
+    /// The app a trusted `.desktop` file on the desktop launches, if it is one.
     fn launcher(self: *Desktop, info: *gio.FileInfo) ?*gio.AppInfo {
         const name = std.mem.span(info.getName());
         if (!std.mem.endsWith(u8, name, ".desktop")) return null;
         const path = self.pathOf(name) orelse return null;
         defer self.allocator.free(path);
+        if (!isTrusted(path)) return null;
         const app = giounix.DesktopAppInfo.newFromFilename(path) orelse return null;
         return @ptrCast(app);
     }
@@ -331,6 +392,7 @@ pub const Desktop = struct {
         if (std.mem.endsWith(u8, item.name, ".desktop")) {
             if (giounix.DesktopAppInfo.newFromFilename(path)) |app| {
                 defer app.as(gobject.Object).unref();
+                if (!isTrusted(path)) return askToRun(path, item.name, @ptrCast(app));
                 return common.appinfo.launch(self.allocator, @ptrCast(app));
             }
         }
@@ -372,3 +434,10 @@ pub const Desktop = struct {
         }
     }
 };
+
+test "a launcher runs unasked only when executable or root's" {
+    try std.testing.expect(!Desktop.trusted(0o100644, 1000));
+    try std.testing.expect(Desktop.trusted(0o100755, 1000));
+    try std.testing.expect(Desktop.trusted(0o100700, 1000));
+    try std.testing.expect(Desktop.trusted(0o100644, 0));
+}

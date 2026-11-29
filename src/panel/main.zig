@@ -522,6 +522,7 @@ fn sendMessage(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("slideshow.zig");
+    _ = @import("desktop.zig");
 }
 
 test {
