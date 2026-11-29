@@ -13,6 +13,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: the compositor and the panel could talk to each other without end (hundreds of messages a second, more with the Start menu open), because every redraw of a panel window made the compositor re-configure all of them. This could slow the desktop to a standstill.
 - **Fixed**: lowering the number of desktops left windows on the removed ones unreachable.
 - **Fixed**: X11 programs could not be moved or resized by title bars they draw themselves, or bring their own windows forward.
+- **Fixed**: with several screens, every panel and wallpaper was laid out on one of them, and maximize, fullscreen and edge snapping ignored which screen the window was on.
 - **Fixed**: closing or minimizing the only window you could see could leave typing going to a hidden or minimized window, or one on another desktop.
 - **Fixed**: a window that appeared or was clicked took the keyboard from a launcher or prompt that had asked to have it.
 - **Fixed**: while locked, gestures and the shelf still worked, a taskbar could switch desktops (leaving the lock screen unable to take typing), a closing window's picture was drawn over the lock cover, and an overview left open took the clicks.

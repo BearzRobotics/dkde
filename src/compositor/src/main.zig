@@ -222,6 +222,8 @@ const Output = struct {
     frame: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_state: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// What panels on this screen leave for windows (null before it is worked out).
+    usable: ?layout.Rect = null,
 
     fn onFrame(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Output = @fieldParentPtr("frame", listener.?);
@@ -897,7 +899,36 @@ fn setMinimized(t: *Toplevel, minimized: bool) void {
 
 // ---- maximize and fullscreen -----------------------------------------------------------------------------------
 
-/// The whole screen (panels included), for fullscreen windows.
+/// The screen at layout position (x, y), else the middle one.
+fn outputAt(x: f64, y: f64) ?*c.wlr_output {
+    return c.wlr_output_layout_output_at(server.output_layout, x, y) orelse c.wlr_output_layout_get_center_output(server.output_layout);
+}
+
+/// The screen a window is on: the one under its middle.
+fn outputOf(t: *Toplevel) ?*c.wlr_output {
+    const g = geometryOf(t);
+    return outputAt(@floatFromInt(g.x + @divTrunc(g.w, 2)), @floatFromInt(g.y + @divTrunc(g.h, 2)));
+}
+
+/// What panels leave for windows on `output`.
+fn workAreaOf(output: ?*c.wlr_output) layout.Rect {
+    const wanted = output orelse return workArea();
+    for (server.outputs.items) |o| {
+        if (o.output != wanted) continue;
+        return o.usable orelse break;
+    }
+    return screenAreaOf(output);
+}
+
+/// The whole of `output`, panels included, for fullscreen windows.
+fn screenAreaOf(output: ?*c.wlr_output) layout.Rect {
+    var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+    if (output != null) c.wlr_output_layout_get_box(server.output_layout, output, &box);
+    if (box.width <= 0 or box.height <= 0) return screenArea();
+    return .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
+}
+
+/// All the screens together.
 fn screenArea() layout.Rect {
     var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
     c.wlr_output_layout_get_box(server.output_layout, null, &box);
@@ -915,7 +946,7 @@ fn setMaximized(t: *Toplevel, on: bool) void {
     t.setMaxFlag(on);
     if (on) {
         if (t.before == null) t.before = geometryOf(t);
-        place(t, workArea());
+        place(t, workAreaOf(outputOf(t)));
     } else if (!t.fullscreen) {
         leaveBig(t);
     }
@@ -932,11 +963,11 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
     t.setFullFlag(on);
     if (on) {
         if (t.before == null) t.before = geometryOf(t);
-        place(t, screenArea());
+        place(t, screenAreaOf(outputOf(t)));
         c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[4]);
     } else {
         c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[2]);
-        if (t.maximized) place(t, workArea()) else leaveBig(t);
+        if (t.maximized) place(t, workAreaOf(outputOf(t))) else leaveBig(t);
     }
     arrange();
 }
@@ -2609,7 +2640,7 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
     t.saved = null;
     t.setTiledEdges(0);
     const size = t.contentSize();
-    const rect = place_mod.put(workArea(), size.w, size.h, pos);
+    const rect = place_mod.put(workAreaOf(outputOf(t)), size.w, size.h, pos);
     c.wlr_scene_node_set_position(&t.tree.*.node, rect.x, rect.y);
     arrange();
 }
@@ -2852,29 +2883,40 @@ fn exclusiveLayer() ?*LayerSurface {
 
 /// Lays out every layer surface on the primary output and works out what is left for windows.
 fn arrangeLayers() void {
-    const output = c.wlr_output_layout_get_center_output(server.output_layout) orelse return;
-    var full: c.wlr_box = std.mem.zeroes(c.wlr_box);
-    c.wlr_output_layout_get_box(server.output_layout, output, &full);
-    var usable = full;
-    // Surfaces that reserve space first, so the others lay out in what remains.
-    var pass: u8 = 0;
-    while (pass < 2) : (pass += 1) {
-        var layer: i32 = 3;
-        while (layer >= 0) : (layer -= 1) {
-            for (server.layer_surfaces.items) |ls| {
-                // wlroots asserts on configuring one before its first commit.
-                if (!ls.surface.*.initialized) continue;
-                if (ls.surface.*.current.layer != layer) continue;
-                const exclusive = ls.surface.*.current.exclusive_zone > 0;
-                if ((pass == 0) != exclusive) continue;
-                c.wlr_scene_layer_surface_v1_configure(ls.scene, &full, &usable);
+    const primary = c.wlr_output_layout_get_center_output(server.output_layout) orelse return;
+    var changed = false;
+    // Each screen has its own panels, wallpaper and room left for windows.
+    for (server.outputs.items) |o| {
+        var full: c.wlr_box = std.mem.zeroes(c.wlr_box);
+        c.wlr_output_layout_get_box(server.output_layout, o.output, &full);
+        if (full.width <= 0 or full.height <= 0) continue; // switched off
+        var usable = full;
+        // Surfaces that reserve space first, so the others lay out in what remains.
+        var pass: u8 = 0;
+        while (pass < 2) : (pass += 1) {
+            var layer: i32 = 3;
+            while (layer >= 0) : (layer -= 1) {
+                for (server.layer_surfaces.items) |ls| {
+                    // wlroots asserts on configuring one before its first commit.
+                    if (!ls.surface.*.initialized) continue;
+                    if (ls.surface.*.output != o.output) continue;
+                    if (ls.surface.*.current.layer != layer) continue;
+                    const exclusive = ls.surface.*.current.exclusive_zone > 0;
+                    if ((pass == 0) != exclusive) continue;
+                    c.wlr_scene_layer_surface_v1_configure(ls.scene, &full, &usable);
+                }
             }
         }
+        const area = layout.Rect{ .x = usable.x, .y = usable.y, .w = usable.width, .h = usable.height };
+        if (o.usable == null or !std.meta.eql(o.usable.?, area)) changed = true;
+        o.usable = area;
+        if (o.output == primary) server.usable = area;
     }
-    const area = layout.Rect{ .x = usable.x, .y = usable.y, .w = usable.width, .h = usable.height };
-    const changed = if (server.usable) |old| !std.meta.eql(old, area) else true;
-    server.usable = area;
-    if (changed) arrange();
+    if (!changed) return;
+    for (server.managed.items) |t| {
+        if (t.maximized and !t.fullscreen and t.ready()) place(t, workAreaOf(outputOf(t)));
+    }
+    arrange();
 }
 
 // ---- pointer -------------------------------------------------------------------------------------------------
@@ -2965,7 +3007,7 @@ fn updateSnapPreview() void {
         return;
     }
     server.snap_target = target;
-    const area = workArea();
+    const area = workAreaOf(outputAt(server.cursor.*.x, server.cursor.*.y));
     const rect = switch (target) {
         .region => |r| layout.regionRect(area, r),
         .maximize => area,
@@ -2995,7 +3037,7 @@ fn finishMove() void {
     // Dropped on a zone of the layout card: the other windows are offered for the zones still empty.
     if (server.snap_hit) |hit| {
         const box = server.overlay_box;
-        const area = workArea();
+        const area = workAreaOf(outputAt(server.cursor.*.x, server.cursor.*.y));
         var buf: [128]u8 = undefined;
         const line = std.fmt.bufPrint(&buf, "dkde-snap --assist {d},{d},{d},{d},{d},{d}", .{ hit.i, hit.j, area.x - box.x, area.y - box.y, area.w, area.h }) catch return;
         runCommand(line);
@@ -3557,7 +3599,7 @@ fn snapTo(t: *Toplevel, region: keys.Region) void {
     t.cell = null;
     t.saved = null;
     t.setTiledEdges(0);
-    place(t, layout.regionRect(workArea(), region));
+    place(t, layout.regionRect(workAreaOf(outputOf(t)), region));
     arrange();
 }
 
