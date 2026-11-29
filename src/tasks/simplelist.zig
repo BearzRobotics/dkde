@@ -11,6 +11,7 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
+const listorder = @import("listorder.zig");
 
 pub const ColumnSpec = struct {
     title: [:0]const u8,
@@ -52,9 +53,7 @@ pub const SimpleList = struct {
     cols: std.ArrayList(*gtk.ColumnViewColumn) = .empty,
     ctxs: std.ArrayList(*ColCtx) = .empty,
     cells: std.ArrayList(*Cell) = .empty,
-    /// Display position to data row.
-    order: std.ArrayList(usize) = .empty,
-    keys: std.ArrayList(u64) = .empty,
+    order: listorder.Order = .{},
     sort_col: usize = 0,
     descending: bool = false,
 
@@ -107,7 +106,6 @@ pub const SimpleList = struct {
         self.cells.deinit(self.gpa);
         self.cols.deinit(self.gpa);
         self.order.deinit(self.gpa);
-        self.keys.deinit(self.gpa);
         self.gpa.destroy(self);
     }
 
@@ -116,48 +114,33 @@ pub const SimpleList = struct {
         self.view.sortByColumn(self.cols.items[col], if (descending) .descending else .ascending);
     }
 
-    /// Shows `count` data rows, sorted; keeps the selected row selected.
+    /// Shows `count` data rows, sorted; keeps the selected row selected. The
+    /// page has already replaced its rows when it calls this.
     pub fn update(self: *SimpleList, count: usize) void {
-        const selected_key: ?u64 = if (self.selectedRow()) |r| self.source.key(self.source.owner, r) else null;
-        self.order.clearRetainingCapacity();
-        for (0..count) |i| self.order.append(self.gpa, i) catch return;
-        std.mem.sort(usize, self.order.items, self, struct {
-            fn lt(list: *SimpleList, a: usize, b: usize) bool {
-                const s = list.source;
-                if (list.descending) return s.less(s.owner, b, a, list.sort_col);
-                return s.less(s.owner, a, b, list.sort_col);
-            }
-        }.lt);
-        var same = self.keys.items.len == count;
-        if (same) for (self.order.items, 0..) |row, i| {
-            if (self.keys.items[i] != self.source.key(self.source.owner, row)) {
-                same = false;
-                break;
-            }
-        };
-        if (!same) {
-            self.keys.clearRetainingCapacity();
-            for (self.order.items) |row| self.keys.append(self.gpa, self.source.key(self.source.owner, row)) catch return;
+        const position = self.selection.getSelected();
+        const selected: ?usize = if (position == gtk.INVALID_LIST_POSITION) null else position;
+        const data: listorder.Rows = .{ .owner = self.source.owner, .less = self.source.less, .key = self.source.key };
+        const result = self.order.update(self.gpa, data, count, self.sort_col, self.descending, selected) catch return;
+        if (result.changed) {
             const blanks = self.gpa.alloc(?[*:0]const u8, count + 1) catch return;
             defer self.gpa.free(blanks);
             @memset(blanks[0..count], "");
             blanks[count] = null;
             self.model.splice(0, self.model.as(gio.ListModel).getNItems(), @ptrCast(blanks.ptr));
-            if (selected_key) |k| {
-                if (std.mem.indexOfScalar(u64, self.keys.items, k)) |i| self.selection.setSelected(@intCast(i));
-            }
+            // A row that is gone leaves nothing selected, never its neighbour.
+            self.selection.setSelected(if (result.selected) |i| @intCast(i) else gtk.INVALID_LIST_POSITION);
         }
         for (self.cells.items) |c| self.render(c);
     }
 
     pub fn selectedRow(self: *const SimpleList) ?usize {
         const pos = self.selection.getSelected();
-        if (pos == gtk.INVALID_LIST_POSITION or pos >= self.order.items.len) return null;
-        return self.order.items[pos];
+        if (pos == gtk.INVALID_LIST_POSITION or pos >= self.order.rows.items.len) return null;
+        return self.order.rows.items[pos];
     }
 
     pub fn selectKey(self: *SimpleList, key: u64) void {
-        if (std.mem.indexOfScalar(u64, self.keys.items, key)) |i| {
+        if (std.mem.indexOfScalar(u64, self.order.keys.items, key)) |i| {
             self.selection.setSelected(@intCast(i));
             self.view.scrollTo(@intCast(i), null, .{ .focus = true, .select = true }, null);
         }
@@ -166,8 +149,8 @@ pub const SimpleList = struct {
     fn render(self: *SimpleList, cell: *Cell) void {
         if (cell.item.getItem() == null) return;
         const pos = cell.item.getPosition();
-        if (pos >= self.order.items.len) return;
-        const row = self.order.items[pos];
+        if (pos >= self.order.rows.items.len) return;
+        const row = self.order.rows.items[pos];
         var buf: [512]u8 = undefined;
         var zb: [512]u8 = undefined;
         const text = self.source.text(self.source.owner, row, cell.col, &buf);
@@ -234,14 +217,14 @@ pub const SimpleList = struct {
         const cell: *Cell = @ptrCast(@alignCast(raw));
         const f = self.source.menu orelse return;
         const pos = cell.item.getPosition();
-        if (pos >= self.order.items.len) return;
+        if (pos >= self.order.rows.items.len) return;
         self.selection.setSelected(pos);
-        f(self.source.owner, self.order.items[pos], x, y);
+        f(self.source.owner, self.order.rows.items[pos], x, y);
     }
 
     fn onActivate(_: *gtk.ColumnView, pos: c_uint, self: *SimpleList) callconv(.c) void {
         const f = self.source.activate orelse return;
-        if (pos < self.order.items.len) f(self.source.owner, self.order.items[pos]);
+        if (pos < self.order.rows.items.len) f(self.source.owner, self.order.rows.items[pos]);
     }
 
     fn onSelection(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *SimpleList) callconv(.c) void {
@@ -256,8 +239,7 @@ pub const SimpleList = struct {
             self.sort_col = i;
             // Figures: the first click lists the biggest first.
             self.descending = if (self.specs[i].big_first) ascending else !ascending;
-            self.keys.clearRetainingCapacity(); // the order changed
-            self.update(self.order.items.len);
+            self.update(self.order.rows.items.len);
             return;
         };
     }

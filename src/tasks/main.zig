@@ -859,6 +859,7 @@ test {
     _ = @import("gpu.zig");
     _ = @import("sampler.zig");
     _ = @import("columns.zig");
+    _ = @import("listorder.zig");
     _ = @import("services.zig");
     _ = @import("users.zig");
     _ = @import("startup.zig");
