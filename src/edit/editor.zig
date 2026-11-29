@@ -601,8 +601,8 @@ pub const Editor = struct {
         if (eql(u8, action, "open")) return self.proceed(.open_file);
         if (eql(u8, action, "save")) return self.save(doc);
         if (eql(u8, action, "save-as")) return self.saveAsDialog(doc);
-        if (eql(u8, action, "save-all")) return self.saveAll();
-        if (eql(u8, action, "reload")) return self.reloadDoc(doc, null);
+        if (eql(u8, action, "save-all")) return self.saveAll(false);
+        if (eql(u8, action, "reload")) return self.requestReload(doc);
         if (eql(u8, action, "print")) return self.print();
         if (eql(u8, action, "close-tab")) return self.confirmDiscard(doc, .close_tab);
         if (eql(u8, action, "close")) return self.window.as(gtk.Window).close();
@@ -1186,8 +1186,25 @@ pub const Editor = struct {
     }
 
     /// Reads the file again, dropping the text here.
+    /// Reload as the person asks for it: unsaved changes are not thrown away without a question.
+    pub fn requestReload(self: *Editor, doc: *Doc) void {
+        if (!doc.modified()) return self.reloadDoc(doc, null);
+        const ctx = std.heap.c_allocator.create(SaveCtx) catch return;
+        ctx.* = .{ .editor = self, .doc = doc };
+        common.dialogs.choose(self.window.as(gtk.Window), tr("Reload and lose your changes?"), tr("What you changed since the last save will be replaced by the file on disk."), &.{ "Cancel", "Reload" }, 0, SaveCtx, onReloadAnswer, ctx);
+    }
+
+    fn onReloadAnswer(ctx: *SaveCtx, index: c_int) void {
+        defer std.heap.c_allocator.destroy(ctx);
+        if (index != 1) return;
+        if (std.mem.indexOfScalar(*Doc, ctx.editor.docs.items, ctx.doc) == null) return;
+        ctx.editor.reloadDoc(ctx.doc, null);
+    }
+
     pub fn reloadDoc(self: *Editor, doc: *Doc, encoding: ?textfile.Encoding) void {
         const path = doc.path orelse return;
+        // A file that has gone is not an empty file: the text here may be the last copy.
+        if (!common.fsio.exists(path)) return doc.showBanner(.deleted);
         const place = cursorPlace(doc);
         const copy = self.allocator.dupe(u8, path) catch return;
         defer self.allocator.free(copy);
@@ -1288,13 +1305,19 @@ pub const Editor = struct {
     fn save(self: *Editor, doc: *Doc) void {
         const path = doc.path orelse return self.saveAsDialog(doc);
         // Changed by another program since it was read: ask first.
-        if (doc.disk) |known| if (Doc.statDisk(path)) |now| if (now.mtime != known.mtime or now.size != known.size) {
+        if (changedOnDisk(doc)) {
             const ctx = std.heap.c_allocator.create(SaveCtx) catch return;
             ctx.* = .{ .editor = self, .doc = doc };
             common.dialogs.choose(self.window.as(gtk.Window), tr("The file was changed by another program"), tr("Saving replaces those changes with your text."), &.{ "Cancel", "Save Anyway" }, 0, SaveCtx, onOverwriteAnswer, ctx);
             return;
-        };
+        }
         self.writeDoc(doc, path);
+    }
+
+    fn changedOnDisk(doc: *const Doc) bool {
+        const known = doc.disk orelse return false;
+        const now = Doc.statDisk(doc.path orelse return false) orelse return false;
+        return now.mtime != known.mtime or now.size != known.size;
     }
 
     const SaveCtx = struct { editor: *Editor, doc: *Doc };
@@ -1306,14 +1329,69 @@ pub const Editor = struct {
         if (ctx.doc.path) |p| ctx.editor.writeDoc(ctx.doc, p);
     }
 
-    fn saveAll(self: *Editor) void {
+    /// Saves every changed document that has a name. Each one another program has changed is asked about,
+    /// one at a time. With `then_close`, the window closes at the end if nothing is left unsaved.
+    fn saveAll(self: *Editor, then_close: bool) void {
         var untitled = false;
+        const queue = std.heap.c_allocator.create(SaveQueue) catch return;
+        queue.* = .{ .editor = self, .then_close = then_close };
         for (self.docs.items) |d| {
             if (!d.modified()) continue;
-            if (d.path) |p| self.writeDoc(d, p) else untitled = true;
+            const path = d.path orelse {
+                untitled = true;
+                continue;
+            };
+            if (changedOnDisk(d)) {
+                queue.docs.append(std.heap.c_allocator, d) catch return queue.destroy();
+            } else self.writeDoc(d, path);
         }
         if (untitled) self.flash(tr("Untitled tabs need a name: save them one by one."));
+        queue.next();
     }
+
+    const SaveQueue = struct {
+        editor: *Editor,
+        /// The documents still to be asked about.
+        docs: std.ArrayList(*Doc) = .empty,
+        asked: usize = 0,
+        then_close: bool,
+
+        fn destroy(queue: *SaveQueue) void {
+            queue.docs.deinit(std.heap.c_allocator);
+            std.heap.c_allocator.destroy(queue);
+        }
+
+        fn next(queue: *SaveQueue) void {
+            const self = queue.editor;
+            while (queue.asked < queue.docs.items.len) {
+                const doc = queue.docs.items[queue.asked];
+                // Its tab may have been closed while another question was up.
+                if (std.mem.indexOfScalar(*Doc, self.docs.items, doc) == null) {
+                    queue.asked += 1;
+                    continue;
+                }
+                self.showDoc(doc);
+                const name = if (doc.path) |p| std.fs.path.basename(p) else "";
+                var buf: [400]u8 = undefined;
+                const title = std.fmt.bufPrintSentinel(&buf, "\u{201C}{s}\u{201D} was changed by another program", .{name[0..@min(name.len, 300)]}, 0) catch tr("The file was changed by another program");
+                common.dialogs.choose(self.window.as(gtk.Window), title, tr("Saving replaces those changes with your text."), &.{ "Cancel", "Skip", "Save Anyway" }, 0, SaveQueue, answered, queue);
+                return;
+            }
+            const close = queue.then_close and !self.anyModified();
+            queue.destroy();
+            if (close) self.window.as(gtk.Window).close();
+        }
+
+        fn answered(queue: *SaveQueue, index: c_int) void {
+            if (index != 1 and index != 2) return queue.destroy();
+            const doc = queue.docs.items[queue.asked];
+            queue.asked += 1;
+            if (index == 2 and std.mem.indexOfScalar(*Doc, queue.editor.docs.items, doc) != null) {
+                if (doc.path) |p| queue.editor.writeDoc(doc, p);
+            }
+            queue.next();
+        }
+    };
 
     fn saveAsDialog(self: *Editor, doc: *Doc) void {
         self.showDoc(doc);
@@ -1475,10 +1553,7 @@ pub const Editor = struct {
         const self = ctx.editor;
         switch (index) {
             1 => self.proceed(.close_window),
-            2 => {
-                self.saveAll();
-                if (!self.anyModified()) self.window.as(gtk.Window).close();
-            },
+            2 => self.saveAll(true),
             else => {},
         }
     }

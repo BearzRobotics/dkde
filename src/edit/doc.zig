@@ -327,7 +327,7 @@ pub const Doc = struct {
     }
 
     fn onBannerReload(_: *gtk.Button, doc: *Doc) callconv(.c) void {
-        doc.editor.reloadDoc(doc, null);
+        doc.editor.requestReload(doc);
     }
 
     fn onBannerKeep(_: *gtk.Button, doc: *Doc) callconv(.c) void {
