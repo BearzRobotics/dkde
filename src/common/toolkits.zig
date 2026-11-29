@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Exports dkde's appearance (dark mode, accent, font, icon theme) to the other
 //! toolkits, so GTK 3, GTK 4 apps that do not load dkde's stylesheet, and Qt 5/6
-//! programs look like the rest of the desktop. Files are rewritten whenever the
-//! appearance changes; they live in `$XDG_CONFIG_HOME` where those toolkits look.
+//! programs look like the rest of the desktop. Files are brought up to date
+//! whenever the appearance changes; they live in `$XDG_CONFIG_HOME` where those
+//! toolkits look. They are the person's, and shared with other desktops: in a
+//! settings file only dkde's own keys are set, `gtk.css` only gets a line that
+//! imports `dkde.css`, a file dkde did not write is copied to `<file>.dkde-orig`
+//! before it is first changed, and a link is left alone.
 //!
 //! Qt is styled through qt5ct/qt6ct (palette, icons, fonts) with the Kvantum
 //! style on top when it is installed. `scripts/dkde-session` sets
@@ -229,16 +233,129 @@ pub fn kvantumTheme(a: std.mem.Allocator, t: Theme) std.mem.Allocator.Error![]u8
     });
 }
 
-fn writeUnder(a: std.mem.Allocator, config_home: []const u8, rel: []const u8, data: []const u8) void {
+const log = std.log.scoped(.toolkits);
+
+/// How a file is brought up to date.
+const How = enum {
+    /// A file that is dkde's alone, by its name.
+    own,
+    /// An INI file: dkde's keys are set, everything else stays.
+    keys,
+    /// `gtk.css`: it only has to import `dkde.css`.
+    import,
+};
+
+/// The first words of every file dkde used to write whole.
+const written_mark = "/* Written by dkde";
+const import_line = "@import url(\"dkde.css\");";
+const new_gtk_css = written_mark ++ ": the colours are in dkde.css. Your own rules may follow. */\n" ++ import_line ++ "\n";
+
+fn writeUnder(a: std.mem.Allocator, config_home: []const u8, rel: []const u8, data: []const u8, how: How) void {
     const path = std.fmt.allocPrint(a, "{s}/{s}", .{ config_home, rel }) catch return;
     defer a.free(path);
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch return;
+    var link: [std.fs.max_path_bytes]u8 = undefined;
+    if (how != .own) if (std.Io.Dir.cwd().readLink(fsio.io(), path, &link)) |_| {
+        // Somebody keeps this file elsewhere (a dotfile manager, say).
+        return log.info("{s} is a link and is left as it is", .{path});
+    } else |_| {};
+    const old: ?[]u8 = fsio.readFile(a, path, 1 << 20) catch |e| {
+        // What cannot be read cannot be kept: leave it.
+        return log.warn("{s} is left as it is: {s}", .{ path, @errorName(e) });
+    };
+    defer if (old) |o| a.free(o);
+    var made: ?[]u8 = null;
+    defer if (made) |m| a.free(m);
+    const wanted: []const u8 = switch (how) {
+        .own => data,
+        .keys => if (old) |o| blk: {
+            made = mergeKeys(a, o, data) catch return;
+            break :blk made.?;
+        } else data,
+        .import => blk: {
+            const o = old orelse break :blk new_gtk_css;
+            // What an earlier dkde wrote whole; its content is in dkde.css now.
+            if (std.mem.startsWith(u8, o, written_mark ++ " from ")) break :blk new_gtk_css;
+            if (std.mem.indexOf(u8, o, import_line) != null) return;
+            // First, as an import must be: the person's rules follow and win.
+            made = std.fmt.allocPrint(a, "{s}\n{s}", .{ import_line, o }) catch return;
+            break :blk made.?;
+        },
+    };
     // Skip the write when nothing changed, so file watchers stay quiet.
-    if (fsio.readFile(a, path, 1 << 20) catch null) |old| {
-        defer a.free(old);
-        if (std.mem.eql(u8, old, data)) return;
+    if (old) |o| {
+        if (std.mem.eql(u8, o, wanted)) return;
+        if (how != .own and !std.mem.startsWith(u8, o, written_mark)) keepOriginal(a, path, o);
     }
-    fsio.writeFileAtomic(path, data) catch {};
+    fsio.writeFileAtomic(path, wanted) catch |e| log.warn("cannot write {s}: {s}", .{ path, @errorName(e) });
+}
+
+/// Copies what the file held before dkde first changed it. Only the first time:
+/// later the file already has dkde's keys in it.
+fn keepOriginal(a: std.mem.Allocator, path: []const u8, old: []const u8) void {
+    const copy = std.fmt.allocPrint(a, "{s}.dkde-orig", .{path}) catch return;
+    defer a.free(copy);
+    if (fsio.exists(copy)) return;
+    fsio.writeFileAtomic(copy, old) catch |e| return log.warn("cannot keep a copy of {s}: {s}", .{ path, @errorName(e) });
+    log.info("kept what {s} held in {s}", .{ path, copy });
+}
+
+/// `old`, an INI file, with every key of `ours` set to our value, in its section.
+/// Lines `ours` says nothing about stay as they are.
+fn mergeKeys(a: std.mem.Allocator, old: []const u8, ours: []const u8) std.mem.Allocator.Error![]u8 {
+    var lines: std.ArrayList([]const u8) = .empty;
+    defer lines.deinit(a);
+    var it = std.mem.splitScalar(u8, old, '\n');
+    while (it.next()) |l| try lines.append(a, l);
+    // The text ends in a newline: that leaves one empty piece.
+    if (lines.items.len > 0 and lines.items[lines.items.len - 1].len == 0) _ = lines.pop();
+
+    var section: []const u8 = "";
+    var wanted = std.mem.splitScalar(u8, ours, '\n');
+    while (wanted.next()) |line| {
+        if (line.len == 0) continue;
+        if (line[0] == '[') {
+            section = line;
+            continue;
+        }
+        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+        const key = line[0..eq];
+        // The section's lines: from its header to the next one.
+        var at: ?usize = null;
+        for (lines.items, 0..) |l, i| if (std.mem.eql(u8, std.mem.trim(u8, l, " \t\r"), section)) {
+            at = i;
+            break;
+        };
+        const start = at orelse {
+            if (lines.items.len > 0) try lines.append(a, "");
+            try lines.append(a, section);
+            try lines.append(a, line);
+            continue;
+        };
+        var end = start + 1;
+        var set = false;
+        while (end < lines.items.len) : (end += 1) {
+            const l = std.mem.trim(u8, lines.items[end], " \t\r");
+            if (l.len > 0 and l[0] == '[') break;
+            const have = std.mem.indexOfScalar(u8, l, '=') orelse continue;
+            if (std.mem.eql(u8, std.mem.trim(u8, l[0..have], " \t"), key)) {
+                lines.items[end] = line;
+                set = true;
+            }
+        }
+        if (!set) {
+            // After the section's last line, before any blank ones that end it.
+            while (end > start + 1 and std.mem.trim(u8, lines.items[end - 1], " \t\r").len == 0) end -= 1;
+            try lines.insert(a, end, line);
+        }
+    }
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    for (lines.items) |l| {
+        try out.appendSlice(a, l);
+        try out.append(a, '\n');
+    }
+    return out.toOwnedSlice(a);
 }
 
 fn kvantumInstalled() bool {
@@ -253,11 +370,12 @@ pub fn writeAll(a: std.mem.Allocator, config_home: []const u8, t: Theme) void {
     inline for (.{ "gtk-3.0", "gtk-4.0" }) |dir| {
         if (gtkSettings(a, t)) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, dir ++ "/settings.ini", s);
+            writeUnder(a, config_home, dir ++ "/settings.ini", s, .keys);
         } else |_| {}
         if (gtkCss(a, t)) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, dir ++ "/gtk.css", s);
+            writeUnder(a, config_home, dir ++ "/dkde.css", s, .own);
+            writeUnder(a, config_home, dir ++ "/gtk.css", "", .import);
         } else |_| {}
     }
     inline for (.{ .{ "qt5ct", false }, .{ "qt6ct", true } }) |q| {
@@ -265,21 +383,21 @@ pub fn writeAll(a: std.mem.Allocator, config_home: []const u8, t: Theme) void {
         defer a.free(scheme);
         if (qtColorScheme(a, t, q[1])) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, q[0] ++ "/colors/dkde.toml", s);
+            writeUnder(a, config_home, q[0] ++ "/colors/dkde.toml", s, .own);
         } else |_| {}
         if (qtConf(a, t, scheme, kv)) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, q[0] ++ "/" ++ q[0] ++ ".conf", s);
+            writeUnder(a, config_home, q[0] ++ "/" ++ q[0] ++ ".conf", s, .keys);
         } else |_| {}
     }
     if (kv) {
         if (kvantumSelect(a)) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, "Kvantum/kvantum.kvconfig", s);
+            writeUnder(a, config_home, "Kvantum/kvantum.kvconfig", s, .keys);
         } else |_| {}
         if (kvantumTheme(a, t)) |s| {
             defer a.free(s);
-            writeUnder(a, config_home, "Kvantum/dkde/dkde.kvconfig", s);
+            writeUnder(a, config_home, "Kvantum/dkde/dkde.kvconfig", s, .own);
         } else |_| {}
     }
 }
@@ -312,4 +430,50 @@ test "renders every file for a dark theme" {
     const kv = try kvantumTheme(a, t);
     defer a.free(kv);
     try std.testing.expect(std.mem.indexOf(u8, kv, "inherits=KvFlat") != null);
+}
+
+test "the person's toolkit settings are kept" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = fsio.io();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const home = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.createDirPath(io, "gtk-3.0");
+    try tmp.dir.createDirPath(io, "gtk-4.0");
+    try tmp.dir.createDirPath(io, "qt6ct");
+    const ini = "# mine\n[Settings]\ngtk-key-theme-name=Emacs\ngtk-application-prefer-dark-theme=0\n\n[Other]\nx=1\n";
+    try tmp.dir.writeFile(io, .{ .sub_path = "gtk-3.0/settings.ini", .data = ini });
+    try tmp.dir.writeFile(io, .{ .sub_path = "gtk-3.0/gtk.css", .data = "window { color: red; }\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "qt6ct/qt6ct.conf", .data = "[Appearance]\nstyle=Windows\n[Interface]\ncursor_flash_time=0\n" });
+    // Kept elsewhere and linked.
+    try tmp.dir.writeFile(io, .{ .sub_path = "dotfile", .data = "mine\n" });
+    try tmp.dir.symLink(io, "../dotfile", "gtk-4.0/settings.ini", .{});
+
+    const theme: Theme = .{ .dark = true, .accent = "#e66100", .font = "Sans 11" };
+    writeAll(a, home, theme);
+    var read: [8192]u8 = undefined;
+    try std.testing.expectEqualStrings("# mine\n[Settings]\ngtk-key-theme-name=Emacs\ngtk-application-prefer-dark-theme=1\ngtk-decoration-layout=:minimize,maximize,close\ngtk-font-name=Sans 11\n\n[Other]\nx=1\n", try tmp.dir.readFile(io, "gtk-3.0/settings.ini", &read));
+    try std.testing.expectEqualStrings(ini, try tmp.dir.readFile(io, "gtk-3.0/settings.ini.dkde-orig", &read));
+    try std.testing.expectEqualStrings(import_line ++ "\nwindow { color: red; }\n", try tmp.dir.readFile(io, "gtk-3.0/gtk.css", &read));
+    try std.testing.expectEqualStrings("window { color: red; }\n", try tmp.dir.readFile(io, "gtk-3.0/gtk.css.dkde-orig", &read));
+    try std.testing.expect(std.mem.indexOf(u8, try tmp.dir.readFile(io, "gtk-3.0/dkde.css", &read), "#e66100") != null);
+    const qt = try tmp.dir.readFile(io, "qt6ct/qt6ct.conf", &read);
+    try std.testing.expect(std.mem.indexOf(u8, qt, "cursor_flash_time=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qt, "style=Fusion") != null or std.mem.indexOf(u8, qt, "style=kvantum") != null);
+    try std.testing.expect(std.mem.indexOf(u8, qt, "style=Windows") == null);
+    try std.testing.expectEqualStrings("mine\n", try tmp.dir.readFile(io, "dotfile", &read));
+    // A file that was not there is simply made, and nothing is copied.
+    try std.testing.expectEqualStrings(new_gtk_css, try tmp.dir.readFile(io, "gtk-4.0/gtk.css", &read));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "gtk-4.0/gtk.css.dkde-orig", .{}));
+
+    // Again, with another look: no second line, and the first copy stays.
+    writeAll(a, home, .{ .dark = false, .accent = "#3584e4" });
+    try std.testing.expectEqualStrings(import_line ++ "\nwindow { color: red; }\n", try tmp.dir.readFile(io, "gtk-3.0/gtk.css", &read));
+    try std.testing.expectEqualStrings(ini, try tmp.dir.readFile(io, "gtk-3.0/settings.ini.dkde-orig", &read));
+
+    // A gtk.css that an earlier dkde wrote whole is replaced, without a copy.
+    try tmp.dir.writeFile(io, .{ .sub_path = "gtk-4.0/gtk.css", .data = written_mark ++ " from ~/.config/dkde/dkde.toml; edits are overwritten. */\n@define-color x #000;\n" });
+    writeAll(a, home, theme);
+    try std.testing.expectEqualStrings(new_gtk_css, try tmp.dir.readFile(io, "gtk-4.0/gtk.css", &read));
 }

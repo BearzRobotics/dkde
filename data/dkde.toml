@@ -18,8 +18,10 @@ icon-theme = ""
 ui-icon-theme = ""
 # Also write this look (dark mode, accent, font, icons) into the GTK 3, GTK 4 and
 # Qt (qt5ct, qt6ct, Kvantum) settings files in ~/.config, so programs made with
-# those toolkits match. The panel writes them whenever an appearance setting
-# changes; set false to manage those files yourself.
+# those toolkits match. The panel updates them whenever an appearance setting
+# changes: in settings files only dkde's own keys, and gtk.css only imports
+# dkde.css. A file you had is first copied to <file>.dkde-orig, and a link is
+# left alone. Set false to manage those files yourself.
 export-toolkits = true
 
 [default-apps]
