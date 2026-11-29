@@ -59,12 +59,17 @@ pub fn putPlace(gpa: std.mem.Allocator, text: []const u8, path: []const u8, plac
     return out.toOwnedSlice();
 }
 
+/// A file as it was when a draft of it was made.
+pub const Base = struct { mtime: i96, size: u64 };
+
 pub const Tab = struct {
     /// The file, or empty for an untitled tab.
     path: []const u8,
     /// The draft holding unsaved text, or empty.
     draft: []const u8 = "",
     place: Place = .{},
+    /// For a draft of a file: what its text was a change to.
+    base: ?Base = null,
 };
 
 pub const Session = struct {
@@ -96,6 +101,17 @@ pub fn parseSession(gpa: std.mem.Allocator, text: []const u8) !Session {
                 if (f[2].len == 0 or !validDraftName(f[2])) continue;
                 try tabs.append(gpa, .{ .path = f[3], .draft = f[2], .place = parsePlace(f[0], f[1]) });
             },
+            'B' => {
+                // Belongs to the draft named: "B draft mtime size".
+                const f = fields(line[2..], 3) orelse continue;
+                const base: Base = .{
+                    .mtime = std.fmt.parseInt(i96, f[1], 10) catch continue,
+                    .size = std.fmt.parseInt(u64, f[2], 10) catch continue,
+                };
+                for (tabs.items) |*t| if (std.mem.eql(u8, t.draft, f[0])) {
+                    t.base = base;
+                };
+            },
             else => {},
         }
     }
@@ -118,12 +134,29 @@ pub fn validDraftName(name: []const u8) bool {
 pub fn writeSession(w: *std.Io.Writer, session: Session) !void {
     for (session.tabs) |t| {
         if (std.mem.indexOfScalar(u8, t.path, '\n') != null) continue;
-        if (t.draft.len > 0)
-            try w.print("D\t{d}\t{d}\t{s}\t{s}\n", .{ t.place.line, t.place.column, t.draft, t.path })
-        else if (t.path.len > 0)
+        if (t.draft.len > 0) {
+            try w.print("D\t{d}\t{d}\t{s}\t{s}\n", .{ t.place.line, t.place.column, t.draft, t.path });
+            // On a line of its own, which an older editor passes over.
+            if (t.base) |base| try w.print("B\t{s}\t{d}\t{d}\n", .{ t.draft, base.mtime, base.size });
+        } else if (t.path.len > 0)
             try w.print("F\t{d}\t{d}\t{s}\n", .{ t.place.line, t.place.column, t.path });
     }
     try w.print("A\t{d}\n", .{session.active});
+}
+
+test "a draft remembers the file it was made from" {
+    const gpa = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var tabs = [_]Tab{
+        .{ .path = "/a", .draft = "d-1", .base = .{ .mtime = 1_700_000_000_123_456_789, .size = 42 } },
+        .{ .path = "", .draft = "d-2" },
+    };
+    try writeSession(&out.writer, .{ .tabs = &tabs });
+    var back = try parseSession(gpa, out.written());
+    defer back.deinit(gpa);
+    try std.testing.expectEqual(tabs[0].base, back.tabs[0].base);
+    try std.testing.expectEqual(@as(?Base, null), back.tabs[1].base);
 }
 
 test "places are stored and found" {

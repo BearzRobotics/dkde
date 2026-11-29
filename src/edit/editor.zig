@@ -1661,7 +1661,8 @@ pub const Editor = struct {
             } else if (d.draft != null) self.dropDraft(d);
             const keep_file = self.restore_session or (!last and d.draft != null);
             if (d.draft == null and (!keep_file or d.path == null)) continue;
-            tabs.append(gpa, .{ .path = d.path orelse "", .draft = d.draft orelse "", .place = cursorPlace(d) }) catch {};
+            const base: ?memory.Base = if (d.draft == null) null else if (d.disk) |k| .{ .mtime = k.mtime, .size = k.size } else null;
+            tabs.append(gpa, .{ .path = d.path orelse "", .draft = d.draft orelse "", .place = cursorPlace(d), .base = base }) catch {};
         }
         const active = std.mem.indexOfScalar(*Doc, self.docs.items, self.cur) orelse 0;
         const shown = tabs.items.len;
@@ -1762,6 +1763,16 @@ pub const Editor = struct {
         d.setText(draft);
         d.buffer.setModified(1);
         d.draft = id;
+        // The file may have been changed since: the draft is a change to what
+        // it was, so saving must ask first.
+        if (t.base) |base| if (d.path != null) {
+            const same = if (d.disk) |now| now.mtime == base.mtime and now.size == base.size else false;
+            if (!same) {
+                const there = common.fsio.exists(t.path);
+                d.disk = .{ .mtime = base.mtime, .size = base.size };
+                d.showBanner(if (there) .changed else .deleted);
+            }
+        };
         self.refreshTab(d);
         return d;
     }
@@ -1784,7 +1795,7 @@ pub const Editor = struct {
             gpa.free(path);
             return false;
         };
-        self.unopened.append(gpa, .{ .path = path, .draft = draft, .place = t.place }) catch {
+        self.unopened.append(gpa, .{ .path = path, .draft = draft, .place = t.place, .base = t.base }) catch {
             gpa.free(path);
             gpa.free(draft);
             return false;

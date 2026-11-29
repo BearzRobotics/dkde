@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Files and editor**
+- **Fixed**: a draft restored after a crash could be saved over a file that had changed since, without a warning. The editor now says the file changed and asks before saving.
 - **Fixed**: files that failed or were skipped were counted as copied, and every failure opened its own dialog. The summary now says how many failed or were skipped, with one report at the end.
 - **Fixed**: copying or moving a folder onto a link of the same name wrote into the link's target.
 - **Fixed**: Restore from Trash worked anywhere and could move an unrelated file of the same name; it now only restores what is in the Trash.
