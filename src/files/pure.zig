@@ -189,6 +189,48 @@ test "the device mounted at a folder" {
     try std.testing.expect(try mountSource(a, info, "/nowhere") == null);
 }
 
+/// Run as `sh -c SCRIPT sh CACHE`: removes the unpacked copies of archives that are more than three days
+/// old. One in which anything was added or changed since it was opened is kept: it may be the only copy
+/// of someone's work. `opened` is written when the unpacking ends (`source`, before it began, serves for
+/// copies made by earlier versions).
+pub const prune_archive_cache =
+    \\for d in "$1"/*; do
+    \\    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    \\    [ -n "$(find "$d" -maxdepth 0 -mtime +3)" ] || continue
+    \\    stamp="$d/opened"
+    \\    [ -f "$stamp" ] || stamp="$d/source"
+    \\    if [ -f "$stamp" ] && [ -d "$d/contents" ] && [ -n "$(find "$d/contents" -newer "$stamp" -print)" ]; then continue; fi
+    \\    rm -rf -- "$d"
+    \\done
+;
+
+extern fn system(command: [*:0]const u8) c_int;
+
+test "pruning keeps recent copies and any that were changed" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const a = std.testing.allocator;
+    const cache = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(cache);
+    // old: untouched and old. recent: young. edited, added: old, with a change after opening.
+    // other: a link to a folder outside, which must be left alone along with what it leads to.
+    const setup = try std.fmt.allocPrintSentinel(a,
+        \\cd '{s}' && mkdir -p cache keep && echo precious > keep/file &&
+        \\for n in old recent edited added; do mkdir -p cache/$n/contents/sub && echo x > cache/$n/contents/sub/file && : > cache/$n/source && : > cache/$n/opened; done &&
+        \\find cache -exec touch -d '10 days ago' {{}} + &&
+        \\touch cache/recent &&
+        \\echo changed > cache/edited/contents/sub/file &&
+        \\touch -d '10 days ago' cache/edited &&
+        \\: > cache/added/contents/sub/mine && touch -d '10 days ago' cache/added/contents/sub/mine cache/added &&
+        \\ln -s ../keep cache/other && touch -h -d '10 days ago' cache/other keep
+    , .{cache}, 0);
+    defer a.free(setup);
+    try std.testing.expectEqual(@as(c_int, 0), system(setup));
+    const run = try std.fmt.allocPrintSentinel(a, "sh -c '{s}' sh '{s}/cache' && cd '{s}' && [ ! -e cache/old ] && [ -d cache/recent ] && [ -d cache/edited ] && [ -f cache/added/contents/sub/mine ] && [ -f keep/file ] && [ -L cache/other ]", .{ prune_archive_cache, cache, cache }, 0);
+    defer a.free(run);
+    try std.testing.expectEqual(@as(c_int, 0), system(run));
+}
+
 pub const Mount = struct {
     mount_point: []u8,
     fs_type: []const u8,

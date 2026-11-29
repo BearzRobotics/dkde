@@ -309,7 +309,7 @@ pub const FilesWindow = struct {
         defer self.allocator.free(cachez);
         // Nothing has been opened yet.
         if (glib.fileTest(cachez, .{ .is_dir = true }) == 0) return;
-        common.proc.run(FilesWindow, self.proc_guard, &.{ "find", cache, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+3", "-exec", "rm", "-rf", "--", "{}", "+" }, onPruned);
+        common.proc.run(FilesWindow, self.proc_guard, &.{ "sh", "-c", pure.prune_archive_cache, "sh", cache }, onPruned);
     }
 
     fn onPruned(_: *FilesWindow, _: bool, _: []const u8) void {}
@@ -2221,13 +2221,29 @@ pub const FilesWindow = struct {
             sources.append(self.allocator, gio.File.newForUri(z)) catch return;
         }
         if (sources.items.len == 0) return;
-        self.startJob(if (parsed.cut) .move else .copy, sources.items, self.current);
+        if (!self.startJob(if (parsed.cut) .move else .copy, sources.items, self.current)) return;
         // A cut can be pasted once.
         if (parsed.cut) _ = cb.setContent(null);
     }
 
-    fn startJob(self: *FilesWindow, mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) void {
+    /// Whether `folder` is inside an opened archive, which is only an unpacked copy: nothing put there
+    /// reaches the archive. Says so when it is.
+    fn refusedInArchive(self: *FilesWindow, folder: *gio.File) bool {
+        const path = folder.getPath() orelse return false;
+        defer glib.free(path);
+        const found = archiveRoot(self.allocator, std.mem.span(path)) orelse return false;
+        self.allocator.free(found.root);
+        self.allocator.free(found.source);
+        common.dialogs.showError(self.window.as(gtk.Window), common.tr("Files cannot be added to an archive"), common.tr("What you see is an unpacked copy. Extract the archive, then work in the extracted folder."));
+        return true;
+    }
+
+    /// False when nothing was started: a cut must then stay on the clipboard, and a drag must not be told
+    /// it was taken, or its program may delete the originals.
+    fn startJob(self: *FilesWindow, mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) bool {
+        if (self.refusedInArchive(dest)) return false;
         self.operations.start(mode, sources, dest);
+        return true;
     }
 
     fn trashSelection(self: *FilesWindow) void {
@@ -2345,6 +2361,7 @@ pub const FilesWindow = struct {
     }
 
     fn newFolder(self: *FilesWindow) void {
+        if (self.refusedInArchive(self.current)) return;
         self.promptText(common.tr("New Folder"), "New Folder", FilesWindow, onNewFolderText, self);
     }
 
@@ -2990,6 +3007,10 @@ pub const FilesWindow = struct {
             defer self.allocator.free(text);
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), text);
         }
+        // When the unpacking ended: what is newer than this inside was put there since.
+        const stamp = std.fmt.allocPrintSentinel(self.allocator, "{s}/../opened", .{pending.dest}, 0) catch return;
+        defer self.allocator.free(stamp);
+        _ = glib.fileSetContents(stamp, "", 0, null);
         self.showArchiveNote(out);
         self.showArchive(pending.dest, pending.mode);
     }
@@ -3325,8 +3346,7 @@ pub const FilesWindow = struct {
             if (dest.hasPrefix(f) != 0) return false;
         }
         if (all_here and mode == .move) return false;
-        self.startJob(mode, files, dest);
-        return true;
+        return self.startJob(mode, files, dest);
     }
 
     fn isTrashFolder(self: *FilesWindow, dir: *gio.File) bool {
