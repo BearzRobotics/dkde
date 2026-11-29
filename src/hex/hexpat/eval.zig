@@ -297,7 +297,7 @@ const Interp = struct {
                 hi = lo;
                 if (en.hi) |he| hi = self.asInt(ctx.obj, self.eval(&inner, he) catch return null) catch return null;
             }
-            next = hi + 1;
+            next = hi +% 1;
             if (value >= lo and value <= hi) return en.name;
         }
         return null;
@@ -355,7 +355,10 @@ const Interp = struct {
                 if (n > 0) {
                     const unit = std.math.cast(usize, n) orelse return self.fail(ctx.obj, "an alignment of {d} is too large", .{n});
                     const rem = self.cursor % unit;
-                    if (rem != 0) self.cursor += unit - rem;
+                    if (rem != 0) {
+                        if (unit - rem > self.data.len -| self.cursor) return self.fail(ctx.obj, "alignment goes past the end of the data", .{});
+                        self.cursor += unit - rem;
+                    }
                 }
                 return .{ .val = .none, .start = start, .size = self.cursor - start };
             },
@@ -385,7 +388,8 @@ const Interp = struct {
         var val: Val = .none;
         var kind: Kind = .int;
         switch (b.kind) {
-            .uint, .char => val = .{ .int = @intCast(try self.readUint(ctx.obj, b.size, ctx.little)) },
+            // The language's numbers are 128 bits: a u128 with its top bit set keeps its bits.
+            .uint, .char => val = .{ .int = @bitCast(try self.readUint(ctx.obj, b.size, ctx.little)) },
             .sint => {
                 const raw = try self.readUint(ctx.obj, b.size, ctx.little);
                 const shift: u7 = @intCast(128 - 8 * @as(u16, b.size));
@@ -540,12 +544,12 @@ const Interp = struct {
             defer bit += width;
             if (en.is_padding) continue;
             const part: u128 = if (width >= 128) raw else if (bit >= 128) 0 else (raw >> @intCast(bit)) & ((@as(u128, 1) << @intCast(width)) - 1);
-            var val: Val = .{ .int = @intCast(part) };
-            if (width == 1 and en.ty == null) val = .{ .int = @intCast(part) };
+            const val: Val = .{ .int = @bitCast(part) };
             // Which bytes hold these bits.
             const lo_byte = bit / 8;
             const hi_byte = (bit + @max(width, 1) - 1) / 8;
-            const first = if (ctx.little) lo_byte else nbytes - 1 - hi_byte;
+            // A member of no bits at the end lies past the last byte.
+            const first = if (ctx.little) lo_byte else (nbytes -| 1) -| hi_byte;
             const span = hi_byte - lo_byte + 1;
             try obj.fields.put(self.arena, en.name, .{ .val = val, .start = start + first, .size = span });
             if (node) |bn| {
@@ -669,7 +673,7 @@ const Interp = struct {
             },
             .padding => |e| {
                 const n = try self.asInt(ctx.obj, try self.eval(ctx, e));
-                if (n < 0 or n > self.data.len) return self.fail(ctx.obj, "padding of {d} bytes", .{n});
+                if (n < 0 or n > self.data.len -| self.cursor) return self.fail(ctx.obj, "padding of {d} bytes", .{n});
                 const start = self.cursor;
                 self.cursor += @intCast(n);
                 if (ctx.obj) |o| if (o.node) |node| if (self.nodes < max_nodes and n > 0) {
@@ -1097,7 +1101,7 @@ const Interp = struct {
             for (ed.entries) |en| {
                 var v = next;
                 if (en.value) |ve| v = try self.asInt(ctx.obj, try self.eval(&inner, ve));
-                next = v + 1;
+                next = v +% 1;
                 if (std.mem.eql(u8, en.name, p[p.len - 1])) return .{ .int = v };
             }
         };
@@ -1334,6 +1338,7 @@ const Interp = struct {
         if (eql(u8, name, "std::print") or eql(u8, name, "std::warning") or eql(u8, name, "std::assert_warn")) return .none;
         if (eql(u8, name, "std::error")) return self.fail(ctx.obj, "{s}", .{try self.strArg(ctx, args, 0)});
         if (eql(u8, name, "std::assert")) {
+            if (args.len == 0) return self.fail(ctx.obj, "a function is missing an argument", .{});
             if (!try self.truthy(ctx, args[0])) return self.fail(ctx.obj, "{s}", .{if (args.len > 1 and args[1] == .str) args[1].str else "assertion failed"});
             return .none;
         }
@@ -1346,12 +1351,12 @@ const Interp = struct {
             const size: usize = @intCast(size_i);
             var little = ctx.little;
             if (args.len > 2) little = (try self.intArg(ctx, args, 2)) == 0;
-            if (off < 0 or size > 16 or @as(usize, @intCast(off)) + size > self.data.len) return self.fail(ctx.obj, "read outside the data", .{});
+            if (off < 0 or size > self.data.len or off > self.data.len - size) return self.fail(ctx.obj, "read outside the data", .{});
             const saved = self.cursor;
             self.cursor = @intCast(off);
             defer self.cursor = saved;
             const raw = try self.readUint(ctx.obj, size, little);
-            if (eql(u8, name, "std::mem::read_unsigned") or size == 0) return .{ .int = @intCast(raw) };
+            if (eql(u8, name, "std::mem::read_unsigned") or size == 0) return .{ .int = @bitCast(raw) };
             const shift: u7 = @intCast(128 - 8 * @as(u16, @intCast(size)));
             return .{ .int = @as(i128, @bitCast(raw << shift)) >> shift };
         }
@@ -1392,7 +1397,7 @@ const Interp = struct {
         }
         // Times are kept as seconds since 1970 (UTC; there is no time zone here).
         if (eql(u8, name, "std::time::to_utc") or eql(u8, name, "std::time::to_local")) {
-            return .{ .int = try self.asInt(ctx.obj, args[0]) };
+            return .{ .int = try self.intArg(ctx, args, 0) };
         }
         if (eql(u8, name, "std::time::filetime_to_unix")) {
             return .{ .int = @divTrunc(try self.intArg(ctx, args, 0), 10_000_000) - 11644473600 };
@@ -1413,7 +1418,8 @@ const Interp = struct {
             const v = try self.intArg(ctx, args, 1);
             if (a <= 0) return .{ .int = v };
             const rem = @mod(v, a);
-            return .{ .int = if (rem == 0) v else v + a - rem };
+            if (rem == 0) return .{ .int = v };
+            return .{ .int = std.math.add(i128, v, a - rem) catch return self.fail(ctx.obj, "a number is out of range", .{}) };
         }
         if (std.mem.startsWith(u8, name, "std::ctype::")) {
             const c: u8 = @truncate(@as(u128, @bitCast(try self.intArg(ctx, args, 0))));
@@ -1431,7 +1437,10 @@ const Interp = struct {
         if (eql(u8, name, "std::string::starts_with")) return .{ .boolean = std.mem.startsWith(u8, try self.strArg(ctx, args, 0), try self.strArg(ctx, args, 1)) };
         if (eql(u8, name, "std::string::ends_with")) return .{ .boolean = std.mem.endsWith(u8, try self.strArg(ctx, args, 0), try self.strArg(ctx, args, 1)) };
         if (eql(u8, name, "std::string::contains")) return .{ .boolean = std.mem.indexOf(u8, try self.strArg(ctx, args, 0), try self.strArg(ctx, args, 1)) != null };
-        if (eql(u8, name, "std::string::to_string")) return .{ .str = try self.toText(args[0]) };
+        if (eql(u8, name, "std::string::to_string")) {
+            if (args.len == 0) return self.fail(ctx.obj, "a function is missing an argument", .{});
+            return .{ .str = try self.toText(args[0]) };
+        }
         if (eql(u8, name, "std::string::parse_int")) {
             const base_i = if (args.len > 1) try self.intArg(ctx, args, 1) else 10;
             if (base_i < 2 or base_i > 36) return self.fail(ctx.obj, "parse_int needs a base from 2 to 36", .{});
@@ -1450,7 +1459,8 @@ const Interp = struct {
         if (eql(u8, name, "std::math::max")) return .{ .int = @max(try self.intArg(ctx, args, 0), try self.intArg(ctx, args, 1)) };
         if (eql(u8, name, "std::math::abs")) {
             const v = try self.intArg(ctx, args, 0);
-            return .{ .int = if (v < 0) -v else v };
+            // The most negative number has no positive: it stays itself.
+            return .{ .int = if (v < 0) -%v else v };
         }
         if (eql(u8, name, "std::core::member_count")) {
             if (args.len > 0 and args[0] == .obj) {
@@ -1775,4 +1785,33 @@ test "match, inheritance, placement and attributes" {
     try std.testing.expectEqual(@as(?u32, 0xFF0000), d.color);
     try std.testing.expect(child(d, "tag") != null);
     try std.testing.expect(child(d, "more") != null);
+}
+
+test "patterns and data that once ended the program end in a message or a value" {
+    const a = std.testing.allocator;
+    const ones: [20]u8 = @splat(0xFF);
+    const cases = [_][]const u8{
+        "u128 guid @ 0;",
+        "s128 s @ 0; u128 u = std::mem::read_unsigned(0, 16);",
+        "bitfield B { all : 128; }; B b @ 0;",
+        "#pragma endian big\nbitfield Z { x : 8; none : 0; }; Z z @ 0;",
+        "std::assert();",
+        "std::string::to_string();",
+        "std::time::to_utc();",
+        "std::time::to_local();",
+        "u64 v = std::math::abs(1 << 127);",
+        "u64 v = std::mem::align_to(1000, 0x7fffffffffffffffffffffffffffffff);",
+        "enum E : u8 { Top = 0x7fffffffffffffffffffffffffffffff, Next }; E e @ 0;",
+        "u64 v = std::mem::read_unsigned(0x10000000000000000, 1);",
+        "u64 v = std::mem::read_unsigned(19, 16);",
+        "struct S { padding[16]; padding[16]; u8 rest[while(true)]; }; S s @ 0;",
+        "struct S { u8 a; padding[19]; u8 rest[while(true)]; }; S s @ 0;",
+    };
+    for (cases) |src| {
+        var failure: ?LoadFailure = null;
+        const p = (try load(a, src, null, &failure)) orelse continue;
+        defer p.deinit();
+        const r = try run(a, p, &ones);
+        r.deinit();
+    }
 }
