@@ -757,20 +757,18 @@ pub const StartMenu = struct {
     }
 
     fn onLogoff(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        self.powerText("logoff-command", common.session.defaultLogoff(common.session.kind()));
+        const a = self.allocator;
+        if (common.power.chosen(a, self.config, "logoff-command")) |command| {
+            defer a.free(command);
+            return self.powerCommandLine("logoff-command", command);
+        }
+        self.powerCommandLine("logoff-command", common.session.defaultLogoff(common.session.kind()));
     }
 
     /// Runs the configured power command, else the one that fits (logind's when it runs).
     fn power(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) void {
         const a = self.allocator;
         const command = common.power.resolve(a, self.config, key, detect) orelse return;
-        defer a.free(command);
-        self.powerCommandLine(key, command);
-    }
-
-    fn powerText(self: *StartMenu, key: [:0]const u8, default: []const u8) void {
-        const a = self.allocator;
-        const command = self.config.getString(a, "menu", key, default) catch return;
         defer a.free(command);
         self.powerCommandLine(key, command);
     }

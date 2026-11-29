@@ -55,12 +55,36 @@ pub fn detectReboot(p: Probe) ?[]const u8 {
 
 pub const Detect = *const fn (Probe) ?[]const u8;
 
+/// What `[menu]` keys held in the panel.toml dkde shipped. It was merged under
+/// the person's own file, so it hid what dkde would have chosen: Log Off ran
+/// `labwc --exit` on dkde's own compositor, and logind was never used. Such a
+/// value, left in a file, is nobody's choice.
+const once_shipped = [_][2][]const u8{
+    .{ "shutdown-command", "poweroff" },
+    .{ "restart-command", "reboot" },
+    .{ "logoff-command", "labwc --exit" },
+};
+
+/// Whether `value` of `[menu] key` is a command somebody chose.
+pub fn isChosen(key: []const u8, value: []const u8) bool {
+    if (value.len == 0) return false;
+    for (once_shipped) |old| if (std.mem.eql(u8, key, old[0]) and std.mem.eql(u8, value, old[1])) return false;
+    return true;
+}
+
+/// The command somebody chose for `key` in `[menu]` of panel.toml, or null.
+/// The caller frees it.
+pub fn chosen(allocator: std.mem.Allocator, cfg: *const Config, key: [:0]const u8) ?[]u8 {
+    const configured = cfg.getString(allocator, "menu", key, "") catch return null;
+    if (isChosen(key, configured)) return configured;
+    allocator.free(configured);
+    return null;
+}
+
 /// The command for `key` in `[menu]` of panel.toml, else the detected one.
 /// The caller frees it. Null when there is nothing to run.
 pub fn resolve(allocator: std.mem.Allocator, cfg: *const Config, key: [:0]const u8, detect: Detect) ?[]u8 {
-    const configured = cfg.getString(allocator, "menu", key, "") catch return null;
-    if (configured.len > 0) return configured;
-    allocator.free(configured);
+    if (chosen(allocator, cfg, key)) |command| return command;
     const found = detect(system_probe) orelse return null;
     return allocator.dupe(u8, found) catch null;
 }
@@ -214,4 +238,22 @@ test "power off and restart go through logind when it runs" {
     Fake.on = false;
     try std.testing.expectEqualStrings("poweroff", detectPoweroff(p).?);
     try std.testing.expectEqualStrings("reboot", detectReboot(p).?);
+}
+
+test "values dkde once shipped, and empty ones, leave the choice to detection" {
+    try std.testing.expect(!isChosen("logoff-command", ""));
+    try std.testing.expect(!isChosen("logoff-command", "labwc --exit"));
+    try std.testing.expect(!isChosen("shutdown-command", "poweroff"));
+    try std.testing.expect(!isChosen("restart-command", "reboot"));
+    try std.testing.expect(isChosen("logoff-command", "my-logout"));
+    try std.testing.expect(isChosen("shutdown-command", "sudo poweroff"));
+    // The same words under another key are a choice.
+    try std.testing.expect(isChosen("lock-command", "reboot"));
+
+    // The shipped file chooses none of them.
+    for (once_shipped) |old| {
+        var line: [64]u8 = undefined;
+        const empty = try std.fmt.bufPrint(&line, "\n{s} = \"\"\n", .{old[0]});
+        try std.testing.expect(std.mem.indexOf(u8, @embedFile("data-panel.toml"), empty) != null);
+    }
 }

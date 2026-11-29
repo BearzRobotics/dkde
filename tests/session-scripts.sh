@@ -36,5 +36,30 @@ done
 cmp -s "$T/dkde-session.func" "$T/dkde-greeter-session.func" || fail "the two scripts' private_dir differ"
 grep -E '^[^#]*\blabwc -s ' "$root/scripts/dkde-greeter-session" && fail "the login screen starts labwc without its configuration"
 for f in rc.xml menu.xml; do [ -f "$root/data/labwc-greeter/$f" ] || fail "data/labwc-greeter/$f is missing"; done
+# The X11 session, run with stand-ins: every program the script starts must learn
+# who the session is (the panel is a sibling of the window manager, not its child).
+for script in dkde-session dkde-greeter-session dkde-greeter-start; do
+    sh -n "$root/scripts/$script" || fail "$script does not parse"
+done
+mkdir -p "$T/x11/bin" "$T/x11/home" "$T/x11/run"
+chmod 700 "$T/x11/run"
+cp "$root/scripts/dkde-session" "$T/x11/bin/"
+printf '#!/bin/sh\nsleep 3\n' > "$T/x11/bin/dkde-wm"
+cat > "$T/x11/bin/dkde-panel" <<PANEL
+#!/bin/sh
+[ -e "$T/x11/seen" ] || {
+    if [ -n "\$DKDE_SESSION_PID" ] && kill -0 "\$DKDE_SESSION_PID"; then pid=alive; else pid=missing; fi
+    echo "\${DKDE_SESSION_COMPOSITOR:-unset} \$pid" > "$T/x11/seen"
+}
+sleep 1
+PANEL
+for p in dkde-idle dkde-polkit dkde-setup dkde-xcomp pkexec; do printf '#!/bin/sh\n' > "$T/x11/bin/$p"; done
+chmod +x "$T/x11/bin/"*
+# A session of its own: on leaving, the script ends everything in its session.
+setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY=:99 timeout 60 sh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
+seen=$(cat "$T/x11/seen" 2>/dev/null)
+[ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"

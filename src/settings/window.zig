@@ -1951,9 +1951,21 @@ pub const SettingsWindow = struct {
         page.append(add_row.as(gtk.Widget));
 
         addRowDesc(page, common.tr("Recent apps shown"), "How many recently used apps the Start menu lists", self.spin(&self.panel, "menu", "recent-count", 0, 15, 5).as(gtk.Widget));
-        addRow(page, common.tr("Shut Down command"), self.textEntry(&self.panel, "menu", "shutdown-command", "poweroff").as(gtk.Widget));
-        addRow(page, common.tr("Restart command"), self.textEntry(&self.panel, "menu", "restart-command", "reboot").as(gtk.Widget));
-        addRow(page, common.tr("Log Off command"), self.textEntry(&self.panel, "menu", "logoff-command", common.session.defaultLogoff(common.session.kind())).as(gtk.Widget));
+        // Empty means the command that fits, which the box shows in grey.
+        const a = self.allocator;
+        const commands = [_]struct { label: [:0]const u8, key: [:0]const u8, fits: []const u8 }{
+            .{ .label = common.tr("Shut Down command"), .key = "shutdown-command", .fits = common.power.detectPoweroff(common.power.system_probe) orelse "" },
+            .{ .label = common.tr("Restart command"), .key = "restart-command", .fits = common.power.detectReboot(common.power.system_probe) orelse "" },
+            .{ .label = common.tr("Log Off command"), .key = "logoff-command", .fits = common.session.defaultLogoff(common.session.kind()) },
+        };
+        for (commands) |c| {
+            const entry = self.textEntry(&self.panel, "menu", c.key, "");
+            const mine = common.power.chosen(a, &self.panel, c.key);
+            if (mine) |m| a.free(m) else entry.as(gtk.Editable).setText("");
+            var buf: [128]u8 = undefined;
+            entry.setPlaceholderText(std.fmt.bufPrintSentinel(&buf, "{s}", .{c.fits}, 0) catch "");
+            addRow(page, c.label, entry.as(gtk.Widget));
+        }
         return page;
     }
 

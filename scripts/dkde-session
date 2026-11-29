@@ -182,6 +182,10 @@ fi
 x11_body='
 dkde-wm &
 wm=$!
+# Who the session is, for everything started below: the panel and its programs are
+# siblings of the window manager, so what it sets for itself does not reach them.
+# (No apostrophes in here: the whole block is one single-quoted string.)
+export DKDE_SESSION_COMPOSITOR=dkde-wm DKDE_SESSION_PID="$wm"
 # The compositing manager (window opacity, fades, blur, the cube, zoom, filters...): it only composes while a
 # setting in Settings > Effects asks for it, and ends when the X server does.
 command -v dkde-xcomp >/dev/null 2>&1 && dkde-xcomp &

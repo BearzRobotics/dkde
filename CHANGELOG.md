@@ -12,6 +12,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Changed**: with Lock before sleeping on, dkde does not put the computer to sleep when the screen cannot be locked (no locker installed, or the command fails), and says so. A critically low battery still sleeps. With logind or elogind, a lid or power-key suspend waits for the lock; that suspend cannot be stopped if locking fails.
 
 **dkde-panel**
+- **Fixed**: Log Off did nothing in the dkde sessions (it ran `labwc --exit`), and Shut Down and Restart did not go through logind: the shipped settings overrode what dkde would have chosen. They are now empty, which means "what fits"; the old values left in a settings file are treated the same.
+- **Fixed**: in the X11 session the panel and the programs started from it did not know they ran under dkde-wm, so Settings wrote labwc's files and Log Off aimed at labwc.
 - **Fixed**: any program on the session bus could crash the panel with unexpected tray icon or menu data, and right-clicking a tray application that updated its icon could crash it too.
 - **Changed**: a `.desktop` file on the Desktop is a launcher only when it is executable or is (a link to) a file owned by root, as installed applications are. Others show their file name, and opening one asks before running it (it could pose as a document and run any command).
 - **Fixed**: each time the desktop was rebuilt (a screen added or removed, the taskbar moved, screens switched off), the old desktop icons stayed behind, still reacting to every change in the Desktop folder.

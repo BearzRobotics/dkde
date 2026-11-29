@@ -58,9 +58,11 @@ slideshow-minutes = 10
 # Desktop file IDs, in order.
 pinned = ["dkde-files.desktop", "dkde-term.desktop", "dkde-settings.desktop"]
 recent-count = 5
-shutdown-command = "poweroff"
-restart-command = "reboot"
-logoff-command = "labwc --exit"
+# Empty: the command that fits this system and session (loginctl where logind
+# runs, and for Log Off the compositor or window manager in use).
+shutdown-command = ""
+restart-command = ""
+logoff-command = ""
 # Commands for dkde-idle; empty finds one automatically (swaylock, loginctl, ...).
 lock-command = ""
 sleep-command = ""
