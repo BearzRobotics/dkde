@@ -75,8 +75,22 @@ pub const write_system_script =
 /// Writes dinit's service file from standard input ($1 = the file). The first original is kept under
 /// /var/lib/dkde, not beside it, where it would be read as a service of its own; without a copy nothing
 /// is changed.
+/// Where an edited dinit service file is saved: the administrator's folder
+/// (or your own), which dinit reads first, so a packaged file stays as it is.
+pub fn dinitSavePath(buf: []u8, name: []const u8, user: bool, config_dir: []const u8) ?[]const u8 {
+    if (!user) return std.fmt.bufPrint(buf, "/etc/dinit.d/{s}", .{name}) catch null;
+    return std.fmt.bufPrint(buf, "{s}/dinit.d/{s}", .{ config_dir, name }) catch null;
+}
+
+test "an edited dinit service is saved where dinit reads it first" {
+    var b: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("/etc/dinit.d/sshd", dinitSavePath(&b, "sshd", false, "/home/a/.config").?);
+    try std.testing.expectEqualStrings("/home/a/.config/dinit.d/pipewire", dinitSavePath(&b, "pipewire", true, "/home/a/.config").?);
+}
+
 pub const write_dinit_script =
     \\f="$1"; keep=/var/lib/dkde/backups/dinit; name=$(basename "$f")
+    \\mkdir -p "$(dirname "$f")" || exit 1
     \\if [ -f "$f" ]; then
     \\    mkdir -p "$keep" && chmod 700 "$keep" || exit 1
     \\    if [ -f "$f.dkde-backup" ]; then mv "$f.dkde-backup" "$keep/$name" || exit 1; fi

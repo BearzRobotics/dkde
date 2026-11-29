@@ -34,6 +34,8 @@ pub const Service = struct {
     dinit: bool = false,
     /// dinit: where the service writes its output, if set.
     logfile: [256]u8 = @splat(0),
+    /// dinit: the service file the scan found; empty when there is none.
+    path: [300]u8 = @splat(0),
 
     pub fn nameSlice(self: *const Service) []const u8 {
         return std.mem.sliceTo(&self.name, 0);
@@ -164,6 +166,8 @@ const DirScan = struct {
             self.out.append(self.gpa, x) catch return;
             break :blk &self.out.items[self.out.items.len - 1];
         };
+        // A cut-off path would name some other file.
+        if (path.len < s.path.len) Service.set(&s.path, path);
         var contents: [*]u8 = undefined;
         var length: usize = 0;
         if (glib.fileGetContents(path, &contents, &length, null) != 0) {
@@ -263,6 +267,9 @@ pub const Page = struct {
     edit_target: [260]u8 = undefined,
     edit_len: usize = 0,
     edit_kind: enum { override, dinit } = .override,
+    /// dinit: where the definition being edited is saved.
+    edit_path: [400]u8 = undefined,
+    edit_path_len: usize = 0,
     edit_user: bool = false,
 
     const specs = [_]simplelist.ColumnSpec{
@@ -828,16 +835,10 @@ pub const Page = struct {
 
     // ---- changing a service's definition, reloading, resetting --------------------------------------
 
-    fn dinitPath(self: *Page, buf: []u8, name: []const u8, user: bool) ?[]const u8 {
-        _ = self;
-        if (!user) return std.fmt.bufPrint(buf, "/etc/dinit.d/{s}", .{name}) catch null;
-        return std.fmt.bufPrint(buf, "{s}/dinit.d/{s}", .{ std.mem.span(glib.getUserConfigDir()), name }) catch null;
-    }
-
     fn readDinitFile(self: *Page, name: []const u8) void {
         if (!unitedit.validDinit(name)) return self.showText("This service's name cannot be used safely.", false);
-        var pb: [400]u8 = undefined;
-        const path = self.dinitPath(&pb, name, self.reading.user) orelse return;
+        const path = Service.get(&self.reading.path);
+        if (path.len == 0) return self.showText("No definition file for this service is in the folders dinit reads.", false);
         if (self.reading.user) {
             common.proc.run(Page, self.guard, &.{ "cat", path }, onRead);
         } else common.elevate.runCapture(self.window, "Read a system service's definition", &.{ "cat", path }, Page, onReadElevated, self);
@@ -886,8 +887,10 @@ pub const Page = struct {
     }
 
     fn readDinitFileForEdit(self: *Page, name: []const u8) void {
-        var pb: [400]u8 = undefined;
-        const path = self.dinitPath(&pb, name, self.edit_user) orelse return;
+        const path = Service.get(&self.reading.path);
+        if (path.len == 0) return common.dialogs.showError(self.window, t("The service's file could not be read"), t("No definition file for this service is in the folders dinit reads."));
+        const save = unitedit.dinitSavePath(&self.edit_path, name, self.edit_user, std.mem.span(glib.getUserConfigDir())) orelse return;
+        self.edit_path_len = save.len;
         if (self.edit_user) {
             common.proc.run(Page, self.guard, &.{ "cat", path }, onDinitFileRead);
         } else common.elevate.runCapture(self.window, "Read a system service's definition", &.{ "cat", path }, Page, onDinitFileReadElevated, self);
@@ -918,7 +921,7 @@ pub const Page = struct {
         const box = gtk.Box.new(.vertical, 8);
         inline for (.{ "setMarginStart", "setMarginEnd", "setMarginTop", "setMarginBottom" }) |m| @field(gtk.Widget, m)(box.as(gtk.Widget), 12);
         const intro = gtk.Label.new(if (self.edit_kind == .dinit)
-            t("The service's definition file. For a system service, the first original is kept in /var/lib/dkde/backups. Restart the service for changes to take effect.")
+            t("The service's definition file. A packaged one is left alone: your changes are saved as a copy that dinit reads first. For a system service, the first original is kept in /var/lib/dkde/backups. Restart the service for changes to take effect.")
         else
             t("An override changes this unit without touching the package's file. Saving reloads systemd; an empty override is removed. Restart the unit for changes to take effect."));
         intro.setWrap(1);
@@ -965,10 +968,17 @@ pub const Page = struct {
     fn saveEdit(self: *Page, body: []const u8) void {
         const name = self.edit_target[0..self.edit_len];
         if (self.edit_kind == .dinit) {
-            var pb: [400]u8 = undefined;
-            const path = self.dinitPath(&pb, name, self.edit_user) orelse return;
+            const path = self.edit_path[0..self.edit_path_len];
             if (self.edit_user) {
-                _ = glib.fileSetContents(@ptrCast((self.gpa.dupeSentinel(u8, path, 0) catch return).ptr), body.ptr, @intCast(body.len), null);
+                const z = self.gpa.dupeSentinel(u8, path, 0) catch return;
+                defer self.gpa.free(z);
+                if (std.fs.path.dirname(path)) |dir| {
+                    var db: [420]u8 = undefined;
+                    if (std.fmt.bufPrintSentinel(&db, "{s}", .{dir}, 0)) |dz| {
+                        _ = glib.mkdirWithParents(dz, 0o755);
+                    } else |_| {}
+                }
+                if (!common.fsio.tryWrite(z, body)) return common.dialogs.showError(self.window, t("The service's file could not be saved"), null);
                 return self.reload();
             }
             const owned = self.gpa.dupe(u8, path) catch return;
