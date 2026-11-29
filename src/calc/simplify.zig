@@ -105,7 +105,10 @@ pub const Ctx = struct {
                     if (!self.hasSymbol(b.r)) {
                         const e_or = self.ev.eval(b.r, null) catch null;
                         if (e_or) |e| if (e.isExact()) {
-                            if (base.len == 1) return self.combine(&.{try self.powTerm(base[0], e)});
+                            if (base.len == 1) {
+                                if (try self.powTerm(base[0], e)) |raised| return self.combine(&.{raised});
+                            }
+                            // The power stays over the whole.
                             const f = try a.alloc(Factor, 1);
                             f[0] = .{ .base = try self.toNode(base), .exp = e };
                             const terms = try a.alloc(Term, 1);
@@ -179,11 +182,46 @@ pub const Ctx = struct {
         return .{ .coef = try num.div(self.a, try self.one(), x.coef), .factors = f };
     }
 
-    fn powTerm(self: *Ctx, x: Term, e: Number) !Term {
+    /// x to the power e, with the power given to each part of the term; null
+    /// when that could change the value.
+    fn powTerm(self: *Ctx, x: Term, e: Number) !?Term {
+        if (!splits(x, e)) return null;
         var f = try self.a.alloc(Factor, x.factors.len);
         for (x.factors, 0..) |fac, i| f[i] = .{ .base = fac.base, .exp = try num.mul(self.a, fac.exp, e) };
-        const coef = num.pow(self.a, x.coef, e) catch x.coef;
+        // 0^−1, or a root that is not real: left as written.
+        const coef = num.pow(self.a, x.coef, e) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
         return .{ .coef = coef, .factors = try self.mergeFactors(f) };
+    }
+
+    /// Whether (c·a^j·b^k)^e is c^e·a^(je)·b^(ke) whatever the letters are. For
+    /// a whole e it is. For any other, the number must not be negative, at
+    /// most one factor may be of unknown sign, and that one's own power must
+    /// not hide the sign: (x²)^½ is |x|, not x.
+    fn splits(x: Term, e: Number) bool {
+        if (x.coef.isZero() and e.isNegative()) return false;
+        if (e.isInteger()) return true;
+        if (x.coef.isNegative()) return false;
+        var unknown: usize = 0;
+        for (x.factors) |fac| {
+            if (neverNegative(fac.base)) continue;
+            unknown += 1;
+            if (fac.exp != .exact) return false;
+            // An even numerator (2, 2/3) makes a negative base positive.
+            if (fac.exp.exact.num.isEven()) return false;
+        }
+        return unknown <= 1;
+    }
+
+    fn neverNegative(n: *const Node) bool {
+        return switch (n.*) {
+            .number => |v| !v.isNegative(),
+            .name => |nm| eval.isConstant(nm.text),
+            .call => |c| std.mem.eql(u8, c.name, "sqrt") or std.mem.eql(u8, c.name, "abs") or std.mem.eql(u8, c.name, "exp"),
+            else => false,
+        };
     }
 
     /// x·x² is x³; x/x is gone.
@@ -545,6 +583,8 @@ test "tidying" {
         .{ "m·v²/2", "m·v²/2" },
         .{ "-x + 5", "−x + 5" },
         .{ "x·x^-1", "1" },
+        .{ "(2x)^3", "8x³" },
+        .{ "(x^3)^2", "x^6" },
     };
     inline for (cases) |c| {
         const n = try eval.parseExpr(a, c[0], .{}, &p);
@@ -553,6 +593,36 @@ test "tidying" {
             std.debug.print("for {s}\n", .{c[0]});
             return e;
         };
+    }
+    // Tidying must not change a value, whatever the sign of the letters.
+    for ([_][]const u8{
+        "(-x)^0.5",        "(-8x)^0.5",          "(x^2)^0.5",         "(x^2)^(1/2) + x",
+        "(x·y)^0.5",       "(-2x·y)^(1/2)",      "(x^2·y^2)^(1/4)",   "(x^(2/3))^(1/2)",
+        "(x^2)^(1/2) - x", "(0·x)^(-1) + y",     "(4x)^0.5",          "(π·x)^0.5",
+        "(x^3)^(1/2)",     "((x + 1)^2)^(1/2)",  "(-x^2)^(1/2)",
+    }) |source| {
+        const before = try eval.parseExpr(a, source, .{}, &p);
+        const text = try simplify(a, &ev, before);
+        const after = eval.parseExpr(a, text, .{}, &p) catch |e| {
+            std.debug.print("{s} became {s}, which cannot be read\n", .{ source, text });
+            return e;
+        };
+        for ([_][2]f64{ .{ 3, 5 }, .{ -3, 5 }, .{ 3, -5 }, .{ -3, -5 }, .{ -0.5, -0.25 } }) |at| {
+            var was: [2]f64 = undefined;
+            for ([_]*const Node{ before, after }, 0..) |tree, i| {
+                var vals: eval.Session = .{ .gpa = std.testing.allocator };
+                defer vals.deinit();
+                try vals.setVar("y", try num.fromFloat(at[1]));
+                var ev2: eval.Eval = .{ .a = a, .session = &vals, .mode = .{}, .problem = &p };
+                was[i] = ev2.float(tree, "x", at[0]);
+            }
+            // Infinity and "not a number" both mean there is no value here.
+            const same = if (!std.math.isFinite(was[0])) !std.math.isFinite(was[1]) else @abs(was[0] - was[1]) < 1e-9 * @max(1, @abs(was[0]));
+            if (!same) {
+                std.debug.print("{s} became {s}: {d} is now {d} at x={d}, y={d}\n", .{ source, text, was[0], was[1], at[0], at[1] });
+                return error.ValueChanged;
+            }
+        }
     }
     try session.setVar("g", try num.fromInt(a, 10));
     const n = try eval.parseExpr(a, "m·g·h", .{}, &p);

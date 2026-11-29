@@ -290,24 +290,31 @@ pub fn antiderivative(ev: *eval.Eval, n: *const Node, x: []const u8) Error!?*Nod
         error.OutOfMemory => return e,
         else => return null,
     }) orelse return null;
-    // Does it differentiate back?
-    const d = calculus.derivative(ev.a, ev, f, x) catch return null;
+    return if (try differentiatesBack(ev, n, f, x)) f else null;
+}
+
+/// Whether the derivative of `f` is `n`, tried at a few places.
+fn differentiatesBack(ev: *eval.Eval, n: *const Node, f: *const Node, x: []const u8) Error!bool {
+    const d = calculus.derivative(ev.a, ev, f, x) catch return false;
     var compared: usize = 0;
     for ([_]f64{ 0.37, 1.13, 2.41, -0.83, 0.61 }) |at| {
         const want = ev.float(n, x, at);
         const got = ev.float(d, x, at);
         if (!std.math.isFinite(want) or !std.math.isFinite(got)) continue;
         compared += 1;
-        if (@abs(want - got) > 1e-6 * @max(1, @abs(want))) return null;
+        if (@abs(want - got) > 1e-6 * @max(1, @abs(want))) return false;
     }
-    if (compared < 2) return null;
-    return f;
+    return compared >= 2;
 }
 
 /// "x³/3 + C": the integral of the entry text with respect to x, as text.
 pub fn integralText(ev: *eval.Eval, expr: *const Node, x: []const u8) Error!?[]const u8 {
     const f = (try antiderivative(ev, expr, x)) orelse return null;
     const text = try simplify.simplify(ev.a, ev, f);
+    // What is printed is checked too, not only what it was tidied from.
+    var p: eval.Problem = .{};
+    const shown = eval.parseExpr(ev.a, text, ev.mode, &p) catch return null;
+    if (!try differentiatesBack(ev, expr, shown, x)) return null;
     return try std.fmt.allocPrint(ev.a, "{s} + C", .{text});
 }
 
