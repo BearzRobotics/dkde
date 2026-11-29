@@ -495,14 +495,25 @@ pub const Page = struct {
     fn change(self: *Page, first: bool) void {
         const name = self.selectedName() orelse return;
         if (self.kind == .apparmor) {
-            common.elevate.run(self.window, "Change an AppArmor profile's mode", &.{ if (first) "aa-enforce" else "aa-complain", name }, "", Page, onChanged, self);
+            if (first) {
+                common.elevate.run(self.window, "Change an AppArmor profile's mode", &.{ "aa-enforce", name }, "", Page, onChanged, self);
+            } else self.ask(t("Stop enforcing this profile?"), t("{s}: what the profile forbids will only be logged, not stopped."), name, t("Complain only"), "Change an AppArmor profile's mode", &.{ "aa-complain", name });
         } else {
             common.elevate.run(self.window, "Change an SELinux setting", &.{ "setsebool", "-P", name, if (first) "on" else "off" }, "", Page, onChanged, self);
         }
     }
 
     fn onMode(_: *gtk.Button, self: *Page) callconv(.c) void {
-        common.elevate.run(self.window, "Change SELinux between enforcing and permissive", &.{ "setenforce", if (self.enforcing) "0" else "1" }, "", Page, onChanged, self);
+        const reason = "Change SELinux between enforcing and permissive";
+        if (!self.enforcing) return common.elevate.run(self.window, reason, &.{ "setenforce", "1" }, "", Page, onChanged, self);
+        common.elevate.runAsked(self.window, t("Stop enforcing SELinux?"), t("Until the next start-up or until it is made enforcing again, SELinux will only log what its policy forbids, for the whole system."), t("Make permissive"), reason, &.{ "setenforce", "0" }, "", Page, onChanged, self);
+    }
+
+    /// Runs `argv` as administrator after a question. `about` holds one {s}, for `target`.
+    fn ask(self: *Page, question: [:0]const u8, comptime about: []const u8, target: []const u8, yes: [:0]const u8, reason: []const u8, argv: []const []const u8) void {
+        var buf: [600]u8 = undefined;
+        const detail = std.fmt.bufPrint(&buf, about, .{target[0..@min(target.len, 200)]}) catch return;
+        common.elevate.runAsked(self.window, question, detail, yes, reason, argv, "", Page, onChanged, self);
     }
 
     // ---- the extra actions ---------------------------------------------------------------------
@@ -658,7 +669,7 @@ pub const Page = struct {
     fn onDisableProfile(_: *gtk.Button, self: *Page) callconv(.c) void {
         const p = self.selectedProfile() orelse return;
         if (!edit.validPath(p.name) and !edit.validName(p.name)) return self.fail("This profile's name cannot be used safely.");
-        self.runArgs("Disable an AppArmor profile", &.{ "aa-disable", p.name }, "");
+        self.ask(t("Disable this profile?"), "{s}: the program will run without AppArmor's restrictions, now and after a restart.", p.name, t("Disable"), "Disable an AppArmor profile", &.{ "aa-disable", p.name });
     }
 
     fn onEditProfile(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -748,7 +759,7 @@ pub const Page = struct {
     fn onPermissiveDomain(_: *gtk.Button, self: *Page) callconv(.c) void {
         const d = self.selectedDenial() orelse return;
         if (!edit.validType(d.confinement)) return self.fail("This refusal does not name a domain.");
-        self.runArgs("Make an SELinux domain permissive", &.{ "semanage", "permissive", "-a", d.confinement }, "");
+        self.ask(t("Make this domain permissive?"), "{s}: everything the policy forbids these programs will be allowed and only logged.", d.confinement, t("Make permissive"), "Make an SELinux domain permissive", &.{ "semanage", "permissive", "-a", d.confinement });
     }
 
     // ---- SELinux: boot mode, relabel ------------------------------------------------------------
@@ -763,7 +774,7 @@ pub const Page = struct {
     }
 
     fn onRelabel(_: *gtk.Button, self: *Page) callconv(.c) void {
-        self.runArgs("Relabel every file at the next start-up", &.{ "touch", "/.autorelabel" }, "");
+        common.elevate.runAsked(self.window, t("Relabel every file at the next start-up?"), t("The next start-up will take much longer, and labels that were set by hand and not recorded in the policy will be lost."), t("Relabel"), "Relabel every file at the next start-up", &.{ "touch", "/.autorelabel" }, "", Page, onChanged, self);
     }
 
     // ---- SELinux: modules, ports, files -----------------------------------------------------------
@@ -931,11 +942,11 @@ pub const Page = struct {
 
     fn onModuleRemove(_: *gtk.Button, self: *Page) callconv(.c) void {
         const name = self.selectedModule() orelse return;
-        self.runArgs("Remove an SELinux policy module", &.{ "semodule", "-r", name }, "");
+        self.ask(t("Remove this policy module?"), "{s}: the module and what it allows or confines are taken out of the policy. It cannot be put back from here.", name, t("Remove"), "Remove an SELinux policy module", &.{ "semodule", "-r", name });
     }
     fn onModuleDisable(_: *gtk.Button, self: *Page) callconv(.c) void {
         const name = self.selectedModule() orelse return;
-        self.runArgs("Disable an SELinux policy module", &.{ "semodule", "-d", name }, "");
+        self.ask(t("Disable this policy module?"), "{s}: what the module allows or confines stops applying until it is enabled again.", name, t("Disable"), "Disable an SELinux policy module", &.{ "semodule", "-d", name });
     }
     fn onModuleEnable(_: *gtk.Button, self: *Page) callconv(.c) void {
         const name = self.selectedModule() orelse return;
@@ -983,7 +994,9 @@ pub const Page = struct {
         // The ports column can hold several; remove them one by one with the first, then reload.
         var it = std.mem.tokenizeAny(u8, r[2], ", ");
         const first = it.next() orelse return;
-        self.runArgs("Remove an SELinux port label", &.{ "semanage", "port", "-d", "-t", r[0], "-p", r[1], first }, "");
+        var label_buf: [160]u8 = undefined;
+        const label = std.fmt.bufPrint(&label_buf, "{s} {s} {s}", .{ r[0], r[1], first }) catch return;
+        self.ask(t("Remove this port label?"), "{s}: programs that are only allowed ports with this label can no longer use it.", label, t("Remove"), "Remove an SELinux port label", &.{ "semanage", "port", "-d", "-t", r[0], "-p", r[1], first });
     }
 
     fn onChanged(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {

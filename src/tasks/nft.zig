@@ -42,6 +42,27 @@ pub fn beforeCatchAll(rows: []const Row, chain: Row) ?u64 {
     return before;
 }
 
+/// Whether a rule of `chain` itself lets through connections already open.
+/// A rule in a chain it jumps to is not looked for.
+pub fn allowsEstablished(rows: []const Row, chain: Row) bool {
+    for (rows) |r| {
+        if (r.kind != .rule or !std.mem.eql(u8, r.chain, chain.chain) or !std.mem.eql(u8, r.table, chain.table) or !std.mem.eql(u8, r.family, chain.family)) continue;
+        if (std.mem.startsWith(u8, r.text, "Allow") and std.ascii.findIgnoreCase(r.text, "established") != null) return true;
+    }
+    return false;
+}
+
+test "a chain that lets open connections through is known" {
+    const chain: Row = .{ .kind = .chain, .family = "ip", .table = "filter", .chain = "INPUT", .text = "" };
+    var rows = [_]Row{ chain, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = "INPUT", .text = "Allow: the connection is RELATED,ESTABLISHED" } };
+    try std.testing.expect(allowsEstablished(&rows, chain));
+    rows[1].family = "ip6";
+    try std.testing.expect(!allowsEstablished(&rows, chain));
+    rows[1].family = "ip";
+    rows[1].text = "Drop: the connection is not ESTABLISHED";
+    try std.testing.expect(!allowsEstablished(&rows, chain));
+}
+
 /// Whether a rule's expression settles every packet.
 fn matchesEverything(expr: std.json.Value) bool {
     if (expr != .array) return false;

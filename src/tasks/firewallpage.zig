@@ -336,7 +336,7 @@ pub const Page = struct {
         };
         var buf: [320]u8 = undefined;
         if (self.ufw.active) {
-            self.status.setText(std.fmt.bufPrintSentinel(&buf, "The firewall is on. Incoming traffic that no rule covers is {s}ed; logging {s}.", .{ if (self.ufw.default_in.len > 0) self.ufw.default_in else "block", if (self.ufw.logging.len > 0) self.ufw.logging else "off" }, 0) catch "");
+            self.status.setText(std.fmt.bufPrintSentinel(&buf, "The firewall is on. Incoming traffic that no rule covers is {s}; logging {s}.", .{ pastOf(self.ufw.default_in), if (self.ufw.logging.len > 0) self.ufw.logging else "off" }, 0) catch "");
         } else self.status.setText(t("The firewall is off: every connection is allowed. Turn it on to use the rules below."));
         self.power_button.setLabel(if (self.ufw.active) t("Turn off") else t("Turn on"));
         self.power_button.as(gtk.Widget).setSensitive(1);
@@ -349,6 +349,14 @@ pub const Page = struct {
         self.out_drop.as(gtk.Widget).setSensitive(1);
         self.list.update(self.ufw.rules.len);
         onSelection(self);
+    }
+
+    /// ufw's "allow", "deny" or "reject" as what happens to the traffic.
+    fn pastOf(policy: []const u8) []const u8 {
+        if (std.mem.eql(u8, policy, "allow")) return "allowed";
+        if (std.mem.eql(u8, policy, "reject")) return "rejected";
+        if (std.mem.eql(u8, policy, "deny")) return "denied";
+        return "blocked";
     }
 
     fn policyIndex(name: []const u8) c_uint {
@@ -635,15 +643,18 @@ pub const Page = struct {
     }
 
     fn onPower(_: *gtk.Button, self: *Page) callconv(.c) void {
+        const reason = "Turn the firewall on or off";
+        const off = t("The computer will accept every connection, until the firewall is turned on again.");
         if (self.backend == .ufw) {
-            common.elevate.run(self.window, "Turn the firewall on or off", &.{ "ufw", "--force", if (self.ufw.active) "disable" else "enable" }, "", Page, onChanged, self);
+            if (self.ufw.active) return common.elevate.runAsked(self.window, t("Turn the firewall off?"), off, t("Turn off"), reason, &.{ "ufw", "--force", "disable" }, "", Page, onChanged, self);
+            // `--force` skips ufw's own warning, so it is given here.
+            common.elevate.runAsked(self.window, t("Turn the firewall on?"), t("Connections no rule allows will be cut or refused. If you reach this computer from another one (SSH, remote desktop), check that a rule allows it, or you may be locked out."), t("Turn on"), reason, &.{ "ufw", "--force", "enable" }, "", Page, onChanged, self);
         } else {
             const verb: []const u8 = if (self.running) "stop" else "start";
-            if (@import("initsys.zig").systemInit() == .dinit) {
-                common.elevate.run(self.window, "Turn the firewall on or off", &.{ "dinitctl", "--system", verb, "firewalld" }, "", Page, onChanged, self);
-            } else {
-                common.elevate.run(self.window, "Turn the firewall on or off", &.{ "systemctl", verb, "firewalld" }, "", Page, onChanged, self);
-            }
+            const dinit = @import("initsys.zig").systemInit() == .dinit;
+            const argv: []const []const u8 = if (dinit) &.{ "dinitctl", "--system", verb, "firewalld" } else &.{ "systemctl", verb, "firewalld" };
+            if (self.running) return common.elevate.runAsked(self.window, t("Turn the firewall off?"), off, t("Turn off"), reason, argv, "", Page, onChanged, self);
+            common.elevate.run(self.window, reason, argv, "", Page, onChanged, self);
         }
     }
 
@@ -657,7 +668,24 @@ pub const Page = struct {
     fn setDefault(self: *Page, direction: [:0]const u8, index: c_uint) void {
         if (self.syncing or index > 2) return;
         const names = [_][:0]const u8{ "allow", "deny", "reject" };
-        common.elevate.run(self.window, "Change what the firewall does with traffic no rule covers", &.{ "ufw", "default", names[index], direction }, "", Page, onChanged, self);
+        var buf: [500]u8 = undefined;
+        const incoming = std.mem.eql(u8, direction, "incoming");
+        const detail = std.fmt.bufPrint(&buf, "{s} traffic that no rule covers will be {s}.{s}", .{
+            if (incoming) "Incoming" else "Outgoing",
+            ([_][]const u8{ "allowed", "dropped", "refused" })[index],
+            if (index == 0) "" else if (incoming) " If no rule allows your way into this computer from elsewhere (SSH, remote desktop), you may be locked out." else " Programs here lose the network unless a rule allows them.",
+        }) catch return;
+        common.elevate.runAsked(self.window, t("Change the default?"), detail, t("Change"), "Change what the firewall does with traffic no rule covers", &.{ "ufw", "default", names[index], direction }, "", Page, onDefaultChanged, self);
+    }
+
+    fn onDefaultChanged(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (outcome == .ok) return self.load();
+        // The lists go back to what is in force.
+        self.syncing = true;
+        self.in_drop.setSelected(policyIndex(self.ufw.default_in));
+        self.out_drop.setSelected(policyIndex(self.ufw.default_out));
+        self.syncing = false;
+        if (outcome == .failed) self.fail(message);
     }
 
     /// A removal that has been asked about: its command, as listed when Remove
@@ -759,12 +787,22 @@ pub const Page = struct {
         if (self.backend == .nft) {
             var argv: [8][]const u8 = undefined;
             const n = nft.policyArgs(r, accept, &argv) catch return self.fail("Only a base chain has a policy.");
-            self.runArgs("Change what a firewall chain does with traffic no rule covers", argv[0..n]);
+            self.askPolicy(r, accept, argv[0..n]);
         } else {
             var argv: [5][]const u8 = undefined;
             const n = iptables.policyArgs(r, accept, &argv) catch return self.fail("Only a built-in chain has a policy.");
-            self.runArgs("Change what a firewall chain does with traffic no rule covers", argv[0..n]);
+            self.askPolicy(r, accept, argv[0..n]);
         }
+    }
+
+    fn askPolicy(self: *Page, chain: nft.Row, accept: bool, argv: []const []const u8) void {
+        var buf: [600]u8 = undefined;
+        const warning: []const u8 = if (accept) "" else if (nft.allowsEstablished(self.rows, chain))
+            " If this chain takes what comes in, and no rule allows your way into this computer from elsewhere (SSH, remote desktop), new connections like it are cut off."
+        else
+            " No rule in this chain allows connections that are already open: if it takes what comes in or goes out, they stop at once, a remote session among them.";
+        const detail = std.fmt.bufPrint(&buf, "{s} {s} {s}: traffic that no rule covers will be {s}.{s}", .{ chain.family, chain.table, chain.chain, if (accept) "allowed" else "dropped", warning }) catch return;
+        common.elevate.runAsked(self.window, if (accept) t("Allow what no rule covers?") else t("Drop what no rule covers?"), detail, if (accept) t("Allow") else t("Drop"), "Change what a firewall chain does with traffic no rule covers", argv, "", Page, onChanged, self);
     }
 
     fn onPolicyAccept(_: *gtk.Button, self: *Page) callconv(.c) void {

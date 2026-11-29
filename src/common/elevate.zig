@@ -258,6 +258,53 @@ pub fn run(
     start(parent, reason, argv, stdin_data, false, Data, callback, data);
 }
 
+/// `run` after a yes to `question`. `detail` names what is about to change and
+/// what could go wrong; `yes` labels the button that goes ahead. Cancel is what
+/// Enter and Escape press, and `callback` is told `.cancelled`.
+pub fn runAsked(
+    parent: ?*gtk.Window,
+    question: [:0]const u8,
+    detail: []const u8,
+    yes: [:0]const u8,
+    reason: []const u8,
+    argv: []const []const u8,
+    stdin_data: []const u8,
+    comptime Data: type,
+    callback: *const fn (*Data, Outcome, []const u8) void,
+    data: *Data,
+) void {
+    const Question = struct {
+        arena: std.heap.ArenaAllocator,
+        parent: ?*gtk.Window,
+        reason: []const u8,
+        argv: []const []const u8,
+        stdin_data: []const u8,
+        callback: *const fn (*Data, Outcome, []const u8) void,
+        data: *Data,
+
+        fn answered(q: *@This(), button: c_int) void {
+            defer {
+                var arena = q.arena;
+                arena.deinit();
+            }
+            if (button != 1) return q.callback(q.data, .cancelled, "");
+            run(q.parent, q.reason, q.argv, q.stdin_data, Data, q.callback, q.data);
+        }
+    };
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    const a = arena.allocator();
+    const q = a.create(Question) catch return arena.deinit();
+    const words = a.alloc([]const u8, argv.len) catch return arena.deinit();
+    // The question may stay open while the page reads its lists again.
+    for (argv, 0..) |arg, i| words[i] = a.dupe(u8, arg) catch return arena.deinit();
+    const owned_reason = a.dupe(u8, reason) catch return arena.deinit();
+    const owned_input = a.dupe(u8, stdin_data) catch return arena.deinit();
+    const shown = a.dupeSentinel(u8, detail, 0) catch return arena.deinit();
+    q.* = .{ .arena = undefined, .parent = parent, .reason = owned_reason, .argv = words, .stdin_data = owned_input, .callback = callback, .data = data };
+    q.arena = arena;
+    dialogs.choose(parent, question, shown, &.{ tr("Cancel"), yes.ptr }, 0, Question, Question.answered, q);
+}
+
 /// Like `run`, for a command whose output is wanted (a list, a log): on
 /// `.ok`, `message` is what it printed (at most a megabyte).
 pub fn runCapture(
