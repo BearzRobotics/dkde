@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Task Manager**
+- **Fixed**: a new nftables or iptables rule was added after a rule that already took all traffic, so it did nothing. It now goes just before it.
 - **Fixed**: Security > Allow… never worked. It now does, and an AppArmor rule that the profile will not load with is taken out again (it could have left the program unconfined).
 - **Fixed**: the firewall page could crash after rules failed to load, which large rule sets did because output was cut at 1 MB.
 - **Fixed**: priority, disk priority, efficiency mode and processor choice changed only a program's first thread.

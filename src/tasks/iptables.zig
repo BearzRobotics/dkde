@@ -152,6 +152,48 @@ fn splitWords(a: std.mem.Allocator, line: []const u8) std.mem.Allocator.Error!st
     return words;
 }
 
+/// Whether the words of a rule settle every packet: a verdict and nothing that
+/// picks which packets it is for.
+fn matchesEverything(words: []const []const u8) bool {
+    var i: usize = 0;
+    var settles = false;
+    while (i < words.len) : (i += 2) {
+        if (i + 1 >= words.len) return false;
+        const flag = words[i];
+        const value = words[i + 1];
+        if (std.mem.eql(u8, flag, "-j")) {
+            if (!std.mem.eql(u8, value, "ACCEPT") and !std.mem.eql(u8, value, "DROP") and !std.mem.eql(u8, value, "REJECT")) return false;
+            settles = true;
+        } else if (std.mem.eql(u8, flag, "-m")) {
+            if (!std.mem.eql(u8, value, "comment")) return false;
+        } else if (!std.mem.eql(u8, flag, "--comment") and !std.mem.eql(u8, flag, "--reject-with")) return false;
+    }
+    return settles;
+}
+
+test "an unconditional verdict ends a chain; a rule with a condition does not" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const rows = try parse(a, "-P INPUT ACCEPT\n-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT\n-A INPUT -m comment --comment \"the rest\" -j REJECT --reject-with icmp-port-unreachable\n");
+    try std.testing.expectEqual(@as(?u64, 2), nft.beforeCatchAll(rows, rows[0]));
+    var argv: [20][]const u8 = undefined;
+    var len = try addRuleArgs(.{ .chain = "INPUT", .port = "443" }, &argv);
+    var number: [20]u8 = undefined;
+    len = insertAt(&argv, len, std.fmt.bufPrint(&number, "{d}", .{2}) catch unreachable);
+    const want = [_][]const u8{ "iptables", "-I", "INPUT", "2", "-p", "tcp", "--dport", "443", "-j", "ACCEPT" };
+    try std.testing.expectEqual(want.len, len);
+    for (want, argv[0..len]) |w, got| try std.testing.expectEqualStrings(w, got);
+}
+
+/// `argv[0..n]`, made by `addRuleArgs`, turned into inserting at `position`.
+pub fn insertAt(argv: *[20][]const u8, n: usize, position: []const u8) usize {
+    std.mem.copyBackwards([]const u8, argv[4 .. n + 1], argv[3..n]);
+    argv[1] = "-I";
+    argv[3] = position;
+    return n + 1;
+}
+
 /// `iptables -S`: "-P INPUT DROP", "-N mychain", "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT". A rule's
 /// handle is its position in its chain (what `-D CHAIN N` takes).
 pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
@@ -180,7 +222,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
         } else if (std.mem.eql(u8, flag, "-A")) {
             const n = (counts.get(chain) orelse 0) + 1;
             try counts.put(a, try a.dupe(u8, chain), n);
-            try rules.append(a, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .spec = words.items[2..], .managed = managedChain(chain) });
+            try rules.append(a, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .spec = words.items[2..], .managed = managedChain(chain), .catch_all = matchesEverything(words.items[2..]) });
         }
     }
     var ordered: std.ArrayList(Row) = .empty;

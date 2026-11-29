@@ -24,7 +24,38 @@ pub const Row = struct {
     policy: []const u8 = "",
     /// Owned by firewalld (its own table): changes here would be undone.
     managed: bool = false,
+    /// A rule that settles whatever reaches it (accept, drop or reject with no
+    /// condition): nothing below it in the chain is ever looked at.
+    catch_all: bool = false,
 };
+
+/// The handle of the rule a new one in `chain` must go before to be reached:
+/// the first of the rules with no condition that end it. Null to add at the end.
+pub fn beforeCatchAll(rows: []const Row, chain: Row) ?u64 {
+    var before: ?u64 = null;
+    for (rows) |r| {
+        if (r.kind != .rule or !std.mem.eql(u8, r.chain, chain.chain) or !std.mem.eql(u8, r.table, chain.table) or !std.mem.eql(u8, r.family, chain.family)) continue;
+        if (!r.catch_all) {
+            before = null;
+        } else if (before == null) before = r.handle;
+    }
+    return before;
+}
+
+/// Whether a rule's expression settles every packet.
+fn matchesEverything(expr: std.json.Value) bool {
+    if (expr != .array) return false;
+    var settles = false;
+    for (expr.array.items) |item| {
+        if (item != .object) return false;
+        var keys = item.object.iterator();
+        const key = (keys.next() orelse return false).key_ptr.*;
+        if (std.mem.eql(u8, key, "accept") or std.mem.eql(u8, key, "drop") or std.mem.eql(u8, key, "reject")) {
+            settles = true;
+        } else if (!std.mem.eql(u8, key, "counter") and !std.mem.eql(u8, key, "log") and !std.mem.eql(u8, key, "comment")) return false;
+    }
+    return settles;
+}
 
 fn str(v: std.json.Value) ?[]const u8 {
     return if (v == .string) v.string else null;
@@ -204,7 +235,7 @@ pub fn parse(a: std.mem.Allocator, json: []const u8) ![]Row {
             const chain = str(objGet(r, "chain") orelse continue) orelse continue;
             const handle = intOf(objGet(r, "handle") orelse continue) orelse 0;
             const expr = objGet(r, "expr") orelse .null;
-            try pending.append(a, .{ .kind = .rule, .family = fam, .table = table, .chain = chain, .text = try explainRule(a, expr), .handle = handle, .managed = std.mem.eql(u8, table, "firewalld") });
+            try pending.append(a, .{ .kind = .rule, .family = fam, .table = table, .chain = chain, .text = try explainRule(a, expr), .handle = handle, .managed = std.mem.eql(u8, table, "firewalld"), .catch_all = matchesEverything(expr) });
         }
     }
     // Put each rule under its chain, keeping their order.
@@ -320,6 +351,42 @@ pub fn addRuleArgs(a: std.mem.Allocator, spec: RuleSpec, argv: *[24][]const u8) 
     argv[n] = @tagName(spec.verdict);
     n += 1;
     return n;
+}
+
+/// `argv[0..n]`, made by `addRuleArgs`, turned from adding at the end into
+/// inserting before the rule with `handle`: returns the new length.
+pub fn insertBefore(a: std.mem.Allocator, argv: *[24][]const u8, n: usize, handle: u64) std.mem.Allocator.Error!usize {
+    if (n + 2 > argv.len) return error.OutOfMemory;
+    const text = try std.fmt.allocPrint(a, "{d}", .{handle});
+    // nft insert rule FAMILY TABLE CHAIN handle H …
+    std.mem.copyBackwards([]const u8, argv[8 .. n + 2], argv[6..n]);
+    argv[1] = "insert";
+    argv[6] = "handle";
+    argv[7] = text;
+    return n + 2;
+}
+
+test "a new rule goes before the ones that end a chain for everything" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const listing =
+        \\{"nftables": [
+        \\ {"chain": {"family": "inet", "table": "filter", "name": "input", "handle": 1, "type": "filter", "hook": "input", "prio": 0, "policy": "accept"}},
+        \\ {"rule": {"family": "inet", "table": "filter", "chain": "input", "handle": 5, "expr": [{"drop": null}]}},
+        \\ {"rule": {"family": "inet", "table": "filter", "chain": "input", "handle": 6, "expr": [{"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 22}}, {"accept": null}]}},
+        \\ {"rule": {"family": "inet", "table": "filter", "chain": "input", "handle": 7, "expr": [{"counter": {"packets": 0, "bytes": 0}}, {"reject": null}]}}
+        \\]}
+    ;
+    const rows = try parse(a, listing);
+    // Only the run at the end counts: the first drop is followed by a conditional rule.
+    try std.testing.expectEqual(@as(?u64, 7), beforeCatchAll(rows, rows[0]));
+    var argv: [24][]const u8 = undefined;
+    var len = try addRuleArgs(a, .{ .family = "inet", .table = "filter", .chain = "input", .port = "443" }, &argv);
+    len = try insertBefore(a, &argv, len, 7);
+    const want = [_][]const u8{ "nft", "insert", "rule", "inet", "filter", "input", "handle", "7", "tcp", "dport", "443", "counter", "accept" };
+    try std.testing.expectEqual(want.len, len);
+    for (want, argv[0..len]) |w, got| try std.testing.expectEqualStrings(w, got);
 }
 
 /// `nft delete rule FAMILY TABLE CHAIN handle N`.

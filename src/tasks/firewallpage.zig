@@ -825,12 +825,19 @@ pub const Page = struct {
         const message: ?[]const u8 = blk: {
             if (self.backend == .nft) {
                 var argv: [24][]const u8 = undefined;
-                const n = nft.addRuleArgs(a, .{ .family = chain.family, .table = chain.table, .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
+                var n = nft.addRuleArgs(a, .{ .family = chain.family, .table = chain.table, .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
+                // At the end, behind a rule that takes everything, it would do nothing.
+                if (nft.beforeCatchAll(self.rows, chain)) |handle| n = nft.insertBefore(a, &argv, n, handle) catch break :blk "The rule could not be built.";
                 d.window.destroy();
                 self.runArgs("Add a firewall rule", argv[0..n]);
             } else {
                 var argv: [20][]const u8 = undefined;
-                const n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
+                var n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
+                // Only the IPv4 rules are listed here, so only their positions are known.
+                if (std.mem.eql(u8, argv[0], "iptables")) if (nft.beforeCatchAll(self.rows, chain)) |position| {
+                    const place = std.fmt.allocPrint(a, "{d}", .{position}) catch break :blk "The rule could not be built.";
+                    n = iptables.insertAt(&argv, n, place);
+                };
                 d.window.destroy();
                 self.runArgs("Add a firewall rule", argv[0..n]);
             }
