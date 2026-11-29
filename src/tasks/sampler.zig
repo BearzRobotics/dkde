@@ -349,7 +349,11 @@ pub const Sampler = struct {
         const stat = proc.parseStat(content) orelse return;
 
         const entry = self.processes.getOrPut(a, pid) catch return;
-        if (!entry.found_existing) {
+        // The number may have gone to a new process since the last sample, even to
+        // one of the same name: nothing kept for the old one describes it.
+        const reused = entry.found_existing and entry.value_ptr.start_ticks != stat.start_ticks;
+        if (reused) _ = self.gpu_states.remove(pid);
+        if (!entry.found_existing or reused) {
             entry.value_ptr.* = .{ .pid = pid, .prev_ticks = stat.cpu_ticks, .start_ticks = stat.start_ticks };
         }
         const p = entry.value_ptr;

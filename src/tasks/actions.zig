@@ -18,14 +18,13 @@ const common = @import("common");
 
 const sampler_mod = @import("sampler.zig");
 const columns = @import("columns.zig");
+const procid = @import("procid.zig");
 const Sampler = sampler_mod.Sampler;
 
 const t = common.tr;
 const linux = std.os.linux;
 
-extern fn kill(pid: c_int, sig: c_int) c_int;
 extern fn setpriority(which: c_int, who: c_uint, prio: c_int) c_int;
-extern fn __errno_location() *c_int;
 
 pub const SIGTERM = 15;
 pub const SIGKILL = 9;
@@ -74,7 +73,7 @@ pub const Actions = struct {
     /// Called after a change, so the lists show it at once.
     refreshed: *const fn (*anyopaque) void,
     owner: *anyopaque,
-    pending_pid: u32 = 0,
+    pending: procid.Id = .{ .pid = 0, .start = 0 },
 
     fn failed(self: *Actions, title: [:0]const u8, detail: [:0]const u8) void {
         common.dialogs.showError(self.window, title, detail);
@@ -84,12 +83,28 @@ pub const Actions = struct {
         return if (self.sampler.processes.getPtr(pid)) |p| p.nameSlice() else "this process";
     }
 
+    /// The process the list shows under `pid`: what an action is about, however
+    /// long it takes to be carried out. Says so when it is not known.
+    fn target(self: *Actions, pid: u32) ?procid.Id {
+        if (self.sampler.processes.getPtr(pid)) |p| return .{ .pid = pid, .start = p.start_ticks };
+        self.ended();
+        return null;
+    }
+
+    fn ended(self: *Actions) void {
+        self.failed(t("Cannot do this to the process"), t("It may already have ended."));
+        self.refreshed(self.owner);
+    }
+
     pub fn signal(self: *Actions, pid: u32, sig: c_int) void {
-        if (kill(@intCast(pid), sig) != 0) {
-            const e = __errno_location().*;
-            if (e == 1) return self.asRoot(pid, &.{ "kill", sigName(sig) }, "End or pause another user's process");
-            self.failed(t("Cannot do this to the process"), t("It may already have ended."));
-            return;
+        self.signalProcess(self.target(pid) orelse return, sig);
+    }
+
+    fn signalProcess(self: *Actions, id: procid.Id, sig: c_int) void {
+        switch (procid.signal(id, @intCast(sig))) {
+            .ok => {},
+            .denied => return self.asRoot(id, &.{ "kill", sigName(sig) }, "End or pause another user's process"),
+            .gone => return self.ended(),
         }
         self.refreshed(self.owner);
     }
@@ -105,10 +120,13 @@ pub const Actions = struct {
 
     /// Ends `pid` and everything it started, children first.
     pub fn endTree(self: *Actions, pid: u32) void {
-        const all = self.sampler.tree(self.gpa, pid) catch return;
+        const id = self.target(pid) orelse return;
+        // Read afresh: the sample may be old, hours old with updates paused.
+        const all = procid.liveTree(self.gpa, id) catch return;
         defer self.gpa.free(all);
+        if (all.len == 0) return self.ended();
         var denied = false;
-        for (all) |p| if (kill(@intCast(p), SIGTERM) != 0 and __errno_location().* == 1) {
+        for (all) |p| if (procid.signal(p, SIGTERM) == .denied) {
             denied = true;
         };
         if (denied) self.failed(t("Some processes could not be ended"), t("They belong to another user. Ending them needs administrator rights."));
@@ -119,24 +137,28 @@ pub const Actions = struct {
     pub fn forceQuit(self: *Actions, pid: u32) void {
         var buf: [200]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "Force quit “{s}”?", .{self.name(pid)}, 0) catch return;
-        self.pending_pid = pid;
+        self.pending = self.target(pid) orelse return;
         common.dialogs.choose(self.window, message, t("It ends at once, without saving. Unsaved work in it is lost."), &.{ t("Cancel"), t("Force Quit") }, 0, Actions, onForceAnswer, self);
     }
 
     fn onForceAnswer(self: *Actions, index: c_int) void {
-        if (index == 1) self.signal(self.pending_pid, SIGKILL);
+        if (index == 1) self.signalProcess(self.pending, SIGKILL);
     }
 
     pub fn setPriority(self: *Actions, pid: u32, nice: c_int) void {
+        const id = self.target(pid) orelse return;
+        if (!procid.still(id)) return self.ended();
         if (setpriority(0, pid, nice) != 0) {
             var nb: [8]u8 = undefined;
             const n = std.fmt.bufPrint(&nb, "{d}", .{nice}) catch return;
-            return self.asRoot(pid, &.{ "renice", "-n", n, "-p" }, "Raise a process's priority");
+            return self.asRoot(id, &.{ "renice", "-n", n, "-p" }, "Raise a process's priority");
         }
         self.refreshed(self.owner);
     }
 
     pub fn setIoPriority(self: *Actions, pid: u32, class: IoClass, level: u3) void {
+        const id = self.target(pid) orelse return;
+        if (!procid.still(id)) return self.ended();
         if (!ioprioSet(pid, ioprio(class, level))) {
             var lb: [4]u8 = undefined;
             const c: []const u8 = switch (class) {
@@ -146,8 +168,8 @@ pub const Actions = struct {
                 .none => "0",
             };
             const l = std.fmt.bufPrint(&lb, "{d}", .{level}) catch return;
-            if (class == .idle) return self.asRoot(pid, &.{ "ionice", "-c", c, "-p" }, "Change a process's disk priority");
-            return self.asRoot(pid, &.{ "ionice", "-c", c, "-n", l, "-p" }, "Change a process's disk priority");
+            if (class == .idle) return self.asRoot(id, &.{ "ionice", "-c", c, "-p" }, "Change a process's disk priority");
+            return self.asRoot(id, &.{ "ionice", "-c", c, "-n", l, "-p" }, "Change a process's disk priority");
         }
         self.refreshed(self.owner);
     }
@@ -156,6 +178,7 @@ pub const Actions = struct {
     /// disk priority; off again gives normal priority back.
     pub fn toggleEfficiency(self: *Actions, pid: u32) void {
         const p = self.sampler.processes.getPtr(pid) orelse return;
+        if (!procid.still(.{ .pid = pid, .start = p.start_ticks })) return self.ended();
         if (p.efficient()) {
             _ = ioprioSet(pid, ioprio(.best_effort, 4));
             return self.setPriority(pid, 0);
@@ -164,16 +187,24 @@ pub const Actions = struct {
         self.setPriority(pid, 19);
     }
 
-    /// Runs `argv` and the pid as root, after asking for the password.
-    fn asRoot(self: *Actions, pid: u32, argv: []const []const u8, reason: []const u8) void {
-        var all: [8][]const u8 = undefined;
-        @memcpy(all[0..argv.len], argv);
+    /// Runs `argv` and the process's number as root, after asking for the
+    /// password; the root script first checks the process is still that one.
+    fn asRoot(self: *Actions, id: procid.Id, argv: []const []const u8, reason: []const u8) void {
         var pb: [16]u8 = undefined;
-        all[argv.len] = std.fmt.bufPrint(&pb, "{d}", .{pid}) catch return;
+        var sb: [24]u8 = undefined;
+        const pid = std.fmt.bufPrint(&pb, "{d}", .{id.pid}) catch return;
+        const start = std.fmt.bufPrint(&sb, "{d}", .{id.start}) catch return;
+        var all: [16][]const u8 = undefined;
+        const head = [_][]const u8{ "sh", "-c", procid.root_script, "sh", pid, start };
+        @memcpy(all[0..head.len], &head);
+        @memcpy(all[head.len..][0..argv.len], argv);
+        var n = head.len + argv.len;
+        all[n] = pid;
+        n += 1;
         if (!common.proc.hasProgram("sudo")) {
             return self.failed(t("This needs administrator rights"), t("You can lower the priority of your own programs, and end or pause them. Changing other users' programs, or raising a priority, needs administrator rights, and sudo is not installed."));
         }
-        common.elevate.run(self.window, reason, all[0 .. argv.len + 1], "", Actions, onRootDone, self);
+        common.elevate.run(self.window, reason, all[0..n], "", Actions, onRootDone, self);
     }
 
     fn onRootDone(self: *Actions, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -197,19 +228,20 @@ pub const Actions = struct {
 
     const Affinity = struct {
         actions: *Actions,
-        pid: u32,
+        id: procid.Id,
         window: *gtk.Window,
         checks: std.ArrayList(*gtk.CheckButton) = .empty,
     };
 
     /// Which CPUs the process may run on.
     pub fn affinity(self: *Actions, pid: u32) void {
+        const id = self.target(pid) orelse return;
         var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
         if (linux.errno(linux.sched_getaffinity(@intCast(pid), @sizeOf(linux.cpu_set_t), &set)) != .SUCCESS) {
             return self.failed(t("Cannot read the process's CPUs"), t("It may already have ended."));
         }
         const st = self.gpa.create(Affinity) catch return;
-        st.* = .{ .actions = self, .pid = pid, .window = gtk.Window.new() };
+        st.* = .{ .actions = self, .id = id, .window = gtk.Window.new() };
         const win = st.window;
         var title: [200]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&title, "Processor affinity: {s}", .{self.name(pid)}, 0) catch "Processor affinity");
@@ -273,10 +305,13 @@ pub const Actions = struct {
         };
         if (!any) return common.dialogs.showError(st.window, t("Choose at least one processor"), null);
         const actions = st.actions;
-        const pid = st.pid;
+        const id = st.id;
+        const pid = id.pid;
         st.window.destroy();
+        // `list` and `set` are this function's own: the window may go first.
+        if (!procid.still(id)) return actions.ended();
         if (linux.errno(linux.syscall3(.sched_setaffinity, pid, @sizeOf(linux.cpu_set_t), @intFromPtr(&set))) != .SUCCESS) {
-            actions.asRoot(pid, &.{ "taskset", "-a", "-p", "-c", list.items }, "Change which processors a process runs on");
+            actions.asRoot(id, &.{ "taskset", "-a", "-p", "-c", list.items }, "Change which processors a process runs on");
         }
     }
 

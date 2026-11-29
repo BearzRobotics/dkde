@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Which process is meant. A number alone is not enough: while a question or
+//! the password window is open, the process can end and its number go to
+//! another one. A process is its number and the time it started, and that is
+//! compared again right before anything is done to it.
+
+const std = @import("std");
+const linux = std.os.linux;
+const proc = @import("proc.zig");
+const fsio = @import("common").fsio;
+
+pub const Id = struct { pid: u32, start: u64 };
+
+fn readStat(pid: u32, buf: []u8) ?proc.Stat {
+    var path: [48]u8 = undefined;
+    const p = std.fmt.bufPrint(&path, "/proc/{d}/stat", .{pid}) catch return null;
+    const text = std.Io.Dir.cwd().readFile(fsio.io(), p, buf) catch return null;
+    return proc.parseStat(text);
+}
+
+/// The process with that number now.
+pub fn current(pid: u32) ?Id {
+    var buf: [1024]u8 = undefined;
+    const stat = readStat(pid, &buf) orelse return null;
+    return .{ .pid = pid, .start = stat.start_ticks };
+}
+
+/// Whether `id` is still running (or not yet collected).
+pub fn still(id: Id) bool {
+    const now = current(id.pid) orelse return false;
+    return now.start == id.start;
+}
+
+pub const Sent = enum { ok, gone, denied };
+
+/// Sends `sig` to `id` and to no process that took its number: the signal goes
+/// through a handle taken before the start time is compared.
+pub fn signal(id: Id, sig: u32) Sent {
+    const opened = linux.syscall2(.pidfd_open, id.pid, 0);
+    const handle: ?i32 = switch (linux.errno(opened)) {
+        .SUCCESS => @intCast(opened),
+        // A kernel older than 5.3: compare, then use the number.
+        .NOSYS => null,
+        else => return .gone,
+    };
+    defer if (handle) |fd| {
+        _ = linux.close(fd);
+    };
+    if (!still(id)) return .gone;
+    const result = if (handle) |fd|
+        linux.syscall4(.pidfd_send_signal, @intCast(fd), sig, 0, 0)
+    else
+        linux.syscall2(.kill, id.pid, sig);
+    return switch (linux.errno(result)) {
+        .SUCCESS => .ok,
+        .PERM => .denied,
+        else => .gone,
+    };
+}
+
+/// Run as root with the process number, its start time and the command: the
+/// command (which ends with the number) runs only if that process still has
+/// it, checked after the password has been typed.
+pub const root_script =
+    \\now=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null)
+    \\if [ "$now" != "$2" ]; then
+    \\    echo "That process has ended; nothing was done." >&2
+    \\    exit 3
+    \\fi
+    \\shift 2
+    \\exec "$@"
+    \\
+;
+
+/// `root` and everything it started, as they are now, children before their
+/// parents. Empty when `root` has ended. The caller frees it.
+pub fn liveTree(gpa: std.mem.Allocator, root: Id) ![]Id {
+    const Seen = struct { id: Id, ppid: u32 };
+    var all: std.ArrayList(Seen) = .empty;
+    defer all.deinit(gpa);
+    const io = fsio.io();
+    var dir = try std.Io.Dir.cwd().openDir(io, "/proc", .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+        var buf: [1024]u8 = undefined;
+        const stat = readStat(pid, &buf) orelse continue;
+        try all.append(gpa, .{ .id = .{ .pid = pid, .start = stat.start_ticks }, .ppid = @intCast(@max(stat.ppid, 0)) });
+    }
+    var out: std.ArrayList(Id) = .empty;
+    errdefer out.deinit(gpa);
+    if (!still(root)) return out.toOwnedSlice(gpa);
+    try out.append(gpa, root);
+    var i: usize = 0;
+    while (i < out.items.len) : (i += 1) {
+        for (all.items) |s| {
+            // A child starts after its parent: one that did not belongs to an earlier owner of the number.
+            if (s.ppid != out.items[i].pid or s.id.start < out.items[i].start) continue;
+            for (out.items) |have| {
+                if (have.pid == s.id.pid) break;
+            } else try out.append(gpa, s.id);
+        }
+    }
+    std.mem.reverse(Id, out.items);
+    return out.toOwnedSlice(gpa);
+}
+
+const testing = std.testing;
+
+fn sleeper() !std.process.Child {
+    return std.process.spawn(testing.io, .{ .argv = &.{ "sleep", "30" } });
+}
+
+test "a signal reaches the process meant, never another with its number" {
+    var child = try sleeper();
+    defer child.kill(testing.io);
+    const id = current(@intCast(child.id.?)).?;
+    try testing.expect(still(id));
+    // The same number, another start time: an earlier owner of it.
+    const stale: Id = .{ .pid = id.pid, .start = id.start - 1 };
+    try testing.expect(!still(stale));
+    try testing.expectEqual(Sent.gone, signal(stale, 9));
+    try testing.expect(still(id));
+    try testing.expectEqual(Sent.ok, signal(id, 9));
+    const term = try child.wait(testing.io);
+    try testing.expect(term == .signal);
+    try testing.expectEqual(Sent.gone, signal(id, 9));
+}
+
+test "the root script runs its command only for the same process" {
+    const gpa = testing.allocator;
+    var child = try sleeper();
+    defer child.kill(testing.io);
+    const id = current(@intCast(child.id.?)).?;
+    var pid_buf: [16]u8 = undefined;
+    var start_buf: [24]u8 = undefined;
+    var wrong_buf: [24]u8 = undefined;
+    const pid = try std.fmt.bufPrint(&pid_buf, "{d}", .{id.pid});
+    const start = try std.fmt.bufPrint(&start_buf, "{d}", .{id.start});
+    const wrong = try std.fmt.bufPrint(&wrong_buf, "{d}", .{id.start + 1});
+    const cases = [_]struct { start: []const u8, ends: u8, prints: []const u8 }{
+        .{ .start = wrong, .ends = 3, .prints = "" },
+        .{ .start = start, .ends = 0, .prints = "ran\n" },
+    };
+    for (cases) |c| {
+        const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, c.start, "echo", "ran" } });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try testing.expectEqual(c.ends, result.term.exited);
+        try testing.expectEqualStrings(c.prints, result.stdout);
+    }
+}
+
+test "the tree is read as it is now, children first" {
+    const gpa = testing.allocator;
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ "/bin/sh", "-c", "sleep 30 & wait" } });
+    defer child.kill(testing.io);
+    const id = current(@intCast(child.id.?)).?;
+    var tree: []Id = &.{};
+    // The shell takes a moment to start its sleep.
+    var tries: u8 = 0;
+    while (tries < 100) : (tries += 1) {
+        gpa.free(tree);
+        tree = try liveTree(gpa, id);
+        if (tree.len == 2) break;
+        try testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+    defer gpa.free(tree);
+    try testing.expectEqual(@as(usize, 2), tree.len);
+    try testing.expectEqual(id.pid, tree[1].pid);
+    // The child first, then the shell.
+    for (tree) |p| try testing.expectEqual(Sent.ok, signal(p, 9));
+    const none = try liveTree(gpa, .{ .pid = id.pid, .start = id.start + 1 });
+    defer gpa.free(none);
+    try testing.expectEqual(@as(usize, 0), none.len);
+}
