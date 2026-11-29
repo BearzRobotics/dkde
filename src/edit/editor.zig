@@ -574,17 +574,37 @@ pub const Editor = struct {
         return false;
     }
 
-    /// With the terminal focused the editing actions are switched off, so that GTK hands their keys to
-    /// the terminal instead of the text (Ctrl+C reaches the shell as an interrupt).
+    /// The ones that go on working from a one-line field: they move between
+    /// matches or open a bar, and change nothing there.
+    const kept_in_fields = [_][]const u8{ "replace", "goto", "find-next", "find-prev" };
+
+    fn fieldKeepsKey(action: []const u8) bool {
+        for (kept_in_fields) |k| if (std.mem.eql(u8, k, action)) return false;
+        return true;
+    }
+
+    /// Whether the cursor is in a one-line field: Find, Replace, Go to Line,
+    /// Find in Files.
+    fn fieldFocused(self: *Editor) bool {
+        const w = self.window.as(gtk.Window).getFocus() orelse return false;
+        return gobject.ext.cast(gtk.Text, w) != null;
+    }
+
+    /// With the terminal or a one-line field focused the editing actions are
+    /// switched off, so that GTK hands their keys to the widget that has the
+    /// cursor instead of the document (Ctrl+C reaches the shell as an
+    /// interrupt, Ctrl+X cuts what is selected in the Find box).
     fn onFocusWidgetChanged(_: *gtk.ApplicationWindow, _: *gobject.ParamSpec, self: *Editor) callconv(.c) void {
         const in_terminal = self.terminalFocused();
+        const in_field = !in_terminal and self.fieldFocused();
         const map = self.window.as(gio.ActionMap);
-        for (terminal_keys) |name| {
+        for (terminal_keys ++ [_][]const u8{"paste"}) |name| {
             var buf: [32:0]u8 = undefined;
             const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch continue;
             const found = map.lookupAction(z) orelse continue;
             const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
-            simple.setEnabled(@intFromBool(!in_terminal));
+            const off = (in_terminal and terminalKeepsKey(name)) or (in_field and fieldKeepsKey(name));
+            simple.setEnabled(@intFromBool(!off));
         }
     }
 
