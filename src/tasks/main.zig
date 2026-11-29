@@ -236,17 +236,32 @@ pub const TaskManager = struct {
         rail_pages = rail_buf[0..n];
     }
 
+    fn retirePage(comptime P: type) fn (*anyopaque) void {
+        return struct {
+            fn free(raw: *anyopaque) void {
+                const page: *P = @ptrCast(@alignCast(raw));
+                const widget = page.widget;
+                page.destroy();
+                widget.as(gobject.Object).unref();
+            }
+        }.free;
+    }
+
     /// A backend was chosen in the settings: the Security and Firewall pages are made again for it, at once.
     fn applyBackends(self: *TaskManager) void {
         self.readOverrides();
+        // An administrator command still running answers to the old page, which
+        // is kept, out of sight, until it has.
         if (self.security) |sp| {
+            _ = sp.widget.as(gobject.Object).ref();
             self.stack.remove(sp.widget);
-            sp.destroy();
+            common.elevate.whenIdle(retirePage(security_mod.Page), sp);
             self.security = null;
         }
         if (self.firewall) |fp| {
+            _ = fp.widget.as(gobject.Object).ref();
             self.stack.remove(fp.widget);
-            fp.destroy();
+            common.elevate.whenIdle(retirePage(firewall_mod.Page), fp);
             self.firewall = null;
         }
         computeRail();

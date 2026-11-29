@@ -302,11 +302,22 @@ pub const SettingsWindow = struct {
         for ([_]*common.Config{ &self.shared, &self.panel, &self.term }) |cfg| cfg.discard() catch {};
         // The controls still show the unapplied values: build the pages again.
         const sidebar = self.sidebar orelse return;
-        while (self.stack.as(gtk.Widget).getFirstChild()) |child| self.stack.remove(child);
+        while (self.stack.as(gtk.Widget).getFirstChild()) |child| {
+            // A page is freed when its widget goes, which waits for any
+            // administrator command that will answer to it.
+            _ = child.as(gobject.Object).ref();
+            self.stack.remove(child);
+            common.elevate.whenIdle(releaseWidget, child);
+        }
         self.audio_built = false;
         self.addEagerPages();
         _ = sidebar;
         if (self.current_sub) |i| self.openSub(i) else self.openCategory(self.current_cat);
+    }
+
+    fn releaseWidget(raw: *anyopaque) void {
+        const widget: *gtk.Widget = @ptrCast(@alignCast(raw));
+        widget.as(gobject.Object).unref();
     }
 
     fn onCloseRequest(_: *gtk.Window, self: *SettingsWindow) callconv(.c) c_int {

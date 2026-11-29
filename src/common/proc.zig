@@ -95,6 +95,17 @@ pub fn Guard(comptime Page: type) type {
             return g;
         }
 
+        /// For something else that keeps the guard to ask `dead` later: it is
+        /// not freed before the matching `release`.
+        pub fn hold(self: *Self) void {
+            self.pending += 1;
+        }
+
+        pub fn release(self: *Self) void {
+            self.pending -= 1;
+            if (self.dead and self.pending == 0) std.heap.c_allocator.destroy(self);
+        }
+
         /// Call from the page's destroy handler.
         pub fn kill(self: *Self) void {
             self.dead = true;

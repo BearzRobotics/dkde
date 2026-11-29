@@ -275,6 +275,7 @@ pub const NmPage = struct {
             fn answered(ask: *@This(), index: c_int) void {
                 defer gpa.destroy(ask);
                 defer gpa.free(ask.uuid);
+                defer ask.guard.release();
                 if (index != 1 or ask.guard.dead) return;
                 hw.run(NmPage, ask.guard, &.{ "nmcli", "connection", "delete", ask.uuid }, onChanged);
             }
@@ -284,8 +285,13 @@ pub const NmPage = struct {
             gpa.destroy(ask);
             return;
         } };
-        const name_z = gpa.dupeSentinel(u8, name, 0) catch return;
+        const name_z = gpa.dupeSentinel(u8, name, 0) catch {
+            gpa.free(ask.uuid);
+            gpa.destroy(ask);
+            return;
+        };
         defer gpa.free(name_z);
+        self.guard.hold();
         common.dialogs.choose(self.window.window.as(gtk.Window), common.tr("Forget this connection?"), name_z, &.{ "Cancel", "Forget" }, 0, Ask, Ask.answered, ask);
     }
 
@@ -411,6 +417,7 @@ pub const NmPage = struct {
             _ = gtk.Button.signals.clicked.connect(cancel, *EditForm, &onCancel, self, .{});
             _ = gtk.Button.signals.clicked.connect(save, *EditForm, &onSave, self, .{});
             _ = gtk.Widget.signals.destroy.connect(dialog, *EditForm, &onFormDestroy, self, .{});
+            self.guard.hold();
             dialog.present();
         }
 
@@ -444,6 +451,7 @@ pub const NmPage = struct {
         }
 
         fn onFormDestroy(_: *gtk.Window, self: *EditForm) callconv(.c) void {
+            self.guard.release();
             self.arena.deinit();
             gpa.destroy(self);
         }
@@ -459,6 +467,7 @@ pub const NmPage = struct {
         }
 
         fn onSave(_: *gtk.Button, self: *EditForm) callconv(.c) void {
+            if (self.guard.dead) return self.dialog.destroy();
             const new: np.Settings = .{ .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1) };
             np.checkChanged(self.original.v4, new.v4, false) catch |e| return self.fail("IPv4: ", e);
             np.checkChanged(self.original.v6, new.v6, true) catch |e| return self.fail("IPv6: ", e);

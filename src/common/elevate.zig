@@ -71,7 +71,53 @@ const Job = struct {
     remember: bool = false,
     /// The password came from the unlocked session, so a refusal means it changed: lock and ask again.
     from_session: bool = false,
+    /// Counted in `jobs_open`.
+    counted: bool = false,
 };
+
+// ---- waiting for the answers ------------------------------------------------
+//
+// With the padlock open no dialog holds the window while a command runs, and its
+// callback still points at whatever asked. What would free that waits here.
+
+var jobs_open: usize = 0;
+const Waiting = struct { callback: *const fn (*anyopaque) void, data: *anyopaque };
+var waiting: std.ArrayList(Waiting) = .empty;
+
+/// Calls `callback(data)` once no administrator command is waiting for its
+/// answer: at once when none is. For freeing a page that is being replaced.
+pub fn whenIdle(callback: *const fn (*anyopaque) void, data: *anyopaque) void {
+    if (jobs_open == 0) return callback(data);
+    // Without the memory to remember it, what would be freed is left.
+    waiting.append(gpa, .{ .callback = callback, .data = data }) catch {};
+}
+
+/// A job's callback has returned.
+fn jobEnded() void {
+    jobs_open -= 1;
+    while (jobs_open == 0 and waiting.items.len > 0) {
+        const w = waiting.orderedRemove(0);
+        w.callback(w.data);
+    }
+}
+
+test "what waits for administrator commands runs when the last has answered" {
+    const Count = struct {
+        fn up(raw: *anyopaque) void {
+            const n: *u32 = @ptrCast(@alignCast(raw));
+            n.* += 1;
+        }
+    };
+    var ran: u32 = 0;
+    whenIdle(Count.up, &ran);
+    try std.testing.expectEqual(@as(u32, 1), ran);
+    jobs_open = 2;
+    whenIdle(Count.up, &ran);
+    jobEnded();
+    try std.testing.expectEqual(@as(u32, 1), ran);
+    jobEnded();
+    try std.testing.expectEqual(@as(u32, 2), ran);
+}
 
 // ---- the unlocked session -------------------------------------------------
 //
@@ -291,7 +337,9 @@ fn makeJob(
         .target = @ptrCast(callback),
         .data = data,
         .capture = capture,
+        .counted = true,
     };
+    jobs_open += 1;
     watchParent(job);
     return job;
 }
@@ -332,8 +380,11 @@ fn finish(job: *Job, outcome: Outcome, message: []const u8) void {
     for (job.argv) |arg| a.free(arg);
     a.free(job.argv);
     a.free(job.reason);
+    const counted = job.counted;
     a.destroy(job);
     callback(data, target, outcome, message);
+    // After the callback, which may ask for another command.
+    if (counted) jobEnded();
 }
 
 // ---- the password dialog -------------------------------------------------
