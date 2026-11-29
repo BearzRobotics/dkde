@@ -271,7 +271,7 @@ pub fn order(a: std.mem.Allocator, x: Number, y: Number) Error!std.math.Order {
 pub fn floor(a: std.mem.Allocator, x: Number) Error!Number {
     return switch (x) {
         .approx => |f| fromFloat(@floor(f)),
-        .big => |r| floor(a, try realToExact(a, r)),
+        .big => |r| floor(a, try snapToWhole(a, try realToExact(a, r))),
         .exact => |e| blk: {
             var q = try Big.init(a);
             var r = try Big.init(a);
@@ -279,6 +279,24 @@ pub fn floor(a: std.mem.Allocator, x: Number) Error!Number {
             break :blk .{ .exact = .{ .num = q, .den = try Big.initSet(a, 1) } };
         },
     };
+}
+
+/// A high-precision result carries rounding in its last bits, so one that
+/// stands for a whole number may fall just short of it, and rounding down would
+/// lose 1 (floor(ln(e^3)) is 3). Within 2^-240 of a whole number, relative to
+/// its size, it is that number.
+fn snapToWhole(a: std.mem.Allocator, x: Number) Error!Number {
+    const nearest = try floor(a, try add(a, x, try fromParts(a, try Big.initSet(a, 1), try Big.initSet(a, 2))));
+    var off = try sub(a, x, nearest);
+    if (off.isNegative()) off = try sub(a, try fromInt(a, 0), off);
+    var scale = try Big.initSet(a, 1);
+    try scale.shiftLeft(&scale, 240);
+    var size = x;
+    if (size.isNegative()) size = try sub(a, try fromInt(a, 0), size);
+    const one = try fromInt(a, 1);
+    if (try order(a, size, one) == .lt) size = one;
+    const tolerance = try mul(a, size, try fromParts(a, try Big.initSet(a, 1), scale));
+    return if (try order(a, off, tolerance) == .gt) x else nearest;
 }
 
 /// x modulo y, with the sign of y (as people expect: -1 mod 3 = 2).

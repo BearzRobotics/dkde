@@ -1224,6 +1224,14 @@ fn rate(_: *const Ctx, a: []const Number) Error!Number {
 
 fn ipmtf(r: f64, per: f64, n: f64, pv_: f64, fv_: f64, t: f64) f64 {
     const p = pmtf(r, n, pv_, fv_, t);
+    // With payments at the start of the period, the first is made before any
+    // interest has built up, and it comes off the balance at once: period k is
+    // charged on what was owed after payment k−1.
+    if (t != 0) {
+        if (per <= 1) return 0;
+        const grown = std.math.pow(f64, 1 + r, per - 2);
+        return -((pv_ + p) * grown + p * ((grown - 1) / r)) * r;
+    }
     return -(pv_ * std.math.pow(f64, 1 + r, per - 1) + p * ((std.math.pow(f64, 1 + r, per - 1) - 1) / r)) * r;
 }
 

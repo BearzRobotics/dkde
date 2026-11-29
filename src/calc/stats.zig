@@ -61,18 +61,26 @@ pub fn linreg(x: []const f64, y: []const f64) Error![3]f64 {
 
 pub fn quadreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![4]f64 {
     if (x.len != y.len or x.len < 3) return error.Domain;
-    // Normal equations for 1, x, x².
+    // Fitted in u = (x − centre) / spread and turned back afterwards. With the
+    // powers of x themselves, values such as years differ only in the digits
+    // that rounding loses.
+    const centre = mean(x);
+    var spread: f64 = 0;
+    for (x) |xi| spread = @max(spread, @abs(xi - centre));
+    if (spread == 0 or !std.math.isFinite(spread)) return error.Domain;
+    // Normal equations for 1, u, u².
     var s: [5]f64 = @splat(0);
     var t: [3]f64 = @splat(0);
     for (x, y) |xi, yi| {
+        const u = (xi - centre) / spread;
         var p: f64 = 1;
         for (0..5) |k| {
             s[k] += p;
-            p *= xi;
+            p *= u;
         }
         t[0] += yi;
-        t[1] += xi * yi;
-        t[2] += xi * xi * yi;
+        t[1] += u * yi;
+        t[2] += u * u * yi;
     }
     var m = [3][4]f64{
         .{ s[0], s[1], s[2], t[0] },
@@ -104,12 +112,16 @@ pub fn quadreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![4]f6
     var ss_res: f64 = 0;
     var ss_tot: f64 = 0;
     for (x, y) |xi, yi| {
-        const f = coef[0] + coef[1] * xi + coef[2] * xi * xi;
+        const u = (xi - centre) / spread;
+        const f = coef[0] + coef[1] * u + coef[2] * u * u;
         ss_res += (yi - f) * (yi - f);
         ss_tot += (yi - my) * (yi - my);
     }
     _ = a;
-    return .{ coef[2], coef[1], coef[0], if (ss_tot == 0) 1 else 1 - ss_res / ss_tot };
+    const qa = coef[2] / (spread * spread);
+    const qb = coef[1] / spread - 2 * qa * centre;
+    const qc = coef[0] - coef[1] * centre / spread + qa * centre * centre;
+    return .{ qa, qb, qc, if (ss_tot == 0) 1 else 1 - ss_res / ss_tot };
 }
 
 pub fn expreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![3]f64 {
@@ -256,6 +268,16 @@ test "regressions" {
     try near(1, q[0], 1e-9);
     try near(2, q[1], 1e-9);
     try near(0, q[2], 1e-9);
+    // (x − 2019)² with years for x.
+    const years = try quadreg(a, &.{ 2020, 2021, 2022, 2023, 2024 }, &.{ 1, 4, 9, 16, 25 });
+    try near(1, years[0], 1e-9);
+    try near(-4038, years[1], 1e-5);
+    try near(4076361, years[2], 1e-2);
+    try near(1, years[3], 1e-9);
+    // A large offset: x = 100000..100003.
+    const far = try quadreg(a, &.{ 100000, 100001, 100002, 100003 }, &.{ 1, 4, 9, 16 });
+    try near(1, far[0], 1e-9);
+    try near(1, far[3], 1e-9);
     const e = try expreg(a, &x, &.{ 2, 4, 8, 16, 32 });
     try near(1, e[0], 1e-9);
     try near(2, e[1], 1e-9);

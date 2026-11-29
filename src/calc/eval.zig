@@ -124,6 +124,10 @@ const Parser = struct {
         while (self.pos < self.text.len and (self.text[self.pos] == ' ' or self.text[self.pos] == '\t')) self.pos += 1;
     }
 
+    fn spaceBefore(self: *const Parser, at: usize) bool {
+        return at > 0 and at <= self.text.len and (self.text[at - 1] == ' ' or self.text[at - 1] == '\t');
+    }
+
     fn rest(self: *Parser) []const u8 {
         return self.text[self.pos..];
     }
@@ -298,12 +302,14 @@ const Parser = struct {
                 // As Qalculate reads it: after " / " the divisor is everything
                 // juxtaposed (10 m / 2 s); after "/" only what touches it (1/2π is 1/(2π),
                 // 1/2 π is π/2).
-                const spaced_slash = loop_start < self.text.len and (self.text[loop_start] == ' ' or self.text[loop_start] == '\t');
+                // The operand before has already taken the spaces that follow
+                // it, so the one before the slash is behind us.
+                const spaced_slash = self.spaceBefore(loop_start) or (loop_start < self.text.len and (self.text[loop_start] == ' ' or self.text[loop_start] == '\t'));
                 var r = try self.unary();
                 while (true) {
                     const here = self.pos;
                     self.skipSpace();
-                    const spaced = self.pos > here;
+                    const spaced = self.spaceBefore(self.pos);
                     // Brackets keep the written order (the guide's 6 ÷ 2(1 + 2) is 9).
                     if ((spaced_slash or !spaced) and self.pos < self.text.len and self.text[self.pos] != '(' and self.text[self.pos] != '[' and self.implicitNext()) {
                         r = try self.binary(.mul, r, try self.power());

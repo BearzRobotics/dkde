@@ -4,6 +4,13 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Calculator**
+- **Fixed**: `1/2 pi` and `1/2 m` were read as 1/(2π) and 0.5 per metre; a space after the divisor now ends it, so `1/2 ft + 1 in` works. `1/2π` still means 1/(2π).
+- **Fixed**: `floor(ln(e^3))` gave 2 (and `ceil`, `int` and `mod` could be off in the same way).
+- **Fixed**: the derivative of your own function mixed up its arguments (`diff(f(y, x), x)` gave 0).
+- **Fixed**: `quadreg` gave wrong coefficients for x values such as years.
+- **Fixed**: `ipmt` and `ppmt` were wrong for payments at the start of the period.
+
 **dkde-edit**
 - **Fixed**: with several editors running, one could show, overwrite or delete another's unsaved text, and after a crash only one editor's text came back. Each now has its own session; a new one takes over only those of editors that have ended.
 

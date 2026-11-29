@@ -260,3 +260,37 @@ test "indefinite integrals from the entry" {
     try runShows(&s, "−cos(2x)/2 + C", "integral(sin(2x), x)");
     try runShows(&s, "9", "integral(x^2, x, 0, 3)");
 }
+
+test "a space after the divisor ends it" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "π/2 ~ 1.570796326795", "1/2 pi");
+    try runShows(&s, "1/(2π) ~ 0.159154943092", "1/2π");
+    try runShows(&s, "5π ~ 15.707963267949", "10/2 pi");
+    try runShows(&s, "5/π ~ 1.591549430919", "10 / 2 pi");
+}
+
+test "floor of a high-precision result that stands for a whole number" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "3", "floor(ln(e^3))");
+    try runShows(&s, "100", "floor(e^(ln(100)))");
+    try runShows(&s, "3", "ceil(ln(e^3))");
+    try runShows(&s, "2", "floor(ln(e^3) - 10^-30)");
+    try runShows(&s, "-3", "floor(-ln(e^3))");
+}
+
+test "diff of one's own function keeps the arguments apart" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "f", "f(x, y) = x - y");
+    try runShows(&s, "-1", "diff(f(y, x), x)");
+}
+
+test "interest with payments at the start of the period" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "0", "ipmt(0.01, 1, 12, 1000, 0, 1)");
+    try runShows(&s, "true", "abs(ipmt(0.01, 2, 12, 1000, 0, 1) + 9.1203) < 0.001");
+    try runShows(&s, "true", "abs(ppmt(0.01, 1, 12, 1000, 0, 1) - pmt(0.01, 12, 1000, 0, 1)) < 10^-9");
+}

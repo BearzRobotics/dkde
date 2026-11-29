@@ -70,6 +70,25 @@ pub fn substitute(a: std.mem.Allocator, n: *const Node, x: []const u8, value: *N
     };
 }
 
+/// `substitute` for several names at once. One after another, a value that
+/// mentions a later name would have that replaced too: f(x, y) with y and x put
+/// in would end as f(x, x).
+fn substituteAll(a: std.mem.Allocator, n: *const Node, names: []const []const u8, values: []const *Node) Error!*Node {
+    return switch (n.*) {
+        .number => @constCast(n),
+        .name => |nm| for (names, values) |x, value| {
+            if (std.mem.eql(u8, nm.text, x)) break value;
+        } else @constCast(n),
+        .unary => |u| mk(a, .{ .unary = .{ .op = u.op, .arg = try substituteAll(a, u.arg, names, values) } }),
+        .binary => |b| bin(a, b.op, try substituteAll(a, b.l, names, values), try substituteAll(a, b.r, names, values)),
+        .call => |c| blk: {
+            var args = try a.alloc(*Node, c.args.len);
+            for (c.args, 0..) |arg, i| args[i] = try substituteAll(a, arg, names, values);
+            break :blk mk(a, .{ .call = .{ .name = c.name, .args = args, .pos = c.pos } });
+        },
+    };
+}
+
 /// What lets a high derivative be taken without running out of memory. A derivative shares subtrees with
 /// what it came from, and again with every further one: walked as a tree it grows exponentially with the
 /// order. With a memo each shared part is worked once, terms that are plainly 0 or factors that are
@@ -198,8 +217,8 @@ fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: 
     if (ev.session.funcs.get(name)) |f| {
         if (f.params.len != args.len) return error.WrongArguments;
         var p: eval.Problem = .{};
-        var body = try eval.parseExpr(a, f.body, ev.mode, &p);
-        for (f.params, args) |param, arg| body = try substitute(a, body, param, arg);
+        const parsed = try eval.parseExpr(a, f.body, ev.mode, &p);
+        const body = try substituteAll(a, parsed, f.params, args);
         return differentiate(a, ev, body, x, memo);
     }
     if (args.len != 1) return error.Domain;
