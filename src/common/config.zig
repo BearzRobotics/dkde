@@ -589,7 +589,7 @@ pub const Config = struct {
         errdefer doc.deinit();
         const before = try doc.toOwnedString(self.allocator);
         errdefer self.allocator.free(before);
-        const orig = (fsio.readFile(self.allocator, path, 1 << 20) catch null) orelse try self.allocator.dupe(u8, "");
+        const orig = (fsio.readFile(self.allocator, path, maxBytes(path)) catch null) orelse try self.allocator.dupe(u8, "");
         return .{ .doc = doc, .path = path, .before = before, .orig = orig, .lock_fd = lock_fd, .allocator = self.allocator };
     }
 
@@ -605,6 +605,12 @@ pub const Config = struct {
         const patched = patchText(self.allocator, user.orig, user.before, after);
         defer if (patched) |p| self.allocator.free(p);
         const out = patched orelse after;
+        // A file saved but not readable would take everything in it with it:
+        // shown as empty, and every later save refused.
+        if (!readsBack(self.allocator, user.path, out)) {
+            log.warn("{s}: not saved: the result, {d} bytes, could not be read back (the most is {d} bytes). The file is as it was.", .{ self.name, out.len, maxBytes(user.path) });
+            return error.SaveFailed;
+        }
         // Writes a temporary file and renames it over the target.
         (if (isPrivate(self.name)) fsio.writePrivateFile(user.path, out) else fsio.writeFileAtomic(user.path, out)) catch |e| {
             log.warn("cannot save {s}: {s}", .{ user.path, @errorName(e) });
@@ -732,6 +738,19 @@ fn stripComments(t: *toml.Table) void {
     };
 }
 
+/// The largest file read, and so the largest written: calendar.toml holds
+/// every event and its notes, the others hold settings.
+fn maxBytes(path: []const u8) usize {
+    return if (std.mem.endsWith(u8, path, "calendar.toml")) 64 << 20 else 4 << 20;
+}
+
+/// Whether `text` could be read again once it is the file at `path`.
+fn readsBack(a: std.mem.Allocator, path: []const u8, text: []const u8) bool {
+    var doc = toml.Document.parse(a, text, .{ .max_bytes = maxBytes(path) }, null) catch return false;
+    doc.deinit();
+    return true;
+}
+
 /// Reads and parses `path`. A missing file gives null; unreadable or invalid
 /// ones are logged with file, line and column and give `error.MalformedConfig`.
 fn readDocument(allocator: std.mem.Allocator, path: [:0]const u8) !?toml.Document {
@@ -744,7 +763,7 @@ fn readDocument(allocator: std.mem.Allocator, path: [:0]const u8) !?toml.Documen
     var buf: [4096]u8 = undefined;
     var reader = file.reader(io, &buf);
     var diag: toml.Diagnostic = .{};
-    return toml.Document.parseReader(allocator, &reader.interface, .{ .max_bytes = 1 << 20 }, &diag) catch |e| switch (e) {
+    return toml.Document.parseReader(allocator, &reader.interface, .{ .max_bytes = maxBytes(path) }, &diag) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
         error.ReadFailed => {
             log.warn("cannot read {s}: {s}", .{ path, @errorName(reader.err orelse error.Unexpected) });
@@ -907,7 +926,7 @@ fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]c
     // file that does not parse is left alone.
     var have = (try readDocument(allocator, user)) orelse return error.SaveFailed;
     have.deinit();
-    const current = (fsio.readFile(allocator, user, 1 << 20) catch return error.SaveFailed) orelse return error.SaveFailed;
+    const current = (fsio.readFile(allocator, user, maxBytes(user)) catch return error.SaveFailed) orelse return error.SaveFailed;
     defer allocator.free(current);
     const merged = tomltext.addMissing(allocator, current, wanted_text) catch return error.SaveFailed;
     defer allocator.free(merged);
@@ -1225,6 +1244,39 @@ test "a layout the text editor does not handle still keeps comments (rewritten f
     try std.testing.expect(std.mem.indexOf(u8, text, "# mine\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "# the x\nx = 2 # why") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "# first\n[[items]]") != null);
+    _ = std.c.unlink(path);
+}
+
+test "nothing is saved that could not be read back" {
+    const a = std.testing.allocator;
+    const path = try tmpPath(a, "user.toml");
+    defer a.free(path);
+    writeText(path, "[g]\nkeep = \"me\"\n");
+    var cfg = try testConfig(a, path);
+    defer cfg.deinit();
+    // Past a mebibyte, which was once the most that could be read back.
+    const big = try a.allocSentinel(u8, 2 << 20, 0);
+    defer a.free(big);
+    @memset(big, 'x');
+    try cfg.setString("g", "some", big);
+    {
+        const got = try cfg.getString(a, "g", "some", "");
+        defer a.free(got);
+        try std.testing.expectEqual(big.len, got.len);
+    }
+    // Past the limit: refused, and the file stays as it was.
+    const huge = try a.allocSentinel(u8, 5 << 20, 0);
+    defer a.free(huge);
+    @memset(huge, 'y');
+    const before = try fileText(a, path);
+    defer a.free(before);
+    try std.testing.expectError(error.SaveFailed, cfg.setString("g", "other", huge));
+    const after = try fileText(a, path);
+    defer a.free(after);
+    try std.testing.expectEqualStrings(before, after);
+    const kept = try cfg.getString(a, "g", "keep", "");
+    defer a.free(kept);
+    try std.testing.expectEqualStrings("me", kept);
     _ = std.c.unlink(path);
 }
 
