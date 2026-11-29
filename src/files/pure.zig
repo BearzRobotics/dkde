@@ -264,6 +264,61 @@ fn unescape(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+/// Filesystems that never hold a person's trash, and network ones, where only
+/// looking could stall the window.
+fn mayHoldTrash(fs_type: []const u8) bool {
+    const never = [_][]const u8{ "proc", "sysfs", "devtmpfs", "devpts", "cgroup", "cgroup2", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs", "squashfs", "ramfs", "rpc_pipefs", "nfs", "nfs4", "cifs", "smb3", "ceph", "afs", "9p" };
+    for (never) |n| if (std.mem.eql(u8, n, fs_type)) return false;
+    // FUSE is a disk (ntfs-3g shows as fuseblk) or something remote or virtual.
+    return !std.mem.startsWith(u8, fs_type, "fuse.");
+}
+
+/// The mount points of `/proc/self/mountinfo` that may have a trash of their
+/// own; free each and the slice.
+pub fn trashTops(allocator: std.mem.Allocator, content: []const u8) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |p| allocator.free(p);
+        out.deinit(allocator);
+    }
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    next: while (lines.next()) |line| {
+        const dash = std.mem.indexOf(u8, line, " - ") orelse continue;
+        var pre = std.mem.tokenizeScalar(u8, line[0..dash], ' ');
+        for (0..4) |_| _ = pre.next() orelse continue :next;
+        const raw_point = pre.next() orelse continue;
+        var post = std.mem.tokenizeScalar(u8, line[dash + 3 ..], ' ');
+        if (!mayHoldTrash(post.next() orelse continue)) continue;
+        const point = try unescape(allocator, raw_point);
+        errdefer allocator.free(point);
+        const seen = for (out.items) |p| {
+            if (std.mem.eql(u8, p, point)) break true;
+        } else false;
+        if (seen) allocator.free(point) else try out.append(allocator, point);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "which mounts may have a trash" {
+    const a = std.testing.allocator;
+    const tops = try trashTops(a,
+        \\22 1 8:2 / / rw - ext4 /dev/sda2 rw
+        \\23 22 0:5 / /proc rw - proc proc rw
+        \\40 22 8:17 / /media/me/My\040Stick rw - vfat /dev/sdb1 rw
+        \\41 22 0:50 / /mnt/share rw - nfs4 host:/x rw
+        \\42 22 0:51 / /home/me/remote rw - fuse.sshfs me@host: rw
+        \\43 22 8:33 / /mnt/win rw - fuseblk /dev/sdc1 rw
+        \\
+    );
+    defer {
+        for (tops) |p| a.free(p);
+        a.free(tops);
+    }
+    try std.testing.expectEqual(@as(usize, 3), tops.len);
+    try std.testing.expectEqualStrings("/media/me/My Stick", tops[1]);
+    try std.testing.expectEqualStrings("/mnt/win", tops[2]);
+}
+
 /// Parses `/proc/self/mountinfo` content into the mounts to show. The
 /// filesystem type strings point into `content`; free mount points with
 /// `freeMounts`.

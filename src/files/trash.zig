@@ -21,9 +21,123 @@ pub const Error = error{
     OutOfMemory,
 };
 
-/// Moves `item`, which is in `trash_dir`/files, back to where its record says it came from. Nothing there is
+/// A Trash folder (the one holding `files/` and `info/`). `top` is the drive
+/// it belongs to, whose records name places relative to it; null for the
+/// Trash in your home folder, whose records are absolute.
+pub const Place = struct { dir: [:0]u8, top: ?[:0]u8 = null };
+
+pub fn freePlaces(a: std.mem.Allocator, places: *std.ArrayList(Place)) void {
+    for (places.items) |p| {
+        a.free(p.dir);
+        if (p.top) |top| a.free(top);
+    }
+    places.deinit(a);
+}
+
+/// Adds the Trash folders user `uid` has on the drives mounted at `tops`, as
+/// the XDG trash specification lays them out: `.Trash/<uid>` in a shared
+/// `.Trash` that is a sticky folder, and `.Trash-<uid>`. None may be a link,
+/// and each must be the user's own: a drive's contents are anyone's.
+pub fn volumePlaces(a: std.mem.Allocator, tops: []const []const u8, uid: u32, out: *std.ArrayList(Place)) !void {
+    for (tops) |top| {
+        const base = std.mem.trimEnd(u8, top, "/");
+        var shared_buf: [4096]u8 = undefined;
+        const shared = std.fmt.bufPrintSentinel(&shared_buf, "{s}/.Trash", .{base}, 0) catch continue;
+        const shared_ok = if (looked(shared)) |l| l.is_dir and l.mode & 0o1000 != 0 else false;
+        var first_buf: [4096]u8 = undefined;
+        var second_buf: [4096]u8 = undefined;
+        const candidates = [_]?[:0]const u8{
+            if (shared_ok) std.fmt.bufPrintSentinel(&first_buf, "{s}/{d}", .{ shared, uid }, 0) catch null else null,
+            std.fmt.bufPrintSentinel(&second_buf, "{s}/.Trash-{d}", .{ base, uid }, 0) catch null,
+        };
+        for (candidates) |candidate| {
+            const dir = candidate orelse continue;
+            const l = looked(dir) orelse continue;
+            if (!l.is_dir or l.uid != uid) continue;
+            var files_buf: [4096]u8 = undefined;
+            const files = std.fmt.bufPrintSentinel(&files_buf, "{s}/files", .{dir}, 0) catch continue;
+            if (!(if (looked(files)) |f| f.is_dir else false)) continue;
+            const owned = try a.dupeSentinel(u8, dir, 0);
+            errdefer a.free(owned);
+            const owned_top = try a.dupeSentinel(u8, top, 0);
+            errdefer a.free(owned_top);
+            try out.append(a, .{ .dir = owned, .top = owned_top });
+        }
+    }
+}
+
+const Looked = struct { is_dir: bool, mode: u32, uid: u32 };
+
+/// What is at `path` itself, not what a link there leads to.
+fn looked(path: [:0]const u8) ?Looked {
+    const file = gio.File.newForPath(path);
+    defer file.as(gobject.Object).unref();
+    const info = file.queryInfo("standard::type,unix::mode,unix::uid", .{ .nofollow_symlinks = true }, null, null) orelse return null;
+    defer info.as(gobject.Object).unref();
+    // Some mounts answer without saying what the thing is.
+    if (info.hasAttribute("standard::type") == 0) return null;
+    return .{ .is_dir = info.getFileType() == .directory, .mode = info.getAttributeUint32("unix::mode"), .uid = info.getAttributeUint32("unix::uid") };
+}
+
+/// Whether `place` has anything in it.
+pub fn holdsSomething(place: Place) bool {
+    var buf: [4096]u8 = undefined;
+    const files = std.fmt.bufPrintSentinel(&buf, "{s}/files", .{place.dir}, 0) catch return false;
+    const dir = gio.File.newForPath(files);
+    defer dir.as(gobject.Object).unref();
+    const children = dir.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null) orelse return false;
+    defer children.as(gobject.Object).unref();
+    const first = children.nextFile(null, null) orelse return false;
+    first.as(gobject.Object).unref();
+    return true;
+}
+
+/// The place whose `files/` holds `path`, or is it.
+pub fn placeOf(places: []const Place, path: []const u8) ?Place {
+    for (places) |p| {
+        if (!std.mem.startsWith(u8, path, p.dir)) continue;
+        const rest = path[p.dir.len..];
+        // Whole names: ".../files-old" is not inside ".../files".
+        if (std.mem.eql(u8, rest, "/files") or std.mem.startsWith(u8, rest, "/files/")) return p;
+    }
+    return null;
+}
+
+extern fn realpath(path: [*:0]const u8, resolved: ?[*]u8) ?[*:0]u8;
+extern fn free(ptr: ?*anyopaque) void;
+
+/// Where a record on the drive at `top` puts its item: below the drive, by a
+/// relative path with no "..", through no link that leads off it. Anything
+/// else could have been written to put a file wherever its writer liked.
+fn volumeDestination(a: std.mem.Allocator, top: []const u8, original: []const u8) Error![:0]u8 {
+    if (original.len == 0 or std.fs.path.isAbsolute(original)) return error.NoRecord;
+    var parts = std.mem.splitScalar(u8, original, '/');
+    while (parts.next()) |part| if (std.mem.eql(u8, part, "..")) return error.NoRecord;
+    const joined = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ std.mem.trimEnd(u8, top, "/"), original }, 0);
+    errdefer a.free(joined);
+    // The deepest folder on the way that exists says where the path really goes.
+    var at: []const u8 = std.fs.path.dirname(joined) orelse return error.NoRecord;
+    const real_parent = while (true) {
+        const z = try a.dupeSentinel(u8, at, 0);
+        defer a.free(z);
+        if (realpath(z, null)) |r| break r;
+        at = std.fs.path.dirname(at) orelse return error.NoRecord;
+    };
+    defer free(@ptrCast(real_parent));
+    const topz = try a.dupeSentinel(u8, top, 0);
+    defer a.free(topz);
+    const real_top = realpath(topz, null) orelse return error.NoRecord;
+    defer free(@ptrCast(real_top));
+    const t = std.mem.trimEnd(u8, std.mem.span(real_top), "/");
+    const parent = std.mem.span(real_parent);
+    if (!std.mem.startsWith(u8, parent, t) or (parent.len != t.len and parent[t.len] != '/')) return error.NoRecord;
+    return joined;
+}
+
+/// Moves `item`, which is in `place`'s `files/`, back to where its record says it came from. Nothing there is
 /// overwritten. On `error.MoveFailed`, `why` holds the reason (the caller frees it with `glib.Error.free`).
-pub fn restore(a: std.mem.Allocator, trash_dir: []const u8, item: *gio.File, why: ?*?*glib.Error) Error!void {
+pub fn restore(a: std.mem.Allocator, place: Place, item: *gio.File, why: ?*?*glib.Error) Error!void {
+    const trash_dir: []const u8 = place.dir;
     const files_path = try std.fmt.allocPrintSentinel(a, "{s}/files", .{trash_dir}, 0);
     defer a.free(files_path);
     const files_dir = gio.File.newForPath(files_path);
@@ -42,9 +156,13 @@ pub fn restore(a: std.mem.Allocator, trash_dir: []const u8, item: *gio.File, why
     defer glib.free(contents);
     const original = (pure.trashOriginalPath(a, contents[0..length]) catch return error.NoRecord) orelse return error.NoRecord;
     defer a.free(original);
-    // A relative path would be taken from wherever this program happens to be.
-    if (!std.fs.path.isAbsolute(original)) return error.NoRecord;
-    const originalz = try a.dupeSentinel(u8, original, 0);
+    const originalz = if (place.top) |top|
+        try volumeDestination(a, top, original)
+    else blk: {
+        // A relative path would be taken from wherever this program happens to be.
+        if (!std.fs.path.isAbsolute(original)) return error.NoRecord;
+        break :blk try a.dupeSentinel(u8, original, 0);
+    };
     defer a.free(originalz);
 
     const dest = gio.File.newForPath(originalz);
@@ -177,7 +295,7 @@ const Tree = struct {
         defer testing.allocator.free(p);
         const f = gio.File.newForPath(p);
         defer f.as(gobject.Object).unref();
-        return restore(testing.allocator, trash_dir, f, null);
+        return restore(testing.allocator, .{ .dir = trash_dir }, f, null);
     }
 };
 
@@ -261,7 +379,7 @@ test "only what lies in the Trash itself is restored" {
         defer testing.allocator.free(p);
         const f = gio.File.newForPath(p);
         defer f.as(gobject.Object).unref();
-        try testing.expectError(error.NotInTrash, restore(testing.allocator, trash_dir, f, null));
+        try testing.expectError(error.NotInTrash, restore(testing.allocator, .{ .dir = trash_dir }, f, null));
         try testing.expect(try t.has(name));
     }
     try testing.expect(try t.has("Trash/info/report.trashinfo"));
@@ -280,4 +398,60 @@ test "restoring a link moves the link, and an item without a record stays" {
     try t.write("Trash/files/orphan", "x");
     try testing.expectError(error.NoRecord, t.restoreItem("orphan"));
     try testing.expect(try t.has("Trash/files/orphan"));
+}
+
+test "a drive's trash is found, restored from by relative paths, and trusted no further" {
+    const a = testing.allocator;
+    const t = try Tree.init();
+    defer t.deinit();
+    const uid: u32 = std.c.getuid();
+    var name_buf: [64]u8 = undefined;
+    const own = try std.fmt.bufPrint(&name_buf, "drive/.Trash-{d}", .{uid});
+    var path_buf: [128]u8 = undefined;
+    try t.folder(try std.fmt.bufPrint(&path_buf, "{s}/files", .{own}));
+    try t.folder(try std.fmt.bufPrint(&path_buf, "{s}/info", .{own}));
+    try t.folder("drive/docs");
+    // A shared .Trash without the sticky bit is not to be used.
+    try t.folder(try std.fmt.bufPrint(&path_buf, "drive/.Trash/{d}/files", .{uid}));
+    const top = try t.path("drive");
+    defer a.free(top);
+    var places: std.ArrayList(Place) = .empty;
+    defer freePlaces(a, &places);
+    try volumePlaces(a, &.{top}, uid, &places);
+    try testing.expectEqual(@as(usize, 1), places.items.len);
+    try testing.expect(!holdsSomething(places.items[0]));
+    // Another user's is not this one's.
+    var others: std.ArrayList(Place) = .empty;
+    defer freePlaces(a, &others);
+    try volumePlaces(a, &.{top}, uid + 1, &others);
+    try testing.expectEqual(@as(usize, 0), others.items.len);
+
+    const Case = struct {
+        fn run(tree: Tree, place: Place, trash: []const u8, record_path: []const u8) !Error!void {
+            var b: [160]u8 = undefined;
+            try tree.write(try std.fmt.bufPrint(&b, "{s}/files/note", .{trash}), "trashed");
+            var text_buf: [300]u8 = undefined;
+            const text = try std.fmt.bufPrint(&text_buf, "[Trash Info]\nPath={s}\n", .{record_path});
+            try tree.write(try std.fmt.bufPrint(&b, "{s}/info/note.trashinfo", .{trash}), text);
+            const item_path = try tree.path(try std.fmt.bufPrint(&b, "{s}/files/note", .{trash}));
+            defer testing.allocator.free(item_path);
+            const item = gio.File.newForPath(item_path);
+            defer item.as(gobject.Object).unref();
+            return restore(testing.allocator, place, item, null);
+        }
+    };
+    const place = places.items[0];
+    const outside = try t.path("outside/note");
+    defer a.free(outside);
+    try t.link("outside", "drive/way-out");
+    for ([_][]const u8{ "../outside/note", outside, "way-out/note", "way-out/deeper/note", "" }) |bad| {
+        try testing.expectError(error.NoRecord, try Case.run(t, place, own, bad));
+        try testing.expect(!try t.has("outside/note"));
+    }
+    try (try Case.run(t, place, own, "docs/note"));
+    try t.expect("drive/docs/note", "trashed");
+    try testing.expect(placeOf(places.items, "/elsewhere") == null);
+    var files_buf: [4096]u8 = undefined;
+    try testing.expect(placeOf(places.items, try std.fmt.bufPrint(&files_buf, "{s}/files/sub", .{place.dir})) != null);
+    try testing.expect(placeOf(places.items, try std.fmt.bufPrint(&files_buf, "{s}/files-old", .{place.dir})) == null);
 }

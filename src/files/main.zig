@@ -111,4 +111,5 @@ test {
     _ = @import("search.zig");
     _ = @import("archive.zig");
     _ = @import("trash.zig");
+    _ = @import("removal.zig");
 }

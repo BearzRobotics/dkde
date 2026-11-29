@@ -75,6 +75,13 @@ pub fn deleteTreeNoting(file: *gio.File, failures: *Failures) void {
     }
 }
 
+/// Whether the filesystem holding `file` says it is a remote one.
+fn onNetwork(file: *gio.File) bool {
+    const info = file.queryFilesystemInfo("filesystem::remote", null, null) orelse return false;
+    defer info.as(gobject.Object).unref();
+    return info.getAttributeBoolean("filesystem::remote") != 0;
+}
+
 /// Which file a path leads to, however it is spelled. A final link counts as
 /// itself. Null when there is nothing there or the place cannot say.
 const Identity = struct { device: u32, inode: u64 };
@@ -262,6 +269,9 @@ pub const Job = struct {
     current_size: u64 = 0,
     current_bytes: u64 = 0,
     current_is_file: bool = false,
+    /// Something in the job is on a network (a FUSE or NFS mount too), where a
+    /// copy made on the main loop could stall the window.
+    network: bool = false,
     started_us: i64 = 0,
     last_notice_us: i64 = 0,
 
@@ -285,7 +295,12 @@ pub const Job = struct {
         errdefer job.destroy();
 
         const local = dest_dir.isNative() != 0;
-        var all_local = local;
+        job.network = onNetwork(dest_dir);
+        for (sources) |src| {
+            if (job.network) break;
+            job.network = onNetwork(src);
+        }
+        var all_local = local and !job.network;
         // Reverse so the first source is processed first (LIFO stack).
         var i = sources.len;
         while (i > 0) {
@@ -495,7 +510,7 @@ pub const Job = struct {
                 @errorName(err));
             return self.advance();
         }
-        self.current_small = info.getFileType() == .regular and info.getSize() < small_file and
+        self.current_small = !self.network and info.getFileType() == .regular and info.getSize() < small_file and
             item.src.isNative() != 0 and item.dst.isNative() != 0;
         self.copyFile(item, false);
     }

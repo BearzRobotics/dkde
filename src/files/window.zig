@@ -20,6 +20,7 @@ const progress = @import("progress.zig");
 const props = @import("props.zig");
 const pure = @import("pure.zig");
 const trashcan = @import("trash.zig");
+const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
 
 const log = std.log.scoped(.files);
@@ -191,6 +192,9 @@ pub const FilesWindow = struct {
     status: *gtk.Label,
     /// For archive commands that finish after the user may have closed the window.
     proc_guard: *common.proc.Guard(FilesWindow) = undefined,
+    /// The Trash folders: the one in your home folder first, then the ones
+    /// drives have. Read again whenever the sidebar is.
+    trash_places: std.ArrayList(trashcan.Place) = .empty,
     /// An archive being unpacked for browsing (one at a time): where it will show up.
     opening: ?struct { dest: [:0]u8, mode: OpenMode } = null,
     /// Copies and moves in progress, shown in the header.
@@ -580,6 +584,8 @@ pub const FilesWindow = struct {
         for (self.monitor_handlers.items) |id| gobject.signalHandlerDisconnect(gio.VolumeMonitor.get().as(gobject.Object), id);
         self.monitor_handlers.deinit(self.allocator);
         self.proc_guard.kill();
+        trashcan.freePlaces(std.heap.c_allocator, &self.trash_places);
+        self.trash_places = .empty;
         self.operations.destroy();
         for (self.crumb_ctxs.items) |ctx| {
             self.allocator.free(ctx.path);
@@ -798,6 +804,7 @@ pub const FilesWindow = struct {
         self.sidebar.as(gtk.Widget).addController(side_click.as(gtk.EventController));
         const side_scroller = gtk.ScrolledWindow.new();
         side_scroller.setChild(self.sidebar.as(gtk.Widget));
+        side_scroller.setPolicy(.never, .automatic);
         side_scroller.as(gtk.Widget).setSizeRequest(190, -1);
 
         const right = gtk.Box.new(.vertical, 0);
@@ -1360,13 +1367,27 @@ pub const FilesWindow = struct {
     };
 
     fn isInTrash(self: *const FilesWindow) bool {
-        const trash = trashFilesDir(self.allocator) catch return false;
-        defer self.allocator.free(trash);
         const path = self.current.getPath() orelse return false;
         defer glib.free(path);
-        const here = std.mem.span(path);
-        // Whole names: ".../files-old" is not inside ".../files".
-        return std.mem.startsWith(u8, here, trash) and (here.len == trash.len or here[trash.len] == '/');
+        return trashcan.placeOf(self.trash_places.items, std.mem.span(path)) != null;
+    }
+
+    fn readTrashPlaces(self: *FilesWindow) void {
+        const a = std.heap.c_allocator;
+        trashcan.freePlaces(a, &self.trash_places);
+        self.trash_places = .empty;
+        const home = std.fmt.allocPrintSentinel(a, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}, 0) catch return;
+        self.trash_places.append(a, .{ .dir = home }) catch return a.free(home);
+        var contents: [*]u8 = undefined;
+        var length: usize = 0;
+        if (glib.fileGetContents("/proc/self/mountinfo", &contents, &length, null) == 0) return;
+        defer glib.free(contents);
+        const tops = pure.trashTops(a, contents[0..length]) catch return;
+        defer {
+            for (tops) |top| a.free(top);
+            a.free(tops);
+        }
+        trashcan.volumePlaces(a, tops, std.c.getuid(), &self.trash_places) catch {};
     }
 
     /// The Trash's files folder. The Trash is made when it is first looked at, not only when
@@ -1549,6 +1570,17 @@ pub const FilesWindow = struct {
             defer self.allocator.free(trash);
             self.addSidebarRow(common.tr("Trash"), "user-trash-symbolic", trash, false);
         } else |_| {}
+        self.readTrashPlaces();
+        for (self.trash_places.items) |place| {
+            const top = place.top orelse continue;
+            if (!trashcan.holdsSomething(place)) continue;
+            var label_buf: [256]u8 = undefined;
+            const drive = std.fs.path.basename(top);
+            const label = std.fmt.bufPrintSentinel(&label_buf, "Trash on {s}", .{if (drive.len > 0) drive else "/"}, 0) catch continue;
+            var files_buf: [4096]u8 = undefined;
+            const files = std.fmt.bufPrint(&files_buf, "{s}/files", .{place.dir}) catch continue;
+            self.addSidebarRow(label, "user-trash-symbolic", files, false);
+        }
 
         if (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) |list| {
             defer common.config.freeStringList(self.allocator, list);
@@ -1682,6 +1714,10 @@ pub const FilesWindow = struct {
         row.append(gtk.Image.newFromIconName(icon).as(gtk.Widget));
         const text = gtk.Label.new(label);
         text.setXalign(0);
+        // A drive's long name must not make the whole sidebar scroll sideways.
+        text.setEllipsize(.end);
+        text.as(gtk.Widget).setHexpand(1);
+        row.as(gtk.Widget).setTooltipText(label);
         row.append(text.as(gtk.Widget));
         self.sidebar.append(row.as(gtk.Widget));
         if (self.allocator.dupeSentinel(u8, path, 0)) |p| self.attachDrop(row.as(gtk.Widget), .{ .path = p }) else |_| {}
@@ -2250,21 +2286,62 @@ pub const FilesWindow = struct {
     }
 
     fn trashSelection(self: *FilesWindow) void {
+        self.removeSelection(.trash);
+    }
+
+    /// Deletes, trashes or restores what is selected, in the background.
+    fn removeSelection(self: *FilesWindow, kind: removal.Kind) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
-        var failures: ops.Failures = .{};
+        if (files.items.len == 0) return;
+        const a = std.heap.c_allocator;
+        var job: removal.Removal = .{ .kind = kind };
         for (files.items) |f| {
-            var err: ?*glib.Error = null;
-            if (f.trash(null, &err) == 0) {
-                defer if (err) |e| e.free();
-                const name = f.getBasename();
-                defer if (name) |n| glib.free(n);
-                failures.note(if (name) |n| std.mem.span(n) else "?", std.mem.span(if (err) |e| e.f_message orelse "unknown error" else "unknown error"));
-                continue;
-            }
-            self.forgetFile(f);
+            job.files.append(a, f) catch return job.deinit(a);
+            _ = f.as(gobject.Object).ref();
         }
-        self.reportStayed(common.tr("Cannot move to Trash"), &failures);
+        if (kind == .restore) self.copyTrashPlaces(&job) catch return job.deinit(a);
+        self.startRemoval(job);
+    }
+
+    fn copyTrashPlaces(self: *FilesWindow, job: *removal.Removal) !void {
+        const a = std.heap.c_allocator;
+        self.readTrashPlaces();
+        for (self.trash_places.items) |place| {
+            const dir = try a.dupeSentinel(u8, place.dir, 0);
+            errdefer a.free(dir);
+            const top = if (place.top) |t| try a.dupeSentinel(u8, t, 0) else null;
+            errdefer if (top) |t| a.free(t);
+            try job.places.append(a, .{ .dir = dir, .top = top });
+        }
+    }
+
+    fn startRemoval(self: *FilesWindow, job: removal.Removal) void {
+        var owned = job;
+        self.proc_guard.hold();
+        if (removal.start(std.heap.c_allocator, owned, self.proc_guard, onRemoved)) return;
+        self.proc_guard.release();
+        owned.deinit(std.heap.c_allocator);
+    }
+
+    fn onRemoved(data: *anyopaque, done: *removal.Removal) void {
+        const guard: *common.proc.Guard(FilesWindow) = @ptrCast(@alignCast(data));
+        const dead = guard.dead;
+        const self = guard.page;
+        guard.release();
+        if (dead) return;
+        if (done.kind != .restore) {
+            for (done.files.items, done.gone) |f, gone| if (gone) self.forgetFile(f);
+        }
+        if (done.not_in_trash) common.dialogs.showError(self.window.as(gtk.Window), common.tr("Nothing to restore"), common.tr("Only what lies directly in the Trash can be restored. Open the Trash and choose the item there."));
+        self.reportStayed(switch (done.kind) {
+            .delete => common.tr("Some items could not be deleted"),
+            .trash => common.tr("Cannot move to Trash"),
+            .restore => common.tr("Cannot restore"),
+            .empty => common.tr("The Trash could not be emptied completely"),
+        }, &done.failures);
+        // A drive's Trash may have appeared, or have been emptied.
+        if (done.kind != .delete) self.rebuildSidebar();
     }
 
     /// One message for whatever a delete left behind.
@@ -2295,36 +2372,12 @@ pub const FilesWindow = struct {
     }
 
     fn onDeleteAnswer(self: *FilesWindow, index: c_int) void {
-        if (index != 1) return;
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        var failures: ops.Failures = .{};
-        for (files.items) |f| {
-            ops.deleteTreeNoting(f, &failures);
-            if (f.queryExists(null) == 0) self.forgetFile(f);
-        }
-        self.reportStayed(common.tr("Some items could not be deleted"), &failures);
+        if (index == 1) self.removeSelection(.delete);
     }
 
     /// Restores trashed items to where they came from (see trash.zig).
     fn restoreSelection(self: *FilesWindow) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
-        defer self.allocator.free(dir);
-        for (files.items) |f| {
-            var err: ?*glib.Error = null;
-            trashcan.restore(self.allocator, dir, f, &err) catch |e| {
-                if (e == error.NotInTrash) {
-                    common.dialogs.showError(self.window.as(gtk.Window), common.tr("Nothing to restore"), common.tr("Only what lies directly in the Trash can be restored. Open the Trash and choose the item there."));
-                    break;
-                }
-                if (e != error.MoveFailed) continue;
-                const message = if (err) |x| x.f_message orelse "unknown error" else "unknown error";
-                common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot restore this item"), std.mem.span(message));
-                if (err) |x| x.free();
-            };
-        }
+        self.removeSelection(.restore);
     }
 
     /// The menu bar offers this from any folder, so it always asks.
@@ -2332,7 +2385,7 @@ pub const FilesWindow = struct {
         common.dialogs.choose(
             self.window.as(gtk.Window),
             common.tr("Empty the Trash?"),
-            common.tr("Everything in the Trash will be gone for good. This cannot be undone."),
+            common.tr("Everything in the Trash, with what was trashed on other drives, will be gone for good. This cannot be undone."),
             &.{ "Cancel", "Empty Trash" },
             0,
             FilesWindow,
@@ -2346,11 +2399,9 @@ pub const FilesWindow = struct {
     }
 
     fn emptyTrash(self: *FilesWindow) void {
-        const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
-        defer self.allocator.free(dir);
-        var failures: ops.Failures = .{};
-        trashcan.empty(self.allocator, dir, &failures) catch return;
-        self.reportStayed(common.tr("The Trash could not be emptied completely"), &failures);
+        var job: removal.Removal = .{ .kind = .empty };
+        self.copyTrashPlaces(&job) catch return job.deinit(std.heap.c_allocator);
+        self.startRemoval(job);
     }
 
     fn renameSelection(self: *FilesWindow) void {

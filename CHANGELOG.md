@@ -33,6 +33,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: applying a second display change while the first awaited confirmation made Revert keep the unconfirmed mode.
 
 **Files and editor**
+- **Fixed**: files trashed on other drives disappeared from the file manager and kept using space. Each drive's Trash that holds something is now in the sidebar; Restore and Empty Trash cover them.
+- **Fixed**: delete, Move to Trash, restore and Empty Trash froze the window while they ran, as did copying small files on network and FUSE drives. They run in the background (without a progress bar or Cancel).
+- **Fixed**: a long drive name made the file manager's sidebar scroll sideways.
 - **Fixed**: errors while deleting were ignored, and Empty Trash dropped the records of items it could not delete (they could no longer be restored). Failures are now reported; trashing a selection carries on past one that fails. The editor refuses pipes and devices, which could freeze it.
 - **Fixed**: saving in the editor broke hard links, could change a shared file's owner or group, and dropped access lists and other attributes. A settings file that is a link (as dotfile tools make) was replaced by an ordinary file.
 - **Fixed**: in the editor, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Z and other editing keys typed in the Find, Replace or Go to Line box acted on the document (Ctrl+A then Ctrl+X in Find emptied it).
