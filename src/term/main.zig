@@ -62,6 +62,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         // A running drop-down terminal only shows or hides itself.
         if (dropdown.toggleRunning()) return;
         dropdown.reexecWithLayerShell(@ptrCast(init.args.vector));
+        // Only the restarted program, or one that could not restart, gets here.
+        dropdown.restoreEnvironment();
     }
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
@@ -105,6 +107,7 @@ test {
     _ = @import("window.zig");
     _ = @import("embed.zig");
     _ = @import("urls.zig");
+    _ = @import("images.zig");
     _ = @import("finder.zig");
     _ = @import("safety.zig");
     _ = @import("session.zig");

@@ -17,7 +17,30 @@ pub fn installPngDecoder() void {
     if (vt.sys.decode_png == null) vt.sys.decode_png = &decodePng;
 }
 
+const most_pixels = 64 * 1000 * 1000;
+
+/// Whether the PNG's own header gives a size worth decoding. Any program's
+/// output can send a picture, and a few bytes can claim billions of pixels.
+fn sensibleSize(data: []const u8) bool {
+    if (data.len < 24 or !std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n") or !std.mem.eql(u8, data[12..16], "IHDR")) return false;
+    const w: u64 = std.mem.readInt(u32, data[16..20], .big);
+    const h: u64 = std.mem.readInt(u32, data[20..24], .big);
+    return w > 0 and h > 0 and w <= 32768 and h <= 32768 and w * h <= most_pixels;
+}
+
+test "a picture's size is judged before it is decoded" {
+    var header = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x02\x00\x00\x00\x01\x00".*;
+    try std.testing.expect(sensibleSize(&header));
+    std.mem.writeInt(u32, header[16..20], 100_000, .big);
+    std.mem.writeInt(u32, header[20..24], 100_000, .big);
+    try std.testing.expect(!sensibleSize(&header));
+    std.mem.writeInt(u32, header[16..20], 0, .big);
+    try std.testing.expect(!sensibleSize(&header));
+    try std.testing.expect(!sensibleSize("GIF89a"));
+}
+
 fn decodePng(gpa: std.mem.Allocator, data: []const u8) vt.sys.DecodeError!vt.sys.Image {
+    if (!sensibleSize(data)) return error.InvalidData;
     const loader = gdkpixbuf.PixbufLoader.newWithType("png", null) orelse return error.InvalidData;
     defer loader.as(gobject.Object).unref();
     var err: ?*glib.Error = null;
@@ -33,7 +56,7 @@ fn decodePng(gpa: std.mem.Allocator, data: []const u8) vt.sys.DecodeError!vt.sys
     const pix = loader.getPixbuf() orelse return error.InvalidData;
     const w: u32 = @intCast(@max(0, pix.getWidth()));
     const h: u32 = @intCast(@max(0, pix.getHeight()));
-    if (w == 0 or h == 0 or @as(u64, w) * h > 64 * 1000 * 1000) return error.InvalidData;
+    if (w == 0 or h == 0 or @as(u64, w) * h > most_pixels) return error.InvalidData;
     const stride: usize = @intCast(pix.getRowstride());
     const channels: usize = @intCast(pix.getNChannels());
     const src: [*]const u8 = @ptrCast(pix.readPixels());

@@ -77,6 +77,114 @@ pub const Callbacks = struct {
 /// What a click on the right-click menu does.
 const MenuItem = enum { copy, copy_html, paste, open_link, copy_link, select_all, find, clear, reset, read_only, save_output, split_right, split_down, close_pane };
 
+/// Which key was pressed, as the layout means it. The position on the board
+/// only says so for an ordinary layout: with Caps Lock made into Escape, or
+/// with a program that types (an on-screen keyboard, wtype) and numbers its
+/// keys as it likes, a letter can arrive from where Tab or Escape sit.
+fn keyFor(keycode: c_uint, keyval: c_uint) vt.input.Key {
+    const named: ?vt.input.Key = switch (keyval) {
+        gdk.KEY_Escape => .escape,
+        gdk.KEY_Tab, gdk.KEY_ISO_Left_Tab => .tab,
+        gdk.KEY_Return => .enter,
+        gdk.KEY_BackSpace => .backspace,
+        gdk.KEY_Delete => .delete,
+        gdk.KEY_Insert => .insert,
+        gdk.KEY_Home => .home,
+        gdk.KEY_End => .end,
+        gdk.KEY_Page_Up => .page_up,
+        gdk.KEY_Page_Down => .page_down,
+        gdk.KEY_Up => .arrow_up,
+        gdk.KEY_Down => .arrow_down,
+        gdk.KEY_Left => .arrow_left,
+        gdk.KEY_Right => .arrow_right,
+        gdk.KEY_F1 => .f1,
+        gdk.KEY_F2 => .f2,
+        gdk.KEY_F3 => .f3,
+        gdk.KEY_F4 => .f4,
+        gdk.KEY_F5 => .f5,
+        gdk.KEY_F6 => .f6,
+        gdk.KEY_F7 => .f7,
+        gdk.KEY_F8 => .f8,
+        gdk.KEY_F9 => .f9,
+        gdk.KEY_F10 => .f10,
+        gdk.KEY_F11 => .f11,
+        gdk.KEY_F12 => .f12,
+        else => null,
+    };
+    if (named) |k| return k;
+    const physical = keymap.fromHardwareKeycode(keycode);
+    const typed = gdk.keyvalToUnicode(gdk.keyvalToLower(keyval));
+    if (typed <= 0x20 or typed == 0x7f) return physical;
+    // A letter, digit or sign from a place that types one is left alone: the
+    // place is what programs that care about it want for other alphabets.
+    if (isWritingKey(physical) or std.mem.startsWith(u8, @tagName(physical), "numpad_") or physical == .space) return physical;
+    return writingKey(typed);
+}
+
+fn isWritingKey(key: vt.input.Key) bool {
+    return @backingInt(key) >= @backingInt(vt.input.Key.backquote) and @backingInt(key) <= @backingInt(vt.input.Key.slash);
+}
+
+fn writingKey(cp: u32) vt.input.Key {
+    if (cp >= 'a' and cp <= 'z') return @fromBackingInt(@as(c_int, @backingInt(vt.input.Key.key_a)) + @as(c_int, @intCast(cp - 'a')));
+    if (cp >= '0' and cp <= '9') return @fromBackingInt(@as(c_int, @backingInt(vt.input.Key.digit_0)) + @as(c_int, @intCast(cp - '0')));
+    return .unidentified;
+}
+
+test "a key is what the layout says, wherever it sits" {
+    // Keycodes 9, 23 and 36 are where Escape, Tab and Return sit.
+    try std.testing.expectEqual(vt.input.Key.key_e, keyFor(23, gdk.KEY_e));
+    try std.testing.expectEqual(vt.input.Key.key_a, keyFor(9, gdk.KEY_A));
+    try std.testing.expectEqual(vt.input.Key.enter, keyFor(9, gdk.KEY_Return));
+    // Caps Lock (66) remapped to Escape.
+    try std.testing.expectEqual(vt.input.Key.escape, keyFor(66, gdk.KEY_Escape));
+    try std.testing.expectEqual(vt.input.Key.digit_7, keyFor(36, gdk.KEY_7));
+    // An ordinary key stays where it is, whatever it types (38 is "a" on a US board).
+    try std.testing.expectEqual(vt.input.Key.key_a, keyFor(38, gdk.KEY_Cyrillic_ef));
+}
+
+/// The folder a shell reported, when it is one here: a shell reached over SSH
+/// reports folders of its own computer, and a new tab cannot start in a folder
+/// that is not there.
+fn localDirectory(allocator: std.mem.Allocator, uri: [*:0]const u8, this_host: []const u8) ?[]u8 {
+    var host: ?[*:0]u8 = null;
+    // The binding does not say it, but GLib stores null when there is no host.
+    const path = glib.filenameFromUri(uri, @ptrCast(&host), null) orelse return null;
+    defer glib.free(path);
+    defer if (host) |h| glib.free(h);
+    if (host) |h| {
+        const name = std.mem.span(h);
+        if (name.len > 0 and !std.ascii.eqlIgnoreCase(name, "localhost") and !std.ascii.eqlIgnoreCase(name, this_host)) return null;
+    }
+    if (glib.fileTest(path, .{ .is_dir = true }) == 0) return null;
+    return allocator.dupe(u8, std.mem.span(path)) catch null;
+}
+
+test "only a folder on this computer is taken from the shell" {
+    const a = std.testing.allocator;
+    for ([_][*:0]const u8{ "file:///tmp", "file://localhost/tmp", "file://MyHost/tmp" }) |uri| {
+        const got = localDirectory(a, uri, "myhost") orelse return error.Refused;
+        defer a.free(got);
+        try std.testing.expectEqualStrings("/tmp", got);
+    }
+    for ([_][*:0]const u8{ "file://elsewhere/tmp", "file:///dkde/no/such/folder", "https://example.org/tmp", "nonsense" }) |uri| try std.testing.expect(localDirectory(a, uri, "myhost") == null);
+}
+
+/// Whether a link may open without being shown first: an ordinary web or mail
+/// address.
+fn ordinaryScheme(uri: []const u8) bool {
+    for ([_][]const u8{ "http://", "https://", "mailto:" }) |s| if (std.ascii.startsWithIgnoreCase(uri, s)) return true;
+    return false;
+}
+
+test "which links open at once" {
+    try std.testing.expect(ordinaryScheme("HTTPS://example.org"));
+    for ([_][]const u8{ "file:///etc/passwd", "ssh://host", "x-handler:run", "javascript:1" }) |u| try std.testing.expect(!ordinaryScheme(u));
+}
+
+/// The most a program may put on the clipboard.
+const clipboard_limit = 100 * 1000;
+
 pub const TerminalView = struct {
     allocator: std.mem.Allocator,
     callbacks: Callbacks,
@@ -155,10 +263,15 @@ pub const TerminalView = struct {
     paste_warning: bool = true,
     /// The menu's item ids and labels, for the right-click menu.
     menu_link: ?[:0]u8 = null,
+    /// The cell the menu was opened on.
+    menu_cell: [2]u16 = .{ 0, 0 },
 
     // Selection and links.
     selecting: bool = false,
-    anchor: ?vt.Pin = null,
+    anchor: ?Anchor = null,
+    last_clipboard_note: i64 = -3600 * std.time.us_per_s,
+    /// A link waiting for the person to say it may open.
+    pending_link: ?[:0]u8 = null,
     scroll_accum: f64 = 0,
 
     pub fn create(
@@ -320,6 +433,7 @@ pub const TerminalView = struct {
         if (self.search_needle) |n| self.allocator.free(n);
         if (self.hover_link) |l| self.allocator.free(l);
         if (self.menu_link) |l| self.allocator.free(l);
+        if (self.pending_link) |l| self.allocator.free(l);
         if (self.pending_paste) |p| {
             @memset(p, 0);
             self.allocator.free(p);
@@ -380,9 +494,7 @@ pub const TerminalView = struct {
     /// Current directory of the shell, from OSC 7, as a path.
     pub fn workingDirectory(self: *const TerminalView, allocator: std.mem.Allocator) ?[]u8 {
         const uri = self.term.getPwd() orelse return null;
-        const path = glib.filenameFromUri(uri, null, null) orelse return null;
-        defer glib.free(path);
-        return allocator.dupe(u8, std.mem.span(path)) catch null;
+        return localDirectory(allocator, uri, std.mem.span(glib.getHostName()));
     }
 
     // ---- terminal effects -------------------------------------------------
@@ -502,11 +614,21 @@ pub const TerminalView = struct {
         const self = fromHandler(handler);
         // OSC 52 is allowed per profile (SPEC.md 5.3).
         if (!self.profile.osc52) return;
+        // Only the terminal being looked at may change the clipboard: text
+        // from a tab in the background would arrive unseen.
+        if (!self.seen()) return;
         const content = for (write.contents) |c| {
             if (std.mem.eql(u8, c.mime, "text/plain")) break c;
         } else return;
+        if (content.data.len > clipboard_limit) return;
         const text = self.allocator.dupeSentinel(u8, content.data, 0) catch return;
         defer self.allocator.free(text);
+        // Say so, though not for every one of a stream of copies.
+        const now = glib.getMonotonicTime();
+        if (write.location != .primary and now - self.last_clipboard_note > 10 * std.time.us_per_s) {
+            self.last_clipboard_note = now;
+            common.notify.send(common.tr("Clipboard changed"), common.tr("A program in the terminal put text on the clipboard. Check it before pasting somewhere else."), "utilities-terminal");
+        }
         const clipboard = if (write.location == .primary)
             self.area.as(gtk.Widget).getPrimaryClipboard()
         else
@@ -1174,7 +1296,7 @@ pub const TerminalView = struct {
         const mods = modsOf(state);
         var event: vt.input.KeyEvent = .{
             .action = action,
-            .key = keymap.fromHardwareKeycode(keycode),
+            .key = keyFor(keycode, keyval),
             .mods = mods,
             .utf8 = if (action == .release) "" else text,
             .unshifted_codepoint = @intCast(gdk.keyvalToUnicode(gdk.keyvalToLower(keyval))),
@@ -1298,6 +1420,33 @@ pub const TerminalView = struct {
         self.pasteNow(text);
     }
 
+    /// Where a selection being dragged began. The terminal keeps the pin on
+    /// its text while output moves it; `generation` tells whether the screen
+    /// it is on still exists.
+    const Anchor = struct { screen: @FieldType(vt.ScreenSet, "active_key"), generation: usize, pin: *vt.Pin };
+
+    fn dropAnchor(self: *TerminalView) void {
+        const a = self.anchor orelse return;
+        self.anchor = null;
+        if (self.term.screens.generation(a.screen) != a.generation) return; // gone, the pin with it
+        const screen = self.term.screens.get(a.screen) orelse return;
+        screen.pages.untrackPin(a.pin);
+    }
+
+    fn setAnchor(self: *TerminalView, pin: vt.Pin) void {
+        self.dropAnchor();
+        const key = self.term.screens.active_key;
+        const tracked = self.term.screens.active.pages.trackPin(pin) catch return;
+        self.anchor = .{ .screen = key, .generation = self.term.screens.generation(key), .pin = tracked };
+    }
+
+    /// The anchor, while the screen it is on is the one shown.
+    fn anchorPin(self: *TerminalView) ?vt.Pin {
+        const a = self.anchor orelse return null;
+        if (a.screen != self.term.screens.active_key or self.term.screens.generation(a.screen) != a.generation) return null;
+        return a.pin.*;
+    }
+
     fn onPasteAnswer(self: *TerminalView, choice: c_int) void {
         // Held since the question was put; releasing it may free the view.
         const area = self.area;
@@ -1369,7 +1518,8 @@ pub const TerminalView = struct {
         if (button == 1 and state.control_mask) {
             if (self.linkAt(x, y)) |uri| {
                 defer self.allocator.free(uri);
-                self.openUri(uri);
+                const cell = self.cellAt(x, y);
+                self.followLink(uri, cell.col, cell.row);
                 return;
             }
         }
@@ -1395,7 +1545,7 @@ pub const TerminalView = struct {
         const screen = self.term.screens.active;
         const pin = screen.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } }) orelse return;
         self.selecting = true;
-        self.anchor = pin;
+        self.setAnchor(pin);
         if (n_press == 1) {
             screen.clearSelection();
         } else {
@@ -1436,7 +1586,7 @@ pub const TerminalView = struct {
             return;
         }
         if (!self.selecting) return;
-        const anchor = self.anchor orelse return;
+        const anchor = self.anchorPin() orelse return;
         const cell = self.cellAt(x, y);
         const screen = self.term.screens.active;
         const pin = screen.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } }) orelse return;
@@ -1527,16 +1677,51 @@ pub const TerminalView = struct {
         const cell = self.cellAt(x, y);
         var next: @TypeOf(self.hover) = null;
         if (self.osc8At(cell.col, cell.row)) |uri| {
-            self.allocator.free(uri);
+            defer self.allocator.free(uri);
+            // Where it really goes, which its text need not say.
+            if (std.unicode.utf8ValidateSlice(uri)) self.area.as(gtk.Widget).setTooltipText(uri);
             next = .{ .row = cell.row, .x0 = cell.col, .x1 = cell.col };
         } else if (self.urlAt(cell.col, cell.row)) |hit| {
             self.allocator.free(hit.uri);
             next = .{ .row = cell.row, .x0 = hit.x0, .x1 = hit.x1 };
         }
         if (std.meta.eql(next, self.hover)) return;
+        if (next == null) self.area.as(gtk.Widget).setTooltipText(null);
         self.hover = next;
         self.area.as(gtk.Widget).setCursorFromName(if (next != null) "pointer" else "text");
         self.area.as(gtk.Widget).queueDraw();
+    }
+
+    /// A web or mail address that reads as what it opens goes at once.
+    /// Anything else is shown first: a program can write one address on the
+    /// screen and link it to another, or to a file or some program's own kind
+    /// of address.
+    fn followLink(self: *TerminalView, uri: [:0]const u8, col: u16, row: u16) void {
+        if (ordinaryScheme(uri)) {
+            if (self.urlAt(col, row)) |hit| {
+                defer self.allocator.free(hit.uri);
+                if (std.mem.eql(u8, hit.uri, uri)) return self.openUri(uri);
+            }
+        }
+        if (self.pending_link != null) return;
+        self.pending_link = self.allocator.dupeSentinel(u8, uri, 0) catch return;
+        var buf: [700]u8 = undefined;
+        const shown = uri[0..@min(uri.len, 600)];
+        const detail = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (std.unicode.utf8ValidateSlice(shown)) shown else "(an address that is not text)", if (shown.len < uri.len) "\u{2026}" else "" }, 0) catch "";
+        _ = self.area.as(gobject.Object).ref();
+        common.dialogs.choose(self.rootWindow(), common.tr("Open this link?"), detail, &.{ "Cancel", "Open" }, 0, TerminalView, onLinkAnswer, self);
+    }
+
+    fn onLinkAnswer(self: *TerminalView, choice: c_int) void {
+        // Held since the question was put; releasing it may free the view.
+        const area = self.area;
+        defer area.as(gobject.Object).unref();
+        const uri = self.pending_link orelse return;
+        self.pending_link = null;
+        defer self.allocator.free(uri);
+        if (self.dead) return;
+        if (choice == 1) self.openUri(uri);
+        self.grabFocus();
     }
 
     fn openUri(self: *TerminalView, uri: [:0]const u8) void {
@@ -1553,6 +1738,8 @@ pub const TerminalView = struct {
     fn showMenu(self: *TerminalView, x: f64, y: f64) void {
         if (self.menu_link) |l| self.allocator.free(l);
         self.menu_link = self.linkAt(x, y);
+        const cell = self.cellAt(x, y);
+        self.menu_cell = .{ cell.col, cell.row };
         const has_sel = self.term.screens.active.selection != null;
         const tr = common.tr;
         var items: [16]common.contextmenu.Item = undefined;
@@ -1589,7 +1776,7 @@ pub const TerminalView = struct {
             .copy => self.copySelection(),
             .copy_html => self.copySelectionHtml(),
             .paste => self.pasteClipboard(false),
-            .open_link => if (self.menu_link) |l| self.openUri(l),
+            .open_link => if (self.menu_link) |l| self.followLink(l, self.menu_cell[0], self.menu_cell[1]),
             .copy_link => if (self.menu_link) |l| self.area.as(gtk.Widget).getClipboard().setText(l),
             .select_all => self.selectAll(),
             .clear => self.clearScrollback(),

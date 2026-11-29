@@ -22,6 +22,7 @@ extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
 extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
 extern fn execv(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern fn unsetenv(name: [*:0]const u8) c_int;
 const RTLD_DEFAULT: ?*anyopaque = null;
 
 const layer_lib = "libgtk4-layer-shell.so.0";
@@ -50,6 +51,31 @@ pub fn toggleRunning() bool {
     return true;
 }
 
+const old_preload = "DKDE_TERM_OLD_LD_PRELOAD";
+
+/// Once restarted with the library loaded, puts the environment back as it
+/// was: the shells started here must not load it too.
+pub fn restoreEnvironment() void {
+    const before = glib.getenv(old_preload) orelse return;
+    if (std.mem.span(before).len > 0) {
+        _ = setenv("LD_PRELOAD", before, 1);
+    } else _ = unsetenv("LD_PRELOAD");
+    _ = unsetenv(old_preload);
+    _ = unsetenv("DKDE_TERM_DROPDOWN_CHILD");
+}
+
+test "the environment is as before once the drop-down has started" {
+    _ = setenv(old_preload, "other.so", 1);
+    _ = setenv("LD_PRELOAD", "libgtk4-layer-shell.so.0 other.so", 1);
+    _ = setenv("DKDE_TERM_DROPDOWN_CHILD", "1", 1);
+    restoreEnvironment();
+    try std.testing.expectEqualStrings("other.so", std.mem.span(glib.getenv("LD_PRELOAD").?));
+    try std.testing.expect(glib.getenv("DKDE_TERM_DROPDOWN_CHILD") == null);
+    _ = setenv(old_preload, "", 1);
+    restoreEnvironment();
+    try std.testing.expect(glib.getenv("LD_PRELOAD") == null);
+}
+
 /// Starts this program again with gtk4-layer-shell preloaded, unless it
 /// already is (or the library is missing: then the window is ordinary).
 pub fn reexecWithLayerShell(argv: []const [*:0]const u8) void {
@@ -64,6 +90,9 @@ pub fn reexecWithLayerShell(argv: []const [*:0]const u8) void {
     var pre: [1024]u8 = undefined;
     const old = if (glib.getenv("LD_PRELOAD")) |v| std.mem.span(v) else "";
     const value = (if (old.len > 0) std.fmt.bufPrintSentinel(&pre, "{s} {s}", .{ layer_lib, old }, 0) else std.fmt.bufPrintSentinel(&pre, "{s}", .{layer_lib}, 0)) catch return;
+    var kept: [1024]u8 = undefined;
+    const before = std.fmt.bufPrintSentinel(&kept, "{s}", .{old}, 0) catch return;
+    _ = setenv(old_preload, before.ptr, 1);
     _ = setenv("LD_PRELOAD", value.ptr, 1);
     _ = setenv("DKDE_TERM_DROPDOWN_CHILD", "1", 1);
     var exe: [4096]u8 = undefined;

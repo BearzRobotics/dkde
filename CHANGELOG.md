@@ -9,6 +9,15 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: a very long notification stalled the panel and could cover the screen or not appear. Titles and text are now cut to size.
 - **Fixed**: notification icons given as file addresses were often not found.
 
+**Terminal**
+- **Fixed**: typing from an on-screen keyboard or a typing tool arrived garbled, and keys remapped in the keyboard layout (Caps Lock as Escape, for one) were ignored.
+- **Fixed**: any program's output could replace the clipboard unnoticed. Only the terminal in view may now, up to 100 kB, with a notice.
+- **Fixed**: Ctrl+click opened whatever a link really pointed to. Links that are not plain web or mail addresses, or whose text differs, are shown first, and hovering shows the target.
+- **Fixed**: a tiny picture claiming a huge size could freeze or kill the terminal.
+- **Fixed**: after SSH, New Tab and Split could silently do nothing.
+- **Fixed**: dragging a selection while output poured in could read freed memory.
+- **Fixed**: programs in the drop-down terminal inherited the library it preloads for itself.
+
 **Window manager (dkde-compositor)**
 - **Fixed**: the compositor and the panel could talk to each other without end (hundreds of messages a second, more with the Start menu open), because every redraw of a panel window made the compositor re-configure all of them. This could slow the desktop to a standstill.
 - **Fixed**: lowering the number of desktops left windows on the removed ones unreachable.
