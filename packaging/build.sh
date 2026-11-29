@@ -4,7 +4,7 @@
 # package or an image. Works offline: it uses the Zig dependencies in
 # ./zig-pkg, which the release tarball carries.
 #
-#   packaging/build.sh                         # build only
+#   packaging/build.sh                         # build only (into zig-out/stage/)
 #   DESTDIR=/tmp/pkg packaging/build.sh install
 #
 # Settings (environment variables):
@@ -170,7 +170,10 @@ PAM
 
 case "${1:-build}" in
 check) check ;;
-build) build ;;
+# "zig build" always installs what it builds, so building only means installing
+# into a folder of our own: nothing outside the source tree is written, whatever
+# DESTDIR and PREFIX are.
+build) DESTDIR="$src/zig-out/stage"; build; say "built into $DESTDIR (nothing installed)" ;;
 install) build; install_extras ;;
 *) die "usage: $0 [check|build|install]" ;;
 esac

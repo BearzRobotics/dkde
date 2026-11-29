@@ -14,6 +14,7 @@ cd "$root"
 
 version=${1:-$(sed -n 's/.*\.version = "\(.*\)".*/\1/p' build.zig.zon | head -n 1)}
 name="dkde-v$version"
+zig=${ZIG:-zig}
 out="$root/dist"
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -21,18 +22,25 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
     exit 1
 fi
 
-# Fetch the dependencies into zig-pkg/ if they are not there yet.
-if [ ! -d zig-pkg ] || [ -z "$(ls zig-pkg 2>/dev/null)" ]; then
-    echo "fetching the Zig dependencies..."
-    zig build --fetch
-fi
-
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$out"
 
 git archive --format=tar --prefix="$name/" HEAD | tar -x -C "$stage"
-cp -a zig-pkg "$stage/$name/zig-pkg"
+
+# The dependencies are fetched afresh into the staged copy, from the committed
+# manifests only. The checkout's own zig-pkg/ is never copied: it keeps every
+# package ever fetched, and may lack one that a new pin needs. --fetch=all
+# takes the lazy dependencies too, which an offline build cannot get later.
+# src/xcomp is a build of its own; packaging/build.sh gives it the same folder.
+echo "fetching the Zig dependencies..."
+(cd "$stage/$name" && "$zig" build --fetch=all)
+(cd "$stage/$name/src/xcomp" && "$zig" build --fetch=all)
+if [ -d "$stage/$name/src/xcomp/zig-pkg" ]; then
+    cp -a "$stage/$name/src/xcomp/zig-pkg/." "$stage/$name/zig-pkg/"
+fi
+# Only the sources and zig-pkg/ belong in the tarball.
+rm -rf "$stage/$name/src/xcomp/zig-pkg" "$stage/$name/.zig-cache" "$stage/$name/src/xcomp/.zig-cache"
 
 # Reproducible-ish: fixed owner and sorted names.
 tar --owner=0 --group=0 --numeric-owner --sort=name -C "$stage" -c "$name" | gzip -9n > "$out/$name.tar.gz"

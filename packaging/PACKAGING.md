@@ -60,6 +60,9 @@ packaging/build.sh check                         # tool and library check
 DESTDIR=/path/to/stage packaging/build.sh install
 ```
 
+Without `install`, the script only builds: the result goes to `zig-out/stage/`
+inside the source tree and nothing else is written.
+
 `packaging/build.sh` runs `zig build --release=safe -Dcpu=baseline --system zig-pkg`.
 Things worth knowing:
 
