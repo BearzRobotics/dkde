@@ -256,6 +256,10 @@ const Snip = struct {
     /// The captured image becomes a pixbuf for the picker, editor or file.
     fn onCaptured(ctx: ?*anyopaque, result: common.desktop.Error!common.desktop.Image) void {
         const self: *Snip = @ptrCast(@alignCast(ctx.?));
+        if (result) |_| {} else |_| {
+            // A scrolling capture under way gives up its pointer and rows.
+            if (self.scroll) |job| job.abandon();
+        }
         const image = result catch |err| return self.fail(switch (err) {
             error.BadFormat => common.tr("The compositor used a pixel format dkde-snip cannot read."),
             error.OutOfMemory => common.tr("Out of memory"),
@@ -279,7 +283,11 @@ const Snip = struct {
     }
 
     /// A finished capture: crop it if needed, then save, copy and show it.
-    fn captured(self: *Snip, pixbuf: *gdkpixbuf.Pixbuf) void {
+    fn captured(self: *Snip, full: *gdkpixbuf.Pixbuf) void {
+        // X11 gives one picture of all the screens together. Where it is to be
+        // shown to choose from, only the screen it is shown on is kept.
+        const choosing = (self.mode == .gui or self.mode == .region) and self.preset_area == null and self.scroll == null;
+        const pixbuf = if (choosing and glib.getenv("WAYLAND_DISPLAY") == null) firstScreenOnly(full) else full;
         if (self.scroll) |job| return job.onFrame(pixbuf);
         if (self.mode == .gui) {
             self.editor = editor.Editor.show(self.allocator, .{
@@ -344,7 +352,7 @@ const Snip = struct {
         defer now.unref();
         var name_buf: [96]u8 = undefined;
         const name = pure.fileName(&name_buf, now.getYear(), now.getMonth(), now.getDayOfMonth(), now.getHour(), now.getMinute(), now.getSecond());
-        const path = std.fmt.allocPrintSentinel(self.allocator, "{s}/{s}", .{ dir, name }, 0) catch return;
+        const path = freeName(self.allocator, dir, name) orelse return;
         defer self.allocator.free(path);
 
         if (texture.saveToPng(path) == 0) return self.fail(common.tr("Could not save the screenshot."));
@@ -404,7 +412,7 @@ const Snip = struct {
         defer now.unref();
         var name_buf: [96]u8 = undefined;
         const name = pure.fileName(&name_buf, now.getYear(), now.getMonth(), now.getDayOfMonth(), now.getHour(), now.getMinute(), now.getSecond());
-        const path = std.fmt.allocPrintSentinel(self.allocator, "{s}/{s}", .{ dir, name }, 0) catch return self.lingerForClipboard();
+        const path = freeName(self.allocator, dir, name) orelse return self.lingerForClipboard();
         defer self.allocator.free(path);
         if (texture.saveToPng(path) == 0) {
             common.notify.send(common.tr("Screenshot not saved"), common.tr("The file could not be written. The picture is on the clipboard."), "dialog-warning");
@@ -468,7 +476,10 @@ const Wheel = union(enum) {
     fn moveTo(self: Wheel, x: i32, y: i32, out_w: i32, out_h: i32) void {
         switch (self) {
             .wl => |p| {
-                p.motionAbsolute(now(), @intCast(x), @intCast(y), @intCast(out_w), @intCast(out_h));
+                // A virtual pointer's place is taken across all the screens,
+                // while (x, y) is a place in the picture of the first.
+                const at = acrossScreens(x, y, out_w, out_h);
+                p.motionAbsolute(now(), at[0], at[1], at[2], at[3]);
                 p.frame();
             },
             .x11 => |p| p.moveTo(x, y),
@@ -560,6 +571,10 @@ const ScrollJob = struct {
 
     /// The region of a full-screen frame as tightly packed RGBA.
     fn crop(self: *ScrollJob, pixbuf: *gdkpixbuf.Pixbuf) ?[]u8 {
+        // A region given on the command line, or a screen that has changed size
+        // since, may reach outside the picture.
+        if (self.rect.x < 0 or self.rect.y < 0 or self.rect.w < 1 or self.rect.h < 1 or
+            @as(i64, self.rect.x) + self.rect.w > pixbuf.getWidth() or @as(i64, self.rect.y) + self.rect.h > pixbuf.getHeight()) return null;
         const w: usize = @intCast(self.rect.w);
         const h: usize = @intCast(self.rect.h);
         const out = self.snip.allocator.alloc(u8, w * h * 4) catch return null;
@@ -655,12 +670,22 @@ const ScrollJob = struct {
         _ = texture.saveToPng(path);
     }
 
+    /// Ends the job with no picture.
+    fn abandon(self: *ScrollJob) void {
+        const snip = self.snip;
+        self.pointer.release();
+        self.stitched.deinit(snip.allocator);
+        if (self.prev.len > 0) snip.allocator.free(self.prev);
+        snip.scroll = null;
+        snip.allocator.destroy(self);
+    }
+
     /// Builds the picture from the stitched rows and hands it back.
     fn finish(self: *ScrollJob) void {
         const snip = self.snip;
         const a = snip.allocator;
         const w: usize = @intCast(self.rect.w);
-        const rows = @min(self.stitched.items.len / (w * 4), max_rows);
+        const rows = if (w == 0) 0 else @min(self.stitched.items.len / (w * 4), max_rows);
         const pixbuf = gdkpixbuf.Pixbuf.new(.rgb, 1, 8, @intCast(w), @intCast(@max(rows, 1)));
         if (pixbuf) |pb| {
             const dst = pb.getPixels();
@@ -711,7 +736,7 @@ const Picker = struct {
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Picker, &onKey, self, .{});
         self.window.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
-        self.window.fullscreen();
+        editor.fullscreenOnCaptured(self.window);
         self.window.present();
         return self;
     }
@@ -879,6 +904,86 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };
     const status = gio.Application.run(gtk_app.as(gio.Application), 1, @ptrCast(&argv));
     if (status != 0) std.process.exit(@intCast(status));
+}
+
+/// The part of an X11 screen picture that the first monitor shows. Takes the
+/// reference to `full`, and gives one back.
+fn firstScreenOnly(full: *gdkpixbuf.Pixbuf) *gdkpixbuf.Pixbuf {
+    const monitor = editor.capturedMonitor() orelse return full;
+    defer monitor.as(gobject.Object).unref();
+    var box: gdk.Rectangle = undefined;
+    monitor.getGeometry(&box);
+    const scale = monitor.getScaleFactor();
+    const x = std.math.clamp(box.f_x * scale, 0, full.getWidth() - 1);
+    const y = std.math.clamp(box.f_y * scale, 0, full.getHeight() - 1);
+    const w = @min(box.f_width * scale, full.getWidth() - x);
+    const h = @min(box.f_height * scale, full.getHeight() - y);
+    if (w < 1 or h < 1 or (w == full.getWidth() and h == full.getHeight())) return full;
+    const part = full.newSubpixbuf(x, y, w, h);
+    defer part.as(gobject.Object).unref();
+    const copy = part.copy() orelse return full;
+    full.as(gobject.Object).unref();
+    return copy;
+}
+
+/// A place in the first screen's picture as a place among all screens, and
+/// their total size, in the layout's units.
+fn acrossScreens(x: i32, y: i32, out_w: i32, out_h: i32) [4]u32 {
+    const plain = [4]u32{ @intCast(@max(x, 0)), @intCast(@max(y, 0)), @intCast(@max(out_w, 1)), @intCast(@max(out_h, 1)) };
+    const display = gdk.Display.getDefault() orelse return plain;
+    const list = display.getMonitors();
+    var first: gdk.Rectangle = undefined;
+    var left: i32 = std.math.maxInt(i32);
+    var top: i32 = std.math.maxInt(i32);
+    var right: i32 = std.math.minInt(i32);
+    var bottom: i32 = std.math.minInt(i32);
+    var i: c_uint = 0;
+    while (list.getItem(i)) |item| : (i += 1) {
+        const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+        defer monitor.as(gobject.Object).unref();
+        var box: gdk.Rectangle = undefined;
+        monitor.getGeometry(&box);
+        if (i == 0) first = box;
+        left = @min(left, box.f_x);
+        top = @min(top, box.f_y);
+        right = @max(right, box.f_x + box.f_width);
+        bottom = @max(bottom, box.f_y + box.f_height);
+    }
+    if (i < 2) return plain;
+    const px = first.f_x - left + @divTrunc(x * first.f_width, @max(out_w, 1));
+    const py = first.f_y - top + @divTrunc(y * first.f_height, @max(out_h, 1));
+    return .{ @intCast(@max(px, 0)), @intCast(@max(py, 0)), @intCast(@max(right - left, 1)), @intCast(@max(bottom - top, 1)) };
+}
+
+/// `dir`/`name`, or with a number before the ".png" when that is taken: two
+/// screenshots in one second must both be kept.
+fn freeName(allocator: std.mem.Allocator, dir: []const u8, name: []const u8) ?[:0]u8 {
+    const stem = if (std.mem.endsWith(u8, name, ".png")) name[0 .. name.len - 4] else name;
+    var n: u32 = 1;
+    while (n < 1000) : (n += 1) {
+        const path = (if (n == 1)
+            std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir, name }, 0)
+        else
+            std.fmt.allocPrintSentinel(allocator, "{s}/{s} ({d}).png", .{ dir, stem, n }, 0)) catch return null;
+        if (glib.fileTest(path, .{ .exists = true }) == 0) return path;
+        allocator.free(path);
+    }
+    return null;
+}
+
+test "a second screenshot of one second gets its own name" {
+    const a = std.testing.allocator;
+    const dir = glib.Dir.makeTmp("dkde-snip-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(dir);
+    const first = freeName(a, std.mem.span(dir), "shot.png").?;
+    defer a.free(first);
+    try std.testing.expect(std.mem.endsWith(u8, first, "/shot.png"));
+    _ = glib.fileSetContents(first, "x", 1, null);
+    const second = freeName(a, std.mem.span(dir), "shot.png").?;
+    defer a.free(second);
+    try std.testing.expect(std.mem.endsWith(u8, second, "/shot (2).png"));
+    _ = glib.remove(first);
+    _ = glib.remove(dir);
 }
 
 test {

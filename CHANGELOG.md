@@ -5,6 +5,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Panel**
+- **Fixed**: bad tray registrations left stuck icons, and animated icons reloaded everything many times a second.
+- **Fixed**: calendar reminders could be missed after a restart or sent twice after the clock went back; long titles were replaced by "Calendar event".
+- **Fixed**: a second screenshot in the same second replaced the first, bad scroll regions could crash, and pixelated text is now harder to read back (bigger blocks).
 - **Fixed**: a menu or calendar left open while the panel rebuilt could be used after it was gone.
 - **Fixed**: notifications lost text after a "<", showed numbered characters raw, and urgent ones from other programs vanished after a few seconds.
 - **Fixed**: very large numbers in panel.toml or from the backlight crashed the panel or the idle program.

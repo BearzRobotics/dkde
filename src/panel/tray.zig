@@ -18,6 +18,9 @@ const gtk = @import("gtk4");
 
 const common = @import("common");
 
+/// More icons than a bar could show.
+const most_items = 64;
+
 const watcher_name = "org.kde.StatusNotifierWatcher";
 const watcher_path = "/StatusNotifierWatcher";
 const item_interface = "org.kde.StatusNotifierItem";
@@ -43,6 +46,8 @@ extern fn g_variant_lookup_value(dict: *glib.Variant, key: [*:0]const u8, expect
 const Status = enum { passive, active, attention };
 
 const Item = struct {
+    /// It said something changed and has not been read since.
+    stale: bool = false,
     key: u64,
     service: [:0]u8,
     path: [:0]u8,
@@ -56,6 +61,7 @@ const Item = struct {
 };
 
 pub const Tray = struct {
+    refetch_source: c_uint = 0,
     allocator: std.mem.Allocator,
     owner_id: c_uint = 0,
     connection: ?*gio.DBusConnection = null,
@@ -77,6 +83,7 @@ pub const Tray = struct {
 
     pub fn destroy(self: *Tray) void {
         if (self.owner_id != 0) gio.busUnownName(self.owner_id);
+        if (self.refetch_source != 0) _ = glib.Source.remove(self.refetch_source);
         for (self.items.items) |item| self.freeItem(item);
         self.items.deinit(self.allocator);
         self.boxes.deinit(self.allocator);
@@ -209,6 +216,14 @@ pub const Tray = struct {
             path = service[slash..];
         }
         if (bus.len == 0) return;
+        // Anything on the session bus can register. A name or path that is none
+        // would make an icon that never loads and never goes.
+        if (self.items.items.len >= most_items) return;
+        var bus_buf: [256]u8 = undefined;
+        var path_buf: [256]u8 = undefined;
+        const bus_z = std.fmt.bufPrintSentinel(&bus_buf, "{s}", .{bus}, 0) catch return;
+        const path_z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return;
+        if (gio.dbusIsName(bus_z) == 0 or glib.Variant.isObjectPath(path_z) == 0) return;
         for (self.items.items) |item| {
             if (std.mem.eql(u8, item.service, bus) and std.mem.eql(u8, item.path, path)) return;
         }
@@ -298,9 +313,23 @@ pub const Tray = struct {
         // The sender of a signal is the unique name; items are keyed by the
         // name they registered, so match on the path and refresh them all.
         _ = sender;
+        // An animated icon sends these many times a second: they are gathered
+        // and the items read once.
         for (self.items.items) |item| {
-            if (std.mem.eql(u8, item.path, std.mem.span(path))) self.fetch(item);
+            if (std.mem.eql(u8, item.path, std.mem.span(path))) item.stale = true;
         }
+        if (self.refetch_source == 0) self.refetch_source = glib.timeoutAdd(150, onRefetch, self);
+    }
+
+    fn onRefetch(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Tray = @ptrCast(@alignCast(data.?));
+        self.refetch_source = 0;
+        for (self.items.items) |item| {
+            if (!item.stale) continue;
+            item.stale = false;
+            self.fetch(item);
+        }
+        return 0;
     }
 
     // ---- properties -----------------------------------------------------------------------

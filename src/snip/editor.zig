@@ -71,6 +71,21 @@ const tool_list = [_]ToolInfo{
 
 const Action = enum { undo, redo, scroll, save, copy, close };
 
+/// The first screen: the one a capture of "the screen" is of.
+pub fn capturedMonitor() ?*gdk.Monitor {
+    const display = gdk.Display.getDefault() orelse return null;
+    const item = display.getMonitors().getItem(0) orelse return null;
+    return @ptrCast(@alignCast(item));
+}
+
+/// Fullscreen on that screen: left to the compositor, the picture could open on
+/// another one, stretched to its shape.
+pub fn fullscreenOnCaptured(window: *gtk.Window) void {
+    const monitor = capturedMonitor() orelse return window.fullscreen();
+    defer monitor.as(gobject.Object).unref();
+    window.fullscreenOnMonitor(monitor);
+}
+
 pub const Editor = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
@@ -171,7 +186,7 @@ pub const Editor = struct {
         self.window.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
         self.sel = area;
-        self.window.fullscreen();
+        fullscreenOnCaptured(self.window);
         self.window.present();
         // The toolbar needs the window's size, which it has once it is shown.
         if (area != null) _ = glib.idleAdd(onShownIdle, self);

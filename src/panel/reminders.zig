@@ -42,7 +42,7 @@ pub const Reminders = struct {
         var accounts = try feeds.loadAccounts(allocator, &shared);
         errdefer accounts.deinit();
         const list = try feeds.loadAll(allocator, &config, accounts.items, null);
-        self.* = .{ .allocator = allocator, .config = config, .shared = shared, .accounts = accounts, .list = list, .checked = nowMinutes().minute };
+        self.* = .{ .allocator = allocator, .config = config, .shared = shared, .accounts = accounts, .list = list, .checked = startFrom(readChecked(allocator), nowMinutes().minute) };
         self.config.watch(Reminders, onFileChanged, self) catch |err|
             log.warn("calendar not watched: {s}", .{@errorName(err)});
         // An account switched on or off in Settings changes the reminders too.
@@ -86,6 +86,9 @@ pub const Reminders = struct {
     /// The calendar app changed its file, or an online calendar was updated (the
     /// file has reloaded already).
     fn onFileChanged(self: *Reminders) void {
+        // What is due now is sent from the old list; an event added with a time
+        // already past does not then ring.
+        self.fireDue();
         const fresh = feeds.loadAll(self.allocator, &self.config, self.accounts.items, null) catch |err| {
             log.warn("cannot read the events: {s}", .{@errorName(err)});
             return;
@@ -117,17 +120,54 @@ pub const Reminders = struct {
 
     fn fireDue(self: *Reminders) void {
         const now = nowMinutes().minute;
+        // The clock going back (summer time, travel) does not send things again.
+        if (now <= self.checked) return;
         const from = @max(self.checked, now - grace_minutes);
         const fires = events.firesBetween(self.allocator, self.list.items, from, now) catch return;
         defer self.allocator.free(fires);
         const twelve = self.config.getBool("view", "twelve-hour", true);
         for (fires) |f| send(&self.list.items[f.event], f.start, now, twelve);
         self.checked = now;
+        self.writeChecked();
+    }
+
+    /// Where to carry on from: where the last run got to, so that what came due
+    /// while the panel was not running is still told (`fireDue` limits how far
+    /// back). A mark more than a day ahead is a clock that was wrong.
+    fn startFrom(saved: ?i64, now: i64) i64 {
+        const last = saved orelse return now;
+        return if (last > now + 1440) now else last;
+    }
+
+    fn readChecked(allocator: std.mem.Allocator) ?i64 {
+        const path = common.paths.userStateFile(allocator, "reminders-checked") catch return null;
+        defer allocator.free(path);
+        const text = (common.fsio.readFile(allocator, path, 64) catch return null) orelse return null;
+        defer allocator.free(text);
+        return std.fmt.parseInt(i64, std.mem.trim(u8, text, " \n"), 10) catch null;
+    }
+
+    fn writeChecked(self: *Reminders) void {
+        const path = common.paths.userStateFile(self.allocator, "reminders-checked") catch return;
+        defer self.allocator.free(path);
+        if (std.fs.path.dirname(path)) |dir| common.fsio.makePath(dir) catch {};
+        var buf: [32]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, "{d}\n", .{self.checked}) catch return;
+        common.fsio.writeFileAtomic(path, text) catch {};
+    }
+
+    /// `text` as it fits in `buf`, cut between characters.
+    fn fitted(buf: []u8, text: []const u8) [:0]const u8 {
+        var end = @min(text.len, buf.len - 1);
+        while (end > 0 and end < text.len and text[end] & 0xc0 == 0x80) end -= 1;
+        @memcpy(buf[0..end], text[0..end]);
+        buf[end] = 0;
+        return buf[0..end :0];
     }
 
     fn send(ev: *const events.Event, start: events.Date, now_minute: i64, twelve: bool) void {
         var title_buf: [256]u8 = undefined;
-        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{if (ev.title.len > 0) ev.title else "Calendar event"}, 0) catch "Calendar event";
+        const title = fitted(&title_buf, if (ev.title.len > 0) ev.title else "Calendar event");
 
         var when_buf: [64]u8 = undefined;
         var tb: [8]u8 = undefined;
@@ -145,10 +185,18 @@ pub const Reminders = struct {
             std.fmt.bufPrint(&when_buf, "{s} at {s}", .{ when, events.formatClock(&tb, ev.start, twelve) }) catch "";
 
         var body_buf: [512]u8 = undefined;
-        const body = if (ev.location.len > 0)
-            std.fmt.bufPrintSentinel(&body_buf, "{s}\n{s}", .{ when_text, ev.location }, 0) catch ""
-        else
-            std.fmt.bufPrintSentinel(&body_buf, "{s}", .{when_text}, 0) catch "";
+        var long_buf: [1024]u8 = undefined;
+        const long = std.fmt.bufPrint(&long_buf, "{s}{s}{s}", .{ when_text, if (ev.location.len > 0) "\n" else "", ev.location[0..@min(ev.location.len, 900)] }) catch when_text;
+        const body = fitted(&body_buf, long);
         common.notify.send(title, body, "x-office-calendar");
     }
 };
+
+test "reminders carry on from where they were, and long text is cut whole" {
+    try std.testing.expectEqual(@as(i64, 100), Reminders.startFrom(null, 100));
+    try std.testing.expectEqual(@as(i64, 40), Reminders.startFrom(40, 100));
+    try std.testing.expectEqual(@as(i64, 130), Reminders.startFrom(130, 100));
+    try std.testing.expectEqual(@as(i64, 100), Reminders.startFrom(100_000, 100));
+    var buf: [5]u8 = undefined;
+    try std.testing.expectEqualStrings("abc", Reminders.fitted(&buf, "abc\u{e9}f"));
+}

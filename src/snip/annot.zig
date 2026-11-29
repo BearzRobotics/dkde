@@ -26,12 +26,18 @@ pub fn clampRect(r: RectF, bw: f64, bh: f64) RectF {
 }
 
 pub fn toRectI(r: RectF) RectI {
-    return .{
-        .x = @intFromFloat(@round(r.x)),
-        .y = @intFromFloat(@round(r.y)),
-        .w = @intFromFloat(@round(r.w)),
-        .h = @intFromFloat(@round(r.h)),
-    };
+    // The edges are rounded, not the size: rounding place and size apart could
+    // reach a pixel past the picture.
+    const x: i32 = @intFromFloat(@round(r.x));
+    const y: i32 = @intFromFloat(@round(r.y));
+    const right: i32 = @intFromFloat(@round(r.x + r.w));
+    const bottom: i32 = @intFromFloat(@round(r.y + r.h));
+    return .{ .x = x, .y = y, .w = right - x, .h = bottom - y };
+}
+
+test "a rounded selection stays inside the picture" {
+    const r = toRectI(clampRect(.{ .x = 0.5, .y = 0.5, .w = 99.5, .h = 99.5 }, 100, 100));
+    try std.testing.expect(r.x + r.w <= 100 and r.y + r.h <= 100);
 }
 
 // ---- the selection -------------------------------------------------------------------
@@ -212,7 +218,8 @@ pub fn arrowWings(a: Point, b: Point, width: f64) [2]Point {
 
 /// The block size of a pixelated box for a thickness.
 pub fn pixelBlock(width: f64) i32 {
-    return @intFromFloat(std.math.clamp(@round(width * 2 + 4), 4, 60));
+    // Never small: pixelated text in small blocks can often be read again.
+    return @intFromFloat(std.math.clamp(@round(width * 2 + 12), 16, 60));
 }
 
 /// Replaces `rect` of a picture with blocks of their average colour: the
@@ -401,7 +408,7 @@ test "pixelate is safe on boxes outside or partly outside the picture" {
 }
 
 test "block size follows thickness" {
-    try testing.expectEqual(@as(i32, 10), pixelBlock(3));
-    try testing.expectEqual(@as(i32, 6), pixelBlock(1));
+    try testing.expectEqual(@as(i32, 18), pixelBlock(3));
+    try testing.expectEqual(@as(i32, 16), pixelBlock(1));
     try testing.expectEqual(@as(i32, 60), pixelBlock(40));
 }
