@@ -89,11 +89,25 @@ pub const add_rule_script =
 ;
 
 /// Replaces a profile file with new text from standard input, only if it parses, and reloads it ($1 = file name).
+/// Nothing but profiles goes in /etc/apparmor.d: AppArmor loads whatever is there, so a copy of the old
+/// profile beside it could be loaded after the new one and undo the change. The first original is kept
+/// under /var/lib/dkde, and copies that earlier versions left beside the profile are moved there. When
+/// the old profile cannot be kept nothing changes, and when the new one does not load the old one is back.
 pub const save_profile_script =
-    \\f="/etc/apparmor.d/$1"; t="$f.dkde-new";
-    \\[ -f "$f" ] && [ ! -f "$f.dkde-backup" ] && cp "$f" "$f.dkde-backup"
-    \\cat > "$t" && apparmor_parser -Q -T "$t" || { rm -f "$t"; echo "The profile does not parse; nothing was changed." >&2; exit 1; }
-    \\mv "$t" "$f" && apparmor_parser -r "$f"
+    \\f="/etc/apparmor.d/$1"; keep=/var/lib/dkde/backups/apparmor
+    \\[ -f "$f" ] || { echo "no profile file $f" >&2; exit 1; }
+    \\mkdir -p "$keep" && chmod 700 "$keep" || { echo "Nothing was changed: no folder for the backup." >&2; exit 1; }
+    \\if [ -f "$f.dkde-backup" ]; then mv "$f.dkde-backup" "$keep/$1" || exit 1; fi
+    \\rm -f "$f.dkde-new"
+    \\[ -f "$keep/$1" ] || cp -p "$f" "$keep/$1" || { echo "Nothing was changed: the old profile could not be kept." >&2; exit 1; }
+    \\work=$(mktemp -d) || exit 1
+    \\trap 'rm -rf "$work"' EXIT
+    \\cat > "$work/new" && cp -p "$f" "$work/old" || exit 1
+    \\apparmor_parser -Q -T "$work/new" || { echo "The profile does not parse; nothing was changed." >&2; exit 1; }
+    \\if cp "$work/new" "$f" && apparmor_parser -r "$f"; then exit 0; fi
+    \\cp "$work/old" "$f" && apparmor_parser -r "$f"
+    \\echo "The new profile could not be loaded; the old one was put back." >&2
+    \\exit 1
 ;
 
 /// Creates a new profile stub for a program ($1), in complain mode, with aa-autodep.
@@ -232,4 +246,77 @@ test "SELinux module names, ports and modules" {
     try std.testing.expect(mods[2].disabled and !mods[0].disabled);
     const full = try parseModules(a, "100 abrt pp\n400 mine cil\n");
     try std.testing.expectEqualStrings("mine", full[1].name);
+}
+
+/// Runs `script` with its system folders moved into `root`, a stand-in apparmor_parser on PATH.
+fn runProfileScript(root: []const u8, new_text: []const u8) !u8 {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    const etc = try std.fmt.allocPrint(gpa, "{s}/etc", .{root});
+    defer gpa.free(etc);
+    const state = try std.fmt.allocPrint(gpa, "{s}/state", .{root});
+    defer gpa.free(state);
+    const a = try std.mem.replaceOwned(u8, gpa, save_profile_script, "/etc/apparmor.d", etc);
+    defer gpa.free(a);
+    const script = try std.mem.replaceOwned(u8, gpa, a, "/var/lib/dkde", state);
+    defer gpa.free(script);
+    const line = try std.fmt.allocPrint(gpa, "printf '%s' '{s}' | PATH={s}/bin:/usr/bin:/bin sh -c \"$1\" sh usr.bin.thing", .{ new_text, root });
+    defer gpa.free(line);
+    const result = try std.process.run(gpa, io, .{ .argv = &.{ "/bin/sh", "-c", line, "sh", script } });
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    return result.term.exited;
+}
+
+test "saving a profile leaves only profiles where AppArmor looks" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "etc");
+    try tmp.dir.createDirPath(io, "bin");
+    // It refuses text with BAD in it, and fails to load text with NOLOAD in it.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/apparmor_parser", .data =
+        \\#!/bin/sh
+        \\for last; do :; done
+        \\if [ "$1" = -Q ]; then ! grep -q BAD "$last"; else ! grep -q NOLOAD "$last"; fi
+        \\
+    , .flags = .{ .permissions = .executable_file } });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "etc/usr.bin.thing", .data = "original" });
+    // What an earlier version left behind.
+    try tmp.dir.writeFile(io, .{ .sub_path = "etc/usr.bin.thing.dkde-backup", .data = "the very first" });
+
+    const Check = struct {
+        fn is(dir: std.Io.Dir, path: []const u8, want: []const u8) !void {
+            var buf: [64]u8 = undefined;
+            try std.testing.expectEqualStrings(want, try dir.readFile(std.testing.io, path, &buf));
+        }
+        fn onlyTheProfile(dir: std.Io.Dir) !void {
+            var etc = try dir.openDir(std.testing.io, "etc", .{ .iterate = true });
+            defer etc.close(std.testing.io);
+            var it = etc.iterate();
+            var n: usize = 0;
+            while (try it.next(std.testing.io)) |e| : (n += 1) try std.testing.expectEqualStrings("usr.bin.thing", e.name);
+            try std.testing.expectEqual(@as(usize, 1), n);
+        }
+    };
+
+    try std.testing.expectEqual(@as(u8, 0), try runProfileScript(root, "tighter"));
+    try Check.is(tmp.dir, "etc/usr.bin.thing", "tighter");
+    try Check.is(tmp.dir, "state/backups/apparmor/usr.bin.thing", "the very first");
+    try Check.onlyTheProfile(tmp.dir);
+
+    // Text that does not parse, and text that does not load: the profile stays.
+    try std.testing.expectEqual(@as(u8, 1), try runProfileScript(root, "BAD"));
+    try Check.is(tmp.dir, "etc/usr.bin.thing", "tighter");
+    try std.testing.expectEqual(@as(u8, 1), try runProfileScript(root, "NOLOAD"));
+    try Check.is(tmp.dir, "etc/usr.bin.thing", "tighter");
+    try Check.onlyTheProfile(tmp.dir);
+
+    // No place for the backup: nothing changes.
+    try tmp.dir.deleteTree(io, "state");
+    try tmp.dir.writeFile(io, .{ .sub_path = "state", .data = "a file in the way" });
+    try std.testing.expectEqual(@as(u8, 1), try runProfileScript(root, "other"));
+    try Check.is(tmp.dir, "etc/usr.bin.thing", "tighter");
 }

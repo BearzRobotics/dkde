@@ -838,6 +838,8 @@ pub const Page = struct {
                 defer glib.free(contents);
                 return self.editDialog(contents[0..length]);
             }
+            // A new override only where there is none: one that cannot be read is not empty.
+            if (glib.fileTest(path, .{ .exists = true }) != 0) return common.dialogs.showError(self.window, t("The service's file could not be read"), null);
             return self.editDialog(unitedit.template);
         }
         common.elevate.runCapture(self.window, "Read a service's override", &.{ "sh", "-c", unitedit.read_system_script, "sh", name }, Page, onOverrideRead, self);
@@ -868,6 +870,7 @@ pub const Page = struct {
     const EditDialog = struct { page: *Page, window: *gtk.Window, view: *gtk.TextView };
 
     fn editDialog(self: *Page, body: []const u8) void {
+        if (unitedit.editRefusal(body)) |why| return common.dialogs.showError(self.window, t("This file cannot be edited here"), why);
         const d = std.heap.c_allocator.create(EditDialog) catch return;
         const win = gtk.Window.new();
         var tb: [300]u8 = undefined;
@@ -880,7 +883,7 @@ pub const Page = struct {
         const box = gtk.Box.new(.vertical, 8);
         inline for (.{ "setMarginStart", "setMarginEnd", "setMarginTop", "setMarginBottom" }) |m| @field(gtk.Widget, m)(box.as(gtk.Widget), 12);
         const intro = gtk.Label.new(if (self.edit_kind == .dinit)
-            t("The service's definition file. A copy of the original is kept once (.dkde-backup). Restart the service for changes to take effect.")
+            t("The service's definition file. For a system service, the first original is kept in /var/lib/dkde/backups. Restart the service for changes to take effect.")
         else
             t("An override changes this unit without touching the package's file. Saving reloads systemd; an empty override is removed. Restart the unit for changes to take effect."));
         intro.setWrap(1);

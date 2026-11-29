@@ -680,7 +680,8 @@ pub const Page = struct {
     fn onProfileRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome == .failed) return self.fail("The profile's file could not be read (profiles that are built into the kernel or named differently have no file).");
         if (outcome != .ok) return;
-        self.textDialog(t("Edit profile"), t("The profile as it is in /etc/apparmor.d. Saving checks that it parses, keeps a copy of the old file once, and loads it."), out, true, t("Save and load"), saveProfile);
+        if (@import("unitedit.zig").editRefusal(out)) |why| return self.fail(why);
+        self.textDialog(t("Edit profile"), t("The profile as it is in /etc/apparmor.d. Saving checks that it parses, keeps the first original in /var/lib/dkde/backups, and loads it."), out, true, t("Save and load"), saveProfile);
     }
 
     fn saveProfile(self: *Page, text: []const u8) void {

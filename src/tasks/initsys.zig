@@ -188,6 +188,8 @@ pub fn eachDinitFile(gpa: std.mem.Allocator, user: bool, ctx: anytype, comptime 
             if (info.getFileType() != .regular) continue;
             const name = std.mem.span(info.getName());
             if (name.len == 0 or name[0] == '.' or name[name.len - 1] == '~') continue;
+            // Copies that earlier versions of dkde kept beside the service.
+            if (std.mem.endsWith(u8, name, ".dkde-backup")) continue;
             if (seen.contains(name)) continue;
             const owned = gpa.dupe(u8, name) catch continue;
             seen.put(gpa, owned, {}) catch {

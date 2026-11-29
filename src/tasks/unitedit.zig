@@ -47,8 +47,22 @@ pub fn hasContent(text: []const u8) bool {
     return false;
 }
 
-/// Reads the system override of unit $1 (nothing, not an error, when there is none).
-pub const read_system_script = "cat \"/etc/systemd/system/$1.d/override.conf\" 2>/dev/null; true";
+/// Reads the system override of unit $1: nothing when there is none, and a failure (never nothing)
+/// when there is one that cannot be read.
+pub const read_system_script = "f=\"/etc/systemd/system/$1.d/override.conf\"; if [ -e \"$f\" ]; then cat \"$f\"; fi";
+
+/// What a command run as root can hand back; a longer file arrives without its beginning.
+pub const read_limit = 1024 * 1024;
+
+/// Why `body` must not be put in an editor, or null. A text box refuses what is
+/// not UTF-8 and cuts at a zero byte, showing nothing or part of the file, and
+/// Save would then write that over it: an empty override is even removed.
+pub fn editRefusal(body: []const u8) ?[:0]const u8 {
+    if (body.len >= read_limit) return "The file is too large to edit here: only its end could be read.";
+    if (std.mem.indexOfScalar(u8, body, 0) != null) return "The file holds zero bytes, so it cannot be edited as text here.";
+    if (!std.unicode.utf8ValidateSlice(body)) return "The file is not UTF-8 text (an older encoding, perhaps), so it cannot be edited here without damaging it.";
+    return null;
+}
 
 /// Writes the new override from standard input, or removes it when it says nothing, then reloads systemd ($1 = unit).
 pub const write_system_script =
@@ -58,9 +72,16 @@ pub const write_system_script =
     \\systemctl daemon-reload
 ;
 
-/// Writes dinit's service file from standard input ($1 = the file).
+/// Writes dinit's service file from standard input ($1 = the file). The first original is kept under
+/// /var/lib/dkde, not beside it, where it would be read as a service of its own; without a copy nothing
+/// is changed.
 pub const write_dinit_script =
-    \\f="$1"; [ -f "$f" ] && [ ! -f "$f.dkde-backup" ] && cp "$f" "$f.dkde-backup"
+    \\f="$1"; keep=/var/lib/dkde/backups/dinit; name=$(basename "$f")
+    \\if [ -f "$f" ]; then
+    \\    mkdir -p "$keep" && chmod 700 "$keep" || exit 1
+    \\    if [ -f "$f.dkde-backup" ]; then mv "$f.dkde-backup" "$keep/$name" || exit 1; fi
+    \\    [ -f "$keep/$name" ] || cp -p "$f" "$keep/$name" || { echo "Nothing was changed: the old file could not be kept." >&2; exit 1; }
+    \\fi
     \\cat > "$f"
 ;
 
@@ -74,4 +95,15 @@ test "an override with only comments says nothing" {
     try std.testing.expect(!hasContent(template));
     try std.testing.expect(hasContent("[Service]\nRestart=always\n"));
     try std.testing.expect(!hasContent("  \n# x\n"));
+}
+
+test "what a text box would damage is not offered for editing" {
+    try std.testing.expect(editRefusal("type = process\ncommand = /bin/x # café\n") == null);
+    try std.testing.expect(editRefusal("") == null);
+    try std.testing.expect(editRefusal("# caf\xe9\n") != null);
+    try std.testing.expect(editRefusal("a\x00b") != null);
+    const long = try std.testing.allocator.alloc(u8, read_limit);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'a');
+    try std.testing.expect(editRefusal(long) != null);
 }
