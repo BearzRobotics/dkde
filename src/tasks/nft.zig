@@ -17,6 +17,9 @@ pub const Row = struct {
     text: []const u8,
     /// Rules: the handle `nft delete rule` needs. Chains: 0.
     handle: u64 = 0,
+    /// iptables rules: the words of the rule after its chain, as `iptables -S`
+    /// printed them; what `-D CHAIN` takes to remove this rule and no other.
+    spec: []const []const u8 = &.{},
     /// Base chains: "accept" or "drop"; empty for regular chains.
     policy: []const u8 = "",
     /// Owned by firewalld (its own table): changes here would be undone.

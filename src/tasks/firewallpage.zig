@@ -85,6 +85,8 @@ pub const Page = struct {
     in_drop: *gtk.DropDown,
     out_drop: *gtk.DropDown,
     data: std.heap.ArenaAllocator,
+    /// A rule is being removed, or was and the list is not read again yet.
+    removing: bool = false,
     ufw: firewall.UfwStatus = .{},
     zone: firewall.Zone = .{},
     /// firewalld: every zone, the one shown, and the service names it knows (for the add dialog).
@@ -323,6 +325,7 @@ pub const Page = struct {
         const sep = std.mem.indexOf(u8, out, "\n====\n") orelse out.len;
         const verbose = out[0..sep];
         const numbered = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
+        self.removing = false;
         _ = self.data.reset(.retain_capacity);
         self.ufw = firewall.parseUfw(self.data.allocator(), numbered, verbose) catch {
             self.status.setText(t("ufw gave output this page cannot read."));
@@ -443,6 +446,7 @@ pub const Page = struct {
         const sep = std.mem.indexOf(u8, out, "\n====\n") orelse out.len;
         const data = out[0..sep];
         const raw = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
+        self.removing = false;
         _ = self.data.reset(.retain_capacity);
         const a = self.data.allocator();
         self.rows = (if (self.backend == .nft) nft.parse(a, data) else iptables.parse(a, data)) catch {
@@ -574,7 +578,7 @@ pub const Page = struct {
     fn onSelection(owner: *anyopaque) void {
         const self = page(owner);
         const row = self.list.selectedRow();
-        self.remove_button.as(gtk.Widget).setSensitive(@intFromBool(row != null));
+        self.remove_button.as(gtk.Widget).setSensitive(@intFromBool(row != null and !self.removing));
         const r = row orelse {
             self.policy_accept.as(gtk.Widget).setSensitive(0);
             self.policy_drop.as(gtk.Widget).setSensitive(0);
@@ -584,7 +588,7 @@ pub const Page = struct {
         if (self.netfilter() and r < self.rows.len) {
             const nr = self.rows[r];
             const can_edit = !nr.managed;
-            self.remove_button.as(gtk.Widget).setSensitive(@intFromBool(nr.kind == .rule and can_edit));
+            self.remove_button.as(gtk.Widget).setSensitive(@intFromBool(nr.kind == .rule and can_edit and !self.removing));
             const base_chain = nr.kind == .chain and nr.policy.len > 0 and can_edit;
             self.policy_accept.as(gtk.Widget).setSensitive(@intFromBool(base_chain));
             self.policy_drop.as(gtk.Widget).setSensitive(@intFromBool(base_chain));
@@ -640,13 +644,57 @@ pub const Page = struct {
         common.elevate.run(self.window, "Change what the firewall does with traffic no rule covers", &.{ "ufw", "default", names[index], direction }, "", Page, onChanged, self);
     }
 
+    /// A removal that has been asked about: its command, as listed when Remove
+    /// was pressed. A reload while the question is open changes nothing in it.
+    const Removal = struct {
+        page: *Page,
+        arena: std.heap.ArenaAllocator,
+        argv: []const []const u8,
+
+        fn answered(r: *Removal, button: c_int) void {
+            const self = r.page;
+            defer {
+                var arena = r.arena;
+                arena.deinit();
+            }
+            if (button != 1 or self.removing) return;
+            self.removing = true;
+            self.remove_button.as(gtk.Widget).setSensitive(0);
+            common.elevate.run(self.window, "Remove a firewall rule", r.argv, "", Page, onRemoved, self);
+        }
+    };
+
+    fn askToRemove(self: *Page, rule: []const u8, argv: []const []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(heap);
+        const a = arena.allocator();
+        const r = a.create(Removal) catch return arena.deinit();
+        const owned = a.alloc([]const u8, argv.len) catch return arena.deinit();
+        for (argv, 0..) |arg, i| owned[i] = a.dupe(u8, arg) catch return arena.deinit();
+        const detail = std.fmt.allocPrintSentinel(a, "{s}", .{rule}, 0) catch return arena.deinit();
+        r.* = .{ .page = self, .arena = arena, .argv = owned };
+        common.dialogs.choose(self.window, t("Remove this rule?"), detail, &.{ t("Cancel"), t("Remove") }, 0, Removal, Removal.answered, r);
+    }
+
+    fn onRemoved(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (outcome == .ok) return self.load(); // Remove stays off until it has been read
+        self.removing = false;
+        onSelection(self);
+        if (outcome == .failed) {
+            self.fail(message);
+            self.load();
+        }
+    }
+
     fn onRemove(_: *gtk.Button, self: *Page) callconv(.c) void {
+        if (self.removing) return;
         const row = self.list.selectedRow() orelse return;
         if (self.netfilter()) return self.removeNetfilter(row);
         if (self.backend == .ufw) {
+            if (row >= self.ufw.rules.len) return;
+            const rule = self.ufw.rules[row];
             var buf: [16]u8 = undefined;
-            const n = std.fmt.bufPrint(&buf, "{d}", .{self.ufw.rules[row].number}) catch return;
-            common.elevate.run(self.window, "Remove a firewall rule", &.{ "ufw", "--force", "delete", n }, "", Page, onChanged, self);
+            const n = std.fmt.bufPrint(&buf, "{d}", .{rule.number}) catch return;
+            self.askToRemove(rule.line, &.{ "sh", "-c", firewall.ufw_delete_script, "sh", n, rule.line });
         } else {
             const it = self.zone.items[row];
             var arg: [400]u8 = undefined;
@@ -696,11 +744,11 @@ pub const Page = struct {
         if (self.backend == .nft) {
             var argv: [8][]const u8 = undefined;
             const n = nft.deleteArgs(a, r, &argv) catch return self.fail("This is not a rule that can be removed.");
-            self.runArgs("Remove a firewall rule", argv[0..n]);
+            self.askToRemove(r.text, argv[0..n]);
         } else {
-            var argv: [5][]const u8 = undefined;
-            const n = iptables.deleteArgs(a, r, &argv) catch return self.fail("This is not a rule that can be removed.");
-            self.runArgs("Remove a firewall rule", argv[0..n]);
+            var argv: [iptables.max_delete_args][]const u8 = undefined;
+            const n = iptables.deleteArgs(r, &argv) catch return self.fail("This is not a rule that can be removed.");
+            self.askToRemove(r.text, argv[0..n]);
         }
     }
 
@@ -747,6 +795,9 @@ pub const Page = struct {
         const a = self.data.allocator();
         // Ranges are written with a dash by nft and with a colon by iptables.
         const port = a.dupe(u8, port_in) catch return;
+        // `from` lives in the dialog's text box, which is destroyed (and its text
+        // wiped) before the command is made up: it is copied, like the port.
+        const source = a.dupe(u8, from) catch return;
         for (port) |*ch| {
             if (self.backend == .nft and ch.* == ':') ch.* = '-';
             if (self.backend == .iptables and ch.* == '-') ch.* = ':';
@@ -754,12 +805,12 @@ pub const Page = struct {
         const message: ?[]const u8 = blk: {
             if (self.backend == .nft) {
                 var argv: [24][]const u8 = undefined;
-                const n = nft.addRuleArgs(a, .{ .family = chain.family, .table = chain.table, .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = from }, &argv) catch |err| break :blk specMessage(err);
+                const n = nft.addRuleArgs(a, .{ .family = chain.family, .table = chain.table, .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
                 d.window.destroy();
                 self.runArgs("Add a firewall rule", argv[0..n]);
             } else {
                 var argv: [20][]const u8 = undefined;
-                const n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = from }, &argv) catch |err| break :blk specMessage(err);
+                const n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source }, &argv) catch |err| break :blk specMessage(err);
                 d.window.destroy();
                 self.runArgs("Add a firewall rule", argv[0..n]);
             }

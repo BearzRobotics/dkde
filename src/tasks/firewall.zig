@@ -23,6 +23,8 @@ pub fn choose(has_ufw: bool, has_firewalld: bool, has_nft: bool, has_iptables: b
 
 pub const UfwRule = struct {
     number: u32,
+    /// The whole line of `ufw status numbered`.
+    line: []const u8 = "",
     /// "22/tcp", "80,443/tcp", "Anywhere".
     to: []const u8,
     /// "ALLOW IN", "DENY OUT", "LIMIT IN"...
@@ -30,6 +32,19 @@ pub const UfwRule = struct {
     from: []const u8,
     v6: bool,
 };
+
+/// Run as root with the rule's number and its listed line: ufw only deletes by
+/// number, so the list is read again first, in the same script, and nothing is
+/// removed unless that number still holds that rule.
+pub const ufw_delete_script =
+    \\now=$(ufw status numbered | sed -n "/^\[ *$1\]/p" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    \\if [ "$now" != "$2" ]; then
+    \\    echo "The rules changed after they were listed, so nothing was removed." >&2
+    \\    exit 3
+    \\fi
+    \\exec ufw --force delete "$1"
+    \\
+;
 
 pub const UfwStatus = struct {
     active: bool = false,
@@ -95,6 +110,7 @@ pub fn parseUfw(arena: std.mem.Allocator, numbered: []const u8, verbose: []const
         const v6 = std.mem.indexOf(u8, to, "(v6)") != null;
         try rules.append(arena, .{
             .number = number,
+            .line = try arena.dupe(u8, line),
             .to = try arena.dupe(u8, std.mem.trim(u8, if (v6) to[0..std.mem.indexOf(u8, to, "(v6)").?] else to, " ")),
             .action = try arena.dupe(u8, cols[1]),
             .from = try arena.dupe(u8, std.mem.trim(u8, if (std.mem.indexOf(u8, cols[2], "(v6)")) |at| cols[2][0..at] else cols[2], " ")),
@@ -436,4 +452,58 @@ test "firewalld zones as the real tool prints them" {
     try std.testing.expectEqual(@as(usize, 3), zones[1].items.len);
     try std.testing.expect(!zones[2].active);
     try std.testing.expectEqual(@as(usize, 0), zones[2].items.len);
+}
+
+test "ufw removes a rule only while its number still holds it" {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    // A stand-in ufw: lists the file "rules", and records what it is told to delete.
+    try tmp.dir.writeFile(io, .{ .sub_path = "ufw", .data =
+        \\#!/bin/sh
+        \\if [ "$1" = status ]; then echo "Status: active"; cat "$(dirname "$0")/rules"; else echo "$*" >> "$(dirname "$0")/deleted"; fi
+        \\
+    , .flags = .{ .permissions = .executable_file } });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    const before =
+        \\[ 1] 22/tcp                     ALLOW IN    Anywhere
+        \\[ 2] 80/tcp                     DENY IN     Anywhere
+        \\[12] 25/tcp                     DENY IN     Anywhere
+        \\
+    ;
+    try tmp.dir.writeFile(io, .{ .sub_path = "rules", .data = before });
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const st = try parseUfw(arena_state.allocator(), before, "");
+    const path = try std.fmt.allocPrint(gpa, "{s}:/usr/bin:/bin", .{dir});
+    defer gpa.free(path);
+    var env: std.process.Environ.Map = .init(gpa);
+    defer env.deinit();
+    try env.put("PATH", path);
+
+    const Run = struct {
+        fn delete(a: std.mem.Allocator, environment: *const std.process.Environ.Map, rule: UfwRule) !u8 {
+            var number: [16]u8 = undefined;
+            const n = try std.fmt.bufPrint(&number, "{d}", .{rule.number});
+            const result = try std.process.run(a, std.testing.io, .{ .argv = &.{ "/bin/sh", "-c", ufw_delete_script, "sh", n, rule.line }, .environ_map = environment });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            return result.term.exited;
+        }
+    };
+
+    // Unchanged: rule 2 is removed.
+    try std.testing.expectEqual(@as(u8, 0), try Run.delete(gpa, &env, st.rules[1]));
+    var got: [256]u8 = undefined;
+    try std.testing.expectEqualStrings("--force delete 2\n", try tmp.dir.readFile(io, "deleted", &got));
+    try tmp.dir.deleteFile(io, "deleted");
+
+    // Rule 1 went meanwhile, so number 2 is now another rule: nothing is removed.
+    try tmp.dir.writeFile(io, .{ .sub_path = "rules", .data = "[ 1] 80/tcp                     DENY IN     Anywhere\n[ 2] 443/tcp                    ALLOW IN    Anywhere\n" });
+    try std.testing.expectEqual(@as(u8, 3), try Run.delete(gpa, &env, st.rules[1]));
+    // And so is a number that is no longer listed.
+    try std.testing.expectEqual(@as(u8, 3), try Run.delete(gpa, &env, st.rules[2]));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "deleted", .{}));
 }

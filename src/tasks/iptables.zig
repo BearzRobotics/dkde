@@ -106,6 +106,31 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
     return out.items;
 }
 
+/// The words of one `iptables -S` line. A word in double quotes (a comment, a
+/// log prefix) may hold spaces, with `\"` and `\\` inside it.
+fn splitWords(a: std.mem.Allocator, line: []const u8) std.mem.Allocator.Error!std.ArrayList([]const u8) {
+    var words: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    while (i < line.len) {
+        if (line[i] == ' ') {
+            i += 1;
+            continue;
+        }
+        var word: std.ArrayList(u8) = .empty;
+        var quoted = false;
+        while (i < line.len and (quoted or line[i] != ' ')) : (i += 1) {
+            if (line[i] == '"') {
+                quoted = !quoted;
+            } else if (line[i] == '\\' and quoted and i + 1 < line.len) {
+                i += 1;
+                try word.append(a, line[i]);
+            } else try word.append(a, line[i]);
+        }
+        try words.append(a, word.items);
+    }
+    return words;
+}
+
 /// `iptables -S`: "-P INPUT DROP", "-N mychain", "-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT". A rule's
 /// handle is its position in its chain (what `-D CHAIN N` takes).
 pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
@@ -116,9 +141,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (line.len < 4 or line[0] != '-') continue;
-        var words: std.ArrayList([]const u8) = .empty;
-        var it = std.mem.tokenizeScalar(u8, line, ' ');
-        while (it.next()) |w| try words.append(a, std.mem.trim(u8, w, "\""));
+        var words = try splitWords(a, line);
         if (words.items.len < 2) continue;
         const flag = words.items[0];
         const chain = words.items[1];
@@ -136,7 +159,7 @@ pub fn parse(a: std.mem.Allocator, text: []const u8) ![]Row {
         } else if (std.mem.eql(u8, flag, "-A")) {
             const n = (counts.get(chain) orelse 0) + 1;
             try counts.put(a, try a.dupe(u8, chain), n);
-            try rules.append(a, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .managed = managedChain(chain) });
+            try rules.append(a, .{ .kind = .rule, .family = "ip", .table = "filter", .chain = try a.dupe(u8, chain), .text = try explain(a, words.items[2..]), .handle = n, .spec = words.items[2..], .managed = managedChain(chain) });
         }
     }
     var ordered: std.ArrayList(Row) = .empty;
@@ -242,14 +265,18 @@ fn validAddressText(text: []const u8) bool {
     return slashes <= 1 and (dots == 3 or colons >= 2);
 }
 
-pub fn deleteArgs(a: std.mem.Allocator, row: Row, argv: *[5][]const u8) (SpecError || std.mem.Allocator.Error)!usize {
-    if (row.kind != .rule or row.handle == 0) return error.Empty;
+/// A rule is removed by its whole text, never by its number: numbers move when
+/// anything else (Docker, fail2ban, another terminal) changes the chain.
+pub const max_delete_args = 96;
+
+pub fn deleteArgs(row: Row, argv: *[max_delete_args][]const u8) SpecError!usize {
+    if (row.kind != .rule or row.spec.len == 0 or row.spec.len > max_delete_args - 3) return error.Empty;
     if (!nft.validName(row.chain)) return error.BadName;
     argv[0] = "iptables";
     argv[1] = "-D";
     argv[2] = row.chain;
-    argv[3] = try std.fmt.allocPrint(a, "{d}", .{row.handle});
-    return 4;
+    @memcpy(argv[3..][0..row.spec.len], row.spec);
+    return 3 + row.spec.len;
 }
 
 pub fn policyArgs(row: Row, accept: bool, argv: *[5][]const u8) SpecError!usize {
@@ -324,10 +351,27 @@ test "delete and policy" {
     defer arena_state.deinit();
     const a = arena_state.allocator();
     const rows = try parse(a, sample);
+    var remove: [max_delete_args][]const u8 = undefined;
+    const n = try deleteArgs(rows[3], &remove);
+    const want_remove = [_][]const u8{ "iptables", "-D", "INPUT", "-s", "10.0.0.0/8", "-p", "tcp", "-m", "tcp", "--dport", "22", "-j", "ACCEPT" };
+    try std.testing.expectEqual(want_remove.len, n);
+    for (want_remove, remove[0..n]) |w, g| try std.testing.expectEqualStrings(w, g);
     var argv: [5][]const u8 = undefined;
-    const n = try deleteArgs(a, rows[3], &argv);
-    try std.testing.expectEqual(@as(usize, 4), n);
-    try std.testing.expectEqualStrings("3", argv[3]);
     const p = try policyArgs(rows[0], true, &argv);
     try std.testing.expectEqualStrings("ACCEPT", argv[p - 1]);
+}
+
+test "a quoted word of a rule stays one argument when the rule is removed" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const rows = try parse(a,
+        \\-P INPUT ACCEPT
+        \\-A INPUT -m comment --comment "allow the  \"lab\" net" -j ACCEPT
+        \\
+    );
+    var argv: [max_delete_args][]const u8 = undefined;
+    const n = try deleteArgs(rows[1], &argv);
+    try std.testing.expectEqual(@as(usize, 9), n);
+    try std.testing.expectEqualStrings("allow the  \"lab\" net", argv[6]);
 }
