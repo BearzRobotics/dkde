@@ -39,10 +39,76 @@ pub fn ioprio(class: IoClass, level: u3) usize {
     return (@as(usize, @intFromEnum(class)) << IOPRIO_CLASS_SHIFT) | level;
 }
 
-fn ioprioSet(pid: u32, value: usize) bool {
-    const r = linux.syscall3(.ioprio_set, IOPRIO_WHO_PROCESS, pid, value);
-    return linux.errno(r) == .SUCCESS;
+/// Priority, disk priority and processor choice belong to each thread on
+/// Linux: setting a process's id changes only its first.
+pub fn threadsOf(gpa: std.mem.Allocator, pid: u32) ![]u32 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var out: std.ArrayList(u32) = .empty;
+    errdefer out.deinit(gpa);
+    var buf: [48]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buf, "/proc/{d}/task", .{pid});
+    if (std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true })) |opened| {
+        var dir = opened;
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch null) |entry| try out.append(gpa, std.fmt.parseInt(u32, entry.name, 10) catch continue);
+    } else |_| {}
+    if (out.items.len == 0) try out.append(gpa, pid);
+    return out.toOwnedSlice(gpa);
 }
+
+/// Applies a setting to every thread; false when any that is still there
+/// refused. One that has just ended is no refusal.
+fn onEvery(threads: []const u32, value: anytype, apply: fn (@TypeOf(value), u32) linux.E) bool {
+    var ok = true;
+    for (threads) |tid| switch (apply(value, tid)) {
+        .SUCCESS, .SRCH => {},
+        else => ok = false,
+    };
+    return ok;
+}
+
+const Nice = struct {
+    value: c_int,
+
+    fn apply(self: Nice, tid: u32) linux.E {
+        if (setpriority(0, tid, self.value) == 0) return .SUCCESS;
+        return @fromBackingInt(@intCast(std.c._errno().*));
+    }
+};
+
+fn ioApply(value: usize, tid: u32) linux.E {
+    return linux.errno(linux.syscall3(.ioprio_set, IOPRIO_WHO_PROCESS, tid, value));
+}
+
+fn affinityApply(set: *const linux.cpu_set_t, tid: u32) linux.E {
+    return linux.errno(linux.syscall3(.sched_setaffinity, tid, @sizeOf(linux.cpu_set_t), @intFromPtr(set)));
+}
+
+fn waitForRelease(release: *std.atomic.Value(bool), tid: *std.atomic.Value(u32)) void {
+    tid.store(@intCast(linux.gettid()), .release);
+    while (!release.load(.acquire)) std.Thread.yield() catch {};
+}
+
+test "a priority reaches every thread of a process" {
+    const gpa = std.testing.allocator;
+    var release: std.atomic.Value(bool) = .init(false);
+    var tid: std.atomic.Value(u32) = .init(0);
+    const thread = try std.Thread.spawn(.{}, waitForRelease, .{ &release, &tid });
+    defer thread.join();
+    defer release.store(true, .release);
+    while (tid.load(.acquire) == 0) std.Thread.yield() catch {};
+    const threads = try threadsOf(gpa, @intCast(linux.getpid()));
+    defer gpa.free(threads);
+    try std.testing.expect(std.mem.indexOfScalar(u32, threads, tid.load(.acquire)) != null);
+    // Disk priority may be lowered and raised again by anyone, so the test
+    // process is left as it was.
+    const idle = ioprio(.best_effort, 7);
+    try std.testing.expect(onEvery(threads, idle, ioApply));
+    try std.testing.expectEqual(@as(?usize, idle), ioprioGet(tid.load(.acquire)));
+    _ = onEvery(threads, ioprio(.none, 0), ioApply);
+}
+
 
 pub fn ioprioGet(pid: u32) ?usize {
     const r = linux.syscall2(.ioprio_get, IOPRIO_WHO_PROCESS, pid);
@@ -148,10 +214,12 @@ pub const Actions = struct {
     pub fn setPriority(self: *Actions, pid: u32, nice: c_int) void {
         const id = self.target(pid) orelse return;
         if (!procid.still(id)) return self.ended();
-        if (setpriority(0, pid, nice) != 0) {
+        const threads = threadsOf(self.gpa, pid) catch return;
+        defer self.gpa.free(threads);
+        if (!onEvery(threads, Nice{ .value = nice }, Nice.apply)) {
             var nb: [8]u8 = undefined;
             const n = std.fmt.bufPrint(&nb, "{d}", .{nice}) catch return;
-            return self.asRoot(id, &.{ "renice", "-n", n, "-p" }, "Raise a process's priority");
+            return self.asRootFor(id, &.{ "renice", "-n", n, "-p" }, threads, "Raise a process's priority");
         }
         self.refreshed(self.owner);
     }
@@ -159,7 +227,9 @@ pub const Actions = struct {
     pub fn setIoPriority(self: *Actions, pid: u32, class: IoClass, level: u3) void {
         const id = self.target(pid) orelse return;
         if (!procid.still(id)) return self.ended();
-        if (!ioprioSet(pid, ioprio(class, level))) {
+        const threads = threadsOf(self.gpa, pid) catch return;
+        defer self.gpa.free(threads);
+        if (!onEvery(threads, ioprio(class, level), ioApply)) {
             var lb: [4]u8 = undefined;
             const c: []const u8 = switch (class) {
                 .realtime => "1",
@@ -179,32 +249,44 @@ pub const Actions = struct {
     pub fn toggleEfficiency(self: *Actions, pid: u32) void {
         const p = self.sampler.processes.getPtr(pid) orelse return;
         if (!procid.still(.{ .pid = pid, .start = p.start_ticks })) return self.ended();
+        const threads = threadsOf(self.gpa, pid) catch return;
+        defer self.gpa.free(threads);
         if (p.efficient()) {
-            _ = ioprioSet(pid, ioprio(.best_effort, 4));
+            _ = onEvery(threads, ioprio(.best_effort, 4), ioApply);
             return self.setPriority(pid, 0);
         }
-        _ = ioprioSet(pid, ioprio(.idle, 0));
+        _ = onEvery(threads, ioprio(.idle, 0), ioApply);
         self.setPriority(pid, 19);
     }
 
     /// Runs `argv` and the process's number as root, after asking for the
     /// password; the root script first checks the process is still that one.
     fn asRoot(self: *Actions, id: procid.Id, argv: []const []const u8, reason: []const u8) void {
+        self.asRootFor(id, argv, &.{}, reason);
+    }
+
+    /// `asRoot` for a command that takes several ids: the process's, or every
+    /// one of `threads` when given.
+    fn asRootFor(self: *Actions, id: procid.Id, argv: []const []const u8, threads: []const u32, reason: []const u8) void {
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
         var pb: [16]u8 = undefined;
         var sb: [24]u8 = undefined;
         const pid = std.fmt.bufPrint(&pb, "{d}", .{id.pid}) catch return;
         const start = std.fmt.bufPrint(&sb, "{d}", .{id.start}) catch return;
-        var all: [16][]const u8 = undefined;
-        const head = [_][]const u8{ "sh", "-c", procid.root_script, "sh", pid, start };
-        @memcpy(all[0..head.len], &head);
-        @memcpy(all[head.len..][0..argv.len], argv);
-        var n = head.len + argv.len;
-        all[n] = pid;
-        n += 1;
+        var all: std.ArrayList([]const u8) = .empty;
+        all.appendSlice(a, &.{ "sh", "-c", procid.root_script, "sh", pid, start }) catch return;
+        all.appendSlice(a, argv) catch return;
+        if (threads.len == 0) {
+            all.append(a, pid) catch return;
+        } else for (threads) |tid| {
+            all.append(a, std.fmt.allocPrint(a, "{d}", .{tid}) catch return) catch return;
+        }
         if (!common.proc.hasProgram("sudo")) {
             return self.failed(t("This needs administrator rights"), t("You can lower the priority of your own programs, and end or pause them. Changing other users' programs, or raising a priority, needs administrator rights, and sudo is not installed."));
         }
-        common.elevate.run(self.window, reason, all[0..n], "", Actions, onRootDone, self);
+        common.elevate.run(self.window, reason, all.items, "", Actions, onRootDone, self);
     }
 
     fn onRootDone(self: *Actions, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -310,7 +392,9 @@ pub const Actions = struct {
         st.window.destroy();
         // `list` and `set` are this function's own: the window may go first.
         if (!procid.still(id)) return actions.ended();
-        if (linux.errno(linux.syscall3(.sched_setaffinity, pid, @sizeOf(linux.cpu_set_t), @intFromPtr(&set))) != .SUCCESS) {
+        const threads = threadsOf(actions.gpa, pid) catch return;
+        defer actions.gpa.free(threads);
+        if (!onEvery(threads, @as(*const linux.cpu_set_t, &set), affinityApply)) {
             actions.asRoot(id, &.{ "taskset", "-a", "-p", "-c", list.items }, "Change which processors a process runs on");
         }
     }

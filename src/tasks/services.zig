@@ -192,6 +192,39 @@ const type_args = [_][:0]const u8{ "--type=service", "--type=timer", "--type=soc
 /// What one of the list commands is.
 const Job = struct { kind: enum { units, files, dinit }, user: bool };
 
+/// The last `most` bytes of an ordinary file: its newest lines, however large
+/// the whole of it has grown.
+pub fn logTail(gpa: std.mem.Allocator, path: []const u8, most: usize) ![]u8 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    // Asked before opening: opening a pipe would wait for its writer.
+    if ((try std.Io.Dir.cwd().statFile(io, path, .{})).kind != .file) return error.NotAFile;
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    const take: usize = @intCast(@min(size, most));
+    const out = try gpa.alloc(u8, take);
+    errdefer gpa.free(out);
+    const n = try file.readPositionalAll(io, out, size - take);
+    return gpa.realloc(out, n);
+}
+
+test "a service log is read from its end, and only from a file" {
+    const gpa = std.testing.allocator;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "log", .data = "old old old\nnewest\n" });
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(io, &buf)];
+    const path = try std.fmt.allocPrint(gpa, "{s}/log", .{dir});
+    defer gpa.free(path);
+    const tail = try logTail(gpa, path, 7);
+    defer gpa.free(tail);
+    try std.testing.expectEqualStrings("newest\n", tail);
+    try std.testing.expectError(error.NotAFile, logTail(gpa, dir, 7));
+    try std.testing.expectError(error.NotAFile, logTail(gpa, "/dev/zero", 7));
+}
+
 pub const Page = struct {
     gpa: std.mem.Allocator,
     window: *gtk.Window,
@@ -693,16 +726,18 @@ pub const Page = struct {
         const path = Service.get(&self.reading.logfile);
         var pb: [260]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&pb, "{s}", .{path}, 0) catch return;
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(z, &contents, &length, null) != 0) {
-            defer glib.free(contents);
-            // The end of it: the newest lines.
-            const all = contents[0..length];
-            return self.showText(all[all.len -| 256 * 1024 ..], false);
+        _ = z;
+        const gpa = std.heap.c_allocator;
+        if (logTail(gpa, path, 256 * 1024)) |tail| {
+            defer gpa.free(tail);
+            return self.showText(tail, false);
+        } else |err| switch (err) {
+            // A pipe or a device named as the log would never come to an end.
+            error.NotAFile => return self.showText(t("The log file named by this service is not an ordinary file."), false),
+            else => {},
         }
         if (self.reading.user) return self.showText("", false);
-        common.elevate.runCapture(self.window, "Read a system service's log", &.{ "tail", "-n", "2000", path }, Page, onReadElevated, self);
+        common.elevate.runCapture(self.window, "Read a system service's log", &.{ "sh", "-c", "[ -f \"$1\" ] || { echo 'not an ordinary file' >&2; exit 1; }; exec tail -c 262144 -- \"$1\"", "sh", path }, Page, onReadElevated, self);
     }
 
     fn onRead(self: *Page, _: bool, out: []const u8) void {

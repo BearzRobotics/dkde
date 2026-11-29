@@ -853,6 +853,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("actions.zig");
     _ = @import("proc.zig");
     _ = @import("perf.zig");
     _ = @import("perfview.zig");

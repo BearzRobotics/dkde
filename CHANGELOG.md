@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Task Manager**
+- **Fixed**: priority, disk priority, efficiency mode and processor choice changed only a program's first thread.
+- **Fixed**: showing a large service log read all of it (which could freeze the window or run out of memory); a log that is a pipe or a device never finished.
+
 **Settings**
 - **Fixed**: when Apply could not write a settings file, the changes were thrown away although the message said they were still pending.
 - **Fixed**: Revert listed every pinned Start menu app twice.
