@@ -113,7 +113,7 @@ pub fn kindName(kind: []const u8) []const u8 {
 pub const Ip = struct {
     /// "auto", "manual", "disabled"/"ignore", "link-local", ...
     method: []const u8 = "auto",
-    /// "192.168.1.5/24" (first one; extra addresses are kept by nmcli untouched only if not edited).
+    /// "192.168.1.5/24", or several: "10.0.0.2/24, 10.0.0.3/24".
     address: []const u8 = "",
     gateway: []const u8 = "",
     /// Space separated.
@@ -139,11 +139,7 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
         const ip: *Ip = if (is4) &s.v4 else &s.v6;
         const name = key[5..];
         if (std.mem.eql(u8, name, "method")) ip.method = value;
-        if (std.mem.eql(u8, name, "addresses")) {
-            // "a/24, b/24": the form edits the first.
-            const end = std.mem.indexOfScalar(u8, value, ',') orelse value.len;
-            ip.address = std.mem.trim(u8, value[0..end], " ");
-        }
+        if (std.mem.eql(u8, name, "addresses")) ip.address = value;
         if (std.mem.eql(u8, name, "gateway")) ip.gateway = if (std.mem.eql(u8, value, "--")) "" else value;
         if (std.mem.eql(u8, name, "dns")) {
             const out = try a.dupe(u8, value);
@@ -206,10 +202,92 @@ pub fn checkDns(s: []const u8, v6: bool) CheckError!void {
 pub fn checkIp(ip: Ip, v6: bool) CheckError!void {
     if (std.mem.eql(u8, ip.method, "manual")) {
         if (ip.address.len == 0) return error.AddressNeeded;
-        try checkAddress(ip.address, v6);
+        try checkAddresses(ip.address, v6);
         try checkGateway(ip.gateway, v6);
     }
     try checkDns(ip.dns, v6);
+}
+
+/// One address or several, separated by commas or spaces.
+fn checkAddresses(s: []const u8, v6: bool) CheckError!void {
+    var it = std.mem.tokenizeAny(u8, s, " ,");
+    while (it.next()) |one| try checkAddress(one, v6);
+}
+
+/// Checks what `changes` would send. What stays as it was is not judged: a
+/// profile may hold things this form would not write.
+pub fn checkChanged(old: Ip, new: Ip, v6: bool) CheckError!void {
+    const eql = std.mem.eql;
+    const method = !eql(u8, old.method, new.method);
+    const address = !eql(u8, old.address, new.address);
+    const gateway = !eql(u8, old.gateway, new.gateway);
+    if (eql(u8, new.method, "manual")) {
+        if (method or address or gateway) {
+            if (std.mem.trim(u8, new.address, " ,").len == 0) return error.AddressNeeded;
+            try checkAddresses(new.address, v6);
+            try checkGateway(new.gateway, v6);
+        }
+    } else if (!method) {
+        if (address) try checkAddresses(new.address, v6);
+        if (gateway) try checkGateway(new.gateway, v6);
+    }
+    if (!eql(u8, old.dns, new.dns)) try checkDns(new.dns, v6);
+}
+
+/// The "property value" pairs for `nmcli connection modify` that turn `old`
+/// into `new`: only what was changed, so everything else stays as it is.
+pub fn changes(a: std.mem.Allocator, old: Settings, new: Settings) ![]const []const u8 {
+    const eql = std.mem.eql;
+    var out: std.ArrayList([]const u8) = .empty;
+    if (old.autoconnect != new.autoconnect) try out.appendSlice(a, &.{ "connection.autoconnect", if (new.autoconnect) "yes" else "no" });
+    inline for (.{ "v4", "v6" }, .{ "ipv4", "ipv6" }) |field_name, key| {
+        const was: Ip = @field(old, field_name);
+        const now: Ip = @field(new, field_name);
+        const method = !eql(u8, was.method, now.method);
+        // Another method than a fixed address takes the fixed address with it.
+        const drop = method and !eql(u8, now.method, "manual");
+        if (method) try out.appendSlice(a, &.{ key ++ ".method", now.method });
+        if (drop or method or !eql(u8, was.address, now.address)) try out.appendSlice(a, &.{ key ++ ".addresses", if (drop) "" else now.address });
+        if (drop or method or !eql(u8, was.gateway, now.gateway)) try out.appendSlice(a, &.{ key ++ ".gateway", if (drop) "" else now.gateway });
+        if (!eql(u8, was.dns, now.dns)) {
+            const dns = try a.dupe(u8, now.dns);
+            for (dns) |*c| if (c.* == ',') {
+                c.* = ' ';
+            };
+            try out.appendSlice(a, &.{ key ++ ".dns", dns, key ++ ".ignore-auto-dns", if (dns.len > 0) "yes" else "no" });
+        }
+    }
+    return out.toOwnedSlice(a);
+}
+
+test "saving a connection sends only what was changed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const old: Settings = .{
+        .v4 = .{ .method = "shared", .address = "10.42.0.1/24, 10.42.1.1/24" },
+        .v6 = .{ .method = "ignore", .dns = "fe80::1%eth0" },
+    };
+    try testing.expectEqual(@as(usize, 0), (try changes(a, old, old)).len);
+    var new = old;
+    new.autoconnect = false;
+    try checkChanged(old.v6, new.v6, true);
+    const one = try changes(a, old, new);
+    try testing.expectEqual(@as(usize, 2), one.len);
+    try testing.expectEqualStrings("connection.autoconnect", one[0]);
+    new = old;
+    new.v4.method = "auto";
+    const two = try changes(a, old, new);
+    const want = [_][]const u8{ "ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", "" };
+    try testing.expectEqual(want.len, two.len);
+    for (want, two) |w, got| try testing.expectEqualStrings(w, got);
+    new = old;
+    new.v4.method = "manual";
+    try checkChanged(old.v4, new.v4, false);
+    const three = try changes(a, old, new);
+    try testing.expectEqualStrings("10.42.0.1/24, 10.42.1.1/24", three[3]);
+    new.v4.address = "10.0.0.2/24, nonsense";
+    try testing.expectError(error.BadPrefix, checkChanged(old.v4, new.v4, false));
 }
 
 pub fn describeCheck(e: CheckError) []const u8 {
@@ -325,7 +403,7 @@ test "profile settings" {
     );
     try testing.expect(!s.autoconnect);
     try testing.expectEqualStrings("manual", s.v4.method);
-    try testing.expectEqualStrings("192.168.1.5/24", s.v4.address);
+    try testing.expectEqualStrings("192.168.1.5/24, 10.0.0.2/8", s.v4.address);
     try testing.expectEqualStrings("1.1.1.1 8.8.8.8", s.v4.dns);
     try testing.expectEqualStrings("", s.v6.gateway);
 }

@@ -316,6 +316,9 @@ pub const NmPage = struct {
         gateway: [2]*gtk.Entry,
         dns: [2]*gtk.Entry,
         message: *gtk.Label,
+        /// The profile as it was read; its strings live in `arena`.
+        original: np.Settings,
+        arena: std.heap.ArenaAllocator,
 
         fn open(page: *NmPage, s: np.Settings) void {
             const self = gpa.create(EditForm) catch return;
@@ -335,11 +338,19 @@ pub const NmPage = struct {
                 .guard = page.guard,
                 .dialog = dialog,
                 .autoconnect = gtk.Switch.new(),
-                .method = .{ gtk.DropDown.newFromStrings(@ptrCast(&method_names)), gtk.DropDown.newFromStrings(@ptrCast(&method_names)) },
+                .method = undefined,
+                .original = undefined,
+                .arena = .init(gpa),
                 .address = .{ gtk.Entry.new(), gtk.Entry.new() },
                 .gateway = .{ gtk.Entry.new(), gtk.Entry.new() },
                 .dns = .{ gtk.Entry.new(), gtk.Entry.new() },
                 .message = gtk.Label.new(""),
+            };
+            self.original = copySettings(self.arena.allocator(), s) catch {
+                self.arena.deinit();
+                gpa.destroy(self);
+                dialog.destroy();
+                return;
             };
             self.autoconnect.setActive(@intFromBool(s.autoconnect));
             const ac_row = gtk.Box.new(.horizontal, 12);
@@ -360,19 +371,29 @@ pub const NmPage = struct {
                 h.as(gtk.Widget).addCssClass("title-4");
                 h.as(gtk.Widget).setMarginTop(8);
                 box.append(h.as(gtk.Widget));
-                var sel: u32 = 0;
-                for (methods, 0..) |m, mi| if (std.mem.eql(u8, m, fam.ip.method) or (mi == 2 and (std.mem.eql(u8, fam.ip.method, "ignore")))) {
+                // A method the form has no name for is offered as it is, so
+                // that saving does not change it.
+                var names: [methods.len + 2]?[*:0]const u8 = @splat(null);
+                @memcpy(names[0..methods.len], method_names[0..methods.len]);
+                var sel: ?u32 = null;
+                for (methods, 0..) |m, mi| if (std.mem.eql(u8, m, fam.ip.method)) {
                     sel = @intCast(mi);
                 };
-                self.method[i].setSelected(sel);
+                var keep_buf: [80]u8 = undefined;
+                if (sel == null) {
+                    names[methods.len] = if (std.fmt.bufPrintSentinel(&keep_buf, "Keep as it is ({s})", .{fam.ip.method}, 0)) |k| k.ptr else |_| "Keep as it is";
+                    sel = methods.len;
+                }
+                self.method[i] = gtk.DropDown.newFromStrings(@ptrCast(&names));
+                self.method[i].setSelected(sel.?);
                 box.append(self.method[i].as(gtk.Widget));
                 self.address[i].setPlaceholderText(fam.example);
-                self.address[i].as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&title_buf, "{s}", .{fam.ip.address}, 0) catch "");
-                box.append(labelled(common.tr("Address with prefix (fixed address only)"), self.address[i].as(gtk.Widget)).as(gtk.Widget));
-                self.gateway[i].as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&title_buf, "{s}", .{fam.ip.gateway}, 0) catch "");
+                setEntry(self.address[i], fam.ip.address);
+                box.append(labelled(common.tr("Address with prefix; separate several with commas"), self.address[i].as(gtk.Widget)).as(gtk.Widget));
+                setEntry(self.gateway[i], fam.ip.gateway);
                 box.append(labelled(common.tr("Gateway (fixed address only)"), self.gateway[i].as(gtk.Widget)).as(gtk.Widget));
                 self.dns[i].setPlaceholderText(if (i == 0) "1.1.1.1 9.9.9.9" else "2606:4700:4700::1111");
-                self.dns[i].as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&title_buf, "{s}", .{fam.ip.dns}, 0) catch "");
+                setEntry(self.dns[i], fam.ip.dns);
                 box.append(labelled(common.tr("DNS servers, separated by spaces (leave empty to use the network's)"), self.dns[i].as(gtk.Widget)).as(gtk.Widget));
             }
             self.message.setXalign(0);
@@ -393,6 +414,21 @@ pub const NmPage = struct {
             dialog.present();
         }
 
+        fn setEntry(entry: *gtk.Entry, value: []const u8) void {
+            const z = gpa.dupeSentinel(u8, value, 0) catch return;
+            defer gpa.free(z);
+            entry.as(gtk.Editable).setText(z);
+        }
+
+        fn copySettings(a: std.mem.Allocator, s: np.Settings) !np.Settings {
+            var out = s;
+            out.name = "";
+            inline for (.{ "v4", "v6" }) |family| {
+                inline for (.{ "method", "address", "gateway", "dns" }) |part| @field(@field(out, family), part) = try a.dupe(u8, @field(@field(s, family), part));
+            }
+            return out;
+        }
+
         fn labelled(text: [:0]const u8, w: *gtk.Widget) *gtk.Box {
             const b = gtk.Box.new(.vertical, 2);
             const l = gtk.Label.new(text);
@@ -408,13 +444,14 @@ pub const NmPage = struct {
         }
 
         fn onFormDestroy(_: *gtk.Window, self: *EditForm) callconv(.c) void {
+            self.arena.deinit();
             gpa.destroy(self);
         }
 
         fn ipOf(self: *EditForm, i: usize) np.Ip {
             const sel = self.method[i].getSelected();
             return .{
-                .method = methods[@min(sel, methods.len - 1)],
+                .method = if (sel < methods.len) methods[sel] else if (i == 0) self.original.v4.method else self.original.v6.method,
                 .address = std.mem.trim(u8, std.mem.span(self.address[i].as(gtk.Editable).getText()), " "),
                 .gateway = std.mem.trim(u8, std.mem.span(self.gateway[i].as(gtk.Editable).getText()), " "),
                 .dns = std.mem.trim(u8, std.mem.span(self.dns[i].as(gtk.Editable).getText()), " "),
@@ -422,38 +459,20 @@ pub const NmPage = struct {
         }
 
         fn onSave(_: *gtk.Button, self: *EditForm) callconv(.c) void {
-            const v4 = self.ipOf(0);
-            const v6 = self.ipOf(1);
-            np.checkIp(v4, false) catch |e| return self.fail("IPv4: ", e);
-            np.checkIp(v6, true) catch |e| return self.fail("IPv6: ", e);
+            const new: np.Settings = .{ .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1) };
+            np.checkChanged(self.original.v4, new.v4, false) catch |e| return self.fail("IPv4: ", e);
+            np.checkChanged(self.original.v6, new.v6, true) catch |e| return self.fail("IPv6: ", e);
             const page = self.page;
             const uuid = page.edit_uuid orelse return;
+            var arena = std.heap.ArenaAllocator.init(gpa);
+            defer arena.deinit();
+            const a = arena.allocator();
+            const changed = np.changes(a, self.original, new) catch return;
+            if (changed.len == 0) return self.dialog.destroy();
             // One argument list, every value its own argument (never joined into a shell line).
             var args: std.ArrayList([]const u8) = .empty;
-            defer args.deinit(gpa);
-            var owned: std.ArrayList([]u8) = .empty;
-            defer {
-                for (owned.items) |o| gpa.free(o);
-                owned.deinit(gpa);
-            }
-            args.appendSlice(gpa, &.{ "nmcli", "connection", "modify", uuid, "connection.autoconnect", if (self.autoconnect.getActive() != 0) "yes" else "no" }) catch return;
-            const keys = [2][]const u8{ "ipv4", "ipv6" };
-            const ips = [2]np.Ip{ v4, v6 };
-            for (keys, ips) |k, ip| {
-                const manual = std.mem.eql(u8, ip.method, "manual");
-                const dns_clean = gpa.dupe(u8, ip.dns) catch return;
-                owned.append(gpa, dns_clean) catch return;
-                for (dns_clean) |*c| if (c.* == ',') {
-                    c.* = ' ';
-                };
-                for ([_][]const u8{ "method", ip.method, "addresses", if (manual) ip.address else "", "gateway", if (manual) ip.gateway else "", "dns", dns_clean, "ignore-auto-dns", if (dns_clean.len > 0) "yes" else "no" }, 0..) |part, n| {
-                    if (n % 2 == 0) {
-                        const key = std.fmt.allocPrint(gpa, "{s}.{s}", .{ k, part }) catch return;
-                        owned.append(gpa, key) catch return;
-                        args.append(gpa, key) catch return;
-                    } else args.append(gpa, part) catch return;
-                }
-            }
+            args.appendSlice(a, &.{ "nmcli", "connection", "modify", uuid }) catch return;
+            args.appendSlice(a, changed) catch return;
             page.say(common.tr("Saving\u{2026}"));
             hw.run(NmPage, self.guard, args.items, onModified);
             self.dialog.destroy();
