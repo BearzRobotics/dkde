@@ -316,7 +316,15 @@ const Entry = struct {
             }, 0) catch "");
             self.bar.setFraction(1);
         }
-        self.detail.setText("");
+        var left_buf: [128]u8 = undefined;
+        self.detail.setText(if (final.failed > 0 and final.skipped > 0)
+            std.fmt.bufPrintSentinel(&left_buf, "{d} failed, {d} skipped", .{ final.failed, final.skipped }, 0) catch ""
+        else if (final.failed > 0)
+            std.fmt.bufPrintSentinel(&left_buf, "{d} failed", .{final.failed}, 0) catch ""
+        else if (final.skipped > 0)
+            std.fmt.bufPrintSentinel(&left_buf, "{d} skipped", .{final.skipped}, 0) catch ""
+        else
+            "");
         self.cancel.as(gtk.Widget).setVisible(0);
         self.indicator.pie.as(gtk.Widget).queueDraw();
         self.linger = glib.timeoutAdd(linger_ms, onLinger, self);

@@ -114,6 +114,9 @@ pub const Status = struct {
     /// remote source, which is not counted first).
     files_done: u64,
     files_total: u64,
+    /// Items that could not be copied or moved, and ones the person had skipped.
+    failed: u64 = 0,
+    skipped: u64 = 0,
     bytes_done: u64,
     bytes_total: u64,
     /// Microseconds since the job started copying (after counting).
@@ -199,6 +202,12 @@ pub const Job = struct {
     leftover_dirs: std.ArrayList(*gio.File) = .empty,
     policy: Policy = .ask,
     done: usize = 0,
+    failed: u64 = 0,
+    skipped: u64 = 0,
+    /// The first failures, a line each, for the one report at the end.
+    problems: std.ArrayList(u8) = .empty,
+    /// The window is gone: nothing is shown any more.
+    detached: bool = false,
     current: ?Item = null,
     /// The current item is a small local file, copied without going async.
     current_small: bool = false,
@@ -283,6 +292,8 @@ pub const Job = struct {
             .phase = self.phase,
             .files_done = self.files_done,
             .files_total = self.files_total,
+            .failed = self.failed,
+            .skipped = self.skipped,
             .bytes_done = self.bytes_done + self.current_bytes,
             .bytes_total = self.bytes_total,
             .elapsed_us = if (self.started_us == 0) 0 else glib.getMonotonicTime() - self.started_us,
@@ -292,6 +303,8 @@ pub const Job = struct {
     /// The window is going: keep working, but report to no one.
     pub fn detach(self: *Job) void {
         self.observer = null;
+        self.parent = null;
+        self.detached = true;
     }
 
     fn notify(self: *Job, force: bool) void {
@@ -350,6 +363,7 @@ pub const Job = struct {
         for (self.leftover_dirs.items) |d| d.as(gobject.Object).unref();
         self.leftover_dirs.deinit(self.allocator);
         if (self.current) |item| releaseItem(item);
+        self.problems.deinit(self.allocator);
         self.cancellable.as(gobject.Object).unref();
         self.allocator.destroy(self);
     }
@@ -368,6 +382,8 @@ pub const Job = struct {
         self.giveAttributes();
         const observer = self.observer;
         const final = self.status();
+        // One report for everything that failed; a test listens for itself.
+        if (self.failed > 0 and !self.detached and (observer == null or observer.?.failed == null)) self.reportProblems();
         self.destroy();
         if (observer) |o| o.finished(o.data, cancelled, final);
     }
@@ -519,7 +535,7 @@ pub const Job = struct {
         if (!overwrite and item.dst.queryExists(null) != 0) {
             switch (self.policy) {
                 .replace_all => return self.copyFile(item, true),
-                .skip_all => return self.advance(),
+                .skip_all => return self.skip(),
                 .ask => return self.askConflict(item),
             }
         }
@@ -572,16 +588,49 @@ pub const Job = struct {
         self.advance();
     }
 
-    /// Reports the error and carries on with the rest of the job.
+    /// How many failures the report at the end names.
+    const named_problems = 12;
+
+    fn reportProblems(self: *Job) void {
+        var buf: [4096]u8 = undefined;
+        const more = self.failed -| named_problems;
+        var tail: [64]u8 = undefined;
+        const rest = if (more > 0) std.fmt.bufPrint(&tail, "\u{2026} and {d} more", .{more}) catch "" else "";
+        const list = self.problems.items[0..@min(self.problems.items.len, buf.len - rest.len - 1)];
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ list, rest }, 0) catch return;
+        var title: [96]u8 = undefined;
+        const what: [:0]const u8 = if (self.failed == 1)
+            common.tr("One item could not be copied or moved")
+        else
+            std.fmt.bufPrintSentinel(&title, "{d} items could not be copied or moved", .{self.failed}, 0) catch common.tr("Could not finish copying or moving");
+        common.dialogs.showError(self.parent, what, text);
+    }
+
+    /// An item left as it was by choice.
+    fn skip(self: *Job) void {
+        self.skipped += 1;
+        self.leaveBehind();
+    }
+
+    /// Goes on without counting the current item as done.
+    fn leaveBehind(self: *Job) void {
+        // Its size still counts toward how far along the job is.
+        if (self.current_is_file) self.bytes_done += self.current_size;
+        self.current_is_file = false;
+        self.advance();
+    }
+
+    /// Notes the error and carries on with the rest of the job.
     fn fail(self: *Job, item: Item, why: []const u8) void {
         const name = item.src.getBasename();
         defer if (name) |n| glib.free(n);
         var buf: [768]u8 = undefined;
         const text = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ if (name) |n| std.mem.span(n) else "?", why }, 0) catch "operation failed";
         log.warn("{s}", .{text});
-        const told = if (self.observer) |o| o.failed else null;
-        if (told) |tell| tell(self.observer.?.data, text) else common.dialogs.showError(self.parent, common.tr("Could not finish copying or moving"), text);
-        self.advance();
+        self.failed += 1;
+        if (self.failed <= named_problems) self.problems.print(self.allocator, "{s}\n", .{text}) catch {};
+        if (self.observer) |o| if (o.failed) |tell| tell(o.data, text);
+        self.leaveBehind();
     }
 
     /// Deepest first, so that a folder made read-only does not stop its own contents.
@@ -627,10 +676,10 @@ pub const Job = struct {
     fn onAnswer(self: *Job, index: c_int) void {
         const item = self.current.?;
         switch (@as(Answer, @fromBackingInt(@intCast(if (index < 0) 5 else index)))) {
-            .skip => self.advance(),
+            .skip => self.skip(),
             .skip_all => {
                 self.policy = .skip_all;
-                self.advance();
+                self.skip();
             },
             .replace => self.copyFile(item, true),
             .replace_all => {
@@ -643,16 +692,16 @@ pub const Job = struct {
     }
 
     fn keepBoth(self: *Job, item: Item) void {
-        const parent = item.dst.getParent() orelse return self.advance();
+        const parent = item.dst.getParent() orelse return self.fail(item, "the destination has no folder");
         defer parent.as(gobject.Object).unref();
-        const base = item.dst.getBasename() orelse return self.advance();
+        const base = item.dst.getBasename() orelse return self.fail(item, "the destination has no name");
         defer glib.free(base);
 
         var n: u32 = 1;
         while (n < 1000) : (n += 1) {
-            const candidate = pure.copyName(self.allocator, std.mem.span(base), n) catch return self.advance();
+            const candidate = pure.copyName(self.allocator, std.mem.span(base), n) catch return self.fail(item, "out of memory");
             defer self.allocator.free(candidate);
-            const candidatez = self.allocator.dupeSentinel(u8, candidate, 0) catch return self.advance();
+            const candidatez = self.allocator.dupeSentinel(u8, candidate, 0) catch return self.fail(item, "out of memory");
             defer self.allocator.free(candidatez);
             const dst = parent.getChild(candidatez);
             if (dst.queryExists(null) == 0) {
@@ -663,7 +712,7 @@ pub const Job = struct {
             }
             dst.as(gobject.Object).unref();
         }
-        self.advance();
+        self.fail(item, "no free name was found for a copy");
     }
 };
 
@@ -781,6 +830,21 @@ fn removeScratch(root: [*:0]u8) void {
     defer f.as(gobject.Object).unref();
     deleteTree(f);
     glib.free(root);
+}
+
+test "what failed or was skipped is not counted as done" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try clash(base);
+    try writeFile(base, "from/c", "new c");
+    try makeFolder(base, "from/d");
+    try writeFile(base, "to/d", "a file in the way of a folder");
+    const r = try Answered.go(.copy, base, &.{ "from/a", "from/b", "from/c", "from/d" }, "to", .skip_all);
+    const final = r.run.final.?;
+    try std.testing.expectEqual(@as(u64, 1), final.files_done);
+    try std.testing.expectEqual(@as(u64, 2), final.skipped);
+    try std.testing.expectEqual(@as(u64, 1), final.failed);
 }
 
 test "a folder is not merged through a link or onto a file of its name" {
