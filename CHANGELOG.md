@@ -5,6 +5,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Panel**
+- **Fixed**: after another program changed the volume, a volume key could jump it back up to the old level.
+- **Fixed**: in the Clock app, alarms and timers ran late after sleep or a clock change.
+- **Fixed**: with the auto-hide bar, a monitor change could crash the panel; debug messages filled the session log as the mouse moved.
+- **Fixed**: startup apps could be skipped at a later login.
 - **Fixed**: every change of a window's title made the panel read its settings and search all installed programs several times, so busy windows made it lag.
 - **Fixed**: a very long notification stalled the panel and could cover the screen or not appear. Titles and text are now cut to size.
 - **Fixed**: notification icons given as file addresses were often not found.

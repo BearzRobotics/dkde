@@ -275,6 +275,40 @@ pub fn remove(id: []const u8) Error!void {
 
 // ---- starting them -----------------------------------------------------------
 
+/// What tells one session from the next: the compositor's pid and when that
+/// process started. A pid alone comes round again, and without logind the mark
+/// outlives the session.
+fn sessionKey(buf: []u8, id: []const u8) []const u8 {
+    const pid = std.fmt.parseInt(u32, id, 10) catch return id;
+    var pb: [64]u8 = undefined;
+    const path = std.fmt.bufPrintSentinel(&pb, "/proc/{d}/stat", .{pid}, 0) catch return id;
+    var contents: [*]u8 = undefined;
+    var length: usize = 0;
+    if (glib.fileGetContents(path, &contents, &length, null) == 0) return id;
+    defer glib.free(contents);
+    const started = startTime(contents[0..length]) orelse return id;
+    return std.fmt.bufPrint(buf, "{s} {s}", .{ id, started }) catch id;
+}
+
+/// The 22nd field of /proc/PID/stat. The second, the name, may hold spaces and
+/// brackets, so counting starts after its last bracket.
+fn startTime(stat: []const u8) ?[]const u8 {
+    const close = std.mem.lastIndexOfScalar(u8, stat, ')') orelse return null;
+    var fields = std.mem.tokenizeScalar(u8, stat[close + 1 ..], ' ');
+    for (3..22) |_| _ = fields.next() orelse return null;
+    return fields.next();
+}
+
+test "a session is known by its pid and when it started" {
+    try std.testing.expectEqualStrings("98765", startTime("12 (a) b) c) S 1 12 12 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 1 0 98765 1000 5").?);
+    try std.testing.expect(startTime("12 (x) S 1") == null);
+    var buf: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("wayland-0", sessionKey(&buf, "wayland-0"));
+    var id: [16]u8 = undefined;
+    const me = try std.fmt.bufPrint(&id, "{d}", .{std.c.getpid()});
+    try std.testing.expect(sessionKey(&buf, me).len > me.len + 1);
+}
+
 /// Starts the enabled entries, once per session: dkde-panel calls this when
 /// it starts, and it is restarted if it exits, so a mark in the runtime
 /// folder (with the compositor's pid, which differs each session) says it
@@ -282,7 +316,8 @@ pub fn remove(id: []const u8) Error!void {
 pub fn runOnce(gpa: std.mem.Allocator) void {
     var mb: [512]u8 = undefined;
     const mark = std.fmt.bufPrintSentinel(&mb, "{s}/dkde-autostart.done", .{std.mem.span(glib.getUserRuntimeDir())}, 0) catch return;
-    const session = std.mem.span(glib.getenv("DKDE_SESSION_PID") orelse glib.getenv("LABWC_PID") orelse glib.getenv("WAYLAND_DISPLAY") orelse "");
+    var kb: [128]u8 = undefined;
+    const session = sessionKey(&kb, std.mem.span(glib.getenv("DKDE_SESSION_PID") orelse glib.getenv("LABWC_PID") orelse glib.getenv("WAYLAND_DISPLAY") orelse ""));
     var contents: [*]u8 = undefined;
     var length: usize = 0;
     if (glib.fileGetContents(mark, &contents, &length, null) != 0) {

@@ -216,6 +216,8 @@ pub const Quick = struct {
     volume: ?audio.State = null,
     battery: ?Battery = null,
     backend: ?audio.Backend = null,
+    /// Steps the volume keys have asked for, waiting for the volume to be read.
+    nudge_pending: i32 = 0,
     /// Partial pactl answer while its two commands are in flight.
     pactl_volume: ?u32 = null,
     /// Shows level changes made with the keyboard; null where there is no layer-shell.
@@ -315,11 +317,24 @@ pub const Quick = struct {
     }
 
     /// The volume keys: change the default output by `delta` percent points.
+    /// The volume is read first: another program may have changed it since the
+    /// last look, and stepping from an old value could make a quiet speaker
+    /// loud.
     pub fn nudgeVolume(self: *Quick, delta: i32) void {
-        const backend = soundBackend() orelse return;
-        self.backend = backend;
-        const cur = self.volume orelse audio.State{ .volume_percent = 50, .muted = false };
-        const next: u32 = @intCast(std.math.clamp(@as(i32, @intCast(cur.volume_percent)) + delta, 0, 100));
+        self.backend = soundBackend() orelse return;
+        const reading = self.nudge_pending != 0;
+        self.nudge_pending +|= delta;
+        if (!reading) self.fetchSound();
+    }
+
+    /// The volume has just been read (or could not be).
+    fn takeNudge(self: *Quick, read: bool) void {
+        const delta = self.nudge_pending;
+        self.nudge_pending = 0;
+        if (delta == 0 or !read) return;
+        const backend = self.backend orelse return;
+        const cur = self.volume orelse return;
+        const next: u32 = @intCast(std.math.clamp(@as(i32, @intCast(@min(cur.volume_percent, 1000))) +| delta, 0, 100));
         // Raising the volume of a muted output unmutes it, as on other desktops.
         const unmute: ?bool = if (delta > 0 and cur.muted) false else null;
         self.setSink(backend, next, unmute);
@@ -366,20 +381,23 @@ pub const Quick = struct {
     }
 
     fn onWpctl(self: *Quick, ok: bool, out: []const u8) void {
-        if (ok) self.volume = audio.parseWpctl(out);
+        const volume = if (ok) audio.parseWpctl(out) else null;
+        if (ok) self.volume = volume;
         for (self.bars.items) |bar| self.updateBar(bar);
+        self.takeNudge(volume != null);
     }
 
     fn onPactlVolume(self: *Quick, ok: bool, out: []const u8) void {
-        if (!ok) return;
+        if (!ok) return self.takeNudge(false);
         self.pactl_volume = audio.parsePactlVolume(out);
         proc.run(Quick, self.guard, &.{ "pactl", "get-sink-mute", "@DEFAULT_SINK@" }, onPactlMute);
     }
 
     fn onPactlMute(self: *Quick, ok: bool, out: []const u8) void {
-        if (!ok) return;
+        if (!ok) return self.takeNudge(false);
         if (self.pactl_volume) |v| self.volume = .{ .volume_percent = v, .muted = audio.parsePactlMute(out) orelse false };
         for (self.bars.items) |bar| self.updateBar(bar);
+        self.takeNudge(self.pactl_volume != null);
     }
 
     // ---- the bar -------------------------------------------------------------------------

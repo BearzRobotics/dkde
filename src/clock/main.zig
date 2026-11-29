@@ -13,8 +13,12 @@ const pure = @import("pure.zig");
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
+/// Time that goes on while the computer sleeps, so a countdown that ran out
+/// during suspend ends on waking. Setting the clock does not move it.
 fn nowMs() u64 {
-    return @intCast(@divTrunc(glib.getMonotonicTime(), 1000));
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.BOOTTIME, &ts) != 0) return @intCast(@divTrunc(glib.getMonotonicTime(), 1000));
+    return @as(u64, @intCast(ts.sec)) * 1000 + @as(u64, @intCast(ts.nsec)) / 1_000_000;
 }
 
 const Clock = struct {
@@ -45,6 +49,9 @@ const Clock = struct {
     al_name: *gtk.Entry,
     al_status: *gtk.Label,
     al_source: c_uint = 0,
+    /// When the alarm is due: year, month and day; hour and minute.
+    al_day: [3]c_int = .{ 0, 0, 0 },
+    al_time: [2]c_int = .{ 0, 0 },
 
     tick_source: c_uint = 0,
 
@@ -281,7 +288,14 @@ const Clock = struct {
         const now_s: u32 = @intCast(now.getHour() * 3600 + now.getMinute() * 60 + now.getSecond());
         const target: u32 = @intCast(self.al_hour.getValueAsInt() * 3600 + self.al_minute.getValueAsInt() * 60);
         const wait = pure.secondsUntil(now_s, target);
-        self.al_source = glib.timeoutAddSeconds(wait, onAlarmRings, self);
+        // The time on the wall is what counts: a timer set for the whole wait
+        // stands still while the computer sleeps and knows nothing of the clock
+        // being changed. So the day is kept, and the clock looked at often.
+        const day = now.addSeconds(@floatFromInt(wait)) orelse return;
+        defer day.unref();
+        self.al_day = .{ day.getYear(), day.getMonth(), day.getDayOfMonth() };
+        self.al_time = .{ self.al_hour.getValueAsInt(), self.al_minute.getValueAsInt() };
+        self.al_source = glib.timeoutAddSeconds(2, onAlarmCheck, self);
         var buf: [96]u8 = undefined;
         self.al_status.setText(std.fmt.bufPrintSentinel(&buf, "Alarm set for {d:0>2}:{d:0>2}, in {d} h {d} min.", .{
             @as(u32, @intCast(self.al_hour.getValueAsInt())),
@@ -291,9 +305,21 @@ const Clock = struct {
         }, 0) catch "");
     }
 
-    fn onAlarmRings(data: ?*anyopaque) callconv(.c) c_int {
+    fn onAlarmCheck(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Clock = @ptrCast(@alignCast(data.?));
+        // Worked out afresh each time, so that it follows the time zone and
+        // summer time.
+        const due = glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse return 1;
+        defer due.unref();
+        const now = glib.DateTime.newNowLocal() orelse return 1;
+        defer now.unref();
+        if (now.toUnix() < due.toUnix()) return 1;
         self.al_source = 0;
+        self.ring();
+        return 0;
+    }
+
+    fn ring(self: *Clock) void {
         const text = std.mem.span(self.al_name.as(gtk.Editable).getText());
         var buf: [160]u8 = undefined;
         const body = std.fmt.bufPrintSentinel(&buf, "{s}", .{if (text.len > 0) text else "Time is up."}, 0) catch "Time is up.";
@@ -301,7 +327,6 @@ const Clock = struct {
         self.window.as(gtk.Widget).getDisplay().beep();
         self.window.as(gtk.Window).present();
         self.al_status.setText(common.tr("The alarm rang."));
-        return 0;
     }
 
     // ---- ticking -----------------------------------------------------------------------------

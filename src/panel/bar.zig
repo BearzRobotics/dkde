@@ -265,7 +265,6 @@ pub const Bar = struct {
         if (autohide_on) {
             const motion = gtk.EventControllerMotion.new();
             _ = gtk.EventControllerMotion.signals.enter.connect(motion, *Bar, &onEnter, self, .{});
-            _ = gtk.EventControllerMotion.signals.motion.connect(motion, *Bar, &onMotionDbg, self, .{});
             _ = gtk.EventControllerMotion.signals.leave.connect(motion, *Bar, &onLeave, self, .{});
             window.as(gtk.Widget).addController(motion.as(gtk.EventController));
         }
@@ -421,20 +420,11 @@ pub const Bar = struct {
         self.applyInputRegion();
     }
 
-    fn dbgSize(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *Bar = @ptrCast(@alignCast(data.?));
-        std.debug.print("DEBUG later size={d}x{d}\n", .{ self.window.as(gtk.Widget).getWidth(), self.window.as(gtk.Widget).getHeight() });
-        self.applyInputRegion();
-        return 0;
-    }
-
     fn onMap(_: *gtk.Window, self: *Bar) callconv(.c) void {
-        _ = glib.timeoutAdd(600, dbgSize, self);
         self.applyInputRegion();
     }
 
     fn applyInputRegion(self: *Bar) void {
-        std.debug.print("DEBUG region autohide={} expanded={} size={d}x{d}\n", .{ self.autohide, self.expanded, self.window.as(gtk.Widget).getWidth(), self.window.as(gtk.Widget).getHeight() });
         if (!self.autohide) return;
         const native: *gtk.Native = @ptrCast(self.window);
         const gdk_surface = native.getSurface() orelse return;
@@ -470,12 +460,7 @@ pub const Bar = struct {
         return 0;
     }
 
-    fn onMotionDbg(_: *gtk.EventControllerMotion, x: f64, y: f64, _: *Bar) callconv(.c) void {
-        std.debug.print("DEBUG motion {d},{d}\n", .{ x, y });
-    }
-
-    fn onEnter(_: *gtk.EventControllerMotion, x: f64, y: f64, self: *Bar) callconv(.c) void {
-        std.debug.print("DEBUG enter {d},{d}\n", .{ x, y });
+    fn onEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, self: *Bar) callconv(.c) void {
         self.expand();
     }
 
