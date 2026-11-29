@@ -25,6 +25,10 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
     var verdict: []const u8 = "Count";
     var detail: []const u8 = "";
     var proto: []const u8 = "";
+    var proto_not = false;
+    // Set by anything this does not put into words. Such a rule is shown as it is
+    // written: leaving a condition out makes it read wider than it is.
+    var unclear = false;
     var negate = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
@@ -38,6 +42,7 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
         defer negate = false;
         if (std.mem.eql(u8, w, "-p")) {
             proto = next;
+            proto_not = negate;
             i += 1;
         } else if (std.mem.eql(u8, w, "-s")) {
             try conditions.append(a, try std.fmt.allocPrint(a, "source address is {s}{s}", .{ not, next }));
@@ -52,16 +57,16 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
             try conditions.append(a, try std.fmt.allocPrint(a, "leaving on {s}{s}", .{ not, next }));
             i += 1;
         } else if (std.mem.eql(u8, w, "--dport") or std.mem.eql(u8, w, "--dports")) {
-            try conditions.append(a, try std.fmt.allocPrint(a, "{s} destination port is {s}", .{ try upper(a, if (proto.len > 0) proto else "tcp"), next }));
+            try conditions.append(a, try std.fmt.allocPrint(a, "{s} destination port is {s}{s}", .{ try upper(a, if (proto.len > 0) proto else "tcp"), not, next }));
             i += 1;
         } else if (std.mem.eql(u8, w, "--sport") or std.mem.eql(u8, w, "--sports")) {
-            try conditions.append(a, try std.fmt.allocPrint(a, "{s} source port is {s}", .{ try upper(a, if (proto.len > 0) proto else "tcp"), next }));
+            try conditions.append(a, try std.fmt.allocPrint(a, "{s} source port is {s}{s}", .{ try upper(a, if (proto.len > 0) proto else "tcp"), not, next }));
             i += 1;
         } else if (std.mem.eql(u8, w, "--ctstate") or std.mem.eql(u8, w, "--state")) {
-            try conditions.append(a, try std.fmt.allocPrint(a, "the connection is {s}", .{next}));
+            try conditions.append(a, try std.fmt.allocPrint(a, "the connection is {s}{s}", .{ not, next }));
             i += 1;
         } else if (std.mem.eql(u8, w, "--icmp-type")) {
-            try conditions.append(a, try std.fmt.allocPrint(a, "ICMP type is {s}", .{next}));
+            try conditions.append(a, try std.fmt.allocPrint(a, "ICMP type is {s}{s}", .{ not, next }));
             i += 1;
         } else if (std.mem.eql(u8, w, "-j") or std.mem.eql(u8, w, "-g")) {
             if (std.mem.eql(u8, next, "ACCEPT")) {
@@ -81,7 +86,19 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
                 detail = next;
             }
             i += 1;
-        }
+        } else if (std.mem.eql(u8, w, "-m")) {
+            // Modules whose options are all handled here.
+            const plain = [_][]const u8{ "tcp", "udp", "conntrack", "state", "multiport", "comment", "icmp", "icmp6", "limit" };
+            for (plain) |m| {
+                if (std.mem.eql(u8, next, m)) break;
+            } else unclear = true;
+            i += 1;
+        } else if (std.mem.eql(u8, w, "--limit") or std.mem.eql(u8, w, "--limit-burst")) {
+            if (std.mem.eql(u8, w, "--limit")) try conditions.append(a, "within a rate limit");
+            i += 1;
+        } else if (std.mem.eql(u8, w, "--comment") or std.mem.eql(u8, w, "--reject-with") or std.mem.eql(u8, w, "--log-prefix") or std.mem.eql(u8, w, "--log-level")) {
+            i += 1;
+        } else unclear = true;
     }
     // A protocol with no port still narrows the rule.
     if (proto.len > 0 and !std.mem.eql(u8, proto, "all")) {
@@ -89,7 +106,11 @@ fn explain(a: std.mem.Allocator, args: []const []const u8) std.mem.Allocator.Err
         for (conditions.items) |c| if (std.mem.indexOf(u8, c, "port is") != null) {
             has_port = true;
         };
-        if (!has_port) try conditions.insert(a, 0, try std.fmt.allocPrint(a, "protocol is {s}", .{try upper(a, proto)}));
+        if (!has_port or proto_not) try conditions.insert(a, 0, try std.fmt.allocPrint(a, "protocol is {s}{s}", .{ if (proto_not) "not " else "", try upper(a, proto) }));
+    }
+    if (unclear) {
+        const written = try std.mem.join(a, " ", args);
+        return std.fmt.allocPrint(a, "{s}{s}{s} (as written: {s})", .{ verdict, if (detail.len > 0) " " else "", detail, written });
     }
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, verdict);
@@ -290,8 +311,29 @@ pub fn policyArgs(row: Row, accept: bool, argv: *[5][]const u8) SpecError!usize 
 }
 
 /// What "Save" runs: Debian's netfilter-persistent when there is one, else the files it would read.
-pub const save_script = "if command -v netfilter-persistent >/dev/null 2>&1; then netfilter-persistent save; " ++
-    "else mkdir -p /etc/iptables && iptables-save > /etc/iptables/rules.v4 && { ! command -v ip6tables-save >/dev/null 2>&1 || ip6tables-save > /etc/iptables/rules.v6; }; fi";
+/// Dated copies of both files are kept first, and a file is replaced only by a complete listing
+/// (checked with iptables-restore --test where there is one).
+pub const save_script =
+    \\keep=/var/lib/dkde/backups/firewall
+    \\fail() { echo "$1" >&2; exit 1; }
+    \\for f in /etc/iptables/rules.v4 /etc/iptables/rules.v6; do
+    \\    [ -f "$f" ] || continue
+    \\    mkdir -p "$keep" && chmod 700 "$keep" || fail "There is no folder for the backup. Nothing was changed."
+    \\    copy=$(mktemp "$keep/$(basename "$f").$(date +%Y%m%d-%H%M%S).XXXXXX") && cp -p "$f" "$copy" || fail "The old file could not be kept. Nothing was changed."
+    \\done
+    \\if command -v netfilter-persistent >/dev/null 2>&1; then exec netfilter-persistent save; fi
+    \\mkdir -p /etc/iptables || fail "/etc/iptables could not be made. Nothing was changed."
+    \\save() {
+    \\    rules=$($1) || fail "The rules in use could not be read; $2 was not changed."
+    \\    new=$(mktemp "$2.XXXXXX") || fail "A new file could not be made; $2 was not changed."
+    \\    if [ -f "$2" ]; then cp -p "$2" "$new"; fi
+    \\    printf '%s\n' "$rules" > "$new" || { rm -f "$new"; fail "$2 could not be written and was not changed."; }
+    \\    if command -v "$3" >/dev/null 2>&1 && ! "$3" --test < "$new"; then rm -f "$new"; fail "What was written would not load; $2 was not changed."; fi
+    \\    mv "$new" "$2" || { rm -f "$new"; fail "$2 could not be replaced."; }
+    \\}
+    \\save iptables-save /etc/iptables/rules.v4 iptables-restore
+    \\if command -v ip6tables-save >/dev/null 2>&1; then save ip6tables-save /etc/iptables/rules.v6 ip6tables-restore; fi
+;
 
 const sample =
     \\-P INPUT DROP
@@ -374,4 +416,25 @@ test "a quoted word of a rule stays one argument when the rule is removed" {
     const n = try deleteArgs(rows[1], &argv);
     try std.testing.expectEqual(@as(usize, 9), n);
     try std.testing.expectEqualStrings("allow the  \"lab\" net", argv[6]);
+}
+
+test "a rule is never described as wider than it is" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const rows = try parse(arena_state.allocator(),
+        \\-P INPUT DROP
+        \\-A INPUT -p tcp -m tcp ! --dport 22 -j DROP
+        \\-A INPUT -m set --match-set trusted src -j ACCEPT
+        \\-A INPUT ! -p udp -j ACCEPT
+        \\-A INPUT -m conntrack ! --ctstate NEW -j ACCEPT
+        \\-A INPUT -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j DROP
+        \\-A INPUT -p tcp -m tcp --dport 80 -m limit --limit 5/min -j ACCEPT
+        \\
+    );
+    try std.testing.expectEqualStrings("Drop: TCP destination port is not 22", rows[1].text);
+    try std.testing.expectEqualStrings("Allow (as written: -m set --match-set trusted src -j ACCEPT)", rows[2].text);
+    try std.testing.expectEqualStrings("Allow: protocol is not UDP", rows[3].text);
+    try std.testing.expectEqualStrings("Allow: the connection is not NEW", rows[4].text);
+    try std.testing.expectEqualStrings("Drop (as written: -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -j DROP)", rows[5].text);
+    try std.testing.expectEqualStrings("Allow: TCP destination port is 80, within a rate limit", rows[6].text);
 }

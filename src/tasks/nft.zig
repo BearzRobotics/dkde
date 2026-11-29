@@ -77,7 +77,12 @@ fn matchText(a: std.mem.Allocator, m: std.json.Value) std.mem.Allocator.Error!?[
     const left = objGet(m, "left") orelse return null;
     const right = objGet(m, "right") orelse return null;
     const value = try valueText(a, right);
-    const verb: []const u8 = if (std.mem.eql(u8, op, "!=")) "is not" else if (std.mem.eql(u8, op, "in")) "is" else if (std.mem.eql(u8, op, "<")) "is below" else if (std.mem.eql(u8, op, ">")) "is above" else "is";
+    const verbs = [_][2][]const u8{ .{ "==", "is" }, .{ "in", "is" }, .{ "!=", "is not" }, .{ "<", "is below" }, .{ ">", "is above" }, .{ "<=", "is at most" }, .{ ">=", "is at least" } };
+    const verb: []const u8 = for (verbs) |v| {
+        if (std.mem.eql(u8, op, v[0])) break v[1];
+    } else return null;
+    // A value that cannot be put into words.
+    if (std.mem.indexOf(u8, value, "\u{2026}") != null) return null;
     if (objGet(left, "payload")) |p| {
         const proto = if (objGet(p, "protocol")) |x| str(x) orelse "" else "";
         const field = if (objGet(p, "field")) |x| str(x) orelse "" else "";
@@ -98,7 +103,7 @@ fn matchText(a: std.mem.Allocator, m: std.json.Value) std.mem.Allocator.Error!?[
     }
     if (objGet(left, "ct")) |ct| {
         const key = if (objGet(ct, "key")) |x| str(x) orelse "" else "";
-        if (std.mem.eql(u8, key, "state")) return try std.fmt.allocPrint(a, "the connection is {s}", .{value});
+        if (std.mem.eql(u8, key, "state")) return try std.fmt.allocPrint(a, "the connection {s} {s}", .{ verb, value });
         return try std.fmt.allocPrint(a, "connection {s} {s} {s}", .{ key, verb, value });
     }
     return null;
@@ -110,10 +115,13 @@ pub fn explainRule(a: std.mem.Allocator, expr: std.json.Value) std.mem.Allocator
     var conditions: std.ArrayList([]const u8) = .empty;
     var verdict: []const u8 = "Count";
     var detail: []const u8 = "";
+    // Set by anything not put into words: the sentence then says there is more,
+    // and never that the rule covers all traffic.
+    var unclear = false;
     for (expr.array.items) |item| {
         if (item != .object) continue;
         if (item.object.get("match")) |m| {
-            if (try matchText(a, m)) |text| try conditions.append(a, text);
+            if (try matchText(a, m)) |text| try conditions.append(a, text) else unclear = true;
         } else if (item.object.get("accept") != null) {
             verdict = "Allow";
         } else if (item.object.get("drop") != null) {
@@ -134,13 +142,25 @@ pub fn explainRule(a: std.mem.Allocator, expr: std.json.Value) std.mem.Allocator
             if (std.mem.eql(u8, verdict, "Count")) verdict = "Log";
         } else if (item.object.get("limit") != null) {
             try conditions.append(a, "within a rate limit");
+        } else if (item.object.get("snat") != null) {
+            verdict = "Change the source address";
+            unclear = true;
+        } else if (item.object.get("dnat") != null or item.object.get("redirect") != null) {
+            verdict = "Redirect";
+            unclear = true;
+        } else if (item.object.get("queue") != null) {
+            verdict = "Pass to a program";
+            unclear = true;
+        } else if (item.object.get("counter") == null and item.object.get("comment") == null) {
+            unclear = true;
         }
     }
+    if (unclear and std.mem.eql(u8, verdict, "Count")) verdict = "Rule";
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, verdict);
     if (detail.len > 0) try out.print(a, " {s}", .{detail});
     if (conditions.items.len == 0) {
-        try out.appendSlice(a, if (std.mem.eql(u8, verdict, "Allow") or std.mem.eql(u8, verdict, "Drop") or std.mem.eql(u8, verdict, "Reject")) " all traffic here" else "");
+        if (!unclear) try out.appendSlice(a, if (std.mem.eql(u8, verdict, "Allow") or std.mem.eql(u8, verdict, "Drop") or std.mem.eql(u8, verdict, "Reject")) " all traffic here" else "");
     } else {
         try out.appendSlice(a, ": ");
         for (conditions.items, 0..) |c, i| {
@@ -148,6 +168,7 @@ pub fn explainRule(a: std.mem.Allocator, expr: std.json.Value) std.mem.Allocator
             try out.appendSlice(a, c);
         }
     }
+    if (unclear) try out.appendSlice(a, " (with parts not put into words here: see the Raw tab)");
     return out.items;
 }
 
@@ -320,9 +341,23 @@ pub fn policyArgs(row: Row, accept: bool, argv: *[8][]const u8) SpecError!usize 
     return list.len;
 }
 
-/// What "Save" runs: back up the file once, then write the running ruleset in the format `nft -f` reads at boot.
-pub const save_script = "[ -f /etc/nftables.conf ] && [ ! -f /etc/nftables.conf.dkde-backup ] && cp /etc/nftables.conf /etc/nftables.conf.dkde-backup; " ++
-    "{ echo '#!/usr/sbin/nft -f'; echo; echo 'flush ruleset'; echo; nft list ruleset; } > /etc/nftables.conf";
+/// What "Save" runs. The boot file is replaced only by a complete listing that nft accepts, after a
+/// dated copy of the old one has been kept; any step that fails leaves the file as it was.
+pub const save_script =
+    \\f=/etc/nftables.conf; keep=/var/lib/dkde/backups/firewall
+    \\fail() { echo "$1 Nothing was changed." >&2; exit 1; }
+    \\rules=$(nft list ruleset) || fail "The rules in use could not be read."
+    \\if [ -f "$f" ]; then
+    \\    mkdir -p "$keep" && chmod 700 "$keep" || fail "There is no folder for the backup."
+    \\    copy=$(mktemp "$keep/nftables.conf.$(date +%Y%m%d-%H%M%S).XXXXXX") && cp -p "$f" "$copy" || fail "The old file could not be kept."
+    \\fi
+    \\new=$(mktemp "$f.XXXXXX") || fail "A new file could not be made."
+    \\trap 'rm -f "$new"' EXIT
+    \\if [ -f "$f" ]; then cp -p "$f" "$new" || fail "A new file could not be made."; else chmod 755 "$new"; fi
+    \\printf '#!/usr/sbin/nft -f\n\nflush ruleset\n\n%s\n' "$rules" > "$new" || fail "The rules could not be written."
+    \\nft -c -f "$new" || fail "nft would not load what was written."
+    \\mv "$new" "$f" || fail "The file could not be replaced."
+;
 
 const sample =
     \\{"nftables": [
@@ -409,4 +444,107 @@ test "delete and policy arguments" {
     try std.testing.expectEqual(@as(usize, 6), p);
     try std.testing.expectEqualStrings("{ policy accept; }", argv[5]);
     try std.testing.expectError(error.Empty, policyArgs(rows[4], true, &argv));
+}
+
+test "an nftables rule with parts not understood never covers all traffic" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const cases = [_][2][]const u8{
+        // A TCP flags test: its left side is an expression.
+        .{
+            \\[{"match":{"op":"==","left":{"&":[{"payload":{"protocol":"tcp","field":"flags"}},"syn"]},"right":"syn"}},{"accept":null}]
+            ,
+            "Allow (with parts not put into words here: see the Raw tab)",
+        },
+        .{
+            \\[{"match":{"op":"<=","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":1023}},{"drop":null}]
+            ,
+            "Drop: TCP destination port is at most 1023",
+        },
+        .{
+            \\[{"dnat":{"addr":"10.0.0.2"}}]
+            ,
+            "Redirect (with parts not put into words here: see the Raw tab)",
+        },
+        .{
+            \\[{"vmap":{"key":1,"data":2}}]
+            ,
+            "Rule (with parts not put into words here: see the Raw tab)",
+        },
+        .{
+            \\[{"match":{"op":"!=","left":{"ct":{"key":"state"}},"right":"new"}},{"counter":{"packets":1,"bytes":2}},{"accept":null}]
+            ,
+            "Allow: the connection is not new",
+        },
+        .{
+            \\[{"accept":null}]
+            ,
+            "Allow all traffic here",
+        },
+    };
+    for (cases) |c| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, c[0], .{});
+        try std.testing.expectEqualStrings(c[1], try explainRule(a, parsed.value));
+    }
+}
+
+test "saving for restart never leaves a partial boot file" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "etc");
+    try tmp.dir.createDirPath(io, "bin");
+    // The mode file says which step of the stand-in nft fails.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/nft", .data =
+        \\#!/bin/sh
+        \\mode=$(cat "$(dirname "$0")/mode")
+        \\if [ "$1" = list ]; then [ "$mode" = nolist ] && exit 1; echo "table inet new {}"; else [ "$mode" != nocheck ]; fi
+        \\
+    , .flags = .{ .permissions = .executable_file } });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    const etc = try std.fmt.allocPrint(gpa, "{s}/etc/nftables.conf", .{root});
+    defer gpa.free(etc);
+    const state = try std.fmt.allocPrint(gpa, "{s}/state", .{root});
+    defer gpa.free(state);
+    const one = try std.mem.replaceOwned(u8, gpa, save_script, "/etc/nftables.conf", etc);
+    defer gpa.free(one);
+    const script = try std.mem.replaceOwned(u8, gpa, one, "/var/lib/dkde", state);
+    defer gpa.free(script);
+    var env: std.process.Environ.Map = .init(gpa);
+    defer env.deinit();
+    const path = try std.fmt.allocPrint(gpa, "{s}/bin:/usr/bin:/bin", .{root});
+    defer gpa.free(path);
+    try env.put("PATH", path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "etc/nftables.conf", .data = "mine, edited by hand\n" });
+    const cases = [_]struct { mode: []const u8, ends: u8 }{ .{ .mode = "nolist", .ends = 1 }, .{ .mode = "nocheck", .ends = 1 }, .{ .mode = "ok", .ends = 0 } };
+    for (cases) |c| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "bin/mode", .data = c.mode });
+        const result = try std.process.run(gpa, io, .{ .argv = &.{ "/bin/sh", "-c", script }, .environ_map = &env });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try std.testing.expectEqual(c.ends, result.term.exited);
+        var buf: [256]u8 = undefined;
+        const now = try tmp.dir.readFile(io, "etc/nftables.conf", &buf);
+        if (c.ends != 0) try std.testing.expectEqualStrings("mine, edited by hand\n", now) else try std.testing.expectEqualStrings("#!/usr/sbin/nft -f\n\nflush ruleset\n\ntable inet new {}\n", now);
+        // No work file is left beside it.
+        var dir = try tmp.dir.openDir(io, "etc", .{ .iterate = true });
+        defer dir.close(io);
+        var it = dir.iterate();
+        var files: usize = 0;
+        while (try it.next(io)) |_| files += 1;
+        try std.testing.expectEqual(@as(usize, 1), files);
+    }
+    // The hand-edited file was kept, by each run that got as far as writing.
+    var kept = try tmp.dir.openDir(io, "state/backups/firewall", .{ .iterate = true });
+    defer kept.close(io);
+    var it = kept.iterate();
+    var copies: usize = 0;
+    while (try it.next(io)) |entry| : (copies += 1) {
+        var buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("mine, edited by hand\n", try kept.readFile(io, entry.name, &buf));
+    }
+    try std.testing.expectEqual(@as(usize, 2), copies);
 }

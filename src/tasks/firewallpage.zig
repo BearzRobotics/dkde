@@ -775,13 +775,23 @@ pub const Page = struct {
     }
 
     fn onSave(_: *gtk.Button, self: *Page) callconv(.c) void {
+        // What is saved is the running rules, nothing of how the old file was written.
+        common.dialogs.choose(self.window, t("Replace the saved firewall rules with the ones in use now?"), t("Comments, variables and included files in the old file are not carried over, and rules that other programs (Docker, fail2ban and the like) have added are saved too. A dated copy of the old file is kept in /var/lib/dkde/backups/firewall."), &.{ t("Cancel"), t("Save") }, 0, Page, onSaveAnswer, self);
+    }
+
+    fn onSaveAnswer(self: *Page, button: c_int) void {
+        if (button != 1) return;
         const script = if (self.backend == .nft) nft.save_script else iptables.save_script;
         common.elevate.run(self.window, "Save the firewall rules so they are loaded at start-up", &.{ "sh", "-c", script }, "", Page, onSaved, self);
     }
 
     fn onSaved(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
         if (outcome == .failed) return self.fail(message);
-        if (outcome == .ok) self.detail.setText(t("Saved. The rules in use now will be loaded at start-up (a copy of the old file was kept the first time, as a .dkde-backup)."));
+        if (outcome != .ok) return;
+        self.detail.setText(if (self.backend == .nft)
+            t("Saved to /etc/nftables.conf. Debian's nftables service loads it at start-up; on another system, check that something does.")
+        else
+            t("Saved to /etc/iptables. Debian's netfilter-persistent loads these files at start-up; on another system, check that something does."));
     }
 
     /// The add dialog's answer for nftables and iptables.

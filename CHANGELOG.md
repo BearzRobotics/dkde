@@ -26,6 +26,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: with two or more screens, applying a change to one in Settings crashed Settings. A change the X server refuses part way now puts the screens back instead of leaving them off.
 
 **dkde-tasks**
+- **Fixed**: Save for restart could leave the boot firewall file holding nothing but `flush ruleset`, and overwrote hand edits and (with iptables) kept no copy at all, while saying it had. It now asks first, keeps a dated copy in `/var/lib/dkde/backups/firewall`, and replaces a file only with a complete listing that loads.
+- **Fixed**: firewall rules could be described as the opposite of what they do, or as covering all traffic when conditions were not understood. Such rules are shown as written (iptables) or say there is more (nftables).
 - **Fixed**: saving an AppArmor profile left a copy of the old one in `/etc/apparmor.d`, which AppArmor loads too, so a change could be undone at the next start. Copies now go to `/var/lib/dkde/backups`; ones left behind are moved there at the next save of that profile (until then, remove `/etc/apparmor.d/*.dkde-backup` by hand). A profile that fails to load is put back.
 - **Fixed**: a service file, override or profile that was not UTF-8 (or too large) opened as an empty or partial editor, and Save then emptied or deleted it. Such files are no longer offered for editing.
 - **Fixed**: ending, pausing or reprioritising a process could hit a different one that had taken its number while a question or the password window was open. A process is now matched by its number and start time, also in the command run as root. End process tree reads the processes afresh.
