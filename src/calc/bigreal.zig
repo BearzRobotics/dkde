@@ -46,7 +46,7 @@ pub fn fromInt(a: Allocator, v: i64) Error!Real {
 }
 
 pub fn fromBig(a: Allocator, v: Big) Error!Real {
-    return norm(a, v.clone() catch return error.OutOfMemory, 0);
+    return norm(a, v.cloneWithDifferentAllocator(a) catch return error.OutOfMemory, 0);
 }
 
 /// The float exactly (a float is a dyadic fraction).
@@ -92,9 +92,8 @@ fn norm(a: Allocator, m_in: Big, e_in: i64) Error!Real {
 }
 
 pub fn neg(a: Allocator, x: Real) Error!Real {
-    var m = x.m.clone() catch return error.OutOfMemory;
+    var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     m.negate();
-    _ = a;
     return .{ .m = m, .e = x.e };
 }
 
@@ -118,8 +117,8 @@ pub fn add(a: Allocator, x: Real, y: Real) Error!Real {
     if (tx - ty > @as(i64, prec) + 8) return x;
     if (ty - tx > @as(i64, prec) + 8) return y;
     const e = @min(x.e, y.e);
-    var mx = x.m.clone() catch return error.OutOfMemory;
-    var my = y.m.clone() catch return error.OutOfMemory;
+    var mx = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
+    var my = y.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     mx.shiftLeft(&mx, @intCast(x.e - e)) catch return error.OutOfMemory;
     my.shiftLeft(&my, @intCast(y.e - e)) catch return error.OutOfMemory;
     var r = Big.init(a) catch return error.OutOfMemory;
@@ -144,7 +143,7 @@ pub fn div(a: Allocator, x: Real, y: Real) Error!Real {
     // Enough bits in the dividend for a mantissa of prec + 2 bits.
     const want: i64 = @as(i64, prec) + 2 + @as(i64, @intCast(y.m.bitCountAbs())) - @as(i64, @intCast(x.m.bitCountAbs()));
     const sh: usize = if (want > 0) @intCast(want) else 0;
-    var n = x.m.clone() catch return error.OutOfMemory;
+    var n = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     n.shiftLeft(&n, sh) catch return error.OutOfMemory;
     var q = Big.init(a) catch return error.OutOfMemory;
     var r = Big.init(a) catch return error.OutOfMemory;
@@ -170,6 +169,8 @@ pub fn toF64(x: Real) f64 {
     const bits = x.m.bitCountAbs();
     const drop: usize = bits -| 64;
     var m = x.m.clone() catch return std.math.nan(f64);
+    // Taken from the value's own allocator, which may last long: given back.
+    defer m.deinit();
     const negative = !m.isPositive();
     m.abs();
     m.shiftRight(&m, drop) catch return std.math.nan(f64);
@@ -184,7 +185,7 @@ pub fn toF64(x: Real) f64 {
 pub fn roundToInt(a: Allocator, x: Real) Error!i64 {
     if (x.isZero()) return 0;
     if (topBit(x) > 62) return error.TooLarge;
-    var m = x.m.clone() catch return error.OutOfMemory;
+    var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     if (x.e >= 0) {
         m.shiftLeft(&m, @intCast(x.e)) catch return error.OutOfMemory;
         return m.toInt(i64) catch error.TooLarge;
@@ -265,14 +266,13 @@ fn piFixed(bits: usize) Error!Real {
 pub fn pi(a: Allocator, extra: usize) Error!Real {
     const p = try piFixed(prec + extra);
     // Copy so that the caller's arithmetic never touches the cache.
-    return norm(a, p.m.clone() catch return error.OutOfMemory, p.e);
+    return norm(a, p.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory, p.e);
 }
 
 /// π to the full cached precision (not rounded to `prec`), for reducing angles.
 fn piWide(a: Allocator, bits: usize) Error!Real {
-    _ = a;
     const p = try piFixed(bits);
-    return .{ .m = p.m.clone() catch return error.OutOfMemory, .e = p.e };
+    return .{ .m = p.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory, .e = p.e };
 }
 
 fn ln2Fixed(bits: usize) Error!Real {
@@ -315,13 +315,12 @@ fn ln2Fixed(bits: usize) Error!Real {
 
 pub fn ln2(a: Allocator) Error!Real {
     const p = try ln2Fixed(prec + 64);
-    return norm(a, p.m.clone() catch return error.OutOfMemory, p.e);
+    return norm(a, p.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory, p.e);
 }
 
 fn wideLn2(a: Allocator) Error!Real {
-    _ = a;
     const p = try ln2Fixed(prec + 128);
-    return .{ .m = p.m.clone() catch return error.OutOfMemory, .e = p.e };
+    return .{ .m = p.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory, .e = p.e };
 }
 
 // ---- roots ----------------------------------------------------------------------------------
@@ -330,7 +329,7 @@ pub fn sqrt(a: Allocator, x: Real) Error!Real {
     if (x.isNegative()) return error.Domain;
     if (x.isZero()) return zero(a);
     // m·2^e with e even and at least 2·prec + 2 bits of mantissa.
-    var m = x.m.clone() catch return error.OutOfMemory;
+    var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     var e = x.e;
     const bits: i64 = @intCast(m.bitCountAbs());
     var sh: i64 = 2 * @as(i64, prec) + 2 - bits;
@@ -451,13 +450,13 @@ const RoundedBig = struct { real: Real, quadrant: u2 };
 /// The nearest whole number to x, as a Real, and it modulo 4.
 fn roundToIntBig(a: Allocator, x: Real) Error!RoundedBig {
     if (x.e >= 0) {
-        var m = x.m.clone() catch return error.OutOfMemory;
+        var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
         m.shiftLeft(&m, @intCast(x.e)) catch return error.OutOfMemory;
         const q = quadrantOf(m);
         return .{ .real = .{ .m = m, .e = 0 }, .quadrant = q };
     }
     const sh: usize = @intCast(-x.e);
-    var m = x.m.clone() catch return error.OutOfMemory;
+    var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
     const negative = !m.isPositive();
     m.abs();
     if (sh > m.bitCountAbs() + 1) return .{ .real = try zero(a), .quadrant = 0 };
@@ -657,7 +656,7 @@ fn digitsOf(a: Allocator, x: Real, digits: usize) ![]u8 {
     var i: usize = 0;
     while (i < digits) : (i += 1) scale = try mul(a, scale, try fromInt(a, 10));
     const v = try mul(a, abs(x), scale);
-    var m = try v.m.clone();
+    var m = try v.m.cloneWithDifferentAllocator(a);
     if (v.e >= 0) {
         try m.shiftLeft(&m, @intCast(v.e));
     } else {

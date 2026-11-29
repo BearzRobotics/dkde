@@ -867,7 +867,7 @@ pub const Graph = struct {
             }
             cr.stroke();
             // Where it crosses zero.
-            const roots = eval.findRootsIn(a, &ev, n, "x", lo, hi, @intFromFloat(@max(100, w))) catch &.{};
+            const roots = eval.findRootsIn(a, &ev, n, "x", lo, hi, @intFromFloat(@max(100, w)), 20) catch &.{};
             for (roots) |r| self.marks.append(self.gpa, .{ .x = r, .y = 0, .curve = p.index }) catch {};
         }
         // Polar and parametric curves.
@@ -878,7 +878,7 @@ pub const Graph = struct {
             const g = q.node orelse continue;
             const diff = a.create(eval.Node) catch continue;
             diff.* = .{ .binary = .{ .op = .sub, .l = f, .r = g } };
-            const xs = eval.findRootsIn(a, &ev, diff, "x", lo, hi, @intFromFloat(@max(100, w))) catch &.{};
+            const xs = eval.findRootsIn(a, &ev, diff, "x", lo, hi, @intFromFloat(@max(100, w)), 20) catch &.{};
             for (xs) |x| {
                 const y = ev.float(f, "x", x);
                 if (std.math.isFinite(y)) self.marks.append(self.gpa, .{ .x = x, .y = y, .curve = p.index }) catch {};

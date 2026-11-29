@@ -37,10 +37,17 @@ pub const Number = union(enum) {
                 // divided, and scaled back by the bits that were dropped.
                 const nb = e.num.bitCountAbs();
                 const db = e.den.bitCountAbs();
+                // Nearly always both fit a float as they are, with nothing to
+                // allocate: searches and graphs convert a constant per point.
+                if (nb <= 1000 and db <= 1000) break :blk e.num.toConst().toFloat(f64, .nearest_even)[0] / e.den.toConst().toFloat(f64, .nearest_even)[0];
                 const shn: usize = nb -| 64;
                 const shd: usize = db -| 64;
+                // The copies come from the number's own allocator, often one that
+                // lasts the whole calculation: give them back.
                 var n = e.num.clone() catch break :blk std.math.nan(f64);
+                defer n.deinit();
                 var d = e.den.clone() catch break :blk std.math.nan(f64);
+                defer d.deinit();
                 n.abs();
                 n.shiftRight(&n, shn) catch break :blk std.math.nan(f64);
                 d.shiftRight(&d, shd) catch break :blk std.math.nan(f64);

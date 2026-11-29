@@ -1080,6 +1080,7 @@ const Calc = struct {
                     };
                     parts.print(a, "{s} {s} {s}", .{ s.name, if (r.isExact()) "=" else "≈", shown }) catch return;
                 }
+                if (s.more) parts.print(a, "   {s}", .{t("(the nearest to 0; there are more)")}) catch return;
                 self.finishResult(expr_copy, parts.items, if (s.roots.len == 1) s.roots[0] else null, a);
                 // The answer cannot be typed on from; Enter again does nothing.
                 if (s.roots.len != 1) {

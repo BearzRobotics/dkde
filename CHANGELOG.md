@@ -5,6 +5,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Calculator**
+- **Fixed**: the equation solver listed false solutions where a function is too small to tell from zero (`exp(x) = 0` gave 20), and left real ones out (`sin(x) = 0` showed no positive ones, `sqrt(x) = x/50` missed 2500). It now keeps the solutions nearest 0 and says when there are more.
+- **Fixed**: every use of π or ln 2 kept 4 KB of memory for good; long searches could take gigabytes.
 - **Fixed**: Open Session with a wrong or empty file erased your history, variables, functions and My Formulas. Other files are now refused, what you had is backed up first, and My Formulas are kept (a session adds its own to them).
 - **Fixed**: many typed entries closed the calculator (huge numbers or unit powers, far-off dates, a list where one number belongs), some while still being typed; Show Work did the same on ordinary entries such as `1/2 + sin(1)`.
 - **Fixed**: `1/2 pi` and `1/2 m` were read as 1/(2π) and 0.5 per metre; a space after the divisor now ends it, so `1/2 ft + 1 in` works. `1/2π` still means 1/(2π).

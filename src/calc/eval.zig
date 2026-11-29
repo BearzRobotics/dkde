@@ -1731,7 +1731,8 @@ pub const Outcome = union(enum) {
     defined: []const u8,
     /// An equation: the unknown and where it holds (exact where possible),
     /// and the answer in letters when it has them ("9π").
-    solved: struct { name: []const u8, roots: []Number, form: ?[]const u8 = null, exact: ?[]const []const u8 = null },
+    /// `more`: a numeric search found further roots, farther from 0 than these.
+    solved: struct { name: []const u8, roots: []Number, form: ?[]const u8 = null, exact: ?[]const []const u8 = null, more: bool = false },
     /// Unknowns left: the entry tidied as far as it goes ("E = 2v²").
     simplified: []const u8,
     /// No real solution, but a polynomial equation has complex ones.
@@ -2189,7 +2190,8 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
     };
     // True for every value (x² = x², 0x = 0): no list of roots to give.
     if (isIdentity(ev, diff, x_name)) return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number (both sides are always equal)", .{x_name}) };
-    const roots = try findRoots(a, ev, diff, x_name);
+    const found = try findRoots(a, ev, diff, x_name);
+    const roots = found.roots;
     if (roots.len == 0) {
         // A polynomial with no real roots still has complex ones.
         if (try simplify.polynomial(a, ev, diff, x_name)) |coefs| {
@@ -2206,11 +2208,43 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
     }
     var out = try a.alloc(Number, roots.len);
     for (roots, 0..) |root, i| out[i] = try exactRoot(a, ev, diff, x_name, root);
-    return .{ .solved = .{ .name = x_name, .roots = out } };
+    return .{ .solved = .{ .name = x_name, .roots = out, .more = found.more } };
 }
 
-/// The real places in [lo, hi] where f(x) = 0, sorted (at most 20).
-pub fn findRootsIn(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []const u8, lo: f64, hi: f64, samples: usize) Error![]f64 {
+/// An evaluator for the samples of a search, whose workings are thrown away as
+/// it goes: tens of thousands of points, some costing much memory each.
+const Sampler = struct {
+    arena: std.heap.ArenaAllocator,
+    ev: Eval,
+
+    const keep = 4 << 20;
+
+    fn init(self: *Sampler, outer: *const Eval) void {
+        self.arena = .init(std.heap.c_allocator);
+        self.ev = outer.*;
+        self.ev.a = self.arena.allocator();
+        self.ev.bodies = .empty;
+    }
+
+    /// Between samples: nothing from an earlier one is in use.
+    fn trim(self: *Sampler) void {
+        if (self.arena.queryCapacity() <= keep) return;
+        _ = self.arena.reset(.{ .retain_with_limit = keep });
+        self.ev.bodies = .empty;
+    }
+
+    fn deinit(self: *Sampler) void {
+        self.arena.deinit();
+    }
+};
+
+/// The real places in [lo, hi] where f(x) = 0, sorted; the first `limit` of
+/// them from the left.
+pub fn findRootsIn(a: std.mem.Allocator, outer: *Eval, f: *const Node, x_name: []const u8, lo: f64, hi: f64, samples: usize, limit: usize) Error![]f64 {
+    var sampler: Sampler = undefined;
+    sampler.init(outer);
+    defer sampler.deinit();
+    const ev = &sampler.ev;
     var roots: std.ArrayList(f64) = .empty;
     const step = (hi - lo) / @as(f64, @floatFromInt(samples));
     var px = lo;
@@ -2218,20 +2252,31 @@ pub fn findRootsIn(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []co
     var ppy: f64 = std.math.nan(f64);
     var i: usize = 1;
     while (i <= samples) : (i += 1) {
+        sampler.trim();
         const x = lo + step * @as(f64, @floatFromInt(i));
         const y = ev.float(f, x_name, x);
         // An infinite end (a pole or the edge of log's domain) still has a sign; only NaN has none.
         if (!std.math.isNan(py) and !std.math.isNan(y)) {
             if (py == 0) {
-                try addRoot(a, &roots, px, step);
+                // Only a zero on its own. A run of them is a function too small
+                // for the number format (exp(x) far to the left), not roots.
+                if (ppy != 0 and y != 0) try addRoot(a, &roots, px, step);
             } else if ((py < 0) != (y < 0) and y != 0) {
                 const root = refine(ev, f, x_name, px, x, py, y);
                 // A sign change across a pole (1/x) is not a root.
                 if (root) |rt| if (@abs(ev.float(f, x_name, rt)) < 1e-6 * rootScale(py, y)) try addRoot(a, &roots, rt, step);
-            } else if (std.math.isFinite(ppy) and @abs(py) < @abs(ppy) and @abs(py) < @abs(y) and (ppy < 0) == (py < 0)) {
+            } else if (std.math.isFinite(ppy) and @abs(py) < @abs(ppy) and @abs(py) < @abs(y) and (ppy < 0) == (py < 0) and
+                // To reach zero between these samples |f| cannot be far larger
+                // than it changes across them. Far out, rounding makes thousands
+                // of small dips that are nowhere near zero, each costly to search.
+                @abs(py) <= 2 * (@abs(ppy - py) + @abs(y - py)))
+            {
                 // A touching root (x² = 0): |f| has a small minimum here.
                 const m = minimise(ev, f, x_name, px - step, x);
-                if (@abs(ev.float(f, x_name, m)) < 1e-10) try addRoot(a, &roots, m, step);
+                // It must also be next to nothing beside its surroundings:
+                // where the whole function is tiny, a small value means nothing.
+                const at = @abs(ev.float(f, x_name, m));
+                if (at < 1e-10 and at <= 1e-4 * @min(@abs(ppy), @abs(y))) try addRoot(a, &roots, m, step);
             }
         }
         if (std.math.isNan(py) != std.math.isNan(y)) {
@@ -2276,9 +2321,9 @@ pub fn findRootsIn(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []co
         ppy = py;
         px = x;
         py = y;
-        if (roots.items.len >= 20) break;
+        if (roots.items.len >= limit) break;
     }
-    if (std.math.isFinite(py) and py == 0) try addRoot(a, &roots, px, step);
+    if (std.math.isFinite(py) and py == 0 and ppy != 0 and roots.items.len < limit) try addRoot(a, &roots, px, step);
     std.mem.sort(f64, roots.items, {}, std.sort.asc(f64));
     return roots.toOwnedSlice(a);
 }
@@ -2335,18 +2380,34 @@ fn minimise(ev: *Eval, f: *const Node, x_name: []const u8, a0: f64, b0: f64) f64
     return (lo + hi) / 2;
 }
 
-fn findRoots(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []const u8) Error![]f64 {
-    // Closely near zero first, then wider.
+/// The most roots an answer lists.
+const max_listed = 20;
+
+const Found = struct { roots: []f64, more: bool };
+
+fn findRoots(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []const u8) Error!Found {
+    // Closely near zero first, then wider: finding one near zero says nothing
+    // about others farther out (sqrt(x) = x/50 at 2500).
     var all: std.ArrayList(f64) = .empty;
+    var more = false;
     for ([_][2]f64{ .{ -100, 100 }, .{ -1e4, 1e4 }, .{ -1e7, 1e7 } }, [_]usize{ 40000, 20000, 20000 }) |range, samples| {
-        const found = try findRootsIn(a, ev, f, x_name, range[0], range[1], samples);
+        // Anything a wider search adds is farther out than what is here.
+        if (all.items.len > max_listed) break;
+        const found = try findRootsIn(a, ev, f, x_name, range[0], range[1], samples, 4000);
+        var new: std.ArrayList(f64) = .empty;
         for (found) |r| {
             const near = for (all.items) |o| {
                 if (@abs(o - r) <= 1e-9 * @max(1, @abs(r))) break true;
             } else false;
-            if (!near) try all.append(a, r);
+            if (!near) try new.append(a, r);
         }
-        if (all.items.len > 0) break;
+        // A long run of further ones (an angle, every turn) would bury those
+        // near zero: say that there are more instead of listing them.
+        if (all.items.len > 0 and all.items.len + new.items.len > max_listed) {
+            more = true;
+            break;
+        }
+        try all.appendSlice(a, new.items);
     }
     // The even grids above step over zero itself (where 1/x or log(x) is undefined), so a root between
     // 0 and the first grid point (60 = 0.2/A gives 1/300, 4 = -log(H) gives 0.0001) is found here, on a
@@ -2362,15 +2423,19 @@ fn findRoots(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []const u8
             try pts.append(a, if (side == 0) -m else m);
         }
     }
+    var sampler: Sampler = undefined;
+    sampler.init(ev);
+    defer sampler.deinit();
     var qx = pts.items[0];
-    var qy = ev.float(f, x_name, qx);
+    var qy = sampler.ev.float(f, x_name, qx);
     for (pts.items[1..]) |x| {
-        const y = ev.float(f, x_name, x);
+        sampler.trim();
+        const y = sampler.ev.float(f, x_name, x);
         if (!std.math.isNan(qy) and !std.math.isNan(y) and (qy < 0) != (y < 0) and y != 0 and qx * x > 0) {
-            if (refine(ev, f, x_name, qx, x, qy, y)) |rt| {
+            if (refine(&sampler.ev, f, x_name, qx, x, qy, y)) |rt| {
                 // A pole (1/x, x^-3) also changes sign, but |f| only grows towards it; at a root it is far
                 // smaller than at both ends.
-                const fr = @abs(ev.float(f, x_name, rt));
+                const fr = @abs(sampler.ev.float(f, x_name, rt));
                 if (fr < 1e-6 * rootScale(qy, y) and fr < 1e-3 * @min(@abs(qy), @abs(y))) {
                     const near = for (all.items) |o| {
                         if (@abs(o - rt) <= 1e-9 * @max(1e-9, @abs(rt))) break true;
@@ -2382,8 +2447,18 @@ fn findRoots(a: std.mem.Allocator, ev: *Eval, f: *const Node, x_name: []const u8
         qx = x;
         qy = y;
     }
+    // Those nearest 0, in order.
+    if (all.items.len > max_listed) {
+        more = true;
+        std.mem.sort(f64, all.items, {}, nearerZero);
+        all.shrinkRetainingCapacity(max_listed);
+    }
     std.mem.sort(f64, all.items, {}, std.sort.asc(f64));
-    return all.toOwnedSlice(a);
+    return .{ .roots = try all.toOwnedSlice(a), .more = more };
+}
+
+fn nearerZero(_: void, x: f64, y: f64) bool {
+    return @abs(x) < @abs(y);
 }
 
 /// A root as an exact fraction when one with a small denominator fits it

@@ -8,6 +8,7 @@ const std = @import("std");
 const num = @import("num.zig");
 const eval = @import("eval.zig");
 const rich = @import("rich.zig");
+const bigreal = @import("bigreal.zig");
 const stepsmod = @import("steps.zig");
 
 /// Decimals the probe shows (CALC_PROBE_DECIMALS, up to 30).
@@ -354,4 +355,56 @@ test "Show Work on entries that used to abort it" {
         defer arena.deinit();
         _ = stepsmod.explain(.{ .a = arena.allocator(), .session = &s, .mode = .{} }, text) catch continue;
     }
+}
+
+test "the equation solver neither invents nor drops roots" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Case = struct { text: []const u8, has: []const f64, count: usize, more: bool };
+    for ([_]Case{
+        .{ .text = "sin(x) = 0", .has = &.{ 0, std.math.pi, -std.math.pi, 3 * std.math.pi }, .count = 20, .more = true },
+        .{ .text = "x*sin(x) = 0", .has = &.{ 0, std.math.pi }, .count = 20, .more = true },
+        .{ .text = "sqrt(x) = x/50", .has = &.{ 0, 2500 }, .count = 2, .more = false },
+        .{ .text = "ln(x) = x/100", .has = &.{ 1.0101527198538754, 647.2775 }, .count = 2, .more = false },
+        .{ .text = "(x - pi)^2 + 1 - cos(0) = 0", .has = &.{std.math.pi}, .count = 1, .more = false },
+        .{ .text = "sqrt(x) = 0", .has = &.{0}, .count = 1, .more = false },
+    }) |case| {
+        var p: eval.Problem = .{};
+        const o = try eval.run(a, &s, case.text, .{ .angle = .radians }, &p);
+        errdefer std.debug.print("for {s}\n", .{case.text});
+        try std.testing.expectEqual(case.count, o.solved.roots.len);
+        try std.testing.expectEqual(case.more, o.solved.more);
+        for (case.has) |want| {
+            for (o.solved.roots) |r| {
+                if (@abs(r.toFloat() - want) < 1e-3) break;
+            } else {
+                std.debug.print("{d} is missing\n", .{want});
+                return error.RootMissing;
+            }
+        }
+    }
+    // None of these has a solution, though far out the value is 0 to an f64.
+    for ([_][]const u8{ "exp(x) = 0", "exp(-x^2) = 0", "exp(x)*(2 + sin(x)) = 0", "tanh(x) = 1" }) |text| {
+        errdefer std.debug.print("for {s}\n", .{text});
+        var p: eval.Problem = .{};
+        try std.testing.expectError(error.NoSolution, eval.run(a, &s, text, .{ .angle = .radians }, &p));
+    }
+}
+
+test "using a constant allocates nothing that outlives the caller" {
+    // π and ln 2 are cached; a copy must come from the caller's allocator, or
+    // every use leaves memory behind. The testing allocator would not see it,
+    // so count what the caller is given.
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const p = try bigreal.pi(a, 0);
+    const l = try bigreal.ln2(a);
+    try std.testing.expect(p.m.allocator.ptr == a.ptr);
+    try std.testing.expect(l.m.allocator.ptr == a.ptr);
+    const negated = try bigreal.neg(a, p);
+    try std.testing.expect(negated.m.allocator.ptr == a.ptr);
 }

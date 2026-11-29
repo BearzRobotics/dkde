@@ -126,6 +126,8 @@ fn cmdEval(args: []const []const u8) u8 {
             if (eval.run(a, &session, arg, mode, &p)) |o| {
                 const text = show(a, o, decimals) catch "?";
                 if (verbose) out("{s}\t= {s}\n", .{ arg, text }) else out("{s}\n", .{text});
+                // On stderr, so that what is printed stays only the answer.
+                if (o == .solved and o.solved.more) err("{s}: these are the solutions nearest 0; there are more\n", .{arg});
             } else |e| {
                 err("{s}: {s}\n", .{ arg, @errorName(e) });
                 status = 1;
