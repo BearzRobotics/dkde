@@ -138,6 +138,22 @@ pub const Cmd = struct {
     root: bool,
 };
 
+pub fn needsRoot(cmds: []const Cmd) bool {
+    for (cmds) |c| if (c.root) return true;
+    return false;
+}
+
+test "one step for the administrator sends the whole queue that way, in order" {
+    const plain: Cmd = .{ .argv = &.{ "parted", "image", "rm", "2" }, .root = false };
+    const admin: Cmd = .{ .argv = &.{ "mkfs.ext4", "part" }, .root = true };
+    try std.testing.expect(!needsRoot(&.{plain}));
+    try std.testing.expect(needsRoot(&.{ admin, plain }));
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const shown = try preview(arena.allocator(), &.{ admin, plain });
+    try std.testing.expect(std.mem.indexOf(u8, shown, "mkfs.ext4").? < std.mem.indexOf(u8, shown, "rm").?);
+}
+
 /// The commands for `op`, against the layout `d` as it is just before it runs.
 pub fn commands(arena: Allocator, d: model.Disk, op: Op) Allocator.Error!?Cmd {
     const image: ?[]const u8 = if (d.image) d.path else null;

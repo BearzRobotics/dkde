@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Partition editor**
+- **Fixed**: on an image file, queued operations could run out of order (a format could land on a partition created later in the queue). They now run in the order shown. You are told when reading the disks again drops the queue.
+
 **Administrator actions**
 - **Fixed**: a command that failed with a message about authentication was taken for a wrong password, and run again after it had already run as administrator.
 

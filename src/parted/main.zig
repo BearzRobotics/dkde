@@ -100,7 +100,6 @@ const Parted = struct {
     pending_box: *gtk.Box = undefined,
     apply_button: *gtk.Button = undefined,
     /// The administrator commands, run after any that need no password.
-    apply_root: ?[]const []const u8 = null,
     scanning: bool = false,
     rescan_again: bool = false,
     /// A just-created image to add after it exists.
@@ -455,7 +454,9 @@ const Parted = struct {
         const disks = self.arena.allocator().dupe(model.Disk, self.scan_disks.items) catch &.{};
         // What is on the disks now replaces any prediction.
         self.real = disks;
+        const dropped = self.pending.items.len;
         self.pending.clearRetainingCapacity();
+        defer if (dropped > 0) self.status.setText(common.tr("The disks were read again, so the queued operations were dropped."));
         _ = self.pending_arena.reset(.free_all);
         _ = self.sim_arena.reset(.free_all);
         self.disks = disks;
@@ -1228,13 +1229,13 @@ const Parted = struct {
         return false;
     }
 
-    /// The commands the queue would run, grouped by whether they need root.
-    const Plan = struct { plain: []const ops_mod.Cmd, root: []const ops_mod.Cmd };
+    /// The commands the queue would run, in the queue's order: each was worked
+    /// out against the layout the ones before it leave.
+    const Plan = struct { cmds: []const ops_mod.Cmd, root: bool };
 
     fn plan(self: *Parted) ?Plan {
         const a = self.sim_arena.allocator();
-        var plain: std.ArrayList(ops_mod.Cmd) = .empty;
-        var root: std.ArrayList(ops_mod.Cmd) = .empty;
+        var cmds: std.ArrayList(ops_mod.Cmd) = .empty;
         // The layout of each disk as the queue is walked.
         const state = a.alloc(model.Disk, self.real.len) catch return null;
         @memcpy(state, self.real);
@@ -1243,24 +1244,22 @@ const Parted = struct {
             if (self.queuedBefore(p.disk_path, i)) continue;
             const d = self.realDisk(p.disk_path) orelse continue;
             if (d.image and model.plainImage(d)) continue;
-            root.append(a, ops_mod.guard(a, d) catch return null) catch return null;
+            cmds.append(a, ops_mod.guard(a, d) catch return null) catch return null;
         }
         for (self.pending.items) |p| {
             var di: usize = 0;
             while (di < state.len and !std.mem.eql(u8, state[di].path, p.disk_path)) di += 1;
             if (di == state.len) continue;
             const cmd = (ops_mod.commands(a, state[di], p.op) catch return null) orelse return null;
-            (if (cmd.root) &root else &plain).append(a, cmd) catch return null;
+            cmds.append(a, cmd) catch return null;
             state[di] = ops_mod.simulate(a, state[di], p.op) catch return null;
         }
-        return .{ .plain = plain.items, .root = root.items };
+        return .{ .cmds = cmds.items, .root = ops_mod.needsRoot(cmds.items) };
     }
 
     fn onShowCommands(_: *gtk.Button, self: *Parted) callconv(.c) void {
         const p = self.plan() orelse return self.status.setText(common.tr("Some operation cannot be turned into commands."));
-        const a = self.sim_arena.allocator();
-        const both = std.mem.concat(a, ops_mod.Cmd, &.{ p.plain, p.root }) catch return;
-        const text = ops_mod.preview(a, both) catch return;
+        const text = ops_mod.preview(self.sim_arena.allocator(), p.cmds) catch return;
         self.showText(common.tr("Commands that will run"), text);
     }
 
@@ -1340,27 +1339,20 @@ const Parted = struct {
     fn runPlan(self: *Parted) void {
         const p = self.plan() orelse return self.status.setText(common.tr("Some operation cannot be turned into commands."));
         const a = self.sim_arena.allocator();
+        // One script, so that nothing runs out of turn. If any step needs the
+        // administrator, all of it runs so.
+        const script = ops_mod.master(a, p.cmds) catch return self.status.setText(common.tr("Some operation cannot be turned into commands."));
         self.busy = true;
         self.updateButtons();
-        // Commands as you first (images), then the administrator ones in one go.
-        self.apply_root = if (p.root.len > 0) (ops_mod.master(a, p.root) catch null) else null;
-        const log_text = ops_mod.preview(a, std.mem.concat(a, ops_mod.Cmd, &.{ p.plain, p.root }) catch &.{}) catch "";
-        self.logText("APPLY", log_text);
+        self.logText("APPLY", ops_mod.preview(a, p.cmds) catch "");
         self.status.setText(common.tr("Working\u{2026} (this cannot be cancelled once started)"));
-        if (p.plain.len > 0) {
-            const master = ops_mod.master(a, p.plain) catch return;
-            common.proc.run(Parted, self.proc_guard, master, onPlainStage);
-        } else self.runRootStage();
+        if (p.root) {
+            common.elevate.run(self.window.as(gtk.Window), "Apply partition changes", script, "", Parted, onRootStage, self);
+        } else common.proc.run(Parted, self.proc_guard, script, onPlainStage);
     }
 
     fn onPlainStage(self: *Parted, ok: bool, _: []const u8) void {
-        if (!ok) return self.applyFinished(false, "A command failed while changing an image file.");
-        self.runRootStage();
-    }
-
-    fn runRootStage(self: *Parted) void {
-        const master = self.apply_root orelse return self.applyFinished(true, "");
-        common.elevate.run(self.window.as(gtk.Window), "Apply partition changes", master, "", Parted, onRootStage, self);
+        self.applyFinished(ok, if (ok) "" else "A command failed while changing an image file.");
     }
 
     fn onRootStage(self: *Parted, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -1379,7 +1371,6 @@ const Parted = struct {
     fn applyFinished(self: *Parted, ok: bool, message: []const u8) void {
         self.busy = false;
         self.syncProgress();
-        self.apply_root = null;
         self.logText(if (ok) "DONE" else "FAILED", message);
         if (ok) {
             self.status.setText(common.tr("Applied."));
