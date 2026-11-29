@@ -5,6 +5,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Calculator**
+- **Fixed**: in degree or gradian mode, `integral`, `taylor`, `laplace` and `ilaplace` worked in radians without saying so; results involving angles now say it, and Show Work for a derivative follows your angle unit like the answer does.
+- **Fixed**: `dsolve` ignored conditions it could not use, or moved them to another point; they are now refused.
+- **Fixed**: cumulative Poisson, gamma, chi-square and beta values were badly wrong for large arguments.
 - **Fixed**: definite integrals gave numbers for integrals that diverge, 0 for a narrow peak or a very wide range, and refused some that come to 0. Only the digits the error estimate supports are shown.
 - **Fixed**: limits gave confident wrong values (`limit(sin(x), x, inf)`, `floor(x)` at 1, `(1-cos(x^4))/x^8` as 0). A limit is now given only when the values settle, from both sides; one that grows without bound says so.
 - **Fixed**: a negative high-precision number to a whole power fell back to ordinary precision.

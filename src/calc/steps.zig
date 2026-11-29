@@ -1384,17 +1384,20 @@ fn wrapIfSum(a: std.mem.Allocator, t: []const u8) Error![]const u8 {
     return if (std.mem.indexOfAny(u8, t, "+−") != null and t.len > 0 and !std.mem.startsWith(u8, t, "(")) std.fmt.allocPrint(a, "({s})", .{t}) else t;
 }
 
-fn derivativeSteps(ctx_in: Ctx, expr: []const u8, x: []const u8) Error!?[]Step {
-    // Calculus is done in radians.
-    var ctx = ctx_in;
-    ctx.mode.angle = .radians;
+fn derivativeSteps(ctx: Ctx, expr: []const u8, x: []const u8) Error!?[]Step {
+    // In the angle unit in use, as the answer is.
     const a = ctx.a;
     var problem: eval.Problem = .{};
     const node = eval.parseExpr(a, expr, ctx.mode, &problem) catch return null;
     var ev: eval.Eval = .{ .a = a, .session = ctx.session, .mode = ctx.mode, .problem = &problem };
     var steps: std.ArrayList(Step) = .empty;
     const shown = try nodeText(ctx, &ev, node);
-    try push(a, &steps, "Start (angles in radians)", try std.fmt.allocPrint(a, "d/d{s} [ {s} ]", .{ x, shown }));
+    const start: []const u8 = if (!eval.mentionsAngles(expr)) "Start" else switch (ctx.mode.angle) {
+        .radians => "Start (angles in radians)",
+        .degrees => "Start (angles in degrees: differentiating a trigonometric function brings in π/180)",
+        .gradians => "Start (angles in gradians: differentiating a trigonometric function brings in π/200)",
+    };
+    try push(a, &steps, start, try std.fmt.allocPrint(a, "d/d{s} [ {s} ]", .{ x, shown }));
     var terms: std.ArrayList(Term) = .empty;
     try collectTerms(a, node, false, &terms);
     if (terms.items.len > 1) {

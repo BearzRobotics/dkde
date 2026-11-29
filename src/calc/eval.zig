@@ -1862,6 +1862,26 @@ pub fn graphable(a: std.mem.Allocator, session: *Session, text: []const u8, mode
     return null;
 }
 
+/// Calculus in letters is done in radians. In degrees or gradians, a result
+/// that has to do with angles says so.
+fn inRadians(a: std.mem.Allocator, mode: Mode, entry: []const u8, result: []const u8) Error![]const u8 {
+    if (mode.angle == .radians or !(mentionsAngles(entry) or mentionsAngles(result))) return result;
+    return std.fmt.allocPrint(a, "{s}   (angles in radians)", .{result});
+}
+
+/// Whether a trigonometric function (not a hyperbolic one) is written in `text`.
+pub fn mentionsAngles(text: []const u8) bool {
+    // asin, acos and atan contain these too.
+    for ([_][]const u8{ "sin", "cos", "tan", "sec", "csc", "cot" }) |name| {
+        var from: usize = 0;
+        while (std.mem.indexOfPos(u8, text, from, name)) |at| : (from = at + 1) {
+            const after = at + name.len;
+            if (after >= text.len or text[after] != 'h') return true;
+        }
+    }
+    return false;
+}
+
 pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode, problem: *Problem) Error!Outcome {
     // solve(x^2 = 4, x) and solve(x^2 - 4): the equation itself. simplify(2x + 3x): the entry itself.
     if (!mode.programmer) {
@@ -1883,7 +1903,7 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
                 radians.angle = .radians;
                 var ev: Eval = .{ .a = a, .session = session, .mode = radians, .problem = problem };
                 const found = if (forward) try laplace.laplaceText(&ev, n, letter) else try laplace.inverseText(&ev, n, letter);
-                if (found) |f| return .{ .simplified = f };
+                if (found) |f| return .{ .simplified = try inRadians(a, mode, args[0], f) };
                 return error.Domain;
             }
         }
@@ -1898,7 +1918,7 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
             const point = if (args.len >= 3) try ev.eval(try parseExpr(a, args[2], mode, problem), null) else try num.fromInt(a, 0);
             const order: usize = if (args.len == 4) std.math.cast(usize, num.intValue(try ev.eval(try parseExpr(a, args[3], mode, problem), null)) orelse return error.NotInteger) orelse return error.Domain else 5;
             if (order > 20) return error.TooLarge;
-            if (try seriesmod.taylorText(&ev, n, std.mem.trim(u8, args[1], " "), point, order)) |found| return .{ .simplified = found };
+            if (try seriesmod.taylorText(&ev, n, std.mem.trim(u8, args[1], " "), point, order)) |found| return .{ .simplified = try inRadians(a, mode, args[0], found) };
             return error.Domain;
         }
         // dsolve(y' = 2y, y(0) = 1): an ordinary differential equation.
@@ -1916,7 +1936,7 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
                     var radians = mode;
                     radians.angle = .radians;
                     var ev: Eval = .{ .a = a, .session = session, .mode = radians, .problem = problem };
-                    if (try integral.integralText(&ev, n, letter)) |found| return .{ .simplified = found };
+                    if (try integral.integralText(&ev, n, letter)) |found| return .{ .simplified = try inRadians(a, mode, args[0], found) };
                     return error.Domain;
                 }
             }

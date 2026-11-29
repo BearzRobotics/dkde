@@ -295,8 +295,11 @@ const Cond = struct { derivative: bool, at: Number, value: Number };
 /// "y(0) = 1" or "y'(0) = 2".
 fn condition(a: std.mem.Allocator, session: *eval.Session, text: []const u8) Error!?Cond {
     const t = std.mem.trim(u8, text, " ");
-    const derivative = std.mem.startsWith(u8, t, "y'") or std.mem.startsWith(u8, t, "y′");
     const open = std.mem.indexOfScalar(u8, t, '(') orelse return null;
+    // Only y(…) and y'(…): a condition on anything else is not one to use.
+    const name = std.mem.trim(u8, t[0..open], " ");
+    const derivative = std.mem.eql(u8, name, "y'") or std.mem.eql(u8, name, "y′");
+    if (!derivative and !std.mem.eql(u8, name, "y")) return null;
     const close = std.mem.indexOfScalarPos(u8, t, open, ')') orelse return null;
     const eq = std.mem.indexOfScalarPos(u8, t, close, '=') orelse return null;
     var problem: eval.Problem = .{};
@@ -307,17 +310,40 @@ fn condition(a: std.mem.Allocator, session: *eval.Session, text: []const u8) Err
     return .{ .derivative = derivative, .at = at, .value = value };
 }
 
+const Conditions = struct { first: ?[2]Number = null, second: ?Number = null };
+
+/// The conditions as the solvers take them. Every one given must be used: one
+/// y(x₀) for a first order equation; y(0) and y′(0) together for a second.
+/// Anything else is an error, not silently left out or moved to another point.
+fn conditions(a: std.mem.Allocator, session: *eval.Session, order: usize, args: []const []const u8) Error!Conditions {
+    var first: ?Cond = null;
+    var second: ?Cond = null;
+    for (args) |text| {
+        const cond = (try condition(a, session, text)) orelse return error.Syntax;
+        const slot = if (cond.derivative) &second else &first;
+        if (slot.* != null) return error.WrongArguments;
+        slot.* = cond;
+    }
+    if (order == 1) {
+        if (second != null) return error.Domain;
+    } else {
+        if ((first == null) != (second == null)) return error.Domain;
+        if (first) |c| if (!c.at.isZero() or !second.?.at.isZero()) return error.Domain;
+    }
+    return .{
+        .first = if (first) |c| .{ c.at, c.value } else null,
+        .second = if (second) |c| c.value else null,
+    };
+}
+
 /// dsolve(equation, conditions…): the solution as text, or null when the equation is not of these kinds.
 pub fn solve(a: std.mem.Allocator, session: *eval.Session, inner: []const u8) Error!?[]const u8 {
     const args = try eval.splitTop(a, inner, ',');
     if (args.len == 0) return null;
     const p = (try parts(a, session, args[0])) orelse return null;
-    var first: ?[2]Number = null;
-    var second: ?Number = null;
-    for (args[1..]) |c| {
-        const cond = (try condition(a, session, c)) orelse return error.Syntax;
-        if (cond.derivative) second = cond.value else first = .{ cond.at, cond.value };
-    }
+    const given = try conditions(a, session, p.order, args[1..]);
+    const first = given.first;
+    const second = given.second;
     if (p.order == 1) return try firstOrder(a, p, first);
     return try secondOrder(a, p, first, second);
 }
@@ -333,12 +359,9 @@ pub fn steps(a: std.mem.Allocator, session: *eval.Session, inner: []const u8) Er
     const args = try eval.splitTop(a, inner, ',');
     if (args.len == 0) return null;
     const p = (try parts(a, session, args[0])) orelse return null;
-    var first: ?[2]Number = null;
-    var second: ?Number = null;
-    for (args[1..]) |c| {
-        const cond = (try condition(a, session, c)) orelse return null;
-        if (cond.derivative) second = cond.value else first = .{ cond.at, cond.value };
-    }
+    const given = conditions(a, session, p.order, args[1..]) catch |e| return if (e == error.OutOfMemory) e else null;
+    const first = given.first;
+    const second = given.second;
     var out: std.ArrayList(Line) = .empty;
     try push(a, &out, "Given", std.mem.trim(u8, args[0], " "));
     var conds: []const u8 = "";

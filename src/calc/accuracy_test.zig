@@ -259,7 +259,8 @@ test "indefinite integrals from the entry" {
     defer s.deinit();
     try runShows(&s, "x³/3 + C", "integral(x^2, x)");
     try runShows(&s, "x³ + x² + x + C", "integrate(3x^2 + 2x + 1)");
-    try runShows(&s, "−cos(2x)/2 + C", "integral(sin(2x), x)");
+    // Degrees is the mode here: calculus in letters says what it assumes.
+    try runShows(&s, "−cos(2x)/2 + C   (angles in radians)", "integral(sin(2x), x)");
     try runShows(&s, "9", "integral(x^2, x, 0, 3)");
 }
 
@@ -407,4 +408,37 @@ test "using a constant allocates nothing that outlives the caller" {
     try std.testing.expect(l.m.allocator.ptr == a.ptr);
     const negated = try bigreal.neg(a, p);
     try std.testing.expect(negated.m.allocator.ptr == a.ptr);
+}
+
+test "dsolve uses every condition it is given, or refuses" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{
+        "dsolve(y'' + y = 0, y(0) = 1, y'(1) = 0)", "dsolve(y' = 2y, y'(0) = 4)",     "dsolve(y' = 2y, z(0) = 5)",
+        "dsolve(y' = 2y, y(0) = 1, y(0) = 2)",      "dsolve(y'' + y = 0, y'(0) = 1)", "dsolve(y'' + y = 0, y(0) = 1)",
+    }) |text| {
+        errdefer std.debug.print("for {s}\n", .{text});
+        var p: eval.Problem = .{};
+        if (eval.run(arena.allocator(), &s, text, .{}, &p)) |_| return error.Accepted else |_| {}
+    }
+    try runShows(&s, "y = 5·e^(2x)", "dsolve(y' = 2y, y(0) = 5)");
+}
+
+test "cumulative Poisson for large arguments" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    // mpmath: 0.5002659615...
+    try runShows(&s, "true", "abs(poisson(1000000, 1000000, 1) - 0.5002659615) < 10^-7");
+    try runShows(&s, "true", "abs(chisqdist(1000000, 1000000, 1) - 0.5001880631) < 10^-6");
+}
+
+test "calculus in degrees says it is in radians" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "−cos(x) + C   (angles in radians)", "integral(sin(x), x)");
+    try runShows(&s, "x³/3 + C", "integral(x^2, x)");
+    try std.testing.expect(eval.mentionsAngles("taylor(atan(x), x)"));
+    try std.testing.expect(!eval.mentionsAngles("sinh(x) + cosh(x) + tanh(x)"));
 }

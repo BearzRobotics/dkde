@@ -798,6 +798,13 @@ fn odd(c: *const Ctx, a: []const Number) Error!Number {
 
 // ---- incomplete gamma and beta, and the distributions built on them ---------------------
 
+/// The terms to allow: near x = a the series and fractions below need some
+/// multiple of √a of them. Running out gives no value (NaN), never the part
+/// summed so far.
+fn termsFor(size: f64) f64 {
+    return @min(1000 + 20 * @sqrt(@abs(size)), 3e7);
+}
+
 /// Regularized lower incomplete gamma P(a, x).
 pub fn gammaP(a: f64, x: f64) f64 {
     if (x <= 0) return 0;
@@ -805,13 +812,14 @@ pub fn gammaP(a: f64, x: f64) f64 {
         var ap = a;
         var del: f64 = 1 / a;
         var sum = del;
-        var n: usize = 0;
-        while (n < 1000) : (n += 1) {
+        var n: f64 = 0;
+        const most = termsFor(a);
+        while (n < most) : (n += 1) {
             ap += 1;
             del *= x / ap;
             sum += del;
             if (@abs(del) < @abs(sum) * 1e-16) break;
-        }
+        } else return std.math.nan(f64);
         return sum * @exp(-x + a * @log(x) - lgammaf(a));
     }
     return 1 - gammaQcf(a, x);
@@ -824,7 +832,8 @@ fn gammaQcf(a: f64, x: f64) f64 {
     var d = 1 / b;
     var h = d;
     var i: f64 = 1;
-    while (i < 1000) : (i += 1) {
+    const most = termsFor(a);
+    while (i < most) : (i += 1) {
         const an = -i * (i - a);
         b += 2;
         d = an * d + b;
@@ -834,8 +843,8 @@ fn gammaQcf(a: f64, x: f64) f64 {
         d = 1 / d;
         const del = d * c;
         h *= del;
-        if (@abs(del - 1) < 1e-16) break;
-    }
+        if (@abs(del - 1) <= 4e-16) break;
+    } else return std.math.nan(f64);
     return @exp(-x + a * @log(x) - lgammaf(a)) * h;
 }
 
@@ -857,7 +866,8 @@ fn betacf(a: f64, b: f64, x: f64) f64 {
     d = 1 / d;
     var h = d;
     var m: f64 = 1;
-    while (m < 1000) : (m += 1) {
+    const most = termsFor(a + b);
+    while (m < most) : (m += 1) {
         const m2 = 2 * m;
         var aa = m * (b - m) * x / ((qam + m2) * (a + m2));
         d = 1 + aa * d;
@@ -874,8 +884,8 @@ fn betacf(a: f64, b: f64, x: f64) f64 {
         d = 1 / d;
         const del = d * c;
         h *= del;
-        if (@abs(del - 1) < 1e-16) break;
-    }
+        if (@abs(del - 1) <= 4e-16) break;
+    } else return std.math.nan(f64);
     return h;
 }
 
