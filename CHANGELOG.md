@@ -7,6 +7,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **Task Manager**
 - **Fixed**: on dinit, Show definition and Edit only looked in `/etc/dinit.d`, so packaged services could not be seen or edited. An edit of a packaged service is saved as a copy in `/etc/dinit.d` (or your own folder).
 - **Fixed**: with iptables, the Firewall page showed no IPv6 rules or policy, so "Policy: drop" left all IPv6 traffic allowed while looking locked down. Both are listed, and each is changed with its own program.
+- **Fixed**: the firewalld view did not show sources, forwarded ports, masquerading or that a zone accepts everything else; removing a source port could remove the rule for the same destination port instead; and every change reloaded the firewall, dropping rules that were not saved. Changes now go to the running firewall and the saved settings.
 - **Fixed**: a new nftables or iptables rule was added after a rule that already took all traffic, so it did nothing. It now goes just before it.
 - **Fixed**: Security > Allow… never worked. It now does, and an AppArmor rule that the profile will not load with is taken out again (it could have left the program unconfined).
 - **Fixed**: the firewall page could crash after rules failed to load, which large rule sets did because output was cut at 1 MB.

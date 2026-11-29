@@ -232,7 +232,7 @@ pub fn ufwArgs(spec: RuleSpec, argv: *[16][]const u8, buf: []u8) SpecError!usize
 
 // ---- firewalld --------------------------------------------------------------------------------
 
-pub const ItemKind = enum { service, port, protocol, rich };
+pub const ItemKind = enum { service, port, source_port, protocol, source, forward_port, masquerade, rich };
 
 pub const ZoneItem = struct { kind: ItemKind, name: []const u8 };
 
@@ -256,7 +256,8 @@ pub const Zone = struct {
 pub fn parseZones(arena: std.mem.Allocator, text: []const u8) ![]Zone {
     var zones: std.ArrayList(Zone) = .empty;
     var items: std.ArrayList(ZoneItem) = .empty;
-    var in_rich = false;
+    // The field whose further values are on lines of their own.
+    var listing: ?ItemKind = null;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
@@ -266,7 +267,7 @@ pub fn parseZones(arena: std.mem.Allocator, text: []const u8) ![]Zone {
             // A new zone: finish the one before.
             if (zones.items.len > 0) zones.items[zones.items.len - 1].items = try items.toOwnedSlice(arena);
             items = .empty;
-            in_rich = false;
+            listing = null;
             const paren = std.mem.indexOf(u8, line, " (");
             const flags = if (paren) |p| line[p..] else "";
             try zones.append(arena, .{
@@ -278,17 +279,21 @@ pub fn parseZones(arena: std.mem.Allocator, text: []const u8) ![]Zone {
         }
         if (zones.items.len == 0) continue;
         const zone = &zones.items[zones.items.len - 1];
-        if (in_rich and (std.mem.startsWith(u8, line, "rule "))) {
-            try items.append(arena, .{ .kind = .rich, .name = try arena.dupe(u8, line) });
+        if (listing) |k| if (std.mem.startsWith(u8, line, if (k == .rich) "rule " else "port=")) {
+            try items.append(arena, .{ .kind = k, .name = try arena.dupe(u8, line) });
             continue;
-        }
+        };
         const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
         const field = line[0..colon];
         const value = std.mem.trim(u8, line[colon + 1 ..], " ");
-        in_rich = std.mem.eql(u8, field, "rich rules");
+        listing = if (std.mem.eql(u8, field, "rich rules")) .rich else if (std.mem.eql(u8, field, "forward-ports")) .forward_port else null;
         if (std.mem.eql(u8, field, "target")) zone.target = try arena.dupe(u8, value);
         if (std.mem.eql(u8, field, "interfaces")) zone.interfaces = try arena.dupe(u8, value);
-        const kind: ?ItemKind = if (std.mem.eql(u8, field, "services")) .service else if (std.mem.eql(u8, field, "ports") or std.mem.eql(u8, field, "source-ports")) .port else if (std.mem.eql(u8, field, "protocols")) .protocol else null;
+        if (std.mem.eql(u8, field, "masquerade") and std.mem.eql(u8, value, "yes")) try items.append(arena, .{ .kind = .masquerade, .name = "on" });
+        const fields = [_]struct { []const u8, ItemKind }{ .{ "services", .service }, .{ "ports", .port }, .{ "source-ports", .source_port }, .{ "protocols", .protocol }, .{ "sources", .source }, .{ "forward-ports", .forward_port } };
+        const kind: ?ItemKind = for (fields) |entry| {
+            if (std.mem.eql(u8, field, entry[0])) break entry[1];
+        } else null;
         if (kind) |k| {
             var it = std.mem.tokenizeScalar(u8, value, ' ');
             while (it.next()) |tok| try items.append(arena, .{ .kind = k, .name = try arena.dupe(u8, tok) });
@@ -304,11 +309,57 @@ pub fn parseZone(arena: std.mem.Allocator, text: []const u8) !Zone {
     return if (zones.len > 0) zones[0] else .{};
 }
 
+/// What the zone does with traffic nothing in it allows.
+pub fn describeTarget(target: []const u8) []const u8 {
+    if (std.mem.eql(u8, target, "ACCEPT")) return "EVERYTHING ELSE IS ACCEPTED too";
+    if (std.mem.eql(u8, target, "DROP")) return "everything else is dropped";
+    if (std.mem.eql(u8, target, "%%REJECT%%") or std.mem.eql(u8, target, "REJECT")) return "everything else is refused";
+    return "other new connections are refused";
+}
+
+/// The `firewall-cmd` option that takes `item` out of its zone.
+pub fn removeFlag(buf: []u8, item: ZoneItem) error{NoSpaceLeft}![]const u8 {
+    const word: []const u8 = switch (item.kind) {
+        .masquerade => return "--remove-masquerade",
+        .service => "service",
+        .port => "port",
+        .source_port => "source-port",
+        .protocol => "protocol",
+        .source => "source",
+        .forward_port => "forward-port",
+        // A rich rule is removed by its exact text, as one argument.
+        .rich => "rich-rule",
+    };
+    return std.fmt.bufPrint(buf, "--remove-{s}={s}", .{ word, item.name });
+}
+
+/// `sh -c <script> sh $1=zone option, $2=change`: the running firewall, then
+/// the saved settings. Reloading instead would drop every rule that was only
+/// in the running one.
+pub const zone_change_script =
+    \\firewall-cmd "$1" "$2" && firewall-cmd --permanent "$1" "$2"
+;
+
+test "everything a zone allows is listed and removed as what it is" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const zones = try parseZones(arena.allocator(), "work (active)\n  target: ACCEPT\n  sources: 10.0.0.0/8\n  ports: 53/udp\n  source-ports: 53/udp\n  masquerade: yes\n  forward-ports: \n\tport=80:proto=tcp:toport=8080:toaddr=\n\tport=81:proto=tcp:toport=8081:toaddr=\n  rich rules: \n\trule family=\"ipv4\" accept\n");
+    const items = zones[0].items;
+    const want = [_][]const u8{ "--remove-source=10.0.0.0/8", "--remove-port=53/udp", "--remove-source-port=53/udp", "--remove-masquerade", "--remove-forward-port=port=80:proto=tcp:toport=8080:toaddr=", "--remove-forward-port=port=81:proto=tcp:toport=8081:toaddr=", "--remove-rich-rule=rule family=\"ipv4\" accept" };
+    try std.testing.expectEqual(want.len, items.len);
+    var buf: [200]u8 = undefined;
+    for (want, items) |w, item| try std.testing.expectEqualStrings(w, try removeFlag(&buf, item));
+}
+
 pub fn explainZoneItem(out: []u8, item: ZoneItem) []const u8 {
     return switch (item.kind) {
         .service => std.fmt.bufPrint(out, "Allow the \"{s}\" service in this zone", .{item.name}) catch "",
         .port => std.fmt.bufPrint(out, "Allow connections on port {s} in this zone", .{item.name}) catch "",
+        .source_port => std.fmt.bufPrint(out, "Allow connections coming from port {s} of the other computer", .{item.name}) catch "",
         .protocol => std.fmt.bufPrint(out, "Allow the {s} protocol in this zone", .{item.name}) catch "",
+        .source => std.fmt.bufPrint(out, "Traffic from {s} is handled by this zone", .{item.name}) catch "",
+        .forward_port => std.fmt.bufPrint(out, "Forward a port: {s}", .{item.name}) catch "",
+        .masquerade => std.fmt.bufPrint(out, "Masquerade: other computers' traffic leaves under this one's address", .{}) catch "",
         .rich => std.fmt.bufPrint(out, "A custom rule: {s}", .{item.name}) catch "",
     };
 }

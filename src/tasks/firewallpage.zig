@@ -419,11 +419,12 @@ pub const Page = struct {
         if (index >= self.zones.len) return;
         self.zone = self.zones[index];
         var buf: [320]u8 = undefined;
-        self.status.setText(std.fmt.bufPrintSentinel(&buf, "firewalld is running. Zone \"{s}\"{s}: interfaces {s}; {d} open services, ports and rules.", .{
+        self.status.setText(std.fmt.bufPrintSentinel(&buf, "firewalld is running. Zone \"{s}\"{s}: interfaces {s}; {d} entries below; {s}.", .{
             self.zone.name,
             if (self.zone.is_default) " (the default)" else "",
             if (self.zone.interfaces.len > 0) self.zone.interfaces else "none",
             self.zone.items.len,
+            firewall.describeTarget(self.zone.target),
         }, 0) catch "");
         self.power_button.setLabel(t("Turn off"));
         self.power_button.as(gtk.Widget).setSensitive(1);
@@ -534,6 +535,10 @@ pub const Page = struct {
             0 => switch (it.kind) {
                 .service => "Service",
                 .port => "Port",
+                .source_port => "Source port",
+                .source => "Source",
+                .forward_port => "Forwarded port",
+                .masquerade => "Masquerade",
                 .protocol => "Protocol",
                 .rich => "Custom rule",
             },
@@ -707,35 +712,19 @@ pub const Page = struct {
             const n = std.fmt.bufPrint(&buf, "{d}", .{rule.number}) catch return;
             self.askToRemove(rule.line, &.{ "sh", "-c", firewall.ufw_delete_script, "sh", n, rule.line });
         } else {
-            const it = self.zone.items[row];
             var arg: [400]u8 = undefined;
-            const kind_word: []const u8 = switch (it.kind) {
-                .service => "service",
-                .port => "port",
-                .protocol => "protocol",
-                .rich => "rich-rule",
-            };
-            // A rich rule is removed by its exact text, quoted as one argument.
-            const flag = if (it.kind == .rich)
-                std.fmt.bufPrint(&arg, "--remove-rich-rule={s}", .{it.name}) catch return
-            else
-                std.fmt.bufPrint(&arg, "--remove-{s}={s}", .{ kind_word, it.name }) catch return;
+            const flag = firewall.removeFlag(&arg, self.zone.items[row]) catch return self.fail("This entry is too long to remove here.");
             self.zoneChange(flag);
         }
     }
 
-    /// firewalld: change the permanent configuration, then reload so the running firewall has it too.
+    /// firewalld: change the running firewall and the saved settings.
     fn zoneChange(self: *Page, flag: []const u8) void {
         const a = self.data.allocator();
         const copy = a.dupe(u8, flag) catch return;
         const zone_flag = std.fmt.allocPrint(a, "--zone={s}", .{self.zone.name}) catch return;
-        common.elevate.run(self.window, "Change the firewall", &.{ "firewall-cmd", "--permanent", zone_flag, copy }, "", Page, onZoneChanged, self);
-    }
-
-    fn onZoneChanged(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
-        if (outcome == .failed) return self.fail(message);
-        if (outcome != .ok) return;
-        common.elevate.run(self.window, "Apply the firewall change", &.{ "firewall-cmd", "--reload" }, "", Page, onChanged, self);
+        const argv = a.dupe([]const u8, &.{ "sh", "-c", firewall.zone_change_script, "sh", zone_flag, copy }) catch return;
+        common.elevate.run(self.window, "Change the firewall", argv, "", Page, onChanged, self);
     }
 
     // ---- nftables and iptables ---------------------------------------------------------------
