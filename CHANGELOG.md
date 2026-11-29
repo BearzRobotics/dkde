@@ -39,6 +39,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: three crashes: ticking a second calendar while one was updating; reopening the Bluetooth page while it was still reading; and leaving the Display page (or a screen changing) during the Keep changes countdown, which also lost the Keep button.
 
 **dkde-pdf**
+- **Fixed**: deleting a note could fail or crash.
 - **Fixed**: after Undo past the last save and a new edit, the file could be shown as saved and closed without asking, losing the edit.
 - **Fixed**: Reload (F5) discarded unsaved annotations, form entries and recognised text without asking.
 
@@ -46,6 +47,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: turning disk writing on or off during a clone or imaging filled the rest of the target with zeros.
 - **Fixed**: one bad sector lost up to 4 MiB of good data around it in a clone or image (and 8 MiB from a search). Only the bad sectors are lost now, a copy stops if the source fails in any other way, and a search says what it could not read.
 - **Fixed**: Save As with a disk open made the saved file what the tab edited; Revert then Write changes could put the file's contents on the disk. Save As now saves a copy and leaves the disk's edits unwritten, and opening a file closes the disk.
+
+**dkde-view**
+- **Fixed**: while the next picture was loading, Delete, Rename, editing and saving acted on a picture not yet shown, or saved the old one over it. They now wait for it.
+- **Fixed**: Delete permanently and Rename act on the file their question named, even if the folder changed meanwhile, and the slideshow waits while they are open.
 
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.

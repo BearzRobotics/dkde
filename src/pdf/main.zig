@@ -1869,9 +1869,11 @@ const DocView = struct {
     fn onTextDelete(_: *gtk.Button, td: *TextDialog) callconv(.c) void {
         const v = td.act.viewer;
         const s = v.session orelse return;
-        const act = td.act;
-        td.dialog.destroy(); // frees td and act
-        s.removeAnnotation(act.page, act.num) catch |e| return v.editFailed(e);
+        // Destroying the dialog frees `td` and the act: copy what is needed first.
+        const page = td.act.page;
+        const num = td.act.num;
+        td.dialog.destroy();
+        s.removeAnnotation(page, num) catch |e| return v.editFailed(e);
         v.changed();
     }
 

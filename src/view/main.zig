@@ -128,6 +128,10 @@ const Viewer = struct {
     cache: std.ArrayList(*Picture) = .empty,
     /// The picture being read could not be shown.
     failed: bool = false,
+    /// The picture chosen is still being read: what is on screen is another one.
+    loading: bool = false,
+    /// Questions open about a file: the slideshow waits for them.
+    asking: u32 = 0,
 
     anim_iter: ?*gdkpixbuf.PixbufAnimationIter = null,
     anim_timer: c_uint = 0,
@@ -838,6 +842,7 @@ const Viewer = struct {
     }
 
     fn showEmpty(self: *Viewer) void {
+        self.loading = false;
         self.dropPicture();
         self.canvas.widget().setCursorFromName(null);
         self.canvas.show(null, false);
@@ -871,6 +876,7 @@ const Viewer = struct {
             };
         }
         self.loader.forget(.preload);
+        self.loading = true;
         self.ask(.show, uri, true);
         // Until it arrives the old picture stays, under a busy pointer.
         self.status.setText(t("Loading…"));
@@ -957,6 +963,7 @@ const Viewer = struct {
     }
 
     fn display(self: *Viewer, p: *Picture) void {
+        self.loading = false;
         self.dropPicture();
         self.picture = p;
         self.failed = false;
@@ -975,6 +982,7 @@ const Viewer = struct {
     }
 
     fn showFailure(self: *Viewer, message: ?[:0]const u8) void {
+        self.loading = false;
         self.dropPicture();
         self.canvas.widget().setCursorFromName(null);
         self.failed = true;
@@ -1132,7 +1140,7 @@ const Viewer = struct {
 
     fn onSlide(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Viewer = @ptrCast(@alignCast(data.?));
-        if (!self.slideshow_paused and !self.modified()) self.stepKey(true);
+        if (!self.slideshow_paused and !self.modified() and !self.loading and self.asking == 0) self.stepKey(true);
         return 1;
     }
 
@@ -1150,7 +1158,15 @@ const Viewer = struct {
         self.lossy = false;
     }
 
+    /// Nothing is done to a file while another picture than the chosen one is on
+    /// screen: it would land on a picture the person has not seen.
+    fn stillLoading(self: *Viewer) bool {
+        if (self.loading) self.flash(t("The picture is still loading."));
+        return self.loading;
+    }
+
     fn canEdit(self: *Viewer) ?*Picture {
+        if (self.stillLoading()) return null;
         const p = self.picture orelse return null;
         if (p.pixels == null) {
             self.flash(t("Moving pictures cannot be edited."));
@@ -1288,6 +1304,7 @@ const Viewer = struct {
     // ---- saving ------------------------------------------------------------------------------
 
     fn save(self: *Viewer) void {
+        if (self.stillLoading()) return;
         const p = self.picture orelse return;
         if (!self.modified()) return;
         const file = gio.File.newForUri(p.uri);
@@ -1495,6 +1512,7 @@ const Viewer = struct {
     // ---- other files and programs ---------------------------------------------------------
 
     fn currentFile(self: *Viewer) ?*gio.File {
+        if (self.stillLoading()) return null;
         if (self.index >= self.items.items.len) return null;
         return gio.File.newForUri(self.items.items[self.index].uri);
     }
@@ -1575,7 +1593,7 @@ const Viewer = struct {
     }
 
     fn print(self: *Viewer) void {
-        if (self.picture == null) return;
+        if (self.stillLoading() or self.picture == null) return;
         const op = gtk.PrintOperation.new();
         defer op.as(gobject.Object).unref();
         op.setNPages(1);
@@ -1617,13 +1635,22 @@ const Viewer = struct {
     // ---- renaming and the Trash ------------------------------------------------------------
 
     fn rename(self: *Viewer) void {
-        if (self.index >= self.items.items.len) return;
-        RenameDialog.open(self, self.items.items[self.index].name);
+        if (self.stillLoading() or self.index >= self.items.items.len) return;
+        const item = self.items.items[self.index];
+        RenameDialog.open(self, item.uri, item.name);
     }
 
-    fn renameTo(self: *Viewer, new_name: []const u8) void {
-        const f = self.currentFile() orelse return;
+    fn itemIndex(self: *const Viewer, uri: []const u8) ?usize {
+        for (self.items.items, 0..) |item, i| if (std.mem.eql(u8, item.uri, uri)) return i;
+        return null;
+    }
+
+    /// Renames the file at `old_uri`, whatever is on screen by now.
+    fn renameTo(self: *Viewer, old_uri: [:0]const u8, new_name: []const u8) void {
+        const f = gio.File.newForUri(old_uri);
         defer f.as(gobject.Object).unref();
+        const was_current = self.index < self.items.items.len and std.mem.eql(u8, self.items.items[self.index].uri, old_uri);
+        const at = self.itemIndex(old_uri);
         const z = self.gpa.dupeSentinel(u8, new_name, 0) catch return;
         defer self.gpa.free(z);
         var err: ?*glib.Error = null;
@@ -1631,14 +1658,14 @@ const Viewer = struct {
         defer renamed.as(gobject.Object).unref();
         const uri = renamed.getUri();
         defer glib.free(uri);
-        // The picture showing keeps its pixels under the new name.
-        if (self.picture) |p| {
+        // The picture showing keeps its pixels under the new name, if it is that file.
+        if (self.picture) |p| if (std.mem.eql(u8, p.uri, old_uri)) {
             const owned = c_alloc.dupeSentinel(u8, std.mem.span(uri), 0) catch return;
             c_alloc.free(p.uri);
             p.uri = owned;
-        }
+        };
         if (self.explicit) {
-            const it = &self.items.items[self.index];
+            const it = &self.items.items[at orelse return];
             self.gpa.free(it.uri);
             self.gpa.free(it.name);
             it.uri = self.gpa.dupeSentinel(u8, std.mem.span(uri), 0) catch return;
@@ -1646,7 +1673,9 @@ const Viewer = struct {
             self.sortItems();
         } else {
             self.saved_at = glib.getMonotonicTime();
-            self.scan(std.mem.span(uri));
+            const keep: ?[:0]u8 = if (was_current) self.gpa.dupeSentinel(u8, std.mem.span(uri), 0) catch null else if (self.picture) |p| self.gpa.dupeSentinel(u8, p.uri, 0) catch null else null;
+            defer if (keep) |k| self.gpa.free(k);
+            self.scan(keep);
         }
     }
 
@@ -1740,20 +1769,40 @@ const Viewer = struct {
         }
     }
 
+    const DeleteAsk = struct { viewer: *Viewer, uri: [:0]u8 };
+
     fn deletePermanently(self: *Viewer) void {
-        if (self.index >= self.items.items.len) return;
+        if (self.stillLoading() or self.index >= self.items.items.len) return;
+        const item = self.items.items[self.index];
         var buf: [600]u8 = undefined;
-        const message = std.fmt.bufPrintSentinel(&buf, "Delete “{s}” permanently?", .{self.items.items[self.index].name}, 0) catch return;
-        common.dialogs.choose(self.window.as(gtk.Window), message, t("It does not go to the Trash and cannot be brought back."), &.{ t("Cancel"), t("Delete") }, 0, Viewer, onDeleteAnswer, self);
+        const message = std.fmt.bufPrintSentinel(&buf, "Delete “{s}” permanently?", .{item.name}, 0) catch return;
+        const asked = c_alloc.create(DeleteAsk) catch return;
+        asked.* = .{ .viewer = self, .uri = c_alloc.dupeSentinel(u8, item.uri, 0) catch return c_alloc.destroy(asked) };
+        self.asking += 1;
+        common.dialogs.choose(self.window.as(gtk.Window), message, t("It does not go to the Trash and cannot be brought back."), &.{ t("Cancel"), t("Delete") }, 0, DeleteAsk, onDeleteAnswer, asked);
     }
 
-    fn onDeleteAnswer(self: *Viewer, answer: c_int) void {
+    /// Deletes the file the question named: what is on screen may have changed
+    /// since (the folder, for one, is read again when it changes).
+    fn onDeleteAnswer(asked: *DeleteAsk, answer: c_int) void {
+        const self = asked.viewer;
+        defer {
+            c_alloc.free(asked.uri);
+            c_alloc.destroy(asked);
+        }
+        self.asking -|= 1;
         if (answer != 1) return;
-        const f = self.currentFile() orelse return;
+        const f = gio.File.newForUri(asked.uri);
         defer f.as(gobject.Object).unref();
         var err: ?*glib.Error = null;
         if (f.delete(null, &err) == 0) return self.showGError(t("Cannot delete the file"), err);
-        self.removeCurrent();
+        const i = self.itemIndex(asked.uri) orelse return;
+        if (i == self.index) return self.removeCurrent();
+        self.items.orderedRemove(i).deinit(self.gpa);
+        if (i < self.index) self.index -= 1;
+        self.saved_at = glib.getMonotonicTime();
+        self.fillGallery();
+        self.gallery.select(self.index);
     }
 
     /// The picture showing is gone: show the next one.
@@ -2057,10 +2106,14 @@ const RenameDialog = struct {
     viewer: *Viewer,
     window: *gtk.Window,
     entry: *gtk.Entry,
+    /// The file being renamed.
+    uri: [:0]u8,
 
-    fn open(viewer: *Viewer, name: []const u8) void {
+    fn open(viewer: *Viewer, uri: []const u8, name: []const u8) void {
         const self = c_alloc.create(RenameDialog) catch return;
-        self.* = .{ .viewer = viewer, .window = gtk.Window.new(), .entry = gtk.Entry.new() };
+        const owned_uri = c_alloc.dupeSentinel(u8, uri, 0) catch return c_alloc.destroy(self);
+        viewer.asking += 1;
+        self.* = .{ .viewer = viewer, .window = gtk.Window.new(), .entry = gtk.Entry.new(), .uri = owned_uri };
         const win = self.window;
         win.setTitle(t("Rename"));
         win.setTransientFor(viewer.window.as(gtk.Window));
@@ -2114,11 +2167,15 @@ const RenameDialog = struct {
         const viewer = self.viewer;
         const owned = viewer.gpa.dupe(u8, name) catch return;
         defer viewer.gpa.free(owned);
+        const uri = viewer.gpa.dupeSentinel(u8, self.uri, 0) catch return;
+        defer viewer.gpa.free(uri);
         self.window.destroy();
-        viewer.renameTo(owned);
+        viewer.renameTo(uri, owned);
     }
 
     fn onDestroy(_: *gtk.Window, self: *RenameDialog) callconv(.c) void {
+        self.viewer.asking -|= 1;
+        c_alloc.free(self.uri);
         c_alloc.destroy(self);
     }
 };
