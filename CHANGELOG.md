@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Packaging**
+- **Fixed**: `packaging/build.sh install` overwrote existing system files under `/etc` (greetd, its PAM file, dinit services) with no copy kept. Yours now stay and the new version goes beside as `.dkde-new`. `PAM_FORM` is chosen from what the system has, so a Debian-style system no longer gets a login setup that cannot sign anyone in.
+
 **Partition editor**
 - **Fixed**: on an image file, queued operations could run out of order (a format could land on a partition created later in the queue). They now run in the order shown. You are told when reading the disks again drops the queue.
 

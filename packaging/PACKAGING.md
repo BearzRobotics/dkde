@@ -77,7 +77,8 @@ Things worth knowing:
   GTK still has to be available for that target (pkg-config and a sysroot), so
   building natively inside dkrescue is simpler.
 - Variables: `PREFIX` (`/usr`), `DESTDIR`, `ZIG`, `MODE`, `CPU`, `TARGET`,
-  `FLAGS`, `PAM_FORM` (`system` or `debian`), `INIT` (`dinit`, `systemd`,
+  `FLAGS`, `PAM_FORM` (`system`, `debian`, or the default `auto`, which looks
+  for `system-auth` or `common-auth`), `INIT` (`dinit`, `systemd`,
   `sysvinit`, `none`), `GREETD_USER`. See the top of the script.
 
 ## 4. What gets installed
@@ -91,6 +92,10 @@ Things worth knowing:
 | `$PREFIX/share/dkde/` | defaults (`*.toml`, `style.css`), labwc config and keybindings, the service-file templates |
 | `/etc/greetd/config.toml`, `/etc/pam.d/greetd` | login screen (from `packaging/build.sh install`) |
 | `/etc/dinit.d/` | `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` (with `INIT=dinit`) |
+
+Files under `/etc` that already exist and differ are never overwritten:
+`packaging/build.sh install` puts its version beside them as `NAME.dkde-new`
+and says so. Compare the two and merge by hand.
 
 The per-user config (`~/.config/dkde/`, including `calendar.toml`) is created
 on first use; `dkde-setup --once` runs from `dkde-session` on first login.

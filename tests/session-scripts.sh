@@ -61,5 +61,25 @@ setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_
 seen=$(cat "$T/x11/seen" 2>/dev/null)
 [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
 
+# The installer never overwrites a configuration file that is already there,
+# and picks the PAM form by what the system has.
+stage="$T/stage"
+mkdir -p "$stage/etc/greetd" "$stage/etc/pam.d" "$stage/etc/dinit.d"
+echo "my own greetd" > "$stage/etc/greetd/config.toml"
+echo "my own dbus" > "$stage/etc/dinit.d/dbus"
+echo "x" > "$stage/etc/pam.d/common-auth"
+(cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$stage" INIT=dinit PAM_DIR=/nonexistent \
+    sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/install.log" 2>&1 ||
+    fail "install_extras failed: $(tail -3 "$T/install.log")"
+[ "$(cat "$stage/etc/greetd/config.toml")" = "my own greetd" ] || fail "the greetd configuration was overwritten"
+[ "$(cat "$stage/etc/dinit.d/dbus")" = "my own dbus" ] || fail "the dbus service was overwritten"
+[ -s "$stage/etc/greetd/config.toml.dkde-new" ] && [ -s "$stage/etc/dinit.d/dbus.dkde-new" ] || fail "the new versions were not put beside"
+grep -q common-auth "$stage/etc/pam.d/greetd" || fail "the Debian PAM form was not chosen"
+mkdir -p "$T/stage2/etc"
+if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent \
+    sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/install2.log" 2>&1; then
+    fail "an unknown kind of PAM setup was guessed at"
+fi
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"

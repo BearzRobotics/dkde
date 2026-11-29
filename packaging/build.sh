@@ -17,7 +17,8 @@
 #              build machine and may not run elsewhere.        (default baseline)
 #   TARGET     Zig target triple, only for cross builds, e.g. x86_64-linux-musl
 #   FLAGS      extra zig build options, e.g. "-Doptimize=ReleaseSafe"
-#   PAM_FORM   system (Slackware, LFS, dkrescue-style system-auth) | debian   (default system)
+#   PAM_FORM   system (Slackware, LFS, dkrescue-style system-auth) | debian | auto
+#              (default auto: by which of system-auth and common-auth /etc/pam.d has)
 #   INIT       dinit | systemd | sysvinit | none   which service files to install (default dinit)
 #   GREETD_USER  the account greetd runs the greeter as           (default _greetd)
 #   COMPOSITOR yes | no   build and install dkde-compositor (wlroots)   (default yes)
@@ -41,7 +42,8 @@ MODE=${MODE:-safe}
 CPU=${CPU:-baseline}
 TARGET=${TARGET:-}
 FLAGS=${FLAGS:-}
-PAM_FORM=${PAM_FORM:-system}
+# auto: by which of system-auth and common-auth the system has.
+PAM_FORM=${PAM_FORM:-auto}
 INIT=${INIT:-dinit}
 GREETD_USER=${GREETD_USER:-_greetd}
 COMPOSITOR=${COMPOSITOR:-yes}
@@ -126,47 +128,85 @@ build() {
     fi
 }
 
+# Puts the file $1 at $2 with mode $3. A file already there that differs is the
+# system's or the user's own and stays: ours goes beside it as $2.dkde-new.
+install_config() {
+    if { [ -e "$2" ] || [ -L "$2" ]; } && ! cmp -s "$1" "$2"; then
+        install -m "$3" "$1" "$2.dkde-new"
+        say "kept your $2; the new version is $2.dkde-new"
+    else
+        install -m "$3" "$1" "$2"
+    fi
+}
+
+# Which of the two ways PAM files are written here, from the staged tree or the
+# system. A wrong guess leaves a login screen that cannot sign anyone in.
+choose_pam_form() {
+    case "$PAM_FORM" in
+    system | debian) return 0 ;;
+    auto) ;;
+    *) die "unknown PAM_FORM=$PAM_FORM (system or debian)" ;;
+    esac
+    for dir in "$DESTDIR/etc/pam.d" "${PAM_DIR:-/etc/pam.d}"; do
+        if [ -f "$dir/common-auth" ]; then PAM_FORM=debian; return 0; fi
+        if [ -f "$dir/system-auth" ]; then PAM_FORM=system; return 0; fi
+    done
+    die "found neither system-auth nor common-auth in /etc/pam.d: set PAM_FORM=system or PAM_FORM=debian"
+}
+
 install_extras() {
+    choose_pam_form
     say "installing session files into ${DESTDIR:-/}"
     etc="$DESTDIR/etc"
+    made=$(mktemp -d) || die "cannot make a temporary folder"
     # greetd: the greeter session, and the PAM service it logs in through.
     install -d "$etc/greetd" "$etc/pam.d"
-    sed "s|_greetd|$GREETD_USER|" data/greetd/config.toml > "$etc/greetd/config.toml"
+    sed "s|_greetd|$GREETD_USER|" data/greetd/config.toml > "$made/config.toml"
+    install_config "$made/config.toml" "$etc/greetd/config.toml" 644
     if [ "$PAM_FORM" = debian ]; then
-        cat > "$etc/pam.d/greetd" <<'PAM'
+        cat > "$made/greetd.pam" <<'PAM'
 auth     include  common-auth
 account  include  common-account
 password include  common-password
 session  include  common-session
 PAM
     else
-        cat > "$etc/pam.d/greetd" <<'PAM'
+        cat > "$made/greetd.pam" <<'PAM'
 auth       include    system-auth
 account    include    system-account
 password   include    system-password
 session    include    system-session
 PAM
     fi
+    install_config "$made/greetd.pam" "$etc/pam.d/greetd" 644
     # The greeter remembers the last session here (writable by the greeter's account).
     install -d -m 755 "$DESTDIR/var/cache/dkde-greeter"
     chown "$GREETD_USER" "$DESTDIR/var/cache/dkde-greeter" 2>/dev/null || true
     case "$INIT" in
     dinit)
         install -d "$etc/dinit.d"
-        for f in data/dinit.d/*; do install -m 644 "$f" "$etc/dinit.d/$(basename "$f")"; done
+        for f in data/dinit.d/*; do install_config "$f" "$etc/dinit.d/$(basename "$f")" 644; done
         ;;
     systemd)
         install -D -m 644 data/systemd/greetd.service "$DESTDIR/usr/lib/systemd/system/greetd.service"
         ;;
     sysvinit)
-        install -D -m 755 data/sysvinit/greetd "$etc/rc.d/rc.greetd"
-        install -D -m 755 data/sysvinit/seatd "$etc/rc.d/rc.seatd"
+        install -d "$etc/rc.d"
+        install_config data/sysvinit/greetd "$etc/rc.d/rc.greetd" 755
+        install_config data/sysvinit/seatd "$etc/rc.d/rc.seatd" 755
         ;;
     none) ;;
-    *) die "unknown INIT=$INIT" ;;
+    *) rm -rf "$made"; die "unknown INIT=$INIT" ;;
     esac
+    rm -rf "$made"
     # The user config template is written by dkde-setup on first login, not here.
 }
+
+# The tests load the functions above without running anything.
+if [ -n "${DKDE_FUNCTIONS_ONLY:-}" ]; then
+    # shellcheck disable=SC2317
+    return 0 2>/dev/null || exit 0
+fi
 
 case "${1:-build}" in
 check) check ;;
