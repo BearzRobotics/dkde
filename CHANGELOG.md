@@ -22,6 +22,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **dkde-snip**
 - **Fixed**: saving a screenshot (Ctrl+S) could crash the tool, losing the copy on the clipboard (it did in the 0.3.7 build).
 
+**X11 displays**
+- **Fixed**: with two or more screens, applying a change to one in Settings crashed Settings. A change the X server refuses part way now puts the screens back instead of leaving them off.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

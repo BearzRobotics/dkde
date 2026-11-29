@@ -565,3 +565,7 @@ test "against a live X server" {
     pump(1500);
     try std.testing.expect(d.windows().len < before);
 }
+
+test {
+    _ = outputs_mod;
+}

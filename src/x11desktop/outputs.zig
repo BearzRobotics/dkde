@@ -129,6 +129,50 @@ pub const Outputs = struct {
         return if (best) |b| .{ .id = b.id, .w = b.w, .h = b.h } else null;
     }
 
+    const Action = enum { keep, off, set };
+
+    /// What a change asks of one output; `edit` is null for the outputs it does
+    /// not name, which is every other screen.
+    fn actionFor(edit: ?desktop.OutputChange, enabled_now: bool) Action {
+        const e = edit orelse return .keep;
+        if (e.mode == null and e.enabled == null and e.x == null and e.y == null) return .keep;
+        return if (e.enabled orelse enabled_now) .set else .off;
+    }
+
+    /// How a CRTC was before a change, to put it back if the change fails.
+    const Saved = struct {
+        crtc: c.xcb_randr_crtc_t,
+        x: i16,
+        y: i16,
+        mode: c.xcb_randr_mode_t,
+        rotation: u16,
+        outputs: [16]c.xcb_randr_output_t = undefined,
+        count: usize = 0,
+    };
+
+    fn save(self: *Outputs, crtc: c.xcb_randr_crtc_t, ts: u32) ?Saved {
+        const info = c.xcb_randr_get_crtc_info_reply(self.conn, c.xcb_randr_get_crtc_info(self.conn, crtc, ts), null) orelse return null;
+        defer std.c.free(info);
+        var s: Saved = .{ .crtc = crtc, .x = info.*.x, .y = info.*.y, .mode = info.*.mode, .rotation = info.*.rotation };
+        const outs = c.xcb_randr_get_crtc_info_outputs(info);
+        s.count = @min(@as(usize, @intCast(c.xcb_randr_get_crtc_info_outputs_length(info))), s.outputs.len);
+        @memcpy(s.outputs[0..s.count], outs[0..s.count]);
+        return s;
+    }
+
+    /// Sets one CRTC (mode 0 switches it off); whether the server did.
+    fn setCrtc(self: *Outputs, crtc: c.xcb_randr_crtc_t, time: u32, ts: u32, x: i16, y: i16, mode: c.xcb_randr_mode_t, rotation: u16, outputs: []const c.xcb_randr_output_t) bool {
+        const cookie = c.xcb_randr_set_crtc_config(self.conn, crtc, time, ts, x, y, mode, rotation, @intCast(outputs.len), if (outputs.len > 0) outputs.ptr else null);
+        const reply = c.xcb_randr_set_crtc_config_reply(self.conn, cookie, null) orelse return false;
+        defer std.c.free(reply);
+        return reply.*.status == c.XCB_RANDR_SET_CONFIG_SUCCESS;
+    }
+
+    fn setScreenSize(self: *Outputs, w: u32, h: u32) void {
+        // The millimetres of a typical 96 dpi display.
+        _ = c.xcb_randr_set_screen_size(self.conn, self.root, @intCast(w), @intCast(h), @intCast(w * 254 / 960), @intCast(h * 254 / 960));
+    }
+
     /// Applies the edits; returns whether the server accepted all of them.
     pub fn configure(self: *Outputs, edits: []const desktop.OutputEdit) bool {
         if (!self.present) return false;
@@ -156,8 +200,8 @@ pub const Outputs = struct {
             const info = c.xcb_randr_get_output_info_reply(self.conn, c.xcb_randr_get_output_info(self.conn, @intCast(o.id), ts), null) orelse return false;
             defer std.c.free(info);
             const crtc: u32 = info.*.crtc;
-            const enabled = edit.?.enabled orelse o.enabled;
-            if (edit == null or (edit.?.mode == null and edit.?.enabled == null and edit.?.x == null and edit.?.y == null)) {
+            const action = actionFor(edit, o.enabled);
+            if (action == .keep) {
                 // Untouched: keeps its place, counts toward the screen size.
                 if (o.enabled and crtc != 0) {
                     plans.append(self.allocator, .{ .out = @intCast(o.id), .crtc = crtc, .mode = 0, .x = o.x, .y = o.y, .w = o.width, .h = o.height }) catch return false;
@@ -165,7 +209,7 @@ pub const Outputs = struct {
                 }
                 continue;
             }
-            if (!enabled) {
+            if (action == .off) {
                 if (crtc != 0) disabled.append(self.allocator, crtc) catch return false;
                 continue;
             }
@@ -209,25 +253,49 @@ pub const Outputs = struct {
         }
         if (plans.items.len == 0) return false; // never switch every screen off from here
 
+        // What is about to be touched, as it is now.
+        var before: std.ArrayList(Saved) = .empty;
+        defer before.deinit(self.allocator);
+        for (disabled.items) |crtc| before.append(self.allocator, self.save(crtc, ts) orelse return false) catch return false;
+        for (plans.items) |p| if (p.mode != 0) before.append(self.allocator, self.save(p.crtc, ts) orelse return false) catch return false;
+        const old_size = c.xcb_get_geometry_reply(self.conn, c.xcb_get_geometry(self.conn, self.root), null) orelse return false;
+        defer std.c.free(old_size);
+
         // 1. Everything that changes is switched off first, so the new size is never smaller than a live CRTC.
-        for (disabled.items) |crtc| _ = c.xcb_randr_set_crtc_config(self.conn, crtc, 0, ts, 0, 0, 0, c.XCB_RANDR_ROTATION_ROTATE_0, 0, null);
-        for (plans.items) |p| if (p.mode != 0) {
-            _ = c.xcb_randr_set_crtc_config(self.conn, p.crtc, 0, ts, 0, 0, 0, c.XCB_RANDR_ROTATION_ROTATE_0, 0, null);
-        };
-        // 2. The screen size, with the millimetres of a typical 96 dpi display.
-        _ = c.xcb_randr_set_screen_size(self.conn, self.root, @intCast(sw), @intCast(sh), @intCast(sw * 254 / 960), @intCast(sh * 254 / 960));
-        // 3. The CRTCs that carry a changed output.
         var ok = true;
-        for (plans.items) |p| if (p.mode != 0) {
-            const out = [_]c.xcb_randr_output_t{p.out};
-            const r = c.xcb_randr_set_crtc_config_reply(self.conn, c.xcb_randr_set_crtc_config(self.conn, p.crtc, now, ts, @intCast(p.x), @intCast(p.y), p.mode, c.XCB_RANDR_ROTATION_ROTATE_0, 1, &out), null);
-            if (r) |reply| {
-                if (reply.*.status != c.XCB_RANDR_SET_CONFIG_SUCCESS) ok = false;
-                std.c.free(reply);
-            } else ok = false;
+        for (before.items) |b| if (!self.setCrtc(b.crtc, 0, ts, 0, 0, 0, c.XCB_RANDR_ROTATION_ROTATE_0, &.{})) {
+            ok = false;
         };
+        // 2. The screen size.
+        self.setScreenSize(sw, sh);
+        // 3. The CRTCs that carry a changed output.
+        if (ok) for (plans.items) |p| if (p.mode != 0) {
+            const out = [_]c.xcb_randr_output_t{p.out};
+            if (!self.setCrtc(p.crtc, now, ts, @intCast(p.x), @intCast(p.y), p.mode, c.XCB_RANDR_ROTATION_ROTATE_0, &out)) ok = false;
+        };
+        // A change that failed part way must not leave screens dark: back to how they were.
+        if (!ok) {
+            std.log.warn("the display change was refused; putting the screens back", .{});
+            for (before.items) |b| _ = self.setCrtc(b.crtc, 0, ts, 0, 0, 0, c.XCB_RANDR_ROTATION_ROTATE_0, &.{});
+            self.setScreenSize(old_size.*.width, old_size.*.height);
+            for (before.items) |b| if (b.mode != 0) {
+                _ = self.setCrtc(b.crtc, 0, ts, b.x, b.y, b.mode, b.rotation, b.outputs[0..b.count]);
+            };
+        }
         _ = c.xcb_flush(self.conn);
         self.refresh();
         return ok;
     }
 };
+
+test "outputs a change does not name are left alone" {
+    const t = std.testing;
+    // Every other screen has no edit at all.
+    try t.expectEqual(Outputs.Action.keep, Outputs.actionFor(null, true));
+    try t.expectEqual(Outputs.Action.keep, Outputs.actionFor(null, false));
+    try t.expectEqual(Outputs.Action.keep, Outputs.actionFor(.{}, true));
+    try t.expectEqual(Outputs.Action.off, Outputs.actionFor(.{ .enabled = false }, true));
+    try t.expectEqual(Outputs.Action.set, Outputs.actionFor(.{ .enabled = true }, false));
+    try t.expectEqual(Outputs.Action.set, Outputs.actionFor(.{ .x = 10 }, true));
+    try t.expectEqual(Outputs.Action.off, Outputs.actionFor(.{ .x = 10 }, false));
+}
