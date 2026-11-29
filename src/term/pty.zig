@@ -110,7 +110,10 @@ pub const Pty = struct {
             if (cwd_z) |c| c.ptr else null,
             @ptrCast(argv.ptr),
             envp,
-            .{ .search_path = true, .do_not_reap_child = true, .leave_descriptors_open = true },
+            // Without "leave descriptors open", everything but the three the
+            // terminal gives the shell is closed in it: whatever this program,
+            // or what started it, has open is not the shell's to have.
+            .{ .search_path = true, .do_not_reap_child = true },
             childSetup,
             &slave_fd,
             &self.pid,
@@ -253,6 +256,22 @@ test "a child sees the pty as its terminal, at the requested size" {
     try std.testing.expect(std.mem.indexOf(u8, out.items, "30 100") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "term=xterm-256color") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.items, "/dev/pts/") != null);
+}
+
+test "a child gets no other open files of the terminal's" {
+    const a = std.testing.allocator;
+    // Opened without close-on-exec, as something else's descriptor might be.
+    const stray = std.c.open("/dev/null", .{ .ACCMODE = .RDONLY });
+    try std.testing.expect(stray >= 0);
+    defer _ = std.c.close(stray);
+    var script: [200]u8 = undefined;
+    const check = try std.fmt.bufPrint(&script, "if [ -e /proc/$$/fd/{d} ]; then echo leaked; else echo closed; fi; echo done-here", .{stray});
+    const pty = try Pty.spawn(a, .{ .argv = &.{ "/bin/sh", "-c", check }, .size = .{ .cols = 80, .rows = 24 } });
+    defer pty.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    try collect(pty, &out, "done-here\r");
+    try std.testing.expect(std.mem.indexOf(u8, out.items, "closed") != null);
 }
 
 test "input sent to the pty reaches the child" {

@@ -5,7 +5,8 @@ const std = @import("std");
 const Ctx = @import("../../build.zig").Ctx;
 
 pub const menu_entry = true;
-pub const data: []const []const u8 = &.{"edit.toml"};
+// The terminal panel is dkde-term's, with its shell integration.
+pub const data: []const []const u8 = &.{ "edit.toml", "term-shell/bash.sh", "term-shell/zsh/.zshenv", "term-shell/zsh/.zshrc" };
 
 pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);

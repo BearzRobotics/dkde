@@ -27,6 +27,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: notification icons given as file addresses were often not found.
 
 **Terminal**
+- **Fixed**: bash read the system-wide bashrc twice; programs run in the terminal inherited files it had open; a terminal-only install left out the shell integration.
 - **Fixed**: pasting one line ending in a line break now asks first, the question shows the text, and a second paste cannot replace it.
 - **Fixed**: `dkde-term -e` with a missing program stayed running unseen; closed panes left zombie processes; a folder name could add tabs to the saved session.
 - **Fixed** (X11, dkde-wm): several smaller crashes and glitches, including keyboard layouts with brackets such as `us(intl)`.

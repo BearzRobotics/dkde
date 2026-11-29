@@ -9,7 +9,11 @@
 #    at another window or tab.
 # Turn it off with shell-integration = false in the profile (term.toml).
 
-[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
+# A bash built to read the system-wide file itself (Debian's and Ubuntu's are)
+# has read it already, --rcfile or not; such a bash holds the file's name.
+if [ -f /etc/bash.bashrc ] && ! command grep -qa '/etc/bash\.bashrc' "$BASH" 2>/dev/null; then
+    . /etc/bash.bashrc
+fi
 [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 
 # Only once, and only in an interactive shell.
