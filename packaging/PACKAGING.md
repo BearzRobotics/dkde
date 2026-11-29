@@ -144,8 +144,9 @@ being phased out. dkde-compositor also runs Xwayland
 
 **Drives in Files:** unmounted partitions on removable drives are listed with `lsblk` and mounted on
 click with `udisksctl` when it is installed, otherwise with `mount` through the administrator
-password (into `/run/media/$USER/LABEL`; FAT, exFAT and NTFS are mounted owned by the user). NTFS
-needs a kernel driver (`ntfs3`) or ntfs-3g.
+password (into `/run/media/$USER/LABEL`, with `nosuid,nodev`; FAT, exFAT and NTFS are mounted owned
+by the user). Unmounting also uses `udisksctl` when it is installed, and asks for the password only
+when that does not manage it. NTFS needs a kernel driver (`ntfs3`) or ntfs-3g.
 
 **With logind or elogind** running (it creates `/run/systemd/seats`; the session must be registered,
 e.g. `pam_elogind`), Shut Down and Restart run `loginctl poweroff` / `loginctl reboot`: no password.

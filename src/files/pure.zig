@@ -107,6 +107,88 @@ pub fn breadcrumbs(allocator: std.mem.Allocator, path: []const u8) ![]Crumb {
     return out.toOwnedSlice(allocator);
 }
 
+/// The options of a mount made with administrator rights. A removable drive's contents are someone
+/// else's: no program on it may run as another user, and no device node on it counts. FAT, exFAT and
+/// NTFS have no owners, so their files are given to the person.
+pub fn mountOptions(buf: []u8, fstype: []const u8, uid: u32, gid: u32) ![]const u8 {
+    const ownerless = std.mem.eql(u8, fstype, "vfat") or std.mem.eql(u8, fstype, "exfat") or std.mem.startsWith(u8, fstype, "ntfs");
+    if (ownerless) return std.fmt.bufPrint(buf, "nosuid,nodev,uid={d},gid={d},umask=022", .{ uid, gid });
+    return std.fmt.bufPrint(buf, "nosuid,nodev", .{});
+}
+
+/// The folder name for a drive: its label made into one plain path part, else the device's name. A label
+/// is whatever the drive says: ".." would mount over the folder above.
+pub fn mountFolderName(buf: []u8, label: []const u8, device_name: []const u8) []const u8 {
+    var n: usize = 0;
+    for (label) |c| {
+        if (n >= buf.len) break;
+        buf[n] = if (c == '/' or c < 0x20 or c == 0x7f) '_' else c;
+        n += 1;
+    }
+    // Not cut inside a character.
+    while (n > 0 and !std.unicode.utf8ValidateSlice(buf[0..n])) n -= 1;
+    const name = std.mem.trim(u8, buf[0..n], " ");
+    if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return device_name;
+    return name;
+}
+
+/// What is mounted at `mount_point` according to mountinfo (the last mount there is the one in view).
+/// The caller frees it.
+pub fn mountSource(allocator: std.mem.Allocator, content: []const u8, mount_point: []const u8) !?[]u8 {
+    var found: ?[]u8 = null;
+    errdefer if (found) |f| allocator.free(f);
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |line| {
+        const dash = std.mem.indexOf(u8, line, " - ") orelse continue;
+        var pre = std.mem.tokenizeScalar(u8, line[0..dash], ' ');
+        var skipped: usize = 0;
+        while (skipped < 4) : (skipped += 1) _ = pre.next() orelse break;
+        const raw_point = pre.next() orelse continue;
+        const point = try unescape(allocator, raw_point);
+        defer allocator.free(point);
+        if (!std.mem.eql(u8, point, mount_point)) continue;
+        var post = std.mem.tokenizeScalar(u8, line[dash + 3 ..], ' ');
+        _ = post.next() orelse continue; // filesystem type
+        const source = try unescape(allocator, post.next() orelse continue);
+        if (found) |old| allocator.free(old);
+        found = source;
+    }
+    return found;
+}
+
+test "administrator mounts never honour setuid programs or device nodes" {
+    var b: [96]u8 = undefined;
+    for ([_][]const u8{ "ext4", "btrfs", "xfs", "", "udf" }) |fs| try std.testing.expectEqualStrings("nosuid,nodev", try mountOptions(&b, fs, 1000, 100));
+    for ([_][]const u8{ "vfat", "exfat", "ntfs", "ntfs3" }) |fs| try std.testing.expectEqualStrings("nosuid,nodev,uid=1000,gid=100,umask=022", try mountOptions(&b, fs, 1000, 100));
+}
+
+test "a drive's label never names anything but a folder of its own" {
+    var b: [32]u8 = undefined;
+    for ([_][]const u8{ "..", ".", "", "   ", " .. " }) |label| try std.testing.expectEqualStrings("sdb1", mountFolderName(&b, label, "sdb1"));
+    try std.testing.expectEqualStrings("a_.._b", mountFolderName(&b, "a/../b", "sdb1"));
+    try std.testing.expectEqualStrings("_.._", mountFolderName(&b, "/../", "sdb1"));
+    try std.testing.expectEqualStrings("My Stick", mountFolderName(&b, "My Stick", "sdb1"));
+    try std.testing.expectEqualStrings("two_lines", mountFolderName(&b, "two\nlines", "sdb1"));
+    var tiny: [5]u8 = undefined;
+    try std.testing.expectEqualStrings("abc\u{e9}", mountFolderName(&tiny, "abc\u{e9}\u{e9}", "sdb1"));
+}
+
+test "the device mounted at a folder" {
+    const a = std.testing.allocator;
+    const info =
+        "36 1 8:2 / / rw - ext4 /dev/sda2 rw\n" ++
+        "99 36 8:17 / /run/media/u/My\\040Stick rw,nosuid shared:1 - vfat /dev/sdb1 rw\n" ++
+        "100 36 8:33 / /mnt/x rw - ext4 /dev/sdc1 rw\n" ++
+        "101 100 8:49 / /mnt/x rw - ext4 /dev/sdd1 rw\n";
+    const one = (try mountSource(a, info, "/run/media/u/My Stick")).?;
+    defer a.free(one);
+    try std.testing.expectEqualStrings("/dev/sdb1", one);
+    const over = (try mountSource(a, info, "/mnt/x")).?;
+    defer a.free(over);
+    try std.testing.expectEqualStrings("/dev/sdd1", over);
+    try std.testing.expect(try mountSource(a, info, "/nowhere") == null);
+}
+
 pub const Mount = struct {
     mount_point: []u8,
     fs_type: []const u8,

@@ -177,6 +177,8 @@ pub const FilesWindow = struct {
     volumes: std.ArrayList(Volume) = .empty,
     volumes_source: c_uint = 0,
     mount_target: ?[:0]u8 = null,
+    /// The folder being unmounted through udisks.
+    unmount_pending: ?[:0]u8 = null,
 
     path_stack: *gtk.Stack,
     crumbs: *gtk.Box,
@@ -430,22 +432,45 @@ pub const FilesWindow = struct {
         if (common.proc.hasProgram("udisksctl")) {
             return common.proc.run(FilesWindow, self.proc_guard, &.{ "udisksctl", "mount", "-b", dev }, onUdisksMounted);
         }
-        // /run/media/<user>/<label>, as udisks would.
+        // /run/media/<user>/<label>, as udisks would, in a folder that holds nothing yet.
         var safe: [128]u8 = undefined;
-        var n: usize = 0;
-        for (name) |ch| {
-            if (n >= safe.len) break;
-            safe[n] = if (ch == '/' or ch == 0) '_' else ch;
-            n += 1;
-        }
-        const target = std.fmt.allocPrintSentinel(self.allocator, "/run/media/{s}/{s}", .{ std.mem.span(glib.getUserName()), safe[0..n] }, 0) catch return;
+        const folder = pure.mountFolderName(&safe, name, std.fs.path.basename(dev));
+        const target = self.freeMountFolder(folder) orelse return self.status.setText(common.tr("There is no free folder to mount this drive in."));
         if (self.mount_target) |old| self.allocator.free(old);
         self.mount_target = target;
-        // FAT, exFAT and NTFS have no owners: give the files to the user.
         var opts_buf: [96]u8 = undefined;
-        const owned_fs = std.mem.eql(u8, fstype, "vfat") or std.mem.eql(u8, fstype, "exfat") or std.mem.startsWith(u8, fstype, "ntfs");
-        const opts: []const u8 = if (owned_fs) (std.fmt.bufPrint(&opts_buf, "uid={d},gid={d},umask=022", .{ std.c.getuid(), std.c.getgid() }) catch "") else "";
-        common.elevate.run(self.window.as(gtk.Window), "Mount a drive", &.{ "sh", "-c", "mkdir -p \"$2\" && mount ${3:+-o \"$3\"} \"$1\" \"$2\"", "sh", dev, target, opts }, "", FilesWindow, onElevatedMount, self);
+        const opts = pure.mountOptions(&opts_buf, fstype, std.c.getuid(), std.c.getgid()) catch return;
+        common.elevate.run(self.window.as(gtk.Window), "Mount a drive", &.{ "sh", "-c", "mkdir -p \"$2\" && [ ! -L \"$2\" ] && mount -o \"$3\" \"$1\" \"$2\"", "sh", dev, target, opts }, "", FilesWindow, onElevatedMount, self);
+    }
+
+    /// "/run/media/<user>/<folder>", or the same with a number when something is there. Two drives with
+    /// one label must not be mounted one over the other. Owned by the caller.
+    fn freeMountFolder(self: *FilesWindow, folder: []const u8) ?[:0]u8 {
+        var n: u32 = 1;
+        while (n < 100) : (n += 1) {
+            var suffix_buf: [8]u8 = undefined;
+            const suffix = if (n == 1) "" else std.fmt.bufPrint(&suffix_buf, "-{d}", .{n}) catch return null;
+            const path = std.fmt.allocPrintSentinel(self.allocator, "/run/media/{s}/{s}{s}", .{ std.mem.span(glib.getUserName()), folder, suffix }, 0) catch return null;
+            if (glib.fileTest(path, .{ .exists = true }) == 0) return path;
+            // An empty folder left from before is free; a mounted drive or anything else is not.
+            const taken = self.mountedAt(path);
+            if (taken) |device| self.allocator.free(device);
+            if (taken == null) {
+                if (glib.Dir.open(path, 0, null)) |dir| {
+                    defer dir.close();
+                    if (@as(?[*:0]const u8, dir.readName()) == null) return path;
+                }
+            }
+            self.allocator.free(path);
+        }
+        return null;
+    }
+
+    /// The device mounted at `path`, or null. Owned by the caller.
+    fn mountedAt(self: *FilesWindow, path: []const u8) ?[]u8 {
+        const info = (common.fsio.readFile(self.allocator, "/proc/self/mountinfo", 4 << 20) catch return null) orelse return null;
+        defer self.allocator.free(info);
+        return pure.mountSource(self.allocator, info, path) catch null;
     }
 
     fn onUdisksMounted(self: *FilesWindow, ok: bool, out: []const u8) void {
@@ -478,8 +503,34 @@ pub const FilesWindow = struct {
         common.dialogs.showError(self.window.as(gtk.Window), title, text);
     }
 
+    /// What udisks mounted for the person it also unmounts for them, with no password. Anything else, or
+    /// with no udisks, goes through the administrator's umount.
     fn unmountPath(self: *FilesWindow, path: []const u8) void {
+        if (common.proc.hasProgram("udisksctl")) if (self.mountedAt(path)) |device| {
+            defer self.allocator.free(device);
+            if (std.mem.startsWith(u8, device, "/dev/")) {
+                if (self.unmount_pending) |old| self.allocator.free(old);
+                self.unmount_pending = self.allocator.dupeSentinel(u8, path, 0) catch return;
+                return common.proc.run(FilesWindow, self.proc_guard, &.{ "udisksctl", "unmount", "--no-user-interaction", "-b", device }, onUdisksUnmounted);
+            }
+        };
+        self.unmountAsAdministrator(path);
+    }
+
+    fn unmountAsAdministrator(self: *FilesWindow, path: []const u8) void {
         common.elevate.run(self.window.as(gtk.Window), "Unmount a drive", &.{ "umount", path }, "", FilesWindow, onElevatedUnmount, self);
+    }
+
+    fn onUdisksUnmounted(self: *FilesWindow, ok: bool, out: []const u8) void {
+        const path = self.unmount_pending orelse return;
+        self.unmount_pending = null;
+        defer self.allocator.free(path);
+        if (ok) {
+            self.refreshVolumes();
+            return self.rebuildSidebar();
+        }
+        log.info("udisksctl did not unmount {s}: {s}", .{ path, std.mem.trim(u8, out, " \n") });
+        self.unmountAsAdministrator(path);
     }
 
     fn onElevatedUnmount(self: *FilesWindow, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -495,6 +546,7 @@ pub const FilesWindow = struct {
         self.freeVolumes();
         self.volumes.deinit(self.allocator);
         if (self.mount_target) |t| self.allocator.free(t);
+        if (self.unmount_pending) |t| self.allocator.free(t);
         for (self.monitor_handlers.items) |id| gobject.signalHandlerDisconnect(gio.VolumeMonitor.get().as(gobject.Object), id);
         self.monitor_handlers.deinit(self.allocator);
         self.proc_guard.kill();
