@@ -406,3 +406,56 @@ test "cups output" {
     try std.testing.expectEqualStrings("Brother", parseDefaultPrinter("system default destination: Brother\n").?);
     try std.testing.expect(parseDefaultPrinter("no system default destination\n") == null);
 }
+
+/// Several commands whose answers are drawn together. A refresh asked for while
+/// one is under way waits for it and then runs once: counted together, the
+/// answers of two would take the counter below zero.
+pub const Batch = struct {
+    waiting: u8 = 0,
+    again: bool = false,
+
+    /// Whether to run the `count` commands now.
+    pub fn start(self: *Batch, count: u8) bool {
+        if (self.waiting > 0) {
+            self.again = true;
+            return false;
+        }
+        self.waiting = count;
+        return true;
+    }
+
+    pub const Next = enum {
+        wait,
+        draw,
+        /// Something changed meanwhile: run them again instead of drawing.
+        restart,
+    };
+
+    /// One command has answered.
+    pub fn done(self: *Batch) Next {
+        if (self.waiting == 0) return .wait;
+        self.waiting -= 1;
+        if (self.waiting > 0) return .wait;
+        if (!self.again) return .draw;
+        self.again = false;
+        return .restart;
+    }
+};
+
+test "refreshes asked for while one runs are one more run, after it" {
+    var batch: Batch = .{};
+    try std.testing.expect(batch.start(4));
+    try std.testing.expectEqual(Batch.Next.wait, batch.done());
+    // Two more requests while three answers are due.
+    try std.testing.expect(!batch.start(4));
+    try std.testing.expect(!batch.start(4));
+    try std.testing.expectEqual(Batch.Next.wait, batch.done());
+    try std.testing.expectEqual(Batch.Next.wait, batch.done());
+    try std.testing.expectEqual(Batch.Next.restart, batch.done());
+    try std.testing.expect(batch.start(4));
+    for (0..3) |_| try std.testing.expectEqual(Batch.Next.wait, batch.done());
+    try std.testing.expectEqual(Batch.Next.draw, batch.done());
+    // An answer nobody waits for changes nothing.
+    try std.testing.expectEqual(Batch.Next.wait, batch.done());
+    try std.testing.expectEqual(@as(u8, 0), batch.waiting);
+}

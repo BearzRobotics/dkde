@@ -42,6 +42,8 @@ pub const OnlinePage = struct {
     /// A calendar list is being fetched from an account (a worker thread will call back).
     discovering: bool = false,
     busy: bool = false,
+    /// A calendar's box is being set back by the program itself.
+    undoing: bool = false,
     /// An account was added while an update was running: update again when it ends.
     pending: bool = false,
     /// The page was destroyed while a refresh was still running; the refresh frees it.
@@ -394,8 +396,13 @@ pub const OnlinePage = struct {
 
     fn onCalToggled(check: *gtk.CheckButton, cc: *CalCtx) callconv(.c) void {
         const self = cc.page;
+        // Setting the box back emits this again, at once: without this it went
+        // back and forth until the stack ran out.
+        if (self.undoing) return;
         if (self.busy) { // an update is running: see `refreshNow`; undo rather than race it
             self.say("Wait for the update to finish.");
+            self.undoing = true;
+            defer self.undoing = false;
             check.setActive(@intFromBool(check.getActive() == 0));
             return;
         }

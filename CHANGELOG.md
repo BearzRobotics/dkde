@@ -33,6 +33,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: adding an nftables or iptables rule with a From address passed the command whatever was left in memory instead of the address.
 - **Fixed**: in the Services, Startup, Users and firewall lists, a search or refresh could crash the Task Manager, or move the selection to a different row just before Stop or Remove. The selected row is followed, and nothing is selected once it is gone.
 
+**dkde-settings**
+- **Fixed**: three crashes: ticking a second calendar while one was updating; reopening the Bluetooth page while it was still reading; and leaving the Display page (or a screen changing) during the Keep changes countdown, which also lost the Keep button.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

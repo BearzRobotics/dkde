@@ -264,7 +264,10 @@ pub const DisplayPage = struct {
     fn ignoreChange(_: *anyopaque) void {}
 
     fn refresh(self: *DisplayPage) void {
+        // The countdown's bar goes with the rest; its label must not be written to again.
+        self.revert_label = null;
         clear(self.content);
+        defer if (self.revert_source != 0) self.addCountdownBar();
         if (!self.desktop.has(.outputs)) {
             _ = note(self.content, common.tr("Display settings need a session that can configure outputs: a Wayland compositor with wlr-output-management (labwc and dkde-compositor have it), or X11 with RandR."));
             return;
@@ -556,8 +559,12 @@ pub const DisplayPage = struct {
     fn askKeep(self: *DisplayPage) void {
         if (self.revert_source != 0) _ = glib.Source.remove(self.revert_source);
         self.revert_left = 15;
-        self.updateCountdown();
         self.revert_source = glib.timeoutAdd(1000, onTick, self);
+        self.addCountdownBar();
+    }
+
+    /// The question with its Keep and Revert buttons, at the top of the page.
+    fn addCountdownBar(self: *DisplayPage) void {
         const bar = gtk.Box.new(.horizontal, 8);
         bar.as(gtk.Widget).addCssClass("dkde-setting-row");
         const label = gtk.Label.new("");
@@ -994,7 +1001,7 @@ pub const BluetoothPage = struct {
     paired: []hw.BtDevice = &.{},
     scanning: bool = false,
     /// The three listings arrive separately; the list is drawn when all are in.
-    waiting: u8 = 0,
+    batch: hw.Batch = .{},
     outputs: [3]?[]u8 = .{ null, null, null },
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -1046,8 +1053,8 @@ pub const BluetoothPage = struct {
     }
 
     fn refresh(self: *BluetoothPage) void {
+        if (!self.batch.start(4)) return;
         self.freeOutputs();
-        self.waiting = 4;
         hw.run(BluetoothPage, self.guard, &.{ "bluetoothctl", "show" }, onShow);
         hw.run(BluetoothPage, self.guard, &.{ "bluetoothctl", "devices" }, onAll);
         hw.run(BluetoothPage, self.guard, &.{ "bluetoothctl", "devices", "Paired" }, onPaired);
@@ -1055,9 +1062,17 @@ pub const BluetoothPage = struct {
     }
 
     fn keep(self: *BluetoothPage, slot: usize, out: []const u8) void {
+        if (self.outputs[slot]) |old| gpa.free(old);
         self.outputs[slot] = gpa.dupe(u8, out) catch null;
-        self.waiting -= 1;
-        if (self.waiting == 0) self.draw();
+        self.answered();
+    }
+
+    fn answered(self: *BluetoothPage) void {
+        switch (self.batch.done()) {
+            .wait => {},
+            .draw => self.draw(),
+            .restart => self.refresh(),
+        }
     }
 
     fn onShow(self: *BluetoothPage, ok: bool, out: []const u8) void {
@@ -1069,8 +1084,7 @@ pub const BluetoothPage = struct {
             self.power_switch.setActive(@intFromBool(hw.parseBtPowered(out)));
             self.syncing = false;
         }
-        self.waiting -= 1;
-        if (self.waiting == 0) self.draw();
+        self.answered();
     }
     fn onAll(self: *BluetoothPage, _: bool, out: []const u8) void {
         self.keep(0, out);
