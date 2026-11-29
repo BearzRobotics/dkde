@@ -8,6 +8,7 @@ const std = @import("std");
 const num = @import("num.zig");
 const eval = @import("eval.zig");
 const rich = @import("rich.zig");
+const stepsmod = @import("steps.zig");
 
 /// Decimals the probe shows (CALC_PROBE_DECIMALS, up to 30).
 var probe_decimals: u8 = 12;
@@ -293,4 +294,64 @@ test "interest with payments at the start of the period" {
     try runShows(&s, "0", "ipmt(0.01, 1, 12, 1000, 0, 1)");
     try runShows(&s, "true", "abs(ipmt(0.01, 2, 12, 1000, 0, 1) + 9.1203) < 0.001");
     try runShows(&s, "true", "abs(ppmt(0.01, 1, 12, 1000, 0, 1) - pmt(0.01, 12, 1000, 0, 1)) < 10^-9");
+}
+
+test "entries that used to abort the calculator" {
+    var gpa_session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer gpa_session.deinit();
+    // Each may answer or refuse; none may crash.
+    for ([_][]const u8{
+        "powmod(2, 2^70, 7)",
+        "powmod(2, -2^127, 7)",
+        "randbetween(1, 10^30)",
+        "gcd(-2^127, 1)",
+        "lcm(-2^127, 3)",
+        "sum(k, k, -9000000000000000000, 9000000000000000000)",
+        "sum(k, k, 9223372036854775806, 9223372036854775807)",
+        "expand(x^5000000000)",
+        "x^5000000000 = 1",
+        "sqrt(8999999999993)*sqrt(8999999999981)",
+        "sin(pi*9223372036854775807/12)",
+        "pi^(-9223372036854775808)",
+        "(1 m)^200",
+        "(1 m)^64 * (1 m)^64",
+        "(1 N)^2000000000",
+        "2026-01-01 + 1000000000000000000 yr",
+        "2026-01-01 + 100000000000 yr",
+        "addmonths(2026-01-01, 9223372036854775807)",
+        "addyears(2026-01-01, 9223372036854775807)",
+        "adddays(2026-01-01, 9223372036854775807)",
+        "today + 9000000000000000000 d",
+        "percentile([1,2,3], [50])",
+        "norm([1,2],[3])",
+        "zscore([1,2,3],[1])",
+        "trimmean([1,2,3],[10])",
+    }) |text| {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        for ([_]eval.Angle{ .degrees, .radians }) |angle| {
+            var p: eval.Problem = .{};
+            _ = eval.run(arena.allocator(), &gpa_session, text, .{ .angle = angle }, &p) catch continue;
+        }
+    }
+}
+
+test "Show Work on entries that used to abort it" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    for ([_][]const u8{
+        "1/2 + sin(1)",
+        "1/3 * ln(2)",
+        "1/3 - sqrt(2)",
+        "(1/3) / ln(2)",
+        "factor(x^10+x^11)",
+        "factor(x^12 + x^23)",
+        "factor(x^2 + 5000000000x + 1)",
+        "factor(4000000000x^2 + 5x + 4000000000)",
+        "4000000000x^2 + 8000000000x + 4000000000 = 0",
+    }) |text| {
+        var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+        defer arena.deinit();
+        _ = stepsmod.explain(.{ .a = arena.allocator(), .session = &s, .mode = .{} }, text) catch continue;
+    }
 }

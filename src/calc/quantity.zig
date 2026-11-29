@@ -551,7 +551,13 @@ pub fn isDate(q: Quantity) bool {
     return q.units.len == 1 and q.units[0].exp == 1 and dimsEqual(q.units[0].unit.dims, dateDims());
 }
 
+/// Dates reach about a million years either way, which keeps all the calendar
+/// arithmetic far from the ends of its numbers.
+pub const max_days = 366_000_000;
+const max_months = 12_000_000;
+
 pub fn dateQuantity(a: std.mem.Allocator, days_since_epoch: i64) Error!Quantity {
+    if (days_since_epoch < -max_days or days_since_epoch > max_days) return error.TooLarge;
     const unit = (try resolve(a, "@date")) orelse return error.Domain;
     const ups = try a.alloc(UPow, 1);
     ups[0] = .{ .unit = unit, .exp = 1 };
@@ -625,7 +631,10 @@ pub fn isoWeek(days: i64) i64 {
 }
 
 /// A date moved by whole months; a day past the end of the month becomes its last day.
-pub fn addMonths(days: i64, months: i64) i64 {
+pub fn addMonths(days_in: i64, months_in: i64) i64 {
+    // Held within bounds; a result outside them is refused as a date.
+    const days = std.math.clamp(days_in, -max_days, max_days);
+    const months = std.math.clamp(months_in, -2 * max_months, 2 * max_months);
     const c = daysToCivil(days);
     const total = c.y * 12 + (@as(i64, c.m) - 1) + months;
     const y = @divFloor(total, 12);
@@ -654,7 +663,7 @@ fn calendarMonths(y: Quantity) ?i64 {
     if (y.units.len != 1 or y.units[0].exp != 1) return null;
     const n = num.intValue(y.value) orelse return null;
     if (std.mem.eql(u8, y.units[0].unit.sym, "mo")) return n;
-    if (std.mem.eql(u8, y.units[0].unit.sym, "yr")) return n * 12;
+    if (std.mem.eql(u8, y.units[0].unit.sym, "yr")) return std.math.mul(i64, n, 12) catch std.math.maxInt(i32);
     return null;
 }
 
@@ -677,11 +686,13 @@ fn dateAdd(a: std.mem.Allocator, x: Quantity, y: Quantity, subtract: bool) Error
     const sign: i64 = if (subtract) -1 else 1;
     if (calendarMonths(y)) |months| {
         const days = num.intValue(try num.floor(a, x.value)) orelse return error.TooLarge;
+        if (months < -max_months or months > max_months) return error.TooLarge;
         return dateQuantity(a, addMonths(days, sign * months));
     }
     const secs = try num.mul(a, y.value, try factorOf(a, y.units));
     const days_added = try num.div(a, secs, try num.fromInt(a, 86400));
     const v = if (subtract) try num.sub(a, x.value, days_added) else try num.add(a, x.value, days_added);
+    if (@abs(v.toFloat()) > @as(f64, max_days)) return error.TooLarge;
     return .{ .value = v, .units = x.units };
 }
 
@@ -697,10 +708,26 @@ pub fn dateConstant(a: std.mem.Allocator, name: []const u8) Error!?Quantity {
 
 pub fn dimsOf(units: []const UPow) Dims {
     var out = @as(Dims, @splat(0));
+    // Held at the ends of the range, never past them; `normalize` refuses
+    // anything that comes near.
     for (units) |u| for (0..ndim) |i| {
-        out[i] += @intCast(@as(i32, u.unit.dims[i]) * u.exp);
+        const sum_ = @as(i64, out[i]) + @as(i64, u.unit.dims[i]) * u.exp;
+        out[i] = @intCast(std.math.clamp(sum_, -127, 127));
     };
     return out;
+}
+
+/// The largest power of a unit, or of a base dimension, a result may carry.
+const max_power = 100;
+
+fn powersInRange(units: []const UPow) bool {
+    var totals: [ndim]i64 = @splat(0);
+    for (units) |u| {
+        if (@abs(u.exp) > max_power) return false;
+        for (0..ndim) |i| totals[i] += @as(i64, u.unit.dims[i]) * u.exp;
+    }
+    for (totals) |t| if (@abs(t) > max_power) return false;
+    return true;
 }
 
 fn dimsEqual(x: Dims, y: Dims) bool {
@@ -749,6 +776,7 @@ fn normalize(a: std.mem.Allocator, value_in: Number, list_in: []const UPow) Erro
     while (k < list.items.len) {
         if (list.items[k].exp == 0) _ = list.orderedRemove(k) else k += 1;
     }
+    if (!powersInRange(list.items)) return error.TooLarge;
     const dims = dimsOf(list.items);
     // A dimensional product loses dimensionless units (angles).
     if (!isZeroDims(dims)) {
@@ -806,7 +834,7 @@ pub fn div(a: std.mem.Allocator, x: Quantity, y: Quantity) Error!Quantity {
 
 pub fn powInt(a: std.mem.Allocator, x: Quantity, n: i32) Error!Quantity {
     const out = try a.alloc(UPow, x.units.len);
-    for (x.units, 0..) |u, i| out[i] = .{ .unit = u.unit, .exp = u.exp * n };
+    for (x.units, 0..) |u, i| out[i] = .{ .unit = u.unit, .exp = std.math.mul(i32, u.exp, n) catch return error.TooLarge };
     return normalize(a, try num.pow(a, x.value, try num.fromInt(a, n)), out);
 }
 

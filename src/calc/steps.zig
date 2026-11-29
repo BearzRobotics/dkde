@@ -80,6 +80,12 @@ pub fn numText(a: std.mem.Allocator, x: Number) Error![]u8 {
     return std.fmt.allocPrint(a, "{s}{s}/{s}", .{ sign, try bigText(a, mag.exact.num), try bigText(a, mag.exact.den) });
 }
 
+/// Whether to work x and y as fractions. Both must be exact: next to a
+/// fraction there may be a result that is not, such as sin(1).
+fn asFractions(x: Number, y: Number) bool {
+    return x == .exact and y == .exact and (isFraction(x) or isFraction(y));
+}
+
 fn isFraction(x: Number) bool {
     return x.isExact() and x.exact.den.bitCountAbs() != 1;
 }
@@ -433,7 +439,7 @@ fn workBinary(ctx: Ctx, op: u8, x: Number, y: Number) Error!Done {
             const v = if (plus) try num.add(a, x, y) else try num.sub(a, x, y);
             const verb: []const u8 = if (plus) "Add" else "Subtract";
             var between: std.ArrayList(Between) = .empty;
-            if (isFraction(x) or isFraction(y)) {
+            if (asFractions(x, y)) {
                 const d = try lcmBig(a, x.exact.den, y.exact.den);
                 if (!x.exact.den.eql(y.exact.den)) {
                     try between.append(a, .{
@@ -466,7 +472,7 @@ fn workBinary(ctx: Ctx, op: u8, x: Number, y: Number) Error!Done {
         '*' => {
             const v = try num.mul(a, x, y);
             var between: std.ArrayList(Between) = .empty;
-            if (isFraction(x) or isFraction(y)) {
+            if (asFractions(x, y)) {
                 const xn = try intNumber(a, x.exact.num);
                 const yn = try intNumber(a, y.exact.num);
                 const dn = try num.mul(a, try intNumber(a, x.exact.den), try intNumber(a, y.exact.den));
@@ -483,7 +489,7 @@ fn workBinary(ctx: Ctx, op: u8, x: Number, y: Number) Error!Done {
             if (y.isZero()) return error.DivisionByZero;
             const v = try num.div(a, x, y);
             var between: std.ArrayList(Between) = .empty;
-            if (isFraction(x) or isFraction(y)) {
+            if (asFractions(x, y)) {
                 // Dividing by a fraction: multiply by its reciprocal.
                 const recip = try num.div(a, try num.fromInt(a, 1), y);
                 try between.append(a, .{
@@ -768,6 +774,8 @@ fn factorByNumbers(ctx: Ctx, steps: *std.ArrayList(Step), c: []const Number, nam
     const qa = num.intValue(c[2]) orelse return false;
     const qb = num.intValue(c[1]) orelse return false;
     const qc = num.intValue(c[0]) orelse return false;
+    // Finding two numbers by hand is for small ones, and their products must fit.
+    for ([_]i64{ qa, qb, qc }) |q| if (@abs(q) > 1_000_000_000) return false;
     const A = try numText(a, c[2]);
     const B = try numText(a, c[1]);
     const C = try numText(a, c[0]);
@@ -961,7 +969,7 @@ fn termStr(a: std.mem.Allocator, v: i64, power: u8, name: []const u8, first: boo
     } else {
         if (mag != 1) try body.print(a, "{d}", .{mag});
         try body.appendSlice(a, name);
-        if (power > 1) try body.appendSlice(a, sup_digits[power]);
+        if (power > 1) try body.appendSlice(a, try sup(a, power));
     }
     if (first) return std.fmt.allocPrint(a, "{s}{s}", .{ if (v < 0) "−" else "", body.items });
     return std.fmt.allocPrint(a, " {s} {s}", .{ if (v < 0) "−" else "+", body.items });
@@ -1230,7 +1238,7 @@ fn factorSteps(ctx: Ctx, inner: []const u8) Error!?[]Step {
     }
     if (low > 0) {
         try taken.appendSlice(a, name);
-        if (low > 1) try taken.appendSlice(a, sup_digits[low]);
+        if (low > 1) try taken.appendSlice(a, try sup(a, @intCast(low)));
         rest = rest[low..];
     }
     if (taken.items.len > 0) {
@@ -1287,7 +1295,7 @@ fn factorSteps(ctx: Ctx, inner: []const u8) Error!?[]Step {
             const first = try polyOf(a, &[_]Number{ try num.fromInt(a, 0), try num.fromInt(a, sa) }, name);
             try push(a, &steps, "Difference of two squares: a² − b² = (a − b)(a + b)", try std.fmt.allocPrint(a, "{s} − {d}²", .{ try squareOf(a, first, sa == 1), sc }));
             try push(a, &steps, "Write it as (a − b)(a + b)", try std.fmt.allocPrint(a, "({s} − {d})({s} + {d})", .{ first, sc, first, sc }));
-        } else if (qa > 0 and qc > 0 and intSqrt(qa) != null and intSqrt(qc) != null and qb * qb == 4 * qa * qc) {
+        } else if (qa > 0 and qc > 0 and intSqrt(qa) != null and intSqrt(qc) != null and @as(i128, qb) * qb == 4 * @as(i128, qa) * qc) {
             const sa = intSqrt(qa).?;
             const sc = intSqrt(qc).?;
             const first = try polyOf(a, &[_]Number{ try num.fromInt(a, 0), try num.fromInt(a, sa) }, name);

@@ -158,12 +158,12 @@ pub fn mul(a: std.mem.Allocator, x: Sym, y: Sym) Error!Sym {
     var items: std.ArrayList(Term) = .empty;
     for (x.terms) |s| for (y.terms) |t| {
         const g = gcd64(s.m.rad, t.m.rad);
-        const radicand = (s.m.rad / g) * (t.m.rad / g);
+        const radicand = std.math.mul(u64, s.m.rad / g, t.m.rad / g) catch return error.TooLarge;
         const pi_exp = @as(i32, s.m.pi) + t.m.pi;
         const e_exp = @as(i32, s.m.e) + t.m.e;
         if (@abs(pi_exp) > 200 or @abs(e_exp) > 200) return error.TooLarge;
         var c = try num.mul(a, s.c, t.c);
-        if (g != 1) c = try num.mul(a, c, try num.fromInt(a, g));
+        if (g != 1) c = try num.mul(a, c, try num.fromInt(a, std.math.cast(i64, g) orelse return error.TooLarge));
         try items.append(a, .{ .c = c, .m = .{ .pi = @intCast(pi_exp), .e = @intCast(e_exp), .rad = radicand } });
     };
     return normalize(a, items.items);
@@ -175,7 +175,7 @@ pub fn inverse(a: std.mem.Allocator, x: Sym) Error!?Sym {
     if (x.terms.len == 1) {
         const t = x.terms[0];
         // 1 / (c π^a e^b √r) = (1/c) π^-a e^-b √r / r.
-        const c = try num.div(a, try num.fromInt(a, 1), try num.mul(a, t.c, try num.fromInt(a, @as(i64, @intCast(t.m.rad)))));
+        const c = try num.div(a, try num.fromInt(a, 1), try num.mul(a, t.c, try num.fromInt(a, std.math.cast(i64, t.m.rad) orelse return error.TooLarge)));
         return try single(a, c, .{ .pi = -t.m.pi, .e = -t.m.e, .rad = t.m.rad });
     }
     if (x.terms.len == 2 and x.terms[0].m.pi == 0 and x.terms[0].m.e == 0 and x.terms[1].m.pi == 0 and x.terms[1].m.e == 0) {
@@ -196,6 +196,7 @@ pub fn div(a: std.mem.Allocator, x: Sym, y: Sym) Error!?Sym {
 
 pub fn powInt(a: std.mem.Allocator, x: Sym, n: i64) Error!?Sym {
     if (n < 0) {
+        if (n < -200) return error.TooLarge;
         const inv = (try inverse(a, x)) orelse return null;
         return powInt(a, inv, -n);
     }
@@ -396,7 +397,8 @@ fn twelfths(a: std.mem.Allocator, x: Sym) Error!?i64 {
     const t = x.terms[0];
     if (t.m.pi != 1 or t.m.e != 0 or t.m.rad != 1) return null;
     const k = try num.mul(a, t.c, try num.fromInt(a, 12));
-    return num.intValue(k);
+    // A whole turn is 24 of them.
+    return @mod(num.intValue(k) orelse return null, 24);
 }
 
 /// An angle in the chosen unit as a multiple of π.

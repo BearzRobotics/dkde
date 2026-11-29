@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Calculator**
+- **Fixed**: many typed entries closed the calculator (huge numbers or unit powers, far-off dates, a list where one number belongs), some while still being typed; Show Work did the same on ordinary entries such as `1/2 + sin(1)`.
 - **Fixed**: `1/2 pi` and `1/2 m` were read as 1/(2π) and 0.5 per metre; a space after the divisor now ends it, so `1/2 ft + 1 in` works. `1/2π` still means 1/(2π).
 - **Fixed**: `floor(ln(e^3))` gave 2 (and `ceil`, `int` and `mod` could be off in the same way).
 - **Fixed**: the derivative of your own function mixed up its arguments (`diff(f(y, x), x)` gave 0).

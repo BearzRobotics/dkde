@@ -214,7 +214,7 @@ pub fn fromNode(ctx: Ctx, n: *const Node) Error!?Poly {
                     const e = try constValue(a, y);
                     if (!e.isInteger()) return null;
                     const k = num.intValue(e) orelse return null;
-                    if (k >= 0) return try powInt(a, x, @intCast(k));
+                    if (k >= 0) return try powInt(a, x, std.math.cast(u32, k) orelse return error.TooLarge);
                     if (!isConstant(x)) return null;
                     return try constant(a, try num.pow(a, try constValue(a, x), e));
                 },

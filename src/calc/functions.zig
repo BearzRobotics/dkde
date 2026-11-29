@@ -614,8 +614,8 @@ fn powmod(c: *const Ctx, a: []const Number) Error!Number {
         }
         if (r0 != 1) return error.Domain;
         b = @intCast(@mod(t0, m));
-        ee = @intCast(-e);
-    } else ee = @intCast(e);
+        ee = std.math.cast(u64, @abs(e)) orelse return error.TooLarge;
+    } else ee = std.math.cast(u64, e) orelse return error.TooLarge;
     return whole(c, powModU(b, ee, mm));
 }
 

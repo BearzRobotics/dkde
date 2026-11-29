@@ -1080,7 +1080,9 @@ pub const Eval = struct {
             if (args[1].* != .name) return self.wrongArgs(name, pos);
             const from = num.intValue(try self.eval(args[2], b)) orelse return error.NotInteger;
             const to = num.intValue(try self.eval(args[3], b)) orelse return error.NotInteger;
-            if (to - from > 1_000_000) return error.TooLarge;
+            if (@as(i128, to) - from > 1_000_000) return error.TooLarge;
+            // One past the last term must still be a number.
+            if (to == std.math.maxInt(i64)) return error.TooLarge;
             const product = is(name, "prod");
             var acc = try num.fromInt(a, if (product) @as(i64, 1) else 0);
             var k = from;
@@ -1180,7 +1182,12 @@ pub const Eval = struct {
             const lo = args[0].toFloat();
             const hi = args[1].toFloat();
             const r = rng.float(f64);
-            if (eql(u8, f, "randbetween")) return try num.fromInt(a, @as(i64, @intFromFloat(@floor(lo + r * (hi - lo + 1)))));
+            if (eql(u8, f, "randbetween")) {
+                // Beyond 2^53 not every whole number can be told apart.
+                if (!(@abs(lo) <= 0x1p53 and @abs(hi) <= 0x1p53)) return error.TooLarge;
+                if (hi < lo) return error.Domain;
+                return try num.fromInt(a, @as(i64, @intFromFloat(@floor(lo + r * (hi - lo + 1)))));
+            }
             return try num.fromFloat(lo + r * (hi - lo));
         }
         if (eql(u8, f, "randnorm")) {
@@ -1558,9 +1565,10 @@ pub const Eval = struct {
         const a = self.a;
         const eql = std.mem.eql;
         if (eql(u8, f, "gcd") or eql(u8, f, "lcm")) {
-            var acc: i128 = @intCast(@abs(try self.int(args[0])));
+            // −2^127 has no positive counterpart.
+            var acc: i128 = std.math.cast(i128, @abs(try self.int(args[0]))) orelse return error.TooLarge;
             for (args[1..]) |x| {
-                const v: i128 = @intCast(@abs(try self.int(x)));
+                const v: i128 = std.math.cast(i128, @abs(try self.int(x))) orelse return error.TooLarge;
                 if (eql(u8, f, "gcd")) {
                     acc = if (acc == 0 and v == 0) 0 else @intCast(std.math.gcd(@as(u128, @intCast(acc)), @as(u128, @intCast(v))));
                 } else {

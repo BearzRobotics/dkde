@@ -1044,6 +1044,7 @@ pub const Rich = struct {
         if (eq(u8, f, "day")) return self.real(try num.fromInt(a, @as(i64, c.d)));
         if (eq(u8, f, "days")) return self.real(try num.fromInt(a, try dateArg(args[1]) - days));
         const n = try intArg(args[1]);
+        if (n < -quantity.max_days or n > quantity.max_days) return error.TooLarge;
         if (eq(u8, f, "adddays")) return .{ .quantity = try quantity.dateQuantity(a, days + n) };
         if (eq(u8, f, "addmonths")) return .{ .quantity = try quantity.dateQuantity(a, quantity.addMonths(days, n)) };
         if (eq(u8, f, "addyears")) return .{ .quantity = try quantity.dateQuantity(a, quantity.addMonths(days, n * 12)) };
@@ -1121,6 +1122,7 @@ pub const Rich = struct {
     fn scalarFunction(self: *Rich, name: []const u8, lower: []const u8, args: []Value, arg_nodes: []*Node, pos: usize) Error!C {
         const a = self.a;
         _ = arg_nodes;
+        for (args) |v| if (v != .scalar) return error.Domain;
         var all_real = true;
         for (args) |v| if (!v.scalar.isReal()) {
             all_real = false;
@@ -1467,7 +1469,7 @@ pub const Rich = struct {
         if (isOneOf(f, .{ "magnitude", "norm" })) {
             if (args.len < 1 or args.len > 2) return error.WrongArguments;
             const m = try self.asMatrix(args[0]);
-            const p: Number = if (args.len == 2) args[1].scalar.re else try num.fromInt(a, 2);
+            const p: Number = if (args.len == 2) try realArg(args[1]) else try num.fromInt(a, 2);
             // (Σ |x|^p)^(1/p); p = inf is the largest.
             if (std.math.isInf(p.toFloat())) {
                 var best = try zero(a);
@@ -1495,6 +1497,12 @@ pub const Rich = struct {
             return C.real(if (isNeg(c.re)) try num.fromFloat(std.math.pi) else try zero(a), a);
         }
         return C.real(try num.fromFloat(std.math.atan2(c.im.toFloat(), c.re.toFloat())), a);
+    }
+
+    /// An argument that must be a single real number, not a list.
+    fn realArg(v: Value) Error!Number {
+        if (v != .scalar or !v.scalar.isReal()) return error.Domain;
+        return v.scalar.re;
     }
 
     fn smallInt(self: *Rich, v: Value) Error!i64 {
@@ -1653,7 +1661,7 @@ pub const Rich = struct {
             if (args.len < 2 or args.len > 3) return error.WrongArguments;
             const xs = try a.dupe(Number, try self.reals(args[0]));
             sortNumbers(a, xs);
-            var p = args[1].scalar.re;
+            var p = try realArg(args[1]);
             if (std.mem.eql(u8, f, "quartile")) p = try num.mul(a, p, try num.fromInt(a, 25));
             if (std.mem.eql(u8, f, "decile")) p = try num.mul(a, p, try num.fromInt(a, 10));
             const method: i64 = if (args.len == 3) try self.smallInt(args[2]) else 7;
@@ -1753,7 +1761,7 @@ pub const Rich = struct {
             if (args.len != 2) return error.WrongArguments;
             const xs = try self.reals(args[0]);
             const sd = try sqrtNumber(a, try variance(a, xs, false));
-            return try self.real(try num.div(a, try num.sub(a, args[1].scalar.re, try meanOf(a, xs)), sd));
+            return try self.real(try num.div(a, try num.sub(a, try realArg(args[1]), try meanOf(a, xs)), sd));
         }
         if (isOneOf(f, .{ "skew", "kurtosis" })) {
             const m = try meanOf(a, raw);
@@ -1768,7 +1776,7 @@ pub const Rich = struct {
             if (args.len != 2) return error.WrongArguments;
             const xs = try a.dupe(Number, try self.reals(args[0]));
             sortNumbers(a, xs);
-            const pct = args[1].scalar.re;
+            const pct = try realArg(args[1]);
             const k_num = try num.floor(a, try num.add(a, try num.div(a, try num.mul(a, try nInt(a, xs.len), pct), try num.fromInt(a, 100)), try num.div(a, try num.fromInt(a, 1), try num.fromInt(a, 2))));
             const k: usize = @intCast(@max(0, num.intValue(k_num) orelse 0));
             if (std.mem.eql(u8, f, "trimmean")) {
