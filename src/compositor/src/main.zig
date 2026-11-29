@@ -2729,8 +2729,26 @@ const LayerSurface = struct {
 
     fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *LayerSurface = @fieldParentPtr("commit", listener.?);
-        _ = self;
+        const surface = self.surface;
+        // Arranging sends every layer surface a configure, which each answers
+        // with a commit. So only a commit that changes the layout may arrange:
+        // doing it for each redraw set the compositor and the panel talking
+        // without end.
+        const changed = surface.*.current.committed;
+        if (!surface.*.initial_commit and changed == 0) return;
+        if (changed & c.WLR_LAYER_SURFACE_V1_STATE_LAYER != 0) {
+            const layer: usize = surface.*.current.layer;
+            c.wlr_scene_node_reparent(&self.scene.*.tree.*.node, server.trees[if (layer >= 2) layer + 1 else layer]);
+        }
         arrangeLayers();
+        if (changed & c.WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY != 0 and surface.*.surface.*.mapped) {
+            if (surface.*.current.keyboard_interactive != c.ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {
+                focusLayer(self);
+            } else if (server.seat.*.keyboard_state.focused_surface == surface.*.surface) {
+                c.wlr_seat_keyboard_clear_focus(server.seat);
+                refocus();
+            }
+        }
     }
 
     fn onNewPopup(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
