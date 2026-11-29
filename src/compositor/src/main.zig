@@ -534,6 +534,7 @@ const Toplevel = struct {
     request_maximize: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_fullscreen: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_minimize: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_request_activate: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
 
     fn surf(self: *const Toplevel) ?*c.wlr_surface {
@@ -736,6 +737,7 @@ const Toplevel = struct {
         unlisten(&self.request_maximize);
         unlisten(&self.request_fullscreen);
         unlisten(&self.request_minimize);
+        unlisten(&self.x_request_activate);
         // X11 windows only. wlroots aborts when a window it destroys still has anyone listening.
         unlisten(&self.x_associate);
         unlisten(&self.x_dissociate);
@@ -755,8 +757,28 @@ const Toplevel = struct {
 
     fn onRequestResize(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         const self: *Toplevel = @fieldParentPtr("request_resize", listener.?);
-        const event: *c.wlr_xdg_toplevel_resize_event = @ptrCast(@alignCast(data));
-        beginGrab(self, .resize, event.edges);
+        // The two kinds of window send different events.
+        const edges = if (self.xs != null)
+            @as(*c.wlr_xwayland_resize_event, @ptrCast(@alignCast(data))).edges
+        else
+            @as(*c.wlr_xdg_toplevel_resize_event, @ptrCast(@alignCast(data))).edges;
+        beginGrab(self, .resize, edges);
+    }
+
+    /// An X11 program asking for one of its windows to come forward. It may
+    /// take the keyboard from another of its own, never from another program.
+    fn onXRequestActivate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *Toplevel = @fieldParentPtr("x_request_activate", listener.?);
+        const x = self.xs orelse return;
+        if (!self.listed or server.locked or !onActiveWorkspace(self)) return;
+        if (server.seat.*.keyboard_state.focused_surface) |surface| {
+            const same = for (server.toplevels.items) |t| {
+                if (t.surf() == @as(?*c.wlr_surface, surface)) break t.xs != null and t.xs.?.pid == x.pid;
+            } else false;
+            if (!same) return;
+        }
+        setMinimized(self, false);
+        focus(self);
     }
 
     /// A program's own minimize button.
@@ -1275,6 +1297,10 @@ fn onNewXSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&xs.events.request_maximize, &t.request_maximize, Toplevel.onRequestMaximize);
     listen(&xs.events.request_fullscreen, &t.request_fullscreen, Toplevel.onRequestFullscreen);
     listen(&xs.events.request_minimize, &t.request_minimize, Toplevel.onRequestMinimize);
+    // A title bar the program draws itself asks for the move or resize.
+    listen(&xs.events.request_move, &t.request_move, Toplevel.onRequestMove);
+    listen(&xs.events.request_resize, &t.request_resize, Toplevel.onRequestResize);
+    listen(&xs.events.request_activate, &t.x_request_activate, Toplevel.onXRequestActivate);
     // Already associated with a surface (it can happen before we hear of it)?
     if (xs.surface != null) onXAssociate(&t.x_associate, null);
 }
@@ -3839,6 +3865,12 @@ fn loadConfig() void {
     const was = server.policy;
     applyInput();
     server.ws.count = cfg.workspaces;
+    // Windows on a desktop that is no more move to the last one there is.
+    for (server.managed.items) |t| {
+        if (t.workspace < server.ws.count) continue;
+        t.workspace = server.ws.count - 1;
+        showIfVisible(t);
+    }
     if (server.ws.active >= server.ws.count) switchWorkspace(server.ws.count - 1);
     workspaces.refresh();
     server.policy = cfg.policy;
