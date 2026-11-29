@@ -2252,16 +2252,30 @@ pub const FilesWindow = struct {
     fn trashSelection(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
+        var failures: ops.Failures = .{};
         for (files.items) |f| {
             var err: ?*glib.Error = null;
             if (f.trash(null, &err) == 0) {
-                const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
-                common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot move to Trash"), std.mem.span(message));
-                if (err) |e| e.free();
-                break;
+                defer if (err) |e| e.free();
+                const name = f.getBasename();
+                defer if (name) |n| glib.free(n);
+                failures.note(if (name) |n| std.mem.span(n) else "?", std.mem.span(if (err) |e| e.f_message orelse "unknown error" else "unknown error"));
+                continue;
             }
             self.forgetFile(f);
         }
+        self.reportStayed(common.tr("Cannot move to Trash"), &failures);
+    }
+
+    /// One message for whatever a delete left behind.
+    fn reportStayed(self: *FilesWindow, title: [:0]const u8, failures: *const ops.Failures) void {
+        if (failures.count == 0) return;
+        var buf: [600]u8 = undefined;
+        const text = if (failures.count == 1)
+            std.fmt.bufPrintSentinel(&buf, "{s}", .{failures.reason()}, 0) catch return
+        else
+            std.fmt.bufPrintSentinel(&buf, "{s}\nand {d} more.", .{ failures.reason(), failures.count - 1 }, 0) catch return;
+        common.dialogs.showError(self.window.as(gtk.Window), title, text);
     }
 
     fn askDeletePermanently(self: *FilesWindow) void {
@@ -2284,10 +2298,12 @@ pub const FilesWindow = struct {
         if (index != 1) return;
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
+        var failures: ops.Failures = .{};
         for (files.items) |f| {
-            ops.deleteTree(f);
+            ops.deleteTreeNoting(f, &failures);
             if (f.queryExists(null) == 0) self.forgetFile(f);
         }
+        self.reportStayed(common.tr("Some items could not be deleted"), &failures);
     }
 
     /// Restores trashed items to where they came from (see trash.zig).
@@ -2332,7 +2348,9 @@ pub const FilesWindow = struct {
     fn emptyTrash(self: *FilesWindow) void {
         const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
         defer self.allocator.free(dir);
-        trashcan.empty(self.allocator, dir) catch return;
+        var failures: ops.Failures = .{};
+        trashcan.empty(self.allocator, dir, &failures) catch return;
+        self.reportStayed(common.tr("The Trash could not be emptied completely"), &failures);
     }
 
     fn renameSelection(self: *FilesWindow) void {

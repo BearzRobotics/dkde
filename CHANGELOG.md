@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Files and editor**
+- **Fixed**: errors while deleting were ignored, and Empty Trash dropped the records of items it could not delete (they could no longer be restored). Failures are now reported; trashing a selection carries on past one that fails. The editor refuses pipes and devices, which could freeze it.
 - **Fixed**: saving in the editor broke hard links, could change a shared file's owner or group, and dropped access lists and other attributes. A settings file that is a link (as dotfile tools make) was replaced by an ordinary file.
 - **Fixed**: in the editor, Ctrl+X, Ctrl+V, Ctrl+A, Ctrl+Z and other editing keys typed in the Find, Replace or Go to Line box acted on the document (Ctrl+A then Ctrl+X in Find emptied it).
 - **Fixed**: a draft restored after a crash could be saved over a file that had changed since, without a warning. The editor now says the file changed and asks before saving.

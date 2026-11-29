@@ -27,6 +27,33 @@ pub const Mode = enum { copy, move };
 /// itself: what it points to is never entered. (`g_file_enumerate_children`
 /// follows a link given as the folder, whatever its flags say.)
 pub fn deleteTree(file: *gio.File) void {
+    var failures: Failures = .{};
+    deleteTreeNoting(file, &failures);
+}
+
+/// What could not be deleted: how many items, and the first reason.
+pub const Failures = struct {
+    count: u64 = 0,
+    first: [400]u8 = undefined,
+    first_len: usize = 0,
+
+    pub fn note(self: *Failures, name: []const u8, why: []const u8) void {
+        if (self.count == 0) {
+            const text = std.fmt.bufPrint(&self.first, "{s}: {s}", .{ name[0..@min(name.len, 180)], why[0..@min(why.len, 200)] }) catch "";
+            self.first_len = text.len;
+        }
+        self.count += 1;
+    }
+
+    pub fn reason(self: *const Failures) []const u8 {
+        return self.first[0..self.first_len];
+    }
+};
+
+/// `deleteTree` that keeps account of what stayed. A folder left only because
+/// something in it did is not counted again.
+pub fn deleteTreeNoting(file: *gio.File, failures: *Failures) void {
+    const before = failures.count;
     if (file.queryFileType(.{ .nofollow_symlinks = true }, null) == .directory) {
         if (file.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null)) |children| {
             defer children.as(gobject.Object).unref();
@@ -34,13 +61,17 @@ pub fn deleteTree(file: *gio.File) void {
                 defer child.as(gobject.Object).unref();
                 const sub = file.getChild(child.getName());
                 defer sub.as(gobject.Object).unref();
-                deleteTree(sub);
+                deleteTreeNoting(sub, failures);
             }
         }
     }
     var err: ?*glib.Error = null;
     if (file.delete(null, &err) == 0) {
-        if (err) |e| e.free();
+        defer if (err) |e| e.free();
+        if (failures.count != before) return;
+        const name = file.getBasename();
+        defer if (name) |n| glib.free(n);
+        failures.note(if (name) |n| std.mem.span(n) else "?", std.mem.span(if (err) |e| e.f_message orelse "unknown error" else "unknown error"));
     }
 }
 

@@ -1130,6 +1130,13 @@ pub const Editor = struct {
     fn loadInto(self: *Editor, target: ?*Doc, path: []const u8, encoding: ?textfile.Encoding) ?*Doc {
         const win = self.window.as(gtk.Window);
         const cannot = tr("Cannot open the file");
+        // Reading a pipe or a device could wait for ever, or never end.
+        if (std.Io.Dir.cwd().statFile(common.fsio.io(), path, .{})) |st| {
+            if (st.kind != .file) {
+                common.dialogs.showError(win, cannot, tr("It is not an ordinary file."));
+                return null;
+            }
+        } else |_| {}
         const bytes = (common.fsio.readFile(self.allocator, path, 512 << 20) catch |e| {
             var buf: [200]u8 = undefined;
             const msg = std.fmt.bufPrintSentinel(&buf, "{s}", .{switch (e) {

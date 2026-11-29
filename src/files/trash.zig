@@ -60,8 +60,9 @@ pub fn restore(a: std.mem.Allocator, trash_dir: []const u8, item: *gio.File, why
     _ = info_file.delete(null, null);
 }
 
-/// Deletes everything in the Trash, links as links.
-pub fn empty(a: std.mem.Allocator, trash_dir: []const u8) error{OutOfMemory}!void {
+/// Deletes everything in the Trash, links as links, noting what would not go.
+/// The record of anything that stays is kept, so it can still be restored.
+pub fn empty(a: std.mem.Allocator, trash_dir: []const u8, failures: *ops.Failures) error{OutOfMemory}!void {
     for ([_][]const u8{ "files", "info" }) |part| {
         const path = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ trash_dir, part }, 0);
         defer a.free(path);
@@ -73,11 +74,23 @@ pub fn empty(a: std.mem.Allocator, trash_dir: []const u8) error{OutOfMemory}!voi
         defer children.as(gobject.Object).unref();
         while (children.nextFile(null, null)) |child| {
             defer child.as(gobject.Object).unref();
+            if (std.mem.eql(u8, part, "info") and try itemStays(a, trash_dir, std.mem.span(child.getName()))) continue;
             const entry = dir.getChild(child.getName());
             defer entry.as(gobject.Object).unref();
-            ops.deleteTree(entry);
+            ops.deleteTreeNoting(entry, failures);
         }
     }
+}
+
+/// Whether the item that the record `record` is about is still in the Trash.
+fn itemStays(a: std.mem.Allocator, trash_dir: []const u8, record: []const u8) error{OutOfMemory}!bool {
+    const suffix = ".trashinfo";
+    if (!std.mem.endsWith(u8, record, suffix)) return false;
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/files/{s}", .{ trash_dir, record[0 .. record.len - suffix.len] }, 0);
+    defer a.free(path);
+    const item = gio.File.newForPath(path);
+    defer item.as(gobject.Object).unref();
+    return item.queryFileType(.{ .nofollow_symlinks = true }, null) != .unknown;
 }
 
 // ---- tests ----------------------------------------------------------------------------------
@@ -180,9 +193,36 @@ test "emptying the Trash deletes links, never what they point to" {
     try t.record("folder", "home/folder");
     const trash_dir = try t.path("Trash");
     defer testing.allocator.free(trash_dir);
-    try empty(testing.allocator, trash_dir);
+    var failures: ops.Failures = .{};
+    try empty(testing.allocator, trash_dir, &failures);
+    try testing.expectEqual(@as(u64, 0), failures.count);
     for ([_][]const u8{ "Trash/files/folder", "Trash/files/link-to-folder", "Trash/info/folder.trashinfo" }) |gone| try testing.expect(!try t.has(gone));
     try t.expect("outside/precious", "keep me");
+}
+
+test "what cannot be deleted stays restorable, and is reported" {
+    if (std.c.getuid() == 0) return error.SkipZigTest;
+    const t = try Tree.init();
+    defer t.deinit();
+    try t.folder("Trash/files/stuck");
+    try t.write("Trash/files/stuck/inside", "x");
+    try t.record("stuck", "home/stuck");
+    try t.write("Trash/files/fine", "y");
+    try t.record("fine", "home/fine");
+    const stuck = try t.path("Trash/files/stuck");
+    defer testing.allocator.free(stuck);
+    // Nothing can be taken out of a folder that may not be written.
+    if (std.c.chmod(stuck, 0o500) != 0) return error.NoMode;
+    defer _ = std.c.chmod(stuck, 0o755);
+    const trash_dir = try t.path("Trash");
+    defer testing.allocator.free(trash_dir);
+    var failures: ops.Failures = .{};
+    try empty(testing.allocator, trash_dir, &failures);
+    try testing.expectEqual(@as(u64, 1), failures.count);
+    try testing.expect(try t.has("Trash/files/stuck/inside"));
+    try testing.expect(try t.has("Trash/info/stuck.trashinfo"));
+    try testing.expect(!try t.has("Trash/files/fine"));
+    try testing.expect(!try t.has("Trash/info/fine.trashinfo"));
 }
 
 test "restoring puts an item back and overwrites nothing" {
