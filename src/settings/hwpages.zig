@@ -939,13 +939,13 @@ pub const NetworkPage = struct {
         if (nets.len == 0) _ = note(self.content, common.tr("No Wi-Fi networks found."));
         for (nets) |n| {
             var title_buf: [160]u8 = undefined;
-            const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{n.ssid}, 0) catch continue;
+            const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{hw.ssidLabel(n)}, 0) catch continue;
             var desc_buf: [64]u8 = undefined;
             const desc = std.fmt.bufPrintSentinel(&desc_buf, "Signal {d}%{s}{s}", .{ n.signal, if (n.secured) ", secured" else ", open", if (n.in_use) ", connected" else "" }, 0) catch continue;
             const btn = if (n.in_use)
-                button(NetworkPage, self, common.tr("Disconnect"), onDisconnect, n.ssid, "")
+                button(NetworkPage, self, common.tr("Disconnect"), onDisconnect, n.raw, "")
             else
-                button(NetworkPage, self, common.tr("Connect"), onConnect, n.ssid, if (n.secured) "secured" else "");
+                button(NetworkPage, self, common.tr("Connect"), onConnect, n.raw, if (n.secured) "secured" else "");
             win.SettingsWindow.addRowDesc(self.content, title, desc, btn.as(gtk.Widget));
         }
     }
@@ -962,7 +962,7 @@ pub const NetworkPage = struct {
         self.pending_ssid = gpa.dupe(u8, ssid) catch return;
         self.pending_secured = secured.len > 0;
         self.status.setText(common.tr("Connecting\u{2026}"));
-        hw.run(NetworkPage, self.guard, &.{ "sh", "-c", hw.wifi_connect_script, "sh", ssid, "", if (secured.len > 0) "secured" else "" }, onConnectTried);
+        self.connect(ssid, "", secured.len > 0, onConnectTried);
     }
 
     fn onConnectTried(self: *NetworkPage, ok: bool, _: []const u8) void {
@@ -974,12 +974,27 @@ pub const NetworkPage = struct {
         openForm(NetworkPage, self.window.window.as(gtk.Window), self, common.tr("Wi-Fi password"), common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
     }
 
-    /// wpa_cli takes the password as an argument, so it is visible to other
-    /// local users in the process list for the moment the command runs.
     fn onPassword(self: *NetworkPage, values: []const []const u8) void {
         const ssid = self.pending_ssid orelse return;
+        // A control character would act on wpa_cli's line editor.
+        for (values[0]) |c| if (c < 0x20 or c == 0x7f) {
+            self.status.setText(common.tr("A Wi-Fi password cannot hold control characters."));
+            return;
+        };
         self.status.setText(common.tr("Connecting\u{2026}"));
-        hw.run(NetworkPage, self.guard, &.{ "sh", "-c", hw.wifi_connect_script, "sh", ssid, values[0] }, onPasswordTried);
+        self.connect(ssid, values[0], true, onPasswordTried);
+    }
+
+    /// `ssid` is the name as wpa_cli prints it.
+    fn connect(self: *NetworkPage, ssid: []const u8, password: []const u8, secured: bool, done: *const fn (*NetworkPage, bool, []const u8) void) void {
+        const hex = hw.ssidHex(gpa, ssid) catch return;
+        defer gpa.free(hex);
+        const line = std.mem.concat(gpa, u8, &.{ password, "\n" }) catch return;
+        defer {
+            std.crypto.secureZero(u8, line);
+            gpa.free(line);
+        }
+        hw.runInput(NetworkPage, self.guard, &.{ "sh", "-c", hw.wifi_connect_script, "sh", ssid, hex, if (secured) "secured" else "" }, line, done);
     }
 
     fn onPasswordTried(self: *NetworkPage, ok: bool, _: []const u8) void {

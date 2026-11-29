@@ -144,7 +144,11 @@ pub fn parseRfkill(text: []const u8) ?bool {
 
 pub const Network = struct {
     in_use: bool,
+    /// The name's bytes.
     ssid: []const u8,
+    /// The name as wpa_cli prints it, with bytes outside plain ASCII, quotes
+    /// and backslashes escaped.
+    raw: []const u8,
     signal: u32,
     secured: bool,
 };
@@ -152,6 +156,65 @@ pub const Network = struct {
 /// dBm to a 0-100 quality, the usual linear mapping (-100 dBm is 0, -50 is 100).
 pub fn dbmToPercent(dbm: i32) u32 {
     return @intCast(std.math.clamp(2 * (dbm + 100), 0, 100));
+}
+
+/// Undoes wpa_supplicant's `printf_encode` (\\, \", \n, \r, \t, \e, \xNN).
+pub fn decodeSsid(a: std.mem.Allocator, raw: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < raw.len) : (i += 1) {
+        if (raw[i] != '\\' or i + 1 >= raw.len) {
+            try out.append(a, raw[i]);
+            continue;
+        }
+        i += 1;
+        const byte: u8 = switch (raw[i]) {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'e' => 0x1b,
+            'x' => blk: {
+                if (i + 2 < raw.len) {
+                    if (std.fmt.parseInt(u8, raw[i + 1 .. i + 3], 16)) |b| {
+                        i += 2;
+                        break :blk b;
+                    } else |_| {}
+                }
+                try out.append(a, '\\');
+                break :blk 'x';
+            },
+            else => |c| c,
+        };
+        try out.append(a, byte);
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// The name to show for a network: its bytes when they are readable text,
+/// else as wpa_cli wrote them.
+pub fn ssidLabel(n: Network) []const u8 {
+    if (!std.unicode.utf8ValidateSlice(n.ssid)) return n.raw;
+    for (n.ssid) |c| if (c < 0x20 or c == 0x7f) return n.raw;
+    return n.ssid;
+}
+
+/// The name in hex, which `set_network ... ssid` takes for any bytes.
+pub fn ssidHex(a: std.mem.Allocator, raw: []const u8) ![]u8 {
+    const bytes = try decodeSsid(a, raw);
+    defer a.free(bytes);
+    return std.fmt.allocPrint(a, "{x}", .{bytes});
+}
+
+test "network names wpa_cli escapes" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const nets = try parseWifi(a, "CUR\tCaf\\xc3\\xa9 \\\"\\\\\naa:bb:cc:dd:ee:ff\t2412\t-50\t[WPA2-PSK-CCMP]\tCaf\\xc3\\xa9 \\\"\\\\\n");
+    try std.testing.expectEqualStrings("Caf\xc3\xa9 \"\\", nets[0].ssid);
+    try std.testing.expectEqualStrings("Café \"\\", ssidLabel(nets[0]));
+    try std.testing.expect(nets[0].in_use);
+    try std.testing.expectEqualStrings("436166c3a920225c", try ssidHex(a, nets[0].raw));
+    try std.testing.expectEqualStrings("a\\xzz", try decodeSsid(a, "a\\xzz"));
 }
 
 /// Output of `wifi-list` (see `wifi_list_script`): an optional `CUR<TAB>ssid`
@@ -178,18 +241,19 @@ pub fn parseWifi(arena: std.mem.Allocator, text: []const u8) ![]Network {
         if (ssid.len == 0 or std.mem.startsWith(u8, ssid, "\\x00")) continue;
         const net: Network = .{
             .in_use = false,
-            .ssid = try arena.dupe(u8, ssid),
+            .ssid = try decodeSsid(arena, ssid),
+            .raw = try arena.dupe(u8, ssid),
             .signal = dbmToPercent(std.fmt.parseInt(i32, sig, 10) catch -100),
             .secured = std.mem.indexOf(u8, flags, "WPA") != null or std.mem.indexOf(u8, flags, "WEP") != null or std.mem.indexOf(u8, flags, "SAE") != null,
         };
         var dup = false;
-        for (list.items) |*seen| if (std.mem.eql(u8, seen.ssid, net.ssid)) {
+        for (list.items) |*seen| if (std.mem.eql(u8, seen.raw, net.raw)) {
             dup = true;
             if (net.signal > seen.signal) seen.* = net;
         };
         if (!dup) try list.append(arena, net);
     }
-    for (list.items) |*n| n.in_use = current.len > 0 and std.mem.eql(u8, n.ssid, current);
+    for (list.items) |*n| n.in_use = current.len > 0 and std.mem.eql(u8, n.raw, current);
     std.mem.sort(Network, list.items, {}, struct {
         fn less(_: void, a: Network, b: Network) bool {
             if (a.in_use != b.in_use) return a.in_use;
@@ -212,25 +276,29 @@ pub const wifi_scan_script =
     \\sleep 4
 ;
 
-/// `sh -c <script> sh $1=ssid $2=password (empty for an open or saved
-/// network) $3="secured" when the network needs a password, so a new one
-/// fails fast (exit 2) to be asked for it`. Reuses a saved network of that
-/// name, else adds one, selects it, and waits up to 20 seconds for the
+/// `sh -c <script> sh $1=name as wpa_cli prints it, $2=name in hex
+/// $3="secured" when the network needs a password, so a new one fails fast
+/// (exit 2) to be asked for it`. The password, empty for an open or saved
+/// network, is the first line of standard input and goes to wpa_cli the same
+/// way: a command line can be read by every user. Reuses a saved network of
+/// that name, else adds one, selects it, and waits up to 20 seconds for the
 /// association; a new network that fails is removed so a wrong password is
 /// not remembered. The DHCP client (dhcpcd) takes it from there. The config
 /// is saved when wpa_supplicant has `update_config=1`.
 pub const wifi_connect_script =
     \\w() { o=$(wpa_cli "$@") || return 1; case "$o" in *FAIL*) return 1;; esac; printf '%s\n' "$o"; }
-    \\id=$(w list_networks | awk -F'\t' -v s="$1" '$1 ~ /^[0-9]+$/ && $2 == s { print $1; exit }') || exit 1
+    \\pw=; IFS= read -r pw || :
+    \\id=$(w list_networks | s="$1" awk -F'\t' '$1 ~ /^[0-9]+$/ && ($2 "") == (ENVIRON["s"] "") { print $1; exit }') || exit 1
     \\new=
-    \\if [ -z "$id" ] && [ -z "$2" ] && [ -n "$3" ]; then exit 2; fi
+    \\if [ -z "$id" ] && [ -z "$pw" ] && [ -n "$3" ]; then exit 2; fi
     \\if [ -z "$id" ]; then
     \\  id=$(w add_network | tail -n 1) || exit 1
     \\  new=yes
-    \\  w set_network "$id" ssid "\"$1\"" >/dev/null || exit 1
-    \\  if [ -z "$2" ]; then w set_network "$id" key_mgmt NONE >/dev/null || exit 1; fi
+    \\  w set_network "$id" ssid "$2" >/dev/null || exit 1
+    \\  if [ -z "$pw" ]; then w set_network "$id" key_mgmt NONE >/dev/null || exit 1; fi
     \\fi
-    \\if [ -n "$2" ]; then w set_network "$id" psk "\"$2\"" >/dev/null || exit 1; fi
+    \\# Interactive wpa_cli repeats each command after "> "; a reply is a line of its own.
+    \\if [ -n "$pw" ]; then printf 'set_network %s psk "%s"\nquit\n' "$id" "$pw" | wpa_cli | grep -qx OK || { if [ -n "$new" ]; then w remove_network "$id" >/dev/null; fi; exit 1; }; fi
     \\# select_network turns every other network off. Those that were on are turned on
     \\# again however this ends, and before the configuration is saved.
     \\enabled=$(w list_networks | awk -F'\t' '$1 ~ /^[0-9]+$/ && $4 !~ /DISABLED/ { print $1 }')

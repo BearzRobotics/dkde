@@ -15,6 +15,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 **Settings**
 - **Fixed**: saving a network connection could delete extra addresses, turn a hotspot into an ordinary connection or change DNS behaviour. Only what you change is saved, all addresses are shown, and other methods can be kept as they are.
+- **Fixed**: without NetworkManager, networks whose names have accents, quotes or backslashes were shown garbled and could not be joined.
+- **Fixed**: without NetworkManager, other users could read the Wi-Fi password from the process list while connecting.
 - **Fixed**: changing one regional format could delete your language setting (`C.UTF-8` or an unlisted spelling) or a `LANGUAGE` list set by hand. Only the setting you change is written now.
 - **Fixed**: when Apply could not write a settings file, the changes were thrown away although the message said they were still pending.
 - **Fixed**: Revert listed every pinned Start menu app twice.
