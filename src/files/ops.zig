@@ -138,6 +138,8 @@ pub const Job = struct {
     parent: ?*gtk.Window,
     cancellable: *gio.Cancellable,
     stack: std.ArrayList(Item) = .empty,
+    /// Folders this job made: each gets its source's permissions and times once it has been filled.
+    made_dirs: std.ArrayList(Item) = .empty,
     /// Source directories to remove once their contents have moved.
     leftover_dirs: std.ArrayList(*gio.File) = .empty,
     policy: Policy = .ask,
@@ -288,6 +290,8 @@ pub const Job = struct {
         self.count_stack.deinit(self.allocator);
         for (self.stack.items) |item| releaseItem(item);
         self.stack.deinit(self.allocator);
+        for (self.made_dirs.items) |item| releaseItem(item);
+        self.made_dirs.deinit(self.allocator);
         for (self.leftover_dirs.items) |d| d.as(gobject.Object).unref();
         self.leftover_dirs.deinit(self.allocator);
         if (self.current) |item| releaseItem(item);
@@ -305,6 +309,8 @@ pub const Job = struct {
             self.ended = cancelled;
             return;
         }
+        // Also after a cancel: what was made is not left with the temporary permissions.
+        self.giveAttributes();
         const observer = self.observer;
         const final = self.status();
         self.destroy();
@@ -414,16 +420,28 @@ pub const Job = struct {
     fn expandDirectory(self: *Job, item: Item) !void {
         var err: ?*glib.Error = null;
         if (item.dst.makeDirectory(null, &err) == 0) {
-            // Merging into an existing directory is fine.
+            // Merging into an existing directory is fine; its permissions stay as they are.
             const exists = if (err) |e| e.matches(gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.exists)) != 0 else false;
             if (err) |e| e.free();
             if (!exists) return error.MakeDirectoryFailed;
+        } else {
+            // Private while it is filled: the source may be a private folder.
+            _ = item.dst.setAttributeUint32("unix::mode", 0o700, .{ .nofollow_symlinks = true }, null, null);
+            try self.made_dirs.append(self.allocator, .{ .src = @ptrCast(item.src.as(gobject.Object).ref()), .dst = @ptrCast(item.dst.as(gobject.Object).ref()) });
         }
 
         const children = item.src.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, self.cancellable, null) orelse
             return error.ListFailed;
         defer children.as(gobject.Object).unref();
-        while (children.nextFile(self.cancellable, null)) |child| {
+        while (true) {
+            var listing: ?*glib.Error = null;
+            const child = children.nextFile(self.cancellable, &listing) orelse {
+                // The end of the list, unless it is a failure: then the folder was not all seen, and a
+                // move must not go on to remove it.
+                const failed = listing orelse break;
+                failed.free();
+                return error.ListFailed;
+            };
             defer child.as(gobject.Object).unref();
             const name = child.getName();
             try self.stack.append(self.allocator, .{
@@ -446,7 +464,7 @@ pub const Job = struct {
         }
         if (self.current_small) {
             var err: ?*glib.Error = null;
-            if (item.src.copy(item.dst, .{ .overwrite = overwrite, .nofollow_symlinks = true }, self.cancellable, null, null, &err) == 0) {
+            if (item.src.copy(item.dst, .{ .overwrite = overwrite, .nofollow_symlinks = true, .all_metadata = self.mode == .move }, self.cancellable, null, null, &err) == 0) {
                 defer if (err) |e| e.free();
                 const cancelled = if (err) |e| e.matches(gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.cancelled)) != 0 else false;
                 if (cancelled) return self.finish(true);
@@ -457,7 +475,7 @@ pub const Job = struct {
         }
         item.src.copyAsync(
             item.dst,
-            .{ .overwrite = overwrite, .nofollow_symlinks = true },
+            .{ .overwrite = overwrite, .nofollow_symlinks = true, .all_metadata = self.mode == .move },
             glib.PRIORITY_DEFAULT,
             self.cancellable,
             onProgress,
@@ -505,7 +523,17 @@ pub const Job = struct {
         self.advance();
     }
 
+    /// Deepest first, so that a folder made read-only does not stop its own contents.
+    fn giveAttributes(self: *Job) void {
+        while (self.made_dirs.pop()) |item| {
+            defer releaseItem(item);
+            _ = item.src.copyAttributes(item.dst, .{ .nofollow_symlinks = true, .all_metadata = self.mode == .move }, null, null);
+        }
+    }
+
     fn finishMoves(self: *Job) void {
+        // While the sources are still there to read from.
+        self.giveAttributes();
         // Children have moved; empty source directories can go, deepest first.
         var i = self.leftover_dirs.items.len;
         while (i > 0) {
@@ -767,6 +795,43 @@ test "a copy or move that fails leaves the source" {
         try expectContent(base, "from/a", "a");
         try expectContent(base, "from/dir/b", "b");
     }
+}
+
+fn modeAt(base: []const u8, name: []const u8) !u32 {
+    const f = try fileAt(base, name);
+    defer f.as(gobject.Object).unref();
+    const info = f.queryInfo("unix::mode", .{ .nofollow_symlinks = true }, null, null) orelse return error.NoInfo;
+    defer info.as(gobject.Object).unref();
+    return info.getAttributeUint32("unix::mode") & 0o7777;
+}
+
+fn chmodAt(base: []const u8, name: []const u8, mode: c_uint) !void {
+    const path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/{s}", .{ base, name }, 0);
+    defer std.testing.allocator.free(path);
+    if (std.c.chmod(path, mode) != 0) return error.ChmodFailed;
+}
+
+test "copied folders keep their permissions, and merging leaves the target's alone" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    for ([_][]const u8{ "from", "from/private", "from/private/inner", "from/sealed", "to", "other", "other/private" }) |dir| try makeFolder(base, dir);
+    try writeFile(base, "from/private/inner/key", "k");
+    try writeFile(base, "from/sealed/file", "s");
+    try chmodAt(base, "from/private", 0o700);
+    try chmodAt(base, "from/private/inner", 0o750);
+    try chmodAt(base, "from/sealed", 0o500);
+    defer chmodAt(base, "from/sealed", 0o700) catch {};
+    defer chmodAt(base, "to/sealed", 0o700) catch {};
+    try chmodAt(base, "other/private", 0o755);
+    _ = try runJob(.copy, &.{ try fileAt(base, "from/private"), try fileAt(base, "from/sealed") }, try fileAt(base, "to"));
+    try std.testing.expectEqual(@as(u32, 0o700), try modeAt(base, "to/private"));
+    try std.testing.expectEqual(@as(u32, 0o750), try modeAt(base, "to/private/inner"));
+    try std.testing.expectEqual(@as(u32, 0o500), try modeAt(base, "to/sealed"));
+    try expectContent(base, "to/sealed/file", "s");
+    // Into a folder that is there already: its own permissions stay.
+    _ = try runJob(.copy, &.{try fileAt(base, "from/private")}, try fileAt(base, "other"));
+    try std.testing.expectEqual(@as(u32, 0o755), try modeAt(base, "other/private"));
 }
 
 test "copying a directory tree copies every file and keeps the source" {
