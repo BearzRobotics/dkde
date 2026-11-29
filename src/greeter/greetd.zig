@@ -44,6 +44,23 @@ pub fn postAuthResponse(allocator: std.mem.Allocator, response: ?[]const u8) ![]
     return out.toOwnedSlice(allocator);
 }
 
+/// A session's Exec line as the one word that `/bin/sh -c` must be given.
+///
+/// greetd does not run the `cmd` array as it is: it joins it with spaces and
+/// gives `exec <joined>` to a shell (greetd 0.10.3, session/worker.rs). Not
+/// quoted, `env X=y dkde-session` became `sh -c env`, which printed the
+/// environment and ended, so the login screen came straight back.
+pub fn shellWord(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.append(allocator, '\'');
+    for (text) |c| if (c == '\'') {
+        try out.appendSlice(allocator, "'\\''");
+    } else try out.append(allocator, c);
+    try out.append(allocator, '\'');
+    return out.toOwnedSlice(allocator);
+}
+
 pub fn startSession(allocator: std.mem.Allocator, argv: []const []const u8, env: []const []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -170,6 +187,35 @@ test "replies" {
     var bad = try parseReply(a, "{\"type\":\"error\",\"error_type\":\"auth_error\",\"description\":\"pam_authenticate: AUTH_ERR\"}");
     defer bad.deinit();
     try std.testing.expectEqualStrings("auth_error", bad.value.error_type.?);
+}
+
+/// What greetd 0.10.3 hands `/bin/sh -c` for a session's `cmd`.
+fn greetdShellCommand(allocator: std.mem.Allocator, argv: []const []const u8) ![]u8 {
+    const joined = try std.mem.join(allocator, " ", argv);
+    defer allocator.free(joined);
+    return std.fmt.allocPrint(allocator, "exec {s}", .{joined});
+}
+
+test "a session's Exec line reaches the shell whole, through greetd's joining" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { exec: []const u8, prints: []const u8 }{
+        // The shapes of the shipped entries: variables, then a program and its options.
+        .{ .exec = "env DKDE_T=wayland printenv DKDE_T", .prints = "wayland\n" },
+        .{ .exec = "env DKDE_T=a DKDE_U=labwc printenv DKDE_T DKDE_U", .prints = "a\nlabwc\n" },
+        .{ .exec = "printf '%s\\n' --x11", .prints = "--x11\n" },
+        // Quotes and shell syntax in an entry stay the entry's own.
+        .{ .exec = "echo 'two  spaces' \"it's\"; echo $((1+1))", .prints = "two  spaces it's\n2\n" },
+    };
+    for (cases) |case| {
+        const word = try shellWord(a, case.exec);
+        defer a.free(word);
+        const command = try greetdShellCommand(a, &.{ "/bin/sh", "-c", word });
+        defer a.free(command);
+        const result = try std.process.run(a, std.testing.io, .{ .argv = &.{ "/bin/sh", "-c", command } });
+        defer a.free(result.stdout);
+        defer a.free(result.stderr);
+        try std.testing.expectEqualStrings(case.prints, result.stdout);
+    }
 }
 
 extern fn socketpair(domain: c_int, kind: c_int, protocol: c_int, fds: *[2]c_int) c_int;

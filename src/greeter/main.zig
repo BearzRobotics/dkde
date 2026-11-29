@@ -272,8 +272,16 @@ const Greeter = struct {
             if (std.mem.eql(u8, kind, "success")) {
                 const choice = self.sessions_box.getSelected();
                 const sess = if (choice < self.sessions.items.len) self.sessions.items[choice] else self.sessions.items[0];
-                const command = [_][]const u8{ "/bin/sh", "-c", sess.exec };
-                const env = [_][]const u8{if (sess.x11) "DKDE_SESSION_TYPE=x11" else "DKDE_SESSION_TYPE=wayland"};
+                // greetd joins these with spaces for a shell: the line is quoted to stay one word.
+                const line = try greetd.shellWord(a, sess.exec);
+                defer a.free(line);
+                const command = [_][]const u8{ "/bin/sh", "-c", line };
+                const env = [_][]const u8{
+                    if (sess.x11) "DKDE_SESSION_TYPE=x11" else "DKDE_SESSION_TYPE=wayland",
+                    // greetd puts the session on the terminal; without this its messages are lost.
+                    "DKDE_SESSION_LOG=1",
+                };
+                std.log.info("starting the session {s}: {s}", .{ sess.file, sess.exec });
                 const start = try greetd.startSession(a, &command, &env);
                 defer a.free(start);
                 try connection.send(start);
@@ -291,6 +299,7 @@ const Greeter = struct {
                 try connection.send(greetd.cancel_session);
                 const ack = connection.receive(a) catch null;
                 if (ack) |m| a.free(m);
+                std.log.err("greetd did not start the session: {s}", .{result.value.description orelse result.value.type});
                 return self.fail(common.tr("The session could not be started."));
             }
             if (std.mem.eql(u8, kind, "auth_message")) {

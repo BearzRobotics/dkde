@@ -2,6 +2,12 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+**Login screen**
+- **Fixed**: signing in through the login screen came straight back to it, with the dkde sessions (every release since 0.3.3). greetd joins the session command into a shell line, so `env ... dkde-session` ran only `env`; the X11 entry lost `--x11`. To get in with an older version, set `Exec=dkde-session` in `/usr/share/wayland-sessions/dkde.desktop`.
+- **Fixed**: `~/.local/state/dkde/session.log` and `/tmp/dkde-greeter-<uid>.log` were never written under greetd, which connects its sessions to a terminal. For greetd's `initial_session`, use `env DKDE_SESSION_LOG=1 dkde-session`.
+
 ## 0.3.7 (2026-11-28)
 
 **Pre-release**, for the same reason as 0.3.6: dkde-compositor as the default session and login screen has still not been tried on a real boot. This release is made early to get fixes out, above all the one below. It fixes the first 49 problems of a code audit (all those rated critical among them); work on the rest continues.

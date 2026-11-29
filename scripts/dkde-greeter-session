@@ -22,7 +22,8 @@ export XDG_CURRENT_DESKTOP=dkde-greeter
 # messages go to /tmp/dkde-greeter-<uid>.log (the last start only): when the
 # compositor cannot start, the screen stays black with nothing to read.
 greeter_log="/tmp/dkde-greeter-$(id -u).log"
-if [ ! -t 2 ] && { : > "$greeter_log"; } 2>/dev/null; then
+# greetd gives its greeter a terminal and GREETD_SOCK: log then too.
+if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && { : > "$greeter_log"; } 2>/dev/null; then
     exec >>"$greeter_log" 2>&1
 fi
 echo "dkde-greeter-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"

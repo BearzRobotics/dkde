@@ -31,13 +31,17 @@ case "$DKDE_SESSION_TYPE" in x11) export XDG_SESSION_TYPE=x11 ;; *) export XDG_S
 # This session's own messages go to ~/.local/state/dkde/session.log (the last
 # session only). When the compositor cannot start (no seat, no GPU), greetd just shows the
 # login screen again; without this log nothing says why. Run from a terminal,
-# the messages stay on the terminal.
+# the messages stay on the terminal. greetd also connects a session to a
+# terminal, so dkde's greeter sets DKDE_SESSION_LOG=1 (as can greetd's
+# initial_session command).
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dkde"
 mkdir -p "$state_dir" 2>/dev/null
 session_log="$state_dir/session.log"
-if [ ! -t 2 ] && { : > "$session_log"; } 2>/dev/null; then
+if { [ "${DKDE_SESSION_LOG:-}" = 1 ] || [ ! -t 2 ]; } && { : > "$session_log"; } 2>/dev/null; then
     exec >>"$session_log" 2>&1
 fi
+# Not for what the session starts: dkde-session run in one of its terminals keeps to that terminal.
+unset DKDE_SESSION_LOG
 echo "dkde-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
 # Keep each program's warnings and errors in ~/.local/state/dkde/<program>.log
 # (set DKDE_LOG=debug for more, or DKDE_LOG_FILE to somewhere else).
