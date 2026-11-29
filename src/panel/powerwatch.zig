@@ -6,7 +6,9 @@
 //! (sleep by default). Nothing runs on a desktop without a battery.
 
 const std = @import("std");
+const gio = @import("gio2");
 const glib = @import("glib2");
+const gobject = @import("gobject2");
 const common = @import("common");
 
 const log = std.log.scoped(.powerwatch);
@@ -219,13 +221,45 @@ pub const PowerWatch = struct {
         self.timer = glib.timeoutAddSeconds(pollSeconds(reading, l), onTimer, self);
     }
 
+    /// Nothing can ask for a password here, so a command that fails must be
+    /// heard of: the machine was told to be going down.
+    fn shutDown(self: *PowerWatch) void {
+        const command = common.power.resolve(self.allocator, self.config, "shutdown-command", common.power.detectPoweroff) orelse return self.shutDownFailed();
+        defer self.allocator.free(command);
+        const z = self.allocator.dupeSentinel(u8, command, 0) catch return self.shutDownFailed();
+        defer self.allocator.free(z);
+        var argv: [4:null]?[*:0]const u8 = .{ "sh", "-c", z.ptr, null };
+        var err: ?*glib.Error = null;
+        const child = gio.Subprocess.newv(@ptrCast(&argv), .{}, &err) orelse {
+            if (err) |e| e.free();
+            return self.shutDownFailed();
+        };
+        child.waitCheckAsync(null, onShutdownDone, self);
+    }
+
+    fn onShutdownDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const self: *PowerWatch = @ptrCast(@alignCast(data.?));
+        const child: *gio.Subprocess = @ptrCast(@alignCast(source.?));
+        defer child.as(gobject.Object).unref();
+        var err: ?*glib.Error = null;
+        if (child.waitCheckFinish(result, &err) != 0) return;
+        log.warn("the shutdown command failed: {s}", .{if (err) |e| std.mem.span(e.f_message orelse "?") else "?"});
+        if (err) |e| e.free();
+        self.shutDownFailed();
+    }
+
+    fn shutDownFailed(self: *PowerWatch) void {
+        common.notify.sendTimed("The computer could not shut down", "Save your work and plug in now. Set a working [menu] shutdown-command; it is being put to sleep instead.", "battery-empty", 0);
+        if (!common.screenlock.sleep(self.allocator, self.config, .sleep_anyway)) log.warn("it could not be put to sleep either", .{});
+    }
+
     fn act(self: *PowerWatch, action: Action) void {
         log.warn("battery still critical; running the action: {s}", .{@tagName(action)});
         switch (action) {
             .none => {},
             .sleep => if (!common.screenlock.sleep(self.allocator, self.config, .sleep_anyway))
                 log.warn("no sleep command found; set [menu] sleep-command", .{}),
-            .poweroff => _ = common.power.run(self.allocator, self.config, "shutdown-command", common.power.detectPoweroff),
+            .poweroff => self.shutDown(),
         }
     }
 };

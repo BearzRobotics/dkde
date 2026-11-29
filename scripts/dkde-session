@@ -195,7 +195,7 @@ if [ -r "$cfg/autostart" ]; then
 else
     (while kill -0 "$wm" 2>/dev/null; do dkde-panel; sleep 1; done) &
     [ -f "$cfg/display.sh" ] && sh "$cfg/display.sh" &
-    dkde-idle &
+    (n=0; while kill -0 "$wm" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done) &
     command -v pkexec >/dev/null 2>&1 && dkde-polkit &
 fi
 wait "$wm"

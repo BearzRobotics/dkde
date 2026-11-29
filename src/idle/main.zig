@@ -36,7 +36,7 @@ const Idle = struct {
     /// Wayland: the connection and the idle notifier. On X11 these stay null and `x11` is used.
     display: ?*wl.Display = null,
     x11: ?x11desktop.idle.Idle = null,
-    /// X11: which actions have fired since the last input.
+    /// Which actions have fired since the last input.
     fired: [4]bool = .{ false, false, false, false },
     /// The backlight was dimmed by us and is to be restored when the user returns.
     dimmed: bool = false,
@@ -49,6 +49,16 @@ const Idle = struct {
     on_battery: bool = false,
     /// The backlight tool, when there is one, for dimming.
     brightness: ?core.power.Brightness = null,
+    /// The screens that were on when they were switched off here, and so the
+    /// ones to switch on again.
+    blanked: [32]u64 = undefined,
+    blanked_n: usize = 0,
+    screens_wanted_off: bool = false,
+    screen_retries: u8 = 0,
+    /// Set up at least once, from settings that could be read.
+    armed: bool = false,
+    /// The file is broken: nothing is set up again from it.
+    held: bool = false,
     /// Minutes are treated as seconds when set, so a test does not wait an hour.
     fast: bool = false,
 
@@ -87,7 +97,15 @@ const Idle = struct {
 
     /// (Re)creates one notification per configured timeout.
     fn arm(self: *Idle) void {
-        self.fired = .{ false, false, false, false };
+        // What has been done is undone first. A new notification only says
+        // "resumed" after it has itself gone idle, so the screens would stay
+        // off, and the dimming on, for good.
+        for (std.enums.values(Kind)) |kind| {
+            if (!self.fired[@backingInt(kind)]) continue;
+            self.fired[@backingInt(kind)] = false;
+            self.run(kind, false);
+        }
+        self.armed = true;
         if (self.x11 != null) return;
         self.clearWatches();
         const notifier = self.notifier orelse return;
@@ -102,7 +120,7 @@ const Idle = struct {
         for (wanted) |w| {
             const m = self.minutes(w.key);
             if (m == 0) continue;
-            const handle = notifier.getIdleNotification(m * scale, seat) catch continue;
+            const handle = notifier.getIdleNotification(std.math.cast(u32, @as(u64, m) * scale) orelse std.math.maxInt(u32), seat) catch continue;
             const watch = self.allocator.create(Watch) catch continue;
             watch.* = .{ .owner = self, .kind = w.kind, .handle = handle };
             handle.setListener(*Watch, onNotification, watch);
@@ -115,13 +133,45 @@ const Idle = struct {
     fn onNotification(_: *ext.IdleNotificationV1, event: ext.IdleNotificationV1.Event, w: *Watch) void {
         const self = w.owner;
         switch (event) {
-            .idled => self.run(w.kind, true),
-            .resumed => self.run(w.kind, false),
+            .idled => {
+                self.fired[@backingInt(w.kind)] = true;
+                self.run(w.kind, true);
+            },
+            .resumed => {
+                self.fired[@backingInt(w.kind)] = false;
+                self.run(w.kind, false);
+            },
         }
     }
 
-    fn onScreens(_: ?*anyopaque, ok: bool) void {
+    /// Switches the screens that were on to what is wanted now. One the user
+    /// had switched off is left alone.
+    fn switchScreens(self: *Idle) void {
+        var edits: [32]core.desktop.OutputEdit = undefined;
+        for (self.blanked[0..self.blanked_n], 0..) |id, i| edits[i] = .{ .id = id, .change = .{ .enabled = !self.screens_wanted_off } };
+        if (self.blanked_n == 0) {
+            if (self.desktop.outputs().len == 0) log.warn("no outputs to switch (the compositor lacks wlr-output-management)", .{});
+            return;
+        }
+        self.desktop.configureOutputs(edits[0..self.blanked_n], onScreens, self);
+        if (self.display) |d| _ = d.flush();
+    }
+
+    /// A refused change (the screens changed meanwhile) is tried again: a
+    /// screen left off cannot be got back without it.
+    fn onScreens(data: ?*anyopaque, ok: bool) void {
+        const self: *Idle = @ptrCast(@alignCast(data.?));
         log.debug("switching the screens: {s}", .{if (ok) "done" else "refused"});
+        if (ok or self.screen_retries >= 5) return;
+        self.screen_retries += 1;
+        _ = glib.timeoutAdd(500, onRetryScreens, self);
+    }
+
+    fn onRetryScreens(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Idle = @ptrCast(@alignCast(data.?));
+        log.warn("switching the screens {s} again", .{if (self.screens_wanted_off) "off" else "on"});
+        self.switchScreens();
+        return 0;
     }
 
     fn shell(self: *Idle, command: []const u8) void {
@@ -181,16 +231,17 @@ const Idle = struct {
                     } else x.screenOn();
                     return;
                 }
-                var edits: [16]core.desktop.OutputEdit = undefined;
-                var n: usize = 0;
-                for (self.desktop.outputs()) |o| {
-                    if (n == edits.len) break;
-                    edits[n] = .{ .id = o.id, .change = .{ .enabled = !idled } };
-                    n += 1;
+                self.screens_wanted_off = idled;
+                self.screen_retries = 0;
+                if (idled) {
+                    self.blanked_n = 0;
+                    for (self.desktop.outputs()) |o| {
+                        if (!o.enabled or self.blanked_n == self.blanked.len) continue;
+                        self.blanked[self.blanked_n] = o.id;
+                        self.blanked_n += 1;
+                    }
                 }
-                if (n == 0) return log.warn("no outputs to switch (the compositor lacks wlr-output-management)", .{});
-                self.desktop.configureOutputs(edits[0..n], onScreens, self);
-                _ = self.display.?.flush();
+                self.switchScreens();
             },
             .sleep => if (idled) {
                 if (!core.screenlock.sleep(self.allocator, &self.config, .stay_awake)) log.warn("no sleep command found: set [menu] sleep-command", .{});
@@ -224,7 +275,7 @@ const Idle = struct {
         for (wanted, 0..) |w, i| {
             const m = self.minutes(w.key);
             if (m == 0) continue;
-            const over = idle_ms >= m * scale;
+            const over = idle_ms >= @as(u64, m) * scale;
             if (over and !self.fired[i]) {
                 self.fired[i] = true;
                 self.run(w.kind, true);
@@ -240,7 +291,7 @@ const Idle = struct {
     fn onPowerPoll(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Idle = @ptrCast(@alignCast(data.?));
         const now_on = core.power.onBattery();
-        if (now_on != self.on_battery) {
+        if (now_on != self.on_battery and !self.held) {
             self.on_battery = now_on;
             log.info("now on {s}", .{if (now_on) "the battery" else "mains power"});
             self.arm();
@@ -249,6 +300,15 @@ const Idle = struct {
     }
 
     fn onConfigChanged(self: *Idle) void {
+        // A typing mistake in the file would bring back the shipped times, which
+        // never lock. The times in use stay until the file can be read again.
+        if (self.armed and self.config.user_malformed) {
+            log.warn("panel.toml cannot be read; keeping the idle times in use", .{});
+            core.notify.send("Idle settings not changed", "panel.toml has a mistake in it. The screen lock and power times in use are kept until it is fixed.", "dialog-warning");
+            self.held = true;
+            return;
+        }
+        self.held = false;
         self.arm();
     }
 };

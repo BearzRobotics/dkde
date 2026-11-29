@@ -4096,7 +4096,8 @@ fn onTerminate(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
 const default_autostart =
     "(while [ -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" ]; do dkde-panel; sleep 1; done) &\n" ++
     "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" ] && sh \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" &\n" ++
-    "dkde-idle &\n" ++
+    "(n=0; while [ -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" ] && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
+    " [ $n -ge 5 ] && command -v notify-send >/dev/null 2>&1 && notify-send -u critical 'Screen lock' 'dkde-idle keeps ending: the screen will not lock by itself.') &\n" ++
     "command -v pkexec >/dev/null 2>&1 && dkde-polkit &\n";
 
 fn runAutostart() void {

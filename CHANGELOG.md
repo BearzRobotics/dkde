@@ -5,6 +5,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Panel**
+- **Fixed**: after a charger or settings change, blanked screens could stay off and a dimmed screen stay dim; waking turned on screens you had switched off.
+- **Fixed**: auto-lock could stop without notice: the idle program is now restarted if it ends, and a mistake in panel.toml no longer turns locking off.
+- **Fixed**: a failed shutdown on critical battery was silent; you are now told, and the computer is put to sleep.
 - **Fixed**: after another program changed the volume, a volume key could jump it back up to the old level.
 - **Fixed**: in the Clock app, alarms and timers ran late after sleep or a clock change.
 - **Fixed**: with the auto-hide bar, a monitor change could crash the panel; debug messages filled the session log as the mouse moved.
