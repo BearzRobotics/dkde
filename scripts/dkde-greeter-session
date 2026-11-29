@@ -23,7 +23,9 @@ export XDG_CURRENT_DESKTOP=dkde-greeter
 # compositor cannot start, the screen stays black with nothing to read.
 greeter_log="/tmp/dkde-greeter-$(id -u).log"
 # greetd gives its greeter a terminal and GREETD_SOCK: log then too.
-if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && { : > "$greeter_log"; } 2>/dev/null; then
+# Written only when the name is free or is this user's own plain file.
+log_is_ours() { [ ! -L "$greeter_log" ] && { [ ! -e "$greeter_log" ] || { [ -f "$greeter_log" ] && [ -O "$greeter_log" ]; }; }; }
+if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && log_is_ours && { : > "$greeter_log"; } 2>/dev/null; then
     exec >>"$greeter_log" 2>&1
 fi
 echo "dkde-greeter-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
@@ -46,9 +48,22 @@ if [ ! -d /run/systemd/seats ] && [ -z "$LIBSEAT_BACKEND" ] && { [ "$have_seatd"
     fi
 fi
 export NO_AT_BRIDGE=1
+# A runtime folder holds the display's socket, so it must be this user's alone.
+# In /tmp, someone else may have made a folder of the same name first.
+private_dir() {
+    [ -e "$1" ] || [ -L "$1" ] || mkdir -m 700 "$1" 2>/dev/null
+    [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] || return 1
+    chmod 700 "$1" 2>/dev/null || return 1
+    case $(ls -ld "$1") in drwx------*) return 0 ;; esac
+    return 1
+}
+# The password is typed into a window reached through this folder.
 if [ -z "$XDG_RUNTIME_DIR" ]; then
     XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/dkde-greeter-$(id -u)"
-    mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+    private_dir "$XDG_RUNTIME_DIR" || XDG_RUNTIME_DIR=$(mktemp -d "$XDG_RUNTIME_DIR.XXXXXX") || {
+        echo "dkde-greeter-session: cannot make a private runtime folder in ${TMPDIR:-/tmp}"
+        exit 1
+    }
     export XDG_RUNTIME_DIR
 fi
 compositor="${DKDE_GREETER_COMPOSITOR:-dkde-compositor}"
@@ -63,7 +78,14 @@ if [ "$compositor" = dkde-compositor ]; then
     fi
 fi
 if [ "$compositor" != dkde-compositor ]; then
-    labwc -s dkde-greeter-start
+    # Only with dkde's configuration for the login screen: labwc's own defaults give
+    # anyone at the keyboard a terminal (Super+Return, and a menu on the desktop).
+    labwc_config="${0%/*}/../share/dkde/labwc-greeter"
+    if [ ! -f "$labwc_config/rc.xml" ]; then
+        echo "dkde-greeter-session: $labwc_config/rc.xml is missing; not starting labwc without it"
+        exit 1
+    fi
+    labwc -C "$labwc_config" -s dkde-greeter-start
     status=$?
 fi
 echo "dkde-greeter-session: $compositor exited with status $status"

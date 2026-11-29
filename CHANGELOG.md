@@ -21,6 +21,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: saving a screenshot (Ctrl+S) could crash the tool, losing the copy on the clipboard (it did in the 0.3.7 build).
 
 **Login screen**
+- **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
+- **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.
 - **Fixed**: signing in through the login screen came straight back to it, with the dkde sessions (every release since 0.3.3). greetd joins the session command into a shell line, so `env ... dkde-session` ran only `env`; the X11 entry lost `--x11`. To get in with an older version, set `Exec=dkde-session` in `/usr/share/wayland-sessions/dkde.desktop`.
 - **Fixed**: `~/.local/state/dkde/session.log` and `/tmp/dkde-greeter-<uid>.log` were never written under greetd, which connects its sessions to a terminal. For greetd's `initial_session`, use `env DKDE_SESSION_LOG=1 dkde-session`.
 

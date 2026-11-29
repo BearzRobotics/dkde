@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<!-- No menus on the login screen. -->
+<openbox_menu>
+  <menu id="root-menu"/>
+  <menu id="client-menu"/>
+</openbox_menu>

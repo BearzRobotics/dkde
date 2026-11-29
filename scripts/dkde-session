@@ -53,14 +53,26 @@ export XDG_SESSION_DESKTOP=dkde
 export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-qt6ct}"
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
 
+# A runtime folder holds the display's socket, so it must be this user's alone.
+# In /tmp, someone else may have made a folder of the same name first.
+private_dir() {
+    [ -e "$1" ] || [ -L "$1" ] || mkdir -m 700 "$1" 2>/dev/null
+    [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] || return 1
+    chmod 700 "$1" 2>/dev/null || return 1
+    case $(ls -ld "$1") in drwx------*) return 0 ;; esac
+    return 1
+}
 # Without logind nobody creates /run/user/$UID. Use it if it exists and is
 # ours, otherwise make a private directory.
 if [ -z "$XDG_RUNTIME_DIR" ]; then
-    if [ -d "/run/user/$(id -u)" ] && [ -w "/run/user/$(id -u)" ]; then
+    if [ -d "/run/user/$(id -u)" ] && [ -w "/run/user/$(id -u)" ] && [ -O "/run/user/$(id -u)" ]; then
         XDG_RUNTIME_DIR="/run/user/$(id -u)"
     else
         XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/dkde-runtime-$(id -u)"
-        mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+        private_dir "$XDG_RUNTIME_DIR" || XDG_RUNTIME_DIR=$(mktemp -d "$XDG_RUNTIME_DIR.XXXXXX") || {
+            echo "dkde-session: cannot make a private runtime folder in ${TMPDIR:-/tmp}"
+            exit 1
+        }
     fi
     export XDG_RUNTIME_DIR
 fi

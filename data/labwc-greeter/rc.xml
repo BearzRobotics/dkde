@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!--
+  labwc as the backup compositor of the login screen (dkde-greeter-session).
+  Nobody has signed in yet, so it must offer nothing but the login window.
+  With no key binding of its own labwc loads its defaults, a terminal on
+  Super+Return among them; the same goes for mouse bindings and the menu on
+  the desktop. So each list holds an entry that is harmless.
+-->
+<labwc_config>
+  <keyboard>
+    <keybind key="C-A-S-F12"><action name="None"/></keybind>
+  </keyboard>
+  <mouse>
+    <context name="Client">
+      <mousebind button="Left" action="Press">
+        <action name="Focus"/>
+        <action name="Raise"/>
+      </mousebind>
+    </context>
+  </mouse>
+</labwc_config>
