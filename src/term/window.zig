@@ -84,6 +84,19 @@ const PaneRef = struct { tab: *Tab, view: *TerminalView };
 
 /// The tab being dragged by its button, if any (drags stay in this process).
 var dragged_tab: ?*Tab = null;
+
+// Questions, popovers and idle calls answer later, when the window, tab or pane
+// they are about may be gone: they look it up before touching it.
+
+fn windowAlive(window: *TermWindow) bool {
+    return std.mem.indexOfScalar(*TermWindow, all_windows.items, window) != null;
+}
+
+/// The window `tab` is in now, or null when the tab has closed.
+fn windowOfTab(tab: *Tab) ?*TermWindow {
+    for (all_windows.items) |w| if (std.mem.indexOfScalar(*Tab, w.tabs.items, tab) != null) return w;
+    return null;
+}
 /// The pane being dragged by its title bar.
 var dragged_pane: ?*Pane = null;
 /// Every open window, so a dragged tab can join another and the session is
@@ -479,7 +492,11 @@ pub const TermWindow = struct {
     }
 
     fn freeTab(gpa: std.mem.Allocator, tab: *Tab) void {
-        for (tab.panes.items) |p| gpa.destroy(p);
+        if (dragged_tab == tab) dragged_tab = null;
+        for (tab.panes.items) |p| {
+            if (dragged_pane == p) dragged_pane = null;
+            gpa.destroy(p);
+        }
         tab.panes.deinit(gpa);
         if (tab.custom_title) |t| gpa.free(t);
         gpa.destroy(tab);
@@ -515,7 +532,7 @@ pub const TermWindow = struct {
         const r = running(panes, &names);
         if (r.count == 0) return self.doClose(what);
         const ctx = self.allocator.create(CloseAsk) catch return;
-        ctx.* = .{ .window = self, .what = what };
+        ctx.* = .{ .gpa = self.allocator, .window = self, .what = what };
         var buf: [400]u8 = undefined;
         const detail = std.fmt.bufPrintSentinel(&buf, "{s} {s} still running. Closing will stop {s}.", .{
             r.names,
@@ -530,13 +547,13 @@ pub const TermWindow = struct {
         common.dialogs.choose(self.window.as(gtk.Window), title, detail, &.{ "Cancel", "Close" }, 0, CloseAsk, onCloseAnswer, ctx);
     }
 
-    const CloseAsk = struct { window: *TermWindow, what: Pending };
+    const CloseAsk = struct { gpa: std.mem.Allocator, window: *TermWindow, what: Pending };
 
     fn onCloseAnswer(ctx: *CloseAsk, choice: c_int) void {
         const self = ctx.window;
         const what = ctx.what;
-        self.allocator.destroy(ctx);
-        if (choice != 1) return;
+        ctx.gpa.destroy(ctx);
+        if (choice != 1 or !windowAlive(self)) return;
         // The tab or pane may have closed meanwhile.
         switch (what) {
             .pane => |ref| if (std.mem.indexOfScalar(*Tab, self.tabs.items, ref.tab) == null or ref.tab.paneOf(ref.view) == null) return,
@@ -966,18 +983,19 @@ pub const TermWindow = struct {
         box.append(entry.as(gtk.Widget));
         pop.setChild(box.as(gtk.Widget));
         const ctx = self.allocator.create(RenameCtx) catch return;
-        ctx.* = .{ .tab = tab, .popover = pop, .entry = entry };
+        ctx.* = .{ .gpa = self.allocator, .tab = tab, .popover = pop, .entry = entry };
         _ = gtk.Entry.signals.activate.connect(entry, *RenameCtx, &onRenameActivate, ctx, .{});
         _ = gtk.Popover.signals.closed.connect(pop, *RenameCtx, &onRenameClosed, ctx, .{});
         pop.popup();
         _ = entry.as(gtk.Widget).grabFocus();
     }
 
-    const RenameCtx = struct { tab: *Tab, popover: *gtk.Popover, entry: *gtk.Entry, done: bool = false };
+    const RenameCtx = struct { gpa: std.mem.Allocator, tab: *Tab, popover: *gtk.Popover, entry: *gtk.Entry, done: bool = false };
 
     fn onRenameActivate(_: *gtk.Entry, ctx: *RenameCtx) callconv(.c) void {
         const tab = ctx.tab;
-        const gpa = tab.window.allocator;
+        if (windowOfTab(tab) == null) return ctx.popover.popdown();
+        const gpa = ctx.gpa;
         const text = std.mem.trim(u8, std.mem.span(ctx.entry.as(gtk.Editable).getText()), " ");
         if (tab.custom_title) |t| gpa.free(t);
         tab.custom_title = if (text.len > 0) gpa.dupe(u8, text) catch null else null;
@@ -988,9 +1006,9 @@ pub const TermWindow = struct {
 
     fn onRenameClosed(pop: *gtk.Popover, ctx: *RenameCtx) callconv(.c) void {
         const tab = ctx.tab;
-        tab.window.allocator.destroy(ctx);
+        ctx.gpa.destroy(ctx);
         pop.as(gtk.Widget).unparent();
-        tab.active.view.grabFocus();
+        if (windowOfTab(tab) != null) tab.active.view.grabFocus();
     }
 
     // ---- panes ----------------------------------------------------------------
@@ -1073,6 +1091,7 @@ pub const TermWindow = struct {
         paned.setEndChild(null);
         replaceChild(tab, grand, parent, sibling);
         sibling.as(gobject.Object).unref();
+        if (dragged_pane == pane) dragged_pane = null;
         self.allocator.destroy(pane);
 
         // The pane that takes over, if the closed one was the active one.
@@ -1375,16 +1394,16 @@ pub const TermWindow = struct {
         }
         // Closing from inside the child-watch callback would free the view
         // that is running it; do it from an idle callback.
-        const ref = tab.window.allocator.create(PaneRef) catch return;
+        const ref = std.heap.c_allocator.create(PaneRef) catch return;
         ref.* = .{ .tab = tab, .view = view };
         _ = glib.idleAdd(closePaneIdle, ref);
     }
 
     fn closePaneIdle(data: ?*anyopaque) callconv(.c) c_int {
         const ref: *PaneRef = @ptrCast(@alignCast(data.?));
-        const window = ref.tab.window;
-        defer window.allocator.destroy(ref);
-        if (!window.closing and std.mem.indexOfScalar(*Tab, window.tabs.items, ref.tab) != null and ref.tab.paneOf(ref.view) != null) window.closePane(ref.tab, ref.view);
+        defer std.heap.c_allocator.destroy(ref);
+        const window = windowOfTab(ref.tab) orelse return 0;
+        if (!window.closing and ref.tab.paneOf(ref.view) != null) window.closePane(ref.tab, ref.view);
         return 0;
     }
 
@@ -1560,6 +1579,7 @@ pub const TermWindow = struct {
         const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
         const file = dialog.saveFinish(result, null) orelse return;
         defer file.as(gobject.Object).unref();
+        if (!windowAlive(self)) return;
         const path = file.getPath() orelse return;
         defer glib.free(path);
         const tab = self.currentTab() orelse return;
@@ -1755,6 +1775,7 @@ pub const TermWindow = struct {
                 // The ratio once the window has its size.
                 if (self.allocator.create(RatioCtx)) |ctx| {
                     ctx.* = .{ .paned = paned, .permille = sp.permille, .gpa = self.allocator };
+                    _ = ctx.paned.as(gobject.Object).ref();
                     _ = glib.timeoutAdd(150, applyRatio, ctx);
                 } else |_| {}
                 return .{ .widget = paned.as(gtk.Widget), .next = b.next };
@@ -1767,6 +1788,7 @@ pub const TermWindow = struct {
     fn applyRatio(data: ?*anyopaque) callconv(.c) c_int {
         const ctx: *RatioCtx = @ptrCast(@alignCast(data.?));
         defer ctx.gpa.destroy(ctx);
+        defer ctx.paned.as(gobject.Object).unref();
         const w = ctx.paned.as(gtk.Widget);
         const size = if (ctx.paned.as(gtk.Orientable).getOrientation() == .horizontal) w.getWidth() else w.getHeight();
         if (size > 0) ctx.paned.setPosition(@divTrunc(size * @as(c_int, ctx.permille), 1000));

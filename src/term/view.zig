@@ -1253,18 +1253,25 @@ pub const TerminalView = struct {
 
     pub fn pasteClipboard(self: *TerminalView, primary: bool) void {
         const clipboard = if (primary) self.area.as(gtk.Widget).getPrimaryClipboard() else self.area.as(gtk.Widget).getClipboard();
+        // The clipboard's owner decides when it answers, and the pane may be gone
+        // by then (its program exits). The reference keeps the view in memory.
+        _ = self.area.as(gobject.Object).ref();
         clipboard.readTextAsync(null, onPasteText, self);
     }
 
     fn onPasteText(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const self: *TerminalView = @ptrCast(@alignCast(data.?));
         const clipboard: *gdk.Clipboard = @ptrCast(@alignCast(source.?));
+        // Last, after everything below: this may free the view.
+        const area = self.area;
+        defer area.as(gobject.Object).unref();
         var err: ?*glib.Error = null;
         const text = clipboard.readTextFinish(result, &err) orelse {
             if (err) |e| e.free();
             return;
         };
         defer glib.free(text);
+        if (self.dead) return;
         self.paste(std.mem.span(text));
     }
 
@@ -1284,6 +1291,7 @@ pub const TerminalView = struct {
             self.pending_paste = self.allocator.dupe(u8, text) catch return;
             var buf: [300]u8 = undefined;
             const detail = std.fmt.bufPrintSentinel(&buf, "{s} Paste it anyway?", .{why}, 0) catch "";
+            _ = self.area.as(gobject.Object).ref();
             common.dialogs.choose(self.rootWindow(), common.tr("This paste may run commands"), detail, &.{ "Cancel", "Paste" }, 0, TerminalView, onPasteAnswer, self);
             return;
         };
@@ -1291,12 +1299,16 @@ pub const TerminalView = struct {
     }
 
     fn onPasteAnswer(self: *TerminalView, choice: c_int) void {
+        // Held since the question was put; releasing it may free the view.
+        const area = self.area;
+        defer area.as(gobject.Object).unref();
         const text = self.pending_paste orelse return;
         self.pending_paste = null;
         defer {
             @memset(text, 0);
             self.allocator.free(text);
         }
+        if (self.dead) return;
         if (choice == 1) self.pasteNow(text);
         self.grabFocus();
     }

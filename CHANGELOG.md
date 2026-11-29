@@ -73,6 +73,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: any program could crash the compositor, ending the session, through the workspace protocol; tiling with a wide gap or very many windows aborted it; and clicking an overlay (the panel’s menus and notifications use one), or an X11 window changing its kind while open, could corrupt its memory.
 
 **Window manager and terminal**
+- **Fixed**: dkde-term could crash, ending every shell, when a pane or tab closed while a paste, a question, the rename box or the Save Output window was waiting on it.
 - **Fixed**: Ctrl+C and Ctrl+\ did nothing in programs started by a desktop shortcut or the autostart (a terminal opened with Ctrl+Alt+T among them).
 - **Fixed**: dkde-wm crashed on unusual window sizes, panel reservations or move requests from programs.
 - **Fixed**: with two terminal windows, closing one could later crash dkde-term and every shell in it, when its settings changed.
