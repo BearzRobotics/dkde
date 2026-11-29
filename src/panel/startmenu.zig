@@ -104,6 +104,8 @@ pub const StartMenu = struct {
         if (window.isActive() == 0 and !self.closing) self.close();
     }
 
+    /// Destroys the menu, `self` included. A function that calls this must not
+    /// use `self` afterwards, in a `defer` either: take the allocator first.
     pub fn close(self: *StartMenu) void {
         // Destroying the window changes its focus, which comes back here.
         if (self.closing) return;
@@ -653,17 +655,19 @@ pub const StartMenu = struct {
     /// Pins or unpins an app. The panel's file monitor and the next menu
     /// open pick the change up.
     fn togglePin(self: *StartMenu, id: []const u8) void {
+        // Not self.allocator below: close() frees self before the defers run.
+        const a = self.allocator;
         const ids = self.pinnedIds() catch return;
-        defer common.config.freeStringList(self.allocator, ids);
+        defer common.config.freeStringList(a, ids);
         var next: std.ArrayList([]const u8) = .empty;
-        defer next.deinit(self.allocator);
+        defer next.deinit(a);
         var found = false;
         for (ids) |p| {
-            if (std.mem.eql(u8, p, id)) found = true else next.append(self.allocator, p) catch return;
+            if (std.mem.eql(u8, p, id)) found = true else next.append(a, p) catch return;
         }
-        if (!found) next.append(self.allocator, id) catch return;
+        if (!found) next.append(a, id) catch return;
 
-        var cfg = common.Config.load(self.allocator, "panel.toml") catch return;
+        var cfg = common.Config.load(a, "panel.toml") catch return;
         defer cfg.deinit();
         cfg.setStringList("menu", "pinned", next.items) catch |err| log.warn("cannot save pins: {s}", .{@errorName(err)});
         self.close();
@@ -758,20 +762,23 @@ pub const StartMenu = struct {
 
     /// Runs the configured power command, else the one that fits (logind's when it runs).
     fn power(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) void {
-        const command = common.power.resolve(self.allocator, self.config, key, detect) orelse return;
-        defer self.allocator.free(command);
+        const a = self.allocator;
+        const command = common.power.resolve(a, self.config, key, detect) orelse return;
+        defer a.free(command);
         self.powerCommandLine(key, command);
     }
 
     fn powerText(self: *StartMenu, key: [:0]const u8, default: []const u8) void {
-        const command = self.config.getString(self.allocator, "menu", key, default) catch return;
-        defer self.allocator.free(command);
+        const a = self.allocator;
+        const command = self.config.getString(a, "menu", key, default) catch return;
+        defer a.free(command);
         self.powerCommandLine(key, command);
     }
 
     fn powerCommandLine(self: *StartMenu, key: [:0]const u8, command: []const u8) void {
-        const commandz = self.allocator.dupeSentinel(u8, command, 0) catch return;
-        defer self.allocator.free(commandz);
+        const a = self.allocator;
+        const commandz = a.dupeSentinel(u8, command, 0) catch return;
+        defer a.free(commandz);
 
         var argc: c_int = 0;
         var argv: [*:null]?[*:0]u8 = undefined;
@@ -782,22 +789,26 @@ pub const StartMenu = struct {
         defer glib.strfreev(argv);
 
         var list: std.ArrayList([]const u8) = .empty;
-        defer list.deinit(self.allocator);
-        for (argv[0..@intCast(argc)]) |arg| list.append(self.allocator, std.mem.span(arg.?)) catch return;
+        defer list.deinit(a);
+        for (argv[0..@intCast(argc)]) |arg| list.append(a, std.mem.span(arg.?)) catch return;
         // Without logind (dinit, SysV) poweroff and reboot are root's: ask for the password
         // (dkde's own dialog, then sudo) instead of failing silently as the user.
         const first = std.fs.path.basename(list.items[0]);
         const system_command = std.mem.eql(u8, first, "poweroff") or std.mem.eql(u8, first, "reboot") or std.mem.eql(u8, first, "halt");
         if (system_command and std.c.geteuid() != 0 and !common.power.system_probe.has_logind(null)) {
             self.close();
-            common.elevate.run(null, if (std.mem.eql(u8, first, "reboot")) "Restart the computer" else "Shut down the computer", list.items, "", StartMenu, onPowerDone, self);
+            // The menu is gone: the password window's answer gets nothing of it.
+            common.elevate.run(null, if (std.mem.eql(u8, first, "reboot")) "Restart the computer" else "Shut down the computer", list.items, "", PowerDone, onPowerDone, &power_done);
             return;
         }
-        common.appinfo.spawn(self.allocator, list.items);
+        common.appinfo.spawn(a, list.items);
         self.close();
     }
 
-    fn onPowerDone(_: *StartMenu, outcome: common.elevate.Outcome, message: []const u8) void {
+    const PowerDone = struct {};
+    var power_done: PowerDone = .{};
+
+    fn onPowerDone(_: *PowerDone, outcome: common.elevate.Outcome, message: []const u8) void {
         if (outcome == .failed) log.warn("power command failed: {s}", .{message});
     }
 };
