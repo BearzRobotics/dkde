@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Window manager (dkde-compositor)**
+- **Changed**: sandboxed programs (Flatpak and others that use the security-context protocol) can no longer record the screen, type or click for you, manage windows or outputs, draw panels or lock the screen. Other programs are as before.
+- **Changed**: while the screen is locked, input from programs (wtype, virtual keyboards and pointers, on-screen keyboards) is ignored; only real devices reach the lock screen.
+
 **Task Manager**
 - **Fixed**: on dinit, Show definition and Edit only looked in `/etc/dinit.d`, so packaged services could not be seen or edited. An edit of a packaged service is saved as a copy in `/etc/dinit.d` (or your own folder).
 - **Fixed**: with iptables, the Firewall page showed no IPv6 rules or policy, so "Policy: drop" left all IPv6 traffic allowed while looking locked down. Both are listed, and each is changed with its own program.

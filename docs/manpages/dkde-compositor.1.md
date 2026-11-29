@@ -19,6 +19,12 @@ Beyond the basics it manages windows with per-program rules, smart placement and
 
 dkde-compositor watches **~/.config/dkde/compositor.toml** and applies a change at once (SIGHUP reloads it too). SIGTERM ends the session. It sets **DKDE_SESSION_COMPOSITOR=dkde-compositor** and **DKDE_SESSION_PID** for the programs it starts, so **dkde-settings** edits this file (shortcuts, desktops, keyboard, touchpad) and Log Off can end the session.
 
+# SANDBOXED PROGRAMS AND THE LOCK SCREEN
+
+A program connected through the security-context protocol (as a sandbox such as Flatpak does for its programs) is not offered screen capture, virtual keyboard or pointer, output management, window or workspace management, layer shell, session lock, or the security-context protocol itself. Every other program is trusted with all of them: a program that runs unsandboxed under your account can record the screen and type into other windows.
+
+While the screen is locked, only real keyboards and pointers reach it. What **wtype**, an on-screen keyboard or another virtual device sends is dropped, so an on-screen keyboard cannot be used to unlock.
+
 # OPTIONS
 **--kiosk** *COMMAND*
 : For a login screen: start only *COMMAND*, with no shortcuts (the settings add none either), no X11 programs and no moving windows with Alt. Console switching still works. *COMMAND* ends the compositor with **kill "$DKDE_SESSION_PID"**.

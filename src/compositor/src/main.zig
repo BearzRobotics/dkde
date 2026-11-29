@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const detached = @import("detached.zig");
+const protect = @import("protect.zig");
 const c = @import("c");
 const layout = @import("layout.zig");
 const config = @import("config.zig");
@@ -3035,6 +3036,7 @@ fn processCursorMotion(time: u32) void {
 fn onCursorMotion(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     noteActivity();
     const event: *c.wlr_pointer_motion_event = @ptrCast(@alignCast(data));
+    if (heldBack(event.pointer)) return;
     c.wlr_cursor_move(server.cursor, &event.pointer.*.base, event.delta_x, event.delta_y);
     processCursorMotion(event.time_msec);
 }
@@ -3042,6 +3044,7 @@ fn onCursorMotion(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 fn onCursorMotionAbsolute(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     noteActivity();
     const event: *c.wlr_pointer_motion_absolute_event = @ptrCast(@alignCast(data));
+    if (heldBack(event.pointer)) return;
     c.wlr_cursor_warp_absolute(server.cursor, &event.pointer.*.base, event.x, event.y);
     processCursorMotion(event.time_msec);
 }
@@ -3057,6 +3060,7 @@ fn altHeld() bool {
 fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_pointer_button_event = @ptrCast(@alignCast(data));
     noteActivity();
+    if (heldBack(event.pointer)) return;
     if (server.overview != null) {
         _ = overviewButton(event.state == c.WL_POINTER_BUTTON_STATE_PRESSED);
         return;
@@ -3129,6 +3133,7 @@ fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 fn onCursorAxis(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     if (server.overview != null or server.paint_on) return;
     const event: *c.wlr_pointer_axis_event = @ptrCast(@alignCast(data));
+    if (heldBack(event.pointer)) return;
     c.wlr_seat_pointer_notify_axis(server.seat, event.time_msec, event.orientation, event.delta, event.delta_discrete, event.source, event.relative_direction);
 }
 
@@ -3150,6 +3155,7 @@ const Keyboard = struct {
 
     fn onModifiers(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Keyboard = @fieldParentPtr("modifiers", listener.?);
+        if (server.locked and self.virtual) return;
         c.wlr_seat_set_keyboard(server.seat, self.keyboard);
         c.wlr_seat_keyboard_notify_modifiers(server.seat, &self.keyboard.*.modifiers);
         // The switcher goes to the chosen window when Alt comes up (a key release, or a virtual keyboard
@@ -3176,8 +3182,10 @@ const Keyboard = struct {
         const count = c.xkb_keymap_key_get_syms_by_level(self.keyboard.*.keymap, keycode, layout_index, 0, &syms);
         var handled = false;
         const pressed = event.state == c.WL_KEYBOARD_KEY_STATE_PRESSED;
-        // While the screen is locked no shortcut works: every key goes to the lock screen.
+        // While the screen is locked no shortcut works: every key goes to the lock
+        // screen, from real keyboards only (`heldBack` says why).
         if (server.locked) {
+            if (self.virtual) return;
             c.wlr_seat_set_keyboard(server.seat, self.keyboard);
             c.wlr_seat_keyboard_notify_key(server.seat, event.time_msec, event.keycode, event.state);
             return;
@@ -3618,6 +3626,24 @@ fn onNewDecoration(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     if (deco.toplevel.*.base.*.initialized) d.apply();
 }
 
+/// Whether `client` is told of `global`, and may bind it. Asked each time, so
+/// it must always answer the same for one client.
+fn offerGlobal(client: ?*const c.wl_client, global: ?*const c.wl_global, data: ?*anyopaque) callconv(.c) bool {
+    const manager: *c.wlr_security_context_manager_v1 = @ptrCast(@alignCast(data));
+    if (c.wlr_security_context_manager_v1_lookup_client(manager, client) == null) return true;
+    const interface = c.wl_global_get_interface(global) orelse return false;
+    return !protect.isPrivileged(std.mem.span(interface.*.name));
+}
+
+/// Marks (as its `data`) a pointer that a program made, not a device.
+var tool_pointer: u8 = 0;
+
+/// While the screen is locked only real devices act: a program must not type
+/// or click on the lock screen.
+fn heldBack(pointer: *c.wlr_pointer) bool {
+    return server.locked and pointer.base.data == @as(?*anyopaque, &tool_pointer);
+}
+
 /// Tools that type and click for the user (on-screen keyboards, wtype, dkde-pointer, dkde-snap).
 fn onNewVirtualKeyboard(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const vk: *c.wlr_virtual_keyboard_v1 = @ptrCast(@alignCast(data));
@@ -3627,6 +3653,7 @@ fn onNewVirtualKeyboard(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void
 
 fn onNewVirtualPointer(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_virtual_pointer_v1_new_pointer_event = @ptrCast(@alignCast(data));
+    event.new_pointer.*.pointer.base.data = &tool_pointer;
     c.wlr_cursor_attach_input_device(server.cursor, &event.new_pointer.*.pointer.base);
     // A machine with no real pointer (a tablet, a test) still gets a wl_pointer once a tool brings a virtual one.
     // Programs see the new wl_pointer only after the focus is dropped, so the next motion enters them again.
@@ -3909,6 +3936,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const renderer = c.wlr_renderer_autocreate(backend) orelse return error.NoRenderer;
     _ = c.wlr_renderer_init_wl_display(renderer, display);
     const allocator = c.wlr_allocator_autocreate(backend, renderer) orelse return error.NoAllocator;
+
+    // Sandboxes mark their programs' connections with this, and the filter
+    // then keeps from them what reaches past the sandbox.
+    const security_context = c.wlr_security_context_manager_v1_create(display) orelse return error.NoProtocol;
+    c.wl_display_set_global_filter(display, offerGlobal, security_context);
 
     // The protocols every client expects.
     const compositor = c.wlr_compositor_create(display, 5, renderer) orelse return error.NoProtocol;
