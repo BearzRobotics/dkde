@@ -2206,6 +2206,24 @@ pub const FilesWindow = struct {
         }
     }
 
+    /// The menu bar offers this from any folder, so it always asks.
+    fn askEmptyTrash(self: *FilesWindow) void {
+        common.dialogs.choose(
+            self.window.as(gtk.Window),
+            common.tr("Empty the Trash?"),
+            common.tr("Everything in the Trash will be gone for good. This cannot be undone."),
+            &.{ "Cancel", "Empty Trash" },
+            0,
+            FilesWindow,
+            onEmptyTrashAnswer,
+            self,
+        );
+    }
+
+    fn onEmptyTrashAnswer(self: *FilesWindow, index: c_int) void {
+        if (index == 1) self.emptyTrash();
+    }
+
     fn emptyTrash(self: *FilesWindow) void {
         const dir = std.fmt.allocPrint(self.allocator, "{s}/Trash", .{std.mem.span(glib.getUserDataDir())}) catch return;
         defer self.allocator.free(dir);
@@ -3093,7 +3111,7 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "trash")) return self.trashSelection();
         if (eql(u8, action, "delete-permanent")) return self.askDeletePermanently();
         if (eql(u8, action, "restore")) return self.restoreSelection();
-        if (eql(u8, action, "empty-trash")) return self.emptyTrash();
+        if (eql(u8, action, "empty-trash")) return self.askEmptyTrash();
         if (eql(u8, action, "properties")) return self.showProperties();
         if (eql(u8, action, "toggle-hidden")) return self.toggleHidden();
         if (eql(u8, action, "bookmark")) return self.addBookmark();

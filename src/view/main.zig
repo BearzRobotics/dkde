@@ -1442,7 +1442,7 @@ const Viewer = struct {
         var buf: [600]u8 = undefined;
         const name = if (self.picture) |p| std.fs.path.basename(p.uri) else "";
         const message = std.fmt.bufPrintSentinel(&buf, "Save the changes to “{s}”?", .{name}, 0) catch "Save the changes?";
-        common.dialogs.choose(self.window.as(gtk.Window), message, t("Otherwise the rotation and edits are lost."), &.{ t("Cancel"), t("Save"), t("Discard") }, 0, Viewer, onSaveAnswer, self);
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), message, t("Otherwise the rotation and edits are lost."), &.{ t("Cancel"), t("Save"), t("Discard") }, 0, 1, Viewer, onSaveAnswer, self);
     }
 
     fn onSaveAnswer(self: *Viewer, answer: c_int) void {

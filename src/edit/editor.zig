@@ -1206,7 +1206,7 @@ pub const Editor = struct {
         ctx.* = .{ .editor = self, .doc = doc, .pending = pending };
         var buf: [300]u8 = undefined;
         const title = std.fmt.bufPrintSentinel(&buf, "Save the changes to \u{201c}{s}\u{201d}?", .{doc.name()}, 0) catch "Save changes?";
-        common.dialogs.choose(self.window.as(gtk.Window), title, tr("Your changes will be lost if you don't save them."), &.{ "Cancel", "Discard", "Save" }, 0, DiscardCtx, onDiscardAnswer, ctx);
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), title, tr("Your changes will be lost if you don't save them."), &.{ "Cancel", "Discard", "Save" }, 0, 2, DiscardCtx, onDiscardAnswer, ctx);
     }
 
     const DiscardCtx = struct { editor: *Editor, doc: *Doc, pending: Pending };
@@ -1362,7 +1362,7 @@ pub const Editor = struct {
                 ctx.* = .{ .editor = self, .doc = doc };
                 var buf: [300]u8 = undefined;
                 const msg = std.fmt.bufPrintSentinel(&buf, "Some characters cannot be stored in {s}. Save the file as UTF-8 instead?", .{doc.format.encoding.label()}, 0) catch "";
-                common.dialogs.choose(win, tr("Cannot save in this encoding"), msg, &.{ "Cancel", "Save as UTF-8" }, 0, SaveCtx, onUtf8Answer, ctx);
+                common.dialogs.chooseWithDefault(win, tr("Cannot save in this encoding"), msg, &.{ "Cancel", "Save as UTF-8" }, 0, 1, SaveCtx, onUtf8Answer, ctx);
                 return;
             },
             else => return,
@@ -1416,7 +1416,7 @@ pub const Editor = struct {
         ctx.* = .{ .editor = self, .doc = doc, .target = a.dupeSentinel(u8, target, 0) catch return, .bytes = a.dupe(u8, bytes) catch return };
         var buf: [300]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "You do not have permission to change \u{201c}{s}\u{201d}.", .{std.fs.path.basename(target)}, 0) catch "";
-        common.dialogs.choose(self.window.as(gtk.Window), tr("Cannot save the file"), msg, &.{ "Cancel", "Save As…", "Save as Administrator" }, 0, AdminCtx, onAdminAnswer, ctx);
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), tr("Cannot save the file"), msg, &.{ "Cancel", "Save As…", "Save as Administrator" }, 0, 1, AdminCtx, onAdminAnswer, ctx);
     }
 
     fn freeAdmin(ctx: *AdminCtx) void {
@@ -1466,7 +1466,7 @@ pub const Editor = struct {
         }
         const ctx = std.heap.c_allocator.create(DiscardCtx) catch return 0;
         ctx.* = .{ .editor = self, .doc = self.cur, .pending = .close_window };
-        common.dialogs.choose(self.window.as(gtk.Window), tr("Save your changes?"), tr("Some tabs have changes that are not saved."), &.{ "Cancel", "Discard", "Save All" }, 0, DiscardCtx, onCloseAnswer, ctx);
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), tr("Save your changes?"), tr("Some tabs have changes that are not saved."), &.{ "Cancel", "Discard", "Save All" }, 0, 2, DiscardCtx, onCloseAnswer, ctx);
         return 1;
     }
 

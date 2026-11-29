@@ -523,12 +523,12 @@ pub const Job = struct {
         if (self.observer) |o| if (o.ask) |ask| return self.onAnswer(@backingInt(ask(o.data, std.mem.span(name))));
         var buf: [512]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "\"{s}\" already exists here", .{std.mem.span(name)}, 0) catch "File already exists";
-        common.dialogs.choose(
+        common.dialogs.chooseWithDefault(
             self.parent,
             message,
             common.tr("Replace it, keep both files, or skip this one?"),
             &.{ "Skip", "Keep Both", "Replace", "Replace All", "Skip All", "Cancel" },
-            5,
+            5, 0,
             Job,
             onAnswer,
             self,

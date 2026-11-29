@@ -311,12 +311,12 @@ pub const SettingsWindow = struct {
 
     fn onCloseRequest(_: *gtk.Window, self: *SettingsWindow) callconv(.c) c_int {
         if (self.pendingCount() == 0) return 0;
-        common.dialogs.choose(
+        common.dialogs.chooseWithDefault(
             self.window.as(gtk.Window),
             common.tr("Apply your changes?"),
             common.tr("Some settings have been changed but not applied."),
             &.{ "Cancel", "Discard", "Apply" },
-            0,
+            0, 2,
             SettingsWindow,
             onCloseAnswer,
             self,

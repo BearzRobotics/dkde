@@ -3134,7 +3134,7 @@ const Window = struct {
         if (doc.isDirty()) {
             const ask = self.allocator.create(CloseAsk) catch return;
             ask.* = .{ .window = self, .doc = doc };
-            return common.dialogs.choose(self.window.as(gtk.Window), common.tr("Save the changes to this PDF?"), common.tr("Your annotations, bookmarks and form entries are not saved yet."), &.{ "Save", "Discard", "Cancel" }, 2, CloseAsk, onCloseAskChoice, ask);
+            return common.dialogs.chooseWithDefault(self.window.as(gtk.Window), common.tr("Save the changes to this PDF?"), common.tr("Your annotations, bookmarks and form entries are not saved yet."), &.{ "Save", "Discard", "Cancel" }, 2, 0, CloseAsk, onCloseAskChoice, ask);
         }
         self.removeTab(doc);
     }
@@ -3261,7 +3261,7 @@ const Window = struct {
             for (self.tabs.items) |t| t.rememberPlace();
             return 0;
         }
-        common.dialogs.choose(self.window.as(gtk.Window), common.tr("Save the changes to your PDFs?"), common.tr("Your annotations, bookmarks and form entries are not saved yet."), &.{ "Save all", "Discard", "Cancel" }, 2, Window, onWindowCloseChoice, self);
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), common.tr("Save the changes to your PDFs?"), common.tr("Your annotations, bookmarks and form entries are not saved yet."), &.{ "Save all", "Discard", "Cancel" }, 2, 0, Window, onWindowCloseChoice, self);
         return 1;
     }
 

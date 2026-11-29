@@ -20,13 +20,31 @@ pub fn showError(parent: ?*gtk.Window, message: [:0]const u8, detail: ?[:0]const
 }
 
 /// Asks the user to pick one of `buttons`; `callback(data, index)` runs with
-/// the chosen index, or -1 when the dialog was dismissed.
+/// the chosen index, or -1 when the dialog was dismissed. Enter does what
+/// Escape does, the cancel button: a question about deleting or overwriting
+/// must not be answered "yes" by a key pressed out of habit. Where Enter should
+/// do something that loses nothing (Save, Apply), use `chooseWithDefault`.
 pub fn choose(
     parent: ?*gtk.Window,
     message: [:0]const u8,
     detail: ?[:0]const u8,
     buttons: []const [*:0]const u8,
     cancel_index: c_int,
+    comptime Data: type,
+    callback: *const fn (*Data, c_int) void,
+    data: *Data,
+) void {
+    chooseWithDefault(parent, message, detail, buttons, cancel_index, cancel_index, Data, callback, data);
+}
+
+/// `choose` with `default_index` as the button Enter presses. Never give it one that loses something.
+pub fn chooseWithDefault(
+    parent: ?*gtk.Window,
+    message: [:0]const u8,
+    detail: ?[:0]const u8,
+    buttons: []const [*:0]const u8,
+    cancel_index: c_int,
+    default_index: c_int,
     comptime Data: type,
     callback: *const fn (*Data, c_int) void,
     data: *Data,
@@ -41,7 +59,7 @@ pub fn choose(
     for (buttons, 0..) |b, i| terminated[i] = b;
     dialog.setButtons(@ptrCast(&terminated));
     dialog.setCancelButton(cancel_index);
-    dialog.setDefaultButton(if (cancel_index == 0) 1 else 0);
+    dialog.setDefaultButton(default_index);
 
     const Ctx = struct {
         callback: *const fn (*Data, c_int) void,

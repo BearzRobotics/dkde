@@ -721,12 +721,12 @@ const HexEditor = struct {
     fn confirmDiscard(self: *HexEditor, what: Pending) void {
         if (!self.buffer.isModified()) return self.proceed(what);
         self.pending = what;
-        common.dialogs.choose(
+        common.dialogs.chooseWithDefault(
             self.window.as(gtk.Window),
             common.tr("Save changes?"),
             common.tr("Your changes will be lost if you don't save them."),
             &.{ "Cancel", "Discard", "Save" },
-            0,
+            0, 2,
             HexEditor,
             onDiscardAnswer,
             self,
@@ -1771,12 +1771,12 @@ const HexEditor = struct {
             defer self.allocator.free(z);
             if (err == error.AccessDenied) {
                 self.pending_device = self.allocator.dupe(u8, path) catch return;
-                return common.dialogs.choose(
+                return common.dialogs.chooseWithDefault(
                     self.window.as(gtk.Window),
                     common.tr("Administrator rights needed"),
                     common.tr("Reading a disk needs administrator rights. dkde-hex can open it in a second window running as administrator; it asks for your password."),
                     &.{ "Cancel", "Open as administrator" },
-                    0,
+                    0, 1,
                     HexEditor,
                     onAdminChoice,
                     self,
