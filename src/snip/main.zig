@@ -425,8 +425,9 @@ const Snip = struct {
         _ = gdk.Clipboard.signals.changed.connect(clipboard, *Snip, &onClipboardChanged, self, .{});
         _ = glib.timeoutAddSeconds(30 * 60, onLingerTimeout, self);
         _ = app.as(gio.Application).hold();
-        // The windows are closed; the hold keeps the program alive.
-        self.window.as(gtk.Window).destroy();
+        // The hold keeps the program alive. The window is only hidden: destroying
+        // it would free `self`, which the caller and the handlers above still use.
+        self.window.as(gtk.Widget).setVisible(0);
     }
 
     fn onClipboardChanged(clipboard: *gdk.Clipboard, self: *Snip) callconv(.c) void {

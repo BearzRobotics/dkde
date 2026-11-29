@@ -14,6 +14,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **dkde-panel**
 - **Fixed**: Log Off, Shut Down, Restart and pinning or unpinning from the Start menu could crash the panel (Log Off did in the 0.3.7 build). Without logind the password window went with it, so shutting down could not be completed.
 
+**dkde-snip**
+- **Fixed**: saving a screenshot (Ctrl+S) could crash the tool, losing the copy on the clipboard (it did in the 0.3.7 build).
+
 **Login screen**
 - **Fixed**: signing in through the login screen came straight back to it, with the dkde sessions (every release since 0.3.3). greetd joins the session command into a shell line, so `env ... dkde-session` ran only `env`; the X11 entry lost `--x11`. To get in with an older version, set `Exec=dkde-session` in `/usr/share/wayland-sessions/dkde.desktop`.
 - **Fixed**: `~/.local/state/dkde/session.log` and `/tmp/dkde-greeter-<uid>.log` were never written under greetd, which connects its sessions to a terminal. For greetd's `initial_session`, use `env DKDE_SESSION_LOG=1 dkde-session`.
