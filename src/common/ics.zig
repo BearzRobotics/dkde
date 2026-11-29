@@ -178,6 +178,8 @@ fn identity(m: i64) i64 {
 pub const Parsed = struct {
     arena: std.heap.ArenaAllocator,
     events: []Event,
+    /// The calendar held more than `max_events`; the rest were left out.
+    truncated: bool = false,
 
     pub fn deinit(self: *Parsed) void {
         self.arena.deinit();
@@ -321,6 +323,26 @@ pub const Options = struct {
 };
 
 pub const Window = struct { from: Date, to: Date };
+
+/// The most events one calendar yields. A few kilobytes of daily repeats can
+/// ask for millions, gigabytes of them, again at every reload.
+pub const max_events = 50_000;
+
+/// Which occurrences of which series are given anew by an event of their own.
+/// Looked up for every day of every repeat, so not by going through the events.
+const Overrides = struct {
+    by_uid: std.StringHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(i64, void)) = .empty,
+
+    fn build(a: std.mem.Allocator, raws: []const Raw) !Overrides {
+        var self: Overrides = .{};
+        for (raws) |r| if (r.recurrence_id) |day| {
+            const entry = try self.by_uid.getOrPut(a, r.ev.uid);
+            if (!entry.found_existing) entry.value_ptr.* = .empty;
+            try entry.value_ptr.put(a, day, {});
+        };
+        return self;
+    }
+};
 
 /// One VEVENT as read, before the repeats are looked at.
 const Raw = struct { ev: Event, draft_rrule: []const u8, exdates: []const i64, recurrence_id: ?i64, cancelled: bool };
@@ -467,14 +489,19 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             draft.color = events.Color.parse(lower(a, value));
         }
     }
-    if (opts.window) |w| try expandRepeats(a, raws.items, w, &result) else try keepSeries(a, raws.items, &result);
-    return .{ .arena = arena, .events = try result.toOwnedSlice(a) };
+    const overrides = try Overrides.build(a, raws.items);
+    var truncated = false;
+    if (opts.window) |w| {
+        truncated = try expandRepeats(a, raws.items, &overrides, w, &result);
+    } else truncated = try keepSeries(a, raws.items, &overrides, &result);
+    return .{ .arena = arena, .events = try result.toOwnedSlice(a), .truncated = truncated };
 }
 
 /// The events as an import stores them: see `Options.window`.
-fn keepSeries(a: std.mem.Allocator, raws: []const Raw, result: *std.ArrayList(Event)) !void {
+fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, result: *std.ArrayList(Event)) !bool {
     for (raws) |r| {
         if (r.cancelled) continue;
+        if (result.items.len >= max_events) return true;
         var ev = r.ev;
         var buf: [16]u8 = undefined;
         if (r.recurrence_id) |day| {
@@ -486,13 +513,12 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, result: *std.ArrayList(Ev
             // Skipped days: the removed ones, and those a changed or cancelled occurrence stands for.
             var skipped: std.ArrayList(u8) = .empty;
             for (r.exdates) |day| try addDay(a, &skipped, day);
-            for (raws) |o| if (o.recurrence_id) |day| {
-                if (std.mem.eql(u8, o.ev.uid, r.ev.uid)) try addDay(a, &skipped, day);
-            };
+            if (overrides.by_uid.get(r.ev.uid)) |days| for (days.keys()) |day| try addDay(a, &skipped, day);
             ev.except = skipped.items;
         }
         try result.append(a, ev);
     }
+    return false;
 }
 
 fn addDay(a: std.mem.Allocator, list: *std.ArrayList(u8), day: i64) !void {
@@ -514,9 +540,10 @@ pub fn assignIds(a: std.mem.Allocator, list: []Event) !void {
 }
 
 /// Turns the events read into the ones to show: see `Options.window`.
-fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, w: Window, result: *std.ArrayList(Event)) !void {
+fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, w: Window, result: *std.ArrayList(Event)) !bool {
     for (raws) |r| {
         if (r.cancelled) continue;
+        if (result.items.len >= max_events) return true;
         const span = r.ev.end_date.days() - r.ev.date.days();
         if (r.recurrence_id != null) {
             // One changed occurrence: its own event, with a UID of its own.
@@ -527,7 +554,8 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, w: Window, result: *st
             continue;
         }
         const rule = if (r.draft_rrule.len > 0) rrule.parse(r.draft_rrule) else null;
-        const changed = r.exdates.len > 0 or hasOverride(raws, r.ev.uid);
+        const replaced_days = overrides.by_uid.getPtr(r.ev.uid);
+        const changed = r.exdates.len > 0 or replaced_days != null;
         if (rule == null or (rule.?.isPlain() and !changed)) {
             // No repeat, a rule dkde cannot expand (kept as its FREQ), or one it already says.
             try result.append(a, r.ev);
@@ -536,9 +564,13 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, w: Window, result: *st
         var days: std.ArrayList(i64) = .empty;
         defer days.deinit(a);
         try rrule.occurrences(a, rule.?, r.ev.date, w.from.days() - span, w.to.days(), &days);
+        var skipped: std.AutoHashMapUnmanaged(i64, void) = .empty;
+        defer skipped.deinit(a);
+        for (r.exdates) |day| try skipped.put(a, day, {});
         for (days.items) |day| {
-            if (std.mem.indexOfScalar(i64, r.exdates, day) != null) continue;
-            if (overridden(raws, r.ev.uid, day)) continue;
+            if (skipped.contains(day)) continue;
+            if (replaced_days) |taken| if (taken.contains(day)) continue;
+            if (result.items.len >= max_events) return true;
             var ev = r.ev;
             ev.repeat = .none;
             ev.date = Date.fromDays(day);
@@ -547,17 +579,6 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, w: Window, result: *st
             try result.append(a, ev);
         }
     }
-}
-
-fn hasOverride(raws: []const Raw, uid: []const u8) bool {
-    for (raws) |r| if (r.recurrence_id != null and std.mem.eql(u8, r.ev.uid, uid)) return true;
-    return false;
-}
-
-fn overridden(raws: []const Raw, uid: []const u8, day: i64) bool {
-    for (raws) |r| if (r.recurrence_id) |id| {
-        if (id == day and std.mem.eql(u8, r.ev.uid, uid)) return true;
-    };
     return false;
 }
 
@@ -778,4 +799,19 @@ test "calendar data that once ended the program is skipped or read" {
     var parsed = try parseWith(a, "BEGIN:VEVENT\r\nSUMMARY:caf\xe9\r\nDTSTART:20260101\r\nEND:VEVENT\r\n", null, .{});
     defer parsed.deinit();
     try std.testing.expectEqualStrings("caf\u{fffd}", parsed.events[0].title);
+}
+
+test "a small file asking for a million events is cut off" {
+    const a = std.testing.allocator;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    for (0..420) |i| {
+        var buf: [256]u8 = undefined;
+        try text.appendSlice(a, try std.fmt.bufPrint(&buf, "BEGIN:VEVENT\r\nUID:u{d}\r\nSUMMARY:x\r\nDTSTART:20230101\r\nRRULE:FREQ=DAILY;COUNT=4000\r\nEXDATE:20230105\r\nEND:VEVENT\r\n", .{i}));
+    }
+    var parsed = try parseWith(a, text.items, null, .{ .window = .{ .from = .{ .year = 2023, .month = 1, .day = 1 }, .to = .{ .year = 2030, .month = 12, .day = 31 } } });
+    defer parsed.deinit();
+    try std.testing.expect(parsed.truncated);
+    try std.testing.expectEqual(@as(usize, max_events), parsed.events.len);
+    try std.testing.expect(parsed.arena.queryCapacity() < 100 << 20);
 }

@@ -436,6 +436,7 @@ pub fn refresh(allocator: std.mem.Allocator, acct: Account) !usize {
 fn countEvents(allocator: std.mem.Allocator, text: []const u8) !usize {
     var parsed = try ics.parseWith(allocator, text, null, .{ .window = defaultWindow() });
     defer parsed.deinit();
+    if (parsed.truncated) std.log.warn("a calendar holds more than {d} events; only that many are shown", .{ics.max_events});
     return parsed.events.len;
 }
 

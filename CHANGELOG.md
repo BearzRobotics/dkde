@@ -61,6 +61,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: Delete permanently and Rename act on the file their question named, even if the folder changed meanwhile, and the slideshow waits while they are open.
 
 **Calendar and notifications**
+- **Fixed**: a small calendar feed full of daily repeats could use gigabytes of memory. A calendar now shows at most 50,000 events.
 - **Fixed**: a calendar feed or drive label that was not UTF-8 could crash the panel when it showed a notification, and some calendar data crashed dkde-calendar or Settings.
 - **Fixed**: editing an event with notes of 1024 bytes or more emptied them on Save, and long titles and places were cut.
 - **Fixed**: the files holding secret calendar addresses and your appointments could be read by other users of the computer. They are now private, also ones written before.
