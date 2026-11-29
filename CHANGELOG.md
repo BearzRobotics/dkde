@@ -106,6 +106,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: with two terminal windows, closing one could later crash dkde-term and every shell in it, when its settings changed.
 
 **Login screen**
+- **Fixed**: every question from the sign-in system was answered with your password, and its messages were never shown. An expired password or a one-time code can now be dealt with: later questions are shown for you to answer, messages such as a locked account appear, and the screen stays responsive while it waits (choosing another user cancels).
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.
 - **Fixed**: signing in through the login screen came straight back to it, with the dkde sessions (every release since 0.3.3). greetd joins the session command into a shell line, so `env ... dkde-session` ran only `env`; the X11 entry lost `--x11`. To get in with an older version, set `Exec=dkde-session` in `/usr/share/wayland-sessions/dkde.desktop`.

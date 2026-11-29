@@ -100,6 +100,68 @@ extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
 extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 extern fn close(fd: c_int) c_int;
 
+/// What to do about each of greetd's replies while someone is being signed in.
+pub const Talk = struct {
+    /// The password has been given to a prompt. It answers only the first
+    /// hidden one: later ones ask for something else (a new password, a code).
+    password_used: bool = false,
+
+    pub const Next = union(enum) {
+        send_password,
+        /// A message from the sign-in system: show it, and answer with nothing.
+        show: []const u8,
+        /// A question for the person, hidden or not.
+        ask: struct { prompt: []const u8, secret: bool },
+        done,
+        refused: struct { bad_password: bool, why: ?[]const u8 },
+    };
+
+    pub fn next(self: *Talk, reply: Reply) Next {
+        if (std.mem.eql(u8, reply.type, "success")) return .done;
+        if (std.mem.eql(u8, reply.type, "auth_message")) {
+            const kind = reply.auth_message_type orelse "info";
+            const text = reply.auth_message orelse "";
+            const secret = std.mem.eql(u8, kind, "secret");
+            if (secret and !self.password_used) {
+                self.password_used = true;
+                return .send_password;
+            }
+            if (secret or std.mem.eql(u8, kind, "visible")) return .{ .ask = .{ .prompt = text, .secret = secret } };
+            return .{ .show = text };
+        }
+        return .{ .refused = .{
+            .bad_password = std.mem.eql(u8, reply.error_type orelse "", "auth_error"),
+            .why = reply.description,
+        } };
+    }
+};
+
+test "the password answers only the first hidden prompt" {
+    const a = std.testing.allocator;
+    var talk: Talk = .{};
+    const replies = [_][]const u8{
+        "{\"type\":\"auth_message\",\"auth_message_type\":\"secret\",\"auth_message\":\"Password: \"}",
+        "{\"type\":\"auth_message\",\"auth_message_type\":\"error\",\"auth_message\":\"Your password has expired.\"}",
+        "{\"type\":\"auth_message\",\"auth_message_type\":\"secret\",\"auth_message\":\"New password: \"}",
+        "{\"type\":\"auth_message\",\"auth_message_type\":\"visible\",\"auth_message\":\"Code: \"}",
+        "{\"type\":\"success\"}",
+    };
+    const want = [_]std.meta.Tag(Talk.Next){ .send_password, .show, .ask, .ask, .done };
+    for (replies, want) |text, tag| {
+        var parsed = try parseReply(a, text);
+        defer parsed.deinit();
+        try std.testing.expectEqual(tag, std.meta.activeTag(talk.next(parsed.value)));
+    }
+    // A visible question first never gets the password.
+    var other: Talk = .{};
+    var first = try parseReply(a, replies[3]);
+    defer first.deinit();
+    try std.testing.expect(other.next(first.value) == .ask);
+    var locked = try parseReply(a, "{\"type\":\"error\",\"error_type\":\"error\",\"description\":\"account locked\"}");
+    defer locked.deinit();
+    try std.testing.expect(!other.next(locked.value).refused.bad_password);
+}
+
 const SockaddrUn = extern struct { family: u16 = 1, path: [108]u8 = @splat(0) };
 
 pub const Connection = struct {

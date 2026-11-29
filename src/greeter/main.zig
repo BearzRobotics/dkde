@@ -42,9 +42,19 @@ const Greeter = struct {
     password: *gtk.PasswordEntry,
     message: *gtk.Label,
     button: *gtk.Button,
+    // One sign-in conversation with greetd, answered as its replies arrive.
     connection: ?greetd.Connection = null,
+    watch: c_uint = 0,
+    stage: enum { idle, waiting, asking, starting } = .idle,
+    talk: greetd.Talk = .{},
+    /// What the sign-in system has said in this conversation.
+    notes: std.ArrayList(u8) = .empty,
+    starting_session: u32 = 0,
 
     fn destroy(self: *Greeter) void {
+        // The widgets are gone by now: only the connection is closed.
+        self.hangUp();
+        self.notes.deinit(self.allocator);
         for (self.names.items) |n| self.allocator.free(n);
         self.names.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -94,6 +104,7 @@ const Greeter = struct {
         for (names.items) |n| strings.append(@ptrCast(n.ptr));
         self.users = gtk.DropDown.new(strings.as(gio.ListModel), null);
         card.append(self.users.as(gtk.Widget));
+        _ = gobject.Object.signals.notify.connect(self.users, *Greeter, &onUserChosen, self, .{ .detail = "selected" });
 
         // The desktop to start: every installed session entry (Wayland and X11).
         const session_names = gtk.StringList.new(null);
@@ -233,99 +244,201 @@ const Greeter = struct {
     }
 
     fn fail(self: *Greeter, text: [:0]const u8) void {
-        self.message.setText(text);
+        // With whatever the sign-in system said about it (a locked account).
+        var buf: [600]u8 = undefined;
+        const shown: [:0]const u8 = if (self.notes.items.len > 0)
+            std.fmt.bufPrintSentinel(&buf, "{s}\n{s}", .{ self.notes.items[0..@min(self.notes.items.len, 400)], text }, 0) catch text
+        else
+            text;
+        self.message.as(gtk.Widget).addCssClass("error");
+        self.message.setText(shown);
+        self.abandon();
         self.password.as(gtk.Editable).setText("");
-        self.button.as(gtk.Widget).setSensitive(1);
         _ = self.password.as(gtk.Widget).grabFocus();
     }
 
-    fn signIn(self: *Greeter) void {
-        const index = self.users.getSelected();
-        if (index >= self.names.items.len) return self.fail(common.tr("No accounts to sign in to."));
-        self.message.setText("");
-        self.button.as(gtk.Widget).setSensitive(0);
-        self.authenticate(self.names.items[index]) catch |err| {
-            std.log.warn("login failed: {s}", .{@errorName(err)});
-            self.fail(common.tr("Could not talk to the login service (greetd)."));
-        };
+    /// Ends the conversation, if there is one, and makes the window ready again.
+    fn abandon(self: *Greeter) void {
+        self.hangUp();
+        self.button.as(gtk.Widget).setSensitive(1);
     }
 
-    /// One whole login conversation. It blocks the window for as long as PAM
-    /// takes, which is a second or two.
-    fn authenticate(self: *Greeter, user: []const u8) !void {
-        const a = self.allocator;
-        const sock = glib.getenv("GREETD_SOCK") orelse return error.NoSocket;
-        const connection = try greetd.Connection.open(std.mem.span(sock));
-        defer connection.deinit();
+    fn hangUp(self: *Greeter) void {
+        if (self.watch != 0) _ = glib.Source.remove(self.watch);
+        self.watch = 0;
+        if (self.connection) |connection| {
+            // After a session has started there is nothing left to cancel.
+            if (self.stage != .idle) connection.send(greetd.cancel_session) catch {};
+            connection.deinit();
+        }
+        self.connection = null;
+        self.stage = .idle;
+        self.talk = .{};
+        self.notes.clearRetainingCapacity();
+    }
 
-        const first = try greetd.createSession(a, user);
-        defer a.free(first);
-        try connection.send(first);
+    fn onUserChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *Greeter) callconv(.c) void {
+        if (self.stage == .idle or self.stage == .starting) return;
+        self.abandon();
+        self.message.setText("");
+        self.password.as(gtk.Editable).setText("");
+    }
 
-        while (true) {
-            const raw = try connection.receive(a);
-            defer a.free(raw);
-            var reply = try greetd.parseReply(a, raw);
-            defer reply.deinit();
-            const kind = reply.value.type;
-
-            if (std.mem.eql(u8, kind, "success")) {
-                const choice = self.sessions_box.getSelected();
-                const sess = if (choice < self.sessions.items.len) self.sessions.items[choice] else self.sessions.items[0];
-                // greetd joins these with spaces for a shell: the line is quoted to stay one word.
-                const line = try greetd.shellWord(a, sess.exec);
-                defer a.free(line);
-                const command = [_][]const u8{ "/bin/sh", "-c", line };
-                const env = [_][]const u8{
-                    if (sess.x11) "DKDE_SESSION_TYPE=x11" else "DKDE_SESSION_TYPE=wayland",
-                    // greetd puts the session on the terminal; without this its messages are lost.
-                    "DKDE_SESSION_LOG=1",
-                };
-                std.log.info("starting the session {s}: {s}", .{ sess.file, sess.exec });
-                const start = try greetd.startSession(a, &command, &env);
-                defer a.free(start);
-                try connection.send(start);
-                // The reply to start_session ends the greeter's job either way.
-                const done = try connection.receive(a);
-                defer a.free(done);
-                var result = try greetd.parseReply(a, done);
-                defer result.deinit();
-                if (std.mem.eql(u8, result.value.type, "success")) {
-                    self.rememberSession(choice);
-                    self.window.as(gtk.Window).close();
-                    return;
-                }
-                // The conversation is over but greetd still holds the session: release it.
-                try connection.send(greetd.cancel_session);
-                const ack = connection.receive(a) catch null;
-                if (ack) |m| a.free(m);
-                std.log.err("greetd did not start the session: {s}", .{result.value.description orelse result.value.type});
-                return self.fail(common.tr("The session could not be started."));
-            }
-            if (std.mem.eql(u8, kind, "auth_message")) {
-                const message_type = reply.value.auth_message_type orelse "info";
-                if (std.mem.eql(u8, message_type, "secret") or std.mem.eql(u8, message_type, "visible")) {
-                    const answer = try greetd.postAuthResponse(a, std.mem.span(self.password.as(gtk.Editable).getText()));
-                    defer {
-                        @memset(answer, 0);
-                        a.free(answer);
-                    }
-                    try connection.send(answer);
-                } else {
-                    const ack = try greetd.postAuthResponse(a, null);
-                    defer a.free(ack);
-                    try connection.send(ack);
-                }
-                continue;
-            }
-            // An error: wrong password, unknown account, and so on.
-            try connection.send(greetd.cancel_session);
-            const ack = connection.receive(a) catch null;
-            if (ack) |m| a.free(m);
-            return self.fail(common.tr("Incorrect user name or password."));
+    fn signIn(self: *Greeter) void {
+        switch (self.stage) {
+            .idle => self.begin() catch |err| self.lost(err),
+            .asking => self.answer() catch |err| self.lost(err),
+            .waiting, .starting => {},
         }
     }
+
+    fn lost(self: *Greeter, err: anyerror) void {
+        std.log.warn("login failed: {s}", .{@errorName(err)});
+        self.fail(common.tr("Could not talk to the login service (greetd)."));
+    }
+
+    fn begin(self: *Greeter) !void {
+        const index = self.users.getSelected();
+        if (index >= self.names.items.len) return self.fail(common.tr("No accounts to sign in to."));
+        self.abandon();
+        self.message.setText("");
+        const a = self.allocator;
+        const sock = glib.getenv("GREETD_SOCK") orelse return error.NoSocket;
+        self.connection = try greetd.Connection.open(std.mem.span(sock));
+        const first = try greetd.createSession(a, self.names.items[index]);
+        defer a.free(first);
+        self.stage = .waiting;
+        try self.connection.?.send(first);
+        self.listen();
+    }
+
+    /// Waits for greetd's reply without stopping the window: PAM may take as
+    /// long as it takes to touch a fingerprint reader.
+    fn listen(self: *Greeter) void {
+        self.button.as(gtk.Widget).setSensitive(0);
+        // G_IO_IN, G_IO_ERR and G_IO_HUP.
+        if (self.watch == 0) self.watch = g_unix_fd_add(self.connection.?.fd, 1 | 8 | 16, onReply, self);
+    }
+
+    fn onReply(_: c_int, _: c_uint, data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Greeter = @ptrCast(@alignCast(data.?));
+        const more = self.reply() catch |err| {
+            // The source ends by this return, not by removal.
+            self.watch = 0;
+            self.lost(err);
+            return 0;
+        };
+        return @intFromBool(more);
+    }
+
+    /// Deals with one reply; false once no more are awaited.
+    fn reply(self: *Greeter) !bool {
+        const a = self.allocator;
+        const connection = self.connection orelse return error.NoSocket;
+        const raw = try connection.receive(a);
+        defer a.free(raw);
+        var parsed = try greetd.parseReply(a, raw);
+        defer parsed.deinit();
+        if (self.stage == .starting) {
+            self.watch = 0;
+            if (std.mem.eql(u8, parsed.value.type, "success")) {
+                self.rememberSession(self.starting_session);
+                self.stage = .idle;
+                self.window.as(gtk.Window).close();
+                return false;
+            }
+            std.log.err("greetd did not start the session: {s}", .{parsed.value.description orelse parsed.value.type});
+            // The conversation is over but greetd still holds the session: `fail` releases it.
+            self.fail(common.tr("The session could not be started."));
+            return false;
+        }
+        switch (self.talk.next(parsed.value)) {
+            .send_password => try self.respond(std.mem.span(self.password.as(gtk.Editable).getText())),
+            .show => |text| {
+                if (self.notes.items.len > 0) try self.notes.append(a, '\n');
+                try self.notes.appendSlice(a, std.mem.trim(u8, text, " \n"));
+                self.showPrompt("");
+                try self.respond(null);
+            },
+            .ask => |question| {
+                self.watch = 0;
+                self.stage = .asking;
+                std.log.info("the sign-in system asks a further question", .{});
+                self.showPrompt(question.prompt);
+                self.password.as(gtk.Editable).setText("");
+                self.button.as(gtk.Widget).setSensitive(1);
+                _ = self.password.as(gtk.Widget).grabFocus();
+                return false;
+            },
+            .done => {
+                try self.startSession();
+                return true;
+            },
+            .refused => |why| {
+                self.watch = 0;
+                var buf: [300]u8 = undefined;
+                const text: [:0]const u8 = if (why.bad_password)
+                    common.tr("Incorrect user name or password.")
+                else
+                    std.fmt.bufPrintSentinel(&buf, "Sign-in failed: {s}", .{why.why orelse "no reason given"}, 0) catch common.tr("Sign-in failed.");
+                std.log.warn("sign-in refused: {s}", .{why.why orelse "no reason given"});
+                self.fail(text);
+                return false;
+            },
+        }
+        return true;
+    }
+
+    /// What the sign-in system said, and its question, under the field.
+    fn showPrompt(self: *Greeter, prompt: []const u8) void {
+        var buf: [600]u8 = undefined;
+        const notes = self.notes.items[0..@min(self.notes.items.len, 400)];
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ notes, if (notes.len > 0 and prompt.len > 0) "\n" else "", prompt[0..@min(prompt.len, 150)] }, 0) catch return;
+        self.message.as(gtk.Widget).removeCssClass("error");
+        self.message.setText(text);
+    }
+
+    fn answer(self: *Greeter) !void {
+        self.stage = .waiting;
+        try self.respond(std.mem.span(self.password.as(gtk.Editable).getText()));
+        self.password.as(gtk.Editable).setText("");
+        self.listen();
+    }
+
+    fn respond(self: *Greeter, response: ?[]const u8) !void {
+        const connection = self.connection orelse return error.NoSocket;
+        const message = try greetd.postAuthResponse(self.allocator, response);
+        defer {
+            @memset(message, 0);
+            self.allocator.free(message);
+        }
+        try connection.send(message);
+    }
+
+    fn startSession(self: *Greeter) !void {
+        const a = self.allocator;
+        const connection = self.connection orelse return error.NoSocket;
+        const choice = self.sessions_box.getSelected();
+        self.starting_session = if (choice < self.sessions.items.len) choice else 0;
+        const sess = self.sessions.items[self.starting_session];
+        // greetd joins these with spaces for a shell: the line is quoted to stay one word.
+        const line = try greetd.shellWord(a, sess.exec);
+        defer a.free(line);
+        const command = [_][]const u8{ "/bin/sh", "-c", line };
+        const env = [_][]const u8{
+            if (sess.x11) "DKDE_SESSION_TYPE=x11" else "DKDE_SESSION_TYPE=wayland",
+            // greetd puts the session on the terminal; without this its messages are lost.
+            "DKDE_SESSION_LOG=1",
+        };
+        std.log.info("starting the session {s}: {s}", .{ sess.file, sess.exec });
+        const start = try greetd.startSession(a, &command, &env);
+        defer a.free(start);
+        self.stage = .starting;
+        try connection.send(start);
+    }
 };
+
+extern fn g_unix_fd_add(fd: c_int, condition: c_uint, function: *const fn (c_int, c_uint, ?*anyopaque) callconv(.c) c_int, data: ?*anyopaque) c_uint;
 
 /// The first word of an Exec line (after any leading `env VAR=value`).
 fn firstCommand(exec: []const u8) []const u8 {
