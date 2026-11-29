@@ -7,6 +7,7 @@
 //! may fall back to something else.
 
 const std = @import("std");
+const pcx = @import("pcx.zig");
 const zigimg = @import("zigimg");
 
 pub const Error = error{ Unsupported, TooBig, OutOfMemory };
@@ -26,6 +27,15 @@ pub const max_pixels: usize = 200 * 1000 * 1000;
 
 /// Decodes any format zigimg reads. For animated files this is the first frame.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
+    // zigimg panics, ending the whole program, on some malformed TIFF, TGA and
+    // PCX files, and it picks the format by looking at the data. Only the
+    // formats that stood up to mutation testing reach it; the viewer reads the
+    // others with gdk-pixbuf.
+    if (pcx.is(bytes)) {
+        const out = try pcx.decode(allocator, bytes, max_pixels);
+        return .{ .width = out.width, .height = out.height, .rgba = out.rgba };
+    }
+    if (!trusted(bytes)) return error.Unsupported;
     var img = zigimg.Image.fromMemory(allocator, bytes) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.Unsupported,
@@ -42,6 +52,20 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
         out[i * 4 + 3] = p.a;
     }
     return .{ .width = img.width, .height = img.height, .rgba = out };
+}
+
+/// Whether `bytes` start as a format zigimg may be given.
+fn trusted(bytes: []const u8) bool {
+    const starts = [_][]const u8{ "\x89PNG\r\n\x1a\n", "\xff\xd8\xff", "GIF87a", "GIF89a", "BM", "qoif" };
+    for (starts) |s| if (std.mem.startsWith(u8, bytes, s)) return true;
+    // PBM, PGM, PPM and PAM: "P1" to "P7" and white space.
+    return bytes.len > 2 and bytes[0] == 'P' and bytes[1] >= '1' and bytes[1] <= '7' and std.ascii.isWhitespace(bytes[2]);
+}
+
+/// `decode` for data that has to be a JPEG, as a PDF's DCTDecode stream does.
+pub fn decodeJpeg(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
+    if (!std.mem.startsWith(u8, bytes, "\xff\xd8\xff")) return error.Unsupported;
+    return decode(allocator, bytes);
 }
 
 /// The EXIF orientation (1 to 8) of a JPEG, or 1 when absent or not a JPEG.
@@ -209,4 +233,16 @@ test "a real file, if one is named" {
     const d = try decode(a, buf[0..n]);
     defer d.deinit(a);
     std.debug.print("decoded {d}x{d}, EXIF orientation {d}\n", .{ d.width, d.height, exifOrientation(buf[0..n]) });
+}
+
+test "formats that can end the program are not given to zigimg" {
+    const a = std.testing.allocator;
+    // A TIFF header, a PCX header, a TGA header, and nothing.
+    const refused = [_][]const u8{ "II*\x00\x08\x00\x00\x00\xff\xff", "MM\x00*\x00\x00\x00\x08", "\x00\x00\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\x20\x28", "", "P8 1 1" };
+    for (refused) |bytes| try std.testing.expectError(error.Unsupported, decode(a, bytes));
+    try std.testing.expectError(error.Unsupported, decodeJpeg(a, "P6\n1 1\n255\n\x01\x02\x03"));
+}
+
+test {
+    _ = pcx;
 }

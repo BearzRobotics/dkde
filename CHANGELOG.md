@@ -49,6 +49,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: Save As with a disk open made the saved file what the tab edited; Revert then Write changes could put the file's contents on the disk. Save As now saves a copy and leaves the disk's edits unwritten, and opening a file closes the disk.
 
 **dkde-view**
+- **Fixed**: cropping or resizing a photo kept the old picture in its camera data (the thumbnail and the maker's previews), from which what was cut off could be had back. They are removed.
+- **Fixed**: saving an animated PNG or a multi-page TIFF replaced it with the one picture shown. It is saved under another name.
+- **Fixed**: a damaged TIFF, TGA or PCX file could crash the viewer, and the PDF viewer when a PDF carried one. TIFF and TGA are read by the system's image library, PCX by a new reader of dkde's own.
 - **Fixed**: while the next picture was loading, Delete, Rename, editing and saving acted on a picture not yet shown, or saved the old one over it. They now wait for it.
 - **Fixed**: Delete permanently and Rename act on the file their question named, even if the folder changed meanwhile, and the slideshow waits while they are open.
 

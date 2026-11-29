@@ -1312,6 +1312,10 @@ const Viewer = struct {
         const base = file.getBasename() orelse return self.saveAs();
         defer glib.free(base);
         if (pure.saveType(std.mem.span(base)) == null or !writable(pure.saveType(std.mem.span(base)).?)) return self.saveAs();
+        if (exif.manyPictures(p.bytes)) {
+            self.flash(t("This file holds several pages or frames: save the picture shown under another name."));
+            return self.saveAs();
+        }
         if (self.writeTo(file, std.mem.span(base))) self.runPending() else self.setPending(.none);
     }
 
@@ -1377,6 +1381,10 @@ const Viewer = struct {
         const uri = file.getUri();
         defer glib.free(uri);
         const same = std.mem.eql(u8, std.mem.span(uri), p.uri);
+        if (same and exif.manyPictures(p.bytes)) {
+            common.dialogs.showError(self.window.as(gtk.Window), t("Choose another name"), t("This file holds several pages or frames, and only the one shown can be saved. Saving over it would lose the others."));
+            return false;
+        }
         const was_jpeg = std.mem.eql(u8, p.formatName(), "JPEG");
 
         var out: ?[]u8 = null;

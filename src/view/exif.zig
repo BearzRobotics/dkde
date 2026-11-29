@@ -42,6 +42,130 @@ pub fn find(bytes: []const u8) ?[]const u8 {
     return null;
 }
 
+const Size = struct { width: u32, height: u32 };
+
+/// A JPEG's size, from its frame header.
+fn jpegSize(bytes: []const u8) ?Size {
+    var i: usize = 2;
+    while (i + 9 <= bytes.len) {
+        if (bytes[i] != 0xFF) return null;
+        const marker = bytes[i + 1];
+        if (marker == 0xFF) {
+            i += 1;
+            continue;
+        }
+        if (marker == 0xDA or marker == 0xD9) return null;
+        const len = (@as(usize, bytes[i + 2]) << 8) | bytes[i + 3];
+        if (marker >= 0xC0 and marker <= 0xCF and marker != 0xC4 and marker != 0xC8 and marker != 0xCC)
+            return .{ .height = (@as(u32, bytes[i + 5]) << 8) | bytes[i + 6], .width = (@as(u32, bytes[i + 7]) << 8) | bytes[i + 8] };
+        i += 2 + len;
+    }
+    return null;
+}
+
+/// Makes the old camera data fit new pixels. It carries small copies of the
+/// picture as it was (the thumbnail, and previews some makers keep in their own
+/// block), from which what was cropped away could be had back: they are wiped,
+/// and the sizes are corrected. The rest (camera, date, place) stays.
+fn forNewPixels(block: []u8, size: Size) void {
+    if (block.len < 8) return;
+    const tiff: Tiff = .{ .t = block, .big = block[0] == 'M' };
+    const endian: std.builtin.Endian = if (tiff.big) .big else .little;
+    const ifd0: usize = tiff.u32At(4) orelse return;
+    const count: usize = tiff.u16At(ifd0) orelse return;
+    var fields: [256]Tiff.Field = undefined;
+
+    const Wipe = struct {
+        fn range(b: []u8, at: usize, len: usize) void {
+            if (at >= b.len) return;
+            @memset(b[at..][0..@min(len, b.len - at)], 0);
+        }
+        fn setSize(b: []u8, t: Tiff, e: std.builtin.Endian, f: Tiff.Field, value: u32) void {
+            if (f.entry + 12 > b.len or f.count != 1) return;
+            _ = t;
+            if (f.kind == 3) std.mem.writeInt(u16, b[f.entry + 8 ..][0..2], @intCast(@min(value, 0xFFFF)), e);
+            if (f.kind == 4) std.mem.writeInt(u32, b[f.entry + 8 ..][0..4], value, e);
+        }
+    };
+
+    var exif_ifd: ?usize = null;
+    for (tiff.entries(ifd0, &fields)) |f| switch (f.tag) {
+        0x0100 => Wipe.setSize(block, tiff, endian, f, size.width),
+        0x0101 => Wipe.setSize(block, tiff, endian, f, size.height),
+        0x8769 => exif_ifd = if (tiff.int(f)) |v| v else null,
+        else => {},
+    };
+    // The second directory: the thumbnail.
+    const next_at = ifd0 + 2 + count * 12;
+    if (tiff.u32At(next_at)) |ifd1| if (ifd1 != 0) {
+        var offset: ?u32 = null;
+        var length: ?u32 = null;
+        var strip_offset: ?u32 = null;
+        var strip_length: ?u32 = null;
+        const thumb = tiff.entries(ifd1, &fields);
+        for (thumb) |f| switch (f.tag) {
+            0x0201 => offset = tiff.int(f),
+            0x0202 => length = tiff.int(f),
+            0x0111 => strip_offset = tiff.int(f),
+            0x0117 => strip_length = tiff.int(f),
+            else => {},
+        };
+        const directory = 2 + thumb.len * 12 + 4;
+        if (offset) |o| if (length) |l| Wipe.range(block, o, l);
+        if (strip_offset) |o| if (strip_length) |l| Wipe.range(block, o, l);
+        Wipe.range(block, ifd1, directory);
+        std.mem.writeInt(u32, block[next_at..][0..4], 0, endian);
+    };
+    if (exif_ifd) |sub_ifd| for (tiff.entries(sub_ifd, &fields)) |f| switch (f.tag) {
+        0xA002 => Wipe.setSize(block, tiff, endian, f, size.width),
+        0xA003 => Wipe.setSize(block, tiff, endian, f, size.height),
+        // The maker's own block.
+        0x927C => if (tiff.valueAt(f)) |at| Wipe.range(block, at, f.count),
+        else => {},
+    };
+    // Any other picture still inside, wherever a writer put it.
+    var i: usize = 0;
+    while (std.mem.indexOfPos(u8, block, i, "\xff\xd8\xff")) |start| {
+        const end = if (std.mem.indexOfPos(u8, block, start + 3, "\xff\xd9")) |e| e + 2 else block.len;
+        @memset(block[start..end], 0);
+        i = end;
+    }
+}
+
+/// Whether the file holds more than the one picture shown: an animated PNG, or
+/// a TIFF with further pages. Saving over it would keep one of them.
+pub fn manyPictures(bytes: []const u8) bool {
+    if (std.mem.startsWith(u8, bytes, "\x89PNG\r\n\x1a\n")) {
+        var i: usize = 8;
+        while (i + 12 <= bytes.len) {
+            const len = std.mem.readInt(u32, bytes[i..][0..4], .big);
+            const kind = bytes[i + 4 .. i + 8];
+            if (std.mem.eql(u8, kind, "acTL")) return true;
+            if (std.mem.eql(u8, kind, "IDAT") or std.mem.eql(u8, kind, "IEND")) return false;
+            if (i + 12 + len > bytes.len) return false;
+            i += 12 + len;
+        }
+        return false;
+    }
+    if (bytes.len < 8 or !(std.mem.startsWith(u8, bytes, "II*\x00") or std.mem.startsWith(u8, bytes, "MM\x00*"))) return false;
+    const tiff: Tiff = .{ .t = bytes, .big = bytes[0] == 'M' };
+    var ifd: usize = tiff.u32At(4) orelse return false;
+    var fields: [256]Tiff.Field = undefined;
+    var pages: usize = 0;
+    var seen: usize = 0;
+    while (ifd != 0 and seen < 1000) : (seen += 1) {
+        const n: usize = tiff.u16At(ifd) orelse break;
+        // A small copy of a page (bit 0 of NewSubfileType) is not a page.
+        var reduced = false;
+        for (tiff.entries(ifd, &fields)) |f| if (f.tag == 0x00FE) {
+            if (tiff.int(f)) |v| reduced = v & 1 != 0;
+        };
+        if (!reduced) pages += 1;
+        ifd = tiff.u32At(ifd + 2 + n * 12) orelse break;
+    }
+    return pages > 1;
+}
+
 const Segment = struct { start: usize, end: usize };
 
 /// The JPEG's APP1 "Exif" segment: `start` is its 0xFF marker, `end` one past it.
@@ -314,6 +438,7 @@ pub fn carryOver(gpa: std.mem.Allocator, original: []const u8, fresh: []const u8
     @memcpy(out[0..at], fresh[0..at]);
     @memcpy(out[at .. at + app1.len], app1);
     @memcpy(out[at + app1.len ..], fresh[at..]);
+    if (jpegSize(fresh)) |size| forNewPixels(out[at + 10 .. at + app1.len], size);
     if (orientationValueAt(out[at + 10 .. at + app1.len])) |v| {
         const big = out[at + 10] == 'M';
         std.mem.writeInt(u16, out[at + 10 + v ..][0..2], 1, if (big) .big else .little);
@@ -415,4 +540,68 @@ test "PNG and WebP carry EXIF too" {
     try std.testing.expectEqualStrings("II*\x00\x08\x00\x00\x00", find(png).?);
     const webp = "RIFF\x00\x00\x00\x00WEBP" ++ "EXIF\x0E\x00\x00\x00" ++ "Exif\x00\x00II*\x00\x08\x00\x00\x00";
     try std.testing.expectEqualStrings("II*\x00\x08\x00\x00\x00", find(webp).?);
+}
+
+test "camera data carried to new pixels brings none of the old picture" {
+    const a = std.testing.allocator;
+    // A little-endian TIFF: IFD0 (width 400, a pointer to the second directory), then IFD1 with a thumbnail.
+    var t: std.ArrayList(u8) = .empty;
+    defer t.deinit(a);
+    const W = struct {
+        fn int(list: *std.ArrayList(u8), gpa: std.mem.Allocator, comptime T: type, v: T) !void {
+            var b: [@sizeOf(T)]u8 = undefined;
+            std.mem.writeInt(T, &b, v, .little);
+            try list.appendSlice(gpa, &b);
+        }
+        fn entry(list: *std.ArrayList(u8), gpa: std.mem.Allocator, tag: u16, kind: u16, value: u32) !void {
+            try int(list, gpa, u16, tag);
+            try int(list, gpa, u16, kind);
+            try int(list, gpa, u32, 1);
+            try int(list, gpa, u32, value);
+        }
+    };
+    try t.appendSlice(a, "II*\x00");
+    try W.int(&t, a, u32, 8);
+    try W.int(&t, a, u16, 1); // IFD0 at 8
+    try W.entry(&t, a, 0x0100, 4, 400);
+    try W.int(&t, a, u32, 26); // next: IFD1 at 26
+    try W.int(&t, a, u16, 2);
+    try W.entry(&t, a, 0x0201, 4, 56);
+    try W.entry(&t, a, 0x0202, 4, 12);
+    try W.int(&t, a, u32, 0);
+    try std.testing.expectEqual(@as(usize, 56), t.items.len);
+    try t.appendSlice(a, "\xff\xd8\xffSECRET\x00\xff\xd9");
+    // A preview somewhere no directory names.
+    try t.appendSlice(a, "camera\xff\xd8\xffHIDDEN\xff\xd9kept");
+
+    var original: std.ArrayList(u8) = .empty;
+    defer original.deinit(a);
+    try original.appendSlice(a, "\xff\xd8\xff\xe1");
+    var len: [2]u8 = undefined;
+    std.mem.writeInt(u16, &len, @intCast(2 + 6 + t.items.len), .big);
+    try original.appendSlice(a, &len);
+    try original.appendSlice(a, "Exif\x00\x00");
+    try original.appendSlice(a, t.items);
+    // The new picture: 100 wide, 50 high.
+    const fresh = "\xff\xd8\xff\xc0\x00\x0b\x08\x00\x32\x00\x64\x01\x01\x11\x00\xff\xd9";
+    const out = (try carryOver(a, original.items, fresh)).?;
+    defer a.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "SECRET") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "HIDDEN") == null);
+    try std.testing.expect(std.mem.indexOf(u8, out, "camera") != null and std.mem.indexOf(u8, out, "kept") != null);
+    const block = find(out).?;
+    try std.testing.expectEqual(@as(u32, 100), std.mem.readInt(u32, block[18..22], .little));
+    try std.testing.expectEqual(@as(u32, 0), std.mem.readInt(u32, block[22..26], .little));
+}
+
+test "animated PNGs and many-page TIFFs are told apart from single pictures" {
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x00IHDRcrc!";
+    try std.testing.expect(!manyPictures(png ++ "\x00\x00\x00\x00IDATcrc!"));
+    try std.testing.expect(manyPictures(png ++ "\x00\x00\x00\x00acTLcrc!\x00\x00\x00\x00IDATcrc!"));
+    // Directories with no entries: one, then two chained.
+    try std.testing.expect(!manyPictures("II*\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+    try std.testing.expect(manyPictures("II*\x00\x08\x00\x00\x00\x00\x00\x0e\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+    // A loop of directories ends.
+    try std.testing.expect(manyPictures("II*\x00\x08\x00\x00\x00\x00\x00\x08\x00\x00\x00"));
+    try std.testing.expect(!manyPictures("\xff\xd8\xff"));
 }

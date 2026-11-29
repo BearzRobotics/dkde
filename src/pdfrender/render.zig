@@ -674,7 +674,7 @@ fn codecMask(d: *Draw, a: std.mem.Allocator, im: display.Image, px: *pdf.image.P
         alpha = a.alloc(u8, @as(usize, mw) * mh) catch return;
         for (alpha, 0..) |*v, i| v.* = j.samples[i * j.channels];
     } else if (std.mem.eql(u8, codec, "DCTDecode")) {
-        const j = imgcodec.decode(a, dec.data) catch return d.diag.note("mask-jpeg-failed", "");
+        const j = imgcodec.decodeJpeg(a, dec.data) catch return d.diag.note("mask-jpeg-failed", "");
         mw = @intCast(j.width);
         mh = @intCast(j.height);
         alpha = a.alloc(u8, @as(usize, mw) * mh) catch return;
@@ -699,7 +699,7 @@ fn codecPixels(d: *Draw, a: std.mem.Allocator, cr: *cairo.Context, im: display.I
     const doc = &d.doc.doc;
     const name = k.name;
     if (std.mem.eql(u8, name, "DCTDecode")) {
-        if (imgcodec.decode(a, k.data)) |dec| {
+        if (imgcodec.decodeJpeg(a, k.data)) |dec| {
             const base: pdf.image.Pixels = .{ .width = @intCast(dec.width), .height = @intCast(dec.height), .rgba = dec.rgba };
             return pdf.image.withMasks(doc, a, im.stream.dict, base) catch base;
         } else |_| {}
