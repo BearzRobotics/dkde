@@ -217,7 +217,9 @@ pub fn limit(ev: *eval.Eval, f: *const Node, x: []const u8, point: Number) Error
     // No series (too costly, or there is none) leaves the limit to be found numerically.
     const found = of(ev, f, x, point, 6) catch |e| return if (e == error.OutOfMemory) e else null;
     const s = trim(ev.a, found) catch return null;
-    if (s.c.len == 0) return try zero(ev.a); // zero to the order known
+    // Every term worked out is zero: that says nothing about the ones beyond
+    // (sin(x⁷)/x⁷), so the limit is looked for by number.
+    if (s.c.len == 0) return null;
     if (s.lo > 0) return try zero(ev.a);
     if (s.lo == 0) return s.c[0];
     return null; // a pole

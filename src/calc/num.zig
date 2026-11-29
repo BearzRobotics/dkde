@@ -361,6 +361,11 @@ pub fn pow(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
         return error.Domain;
     }
     if (xf == 0 and yf < 0) return error.DivisionByZero;
+    // A negative high-precision base to a whole power: the same, with its sign.
+    if (xf < 0 and x == .big and y == .exact and y.isInteger()) {
+        const magnitude = try pow(a, try neg(a, x), y);
+        return if (y.exact.num.isOdd()) neg(a, magnitude) else magnitude;
+    }
     // Both exact or high precision, and a positive base: to full precision.
     if (x != .approx and y != .approx and xf > 0 and !y.isZero()) {
         if (bigreal.pow(a, try toReal(a, x), try toReal(a, y))) |r| return .{ .big = r } else |_| {}

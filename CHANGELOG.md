@@ -5,6 +5,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Calculator**
+- **Fixed**: definite integrals gave numbers for integrals that diverge, 0 for a narrow peak or a very wide range, and refused some that come to 0. Only the digits the error estimate supports are shown.
+- **Fixed**: limits gave confident wrong values (`limit(sin(x), x, inf)`, `floor(x)` at 1, `(1-cos(x^4))/x^8` as 0). A limit is now given only when the values settle, from both sides; one that grows without bound says so.
+- **Fixed**: a negative high-precision number to a whole power fell back to ordinary precision.
 - **Fixed**: tidying changed values: `(-x)^0.5` became `−√x`, `(x^2)^0.5` became `x`, and derivatives, integrals and Show Work printed through it could be wrong. A power is now only shared out over a product when that is always true.
 - **Fixed**: the equation solver listed false solutions where a function is too small to tell from zero (`exp(x) = 0` gave 20), and left real ones out (`sin(x) = 0` showed no positive ones, `sqrt(x) = x/50` missed 2500). It now keeps the solutions nearest 0 and says when there are more.
 - **Fixed**: every use of π or ln 2 kept 4 KB of memory for good; long searches could take gigabytes.

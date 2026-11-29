@@ -1259,6 +1259,8 @@ const Calc = struct {
             error.Recursion => t("A function uses itself without end"),
             error.Units => t("These units do not match: they measure different things"),
             error.NoRates => t("No exchange rates yet: choose View ▸ Update Exchange Rates"),
+            error.PlusInfinity => t("The limit is ∞: the value grows without bound"),
+            error.MinusInfinity => t("The limit is −∞: the value falls without bound"),
             error.OutOfMemory => t("Not enough memory"),
         };
         self.preview.setText(message);

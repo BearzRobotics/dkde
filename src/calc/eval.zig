@@ -78,6 +78,9 @@ pub const Error = error{
     Units,
     /// A currency without an exchange rate yet.
     NoRates,
+    /// A limit that grows without bound, upward or downward.
+    PlusInfinity,
+    MinusInfinity,
     OutOfMemory,
 };
 
@@ -1061,7 +1064,7 @@ pub const Eval = struct {
             const lo = (try self.eval(args[2], b)).toFloat();
             const hi = (try self.eval(args[3], b)).toFloat();
             const r = try calculus.integrate(self, args[0], args[1].name.text, lo, hi);
-            return try self.snap(r, 1e-11);
+            return try self.snap(supported(r), 1e-11);
         }
         if (is(name, "limit")) {
             if (args.len != 3 or args[1].* != .name) return self.wrongArgs(name, pos);
@@ -1072,6 +1075,7 @@ pub const Eval = struct {
                 if (point.isExact()) if (try seriesmod.limit(self, args[0], args[1].name.text, point)) |exact| return exact;
             }
             const r = try calculus.limit(self, args[0], args[1].name.text, at);
+            if (std.math.isInf(r)) return if (r > 0) error.PlusInfinity else error.MinusInfinity;
             return try self.snap(r, 1e-8);
         }
         const series = (is(name, "sum") or is(name, "prod")) and args.len == 4 and args[1].* == .name and
@@ -1094,6 +1098,13 @@ pub const Eval = struct {
             return acc;
         }
         return null;
+    }
+
+    /// An integral with only the digits its uncertainty leaves standing.
+    fn supported(r: calculus.Integral) f64 {
+        if (r.uncertainty <= 1e-11 * @abs(r.value) or r.value == 0 or !(r.uncertainty > 0)) return r.value;
+        const unit = std.math.pow(f64, 10, @ceil(std.math.log10(r.uncertainty)));
+        return @round(r.value / unit) * unit;
     }
 
     fn wrongArgs(self: *Eval, name: []const u8, pos: usize) Error {

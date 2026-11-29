@@ -13,6 +13,7 @@
 //! There is no symbolic integration: that needs a computer algebra system.
 
 const std = @import("std");
+const bigreal = @import("bigreal.zig");
 const num = @import("num.zig");
 const eval = @import("eval.zig");
 const Node = eval.Node;
@@ -300,17 +301,84 @@ pub fn hasDiff(n: *const Node) bool {
 
 // ---- numbers ----------------------------------------------------------------------
 
+pub const Integral = struct {
+    value: f64,
+    /// An estimate of how far `value` may be off.
+    uncertainty: f64,
+};
+
 /// The definite integral of f(x) from lo to hi, by adaptive Gauss–Kronrod
-/// (7 and 15 points). Error when it does not settle (a pole inside).
-pub fn integrate(ev: *eval.Eval, f: *const Node, x: []const u8, lo: f64, hi: f64) Error!f64 {
-    if (lo == hi) return 0;
+/// (7 and 15 points) on many pieces, always refining the least certain one.
+/// Error when it does not settle (a pole inside).
+pub fn integrate(ev: *eval.Eval, f: *const Node, x: []const u8, lo: f64, hi: f64) Error!Integral {
+    if (lo == hi) return .{ .value = 0, .uncertainty = 0 };
     if (!std.math.isFinite(lo) or !std.math.isFinite(hi)) return error.Domain;
+    if (lo > hi) {
+        const back = try integrate(ev, f, x, hi, lo);
+        return .{ .value = -back.value, .uncertainty = back.uncertainty };
+    }
     // An integrand that grows like 1/x (or faster) toward an end has no finite integral.
     if (blowsUp(ev, f, x, lo, hi) or blowsUp(ev, f, x, hi, lo)) return error.Domain;
-    var budget: usize = 4000;
-    const total = try gk(ev, f, x, lo, hi, 1e-13, 0, &budget);
-    return total;
+
+    var cuts: [160]f64 = undefined;
+    var n_cuts: usize = 0;
+    const width = hi - lo;
+    // Even pieces, so that a narrow peak is not stepped over.
+    const even = 128;
+    for (0..even + 1) |i| {
+        cuts[n_cuts] = lo + width * (@as(f64, @floatFromInt(i)) / even);
+        n_cuts += 1;
+    }
+    cuts[even] = hi;
+    // Over a wide range, what happens near 0 is a sliver of it.
+    for ([_]f64{ -100, -10, -1, 0, 1, 10, 100 }) |at| if (at > lo and at < hi) {
+        cuts[n_cuts] = at;
+        n_cuts += 1;
+    };
+    std.mem.sort(f64, cuts[0..n_cuts], {}, std.sort.asc(f64));
+
+    var pieces: std.ArrayList(Piece) = .empty;
+    for (cuts[0 .. n_cuts - 1], cuts[1..n_cuts]) |a, b| {
+        if (a == b) continue;
+        try pieces.append(ev.a, measure(ev, f, x, a, b) orelse return error.Domain);
+    }
+    var splits: usize = 0;
+    while (true) : (splits += 1) {
+        var value: f64 = 0;
+        var uncertainty: f64 = 0;
+        var size: f64 = 0;
+        var worst: ?usize = null;
+        for (pieces.items, 0..) |piece, i| {
+            value += piece.value;
+            uncertainty += piece.uncertainty;
+            size += piece.size;
+            if (!piece.last and (worst == null or piece.uncertainty > pieces.items[worst.?].uncertainty)) worst = i;
+        }
+        // Measured against the size of what is added up, so that an integral
+        // that comes to 0 settles like any other.
+        const done = uncertainty <= 1e-13 * size or worst == null or splits == 3000;
+        if (done) {
+            if (!(uncertainty <= 1e-7 * size)) return error.Domain;
+            return .{ .value = if (@abs(value) <= @max(uncertainty, 1e-14 * size)) 0 else value, .uncertainty = uncertainty };
+        }
+        const piece = pieces.items[worst.?];
+        const middle = piece.a + (piece.b - piece.a) / 2;
+        const halves = if (middle > piece.a and middle < piece.b) .{
+            measure(ev, f, x, piece.a, middle),
+            measure(ev, f, x, middle, piece.b),
+        } else .{ @as(?Piece, null), @as(?Piece, null) };
+        // Too narrow to cut (or a point falls on the end it closes in on): as
+        // good as it gets.
+        if (halves[0] == null or halves[1] == null) {
+            pieces.items[worst.?].last = true;
+            continue;
+        }
+        pieces.items[worst.?] = halves[0].?;
+        try pieces.append(ev.a, halves[1].?);
+    }
 }
+
+const Piece = struct { a: f64, b: f64, value: f64, uncertainty: f64, size: f64, last: bool = false };
 
 /// Does f grow at least like 1/distance as x closes in on `end` (coming from `other`)?
 fn blowsUp(ev: *eval.Eval, f: *const Node, x: []const u8, end: f64, other: f64) bool {
@@ -326,81 +394,119 @@ const kronrod_x = [_]f64{ 0.991455371120812639, 0.949107912342758525, 0.86486442
 const kronrod_w = [_]f64{ 0.022935322010529225, 0.063092092629978553, 0.104790010322250184, 0.140653259715525919, 0.169004726639267903, 0.190350578064785410, 0.204432940075298892, 0.209482141084727828 };
 const gauss_w = [_]f64{ 0.129484966168869693, 0.279705391489276668, 0.381830050505118945, 0.417959183673469388 };
 
-fn gk(ev: *eval.Eval, f: *const Node, x: []const u8, a: f64, b: f64, tol: f64, depth: usize, budget: *usize) Error!f64 {
-    if (budget.* == 0) return error.Domain;
-    budget.* -= 1;
+/// The two rules on one piece; null where f has no value.
+fn measure(ev: *eval.Eval, f: *const Node, x: []const u8, a: f64, b: f64) ?Piece {
     const c = (a + b) / 2;
     const h = (b - a) / 2;
     var k: f64 = 0;
     var g: f64 = 0;
+    var size: f64 = 0;
     for (kronrod_x, 0..) |xi, i| {
         const f1 = ev.float(f, x, c + h * xi);
-        if (!std.math.isFinite(f1)) return error.Domain;
+        if (!std.math.isFinite(f1)) return null;
         if (i == kronrod_x.len - 1) {
             // The middle point is shared by both rules.
             k += kronrod_w[i] * f1;
             g += gauss_w[3] * f1;
+            size += kronrod_w[i] * @abs(f1);
             continue;
         }
         const f2 = ev.float(f, x, c - h * xi);
-        if (!std.math.isFinite(f2)) return error.Domain;
+        if (!std.math.isFinite(f2)) return null;
         k += kronrod_w[i] * (f1 + f2);
+        size += kronrod_w[i] * (@abs(f1) + @abs(f2));
         // The 7-point Gauss rule uses every other Kronrod point.
         if (i % 2 == 1) g += gauss_w[i / 2] * (f1 + f2);
     }
-    k *= h;
-    g *= h;
-    const err = @abs(k - g);
-    if (err <= @max(tol * @abs(k), 1e-15) or depth > 40) return k;
-    return (try gk(ev, f, x, a, c, tol, depth + 1, budget)) + (try gk(ev, f, x, c, b, tol, depth + 1, budget));
+    return .{ .a = a, .b = b, .value = k * h, .uncertainty = @abs((k - g) * h), .size = size * h };
 }
 
 /// The limit of f(x) as x goes to `at` (from both sides; `at` may be ±∞).
+/// Domain when no limit is found.
 pub fn limit(ev: *eval.Eval, f: *const Node, x: []const u8, at: f64) Error!f64 {
-    if (std.math.isInf(at)) return approach(ev, f, x, 0, if (at > 0) 1 else -1, true);
-    // Defined there: that is the limit (for the functions here).
+    if (std.math.isInf(at)) return switch (approach(ev, f, x, 0, if (at > 0) 1 else -1, true)) {
+        .value => |v| v,
+        else => error.Domain,
+    };
+    // Being defined there does not make that the limit: floor and sign jump.
     const direct = ev.float(f, x, at);
-    if (std.math.isFinite(direct)) return direct;
-    // A side outside the function's domain (ln x for x < 0) leaves the other.
-    const left_try = approach(ev, f, x, at, -1, false);
-    const right_try = approach(ev, f, x, at, 1, false);
-    if (left_try) |_| {} else |_| return right_try;
-    if (right_try) |_| {} else |_| return left_try;
-    const left = left_try catch unreachable;
-    const right = right_try catch unreachable;
-    if (@abs(left - right) > 1e-6 * @max(1, @abs(left))) return error.Domain;
+    var found: [2]?f64 = .{ null, null };
+    for ([_]f64{ -1, 1 }, 0..) |dir, i| switch (approach(ev, f, x, at, dir, false)) {
+        .value => |v| found[i] = v,
+        // A side outside the function's domain (ln x for x < 0) leaves the other.
+        .outside => {},
+        // Too slow to settle (a cube root at 0), but heading for the value there.
+        .unsettled => found[i] = if (std.math.isFinite(direct) and closesIn(ev, f, x, at, dir, direct)) direct else return error.Domain,
+    };
+    const left = found[0] orelse return found[1] orelse if (std.math.isFinite(direct)) direct else error.Domain;
+    const right = found[1] orelse return left;
+    if (left == right) return left;
+    if (!std.math.isFinite(left) or !std.math.isFinite(right)) return error.Domain;
+    if (@abs(left - right) > 1e-5 * @max(1, @abs(left))) return error.Domain;
     return (left + right) / 2;
 }
 
+/// Whether f gets steadily nearer `target` as x closes in on `at`.
+fn closesIn(ev: *eval.Eval, f: *const Node, x: []const u8, at: f64, dir: f64, target: f64) bool {
+    var last: f64 = std.math.inf(f64);
+    for ([_]f64{ 1e-3, 1e-6, 1e-9, 1e-12 }) |h| {
+        const off = @abs(ev.float(f, x, at + dir * h * @max(1, @abs(at))) - target);
+        if (!(off < last or off == 0)) return false;
+        last = off;
+    }
+    return last <= 1e-2 * @max(1, @abs(target));
+}
+
+/// f at a point, in high precision where it can be: near a limit, ordinary
+/// numbers lose everything to cancellation ((1 − cos x⁴)/x⁸ comes out 0).
+fn precise(ev: *eval.Eval, f: *const Node, x: []const u8, point: f64) f64 {
+    const real = bigreal.fromF64(ev.a, point) catch return ev.float(f, x, point);
+    const bind: eval.Binding = .{ .name = x, .value = .{ .big = real } };
+    const v = ev.eval(f, &bind) catch return ev.float(f, x, point);
+    return v.toFloat();
+}
+
+const Side = union(enum) { value: f64, outside, unsettled };
+
 /// f at points closing in on `at` from one side (at + dir·h, or dir/h for
-/// infinity, h = 10⁻²… 10⁻⁹), extrapolated as h → 0; the estimate that
-/// changes least is kept (before rounding spoils the smallest steps).
-fn approach(ev: *eval.Eval, f: *const Node, x: []const u8, at: f64, dir: f64, infinite: bool) Error!f64 {
+/// infinity, h = 10⁻²… 10⁻⁹), extrapolated as h → 0. A value is given only
+/// when the estimates agree with each other.
+fn approach(ev: *eval.Eval, f: *const Node, x: []const u8, at: f64, dir: f64, infinite: bool) Side {
     var values: [8]f64 = undefined;
     var h: f64 = 1e-2;
+    var defined: usize = 0;
     for (&values) |*v| {
         const point = if (infinite) dir / h else at + dir * h * @max(1, @abs(at));
-        v.* = ev.float(f, x, point);
-        if (!std.math.isFinite(v.*)) return error.Domain;
+        v.* = precise(ev, f, x, point);
+        if (std.math.isFinite(v.*)) defined += 1;
         h /= 10;
     }
-    // Growing without bound: the limit is infinite.
-    if (@abs(values[7]) > 1e6 and @abs(values[7]) > 5 * @abs(values[6]) and @abs(values[6]) > 5 * @abs(values[5]))
-        return if (values[7] > 0) std.math.inf(f64) else -std.math.inf(f64);
-    // Richardson: the error shrinks tenfold per step, so v + (v − prev)/9.
-    var best: f64 = values[values.len - 1];
-    var best_change: f64 = std.math.inf(f64);
-    var prev_est: f64 = std.math.nan(f64);
-    for (values[1..], 1..) |v, i| {
-        const est = v + (v - values[i - 1]) / 9;
-        const change = @abs(est - prev_est);
-        if (change < best_change) {
-            best_change = change;
-            best = est;
-        }
-        prev_est = est;
+    if (defined == 0) return .outside;
+    if (defined < values.len) return .unsettled;
+    // Growing without bound: always the same way, and not slowing down.
+    const up = values[7] > values[6];
+    var growing = true;
+    for (1..values.len) |i| {
+        const step = values[i] - values[i - 1];
+        if (step == 0 or (step > 0) != up) growing = false;
+        if (i >= 5 and !(@abs(step) >= 0.9 * @abs(values[i - 1] - values[i - 2]))) growing = false;
     }
-    return best;
+    if (growing and @abs(values[7] - values[6]) > 1e-3 and (values[7] > 0) == up)
+        return .{ .value = if (up) std.math.inf(f64) else -std.math.inf(f64) };
+    // Richardson: the error shrinks tenfold per step, so v + (v − prev)/9.
+    var estimates: [7]f64 = undefined;
+    for (values[1..], 0..) |v, i| estimates[i] = v + (v - values[i]) / 9;
+    // The first place where three agree, then on while they agree ever better.
+    // Beyond that, rounding may take over.
+    var i: usize = 2;
+    while (i < estimates.len) : (i += 1) {
+        const tolerance = 1e-6 * @max(1, @abs(estimates[i]));
+        if (@abs(estimates[i] - estimates[i - 1]) > tolerance or @abs(estimates[i - 1] - estimates[i - 2]) > 10 * tolerance) continue;
+        var best = i;
+        while (best + 1 < estimates.len and @abs(estimates[best + 1] - estimates[best]) <= @abs(estimates[best] - estimates[best - 1])) best += 1;
+        return .{ .value = estimates[best] };
+    }
+    return .unsettled;
 }
 
 // ---- tests ------------------------------------------------------------------------
@@ -458,7 +564,7 @@ test "integrals, limits, sums" {
     try std.testing.expectEqualStrings("0", try f.out("limit(x ln(x), x, 0)", .radians));
     try std.testing.expectEqualStrings("0", try f.out("limit(1/x, x, inf)", .radians));
     try std.testing.expectError(error.Domain, f.out("integral(1/x, x, 0, 1)", .radians));
-    try std.testing.expectEqualStrings("1.99999997", try f.out("integral(1/sqrt(x), x, 0, 1)", .radians));
+    try std.testing.expectEqualStrings("2", try f.out("integral(1/sqrt(x), x, 0, 1)", .radians));
     try std.testing.expectEqualStrings("x can be any number (both sides are always equal)", try f.out("x^2 = x^2", .radians));
     try std.testing.expectEqualStrings("385", try f.out("sum(k², k, 1, 10)", .radians));
     try std.testing.expectEqualStrings("120", try f.out("prod(k, k, 1, 5)", .radians));
@@ -493,4 +599,48 @@ test "the guide's examples" {
     try std.testing.expectEqualStrings("3x² + 2", try f.out("diff(x³ + 2x, x)", .radians));
     try std.testing.expectEqualStrings("2x + 2", try f.out("2(x + 1)", .radians));
     try std.testing.expectEqualStrings("x³", try f.out("x²·x", .radians));
+}
+
+test "integrals that diverge, hide a peak or come to 0" {
+    var f = Fix.init();
+    defer f.deinit();
+    for ([_][]const u8{ "integral(1/x, x, -1, 2)", "integral(1/x^3, x, -1, 2)", "integral(1/x^2, x, -1, 1)", "integral(1/(x - 0.3333), x, 0, 1)", "integral(tan(x), x, 0, 3)" }) |text| {
+        errdefer std.debug.print("for {s}\n", .{text});
+        try std.testing.expectError(error.Domain, f.out(text, .radians));
+    }
+    try std.testing.expectEqualStrings("0.88622693", try f.out("integral(exp(-x^2), x, 0, 100000)", .radians));
+    try std.testing.expectEqualStrings("0.17724539", try f.out("integral(exp(-(x-37.7)^2*100), x, 0, 100)", .radians));
+    try std.testing.expectEqualStrings("0", try f.out("integral(sin(x), x, 0, 1000*pi)", .radians));
+    try std.testing.expectEqualStrings("-9", try f.out("integral(x^2, x, 3, 0)", .radians));
+    try std.testing.expectEqualStrings("-1", try f.out("integral(ln(x), x, 0, 1)", .radians));
+}
+
+test "limits that do not exist, and ones rounding used to spoil" {
+    var f = Fix.init();
+    defer f.deinit();
+    for ([_][]const u8{ "limit(sin(x), x, inf)", "limit(cos(x), x, inf)", "limit(floor(x), x, 1)", "limit(sign(x), x, 0)", "limit(1/x, x, 0)", "limit(sin(1/x), x, 0)" }) |text| {
+        errdefer std.debug.print("for {s}\n", .{text});
+        try std.testing.expectError(error.Domain, f.out(text, .radians));
+    }
+    const cases = [_][2][]const u8{
+        .{ "limit((1-cos(x^4))/x^8, x, 0)", "0.5" },
+        .{ "limit(sin(x^7)/x^7, x, 0)", "1" },
+        .{ "limit(tan(x)/x, x, 0)", "1" },
+        .{ "limit(floor(x), x, 1.5)", "1" },
+        .{ "limit(cbrt(x), x, 0)", "0" },
+        .{ "limit(sqrt(x), x, 4)", "2" },
+        .{ "limit(x sin(1/x), x, 0)", "0" },
+        .{ "limit((x^2 - 1)/(x - 1), x, 1)", "2" },
+        .{ "limit((2x + 1)/(x + 3), x, inf)", "2" },
+        .{ "limit(atan(x), x, -inf)", "-1.57079633" },
+    };
+    for (cases) |c| {
+        errdefer std.debug.print("for {s}\n", .{c[0]});
+        try std.testing.expectEqualStrings(c[1], try f.out(c[0], .radians));
+    }
+    for ([_][]const u8{ "limit(ln(x), x, inf)", "limit(sqrt(x), x, inf)", "limit(1/x^2, x, 0)" }) |text| {
+        errdefer std.debug.print("for {s}\n", .{text});
+        try std.testing.expectError(error.PlusInfinity, f.out(text, .radians));
+    }
+    try std.testing.expectError(error.MinusInfinity, f.out("limit(ln(x), x, 0)", .radians));
 }
