@@ -169,6 +169,8 @@ pub const Pty = struct {
         }
     }
 
+    const most_waiting = 4 << 20;
+
     /// Sends bytes to the child, queueing what it will not take yet.
     pub fn send(self: *Pty, bytes: []const u8) void {
         if (bytes.len == 0) return;
@@ -185,6 +187,9 @@ pub const Pty = struct {
             }
         }
         if (rest.len == 0) return;
+        // A program that asks questions and never reads the answers would
+        // otherwise have them kept without end.
+        if (self.outbox.items.len + rest.len > most_waiting) return;
         self.outbox.appendSlice(self.allocator, rest) catch return;
         if (self.out_watch == 0) self.out_watch = glib.timeoutAdd(10, flushTick, self);
     }
@@ -198,6 +203,8 @@ pub const Pty = struct {
                 continue;
             }
             if (n < 0 and __errno_location().* == EINTR) continue;
+            // Anything but "not just now" will not get better.
+            if (n < 0 and __errno_location().* != EAGAIN) self.outbox.clearRetainingCapacity();
             break;
         }
         if (self.outbox.items.len == 0) {

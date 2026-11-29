@@ -31,6 +31,20 @@ pub const Session = struct {
     }
 };
 
+/// `text` as one field of the file, or nothing: a folder name with a line
+/// break in it would otherwise add tabs of its own choosing, with their
+/// commands, at the next start.
+pub fn field(text: []const u8) []const u8 {
+    for (text) |c| if (c < 0x20 or c == 0x7f) return "";
+    return text;
+}
+
+test "no field can add a line" {
+    try std.testing.expectEqualStrings("/home/a b", field("/home/a b"));
+    try std.testing.expectEqualStrings("", field("/x\nT\tRoot\t"));
+    try std.testing.expectEqualStrings("", field("a\tb"));
+}
+
 fn fields(line: []const u8, comptime n: usize) ?[n][]const u8 {
     var out: [n][]const u8 = undefined;
     var it = std.mem.splitScalar(u8, line, '\t');

@@ -17,6 +17,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: notification icons given as file addresses were often not found.
 
 **Terminal**
+- **Fixed**: pasting one line ending in a line break now asks first, the question shows the text, and a second paste cannot replace it.
+- **Fixed**: `dkde-term -e` with a missing program stayed running unseen; closed panes left zombie processes; a folder name could add tabs to the saved session.
+- **Fixed** (X11, dkde-wm): several smaller crashes and glitches, including keyboard layouts with brackets such as `us(intl)`.
 - **Fixed**: in zsh, going into a folder with a crafted name could change the clipboard or send other commands to the terminal, and folders with "#" or "?" in their names broke New Tab.
 - **Fixed**: in zsh, your own settings were not loaded if your .zshenv moved them (ZDOTDIR).
 - **Fixed**: in bash, the "command finished" notification never appeared.

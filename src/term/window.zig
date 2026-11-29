@@ -185,6 +185,8 @@ pub const TermWindow = struct {
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application, config: *common.Config, command: ?[]const []const u8) !*TermWindow {
         const self = try createEmpty(allocator, app, config);
+        // A window never shown would keep the program running with nothing to see.
+        errdefer self.window.as(gtk.Window).destroy();
         try self.newTab(null, command, null);
         self.applyProfileWindow();
         self.updateTransparency();
@@ -1683,7 +1685,7 @@ pub const TermWindow = struct {
         defer out.deinit();
         if (self.config.getBool("terminal", "restore-session", true)) {
             for (self.tabs.items) |tab| {
-                out.writer.print("T\t{s}\t{s}\n", .{ tab.profileName(), tab.custom_title orelse "" }) catch return;
+                out.writer.print("T\t{s}\t{s}\n", .{ session.field(tab.profileName()), session.field(tab.custom_title orelse "") }) catch return;
                 self.writeTree(&out.writer, tab, tab.root.as(gtk.Widget).getFirstChild() orelse continue) catch return;
             }
         }
@@ -1707,7 +1709,7 @@ pub const TermWindow = struct {
         for (tab.panes.items) |p| if (p.frame.as(gtk.Widget) == node) {
             const dir = p.view.workingDirectory(self.allocator);
             defer if (dir) |d| self.allocator.free(d);
-            try w.print("V\t{s}\t{s}\n", .{ p.view.profile.name, dir orelse "" });
+            try w.print("V\t{s}\t{s}\n", .{ session.field(p.view.profile.name), session.field(dir orelse "") });
             return;
         };
         return error.Broken;

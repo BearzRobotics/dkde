@@ -182,6 +182,35 @@ test "which links open at once" {
     for ([_][]const u8{ "file:///etc/passwd", "ssh://host", "x-handler:run", "javascript:1" }) |u| try std.testing.expect(!ordinaryScheme(u));
 }
 
+/// The start of a text about to be pasted, fit to be shown: control
+/// characters as dots, cut between characters.
+fn preview(buf: []u8, text: []const u8) []const u8 {
+    if (!std.unicode.utf8ValidateSlice(text)) return "(not readable text)";
+    var n: usize = 0;
+    var it = (std.unicode.Utf8View.initUnchecked(text)).iterator();
+    while (it.nextCodepointSlice()) |ch| {
+        if (n + ch.len + 3 > buf.len) {
+            @memcpy(buf[n..][0..3], "\u{2026}");
+            return buf[0 .. n + 3];
+        }
+        const control = ch.len == 1 and (ch[0] < 0x20 or ch[0] == 0x7f) and ch[0] != '\n';
+        if (control or (ch.len == 2 and ch[0] == 0xc2 and ch[1] <= 0x9f)) {
+            buf[n] = '.';
+            n += 1;
+            continue;
+        }
+        @memcpy(buf[n..][0..ch.len], ch);
+        n += ch.len;
+    }
+    return buf[0..n];
+}
+
+test "what a paste is about to bring, shown safely" {
+    var buf: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("a.b\nc", preview(&buf, "a\x1bb\nc"));
+    try std.testing.expectEqualStrings("0123456789abc\u{2026}", preview(&buf, "0123456789abcdefghij"));
+}
+
 /// The most a program may put on the clipboard.
 const clipboard_limit = 100 * 1000;
 
@@ -416,7 +445,12 @@ pub const TerminalView = struct {
         self.bell_source = 0;
         self.silence_source = 0;
         if (self.read_source != 0) _ = glib.Source.remove(self.read_source);
-        if (self.child_watch != 0) _ = glib.Source.remove(self.child_watch);
+        if (self.child_watch != 0) {
+            _ = glib.Source.remove(self.child_watch);
+            // The shell still has to be collected when it ends, or it stays on
+            // as a zombie.
+            _ = glib.childWatchAdd(self.pty.pid, onAbandonedChild, null);
+        }
         if (self.refresh_source != 0) _ = glib.Source.remove(self.refresh_source);
         if (self.blink_source != 0) _ = glib.Source.remove(self.blink_source);
         self.read_source = 0;
@@ -770,6 +804,10 @@ pub const TerminalView = struct {
         }
         self.scheduleRefresh();
         return 1;
+    }
+
+    fn onAbandonedChild(pid: glib.Pid, _: c_int, _: ?*anyopaque) callconv(.c) void {
+        glib.spawnClosePid(pid);
     }
 
     fn onChildExit(_: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) void {
@@ -1409,10 +1447,13 @@ pub const TerminalView = struct {
         if (self.read_only) return;
         const bracketed = self.term.modes.get(.bracketed_paste);
         if (self.paste_warning) if (safety.risk(text, bracketed)) |why| {
-            if (self.pending_paste) |old| self.allocator.free(old);
+            // One question at a time: a second text must not take the place
+            // of the one the answer is about.
+            if (self.pending_paste != null) return;
             self.pending_paste = self.allocator.dupe(u8, text) catch return;
-            var buf: [300]u8 = undefined;
-            const detail = std.fmt.bufPrintSentinel(&buf, "{s} Paste it anyway?", .{why}, 0) catch "";
+            var shown_buf: [240]u8 = undefined;
+            var buf: [600]u8 = undefined;
+            const detail = std.fmt.bufPrintSentinel(&buf, "{s} Paste it anyway?\n\n{s}", .{ why, preview(&shown_buf, text) }, 0) catch "";
             _ = self.area.as(gobject.Object).ref();
             common.dialogs.choose(self.rootWindow(), common.tr("This paste may run commands"), detail, &.{ "Cancel", "Paste" }, 0, TerminalView, onPasteAnswer, self);
             return;

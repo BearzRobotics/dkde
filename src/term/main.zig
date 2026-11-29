@@ -12,6 +12,8 @@ const TermWindow = @import("window.zig").TermWindow;
 const dropdown = @import("dropdown.zig");
 
 const App = struct {
+    /// No window could be made: the program ends saying so.
+    failed: bool = false,
     allocator: std.mem.Allocator,
     config: common.Config,
     appearance: ?*common.style.Appearance = null,
@@ -32,6 +34,7 @@ const App = struct {
             break :blk w;
         } else TermWindow.create(self.allocator, app, &self.config, self.command)) catch |err| {
             std.log.err("cannot create the window: {s}", .{@errorName(err)});
+            self.failed = true;
             return;
         };
         if (self.dropdown) {
@@ -98,6 +101,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };
     const status = gio.Application.run(gtk_app.as(gio.Application), 1, @ptrCast(&argv));
     if (status != 0) std.process.exit(@intCast(status));
+    if (app.failed) std.process.exit(1);
 }
 
 test {

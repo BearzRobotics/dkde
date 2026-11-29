@@ -13,10 +13,18 @@ pub fn risk(text: []const u8, bracketed: bool) ?[]const u8 {
         if (c < 0x20 and c != '\n' and c != '\r' and c != '\t') return "The text holds control characters, which can act like keys.";
         if (c == 0x7f) return "The text holds control characters, which can act like keys.";
     }
+    // The second set of control codes, which UTF-8 writes as two bytes.
+    var i: usize = 0;
+    while (i + 1 < text.len) : (i += 1) {
+        if (text[i] == 0xc2 and text[i + 1] >= 0x80 and text[i + 1] <= 0x9f) return "The text holds control characters, which can act like keys.";
+    }
     if (bracketed) return null;
     const body = std.mem.trimEnd(u8, text, "\r\n");
     if (std.mem.indexOfAny(u8, body, "\r\n") != null) return "The text has several lines, and each runs as a command at once.";
-    if (hasSudo(text) and std.mem.indexOfAny(u8, text, "\r\n") != null) return "The text runs a command with sudo as soon as it is pasted.";
+    if (std.mem.indexOfAny(u8, text, "\r\n") != null) return if (hasSudo(text))
+        "The text runs a command with sudo as soon as it is pasted."
+    else
+        "The text ends with a line break, so it runs as soon as it is pasted.";
     return null;
 }
 
@@ -41,11 +49,15 @@ pub fn shellQuote(gpa: std.mem.Allocator, out: *std.ArrayList(u8), text: []const
 
 test "risky pastes" {
     try std.testing.expect(risk("ls -la", false) == null);
-    try std.testing.expect(risk("ls -la\n", false) == null);
+    // One line and its line break runs at once: the classic paste attack.
+    try std.testing.expect(risk("ls -la\n", false) != null);
+    try std.testing.expect(risk("ls -la\n", true) == null);
+    try std.testing.expect(risk("a\u{9b}b", true) != null);
+    try std.testing.expect(risk("café", false) == null);
     try std.testing.expect(risk("make\nmake install\n", false) != null);
     try std.testing.expect(risk("make\nmake install\n", true) == null);
     try std.testing.expect(risk("sudo rm -rf /tmp/x\n", false) != null);
-    try std.testing.expect(risk("echo pseudo\n", false) == null);
+    try std.testing.expect(risk("echo pseudo", false) == null);
     try std.testing.expect(risk("a\x1b[201~b", true) != null);
 }
 

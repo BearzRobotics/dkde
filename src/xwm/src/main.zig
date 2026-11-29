@@ -611,7 +611,9 @@ fn arrange() void {
                 n += 1;
             }
         }
-        layout.tile(m.work, n, cfg.options, cells[start..][0..@max(n, 1)]);
+        // Nothing to tile here, which also covers every cell being in use.
+        if (n == 0) continue;
+        layout.tile(m.work, n, cfg.options, cells[start..][0..n]);
         placed += n;
     }
     const n = placed;
@@ -1156,6 +1158,9 @@ fn manage(win: c.xcb_window_t) void {
 
 fn unmanage(cl: *Client) void {
     if (drag) |d| if (d.client == cl) {
+        // The pointer is let go and the outline taken down with the window.
+        _ = c.xcb_ungrab_pointer(conn, c.XCB_CURRENT_TIME);
+        hideSnapPreview();
         drag = null;
     };
     for (clients.items, 0..) |x, i| if (x == cl) {
@@ -1207,7 +1212,14 @@ fn switchWorkspace(n: usize) void {
 }
 
 fn moveToWorkspace(cl: *Client, n: usize) void {
-    if (n >= ws_count or cl.kind != .normal) return;
+    if (cl.kind != .normal) return;
+    // "All desktops".
+    if (n == 0xFFFFFFFF) {
+        cl.sticky = true;
+        return arrange();
+    }
+    if (n >= ws_count) return;
+    cl.sticky = false;
     cl.ws = @intCast(n);
     arrange();
     if (focused == cl and !visible(cl)) focusTop();
@@ -1549,6 +1561,8 @@ fn grabBindings() void {
             _ = c.xcb_grab_key(conn, 1, root, x11Mods(b.mods) | extra, b.keycode, c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC);
         }
     }
+    // From a clean slate: gestures may have been switched off since.
+    _ = c.xcb_ungrab_button(conn, c.XCB_BUTTON_INDEX_ANY, root, c.XCB_MOD_MASK_ANY);
     if (cfg.effects.gestures) {
         for (lock_variants) |extra| {
             _ = c.xcb_grab_button(conn, 0, root, @intCast(c.XCB_EVENT_MASK_BUTTON_PRESS | c.XCB_EVENT_MASK_BUTTON_RELEASE), c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC, c.XCB_NONE, c.XCB_NONE, 3, @as(u16, c.XCB_MOD_MASK_4) | extra);
@@ -2100,6 +2114,20 @@ fn applyStateAction(flag: *bool, action: u32) void {
     };
 }
 
+/// Whether a mouse button is down. A drag asked for with none down would hold
+/// the pointer until the next click.
+fn buttonHeld() bool {
+    const reply = c.xcb_query_pointer_reply(conn, c.xcb_query_pointer(conn, root), null) orelse return false;
+    defer std.c.free(reply);
+    return reply.*.mask & (c.XCB_BUTTON_MASK_1 | c.XCB_BUTTON_MASK_2 | c.XCB_BUTTON_MASK_3) != 0;
+}
+
+/// Takes the pointer for a drag or a gesture. The answer is not waited for.
+fn grabPointer() void {
+    const cookie = c.xcb_grab_pointer(conn, 0, root, c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_POINTER_MOTION, c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC, c.XCB_NONE, c.XCB_NONE, c.XCB_CURRENT_TIME);
+    c.xcb_discard_reply(conn, cookie.sequence);
+}
+
 fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
     const d = ev.data.data32;
     if (ev.window == root) {
@@ -2122,13 +2150,13 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
         const y = coordinate(d[1]);
         if (dir == 11) {
             finishDrag();
-        } else if (dir == 8 or dir <= 7) {
+        } else if ((dir == 8 or dir <= 7) and buttonHeld()) {
             // 0..7: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.
             const sxs = [_]i32{ -1, 0, 1, 1, 1, 0, -1, -1 };
             const sys = [_]i32{ -1, -1, -1, 0, 1, 1, 1, 0 };
             if (dir == 8) startDrag(cl, x, y, false, 1, 1) else startDrag(cl, x, y, true, sxs[dir], sys[dir]);
             // The program let go of its pointer grab before asking; the window manager holds the pointer for the drag.
-            _ = c.xcb_grab_pointer(conn, 0, root, c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_POINTER_MOTION, c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC, c.XCB_NONE, c.XCB_NONE, c.XCB_CURRENT_TIME);
+            grabPointer();
             _ = c.xcb_flush(conn);
         }
     } else if (ev.type == atom(.WM_CHANGE_STATE)) {
@@ -2188,7 +2216,7 @@ fn onButtonPress(ev: *const c.xcb_button_press_event_t) void {
         gesture_on = true;
         gesture_pts.clearRetainingCapacity();
         gesture_pts.append(gpa, .{ @floatFromInt(ev.root_x), @floatFromInt(ev.root_y) }) catch {};
-        _ = c.xcb_grab_pointer(conn, 0, root, c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_POINTER_MOTION, c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC, c.XCB_NONE, c.XCB_NONE, c.XCB_CURRENT_TIME);
+        grabPointer();
         _ = c.xcb_flush(conn);
         return;
     }
@@ -2219,6 +2247,11 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         }
     }
     switch (ev.response_type & 0x7f) {
+        // A request the server refused.
+        0 => {
+            const e: *const c.xcb_generic_error_t = @ptrCast(ev);
+            debugLog("X error {d} from request {d}.{d}, resource 0x{x}", .{ e.error_code, e.major_code, e.minor_code, e.resource_id });
+        },
         c.XCB_MAP_REQUEST => onMapRequest(@ptrCast(ev)),
         c.XCB_CONFIGURE_REQUEST => onConfigureRequest(@ptrCast(ev)),
         c.XCB_UNMAP_NOTIFY => onUnmap(@ptrCast(ev)),
@@ -2328,9 +2361,10 @@ fn applyInput() void {
         } else {
             var cmd: std.ArrayList(u8) = .empty;
             defer cmd.deinit(gpa);
-            cmd.print(gpa, "setxkbmap {s}", .{kb_layout}) catch return;
-            if (in.variant) |v| if (plainWord(v)) cmd.print(gpa, " -variant {s}", .{v}) catch return;
-            if (in.options) |o| if (plainWord(o)) cmd.print(gpa, " -option '' -option {s}", .{o}) catch return;
+            // Quoted: "us(intl)" has brackets, and plainWord lets no quote in.
+            cmd.print(gpa, "setxkbmap '{s}'", .{kb_layout}) catch return;
+            if (in.variant) |v| if (plainWord(v)) cmd.print(gpa, " -variant '{s}'", .{v}) catch return;
+            if (in.options) |o| if (plainWord(o)) cmd.print(gpa, " -option '' -option '{s}'", .{o}) catch return;
             runCommand(cmd.items);
         }
     }
