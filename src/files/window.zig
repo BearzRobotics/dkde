@@ -296,6 +296,7 @@ pub const FilesWindow = struct {
         if (archive_to_open) |a| self.openArchive(a, .here);
         _ = gtk.Widget.signals.destroy.connect(self.window, *FilesWindow, &onWindowDestroy, self, .{});
         _ = gtk.Window.signals.close_request.connect(self.window.as(gtk.Window), *FilesWindow, &onCloseRequest, self, .{});
+        _ = gobject.Object.signals.notify.connect(self.window, *FilesWindow, &onFocusWidgetChanged, self, .{ .detail = "focus-widget" });
         return self;
     }
 
@@ -3818,10 +3819,12 @@ pub const FilesWindow = struct {
         const obj: *gobject.Object = @ptrCast(widget);
         const self: *FilesWindow = @ptrCast(@alignCast(obj.getData("dkde-files-window") orelse return 0));
 
+        // The terminal panel gets every key: Ctrl+C interrupts there, Delete and BackSpace edit the line.
+        if (self.terminalFocused()) return 0;
         // Typing in an entry must keep its own editing keys.
-        if (isEditing(self) and !std.mem.startsWith(u8, shortcut.trigger, "<Control>")) return 0;
+        if (self.isEditing() and !std.mem.startsWith(u8, shortcut.trigger, "<Control>")) return 0;
         // ...including copy, cut and paste of text.
-        if (isEditing(self) and (std.mem.eql(u8, shortcut.action, "copy") or
+        if (self.isEditing() and (std.mem.eql(u8, shortcut.action, "copy") or
             std.mem.eql(u8, shortcut.action, "cut") or std.mem.eql(u8, shortcut.action, "paste"))) return 0;
 
         const eql = std.mem.eql;
@@ -3832,6 +3835,39 @@ pub const FilesWindow = struct {
             self.showContextMenu(self.view_stack.as(gtk.Widget), 24, 24, self.selection.as(gtk.SelectionModel).getSelection().getSize() > 0);
         } else self.perform(shortcut.action, null);
         return 1;
+    }
+
+    /// Does the keyboard focus sit in the terminal panel?
+    fn terminalFocused(self: *FilesWindow) bool {
+        var w: ?*gtk.Widget = self.window.as(gtk.Window).getFocus();
+        const panel = self.term_panel.widget();
+        while (w) |x| : (w = x.getParent()) {
+            if (x == panel) return true;
+        }
+        return false;
+    }
+
+    /// Menu actions whose keys act on files: a text field uses the same keys, and so does the terminal.
+    const file_keys = [_][:0]const u8{ "cut", "copy", "paste", "rename", "trash", "delete-permanent" };
+    /// And the others the terminal uses for itself (Ctrl+H, Ctrl+D, Ctrl+L, Ctrl+W, Ctrl+Q, Ctrl+T...).
+    const terminal_keys = [_][:0]const u8{ "new-tab", "new-folder", "close-tab", "close", "search-subfolders", "focus-path", "bookmark", "properties", "back", "forward", "up", "toggle-hidden" };
+
+    /// A menu item's shortcut takes its key before the focused widget sees it, whatever the capture
+    /// handler above leaves alone. So the actions are off while their keys belong to someone else.
+    fn onFocusWidgetChanged(_: *gtk.ApplicationWindow, _: *gobject.ParamSpec, self: *FilesWindow) callconv(.c) void {
+        if (self.closing) return;
+        const terminal = self.terminalFocused();
+        self.enableActions(&file_keys, !terminal and !self.isEditing());
+        self.enableActions(&terminal_keys, !terminal);
+    }
+
+    fn enableActions(self: *FilesWindow, names: []const [:0]const u8, enabled: bool) void {
+        const map = self.window.as(gio.ActionMap);
+        for (names) |name| {
+            const found = map.lookupAction(name) orelse continue;
+            const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
+            simple.setEnabled(@intFromBool(enabled));
+        }
     }
 
     fn isEditing(self: *FilesWindow) bool {
