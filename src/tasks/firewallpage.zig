@@ -326,6 +326,9 @@ pub const Page = struct {
         const verbose = out[0..sep];
         const numbered = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
         self.removing = false;
+        // The list goes before what its rows are drawn from does.
+        self.ufw = .{};
+        self.list.update(0);
         _ = self.data.reset(.retain_capacity);
         self.ufw = firewall.parseUfw(self.data.allocator(), numbered, verbose) catch {
             self.status.setText(t("ufw gave output this page cannot read."));
@@ -377,8 +380,14 @@ pub const Page = struct {
         self.running = true;
         const previous: ?[]u8 = if (self.zone.name.len > 0) self.gpa.dupe(u8, self.zone.name) catch null else null;
         defer if (previous) |pz| self.gpa.free(pz);
+        self.zone = .{};
+        self.zones = &.{};
+        self.list.update(0);
         _ = self.data.reset(.retain_capacity);
-        self.zones = firewall.parseZones(self.data.allocator(), out) catch return;
+        self.zones = firewall.parseZones(self.data.allocator(), out) catch {
+            self.status.setText(t("firewalld gave output this page cannot read."));
+            return;
+        };
         if (self.zones.len == 0) return;
         // The zone list in the picker; the default zone (or the one shown before) is selected.
         var names: std.ArrayList(?[*:0]const u8) = .empty;
@@ -447,11 +456,12 @@ pub const Page = struct {
         const data = out[0..sep];
         const raw = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
         self.removing = false;
+        self.rows = &.{};
+        self.list.update(0);
         _ = self.data.reset(.retain_capacity);
         const a = self.data.allocator();
         self.rows = (if (self.backend == .nft) nft.parse(a, data) else iptables.parse(a, data)) catch {
             self.status.setText(t("The firewall's output could not be read."));
-            self.rows = &.{};
             return;
         };
         var chains: usize = 0;

@@ -631,7 +631,9 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
         if (job.capture and job.out_fd >= 0) {
             const a = std.heap.c_allocator;
             const size = lseek(job.out_fd, 0, 2);
-            const out = a.alloc(u8, @intCast(std.math.clamp(size, 0, 1024 * 1024))) catch return finish(job, .ok, "");
+            // A firewall with long ban lists prints megabytes; cut short, its
+            // JSON cannot be read.
+            const out = a.alloc(u8, @intCast(std.math.clamp(size, 0, 32 << 20))) catch return finish(job, .failed, "out of memory");
             defer a.free(out);
             return finish(job, .ok, readTail(job.out_fd, out));
         }

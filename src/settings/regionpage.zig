@@ -41,6 +41,9 @@ pub const RegionPage = struct {
     status: *gtk.Label,
     /// The drop-downs, in `fields` order.
     dropdowns: [fields.len]*gtk.DropDown = undefined,
+    /// A saved value that is not among the installed locales as they are
+    /// written there (C.UTF-8, another spelling): offered as itself.
+    kept: [fields.len]?[]const u8 = @splat(null),
 
     fn confPath() ?[:0]u8 {
         return std.fmt.allocPrintSentinel(gpa, "{s}/locale.conf", .{std.mem.span(glib.getUserConfigDir())}, 0) catch null;
@@ -92,6 +95,13 @@ pub const RegionPage = struct {
                     if (std.mem.eql(u8, cur, l)) selected = @intCast(n + 1);
                 }
             }
+            if (selected == 0) if (current) |cur| if (cur.len > 0 and info.validLocaleName(cur)) {
+                if (gpa.dupeSentinel(u8, cur, 0)) |own| {
+                    self.kept[i] = own;
+                    list.append(own.ptr);
+                    selected = @intCast(self.locales.len + 1);
+                } else |_| {}
+            };
             const dd = gtk.DropDown.new(list.as(gio.ListModel), null);
             dd.setSelected(selected);
             dd.as(gtk.Widget).setSizeRequest(220, -1);
@@ -129,34 +139,44 @@ pub const RegionPage = struct {
         return page;
     }
 
-    fn onChanged(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *RegionPage) callconv(.c) void {
-        self.save();
+    fn onChanged(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *RegionPage) callconv(.c) void {
+        for (self.dropdowns, 0..) |each, i| if (each == drop) return self.save(i);
     }
 
-    /// Writes every drop-down's choice into locale.conf, keeping other lines.
-    fn save(self: *RegionPage) void {
+    /// The locale name the dropdown `i` stands at; empty for "system default".
+    fn chosen(self: *RegionPage, i: usize) []const u8 {
+        const sel = self.dropdowns[i].getSelected();
+        if (sel == 0) return "";
+        if (sel - 1 < self.locales.len) return self.locales[sel - 1];
+        return self.kept[i] orelse "";
+    }
+
+    /// Writes the one setting that was changed into locale.conf. The others,
+    /// and every other line, stay as they are written there.
+    fn save(self: *RegionPage, changed: usize) void {
         const path = confPath() orelse return;
         defer gpa.free(path);
-        var text: []u8 = gpa.dupe(u8, readConf() orelse "") catch return;
+        const old = readConf();
+        defer if (old) |o| gpa.free(o);
+        var text: []u8 = gpa.dupe(u8, old orelse "") catch return;
         defer gpa.free(text);
-        inline for (fields, 0..) |f, i| {
-            const sel = self.dropdowns[i].getSelected();
-            const value: []const u8 = if (sel == 0 or sel - 1 >= self.locales.len) "" else self.locales[sel - 1];
-            // A name from `locale -a` is checked all the same: the file is read by a shell script.
-            if (value.len == 0 or info.validLocaleName(value)) {
-                const next = info.setAssignment(gpa, text, f.key, value) catch return;
+        const value = self.chosen(changed);
+        // A name from `locale -a` is checked all the same: the file is read by a shell script.
+        if (value.len > 0 and !info.validLocaleName(value)) return;
+        {
+            const next = info.setAssignment(gpa, text, fields[changed].key, value) catch return;
+            gpa.free(text);
+            text = next;
+        }
+        // LANGUAGE follows LANG when LANG is changed, so programs that read only
+        // it agree. A list set by hand stays until then.
+        if (std.mem.eql(u8, fields[changed].key, "LANG")) {
+            const language = if (std.mem.indexOfScalar(u8, value, '.')) |d| value[0..d] else value;
+            if (language.len == 0 or info.validLocaleName(language)) {
+                const next = info.setAssignment(gpa, text, "LANGUAGE", language) catch return;
                 gpa.free(text);
                 text = next;
             }
-        }
-        // LANGUAGE follows LANG, so programs that read only it agree.
-        const lang_sel = self.dropdowns[0].getSelected();
-        const lang: []const u8 = if (lang_sel == 0 or lang_sel - 1 >= self.locales.len) "" else self.locales[lang_sel - 1];
-        const language = if (std.mem.indexOfScalar(u8, lang, '.')) |d| lang[0..d] else lang;
-        if (language.len == 0 or info.validLocaleName(language)) {
-            const next = info.setAssignment(gpa, text, "LANGUAGE", language) catch return;
-            gpa.free(text);
-            text = next;
         }
 
         const dir = glib.pathGetDirname(path);
