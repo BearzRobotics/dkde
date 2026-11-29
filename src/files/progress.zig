@@ -24,6 +24,9 @@ const linger_ms = 4000;
 /// An operation still running after this long opens the list once.
 const reveal_ms = 1500;
 
+/// The callback waiting for the main loop. One window has one indicator, so one is enough.
+var idle_call: ?*const fn (data: *anyopaque) void = null;
+
 pub const Indicator = struct {
     parent: *gtk.Window,
     button: *gtk.MenuButton,
@@ -31,6 +34,23 @@ pub const Indicator = struct {
     popover: *gtk.Popover,
     list: *gtk.Box,
     entries: std.ArrayList(*Entry) = .empty,
+    /// Called (once) when the last running operation has ended.
+    when_idle: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque) void } = null,
+
+    /// How many operations are still copying or moving.
+    pub fn running(self: *const Indicator) usize {
+        var n: usize = 0;
+        for (self.entries.items) |entry| {
+            if (entry.job != null) n += 1;
+        }
+        return n;
+    }
+
+    pub fn cancelAll(self: *Indicator) void {
+        for (self.entries.items) |entry| {
+            if (entry.job) |job| job.cancel();
+        }
+    }
 
     pub fn create(parent: *gtk.Window) *Indicator {
         const self = allocator.create(Indicator) catch @panic("out of memory");
@@ -300,6 +320,17 @@ const Entry = struct {
         self.cancel.as(gtk.Widget).setVisible(0);
         self.indicator.pie.as(gtk.Widget).queueDraw();
         self.linger = glib.timeoutAdd(linger_ms, onLinger, self);
+        if (self.indicator.running() == 0) if (self.indicator.when_idle) |idle| {
+            self.indicator.when_idle = null;
+            // From the main loop: the caller is still inside the job that has just ended.
+            _ = glib.idleAdd(onIdleReached, @ptrCast(@constCast(idle.data)));
+            idle_call = idle.call;
+        };
+    }
+
+    fn onIdleReached(data: ?*anyopaque) callconv(.c) c_int {
+        if (idle_call) |call| call(data.?);
+        return 0;
     }
 
     fn onLinger(data: ?*anyopaque) callconv(.c) c_int {

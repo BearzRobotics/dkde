@@ -295,6 +295,7 @@ pub const FilesWindow = struct {
         self.go(self.current, false);
         if (archive_to_open) |a| self.openArchive(a, .here);
         _ = gtk.Widget.signals.destroy.connect(self.window, *FilesWindow, &onWindowDestroy, self, .{});
+        _ = gtk.Window.signals.close_request.connect(self.window.as(gtk.Window), *FilesWindow, &onCloseRequest, self, .{});
         return self;
     }
 
@@ -537,6 +538,34 @@ pub const FilesWindow = struct {
         self.refreshVolumes();
         self.rebuildSidebar();
         if (outcome == .failed) self.errorText(common.tr("Could not unmount the drive"), message);
+    }
+
+    /// Closing ends the program, which would cut a copy or move off partway: ask first.
+    fn onCloseRequest(_: *gtk.Window, self: *FilesWindow) callconv(.c) c_int {
+        if (self.operations.running() == 0) return 0;
+        common.dialogs.choose(
+            self.window.as(gtk.Window),
+            common.tr("Files are still being copied or moved"),
+            common.tr("Stopping leaves the rest where it was. The window closes once the work has stopped."),
+            &.{ "Keep Open", "Stop and Close" },
+            0,
+            FilesWindow,
+            onCloseAnswer,
+            self,
+        );
+        return 1;
+    }
+
+    fn onCloseAnswer(self: *FilesWindow, index: c_int) void {
+        if (index != 1) return;
+        if (self.operations.running() == 0) return self.window.as(gtk.Window).destroy();
+        self.operations.when_idle = .{ .data = self, .call = closeNow };
+        self.operations.cancelAll();
+    }
+
+    fn closeNow(data: *anyopaque) void {
+        const self: *FilesWindow = @ptrCast(@alignCast(data));
+        self.window.as(gtk.Window).destroy();
     }
 
     fn onWindowDestroy(_: *gtk.ApplicationWindow, self: *FilesWindow) callconv(.c) void {
