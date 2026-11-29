@@ -51,11 +51,62 @@ fn execName(commandline: []const u8) []const u8 {
     return std.fs.path.basename(first);
 }
 
+/// What `find` has already worked out: the taskbar asks again at every change
+/// of a window's title, and each answer takes a look through every installed
+/// program. Emptied when the installed programs change. Main loop only.
+var found: std.StringHashMapUnmanaged(?*gio.AppInfo) = .empty;
+var watcher: ?*gio.AppInfoMonitor = null;
+/// Program names are chosen by the programs, so the list has a limit.
+const most_remembered = 512;
+
+fn forgetFound() void {
+    var it = found.iterator();
+    while (it.next()) |entry| {
+        std.heap.c_allocator.free(entry.key_ptr.*);
+        if (entry.value_ptr.*) |info| info.as(gobject.Object).unref();
+    }
+    found.clearRetainingCapacity();
+}
+
+fn onAppsChanged(_: *gio.AppInfoMonitor, _: ?*anyopaque) callconv(.c) void {
+    forgetFound();
+}
+
 /// Finds the desktop entry for `app_id`, or null. The caller owns the
 /// returned reference.
 pub fn find(app_id: []const u8) ?*gio.AppInfo {
     if (app_id.len == 0) return null;
+    if (watcher == null) {
+        watcher = gio.AppInfoMonitor.get();
+        _ = gio.AppInfoMonitor.signals.changed.connect(watcher.?, ?*anyopaque, &onAppsChanged, null, .{});
+    }
+    if (found.get(app_id)) |known| {
+        const info = known orelse return null;
+        _ = info.as(gobject.Object).ref();
+        return info;
+    }
+    const info = lookUp(app_id);
+    if (found.count() >= most_remembered) forgetFound();
+    const a = std.heap.c_allocator;
+    const key = a.dupe(u8, app_id) catch return info;
+    found.put(a, key, info) catch {
+        a.free(key);
+        return info;
+    };
+    if (info) |i| _ = i.as(gobject.Object).ref();
+    return info;
+}
 
+test "an answer is remembered, a missing program too" {
+    forgetFound();
+    try std.testing.expect(find("dkde-no-such-program") == null);
+    try std.testing.expectEqual(@as(u32, 1), found.count());
+    try std.testing.expect(find("dkde-no-such-program") == null);
+    try std.testing.expectEqual(@as(u32, 1), found.count());
+    forgetFound();
+}
+
+fn lookUp(app_id: []const u8) ?*gio.AppInfo {
     const all = gio.AppInfo.getAll();
     defer freeList(all);
     var loose: ?*gio.AppInfo = null;

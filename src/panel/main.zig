@@ -199,7 +199,7 @@ const App = struct {
 
     fn syncTaskbars(self: *App) void {
         if (!self.desktop.has(.window_list)) return;
-        const pinned = taskbar_pins.ids(self.allocator) catch &.{};
+        const pinned = taskbar_pins.idsIn(self.allocator, &self.config) catch &.{};
         defer common.config.freeStringList(self.allocator, @constCast(pinned));
         const opts: taskbar_mod.Options = .{
             .pinned = @ptrCast(pinned),

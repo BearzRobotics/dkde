@@ -201,7 +201,13 @@ pub const Notifications = struct {
             break :blk c.getInt32();
         };
 
-        const plain = plainText(a, body) catch return 0;
+        // A program can send any amount of text. Laying it out would hold up
+        // the whole panel, and showing it could cover the screen.
+        const title = shortened(a, summary, summary_limit) catch return 0;
+        defer a.free(title);
+        const text = plainText(a, body[0..@min(body.len, 4 * body_limit.bytes)]) catch return 0;
+        defer a.free(text);
+        const plain = shortened(a, text, body_limit) catch return 0;
         defer a.free(plain);
 
         self.ensureWindow();
@@ -218,7 +224,7 @@ pub const Notifications = struct {
             t.timer = 0;
         }
         setIcon(t.icon, icon);
-        t.summary.setText(summary);
+        t.summary.setText(title);
         t.body.setText(plain);
         t.body.as(gtk.Widget).setVisible(@intFromBool(plain.len > 0));
 
@@ -265,11 +271,18 @@ pub const Notifications = struct {
         const summary = gtk.Label.new("");
         summary.setXalign(0);
         summary.setWrap(1);
+        summary.setWrapMode(.word_char);
+        summary.setMaxWidthChars(44);
+        summary.setLines(summary_limit.lines);
+        summary.setEllipsize(.end);
         summary.as(gtk.Widget).addCssClass("heading");
         const body = gtk.Label.new("");
         body.setXalign(0);
         body.setWrap(1);
+        body.setWrapMode(.word_char);
         body.setMaxWidthChars(44);
+        body.setLines(body_limit.lines);
+        body.setEllipsize(.end);
         texts.append(summary.as(gtk.Widget));
         texts.append(body.as(gtk.Widget));
         box.append(icon.as(gtk.Widget));
@@ -292,8 +305,14 @@ pub const Notifications = struct {
 
     fn setIcon(image: *gtk.Image, icon: []const u8) void {
         if (icon.len == 0) return image.setFromIconName("dialog-information");
-        const z = std.heap.c_allocator.dupeSentinel(u8, std.mem.trimStart(u8, icon, "file://"), 0) catch return;
+        const z = std.heap.c_allocator.dupeSentinel(u8, icon, 0) catch return;
         defer std.heap.c_allocator.free(z);
+        if (std.mem.startsWith(u8, z, "file://")) {
+            // An address, with its escapes: "%20" is a space in the name.
+            const path = glib.filenameFromUri(z, null, null) orelse return image.setFromIconName("dialog-information");
+            defer glib.free(path);
+            return image.setFromFile(path);
+        }
         if (z.len > 0 and z[0] == '/') image.setFromFile(z) else image.setFromIconName(z);
     }
 
@@ -327,6 +346,41 @@ pub const Notifications = struct {
         _ = connection.emitSignal(null, object_path, bus_name, "NotificationClosed", glib.Variant.newTuple(&children, 2), null);
     }
 };
+
+const Limit = struct { bytes: usize, lines: u31 };
+const summary_limit: Limit = .{ .bytes = 200, .lines = 2 };
+const body_limit: Limit = .{ .bytes = 1000, .lines = 8 };
+
+/// `text` cut to the limit, between characters, with "…" where it was cut.
+fn shortened(allocator: std.mem.Allocator, text: []const u8, limit: Limit) ![:0]u8 {
+    var end = @min(text.len, limit.bytes);
+    var lines: usize = 1;
+    for (text[0..end], 0..) |c, i| {
+        if (c != '\n') continue;
+        if (lines == limit.lines) {
+            end = i;
+            break;
+        }
+        lines += 1;
+    }
+    if (end == text.len) return allocator.dupeSentinel(u8, text, 0);
+    // Not through the middle of a character.
+    while (end > 0 and end < text.len and text[end] & 0xc0 == 0x80) end -= 1;
+    return std.mem.concatWithSentinel(allocator, u8, &.{ text[0..end], "\u{2026}" }, 0);
+}
+
+test "a notification's text is cut to what fits, between characters" {
+    const a = std.testing.allocator;
+    const short = try shortened(a, "Hello", summary_limit);
+    defer a.free(short);
+    try std.testing.expectEqualStrings("Hello", short);
+    const long = try shortened(a, "ab\u{e9}cd", .{ .bytes = 3, .lines = 1 });
+    defer a.free(long);
+    try std.testing.expectEqualStrings("ab\u{2026}", long);
+    const tall = try shortened(a, "1\n2\n3\n4", .{ .bytes = 100, .lines = 2 });
+    defer a.free(tall);
+    try std.testing.expectEqualStrings("1\n2\u{2026}", tall);
+}
 
 /// Drops markup tags and decodes the five XML entities.
 fn plainText(allocator: std.mem.Allocator, markup: []const u8) ![:0]u8 {

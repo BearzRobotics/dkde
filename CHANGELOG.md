@@ -4,6 +4,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+**Panel**
+- **Fixed**: every change of a window's title made the panel read its settings and search all installed programs several times, so busy windows made it lag.
+- **Fixed**: a very long notification stalled the panel and could cover the screen or not appear. Titles and text are now cut to size.
+- **Fixed**: notification icons given as file addresses were often not found.
+
 **Window manager (dkde-compositor)**
 - **Fixed**: the compositor and the panel could talk to each other without end (hundreds of messages a second, more with the Start menu open), because every redraw of a panel window made the compositor re-configure all of them. This could slow the desktop to a standstill.
 - **Fixed**: closing or minimizing the only window you could see could leave typing going to a hidden or minimized window, or one on another desktop.

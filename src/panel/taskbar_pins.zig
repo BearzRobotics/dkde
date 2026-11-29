@@ -11,6 +11,12 @@ const log = std.log.scoped(.taskbar_pins);
 pub fn ids(allocator: std.mem.Allocator) ![][]u8 {
     var cfg = try common.Config.load(allocator, "panel.toml");
     defer cfg.deinit();
+    return idsIn(allocator, &cfg);
+}
+
+/// `ids` from settings already read: reading the file for every change of a
+/// window title would be work for nothing.
+pub fn idsIn(allocator: std.mem.Allocator, cfg: *const common.Config) ![][]u8 {
     if (try cfg.getStringList(allocator, "panel", "taskbar-pinned")) |list| {
         // Drop empty entries (an empty key reads as one).
         var out: std.ArrayList([]u8) = .empty;
