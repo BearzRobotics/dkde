@@ -425,7 +425,7 @@ pub fn refresh(allocator: std.mem.Allocator, acct: Account) !usize {
     defer allocator.free(path);
     const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
-    if (!fsio.tryWrite(path_z, body)) return error.WriteFailed;
+    fsio.writePrivateFile(path_z, body) catch return error.WriteFailed;
     return count;
 }
 

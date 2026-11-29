@@ -95,6 +95,8 @@ pub const Config = struct {
         };
         errdefer self.deinit();
         try self.reload();
+        // One written by an earlier version may be readable by everyone.
+        if (!is_windows and isPrivate(name)) self.makeUserFilePrivate();
         if (!is_windows and migrate.legacyPending(allocator, std.fs.path.stem(name)))
             log.warn("found an old {s}.conf and no {s}; convert it with `dkde-setup --migrate-config`", .{ std.fs.path.stem(name), name });
         return self;
@@ -543,6 +545,16 @@ pub const Config = struct {
         }
     };
 
+    fn makeUserFilePrivate(self: *Config) void {
+        if (comptime is_windows) return;
+        const path = self.userPath() catch return;
+        defer self.allocator.free(path);
+        const st = std.Io.Dir.cwd().statFile(fsio.io(), path, .{}) catch return;
+        if (st.permissions.toMode() & 0o077 == 0) return;
+        std.Io.Dir.cwd().setFilePermissions(fsio.io(), path, .fromMode(0o600), .{}) catch |e|
+            log.warn("{s}: others can read it, and it could not be changed: {s}", .{ self.name, @errorName(e) });
+    }
+
     fn beginWrite(self: *Config) !UserFile {
         if (self.user_malformed) {
             log.warn("{s}: not saving; the file has a syntax error. Fix or remove it.", .{self.name});
@@ -594,7 +606,7 @@ pub const Config = struct {
         defer if (patched) |p| self.allocator.free(p);
         const out = patched orelse after;
         // Writes a temporary file and renames it over the target.
-        fsio.writeFileAtomic(user.path, out) catch |e| {
+        (if (isPrivate(self.name)) fsio.writePrivateFile(user.path, out) else fsio.writeFileAtomic(user.path, out)) catch |e| {
             log.warn("cannot save {s}: {s}", .{ user.path, @errorName(e) });
             return error.SaveFailed;
         };
@@ -603,6 +615,12 @@ pub const Config = struct {
 };
 
 // ---- helpers -------------------------------------------------------------------------------
+
+/// Files that hold what is nobody else's to read: dkde.toml the secret
+/// addresses of online calendars, calendar.toml appointments and notes.
+fn isPrivate(name: []const u8) bool {
+    return std.mem.eql(u8, name, "dkde.toml") or std.mem.eql(u8, name, "calendar.toml");
+}
 
 /// `key = value` for one entry, as the TOML library writes it. Tables cannot be
 /// rendered on one line, so they are unsupported here.

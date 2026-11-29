@@ -118,7 +118,7 @@ pub fn parseDate(text: []const u8) ?Date {
 }
 
 pub fn formatDate(buf: []u8, date: Date) []const u8 {
-    return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(date.year)), date.month, date.day }) catch "";
+    return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ std.math.cast(u32, date.year) orelse 0, date.month, date.day }) catch "";
 }
 
 pub fn parseTime(text: []const u8) ?u16 {

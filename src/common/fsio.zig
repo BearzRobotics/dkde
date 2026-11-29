@@ -51,6 +51,18 @@ pub fn writeFileAtomic(path: []const u8, data: []const u8) !void {
     try atomic.replace(i);
 }
 
+/// `writeFileAtomic` for a file only its owner may read, from the moment it
+/// exists; an older copy that others could read is replaced by a private one.
+pub fn writePrivateFile(path: []const u8, data: []const u8) !void {
+    // Windows has no such modes; a profile's folder is its owner's already.
+    if (comptime @import("builtin").os.tag == .windows) return writeFileAtomic(path, data);
+    const i = io();
+    var atomic = try std.Io.Dir.cwd().createFileAtomic(i, path, .{ .replace = true, .permissions = .fromMode(0o600) });
+    defer atomic.deinit(i);
+    try atomic.file.writeStreamingAll(i, data);
+    try atomic.replace(i);
+}
+
 /// `writeFileAtomic` that says whether it worked. For settings and remembered state: the file is replaced by
 /// a rename, with no flush to the disk first, because that flush (what GLib's g_file_set_contents does) can
 /// hold a program for many seconds on a busy disk while a person waits for Apply. A power cut can cost the
@@ -91,4 +103,18 @@ test "write, read and replace" {
     const st = try std.Io.Dir.cwd().statFile(io(), file, .{});
     try std.testing.expectEqual(@as(u32, 0o750), st.permissions.toMode() & 0o777);
     try std.testing.expect(exists(file));
+}
+
+test "a private file is its owner's alone, also when it was not" {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io(), .{ .sub_path = "f", .data = "old", .flags = .{ .permissions = .fromMode(0o664) } });
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(io(), &buf)];
+    const path = try std.fmt.allocPrint(gpa, "{s}/f", .{dir});
+    defer gpa.free(path);
+    try writePrivateFile(path, "secret");
+    const st = try tmp.dir.statFile(io(), "f", .{});
+    try std.testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(st.permissions.toMode() & 0o777)));
 }

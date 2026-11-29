@@ -172,10 +172,12 @@ pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
     w.setDefaultSize(440, -1);
     w.as(gtk.Widget).addCssClass("dkde");
 
-    self.title.as(gtk.Editable).setText(zstr(ev.title));
+    // The whole text: `zstr`'s buffers are for short labels, and what was cut
+    // off here was lost at Save.
+    setWhole(a, self.title.as(gtk.Editable), ev.title);
     self.title.setPlaceholderText(common.tr("Title"));
     self.title.as(gtk.Widget).setHexpand(1);
-    self.location.as(gtk.Editable).setText(zstr(ev.location));
+    setWhole(a, self.location.as(gtk.Editable), ev.location);
     self.location.setPlaceholderText(common.tr("Place"));
     var db: [16]u8 = undefined;
     self.start_date.as(gtk.Editable).setText(zstr(events.formatDate(&db, ev.date)));
@@ -199,7 +201,10 @@ pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
     self.notes.setWrapMode(.word_char);
     self.notes.setLeftMargin(6);
     self.notes.setTopMargin(6);
-    self.notes.getBuffer().setText(zstr(ev.notes), @intCast(ev.notes.len));
+    if (a.dupeSentinel(u8, ev.notes, 0)) |notes_z| {
+        defer a.free(notes_z);
+        self.notes.getBuffer().setText(notes_z, -1);
+    } else |_| {}
     const notes_scroll = gtk.ScrolledWindow.new();
     notes_scroll.setChild(self.notes.as(gtk.Widget));
     notes_scroll.setMinContentHeight(80);
@@ -353,6 +358,12 @@ fn panelRunning(allocator: std.mem.Allocator) bool {
     const path = std.fmt.allocPrintSentinel(allocator, "{s}/dkde/panel.sock", .{std.mem.span(glib.getUserRuntimeDir())}, 0) catch return true;
     defer allocator.free(path);
     return glib.fileTest(path, .{ .exists = true }) != 0;
+}
+
+fn setWhole(a: std.mem.Allocator, box: *gtk.Editable, text: []const u8) void {
+    const z = a.dupeSentinel(u8, text, 0) catch return;
+    defer a.free(z);
+    box.setText(z);
 }
 
 fn zstr(text: []const u8) [:0]const u8 {

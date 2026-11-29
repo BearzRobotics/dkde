@@ -23,12 +23,17 @@ pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, 
         return;
     };
     const no_actions = [_]?[*:0]const u8{};
+    // Text from a calendar feed, a drive's label or the command line may not be
+    // UTF-8, and GLib then makes no value at all: the tuple below crashed the
+    // sender, which for reminders is the panel.
+    const clean = [_][*:0]u8{ glib.utf8MakeValid(icon, -1), glib.utf8MakeValid(summary, -1), glib.utf8MakeValid(body, -1) };
+    defer for (clean) |text| glib.free(text);
     var args = [_]*glib.Variant{
         glib.Variant.newString("dkde"),
         glib.Variant.newUint32(0),
-        glib.Variant.newString(icon),
-        glib.Variant.newString(summary),
-        glib.Variant.newString(body),
+        glib.Variant.newString(clean[0]),
+        glib.Variant.newString(clean[1]),
+        glib.Variant.newString(clean[2]),
         glib.Variant.newStrv(&no_actions, 0),
         emptyHints(),
         glib.Variant.newInt32(timeout_ms),

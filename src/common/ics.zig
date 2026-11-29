@@ -64,7 +64,7 @@ fn escaped(a: std.mem.Allocator, text: []const u8) ![]u8 {
 }
 
 fn dateStamp(buf: []u8, d: Date) []const u8 {
-    return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}", .{ @as(u32, @intCast(d.year)), d.month, d.day }) catch "";
+    return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}", .{ std.math.cast(u32, d.year) orelse 0, d.month, d.day }) catch "";
 }
 
 fn dateTimeStamp(buf: []u8, d: Date, minute: u16) []const u8 {
@@ -186,22 +186,47 @@ pub const Parsed = struct {
 
 const Stamp = struct { date: Date, minute: u16, all_day: bool };
 
+/// `text` with every byte that is not part of UTF-8 replaced by U+FFFD.
+fn validUtf8(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < text.len) {
+        const n: usize = std.unicode.utf8ByteSequenceLength(text[i]) catch 0;
+        if (n > 0 and i + n <= text.len and std.unicode.utf8ValidateSlice(text[i..][0..n])) {
+            try out.appendSlice(a, text[i..][0..n]);
+            i += n;
+        } else {
+            try out.appendSlice(a, "\u{fffd}");
+            i += 1;
+        }
+    }
+    return out.items;
+}
+
+/// A number of digits only: `parseInt` also takes signs and underscores.
+fn digits(comptime T: type, text: []const u8) ?T {
+    for (text) |c| if (!std.ascii.isDigit(c)) return null;
+    return std.fmt.parseInt(T, text, 10) catch null;
+}
+
 fn parseStamp(text: []const u8, utc_to_local: UtcToLocal) ?Stamp {
     if (text.len < 8) return null;
-    const y = std.fmt.parseInt(i32, text[0..4], 10) catch return null;
-    const mo = std.fmt.parseInt(u8, text[4..6], 10) catch return null;
-    const d = std.fmt.parseInt(u8, text[6..8], 10) catch return null;
-    if (mo < 1 or mo > 12 or d < 1 or d > civil.daysInMonth(y, mo)) return null;
+    const y = digits(i32, text[0..4]) orelse return null;
+    const mo = digits(u8, text[4..6]) orelse return null;
+    const d = digits(u8, text[6..8]) orelse return null;
+    if (y < 1 or mo < 1 or mo > 12 or d < 1 or d > civil.daysInMonth(y, mo)) return null;
     var date: Date = .{ .year = y, .month = mo, .day = d };
     if (text.len < 15 or text[8] != 'T') return .{ .date = date, .minute = 0, .all_day = true };
-    const h = std.fmt.parseInt(u16, text[9..11], 10) catch return null;
-    const mi = std.fmt.parseInt(u16, text[11..13], 10) catch return null;
+    const h = digits(u16, text[9..11]) orelse return null;
+    const mi = digits(u16, text[11..13]) orelse return null;
     if (h > 23 or mi > 59) return null;
     var minute: u16 = h * 60 + mi;
     if (text[text.len - 1] == 'Z') {
         const local = utc_to_local(date.days() * 1440 + minute);
         date = Date.fromDays(@divFloor(local, 1440));
         minute = @intCast(@mod(local, 1440));
+        // The time zone may carry the first or last day out of the years kept.
+        if (date.year < 1 or date.year > 9999) return null;
     }
     return .{ .date = date, .minute = minute, .all_day = false };
 }
@@ -225,6 +250,8 @@ fn parseTrigger(text: []const u8) ?i32 {
         switch (c) {
             'T' => in_time = true,
             '0'...'9' => {
+                // No reminder is a million units away; more would overflow below.
+                if (num > 1_000_000) return null;
                 num = num * 10 + (c - '0');
                 have = true;
             },
@@ -302,11 +329,14 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?UtcT
     return parseWith(allocator, text, utc_to_local, .{});
 }
 
-pub fn parseWith(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?UtcToLocal, opts: Options) !Parsed {
+pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?UtcToLocal, opts: Options) !Parsed {
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
     const convert = utc_to_local orelse identity;
+    // What is read from here reaches the screen, notifications and calendar.toml,
+    // which all want UTF-8: bytes that are not are replaced.
+    const text = if (std.unicode.utf8ValidateSlice(text_in)) text_in else try validUtf8(a, text_in);
 
     // Unfold: a line that starts with a space or tab continues the one before.
     var unfolded: std.ArrayList(u8) = .empty;
@@ -729,4 +759,23 @@ test "events without a UID get their own, so two repeats on one day stay apart" 
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 4), parsed.events.len);
     for (parsed.events, 0..) |x, i| for (parsed.events[i + 1 ..]) |y| try std.testing.expect(!std.mem.eql(u8, x.uid, y.uid));
+}
+
+test "calendar data that once ended the program is skipped or read" {
+    const a = std.testing.allocator;
+    const bad = [_][]const u8{
+        "BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:20260101T100000\r\nRRULE:FREQ=YEARLY;INTERVAL=3000000000\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:20260101T100000\r\nBEGIN:VALARM\r\nTRIGGER:-P99999999999999999999D\r\nEND:VALARM\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:-0010101T100000\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:0_010101\r\nEND:VEVENT\r\n",
+        "BEGIN:VEVENT\r\nSUMMARY:x\r\nDTSTART:99991231T235900Z\r\nRRULE:FREQ=MONTHLY;INTERVAL=1000\r\nEND:VEVENT\r\n",
+    };
+    for (bad) |text| {
+        var parsed = try parseWith(a, text, null, .{});
+        parsed.deinit();
+    }
+    // Latin-1 in a title comes out as UTF-8.
+    var parsed = try parseWith(a, "BEGIN:VEVENT\r\nSUMMARY:caf\xe9\r\nDTSTART:20260101\r\nEND:VEVENT\r\n", null, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("caf\u{fffd}", parsed.events[0].title);
 }

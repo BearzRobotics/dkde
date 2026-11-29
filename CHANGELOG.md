@@ -60,6 +60,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: while the next picture was loading, Delete, Rename, editing and saving acted on a picture not yet shown, or saved the old one over it. They now wait for it.
 - **Fixed**: Delete permanently and Rename act on the file their question named, even if the folder changed meanwhile, and the slideshow waits while they are open.
 
+**Calendar and notifications**
+- **Fixed**: a calendar feed or drive label that was not UTF-8 could crash the panel when it showed a notification, and some calendar data crashed dkde-calendar or Settings.
+- **Fixed**: editing an event with notes of 1024 bytes or more emptied them on Save, and long titles and places were cut.
+- **Fixed**: the files holding secret calendar addresses and your appointments could be read by other users of the computer. They are now private, also ones written before.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

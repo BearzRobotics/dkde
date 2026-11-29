@@ -20,6 +20,8 @@ const Date = civil.Date;
 
 pub const Freq = enum { daily, weekly, monthly, yearly };
 
+const max_interval = 1000;
+
 pub const Rule = struct {
     freq: Freq,
     interval: u32 = 1,
@@ -72,7 +74,9 @@ pub fn parse(value: []const u8) ?Rule {
             have_freq = true;
         } else if (std.ascii.eqlIgnoreCase(key, "INTERVAL")) {
             rule.interval = std.fmt.parseInt(u32, val, 10) catch return null;
-            if (rule.interval == 0) return null;
+            // Far more than any calendar means, and little enough that dates
+            // computed from it stay numbers.
+            if (rule.interval == 0 or rule.interval > max_interval) return null;
         } else if (std.ascii.eqlIgnoreCase(key, "COUNT")) {
             rule.count = std.fmt.parseInt(u32, val, 10) catch return null;
         } else if (std.ascii.eqlIgnoreCase(key, "UNTIL")) {
