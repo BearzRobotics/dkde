@@ -18,6 +18,7 @@ const source = @import("source.zig");
 const textfile = @import("textfile.zig");
 const search = @import("search.zig");
 const memory = @import("memory.zig");
+const sessions = @import("sessions.zig");
 const panels = @import("panels.zig");
 const Doc = @import("doc.zig").Doc;
 
@@ -90,6 +91,10 @@ pub const Editor = struct {
     autosave_source: c_uint = 0,
     focus_source: c_uint = 0,
     draft_counter: u32 = 0,
+    /// This editor's own session, once restoreSession has started it.
+    session: ?sessions.Store = null,
+    /// Drafts taken over that could not be opened: they stay listed.
+    unopened: std.ArrayList(memory.Tab) = .empty,
     /// The window is closing for good: the session is written for the last time.
     finished: bool = false,
     /// After a Save As started from a close: what to do once it is saved.
@@ -224,6 +229,12 @@ pub const Editor = struct {
         self.docs.deinit(self.allocator);
         for (self.recent.items) |p| self.allocator.free(p);
         self.recent.deinit(self.allocator);
+        if (self.session) |*store| store.close();
+        for (self.unopened.items) |t| {
+            self.allocator.free(t.path);
+            self.allocator.free(t.draft);
+        }
+        self.unopened.deinit(self.allocator);
         self.lang_ids.deinit(self.allocator);
         self.matches.deinit(self.allocator);
         if (self.regex) |r| r.unref();
@@ -1568,7 +1579,7 @@ pub const Editor = struct {
             self.config.setInt("edit", "width", w.getWidth()) catch {};
             self.config.setInt("edit", "height", w.getHeight()) catch {};
         }
-        self.writeSession(true);
+        _ = self.writeSession(true);
     }
 
     // ---- what is remembered ---------------------------------------------------------
@@ -1621,13 +1632,14 @@ pub const Editor = struct {
     fn onAutosave(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Editor = @ptrCast(@alignCast(data.?));
         self.autosave_source = 0;
-        self.writeSession(false);
+        _ = self.writeSession(false);
         return 0;
     }
 
     /// Keeps unsaved text in drafts and writes the list of tabs. At the end
     /// (`last`) no drafts are kept: by then every change was saved or dropped.
-    fn writeSession(self: *Editor, last: bool) void {
+    /// False when the list could not be written.
+    fn writeSession(self: *Editor, last: bool) bool {
         const gpa = self.allocator;
         var tabs: std.ArrayList(memory.Tab) = .empty;
         defer tabs.deinit(gpa);
@@ -1652,59 +1664,132 @@ pub const Editor = struct {
             tabs.append(gpa, .{ .path = d.path orelse "", .draft = d.draft orelse "", .place = cursorPlace(d) }) catch {};
         }
         const active = std.mem.indexOfScalar(*Doc, self.docs.items, self.cur) orelse 0;
+        const shown = tabs.items.len;
+        tabs.appendSlice(gpa, self.unopened.items) catch return false;
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
-        memory.writeSession(&out.writer, .{ .tabs = tabs.items, .active = @min(active, tabs.items.len -| 1) }) catch return;
-        const file = self.stateFile("edit-session") orelse return;
-        defer gpa.free(file);
-        if (std.fs.path.dirname(file)) |dir| common.fsio.makePath(dir) catch {};
-        common.fsio.writeFileAtomic(file, out.written()) catch {};
+        memory.writeSession(&out.writer, .{ .tabs = tabs.items, .active = @min(active, shown -| 1) }) catch return false;
+        const store = if (self.session) |*st| st else return false;
+        store.write(out.written()) catch |err| {
+            std.log.warn("the session could not be written: {s}", .{@errorName(err)});
+            return false;
+        };
+        return true;
     }
 
-    /// Opens the tabs of the last session: unsaved text always comes back
-    /// (after a crash), files only when no file was named on the command
-    /// line and Restore Tabs is on.
+    /// Starts this editor's session and takes over those of editors that have
+    /// ended: their unsaved text always comes back (after a crash), the files
+    /// of the newest only when no file was named on the command line and
+    /// Restore Tabs is on. Sessions of running editors are not touched.
     pub fn restoreSession(self: *Editor, files_given: bool) void {
         const gpa = self.allocator;
         const file = self.stateFile("edit-session") orelse return;
         defer gpa.free(file);
-        const text = (common.fsio.readFile(gpa, file, 1 << 20) catch null) orelse return;
-        defer gpa.free(text);
-        var session = memory.parseSession(gpa, text) catch return;
-        defer session.deinit(gpa);
-        var active: ?*Doc = null;
-        for (session.tabs, 0..) |t, i| {
-            var doc: ?*Doc = null;
-            if (t.draft.len > 0) {
-                const p = self.draftPath(t.draft) orelse continue;
-                defer gpa.free(p);
-                const draft = (common.fsio.readFile(gpa, p, 512 << 20) catch null) orelse continue;
-                defer gpa.free(draft);
-                if (!std.unicode.utf8ValidateSlice(draft)) continue;
-                // The file's own format and state, then the unsaved text.
-                doc = if (t.path.len > 0) self.loadInto(null, t.path, null) else null;
-                if (doc == null) doc = self.blankOrNew();
-                const d = doc orelse continue;
-                d.setText(draft);
-                d.buffer.setModified(1);
-                d.draft = gpa.dupe(u8, t.draft) catch null;
-                self.refreshTab(d);
-            } else {
-                if (files_given or !self.restore_session) continue;
-                if (!common.fsio.exists(t.path)) continue;
-                var z_buf: [4096]u8 = undefined;
-                const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{t.path}, 0) catch continue;
-                const f = gio.File.newForPath(z);
-                defer f.as(gobject.Object).unref();
-                self.openFile(f, t.place);
-                doc = self.cur;
+        var id_buf: [64]u8 = undefined;
+        const id = std.fmt.bufPrint(&id_buf, "s-{d}-{d}", .{ std.c.getpid(), glib.getRealTime() }) catch return;
+        const dir = std.fs.path.dirname(file) orelse return;
+        self.session = sessions.Store.open(gpa, common.fsio.io(), dir, id) catch |err| {
+            std.log.warn("no session: tabs will not come back after this run: {s}", .{@errorName(err)});
+            return;
+        };
+        const orphans = self.session.?.orphans.items;
+        if (orphans.len == 0) return;
+
+        // The files that were open: those of the newest session with any tab.
+        var files_from: usize = orphans.len - 1;
+        var i = orphans.len;
+        while (i > 0) {
+            i -= 1;
+            var s = memory.parseSession(gpa, orphans[i].text) catch continue;
+            defer s.deinit(gpa);
+            if (s.tabs.len > 0) {
+                files_from = i;
+                break;
             }
-            if (doc) |d| {
-                self.placeCursor(d, t.place);
-                if (i == session.active) active = d;
+        }
+
+        var active: ?*Doc = null;
+        var complete = true;
+        for (orphans, 0..) |o, n| {
+            var s = memory.parseSession(gpa, o.text) catch {
+                complete = false;
+                continue;
+            };
+            defer s.deinit(gpa);
+            const open_files = n == files_from and !files_given and self.restore_session;
+            for (s.tabs, 0..) |t, j| {
+                var doc: ?*Doc = null;
+                if (t.draft.len > 0) {
+                    if (self.hasDraft(t.draft)) continue;
+                    doc = self.openDraft(t) catch blk: {
+                        if (!self.holdDraft(t)) complete = false;
+                        break :blk null;
+                    };
+                } else {
+                    if (!open_files) continue;
+                    if (!common.fsio.exists(t.path)) continue;
+                    var z_buf: [4096]u8 = undefined;
+                    const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{t.path}, 0) catch continue;
+                    const f = gio.File.newForPath(z);
+                    defer f.as(gobject.Object).unref();
+                    self.openFile(f, t.place);
+                    doc = self.cur;
+                }
+                if (doc) |d| {
+                    self.placeCursor(d, t.place);
+                    if (n == files_from and j == s.active) active = d;
+                }
             }
         }
         if (active) |d| self.showDoc(d);
+        // The old lists go only once everything from them is in the new one.
+        if (self.writeSession(false) and complete) self.session.?.discardOrphans();
+    }
+
+    /// The tab for a draft, or null when its text is gone.
+    fn openDraft(self: *Editor, t: memory.Tab) !?*Doc {
+        const gpa = self.allocator;
+        const p = self.draftPath(t.draft) orelse return error.OutOfMemory;
+        defer gpa.free(p);
+        const draft = (try common.fsio.readFile(gpa, p, 512 << 20)) orelse return null;
+        defer gpa.free(draft);
+        if (!std.unicode.utf8ValidateSlice(draft)) return error.InvalidUtf8;
+        // The file's own format and state, then the unsaved text.
+        var doc = if (t.path.len > 0) self.loadInto(null, t.path, null) else null;
+        if (doc == null) doc = self.blankOrNew();
+        const d = doc orelse return error.NoTab;
+        const id = try gpa.dupe(u8, t.draft);
+        d.setText(draft);
+        d.buffer.setModified(1);
+        d.draft = id;
+        self.refreshTab(d);
+        return d;
+    }
+
+    fn hasDraft(self: *Editor, id: []const u8) bool {
+        for (self.docs.items) |d| {
+            if (d.draft) |have| if (std.mem.eql(u8, have, id)) return true;
+        }
+        for (self.unopened.items) |t| {
+            if (std.mem.eql(u8, t.draft, id)) return true;
+        }
+        return false;
+    }
+
+    fn holdDraft(self: *Editor, t: memory.Tab) bool {
+        const gpa = self.allocator;
+        std.log.warn("unsaved text in edit-drafts/{s} could not be opened; it is kept", .{t.draft});
+        const path = gpa.dupe(u8, t.path) catch return false;
+        const draft = gpa.dupe(u8, t.draft) catch {
+            gpa.free(path);
+            return false;
+        };
+        self.unopened.append(gpa, .{ .path = path, .draft = draft, .place = t.place }) catch {
+            gpa.free(path);
+            gpa.free(draft);
+            return false;
+        };
+        return true;
     }
 
     // ---- recent files ----------------------------------------------------------------

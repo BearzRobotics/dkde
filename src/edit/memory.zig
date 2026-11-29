@@ -4,9 +4,9 @@
 //!
 //! - `edit-places`: where the cursor was in each file, one line per file,
 //!   newest first: `line<TAB>column<TAB>path`.
-//! - `edit-session`: the open tabs, written whenever they change, so they
-//!   come back after a restart and unsaved text survives a crash. One line
-//!   per tab: `F<TAB>line<TAB>column<TAB>path` for a file, or
+//! - `edit-sessions/<id>.session`: one editor's open tabs (sessions.zig says
+//!   who owns which), written whenever they change, so they come back after a
+//!   restart and unsaved text survives a crash. One line per tab: `F<TAB>line<TAB>column<TAB>path` for a file, or
 //!   `D<TAB>line<TAB>column<TAB>draft<TAB>path` for a tab with unsaved text
 //!   kept in `edit-drafts/<draft>` (the path is empty for an untitled tab),
 //!   and `A<TAB>index` for the tab that was showing.

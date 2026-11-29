@@ -19,7 +19,7 @@ Line commands: duplicate (**Ctrl+Shift+D**), delete (**Ctrl+Shift+K**), move up 
 
 **F9** shows a folder tree beside the text. View > Split View shows the file twice. **Ctrl+`** shows a terminal below the text (the same terminal as dkde-term), started in the folder of the open file. **Ctrl+PageUp** and **Ctrl+PageDown** switch tabs. Files can be dropped on the window to open them, and File > Open Recent lists the ones opened lately; each opens where its cursor was left.
 
-Unsaved text is kept in a draft every few seconds, so after a crash it comes back on the next start.
+Unsaved text is kept in a draft every few seconds, so after a crash it comes back on the next start. Several editors can run at once. Each keeps its own session, and a new one takes over only those of editors that have ended: all their unsaved text, and the files of the one that wrote last.
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
@@ -46,8 +46,8 @@ FILE...
 ~/.config/dkde/edit.toml
 : Editor settings (every key and its default are in the system's copy of edit.toml).
 
-~/.local/state/dkde/edit-session, ~/.local/state/dkde/edit-drafts/
-: The open tabs and their unsaved text.
+~/.local/state/dkde/edit-sessions/, ~/.local/state/dkde/edit-drafts/
+: Each editor's open tabs, and their unsaved text.
 
 ~/.local/state/dkde/edit-places
 : Where the cursor was in each file.

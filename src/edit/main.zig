@@ -74,4 +74,5 @@ test {
     _ = @import("textfile.zig");
     _ = @import("search.zig");
     _ = @import("memory.zig");
+    _ = @import("sessions.zig");
 }
