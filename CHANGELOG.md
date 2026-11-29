@@ -2,7 +2,13 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.7 (2026-11-28)
+
+**Pre-release**, for the same reason as 0.3.6: dkde-compositor as the default session and login screen has still not been tried on a real boot. This release is made early to get fixes out, above all the one below. It fixes the first 49 problems of a code audit (all those rated critical among them); work on the rest continues.
+
+**If you use 0.1.0 to 0.3.6, do not shrink ext2, ext3 or ext4 partitions with dkde-parted.** When the filesystem check ended with anything but success, which includes a successful repair of a small error, the filesystem was not made smaller but the partition was still cut, **destroying data**. Growing could silently leave the filesystem at its old size. If you have shrunk one, check it without changing it: `e2fsck -f -n /dev/...` on the unmounted partition.
+
+Checked by tests and, for much of the window work, in a headless compositor. **Not yet tried with a real `sudo`, on real disks or on real drives**: administrator commands, partition changes, and mounting and unmounting. Closing Files during a copy, the editor's two reload fixes and the folder listing error were checked by building and reading the code only.
 
 **Dependencies**
 - **Optional**: `udisks2` (named `udisks` on some distributions). Files uses it to mount removable drives; without it, mounting asks for the administrator password. Drives are listed without it.
@@ -14,6 +20,15 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: the file manager could crash while closing (a debug build did every time it was closed straight after opening).
 - **Fixed**: files appearing in a background tab were filtered by the search text of the tab being looked at.
 - **Fixed**: searching ignored case only for unaccented English letters.
+- **Fixed**: permanently deleting or emptying the Trash followed links to folders and deleted what they pointed to. Moving a file onto itself by another path, with Replace, deleted it.
+- **Fixed**: extracting or compressing could delete or overwrite existing files named `*.part`, and a selected item named like the new archive was left out.
+- **Fixed**: sparse files were packed with their data shifted. Files left out when unpacking are now listed, a full or failing disk stops the unpack, and unpacked archives keep no links leading outside, no setuid or setgid bits and no write access for others.
+- **Fixed**: copied folders got default permissions, so a private folder became readable by others; a folder listing that failed part way was treated as complete.
+- **Fixed**: keys typed in the terminal panel or a text field (Delete among them) acted on the selected files.
+- **Fixed**: closing during a copy or move stopped it without asking.
+- **Fixed**: work saved inside an opened archive was removed after three days. Pasting, dropping and New Folder are now refused there.
+- **Fixed**: removable drives mounted with the administrator password lacked `nosuid,nodev`, and a drive’s label could choose where it was mounted. Unmounting uses `udisksctl` when installed.
+- **Changed**: Empty Trash asks first. A crash in Properties with very long owner names is fixed.
 
 **dkde-settings**
 - **Fixed**: a new or changed password lost any spaces at its start or end, so it could not be used to log in as typed.
@@ -33,6 +48,42 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 **License**
 - **Changed**: dkde is now licensed under the GNU General Public License, version 2 or later (`GPL-2.0-or-later`); releases up to 0.3.6 were MIT. Source files carry an SPDX header. Third-party code, icons, fonts and protocol files keep their own licenses.
+
+**dkde-parted**
+- **Fixed**: an ext2/3/4 partition could be cut around a filesystem that had not been made smaller (see above).
+- **Fixed**: a root filesystem under encryption, LVM or RAID showed no mounts, so the running system disk could be repartitioned.
+- **Fixed**: queued changes are checked against the disks again before they are applied, including right after the password is typed, so another drive that took the name is not touched.
+- **Fixed**: shrinking could make a filesystem up to 1 MiB larger than its partition, and a partition with unrecognised contents could be cut. It can no longer be shrunk.
+- **Fixed**: `--selftest` could overwrite and delete an existing file; it now refuses.
+
+**Administrator actions**
+- **Fixed**: with a `sudo` that asks for no password, the typed password went into whatever the command read: saved files, new accounts’ passwords, root shells.
+- **Fixed**: commands that printed anything could be killed (formatting FAT32 or swap, resizing ext filesystems), large error output froze the program, and closing the password window during a command could crash it.
+
+**All programs**
+- **Changed**: in questions about deleting, discarding or overwriting, Enter no longer confirms; it does what Escape does.
+- **Added**: log files say which version ran, when and on what, and record error dialogs, failed commands and administrator actions (passwords and keys are left out). Large logs are rotated, and a new account now gets a log folder.
+
+**dkde-edit**
+- **Fixed**: reloading a deleted file emptied the document, Reload discarded unsaved text without asking, and Save All wrote over changes made by other programs.
+
+**dkde-calendar**
+- **Fixed**: saved events lost their all-day and reminder settings (existing files are repaired when read).
+- **Fixed**: importing a repeating event kept only its last changed day. Repeats, skipped and changed days are now kept, and exported.
+- **Fixed**: syncing with a file could lose events. It now merges both sides, refuses to write when either cannot be read whole, and keeps backups of what it removes.
+
+**dkde-calc**
+- **Fixed**: some limits and Taylor series used all of the memory. A crash when closing the calculator is fixed.
+
+**dkde-compositor and dkde-wm**
+- **Fixed**: while the screen was locked, another program’s panel could receive the typed password, and an open menu could keep the lock screen from getting any keys.
+- **Fixed**: closing an X11 window could end the whole session in dkde-compositor.
+- **Fixed**: quitting or crashing dkde-wm destroyed the windows of running programs.
+
+**Other**
+- **Fixed**: dkde-hex could clone or image onto storage in use, or onto its own source. A damaged AppImage no longer crashes the panel at every start.
+- **Changed**: the source tarball carries only the dependencies the build uses.
+- **Fixed**: `packaging/build.sh` without `install`, described as only building, installed into the system. It now writes to `zig-out/stage/`.
 
 ## 0.3.6 (2026-11-27)
 
