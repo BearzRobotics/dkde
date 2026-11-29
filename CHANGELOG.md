@@ -45,6 +45,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: Reload (F5) discarded unsaved annotations, form entries and recognised text without asking.
 
 **dkde-hex**
+- **Fixed**: a Strings, entropy or Bookmarks window left open after its tab was closed could crash the editor when used. Such windows now close with the tab.
 - **Fixed**: typing a hex digit after the last byte (also after Undo or Select All), or jumping to a bookmark past the end, could crash the editor.
 - **Fixed**: turning disk writing on or off during a clone or imaging filled the rest of the target with zeros.
 - **Fixed**: one bad sector lost up to 4 MiB of good data around it in a clone or image (and 8 MiB from a search). Only the bad sectors are lost now, a copy stops if the source fails in any other way, and a search says what it could not read.

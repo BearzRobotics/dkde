@@ -62,6 +62,7 @@ pub const View = struct {
     cursor: usize = 0,
     /// 0 for the high nibble, 1 for the low one (hex pane).
     nibble: u1 = 0,
+    pastes: ?*Paste = null,
     anchor: ?usize = null,
     drag_origin: usize = 0,
     /// Sorted by start; not owned.
@@ -150,6 +151,7 @@ pub const View = struct {
     }
 
     fn onDestroy(_: *gtk.DrawingArea, self: *View) callconv(.c) void {
+        self.forgetPastes();
         self.layout.as(gobject.Object).unref();
         self.font.free();
         self.allocator.destroy(self);
@@ -702,19 +704,44 @@ pub const View = struct {
         self.notify();
     }
 
+    /// A paste that is being read. The tab may be closed before the clipboard
+    /// answers; the view then takes its name off.
+    const Paste = struct { view: ?*View, next: ?*Paste };
+
     pub fn pasteClipboard(self: *View) void {
-        self.area.as(gtk.Widget).getClipboard().readTextAsync(null, onPasted, self);
+        const paste = std.heap.c_allocator.create(Paste) catch return;
+        paste.* = .{ .view = self, .next = self.pastes };
+        self.pastes = paste;
+        self.area.as(gtk.Widget).getClipboard().readTextAsync(null, onPasted, paste);
+    }
+
+    fn forgetPastes(self: *View) void {
+        var next = self.pastes;
+        while (next) |paste| : (next = paste.next) paste.view = null;
+        self.pastes = null;
+    }
+
+    fn unlist(self: *View, paste: *Paste) void {
+        var link = &self.pastes;
+        while (link.*) |p| : (link = &p.next) if (p == paste) {
+            link.* = p.next;
+            return;
+        };
     }
 
     fn onPasted(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *View = @ptrCast(@alignCast(data.?));
+        const paste: *Paste = @ptrCast(@alignCast(data.?));
+        defer std.heap.c_allocator.destroy(paste);
         const clipboard: *gdk.Clipboard = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
         const text = clipboard.readTextFinish(result, &err) orelse {
             if (err) |e| e.free();
+            if (paste.view) |v| v.unlist(paste);
             return;
         };
         defer glib.free(text);
+        const self = paste.view orelse return;
+        self.unlist(paste);
         const slice = std.mem.span(text);
         // Hex digits paste as bytes (in the hex pane); anything else as its characters.
         const parsed = if (self.pane == .hex) (buffer_mod.parseHex(self.allocator, slice) catch null) else null;

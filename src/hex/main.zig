@@ -382,6 +382,9 @@ const HexEditor = struct {
     /// Last search pattern (text, hex with wildcards, or a number).
     pattern: ?analyze.Pattern = null,
     disasm_dir: ?[]u8 = null,
+    /// The windows this tab has opened (strings, bookmarks, entropy and so
+    /// on). They hold the editor, so they are closed with it.
+    tool_windows: std.ArrayList(*gtk.Window) = .empty,
     pending_device: ?[]u8 = null,
     folder_kind: structure.Kind = .ksy,
     proc_guard: *common.proc.Guard(HexEditor) = undefined,
@@ -466,7 +469,28 @@ const HexEditor = struct {
         return self.path == null and self.disk == null and !self.buffer.isModified() and self.buffer.len() == 0;
     }
 
+    fn adopt(self: *HexEditor, window: *gtk.Window) void {
+        self.tool_windows.append(self.allocator, window) catch return;
+        _ = gtk.Widget.signals.destroy.connect(window, *HexEditor, &onToolDestroyed, self, .{});
+    }
+
+    fn onToolDestroyed(window: *gtk.Window, self: *HexEditor) callconv(.c) void {
+        for (self.tool_windows.items, 0..) |w, i| if (w == window) {
+            _ = self.tool_windows.swapRemove(i);
+            return;
+        };
+    }
+
+    fn closeToolWindows(self: *HexEditor) void {
+        while (self.tool_windows.pop()) |window| {
+            _ = gobject.signalHandlersDisconnectMatched(window.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self);
+            window.destroy();
+        }
+        self.tool_windows.deinit(self.allocator);
+    }
+
     fn onDestroy(_: *gtk.Box, self: *HexEditor) callconv(.c) void {
+        self.closeToolWindows();
         if (self.reparse_source != 0) _ = glib.Source.remove(self.reparse_source);
         self.cancelScan();
         self.stopImaging();
@@ -818,6 +842,7 @@ const HexEditor = struct {
 
     fn ask(self: *HexEditor, kind: @FieldType(Ask, "kind")) void {
         const dialog = gtk.Window.new();
+        self.adopt(dialog);
         dialog.setTitle(if (kind == .find) common.tr("Find") else if (kind == .sector) common.tr("Go to sector") else common.tr("Go to offset"));
         dialog.setTransientFor(self.window.as(gtk.Window));
         dialog.setModal(1);
@@ -1428,6 +1453,7 @@ const HexEditor = struct {
         }
         const picker = self.allocator.create(Picker) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Choose a format"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -1531,6 +1557,7 @@ const HexEditor = struct {
     fn showStrings(self: *HexEditor) void {
         const dlg = self.allocator.create(StringsDialog) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Strings"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setDefaultSize(520, 560);
@@ -1634,6 +1661,7 @@ const HexEditor = struct {
         const src = sourceFor(kind);
         const dlg = self.allocator.create(GetFormats) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(src.title);
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -2057,6 +2085,7 @@ const HexEditor = struct {
             return;
         };
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(if (clone) common.tr("Clone to which disk?") else common.tr("Open a disk"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -2249,6 +2278,7 @@ const HexEditor = struct {
             return;
         };
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Open process memory"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -2372,6 +2402,7 @@ const HexEditor = struct {
         const z = self.allocator.dupeSentinel(u8, text, 0) catch return;
         defer self.allocator.free(z);
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(title);
         window.setTransientFor(self.window.as(gtk.Window));
         window.setDefaultSize(640, 420);
@@ -2453,6 +2484,7 @@ const HexEditor = struct {
             return;
         };
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Entropy and byte histogram"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setDefaultSize(720, 460);
@@ -2655,6 +2687,7 @@ const HexEditor = struct {
         if (self.view.selection() == null) return self.status.setText(common.tr("Select some bytes first."));
         const dlg = self.allocator.create(FillCtx) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(if (kind == .fill) common.tr("Fill selection") else common.tr("XOR selection"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -2763,6 +2796,7 @@ const HexEditor = struct {
         if (self.view.selection() == null) return self.status.setText(common.tr("Select the bytes to disassemble first."));
         const dlg = self.allocator.create(DisasmCtx) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Disassemble selection"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -2932,6 +2966,7 @@ const HexEditor = struct {
         } else if (self.bookmarks.at(start)) |i| return self.bookmarkDialog(i);
         const dlg = self.allocator.create(BookmarkDlg) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Bookmark"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
@@ -3024,6 +3059,7 @@ const HexEditor = struct {
     fn showBookmarks(self: *HexEditor) void {
         const dlg = self.allocator.create(BookmarkList) catch return;
         const window = gtk.Window.new();
+        self.adopt(window);
         window.setTitle(common.tr("Bookmarks"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setDefaultSize(520, 400);
