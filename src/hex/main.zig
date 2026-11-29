@@ -622,6 +622,9 @@ const HexEditor = struct {
         const info = file.queryInfo("standard::size", .{}, null, null) orelse return;
         defer info.as(gobject.Object).unref();
         const size: usize = @intCast(info.getSize());
+        // A file takes the tab over: the disk (its window, handle and what was
+        // read from it) goes first. Callers have asked about unsaved changes.
+        self.closeDisk();
         const dest = self.buffer.beginLoad(size) catch {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The file is too large"), common.tr("There is not enough memory to hold this file."));
         };
@@ -695,10 +698,29 @@ const HexEditor = struct {
         defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
+        // With a disk open the window holds only a part of it: saving that is a
+        // copy. The disk's edits stay unwritten, and the file does not become
+        // what this tab edits (Revert would put its bytes on the disk).
+        if (self.disk != null) return self.exportPart(std.mem.span(path));
         const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
         if (self.path) |old| self.allocator.free(old);
         self.path = owned;
         self.writeTo(owned);
+    }
+
+    fn exportPart(self: *HexEditor, path: [:0]const u8) void {
+        self.closing_after_save = false;
+        const bytes = self.buffer.slice();
+        const ptr: [*]const u8 = if (bytes.len > 0) bytes.ptr else "";
+        var err: ?*glib.Error = null;
+        if (glib.fileSetContents(path, ptr, @intCast(bytes.len), &err) == 0) {
+            if (err) |e| {
+                defer e.free();
+                self.fail(common.tr("Cannot save the file"), e);
+            }
+            return;
+        }
+        self.status.setText(common.tr("Saved a copy of the part shown. The disk itself is unchanged."));
     }
 
     fn onOpenChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
@@ -1013,6 +1035,11 @@ const HexEditor = struct {
                 self.stopImaging();
                 common.dialogs.showError(self.window.as(gtk.Window), common.tr("Image not finished"), common.tr("Writing failed, probably because the disk is full."));
             },
+            .read_failed => {
+                self.copier_source = 0;
+                self.stopImaging();
+                common.dialogs.showError(self.window.as(gtk.Window), common.tr("Image not finished"), common.tr("Reading the source failed: it may have been removed. What was written is not a complete copy."));
+            },
         }
         return 0;
     }
@@ -1053,9 +1080,20 @@ const HexEditor = struct {
                 }
             },
             .none => {
+                const skipped = sc.skipped;
                 self.scan_source = 0;
                 self.cancelScan();
-                self.status.setText(common.tr("Not found."));
+                if (skipped == 0) {
+                    self.status.setText(common.tr("Not found."));
+                } else {
+                    var buf: [128]u8 = undefined;
+                    self.status.setText(std.fmt.bufPrintSentinel(&buf, "Not found. {d} bytes could not be read and were not searched.", .{skipped}, 0) catch "Not found.");
+                }
+            },
+            .failed => {
+                self.scan_source = 0;
+                self.cancelScan();
+                self.status.setText(common.tr("The search stopped: the disk could not be read."));
             },
         }
         return 0;
@@ -1892,10 +1930,11 @@ const HexEditor = struct {
             return self.status.setText(common.tr("Process memory is read-only."));
         }
         if (d.writing) {
-            // Back to read-only.
+            // Back to read-only. The new handle first: a failure must not leave a closed one.
+            const ro = disk_mod.Handle.openPath(d.path, false) catch return self.status.setText(common.tr("The disk could not be opened again; writing is still on."));
             var h = d.handle;
             h.closeHandle();
-            d.handle = disk_mod.Handle.openPath(d.path, false) catch return;
+            d.handle = ro;
             d.writing = false;
             return self.updateStatus();
         }

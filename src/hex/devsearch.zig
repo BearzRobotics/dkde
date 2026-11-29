@@ -17,6 +17,8 @@ pub const Step = union(enum) {
     found: u64,
     /// Every position was tried and none matched.
     none,
+    /// Reading failed, and not because of bad sectors.
+    failed,
 };
 
 /// Searches `[0, size)` for a pattern, starting at `from` and wrapping once.
@@ -36,17 +38,22 @@ pub const Scan = struct {
     pos: u64,
     done_starts: u64 = 0,
     total_starts: u64,
+    /// Bytes of bad sectors passed over, so "not found" can say what it did not see.
+    skipped: u64 = 0,
 
-    /// `pattern` is borrowed and must outlive the scan.
-    pub fn init(a: Allocator, handle: disk.Handle, origin: u64, pattern: analyze.Pattern, from: u64, forward: bool) Allocator.Error!Scan {
+    /// `pattern` is borrowed and must outlive the scan, which reads through a
+    /// handle of its own.
+    pub fn init(a: Allocator, handle: disk.Handle, origin: u64, pattern: analyze.Pattern, from: u64, forward: bool) error{ OutOfMemory, Failed }!Scan {
         const plen: u64 = pattern.bytes.len;
         const size = handle.size;
         const buf = try a.alloc(u8, @intCast(chunk_bytes + plen));
+        errdefer a.free(buf);
+        const own = try handle.duplicate();
         // Start offsets are 0 .. size-plen; nothing fits when the pattern is longer than the device.
         const n_starts: u64 = if (plen == 0 or plen > size) 0 else size - plen + 1;
         const f = @min(from, n_starts);
         var s: Scan = .{
-            .handle = handle,
+            .handle = own,
             .origin = origin,
             .pattern = pattern,
             .forward = forward,
@@ -60,6 +67,7 @@ pub const Scan = struct {
     }
 
     pub fn deinit(self: *Scan, a: Allocator) void {
+        self.handle.closeHandle();
         a.free(self.buf);
     }
 
@@ -88,8 +96,10 @@ pub const Scan = struct {
             const lo = if (self.forward) self.pos else self.pos - count;
             const hi = lo + count; // starts lo..hi
             const want: usize = @intCast(count + self.pattern.bytes.len - 1);
-            const got = self.handle.readAt(self.origin + lo, self.buf[0..want]) catch 0; // an unreadable chunk matches nothing
-            const data = self.buf[0..got];
+            // Bad sectors read as zeros and are counted; the rest of the chunk is searched.
+            const have: usize = @intCast(@min(want, self.handle.size -| lo));
+            self.skipped += self.handle.readAround(self.origin + lo, self.buf[0..have]) catch return .failed;
+            const data = self.buf[0..have];
             if (self.forward) {
                 self.pos = hi;
             } else {
@@ -126,6 +136,7 @@ fn runScan(s: *Scan) ?u64 {
         .more => {},
         .found => |at| return at,
         .none => return null,
+        .failed => @panic("the scan could not read"),
     };
 }
 

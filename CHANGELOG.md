@@ -42,6 +42,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: after Undo past the last save and a new edit, the file could be shown as saved and closed without asking, losing the edit.
 - **Fixed**: Reload (F5) discarded unsaved annotations, form entries and recognised text without asking.
 
+**dkde-hex**
+- **Fixed**: turning disk writing on or off during a clone or imaging filled the rest of the target with zeros.
+- **Fixed**: one bad sector lost up to 4 MiB of good data around it in a clone or image (and 8 MiB from a search). Only the bad sectors are lost now, a copy stops if the source fails in any other way, and a search says what it could not read.
+- **Fixed**: Save As with a disk open made the saved file what the tab edited; Revert then Write changes could put the file's contents on the disk. Save As now saves a copy and leaves the disk's edits unwritten, and opening a file closes the disk.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

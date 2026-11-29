@@ -9,7 +9,7 @@ const disk = @import("disk.zig");
 
 pub const chunk_bytes: usize = 4 << 20;
 
-pub const Step = enum { more, done, write_failed };
+pub const Step = enum { more, done, write_failed, read_failed };
 
 pub const Copier = struct {
     src: disk.Handle,
@@ -22,13 +22,18 @@ pub const Copier = struct {
     /// Bytes that could not be read; they are written as zeros so offsets stay true.
     unreadable: u64 = 0,
 
-    pub fn init(a: Allocator, src: disk.Handle, origin: u64, dest: disk.Handle) Allocator.Error!Copier {
-        return .{ .src = src, .origin = origin, .dest = dest, .buf = try a.alloc(u8, chunk_bytes), .total = src.size };
+    /// Reads through a handle of its own: what the caller does with `src`
+    /// afterwards does not reach the copy. Owns `dest` once this succeeds.
+    pub fn init(a: Allocator, src: disk.Handle, origin: u64, dest: disk.Handle) error{ OutOfMemory, Failed }!Copier {
+        const buf = try a.alloc(u8, chunk_bytes);
+        errdefer a.free(buf);
+        return .{ .src = try src.duplicate(), .origin = origin, .dest = dest, .buf = buf, .total = src.size };
     }
 
     /// Closes the destination too.
     pub fn deinit(self: *Copier, a: Allocator) void {
         a.free(self.buf);
+        self.src.closeHandle();
         self.dest.flush();
         self.dest.closeHandle();
     }
@@ -42,12 +47,8 @@ pub const Copier = struct {
         if (self.pos >= self.total) return .done;
         const want: usize = @intCast(@min(chunk_bytes, self.total - self.pos));
         const chunk = self.buf[0..want];
-        const got = self.src.readAt(self.origin + self.pos, chunk) catch 0;
-        if (got < want) {
-            // A bad region or a short read: keep going so one bad sector does not end the copy.
-            @memset(chunk[got..], 0);
-            self.unreadable += want - got;
-        }
+        // Bad sectors are zeros and the copy goes on; any other failure ends it.
+        self.unreadable += self.src.readAround(self.origin + self.pos, chunk) catch return .read_failed;
         self.dest.writeAt(self.pos, chunk) catch return .write_failed;
         self.pos += want;
         return if (self.pos >= self.total) .done else .more;
@@ -114,4 +115,38 @@ test "a device node is refused as a destination" {
     var src = try disk.Handle.openPath(src_path, false);
     defer src.closeHandle();
     try std.testing.expectError(error.NotAFile, disk.Handle.createFile("/dev/null", src));
+}
+
+test "closing or replacing the source's handle does not reach a copy under way" {
+    const glib = @import("glib2");
+    const a = std.testing.allocator;
+    const size = chunk_bytes * 2 + 99;
+    const content = try a.alloc(u8, size);
+    defer a.free(content);
+    for (content, 0..) |*b, i| b.* = @truncate(i *% 7 + 3);
+    const src_path = try tmpPath(a, "src.img");
+    defer a.free(src_path);
+    _ = glib.fileSetContents(src_path, content.ptr, @intCast(size), null);
+    defer _ = std.c.unlink(src_path);
+    var src = try disk.Handle.openPath(src_path, false);
+    const dest_path = try std.fmt.allocPrintSentinel(a, "{s}.copy", .{src_path}, 0);
+    defer a.free(dest_path);
+    defer _ = std.c.unlink(dest_path);
+    var c = try Copier.init(a, src, 0, try disk.Handle.createFile(dest_path, src));
+    try std.testing.expectEqual(Step.more, c.step());
+    // What turning writing on does.
+    const writable = try disk.Handle.openPath(src_path, true);
+    src.closeHandle();
+    src = writable;
+    defer src.closeHandle();
+    while (true) switch (c.step()) {
+        .more => {},
+        .done => break,
+        else => return error.CopyFailed,
+    };
+    try std.testing.expectEqual(@as(u64, 0), c.unreadable);
+    c.deinit(a);
+    const got = (try @import("common").fsio.readFile(a, dest_path, size + 1)).?;
+    defer a.free(got);
+    try std.testing.expectEqualSlices(u8, content, got);
 }

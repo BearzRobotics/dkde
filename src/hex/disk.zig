@@ -432,6 +432,7 @@ fn held(a: Allocator, node: []const u8) bool {
 
 extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
 extern fn close(fd: c_int) c_int;
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 extern fn pread(fd: c_int, buf: [*]u8, count: usize, offset: i64) isize;
 extern fn pwrite(fd: c_int, buf: [*]const u8, count: usize, offset: i64) isize;
 extern fn lseek(fd: c_int, offset: i64, whence: c_int) i64;
@@ -444,6 +445,96 @@ const O_WRONLY: c_int = 1;
 const O_CREAT: c_int = 0o100;
 const O_EXCL: c_int = 0o200;
 const O_CLOEXEC: c_int = 0o2000000;
+
+/// What one read did.
+pub const Read = union(enum) {
+    /// 0 at the end.
+    bytes: usize,
+    again,
+    /// This place cannot be read.
+    medium,
+    /// Nothing more can be expected.
+    broken,
+};
+
+const salvage_sector = 512;
+/// After a bad read, this much is read sector by sector before large reads again.
+const salvage_span = 64 * 1024;
+
+pub fn salvage(comptime T: type, source: T, comptime read: fn (T, u64, []u8) Read, offset: u64, buf: []u8) error{ReadFailed}!u64 {
+    var done: usize = 0;
+    var bad: u64 = 0;
+    var careful_until: usize = 0;
+    var interrupted: u32 = 0;
+    while (done < buf.len) {
+        const to_sector: usize = @intCast(salvage_sector - (offset + done) % salvage_sector);
+        const want = if (done < careful_until) @min(to_sector, buf.len - done) else buf.len - done;
+        switch (read(source, offset + done, buf[done..][0..want])) {
+            .bytes => |n| {
+                if (n == 0) {
+                    @memset(buf[done..], 0);
+                    return bad + (buf.len - done);
+                }
+                done += n;
+            },
+            .again => {
+                interrupted += 1;
+                if (interrupted > 1000) return error.ReadFailed;
+            },
+            .medium => if (done < careful_until) {
+                // This sector it is.
+                @memset(buf[done..][0..want], 0);
+                bad += want;
+                done += want;
+            } else {
+                careful_until = done + salvage_span;
+            },
+            .broken => return error.ReadFailed,
+        }
+    }
+    return bad;
+}
+
+const FakeDisk = struct {
+    size: u64,
+    bad: []const u64,
+    broken_at: ?u64 = null,
+
+    /// As the kernel does: what comes before a bad sector is given, then the failure.
+    fn read(self: *const FakeDisk, offset: u64, buf: []u8) Read {
+        if (offset >= self.size) return .{ .bytes = 0 };
+        var n: u64 = @min(buf.len, self.size - offset);
+        if (self.broken_at) |at| if (offset >= at) return .broken;
+        for (self.bad) |sector| {
+            const lo = sector * salvage_sector;
+            if (offset >= lo and offset < lo + salvage_sector) return .medium;
+            if (lo > offset and lo < offset + n) n = lo - offset;
+        }
+        for (buf[0..@intCast(n)], 0..) |*b, i| b.* = @truncate((offset + i) % 251 + 1);
+        return .{ .bytes = @intCast(n) };
+    }
+};
+
+test "only the bad sectors are lost" {
+    const a = std.testing.allocator;
+    const size = 1 << 20;
+    const buf = try a.alloc(u8, size);
+    defer a.free(buf);
+    var fake: FakeDisk = .{ .size = size - 100, .bad = &.{ 3, 4, 700 } };
+    // Starting in the middle of a sector.
+    const start = 200;
+    const bad = try salvage(*const FakeDisk, &fake, FakeDisk.read, start, buf[0 .. size - start]);
+    try std.testing.expectEqual(@as(u64, 3 * salvage_sector + 100), bad);
+    for (buf[0 .. size - start], 0..) |b, i| {
+        const at = start + i;
+        const sector = at / salvage_sector;
+        const lost = sector == 3 or sector == 4 or sector == 700 or at >= size - 100;
+        try std.testing.expectEqual(if (lost) 0 else @as(u8, @truncate(at % 251 + 1)), b);
+    }
+    // A failure that is not the medium's ends it.
+    fake.broken_at = 4096;
+    try std.testing.expectError(error.ReadFailed, salvage(*const FakeDisk, &fake, FakeDisk.read, 0, buf));
+}
 
 pub const Handle = struct {
     fd: c_int,
@@ -534,6 +625,36 @@ pub const Handle = struct {
 
     pub fn closeHandle(self: *Handle) void {
         _ = close(self.fd);
+    }
+
+    /// A handle of one's own to the same open file. A copy or a search keeps
+    /// reading through it when the window closes its handle or opens another
+    /// (turning writing on does), and the number is not given to another file.
+    pub fn duplicate(self: *const Handle) error{Failed}!Handle {
+        const f_dupfd_cloexec = 1030;
+        const fd = fcntl(self.fd, f_dupfd_cloexec, @as(c_int, 3));
+        if (fd < 0) return error.Failed;
+        return .{ .fd = fd, .writable = self.writable, .size = self.size };
+    }
+
+    /// Fills `buf` from `offset`, losing no more than it must to bad places:
+    /// where a read fails on the medium it goes on sector by sector, and only
+    /// the sectors that fail (and anything past the end) are zeros. Returns how
+    /// many bytes those are. Any other failure is an error: zeros must never
+    /// stand for data that could have been read.
+    pub fn readAround(self: *const Handle, offset: u64, buf: []u8) error{ReadFailed}!u64 {
+        return salvage(*const Handle, self, preadOnce, offset, buf);
+    }
+
+    fn preadOnce(self: *const Handle, offset: u64, buf: []u8) Read {
+        const n = pread(self.fd, buf.ptr, buf.len, @intCast(offset));
+        if (n >= 0) return .{ .bytes = @intCast(n) };
+        return switch (std.c._errno().*) {
+            @intFromEnum(std.c.E.INTR), @intFromEnum(std.c.E.AGAIN) => .again,
+            // The ways a disk (or a hole in a process's memory) says a place cannot be read.
+            @intFromEnum(std.c.E.IO), @intFromEnum(std.c.E.NODATA), @intFromEnum(std.c.E.ILSEQ), @intFromEnum(std.c.E.REMOTEIO) => .medium,
+            else => .broken,
+        };
     }
 
     /// Reads up to `buf.len` bytes at `offset`; returns how many.
