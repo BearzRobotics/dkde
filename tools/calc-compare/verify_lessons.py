@@ -20,7 +20,7 @@ import mpmath as mp  # noqa: E402
 import refeval  # noqa: E402
 import symcheck  # noqa: E402
 
-ERROR_WORDS = ("TIMEOUT", "UnknownName", "WrongArguments", "Domain", "Syntax", "NoSolution", "Overflow", "DivideByZero", "STDERR")
+ERROR_WORDS = ("CRASH", "TIMEOUT", "UnknownName", "WrongArguments", "Domain", "Syntax", "NoSolution", "Overflow", "DivideByZero", "STDERR")
 
 
 def entries_of(path):

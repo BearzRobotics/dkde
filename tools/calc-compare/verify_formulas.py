@@ -162,6 +162,8 @@ def check_one(args):
         entry = sub_text(f["text"], {n: (None if n == target else v) for n, v in vals.items()})
         raw = refeval.dkde_eval([entry], extra=("--solve",))[0]
         out = raw.split("\n")[0]
+        if raw.startswith("CRASH"):
+            return (f, target, "CRASH", "entry %s\n      %s" % (entry, raw.replace("\n", " ")))
         if out == "" and "STDERR" in raw:
             return (f, target, "NO-ANSWER", "entry %s\n      dkde: %s; sympy has %s" % (entry, raw.split("STDERR")[-1].strip().split(": ")[-1], [round(r, 8) for r in real]))
         if out.startswith("TIMEOUT"):
@@ -197,7 +199,7 @@ def main(argv):
         counts[st] = counts.get(st, 0) + 1
     print("formulas: %d   cases (formula x letter): %d   %s" % (len(formulas), len(jobs), "   ".join("%s: %d" % kv for kv in sorted(counts.items()))))
     for f, target, st, why in results:
-        if st in ("MISMATCH", "HANG", "NO-ANSWER"):
+        if st in ("MISMATCH", "HANG", "NO-ANSWER", "CRASH"):
             print("\nMISMATCH  %s: %s  solving for %s\n      %s" % (f["name"], f["text"], target, why))
     print("\nunchecked:")
     by = {}
@@ -206,7 +208,7 @@ def main(argv):
             by.setdefault(f["name"], []).append((target, why))
     for name, items in sorted(by.items()):
         print("  %s  [%s]: %s" % (name, ", ".join(t for t, _ in items), items[0][1][:90]))
-    return 1 if counts.get("MISMATCH") or counts.get("HANG") else 0
+    return 1 if any(counts.get(k) for k in ("MISMATCH", "HANG", "NO-ANSWER", "CRASH")) else 0
 
 
 if __name__ == "__main__":

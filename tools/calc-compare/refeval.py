@@ -38,6 +38,11 @@ def dkde_eval(entries, decimals=15, extra=()):
         except subprocess.TimeoutExpired:
             out.append("TIMEOUT: dkde-calc did not answer within 20 seconds")
             continue
+        # 0 is an answer and 1 a refusal with its reason. Anything else is the
+        # calculator crashing, which no check may pass over.
+        if p.returncode not in (0, 1):
+            out.append("CRASH: dkde-calc ended with status %d\nSTDERR %s" % (p.returncode, p.stderr.strip()[-300:]))
+            continue
         # The note on calculus worked in radians is not part of the answer.
         answer = p.stdout.strip().replace("   (angles in radians)", "")
         out.append((answer + (("\nSTDERR " + p.stderr.strip()) if p.stderr.strip() else "")))
