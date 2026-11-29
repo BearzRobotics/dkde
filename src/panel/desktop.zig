@@ -26,6 +26,7 @@ pub const Desktop = struct {
     /// Remembered positions, keyed by file name.
     positions: common.Config,
     selected: ?*Item = null,
+    click: ?*gtk.GestureClick = null,
     config: *const common.Config,
 
     const cell_w: f64 = 96;
@@ -41,6 +42,7 @@ pub const Desktop = struct {
         self.dir_path = allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return null;
         self.positions = common.Config.load(allocator, "desktop.toml") catch return null;
         self.selected = null;
+        self.click = null;
         self.config = config;
 
         const dir = gio.File.newForPath(self.dir_path);
@@ -61,8 +63,26 @@ pub const Desktop = struct {
         const click = gtk.GestureClick.new();
         _ = gtk.GestureClick.signals.pressed.connect(click, *Desktop, &onBackgroundClick, self, .{});
         self.fixed.as(gtk.Widget).addController(click.as(gtk.EventController));
+        self.click = click;
         // The list loads asynchronously; the first items_changed fills the view.
         return self;
+    }
+
+    /// Stops watching the folder and frees the layer. Before its window is
+    /// destroyed: left behind, a layer went on rebuilding itself at every
+    /// change in the folder, drawing into widgets that were on their way out.
+    pub fn destroy(self: *Desktop) void {
+        const gpa = self.allocator;
+        _ = gobject.signalHandlersDisconnectMatched(self.model.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self);
+        self.list.setMonitored(0);
+        // The icons go while what their destroy handlers use is still here.
+        self.selected = null;
+        while (self.fixed.as(gtk.Widget).getFirstChild()) |child| self.fixed.remove(child);
+        if (self.click) |click| self.fixed.as(gtk.Widget).removeController(click.as(gtk.EventController));
+        self.model.as(gobject.Object).unref(); // with it the filter and the folder list
+        self.positions.deinit();
+        gpa.free(self.dir_path);
+        gpa.destroy(self);
     }
 
     pub fn widget(self: *Desktop) *gtk.Widget {

@@ -15,6 +15,8 @@ pub const Wallpaper = struct {
     window: *gtk.Window,
     /// The picture sits under the desktop icons (when this output has them).
     overlay: *gtk.Overlay,
+    /// The icon layer, on one screen.
+    desktop: ?*Desktop = null,
 
     pub fn create(monitor: *gdk.Monitor, image: ?[:0]const u8, fit: gtk.ContentFit, icons: ?*const common.Config) Wallpaper {
         const window = gtk.Window.new();
@@ -35,10 +37,12 @@ pub const Wallpaper = struct {
 
         const overlay = gtk.Overlay.new();
         window.setChild(overlay.as(gtk.Widget));
+        var desktop: ?*Desktop = null;
         if (icons) |config| {
-            if (Desktop.create(std.heap.c_allocator, config)) |desktop| overlay.addOverlay(desktop.widget());
+            desktop = Desktop.create(std.heap.c_allocator, config);
+            if (desktop) |d| overlay.addOverlay(d.widget());
         }
-        var self: Wallpaper = .{ .window = window, .overlay = overlay };
+        var self: Wallpaper = .{ .window = window, .overlay = overlay, .desktop = desktop };
         self.setImage(image, fit);
         window.present();
         return self;
@@ -67,6 +71,8 @@ pub const Wallpaper = struct {
     }
 
     pub fn destroy(self: *Wallpaper) void {
+        if (self.desktop) |d| d.destroy();
+        self.desktop = null;
         self.window.destroy();
     }
 
