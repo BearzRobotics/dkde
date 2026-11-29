@@ -174,6 +174,18 @@ pub const Notifications = struct {
         }
     }
 
+    /// The binding says this cannot answer "no such key"; it can.
+    extern fn g_variant_lookup_value(dictionary: *glib.Variant, key: [*:0]const u8, expected_type: ?*anyopaque) ?*glib.Variant;
+
+    fn critical(parameters: *glib.Variant) bool {
+        const hints = parameters.getChildValue(6);
+        defer hints.unref();
+        const urgency = g_variant_lookup_value(hints, "urgency", null) orelse return false;
+        defer urgency.unref();
+        if (!std.mem.eql(u8, std.mem.span(urgency.getTypeString()), "y")) return false;
+        return urgency.getByte() == 2;
+    }
+
     fn string(parameters: *glib.Variant, index: usize) [:0]u8 {
         const child = parameters.getChildValue(index);
         defer child.unref();
@@ -195,11 +207,13 @@ pub const Notifications = struct {
             defer c.unref();
             break :blk c.getUint32();
         };
-        const timeout = blk: {
+        var timeout = blk: {
             const c = parameters.getChildValue(7);
             defer c.unref();
             break :blk c.getInt32();
         };
+        // An urgent message that leaves the time to the server stays.
+        if (timeout < 0 and critical(parameters)) timeout = 0;
 
         // A program can send any amount of text. Laying it out would hold up
         // the whole panel, and showing it could cover the screen.
@@ -382,7 +396,8 @@ test "a notification's text is cut to what fits, between characters" {
     try std.testing.expectEqualStrings("1\n2\u{2026}", tall);
 }
 
-/// Drops markup tags and decodes the five XML entities.
+/// Drops the markup tags notifications may use and decodes entities. A "<"
+/// that starts no such tag is part of the text: "5 < 6".
 fn plainText(allocator: std.mem.Allocator, markup: []const u8) ![:0]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -390,29 +405,64 @@ fn plainText(allocator: std.mem.Allocator, markup: []const u8) ![:0]u8 {
     while (i < markup.len) {
         const c = markup[i];
         if (c == '<') {
-            const end = std.mem.indexOfScalarPos(u8, markup, i, '>') orelse markup.len - 1;
-            // <br> and <br/> are line breaks; everything else just goes.
-            if (std.mem.startsWith(u8, markup[i..], "<br")) try out.append(allocator, '\n');
-            i = end + 1;
-        } else if (c == '&') {
-            const entities = [_][2][]const u8{ .{ "&amp;", "&" }, .{ "&lt;", "<" }, .{ "&gt;", ">" }, .{ "&quot;", "\"" }, .{ "&apos;", "'" } };
-            var matched = false;
-            for (entities) |e| if (std.mem.startsWith(u8, markup[i..], e[0])) {
-                try out.appendSlice(allocator, e[1]);
-                i += e[0].len;
-                matched = true;
-                break;
-            };
-            if (!matched) {
-                try out.append(allocator, c);
-                i += 1;
+            if (tagEnd(markup[i..])) |len| {
+                // <br> and <br/> are line breaks; the others just go.
+                if (std.mem.startsWith(u8, markup[i..], "<br")) try out.append(allocator, '\n');
+                i += len;
+                continue;
             }
-        } else {
-            try out.append(allocator, c);
-            i += 1;
+        } else if (c == '&') {
+            if (entity(markup[i..])) |e| {
+                var buf: [4]u8 = undefined;
+                const n = std.unicode.utf8Encode(e.code, &buf) catch 0;
+                if (n > 0) {
+                    try out.appendSlice(allocator, buf[0..n]);
+                    i += e.len;
+                    continue;
+                }
+            }
         }
+        try out.append(allocator, c);
+        i += 1;
     }
     return out.toOwnedSliceSentinel(allocator, 0);
+}
+
+/// The length of the known tag `text` starts with, or null.
+fn tagEnd(text: []const u8) ?usize {
+    var at: usize = 1;
+    if (at < text.len and text[at] == '/') at += 1;
+    const names = [_][]const u8{ "img", "br", "b", "i", "u", "a" };
+    const name_len = for (names) |name| {
+        if (!std.mem.startsWith(u8, text[at..], name)) continue;
+        const after = at + name.len;
+        if (after < text.len and (text[after] == '>' or text[after] == '/' or text[after] == ' ')) break name.len;
+    } else return null;
+    const end = std.mem.indexOfScalarPos(u8, text, at + name_len, '>') orelse return null;
+    // Another "<" first: this one opened no tag.
+    if (std.mem.indexOfScalar(u8, text[at + name_len .. end], '<') != null) return null;
+    return end + 1;
+}
+
+const Entity = struct { code: u21, len: usize };
+
+fn entity(text: []const u8) ?Entity {
+    const named = [_]struct { []const u8, u21 }{ .{ "&amp;", '&' }, .{ "&lt;", '<' }, .{ "&gt;", '>' }, .{ "&quot;", '"' }, .{ "&apos;", '\'' } };
+    for (named) |n| if (std.mem.startsWith(u8, text, n[0])) return .{ .code = n[1], .len = n[0].len };
+    if (text.len < 4 or text[1] != '#') return null;
+    const hex = text[2] == 'x' or text[2] == 'X';
+    const start: usize = if (hex) 3 else 2;
+    const end = std.mem.indexOfScalarPos(u8, text[0..@min(text.len, 12)], start, ';') orelse return null;
+    const code = std.fmt.parseInt(u21, text[start..end], if (hex) 16 else 10) catch return null;
+    // A null would cut the text short.
+    return if (code == 0) null else .{ .code = code, .len = end + 1 };
+}
+
+test "text that only looks like markup stays, and numbered characters are read" {
+    const a = std.testing.allocator;
+    const t = try plainText(a, "5 < 6 apples &#233; &#x41; <b>x</b> <blink> a<b &#0; <a href=\"u\">link</a>");
+    defer a.free(t);
+    try std.testing.expectEqualStrings("5 < 6 apples é A x <blink> a<b &#0; link", t);
 }
 
 test "markup is reduced to text" {

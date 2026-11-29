@@ -317,7 +317,8 @@ const App = struct {
 
         const minutes = self.config.getInt("wallpaper", "slideshow-minutes", 10);
         if (minutes > 0 and self.slide_files.items.len > 1)
-            self.slide_source = glib.timeoutAddSeconds(@intCast(minutes * 60), onSlide, self);
+            // A week at the most: a huge number overflowed and ended the panel.
+            self.slide_source = glib.timeoutAddSeconds(@intCast(@min(minutes, 7 * 24 * 60) * 60), onSlide, self);
     }
 
     fn onSlide(data: ?*anyopaque) callconv(.c) c_int {

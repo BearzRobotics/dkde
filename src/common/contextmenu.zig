@@ -15,6 +15,29 @@ pub const Item = struct {
     enabled: bool = true,
 };
 
+extern fn g_signal_connect_object(instance: *anyopaque, detailed_signal: [*:0]const u8, handler: *const anyopaque, gobject: *anyopaque, connect_flags: c_int) c_ulong;
+
+/// Makes `popover` a child of `parent` that leaves when `parent` goes. A
+/// popover is not a child GTK takes down by itself: one left on a widget that
+/// is destroyed, while open or not, is reported and may be used after it is
+/// freed. The connection ends by itself if the popover goes first.
+pub fn attach(popover: *gtk.Popover, parent: *gtk.Widget) void {
+    popover.as(gtk.Widget).setParent(parent);
+    _ = g_signal_connect_object(parent, "destroy", @ptrCast(&onParentGone), popover, 0);
+}
+
+fn onParentGone(_: *gtk.Widget, popover: *gtk.Popover) callconv(.c) void {
+    if (popover.as(gtk.Widget).getParent() != null) popover.as(gtk.Widget).unparent();
+}
+
+/// Takes a closed popover off its parent once the signal that closed it has
+/// run (doing it inside the signal can crash GTK). Safe if the parent, and so
+/// the popover's place, is gone by then.
+pub fn detachLater(popover: *gtk.Popover) void {
+    _ = popover.as(gobject.Object).ref();
+    _ = glib.idleAdd(unparentIdle, popover);
+}
+
 /// Pops up `items` next to (`x`, `y`) in `parent`. `callback(data, id)` runs
 /// when one is chosen. The popup frees itself when it closes.
 pub fn show(
@@ -28,7 +51,7 @@ pub fn show(
 ) void {
     const popover = gtk.Popover.new();
     popover.as(gtk.Widget).addCssClass("dkde-context-menu");
-    popover.as(gtk.Widget).setParent(parent);
+    attach(popover, parent);
     popover.setHasArrow(0);
     const rect: gdk.Rectangle = .{ .f_x = @intFromFloat(x), .f_y = @intFromFloat(y), .f_width = 1, .f_height = 1 };
     popover.setPointingTo(&rect);
@@ -44,8 +67,10 @@ pub fn show(
         id: usize,
 
         fn onClicked(_: *gtk.Button, ctx: *@This()) callconv(.c) void {
+            // The choice may take the menu's parent down, and `ctx` with it.
+            const chosen = .{ ctx.callback, ctx.data, ctx.id };
             ctx.popover.popdown();
-            ctx.callback(ctx.data, ctx.id);
+            chosen[0](chosen[1], chosen[2]);
         }
 
         fn onDestroy(_: *gtk.Button, ctx: *@This()) callconv(.c) void {
@@ -71,13 +96,13 @@ pub fn show(
 }
 
 fn onClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
-    // Unparenting inside the signal can crash GTK; wait for idle.
-    _ = glib.idleAdd(unparentIdle, popover);
+    detachLater(popover);
 }
 
 fn unparentIdle(data: ?*anyopaque) callconv(.c) c_int {
     const popover: *gtk.Popover = @ptrCast(@alignCast(data.?));
-    popover.as(gtk.Widget).unparent();
+    if (popover.as(gtk.Widget).getParent() != null) popover.as(gtk.Widget).unparent();
+    popover.as(gobject.Object).unref();
     return 0;
 }
 

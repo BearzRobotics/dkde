@@ -84,7 +84,7 @@ pub fn volumeIcon(state: audio.State) [:0]const u8 {
 
 pub fn brightnessPercent(current: u32, max: u32) u32 {
     if (max == 0) return 0;
-    return @min(100, (current * 100 + max / 2) / max);
+    return @intCast(@min(100, (@as(u64, current) * 100 + max / 2) / max));
 }
 
 test "network state" {
@@ -514,7 +514,7 @@ const Flyout = struct {
         const self = a.create(Flyout) catch return;
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).addCssClass("dkde-quick-flyout");
-        popover.as(gtk.Widget).setParent(parent);
+        common.contextmenu.attach(popover, parent);
         self.* = .{ .quick = quick, .popover = popover, .battery = gtk.Label.new(""), .status = gtk.Label.new("") };
         self.guard = proc.Guard(Flyout).create(self);
 
@@ -612,7 +612,7 @@ const Flyout = struct {
         if (self.volume_source != 0) _ = glib.Source.remove(self.volume_source);
         if (self.brightness_source != 0) _ = glib.Source.remove(self.brightness_source);
         self.guard.kill();
-        self.popover.as(gtk.Widget).unparent();
+        if (self.popover.as(gtk.Widget).getParent() != null) self.popover.as(gtk.Widget).unparent();
         if (self.backlight_dir) |d| a.free(d);
         a.destroy(self);
         return 0;
@@ -769,7 +769,7 @@ fn setBacklight(allocator: std.mem.Allocator, dir: []const u8, percent: u32) boo
     const path = std.fmt.allocPrintSentinel(allocator, "{s}/brightness", .{dir}, 0) catch return false;
     defer allocator.free(path);
     var text_buf: [16]u8 = undefined;
-    const text = std.fmt.bufPrint(&text_buf, "{d}", .{@max(1, max * percent / 100)}) catch return false;
+    const text = std.fmt.bufPrint(&text_buf, "{d}", .{@max(1, @as(u64, max) * percent / 100)}) catch return false;
     return writeFile(path, text);
 }
 

@@ -64,7 +64,7 @@ fn onClockChosen(_: *gtk.Label, id: usize) void {
 fn onClockClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, label: *gtk.Label) callconv(.c) void {
     const popover = gtk.Popover.new();
     popover.as(gtk.Widget).addCssClass("dkde-calendar");
-    popover.as(gtk.Widget).setParent(label.as(gtk.Widget));
+    common.contextmenu.attach(popover, label.as(gtk.Widget));
     const calendar = gtk.Calendar.new();
     popover.setChild(calendar.as(gtk.Widget));
     _ = gtk.Popover.signals.closed.connect(popover, *gtk.Popover, &onCalendarClosed, popover, .{});
@@ -73,13 +73,7 @@ fn onClockClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, label: *gtk.Labe
 
 fn onCalendarClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
     // Unparent once the close animation is done.
-    _ = glib.idleAdd(unparent, popover);
-}
-
-fn unparent(data: ?*anyopaque) callconv(.c) c_int {
-    const popover: *gtk.Popover = @ptrCast(@alignCast(data.?));
-    popover.as(gtk.Widget).unparent();
-    return 0;
+    common.contextmenu.detachLater(popover);
 }
 
 pub const Bar = struct {
@@ -353,7 +347,7 @@ pub const Bar = struct {
             button.as(gtk.Widget).setTooltipText(common.tr("Virtual desktops"));
             const popover = gtk.Popover.new();
             popover.as(gtk.Widget).addCssClass("dkde-desktops-popover");
-            popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
+            common.contextmenu.attach(popover, button.as(gtk.Widget));
             _ = gtk.Button.signals.clicked.connect(button, *gtk.Popover, &onDesktopsButton, popover, .{});
             box.append(button.as(gtk.Widget));
             const scroll = gtk.EventControllerScroll.new(.{ .vertical = true });

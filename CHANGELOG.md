@@ -5,6 +5,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Panel**
+- **Fixed**: a menu or calendar left open while the panel rebuilt could be used after it was gone.
+- **Fixed**: notifications lost text after a "<", showed numbered characters raw, and urgent ones from other programs vanished after a few seconds.
+- **Fixed**: very large numbers in panel.toml or from the backlight crashed the panel or the idle program.
 - **Fixed**: after a charger or settings change, blanked screens could stay off and a dimmed screen stay dim; waking turned on screens you had switched off.
 - **Fixed**: auto-lock could stop without notice: the idle program is now restarted if it ends, and a mistake in panel.toml no longer turns locking off.
 - **Fixed**: a failed shutdown on critical battery was silent; you are now told, and the computer is put to sleep.
