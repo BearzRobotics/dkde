@@ -4,6 +4,7 @@
 //! the settings file.
 pub const layout = @import("layout.zig");
 pub const keys = @import("keys.zig");
+pub const detached = @import("detached.zig");
 pub const config = @import("config.zig");
 pub const developer = @import("developer.zig");
 pub const place = @import("place.zig");

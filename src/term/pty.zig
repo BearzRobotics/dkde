@@ -13,6 +13,18 @@ const Winsize = extern struct { ws_row: u16, ws_col: u16, ws_xpixel: u16, ws_ypi
 extern fn openpty(amaster: *c_int, aslave: *c_int, name: ?[*]u8, termp: ?*const anyopaque, winp: ?*const Winsize) c_int;
 extern fn ioctl(fd: c_int, request: c_ulong, ...) c_int;
 extern fn setsid() c_int;
+extern fn signal(sig: c_int, handler: ?*const anyopaque) ?*const anyopaque;
+extern fn sigemptyset(set: *anyopaque) c_int;
+extern fn sigprocmask(how: c_int, set: *const anyopaque, old: ?*anyopaque) c_int;
+
+/// The signals as a program expects to find them: not ignored, none blocked.
+fn ordinarySignals() void {
+    // HUP, INT, QUIT, PIPE, TERM, CHLD, TSTP, TTIN, TTOU; SIG_DFL is null.
+    for ([_]c_int{ 1, 2, 3, 13, 15, 17, 20, 21, 22 }) |sig| _ = signal(sig, null);
+    var none: [16]u64 = undefined;
+    _ = sigemptyset(&none);
+    _ = sigprocmask(2, &none, null);
+}
 extern fn dup2(old: c_int, new: c_int) c_int;
 extern fn close(fd: c_int) c_int;
 extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
@@ -117,6 +129,9 @@ pub const Pty = struct {
     /// with the slave as controlling terminal and stdio.
     fn childSetup(data: ?*anyopaque) callconv(.c) void {
         const slave: *c_int = @ptrCast(@alignCast(data.?));
+        // A shell passes ignored signals on to what it runs: whatever started
+        // this terminal, Ctrl+C and the rest must work in it.
+        ordinarySignals();
         _ = setsid();
         _ = ioctl(slave.*, TIOCSCTTY, @as(c_int, 0));
         _ = dup2(slave.*, 0);

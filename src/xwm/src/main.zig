@@ -313,10 +313,10 @@ fn workAreaOf(m: layout.Rect) layout.Rect {
         if (cl.kind != .dock) continue;
         const dock_mon = monitorOf(clientRect(cl));
         if (dock_mon >= monitor_count or !std.meta.eql(monitors[dock_mon].rect, m)) continue;
-        left = @max(left, @as(i32, @intCast(cl.strut[0])));
-        right = @min(right, screen_w - @as(i32, @intCast(cl.strut[1])));
-        top = @max(top, @as(i32, @intCast(cl.strut[2])));
-        bottom = @min(bottom, screen_h - @as(i32, @intCast(cl.strut[3])));
+        left = @max(left, strutWidth(cl.strut[0]));
+        right = @min(right, screen_w - strutWidth(cl.strut[1]));
+        top = @max(top, strutWidth(cl.strut[2]));
+        bottom = @min(bottom, screen_h - strutWidth(cl.strut[3]));
     }
     // A panel can never take more than half of a monitor.
     left = @min(left, m.x + @divFloor(m.w, 2));
@@ -395,7 +395,13 @@ fn refreshWorkAreas() void {
 
 
 fn clampSize(v: i32) u32 {
-    return @intCast(@max(v, 1));
+    return @intCast(std.math.clamp(v, 1, limit));
+}
+
+/// A position as the protocol's 16-bit field takes it. A window dragged from
+/// near the edge of that range ends beyond it.
+fn pos16(v: i32) i16 {
+    return @intCast(std.math.clamp(v, std.math.minInt(i16), std.math.maxInt(i16)));
 }
 
 fn configure(win: c.xcb_window_t, r: layout.Rect) void {
@@ -480,8 +486,8 @@ fn sendConfigureNotify(cl: *const Client, r: layout.Rect) void {
     ev.response_type = c.XCB_CONFIGURE_NOTIFY;
     ev.event = cl.win;
     ev.window = cl.win;
-    ev.x = @intCast(r.x);
-    ev.y = @intCast(r.y);
+    ev.x = pos16(r.x);
+    ev.y = pos16(r.y);
     ev.width = @intCast(clampSize(r.w));
     ev.height = @intCast(clampSize(r.h));
     _ = c.xcb_send_event(conn, 0, cl.win, c.XCB_EVENT_MASK_STRUCTURE_NOTIFY, @ptrCast(&ev));
@@ -807,13 +813,46 @@ fn readSizeHints(cl: *Client) void {
     const p_min_size: u32 = 1 << 4;
     const p_max_size: u32 = 1 << 5;
     if (v[0] & p_min_size != 0) {
-        cl.min_w = @intCast(v[5]);
-        cl.min_h = @intCast(v[6]);
+        cl.min_w = sizeHint(v[5]);
+        cl.min_h = sizeHint(v[6]);
     }
     if (v[0] & p_max_size != 0) {
-        cl.max_w = @intCast(v[7]);
-        cl.max_h = @intCast(v[8]);
+        cl.max_w = sizeHint(v[7]);
+        cl.max_h = sizeHint(v[8]);
     }
+}
+
+/// The widest a screen or a window can be said to be on X11. Every number from
+/// a program is brought within this: whatever it sends, arithmetic on it and
+/// its conversion to the protocol's 16 bits stay in range.
+const limit = 32767;
+
+/// A size a program asks for; 0 (none) for the -1 that some send.
+fn sizeHint(v: u32) i32 {
+    const signed: i32 = @bitCast(v);
+    return std.math.clamp(signed, 0, limit);
+}
+
+/// A position a program sends, which may be negative.
+fn coordinate(v: u32) i32 {
+    const signed: i32 = @bitCast(v);
+    return std.math.clamp(signed, -limit, limit);
+}
+
+/// The width of a strip a panel reserves.
+fn strutWidth(v: u32) i32 {
+    return @intCast(@min(v, limit));
+}
+
+test "numbers from programs are kept in range" {
+    try std.testing.expectEqual(@as(i32, 0), sizeHint(0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i32, limit), sizeHint(70000));
+    try std.testing.expectEqual(@as(i32, 640), sizeHint(640));
+    try std.testing.expectEqual(@as(i32, -limit), coordinate(0x8000_0000));
+    try std.testing.expectEqual(@as(i32, -5), coordinate(@bitCast(@as(i32, -5))));
+    try std.testing.expectEqual(@as(i32, limit), strutWidth(0xFFFF_FFFF));
+    try std.testing.expectEqual(@as(i16, 32767), pos16(70000));
+    try std.testing.expectEqual(@as(i16, -32768), pos16(-70000));
 }
 
 /// Windows that draw their own frame (GTK's client-side decorations, or Motif hints asking for none) get no
@@ -859,7 +898,7 @@ fn createFrame(cl: *Client) void {
     const f = c.xcb_generate_id(conn);
     const ins = deco.insets(false, false);
     const mask = c.XCB_EVENT_MASK_EXPOSURE | c.XCB_EVENT_MASK_BUTTON_PRESS | c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_BUTTON_MOTION | c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
-    _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, f, root, @intCast(cl.x), @intCast(cl.y), @intCast(clampSize(cl.w + ins.l + ins.r)), @intCast(clampSize(cl.h + ins.t + ins.b)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, c.XCB_CW_EVENT_MASK, &[_]u32{mask});
+    _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, f, root, pos16(cl.x), pos16(cl.y), @intCast(clampSize(cl.w + ins.l + ins.r)), @intCast(clampSize(cl.h + ins.t + ins.b)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, c.XCB_CW_EVENT_MASK, &[_]u32{mask});
     // The save-set, first: if this process ends in any way, a crash or kill -9 included, the X server moves
     // the window back to the root and shows it, instead of destroying it along with the frame.
     _ = c.xcb_change_save_set(conn, c.XCB_SET_MODE_INSERT, cl.win);
@@ -1132,7 +1171,7 @@ fn unmanage(cl: *Client) void {
     if (was_focused) focused = null;
     if (cl.frame != 0) {
         // The client goes back to the root if it is still there; the frame is ours to remove.
-        _ = c.xcb_reparent_window(conn, cl.win, root, @intCast(cl.x), @intCast(cl.y));
+        _ = c.xcb_reparent_window(conn, cl.win, root, pos16(cl.x), pos16(cl.y));
         // Out of the save-set, or a window its program has withdrawn would reappear when we end.
         _ = c.xcb_change_save_set(conn, c.XCB_SET_MODE_DELETE, cl.win);
         _ = c.xcb_destroy_window(conn, cl.frame);
@@ -1530,9 +1569,9 @@ fn buildBindings(user: []const keys.Entry) void {
 }
 
 fn runCommand(cmd: []const u8) void {
-    const line = std.fmt.allocPrintSentinel(gpa, "{s} &", .{cmd}, 0) catch return;
+    const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
     defer gpa.free(line);
-    _ = c.system(line.ptr);
+    shared.detached.run(line);
 }
 
 fn cycle(forward: bool) void {
@@ -1660,7 +1699,7 @@ const color_hot: u32 = 0x3584e4;
 
 fn newPlate(color: u32, r: layout.Rect) c.xcb_window_t {
     const w = c.xcb_generate_id(conn);
-    _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, w, root, @intCast(r.x), @intCast(r.y), @intCast(@max(r.w, 1)), @intCast(@max(r.h, 1)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, screen.*.root_visual, c.XCB_CW_BACK_PIXEL | c.XCB_CW_OVERRIDE_REDIRECT, &[_]u32{ color, 1 });
+    _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, w, root, pos16(r.x), pos16(r.y), @intCast(clampSize(r.w)), @intCast(clampSize(r.h)), 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, screen.*.root_visual, c.XCB_CW_BACK_PIXEL | c.XCB_CW_OVERRIDE_REDIRECT, &[_]u32{ color, 1 });
     return w;
 }
 
@@ -2064,8 +2103,8 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
     } else if (ev.type == atom(._NET_WM_MOVERESIZE)) {
         // A program that draws its own title bar (every GTK 4 one) asks the window manager to move or resize it.
         const dir = d[2];
-        const x: i32 = @bitCast(d[0]);
-        const y: i32 = @bitCast(d[1]);
+        const x = coordinate(d[0]);
+        const y = coordinate(d[1]);
         if (dir == 11) {
             finishDrag();
         } else if (dir == 8 or dir <= 7) {

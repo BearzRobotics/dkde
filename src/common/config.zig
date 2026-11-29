@@ -108,12 +108,19 @@ pub const Config = struct {
         return paths.userConfigFile(self.allocator, self.name);
     }
 
-    pub fn deinit(self: *Config) void {
+    fn unwatch(self: *Config) void {
         if (comptime !is_windows) if (self.monitor) |m| {
+            _ = gobject.signalHandlersDisconnectMatched(m.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self.watch_ctx);
             _ = m.cancel();
             m.as(gobject.Object).unref();
         };
+        self.monitor = null;
         if (self.watch_ctx) |ctx| self.watch_free.?(self.allocator, ctx);
+        self.watch_ctx = null;
+    }
+
+    pub fn deinit(self: *Config) void {
+        self.unwatch();
         self.clearOps();
         self.ops.deinit(self.allocator);
         self.doc.deinit();
@@ -242,6 +249,10 @@ pub const Config = struct {
 
         // The directory has to exist for the monitor to see the file appear.
         if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
+
+        // Watching again replaces the watch: the earlier one's callback went on
+        // being called, with data that might be gone by then.
+        self.unwatch();
 
         const file = gio.File.newForPath(path);
         defer file.as(gobject.Object).unref();

@@ -72,6 +72,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 **dkde-compositor**
 - **Fixed**: any program could crash the compositor, ending the session, through the workspace protocol; tiling with a wide gap or very many windows aborted it; and clicking an overlay (the panel’s menus and notifications use one), or an X11 window changing its kind while open, could corrupt its memory.
 
+**Window manager and terminal**
+- **Fixed**: Ctrl+C and Ctrl+\ did nothing in programs started by a desktop shortcut or the autostart (a terminal opened with Ctrl+Alt+T among them).
+- **Fixed**: dkde-wm crashed on unusual window sizes, panel reservations or move requests from programs.
+- **Fixed**: with two terminal windows, closing one could later crash dkde-term and every shell in it, when its settings changed.
+
 **Login screen**
 - **Fixed**: with labwc as the login screen's compositor (the backup), anyone could open a terminal before signing in (Super+Return, or the menu on the desktop). It now starts with a configuration of dkde's that offers nothing.
 - **Fixed**: without logind, the session and the login screen used a folder in `/tmp` that another user could have made first, putting their sockets (and the password typed at the login screen) within that user's reach.

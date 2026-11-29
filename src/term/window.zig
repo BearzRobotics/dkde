@@ -253,7 +253,9 @@ pub const TermWindow = struct {
         self.rebuildProfileMenu();
         _ = gtk.Window.signals.close_request.connect(window.as(gtk.Window), *TermWindow, &onCloseRequest, self, .{});
         _ = gtk.Widget.signals.destroy.connect(window, *TermWindow, &onDestroy, self, .{});
-        self.config.watch(TermWindow, onConfigChanged, self) catch |err|
+        // One watch for all the windows, which share the settings: it holds no
+        // window, so closing one leaves nothing that points at it.
+        if (self.config.monitor == null) self.config.watch(common.Config, onConfigFileChanged, self.config) catch |err|
             std.log.warn("config not watched: {s}", .{@errorName(err)});
         all_windows.append(std.heap.c_allocator, self) catch {};
         return self;
@@ -425,6 +427,10 @@ pub const TermWindow = struct {
 
     /// term.toml changed (usually in Settings): open tabs follow the new
     /// opacity of their profile. Fonts and colour schemes apply to new tabs.
+    fn onConfigFileChanged(config: *common.Config) void {
+        for (all_windows.items) |w| if (w.config == config) w.onConfigChanged();
+    }
+
     fn onConfigChanged(self: *TermWindow) void {
         for (self.tabs.items) |tab| {
             for (tab.panes.items) |p| {

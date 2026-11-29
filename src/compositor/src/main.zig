@@ -11,6 +11,7 @@
 //! The window layout is a policy (see `layout.zig`): floating now, tiling next.
 
 const std = @import("std");
+const detached = @import("detached.zig");
 const c = @import("c");
 const layout = @import("layout.zig");
 const config = @import("config.zig");
@@ -3352,9 +3353,9 @@ fn isSuper(sym: c.xkb_keysym_t) bool {
 
 /// Runs a shell command in the background, without waiting for it.
 fn runCommand(cmd: []const u8) void {
-    const line = std.fmt.allocPrintSentinel(gpa, "{s} &", .{cmd}, 0) catch return;
+    const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
     defer gpa.free(line);
-    _ = c.system(line.ptr);
+    detached.run(line);
 }
 
 fn perform(action: keys.Action) void {
