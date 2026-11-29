@@ -18,7 +18,7 @@ const Allocator = std.mem.Allocator;
 
 pub const max_undo = 50;
 
-pub const Error = render.Document.OpenError || pdf.write.Error || pdf.annot.Error || pdf.form.Error || pdf.outline.EditError || pdf.draw.StampError || pdf.flatten.Error || fonts.Error || stamp.Error || error{ NoSuchPage, NothingToUndo, CannotEdit };
+pub const Error = render.Document.OpenError || pdf.write.Error || pdf.annot.Error || pdf.form.Error || pdf.outline.EditError || pdf.draw.StampError || pdf.flatten.Error || fonts.Error || stamp.Error || error{ NoSuchPage, NothingToUndo, CannotEdit, CannotFlattenText };
 
 pub const Session = struct {
     gpa: Allocator,
@@ -433,6 +433,84 @@ pub const Session = struct {
     /// Makes the form's filled-in fields part of their pages, as one edit.
     /// This erases nothing: the file still holds the earlier version.
     pub fn flattenForm(self: *Session) Error!pdf.flatten.Result {
+        // As one step for Undo, however many edits it takes; and all or nothing.
+        const before = try self.gpa.dupe(usize, self.history.items);
+        defer self.gpa.free(before);
+        const saved_before = self.saved_at;
+        const start_len = self.doc.bytes.len;
+        errdefer self.backTo(before, saved_before, start_len);
+
+        try self.drawWithFonts();
+        const result = try self.flattenWidgets();
+        if (self.doc.bytes.len != start_len) try self.asOneStep(before, saved_before, start_len);
+        return result;
+    }
+
+    /// pdf-zig draws a field it has to draw while flattening with Helvetica,
+    /// which has Western European characters only: any other became `?` in the
+    /// page, and the field with its real value was removed. So such fields are
+    /// first drawn here with an embedded font, as when they are typed. One that
+    /// is read-only cannot be rewritten, and then nothing is flattened.
+    fn drawWithFonts(self: *Session) Error!void {
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        var wanted: std.ArrayList(u32) = .empty;
+        for (try self.fields(arena.allocator())) |f| {
+            const beyond = switch (f.kind) {
+                .text => !f.password and fonts.needsEmbedding(f.value),
+                .combo, .list => anyNeedsEmbedding(f.options) or fonts.needsEmbedding(f.value),
+                else => false,
+            };
+            if (!beyond) continue;
+            if (f.read_only) return error.CannotFlattenText;
+            try wanted.append(arena.allocator(), f.num);
+        }
+        for (wanted.items) |num| {
+            // Each edit opens the file anew: the fields are read again from it.
+            var fresh = std.heap.ArenaAllocator.init(self.gpa);
+            defer fresh.deinit();
+            const a = fresh.allocator();
+            for (try self.fields(a)) |f| {
+                if (f.num != num) continue;
+                if (f.kind == .list) {
+                    const chosen = try a.alloc([]const u8, f.selected.len);
+                    for (f.selected, chosen) |from, *to| to.* = try a.dupe(u8, from);
+                    try self.fillChoices(f, chosen);
+                } else try self.fillText(f, try a.dupe(u8, f.value));
+                break;
+            }
+        }
+    }
+
+    /// Makes the edits since `before` one: undoing it goes back to `start_len` bytes.
+    fn asOneStep(self: *Session, before: []const usize, saved_before: usize, start_len: usize) Allocator.Error!void {
+        try self.history.ensureTotalCapacity(self.gpa, before.len + 1);
+        self.history.clearRetainingCapacity();
+        self.history.appendSliceAssumeCapacity(before);
+        self.history.appendAssumeCapacity(start_len);
+        self.saved_at = saved_before;
+        // As `commit` keeps the list.
+        if (saved_before > before.len) self.saved_at = never_saved;
+        if (self.history.items.len > max_undo) {
+            _ = self.history.orderedRemove(0);
+            if (self.saved_at == 0) {
+                self.saved_at = never_saved;
+            } else if (self.saved_at != never_saved) self.saved_at -= 1;
+        }
+    }
+
+    /// After a failure part way: the file as it was, and its history.
+    fn backTo(self: *Session, before: []const usize, saved_before: usize, start_len: usize) void {
+        if (self.doc.bytes.len == start_len) return;
+        const keep = self.gpa.dupe(u8, self.doc.bytes[0..start_len]) catch return;
+        defer self.gpa.free(keep);
+        self.reopen(keep) catch return;
+        self.history.clearRetainingCapacity();
+        self.history.appendSlice(self.gpa, before) catch return;
+        self.saved_at = saved_before;
+    }
+
+    fn flattenWidgets(self: *Session) Error!pdf.flatten.Result {
         var upd = try self.begin();
         defer upd.deinit();
         var total: pdf.flatten.Result = .{};
@@ -667,6 +745,50 @@ test "a link is found under the pointer" {
     // The cache goes with the document it was read from.
     try s.addNote(0, 1, 1, .{});
     try testing.expect(s.linkAt(0, 20, 20) != null);
+}
+
+/// A one-page form whose text field holds Greek and asks the reader to draw it
+/// (`NeedAppearances`), as another program may leave it.
+fn greekForm(aa: Allocator, flags: []const u8) ![]u8 {
+    return buildPdf(aa, &.{
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /NeedAppearances true /DA (/Helv 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [4 0 R] >>",
+        // UTF-16BE with its mark: the Greek for Athens.
+        try std.fmt.allocPrint(aa, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (town) {s} /V <FEFF039103B803AE03BD03B1> /Rect [10 40 190 70] /P 3 0 R >>", .{flags}),
+    });
+}
+
+test "flattening a form keeps characters beyond Western European, or does nothing" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const greek = "\u{391}\u{3b8}\u{3ae}\u{3bd}\u{3b1}";
+    {
+        // Read-only: it cannot be drawn with a font first, so nothing changes.
+        const original = try greekForm(aa, "/Ff 1");
+        const s = try Session.openBytes(testing.allocator, original);
+        defer s.close();
+        try testing.expectError(error.CannotFlattenText, s.flattenForm());
+        try testing.expectEqualSlices(u8, original, s.bytes());
+        try testing.expect(!s.dirty() and !s.canUndo());
+    }
+    const original = try greekForm(aa, "");
+    const s = try Session.openBytes(testing.allocator, original);
+    defer s.close();
+    const result = s.flattenForm() catch |e| switch (e) {
+        error.NoFont => return error.SkipZigTest, // no TrueType font with Greek installed
+        else => return e,
+    };
+    try testing.expectEqual(@as(usize, 1), result.flattened);
+    try testing.expectEqual(@as(usize, 0), (try s.fields(aa)).len);
+    const text = (try s.layout(0)).text;
+    try testing.expect(std.mem.indexOf(u8, text, greek) != null);
+    try testing.expect(std.mem.indexOfScalar(u8, text, '?') == null);
+    // One Undo gives back the form as it was.
+    try s.undo();
+    try testing.expectEqualSlices(u8, original, s.bytes());
+    try testing.expect(!s.dirty() and !s.canUndo());
 }
 
 test "several choices, reset and flatten" {

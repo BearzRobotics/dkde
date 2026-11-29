@@ -1595,6 +1595,7 @@ const DocView = struct {
         std.log.warn("the document could not be changed: {s}", .{@errorName(err)});
         const msg: [:0]const u8 = switch (err) {
             error.CannotEdit => common.tr("This file cannot be edited in place."),
+            error.CannotFlattenText => common.tr("A read-only field holds characters beyond Western European, which flattening would turn into question marks. Nothing was flattened."),
             error.ReadOnly => common.tr("This field is read-only."),
             error.TooLong => common.tr("That text is longer than the field allows."),
             error.NoFont, error.MissingGlyph => common.tr("No installed font that can be embedded in a PDF has all of these characters. Installing a TrueType (.ttf) font that has them will help; .otf fonts with CFF outlines and .ttc collections cannot be used."),

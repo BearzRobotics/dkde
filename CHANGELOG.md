@@ -39,6 +39,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: three crashes: ticking a second calendar while one was updating; reopening the Bluetooth page while it was still reading; and leaving the Display page (or a screen changing) during the Keep changes countdown, which also lost the Keep button.
 
 **dkde-pdf**
+- **Fixed**: Flatten Form could write `?` over characters beyond Western European (Greek, Cyrillic, Chinese and so on) and remove the real values. Such fields are drawn with an embedded font first; a read-only one stops the flatten instead.
 - **Fixed**: damaged or hostile fonts and absurd page sizes in a PDF could crash the viewer and lose unsaved work in every tab.
 - **Fixed**: deleting a note could fail or crash.
 - **Fixed**: after Undo past the last save and a new edit, the file could be shown as saved and closed without asking, losing the edit.
