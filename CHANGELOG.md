@@ -62,6 +62,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: Delete permanently and Rename act on the file their question named, even if the folder changed meanwhile, and the slideshow waits while they are open.
 
 **Calendar and notifications**
+- **Fixed** (Windows calendar): long titles, places and notes, as imports bring, could write past the program’s buffers, and long notes were cut and saved shortened. It is now also built with safety checks.
 - **Fixed**: once calendar.toml grew past 1 MiB it was saved but could not be read: every event disappeared and later saves were refused. It may now be 64 MiB, and nothing is saved that could not be read back. A calendar already in that state reads again.
 - **Fixed**: a small calendar feed full of daily repeats could use gigabytes of memory. A calendar now shows at most 50,000 events.
 - **Fixed**: a calendar feed or drive label that was not UTF-8 could crash the panel when it showed a notification, and some calendar data crashed dkde-calendar or Settings.

@@ -20,6 +20,7 @@
 //! ROSQUIN_NATIVE=1 shows the native names; ROSQUIN_SHOW=1..7 turns on the liturgical calendars (bits: Novus Ordo, 1962, Russian).
 
 const std = @import("std");
+const wtext = @import("wtext.zig");
 const common = @import("common");
 const civil = common.civil;
 const rosquin = common.rosquin;
@@ -154,6 +155,7 @@ extern "user32" fn AppendMenuW(HANDLE, u32, usize, ?[*:0]const u16) callconv(.wi
 extern "user32" fn SetMenu(HWND, HANDLE) callconv(.winapi) i32;
 extern "user32" fn CheckMenuRadioItem(HANDLE, u32, u32, u32, u32) callconv(.winapi) i32;
 extern "user32" fn GetWindowTextW(HWND, [*]u16, i32) callconv(.winapi) i32;
+extern "user32" fn GetWindowTextLengthW(HWND) callconv(.winapi) i32;
 extern "user32" fn SetWindowTextW(HWND, [*:0]const u16) callconv(.winapi) i32;
 extern "user32" fn DestroyWindow(HWND) callconv(.winapi) i32;
 extern "user32" fn SetFocus(HWND) callconv(.winapi) HWND;
@@ -258,10 +260,28 @@ fn lit(comptime s: []const u8) [*:0]const u16 {
     return std.unicode.utf8ToUtf16LeStringLiteral(s);
 }
 
+/// Never past the end of `buf`, whatever the length of `text`.
 fn wide(buf: []u16, text: []const u8) []const u16 {
-    const n = std.unicode.utf8ToUtf16Le(buf[0 .. buf.len - 1], text) catch 0;
-    buf[n] = 0;
-    return buf[0..n];
+    return wtext.toWide(buf, text);
+}
+
+/// The whole of a text box, however long, in `a`'s memory. What is read here is
+/// saved again: it must not be cut to the size of a buffer.
+fn windowText(a: std.mem.Allocator, hwnd: HWND) []const u8 {
+    const length: usize = @intCast(@max(GetWindowTextLengthW(hwnd), 0));
+    const w = a.alloc(u16, length + 1) catch return "";
+    const n: usize = @intCast(@max(GetWindowTextW(hwnd, w.ptr, @intCast(w.len)), 0));
+    // At most three bytes for each unit.
+    const out = a.alloc(u8, n * 3) catch return "";
+    return wtext.fromWide(out, w[0..n]);
+}
+
+/// Puts the whole of `text` in a text box. False when there is no memory for it.
+fn setWindowText(hwnd: HWND, text: []const u8) bool {
+    const w = gpa.alloc(u16, text.len + 1) catch return false;
+    defer gpa.free(w);
+    _ = wtext.toWide(w, text);
+    return SetWindowTextW(hwnd, @ptrCast(w.ptr)) != 0;
 }
 
 // ---- state ---------------------------------------------------------------------------------------
@@ -521,8 +541,7 @@ fn stepSpecial(day: u16, forward: bool) void {
 // ---- notes ---------------------------------------------------------------------------------------
 
 fn utf8Of(buf: []u8, text16: []const u16) []const u8 {
-    const n = std.unicode.utf16LeToUtf8(buf, text16) catch 0;
-    return buf[0..n];
+    return wtext.fromWide(buf, text16);
 }
 
 fn noteKeyOf(date: Date) [11:0]u8 {
@@ -536,12 +555,11 @@ fn flushNote() void {
     _ = KillTimer(st.hwnd, 2);
     if (!st.note_dirty or st.notes == null) return;
     st.note_dirty = false;
-    var w16: [4096]u16 = undefined;
-    const n: usize = @intCast(GetWindowTextW(st.notes, &w16, 4096));
-    var u8b: [12288]u8 = undefined;
-    const text = utf8Of(&u8b, w16[0..n]);
-    u8b[text.len] = 0;
-    if (st.cfg) |*c| c.setString("notes", &st.note_key, u8b[0..text.len :0]) catch {};
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = a.dupeSentinel(u8, windowText(a, st.notes), 0) catch return;
+    if (st.cfg) |*c| c.setString("notes", &st.note_key, text) catch {};
 }
 
 fn loadNote(date: Date) void {
@@ -550,20 +568,14 @@ fn loadNote(date: Date) void {
     st.note_dirty = false;
     st.note_loading = true;
     defer st.note_loading = false;
-    var text16: [4096]u16 = undefined;
-    var empty = true;
+    var shown = false;
     if (st.cfg) |*c| {
         if (c.getString(gpa, "notes", &st.note_key, "")) |s| {
             defer gpa.free(s);
-            if (s.len > 0) {
-                const w = wide(&text16, s);
-                _ = w;
-                empty = false;
-            }
+            shown = setWindowText(st.notes, s);
         } else |_| {}
     }
-    if (empty) text16[0] = 0;
-    _ = SetWindowTextW(st.notes, @ptrCast(&text16));
+    if (!shown) _ = setWindowText(st.notes, "");
 }
 
 fn layoutNotes(w: i32, h: i32) void {
@@ -617,16 +629,11 @@ fn dlgItem(parent: HWND, id: usize) HWND {
 }
 
 fn setText8(parent: HWND, id: usize, s: []const u8) void {
-    var b: [2048]u16 = undefined;
-    const w = wide(&b, s);
-    _ = w;
-    _ = SetWindowTextW(dlgItem(parent, id), @ptrCast(&b));
+    _ = setWindowText(dlgItem(parent, id), s);
 }
 
-fn getText8(parent: HWND, id: usize, out: []u8) []const u8 {
-    var b: [2048]u16 = undefined;
-    const n: usize = @intCast(GetWindowTextW(dlgItem(parent, id), &b, 2048));
-    return utf8Of(out, b[0..n]);
+fn getText8(a: std.mem.Allocator, parent: HWND, id: usize) []const u8 {
+    return windowText(a, dlgItem(parent, id));
 }
 
 fn combo(parent: HWND, id: usize, items: []const [*:0]const u16, x: i32, y: i32, w: i32, sel: usize) void {
@@ -703,23 +710,19 @@ fn openEditor(existing: ?*const events.Event, date: Date) void {
 fn saveEditor() void {
     const w = st.editor;
     const c = &(st.cfg orelse return);
-    var b1: [512]u8 = undefined;
-    var b2: [512]u8 = undefined;
-    var b3: [4096]u8 = undefined;
-    var b4: [32]u8 = undefined;
-    var b5: [32]u8 = undefined;
-    var b6: [32]u8 = undefined;
-    var b7: [32]u8 = undefined;
-    const title = std.mem.trim(u8, getText8(w, ID_TITLE, &b1), " \t");
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const title = std.mem.trim(u8, getText8(a, w, ID_TITLE), " \t");
     if (title.len == 0) {
         _ = MessageBoxW(w, lit("Please give the event a title."), lit("Event"), 0x30);
         return;
     }
-    const date = events.parseDate(std.mem.trim(u8, getText8(w, ID_DATE, &b4), " ")) orelse {
+    const date = events.parseDate(std.mem.trim(u8, getText8(a, w, ID_DATE), " ")) orelse {
         _ = MessageBoxW(w, lit("The date must look like 2026-11-06."), lit("Event"), 0x30);
         return;
     };
-    const end_text = std.mem.trim(u8, getText8(w, ID_END, &b5), " ");
+    const end_text = std.mem.trim(u8, getText8(a, w, ID_END), " ");
     const end_date = if (end_text.len == 0) date else (events.parseDate(end_text) orelse {
         _ = MessageBoxW(w, lit("The end date must look like 2026-11-06."), lit("Event"), 0x30);
         return;
@@ -729,11 +732,11 @@ fn saveEditor() void {
         return;
     }
     const all_day = SendMessageW(dlgItem(w, ID_ALLDAY), 0xF0, 0, 0) == 1;
-    const start = events.parseTime(std.mem.trim(u8, getText8(w, ID_START, &b6), " ")) orelse if (all_day) @as(u16, 540) else {
+    const start = events.parseTime(std.mem.trim(u8, getText8(a, w, ID_START), " ")) orelse if (all_day) @as(u16, 540) else {
         _ = MessageBoxW(w, lit("The start time must look like 09:00."), lit("Event"), 0x30);
         return;
     };
-    const end = events.parseTime(std.mem.trim(u8, getText8(w, ID_ENDT, &b7), " ")) orelse if (all_day) @as(u16, 600) else {
+    const end = events.parseTime(std.mem.trim(u8, getText8(a, w, ID_ENDT), " ")) orelse if (all_day) @as(u16, 600) else {
         _ = MessageBoxW(w, lit("The end time must look like 10:00."), lit("Event"), 0x30);
         return;
     };
@@ -749,8 +752,8 @@ fn saveEditor() void {
         .id = id,
         .uid = ed_uid[0..ed_uid_len],
         .title = title,
-        .location = std.mem.trim(u8, getText8(w, ID_PLACE, &b2), " \t"),
-        .notes = getText8(w, ID_NOTES, &b3),
+        .location = std.mem.trim(u8, getText8(a, w, ID_PLACE), " \t"),
+        .notes = getText8(a, w, ID_NOTES),
         .date = date,
         .end_date = end_date,
         .all_day = all_day,
@@ -982,8 +985,7 @@ fn copyDate(kind: CopyKind) void {
         };
     };
     var w16: [700]u16 = undefined;
-    const n = std.unicode.utf8ToUtf16Le(&w16, text) catch return;
-    clipboardSet(w16[0..n]);
+    clipboardSet(wtext.toWide(&w16, text));
 }
 
 /// The copy menu, at a screen position (a right click, or the Copy date button).
@@ -1092,8 +1094,7 @@ fn gotoGo() void {
     var buf: [64]u16 = undefined;
     const len: usize = @intCast(GetWindowTextW(st.goto_edit, &buf, 64));
     var u8buf: [200]u8 = undefined;
-    const n = std.unicode.utf16LeToUtf8(&u8buf, buf[0..len]) catch 0;
-    if (parseGoto(u8buf[0..n])) |d| {
+    if (parseGoto(wtext.fromWide(&u8buf, buf[0..len]))) |d| {
         select(d);
         _ = DestroyWindow(st.goto);
     } else {
@@ -1222,8 +1223,7 @@ fn candidatesFor(sys: calsys.System) []const []const u8 {
 
 fn fontNamed(family: []const u8, size: i32) HGDI {
     var name: [64]u16 = undefined;
-    const n = std.unicode.utf8ToUtf16Le(name[0..63], family) catch 0;
-    name[n] = 0;
+    _ = wtext.toWide(&name, family);
     return CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, @ptrCast(&name));
 }
 
@@ -2230,8 +2230,7 @@ pub fn main() void {
     const dn = GetEnvironmentVariableW(lit("ROSQUIN_DATE"), &datebuf, 16);
     if (dn > 0 and dn < 16) {
         var u8buf: [32]u8 = undefined;
-        const k = std.unicode.utf16LeToUtf8(&u8buf, datebuf[0..dn]) catch 0;
-        if (parseGoto(u8buf[0..k])) |d| st.selected = d;
+        if (parseGoto(wtext.fromWide(&u8buf, datebuf[0..dn]))) |d| st.selected = d;
     }
     const v = calsys.fromCivil(st.sys, st.selected);
     st.year = v.year;

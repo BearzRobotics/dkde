@@ -469,9 +469,10 @@ fn installDataFile(b: *std.Build, file: []const u8) void {
 fn addWindowsCalendar(b: *std.Build) void {
     const step = b.step("wincal", "Build the standalone Windows calendar (rosquin-calendar.exe)");
     const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .gnu });
-    const rules = b.createModule(.{ .root_source_file = b.path("src/common/wincommon.zig"), .target = target, .optimize = .ReleaseSmall });
-    const mod = b.createModule(.{ .root_source_file = b.path("src/calendar/win.zig"), .target = target, .optimize = .ReleaseSmall, .strip = true });
-    rules.addImport("toml", b.dependency("toml", .{ .target = target, .optimize = .ReleaseSmall }).module("toml"));
+    // With safety checks: it reads files and imports that anyone may have written.
+    const rules = b.createModule(.{ .root_source_file = b.path("src/common/wincommon.zig"), .target = target, .optimize = .ReleaseSafe });
+    const mod = b.createModule(.{ .root_source_file = b.path("src/calendar/win.zig"), .target = target, .optimize = .ReleaseSafe, .strip = true });
+    rules.addImport("toml", b.dependency("toml", .{ .target = target, .optimize = .ReleaseSafe }).module("toml"));
     mod.addImport("common", rules);
     mod.addAnonymousImport("rosquin-font", .{ .root_source_file = b.path("data/fonts/RosquinGlyphs.ttf") });
     mod.addAnonymousImport("calendar-defaults", .{ .root_source_file = b.path("data/calendar.toml") });
