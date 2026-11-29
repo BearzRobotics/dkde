@@ -1000,6 +1000,9 @@ fn screenArea() layout.Rect {
 
 fn setMaximized(t: *Toplevel, on: bool) void {
     if (!t.ready()) return;
+    // Before it is shown it has no size or place to go back to; showing it
+    // looks at what it asked for.
+    if (!t.listed) return t.reconfigure();
     if (on == t.maximized) {
         t.reconfigure();
         return;
@@ -1017,6 +1020,9 @@ fn setMaximized(t: *Toplevel, on: bool) void {
 
 fn setFullscreen(t: *Toplevel, on: bool) void {
     if (!t.ready()) return;
+    // Before it is shown it has no size or place to go back to; showing it
+    // looks at what it asked for.
+    if (!t.listed) return t.reconfigure();
     if (on == t.fullscreen) {
         t.reconfigure();
         return;
@@ -1025,7 +1031,10 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
     t.setFullFlag(on);
     if (on) {
         if (t.before == null) t.before = geometryOf(t);
-        place(t, screenAreaOf(outputOf(t)));
+        // The screen the program asked for, if it named one (a screenshot
+        // editor must open on the screen it pictured).
+        const asked: ?*c.wlr_output = if (t.xdg) |x| x.requested.fullscreen_output else null;
+        place(t, screenAreaOf(asked orelse outputOf(t)));
         c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[4]);
     } else {
         c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[2]);
@@ -1463,12 +1472,29 @@ fn onXRequestConfigure(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c
 
 const Popup = struct {
     xdg: *c.wlr_xdg_popup,
+    /// Where its parent is drawn.
+    parent: *c.wlr_scene_tree,
     commit: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
     fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Popup = @fieldParentPtr("commit", listener.?);
-        if (self.xdg.base.*.initial_commit) _ = c.wlr_xdg_surface_schedule_configure(self.xdg.base);
+        if (self.xdg.base.*.initial_commit) {
+            self.keepOnScreen();
+            _ = c.wlr_xdg_surface_schedule_configure(self.xdg.base);
+        }
+    }
+
+    /// Lets the menu's own rules (flip, slide, shrink) keep it on the screen
+    /// its parent is on.
+    fn keepOnScreen(self: *Popup) void {
+        var x: c_int = 0;
+        var y: c_int = 0;
+        _ = c.wlr_scene_node_coords(&self.parent.node, &x, &y);
+        const screen = screenAreaOf(outputAt(@floatFromInt(x), @floatFromInt(y)));
+        // Wanted in the parent's own coordinates.
+        var box: c.wlr_box = .{ .x = screen.x - x, .y = screen.y - y, .width = screen.w, .height = screen.h };
+        c.wlr_xdg_popup_unconstrain_from_box(self.xdg, &box);
     }
 
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
@@ -1490,7 +1516,7 @@ fn onNewPopup(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 
 fn addPopup(xdg: *c.wlr_xdg_popup, parent_tree: *c.wlr_scene_tree) void {
     const popup = gpa.create(Popup) catch return;
-    popup.* = .{ .xdg = xdg };
+    popup.* = .{ .xdg = xdg, .parent = parent_tree };
     xdg.base.*.data = c.wlr_scene_xdg_surface_create(parent_tree, xdg.base);
     listen(&xdg.base.*.surface.*.events.commit, &popup.commit, Popup.onCommit);
     listen(&xdg.events.destroy, &popup.destroy, Popup.onDestroy);
@@ -1982,6 +2008,9 @@ fn overviewForget(t: *Toplevel) void {
     const ov = server.overview orelse return;
     const i = ov.entryFor(t) orelse return;
     _ = ov.entries.orderedRemove(i);
+    // The window chosen in the switcher stays the chosen one.
+    if (ov.sel > i) ov.sel -= 1;
+    if (ov.sel >= ov.entries.items.len) ov.sel = ov.entries.items.len -| 1;
     ov.hover = null;
     ov.press = null;
 }
@@ -3368,6 +3397,8 @@ const Keyboard = struct {
     keyboard: *c.wlr_keyboard,
     /// A virtual keyboard (an on-screen keyboard, wtype) brings its own keymap.
     virtual: bool = false,
+    /// Keys taken as shortcuts and still down: no program saw them go down.
+    taken: std.StaticBitSet(768) = .empty,
     /// The key that asked for a console switch, until it comes up: no program saw it go down.
     vt_key: ?u32 = null,
     modifiers: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -3454,6 +3485,14 @@ const Keyboard = struct {
         }
         // The Super key itself is also sent on, so clients see a normal key press (some use it).
         if (count > 0 and isSuper(syms[0])) handled = false;
+        if (event.keycode < 768) {
+            if (pressed) {
+                self.taken.setValue(event.keycode, handled);
+            } else if (self.taken.isSet(event.keycode)) {
+                self.taken.unset(event.keycode);
+                handled = true;
+            }
+        }
         if (!handled) {
             c.wlr_seat_set_keyboard(server.seat, self.keyboard);
             c.wlr_seat_keyboard_notify_key(server.seat, event.time_msec, event.keycode, event.state);
@@ -4094,9 +4133,9 @@ fn onTerminate(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
 /// What a session needs running beside the compositor: the same as dkde's labwc autostart. A user's own
 /// `~/.config/dkde/autostart` (a shell script) replaces it. Set DKDE_NO_AUTOSTART to start nothing (tests).
 const default_autostart =
-    "(while [ -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" ]; do dkde-panel; sleep 1; done) &\n" ++
+    "(while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null; do dkde-panel; sleep 1; done) &\n" ++
     "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" ] && sh \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" &\n" ++
-    "(n=0; while [ -S \"$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY\" ] && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
+    "(n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
     " [ $n -ge 5 ] && command -v notify-send >/dev/null 2>&1 && notify-send -u critical 'Screen lock' 'dkde-idle keeps ending: the screen will not lock by itself.') &\n" ++
     "command -v pkexec >/dev/null 2>&1 && dkde-polkit &\n";
 

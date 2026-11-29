@@ -22,6 +22,7 @@ const PROT_READ_WRITE = 3;
 const MAP_SHARED = 1;
 
 const OutputRef = struct {
+    registry_name: u32 = 0,
     output: *wl.Output,
     name: []u8 = &.{},
 };
@@ -41,7 +42,8 @@ pub const Capturer = struct {
     pub fn destroy(self: *Capturer) void {
         for (self.outputs.items) |o| {
             o.output.release();
-            self.allocator.free(o.name);
+            // Names come from the event handler's allocator (see below).
+            std.heap.c_allocator.free(o.name);
             self.allocator.destroy(o);
         }
         self.outputs.deinit(self.allocator);
@@ -68,13 +70,25 @@ pub const Capturer = struct {
                 self.allocator.destroy(ref);
                 return;
             };
-            ref.* = .{ .output = out };
+            ref.* = .{ .output = out, .registry_name = g.name };
             self.outputs.append(self.allocator, ref) catch {
                 out.release();
                 self.allocator.destroy(ref);
                 return;
             };
             out.setListener(*OutputRef, outputEvent, ref);
+        }
+    }
+
+    /// A screen that is gone must not be the one captured.
+    pub fn onGlobalRemove(self: *Capturer, registry_name: u32) void {
+        for (self.outputs.items, 0..) |o, i| {
+            if (o.registry_name != registry_name) continue;
+            _ = self.outputs.orderedRemove(i);
+            o.output.release();
+            std.heap.c_allocator.free(o.name);
+            self.allocator.destroy(o);
+            return;
         }
     }
 
@@ -136,6 +150,9 @@ const Frame = struct {
                 self.width = b.width;
                 self.height = b.height;
                 self.stride = b.stride;
+                // Before version 3 nothing says the list of buffer kinds is
+                // complete; this one was all there was.
+                if (self.frame.getVersion() < 3) self.copy();
             },
             .flags => |f| self.y_invert = f.flags.y_invert,
             // Version 3 announces every buffer type, then says it is done.

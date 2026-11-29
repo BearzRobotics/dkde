@@ -660,6 +660,12 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         return;
     }
     switch (kind) {
+        // Another compositing manager has taken over.
+        c.XCB_SELECTION_CLEAR => {
+            warn("another compositing manager took over; ending", .{});
+            deactivate();
+            std.process.exit(0);
+        },
         c.XCB_CREATE_NOTIFY => {
             const e: *c.xcb_create_notify_event_t = @ptrCast(ev);
             if (e.parent == root) _ = addWin(e.window);
@@ -982,6 +988,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     owner_window = c.xcb_generate_id(conn);
     _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, owner_window, root, -10, -10, 1, 1, 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, 0, null);
     _ = c.xcb_set_selection_owner(conn, owner_window, a_sel, c.XCB_CURRENT_TIME);
+    // Two starting at once: only the one the server says owns it goes on.
+    const now_owner = c.xcb_get_selection_owner_reply(conn, c.xcb_get_selection_owner(conn, a_sel), null) orelse fail("cannot read the compositing selection", .{});
+    if (now_owner.*.owner != owner_window) fail("another compositing manager took the screen", .{});
+    std.c.free(now_owner);
 
     a_opacity = intern("_NET_WM_WINDOW_OPACITY");
     a_current_desktop = intern("_NET_CURRENT_DESKTOP");

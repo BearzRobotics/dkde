@@ -176,6 +176,8 @@ pub const Gfx = struct {
     prev_w: i32 = 0,
     prev_h: i32 = 0,
     prev_valid: bool = false,
+    /// The screen `prev_tex` holds the last frame of: another's must not be mixed in.
+    prev_output: ?*c.wlr_output = null,
     /// Blur of what is behind translucent windows: a copy of the frame, and two half-size targets to blur between.
     blur_src: c.GLuint = 0,
     blur_tex: [2]c.GLuint = .{ 0, 0 },
@@ -231,8 +233,9 @@ pub const Gfx = struct {
         c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.scene_fbo);
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.scene_tex, 0);
         const ok = c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) == c.GL_FRAMEBUFFER_COMPLETE;
-        self.scene_w = w;
-        self.scene_h = h;
+        // A size is only remembered for a buffer that works.
+        self.scene_w = if (ok) w else 0;
+        self.scene_h = if (ok) h else 0;
         return ok;
     }
 
@@ -514,6 +517,10 @@ pub const Gfx = struct {
             var rip = std.mem.zeroes([Post.max_ripples][4]f32);
             for (0..post.ripple_count) |i| rip[i] = post.ripples[i];
             c.glUniform4fv(self.post.ripple, Post.max_ripples, &rip[0][0]);
+            if (self.prev_output != output) {
+                self.prev_output = output;
+                self.prev_valid = false;
+            }
             if (self.prev_w != w or self.prev_h != h) {
                 if (self.prev_tex != 0) c.glDeleteTextures(1, &self.prev_tex);
                 self.prev_tex = makeTexture(w, h);

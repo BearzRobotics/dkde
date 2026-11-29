@@ -111,16 +111,32 @@ fn keyFor(buf: []u8, region: usize) []const u8 {
     return "";
 }
 
+/// dkde's own window managers take their keys from compositor.toml, where
+/// every region has a key of its own set aside for this (W-C-A-S-a to m), in
+/// the order of `snap_regions`.
+fn ownCompositor() bool {
+    const value = glib.getenv("DKDE_SESSION_COMPOSITOR") orelse return false;
+    const name = std.mem.span(value);
+    return std.mem.eql(u8, name, "dkde-compositor") or std.mem.eql(u8, name, "dkde-wm");
+}
+
+fn ownKeyFor(buf: []u8, region: usize) []const u8 {
+    if (region >= 13) return "";
+    return std.fmt.bufPrint(buf, "W-C-A-S-{c}", .{@as(u8, 'a') + @as(u8, @intCast(region))}) catch "";
+}
+
 fn onZone(_: *gtk.Button, zone: *Zone) callconv(.c) void {
     var key_buf: [64]u8 = undefined;
-    const key = keyFor(&key_buf, zone.region);
+    const key = if (ownCompositor()) ownKeyFor(&key_buf, zone.region) else keyFor(&key_buf, zone.region);
     var chord_buf: [96]u8 = undefined;
     if (chordOf(&chord_buf, key)) |chord| {
         // After the overlay has gone, so the keys go to the window that is to be moved.
-        var cmd: [256]u8 = undefined;
-        const line = std.fmt.bufPrintSentinel(&cmd, "sh -c 'sleep 0.3; dkde-pointer chord {s}'", .{chord}, 0) catch return;
+        var chord_z: [96]u8 = undefined;
+        const word = std.fmt.bufPrintSentinel(&chord_z, "{s}", .{chord}, 0) catch return;
+        // No shell: the key's name comes from a settings file.
+        var argv: [6:null]?[*:0]const u8 = .{ "dkde-pointer", "sleep", "300", "chord", word.ptr, null };
         var err: ?*glib.Error = null;
-        if (glib.spawnCommandLineAsync(line, &err) == 0) {
+        if (glib.spawnAsync(null, @ptrCast(&argv), null, .{ .search_path = true }, null, null, null, &err) == 0) {
             if (err) |e| {
                 log.err("cannot snap: {s}", .{e.f_message orelse "unknown error"});
                 e.free();

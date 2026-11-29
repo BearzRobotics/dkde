@@ -351,9 +351,10 @@ pub const Taskbar = struct {
 
         // Text: the window title, or the application's name for a stack.
         var text: []const u8 = rep.title;
+        const untitled = rep.title.len == 0;
         var app_name: ?[:0]u8 = null;
         defer if (app_name) |n| a.free(n);
-        if (stacked) {
+        if (stacked or untitled) {
             if (common.appinfo.find(rep.app_id)) |info| {
                 defer info.as(gobject.Object).unref();
                 app_name = a.dupeSentinel(u8, std.mem.span(info.getDisplayName()), 0) catch null;

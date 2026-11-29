@@ -94,7 +94,7 @@ pub const Wayland = struct {
                 if (self.outputs) |o| o.onGlobal(registry, g);
                 if (self.capturer) |c| c.onGlobal(registry, g);
             },
-            .global_remove => {},
+            .global_remove => |removed| if (self.capturer) |c| c.onGlobalRemove(removed.name),
         }
     }
 

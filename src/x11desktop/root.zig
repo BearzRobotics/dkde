@@ -246,7 +246,12 @@ pub const X11 = struct {
         }
         if (title) |t| {
             defer std.c.free(t);
-            replace(self.allocator, &it.title_buf, bytes(t));
+            // The old name property is Latin-1, and a long title can be cut
+            // inside a character: GTK takes only UTF-8.
+            if (readableText(self.allocator, bytes(t))) |text| {
+                self.allocator.free(it.title_buf);
+                it.title_buf = text;
+            } else |_| {}
             it.win.title = it.title_buf;
         }
         // Application: WM_CLASS is "instance\0class\0"; the class names it.
@@ -301,6 +306,11 @@ pub const X11 = struct {
         if (cond.hup or cond.err or c.xcb_connection_has_error(self.conn) != 0) {
             log.warn("lost the connection to the X server", .{});
             self.source = 0;
+            // What was listed is no longer there to be shown or chosen.
+            for (self.items.items) |it| self.freeItem(it);
+            self.items.clearRetainingCapacity();
+            self.windows.clearRetainingCapacity();
+            self.on_windows(self.data);
             return 0;
         }
         var windows_changed = false;
@@ -462,6 +472,35 @@ pub const X11 = struct {
         self.allocator.destroy(self);
     }
 };
+
+/// `raw` as UTF-8: kept when it is, cut back to whole characters when only the
+/// end is broken, else read as Latin-1.
+fn readableText(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
+    if (std.unicode.utf8ValidateSlice(raw)) return allocator.dupe(u8, raw);
+    var cut: usize = 1;
+    while (cut <= 3 and cut < raw.len) : (cut += 1) {
+        const shorter = raw[0 .. raw.len - cut];
+        if (std.unicode.utf8ValidateSlice(shorter) and raw[raw.len - cut] >= 0xc0) return allocator.dupe(u8, shorter);
+    }
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    for (raw) |byte| {
+        var buf: [4]u8 = undefined;
+        const n = try std.unicode.utf8Encode(byte, &buf);
+        try out.appendSlice(allocator, buf[0..n]);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "a window title is always text GTK takes" {
+    const a = std.testing.allocator;
+    const cases = [_][2][]const u8{ .{ "plain é", "plain é" }, .{ "cut \xc3", "cut " }, .{ "caf\xe9 bar", "café bar" } };
+    for (cases) |case| {
+        const got = try readableText(a, case[0]);
+        defer a.free(got);
+        try std.testing.expectEqualStrings(case[1], got);
+    }
+}
 
 fn replace(allocator: std.mem.Allocator, field: *[]u8, value: []const u8) void {
     const copy = allocator.dupe(u8, value) catch return;

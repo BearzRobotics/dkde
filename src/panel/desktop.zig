@@ -278,6 +278,8 @@ pub const Desktop = struct {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         item.desktop.select(item);
         if (button == 3) {
+            // The icon's click, not also the wallpaper's behind it.
+            _ = gesture.as(gtk.Gesture).setState(.claimed);
             common.contextmenu.show(item.widget.as(gtk.Widget), x, y, &.{
                 .{ .label = common.tr("Open"), .id = open_item },
                 .{ .label = common.tr("Move to Trash"), .id = trash_item },

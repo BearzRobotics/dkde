@@ -5,6 +5,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 **Panel**
+- **Fixed**: the snap menu could press the wrong keys after you rebound them, or none on DKDE's own window managers.
+- **Fixed**: the screenshot editor could open on the wrong screen, stretched.
+- **Fixed**: a second panel took over the first one's command socket; right-clicking a desktop icon also opened the wallpaper menu; the password prompt for "Run as administrator" now shows the command; dialogs showed as untitled taskbar buttons.
+- **Fixed**: odd X11 window titles, old screen-capture protocols and unplugged screens.
 - **Fixed**: bad tray registrations left stuck icons, and animated icons reloaded everything many times a second.
 - **Fixed**: calendar reminders could be missed after a restart or sent twice after the clock went back; long titles were replaced by "Calendar event".
 - **Fixed**: a second screenshot in the same second replaced the first, bad scroll regions could crash, and pixelated text is now harder to read back (bigger blocks).
@@ -47,6 +51,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: programs with virtual keyboards could switch to another console, also while locked.
 - **Fixed** (X11, dkde-wm): programs that resize themselves left their frame the old size.
 - **Fixed** (X11, dkde-xcomp): it follows resolution and monitor changes, no longer leaks server resources, and skips absurdly large windows instead of stalling.
+- **Fixed**: menus could open off screen; a shortcut's key release reached the program; asking for maximize or fullscreen before showing a window misplaced it, and the screen asked for was ignored.
 - **Fixed**: closing or minimizing the only window you could see could leave typing going to a hidden or minimized window, or one on another desktop.
 - **Fixed**: a window that appeared or was clicked took the keyboard from a launcher or prompt that had asked to have it.
 - **Fixed**: while locked, gestures and the shelf still worked, a taskbar could switch desktops (leaving the lock screen unable to take typing), a closing window's picture was drawn over the lock cover, and an overview left open took the clicks.

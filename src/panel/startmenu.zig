@@ -627,8 +627,15 @@ pub const StartMenu = struct {
         defer a.free(view);
         for (argv.items, 0..) |x, i| view[i] = x;
 
-        var reason_buf: [200]u8 = undefined;
-        const reason = std.fmt.bufPrint(&reason_buf, "Run {s} as administrator", .{std.mem.span(app.info.getDisplayName())}) catch return;
+        // What will run, not only what it is called: an entry in the user's own
+        // folder can change that under a familiar name.
+        const line = std.mem.join(a, " ", command) catch return;
+        defer a.free(line);
+        var shown: usize = @min(line.len, 300);
+        while (shown > 0 and shown < line.len and line[shown] & 0xc0 == 0x80) shown -= 1;
+        var reason_buf: [600]u8 = undefined;
+        const name = std.mem.span(app.info.getDisplayName());
+        const reason = std.fmt.bufPrint(&reason_buf, "Run {s} as administrator:\n{s}{s}", .{ name[0..@min(name.len, 200)], line[0..shown], if (shown < line.len) "\u{2026}" else "" }) catch return;
         const done = a.create(AdminDone) catch return;
         self.close();
         common.elevate.run(null, reason, view, "", AdminDone, onAdminDone, done);

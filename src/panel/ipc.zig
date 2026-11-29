@@ -30,7 +30,9 @@ pub const Server = struct {
         const dir = glib.pathGetDirname(path);
         defer glib.free(dir);
         _ = glib.mkdirWithParents(dir, 0o700);
-        // A socket left behind by a crashed panel would make bind fail.
+        // A socket left behind by a crashed panel would make bind fail. One
+        // that answers belongs to a panel that is running, and stays.
+        if (answers(path)) return error.AlreadyRunning;
         _ = glib.unlink(path);
 
         const listener = gio.SocketListener.new();
@@ -48,6 +50,17 @@ pub const Server = struct {
         self.* = .{ .allocator = allocator, .listener = listener, .path = path, .handler = handler, .data = data };
         self.accept();
         return self;
+    }
+
+    fn answers(path: [:0]const u8) bool {
+        const address = gio.UnixSocketAddress.new(path);
+        defer address.as(gobject.Object).unref();
+        const client = gio.SocketClient.new();
+        defer client.as(gobject.Object).unref();
+        const conn = client.connect(address.as(gio.SocketConnectable), null, null) orelse return false;
+        _ = conn.as(gio.IOStream).close(null, null);
+        conn.as(gobject.Object).unref();
+        return true;
     }
 
     pub fn stop(self: *Server) void {
@@ -105,6 +118,8 @@ pub const Server = struct {
             return;
         };
         defer glib.free(line);
+        // Commands are a few words.
+        if (length > 4096) return;
 
         const command = std.mem.trim(u8, line[0..length], " \t\r");
         const reply = server.handler(server.data, command);
