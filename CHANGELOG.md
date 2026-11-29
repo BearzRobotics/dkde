@@ -14,6 +14,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: notification icons given as file addresses were often not found.
 
 **Terminal**
+- **Fixed**: in zsh, going into a folder with a crafted name could change the clipboard or send other commands to the terminal, and folders with "#" or "?" in their names broke New Tab.
+- **Fixed**: in zsh, your own settings were not loaded if your .zshenv moved them (ZDOTDIR).
+- **Fixed**: in bash, the "command finished" notification never appeared.
 - **Fixed**: typing from an on-screen keyboard or a typing tool arrived garbled, and keys remapped in the keyboard layout (Caps Lock as Escape, for one) were ignored.
 - **Fixed**: any program's output could replace the clipboard unnoticed. Only the terminal in view may now, up to 100 kB, with a notice.
 - **Fixed**: Ctrl+click opened whatever a link really pointed to. Links that are not plain web or mail addresses, or whose text differs, are shown first, and hovering shows the target.

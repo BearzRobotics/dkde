@@ -19,23 +19,38 @@ if [[ -o interactive && -z $__dkde_integrated ]]; then
     __dkde_integrated=1
     autoload -Uz add-zsh-hook
 
+    # Every byte but the plain ones as %XX: "#" and "?" would cut the address
+    # short, and a control character would end it.
+    __dkde_urlencode() {
+        emulate -L zsh
+        setopt no_multibyte
+        local LC_ALL=C s=$1 out= c i
+        for (( i = 1; i <= ${#s}; i++ )); do
+            c=$s[i]
+            case $c in
+                ([a-zA-Z0-9/._~-]) out+=$c ;;
+                (*) out+=$(printf '%%%02X' $(( #c & 255 ))) ;;
+            esac
+        done
+        print -rn -- $out
+    }
+
     __dkde_preexec() {
         __dkde_t0=$SECONDS
-        __dkde_cmd=${1//[$'\a\e']/}
+        # No control characters: they would end the sequence, or start one.
+        __dkde_cmd=${1//[[:cntrl:]]/ }
         print -n '\e]133;C\a'
     }
 
     __dkde_precmd() {
         local st=$?
         if [[ -n $__dkde_t0 ]]; then
-            print -n "\e]133;D;$st\a"
+            printf '\e]133;D;%s\a' $st
             local took=$(( SECONDS - __dkde_t0 ))
-            (( took >= 10 )) && print -n "\e]777;notify;Command finished;$__dkde_cmd (${took}s, exit $st)\a"
+            (( took >= 10 )) && printf '\e]777;notify;Command finished;%s (%ss, exit %s)\a' "$__dkde_cmd" $took $st
             unset __dkde_t0
         fi
-        local LC_ALL=C pwd_url=${PWD//\%/%25}
-        pwd_url=${pwd_url// /%20}
-        print -n "\e]7;file://$HOST$pwd_url\a"
+        printf '\e]7;file://%s%s\a' "$HOST" "$(__dkde_urlencode "$PWD")"
         if [[ $PS1 != *'133;A'* ]]; then
             PS1=$'%{\e]133;A\a%}'$PS1$'%{\e]133;B\a%}'
         fi

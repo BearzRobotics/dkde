@@ -28,16 +28,28 @@ if [[ $- == *i* && -z $__dkde_integrated ]]; then
         printf '%s' "$out"
     }
 
+    # The number of the last command in the history.
+    __dkde_histnum() {
+        local line
+        line=$(HISTTIMEFORMAT= builtin history 1)
+        [[ $line =~ ^\ *([0-9]+) ]] && printf '%s' "${BASH_REMATCH[1]}"
+    }
+
     __dkde_prompt() {
         local status=$?
         if [[ -n $__dkde_t0 ]]; then
             printf '\e]133;D;%s\a' "$status"
             local took=$((SECONDS - __dkde_t0))
             if ((took >= 10)); then
-                local cmd
-                cmd=$(HISTTIMEFORMAT= builtin history 1)
-                cmd=${cmd#*[0-9]  }
-                printf '\e]777;notify;Command finished;%s (%ss, exit %s)\a' "${cmd//[$'\a\e']/}" "$took" "$status"
+                # The history may not have taken the command (a leading space,
+                # a repeat): then it is not named, rather than the one before.
+                local cmd='A command'
+                if [[ $(__dkde_histnum) != "$__dkde_hist" ]]; then
+                    cmd=$(HISTTIMEFORMAT= builtin history 1)
+                    cmd=${cmd#*[0-9]  }
+                fi
+                # No control characters: they would end the sequence, or start one.
+                printf '\e]777;notify;Command finished;%s (%ss, exit %s)\a' "${cmd//[[:cntrl:]]/ }" "$took" "$status"
             fi
             unset __dkde_t0
         fi
@@ -46,11 +58,14 @@ if [[ $- == *i* && -z $__dkde_integrated ]]; then
         if [[ $PS1 != *'133;A'* ]]; then
             PS1='\[\e]133;A\a\]'"$PS1"'\[\e]133;B\a\]'
         fi
+        __dkde_hist=$(__dkde_histnum)
         return $status
     }
 
     # PS0 is expanded just before a command runs; the arithmetic records the
     # start time in this shell (a command substitution would run elsewhere).
+    # bash works out the offset only for a variable that is set.
+    __dkde_unused=
     PS0='${__dkde_unused:$((__dkde_t0 = SECONDS)):0}\e]133;C\a'"$PS0"
     if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
         PROMPT_COMMAND=(__dkde_prompt "${PROMPT_COMMAND[@]}")
