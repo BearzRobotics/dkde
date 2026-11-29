@@ -258,6 +258,42 @@ pub fn run(
     start(parent, reason, argv, stdin_data, false, Data, callback, data);
 }
 
+/// `run` for a program the user starts and goes on using: it is left running
+/// on its own, its output discarded, and the answer comes as soon as it has
+/// started. A program that cannot be found is still reported.
+pub fn runDetached(
+    parent: ?*gtk.Window,
+    reason: []const u8,
+    argv: []const []const u8,
+    comptime Data: type,
+    callback: *const fn (*Data, Outcome, []const u8) void,
+    data: *Data,
+) void {
+    var words: std.ArrayList([]const u8) = .empty;
+    defer words.deinit(gpa);
+    words.appendSlice(gpa, &.{ "sh", "-c", detach_script, "sh" }) catch return;
+    words.appendSlice(gpa, argv) catch return;
+    run(parent, reason, words.items, "", Data, callback, data);
+}
+
+const detach_script =
+    \\command -v "$1" >/dev/null 2>&1 || { echo "$1: no such program" >&2; exit 127; }
+    \\if command -v setsid >/dev/null 2>&1; then setsid "$@" </dev/null >/dev/null 2>&1 &
+    \\else nohup "$@" </dev/null >/dev/null 2>&1 &
+    \\fi
+;
+
+test "a program started for the user is not waited for" {
+    const started = glib.getMonotonicTime();
+    const noisy = "i=0; while [ $i -lt 4000 ]; do echo 'a warning from a talkative program' >&2; i=$((i+1)); done; sleep 5";
+    const ok = try runFake(.password, "secret", "", &.{ "sh", "-c", detach_script, "sh", "sh", "-c", noisy }, 1, false);
+    try std.testing.expectEqual(Outcome.ok, ok.outcome);
+    try std.testing.expect(glib.getMonotonicTime() - started < 3 * std.time.us_per_s);
+    const missing = try runFake(.password, "secret", "", &.{ "sh", "-c", detach_script, "sh", "dkde-no-such-program" }, 1, false);
+    try std.testing.expectEqual(Outcome.failed, missing.outcome);
+    try std.testing.expectEqualStrings("dkde-no-such-program: no such program", missing.message[0..missing.message_len]);
+}
+
 /// `run` after a yes to `question`. `detail` names what is about to change and
 /// what could go wrong; `yes` labels the button that goes ahead. Cancel is what
 /// Enter and Escape press, and `callback` is told `.cancelled`.

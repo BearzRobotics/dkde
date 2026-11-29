@@ -502,7 +502,7 @@ pub const Actions = struct {
         }
         st.window.destroy();
         if (as_admin) {
-            common.elevate.run(actions.window, "Run a program as administrator", args[0..n], "", Actions, onRootDone, actions);
+            common.elevate.runDetached(actions.window, "Run a program as administrator", args[0..n], Actions, onRootDone, actions);
         } else {
             common.appinfo.spawn(actions.gpa, args[0..n]);
         }

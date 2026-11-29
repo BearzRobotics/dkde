@@ -11,6 +11,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Fixed**: with the padlock open, switching the security or firewall tool (or Settings > Revert) while an administrator command ran could crash when it finished.
 - Task Manager now asks before turning the firewall off (or ufw on), changing what happens to traffic no rule covers, making SELinux or a domain permissive, disabling or weakening an AppArmor profile, removing or disabling a policy module or port label, and relabelling. It warns when dropping by default could cut open connections.
 - **Fixed**: the ufw status line said "denyed".
+- **Fixed**: "Run new task" as administrator left Task Manager stuck behind its dialog until the program was closed, and a talkative program could hang.
 - **Fixed**: a new nftables or iptables rule was added after a rule that already took all traffic, so it did nothing. It now goes just before it.
 - **Fixed**: Security > Allow… never worked. It now does, and an AppArmor rule that the profile will not load with is taken out again (it could have left the program unconfined).
 - **Fixed**: the firewall page could crash after rules failed to load, which large rule sets did because output was cut at 1 MB.
