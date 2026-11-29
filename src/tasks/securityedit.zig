@@ -50,6 +50,8 @@ fn aaMask(a: std.mem.Allocator, mask: []const u8) Error![]u8 {
     var want_x = false;
     // Letters AppArmor knows; create and delete are writes.
     for ("rwalkm") |letter| {
+        // Writing includes appending, and AppArmor rejects a rule with both.
+        if (letter == 'a' and (std.mem.indexOfScalar(u8, mask, 'w') != null or std.mem.indexOfScalar(u8, mask, 'c') != null or std.mem.indexOfScalar(u8, mask, 'd') != null)) continue;
         const has = std.mem.indexOfScalar(u8, mask, letter) != null or (letter == 'w' and (std.mem.indexOfScalar(u8, mask, 'c') != null or std.mem.indexOfScalar(u8, mask, 'd') != null));
         if (has) try out.append(a, letter);
     }
@@ -79,13 +81,24 @@ pub fn appArmorRule(a: std.mem.Allocator, d: security.Denial) Error!?[]u8 {
 }
 
 /// The script that adds one rule to a profile's local override and reloads the profile. Arguments:
-/// $1 = file name (usr.bin.evince), $2 = the rule. It prints LOCAL-UNUSED when the profile does not include local/.
+/// $1 = file name (usr.bin.evince), $2 = the rule. Nothing is written for a profile that does not read
+/// its local file. When the profile no longer parses or loads with the rule, the file is as it was: a bad
+/// line would stop the profile loading from then on, leaving the program unconfined.
 pub const add_rule_script =
     \\f="/etc/apparmor.d/$1"; l="/etc/apparmor.d/local/$1";
     \\[ -f "$f" ] || { echo "no profile file $f" >&2; exit 1; }
-    \\mkdir -p /etc/apparmor.d/local && printf '%s\n' "$2" >> "$l" || exit 1
-    \\apparmor_parser -r "$f" || exit 1
-    \\grep -q "local/$1" "$f" || echo LOCAL-UNUSED
+    \\grep -q "local/$1" "$f" || { echo "The profile does not read local/$1, so a rule there would do nothing. Nothing was changed." >&2; exit 1; }
+    \\mkdir -p /etc/apparmor.d/local || exit 1
+    \\work=$(mktemp -d) || exit 1
+    \\trap 'rm -rf "$work"' EXIT
+    \\had=; if [ -f "$l" ]; then cp -p "$l" "$work/old" || exit 1; had=1; fi
+    \\undo() { if [ -n "$had" ]; then cp "$work/old" "$l"; else rm -f "$l"; fi; }
+    \\printf '%s\n' "$2" >> "$l" || { undo; exit 1; }
+    \\if apparmor_parser -Q -T "$f" && apparmor_parser -r "$f"; then exit 0; fi
+    \\undo
+    \\apparmor_parser -r "$f"
+    \\echo "The profile does not load with this rule, so it was taken out again." >&2
+    \\exit 1
 ;
 
 /// Replaces a profile file with new text from standard input, only if it parses, and reloads it ($1 = file name).
@@ -215,6 +228,8 @@ test "AppArmor rules from refusals" {
     var tb: [16]u8 = undefined;
     const open = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"firefox\" name=\"/etc/shadow\" comm=\"firefox\" requested_mask=\"rw\" denied_mask=\"rw\"", &buf, &tb).?;
     try std.testing.expectEqualStrings("/etc/shadow rw,", (try appArmorRule(a, open)).?);
+    const both = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=\"/var/log/x\" comm=\"c\" requested_mask=\"ac\"", &buf, &tb).?;
+    try std.testing.expectEqualStrings("/var/log/x w,", (try appArmorRule(a, both)).?);
     const cap = security.parseAppArmor("apparmor=\"DENIED\" operation=\"capable\" class=\"cap\" profile=\"ping\" comm=\"ping\" capname=\"net_raw\"", &buf, &tb).?;
     try std.testing.expectEqualStrings("capability net_raw,", (try appArmorRule(a, cap)).?);
     const ex = security.parseAppArmor("apparmor=\"DENIED\" operation=\"exec\" class=\"file\" profile=\"p\" name=\"/bin/ls\" comm=\"sh\" requested_mask=\"x\"", &buf, &tb).?;
@@ -266,6 +281,49 @@ fn runProfileScript(root: []const u8, new_text: []const u8) !u8 {
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);
     return result.term.exited;
+}
+
+test "a rule that does not load is taken out again" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "etc/local");
+    try tmp.dir.createDirPath(io, "bin");
+    // Refuses a profile whose local file holds a BAD rule.
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/apparmor_parser", .data =
+        \\#!/bin/sh
+        \\for last; do :; done
+        \\! grep -qs BAD "${last%/*}/local/${last##*/}"
+        \\
+    , .flags = .{ .permissions = .executable_file } });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "etc/usr.bin.thing", .data = "include <local/usr.bin.thing>\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "etc/plain", .data = "no include here\n" });
+    const etc = try std.fmt.allocPrint(gpa, "{s}/etc", .{root});
+    defer gpa.free(etc);
+    const script = try std.mem.replaceOwned(u8, gpa, add_rule_script, "/etc/apparmor.d", etc);
+    defer gpa.free(script);
+    const path = try std.fmt.allocPrint(gpa, "PATH={s}/bin:/usr/bin:/bin", .{root});
+    defer gpa.free(path);
+    const Case = struct { file: []const u8, rule: []const u8, exit: u8, local: []const u8 };
+    var buf: [128]u8 = undefined;
+    for ([_]Case{
+        .{ .file = "usr.bin.thing", .rule = "BAD,", .exit = 1, .local = "" },
+        .{ .file = "usr.bin.thing", .rule = "/a r,", .exit = 0, .local = "/a r,\n" },
+        .{ .file = "usr.bin.thing", .rule = "BAD,", .exit = 1, .local = "/a r,\n" },
+        .{ .file = "plain", .rule = "/a r,", .exit = 1, .local = "" },
+    }) |case| {
+        const result = try std.process.run(gpa, io, .{ .argv = &.{ "/usr/bin/env", path, "/bin/sh", "-c", script, "sh", case.file, case.rule } });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try std.testing.expectEqual(case.exit, result.term.exited);
+        var name_buf: [64]u8 = undefined;
+        const local = try std.fmt.bufPrint(&name_buf, "etc/local/{s}", .{case.file});
+        const now = tmp.dir.readFile(io, local, &buf) catch "";
+        try std.testing.expectEqualStrings(case.local, now);
+    }
 }
 
 test "saving a profile leaves only profiles where AppArmor looks" {

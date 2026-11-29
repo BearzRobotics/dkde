@@ -351,15 +351,7 @@ pub const Page = struct {
         while (lines.next()) |line| {
             const d = security.parseDenial(line, &buf, &time_buf) orelse continue;
             // Copy: the line, the buffers and the log text are all gone after this call.
-            list.append(a, .{
-                .time = a.dupe(u8, d.time) catch "",
-                .who = a.dupe(u8, d.who) catch "",
-                .confinement = a.dupe(u8, d.confinement) catch "",
-                .action = a.dupe(u8, d.action) catch "",
-                .target = a.dupe(u8, d.target) catch "",
-                .class = a.dupe(u8, d.class) catch "",
-                .only_logged = d.only_logged,
-            }) catch break;
+            list.append(a, security.keep(a, d) catch break) catch break;
         }
         const n = security.collapse(list.items);
         self.denials = list.items[0..n];
@@ -729,9 +721,7 @@ pub const Page = struct {
     fn onRuleAdded(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome == .failed) return self.fail(out);
         if (outcome != .ok) return;
-        if (std.mem.indexOf(u8, out, "LOCAL-UNUSED") != null) {
-            self.detail.setText(t("The rule was written, but this profile does not include its local override file, so it has no effect. Use Edit profile… and add the line #include <local/NAME> inside it."));
-        } else self.detail.setText(t("Rule added and the profile reloaded."));
+        self.detail.setText(t("Rule added and the profile reloaded."));
         self.load();
     }
 

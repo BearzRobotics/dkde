@@ -137,7 +137,57 @@ pub const Denial = struct {
     target_type: []const u8 = "",
     /// The audit line itself, which audit2allow reads.
     raw: []const u8 = "",
+    /// The target is as the kernel writes a name with spaces or other bytes in
+    /// it: bare hexadecimal. `keep` turns it back.
+    target_hex: bool = false,
 };
+
+/// A copy of `d` that owns all of its text, for after the log line it was read
+/// from has gone. Every field: the rule that would allow a refusal is built
+/// from the ones the list does not show.
+pub fn keep(a: std.mem.Allocator, d: Denial) !Denial {
+    var out = d;
+    inline for (@typeInfo(Denial).@"struct".field_names) |name| {
+        if (@TypeOf(@field(d, name)) == []const u8) @field(out, name) = try a.dupe(u8, @field(d, name));
+    }
+    if (d.target_hex) {
+        const bytes = try a.alloc(u8, d.target.len / 2);
+        if (std.fmt.hexToBytes(bytes, d.target)) |plain| {
+            out.target = plain;
+            out.target_hex = false;
+        } else |_| {}
+    }
+    return out;
+}
+
+/// Whether `key`'s value in `line` is bare hexadecimal. The kernel quotes a
+/// name it can write as it is.
+fn isHexValue(line: []const u8, key: []const u8) bool {
+    const value = field(line, key) orelse return false;
+    const at = @intFromPtr(value.ptr) - @intFromPtr(line.ptr);
+    if (at > 0 and line[at - 1] == '"') return false;
+    if (value.len < 2 or value.len % 2 != 0) return false;
+    for (value) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
+
+test "a kept refusal has every field, and a hex name decoded" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var buf: [160]u8 = undefined;
+    var tb: [16]u8 = undefined;
+    var line: [300]u8 = undefined;
+    const text = "apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=2F746D702F612062 comm=\"c\" requested_mask=\"r\"";
+    @memcpy(line[0..text.len], text);
+    const kept = try keep(arena.allocator(), parseDenial(line[0..text.len], &buf, &tb).?);
+    // The line and the buffers it pointed into are used again.
+    @memset(&line, 'x');
+    @memset(&buf, 'x');
+    try std.testing.expectEqualStrings("/tmp/a b", kept.target);
+    try std.testing.expectEqualStrings("r", kept.mask);
+    try std.testing.expectEqualStrings("open", kept.op);
+    try std.testing.expect(std.mem.startsWith(u8, kept.raw, "apparmor="));
+}
 
 /// The value of `key=` in an audit line: quoted ("...") or bare (up to a space).
 fn field(line: []const u8, key: []const u8) ?[]const u8 {
@@ -192,6 +242,7 @@ pub fn parseAppArmor(line: []const u8, buf: []u8, time_buf: []u8) ?Denial {
     d.who = field(line, "comm") orelse d.confinement;
     d.class = field(line, "class") orelse "";
     d.target = field(line, "name") orelse field(line, "name2") orelse field(line, "addr") orelse "";
+    d.target_hex = isHexValue(line, "name");
     // A network refusal names no file: say which kind of connection it was.
     if (d.target.len == 0) if (field(line, "family")) |fam| {
         d.target = fam;
