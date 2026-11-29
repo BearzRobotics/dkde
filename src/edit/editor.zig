@@ -1482,7 +1482,7 @@ pub const Editor = struct {
         // A read-only file is not replaced behind its owner's back, even
         // where the folder would allow it.
         if (std.c.access(target.ptr, std.c.F_OK) == 0 and std.c.access(target.ptr, std.c.W_OK) != 0) return self.offerAdminSave(doc, target, bytes);
-        common.fsio.writeFileAtomic(target, bytes) catch |e| switch (e) {
+        common.fsio.saveDocument(target, bytes) catch |e| switch (e) {
             error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => return self.offerAdminSave(doc, target, bytes),
             else => {
                 var buf: [200]u8 = undefined;

@@ -57,7 +57,8 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
     var length: usize = 0;
     const data = keyfile.toData(&length, null) orelse return;
     defer glib.free(data);
-    fsio.writeFileAtomic(path, data[0..length]) catch |e| log.warn("cannot save {s}: {s}", .{ path, @errorName(e) });
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    fsio.writeFileAtomic(fsio.linkTarget(path, &link_buf), data[0..length]) catch |e| log.warn("cannot save {s}: {s}", .{ path, @errorName(e) });
 }
 
 pub fn freeList(allocator: std.mem.Allocator, list: *std.ArrayList([]u8)) void {

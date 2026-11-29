@@ -51,6 +51,144 @@ pub fn writeFileAtomic(path: []const u8, data: []const u8) !void {
     try atomic.replace(i);
 }
 
+const is_linux = @import("builtin").os.tag == .linux;
+
+extern fn flistxattr(fd: c_int, list: ?[*]u8, size: usize) isize;
+extern fn fgetxattr(fd: c_int, name: [*:0]const u8, value: ?[*]u8, size: usize) isize;
+extern fn fsetxattr(fd: c_int, name: [*:0]const u8, value: [*]const u8, size: usize, flags: c_int) c_int;
+extern fn fchown(fd: c_int, owner: u32, group: u32) c_int;
+extern fn getuid() u32;
+
+/// What a replaced file has to hand on, and whether it can be replaced at all.
+const Identity = struct { links: u32, uid: u32, gid: u32 };
+
+fn identity(file: std.Io.File) ?Identity {
+    var st: std.os.linux.Statx = undefined;
+    const rc = std.os.linux.statx(file.handle, "", std.os.linux.AT.EMPTY_PATH, .{ .NLINK = true, .UID = true, .GID = true }, &st);
+    if (std.os.linux.errno(rc) != .SUCCESS) return null;
+    return .{ .links = st.nlink, .uid = st.uid, .gid = st.gid };
+}
+
+/// Copies the extended attributes (an access list is one) from `from` to `to`;
+/// false when one could not be carried over.
+fn copyAttributes(from: c_int, to: c_int) bool {
+    var names: [4096]u8 = undefined;
+    const length = flistxattr(from, &names, names.len);
+    // No attributes here, or a filesystem that has none.
+    if (length == 0) return true;
+    if (length < 0) return std.c._errno().* == @backingInt(std.c.E.OPNOTSUPP);
+    var value: [65536]u8 = undefined;
+    var rest: []u8 = names[0..@intCast(length)];
+    while (rest.len > 0) {
+        const end = std.mem.indexOfScalar(u8, rest, 0) orelse return false;
+        const name: [*:0]const u8 = rest[0..end :0].ptr;
+        const size = fgetxattr(from, name, &value, value.len);
+        if (size < 0) return false;
+        // The security label is the system's to give a new file.
+        if (!std.mem.startsWith(u8, rest[0..end], "security.") and fsetxattr(to, name, &value, @intCast(size), 0) != 0) return false;
+        rest = rest[end + 1 ..];
+    }
+    return true;
+}
+
+/// Saves a person's document. Like `writeFileAtomic`, but nothing the file is
+/// besides its content is lost: where a new file in its place would break a
+/// hard link, change whose it is or drop an access list, the file itself is
+/// rewritten, with a copy beside it until that has worked. `path` should
+/// already be the real file, not a link to it.
+pub fn saveDocument(path: []const u8, data: []const u8) !void {
+    if (comptime !is_linux) return writeFileAtomic(path, data);
+    const i = io();
+    const old = std.Io.Dir.cwd().openFile(i, path, .{}) catch |e| switch (e) {
+        error.FileNotFound => return writeFileAtomic(path, data),
+        // Not readable: nothing to carry over can be seen.
+        else => return writeFileAtomic(path, data),
+    };
+    defer old.close(i);
+    const was = identity(old) orelse return writeFileAtomic(path, data);
+    if (was.links <= 1 and was.uid == getuid()) replace: {
+        const permissions = (old.stat(i) catch break :replace).permissions;
+        var atomic = try std.Io.Dir.cwd().createFileAtomic(i, path, .{ .replace = true, .permissions = permissions });
+        defer atomic.deinit(i);
+        try atomic.file.writeStreamingAll(i, data);
+        // A group this account is not in cannot be given: rewrite instead.
+        if (fchown(atomic.file.handle, std.math.maxInt(u32), was.gid) != 0) break :replace;
+        if (!copyAttributes(old.handle, atomic.file.handle)) break :replace;
+        atomic.file.setPermissions(i, permissions) catch {};
+        try atomic.replace(i);
+        return;
+    }
+    try rewrite(path, data);
+}
+
+/// Writes over the file itself, keeping everything about it but its content.
+/// The new content is first put beside it, and stays there if writing fails.
+fn rewrite(path: []const u8, data: []const u8) !void {
+    const i = io();
+    var buf: [std.fs.max_path_bytes + 16]u8 = undefined;
+    const spare = try std.fmt.bufPrint(&buf, "{s}.dkde-saving", .{path});
+    // Where the folder takes no new file, the file itself may still be written.
+    const kept = if (writePrivateFile(spare, data)) true else |_| false;
+    {
+        const file = try std.Io.Dir.cwd().openFile(i, path, .{ .mode = .write_only });
+        defer file.close(i);
+        try file.setLength(i, 0);
+        try file.writeStreamingAll(i, data);
+    }
+    if (kept) std.Io.Dir.cwd().deleteFile(i, spare) catch {};
+}
+
+/// The file a settings file's path leads to: one kept elsewhere and linked into
+/// place (as dotfile tools do) is written there, and stays a link.
+pub fn linkTarget(path: []const u8, buf: *[std.fs.max_path_bytes]u8) []const u8 {
+    if (comptime !is_linux) return path;
+    const n = std.Io.Dir.cwd().realPathFile(io(), path, buf) catch return path;
+    return buf[0..n];
+}
+
+test "saving a document keeps its links and its attributes" {
+    if (!is_linux) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io(), &dir_buf)];
+    try tmp.dir.writeFile(io(), .{ .sub_path = "doc", .data = "first" });
+    try tmp.dir.hardLink("doc", tmp.dir, "other-name", io(), .{});
+    const path = try std.fmt.allocPrint(gpa, "{s}/doc", .{dir});
+    defer gpa.free(path);
+    try saveDocument(path, "second");
+    for ([_][]const u8{ "doc", "other-name" }) |name| {
+        var read_buf: [64]u8 = undefined;
+        try std.testing.expectEqualStrings("second", try tmp.dir.readFile(io(), name, &read_buf));
+    }
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io(), "doc.dkde-saving", .{}));
+
+    // A single file is replaced, and keeps an attribute and its mode.
+    try tmp.dir.writeFile(io(), .{ .sub_path = "one", .data = "a", .flags = .{ .permissions = .fromMode(0o640) } });
+    const one = try std.fmt.allocPrint(gpa, "{s}/one", .{dir});
+    defer gpa.free(one);
+    {
+        const file = try tmp.dir.openFile(io(), "one", .{});
+        defer file.close(io());
+        if (fsetxattr(file.handle, "user.dkde-test", "kept", 4, 0) != 0) return error.SkipZigTest;
+    }
+    try saveDocument(one, "b");
+    const after = try tmp.dir.openFile(io(), "one", .{});
+    defer after.close(io());
+    var value: [16]u8 = undefined;
+    try std.testing.expectEqual(@as(isize, 4), fgetxattr(after.handle, "user.dkde-test", &value, value.len));
+    try std.testing.expectEqual(@as(u32, 0o640), @as(u32, @intCast((try after.stat(io())).permissions.toMode() & 0o777)));
+
+    // A linked settings file is written where it points, and stays a link.
+    try tmp.dir.writeFile(io(), .{ .sub_path = "real.toml", .data = "x" });
+    try tmp.dir.symLink(io(), "real.toml", "linked.toml", .{});
+    const linked = try std.fmt.allocPrint(gpa, "{s}/linked.toml", .{dir});
+    defer gpa.free(linked);
+    var target_buf: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expect(std.mem.endsWith(u8, linkTarget(linked, &target_buf), "/real.toml"));
+}
+
 /// `writeFileAtomic` for a file only its owner may read, from the moment it
 /// exists; an older copy that others could read is replaced by a private one.
 pub fn writePrivateFile(path: []const u8, data: []const u8) !void {

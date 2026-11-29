@@ -623,7 +623,9 @@ pub const Config = struct {
             return error.SaveFailed;
         }
         // Writes a temporary file and renames it over the target.
-        (if (isPrivate(self.name)) fsio.writePrivateFile(user.path, out) else fsio.writeFileAtomic(user.path, out)) catch |e| {
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const into = fsio.linkTarget(user.path, &link_buf);
+        (if (isPrivate(self.name)) fsio.writePrivateFile(into, out) else fsio.writeFileAtomic(into, out)) catch |e| {
             log.warn("cannot save {s}: {s}", .{ user.path, @errorName(e) });
             return error.SaveFailed;
         };
@@ -928,7 +930,8 @@ fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]c
 
     if (!fsio.exists(user)) {
         if (std.fs.path.dirname(user)) |dir| fsio.makePath(dir) catch {};
-        fsio.writeFileAtomic(user, wanted_text) catch return error.SaveFailed;
+        var link_buf_wanted_text: [std.fs.max_path_bytes]u8 = undefined;
+        fsio.writeFileAtomic(fsio.linkTarget(user, &link_buf_wanted_text), wanted_text) catch return error.SaveFailed;
         return .created;
     }
 
@@ -945,7 +948,8 @@ fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]c
     // The result has to parse; otherwise leave the user's file as it is.
     var check = toml.Document.parse(allocator, merged, .{}, null) catch return error.SaveFailed;
     check.deinit();
-    fsio.writeFileAtomic(user, merged) catch return error.SaveFailed;
+    var link_buf_merged: [std.fs.max_path_bytes]u8 = undefined;
+    fsio.writeFileAtomic(fsio.linkTarget(user, &link_buf_merged), merged) catch return error.SaveFailed;
     return .merged;
 }
 
