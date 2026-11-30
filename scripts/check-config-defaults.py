@@ -19,12 +19,20 @@ for f in glob.glob(os.path.join(root, "data", "*.toml")):
         if m and g:
             have[g].add(m.group(1))
 
+# Pairs of strings that look like a group and a key and are not.
+NOT_SETTINGS = {
+    ("edit", "revert"),     # two of the Services page's actions
+    ("files", "info"),      # a log level
+    ("hex", "fraction"),    # two words the calculator converts to
+    ("menu", "removed"),    # kept in the state folder, not in a config file
+}
+
 missing = collections.defaultdict(set)
 for f in glob.glob(os.path.join(root, "src", "**", "*.zig"), recursive=True):
     if f.endswith(("common/config.zig", "common/migrate.zig", "common/tomltext.zig")):
         continue  # their tests use made-up keys
     for g, k in re.findall(r'"([a-z]+)",\s*"([a-z][a-z0-9-]*)"', open(f).read()):
-        if g in groups and k not in have[g]:
+        if g in groups and k not in have[g] and (g, k) not in NOT_SETTINGS:
             missing[g].add(k)
 for g in sorted(missing):
     print(f"[{g}] missing: {', '.join(sorted(missing[g]))}")

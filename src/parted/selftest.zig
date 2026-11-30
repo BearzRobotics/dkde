@@ -81,6 +81,26 @@ fn step(name: []const u8, ok: bool, failures: *usize) void {
     if (!ok) failures.* += 1;
 }
 
+/// The image as it is now; a failure to read it counts as a failed step.
+fn reread(a: std.mem.Allocator, image: []const u8, failures: *usize) ?model.Disk {
+    return readDisk(a, image) catch {
+        step("read the image", false, failures);
+        return null;
+    };
+}
+
+/// The command for `op`; having none counts as a failed step.
+fn commandFor(a: std.mem.Allocator, disk: model.Disk, op: ops.Op, failures: *usize) ?ops.Cmd {
+    const found = ops.commands(a, disk, op) catch null;
+    if (found == null) step("write the command", false, failures);
+    return found;
+}
+
+fn partitionAt(disk: model.Disk, number: u32) ?model.Part {
+    for (disk.parts) |part| if (part.number == number) return part;
+    return null;
+}
+
 pub fn run(allocator: std.mem.Allocator, image: []const u8) u8 {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -110,10 +130,9 @@ pub fn run(allocator: std.mem.Allocator, image: []const u8) u8 {
         }
         tested += 1;
         say("{s}:\n", .{f.name});
-        var disk = readDisk(a, image) catch {
-            step("read the image", false, &failures);
-            continue;
-        };
+        // Whatever cannot be done is a step that failed: a filesystem is never
+        // left half tested without it being counted.
+        var disk = reread(a, image, &failures) orelse continue;
         const gaps = model.freeSpace(a, disk) catch &.{};
         if (gaps.len == 0) {
             step("free space", false, &failures);
@@ -123,27 +142,42 @@ pub fn run(allocator: std.mem.Allocator, image: []const u8) u8 {
         const number = fs.nextNumber(disk);
         // Create, format, then check, label and grow, each against the layout at that point.
         const create: ops.Op = .{ .create = .{ .start_mib = start_mib, .end_mib = start_mib + 64 } };
-        step("create partition", runCmd(a, (ops.commands(a, disk, create) catch null) orelse continue), &failures);
-        disk = readDisk(a, image) catch continue;
+        step("create partition", runCmd(a, commandFor(a, disk, create, &failures) orelse continue), &failures);
+        disk = reread(a, image, &failures) orelse continue;
+        step("the partition is there", partitionAt(disk, number) != null, &failures);
         const format: ops.Op = .{ .format = .{ .number = number, .fs = f, .label = "dkdetest" } };
-        step("format", runCmd(a, (ops.commands(a, disk, format) catch null) orelse continue), &failures);
-        disk = readDisk(a, image) catch continue;
-        if (fs.checkScript(a, image, number, "", f) catch null) |argv| step("check", runCmd(a, .{ .argv = argv, .root = true }), &failures);
+        step("format", runCmd(a, commandFor(a, disk, format, &failures) orelse continue), &failures);
+        disk = reread(a, image, &failures) orelse continue;
+        if (fs.checkScript(a, image, number, "", f)) |script| {
+            // Null: this filesystem has no checker.
+            if (script) |argv| step("check", runCmd(a, .{ .argv = argv, .root = true }), &failures);
+        } else |_| step("write the check command", false, &failures);
         if (f.relabel != null) {
-            disk = readDisk(a, image) catch continue;
+            disk = reread(a, image, &failures) orelse continue;
             const relabel: ops.Op = .{ .label = .{ .number = number, .label = "renamed" } };
-            if (ops.commands(a, disk, relabel) catch null) |c| step("change label", runCmd(a, c), &failures);
+            if (commandFor(a, disk, relabel, &failures)) |c| step("change label", runCmd(a, c), &failures);
         }
         if (f.grow != null) {
-            disk = readDisk(a, image) catch continue;
+            disk = reread(a, image, &failures) orelse continue;
             const grow: ops.Op = .{ .resize = .{ .number = number, .new_end_mib = start_mib + 96 } };
-            if (ops.commands(a, disk, grow) catch null) |c| step("grow", runCmd(a, c), &failures);
+            if (commandFor(a, disk, grow, &failures)) |c| {
+                step("grow", runCmd(a, c), &failures);
+                disk = reread(a, image, &failures) orelse continue;
+                const part = partitionAt(disk, number);
+                step("the partition grew", part != null and part.?.size >= 95 * model.mib, &failures);
+            }
         }
-        disk = readDisk(a, image) catch continue;
+        disk = reread(a, image, &failures) orelse continue;
         const del: ops.Op = .{ .delete = .{ .number = number } };
-        step("delete partition", runCmd(a, (ops.commands(a, disk, del) catch null) orelse continue), &failures);
+        step("delete partition", runCmd(a, commandFor(a, disk, del, &failures) orelse continue), &failures);
+        disk = reread(a, image, &failures) orelse continue;
+        step("the partition is gone", partitionAt(disk, number) == null, &failures);
     }
     say("\n{d} filesystems tested, {d} step{s} failed.\n", .{ tested, failures, if (failures == 1) "" else "s" });
+    if (tested == 0) {
+        say("Nothing was tested: no filesystem's tools are installed.\n", .{});
+        return 1;
+    }
     return if (failures == 0) 0 else 1;
 }
 

@@ -23,7 +23,9 @@ open(pf, "w").write("\n".join(lines) + "\n")
 outf = os.path.join(HERE, "probe_out.txt")
 if os.path.exists(outf): os.remove(outf)
 env = dict(os.environ, CALC_PROBE=pf, CALC_PROBE_OUT=outf)
-subprocess.run([TEST_BIN], env=env, cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+done = subprocess.run([TEST_BIN], env=env, cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+if done.returncode != 0 or not os.path.exists(outf):
+    sys.exit(f"{TEST_BIN} failed (exit {done.returncode}) or answered nothing: is it calc's test binary?")
 ours = {}
 for ln in open(outf, encoding="utf-8").read().split("\n"):
     if "\t=> " in ln:

@@ -35,6 +35,13 @@ for app in "$@"; do
         status=1
         continue
     fi
+    # Nothing named for another program anywhere: data files and icons too.
+    foreign=$(cd "$prefix" && find . -type f -name 'dkde-*' | grep -v "/dkde-$app\([.-]\|\$\)" || true)
+    if [ -n "$foreign" ]; then
+        echo "FAIL $app: other programs' files installed: $foreign" >&2
+        status=1
+        continue
+    fi
     echo "ok   $app: $(cd "$prefix" && find . -type f | sort | tr '\n' ' ')"
 done
 exit $status

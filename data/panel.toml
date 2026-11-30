@@ -82,6 +82,17 @@ sleep-after = 0
 # sleep when the screen cannot be locked (except on a critically low battery),
 # and with logind a lid or power-key suspend waits for the lock too.
 lock-before-sleep = true
+# Dim the screen after this many minutes idle (needs brightnessctl or light),
+# to this percentage; 0 never dims.
+# dim-after = 0
+# dim-level = 30
+# Other times while the computer runs on its battery. They are used when
+# battery-separate is true.
+# battery-separate = false
+# lock-after-battery = 0
+# screen-off-after-battery = 0
+# sleep-after-battery = 0
+# dim-after-battery = 0
 # Battery warnings (laptops; a desktop has no battery and never checks).
 # A notification at this percent while running on the battery; 0 turns the
 # warnings off.

@@ -2,6 +2,8 @@
 # change it; the calculator also writes the ones changed from its menus.
 
 [calc]
+# Reverse Polish notation: numbers go on a stack, then the operation.
+# rpn = false
 # "standard", "scientific" or "programmer".
 mode = "standard"
 # The pane on the right: "none", "history", "units", "currency", "dates", "graph" or "formulas".

@@ -39,18 +39,28 @@ def nums(s):
 def close(a, b, tol):
     if a == b: return True
     if math.isinf(a) or math.isinf(b): return False
-    return abs(a - b) <= 1e-9 + tol * max(abs(a), abs(b))
+    # The floor is only for what ought to be zero: 0 and 1e-9 are not one answer.
+    return abs(a - b) <= 1e-12 + tol * max(abs(a), abs(b))
+
+def rest(s):
+    """What is left of an answer without its numbers: units, letters, operators, i.
+    Spacing, brackets and the marks tools write differently are left out."""
+    left = NUM.sub("#", norm(s)).lower()
+    return re.sub(r"[\s()\[\]{},;*·×.]+", "", left).replace("^", "")
 
 def same(x, y, tol):
     nx, ny = nums(x), nums(y)
     if not nx or not ny:
         return norm(x).strip().lower() == norm(y).strip().lower()
     if len(nx) != len(ny): return False
-    return all(close(p, q, tol) for p, q in zip(nx, ny))
+    if not all(close(p, q, tol) for p, q in zip(nx, ny)): return False
+    # '5 km' and '5 m' hold the same number, and are not the same answer.
+    return rest(x) == rest(y)
 
 TOL = {"qalc": 1e-9, "insect": 2e-5, "kalker": 2e-8}
 tot = {t: [0, 0, 0] for t in TOL}  # agree, differ, no answer/skip
 rows = []
+differences = 0
 for r in res:
     d = {}
     for t, tol in TOL.items():
@@ -72,8 +82,14 @@ for r, d in rows:
     bad = [t for t, s in d.items() if s == "DIFF"]
     ours_bad = r["ours"].startswith("?") or "rror" in r["ours"] or r["ours"].strip() == ""
     if bad or ours_bad:
+        differences += 1
         print(f"[{r['cat']}] {r['expr']}")
         print(f"    ours  : {r['ours']}")
         for t in TOL:
             if r[t] is not None:
                 print(f"    {t:6s}: {r[t]}   {d.get(t,'')}")
+
+# Each one listed above wants a look: another tool may word the same answer
+# another way, and a real difference must not pass unseen.
+print(f"\n{differences} entr{'y' if differences == 1 else 'ies'} to look at")
+sys.exit(1 if differences else 0)

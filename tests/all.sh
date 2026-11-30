@@ -1,0 +1,71 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Everything that checks dkde, in one run. Exit 1 if any check fails; a check
+# that cannot be run here says why and is not counted as passed.
+#
+#   tests/all.sh [--quick]      --quick leaves out the fresh install and the
+#                               lesson answers, the slow ones
+#
+# XCB_PREFIX=DIR gives dkde-xcomp the xcb libraries when they are not installed
+# system-wide.
+set -u
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root" || exit 1
+quick=
+[ "${1:-}" = --quick ] && quick=yes
+failed=
+skipped=
+
+check() {
+    name=$1
+    shift
+    echo "== $name"
+    "$@" || failed="$failed
+  $name"
+}
+
+skip() {
+    echo "== $1: SKIPPED, $2"
+    skipped="$skipped
+  $1: $2"
+}
+
+check "build" zig build
+check "tests" zig build test
+check "every test file is run" python3 -I tests/test-reach.py
+check "session scripts" sh tests/session-scripts.sh
+check "config defaults" python3 -I scripts/check-config-defaults.py
+
+# dkde-xcomp is a build of its own, which "zig build" here does not compile.
+xcb=${XCB_PREFIX:-}
+if [ -n "$xcb" ] || pkg-config --exists xcb-composite xcb-damage xcb-xfixes 2>/dev/null; then
+    check "dkde-xcomp" sh -c 'cd src/xcomp && zig build ${1:+-Dxcb-prefix="$1"} && zig build test ${1:+-Dxcb-prefix="$1"}' sh "$xcb"
+else
+    skip "dkde-xcomp" "the xcb development files are not installed (or set XCB_PREFIX)"
+fi
+
+if [ -n "$quick" ]; then
+    skip "command-line contract on a fresh install" "--quick"
+    skip "lesson answers" "--quick"
+else
+    prefix=$(mktemp -d) || exit 1
+    trap 'rm -rf "$prefix"' EXIT
+    check "install into an empty folder" zig build --prefix "$prefix"
+    check "command-line contract" sh tests/cli-contract.sh "$prefix/bin"
+    if python3 -c 'import sympy, mpmath' 2>/dev/null; then
+        check "lesson answers" python3 tools/calc-compare/verify_lessons.py
+    else
+        skip "lesson answers" "Python's sympy and mpmath are not installed"
+    fi
+fi
+
+skip "graphical start-up (tests/runtime-independence.sh)" "run it in a Wayland session of its own"
+
+echo
+[ -z "$skipped" ] || echo "Skipped:$skipped"
+if [ -n "$failed" ]; then
+    echo "FAILED:$failed"
+    exit 1
+fi
+echo "Everything that was run passed."

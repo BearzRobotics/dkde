@@ -3,6 +3,11 @@
 # Settings page.
 
 [tasks]
+# Which firewall and which security system the pages manage: "auto" finds them.
+# firewall-backend: "auto", "ufw", "firewalld", "nft" or "iptables".
+# firewall-backend = "auto"
+# security-module: "auto", "apparmor" or "selinux".
+# security-module = "auto"
 # How often the figures are read again: "high" (twice a second),
 # "normal" (every second), "low" (every four seconds) or "paused".
 update-speed = "normal"
