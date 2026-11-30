@@ -2,9 +2,16 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc1 (2026-11-30)
 
-Since 0.3.8: the rest of the audit's findings outside the PDF reader and its renderer, which wait while pdf-zig changes. Some are fixed only in part; see the end of this entry.
+**Release candidate, for testing on real hardware.** Since 0.3.8: every remaining finding of the audit is fixed except 12 in the PDF reader and its renderer, which wait for the new pdf-zig. A few are fixed only in part; see the end of this entry.
+
+**Worth trying on the test machine**
+- Sign in from the login screen. After any crash or freeze, sign in again and save the report (Settings > For developers): the previous session's log is in it.
+- On a spare USB stick (**formatting erases it**): format it as ext4 with "Take ownership" ticked and add a file. Then format it unticked, open it in Files and use Take Ownership….
+- The things listed under "Not yet tried" below.
+
+**Not yet tried on a real boot or real hardware:** the login screen with a real greetd (it passes against a stand-in), real `sudo`, firewalls, AppArmor and SELinux, sleep and the screen lock, switching consoles, plugging and unplugging monitors, several real screens, partitions on real disks, Wi-Fi against a real access point, taking ownership with a real drive, udisks and password prompt, and the mount-and-change-owner step for btrfs, xfs and the other filesystems that are not ext. The Windows calendar is built but not run.
 
 **Crashes fixed that 0.3.8 still has:** Ctrl+T and Ctrl+W ended the Help viewer; right-clicking a day ended the calendar.
 
@@ -51,6 +58,8 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader and its ren
 - Tests: `tests/all.sh` runs every check; several tests that could not fail now can.
 
 **Fixed only in part**
+- Imported calendar series do not follow another zone's daylight saving time, and some rarer repeat rules are not shifted between zones.
+- A JPEG with camera data but no orientation tag is still recompressed when only turned.
 - "km2", "sq m" and "L/100km" work in the calculator's Unit pane but not in an entry.
 - The partition self-test's new checks have not been run (they need root).
 
