@@ -220,7 +220,7 @@ const Calc = struct {
     /// Rate tables replaced while a calculation that may be reading them ran.
     old_rates: std.ArrayList(std.heap.ArenaAllocator) = .empty,
     /// "Working… Cancel", shown for an answer that takes a while.
-    busy_bar: ?*gtk.Box = null,
+    busy_bar: ?common.busybar.BusyBar = null,
     busy_covers: ?*gtk.Widget = null,
     previewing: bool = false,
     /// The saved state as this calculator last read or wrote it (see statemerge.zig).
@@ -483,29 +483,14 @@ const Calc = struct {
         body.append(self.learn_scroll.as(gtk.Widget));
         body.as(gtk.Widget).setVexpand(1);
 
-        const busy = gtk.Box.new(.horizontal, 10);
-        const spinner = gtk.Spinner.new();
-        spinner.start();
-        busy.append(spinner.as(gtk.Widget));
-        const working = gtk.Label.new(t("Working\u{2026}"));
-        working.setXalign(0);
-        working.as(gtk.Widget).setHexpand(1);
-        busy.append(working.as(gtk.Widget));
-        const stop = gtk.Button.newWithLabel(t("Cancel"));
-        stop.as(gtk.Widget).setTooltipText(t("Give this calculation up (Esc)"));
-        _ = gtk.Button.signals.clicked.connect(stop, *Calc, &onCancelClicked, self, .{});
-        busy.append(stop.as(gtk.Widget));
-        busy.as(gtk.Widget).setMarginStart(8);
-        busy.as(gtk.Widget).setMarginEnd(8);
-        busy.as(gtk.Widget).setMarginTop(4);
-        busy.as(gtk.Widget).setMarginBottom(4);
-        busy.as(gtk.Widget).setVisible(0);
+        const busy = common.busybar.BusyBar.create(t("Working\u{2026}"));
+        _ = gtk.Button.signals.clicked.connect(busy.cancel, *Calc, &onCancelClicked, self, .{});
         self.busy_bar = busy;
         self.busy_covers = body.as(gtk.Widget);
 
         const root = gtk.Box.new(.vertical, 0);
         root.append(menu_bar);
-        root.append(busy.as(gtk.Widget));
+        root.append(busy.widget());
         root.append(body.as(gtk.Widget));
         win.setChild(root.as(gtk.Widget));
 
@@ -1091,7 +1076,7 @@ const Calc = struct {
     }
 
     fn showBusy(self: *Calc, on: bool) void {
-        if (self.busy_bar) |bar| bar.as(gtk.Widget).setVisible(@intFromBool(on));
+        if (self.busy_bar) |bar| bar.show(on);
         // Nothing else changes the variables while a copy of them is away.
         if (self.busy_covers) |w| w.setSensitive(@intFromBool(!on));
         if (!on) _ = self.entry.as(gtk.Widget).grabFocus();

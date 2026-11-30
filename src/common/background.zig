@@ -24,6 +24,9 @@ pub const Job = struct {
     /// Set and read on the window's thread only.
     abandoned: bool = false,
     state: std.atomic.Value(State) = .init(.running),
+    /// Of a job left running: its thread, and the main loop's call to come.
+    thread: ?std.Thread = null,
+    idle: c_uint = 0,
 
     const State = enum(u8) {
         /// The caller is still waiting for it.
@@ -49,10 +52,8 @@ pub const Job = struct {
         const until = glib.getMonotonicTime() + @as(i64, quick_ms) * 1000;
         while (job.state.load(.acquire) != .done and glib.getMonotonicTime() < until) glib.usleep(200);
         // Whoever changes the state first decides who calls `finish`.
-        if (job.state.cmpxchgStrong(.running, .left, .acq_rel, .acquire) == null) {
-            thread.detach();
-            return .running;
-        }
+        job.thread = thread;
+        if (job.state.cmpxchgStrong(.running, .left, .acq_rel, .acquire) == null) return .running;
         thread.join();
         job.finish(job);
         return .finished;
@@ -60,13 +61,23 @@ pub const Job = struct {
 
     fn runThread(job: *Job) void {
         job.work(job);
-        if (job.state.swap(.done, .acq_rel) == .left) _ = glib.idleAdd(onIdle, job);
+        if (job.state.swap(.done, .acq_rel) == .left) job.idle = glib.idleAdd(onIdle, job);
     }
 
     fn onIdle(data: ?*anyopaque) callconv(.c) c_int {
         const job: *Job = @ptrCast(@alignCast(data.?));
+        if (job.thread) |t| t.join();
         job.finish(job);
         return 0;
+    }
+
+    /// For a job `start` left running, when it cannot wait for the main loop (a
+    /// window closing, with memory the job borrows from it): waits for the work
+    /// to end and calls `finish` now. Only for work that is sure to end soon.
+    pub fn finishNow(job: *Job) void {
+        if (job.thread) |t| t.join();
+        if (job.idle != 0) _ = glib.Source.remove(job.idle);
+        job.finish(job);
     }
 };
 
@@ -113,4 +124,14 @@ test "slow work finishes once, later, on the main loop" {
     for (0..20) |_| _ = glib.MainContext.iteration(null, 0);
     try std.testing.expectEqual(@as(u32, 1), count);
     try std.testing.expectEqual(std.Thread.getCurrentId(), where);
+}
+
+test "a job left running can be waited for, and is then not finished twice" {
+    var count: u32 = 0;
+    var where: std.Thread.Id = 0;
+    var probe: Probe = .{ .sleep_ms = 100, .finished = &count, .finished_on = &where };
+    try std.testing.expectEqual(Job.Started.running, probe.job.start(1));
+    probe.job.finishNow();
+    for (0..20) |_| _ = glib.MainContext.iteration(null, 0);
+    try std.testing.expectEqual(@as(u32, 1), count);
 }

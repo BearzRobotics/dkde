@@ -16,6 +16,7 @@ const inspect = @import("inspect.zig");
 const view_mod = @import("view.zig");
 const View = view_mod.View;
 const structure = @import("structure.zig");
+const patternrun = @import("patternrun.zig");
 const ksy_interp = @import("ksy/interp.zig");
 const strings = @import("strings.zig");
 const disk_mod = @import("disk.zig");
@@ -358,6 +359,9 @@ const HexEditor = struct {
     /// The buffer revision the structure was parsed from.
     parsed_revision: u64 = 0,
     reparse_source: c_uint = 0,
+    /// The pattern run the window waits for, and every one still running.
+    pattern_run: ?*patternrun.Run = null,
+    pattern_runs: std.ArrayList(*patternrun.Run) = .empty,
     /// A search through the whole device, running one chunk per idle tick.
     scan: ?devsearch.Scan = null,
     scan_source: c_uint = 0,
@@ -407,6 +411,7 @@ const HexEditor = struct {
         errdefer self.config.deinit();
         self.view = try View.create(allocator, &self.buffer, onViewChanged, self);
         self.panel = try structure.Panel.create(allocator, onPanelPick, self);
+        _ = gtk.Button.signals.clicked.connect(self.panel.busy.cancel, *HexEditor, &onCancelPattern, self, .{});
         self.proc_guard = common.proc.Guard(HexEditor).create(self);
 
         // Data inspector on the right.
@@ -498,6 +503,15 @@ const HexEditor = struct {
         if (self.pending_device) |p| self.allocator.free(p);
         if (self.clone_target) |t| self.allocator.free(t);
         self.proc_guard.kill();
+        // Patterns end within their step limits, and their engines are ours:
+        // waited for. The widgets are gone, so nothing is shown.
+        while (self.pattern_runs.items.len > 0) {
+            const run = self.pattern_runs.items[0];
+            run.job.abandoned = true;
+            run.job.finishNow();
+        }
+        self.pattern_runs.deinit(self.allocator);
+        self.pattern_run = null;
         self.panel.destroy();
         self.allocator.free(self.ranges);
         if (self.library) |l| l.deinit();
@@ -1189,14 +1203,7 @@ const HexEditor = struct {
         defer self.allocator.free(cands);
         // The first format that describes the whole file without an error;
         // else the best guess (its error is shown).
-        var chosen: ?*const structure.Entry = if (cands.len > 0) cands[0] else null;
-        if (cands.len > 1) for (cands) |c| {
-            if (self.tryEntry(lib, c)) {
-                chosen = c;
-                break;
-            }
-        };
-        const entry = chosen orelse {
+        if (cands.len == 0) {
             // Say what was looked at, so a missing match can be told from a missing library.
             var ksy_n: usize = 0;
             var pat_n: usize = 0;
@@ -1206,29 +1213,100 @@ const HexEditor = struct {
             var buf: [160]u8 = undefined;
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "No format matched this file ({d} Kaitai formats, {d} ImHex patterns loaded). Try Structure \u{25B8} Choose format.", .{ ksy_n, pat_n }, 0) catch "");
             return;
-        };
-        const copy = self.allocator.dupe(u8, entry.path) catch return;
+        }
+        var engines: std.ArrayList(structure.Engine) = .empty;
+        for (cands) |entry| {
+            const engine = self.loadEntry(lib, entry.path) orelse continue;
+            engines.append(std.heap.c_allocator, engine) catch engine.deinit();
+        }
+        if (engines.items.len > 0) return self.startRun(engines, false);
+        // None can be used: say why for the best guess. (`applyPath` may rescan
+        // the library, so the path is copied.)
+        const copy = self.allocator.dupe(u8, cands[0].path) catch return;
         defer self.allocator.free(copy);
         self.applyPath(copy);
     }
 
-    /// Whether the format at `entry` parses the buffer without an error.
-    fn tryEntry(self: *HexEditor, lib: *structure.Library, entry: *const structure.Entry) bool {
-        const engine: structure.Engine = if (std.mem.endsWith(u8, entry.path, ".hexpat")) blk: {
+    /// The format at `path`, or null when it cannot be used.
+    fn loadEntry(self: *HexEditor, lib: *structure.Library, path: []const u8) ?structure.Engine {
+        if (std.mem.endsWith(u8, path, ".hexpat")) {
             var failure: ?hexpat.LoadFailure = null;
-            const pattern = lib.loadPattern(entry.path, &failure) catch null orelse {
+            const pattern = lib.loadPattern(path, &failure) catch null orelse {
                 if (failure) |fl| self.allocator.free(fl.message);
-                return false;
+                return null;
             };
-            break :blk .{ .hexpat = pattern };
-        } else .{ .ksy = lib.load(entry.path) catch return false };
-        defer engine.deinit();
-        const result = engine.run(self.allocator, self.buffer.slice()) catch return false;
-        defer result.deinit();
-        return result.message == null;
+            return .{ .hexpat = pattern };
+        }
+        return .{ .ksy = lib.load(path) catch return null };
+    }
+
+    /// How long the window waits for a pattern before it shows that it is working.
+    const quick_ms = 150;
+
+    /// Runs `engines` (taken over) on a copy of the bytes, in place of any run
+    /// the window was waiting for.
+    fn startRun(self: *HexEditor, engines: std.ArrayList(structure.Engine), reparse_of_shown: bool) void {
+        self.cancelRun();
+        const run = patternrun.Run.create(self, onPatternRun, engines, self.buffer.slice(), self.buffer.revision) catch {
+            self.status.setText(common.tr("There is not enough memory to read the structure."));
+            return;
+        };
+        run.reparse = reparse_of_shown;
+        self.pattern_runs.append(self.allocator, run) catch return run.destroy();
+        self.pattern_run = run;
+        if (run.job.start(quick_ms) == .running) {
+            run.quick = false;
+            self.panel.setHint("");
+            self.panel.box.as(gtk.Widget).setVisible(1);
+            self.panel.busy.show(true);
+        }
+    }
+
+    /// Gives up the run the window waits for. Its thread ends by itself.
+    fn cancelRun(self: *HexEditor) void {
+        const run = self.pattern_run orelse return;
+        run.job.abandoned = true;
+        self.pattern_run = null;
+        self.panel.busy.show(false);
+        // The tree still shown names things in the engine the run holds.
+        if (run.reparse) self.panel.clear();
+    }
+
+    fn onCancelPattern(_: *gtk.Button, self: *HexEditor) callconv(.c) void {
+        if (self.pattern_run == null) return;
+        self.cancelRun();
+        self.panel.clear();
+        self.panel.setHint(common.tr("Cancelled. Use Structure \u{25B8} Choose format\u{2026} to try again."));
+        self.applyHighlights();
+        self.updateStatus();
+    }
+
+    fn onPatternRun(job: *common.background.Job) void {
+        const run: *patternrun.Run = @fieldParentPtr("job", job);
+        defer run.destroy();
+        const self: *HexEditor = @ptrCast(@alignCast(run.owner));
+        for (self.pattern_runs.items, 0..) |other, i| if (other == run) {
+            _ = self.pattern_runs.swapRemove(i);
+            break;
+        };
+        if (job.abandoned) return;
+        self.pattern_run = null;
+        if (!run.quick) self.panel.busy.show(false);
+        const result = run.result orelse return;
+        run.result = null;
+        self.panel.show(run.takeEngine(), result);
+        self.parsed_revision = run.revision;
+        self.panel.box.as(gtk.Widget).setVisible(1);
+        self.applyHighlights();
+        self.updateStatus();
+        // Edited while it ran: once more.
+        if (self.buffer.revision != run.revision and self.reparse_source == 0) {
+            self.reparse_source = glib.timeoutAdd(400, onReparseTick, self);
+        }
     }
 
     fn clearStructure(self: *HexEditor) void {
+        self.cancelRun();
         self.panel.clear();
         self.panel.setHint(common.tr("No format applied. Use Structure \u{25B8} Choose format\u{2026} or Load definition\u{2026}"));
         self.allocator.free(self.ranges);
@@ -1262,15 +1340,9 @@ const HexEditor = struct {
 
     /// Parses the buffer with `engine` (taking ownership of it) and shows the result.
     fn showEngine(self: *HexEditor, engine: structure.Engine) void {
-        const result = engine.run(self.allocator, self.buffer.slice()) catch {
-            engine.deinit();
-            return;
-        };
-        self.panel.show(engine, result);
-        self.parsed_revision = self.buffer.revision;
-        self.panel.box.as(gtk.Widget).setVisible(1);
-        self.applyHighlights();
-        self.updateStatus();
+        var engines: std.ArrayList(structure.Engine) = .empty;
+        engines.append(std.heap.c_allocator, engine) catch return engine.deinit();
+        self.startRun(engines, false);
     }
 
     fn applyHighlights(self: *HexEditor) void {
@@ -1285,9 +1357,11 @@ const HexEditor = struct {
     /// Parses again after edits (the buffer changed under the structure).
     fn reparse(self: *HexEditor) void {
         const engine = self.panel.engine orelse return;
-        // The panel hands the engine back so it can be shown again with a new result.
+        // The panel hands the engine over, to be shown again with a new result.
         self.panel.engine = null;
-        self.showEngine(engine);
+        var engines: std.ArrayList(structure.Engine) = .empty;
+        engines.append(std.heap.c_allocator, engine) catch return engine.deinit();
+        self.startRun(engines, true);
     }
 
     fn onReparseTick(data: ?*anyopaque) callconv(.c) c_int {
@@ -3284,6 +3358,7 @@ test {
     _ = @import("ksy/model.zig");
     _ = @import("ksy/interp.zig");
     _ = @import("structure.zig");
+    _ = @import("patternrun.zig");
     _ = @import("hexpat/parse.zig");
     _ = @import("hexpat/eval.zig");
     _ = @import("hexpat/coverage_test.zig");

@@ -657,6 +657,8 @@ pub const Panel = struct {
     box: *gtk.Box,
     heading: *gtk.Label,
     hint: *gtk.Label,
+    /// "Working… Cancel", while a pattern runs on another thread.
+    busy: common.busybar.BusyBar,
     list: *gtk.ListBox,
     scroller: *gtk.ScrolledWindow,
     scroll_source: c_uint = 0,
@@ -678,6 +680,7 @@ pub const Panel = struct {
             .box = gtk.Box.new(.vertical, 2),
             .heading = gtk.Label.new(common.tr("Structure")),
             .hint = gtk.Label.new(""),
+            .busy = common.busybar.BusyBar.create(common.tr("Reading the structure\u{2026}")),
             .list = gtk.ListBox.new(),
             .scroller = gtk.ScrolledWindow.new(),
             .on_pick = on_pick,
@@ -698,6 +701,7 @@ pub const Panel = struct {
         self.hint.as(gtk.Widget).addCssClass("dim-label");
         self.box.append(self.heading.as(gtk.Widget));
         self.box.append(self.hint.as(gtk.Widget));
+        self.box.append(self.busy.widget());
         self.list.setSelectionMode(.single);
         self.list.setActivateOnSingleClick(0);
         const scroller = self.scroller;
@@ -755,7 +759,9 @@ pub const Panel = struct {
         self.heading.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{engine.title()}, 0) catch "Structure");
         if (result.message) |m| {
             var hb: [512]u8 = undefined;
-            self.setHint(std.fmt.bufPrintSentinel(&hb, "Stopped: {s}", .{m}, 0) catch "Parsing stopped early.");
+            // Some messages say "stopped" themselves.
+            const said = if (std.mem.startsWith(u8, m, "stopped: ")) m["stopped: ".len..] else m;
+            self.setHint(std.fmt.bufPrintSentinel(&hb, "Stopped: {s}", .{said}, 0) catch "Parsing stopped early.");
         } else if (engine.warning()) |w| {
             var hb: [512]u8 = undefined;
             self.setHint(std.fmt.bufPrintSentinel(&hb, "Note: {s}", .{w}, 0) catch "");

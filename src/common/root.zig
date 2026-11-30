@@ -46,6 +46,7 @@ pub const userdb = core.userdb;
 
 // GTK parts.
 pub const background = @import("background.zig");
+pub const busybar = @import("busybar.zig");
 pub const contextmenu = @import("contextmenu.zig");
 pub const dialogs = @import("dialogs.zig");
 pub const elevate = @import("elevate.zig");

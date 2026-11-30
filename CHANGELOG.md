@@ -16,6 +16,7 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 
 **Windows that keep answering**
 - Calculator: Enter works the entry out away from the window. One that takes a while shows "Working…" with Cancel (or Esc); before, the window froze, for 14 seconds and more with some equations. Show Work is written only for answers that come quickly. Reverse-notation keys, still worked out in the window, now stop after 1 second.
+- Hex editor: patterns, including the ones tried to recognise a file, run away from the window on a copy of the bytes, with Cancel. Editing goes on meanwhile.
 
 **Calculator temperatures now follow qalc**
 - On one scale the numbers are worked as they stand, as before: `10 °C + 5 °C` is 15 °C.
