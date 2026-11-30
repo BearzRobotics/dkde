@@ -47,6 +47,17 @@ const App = struct {
     delay: u32 = 0,
     /// `--area x,y,w,h`: the editor starts with this area chosen.
     preset_area: ?pure.Rect = null,
+    /// The one window's state, until the window goes.
+    snip: ?*Snip = null,
+
+    /// Quitting leaves the windows standing: they are closed here, so that what
+    /// goes with them is freed.
+    fn closeWindows(self: *App) void {
+        const snip = self.snip orelse return;
+        if (snip.editor) |e| e.destroy();
+        snip.editor = null;
+        snip.window.as(gtk.Window).destroy();
+    }
 
     fn activate(app: *gtk.Application, self: *App) callconv(.c) void {
         common.style.load(self.allocator) catch |err|
@@ -56,6 +67,8 @@ const App = struct {
             std.log.err("cannot start: {s}", .{@errorName(err)});
             return;
         };
+        self.snip = snip;
+        snip.slot = &self.snip;
         snip.preset_region = self.preset_region;
         snip.preset_area = self.preset_area;
         snip.delay.setValue(@floatFromInt(self.delay));
@@ -85,6 +98,8 @@ const Snip = struct {
     preset_area: ?pure.Rect = null,
     picker: ?*Picker = null,
     editor: ?*editor.Editor = null,
+    /// Where the program keeps its hold on this, cleared when the window goes.
+    slot: ?*?*Snip = null,
     /// Started by the editor (the default): the result is a notification, not a window.
     gui: bool = false,
 
@@ -181,6 +196,7 @@ const Snip = struct {
         self.desktop.destroy();
         if (self.x11_pointer) |p| p.close();
         if (self.registry) |r| r.destroy();
+        if (self.slot) |slot| slot.* = null;
         self.allocator.destroy(self);
     }
 
@@ -903,6 +919,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };
     const status = gio.Application.run(gtk_app.as(gio.Application), 1, @ptrCast(&argv));
+    app.closeWindows();
     if (status != 0) std.process.exit(@intCast(status));
 }
 

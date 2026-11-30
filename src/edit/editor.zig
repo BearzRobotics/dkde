@@ -2010,6 +2010,9 @@ pub const Editor = struct {
         const bar_scroll = gtk.ScrolledWindow.new();
         bar_scroll.setPolicy(.automatic, .never);
         bar_scroll.setPropagateNaturalHeight(1);
+        // As wide as it wants where there is room: left to itself it took its
+        // least width, and the Find box was too narrow to read.
+        bar_scroll.setPropagateNaturalWidth(1);
         bar_scroll.setChild(rows.as(gtk.Widget));
         self.search_bar.setChild(bar_scroll.as(gtk.Widget));
         self.search_bar.connectEntry(self.find_entry.as(gtk.Editable));

@@ -14,6 +14,13 @@ else
 fi
 unset DKDE_USER_ZDOTDIR
 [[ -f ${ZDOTDIR:-$HOME}/.zshrc ]] && source ${ZDOTDIR:-$HOME}/.zshrc
+# The completion the system would have set up (see .zshenv).
+if [[ -n $__dkde_compinit ]]; then
+    if (( ! $+functions[compdef] )); then
+        autoload -Uz compinit && compinit
+    fi
+    unset __dkde_compinit skip_global_compinit
+fi
 
 if [[ -o interactive && -z $__dkde_integrated ]]; then
     __dkde_integrated=1

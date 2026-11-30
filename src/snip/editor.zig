@@ -204,7 +204,7 @@ pub const Editor = struct {
     }
 
     /// Closes the window and frees everything. Safe to call once.
-    fn destroy(self: *Editor) void {
+    pub fn destroy(self: *Editor) void {
         if (self.closed) return;
         self.closed = true;
         self.window.destroy();

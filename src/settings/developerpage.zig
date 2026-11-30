@@ -178,6 +178,46 @@ pub const DeveloperPage = struct {
         return std.fmt.bufPrintSentinel(&S.buf, "{s}/dkde", .{std.mem.span(glib.getUserStateDir())}, 0) catch "";
     }
 
+    /// The login screen runs as another user and logs to /tmp (see
+    /// dkde-greeter-session). /tmp is anyone's to write in, so only a plain file
+    /// is read, never what a link there leads to.
+    fn appendGreeterLogs(text: *std.ArrayList(u8), folder: []const u8) void {
+        const io = common.fsio.io();
+        var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return;
+        defer dir.close(io);
+        var it = dir.iterate();
+        while (it.next(io) catch null) |entry| {
+            if (entry.kind != .file or !std.mem.startsWith(u8, entry.name, "dkde-greeter-") or !std.mem.endsWith(u8, entry.name, ".log")) continue;
+            const file = dir.openFile(io, entry.name, .{ .follow_symlinks = false }) catch continue;
+            defer file.close(io);
+            const st = file.stat(io) catch continue;
+            if (st.kind != .file) continue;
+            var tail: [6144]u8 = undefined;
+            const from = st.size -| tail.len;
+            const got = file.readPositionalAll(io, &tail, from) catch continue;
+            text.print(gpa, "\n---- {s}/{s} (the login screen{s}) ----\n", .{ folder, entry.name, if (from > 0) "; its end" else "" }) catch return;
+            const shown = tail[0..got];
+            // Whatever the bytes are, the report stays text.
+            if (std.unicode.utf8ValidateSlice(shown)) text.appendSlice(gpa, shown) catch return else for (shown) |c| text.append(gpa, if (c == '\n' or (c >= 0x20 and c < 0x7f)) c else '?') catch return;
+        }
+    }
+
+    test "the login screen's log is read, and nothing a link there leads to" {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const io = std.testing.io;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const root = buf[0..try tmp.dir.realPath(io, &buf)];
+        try tmp.dir.writeFile(io, .{ .sub_path = "secret", .data = "PRIVATE" });
+        try tmp.dir.writeFile(io, .{ .sub_path = "dkde-greeter-117.log", .data = "the greeter said this\n" });
+        try tmp.dir.symLink(io, "secret", "dkde-greeter-118.log", .{});
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        appendGreeterLogs(&text, root);
+        try std.testing.expect(std.mem.indexOf(u8, text.items, "the greeter said this") != null);
+        try std.testing.expect(std.mem.indexOf(u8, text.items, "PRIVATE") == null);
+    }
+
     /// Everything a bug report needs: versions, session, tools present, the settings, and the end of each log.
     fn report(self: *DeveloperPage) std.ArrayList(u8) {
         var text: std.ArrayList(u8) = .empty;
@@ -219,6 +259,8 @@ pub const DeveloperPage = struct {
             }
         }
         text.append(gpa, '\n') catch {};
+
+        appendGreeterLogs(&text, "/tmp");
 
         // The end of each log.
         text.print(gpa, "\nlogs in {s}:\n", .{logDir()}) catch {};

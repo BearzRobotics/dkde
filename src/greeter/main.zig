@@ -57,6 +57,12 @@ const Greeter = struct {
         self.notes.deinit(self.allocator);
         for (self.names.items) |n| self.allocator.free(n);
         self.names.deinit(self.allocator);
+        for (self.sessions.items) |session| {
+            self.allocator.free(session.name);
+            self.allocator.free(session.exec);
+            self.allocator.free(session.file);
+        }
+        self.sessions.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
