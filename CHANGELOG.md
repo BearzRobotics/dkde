@@ -4,7 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-Since 0.3.8: the rest of the audit's findings outside the PDF reader, its renderer and the image viewer (17 of those wait while pdf-zig changes). Some are fixed only in part; see the end of this entry.
+Since 0.3.8: the rest of the audit's findings outside the PDF reader and its renderer, which wait while pdf-zig changes. Some are fixed only in part; see the end of this entry.
 
 **Crashes fixed that 0.3.8 still has:** Ctrl+T and Ctrl+W ended the Help viewer; right-clicking a day ended the calendar.
 
@@ -19,6 +19,11 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - Hex editor: patterns, including the ones tried to recognise a file, run away from the window on a copy of the bytes, with Cancel. Editing goes on meanwhile.
 - Calendar: imports and syncs run away from the window, which shows that it is working and waits to be edited. Closing it lets the write finish.
 - Help: the list of manual pages and each page are read away from the window.
+
+**Image viewer**
+- A picture saved under another name no longer shows, or saves, its edits under the old name; after Discard the picture is read afresh with the turn its file says.
+- Saving keeps the colour profile, XMP and captions between PNGs and between JPEGs, and asks before writing over an original that would lose something (16-bit colour, information the new format cannot hold).
+- A small file that claims an enormous picture is refused from its header, before memory is taken for it.
 
 **Calculator temperatures now follow qalc**
 - On one scale the numbers are worked as they stand, as before: `10 °C + 5 °C` is 15 °C.

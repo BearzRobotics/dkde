@@ -32,6 +32,7 @@ const imgcodec = @import("imgcodec");
 
 const pure = @import("pure.zig");
 const exif = @import("exif.zig");
+const carry = @import("keep.zig");
 const loader_mod = @import("loader.zig");
 const canvas_mod = @import("canvas.zig");
 const gallery_mod = @import("gallery.zig");
@@ -1316,7 +1317,56 @@ const Viewer = struct {
             self.flash(t("This file holds several pages or frames: save the picture shown under another name."));
             return self.saveAs();
         }
+        // Only turning a JPEG changes its tag and nothing else.
+        const kind = pure.saveType(std.mem.span(base)).?;
+        const turned_only = !self.lossy and std.mem.eql(u8, kind, "jpeg") and std.mem.eql(u8, p.formatName(), "JPEG");
+        var lost_buf: [200]u8 = undefined;
+        const lost = if (turned_only) "" else carry.losses(&lost_buf, p.bytes, kind);
+        if (lost.len > 0) return self.askAboutLoss(lost);
+        self.saveOver();
+    }
+
+    /// Writes over the file the picture came from.
+    fn saveOver(self: *Viewer) void {
+        const p = self.picture orelse return self.setPending(.none);
+        const file = gio.File.newForUri(p.uri);
+        defer file.as(gobject.Object).unref();
+        const base = file.getBasename() orelse return self.setPending(.none);
+        defer glib.free(base);
         if (self.writeTo(file, std.mem.span(base))) self.runPending() else self.setPending(.none);
+    }
+
+    fn askAboutLoss(self: *Viewer, lost: []const u8) void {
+        var buf: [500]u8 = undefined;
+        const detail = std.fmt.bufPrintSentinel(&buf, "The file would lose {s}. A copy under another name keeps the original as it is.", .{lost}, 0) catch return self.setPending(.none);
+        // Enter saves the copy: nothing is lost by it.
+        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), t("Save over the original?"), detail, &.{ t("Cancel"), t("Save a Copy\u{2026}"), t("Save Over It") }, 0, 1, Viewer, onLossAnswer, self);
+    }
+
+    fn onLossAnswer(self: *Viewer, answer: c_int) void {
+        switch (answer) {
+            1 => self.saveAs(),
+            2 => self.saveOver(),
+            else => self.setPending(.none),
+        }
+    }
+
+    /// Lets go of the picture on show without keeping it for going back to:
+    /// what is in memory is no longer what the file holds.
+    fn discardPicture(self: *Viewer) void {
+        self.stopAnimation();
+        if (self.canvas.cropping) self.canvas.endCrop();
+        self.canvas.show(null, false);
+        if (self.picture) |p| p.destroy();
+        self.picture = null;
+    }
+
+    /// Forgets any copy of `uri` read ahead.
+    fn forgetCached(self: *Viewer, uri: []const u8) void {
+        var i: usize = 0;
+        while (i < self.cache.items.len) {
+            if (std.mem.eql(u8, self.cache.items[i].uri, uri)) self.cache.orderedRemove(i).destroy() else i += 1;
+        }
     }
 
     fn saveAs(self: *Viewer) void {
@@ -1360,9 +1410,17 @@ const Viewer = struct {
             common.dialogs.showError(self.window.as(gtk.Window), t("Choose a different file type"), t("This system cannot write that kind of picture. PNG and JPEG always work."));
             return;
         }
+        const target = file.getUri();
+        defer glib.free(target);
+        const elsewhere = if (self.picture) |p| !std.mem.eql(u8, p.uri, std.mem.span(target)) else false;
         if (!self.writeTo(file, name)) return self.setPending(.none);
-        // The edits went into the new file.
+        // The edits went into the new file. The picture in memory has them under
+        // the old name, so it goes; so does an old copy of the file written.
         self.clearEdits();
+        if (elsewhere) {
+            self.forgetCached(std.mem.span(target));
+            self.discardPicture();
+        }
         self.updateMenus();
         // Leaving (or closing) was waiting for this; otherwise show the new file.
         if (self.pending != .none) return self.runPending();
@@ -1418,6 +1476,12 @@ const Viewer = struct {
             // A re-saved photo keeps its camera data.
             if (is_jpeg and was_jpeg) out = exif.carryOver(c_alloc, p.bytes, buf[0..len]) catch null;
             if (out == null) out = c_alloc.dupe(u8, buf[0..len]) catch return false;
+            // Its colour profile, captions and the like go along.
+            const carried = (if (is_jpeg) carry.carryJpeg(c_alloc, p.bytes, out.?) else if (std.mem.eql(u8, kind, "png")) carry.carryPng(c_alloc, p.bytes, out.?) else @as(anyerror!?[]u8, null)) catch null;
+            if (carried) |with| {
+                c_alloc.free(out.?);
+                out = with;
+            }
         }
         var err: ?*glib.Error = null;
         if (file.replaceContents(out.?.ptr, out.?.len, null, 0, .{}, null, null, &err) == 0) {
@@ -1478,21 +1542,16 @@ const Viewer = struct {
                 self.save();
             },
             2 => {
+                // The edited picture goes; wherever this leads, it is read afresh,
+                // with the turn its file says.
                 self.clearEdits();
-                self.revertPixels();
+                self.discardPicture();
+                const then_nothing = self.pending == .none;
                 self.runPending();
+                if (then_nothing) self.goTo(self.index);
             },
             else => self.setPending(.none),
         }
-    }
-
-    /// After "Discard": read the picture again so the edits are gone.
-    fn revertPixels(self: *Viewer) void {
-        const p = self.picture orelse return;
-        const fresh = loader_mod.load(p.uri) catch return;
-        self.picture = fresh;
-        p.destroy();
-        self.canvas.show(fresh, true);
     }
 
     fn setPending(self: *Viewer, p: Pending) void {
@@ -2295,6 +2354,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("keep.zig");
     _ = @import("pure.zig");
     _ = @import("exif.zig");
 }

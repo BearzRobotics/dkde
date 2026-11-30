@@ -246,12 +246,33 @@ fn newPicture(uri: [:0]const u8, bytes: []u8, d: imgcodec.Decoded) LoadError!*Pi
     return p;
 }
 
+fn onSize(loader: *gdkpixbuf.PixbufLoader, width: c_int, height: c_int, too_big: *bool) callconv(.c) void {
+    if (width <= 0 or height <= 0) return;
+    if (@as(u64, @intCast(width)) * @as(u64, @intCast(height)) <= imgcodec.max_pixels) return;
+    too_big.* = true;
+    // What the loader makes of the piece it is on stays small.
+    loader.setSize(1, 1);
+}
+
 fn fromPixbuf(uri: [:0]const u8, bytes: []u8, orientation: u8) LoadError!*Picture {
     const loader = gdkpixbuf.PixbufLoader.new();
     defer loader.as(gobject.Object).unref();
-    if (loader.write(bytes.ptr, bytes.len, null) == 0) {
-        _ = loader.close(null);
-        return error.Unsupported;
+    var too_big = false;
+    _ = gdkpixbuf.PixbufLoader.signals.size_prepared.connect(loader, *bool, &onSize, &too_big, .{});
+    // A piece at a time: the size is known from the first of them, and reading
+    // stops there before the pixels of an enormous picture are made.
+    var at: usize = 0;
+    while (at < bytes.len) {
+        const piece = bytes[at..@min(bytes.len, at + 4096)];
+        if (loader.write(piece.ptr, piece.len, null) == 0) {
+            _ = loader.close(null);
+            return error.Unsupported;
+        }
+        if (too_big) {
+            _ = loader.close(null);
+            return error.TooBig;
+        }
+        at += piece.len;
     }
     if (loader.close(null) == 0) return error.Unsupported;
     const anim = loader.getAnimation() orelse return error.Unsupported;
