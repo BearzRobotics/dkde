@@ -38,6 +38,11 @@ check "session scripts" sh tests/session-scripts.sh
 check "config defaults" python3 -I scripts/check-config-defaults.py
 check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 
+# The compositor again with the socket tests look through, in a folder of its
+# own so that zig-out/bin stays as a release is built.
+check "build with the test socket" zig build -Dapp=compositor -Dtest-ipc --prefix zig-out/test-ipc
+check "compositor test socket" python3 -B tests/compositor-ipc.py zig-out/test-ipc/bin
+
 # The login screen against a stand-in greetd; 77 says it cannot be run here.
 echo "== login screen"
 python3 -I tests/greeter.py

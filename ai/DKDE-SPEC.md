@@ -165,6 +165,8 @@ labwc is the backup compositor and is being deprecated (decided 2026-11-27):
 2. **New features target `dkde-compositor` and `dkde-wm` only.** Nothing new is added for labwc.
 3. **Later:** full labwc support is removed, only after the new compositor has had real use. No date is set.
 
+A compositor built with `-Dtest-ipc` (never a release) serves a read-only socket for tests: windows, outputs, state, and waiting for a window or for animations to end. It takes no input, accepts only the same user, and answers nothing but "locked" while the screen is locked. No DKDE program may depend on it.
+
 ### 12.3 Xwayland
 Allow Xwayland applications to coexist when the compositor supports them; DKDE itself remains Wayland-native.
 

@@ -13,6 +13,8 @@
 const std = @import("std");
 const detached = @import("detached.zig");
 const protect = @import("protect.zig");
+const testipc = @import("testipc.zig");
+const test_ipc = @import("compositor_options").test_ipc;
 const c = @import("c");
 const layout = @import("layout.zig");
 const config = @import("config.zig");
@@ -4123,6 +4125,91 @@ fn watchConfigFile(display: *c.wl_display) void {
 }
 
 /// SIGTERM or SIGINT: end the session (Settings' "Log Off" sends SIGTERM).
+// What the test socket is told (testipc.zig). Only in a -Dtest-ipc build.
+
+fn startTestSocket(display: *c.wl_display, name: [*c]const u8) void {
+    const runtime = std.c.getenv("XDG_RUNTIME_DIR") orelse return;
+    testipc.start(c.wl_display_get_event_loop(display).?, .{
+        .locked = testLocked,
+        .settled = testSettled,
+        .hasWindow = testHasWindow,
+        .write = testWrite,
+    }, std.mem.span(runtime), std.mem.span(@as([*:0]const u8, @ptrCast(name)))) catch |err| {
+        c._wlr_log(c.WLR_ERROR, "no test socket: %s", @errorName(err).ptr);
+    };
+}
+
+fn testLocked() bool {
+    return server.locked;
+}
+
+fn testSettled() bool {
+    return server.animating == 0 and server.cube == null and !server.settle_queued;
+}
+
+/// A client's text, as JSON can carry it.
+fn testText(text: [*c]const u8) []const u8 {
+    const s = std.mem.span(@as([*:0]const u8, @ptrCast(text)));
+    return if (std.unicode.utf8ValidateSlice(s)) s else "";
+}
+
+fn testHasWindow(app_id: []const u8) bool {
+    for (server.toplevels.items) |t| if (std.mem.eql(u8, testText(t.appId()), app_id)) return true;
+    return false;
+}
+
+fn testWrite(what: testipc.Host.What, out: *std.ArrayList(u8)) anyerror!void {
+    switch (what) {
+        .windows => {
+            try out.append(std.heap.c_allocator, '[');
+            for (server.toplevels.items, 0..) |t, i| {
+                const g = geometryOf(t);
+                try testValue(out, .{
+                    .app_id = testText(t.appId()),
+                    .title = testText(t.title()),
+                    .x = g.x,
+                    .y = g.y,
+                    .width = g.w,
+                    .height = g.h,
+                    .workspace = t.workspace,
+                    .focused = isFocused(t),
+                    .minimized = t.minimized,
+                    .maximized = t.maximized,
+                    .fullscreen = t.fullscreen,
+                    .floating = t.floating,
+                    .x11 = t.xs != null,
+                });
+                if (i + 1 < server.toplevels.items.len) try out.append(std.heap.c_allocator, ',');
+            }
+            try out.append(std.heap.c_allocator, ']');
+        },
+        .outputs => {
+            try out.append(std.heap.c_allocator, '[');
+            for (server.outputs.items, 0..) |o, i| {
+                var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+                c.wlr_output_layout_get_box(server.output_layout, o.output, &box);
+                try testValue(out, .{
+                    .name = testText(o.output.name),
+                    .x = box.x,
+                    .y = box.y,
+                    .width = box.width,
+                    .height = box.height,
+                    .scale = o.output.scale,
+                });
+                if (i + 1 < server.outputs.items.len) try out.append(std.heap.c_allocator, ',');
+            }
+            try out.append(std.heap.c_allocator, ']');
+        },
+        .state => try testValue(out, .{ .locked = server.locked, .workspace = server.ws.active, .settled = testSettled() }),
+    }
+}
+
+fn testValue(out: *std.ArrayList(u8), value: anytype) !void {
+    const text = try std.json.Stringify.valueAlloc(std.heap.c_allocator, value, .{});
+    defer std.heap.c_allocator.free(text);
+    try out.appendSlice(std.heap.c_allocator, text);
+}
+
 fn onTerminate(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
     c.wl_display_terminate(@ptrCast(@alignCast(data)));
     return 0;
@@ -4323,6 +4410,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.setenv("WAYLAND_DISPLAY", socket, 1);
     c._wlr_log(c.WLR_INFO, "dkde-compositor running on WAYLAND_DISPLAY=%s", socket);
     // Programs started by the session (Settings, the panel) learn who runs it, to find its config and to end it.
+    if (test_ipc) startTestSocket(display, socket);
+    defer if (test_ipc) testipc.stop();
     _ = c.setenv("DKDE_SESSION_COMPOSITOR", "dkde-compositor", 1);
     var pid_buf: [24]u8 = undefined;
     if (std.fmt.bufPrintSentinel(&pid_buf, "{d}", .{c.getpid()}, 0)) |pid| _ = c.setenv("DKDE_SESSION_PID", pid.ptr, 1) else |_| {}

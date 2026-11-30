@@ -33,6 +33,7 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - The session's and the login screen's previous logs are kept (`session.previous.log`, `dkde-greeter-<uid>.previous.log`), so signing in again after a crash does not wipe the evidence. The saved report includes them. The login screen's are in `/tmp`, which many systems empty at boot.
 - Tests: the whole login screen against a stand-in greetd (`tests/greeter.py`), and a check that every compositor protocol has been allowed to or blocked from sandboxed programs (`tests/protocols.py`).
 - `docs/rules.md` gathers the rules that are easy to break.
+- For testing only: a compositor built with `-Dtest-ipc` has a read-only socket that tests can ask about windows and screens and wait on. Releases do not have it.
 
 **Fixed**
 - Admin rights and setup: passwords are wiped so the compiler cannot skip it; each setup question reads a whole line; the seatd service follows the install prefix; SECURITY.md is corrected.

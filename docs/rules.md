@@ -54,6 +54,8 @@ Files, network replies, D-Bus messages, window titles, drive labels and anything
 - **The password answers only a hidden prompt.** (`greeter/greetd.zig`)
 - **Every new compositor protocol needs a decision:** may a sandboxed program use it? If it can see the screen, type, click, manage other windows or outputs, lock, or draw over things, add it to `privileged`; otherwise to `ordinary`. `tests/protocols.py` fails on one that is in neither. (`compositor/src/protect.zig`)
 
+- **The compositor's test socket is only in `-Dtest-ipc` builds**, only looks, and tells nothing while locked. A test waits on it for what it needs instead of sleeping. (`compositor/src/testipc.zig`)
+
 ## Never freeze the window
 
 - **Anything that can hang gets a time limit or leaves the window's thread:** network, D-Bus, sound and network tools, network drives, slow disks. (`settings/window.zig`, `common/feeds.zig`, `view/loader.zig`)

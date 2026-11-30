@@ -106,6 +106,11 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("glesv2", .{});
     root.linkSystemLibrary("egl", .{});
 
+    // A socket for tests to look through (src/testipc.zig). Not in a release.
+    const options = b.addOptions();
+    options.addOption(bool, "test_ipc", b.option(bool, "test-ipc", "Build the socket tests look through (never for a release)") orelse false);
+    root.addOptions("compositor_options", options);
+
     const exe = b.addExecutable(.{ .name = "dkde-compositor", .root_module = root });
     b.installArtifact(exe);
 

@@ -383,9 +383,10 @@ fn addSessionPackages(ctx: *const Ctx, selection: Selection, strip: bool, test_s
     const wlroots = b.option([]const u8, "wlroots", "wlroots version for dkde-compositor: 0.19 (default) or 0.20") orelse "0.19";
     const protocols = b.option([]const u8, "wayland-protocols", "Folder with the wayland-protocols XML files, for dkde-compositor") orelse "/usr/share/wayland-protocols";
 
+    const test_ipc = b.option(bool, "test-ipc", "Give dkde-compositor the socket tests look through (never for a release)") orelse false;
     // Naming one with -Dapp builds it whatever -Dcompositor and -Dwm say.
     if (selection.has("compositor") and (want_compositor or !selection.all)) {
-        const dep = b.dependency("compositor", .{ .target = ctx.target, .optimize = ctx.optimize, .wlroots = wlroots, .@"wayland-protocols" = protocols });
+        const dep = b.dependency("compositor", .{ .target = ctx.target, .optimize = ctx.optimize, .wlroots = wlroots, .@"wayland-protocols" = protocols, .@"test-ipc" = test_ipc });
         const exe = addPackageProgram(b, dep, "dkde-compositor", strip, test_step, "test-compositor");
         b.step("run-compositor", "Build and run dkde-compositor").dependOn(&b.addRunArtifact(exe).step);
     }
