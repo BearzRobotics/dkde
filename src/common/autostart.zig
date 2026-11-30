@@ -19,7 +19,8 @@ pub const Source = enum { user, system };
 
 pub const Entry = struct {
     /// The file name, "foo.desktop": what identifies the entry.
-    id: [128]u8 = @splat(0),
+    /// A whole file name fits: a cut one would match the wrong entries.
+    id: [256]u8 = @splat(0),
     /// Where it was read from.
     path: [512]u8 = @splat(0),
     name: [96]u8 = @splat(0),
@@ -31,6 +32,8 @@ pub const Entry = struct {
     has_system: bool = false,
     /// Added with dkde-tasks (Add): can be removed.
     added: bool = false,
+    /// Only holds a name while the folders are read (see `list`).
+    shadow: bool = false,
     /// X-GNOME-Autostart-Delay: seconds to wait before starting.
     delay: u32 = 0,
 
@@ -91,6 +94,14 @@ pub fn list(gpa: std.mem.Allocator) std.ArrayList(Entry) {
         const dir = std.fmt.bufPrint(&sb, "{s}/autostart", .{std.mem.span(dirs[i])}) catch continue;
         readDir(gpa, &out, dir, .system, desktops);
     }
+    // Names that were only held, to keep later folders' files out.
+    var kept: usize = 0;
+    for (out.items) |e| {
+        if (e.shadow) continue;
+        out.items[kept] = e;
+        kept += 1;
+    }
+    out.shrinkRetainingCapacity(kept);
     return out;
 }
 
@@ -116,10 +127,15 @@ fn readDir(gpa: std.mem.Allocator, out: *std.ArrayList(Entry), dir: []const u8, 
         var pb: [768]u8 = undefined;
         const path = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, name }, 0) catch continue;
         // A user's file may hide one of the system's even when it is not for
-        // this desktop: it is still kept, so the system's stays hidden.
+        // this desktop: it is still kept, so the system's stays hidden. So is a
+        // system file that hides one further down the list of folders.
         if (read(path, name, source, desktops)) |e| {
             out.append(gpa, e) catch return;
-        } else if (source == .user) {
+        } else if (source == .system) {
+            var rejected: Entry = .{ .source = .system, .enabled = false, .shadow = true };
+            Entry.set(&rejected.id, name);
+            out.append(gpa, rejected) catch return;
+        } else {
             var hidden: Entry = .{ .source = .user, .enabled = false };
             Entry.set(&hidden.id, name);
             Entry.set(&hidden.path, path);

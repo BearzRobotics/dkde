@@ -13,6 +13,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const fsio = @import("fsio.zig");
+const state = @import("state.zig");
 
 const log = std.log.scoped(.appimage);
 
@@ -266,6 +267,8 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
     const header = readHeader(path, &header_buf);
     const kind = kindOf(header);
     if (kind == .none) return error.NotAnAppImage;
+    // Wanted in the menu after all.
+    setRemoved(gpa, path, false);
 
     var embedded: []u8 = try gpa.dupe(u8, "");
     defer gpa.free(embedded);
@@ -356,8 +359,39 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
     if (mode & 0o100 == 0) std.Io.Dir.cwd().setFilePermissions(fsio.io(), path, .fromMode(mode | 0o100), .{}) catch {};
 }
 
-/// Takes the AppImage at `path` out of the menu (the file stays).
+/// The AppImages the person has taken out of the menu: `sync` leaves them out.
+const removed_file = "appimage.state";
+
+fn removedList(gpa: std.mem.Allocator) std.ArrayList([]u8) {
+    return state.loadList(gpa, removed_file, "menu", "removed") catch .empty;
+}
+
+fn wasRemoved(list: []const []u8, path: []const u8) bool {
+    for (list) |p| if (std.mem.eql(u8, p, path)) return true;
+    return false;
+}
+
+fn setRemoved(gpa: std.mem.Allocator, path: []const u8, gone: bool) void {
+    var list = removedList(gpa);
+    defer state.freeList(gpa, &list);
+    if (wasRemoved(list.items, path) == gone) return;
+    if (gone) {
+        const copy = gpa.dupe(u8, path) catch return;
+        list.append(gpa, copy) catch return gpa.free(copy);
+    } else {
+        var i = list.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (std.mem.eql(u8, list.items[i], path)) gpa.free(list.orderedRemove(i));
+        }
+    }
+    state.saveList(gpa, removed_file, "menu", "removed", list.items) catch |e| log.warn("cannot remember that {s} was taken out of the menu: {s}", .{ path, @errorName(e) });
+}
+
+/// Takes the AppImage at `path` out of the menu (the file stays), for good:
+/// until it is added again.
 pub fn remove(gpa: std.mem.Allocator, path: []const u8) void {
+    setRemoved(gpa, path, true);
     const entry = entryPath(gpa, path) catch return;
     defer gpa.free(entry);
     removeEntry(gpa, entry);
@@ -403,6 +437,8 @@ pub fn sync(gpa: std.mem.Allocator) void {
             }
         }
     }
+    var removed = removedList(gpa);
+    defer state.freeList(gpa, &removed);
     const home = std.mem.span(glib.getHomeDir());
     for (watched) |sub| {
         const folder = std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ home, sub }, 0) catch continue;
@@ -414,7 +450,7 @@ pub fn sync(gpa: std.mem.Allocator) void {
             if (!std.ascii.endsWithIgnoreCase(name, ".appimage")) continue;
             const p = std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ folder, name }, 0) catch continue;
             defer gpa.free(p);
-            if (isIntegrated(gpa, p) or !isAppImage(p)) continue;
+            if (wasRemoved(removed.items, p) or isIntegrated(gpa, p) or !isAppImage(p)) continue;
             integrate(gpa, p) catch |e| log.warn("cannot add {s} to the menu: {s}", .{ p, @errorName(e) });
         }
     }

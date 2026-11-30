@@ -53,6 +53,14 @@ def src_svg(root, asset, size, style):
 def main():
     root = sys.argv[1]
     out = sys.argv[2] if len(sys.argv) > 2 else "icons/dkde-ui"
+    # Everything is checked before anything is deleted: a wrong argument must not cost a folder.
+    if not os.path.isdir(os.path.join(root, "assets")):
+        sys.exit(f"{root}: not a fluentui-system-icons checkout (it has no assets folder)")
+    if os.path.exists(out):
+        index = os.path.join(out, "index.theme")
+        ours = os.path.isfile(index) and "dkde-ui" in open(index).read()
+        if not ours and (not os.path.isdir(out) or os.listdir(out)):
+            sys.exit(f"{out}: not a dkde-ui icon folder, so it is left alone")
     shutil.rmtree(out, ignore_errors=True)
     missing, done = [], 0
     for name, asset in sorted(MAP.items()):

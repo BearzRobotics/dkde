@@ -136,8 +136,26 @@ fn sudoDisplay() void {
 }
 
 extern fn access(path: [*:0]const u8, mode: c_int) c_int;
-extern fn system(command: [*:0]const u8) c_int;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
+extern fn fork() c_int;
+extern fn waitpid(pid: c_int, status: ?*c_int, options: c_int) c_int;
+extern fn execvp(file: [*:0]const u8, argv: [*]const ?[*:0]const u8) c_int;
+extern fn _exit(status: c_int) noreturn;
+
+/// Runs glib-compile-schemas, with the paths as arguments of their own.
+fn compileSchemas(target: [:0]const u8, source: []const u8) void {
+    var target_arg: [700:0]u8 = undefined;
+    var source_arg: [600:0]u8 = undefined;
+    const to = std.fmt.bufPrintSentinel(&target_arg, "--targetdir={s}", .{target}, 0) catch return;
+    const from = std.fmt.bufPrintSentinel(&source_arg, "{s}", .{source}, 0) catch return;
+    const argv = [_]?[*:0]const u8{ "glib-compile-schemas", to.ptr, from.ptr, null };
+    const child = fork();
+    if (child == 0) {
+        _ = execvp("glib-compile-schemas", &argv);
+        _exit(127);
+    }
+    if (child > 0) _ = waitpid(child, null, 0);
+}
 
 /// GTK's file dialogs read GSettings, and GLib aborts the whole program ("No GSettings schemas are
 /// installed on the system") when `gschemas.compiled` is missing: an image that ships the schema
@@ -165,7 +183,9 @@ fn ensureSchemas() void {
         }
     }
     const src = source_dir orelse return;
-    const cache = if (getenv("XDG_CACHE_HOME")) |c| std.mem.span(c) else blk: {
+    // As root (a program run with sudo may keep the user's HOME), the schemas
+    // are never read from, or written into, a folder somebody else controls.
+    const cache = if (geteuid() == 0) "/var/cache" else if (getenv("XDG_CACHE_HOME")) |c| std.mem.span(c) else blk: {
         const home = getenv("HOME") orelse return;
         var hb: [512]u8 = undefined;
         const text = std.fmt.bufPrint(&hb, "{s}/.cache", .{std.mem.span(home)}) catch return;
@@ -176,15 +196,11 @@ fn ensureSchemas() void {
     var done_buf: [680:0]u8 = undefined;
     const done = std.fmt.bufPrintSentinel(&done_buf, "{s}/gschemas.compiled", .{target}, 0) catch return;
     if (access(done.ptr, 0) != 0) {
-        // The paths go into a shell command: refuse anything that could close the quotes.
-        if (std.mem.indexOfScalar(u8, target, '\'') != null or std.mem.indexOfScalar(u8, src, '\'') != null) return;
         var parent_buf: [660:0]u8 = undefined;
         const parent = std.fmt.bufPrintSentinel(&parent_buf, "{s}/dkde", .{cache}, 0) catch return;
         _ = mkdir(parent.ptr, 0o755);
         _ = mkdir(target.ptr, 0o755);
-        var cmd_buf: [1400:0]u8 = undefined;
-        const cmd = std.fmt.bufPrintSentinel(&cmd_buf, "glib-compile-schemas --targetdir='{s}' '{s}' >/dev/null 2>&1", .{ target, src }, 0) catch return;
-        _ = system(cmd.ptr);
+        compileSchemas(target, src);
         if (access(done.ptr, 0) != 0) return;
     }
     _ = setenv("GSETTINGS_SCHEMA_DIR", target.ptr, 0);

@@ -62,7 +62,8 @@ pub const Names = struct {
         const sub = best orelse return null;
         const format = u16At(d, sub) orelse return null;
         if (format == 12) {
-            const groups = u32At(d, sub + 12) orelse return null;
+            // No more groups than the table has room for, whatever it says.
+            const groups = @min(u32At(d, sub + 12) orelse return null, self.cmap_len / 12);
             var g: usize = 0;
             while (g < groups) : (g += 1) {
                 const at = sub + 16 + g * 12;
@@ -70,7 +71,7 @@ pub const Names = struct {
                 const end = u32At(d, at + 4) orelse return null;
                 if (cp < start or cp > end) continue;
                 const first = u32At(d, at + 8) orelse return null;
-                const gid = first + (cp - start);
+                const gid = std.math.add(u32, first, cp - start) catch return null;
                 return if (gid == 0 or gid > 0xFFFF) null else @intCast(gid);
             }
             return null;
@@ -117,7 +118,11 @@ pub const Names = struct {
         while (at < end) {
             const len = d[at];
             if (at + 1 + len > end) return null;
-            if (want == 0) return d[at + 1 ..][0..len];
+            if (want == 0) {
+                const text = d[at + 1 ..][0..len];
+                // It is shown as text.
+                return if (std.unicode.utf8ValidateSlice(text)) text else null;
+            }
             want -= 1;
             at += 1 + len;
         }
@@ -147,4 +152,29 @@ test "damaged fonts are refused" {
     try std.testing.expect(Names.parse("not a font at all, really") == null);
     const font = @embedFile("rosquin-font");
     try std.testing.expect(Names.parse(font[0..40]) == null);
+}
+
+test "a font with impossible numbers is answered with nothing" {
+    // A format 12 table claiming four thousand million groups, whose one group
+    // starts at the last glyph number there is.
+    var d: [200]u8 = @splat(0);
+    const put32 = struct {
+        fn f(b: []u8, at: usize, v: u32) void {
+            std.mem.writeInt(u32, b[at..][0..4], v, .big);
+        }
+    }.f;
+    const cmap = 40;
+    d[cmap + 3] = 1; // one table
+    d[cmap + 5] = 3; // Windows
+    d[cmap + 7] = 10; // all of Unicode
+    put32(&d, cmap + 8, 12);
+    const sub = cmap + 12;
+    d[sub + 1] = 12;
+    put32(&d, sub + 12, 0xFFFF_FFFF);
+    put32(&d, sub + 16, 0xE000);
+    put32(&d, sub + 20, 0xE0FF);
+    put32(&d, sub + 24, 0xFFFF_FFFF);
+    const names: Names = .{ .data = &d, .cmap = cmap, .cmap_len = 40, .post = 0, .post_len = 0 };
+    try std.testing.expectEqual(@as(?u16, null), names.glyph(0xE001));
+    try std.testing.expectEqual(@as(?u16, null), names.glyph(0x41));
 }

@@ -229,14 +229,66 @@ fn launchInTerminal(allocator: std.mem.Allocator, info: *gio.AppInfo) bool {
     const terminal = defaultTerminal(allocator);
     defer if (terminal) |t| allocator.free(t);
     out.appendSlice(allocator, &.{ terminal orelse "dkde-term", "-e" }) catch return false;
+    var made: std.ArrayList([]u8) = .empty;
+    defer {
+        for (made.items) |m| allocator.free(m);
+        made.deinit(allocator);
+    }
     for (argv[0..@intCast(argc)]) |arg| {
-        const a = std.mem.span(arg.?);
-        // Field codes such as %U have no meaning without files.
-        if (a.len == 2 and a[0] == '%') continue;
+        const a = (expandCodes(allocator, std.mem.span(arg.?)) catch return false) orelse continue;
+        made.append(allocator, a) catch {
+            allocator.free(a);
+            return false;
+        };
         out.append(allocator, a) catch return false;
     }
-    spawn(allocator, out.items);
+    // The folder the entry wants to run in.
+    const desktop: *giounix.DesktopAppInfo = @ptrCast(info);
+    const path = desktop.getString("Path");
+    defer if (path) |p| glib.free(p);
+    const folder: ?[]const u8 = if (path) |p| (if (p[0] != 0) std.mem.span(p) else null) else null;
+    spawnIn(allocator, out.items, folder);
     return true;
+}
+
+/// One argument of an Exec line with its field codes worked out, there being no
+/// files to put in: "%%" is a percent sign, every other code is nothing. Null
+/// for an argument that was only a code.
+fn expandCodes(allocator: std.mem.Allocator, arg: []const u8) !?[]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var coded = false;
+    var i: usize = 0;
+    while (i < arg.len) : (i += 1) {
+        if (arg[i] == '%' and i + 1 < arg.len) {
+            i += 1;
+            if (arg[i] == '%') try out.append(allocator, '%') else coded = true;
+            continue;
+        }
+        try out.append(allocator, arg[i]);
+    }
+    if (out.items.len == 0 and coded) {
+        out.deinit(allocator);
+        return null;
+    }
+    return try out.toOwnedSlice(allocator);
+}
+
+test "field codes in a command line" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { in: []const u8, out: ?[]const u8 }{
+        .{ .in = "%U", .out = null },
+        .{ .in = "%%", .out = "%" },
+        .{ .in = "--file=%f", .out = "--file=" },
+        .{ .in = "100%%", .out = "100%" },
+        .{ .in = "plain", .out = "plain" },
+        .{ .in = "", .out = "" },
+    };
+    for (cases) |c| {
+        const got = try expandCodes(a, c.in);
+        defer if (got) |g| a.free(g);
+        if (c.out) |want| try std.testing.expectEqualStrings(want, got.?) else try std.testing.expect(got == null);
+    }
 }
 
 /// The executable of the terminal chosen in Settings (`[default-apps]
@@ -295,9 +347,7 @@ pub fn commandArgv(allocator: std.mem.Allocator, info: *gio.AppInfo) ?[][]u8 {
     var out: std.ArrayList([]u8) = .empty;
     errdefer freeArgv(allocator, out.items);
     for (argv[0..@intCast(argc)]) |arg| {
-        const a = std.mem.span(arg.?);
-        if (a.len == 2 and a[0] == '%') continue;
-        const copy = allocator.dupe(u8, a) catch return null;
+        const copy = (expandCodes(allocator, std.mem.span(arg.?)) catch return null) orelse continue;
         out.append(allocator, copy) catch {
             allocator.free(copy);
             return null;
