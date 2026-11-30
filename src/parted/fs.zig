@@ -30,7 +30,14 @@ pub const Fs = struct {
     no_resize_reason: []const u8 = "This filesystem cannot be resized here.",
     /// The package that has the tools, for the support list.
     package: []const u8,
+    /// It keeps an owner for each file, and a new one's top folder belongs to
+    /// root: only root can write to it until that is changed. (FAT, exFAT and
+    /// NTFS keep none: whoever mounts them may write.)
+    owned: bool = false,
 };
+
+/// The account a new filesystem's top folder is given to.
+pub const Owner = struct { uid: u32, gid: u32 };
 
 const mounted_run = "( M=$(mktemp -d); trap 'umount \"$M\" 2>/dev/null; rmdir \"$M\"' EXIT; mount \"$DEV\" \"$M\"; ";
 
@@ -41,19 +48,19 @@ const mounted_run = "( M=$(mktemp -d); trap 'umount \"$M\" 2>/dev/null; rmdir \"
 const ext_checked = "{ e2fsck -f -y \"$DEV\" || [ $? -le 2 ]; }; ";
 
 pub const table = [_]Fs{
-    .{ .id = "ext4", .name = "ext4", .mkfs = "mkfs.ext4", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
-    .{ .id = "ext3", .name = "ext3", .mkfs = "mkfs.ext3", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
-    .{ .id = "ext2", .name = "ext2", .mkfs = "mkfs.ext2", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs" },
-    .{ .id = "btrfs", .name = "btrfs", .mkfs = "mkfs.btrfs", .mkfs_flags = &.{ "-q", "-f" }, .label_flag = "-L", .check = &.{ "btrfs", "check", "--readonly" }, .relabel = "btrfs filesystem label \"$DEV\" $LABEL", .grow = mounted_run ++ "btrfs filesystem resize max \"$M\" )", .shrink = mounted_run ++ "btrfs filesystem resize {M}M \"$M\" )", .package = "btrfs-progs" },
-    .{ .id = "xfs", .name = "xfs", .mkfs = "mkfs.xfs", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .check = &.{ "xfs_repair", "-n" }, .relabel = "xfs_admin -L $LABEL \"$DEV\"", .grow = mounted_run ++ "xfs_growfs \"$M\" )", .no_resize_reason = "xfs cannot be shrunk.", .package = "xfsprogs" },
+    .{ .id = "ext4", .name = "ext4", .mkfs = "mkfs.ext4", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs", .owned = true },
+    .{ .id = "ext3", .name = "ext3", .mkfs = "mkfs.ext3", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs", .owned = true },
+    .{ .id = "ext2", .name = "ext2", .mkfs = "mkfs.ext2", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs", .owned = true },
+    .{ .id = "btrfs", .name = "btrfs", .mkfs = "mkfs.btrfs", .mkfs_flags = &.{ "-q", "-f" }, .label_flag = "-L", .check = &.{ "btrfs", "check", "--readonly" }, .relabel = "btrfs filesystem label \"$DEV\" $LABEL", .grow = mounted_run ++ "btrfs filesystem resize max \"$M\" )", .shrink = mounted_run ++ "btrfs filesystem resize {M}M \"$M\" )", .package = "btrfs-progs", .owned = true },
+    .{ .id = "xfs", .name = "xfs", .mkfs = "mkfs.xfs", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .check = &.{ "xfs_repair", "-n" }, .relabel = "xfs_admin -L $LABEL \"$DEV\"", .grow = mounted_run ++ "xfs_growfs \"$M\" )", .no_resize_reason = "xfs cannot be shrunk.", .package = "xfsprogs", .owned = true },
     .{ .id = "vfat", .name = "FAT32", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "32" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .grow = "fatresize -s max \"$DEV\"", .shrink = "fatresize -s {M}M \"$DEV\"", .package = "dosfstools (fatresize to resize)" },
     .{ .id = "vfat16", .name = "FAT16", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "16" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .package = "dosfstools" },
     .{ .id = "exfat", .name = "exFAT", .mkfs = "mkfs.exfat", .label_flag = "-L", .check = &.{ "fsck.exfat", "-n" }, .relabel = "exfatlabel \"$DEV\" $LABEL", .package = "exfatprogs" },
     .{ .id = "ntfs", .name = "NTFS", .mkfs = "mkfs.ntfs", .mkfs_flags = &.{"-Q"}, .label_flag = "-L", .check = &.{ "ntfsfix", "-n" }, .relabel = "ntfslabel \"$DEV\" $LABEL", .grow = "ntfsresize -f \"$DEV\"", .shrink = "ntfsresize -f -s {M}M \"$DEV\"", .package = "ntfs-3g" },
-    .{ .id = "f2fs", .name = "F2FS", .mkfs = "mkfs.f2fs", .mkfs_flags = &.{"-f"}, .label_flag = "-l", .check = &.{ "fsck.f2fs", "--dry-run" }, .grow = "resize.f2fs \"$DEV\"", .no_resize_reason = "F2FS can only grow.", .package = "f2fs-tools" },
-    .{ .id = "jfs", .name = "JFS", .mkfs = "mkfs.jfs", .mkfs_flags = &.{"-q"}, .label_flag = "-L", .check = &.{ "jfs_fsck", "-n" }, .relabel = "jfs_tune -L $LABEL \"$DEV\"", .package = "jfsutils" },
-    .{ .id = "reiserfs", .name = "ReiserFS", .mkfs = "mkfs.reiserfs", .mkfs_flags = &.{ "-f", "-q" }, .label_flag = "-l", .check = &.{ "reiserfsck", "--check" }, .relabel = "reiserfstune -l $LABEL \"$DEV\"", .grow = "resize_reiserfs \"$DEV\"", .shrink = "resize_reiserfs -s {M}M \"$DEV\"", .package = "reiserfsprogs" },
-    .{ .id = "nilfs2", .name = "NILFS2", .mkfs = "mkfs.nilfs2", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .package = "nilfs-tools" },
+    .{ .id = "f2fs", .name = "F2FS", .mkfs = "mkfs.f2fs", .mkfs_flags = &.{"-f"}, .label_flag = "-l", .check = &.{ "fsck.f2fs", "--dry-run" }, .grow = "resize.f2fs \"$DEV\"", .no_resize_reason = "F2FS can only grow.", .package = "f2fs-tools", .owned = true },
+    .{ .id = "jfs", .name = "JFS", .mkfs = "mkfs.jfs", .mkfs_flags = &.{"-q"}, .label_flag = "-L", .check = &.{ "jfs_fsck", "-n" }, .relabel = "jfs_tune -L $LABEL \"$DEV\"", .package = "jfsutils", .owned = true },
+    .{ .id = "reiserfs", .name = "ReiserFS", .mkfs = "mkfs.reiserfs", .mkfs_flags = &.{ "-f", "-q" }, .label_flag = "-l", .check = &.{ "reiserfsck", "--check" }, .relabel = "reiserfstune -l $LABEL \"$DEV\"", .grow = "resize_reiserfs \"$DEV\"", .shrink = "resize_reiserfs -s {M}M \"$DEV\"", .package = "reiserfsprogs", .owned = true },
+    .{ .id = "nilfs2", .name = "NILFS2", .mkfs = "mkfs.nilfs2", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .package = "nilfs-tools", .owned = true },
     .{ .id = "udf", .name = "UDF", .mkfs = "mkudffs", .label_flag = "--label=", .label_joined = true, .package = "udftools" },
     .{ .id = "hfsplus", .name = "HFS+", .mkfs = "mkfs.hfsplus", .label_flag = "-v", .check = &.{ "fsck.hfsplus", "-n" }, .package = "hfsprogs" },
     .{ .id = "swap", .name = "swap", .mkfs = "mkswap", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .relabel = "swaplabel -L $LABEL \"$DEV\"", .package = "util-linux" },
@@ -123,8 +130,22 @@ pub fn partScript(arena: Allocator, image: ?[]const u8, number: u32, dev: []cons
     return arena.dupe([]const u8, &.{ "sh", "-c", s.items });
 }
 
-pub fn formatScript(arena: Allocator, image: ?[]const u8, number: u32, dev: []const u8, fs: *const Fs, label: []const u8) Allocator.Error![]const []const u8 {
-    return partScript(arena, image, number, dev, try shellWords(arena, try format(arena, fs, label, "$DEV")));
+/// `mkfs`, and when `owner` is given the new top folder is made theirs. The ext
+/// tools can do that as they make the filesystem; the others are mounted for it.
+pub fn formatScript(arena: Allocator, image: ?[]const u8, number: u32, dev: []const u8, fs: *const Fs, label: []const u8, owner: ?Owner) Allocator.Error![]const []const u8 {
+    var words: std.ArrayList([]const u8) = .empty;
+    try words.appendSlice(arena, try format(arena, fs, label, "$DEV"));
+    const to: ?Owner = if (fs.owned) owner else null;
+    const ext = std.mem.startsWith(u8, fs.id, "ext");
+    if (to) |o| if (ext) {
+        // Before the device, which stays last.
+        try words.insertSlice(arena, words.items.len - 1, &.{ "-E", try std.fmt.allocPrint(arena, "root_owner={d}:{d}", .{ o.uid, o.gid }) });
+    };
+    var body = try shellWords(arena, words.items);
+    if (to) |o| if (!ext) {
+        body = try std.fmt.allocPrint(arena, "{s}; {s}chown {d}:{d} \"$M\" )", .{ body, mounted_run, o.uid, o.gid });
+    };
+    return partScript(arena, image, number, dev, body);
 }
 
 pub fn checkScript(arena: Allocator, image: ?[]const u8, number: u32, dev: []const u8, fs: *const Fs) Allocator.Error!?[]const []const u8 {
@@ -299,7 +320,7 @@ test "scripts quote, attach loop devices for images and keep DEV a variable" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const f = try formatScript(a, null, 1, "/dev/sdb1", byId("ext4").?, "my data");
+    const f = try formatScript(a, null, 1, "/dev/sdb1", byId("ext4").?, "my data", null);
     try std.testing.expect(std.mem.indexOf(u8, f[2], "'my data'") != null);
     try std.testing.expect(std.mem.indexOf(u8, f[2], "\"$DEV\"") != null);
     const c = (try checkScript(a, "/tmp/it's.img", 1, "", byId("ext4").?)).?;
@@ -309,6 +330,23 @@ test "scripts quote, attach loop devices for images and keep DEV a variable" {
     const r = (try relabelScript(a, null, 1, "/dev/sdb1", byId("ext4").?, "new name")).?;
     try std.testing.expect(std.mem.indexOf(u8, r[2], "e2label \"$DEV\" 'new name'") != null);
     try std.testing.expect((try relabelScript(a, null, 1, "/dev/sdb1", byId("f2fs").?, "x")) == null);
+}
+
+test "taking ownership: in mkfs for ext, by mounting for the others, never where there is no owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const me: Owner = .{ .uid = 1001, .gid = 1002 };
+    const ext = try formatScript(a, null, 1, "/dev/sdb1", byId("ext4").?, "", me);
+    try std.testing.expect(std.mem.endsWith(u8, ext[2], "'mkfs.ext4' '-q' '-F' '-E' 'root_owner=1001:1002' \"$DEV\""));
+    const btrfs = try formatScript(a, null, 1, "/dev/sdb1", byId("btrfs").?, "", me);
+    try std.testing.expect(std.mem.indexOf(u8, btrfs[2], "mount \"$DEV\" \"$M\"; chown 1001:1002 \"$M\" )").? > std.mem.indexOf(u8, btrfs[2], "mkfs.btrfs").?);
+    for ([_][]const u8{ "vfat", "vfat16", "exfat", "ntfs", "swap", "udf" }) |id| {
+        const script = try formatScript(a, null, 1, "/dev/sdb1", byId(id).?, "", me);
+        try std.testing.expect(std.mem.indexOf(u8, script[2], "chown") == null and std.mem.indexOf(u8, script[2], "root_owner") == null);
+    }
+    const left = try formatScript(a, null, 1, "/dev/sdb1", byId("ext4").?, "", null);
+    try std.testing.expect(std.mem.indexOf(u8, left[2], "root_owner") == null);
 }
 
 test "resizing: the filesystem step goes on the right side of the partition change" {

@@ -14,7 +14,7 @@ pub const Op = union(enum) {
     new_table: struct { kind: []const u8 },
     create: struct { start_mib: u64, end_mib: u64 },
     delete: struct { number: u32 },
-    format: struct { number: u32, fs: *const fs.Fs, label: []const u8 },
+    format: struct { number: u32, fs: *const fs.Fs, label: []const u8, owner: ?fs.Owner = null },
     resize: struct { number: u32, new_end_mib: u64 },
     label: struct { number: u32, label: []const u8 },
     flag: struct { number: u32, flag: []const u8, on: bool },
@@ -38,7 +38,7 @@ pub fn describe(arena: Allocator, d: model.Disk, op: Op) Allocator.Error![]const
         .new_table => |o| std.fmt.allocPrint(arena, "Create a {s} partition table on {s}", .{ if (std.mem.eql(u8, o.kind, "msdos")) "MBR" else "GPT", where }),
         .create => |o| std.fmt.allocPrint(arena, "Create a {d} MiB partition on {s}", .{ o.end_mib - o.start_mib, where }),
         .delete => |o| std.fmt.allocPrint(arena, "Delete partition {d} of {s}", .{ o.number, where }),
-        .format => |o| std.fmt.allocPrint(arena, "Format partition {d} of {s} as {s}{s}{s}", .{ o.number, where, o.fs.name, if (o.label.len > 0) " labelled " else "", o.label }),
+        .format => |o| std.fmt.allocPrint(arena, "Format partition {d} of {s} as {s}{s}{s}{s}", .{ o.number, where, o.fs.name, if (o.label.len > 0) " labelled " else "", o.label, if (o.fs.owned and o.owner != null) ", and take ownership of it" else "" }),
         .resize => |o| std.fmt.allocPrint(arena, "Resize partition {d} of {s} to end at {d} MiB", .{ o.number, where, o.new_end_mib }),
         .label => |o| std.fmt.allocPrint(arena, "Label partition {d} of {s} \"{s}\"", .{ o.number, where, o.label }),
         .flag => |o| std.fmt.allocPrint(arena, "{s} flag {s} on partition {d} of {s}", .{ if (o.on) "Set" else "Clear", o.flag, o.number, where }),
@@ -163,7 +163,7 @@ pub fn commands(arena: Allocator, d: model.Disk, op: Op) Allocator.Error!?Cmd {
         .delete => |o| return .{ .argv = try fs.deletePartition(arena, d.path, o.number), .root = !model.plainImage(d) },
         .format => |o| {
             const dev = if (d.image) "" else try fs.partitionPath(arena, d.path, o.number);
-            return .{ .argv = try fs.formatScript(arena, image, o.number, dev, o.fs, o.label), .root = true };
+            return .{ .argv = try fs.formatScript(arena, image, o.number, dev, o.fs, o.label, o.owner), .root = true };
         },
         .resize => |o| {
             const i = partIndex(d, o.number) orelse return null;

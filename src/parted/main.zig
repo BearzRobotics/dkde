@@ -21,7 +21,7 @@ const selftest = @import("selftest.zig");
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
-const lsblk_columns = "NAME,PATH,TYPE,SIZE,START,FSTYPE,LABEL,MOUNTPOINTS,PTTYPE,MODEL,RM,RO,LOG-SEC,SERIAL,PTUUID";
+const lsblk_columns = "NAME,PATH,TYPE,SIZE,START,FSTYPE,LABEL,MOUNTPOINTS,PTTYPE,MODEL,RM,RO,LOG-SEC,SERIAL,PTUUID,HOTPLUG,TRAN";
 /// Older lsblk has no usage columns; the call is repeated without them.
 const lsblk_columns_usage = lsblk_columns ++ ",FSUSED,FSAVAIL";
 
@@ -43,7 +43,29 @@ const Dlg = struct {
     /// The flag dropdown and its on/off partner.
     dropdown2: ?*gtk.DropDown = null,
     n_kinds: usize = 0,
+    /// "Take ownership", for the filesystems that keep an owner.
+    take: ?*gtk.CheckButton = null,
+    /// How many rows of `dropdown` come before the filesystems.
+    before_kinds: usize = 0,
 };
+
+extern fn getuid() c_uint;
+extern fn getgid() c_uint;
+
+/// Who is using the program: the account a new filesystem is made writable for.
+/// Run as root, that is whoever ran sudo; null when it was root all along.
+fn invokingUser() ?fs.Owner {
+    if (getuid() != 0) return .{ .uid = getuid(), .gid = getgid() };
+    const number = struct {
+        fn of(name: [:0]const u8) ?u32 {
+            const text = glib.getenv(name) orelse return null;
+            return std.fmt.parseInt(u32, std.mem.span(text), 10) catch null;
+        }
+    };
+    const uid = number.of("SUDO_UID") orelse return null;
+    const gid = number.of("SUDO_GID") orelse return null;
+    return if (uid == 0) null else .{ .uid = uid, .gid = gid };
+}
 
 fn pathExists(path: []const u8) bool {
     var buf: [512]u8 = undefined;
@@ -828,6 +850,35 @@ const Parted = struct {
         return .{ .dlg = dlg, .box = box };
     }
 
+    /// The "Take ownership" box under a list of filesystems: on to begin with
+    /// for a removable drive, and there only for a filesystem that keeps an owner.
+    fn addTakeOwnership(dlg: *Dlg, box: *gtk.Box, d: model.Disk) void {
+        if (invokingUser() == null) return;
+        const take = gtk.CheckButton.newWithLabel(common.tr("Take ownership, so that I can write to it"));
+        take.as(gtk.Widget).setTooltipText(common.tr("The new filesystem's top folder will belong to you. Without this only the administrator can add files to it."));
+        take.setActive(@intFromBool(d.removable));
+        dlg.take = take;
+        box.append(take.as(gtk.Widget));
+        _ = gobject.Object.signals.notify.connect(dlg.dropdown.?, *Dlg, &onKindChosen, dlg, .{ .detail = "selected" });
+        showTakeOwnership(dlg);
+    }
+
+    fn onKindChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, dlg: *Dlg) callconv(.c) void {
+        showTakeOwnership(dlg);
+    }
+
+    fn showTakeOwnership(dlg: *Dlg) void {
+        const take = dlg.take orelse return;
+        const row: usize = @intCast(dlg.dropdown.?.getSelected());
+        const owned = row >= dlg.before_kinds and row - dlg.before_kinds < dlg.n_kinds and dlg.kinds[row - dlg.before_kinds].owned;
+        take.as(gtk.Widget).setVisible(@intFromBool(owned));
+    }
+
+    fn chosenOwner(dlg: *Dlg) ?fs.Owner {
+        const take = dlg.take orelse return null;
+        return if (take.getActive() != 0) invokingUser() else null;
+    }
+
     fn finishDialog(dlg: *Dlg, box: *gtk.Box, ok_label: [:0]const u8, destructive: bool) void {
         const buttons = gtk.Box.new(.horizontal, 8);
         buttons.as(gtk.Widget).setHalign(.end);
@@ -886,11 +937,13 @@ const Parted = struct {
                 made.dlg.n_kinds = n;
                 const dd = gtk.DropDown.newFromStrings(@ptrCast(&names));
                 made.dlg.dropdown = dd;
+                made.dlg.before_kinds = 1;
                 made.box.append(dd.as(gtk.Widget));
                 const entry = gtk.Entry.new();
                 entry.setPlaceholderText(common.tr("Label (optional)"));
                 made.dlg.entry = entry;
                 made.box.append(entry.as(gtk.Widget));
+                addTakeOwnership(made.dlg, made.box, d);
                 finishDialog(made.dlg, made.box, common.tr("Create"), false);
             },
             .label => {
@@ -941,6 +994,7 @@ const Parted = struct {
                 entry.setPlaceholderText(common.tr("Label (optional)"));
                 made.dlg.entry = entry;
                 made.box.append(entry.as(gtk.Widget));
+                addTakeOwnership(made.dlg, made.box, d);
                 finishDialog(made.dlg, made.box, common.tr("Format"), true);
             },
             .new_image => {
@@ -1016,7 +1070,7 @@ const Parted = struct {
                 self.queueOp(d.path, .{ .create = .{ .start_mib = start_mib, .end_mib = start_mib + size } });
                 if (choice > 0 and choice <= dlg.n_kinds) {
                     const label = std.mem.span(dlg.entry.?.as(gtk.Editable).getText());
-                    self.queueOp(d.path, .{ .format = .{ .number = number, .fs = dlg.kinds[choice - 1], .label = label } });
+                    self.queueOp(d.path, .{ .format = .{ .number = number, .fs = dlg.kinds[choice - 1], .label = label, .owner = chosenOwner(dlg) } });
                 }
             },
             .format => {
@@ -1024,7 +1078,7 @@ const Parted = struct {
                 const idx: usize = @intCast(dlg.dropdown.?.getSelected());
                 if (idx >= dlg.n_kinds) return;
                 const label = std.mem.span(dlg.entry.?.as(gtk.Editable).getText());
-                self.queueOp(d.path, .{ .format = .{ .number = p.number, .fs = dlg.kinds[idx], .label = label } });
+                self.queueOp(d.path, .{ .format = .{ .number = p.number, .fs = dlg.kinds[idx], .label = label, .owner = chosenOwner(dlg) } });
             },
             .label => {
                 const p = self.selectedPart() orelse return;

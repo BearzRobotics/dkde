@@ -36,6 +36,8 @@ pub const Disk = struct {
     sector: u32,
     /// `gpt`, `dos` or empty.
     table: []const u8,
+    /// The kind of drive that is carried about: removable media, anything on
+    /// USB, and what can be unplugged while running (a card in its reader).
     removable: bool,
     readonly: bool,
     parts: []const Part,
@@ -196,7 +198,7 @@ pub fn parseLsblk(arena: Allocator, text: []const u8) !([]const Disk) {
             .size = num(o.get("size")),
             .sector = sector,
             .table = try arena.dupe(u8, str(o.get("pttype"))),
-            .removable = flag(o.get("rm")),
+            .removable = flag(o.get("rm")) or flag(o.get("hotplug")) or std.mem.eql(u8, str(o.get("tran")), "usb"),
             .readonly = flag(o.get("ro")),
             .parts = parts.items,
             .fstype = try arena.dupe(u8, str(o.get("fstype"))),
@@ -439,6 +441,25 @@ const sample =
     \\ {"name":"sr0","path":"/dev/sr0","type":"rom","size":1}
     \\]}
 ;
+
+test "removable means carried about: removable media, USB drives and cards, not the disks inside" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const cases = [_]struct { flags: []const u8, removable: bool }{
+        .{ .flags = "\"rm\":false,\"hotplug\":false,\"tran\":\"sata\"", .removable = false },
+        .{ .flags = "\"rm\":false,\"hotplug\":false,\"tran\":\"nvme\"", .removable = false },
+        .{ .flags = "\"rm\":true,\"hotplug\":true,\"tran\":\"usb\"", .removable = true },
+        // A USB hard disk, which the kernel does not call removable.
+        .{ .flags = "\"rm\":false,\"hotplug\":false,\"tran\":\"usb\"", .removable = true },
+        // An SD card in a built-in reader.
+        .{ .flags = "\"rm\":false,\"hotplug\":true,\"tran\":null", .removable = true },
+    };
+    for (cases) |case| {
+        const json = try std.fmt.allocPrint(arena.allocator(), "{{\"blockdevices\":[{{\"name\":\"sdb\",\"path\":\"/dev/sdb\",\"type\":\"disk\",\"size\":1000,{s}}}]}}", .{case.flags});
+        const disks = try parseLsblk(arena.allocator(), json);
+        try std.testing.expectEqual(case.removable, disks[0].removable);
+    }
+}
 
 test "lsblk output becomes disks and sorted partitions" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
