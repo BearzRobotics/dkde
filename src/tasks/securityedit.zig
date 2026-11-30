@@ -12,6 +12,8 @@ pub const Error = error{ BadName, BadPath, BadRule, Unsupported, OutOfMemory };
 /// A profile, module, type or domain name: letters, digits and . _ - only.
 pub fn validName(name: []const u8) bool {
     if (name.len == 0 or name.len > 80) return false;
+    // "." and ".." name folders.
+    if (std.mem.allEqual(u8, name, '.')) return false;
     for (name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '.' or c == '_' or c == '-')) return false;
     return true;
 }
@@ -43,6 +45,91 @@ pub fn profileFile(a: std.mem.Allocator, profile: []const u8) Error![]u8 {
         return error.BadName;
     }
     return out;
+}
+
+/// Whether the text of a file under /etc/apparmor.d declares the profile `want`.
+fn declaresProfile(text: []const u8, want: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        var rest = line;
+        const keyword = std.mem.startsWith(u8, line, "profile ") or std.mem.startsWith(u8, line, "profile\t");
+        if (keyword) {
+            rest = std.mem.trimStart(u8, line["profile".len..], " \t");
+        } else {
+            // Without the word, only a path whose block opens here; a file rule ends in a comma.
+            if (!(std.mem.startsWith(u8, line, "/") or std.mem.startsWith(u8, line, "\"/"))) continue;
+            if (!std.mem.endsWith(u8, line, "{")) continue;
+        }
+        const name = if (std.mem.startsWith(u8, rest, "\""))
+            rest[1 .. std.mem.indexOfScalarPos(u8, rest, 1, '"') orelse continue]
+        else
+            rest[0 .. std.mem.indexOfAny(u8, rest, " \t{") orelse rest.len];
+        if (std.mem.eql(u8, name, want)) return true;
+    }
+    return false;
+}
+
+/// The file in `folder` (/etc/apparmor.d) that declares `profile`. Profile names
+/// need not match file names; a child ("a//b") or hat is declared in its
+/// parent's file. The conventional name wins when several files declare it.
+pub fn findProfileFile(a: std.mem.Allocator, io: std.Io, folder: []const u8, profile: []const u8) !?[]u8 {
+    const parent = profile[0 .. std.mem.indexOf(u8, profile, "//") orelse profile.len];
+    var dir = std.Io.Dir.cwd().openDir(io, folder, .{ .iterate = true }) catch return null;
+    defer dir.close(io);
+    const usual: ?[]u8 = profileFile(a, parent) catch null;
+    defer if (usual) |u| a.free(u);
+    var found: ?[]u8 = null;
+    errdefer if (found) |f| a.free(f);
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (entry.kind == .directory or !validName(entry.name)) continue;
+        // What editors and package managers leave beside a profile.
+        const leftover = for ([_][]const u8{ ".dkde-backup", ".dkde-new", ".dpkg-old", ".dpkg-new", ".dpkg-dist", ".rpmnew", ".rpmsave" }) |end| {
+            if (std.mem.endsWith(u8, entry.name, end)) break true;
+        } else false;
+        if (leftover) continue;
+        const text = dir.readFileAlloc(io, entry.name, a, .limited(1 << 20)) catch continue;
+        defer a.free(text);
+        if (!declaresProfile(text, parent)) continue;
+        const is_usual = if (usual) |u| std.mem.eql(u8, u, entry.name) else false;
+        if (found) |f| {
+            if (!is_usual and !std.mem.lessThan(u8, entry.name, f)) continue;
+            if (usual) |u| if (std.mem.eql(u8, u, f)) continue;
+            a.free(f);
+            found = null;
+        }
+        found = try a.dupe(u8, entry.name);
+    }
+    return found;
+}
+
+test "the profile's file is the one that declares it" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const folder = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "usr.bin.firefox", .data = "include <tunables/global>\nprofile firefox /usr/lib/firefox/firefox {\n  /usr/bin/other rix,\n  profile browser {\n  }\n}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "my-evince", .data = "/usr/bin/evince flags=(complain) {\n}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "usr.bin.firefox.dpkg-old", .data = "profile firefox {\n}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "quoted", .data = "profile \"two words\" {\n}\n" });
+    const cases = [_]struct { profile: []const u8, file: ?[]const u8 }{
+        .{ .profile = "firefox", .file = "usr.bin.firefox" },
+        .{ .profile = "firefox//browser", .file = "usr.bin.firefox" },
+        .{ .profile = "/usr/bin/evince", .file = "my-evince" },
+        .{ .profile = "two words", .file = "quoted" },
+        // Named only in a rule, or nowhere.
+        .{ .profile = "/usr/bin/other", .file = null },
+        .{ .profile = "..", .file = null },
+    };
+    for (cases) |case| {
+        const got = try findProfileFile(a, io, folder, case.profile);
+        defer if (got) |g| a.free(g);
+        if (case.file) |want| try std.testing.expectEqualStrings(want, got.?) else try std.testing.expectEqual(@as(?[]u8, null), got);
+    }
+    try std.testing.expect(!validName("..") and !validName("."));
 }
 
 fn aaMask(a: std.mem.Allocator, mask: []const u8) Error![]u8 {

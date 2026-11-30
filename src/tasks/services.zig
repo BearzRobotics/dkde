@@ -260,6 +260,9 @@ pub const Page = struct {
     menu: *gio.Menu,
     /// The service whose details or log are being read.
     reading: Service = .{},
+    /// Something is being read for a window. `reading` and the `edit_` fields
+    /// are its own, so another read waits for the answer.
+    read_pending: bool = false,
     reading_what: enum { details, log, deps, rdeps, cat } = .details,
     /// Which unit type is listed (0 services, 1 timers, 2 sockets).
     unit_type: usize = 0,
@@ -688,7 +691,9 @@ pub const Page = struct {
     /// dinitctl status / catlog (or its logfile). What only root may read
     /// is read with the password.
     fn read(self: *Page, what: @TypeOf(self.reading_what)) void {
+        if (self.read_pending) return;
         const s = self.selected() orelse return;
+        self.read_pending = true;
         self.reading = s.*;
         self.reading_what = what;
         var nb: [128]u8 = undefined;
@@ -748,6 +753,7 @@ pub const Page = struct {
     }
 
     fn onRead(self: *Page, _: bool, out: []const u8) void {
+        self.read_pending = false;
         // `status` exits non-zero for a stopped service; its text is still wanted.
         const denied = !self.reading.user and !self.reading.dinit and self.reading_what == .log and
             (std.mem.trim(u8, out, " \n").len == 0 or std.mem.indexOf(u8, out, "No entries") != null);
@@ -755,6 +761,7 @@ pub const Page = struct {
     }
 
     fn onReadElevated(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        self.read_pending = false;
         switch (outcome) {
             .ok => self.showText(out, false),
             .cancelled => {},
@@ -772,6 +779,8 @@ pub const Page = struct {
     /// The details or log in a window. `maybe_hidden`: the system journal
     /// showed nothing, which may be a matter of rights.
     fn showText(self: *Page, out: []const u8, maybe_hidden: bool) void {
+        // Some answers need no reading at all.
+        self.read_pending = false;
         const win = gtk.Window.new();
         var tb: [200]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&tb, "{s}: {s}", .{ switch (self.reading_what) {
@@ -795,7 +804,12 @@ pub const Page = struct {
             again.as(gtk.Widget).setHalign(.start);
             again.as(gtk.Widget).setMarginStart(10);
             again.as(gtk.Widget).setMarginTop(6);
-            _ = gtk.Button.signals.clicked.connect(again, *Page, &onJournalAsRoot, self, .{});
+            // The button reads this window's service, whatever has been read since.
+            if (std.heap.c_allocator.create(JournalAgain)) |request| {
+                request.* = .{ .page = self, .service = self.reading };
+                _ = gtk.Button.signals.clicked.connect(again, *JournalAgain, &onJournalAsRoot, request, .{});
+                _ = gtk.Widget.signals.destroy.connect(win, *JournalAgain, &onJournalGone, request, .{});
+            } else |_| again.as(gtk.Widget).setSensitive(0);
             _ = gtk.Button.signals.clicked.connect(again, *gtk.Window, &closeWindow, win, .{});
             box.append(again.as(gtk.Widget));
         }
@@ -852,6 +866,7 @@ pub const Page = struct {
 
     /// "Edit…": a systemd override (a drop-in file, as `systemctl edit` makes), or dinit's service file.
     fn beginEdit(self: *Page) void {
+        if (self.read_pending) return;
         const s = self.selected() orelse return;
         const name = s.nameSlice();
         self.reading = s.*;
@@ -878,10 +893,12 @@ pub const Page = struct {
             if (glib.fileTest(path, .{ .exists = true }) != 0) return common.dialogs.showError(self.window, t("The service's file could not be read"), null);
             return self.editDialog(unitedit.template);
         }
+        self.read_pending = true;
         common.elevate.runCapture(self.window, "Read a service's override", &.{ "sh", "-c", unitedit.read_system_script, "sh", name }, Page, onOverrideRead, self);
     }
 
     fn onOverrideRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        self.read_pending = false;
         if (outcome != .ok) return;
         self.editDialog(if (unitedit.hasContent(out)) out else unitedit.template);
     }
@@ -891,17 +908,20 @@ pub const Page = struct {
         if (path.len == 0) return common.dialogs.showError(self.window, t("The service's file could not be read"), t("No definition file for this service is in the folders dinit reads."));
         const save = unitedit.dinitSavePath(&self.edit_path, name, self.edit_user, std.mem.span(glib.getUserConfigDir())) orelse return;
         self.edit_path_len = save.len;
+        self.read_pending = true;
         if (self.edit_user) {
             common.proc.run(Page, self.guard, &.{ "cat", path }, onDinitFileRead);
         } else common.elevate.runCapture(self.window, "Read a system service's definition", &.{ "cat", path }, Page, onDinitFileReadElevated, self);
     }
 
     fn onDinitFileRead(self: *Page, ok: bool, out: []const u8) void {
+        self.read_pending = false;
         if (!ok) return common.dialogs.showError(self.window, t("The service's file could not be read"), null);
         self.editDialog(out);
     }
 
     fn onDinitFileReadElevated(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        self.read_pending = false;
         if (outcome == .ok) self.editDialog(out);
     }
 
@@ -993,9 +1013,10 @@ pub const Page = struct {
             const f = std.fmt.bufPrintSentinel(&file, "{s}/override.conf", .{d}, 0) catch return;
             if (unitedit.hasContent(body)) {
                 _ = glib.mkdirWithParents(d, 0o755);
-                _ = common.fsio.tryWrite(f, body);
+                if (!common.fsio.tryWrite(f, body)) return common.dialogs.showError(self.window, t("The service's file could not be saved"), null);
             } else {
-                _ = glib.unlink(f);
+                if (glib.unlink(f) != 0 and glib.fileTest(f, .{ .exists = true }) != 0) return common.dialogs.showError(self.window, t("The service's file could not be saved"), null);
+                // The folder stays if something else is in it.
                 _ = glib.rmdir(d);
             }
             common.proc.run(Page, self.guard, &.{ "systemctl", "--user", "daemon-reload" }, onControlled);
@@ -1043,7 +1064,18 @@ pub const Page = struct {
         self.reload();
     }
 
-    fn onJournalAsRoot(_: *gtk.Button, self: *Page) callconv(.c) void {
+    const JournalAgain = struct { page: *Page, service: Service };
+
+    fn onJournalGone(_: *gtk.Window, request: *JournalAgain) callconv(.c) void {
+        std.heap.c_allocator.destroy(request);
+    }
+
+    fn onJournalAsRoot(_: *gtk.Button, request: *JournalAgain) callconv(.c) void {
+        const self = request.page;
+        if (self.read_pending) return;
+        self.read_pending = true;
+        self.reading = request.service;
+        self.reading_what = .log;
         var nb: [128]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{self.reading.nameSlice()}) catch return;
         common.elevate.runCapture(self.window, "Read the system's log", &.{ "journalctl", "-u", name, "-n", "500", "--no-pager", "-o", "short-iso" }, Page, onReadElevated, self);

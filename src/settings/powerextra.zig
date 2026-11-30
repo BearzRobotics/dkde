@@ -98,7 +98,10 @@ pub const Panel = struct {
             .status = gtk.Label.new(""),
         };
         var path_buf: [200]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/50-dkde.conf", .{dir}, 0) catch return;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/50-dkde.conf", .{dir}, 0) catch {
+            gpa.destroy(self);
+            return;
+        };
         var contents: [*]u8 = undefined;
         var length: usize = 0;
         if (glib.fileGetContents(path, &contents, &length, null) != 0) {
@@ -123,6 +126,13 @@ pub const Panel = struct {
         self.status.setWrap(1);
         self.status.as(gtk.Widget).addCssClass("dim-label");
         page.append(self.status.as(gtk.Widget));
+        // Freed with its status line, which goes when the page does.
+        self.status.as(gobject.Object).setDataFull("dkde-state", self, release);
+    }
+
+    fn release(data: ?*anyopaque) callconv(.c) void {
+        const self: *Panel = @ptrCast(@alignCast(data.?));
+        gpa.destroy(self);
     }
 
     fn onApply(_: *gtk.Button, self: *Panel) callconv(.c) void {

@@ -228,6 +228,7 @@ pub const Page = struct {
         const raw_scroll = gtk.ScrolledWindow.new();
         raw_scroll.setChild(self.raw.as(gtk.Widget));
         _ = self.stack.addTitled(raw_scroll.as(gtk.Widget), "raw", t("Raw ruleset"));
+        if (backend == .firewalld) _ = gobject.Object.signals.notify.connect(self.stack, *Page, &onTabShown, self, .{ .detail = "visible-child-name" });
         self.stack.as(gtk.Widget).setVexpand(1);
         root.append(self.stack.as(gtk.Widget));
 
@@ -270,6 +271,9 @@ pub const Page = struct {
         self.load();
     }
 
+    /// What the page reads of ufw, in one command; its exit status is that of ufw's.
+    const ufw_read_script = "ufw status verbose; echo ====; ufw status numbered; s=$?; echo ====; nft list ruleset 2>/dev/null; exit $s";
+
     /// Dev aid: DKDE_DEBUG_FIREWALL=<folder> reads ufw-numbered.txt and ufw-verbose.txt from there.
     fn loadDebug(self: *Page, dir: []const u8) void {
         if (self.netfilter()) {
@@ -303,18 +307,33 @@ pub const Page = struct {
         if (glib.getenv("DKDE_DEBUG_FIREWALL")) |dir| return self.loadDebug(std.mem.span(dir));
         switch (self.backend) {
             // One command, one password: the verbose status, a separator, the numbered rules.
-            .ufw => common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", "ufw status verbose; echo ====; ufw status numbered" }, Page, onUfwRead, self),
+            // One command, one password: the status, the numbered rules and the rules as nftables has them.
+            .ufw => common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", ufw_read_script }, Page, onUfwRead, self),
             // firewalld lets anyone read its settings, so no password is asked to look.
             .firewalld => {
                 common.proc.run(Page, self.guard, &.{ "firewall-cmd", "--list-all-zones" }, onZonesRead);
                 if (self.service_names.items.len == 0) common.proc.run(Page, self.guard, &.{ "firewall-cmd", "--get-services" }, onServicesRead);
+                // The rules as nftables has them do need one: asked only for the tab that shows them.
+                if (self.rawShown()) self.loadRaw();
             },
             // One command, one password: the rules as data, a separator, the same as text for the Raw tab.
             .nft => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", "nft -j list ruleset; echo; echo ====; nft list ruleset" }, Page, onNetfilterRead, self),
             .iptables => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", iptables.list_script }, Page, onNetfilterRead, self),
             .none => {},
         }
+    }
+
+    fn rawShown(self: *Page) bool {
+        const name = self.stack.getVisibleChildName() orelse return false;
+        return std.mem.eql(u8, std.mem.span(name), "raw");
+    }
+
+    fn loadRaw(self: *Page) void {
         common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "nft", "list", "ruleset" }, Page, onRaw, self);
+    }
+
+    fn onTabShown(_: *gtk.Stack, _: *gobject.ParamSpec, self: *Page) callconv(.c) void {
+        if (self.rawShown()) self.loadRaw();
     }
 
     fn onUfwRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -324,7 +343,12 @@ pub const Page = struct {
         }
         const sep = std.mem.indexOf(u8, out, "\n====\n") orelse out.len;
         const verbose = out[0..sep];
-        const numbered = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
+        var rest = if (sep + 6 <= out.len) out[sep + 6 ..] else "";
+        if (std.mem.indexOf(u8, rest, "\n====\n")) |end| {
+            if (end + 6 < rest.len) self.onRaw(.ok, rest[end + 6 ..]);
+            rest = rest[0..end];
+        }
+        const numbered = rest;
         self.removing = false;
         // The list goes before what its rows are drawn from does.
         self.ufw = .{};

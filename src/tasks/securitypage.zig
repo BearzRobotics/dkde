@@ -83,6 +83,10 @@ pub const Page = struct {
     loaded: bool = false,
     first_loaded_denials: bool = false,
     /// What the next dialog step acts on: a profile file name or module name, and a rule or audit line.
+    /// A file or rule is being read for a dialog. `edit_file` and `edit_rule`
+    /// belong to it, so nothing else may set them until it answers.
+    read_pending: bool = false,
+    /// Copies, set through `setEdit`.
     edit_file: []const u8 = "",
     edit_rule: []const u8 = "",
     /// More actions: AppArmor (disable, edit profile, new profile), SELinux (boot mode, relabel, modules, ports,
@@ -96,7 +100,12 @@ pub const Page = struct {
     modules: *Table = undefined,
     ports: *Table = undefined,
     path_entry: *gtk.Entry = undefined,
-    tables: std.heap.ArenaAllocator = undefined,
+    // Each kind of reading has its own memory, emptied when it is read again.
+    // `data` holds the profiles.
+    denial_data: std.heap.ArenaAllocator = undefined,
+    boolean_data: std.heap.ArenaAllocator = undefined,
+    module_data: std.heap.ArenaAllocator = undefined,
+    port_data: std.heap.ArenaAllocator = undefined,
 
     pub fn create(gpa: std.mem.Allocator, window: *gtk.Window, kind: security.Kind) *Page {
         const self = gpa.create(Page) catch @panic("OOM");
@@ -162,7 +171,10 @@ pub const Page = struct {
             _ = gtk.Button.signals.clicked.connect(self.mode_button, *Page, &onMode, self, .{});
             bar.append(self.mode_button.as(gtk.Widget));
         }
-        self.tables = .init(gpa);
+        self.denial_data = .init(gpa);
+        self.boolean_data = .init(gpa);
+        self.module_data = .init(gpa);
+        self.port_data = .init(gpa);
         const apparmor_kind = apparmor;
         // The actions that go beyond switching modes: all through the administrator prompt.
         self.allow_button = addAction(bar, t("Allow…"), t("Write the rule that would allow the selected refused action, after showing it to you"), onAllow, self);
@@ -225,7 +237,12 @@ pub const Page = struct {
             self.gpa.destroy(self.modules);
             self.gpa.destroy(self.ports);
         }
-        self.tables.deinit();
+        self.denial_data.deinit();
+        self.boolean_data.deinit();
+        self.module_data.deinit();
+        self.port_data.deinit();
+        self.gpa.free(self.edit_file);
+        self.gpa.free(self.edit_rule);
         self.gpa.destroy(self);
     }
 
@@ -272,17 +289,25 @@ pub const Page = struct {
 
     fn load(self: *Page) void {
         if (glib.getenv("DKDE_DEBUG_SECURITY")) |dir| return self.loadDebug(std.mem.span(dir));
-        switch (self.kind) {
-            .apparmor => common.elevate.runCapture(self.window, "Read the AppArmor profiles", &.{ "aa-status", "--json" }, Page, onAaStatus, self),
-            .selinux => self.readSelinux(),
-            .none => {},
-        }
+        // The profiles and the log in one command, so that one password is asked.
+        if (self.kind == .apparmor) return common.elevate.runCapture(self.window, "Read the AppArmor profiles and the log of refused actions", &.{ "sh", "-c", apparmor_read_script }, Page, onAppArmorRead, self);
+        self.readSelinux();
         self.loadDenials();
+    }
+
+    fn onAppArmorRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        if (outcome != .ok) {
+            self.onAaStatus(outcome, out);
+            return;
+        }
+        const parts = splitAppArmorRead(out) orelse return self.onAaStatus(.failed, out);
+        self.onAaStatus(if (parts.profiles_ok) .ok else .failed, parts.profiles);
+        self.onLog(if (parts.log_ok) .ok else .failed, parts.log);
     }
 
     fn loadDenials(self: *Page) void {
         // The kernel's messages and the audit log, where both kinds of refusal are written.
-        common.elevate.runCapture(self.window, "Read the log of refused actions", &.{ "journalctl", "-o", "short-iso", "--no-pager", "-n", "4000", "_TRANSPORT=kernel", "+", "_TRANSPORT=audit" }, Page, onLog, self);
+        common.elevate.runCapture(self.window, "Read the log of refused actions", &.{ "sh", "-c", journal_command }, Page, onLog, self);
     }
 
     fn onAaStatus(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -290,6 +315,10 @@ pub const Page = struct {
             if (outcome == .failed) self.status.setText(t("Could not read the profiles. Is the apparmor-utils package installed?"));
             return;
         }
+        // The list goes before what its rows are drawn from does.
+        self.profiles = &.{};
+        self.first_list.update(0);
+        _ = self.data.reset(.retain_capacity);
         const a = self.data.allocator();
         const list = security.parseAaStatus(a, out) catch {
             self.status.setText(t("aa-status gave output this page cannot read (it needs a version with --json)."));
@@ -327,11 +356,12 @@ pub const Page = struct {
             self.status.setText(t("Could not read the SELinux settings (getsebool)."));
             return;
         }
-        // The page's data arena keeps denials too, so only the booleans are replaced.
-        const list = security.parseBooleans(self.gpa, out) catch return;
-        if (self.booleans.len > 0) self.gpa.free(self.booleans);
+        self.booleans = &.{};
+        self.first_list.update(0);
+        _ = self.boolean_data.reset(.retain_capacity);
+        const a = self.boolean_data.allocator();
+        const list = security.parseBooleans(a, out) catch return;
         // The names point into `out`, which goes away: keep copies.
-        const a = self.data.allocator();
         for (list) |*b| b.name = a.dupe(u8, b.name) catch b.name;
         self.booleans = list;
         self.first_list.update(list.len);
@@ -343,7 +373,10 @@ pub const Page = struct {
             if (outcome == .failed) self.detail.setText(t("Could not read the log of refused actions."));
             return;
         }
-        const a = self.data.allocator();
+        self.denials = &.{};
+        self.denial_list.update(0);
+        _ = self.denial_data.reset(.retain_capacity);
+        const a = self.denial_data.allocator();
         var list: std.ArrayList(security.Denial) = .empty;
         var lines = std.mem.splitScalar(u8, out, '\n');
         var buf: [160]u8 = undefined;
@@ -533,11 +566,28 @@ pub const Page = struct {
 
     /// Runs a command with the administrator prompt; the arguments are copied first, since they point at widgets.
     fn runArgs(self: *Page, reason: []const u8, argv: []const []const u8, stdin: []const u8) void {
-        const a = self.tables.allocator();
+        // `run` takes copies of both before it returns.
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
         const owned = a.alloc([]const u8, argv.len) catch return;
         for (argv, 0..) |arg, i| owned[i] = a.dupe(u8, arg) catch return;
         const input = a.dupe(u8, stdin) catch return;
         common.elevate.run(self.window, reason, owned, input, Page, onChanged, self);
+    }
+
+    /// Keeps what a dialog's answer will need; either may be what is already kept.
+    fn setEdit(self: *Page, file: []const u8, rule: []const u8) bool {
+        const f = self.gpa.dupe(u8, file) catch return false;
+        const r = self.gpa.dupe(u8, rule) catch {
+            self.gpa.free(f);
+            return false;
+        };
+        self.gpa.free(self.edit_file);
+        self.gpa.free(self.edit_rule);
+        self.edit_file = f;
+        self.edit_rule = r;
+        return true;
     }
 
     // A window showing text, optionally editable, with an Apply button that hands the text to a callback.
@@ -600,7 +650,9 @@ pub const Page = struct {
         defer glib.free(@ptrCast(text_z));
         const page_ = d.page;
         const apply = d.apply;
-        const copy = page_.tables.allocator().dupe(u8, std.mem.span(text_z)) catch return;
+        // The callbacks use the text before they return.
+        const copy = page_.gpa.dupe(u8, std.mem.span(text_z)) catch return;
+        defer page_.gpa.free(copy);
         d.window.destroy();
         apply(page_, copy);
     }
@@ -654,7 +706,8 @@ pub const Page = struct {
         const page_ = d.page;
         const ok = d.ok;
         const text_in = std.mem.trim(u8, std.mem.span(d.entry.as(gtk.Editable).getText()), " ");
-        const copy = page_.tables.allocator().dupe(u8, text_in) catch return;
+        const copy = page_.gpa.dupe(u8, text_in) catch return;
+        defer page_.gpa.free(copy);
         d.window.destroy();
         ok(page_, copy);
     }
@@ -666,6 +719,13 @@ pub const Page = struct {
         return if (row < self.profiles.len) self.profiles[row] else null;
     }
 
+    /// The file that declares `profile`, or null after saying why there is none.
+    fn profileFileOf(self: *Page, a: std.mem.Allocator, profile: []const u8) ?[]const u8 {
+        if (edit.findProfileFile(a, common.fsio.io(), "/etc/apparmor.d", profile) catch null) |file| return file;
+        self.fail("No file in /etc/apparmor.d that can be read declares this profile. Profiles built into the kernel or loaded by another program have none.");
+        return null;
+    }
+
     fn onDisableProfile(_: *gtk.Button, self: *Page) callconv(.c) void {
         const p = self.selectedProfile() orelse return;
         if (!edit.validPath(p.name) and !edit.validName(p.name)) return self.fail("This profile's name cannot be used safely.");
@@ -673,14 +733,19 @@ pub const Page = struct {
     }
 
     fn onEditProfile(_: *gtk.Button, self: *Page) callconv(.c) void {
+        if (self.read_pending) return;
         const p = self.selectedProfile() orelse return;
-        const file = edit.profileFile(self.tables.allocator(), p.name) catch return self.fail("This profile's file name cannot be worked out safely.");
-        const path = std.fmt.allocPrint(self.tables.allocator(), "/etc/apparmor.d/{s}", .{file}) catch return;
-        self.edit_file = file;
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const file = self.profileFileOf(arena.allocator(), p.name) orelse return;
+        const path = std.fmt.allocPrint(arena.allocator(), "/etc/apparmor.d/{s}", .{file}) catch return;
+        if (!self.setEdit(file, "")) return;
+        self.read_pending = true;
         common.elevate.runCapture(self.window, "Read an AppArmor profile", &.{ "cat", path }, Page, onProfileRead, self);
     }
 
     fn onProfileRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        self.read_pending = false;
         if (outcome == .failed) return self.fail("The profile's file could not be read (profiles that are built into the kernel or named differently have no file).");
         if (outcome != .ok) return;
         if (@import("unitedit.zig").editRefusal(out)) |why| return self.fail(why);
@@ -709,17 +774,19 @@ pub const Page = struct {
     }
 
     fn onAllow(_: *gtk.Button, self: *Page) callconv(.c) void {
+        if (self.read_pending) return;
         const d = self.selectedDenial() orelse return;
         if (self.kind == .apparmor) return self.allowAppArmor(d);
         self.allowSelinux(d);
     }
 
     fn allowAppArmor(self: *Page, d: security.Denial) void {
-        const a = self.tables.allocator();
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
         const rule = (edit.appArmorRule(a, d) catch return self.fail("This refusal names something that cannot be turned into a rule safely.")) orelse return self.fail("There is no simple rule for this kind of refusal. Edit the profile instead.");
-        const file = edit.profileFile(a, d.confinement) catch return self.fail("The profile's file name cannot be worked out safely.");
-        self.edit_file = file;
-        self.edit_rule = rule;
+        const file = self.profileFileOf(a, d.confinement) orelse return;
+        if (!self.setEdit(file, rule)) return;
         var body: [600]u8 = undefined;
         const text_body = std.fmt.bufPrint(&body, "Add to /etc/apparmor.d/local/{s}:\n\n    {s}\n\nThen the profile is reloaded. {s}", .{ file, rule, if (d.only_logged) "This was only logged, so the program works today; the rule keeps it working when the profile is enforced." else "" }) catch return;
         self.textDialog(t("Allow this"), t("This rule would let the program do what was refused. Check it is what you want: it widens what the program may do."), text_body, false, t("Add the rule"), applyAppArmorRule);
@@ -738,21 +805,26 @@ pub const Page = struct {
 
     fn allowSelinux(self: *Page, d: security.Denial) void {
         if (d.raw.len == 0) return self.fail("The audit line is not available for this refusal.");
-        const a = self.tables.allocator();
-        self.edit_file = edit.moduleName(a, d) catch return self.fail("A module name could not be made from this refusal.");
-        self.edit_rule = a.dupe(u8, d.raw) catch return;
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const module = edit.moduleName(a, d) catch return self.fail("A module name could not be made from this refusal.");
+        if (!self.setEdit(module, d.raw)) return;
         // audit2allow needs no privileges to say what it would allow.
         const line = std.fmt.allocPrint(a, "{s}\n", .{d.raw}) catch return;
+        self.read_pending = true;
         common.proc.runInput(Page, self.guard, &.{ "audit2allow" }, line, onAllowPreview);
     }
 
     fn onAllowPreview(self: *Page, ok: bool, out: []const u8) void {
+        self.read_pending = false;
         if (!ok or out.len == 0) return self.fail("audit2allow (policycoreutils-python-utils) is needed to build a rule, and could not make one from this refusal.");
         self.textDialog(t("Allow this"), t("This policy module would let the program do what was refused. Check it is what you want: it widens what the program may do."), out, false, t("Install the module"), installModule);
     }
 
     fn installModule(self: *Page, _: []const u8) void {
-        const input = std.fmt.allocPrint(self.tables.allocator(), "{s}\n", .{self.edit_rule}) catch return;
+        const input = std.fmt.allocPrint(self.gpa, "{s}\n", .{self.edit_rule}) catch return;
+        defer self.gpa.free(input);
         self.runArgs("Install an SELinux policy module", &.{ "sh", "-c", edit.allow_script, "sh", self.edit_file }, input);
     }
 
@@ -885,7 +957,8 @@ pub const Page = struct {
             self.fail("Type an absolute path without quotes or special characters.");
             return null;
         }
-        return self.tables.allocator().dupe(u8, text_in) catch null;
+        // The entry's own text: good until it changes, and what takes it copies it.
+        return text_in;
     }
 
     fn onShowLabel(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -904,8 +977,9 @@ pub const Page = struct {
     }
 
     fn onSetLabel(_: *gtk.Button, self: *Page) callconv(.c) void {
+        if (self.read_pending) return;
         const path = self.pathText() orelse return;
-        self.edit_file = path;
+        if (!self.setEdit(path, "")) return;
         self.prompt(t("Set label"), t("The SELinux type to give this path and everything under it, for example httpd_sys_content_t. It is remembered for restorecon and relabelling."), "httpd_sys_content_t", t("Set"), applyLabel);
     }
 
@@ -928,7 +1002,9 @@ pub const Page = struct {
             if (outcome == .failed) self.detail.setText(t("Could not list the modules (semodule)."));
             return;
         }
-        const a = self.tables.allocator();
+        fillTable(self.modules, &.{});
+        _ = self.module_data.reset(.retain_capacity);
+        const a = self.module_data.allocator();
         const mods = edit.parseModules(a, out) catch return;
         const rows = a.alloc([3][]const u8, mods.len) catch return;
         for (mods, 0..) |m, i| rows[i] = .{ m.name, m.version, if (m.disabled) "Disabled" else "Active" };
@@ -963,7 +1039,9 @@ pub const Page = struct {
             if (outcome == .failed) self.detail.setText(t("Could not list the ports (semanage, from policycoreutils-python-utils)."));
             return;
         }
-        const a = self.tables.allocator();
+        fillTable(self.ports, &.{});
+        _ = self.port_data.reset(.retain_capacity);
+        const a = self.port_data.allocator();
         const ports = edit.parsePorts(a, out) catch return;
         const rows = a.alloc([3][]const u8, ports.len) catch return;
         for (ports, 0..) |p, i| rows[i] = .{ p.type_name, p.proto, p.ports };
@@ -1007,3 +1085,52 @@ pub const Page = struct {
         if (outcome == .ok) self.load();
     }
 };
+
+const journal_command = "journalctl -o short-iso --no-pager -n 4000 _TRANSPORT=kernel + _TRANSPORT=audit";
+const log_marker = "\n====dkde-log====\n";
+const status_marker = "\n====dkde-status====\n";
+/// aa-status and the journal in one go, with what each of them returned.
+const apparmor_read_script = "aa-status --json; s=$?; echo; echo ====dkde-log====; " ++ journal_command ++ "; l=$?; echo; echo ====dkde-status====; echo $s $l";
+
+const AppArmorRead = struct { profiles: []const u8, log: []const u8, profiles_ok: bool, log_ok: bool };
+
+fn splitAppArmorRead(out: []const u8) ?AppArmorRead {
+    const first = std.mem.indexOf(u8, out, log_marker) orelse return null;
+    // The last one: a line of the log may say anything.
+    const last = std.mem.lastIndexOf(u8, out, status_marker) orelse return null;
+    if (last < first + log_marker.len) return null;
+    var codes = std.mem.tokenizeAny(u8, out[last + status_marker.len ..], " \n");
+    const profiles = codes.next() orelse return null;
+    const journal = codes.next() orelse return null;
+    return .{
+        .profiles = out[0..first],
+        .log = out[first + log_marker.len .. last],
+        .profiles_ok = std.mem.eql(u8, profiles, "0"),
+        .log_ok = std.mem.eql(u8, journal, "0"),
+    };
+}
+
+test "the one AppArmor read comes apart into its two answers" {
+    // The script itself, with stand-ins for the two programs.
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "aa-status", .data = "#!/bin/sh\necho '{\"profiles\":{}}'\n", .flags = .{ .permissions = .executable_file } });
+    try tmp.dir.writeFile(io, .{ .sub_path = "journalctl", .data = "#!/bin/sh\nprintf 'a line saying ====dkde-status====\\nand more\\n'\nexit 1\n", .flags = .{ .permissions = .executable_file } });
+    var env: std.process.Environ.Map = .init(a);
+    defer env.deinit();
+    const path = try std.fmt.allocPrint(a, "{s}:/usr/bin:/bin", .{root});
+    defer a.free(path);
+    try env.put("PATH", path);
+    const result = try std.process.run(a, io, .{ .argv = &.{ "/bin/sh", "-c", apparmor_read_script }, .environ_map = &env });
+    defer a.free(result.stdout);
+    defer a.free(result.stderr);
+    const parts = splitAppArmorRead(result.stdout).?;
+    try std.testing.expect(parts.profiles_ok and !parts.log_ok);
+    try std.testing.expectEqualStrings("{\"profiles\":{}}\n", parts.profiles);
+    try std.testing.expect(std.mem.indexOf(u8, parts.log, "and more") != null);
+    try std.testing.expect(splitAppArmorRead("nothing") == null);
+}

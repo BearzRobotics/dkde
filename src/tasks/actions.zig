@@ -479,20 +479,25 @@ pub const Actions = struct {
         const actions = st.actions;
         var argc: c_int = 0;
         var argv: ?[*:null]?[*:0]u8 = null;
-        var zb: [1024]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&zb, "{s}", .{text}, 0) catch return;
+        const z = actions.gpa.dupeSentinel(u8, text, 0) catch return;
+        defer actions.gpa.free(z);
         if (glib.shellParseArgv(z, &argc, @ptrCast(&argv), null) == 0 or argc == 0) {
             return common.dialogs.showError(st.window, t("That is not a command the system can run"), null);
         }
         defer glib.strfreev(@ptrCast(argv));
-        var args: [64][]const u8 = undefined;
-        const n: usize = @intCast(@min(argc, 64));
+        const n: usize = @intCast(argc);
+        // Every argument, however many: a command cut short is another command.
+        const args = actions.gpa.alloc([]const u8, n) catch return;
+        defer actions.gpa.free(args);
         for (0..n) |i| args[i] = std.mem.span(argv.?[i].?);
         const as_admin = st.admin.getActive() != 0;
         // A folder or file (not a program) opens with its usual program.
         const first = args[0];
-        if (n == 1 and !as_admin and glib.findProgramInPath(@ptrCast(z.ptr)) == null and common.fsio.exists(first)) {
-            const file = gio.File.newForCommandlineArg(@ptrCast(z.ptr));
+        // `first` as the shell's rules read it: the box may hold it in quotes.
+        const program = glib.findProgramInPath(argv.?[0].?);
+        if (program) |p| glib.free(p);
+        if (n == 1 and !as_admin and program == null and common.fsio.exists(first)) {
+            const file = gio.File.newForCommandlineArg(argv.?[0].?);
             defer file.as(gobject.Object).unref();
             const launcher = gtk.FileLauncher.new(file);
             defer launcher.as(gobject.Object).unref();
@@ -502,9 +507,9 @@ pub const Actions = struct {
         }
         st.window.destroy();
         if (as_admin) {
-            common.elevate.runDetached(actions.window, "Run a program as administrator", args[0..n], Actions, onRootDone, actions);
+            common.elevate.runDetached(actions.window, "Run a program as administrator", args, Actions, onRootDone, actions);
         } else {
-            common.appinfo.spawn(actions.gpa, args[0..n]);
+            common.appinfo.spawn(actions.gpa, args);
         }
     }
 
@@ -573,11 +578,16 @@ pub const Actions = struct {
             .{ "Command line", p.cmdSlice() },
         };
         for (fields) |f| {
-            const k = gtk.Label.new(std.fmt.allocPrintSentinel(a, "{s}", .{f[0]}, 0) catch "");
+            // The labels keep copies of their text.
+            const key_text = a.dupeSentinel(u8, f[0], 0) catch continue;
+            defer a.free(key_text);
+            const value_text = a.dupeSentinel(u8, f[1], 0) catch continue;
+            defer a.free(value_text);
+            const k = gtk.Label.new(key_text);
             k.setXalign(1);
             k.setYalign(0);
             k.as(gtk.Widget).addCssClass("dim-label");
-            const v = gtk.Label.new(std.fmt.allocPrintSentinel(a, "{s}", .{f[1]}, 0) catch "");
+            const v = gtk.Label.new(value_text);
             v.setXalign(0);
             v.setSelectable(1);
             v.setWrap(1);

@@ -44,10 +44,18 @@ pub const AboutPage = struct {
     text: std.ArrayList(u8) = .empty,
     window: *SettingsWindow,
 
+    fn release(data: ?*anyopaque) callconv(.c) void {
+        const self: *AboutPage = @ptrCast(@alignCast(data.?));
+        self.text.deinit(gpa);
+        gpa.destroy(self);
+    }
+
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = SettingsWindow.newPage(common.tr("About"));
         const self = gpa.create(AboutPage) catch @panic("OOM");
         self.* = .{ .window = window };
+        // Freed with the page, after everything on it is gone.
+        page.as(gobject.Object).setDataFull("dkde-state", self, release);
 
         var buf: [160]u8 = undefined;
 

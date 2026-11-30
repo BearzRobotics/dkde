@@ -59,16 +59,25 @@ pub const RegionPage = struct {
         return gpa.dupe(u8, contents[0..length]) catch null;
     }
 
+    fn release(data: ?*anyopaque) callconv(.c) void {
+        const self: *RegionPage = @ptrCast(@alignCast(data.?));
+        for (self.locales) |l| gpa.free(l);
+        gpa.free(self.locales);
+        for (self.kept) |k| if (k) |name| gpa.free(name);
+        gpa.destroy(self);
+    }
+
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = SettingsWindow.newPage(common.tr("Language & region"));
         const self = gpa.create(RegionPage) catch @panic("OOM");
 
         // The locales this system has generated: the only ones that work.
-        var listing: [*:0]u8 = undefined;
-        const have_list = glib.spawnCommandLineSync("locale -a", &listing, null, null, null) != 0;
-        defer if (have_list) glib.free(listing);
-        const locales = info.usableLocales(gpa, if (have_list) std.mem.span(listing) else "") catch &.{};
+        const listing = win.captureBriefly(gpa, "locale -a");
+        defer if (listing) |l| gpa.free(l);
+        const locales = info.usableLocales(gpa, listing orelse "") catch &.{};
         self.* = .{ .window = window, .locales = @constCast(locales), .status = gtk.Label.new("") };
+        // Freed with the page, after everything on it is gone.
+        page.as(gobject.Object).setDataFull("dkde-state", self, release);
 
         const intro = gtk.Label.new(common.tr("The language and formats for your programs. This is your own setting and needs no password. It applies the next time you sign in."));
         intro.setXalign(0);

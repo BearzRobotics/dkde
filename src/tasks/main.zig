@@ -820,6 +820,8 @@ const instance = struct {
 
     fn onIncoming(_: *gio.SocketService, conn: *gio.SocketConnection, _: ?*gobject.Object, manager: *TaskManager) callconv(.c) c_int {
         var buf: [64]u8 = undefined;
+        // Whoever connects and says nothing must not hold the window for long.
+        conn.getSocket().setTimeout(1);
         const in = conn.as(gio.IOStream).getInputStream();
         const n = in.read(&buf, buf.len, null, null);
         if (n > 0) {
@@ -868,6 +870,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("securitypage.zig");
     _ = @import("actions.zig");
     _ = @import("proc.zig");
     _ = @import("perf.zig");

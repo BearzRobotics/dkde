@@ -812,15 +812,65 @@ pub const NetworkPage = struct {
     /// Replaces dkde's block for the interface in dhcpcd.conf with the one on stdin (nothing on
     /// stdin removes it: back to DHCP), then asks dhcpcd to rebind.
     const static_script =
-        \\iface=$1; f=/etc/dhcpcd.conf; tmp=$(mktemp) || exit 1
+        \\iface=$1; f=/etc/dhcpcd.conf; keep=/var/lib/dkde/backups
+        \\[ ! -L "$f" ] || f=$(readlink -f "$f") || exit 1
+        \\tmp=$(mktemp) || exit 1
+        \\new=$f.dkde-new
+        \\trap 'rm -f "$tmp" "$new"' EXIT
         \\if [ -f "$f" ]; then
-        \\  awk -v b="# dkde-static begin $iface" -v e="# dkde-static end $iface" '$0==b{s=1;next} $0==e{s=0;next} !s' "$f" > "$tmp" || { rm -f "$tmp"; exit 1; }
+        \\  awk -v b="# dkde-static begin $iface" -v e="# dkde-static end $iface" '$0==b{if(s)bad=1; s=1; next} $0==e{if(!s)bad=1; s=0; next} !s; END{exit (s||bad) ? 3 : 0}' "$f" > "$tmp" || {
+        \\    echo "Nothing was changed: the dkde-static begin and end lines for $iface in $f do not pair up, or it could not be read." >&2; exit 1; }
+        \\  mkdir -p "$keep" && chmod 700 "$keep" || exit 1
+        \\  [ -f "$keep/dhcpcd.conf" ] || cp -p "$f" "$keep/dhcpcd.conf" || { echo "Nothing was changed: the old file could not be kept." >&2; exit 1; }
         \\fi
-        \\cat >> "$tmp" || { rm -f "$tmp"; exit 1; }
-        \\cat "$tmp" > "$f" || { rm -f "$tmp"; exit 1; }
-        \\rm -f "$tmp"
+        \\cat >> "$tmp" || exit 1
+        \\rm -f "$new"
+        \\if [ -f "$f" ]; then cp -p "$f" "$new" || exit 1; else : > "$new" && chmod 644 "$new" || exit 1; fi
+        \\cat "$tmp" > "$new" && mv -f "$new" "$f" || exit 1
         \\dhcpcd -n "$iface" >/dev/null 2>&1 || true
     ;
+
+    test "the dhcpcd.conf rewrite keeps the rest of the file" {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+        const etc = try std.mem.replaceOwned(u8, a, static_script, "/etc/", "$HOME/");
+        defer a.free(etc);
+        const script = try std.mem.replaceOwned(u8, a, etc, "/var/lib/dkde", "$HOME/state");
+        defer a.free(script);
+        const cases = [_]struct { before: []const u8, after: []const u8, status: u8 }{
+            .{ .before = "one\n# dkde-static begin eth0\nold\n# dkde-static end eth0\ntwo\n", .after = "one\ntwo\nNEW\n", .status = 0 },
+            // A begin without its end would take everything after it along.
+            .{ .before = "one\n# dkde-static begin eth0\ntwo\n", .after = "one\n# dkde-static begin eth0\ntwo\n", .status = 1 },
+            .{ .before = "# dkde-static end eth0\ntwo\n", .after = "# dkde-static end eth0\ntwo\n", .status = 1 },
+        };
+        for (cases) |case| {
+            tmp.dir.deleteTree(io, "state") catch {};
+            try tmp.dir.writeFile(io, .{ .sub_path = "dhcpcd.conf", .data = case.before });
+            const line = try std.fmt.allocPrint(a, "HOME='{s}'; export HOME; dhcpcd() {{ :; }}; echo NEW | {{ set -- eth0; eval \"$SCRIPT\"; }}", .{root});
+            defer a.free(line);
+            var env: std.process.Environ.Map = .init(a);
+            defer env.deinit();
+            try env.put("PATH", "/usr/bin:/bin");
+            try env.put("SCRIPT", script);
+            const result = try std.process.run(a, io, .{ .argv = &.{ "/bin/sh", "-c", line }, .environ_map = &env });
+            defer a.free(result.stdout);
+            defer a.free(result.stderr);
+            try std.testing.expectEqual(case.status, result.term.exited);
+            const after = try tmp.dir.readFileAlloc(io, "dhcpcd.conf", a, .limited(4096));
+            defer a.free(after);
+            try std.testing.expectEqualStrings(case.after, after);
+            try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "dhcpcd.conf.dkde-new", .{}));
+            if (case.status == 0) {
+                const kept = try tmp.dir.readFileAlloc(io, "state/backups/dhcpcd.conf", a, .limited(4096));
+                defer a.free(kept);
+                try std.testing.expectEqualStrings(case.before, kept);
+            }
+        }
+    }
 
     fn onApplyStatic(self: *NetworkPage, _: []const u8, _: []const u8) void {
         const iface = self.selectedIface() orelse return self.static_msg.setText(common.tr("There is no interface to configure."));
@@ -1393,12 +1443,7 @@ pub const SoundDevices = struct {
             if (i > 0) line.append(gpa, ' ') catch return null;
             line.appendSlice(gpa, arg) catch return null;
         }
-        const z = gpa.dupeSentinel(u8, line.items, 0) catch return null;
-        defer gpa.free(z);
-        var stdout: [*:0]u8 = undefined;
-        if (glib.spawnCommandLineSync(z, &stdout, null, null, null) == 0) return null;
-        defer glib.free(stdout);
-        return gpa.dupe(u8, std.mem.span(stdout)) catch null;
+        return win.captureBriefly(gpa, line.items);
     }
 
     fn load(self: *SoundDevices) void {

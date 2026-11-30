@@ -1562,22 +1562,33 @@ pub const SettingsWindow = struct {
         return std.fmt.allocPrintSentinel(self.allocator, "{s}/dkde/session.conf", .{std.mem.span(glib.getUserConfigDir())}, 0);
     }
 
-    fn readSessionConf(self: *SettingsWindow) []u8 {
-        const path = self.sessionConfPath() catch return self.allocator.dupe(u8, "") catch &.{};
+    /// The file's text; empty only when there is no file yet. Any other
+    /// failure is an error, so that nothing is written over what was not read.
+    fn readConfigText(self: *SettingsWindow, path: []const u8) ![]u8 {
+        return (try common.fsio.readFile(self.allocator, path, 4 << 20)) orelse try self.allocator.dupe(u8, "");
+    }
+
+    fn readSessionConf(self: *SettingsWindow) ![]u8 {
+        const path = try self.sessionConfPath();
         defer self.allocator.free(path);
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(path, &contents, &length, null) == 0) return self.allocator.dupe(u8, "") catch &.{};
-        defer glib.free(contents);
-        return self.allocator.dupe(u8, contents[0..length]) catch &.{};
+        return self.readConfigText(path);
+    }
+
+    fn cannotRead(self: *SettingsWindow, what: []const u8, err: anyerror) void {
+        std.log.warn("cannot read {s}: {s}", .{ what, @errorName(err) });
+        var buf: [300]u8 = undefined;
+        const detail = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ what, @errorName(err) }, 0) catch "";
+        common.dialogs.showError(self.window.as(gtk.Window), common.tr("The settings file could not be read, so nothing was changed"), detail);
     }
 
     fn windowsPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Windows"));
 
         // Which window system starts at the next sign-in (dkde-session reads session.conf).
-        const text = self.readSessionConf();
-        defer self.allocator.free(text);
+        // For showing only: a change reads the file again and stops if it cannot.
+        const read_text: ?[]u8 = self.readSessionConf() catch null;
+        defer if (read_text) |r| self.allocator.free(r);
+        const text: []const u8 = read_text orelse "";
         const choices = [_]?[*:0]const u8{ "DKDE compositor (Wayland)", "DKDE window manager (X11)", "labwc (backup, being phased out)", null };
         const picker = gtk.DropDown.newFromStrings(@ptrCast(&choices));
         picker.setSelected(@intFromEnum(sessionconf.current(text)));
@@ -1642,7 +1653,7 @@ pub const SettingsWindow = struct {
         const index = drop.getSelected();
         if (index > 2) return;
         const picked: sessionconf.Choice = @enumFromInt(index);
-        const before = self.readSessionConf();
+        const before = self.readSessionConf() catch |err| return self.cannotRead("session.conf", err);
         defer self.allocator.free(before);
         if (sessionconf.current(before) == picked) return;
         const after = sessionconf.set(self.allocator, before, picked) catch return;
@@ -2307,8 +2318,12 @@ pub const SettingsWindow = struct {
         self.applyLayout(std.mem.span(entry.as(gtk.Editable).getText()));
     }
 
-    fn applyLayout(self: *SettingsWindow, layout: []const u8) void {
-        if (layout.len == 0) return;
+    fn applyLayout(self: *SettingsWindow, typed: []const u8) void {
+        var kept: [128]u8 = undefined;
+        const layout = cleanLayout(&kept, typed) orelse {
+            if (std.mem.trim(u8, typed, " ").len == 0) return;
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("That is not a keyboard layout"), common.tr("Use names such as us, de or us(dvorak), with commas between several."));
+        };
         if (self.ownSession()) {
             var buf: [192]u8 = undefined;
             self.setCompositorValue("input", "layout", std.fmt.bufPrint(&buf, "layout = \"{s}\"", .{layout}) catch return);
@@ -2364,11 +2379,7 @@ pub const SettingsWindow = struct {
     pub fn readCompositorToml(self: *SettingsWindow) ![]u8 {
         const path = try self.compositorTomlPath();
         defer self.allocator.free(path);
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(path, &contents, &length, null) == 0) return self.allocator.dupe(u8, "");
-        defer glib.free(contents);
-        return self.allocator.dupe(u8, contents[0..length]);
+        return self.readConfigText(path);
     }
 
     /// The settings as the compositor reads them. Free with `shared.config.free`.
@@ -2399,7 +2410,7 @@ pub const SettingsWindow = struct {
 
     /// Sets one `key = value` line in `[group]` of compositor.toml, keeping everything else as it is.
     pub fn setCompositorValue(self: *SettingsWindow, group: []const u8, key: []const u8, rendered: []const u8) void {
-        const before = self.readCompositorToml() catch return;
+        const before = self.readCompositorToml() catch |err| return self.cannotRead("compositor.toml", err);
         defer self.allocator.free(before);
         const after = common.tomltext.setKey(self.allocator, before, group, key, rendered) catch |err| {
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot edit the compositor settings"), @errorName(err));
@@ -2418,11 +2429,7 @@ pub const SettingsWindow = struct {
     pub fn readLabwcFile(self: *SettingsWindow, name: []const u8) ![]u8 {
         const path = try self.labwcPath(name);
         defer self.allocator.free(path);
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(path, &contents, &length, null) == 0) return self.allocator.dupe(u8, "");
-        defer glib.free(contents);
-        return self.allocator.dupe(u8, contents[0..length]);
+        return self.readConfigText(path);
     }
 
     /// Applies `edit` to the labwc file `name`, keeping a one-time backup of
@@ -2434,7 +2441,7 @@ pub const SettingsWindow = struct {
         defer glib.free(dir);
         _ = glib.mkdirWithParents(dir, 0o755);
 
-        const before = self.readLabwcFile(name) catch return;
+        const before = self.readLabwcFile(name) catch |err| return self.cannotRead(name, err);
         defer self.allocator.free(before);
         const after = edit.apply(self.allocator, before) catch |err| {
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot edit the labwc configuration"), @errorName(err));
@@ -2445,8 +2452,10 @@ pub const SettingsWindow = struct {
         // Back up the original once, before the first edit.
         const backup = std.fmt.allocPrintSentinel(self.allocator, "{s}.dkde-backup", .{path}, 0) catch return;
         defer self.allocator.free(backup);
-        if (before.len > 0 and glib.fileTest(backup, .{ .exists = true }) == 0)
-            _ = common.fsio.tryWrite(backup, before);
+        if (before.len > 0 and glib.fileTest(backup, .{ .exists = true }) == 0 and !common.fsio.tryWrite(backup, before)) {
+            common.dialogs.showError(self.window.as(gtk.Window), common.tr("The original could not be backed up, so nothing was changed"), backup);
+            return;
+        }
 
         if (!common.fsio.tryWrite(path, after)) {
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write the labwc configuration"), path);
@@ -2473,11 +2482,8 @@ pub const SettingsWindow = struct {
     }
 
     /// Runs a command and returns its output, or null.
-    fn runCapture(self: *SettingsWindow, command: [:0]const u8) ?[]u8 {
-        var stdout: [*:0]u8 = undefined;
-        if (glib.spawnCommandLineSync(command, &stdout, null, null, null) == 0) return null;
-        defer glib.free(stdout);
-        return self.allocator.dupe(u8, std.mem.span(stdout)) catch null;
+    fn runCapture(self: *SettingsWindow, command: []const u8) ?[]u8 {
+        return captureBriefly(self.allocator, command);
     }
 
     fn readAudio(self: *SettingsWindow, backend: audio.Backend) ?audio.State {
@@ -2731,6 +2737,45 @@ pub const SettingsWindow = struct {
         }
     }
 };
+
+/// How long a question that holds up the window may take, in seconds.
+const brief_seconds = "3";
+
+/// The output of `command`, or null if it fails or has not answered in a few
+/// seconds: a sound or network service that hangs must not hang Settings.
+pub fn captureBriefly(allocator: std.mem.Allocator, command: []const u8) ?[]u8 {
+    const line = std.fmt.allocPrintSentinel(allocator, "timeout " ++ brief_seconds ++ " {s}", .{command}, 0) catch return null;
+    defer allocator.free(line);
+    var stdout: [*:0]u8 = undefined;
+    var status: c_int = 0;
+    if (glib.spawnCommandLineSync(line, &stdout, null, &status, null) == 0) return null;
+    defer glib.free(stdout);
+    if (status != 0) {
+        std.log.warn("no answer from: {s}", .{command});
+        return null;
+    }
+    return allocator.dupe(u8, std.mem.span(stdout)) catch null;
+}
+
+/// A typed keyboard layout without its blanks, or null when it holds anything
+/// XKB names do not: it goes into a TOML string and a shell-read file.
+fn cleanLayout(out: []u8, typed: []const u8) ?[]const u8 {
+    var len: usize = 0;
+    for (typed) |c| {
+        if (c == ' ' or c == '\t') continue;
+        if (!(std.ascii.isAlphanumeric(c) or std.mem.indexOfScalar(u8, ",()_-+:.", c) != null)) return null;
+        if (len == out.len) return null;
+        out[len] = c;
+        len += 1;
+    }
+    return if (len == 0) null else out[0..len];
+}
+
+test "a keyboard layout cannot break the files it is written to" {
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("us,de(nodeadkeys)", cleanLayout(&buf, " us, de(nodeadkeys) ").?);
+    for ([_][]const u8{ "us\"", "us\nx = 1", "$(id)", "us;ls", "a\\b", "", "   " }) |bad| try std.testing.expectEqual(@as(?[]const u8, null), cleanLayout(&buf, bad));
+}
 
 test "the Start menu's page list names only pages Settings has" {
     for (common.settingspages.all) |e| {

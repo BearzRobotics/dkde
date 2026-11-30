@@ -29,20 +29,9 @@ const gpa = std.heap.c_allocator;
 /// answer comes back in a few milliseconds).
 pub fn available() bool {
     if (!hw.hasProgram("nmcli")) return false;
-    var err: ?*glib.Error = null;
-    const argv = [_]?[*:0]const u8{ "nmcli", "-t", "-f", "RUNNING", "general", null };
-    const proc = gio.Subprocess.newv(@ptrCast(&argv), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
-        if (err) |e| e.free();
-        return false;
-    };
-    defer proc.as(gobject.Object).unref();
-    var out: [*:0]u8 = undefined;
-    if (proc.communicateUtf8(null, null, &out, null, &err) == 0) {
-        if (err) |e| e.free();
-        return false;
-    }
-    defer glib.free(out);
-    return std.mem.startsWith(u8, std.mem.span(out), "running");
+    const out = win.captureBriefly(gpa, "nmcli -t -f RUNNING general") orelse return false;
+    defer gpa.free(out);
+    return std.mem.startsWith(u8, out, "running");
 }
 
 const methods = [_][:0]const u8{ "auto", "manual", "disabled" };
@@ -64,6 +53,8 @@ pub const NmPage = struct {
     pending_ssid: ?[]u8 = null,
     /// The connection whose details are being fetched or saved.
     edit_uuid: ?[]u8 = null,
+    /// Settings are being read or written for `edit_uuid`.
+    edit_pending: bool = false,
     edit_active: bool = false,
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -298,13 +289,19 @@ pub const NmPage = struct {
     // ---- the details form ------------------------------------------------------------------
 
     fn onEdit(self: *NmPage, uuid: []const u8, active: []const u8) void {
+        if (self.edit_pending) return;
         if (self.edit_uuid) |s| gpa.free(s);
-        self.edit_uuid = gpa.dupe(u8, uuid) catch return;
+        self.edit_uuid = gpa.dupe(u8, uuid) catch {
+            self.edit_uuid = null;
+            return;
+        };
         self.edit_active = active.len > 0;
+        self.edit_pending = true;
         hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns", "connection", "show", uuid }, onSettings);
     }
 
     fn onSettings(self: *NmPage, ok: bool, out: []const u8) void {
+        self.edit_pending = false;
         if (!ok) return self.say(common.tr("Could not read that connection."));
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -483,6 +480,7 @@ pub const NmPage = struct {
             args.appendSlice(a, &.{ "nmcli", "connection", "modify", uuid }) catch return;
             args.appendSlice(a, changed) catch return;
             page.say(common.tr("Saving\u{2026}"));
+            page.edit_pending = true;
             hw.run(NmPage, self.guard, args.items, onModified);
             self.dialog.destroy();
         }
@@ -494,6 +492,7 @@ pub const NmPage = struct {
     };
 
     fn onModified(self: *NmPage, ok: bool, _: []const u8) void {
+        self.edit_pending = false;
         if (!ok) {
             self.say(common.tr("NetworkManager did not accept those settings."));
             return self.refresh();

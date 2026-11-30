@@ -24,10 +24,18 @@ pub const DeveloperPage = struct {
     config: common.Config,
     status: *gtk.Label,
 
+    fn release(data: ?*anyopaque) callconv(.c) void {
+        const self: *DeveloperPage = @ptrCast(@alignCast(data.?));
+        self.config.deinit();
+        gpa.destroy(self);
+    }
+
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = SettingsWindow.newPage(t("For developers"));
         const self = gpa.create(DeveloperPage) catch @panic("OOM");
         self.* = .{ .window = window, .config = common.Config.load(gpa, "developer.toml") catch @panic("OOM"), .status = gtk.Label.new("") };
+        // Freed with the page, after everything on it is gone.
+        page.as(gobject.Object).setDataFull("dkde-state", self, release);
 
         const note = gtk.Label.new(t("These options are for people working on DKDE. They affect only DKDE programs, and only the ones started after a change."));
         note.setWrap(1);
