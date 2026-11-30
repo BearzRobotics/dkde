@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const glib = @import("glib2");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 pub const Options = struct {
@@ -132,48 +133,88 @@ pub fn pick(matches: []const Match, offset: u32, forward: bool) ?usize {
     return matches.len - 1;
 }
 
-/// The text that replaces `matched`: with "\1"-style references filled in
-/// for a regular expression, as it is otherwise.
-pub fn replacementFor(gpa: std.mem.Allocator, re: *glib.Regex, matched: []const u8, replacement: []const u8, opts: Options) ![]u8 {
+/// The replacement for the match `info` is at, with "\1"-style references
+/// filled in for a regular expression.
+fn expanded(gpa: std.mem.Allocator, info: *glib.MatchInfo, replacement: [:0]const u8, opts: Options) ![]u8 {
+    if (!opts.regex) return gpa.dupe(u8, replacement);
+    const text = info.expandReferences(replacement, null) orelse return gpa.dupe(u8, replacement);
+    defer glib.free(text);
+    return gpa.dupe(u8, std.mem.span(text));
+}
+
+/// The text that replaces the match `m` of `re` in `buffer`. The match is made
+/// again where it stands, in the whole text: a pattern may look at what is
+/// around it.
+pub fn replacementAt(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, m: Match, replacement: []const u8, opts: Options) ![]u8 {
     if (!opts.regex) return gpa.dupe(u8, replacement);
     const repl_z = try gpa.dupeSentinel(u8, replacement, 0);
     defer gpa.free(repl_z);
+    const raw = bufferText(buffer);
+    defer glib.free(raw);
+    const text = std.mem.span(raw);
+    var start: usize = 0;
+    var chars: u32 = 0;
+    while (start < text.len and chars < m.start) : (chars += 1) start += std.unicode.utf8ByteSequenceLength(text[start]) catch 1;
     var info: *glib.MatchInfo = undefined;
-    _ = re.matchFull(@ptrCast(matched.ptr), @intCast(matched.len), 0, .{ .anchored = true }, &info, null);
+    _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), @intCast(start), .{ .anchored = true }, &info, null);
     defer info.free();
     if (info.matches() == 0) return gpa.dupe(u8, replacement);
-    const expanded = info.expandReferences(repl_z, null) orelse return gpa.dupe(u8, replacement);
-    defer glib.free(expanded);
-    return gpa.dupe(u8, std.mem.span(expanded));
+    return expanded(gpa, info, repl_z, opts);
 }
+
+const Change = struct { at: Match, text: []u8 };
 
 /// Replaces every match in one undoable step; returns how many.
 pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, replacement: []const u8, opts: Options) !usize {
-    var matches: std.ArrayList(Match) = .empty;
-    defer matches.deinit(gpa);
-    // All of them: the cap is for highlighting, and a file half replaced is
-    // worse than a slow replacement.
-    try findAll(gpa, buffer, re, &matches, std.math.maxInt(usize));
-    if (matches.items.len == 0) return 0;
+    const repl_z = try gpa.dupeSentinel(u8, replacement, 0);
+    defer gpa.free(repl_z);
+    var changes: std.ArrayList(Change) = .empty;
+    defer {
+        for (changes.items) |c| gpa.free(c.text);
+        changes.deinit(gpa);
+    }
+    // All of them (the cap is for highlighting, and a file half replaced is
+    // worse than a slow replacement), and every one worked out before the text
+    // changes under it.
+    {
+        const raw = bufferText(buffer);
+        defer glib.free(raw);
+        const text = std.mem.span(raw);
+        var counter: CharCounter = .{ .text = text };
+        var info: *glib.MatchInfo = undefined;
+        _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), 0, .{}, &info, null);
+        defer info.free();
+        while (info.matches() != 0) {
+            var s: c_int = 0;
+            var e: c_int = 0;
+            if (info.fetchPos(0, &s, &e) == 0) break;
+            if (e > s) {
+                const at: Match = .{ .start = counter.at(@intCast(s)), .end = counter.at(@intCast(e)) };
+                const new = try expanded(gpa, info, repl_z, opts);
+                changes.append(gpa, .{ .at = at, .text = new }) catch |err| {
+                    gpa.free(new);
+                    return err;
+                };
+            }
+            if (info.next(null) == 0) break;
+        }
+    }
+    if (changes.items.len == 0) return 0;
     buffer.beginUserAction();
     defer buffer.endUserAction();
     // From the end, so earlier offsets stay right.
-    var i = matches.items.len;
+    var i = changes.items.len;
     while (i > 0) {
         i -= 1;
-        const m = matches.items[i];
+        const c = changes.items[i];
         var start: gtk.TextIter = undefined;
         var end: gtk.TextIter = undefined;
-        buffer.getIterAtOffset(&start, @intCast(m.start));
-        buffer.getIterAtOffset(&end, @intCast(m.end));
-        const old = buffer.getText(&start, &end, 1);
-        defer glib.free(old);
-        const new = try replacementFor(gpa, re, std.mem.span(old), replacement, opts);
-        defer gpa.free(new);
+        buffer.getIterAtOffset(&start, @intCast(c.at.start));
+        buffer.getIterAtOffset(&end, @intCast(c.at.end));
         buffer.delete(&start, &end);
-        buffer.insert(&start, @ptrCast(new.ptr), @intCast(new.len));
+        buffer.insert(&start, @ptrCast(c.text.ptr), @intCast(c.text.len));
     }
-    return matches.items.len;
+    return changes.items.len;
 }
 
 test "patterns follow the options" {
@@ -195,4 +236,29 @@ test "matches are picked forward and back, wrapping" {
     try std.testing.expectEqual(@as(?usize, 1), pick(&ms, 13, false));
     try std.testing.expectEqual(@as(?usize, 1), pick(&ms, 2, false));
     try std.testing.expectEqual(@as(?usize, null), pick(&.{}, 0, true));
+}
+
+test "a replacement sees what is around its match" {
+    const a = std.testing.allocator;
+    var why: [200]u8 = undefined;
+    var why_len: usize = 0;
+    const buffer = gtk.TextBuffer.new(null);
+    defer buffer.as(gobject.Object).unref();
+    const text = "été price=12 EUR, count=7 pieces";
+    buffer.setText(text, @intCast(text.len));
+    // The digits count only where "price=" comes before them and " EUR" after.
+    const opts: Options = .{ .regex = true };
+    const re = (try compile("(?<=price=)(\\d+)(?= EUR)", opts, &why, &why_len)).?;
+    defer re.unref();
+    var matches: std.ArrayList(Match) = .empty;
+    defer matches.deinit(a);
+    try findAll(a, buffer, re, &matches, 10);
+    try std.testing.expectEqual(@as(usize, 1), matches.items.len);
+    const one = try replacementAt(a, buffer, re, matches.items[0], "<\\1>", opts);
+    defer a.free(one);
+    try std.testing.expectEqualStrings("<12>", one);
+    try std.testing.expectEqual(@as(usize, 1), try replaceAll(a, buffer, re, "<\\1>", opts));
+    const after = bufferText(buffer);
+    defer glib.free(after);
+    try std.testing.expectEqualStrings("été price=<12> EUR, count=7 pieces", std.mem.span(after));
 }

@@ -783,6 +783,7 @@ pub const FilesWindow = struct {
         // centre's width, and a button there pushed itself out of sight.
         self.operations = progress.Indicator.create(self.window.as(gtk.Window));
         header.packEnd(self.operations.widget());
+        self.operations.when_moved = .{ .data = self, .call = onMoved };
 
         // Tabs.
         self.notebook.setScrollable(1);
@@ -4143,6 +4144,11 @@ pub const FilesWindow = struct {
     fn onResultsChanging(data: *anyopaque, done: bool) void {
         const find: *TabSearch = @ptrCast(@alignCast(data));
         if (find == find.window.find and find.showing_results) find.window.keepAtTop(done);
+    }
+
+    fn onMoved(data: *anyopaque, sources: []const *gio.File) void {
+        const self: *FilesWindow = @ptrCast(@alignCast(data));
+        for (self.tabs.items) |tab| tab.find.results.prune(sources);
     }
 
     /// A file went away: it leaves every tab's search results.

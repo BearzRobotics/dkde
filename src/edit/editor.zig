@@ -99,6 +99,7 @@ pub const Editor = struct {
     finished: bool = false,
     /// After a Save As started from a close: what to do once it is saved.
     after_save: ?struct { doc: *Doc, pending: Pending } = null,
+    flash_source: c_uint = 0,
 
     const Pending = enum { open_file, close_window, close_tab };
 
@@ -225,6 +226,7 @@ pub const Editor = struct {
         if (self.autosave_source != 0) _ = glib.Source.remove(self.autosave_source);
         if (self.refind_source != 0) _ = glib.Source.remove(self.refind_source);
         if (self.focus_source != 0) _ = glib.Source.remove(self.focus_source);
+        if (self.flash_source != 0) _ = glib.Source.remove(self.flash_source);
         for (self.docs.items) |doc| doc.destroy();
         self.docs.deinit(self.allocator);
         for (self.recent.items) |p| self.allocator.free(p);
@@ -569,8 +571,13 @@ pub const Editor = struct {
         "cursor-down", "find-next", "find-prev",
     };
 
+    /// Window and file commands whose keys a shell uses too (Ctrl+W deletes a
+    /// word, Ctrl+P and Ctrl+N walk the history). Off in the terminal only: in
+    /// a Find box they go on working.
+    const shell_keys = [_][]const u8{ "close-tab", "close", "new", "open", "save", "find", "print" };
+
     fn terminalKeepsKey(action: []const u8) bool {
-        for (terminal_keys) |k| if (std.mem.eql(u8, k, action)) return true;
+        for (terminal_keys ++ shell_keys) |k| if (std.mem.eql(u8, k, action)) return true;
         return false;
     }
 
@@ -598,12 +605,15 @@ pub const Editor = struct {
         const in_terminal = self.terminalFocused();
         const in_field = !in_terminal and self.fieldFocused();
         const map = self.window.as(gio.ActionMap);
-        for (terminal_keys ++ [_][]const u8{"paste"}) |name| {
+        for (terminal_keys ++ shell_keys ++ [_][]const u8{"paste"}) |name| {
             var buf: [32:0]u8 = undefined;
             const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch continue;
             const found = map.lookupAction(z) orelse continue;
             const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
-            const off = (in_terminal and terminalKeepsKey(name)) or (in_field and fieldKeepsKey(name));
+            const only_shell = for (shell_keys) |k| {
+                if (std.mem.eql(u8, k, name)) break true;
+            } else false;
+            const off = (in_terminal and terminalKeepsKey(name)) or (in_field and !only_shell and fieldKeepsKey(name));
             simple.setEnabled(@intFromBool(!off));
         }
     }
@@ -1349,7 +1359,7 @@ pub const Editor = struct {
             common.dialogs.choose(self.window.as(gtk.Window), tr("The file was changed by another program"), tr("Saving replaces those changes with your text."), &.{ "Cancel", "Save Anyway" }, 0, SaveCtx, onOverwriteAnswer, ctx);
             return;
         }
-        self.writeDoc(doc, path);
+        _ = self.writeDoc(doc, path);
     }
 
     fn changedOnDisk(doc: *const Doc) bool {
@@ -1364,7 +1374,7 @@ pub const Editor = struct {
         defer std.heap.c_allocator.destroy(ctx);
         if (index != 1) return;
         if (std.mem.indexOfScalar(*Doc, ctx.editor.docs.items, ctx.doc) == null) return;
-        if (ctx.doc.path) |p| ctx.editor.writeDoc(ctx.doc, p);
+        if (ctx.doc.path) |p| _ = ctx.editor.writeDoc(ctx.doc, p);
     }
 
     /// Saves every changed document that has a name. Each one another program has changed is asked about,
@@ -1381,7 +1391,7 @@ pub const Editor = struct {
             };
             if (changedOnDisk(d)) {
                 queue.docs.append(std.heap.c_allocator, d) catch return queue.destroy();
-            } else self.writeDoc(d, path);
+            } else _ = self.writeDoc(d, path);
         }
         if (untitled) self.flash(tr("Untitled tabs need a name: save them one by one."));
         queue.next();
@@ -1425,7 +1435,7 @@ pub const Editor = struct {
             const doc = queue.docs.items[queue.asked];
             queue.asked += 1;
             if (index == 2 and std.mem.indexOfScalar(*Doc, queue.editor.docs.items, doc) != null) {
-                if (doc.path) |p| queue.editor.writeDoc(doc, p);
+                if (doc.path) |p| _ = queue.editor.writeDoc(doc, p);
             }
             queue.next();
         }
@@ -1433,6 +1443,8 @@ pub const Editor = struct {
 
     fn saveAsDialog(self: *Editor, doc: *Doc) void {
         self.showDoc(doc);
+        const ctx = std.heap.c_allocator.create(SaveCtx) catch return;
+        ctx.* = .{ .editor = self, .doc = doc };
         const dialog = gtk.FileDialog.new();
         defer dialog.as(gobject.Object).unref();
         if (doc.path) |p| {
@@ -1440,64 +1452,91 @@ pub const Editor = struct {
             defer file.as(gobject.Object).unref();
             dialog.setInitialFile(file);
         } else dialog.setInitialName("Untitled.txt");
-        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
+        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, ctx);
     }
 
     fn onSaveChosen(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Editor = @ptrCast(@alignCast(data.?));
+        const ctx: *SaveCtx = @ptrCast(@alignCast(data.?));
+        defer std.heap.c_allocator.destroy(ctx);
+        const self = ctx.editor;
         const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source_obj.?));
-        const file = dialog.saveFinish(result, null) orelse {
-            self.after_save = null;
+        const chosen = dialog.saveFinish(result, null);
+        defer if (chosen) |f| f.as(gobject.Object).unref();
+        // What was waiting for this answer waits no longer, whatever it is.
+        const waiting = self.after_save;
+        self.after_save = null;
+        const file = chosen orelse return;
+        // The document that asked, which need not be the one shown now.
+        const doc = ctx.doc;
+        if (std.mem.indexOfScalar(*Doc, self.docs.items, doc) == null) return;
+        const path = file.getPath() orelse {
+            common.dialogs.showError(self.window.as(gtk.Window), tr("Cannot save the file"), tr("Choose a place on this computer, or in a folder mounted on it."));
             return;
         };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
         defer glib.free(path);
-        const doc = self.cur;
+        const old_path: ?[]u8 = if (doc.path) |p| (self.allocator.dupe(u8, p) catch return) else null;
+        defer if (old_path) |p| self.allocator.free(p);
+        const old_disk = doc.disk;
         doc.setPath(std.mem.span(path));
         doc.disk = null;
+        if (!self.writeDoc(doc, doc.path orelse return)) {
+            // Not written: it is still the file it was.
+            doc.setPath(old_path);
+            doc.disk = old_disk;
+            self.refreshTab(doc);
+            self.refresh();
+            return;
+        }
         doc.guessLanguage("");
-        self.writeDoc(doc, doc.path.?);
         doc.watch();
         self.noteRecent(doc.path.?);
-        if (self.after_save) |a| {
-            self.after_save = null;
+        if (waiting) |a| {
             if (a.doc == doc and !doc.modified()) self.proceed(a.pending);
         }
     }
 
     /// Encodes the text in the document's format and writes it to `path`
     /// (a link's target), keeping the file's permissions.
-    fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8) void {
+    ///
+    /// False when it failed for good; true when the file was written or the
+    /// person has been asked how to write it.
+    fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8) bool {
         const win = self.window.as(gtk.Window);
-        const text = doc.text(self.allocator) catch return;
+        const text = doc.text(self.allocator) catch return false;
         defer self.allocator.free(text);
         const bytes = textfile.encode(self.allocator, text, doc.format) catch |e| switch (e) {
             error.Unrepresentable => {
-                const ctx = std.heap.c_allocator.create(SaveCtx) catch return;
+                const ctx = std.heap.c_allocator.create(SaveCtx) catch return false;
                 ctx.* = .{ .editor = self, .doc = doc };
                 var buf: [300]u8 = undefined;
                 const msg = std.fmt.bufPrintSentinel(&buf, "Some characters cannot be stored in {s}. Save the file as UTF-8 instead?", .{doc.format.encoding.label()}, 0) catch "";
                 common.dialogs.chooseWithDefault(win, tr("Cannot save in this encoding"), msg, &.{ "Cancel", "Save as UTF-8" }, 0, 1, SaveCtx, onUtf8Answer, ctx);
-                return;
+                return true;
             },
-            else => return,
+            else => return false,
         };
         defer self.allocator.free(bytes);
         var real_buf: [4096]u8 = undefined;
         const target = Doc.saveTarget(path, &real_buf);
         // A read-only file is not replaced behind its owner's back, even
         // where the folder would allow it.
-        if (std.c.access(target.ptr, std.c.F_OK) == 0 and std.c.access(target.ptr, std.c.W_OK) != 0) return self.offerAdminSave(doc, target, bytes);
+        if (std.c.access(target.ptr, std.c.F_OK) == 0 and std.c.access(target.ptr, std.c.W_OK) != 0) {
+            self.offerAdminSave(doc, target, bytes);
+            return true;
+        }
         common.fsio.saveDocument(target, bytes) catch |e| switch (e) {
-            error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => return self.offerAdminSave(doc, target, bytes),
+            error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => {
+                self.offerAdminSave(doc, target, bytes);
+                return true;
+            },
             else => {
                 var buf: [200]u8 = undefined;
                 common.dialogs.showError(win, tr("Cannot save the file"), std.fmt.bufPrintSentinel(&buf, "{s}", .{@errorName(e)}, 0) catch "");
-                return;
+                return false;
             },
         };
         self.saved(doc, target);
+        return true;
     }
 
     fn saved(self: *Editor, doc: *Doc, target: []const u8) void {
@@ -1519,7 +1558,7 @@ pub const Editor = struct {
         if (std.mem.indexOfScalar(*Doc, self.docs.items, ctx.doc) == null) return;
         ctx.doc.format.encoding = .utf8;
         ctx.doc.format.bom = false;
-        if (ctx.doc.path) |p| self.writeDoc(ctx.doc, p);
+        if (ctx.doc.path) |p| _ = self.writeDoc(ctx.doc, p);
     }
 
     const AdminCtx = struct { editor: *Editor, doc: *Doc, target: [:0]u8, bytes: []u8 };
@@ -2098,10 +2137,8 @@ pub const Editor = struct {
         var b: gtk.TextIter = undefined;
         self.cur.buffer.getIterAtOffset(&a, @intCast(m.start));
         self.cur.buffer.getIterAtOffset(&b, @intCast(m.end));
-        const old = self.cur.buffer.getText(&a, &b, 1);
-        defer glib.free(old);
         const repl = std.mem.span(self.replace_entry.as(gtk.Editable).getText());
-        const new = search.replacementFor(self.allocator, re, std.mem.span(old), repl, self.options()) catch return;
+        const new = search.replacementAt(self.allocator, self.cur.buffer, re, m, repl, self.options()) catch return;
         defer self.allocator.free(new);
         self.cur.buffer.beginUserAction();
         self.cur.buffer.delete(&a, &b);
@@ -2433,11 +2470,13 @@ pub const Editor = struct {
     /// A short message in the status bar's place, for a few seconds.
     fn flash(self: *Editor, text: [:0]const u8) void {
         self.pos_button.setLabel(text);
-        _ = glib.timeoutAddSeconds(3, onFlashOver, self);
+        if (self.flash_source != 0) _ = glib.Source.remove(self.flash_source);
+        self.flash_source = glib.timeoutAddSeconds(3, onFlashOver, self);
     }
 
     fn onFlashOver(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Editor = @ptrCast(@alignCast(data.?));
+        self.flash_source = 0;
         if (!self.finished) self.syncStatus();
         return 0;
     }

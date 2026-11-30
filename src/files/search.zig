@@ -112,6 +112,10 @@ pub const Results = struct {
     /// Watches on folders that hold results, so results that go away leave the list.
     watches: std.ArrayList(*gio.FileMonitor) = .empty,
     watching_current: bool = false,
+    /// Addresses of files that went away and are still listed: taken out
+    /// together, in one pass over the list.
+    gone: std.StringHashMapUnmanaged(void) = .empty,
+    gone_source: c_uint = 0,
 
     generation: u32 = 0,
     cancellable: ?*gio.Cancellable = null,
@@ -187,6 +191,9 @@ pub const Results = struct {
     }
 
     fn reset(self: *Results) void {
+        self.forgetGone();
+        self.gone.deinit(allocator);
+        self.gone = .empty;
         self.endWalk();
         for (self.waiting.items) |info| info.as(gobject.Object).unref();
         self.waiting.clearRetainingCapacity();
@@ -480,41 +487,185 @@ pub const Results = struct {
         }
     }
 
-    /// Takes `file`, and anything listed from inside it, out of the list.
+    /// Takes `file`, and anything listed from inside it, out of the list: soon,
+    /// together with whatever else is reported before the program next rests.
     pub fn removed(self: *Results, file: *gio.File) void {
+        const uri = file.getUri();
+        defer glib.free(uri);
+        const got = self.gone.getOrPut(allocator, std.mem.span(uri)) catch return;
+        if (got.found_existing) return;
+        got.key_ptr.* = allocator.dupe(u8, std.mem.span(uri)) catch {
+            self.gone.removeByPtr(got.key_ptr);
+            return;
+        };
+        if (self.gone_source == 0) self.gone_source = glib.idleAdd(onGoneIdle, self);
+    }
+
+    fn onGoneIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Results = @ptrCast(@alignCast(data.?));
+        self.gone_source = 0;
+        self.applyRemovals();
+        return 0;
+    }
+
+    fn forgetGone(self: *Results) void {
+        if (self.gone_source != 0) _ = glib.Source.remove(self.gone_source);
+        self.gone_source = 0;
+        var keys = self.gone.keyIterator();
+        while (keys.next()) |k| allocator.free(k.*);
+        self.gone.clearRetainingCapacity();
+    }
+
+    /// Does the removals `removed` has been told of.
+    pub fn applyRemovals(self: *Results) void {
+        if (self.gone.count() == 0) return;
+        defer self.forgetGone();
         var i = self.waiting.items.len;
         while (i > 0) {
             i -= 1;
-            if (!isAtOrBelow(self.waiting.items[i], file)) continue;
+            if (!self.isGone(self.waiting.items[i])) continue;
             self.waiting.orderedRemove(i).as(gobject.Object).unref();
             self.found -= 1;
         }
+        // From the end, each run of neighbours in one change.
         const model = self.store.as(gio.ListModel);
         var pos = model.getNItems();
+        var run: c_uint = 0;
         var any = false;
         while (pos > 0) {
             pos -= 1;
             const object: *gobject.Object = @ptrCast(@alignCast(model.getItem(pos) orelse continue));
-            defer object.unref();
-            if (!isAtOrBelow(@ptrCast(object), file)) continue;
-            self.store.remove(pos);
-            self.found -= 1;
-            any = true;
+            const going = self.isGone(@ptrCast(object));
+            object.unref();
+            if (going) {
+                run += 1;
+                self.found -= 1;
+                any = true;
+            } else if (run > 0) {
+                self.store.splice(pos + 1, run, @ptrCast(&no_objects), 0);
+                run = 0;
+            }
         }
+        if (run > 0) self.store.splice(0, run, @ptrCast(&no_objects), 0);
         if (any) self.notify();
     }
 
+    var no_objects = [_]?*gobject.Object{null};
+
+    fn fileOf(info: *gio.FileInfo) ?*gio.File {
+        const object = info.getAttributeObject("standard::file") orelse return null;
+        return @ptrCast(@alignCast(object));
+    }
+
+    /// Whether the file, or a folder it is in, has been reported gone.
+    fn isGone(self: *Results, info: *gio.FileInfo) bool {
+        const own = fileOf(info) orelse return false;
+        _ = own.as(gobject.Object).ref();
+        var at: ?*gio.File = own;
+        while (at) |file| {
+            const uri = file.getUri();
+            const hit = self.gone.contains(std.mem.span(uri));
+            glib.free(uri);
+            at = if (hit) null else file.getParent();
+            file.as(gobject.Object).unref();
+            if (hit) return true;
+        }
+        return false;
+    }
+
     fn isAtOrBelow(info: *gio.FileInfo, file: *gio.File) bool {
-        const object = info.getAttributeObject("standard::file") orelse return false;
-        const own: *gio.File = @ptrCast(@alignCast(object));
+        const own = fileOf(info) orelse return false;
         return own.equal(file) != 0 or own.hasPrefix(file) != 0;
     }
 
+    /// After a move: lets go of whatever is listed at or inside one of
+    /// `sources` and is not there any more. A folder that was merged into
+    /// another may have stayed with some of what was in it.
+    pub fn prune(self: *Results, sources: []const *gio.File) void {
+        const model = self.store.as(gio.ListModel);
+        var pos: c_uint = 0;
+        while (pos < model.getNItems()) : (pos += 1) {
+            const object: *gobject.Object = @ptrCast(@alignCast(model.getItem(pos) orelse continue));
+            defer object.unref();
+            self.pruneOne(@ptrCast(object), sources);
+        }
+        for (self.waiting.items) |info| self.pruneOne(info, sources);
+        self.applyRemovals();
+    }
+
+    fn pruneOne(self: *Results, info: *gio.FileInfo, sources: []const *gio.File) void {
+        for (sources) |source| {
+            if (!isAtOrBelow(info, source)) continue;
+            const own = fileOf(info).?;
+            if (own.queryExists(null) == 0) self.removed(own);
+            return;
+        }
+    }
+
+    /// `file` as it is called once `from` is called `to`.
+    fn moved(file: *gio.File, from: *gio.File, to: *gio.File) ?*gio.File {
+        const below = from.getRelativePath(file) orelse return null;
+        defer glib.free(below);
+        return to.resolveRelativePath(below);
+    }
+
+    /// A new FileInfo for `info`, now at `file`.
+    fn relocated(self: *Results, info: *gio.FileInfo, file: *gio.File) *gio.FileInfo {
+        const copy = info.dup();
+        copy.setAttributeObject("standard::file", file.as(gobject.Object));
+        if (file.getParent()) |parent| {
+            defer parent.as(gobject.Object).unref();
+            self.setLocation(copy, parent);
+        }
+        return copy;
+    }
+
+    /// What was listed inside a renamed folder is still there, under its new path.
+    fn movedBelow(self: *Results, from: *gio.File, to: *gio.File) void {
+        for (self.waiting.items) |*info| {
+            const now = moved(fileOf(info.*) orelse continue, from, to) orelse continue;
+            defer now.as(gobject.Object).unref();
+            const copy = self.relocated(info.*, now);
+            info.*.as(gobject.Object).unref();
+            info.* = copy;
+        }
+        const model = self.store.as(gio.ListModel);
+        var pos: c_uint = 0;
+        while (pos < model.getNItems()) : (pos += 1) {
+            const object: *gobject.Object = @ptrCast(@alignCast(model.getItem(pos) orelse continue));
+            defer object.unref();
+            const info: *gio.FileInfo = @ptrCast(object);
+            const now = moved(fileOf(info) orelse continue, from, to) orelse continue;
+            defer now.as(gobject.Object).unref();
+            const copy = self.relocated(info, now);
+            defer copy.as(gobject.Object).unref();
+            var one = [_]*gobject.Object{copy.as(gobject.Object)};
+            self.store.splice(pos, 1, &one, 1);
+        }
+    }
+
+    /// Whether `file` itself is in the list or about to be.
+    fn lists(self: *Results, file: *gio.File) bool {
+        for (self.waiting.items) |info| if (fileOf(info)) |own| if (own.equal(file) != 0) return true;
+        const model = self.store.as(gio.ListModel);
+        var pos: c_uint = 0;
+        while (pos < model.getNItems()) : (pos += 1) {
+            const object: *gobject.Object = @ptrCast(@alignCast(model.getItem(pos) orelse continue));
+            defer object.unref();
+            if (fileOf(@ptrCast(object))) |own| if (own.equal(file) != 0) return true;
+        }
+        return false;
+    }
+
     /// A listed file has a new name: it stays only if that still matches.
+    /// What is listed from inside it, if it is a folder, follows it.
     pub fn renamed(self: *Results, from: *gio.File, to: *gio.File) void {
-        const before = self.found;
+        self.applyRemovals();
+        const was_listed = self.lists(from);
+        self.movedBelow(from, to);
+        if (!was_listed) return; // it was not listed (or has been handled)
         self.removed(from);
-        if (self.found == before) return; // it was not listed (or has been handled)
+        self.applyRemovals();
         const matcher = self.matcher orelse return;
         const info = to.queryInfo(self.attributes, .{}, null, null) orelse return;
         var keep = false;
@@ -837,6 +988,7 @@ test "results follow files being deleted and renamed" {
     const folder = tree.at("sub/x-folder");
     defer folder.as(gobject.Object).unref();
     tree.results.removed(folder);
+    tree.results.applyRemovals();
     try tree.expect(&.{ "sub/x-one", "sub/x-two" });
 
     // Seen by the watch.
@@ -863,4 +1015,53 @@ test "results follow files being deleted and renamed" {
     defer gone.as(gobject.Object).unref();
     tree.results.renamed(renamed, gone);
     try tree.expect(&.{});
+}
+
+test "renaming a listed folder keeps what is inside it, and moves are noticed" {
+    const tree = try Tree.init();
+    defer tree.deinit();
+    try tree.folder("x-folder");
+    try tree.touch("x-folder/x-inside");
+    try tree.touch("x-out");
+    try tree.run("x-", false);
+    try tree.expect(&.{ "x-folder", "x-folder/x-inside", "x-out" });
+
+    const folder = tree.at("x-folder");
+    defer folder.as(gobject.Object).unref();
+    const renamed = folder.setDisplayName("x-folder2", null, null).?;
+    defer renamed.as(gobject.Object).unref();
+    tree.results.renamed(folder, renamed);
+    try tree.expect(&.{ "x-folder2", "x-folder2/x-inside", "x-out" });
+    // A folder whose new name no longer matches goes; its matching contents stay.
+    const other = renamed.setDisplayName("plain", null, null).?;
+    defer other.as(gobject.Object).unref();
+    tree.results.renamed(renamed, other);
+    try tree.expect(&.{ "plain/x-inside", "x-out" });
+
+    // After a move, only what has really gone is let go.
+    const out = tree.at("x-out");
+    defer out.as(gobject.Object).unref();
+    try testing.expect(out.delete(null, null) != 0);
+    tree.results.prune(&.{ other, out });
+    try tree.expect(&.{"plain/x-inside"});
+}
+
+test "many removals are one pass" {
+    const tree = try Tree.init();
+    defer tree.deinit();
+    try tree.folder("many");
+    var buf: [64]u8 = undefined;
+    for (0..600) |i| try tree.touch(try std.fmt.bufPrintSentinel(&buf, "many/x-{d}", .{i}, 0));
+    try tree.run("x-", false);
+    var removed: usize = 0;
+    for (0..600) |i| {
+        if (i % 3 == 0) continue;
+        const file = tree.at(try std.fmt.bufPrintSentinel(&buf, "many/x-{d}", .{i}, 0));
+        defer file.as(gobject.Object).unref();
+        tree.results.removed(file);
+        removed += 1;
+    }
+    tree.results.applyRemovals();
+    try testing.expectEqual(@as(usize, 600 - removed), tree.results.found);
+    try testing.expectEqual(@as(c_uint, @intCast(600 - removed)), tree.results.store.as(gio.ListModel).getNItems());
 }

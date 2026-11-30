@@ -125,6 +125,9 @@ fn keepKey(key: []const u8) bool {
 /// The menu entry for the AppImage at `path`, from its embedded entry
 /// (may be empty) and the icon (a path, or a theme icon name).
 pub fn entryFor(gpa: std.mem.Allocator, embedded: []const u8, path: []const u8, icon: []const u8) ![]u8 {
+    // The path and the icon go into lines of the entry: a newline in a file's
+    // name would add lines of its own, a second Exec= among them.
+    for ([_][]const u8{ path, icon }) |text| for (text) |c| if (c < 0x20 or c == 0x7f) return error.UnsafeName;
     var out: std.Io.Writer.Allocating = .init(gpa);
     errdefer out.deinit();
     const w = &out.writer;
@@ -195,6 +198,46 @@ fn runQuiet(argv: []const []const u8) bool {
     return glib.spawnCheckWaitStatus(status, null) != 0;
 }
 
+/// The contents of `rel` below `top`, if every step of the way there is a
+/// plain folder and the end a plain file. What was unpacked from an image may
+/// hold links to anywhere, and pipes that would never answer.
+fn readInside(gpa: std.mem.Allocator, top: []const u8, rel: []const u8, limit: usize) ?[]u8 {
+    var parts = std.mem.splitScalar(u8, rel, '/');
+    var path: std.ArrayList(u8) = .empty;
+    defer path.deinit(gpa);
+    path.appendSlice(gpa, top) catch return null;
+    while (parts.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, "..")) return null;
+        path.print(gpa, "/{s}", .{part}) catch return null;
+        const st = std.Io.Dir.cwd().statFile(fsio.io(), path.items, .{ .follow_symlinks = false }) catch return null;
+        const wanted: std.Io.File.Kind = if (parts.index == null) .file else .directory;
+        if (st.kind != wanted) return null;
+    }
+    return fsio.readFile(gpa, path.items, limit) catch null;
+}
+
+test "only plain files are read from an unpacked image" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = buf[0..try tmp.dir.realPath(io, &buf)];
+    try tmp.dir.createDirPath(io, "image/dir");
+    try tmp.dir.writeFile(io, .{ .sub_path = "secret", .data = "<svg/>" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "image/dir/icon", .data = "<svg/>" });
+    try tmp.dir.symLink(io, "../secret", "image/out", .{});
+    try tmp.dir.symLink(io, "..", "image/up", .{});
+    const top = try std.fmt.allocPrint(a, "{s}/image", .{root});
+    defer a.free(top);
+    const got = readInside(a, top, "dir/icon", 64).?;
+    a.free(got);
+    for ([_][]const u8{ "out", "up/secret", "../secret", "dir", "missing", "/etc/hostname" }) |rel| {
+        try std.testing.expectEqual(@as(?[]u8, null), readInside(a, top, rel, 64));
+    }
+    try std.testing.expectError(error.UnsafeName, entryFor(a, "", "/a/x\nExec=evil.AppImage", "icon"));
+}
+
 /// Extracts `inner` paths from the image into `dir`.
 fn extract(path: []const u8, offset: u64, dir: []const u8, inner: []const []const u8) bool {
     var off_buf: [24]u8 = undefined;
@@ -255,9 +298,7 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
             while (g_dir_read_name(dir)) |name_c| {
                 const name = std.mem.span(name_c);
                 if (!std.mem.endsWith(u8, name, ".desktop")) continue;
-                const p = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ out_dir, name });
-                defer gpa.free(p);
-                if (fsio.readFile(gpa, p, 64 << 10) catch null) |text| {
+                if (readInside(gpa, out_dir, name, 64 << 10)) |text| {
                     gpa.free(embedded);
                     embedded = text;
                 }
@@ -284,9 +325,8 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
             rel = next;
             _ = extract(path, offset, out_dir, &.{rel});
         }
-        const icon_src = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ out_dir, rel });
-        defer gpa.free(icon_src);
-        if (fsio.readFile(gpa, icon_src, 8 << 20) catch null) |bytes| {
+        // Still a link here (it pointed outside, or too far) means no icon.
+        if (readInside(gpa, out_dir, rel, 8 << 20)) |bytes| {
             defer gpa.free(bytes);
             if (iconExtension(bytes)) |ext| {
                 const icons_dir = try dataHome(gpa, "icons/dkde-appimage");

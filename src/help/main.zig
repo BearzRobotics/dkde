@@ -27,6 +27,8 @@ const Help = struct {
     allocator: std.mem.Allocator,
     /// Owns the entry list and the manual directory names.
     arena: std.heap.ArenaAllocator,
+    /// The groups, replaced each time the list is grouped again.
+    group_arena: std.heap.ArenaAllocator,
     entries: []index.Entry = &.{},
     dirs: []const []const u8 = &.{},
     window: *gtk.ApplicationWindow,
@@ -48,6 +50,7 @@ const Help = struct {
         self.* = .{
             .allocator = allocator,
             .arena = .init(allocator),
+            .group_arena = .init(allocator),
             .window = gtk.ApplicationWindow.new(app),
             .search = gtk.SearchEntry.new(),
             .browse = undefined,
@@ -56,6 +59,7 @@ const Help = struct {
             .tag_table = gtk.TextTagTable.new(),
         };
         errdefer self.arena.deinit();
+        errdefer self.group_arena.deinit();
 
         const window = self.window.as(gtk.Window);
         window.setTitle(common.tr("Help"));
@@ -98,8 +102,8 @@ const Help = struct {
         _ = gtk.Button.signals.clicked.connect(add, *Help, &onNewTab, self, .{});
         self.tabs.setActionWidget(add.as(gtk.Widget), .end);
         const keys = gtk.ShortcutController.new();
-        addShortcut(keys, "<Control>t", &keyNewTab, self);
-        addShortcut(keys, "<Control>w", &keyCloseTab, self);
+        addShortcut(keys, "<Control>t", keyNewTab, self);
+        addShortcut(keys, "<Control>w", keyCloseTab, self);
         window.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
         const paned = gtk.Paned.new(.horizontal);
@@ -138,7 +142,10 @@ const Help = struct {
 
     /// Adds an empty tab, makes it current and returns its view.
     fn newTab(self: *Help) *gtk.TextView {
-        const view = gtk.TextView.newWithBuffer(gtk.TextBuffer.new(self.tag_table));
+        const buffer = gtk.TextBuffer.new(self.tag_table);
+        const view = gtk.TextView.newWithBuffer(buffer);
+        // The view keeps it; it goes when the tab does.
+        buffer.as(gobject.Object).unref();
         view.setEditable(0);
         view.setCursorVisible(0);
         view.setWrapMode(.word);
@@ -218,6 +225,7 @@ const Help = struct {
         for (self.pages.items) |pg| self.allocator.destroy(pg.close);
         self.pages.deinit(self.allocator);
         self.arena.deinit();
+        self.group_arena.deinit();
         self.allocator.destroy(self);
     }
 
@@ -239,7 +247,7 @@ const Help = struct {
     fn onSwitchPage(_: *gtk.Notebook, _: *gtk.Widget, n: c_uint, self: *Help) callconv(.c) void {
         if (n >= self.pages.items.len) return;
         const text = std.mem.span(self.pages.items[n].label.getText());
-        self.window.as(gtk.Window).setTitle(self.titleFor(text));
+        self.setWindowTitle(text);
     }
 
     // ---- the list ---------------------------------------------------------------------------
@@ -291,7 +299,8 @@ const Help = struct {
     }
 
     fn showGroups(self: *Help) void {
-        self.groups = index.group(self.arena.allocator(), self.entries, self.grouping) catch &.{};
+        _ = self.group_arena.reset(.retain_capacity);
+        self.groups = index.group(self.group_arena.allocator(), self.entries, self.grouping) catch &.{};
         self.setRoot(self.stringList(.group, self.groups));
     }
 
@@ -434,10 +443,8 @@ const Help = struct {
     fn openEntry(self: *Help, i: usize) void {
         var buf: [160]u8 = undefined;
         const label = self.entries[i].label(&buf);
-        const title = self.titleFor(label);
-        self.window.as(gtk.Window).setTitle(title);
-        const z = self.arena.allocator().dupeSentinel(u8, label, 0) catch return;
-        self.setTabTitle(z);
+        self.setWindowTitle(label);
+        self.setTabName(label);
         self.show(self.entries[i].path);
     }
 
@@ -462,10 +469,12 @@ const Help = struct {
             return;
         }
         const first = std.mem.span(args[0]);
-        if (std.mem.indexOfScalar(u8, first, '/') != null or common.fsio.exists(first)) {
+        // As man(1): only something with a slash in it is a file. A file in the
+        // working folder must not stand in for a page of the same name.
+        if (std.mem.indexOfScalar(u8, first, '/') != null) {
             const base = std.fs.path.basename(first);
-            self.window.as(gtk.Window).setTitle(self.titleFor(base));
-            if (self.arena.allocator().dupeSentinel(u8, base, 0)) |z| self.setTabTitle(z) else |_| {}
+            self.setWindowTitle(base);
+            self.setTabName(base);
             self.show(first);
             return;
         }
@@ -480,8 +489,16 @@ const Help = struct {
         self.message("No help found for that name.");
     }
 
-    fn titleFor(self: *Help, what: []const u8) [:0]const u8 {
-        return std.fmt.allocPrintSentinel(self.arena.allocator(), "{s} - Help", .{what}, 0) catch "Help";
+    /// The window's title for `what` (GTK keeps a copy).
+    fn setWindowTitle(self: *Help, what: []const u8) void {
+        var buf: [320]u8 = undefined;
+        const shown = what[0..utf8Prefix(what, 240)];
+        self.window.as(gtk.Window).setTitle(std.fmt.bufPrintSentinel(&buf, "{s} - Help", .{shown}, 0) catch "Help");
+    }
+
+    fn setTabName(self: *Help, what: []const u8) void {
+        var buf: [256]u8 = undefined;
+        self.setTabTitle(std.fmt.bufPrintSentinel(&buf, "{s}", .{what[0..utf8Prefix(what, 240)]}, 0) catch "Help");
     }
 
     fn message(self: *Help, text: [:0]const u8) void {
@@ -499,9 +516,9 @@ const Help = struct {
         defer rendered.deinit(self.allocator);
         const view = self.currentView();
         const buffer = view.getBuffer();
-        const text = self.allocator.dupeSentinel(u8, rendered.text, 0) catch return;
+        const text = displayable(self.allocator, rendered.text) catch return;
         defer self.allocator.free(text);
-        buffer.setText(text, @intCast(rendered.text.len));
+        buffer.setText(text, @intCast(text.len));
         var start: gtk.TextIter = undefined;
         var end: gtk.TextIter = undefined;
         for (rendered.spans) |s| {
@@ -532,6 +549,41 @@ const Help = struct {
     }
 };
 
+/// `text` as GTK takes it: valid UTF-8 with no zero bytes. GtkTextBuffer
+/// refuses anything else, and the page would be blank.
+fn displayable(a: std.mem.Allocator, text: []const u8) ![:0]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    var i: usize = 0;
+    while (i < text.len) {
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch 0;
+        if (len > 0 and i + len <= text.len and std.unicode.utf8ValidateSlice(text[i..][0..len]) and text[i] != 0) {
+            try out.appendSlice(a, text[i..][0..len]);
+            i += len;
+        } else {
+            try out.appendSlice(a, "\u{FFFD}");
+            i += 1;
+        }
+    }
+    return out.toOwnedSliceSentinel(a, 0);
+}
+
+/// How much of `text` to keep within `max` bytes without cutting a character.
+fn utf8Prefix(text: []const u8, max: usize) usize {
+    if (text.len <= max) return text.len;
+    var end = max;
+    while (end > 0 and text[end] & 0xc0 == 0x80) end -= 1;
+    return end;
+}
+
+test "any file's bytes can be shown" {
+    const a = std.testing.allocator;
+    const got = try displayable(a, "caf\xe9 \x00 caf\xc3\xa9 \xed\xa0\x80 end\xc3");
+    defer a.free(got);
+    try std.testing.expectEqualStrings("caf\u{FFFD} \u{FFFD} café \u{FFFD}\u{FFFD}\u{FFFD} end\u{FFFD}", got);
+    try std.testing.expectEqual(@as(usize, 3), utf8Prefix("caf\xc3\xa9", 4));
+}
+
 const dkman = @import("dkman");
 
 /// DKDE's documents: $DKDE_HELP_DIR (used from the source tree), otherwise
@@ -542,7 +594,12 @@ fn helpDir(allocator: std.mem.Allocator) ?[]const u8 {
     return if (found) |f| f else null;
 }
 
-fn addShortcut(keys: *gtk.ShortcutController, comptime accel: [:0]const u8, comptime handler: anytype, help: *Help) void {
+const KeyHandler = fn (*gtk.Widget, ?*glib.Variant, *Help) callconv(.c) c_int;
+
+/// `handler` is the function itself, so that `&handler` is its address. (Taken
+/// as `anytype` and handed a pointer, GTK was given the address of that pointer
+/// and jumped into it: Ctrl+T and Ctrl+W ended the program.)
+fn addShortcut(keys: *gtk.ShortcutController, comptime accel: [:0]const u8, comptime handler: KeyHandler, help: *Help) void {
     const trigger = gtk.ShortcutTrigger.parseString(accel) orelse return;
     const action = gtk.CallbackAction.new(@ptrCast(&handler), help, null);
     keys.addShortcut(gtk.Shortcut.new(trigger, action.as(gtk.ShortcutAction)));

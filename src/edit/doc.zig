@@ -284,7 +284,6 @@ pub const Doc = struct {
     fn onFileChanged(_: *gio.FileMonitor, _: *gio.File, _: ?*gio.File, _: gio.FileMonitorEvent, doc: *Doc) callconv(.c) void {
         // Several events come for one save: look once they have settled.
         if (doc.check_source != 0) _ = glib.Source.remove(doc.check_source);
-        if (doc.scroll_source != 0) _ = glib.Source.remove(doc.scroll_source);
         doc.check_source = glib.timeoutAdd(300, onCheckDisk, doc);
     }
 

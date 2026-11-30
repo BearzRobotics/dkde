@@ -34,6 +34,8 @@ pub const Indicator = struct {
     popover: *gtk.Popover,
     list: *gtk.Box,
     entries: std.ArrayList(*Entry) = .empty,
+    /// Called when a move has ended, however it ended, with what was to be moved.
+    when_moved: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque, sources: []const *gio.File) void } = null,
     /// Called (once) when the last running operation has ended.
     when_idle: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque) void } = null,
 
@@ -93,6 +95,7 @@ pub const Indicator = struct {
             }
             if (entry.linger != 0) _ = glib.Source.remove(entry.linger);
             if (entry.reveal != 0) _ = glib.Source.remove(entry.reveal);
+            entry.dropSources();
             allocator.free(entry.dest_name);
             allocator.destroy(entry);
         }
@@ -118,6 +121,10 @@ pub const Indicator = struct {
             common.dialogs.showError(self.parent, common.tr("Cannot start the operation"), @errorName(err));
             self.remove(entry);
             return;
+        };
+        if (mode == .move) for (sources) |source| {
+            entry.sources.append(allocator, source) catch break;
+            _ = source.as(gobject.Object).ref();
         };
         entry.reveal = glib.timeoutAdd(reveal_ms, Entry.onReveal, entry);
         entry.update();
@@ -177,6 +184,8 @@ const Entry = struct {
     indicator: *Indicator,
     mode: ops.Mode,
     job: ?*ops.Job = null,
+    /// A move's sources (a reference to each), for `when_moved`.
+    sources: std.ArrayList(*gio.File) = .empty,
     dest_name: [:0]u8,
     fraction: f64 = 0,
     linger: c_uint = 0,
@@ -225,7 +234,13 @@ const Entry = struct {
         return self;
     }
 
+    fn dropSources(self: *Entry) void {
+        for (self.sources.items) |source| source.as(gobject.Object).unref();
+        self.sources.clearAndFree(allocator);
+    }
+
     fn free(self: *Entry) void {
+        self.dropSources();
         if (self.linger != 0) _ = glib.Source.remove(self.linger);
         if (self.reveal != 0) _ = glib.Source.remove(self.reveal);
         allocator.free(self.dest_name);
@@ -306,6 +321,10 @@ const Entry = struct {
         self.job = null;
         if (self.reveal != 0) _ = glib.Source.remove(self.reveal);
         self.reveal = 0;
+        if (self.sources.items.len > 0) {
+            if (self.indicator.when_moved) |moved| moved.call(moved.data, self.sources.items);
+            self.dropSources();
+        }
         var title_buf: [512]u8 = undefined;
         const verb = if (final.mode == .copy) "Copied" else "Moved";
         if (cancelled) {
