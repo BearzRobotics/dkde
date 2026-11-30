@@ -127,8 +127,6 @@ pub fn migrateFile(allocator: std.mem.Allocator, dir: []const u8, name: []const 
     defer allocator.free(legacy);
     const target = try std.fmt.allocPrintSentinel(allocator, "{s}/{s}.toml", .{ dir, name }, 0);
     defer allocator.free(target);
-    const backup = try std.fmt.allocPrintSentinel(allocator, "{s}.migrated", .{legacy}, 0);
-    defer allocator.free(backup);
 
     if (!fsio.exists(legacy)) return .absent;
     if (fsio.exists(target)) return .toml_exists;
@@ -145,8 +143,42 @@ pub fn migrateFile(allocator: std.mem.Allocator, dir: []const u8, name: []const 
     // leaves both files, and the next run reports `toml_exists` rather than
     // converting again.
     fsio.writeFileAtomic(target, text) catch return error.WriteFailed;
-    if (std.c.rename(legacy, backup) != 0) return error.BackupFailed;
+    try setAside(allocator, legacy);
     return .migrated;
+}
+
+/// Renames the old file to `<it>.migrated`, or `.migrated.2` and so on: an
+/// earlier backup is never replaced.
+fn setAside(allocator: std.mem.Allocator, legacy: [:0]const u8) !void {
+    var n: usize = 1;
+    while (n < 1000) : (n += 1) {
+        const backup = if (n == 1)
+            try std.fmt.allocPrintSentinel(allocator, "{s}.migrated", .{legacy}, 0)
+        else
+            try std.fmt.allocPrintSentinel(allocator, "{s}.migrated.{d}", .{ legacy, n }, 0);
+        defer allocator.free(backup);
+        if (fsio.exists(backup)) continue;
+        if (std.c.rename(legacy, backup) != 0) return error.BackupFailed;
+        return;
+    }
+    return error.BackupFailed;
+}
+
+test "a second migration keeps the first backup" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(std.testing.io, &buf)];
+    const legacy = try std.fmt.allocPrintSentinel(a, "{s}/panel.conf", .{dir}, 0);
+    defer a.free(legacy);
+    for ([_][]const u8{ "one", "two" }) |text| {
+        try fsio.writeFileAtomic(legacy, text);
+        try setAside(a, legacy);
+    }
+    var read_buf: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("one", try tmp.dir.readFile(std.testing.io, "panel.conf.migrated", &read_buf));
+    try std.testing.expectEqualStrings("two", try tmp.dir.readFile(std.testing.io, "panel.conf.migrated.2", &read_buf));
 }
 
 /// Migrates every known legacy file of the current user. Calls

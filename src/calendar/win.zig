@@ -339,7 +339,7 @@ const State = struct {
     notes: HWND = null,
     note_loading: bool = false,
     note_dirty: bool = false,
-    note_key: [11:0]u8 = @splat(0),
+    note_key: [10:0]u8 = @splat(0),
     editor: HWND = null,
     last_check: i64 = 0,
     gui_font: HGDI = null,
@@ -544,9 +544,17 @@ fn utf8Of(buf: []u8, text16: []const u16) []const u8 {
     return wtext.fromWide(buf, text16);
 }
 
-fn noteKeyOf(date: Date) [11:0]u8 {
+/// "YYYY-MM-DD", the key the GTK calendar uses too.
+fn noteKeyOf(date: Date) [10:0]u8 {
+    var k: [10:0]u8 = @splat(0);
+    _ = std.fmt.bufPrint(&k, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(@max(date.year, 0))), date.month, date.day }) catch {};
+    return k;
+}
+
+/// The key as earlier Windows builds wrote it, with a zero byte on the end.
+fn oldNoteKey(key: *const [10:0]u8) [11:0]u8 {
     var k: [11:0]u8 = @splat(0);
-    _ = std.fmt.bufPrint(k[0..10], "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(@max(date.year, 0))), date.month, date.day }) catch {};
+    @memcpy(k[0..10], key);
     return k;
 }
 
@@ -559,7 +567,12 @@ fn flushNote() void {
     defer arena.deinit();
     const a = arena.allocator();
     const text = a.dupeSentinel(u8, windowText(a, st.notes), 0) catch return;
-    if (st.cfg) |*c| c.setString("notes", &st.note_key, text) catch {};
+    if (st.cfg) |*c| {
+        if (text.len == 0) c.removeKey("notes", &st.note_key) catch {} else c.setString("notes", &st.note_key, text) catch return;
+        // The note now lives under the right key.
+        const old = oldNoteKey(&st.note_key);
+        c.removeKey("notes", &old) catch {};
+    }
 }
 
 fn loadNote(date: Date) void {
@@ -572,7 +585,10 @@ fn loadNote(date: Date) void {
     if (st.cfg) |*c| {
         if (c.getString(gpa, "notes", &st.note_key, "")) |s| {
             defer gpa.free(s);
-            shown = setWindowText(st.notes, s);
+            const old = oldNoteKey(&st.note_key);
+            const earlier: ?[]u8 = if (s.len == 0) (c.getString(gpa, "notes", &old, "") catch null) else null;
+            defer if (earlier) |e| gpa.free(e);
+            shown = setWindowText(st.notes, earlier orelse s);
         } else |_| {}
     }
     if (!shown) _ = setWindowText(st.notes, "");
@@ -1061,14 +1077,22 @@ fn parseGoto(text: []const u8) ?Date {
             continue;
         }
         var v: i64 = 0;
-        while (i < text.len and text[i] >= '0' and text[i] <= '9') : (i += 1) v = v * 10 + (text[i] - '0');
+        var digits: usize = 0;
+        while (i < text.len and text[i] >= '0' and text[i] <= '9') : (i += 1) {
+            // Nine digits are more than any day code or year needs, and fit.
+            digits += 1;
+            if (digits > 9) return null;
+            v = v * 10 + (text[i] - '0');
+        }
         if (n == 3) return null;
         nums[n] = v;
         n += 1;
     }
     switch (n) {
-        1 => return Date.fromDays(nums[0] - 1 + civil.daysFromCivil(rosquin.epoch_year, 9, 21)),
+        // A day code reaches some 27 000 years either way.
+        1 => return if (nums[0] > 10_000_000) null else Date.fromDays(nums[0] - 1 + civil.daysFromCivil(rosquin.epoch_year, 9, 21)),
         2 => {
+            if (nums[0] > 99_999) return null;
             const year: i32 = @intCast(nums[0]);
             const doy = nums[1];
             if (doy == 365) return rosquin.toCivil(.weeks, .{ .year = year, .month = 0, .day = rosquin.year_end_day });
@@ -1080,6 +1104,7 @@ fn parseGoto(text: []const u8) ?Date {
             return rosquin.toCivil(.weeks, .{ .year = year, .month = 1, .day = @intCast(doy) });
         },
         3 => {
+            if (nums[0] > 99_999) return null;
             if (nums[1] < 1 or nums[1] > 12 or nums[2] < 1 or nums[2] > 31) return null;
             const y: i32 = @intCast(nums[0]);
             const m: u8 = @intCast(nums[1]);
@@ -2008,7 +2033,8 @@ fn onCommand(id: usize) void {
         121 => stepSpecial(rosquin.leap_day, true),
         122 => stepSpecial(rosquin.year_end_day, false),
         123 => stepSpecial(rosquin.year_end_day, true),
-        130 => PostQuitMessage(0),
+        // Closing the window saves the note on the way (WM_DESTROY), and quits.
+        130 => _ = DestroyWindow(st.hwnd),
         200 => openEditor(null, st.selected),
         201 => menuImport(),
         202 => menuExport(),

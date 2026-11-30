@@ -227,11 +227,29 @@ pub fn logFn(
         std.mem.span(program_invocation_short_name),
         getpid(),
     }) catch return;
-    const body = std.fmt.bufPrint(buf[prefix.len..], format ++ "\n", args) catch buf[prefix.len..];
-    const line = buf[0 .. prefix.len + body.len];
+    const line = buf[0 .. prefix.len + formatBody(buf[prefix.len..], format, args)];
 
     std.debug.print("{s}", .{line});
     if (settings.fd >= 0 and !settings.redirected) _ = write(settings.fd, line.ptr, line.len);
+}
+
+/// Writes the message and its newline into `out` and returns how much was
+/// written. One too long is cut, and says so; nothing unwritten is counted.
+fn formatBody(out: []u8, comptime format: []const u8, args: anytype) usize {
+    const cut = "[...]\n";
+    var w: std.Io.Writer = .fixed(out[0 .. out.len - cut.len]);
+    if (w.print(format ++ "\n", args)) |_| return w.end else |_| {}
+    @memcpy(out[w.end..][0..cut.len], cut);
+    return w.end + cut.len;
+}
+
+test "a long message is cut and nothing unwritten is shown" {
+    var out: [32]u8 = @splat('?');
+    try std.testing.expectEqualStrings("hi 5\n", out[0..formatBody(&out, "hi {d}", .{5})]);
+    @memset(&out, '?');
+    const n = formatBody(&out, "path {s}!", .{&@as([80]u8, @splat('x'))});
+    try std.testing.expect(std.mem.endsWith(u8, out[0..n], "[...]\n"));
+    try std.testing.expect(std.mem.indexOfScalar(u8, out[0..n], '?') == null);
 }
 
 /// Whether debug messages are being written.

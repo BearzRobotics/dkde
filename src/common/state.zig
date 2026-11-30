@@ -50,6 +50,8 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
 
     const keyfile = glib.KeyFile.new();
     defer keyfile.free();
+    // The file holds other lists too: they are read first and written back.
+    _ = keyfile.loadFromFile(path, .{ .keep_comments = true }, null);
     keyfile.setStringList(group, key, @ptrCast(z.ptr), items.len);
     // Not saveToFile: GLib flushes the file to the disk (fsync) before it renames it, and on a slow
     // or busy disk that stalls the program for seconds, once for each of the several saves a window makes
@@ -64,4 +66,23 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
 pub fn freeList(allocator: std.mem.Allocator, list: *std.ArrayList([]u8)) void {
     for (list.items) |item| allocator.free(item);
     list.deinit(allocator);
+}
+
+test "saving one list keeps the others" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(std.testing.io, &buf)];
+    // An absolute name stands for itself.
+    const file = try std.fmt.allocPrint(a, "{s}/t.state", .{dir});
+    defer a.free(file);
+    var one = [_][]u8{@constCast("name")};
+    var two = [_][]u8{ @constCast("cpu"), @constCast("memory") };
+    try saveList(a, file, "processes", "columns", &two);
+    try saveList(a, file, "processes", "sort", &one);
+    try saveList(a, file, "startup", "off", &one);
+    var got = try loadList(a, file, "processes", "columns");
+    defer freeList(a, &got);
+    try std.testing.expectEqual(@as(usize, 2), got.items.len);
 }

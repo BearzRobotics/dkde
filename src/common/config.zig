@@ -65,6 +65,8 @@ pub const Config = struct {
     doc: toml.Document,
     /// The user's file exists but did not parse at the last reload.
     user_malformed: bool = false,
+    /// The user's file as it was when last loaded.
+    user_stamp: Stamp = .{},
     monitor: ?*Monitor = null,
     /// The watch callback's context and how to free it.
     watch_ctx: ?*anyopaque = null,
@@ -144,6 +146,8 @@ pub const Config = struct {
 
         const user_path = try self.userPath();
         defer self.allocator.free(user_path);
+        // Taken before the reading: a change during it is seen next time.
+        const stamp = Stamp.of(user_path);
         self.user_malformed = false;
         mergeFile(self.allocator, &fresh, user_path) catch |err| switch (err) {
             error.MalformedConfig => self.user_malformed = true,
@@ -153,8 +157,18 @@ pub const Config = struct {
 
         self.doc.deinit();
         self.doc = fresh;
+        self.user_stamp = stamp;
         // Staged changes are not on disk yet: keep them on top.
         if (self.staged) for (self.ops.items) |op| applyOp(&self.doc, op);
+    }
+
+    /// Reads the files again if the user's has changed since they were read. On
+    /// failure what is in memory stands, and the save itself reports what is wrong.
+    fn refresh(self: *Config) void {
+        const path = self.userPath() catch return;
+        defer self.allocator.free(path);
+        if (std.meta.eql(Stamp.of(path), self.user_stamp)) return;
+        self.reload() catch |e| log.debug("{s}: could not be read again: {s}", .{ self.name, @errorName(e) });
     }
 
     // ---- staged changes ---------------------------------------------------------------
@@ -412,7 +426,11 @@ pub const Config = struct {
     /// then reloads. The settings app and the file manager's bookmarks use
     /// this; running components pick the change up through their monitors.
     pub fn setString(self: *Config, group: [:0]const u8, key: [:0]const u8, value: [:0]const u8) !void {
-        // A value that is already in effect is not written.
+        // Text the file cannot hold is refused now, not when everything staged is saved.
+        if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidValue;
+        // A value already in effect is not written, going by the file as it is
+        // now: what is in memory may be old.
+        self.refresh();
         if (self.find(group, key)) |cur| switch (cur) {
             .string => |s| if (std.mem.eql(u8, s, value)) return,
             else => {},
@@ -429,6 +447,7 @@ pub const Config = struct {
     }
 
     pub fn setInt(self: *Config, group: [:0]const u8, key: [:0]const u8, value: i32) !void {
+        self.refresh();
         if (self.find(group, key)) |cur| switch (cur) {
             .integer => |i| if (i == value) return,
             else => {},
@@ -445,6 +464,7 @@ pub const Config = struct {
     }
 
     pub fn setBool(self: *Config, group: [:0]const u8, key: [:0]const u8, value: bool) !void {
+        self.refresh();
         if (self.find(group, key)) |cur| switch (cur) {
             .boolean => |b| if (b == value) return,
             else => {},
@@ -510,6 +530,16 @@ pub const Config = struct {
         try self.finishWrite(&user);
     }
 
+    /// Removes one key from the user's file, then reloads. Not for staged use.
+    pub fn removeKey(self: *Config, group: [:0]const u8, key: [:0]const u8) !void {
+        var user = try self.beginWrite();
+        defer user.end();
+        if (user.doc.root.entries.get(group)) |v| if (v == .table) {
+            _ = v.table.remove(key);
+        };
+        try self.finishWrite(&user);
+    }
+
     /// Removes a whole group from the user's file, then reloads.
     pub fn removeGroup(self: *Config, group: [:0]const u8) !void {
         if (self.staged) return self.queue(.{ .remove_group = try self.allocator.dupeSentinel(u8, group, 0) });
@@ -568,34 +598,25 @@ pub const Config = struct {
     }
 
     fn beginWrite(self: *Config) !UserFile {
-        if (self.user_malformed) {
-            log.warn("{s}: not saving; the file has a syntax error. Fix or remove it.", .{self.name});
-            return error.MalformedConfig;
-        }
         const path = try self.userPath();
         errdefer self.allocator.free(path);
         if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
 
         // One lock file per config, next to it. A failure to lock is logged
         // and the write goes ahead: losing the race is better than no save.
-        const lock_path = try std.fmt.allocPrintSentinel(self.allocator, "{s}.lock", .{path}, 0);
-        defer self.allocator.free(lock_path);
-        var lock_fd: c_int = -1;
-        if (comptime !is_windows) lock_fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o600));
-        if (comptime !is_windows) {
-            if (lock_fd >= 0 and flock(lock_fd, LOCK_EX) != 0) {
-                log.warn("cannot lock {s}", .{lock_path});
-                _ = close(lock_fd);
-                lock_fd = -1;
-            }
-        }
+        const lock_fd = try lockFile(self.allocator, path);
         errdefer if (comptime !is_windows) if (lock_fd >= 0) {
             _ = close(lock_fd);
         };
 
         // Read under the lock, so the latest saved state is what is modified.
+        // A file with a syntax error is never written over; one since repaired is
+        // read like any other.
         var doc = if (readDocument(self.allocator, path)) |maybe| (maybe orelse try toml.Document.init(self.allocator)) else |err| {
-            if (err == error.MalformedConfig) self.user_malformed = true;
+            if (err == error.MalformedConfig) {
+                log.warn("{s}: not saving; the file has a syntax error. Fix or remove it.", .{self.name});
+                self.user_malformed = true;
+            }
             return err;
         };
         errdefer doc.deinit();
@@ -631,6 +652,19 @@ pub const Config = struct {
             return error.SaveFailed;
         };
         try self.reload();
+    }
+};
+
+/// What tells two states of a file apart without reading it.
+const Stamp = struct {
+    there: bool = false,
+    inode: u64 = 0,
+    size: u64 = 0,
+    changed_ns: i96 = 0,
+
+    fn of(path: []const u8) Stamp {
+        const st = std.Io.Dir.cwd().statFile(fsio.io(), path, .{}) catch return .{};
+        return .{ .there = true, .inode = @intCast(st.inode), .size = st.size, .changed_ns = st.mtime.nanoseconds };
     }
 };
 
@@ -923,14 +957,35 @@ pub fn writeAllDefaults(allocator: std.mem.Allocator, name: []const u8, extra: [
     return mergeDefaults(allocator, system, user, extra);
 }
 
+/// Takes the lock that goes with the config file at `path`; -1 where there is
+/// none to take. Closing the descriptor lets it go.
+fn lockFile(allocator: std.mem.Allocator, path: []const u8) !c_int {
+    if (comptime is_windows) return -1;
+    const lock_path = try std.fmt.allocPrintSentinel(allocator, "{s}.lock", .{path}, 0);
+    defer allocator.free(lock_path);
+    const fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o600));
+    if (fd >= 0 and flock(fd, LOCK_EX) != 0) {
+        log.warn("cannot lock {s}", .{lock_path});
+        _ = close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]const u8, extra: []const u8) !Written {
     const contents = (fsio.readFile(allocator, system, 1 << 20) catch return error.NoSystemDefaults) orelse return error.NoSystemDefaults;
     defer allocator.free(contents);
     const wanted_text = try std.mem.concat(allocator, u8, &.{ contents, extra });
     defer allocator.free(wanted_text);
 
+    if (std.fs.path.dirname(user)) |dir| fsio.makePath(dir) catch {};
+    // The same lock a save takes, from the reading to the writing.
+    const lock_fd = try lockFile(allocator, user);
+    defer if (comptime !is_windows) if (lock_fd >= 0) {
+        _ = close(lock_fd);
+    };
+
     if (!fsio.exists(user)) {
-        if (std.fs.path.dirname(user)) |dir| fsio.makePath(dir) catch {};
         var link_buf_wanted_text: [std.fs.max_path_bytes]u8 = undefined;
         fsio.writeFileAtomic(fsio.linkTarget(user, &link_buf_wanted_text), wanted_text) catch return error.SaveFailed;
         return .created;
@@ -1336,4 +1391,36 @@ test "the shipped defaults parse" {
         defer doc.deinit();
         for (doc.root.entries.values()) |v| try std.testing.expect(v == .table);
     }
+}
+
+test "a save compares with the file as it is now, not as this program last saw it" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(std.testing.io, &buf)];
+    const path = try std.fmt.allocPrintSentinel(a, "{s}/x.toml", .{dir}, 0);
+    defer a.free(path);
+    var first: Config = .{ .allocator = a, .name = try a.dupe(u8, "x.toml"), .doc = try toml.Document.init(a), .user_path_override = path };
+    defer first.deinit();
+    var second: Config = .{ .allocator = a, .name = try a.dupe(u8, "x.toml"), .doc = try toml.Document.init(a), .user_path_override = path };
+    defer second.deinit();
+    try first.setInt("g", "n", 1);
+    try second.reload();
+    try first.setInt("g", "n", 2);
+    // `second` still believes n is 1, and is asked to make it 1.
+    try second.setInt("g", "n", 1);
+    try first.reload();
+    try std.testing.expectEqual(@as(i32, 1), first.getInt("g", "n", 0));
+
+    // A broken file is left alone; once repaired it is saved again, with no reload between.
+    try fsio.writeFileAtomic(path, "[g\n");
+    try std.testing.expectError(error.MalformedConfig, first.setInt("g", "n", 3));
+    try fsio.writeFileAtomic(path, "[g]\nn = 5\nkeep = true\n");
+    try first.setInt("g", "n", 6);
+    try first.removeKey("g", "n");
+    const text = (try fsio.readFile(a, path, 4096)).?;
+    defer a.free(text);
+    try std.testing.expectEqualStrings("[g]\nkeep = true\n", text);
+    try std.testing.expectError(error.InvalidValue, first.setString("g", "s", "bad \xff"));
 }

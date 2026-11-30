@@ -37,8 +37,11 @@ pub fn readFile(gpa: std.mem.Allocator, path: []const u8, limit: usize) !?[]u8 {
 /// Replaces `path` with `data` in one step: a temporary file is written and
 /// renamed over the target, so a reader sees the old or the new content, never
 /// half of it.
-pub fn writeFileAtomic(path: []const u8, data: []const u8) !void {
+pub fn writeFileAtomic(named: []const u8, data: []const u8) !void {
     const i = io();
+    // A link is written through: it stays a link, and what it leads to changes.
+    var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = linkTarget(named, &link_buf);
     // A file that is replaced keeps its permissions (an executable script
     // stays executable, a private file stays private): the new copy would
     // otherwise get the defaults.
@@ -255,4 +258,21 @@ test "a private file is its owner's alone, also when it was not" {
     try writePrivateFile(path, "secret");
     const st = try tmp.dir.statFile(io(), "f", .{});
     try std.testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(st.permissions.toMode() & 0o777)));
+}
+
+test "writing through a link changes what it leads to and keeps the link" {
+    if (!is_linux) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(io(), &buf)];
+    try tmp.dir.writeFile(io(), .{ .sub_path = "kept-elsewhere", .data = "old" });
+    try tmp.dir.symLink(io(), "kept-elsewhere", "in-place", .{});
+    const path = try std.fmt.allocPrint(a, "{s}/in-place", .{dir});
+    defer a.free(path);
+    try writeFileAtomic(path, "new");
+    var read_buf: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("new", try tmp.dir.readFile(io(), "kept-elsewhere", &read_buf));
+    try std.testing.expectEqual(std.Io.File.Kind.sym_link, (try tmp.dir.statFile(io(), "in-place", .{ .follow_symlinks = false })).kind);
 }

@@ -191,6 +191,12 @@ pub const CalendarApp = struct {
     key: [16]u8 = undefined,
     key_len: usize = 0,
     loading: bool = false,
+    /// The note shown has been typed in since it was saved.
+    note_dirty: bool = false,
+    /// Saving it failed and that has been said.
+    save_failed: bool = false,
+    /// A day was chosen while the note could not be saved.
+    leave_unsaved: bool = false,
     save_source: c_uint = 0,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*CalendarApp {
@@ -664,6 +670,8 @@ pub const CalendarApp = struct {
     }
 
     fn onSystem(menu: *gtk.DropDown, _: *gobject.ParamSpec, self: *CalendarApp) callconv(.c) void {
+        // What has been typed is saved before the day is shown again.
+        self.flush();
         const index = menu.getSelected();
         if (index > 9) return;
         self.sys = @fromBackingInt(@intCast(index));
@@ -687,6 +695,16 @@ pub const CalendarApp = struct {
     /// Selects a day, showing its month if it is not the one on screen.
     pub fn selectDate(self: *CalendarApp, date: Date) void {
         self.flush();
+        if (self.note_dirty) {
+            // It could not be saved. The first try to leave stays, so the text
+            // can be copied; the next one lets it go.
+            if (!self.leave_unsaved) {
+                self.leave_unsaved = true;
+                return;
+            }
+            self.note_dirty = false;
+        }
+        self.leave_unsaved = false;
         self.selected = date;
         const v = calsys.fromCivil(self.sys, date);
         self.year = v.year;
@@ -1089,6 +1107,8 @@ pub const CalendarApp = struct {
     }
 
     fn onToggleNative(button: *gtk.CheckButton, self: *CalendarApp) callconv(.c) void {
+        // What has been typed is saved before the day is shown again.
+        self.flush();
         self.native_on = button.getActive() != 0;
         self.cfg.setBool("view", "native-script", self.native_on) catch {};
         self.rebuildGrid();
@@ -1096,6 +1116,8 @@ pub const CalendarApp = struct {
     }
 
     fn onNativeFont(button: *gtk.FontButton, self: *CalendarApp) callconv(.c) void {
+        // What has been typed is saved before the day is shown again.
+        self.flush();
         const name = button.as(gtk.FontChooser).getFont() orelse return;
         defer glib.free(name);
         const desc = pango.FontDescription.fromString(name);
@@ -1110,6 +1132,8 @@ pub const CalendarApp = struct {
     }
 
     fn onNativeFontReset(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
+        // What has been typed is saved before the day is shown again.
+        self.flush();
         self.native_font_len = 0;
         self.cfg.setString("view", "native-font", "") catch {};
         self.rebuildGrid();
@@ -1159,6 +1183,8 @@ pub const CalendarApp = struct {
         var key_z: [17]u8 = undefined;
         @memcpy(key_z[0..key.len], key);
         key_z[key.len] = 0;
+        // Typing that is not saved yet is not replaced by what the file says.
+        if (self.note_dirty) return;
         const note = self.cfg.getString(self.allocator, "notes", @ptrCast(key_z[0..key.len :0]), "") catch return;
         defer self.allocator.free(note);
         self.loading = true;
@@ -1655,6 +1681,7 @@ pub const CalendarApp = struct {
 
     fn onEdited(_: *gtk.TextBuffer, self: *CalendarApp) callconv(.c) void {
         if (self.loading) return;
+        self.note_dirty = true;
         if (self.save_source == 0) self.save_source = glib.timeoutAdd(600, onSaveTimer, self);
     }
 
@@ -1671,7 +1698,9 @@ pub const CalendarApp = struct {
             _ = glib.Source.remove(self.save_source);
             self.save_source = 0;
         }
-        if (self.key_len == 0) return;
+        // Only what was typed is written: looking at a day changes nothing, and
+        // must not put what is shown over a newer note.
+        if (self.key_len == 0 or !self.note_dirty) return;
         const buffer = self.text.getBuffer();
         var start: gtk.TextIter = undefined;
         var end: gtk.TextIter = undefined;
@@ -1681,7 +1710,19 @@ pub const CalendarApp = struct {
         var key_z: [17]u8 = undefined;
         @memcpy(key_z[0..self.key_len], self.key[0..self.key_len]);
         key_z[self.key_len] = 0;
-        self.cfg.setString("notes", @ptrCast(key_z[0..self.key_len :0]), std.mem.span(text)) catch {};
+        const key = key_z[0..self.key_len :0];
+        const saving = if (std.mem.span(text).len == 0)
+            self.cfg.removeKey("notes", key)
+        else
+            self.cfg.setString("notes", key, std.mem.span(text));
+        saving catch |err| {
+            std.log.warn("a note could not be saved: {s}", .{@errorName(err)});
+            if (!self.save_failed) common.dialogs.showError(self.window.as(gtk.Window), common.tr("The note could not be saved"), common.tr("Check calendar.toml for errors and that its folder can be written to. To go to another day without saving, choose it twice."));
+            self.save_failed = true;
+            return;
+        };
+        self.save_failed = false;
+        self.note_dirty = false;
     }
 };
 
