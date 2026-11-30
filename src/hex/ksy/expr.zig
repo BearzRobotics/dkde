@@ -154,6 +154,16 @@ const Parser = struct {
     arena: Allocator,
     lex: Lexer,
     tok: Token,
+    /// How deep the parts that parse by calling themselves have gone.
+    depth: usize = 0,
+
+    const max_depth = 300;
+    const max_links = 1000;
+
+    fn deeper(self: *Parser) ParseError!void {
+        self.depth += 1;
+        if (self.depth > max_depth) return error.BadExpression;
+    }
 
     fn advance(self: *Parser) ParseError!void {
         self.tok = try self.lex.next();
@@ -185,6 +195,8 @@ const Parser = struct {
     }
 
     fn ternary(self: *Parser) ParseError!*const Expr {
+        try self.deeper();
+        defer self.depth -= 1;
         const cond = try self.binaryLevel(0);
         if (!self.isPunct("?")) return cond;
         try self.advance();
@@ -212,7 +224,9 @@ const Parser = struct {
         if (level == levels.len) return self.unary();
         const lv = levels[level];
         var left = try self.binaryLevel(level + 1);
-        while (true) {
+        var links: usize = 0;
+        while (true) : (links += 1) {
+            if (links > max_links) return error.BadExpression;
             var found: ?Op = null;
             if (lv.word) |w| {
                 if (self.isWord(w)) found = lv.ops[0];
@@ -228,6 +242,8 @@ const Parser = struct {
     }
 
     fn unary(self: *Parser) ParseError!*const Expr {
+        try self.deeper();
+        defer self.depth -= 1;
         if (self.isPunct("-")) {
             try self.advance();
             return self.make(.{ .neg = try self.unary() });
@@ -386,4 +402,16 @@ test "bad input is an error" {
     try std.testing.expectError(error.BadExpression, parse(arena.allocator(), "1 +"));
     try std.testing.expectError(error.BadExpression, parse(arena.allocator(), "a b"));
     try std.testing.expectError(error.BadExpression, parse(arena.allocator(), "'open"));
+}
+
+test "an expression nested past all use is refused, not followed" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]struct { piece: []const u8, end: []const u8 }{ .{ .piece = "(", .end = "1" }, .{ .piece = "-", .end = "1" }, .{ .piece = "1+", .end = "1" }, .{ .piece = "1?1:", .end = "1" } }) |case| {
+        var text: std.ArrayList(u8) = .empty;
+        for (0..100_000) |_| try text.appendSlice(a, case.piece);
+        try text.appendSlice(a, case.end);
+        try std.testing.expectError(error.BadExpression, parse(a, text.items));
+    }
 }

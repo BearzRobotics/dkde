@@ -86,6 +86,11 @@ const Interp = struct {
     nodes: usize = 0,
     steps: usize = 0,
     depth: usize = 0,
+    /// Type names being resolved and bases being read, each inside the other.
+    resolving: usize = 0,
+    inheriting: usize = 0,
+    /// Bytes of text the pattern has built.
+    text_bytes: usize = 0,
     message: ?[]const u8 = null,
     defs: std.StringHashMapUnmanaged(*const Def) = .empty,
     root: *Obj = undefined,
@@ -189,6 +194,10 @@ const Interp = struct {
     }
 
     fn resolveType(self: *Interp, ctx: *Ctx, te: *const TypeExpr) Error!TypeRef {
+        // "using A = A;" asks for itself for ever.
+        if (self.resolving >= max_depth) return self.fail(ctx.obj, "type names refer to one another too deeply", .{});
+        self.resolving += 1;
+        defer self.resolving -= 1;
         const path = te.path;
         if (path.len == 1) {
             if (ctx.tb) |tb| if (tb.get(path[0])) |b| switch (b) {
@@ -619,6 +628,10 @@ const Interp = struct {
     }
 
     fn execBody(self: *Interp, ctx: *Ctx, def: *const parse.StructDef, obj: *Obj) Error!void {
+        // So does "struct A : A".
+        if (self.inheriting >= max_depth) return self.fail(ctx.obj, "structures inherit from one another too deeply", .{});
+        self.inheriting += 1;
+        defer self.inheriting -= 1;
         if (def.parent) |pe| {
             var pcx = ctx.*;
             const pt = try self.resolveType(&pcx, pe);
@@ -878,7 +891,15 @@ const Interp = struct {
         var cx = ctx.*;
         const saved_index = ctx.index;
         var i: usize = 0;
+        // Elements of no size never run out of file.
+        var empty: usize = 0;
+        var last_cursor = self.cursor;
         while (i < count) : (i += 1) {
+            if (i > 0) {
+                empty = if (self.cursor == last_cursor) empty + 1 else 0;
+                if (empty > 10_000) return self.fail(obj, "an array of elements that take no room", .{});
+                last_cursor = self.cursor;
+            }
             if (cond) |c| {
                 cx.index = i;
                 if (!try self.truthy(&cx, try self.eval(&cx, c))) break;
@@ -1131,6 +1152,7 @@ const Interp = struct {
         if (op == .add and (l == .str or r == .str)) {
             const a = try self.toText(l);
             const b = try self.toText(r);
+            try self.chargeText(ctx, a.len +| b.len);
             return .{ .str = try std.mem.concat(self.arena, u8, &.{ a, b }) };
         }
         if (l == .float or r == .float) {
@@ -1513,6 +1535,16 @@ const Interp = struct {
     }
 
     /// `std::format` with `{}`, `{:x}`, `{:X}`, `{:08X}` and `{:d}`.
+    /// The longest one text may grow, and all of them together: "s = s + s"
+    /// doubles at every step, and the step limit alone does not stop it.
+    const max_text = 1 << 20;
+    const max_all_text = 64 << 20;
+
+    fn chargeText(self: *Interp, ctx: *Ctx, len: usize) Error!void {
+        self.text_bytes +|= len;
+        if (len > max_text or self.text_bytes > max_all_text) return self.fail(ctx.obj, "the pattern builds too much text", .{});
+    }
+
     fn format(self: *Interp, ctx: *Ctx, args: []const Val) Error![]const u8 {
         const fmt = try self.strArg(ctx, args, 0);
         var out: std.ArrayList(u8) = .empty;
@@ -1547,6 +1579,8 @@ const Interp = struct {
                 var digits = spec[ci + 1 ..];
                 if (digits.len > 0 and (digits[digits.len - 1] == 'x' or digits[digits.len - 1] == 'X' or digits[digits.len - 1] == 'd')) digits = digits[0 .. digits.len - 1];
                 width = std.fmt.parseInt(usize, std.mem.trimStart(u8, digits, "0"), 10) catch 0;
+                // A width in the millions is a way to fill memory, not a layout.
+                if (width > 4096) return self.fail(ctx.obj, "a format width of {d}", .{width});
             }
             switch (v) {
                 .int => |n| {
@@ -1685,7 +1719,10 @@ pub fn run(gpa: Allocator, pattern: *Pattern, data: []const u8) Allocator.Error!
 
 fn runText(gpa: Allocator, src: []const u8, data: []const u8) !struct { p: *Pattern, r: *Result } {
     var failure: ?LoadFailure = null;
-    const p = (try load(gpa, src, null, &failure)) orelse return error.TestSyntax;
+    const p = (try load(gpa, src, null, &failure)) orelse {
+        if (failure) |f| gpa.free(f.message);
+        return error.TestSyntax;
+    };
     errdefer p.deinit();
     return .{ .p = p, .r = try run(gpa, p, data) };
 }
@@ -1814,4 +1851,38 @@ test "patterns and data that once ended the program end in a message or a value"
         const r = try run(a, p, &ones);
         r.deinit();
     }
+}
+
+test "recursion and runaway text end with a message" {
+    const a = std.testing.allocator;
+    var many: std.ArrayList(u8) = .empty;
+    defer many.deinit(a);
+    for ([_][]const u8{
+        "using A = A; A x @ 0;",
+        "struct A : A { u8 v; }; A x @ 0;",
+        "fn f() { str s = \"aaaaaaaa\"; for (u32 i = 0, i < 64, i += 1) { s = s + s; } return 0; }; u8 x @ 0; u32 y = f();",
+        "u32 y = std::format(\"{:99999999999d}\", 1);",
+        "struct E {}; E items[100000000] @ 0;",
+    }) |src| {
+        const t = runText(a, src, "0123456789") catch |e| {
+            try std.testing.expectEqual(error.TestSyntax, e);
+            continue;
+        };
+        defer t.p.deinit();
+        defer t.r.deinit();
+        try std.testing.expect(t.r.message != null);
+    }
+    // Nesting the parser must refuse.
+    for ([_][]const u8{ "!", "{", "-" }) |piece| {
+        many.clearRetainingCapacity();
+        if (!std.mem.eql(u8, piece, "{")) try many.appendSlice(a, "u8 x = ");
+        for (0..400_000) |_| try many.appendSlice(a, piece);
+        try many.appendSlice(a, "1;");
+        try std.testing.expectError(error.TestSyntax, runText(a, many.items, "0"));
+    }
+    many.clearRetainingCapacity();
+    try many.appendSlice(a, "u8 x = ");
+    for (0..100_000) |_| try many.appendSlice(a, "1+");
+    try many.appendSlice(a, "1;");
+    try std.testing.expectError(error.TestSyntax, runText(a, many.items, "0"));
 }

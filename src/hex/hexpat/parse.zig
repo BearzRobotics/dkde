@@ -442,6 +442,8 @@ pub const Parser = struct {
     ns: []const u8 = "",
     failure: ?Failure = null,
     depth: u32 = 0,
+    /// Signs and statements nested in one another, which `depth` (brackets) does not count.
+    chain: u32 = 0,
     in_for: bool = false,
 
     fn cur(self: *const Parser) Tok {
@@ -575,11 +577,15 @@ pub const Parser = struct {
     fn binaryLevel(self: *Parser, level: usize) ParseError!*const Expr {
         if (level == levels.len) return self.unary();
         var left = try self.binaryLevel(level + 1);
+        var links: usize = 0;
         outer: while (true) {
             if (level == 7 and self.atShiftRight()) {
                 self.i += 2;
                 const right = try self.binaryLevel(level + 1);
                 left = try self.make(.{ .binary = .{ .op = .shr, .l = left, .r = right } });
+                links += 1;
+                // What walks the tree calls itself once for each.
+                if (links > 1000) return self.fail("an expression is too long", .{});
                 continue :outer;
             }
             for (levels[level]) |c| {
@@ -589,13 +595,24 @@ pub const Parser = struct {
                 self.i += 1;
                 const right = try self.binaryLevel(level + 1);
                 left = try self.make(.{ .binary = .{ .op = c.op, .l = left, .r = right } });
+                links += 1;
+                // What walks the tree calls itself once for each.
+                if (links > 1000) return self.fail("an expression is too long", .{});
                 continue :outer;
             }
             return left;
         }
     }
 
+    /// One more level of something that parses by calling itself.
+    fn deeper(self: *Parser) ParseError!void {
+        self.chain += 1;
+        if (self.chain > 400) return self.fail("this nests too deeply", .{});
+    }
+
     fn unary(self: *Parser) ParseError!*const Expr {
+        try self.deeper();
+        defer self.chain -= 1;
         if (self.acceptPunct("-")) return self.make(.{ .neg = try self.unary() });
         if (self.acceptPunct("+")) return self.make(.{ .plus = try self.unary() });
         if (self.acceptPunct("~")) return self.make(.{ .bit_not = try self.unary() });
@@ -904,6 +921,8 @@ pub const Parser = struct {
     }
 
     fn statement(self: *Parser) ParseError!Stmt {
+        try self.deeper();
+        defer self.chain -= 1;
         const t = self.cur();
         if (t.kind == .punct) {
             if (self.acceptPunct(";")) return .nop;

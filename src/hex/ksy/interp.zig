@@ -96,6 +96,8 @@ const Interp = struct {
     nodes: usize = 0,
     steps: usize = 0,
     depth: usize = 0,
+    /// The instances being worked out, so that two that need each other end.
+    working: std.ArrayList(struct { obj: *const Obj, id: []const u8 }) = .empty,
     message: ?[]const u8 = null,
     root_obj: ?*Obj = null,
     /// Element of the repeat-until / current repeat being evaluated.
@@ -438,6 +440,12 @@ const Interp = struct {
 
     fn instance(self: *Interp, obj: *Obj, inst: Attr) Error!Val {
         if (obj.fields.get(inst.id)) |v| return v;
+        for (self.working.items) |w| {
+            if (w.obj == obj and std.mem.eql(u8, w.id, inst.id)) return self.fail(obj, obj.io.abs(), "the instance {s} needs its own value", .{inst.id});
+        }
+        if (self.working.items.len >= 200) return self.fail(obj, obj.io.abs(), "instances need one another too deeply", .{});
+        try self.working.append(self.arena, .{ .obj = obj, .id = inst.id });
+        defer _ = self.working.pop();
         const holder = obj.node;
         if (inst.value) |ve| {
             const v = try self.eval(obj, ve);
@@ -1022,4 +1030,24 @@ test "bit fields, repeat-until, strz and conditions" {
     try std.testing.expectEqualStrings("\"ab\"", child(t.r.root, "name").?.text);
     try std.testing.expectEqual(@as(usize, 2), child(t.r.root, "nums").?.children.items.len);
     try std.testing.expectEqualStrings("9", child(t.r.root, "extra").?.text);
+}
+
+test "instances that need each other end with a message" {
+    const a = std.testing.allocator;
+    const t = try runText(a,
+        \\meta:
+        \\  id: t
+        \\seq:
+        \\  - id: a
+        \\    type: u1
+        \\    if: x == 1
+        \\instances:
+        \\  x:
+        \\    value: y
+        \\  y:
+        \\    value: x
+    , "AB");
+    defer t.f.deinit();
+    defer t.r.deinit();
+    try std.testing.expect(t.r.message != null);
 }

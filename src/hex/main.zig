@@ -654,12 +654,20 @@ const HexEditor = struct {
         };
         var got: usize = 0;
         if (stream.as(gio.InputStream).readAll(dest.ptr, dest.len, &got, null, &err) == 0) {
-            self.buffer.endLoad(got);
+            self.dropPartial();
             if (err) |e| {
                 defer e.free();
                 return self.fail(common.tr("Cannot open the file"), e);
             }
             return;
+        }
+        // A file that grew while it was read would be cut short, and saving
+        // would then cut the file.
+        var more: [1]u8 = undefined;
+        var extra: usize = 0;
+        if (stream.as(gio.InputStream).readAll(&more, 1, &extra, null, null) != 0 and extra > 0) {
+            self.dropPartial();
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open the file"), common.tr("The file grew while it was being read. Open it again when it has stopped changing."));
         }
         self.buffer.endLoad(got);
         const owned = self.allocator.dupeSentinel(u8, path_z, 0) catch return;
@@ -673,6 +681,22 @@ const HexEditor = struct {
         self.clearComparison();
     }
 
+    /// After a read that did not finish: what was got is not the file. It is
+    /// thrown away, and the tab forgets the name, so that no save can put a
+    /// part of a file where the whole one is.
+    fn dropPartial(self: *HexEditor) void {
+        _ = self.buffer.beginLoad(0) catch unreachable;
+        self.buffer.endLoad(0);
+        if (self.path) |old| self.allocator.free(old);
+        self.path = null;
+        self.view.cursor = 0;
+        self.view.adjustment.setValue(0);
+        self.clearStructure();
+        self.view.refresh();
+        self.clearComparison();
+        self.updateAll();
+    }
+
     fn fail(self: *HexEditor, message: [:0]const u8, e: *glib.Error) void {
         common.dialogs.showError(self.window.as(gtk.Window), message, std.mem.span(e.f_message orelse "unknown error"));
     }
@@ -684,18 +708,14 @@ const HexEditor = struct {
     }
 
     fn writeTo(self: *HexEditor, path: [:0]const u8) void {
-        var err: ?*glib.Error = null;
-        const bytes = self.buffer.slice();
-        // An empty file still needs a valid pointer for GLib.
-        const ptr: [*]const u8 = if (bytes.len > 0) bytes.ptr else "";
-        if (glib.fileSetContents(path, ptr, @intCast(bytes.len), &err) == 0) {
+        // The file a link leads to is the one written; the link stays, as do
+        // the file's mode, other names and attributes.
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        common.fsio.saveDocument(common.fsio.linkTarget(path, &link_buf), self.buffer.slice()) catch |err| {
             self.closing_after_save = false;
-            if (err) |e| {
-                defer e.free();
-                self.fail(common.tr("Cannot save the file"), e);
-            }
+            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot save the file"), @errorName(err));
             return;
-        }
+        };
         self.buffer.markSaved();
         self.updateAll();
         if (self.closing_after_save) {
