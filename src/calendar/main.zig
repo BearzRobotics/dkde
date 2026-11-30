@@ -20,6 +20,7 @@ const goto = @import("goto.zig");
 const calsys = @import("calsys.zig");
 const lunar = @import("lunar.zig");
 const rosstamp = @import("rosstamp.zig");
+const syncwork = @import("syncwork.zig");
 const native = @import("native.zig");
 const pango = @import("pango1");
 const rosquin = common.rosquin;
@@ -199,6 +200,12 @@ pub const CalendarApp = struct {
     leave_unsaved: bool = false,
     save_source: c_uint = 0,
     startup_sync: c_uint = 0,
+    /// An import or a sync running away from the window.
+    work: ?*syncwork.Work = null,
+    /// A sync asked for while one ran (the events changed again); with `show`.
+    sync_wanted: ?bool = null,
+    busy_bar: ?common.busybar.BusyBar = null,
+    busy_covers: ?*gtk.Widget = null,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*CalendarApp {
         const self = try allocator.create(CalendarApp);
@@ -512,7 +519,16 @@ pub const CalendarApp = struct {
         body.as(gtk.Widget).setMarginEnd(12);
         body.append(month_box.as(gtk.Widget));
         body.append(right.as(gtk.Widget));
-        window.setChild(body.as(gtk.Widget));
+        // No Cancel: stopping partway would leave half an import.
+        const busy = common.busybar.BusyBar.create(common.tr("Working on your calendar\u{2026}"));
+        busy.cancel.as(gtk.Widget).setVisible(0);
+        self.busy_bar = busy;
+        self.busy_covers = body.as(gtk.Widget);
+        const root = gtk.Box.new(.vertical, 0);
+        root.append(busy.widget());
+        body.as(gtk.Widget).setVexpand(1);
+        root.append(body.as(gtk.Widget));
+        window.setChild(root.as(gtk.Widget));
 
         _ = gtk.Window.signals.close_request.connect(self.window.as(gtk.Window), *CalendarApp, &onCloseRequest, self, .{});
         _ = gtk.Widget.signals.destroy.connect(self.window, *CalendarApp, &onDestroy, self, .{});
@@ -531,10 +547,6 @@ pub const CalendarApp = struct {
         const self: *CalendarApp = @ptrCast(@alignCast(data.?));
         self.startup_sync = 0;
         self.syncNow(false);
-        self.rebuildGrid();
-        self.showEvents();
-        self.showSyncStatus();
-        self.refreshSave();
         return 0;
     }
 
@@ -552,6 +564,13 @@ pub const CalendarApp = struct {
     fn onDestroy(_: *gtk.ApplicationWindow, self: *CalendarApp) callconv(.c) void {
         if (self.startup_sync != 0) _ = glib.Source.remove(self.startup_sync);
         self.startup_sync = 0;
+        // What is being written is finished, not cut off.
+        if (self.work) |work| {
+            work.job.abandoned = true;
+            work.job.finishNow();
+        }
+        self.busy_bar = null;
+        self.busy_covers = null;
         if (self.save_source != 0) {
             _ = glib.Source.remove(self.save_source);
             self.save_source = 0;
@@ -1483,14 +1502,7 @@ pub const CalendarApp = struct {
         const app = ctx.app;
         const p = std.mem.span(path);
         switch (ctx.mode) {
-            .load_file => {
-                const n = app.importFrom(p) catch {
-                    app.say("The file could not be read as a calendar.");
-                    return;
-                };
-                var b: [64]u8 = undefined;
-                app.say(bufZ(&b, "Imported {d} events.", .{n}) catch "Imported.");
-            },
+            .load_file => app.startWork(.import, p, true),
             .save_file => {
                 app.exportTo(p) catch {
                     app.say("The calendar could not be written.");
@@ -1502,8 +1514,8 @@ pub const CalendarApp = struct {
                 const z = app.allocator.dupeSentinel(u8, p, 0) catch return;
                 defer app.allocator.free(z);
                 app.cfg.setString("sync", "ics-file", z) catch {};
-                app.syncNow(true);
                 app.showSyncStatus();
+                app.syncNow(true);
             },
         }
     }
@@ -1641,34 +1653,6 @@ pub const CalendarApp = struct {
         }
     }
 
-    /// Merges the events of an iCalendar file in. An event with a UID already
-    /// here replaces that event; the rest are added. Returns how many were read.
-    fn importFrom(self: *CalendarApp, path: []const u8) !usize {
-        const z = try self.allocator.dupeSentinel(u8, path, 0);
-        defer self.allocator.free(z);
-        var contents: [*]u8 = undefined;
-        var len: usize = 0;
-        var err: ?*glib.Error = null;
-        if (glib.fileGetContents(z, &contents, &len, &err) == 0) {
-            if (err) |e| e.free();
-            return error.ReadFailed;
-        }
-        defer glib.free(contents);
-        var parsed = try common.ics.parse(self.allocator, contents[0..len], utcToLocal);
-        defer parsed.deinit();
-        const a = parsed.arena.allocator();
-        for (parsed.events) |*ev| {
-            if (ev.uid.len > 0) continue;
-            var gen: [96]u8 = undefined;
-            var db: [16]u8 = undefined;
-            ev.uid = try a.dupe(u8, std.fmt.bufPrint(&gen, "{s}-{s}-{d}", .{ ev.title, events.formatDate(&db, ev.date), ev.start }) catch "x");
-        }
-        try common.ics.assignIds(a, parsed.events);
-        try events.saveMany(self.allocator, &self.cfg, parsed.events);
-        self.reloadEvents();
-        return parsed.events.len;
-    }
-
     fn reloadEvents(self: *CalendarApp) void {
         const fresh = feeds.loadAll(self.allocator, &self.cfg, self.accounts.items, utcToLocal) catch return;
         self.list.deinit();
@@ -1680,26 +1664,66 @@ pub const CalendarApp = struct {
     fn syncNow(self: *CalendarApp, show: bool) void {
         const path = self.syncPath() orelse return;
         defer self.allocator.free(path);
-        const now = glib.DateTime.newNowUtc() orelse return;
-        defer now.unref();
-        const stamp = now.format("%Y%m%dT%H%M%SZ") orelse return;
-        defer glib.free(stamp);
-        const outcome = common.calsync.run(self.allocator, &self.cfg, path, utcToLocal, std.mem.span(stamp));
-        self.reloadEvents();
-        if (outcome) |done| {
-            if (done.removed > 0) std.log.info("sync removed {d} events deleted from the file; a copy is next to calendar.toml", .{done.removed});
-            if (show) {
-                var b: [96]u8 = undefined;
-                self.say(bufZ(&b, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.");
-            }
-        } else |err| {
-            // Said even when not asked for: the file is now out of date.
-            std.log.warn("calendar sync with {s} stopped: {s}", .{ path, @errorName(err) });
-            self.say(common.calsync.describe(err));
+        self.startWork(.sync, path, show);
+    }
+
+    /// How long the window waits for an import or a sync before it says it is working.
+    const quick_ms = 200;
+
+    fn startWork(self: *CalendarApp, kind: syncwork.Kind, path: []const u8, show: bool) void {
+        if (self.work != null) {
+            // One sync more when this one ends takes in everything since.
+            if (kind == .sync) {
+                self.sync_wanted = (self.sync_wanted orelse false) or show;
+            } else self.say("Still working. Try the import again in a moment.");
+            return;
         }
-        if (show) {
-            self.rebuildGrid();
-            self.showEvents();
+        // What was typed must be in the file that is read.
+        self.flush();
+        const work = syncwork.Work.create(self, onWorkDone, kind, path, show, utcToLocal) catch return;
+        self.work = work;
+        if (work.job.start(quick_ms) == .running) {
+            work.quick = false;
+            self.showBusy(true);
+        }
+    }
+
+    fn showBusy(self: *CalendarApp, on: bool) void {
+        if (self.busy_bar) |bar| bar.show(on);
+        // Nothing is edited while the file is being rewritten.
+        if (self.busy_covers) |w| w.setSensitive(@intFromBool(!on));
+    }
+
+    fn onWorkDone(job: *common.background.Job) void {
+        const work: *syncwork.Work = @fieldParentPtr("job", job);
+        defer work.destroy();
+        const self: *CalendarApp = @ptrCast(@alignCast(work.owner));
+        self.work = null;
+        // The window is closing.
+        if (job.abandoned) return;
+        if (!work.quick) self.showBusy(false);
+        self.cfg.reload() catch |err| std.log.warn("calendar.toml could not be read again: {s}", .{@errorName(err)});
+        self.reloadEvents();
+        var b: [96]u8 = undefined;
+        switch (work.kind) {
+            .import => if (work.imported) |count| {
+                self.say(bufZ(&b, "Imported {d} events.", .{count}) catch "Imported.");
+            } else |_| self.say("The file could not be read as a calendar."),
+            .sync => if (work.synced) |done| {
+                if (done.removed > 0) std.log.info("sync removed {d} events deleted from the file; a copy is next to calendar.toml", .{done.removed});
+                if (work.show) self.say(bufZ(&b, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.") else self.showSyncStatus();
+            } else |err| {
+                // Said even when not asked for: the file is now out of date.
+                std.log.warn("calendar sync with {s} stopped: {s}", .{ work.path, @errorName(err) });
+                self.say(common.calsync.describe(err));
+            },
+        }
+        self.rebuildGrid();
+        self.showEvents();
+        self.refreshSave();
+        if (self.sync_wanted) |show| {
+            self.sync_wanted = null;
+            self.syncNow(show);
         }
     }
 
@@ -1793,6 +1817,7 @@ test {
     _ = @import("native.zig");
     _ = @import("goto.zig");
     _ = @import("rosstamp.zig");
+    _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");
     _ = @import("fasting.zig");
 }
