@@ -18,6 +18,7 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - Calculator: Enter works the entry out away from the window. One that takes a while shows "Working…" with Cancel (or Esc); before, the window froze, for 14 seconds and more with some equations. Show Work is written only for answers that come quickly. Reverse-notation keys, still worked out in the window, now stop after 1 second.
 - Hex editor: patterns, including the ones tried to recognise a file, run away from the window on a copy of the bytes, with Cancel. Editing goes on meanwhile.
 - Calendar: imports and syncs run away from the window, which shows that it is working and waits to be edited. Closing it lets the write finish.
+- Help: the list of manual pages and each page are read away from the window.
 
 **Calculator temperatures now follow qalc**
 - On one scale the numbers are worked as they stand, as before: `10 °C + 5 °C` is 15 °C.
@@ -44,9 +45,7 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - Tests: `tests/all.sh` runs every check; several tests that could not fail now can.
 
 **Fixed only in part**
-- Long calculations, large calendar imports and hex patterns still run on the window's own thread.
 - "km2", "sq m" and "L/100km" work in the calculator's Unit pane but not in an entry.
-- The Help viewer still reads its index and draws pages on the window's thread.
 - The partition self-test's new checks have not been run (they need root).
 
 ## 0.3.8 (2026-11-29)

@@ -17,6 +17,7 @@ const common = @import("common");
 
 const index = @import("index.zig");
 const render = @import("render.zig");
+const work = @import("work.zig");
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
@@ -43,6 +44,9 @@ const Help = struct {
     tag_table: *gtk.TextTagTable,
     /// One per notebook page, in page order (tabs are not reorderable).
     pages: std.ArrayList(Page) = .empty,
+    /// The page list being read, and every page still loading.
+    index_job: ?*work.IndexJob = null,
+    page_jobs: std.ArrayList(*work.PageJob) = .empty,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*Help {
         const self = try allocator.create(Help);
@@ -114,13 +118,12 @@ const Help = struct {
         window.setChild(paned.as(gtk.Widget));
 
         help_instance = self;
-        self.loadIndex();
         _ = gtk.ListView.signals.activate.connect(self.list, *Help, &onListActivate, self, .{});
         _ = gobject.Object.signals.notify.connect(self.browse, *Help, &onBrowse, self, .{ .detail = "selected" });
         _ = gtk.SearchEntry.signals.search_changed.connect(self.search, *Help, &onSearch, self, .{});
         _ = gtk.SearchEntry.signals.activate.connect(self.search, *Help, &onActivate, self, .{});
 
-        self.openOperands();
+        self.loadIndex();
         return self;
     }
 
@@ -130,6 +133,8 @@ const Help = struct {
     }
 
     const Page = struct {
+        /// The page being loaded into this tab, when one still is.
+        loading: ?*work.PageJob = null,
         scroller: *gtk.ScrolledWindow,
         view: *gtk.TextView,
         label: *gtk.Label,
@@ -207,6 +212,7 @@ const Help = struct {
         }
         for (self.pages.items, 0..) |pg, i| {
             if (pg.scroller != scroller) continue;
+            self.forgetLoading(pg.view);
             const gone = self.pages.orderedRemove(i);
             self.tabs.removePage(@intCast(i));
             // This runs from the close button's own handler; nothing touches the data afterwards.
@@ -222,6 +228,18 @@ const Help = struct {
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Help) callconv(.c) void {
         if (help_instance == self) help_instance = null;
+        // Jobs borrow the page list: they are waited for before it goes. The
+        // widgets are gone, so nothing is shown.
+        if (self.index_job) |job| {
+            job.job.abandoned = true;
+            job.job.finishNow();
+        }
+        while (self.page_jobs.items.len > 0) {
+            const job = self.page_jobs.items[0];
+            job.job.abandoned = true;
+            job.job.finishNow();
+        }
+        self.page_jobs.deinit(self.allocator);
         for (self.pages.items) |pg| self.allocator.destroy(pg.close);
         self.pages.deinit(self.allocator);
         self.arena.deinit();
@@ -448,13 +466,34 @@ const Help = struct {
         self.show(self.entries[i].path);
     }
 
+    /// How long the window waits before it shows that something is loading.
+    const quick_ms = 150;
+
     fn loadIndex(self: *Help) void {
-        const a = self.arena.allocator();
-        const manpath: ?[]const u8 = if (glib.getenv("MANPATH")) |m| std.mem.span(m) else null;
-        const help_dir: ?[]const u8 = helpDir(a);
-        self.dirs = dkman.paths.searchDirs(a, manpath, &dkman.paths.default_dirs) catch &.{};
-        self.entries = index.all(a, common.fsio.io(), help_dir, manpath) catch &.{};
-        self.showGroups();
+        const job = work.IndexJob.create(self, onIndexRead) catch return;
+        const a = job.arena.allocator();
+        // Copied: the thread must not read the environment while it may change.
+        if (glib.getenv("MANPATH")) |m| job.manpath = a.dupe(u8, std.mem.span(m)) catch null;
+        job.help_dir = helpDir(a);
+        self.index_job = job;
+        if (job.job.start(quick_ms) == .running) self.message("Reading the list of pages\u{2026}");
+    }
+
+    fn onIndexRead(base: *common.background.Job) void {
+        const job: *work.IndexJob = @fieldParentPtr("job", base);
+        defer job.destroy();
+        const self: *Help = @ptrCast(@alignCast(job.owner));
+        self.index_job = null;
+        if (base.abandoned) return;
+        self.arena.deinit();
+        self.arena = job.arena;
+        job.taken = true;
+        self.dirs = job.dirs;
+        self.entries = job.entries;
+        self.message("");
+        // Something may have been typed to search for while the list was read.
+        if (std.mem.trim(u8, std.mem.span(self.search.as(gtk.Editable).getText()), " ").len > 0) onSearch(self.search, self) else self.showGroups();
+        self.openOperands();
     }
 
     fn selectRow(self: *Help, i: usize) void {
@@ -502,20 +541,62 @@ const Help = struct {
     }
 
     fn message(self: *Help, text: [:0]const u8) void {
-        self.currentView().getBuffer().setText(text, @intCast(text.len));
+        const view = self.currentView();
+        self.forgetLoading(view);
+        view.getBuffer().setText(text, @intCast(text.len));
+    }
+
+    fn pageOf(self: *Help, view: *gtk.TextView) ?*Page {
+        for (self.pages.items) |*page| if (page.view == view) return page;
+        return null;
+    }
+
+    /// Whatever the tab was waiting for is no longer wanted in it.
+    fn forgetLoading(self: *Help, view: *gtk.TextView) void {
+        const page = self.pageOf(view) orelse return;
+        if (page.loading) |job| job.job.abandoned = true;
+        page.loading = null;
     }
 
     fn show(self: *Help, path: []const u8) void {
-        const rendered = index.load(self.allocator, common.fsio.io(), path, self.dirs) catch |err| {
-            std.log.warn("cannot show {s}: {s}", .{ path, @errorName(err) });
-            var buf: [256:0]u8 = undefined;
-            const text = std.fmt.bufPrintSentinel(&buf, "Cannot show {s}: {s}", .{ path, @errorName(err) }, 0) catch "Cannot show this page.";
-            self.message(text);
-            return;
-        };
-        defer rendered.deinit(self.allocator);
         const view = self.currentView();
+        self.forgetLoading(view);
+        const job = work.PageJob.create(self, view, onPageLoaded, path, self.dirs) catch return;
+        self.page_jobs.append(self.allocator, job) catch return job.destroy();
+        _ = view.as(gobject.Object).ref();
+        if (self.pageOf(view)) |page| page.loading = job;
+        if (job.job.start(quick_ms) == .running) {
+            job.quick = false;
+            view.getBuffer().setText("Loading\u{2026}", -1);
+        }
+    }
+
+    fn onPageLoaded(base: *common.background.Job) void {
+        const job: *work.PageJob = @fieldParentPtr("job", base);
+        defer job.destroy();
+        const self: *Help = @ptrCast(@alignCast(job.owner));
+        const view: *gtk.TextView = @ptrCast(@alignCast(job.view));
+        defer view.as(gobject.Object).unref();
+        for (self.page_jobs.items, 0..) |other, i| if (other == job) {
+            _ = self.page_jobs.swapRemove(i);
+            break;
+        };
+        if (base.abandoned) return;
+        // The tab may have closed, or asked for another page since.
+        const page = self.pageOf(view) orelse return;
+        if (page.loading != job) return;
+        page.loading = null;
+        self.showLoaded(view, job);
+    }
+
+    fn showLoaded(self: *Help, view: *gtk.TextView, job: *work.PageJob) void {
         const buffer = view.getBuffer();
+        const rendered = job.result catch |err| {
+            std.log.warn("cannot show {s}: {s}", .{ job.path, @errorName(err) });
+            var buf: [256:0]u8 = undefined;
+            const text = std.fmt.bufPrintSentinel(&buf, "Cannot show {s}: {s}", .{ job.path, @errorName(err) }, 0) catch "Cannot show this page.";
+            return buffer.setText(text, @intCast(text.len));
+        };
         const text = displayable(self.allocator, rendered.text) catch return;
         defer self.allocator.free(text);
         buffer.setText(text, @intCast(text.len));
@@ -643,6 +724,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("work.zig");
     _ = @import("render.zig");
     _ = @import("index.zig");
 }
