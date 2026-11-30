@@ -34,7 +34,8 @@ zig build test          # unit tests
 tests/all.sh            # every check: tests, scripts, config defaults, dkde-xcomp,
                         # a fresh install and the lesson answers
 tests/test-reach.py     # no file's tests are left out (add a new one to its program's `test {}` list)
-tests/session-scripts.sh # the session scripts: runtime folders, and no bare labwc on the login screen
+tests/session-scripts.sh # the session scripts: runtime folders, kept logs, no bare labwc on the login screen
+tests/greeter.py        # the whole login screen against a stand-in greetd, in a sandbox (bwrap, wtype)
 zig build -Dapp=term    # one program (or -Dapp=term,edit; each has src/<name>/build.zig)
 zig fmt src build.zig   # formatting is mandatory
 ```

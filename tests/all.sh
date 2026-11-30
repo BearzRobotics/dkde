@@ -37,6 +37,17 @@ check "every test file is run" python3 -I tests/test-reach.py
 check "session scripts" sh tests/session-scripts.sh
 check "config defaults" python3 -I scripts/check-config-defaults.py
 
+# The login screen against a stand-in greetd; 77 says it cannot be run here.
+echo "== login screen"
+python3 -I tests/greeter.py
+case $? in
+    0) ;;
+    77) skipped="$skipped
+  login screen: see the reason above" ;;
+    *) failed="$failed
+  login screen" ;;
+esac
+
 # dkde-xcomp is a build of its own, which "zig build" here does not compile.
 xcb=${XCB_PREFIX:-}
 if [ -n "$xcb" ] || pkg-config --exists xcb-composite xcb-damage xcb-xfixes 2>/dev/null; then
