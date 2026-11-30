@@ -288,14 +288,19 @@ test "commands use the layout at that point" {
     // On an image, table and partition changes need no root.
     var img = sampleDisk();
     img.image = true;
-    img.path = "/tmp/dkde-ops-test.img";
-    _ = std.c.fclose(std.c.fopen("/tmp/dkde-ops-test.img", "w").?);
-    defer _ = std.c.unlink("/tmp/dkde-ops-test.img");
+    // A file of this test's own: not one name in /tmp that another run, or
+    // another person, may be using.
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "disk.img", .data = "" });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const mine = try std.fmt.allocPrint(a, "{s}/disk.img", .{dir_buf[0..try tmp.dir.realPath(std.testing.io, &dir_buf)]});
+    img.path = mine;
     try std.testing.expect(!(try commands(a, img, make)).?.root);
     // One the user cannot write (here: missing) goes through administrator rights.
     img.path = "/nonexistent/a.img";
     try std.testing.expect((try commands(a, img, make)).?.root);
-    img.path = "/tmp/dkde-ops-test.img";
+    img.path = mine;
     try std.testing.expect((try commands(a, img, fmt)).?.root);
     // Shrinking works out the direction from the partition as it is.
     const shrink = (try commands(a, d0, .{ .resize = .{ .number = 1, .new_end_mib = 50 } })).?;

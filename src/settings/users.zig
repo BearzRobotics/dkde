@@ -258,6 +258,8 @@ const stand_ins =
     \\useradd() { if [ "$1" = -D ]; then echo "HOME=$FAKE_BASE"; return 0; fi; printf 'useradd[%s]' "$@"; echo; return "${FAIL_ADD:-0}"; }
     \\chpasswd() { IFS= read -r line; printf 'chpasswd[%s]\n' "$line"; if [ -n "$FAIL_PASSWORD" ]; then echo refused >&2; return 1; fi; }
     \\userdel() { printf 'userdel[%s]' "$@"; echo; return "${FAIL_DEL:-0}"; }
+    \\usermod() { printf 'usermod[%s]' "$@"; echo; return "${FAIL_MOD:-0}"; }
+    \\gpasswd() { printf 'gpasswd[%s]' "$@" >&2; echo >&2; return "${FAIL_GPASSWD:-0}"; }
     \\
 ;
 
@@ -350,4 +352,22 @@ test "password rules" {
     try testing.expect(!isValidPassword(""));
     try testing.expect(!isValidPassword("a\nb"));
     try testing.expect(!isValidPassword("a\rb"));
+}
+
+test "joining a group adds to a person's groups and never replaces them" {
+    const ran = try runScript(groups_script, "", "", &.{ "alice", "audio video", "games" });
+    defer ran.deinit();
+    try testing.expectEqual(@as(u8, 0), ran.result.term.exited);
+    // -aG, one group at a time: -G alone would take away every other group.
+    try testing.expectEqualStrings("usermod[-aG]usermod[audio]usermod[--]usermod[alice]\nusermod[-aG]usermod[video]usermod[--]usermod[alice]\n", ran.result.stdout);
+    // Leaving a group goes through gpasswd -d (its output is not wanted).
+    try testing.expectEqualStrings("gpasswd[-d]gpasswd[alice]gpasswd[games]\n", ran.result.stderr);
+}
+
+test "the group script stops at the first failure" {
+    const ran = try runScript(groups_script, "FAIL_MOD=6", "", &.{ "alice", "audio video", "games" });
+    defer ran.deinit();
+    try testing.expectEqual(@as(u8, 6), ran.result.term.exited);
+    try testing.expectEqualStrings("usermod[-aG]usermod[audio]usermod[--]usermod[alice]\n", ran.result.stdout);
+    try testing.expectEqualStrings("", ran.result.stderr);
 }

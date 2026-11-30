@@ -326,7 +326,8 @@ test "AppArmor rules from refusals" {
     const spaced = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=\"/home/me/My Docs/a.txt\" comm=\"c\" requested_mask=\"r\"", &buf, &tb).?;
     try std.testing.expectEqualStrings("\"/home/me/My Docs/a.txt\" r,", (try appArmorRule(a, spaced)).?);
     const evil = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=\"/x\\\" } /etc/** rw,\" comm=\"c\" requested_mask=\"r\"", &buf, &tb);
-    if (evil) |d| try std.testing.expectError(error.BadPath, appArmorRule(a, d));
+    // The line must be read, or nothing is checked.
+    try std.testing.expectError(error.BadPath, appArmorRule(a, evil.?));
     try std.testing.expectEqualStrings("usr.bin.evince", try profileFile(a, "/usr/bin/evince"));
     try std.testing.expectEqualStrings("firefox", try profileFile(a, "firefox"));
     try std.testing.expectError(error.BadName, profileFile(a, "/usr/bin/a b"));

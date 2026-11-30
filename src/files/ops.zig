@@ -790,9 +790,10 @@ fn runJobStatus(mode: Mode, sources: []const *gio.File, dest: *gio.File) !Status
     return run.final.?;
 }
 
-fn runJob(mode: Mode, sources: []const *gio.File, dest: *gio.File) !bool {
+/// Runs a job to its end, and fails if it was cancelled. What it did is for
+/// the caller to check in the files; failures of single items do not cancel.
+fn runJob(mode: Mode, sources: []const *gio.File, dest: *gio.File) !void {
     _ = try runJobStatus(mode, sources, dest);
-    return false;
 }
 
 fn writeFile(dir: []const u8, name: []const u8, content: []const u8) !void {
@@ -1055,7 +1056,7 @@ test "copying a directory tree copies every file and keeps the source" {
     const dest = gio.File.newForPath(dest_path);
     defer dest.as(gobject.Object).unref();
 
-    try std.testing.expect(!try runJob(.copy, &.{src}, dest));
+    try runJob(.copy, &.{src}, dest);
 
     const copied = try readFile(dest_path, "src/inner/b.txt");
     defer std.testing.allocator.free(copied);
@@ -1083,7 +1084,7 @@ test "moving a directory removes the source" {
     const dest = gio.File.newForPath(dest_path);
     defer dest.as(gobject.Object).unref();
 
-    try std.testing.expect(!try runJob(.move, &.{src}, dest));
+    try runJob(.move, &.{src}, dest);
 
     const moved = try readFile(dest_path, "src/a.txt");
     defer std.testing.allocator.free(moved);
@@ -1110,7 +1111,7 @@ test "copying into the folder the items are in makes copies instead of asking" {
     defer sub.as(gobject.Object).unref();
 
     // No parent window: a conflict question here would never be answered.
-    try std.testing.expect(!try runJob(.copy, &.{ file, sub }, dir));
+    try runJob(.copy, &.{ file, sub }, dir);
 
     const copy = try readFile(base, "a (copy 1).txt");
     defer std.testing.allocator.free(copy);

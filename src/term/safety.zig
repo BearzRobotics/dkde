@@ -70,3 +70,41 @@ test "paths are quoted for the shell" {
     try shellQuote(gpa, &out, "/home/u/it's a file");
     try std.testing.expectEqualStrings("/home/u/plain.txt '/home/u/it'\\''s a file'", out.items);
 }
+
+test "every way a paste can run or act is noticed" {
+    const risky = [_][]const u8{
+        // A bare carriage return is Enter to a terminal.
+        "ls\r",       "ls\r\n",       "a\rb",              "true;sudo x\n",
+        "a && sudo b\n", "x|sudo tee y\n", "\tsudo ls\n",      "one\ntwo",
+    };
+    for (risky) |text| {
+        errdefer std.debug.print("{any}\n", .{text});
+        try std.testing.expect(risk(text, false) != null);
+    }
+    // Control characters act whatever the program asked for.
+    for ([_][]const u8{ "a\x7fb", "a\x03", "a\x04", "\x1b[31m", "a\x00b" }) |text| try std.testing.expect(risk(text, true) != null);
+    // A tab is ordinary.
+    try std.testing.expect(risk("a\tb", false) == null);
+    try std.testing.expect(std.mem.indexOf(u8, risk("true;sudo x\n", false).?, "sudo") != null);
+}
+
+test "what is quoted comes back from the shell as it was" {
+    const gpa = std.testing.allocator;
+    const specials = ";&|<>()$`\\\"' \t\n*?[]#~!{}^";
+    var texts: std.ArrayList([]const u8) = .empty;
+    defer texts.deinit(gpa);
+    // Each on its own, with nothing else that would force the quotes.
+    for (0..specials.len) |i| try texts.append(gpa, specials[i .. i + 1]);
+    try texts.appendSlice(gpa, &.{ "", "a;rm -rf x", "$(id)", "it's", "--help", "~root", "a\nb", "café" });
+    for (texts.items) |text| {
+        errdefer std.debug.print("{any}\n", .{text});
+        var command: std.ArrayList(u8) = .empty;
+        defer command.deinit(gpa);
+        try command.appendSlice(gpa, "printf %s ");
+        try shellQuote(gpa, &command, text);
+        const result = try std.process.run(gpa, std.testing.io, .{ .argv = &.{ "/bin/sh", "-c", command.items } });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try std.testing.expectEqualStrings(text, result.stdout);
+    }
+}

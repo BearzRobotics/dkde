@@ -480,7 +480,7 @@ test "a folder lists its files, then follows files being added and removed" {
     // And 100 of the first ones go.
     i = 0;
     while (i < 100) : (i += 1) {
-        var buf: [64]u8 = undefined;
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
         const path = try std.fmt.bufPrintSentinel(&buf, "{s}/start_{d}", .{ base, i }, 0);
         _ = std.c.unlink(path);
     }

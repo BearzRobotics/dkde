@@ -36,13 +36,17 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
         return .{ .width = out.width, .height = out.height, .rgba = out.rgba };
     }
     if (!trusted(bytes)) return error.Unsupported;
-    var img = zigimg.Image.fromMemory(allocator, bytes) catch |e| return switch (e) {
+    // Its memory comes from a pool of its own, thrown away whole: on some
+    // damaged files (a PNG cut short) zigimg does not free what it took.
+    var pool: std.heap.ArenaAllocator = .init(allocator);
+    defer pool.deinit();
+    const scratch = pool.allocator();
+    var img = zigimg.Image.fromMemory(scratch, bytes) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.Unsupported,
     };
-    defer img.deinit(allocator);
     if (img.width * img.height > max_pixels) return error.TooBig;
-    img.convert(allocator, .rgba32) catch return error.Unsupported;
+    img.convert(scratch, .rgba32) catch return error.Unsupported;
     const px = img.pixels.rgba32;
     const out = try allocator.alloc(u8, px.len * 4);
     for (px, 0..) |p, i| {
@@ -174,17 +178,85 @@ test "a PPM decodes to RGBA" {
     try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255 }, d.rgba);
 }
 
-test "a baseline JPEG decodes" {
+/// A 2x2 picture in each format: red, green; blue, white. Made with Pillow.
+const small_pictures = [_]struct { name: []const u8, base64: []const u8 }{
+    .{ .name = "PNG", .base64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DA8J+BkYHh////DAAe9gT9Ce00PgAAAABJRU5ErkJggg==" },
+    .{ .name = "GIF", .base64 = "R0lGODdhAgACAIEAAP///wD/AP8AAAAA/ywAAAAAAgACAAAIBwAFBBgAICAAOw==" },
+    .{ .name = "QOI", .base64 = "cW9pZgAAAAIAAAACAwFadm1WAAAAAAAAAAE=" },
+};
+
+fn fromBase64(a: std.mem.Allocator, text: []const u8) ![]u8 {
+    const out = try a.alloc(u8, try std.base64.standard.Decoder.calcSizeForSlice(text));
+    errdefer a.free(out);
+    try std.base64.standard.Decoder.decode(out, text);
+    return out;
+}
+
+test "each format dkde-view opens decodes to the right pixels" {
     const a = std.testing.allocator;
-    var jpeg: [134]u8 = undefined;
-    try std.base64.standard.Decoder.decode(&jpeg, "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=");
-    const d = decode(a, &jpeg) catch |e| {
-        // A 1x1 JPEG with an unusual table layout: accept a refusal but never a crash.
-        try std.testing.expectEqual(error.Unsupported, e);
-        return;
+    for (small_pictures) |picture| {
+        errdefer std.debug.print("{s}\n", .{picture.name});
+        const file = try fromBase64(a, picture.base64);
+        defer a.free(file);
+        const d = try decode(a, file);
+        defer d.deinit(a);
+        try std.testing.expectEqual(@as(usize, 2), d.width);
+        try std.testing.expectEqual(@as(usize, 2), d.height);
+        try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255 }, d.rgba);
+    }
+}
+
+test "the common kind of BMP is left to gdk-pixbuf" {
+    // zigimg reads only the newer BMP headers; this is the original 40-byte one,
+    // which Pillow and most programs write. The viewer's loader goes on to
+    // gdk-pixbuf when this says Unsupported. When a later zigimg reads it, this
+    // test says so, and it belongs in the list above.
+    const a = std.testing.allocator;
+    const file = try fromBase64(a, "Qk1GAAAAAAAAADYAAAAoAAAAAgAAAAIAAAABABgAAAAAABAAAADEDgAAxA4AAAAAAAAAAAAA/wAA////AAAAAP8A/wAAAA==");
+    defer a.free(file);
+    try std.testing.expectError(error.Unsupported, decode(a, file));
+}
+
+test "TIFF is never given to zigimg" {
+    // Some damaged ones end the program inside it; gdk-pixbuf reads TIFF.
+    const a = std.testing.allocator;
+    const file = try fromBase64(a, "SUkqAAgAAAAKAAABBAABAAAAAgAAAAEBBAABAAAAAgAAAAIBAwADAAAAhgAAAAMBAwABAAAAAQAAAAYBAwABAAAAAgAAABEBBAABAAAAjAAAABUBAwABAAAAAwAAABYBBAABAAAAAgAAABcBBAABAAAADAAAABwBAwABAAAAAQAAAAAAAAAIAAgACAD/AAAA/wAAAP////8=");
+    defer a.free(file);
+    try std.testing.expectError(error.Unsupported, decode(a, file));
+}
+
+test "baseline JPEGs decode, grey and in colour" {
+    const a = std.testing.allocator;
+    const cases = [_]struct { base64: []const u8, side: usize, rgb: [3]u8 }{
+        .{ .base64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAALCAAIAAgBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACv/2Q==", .side = 8, .rgb = .{ 128, 128, 128 } },
+        .{ .base64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAAQABADAREAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8z6/nc/6cAoAKACgD/9k=", .side = 16, .rgb = .{ 200, 40, 60 } },
     };
-    defer d.deinit(a);
-    try std.testing.expectEqual(@as(usize, 1), d.width);
+    for (cases) |case| {
+        const file = try fromBase64(a, case.base64);
+        defer a.free(file);
+        const d = try decode(a, file);
+        defer d.deinit(a);
+        try std.testing.expectEqual(case.side, d.width);
+        try std.testing.expectEqual(case.side, d.height);
+        // JPEG is lossy: near, not equal.
+        for (0..d.width * d.height) |i| {
+            for (case.rgb, d.rgba[i * 4 ..][0..3]) |want, got| try std.testing.expect(@abs(@as(i16, want) - @as(i16, got)) <= 3);
+            try std.testing.expectEqual(@as(u8, 255), d.rgba[i * 4 + 3]);
+        }
+    }
+}
+
+test "a picture cut short is refused or decoded, never a crash" {
+    const a = std.testing.allocator;
+    for (small_pictures) |picture| {
+        const file = try fromBase64(a, picture.base64);
+        defer a.free(file);
+        var n: usize = 0;
+        while (n < file.len) : (n += 1) {
+            const d = decode(a, file[0..n]) catch continue;
+            d.deinit(a);
+        }
+    }
 }
 
 test "garbage is refused, not crashed on" {
@@ -223,7 +295,7 @@ extern fn fclose(f: *anyopaque) c_int;
 
 // Decodes the file named by $DKDE_TEST_IMAGE, if set: a way to try real files.
 test "a real file, if one is named" {
-    const path = std.c.getenv("DKDE_TEST_IMAGE") orelse return;
+    const path = std.c.getenv("DKDE_TEST_IMAGE") orelse return error.SkipZigTest;
     const a = std.testing.allocator;
     const f = fopen(path, "rb") orelse return error.CannotOpen;
     defer _ = fclose(f);

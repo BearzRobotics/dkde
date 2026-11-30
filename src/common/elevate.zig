@@ -965,3 +965,14 @@ test "a failing command reports its last error line" {
     try std.testing.expectEqual(Outcome.failed, r.outcome);
     try std.testing.expectEqualStrings("useradd: user exists", r.message[0..r.message_len]);
 }
+
+test "locking forgets the password" {
+    session_password = try gpa.dupe(u8, "secret");
+    try std.testing.expect(isUnlocked());
+    lock();
+    try std.testing.expect(!isUnlocked());
+    try std.testing.expect(session_password == null);
+    // Locking what is locked is harmless.
+    lock();
+    try std.testing.expect(!isUnlocked());
+}
