@@ -199,16 +199,70 @@ pub fn hostOf(url: []const u8) []const u8 {
 
 // ---- fetching ---------------------------------------------------------------------------------
 
-pub const FetchError = error{ SignInNeeded, HttpStatus, TooLarge, UnsupportedEncoding, NotACalendar, InsecureRedirect, TooManyRedirects } || std.mem.Allocator.Error;
+pub const FetchError = error{ SignInNeeded, CalendarOff, HttpStatus, TooLarge, UnsupportedEncoding, NotACalendar, InsecureRedirect, TooManyRedirects, TimedOut } || std.mem.Allocator.Error;
+
+/// The longest one download may take, redirects and all.
+const fetch_seconds = 120;
 
 /// At most this many redirects are followed.
 const max_redirects = 3;
+
+/// Whether `host` (with or without a port) is by its form this computer or a
+/// private network: localhost, a ".local" name, or such an address.
+fn isPrivateHost(host: []const u8) bool {
+    var name = host;
+    if (name.len > 0 and name[0] == '[') {
+        const end = std.mem.indexOfScalar(u8, name, ']') orelse return true;
+        const v6 = name[1..end];
+        // Loopback, link-local, unique local, and IPv4 written as IPv6.
+        return std.mem.eql(u8, v6, "::1") or std.mem.eql(u8, v6, "::") or std.ascii.startsWithIgnoreCase(v6, "fe80:") or
+            std.ascii.startsWithIgnoreCase(v6, "fc") or std.ascii.startsWithIgnoreCase(v6, "fd") or std.ascii.startsWithIgnoreCase(v6, "::ffff:");
+    }
+    if (std.mem.lastIndexOfScalar(u8, name, ':')) |i| name = name[0..i];
+    name = std.mem.trimEnd(u8, name, ".");
+    if (std.ascii.eqlIgnoreCase(name, "localhost") or std.ascii.endsWithIgnoreCase(name, ".localhost") or std.ascii.endsWithIgnoreCase(name, ".local")) return true;
+    // Anything but digits and dots is a name.
+    for (name) |c| if (!std.ascii.isDigit(c) and c != '.') return false;
+    var parts = std.mem.splitScalar(u8, name, '.');
+    var octets: [4]u8 = undefined;
+    var n: usize = 0;
+    while (parts.next()) |p| : (n += 1) {
+        if (n == 4) return true;
+        // All digits and not an octet: one number for the whole address.
+        octets[n] = std.fmt.parseInt(u8, p, 10) catch return true;
+    }
+    // A bare number, or fewer than four parts, is another way to write an address.
+    if (n != 4) return true;
+    return octets[0] == 0 or octets[0] == 10 or octets[0] == 127 or (octets[0] == 169 and octets[1] == 254) or
+        (octets[0] == 172 and octets[1] >= 16 and octets[1] < 32) or (octets[0] == 192 and octets[1] == 168) or
+        (octets[0] == 100 and octets[1] >= 64 and octets[1] < 128);
+}
+
+test "a redirect does not lead into the local network" {
+    for ([_][]const u8{ "localhost", "LocalHost:8443", "printer.local", "127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.1.1:443", "169.254.1.1", "[::1]", "[fd00::1]:443", "2130706433", "127.1" }) |h| {
+        try std.testing.expect(isPrivateHost(h));
+    }
+    for ([_][]const u8{ "calendar.google.com", "example.org:443", "8.8.8.8", "172.32.0.1", "[2606:4700::1111]" }) |h| {
+        try std.testing.expect(!isPrivateHost(h));
+    }
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.InsecureRedirect, redirectTarget(a, "https://example.org/a", "https://192.168.0.1/x"));
+    // A server on one's own network may redirect within itself.
+    const same = try redirectTarget(a, "https://nas.local/a", "https://nas.local/b");
+    a.free(same);
+}
 
 /// Where a redirect from `current` to `location` goes. Only an https address, or a
 /// path on the same server, is followed: a redirect to plain http would send the
 /// secret link over the network in the clear.
 fn redirectTarget(allocator: std.mem.Allocator, current: []const u8, location: []const u8) (FetchError)![]u8 {
-    if (std.ascii.startsWithIgnoreCase(location, "https://")) return allocator.dupe(u8, location);
+    if (std.ascii.startsWithIgnoreCase(location, "https://")) {
+        // Another server may send the request on to the web, not into this
+        // computer or the network it is on.
+        const to = hostOf(location);
+        if (!std.ascii.eqlIgnoreCase(to, hostOf(current)) and isPrivateHost(to)) return error.InsecureRedirect;
+        return allocator.dupe(u8, location);
+    }
     if (location.len > 0 and location[0] == '/' and !std.mem.startsWith(u8, location, "//")) {
         const scheme_end = std.mem.indexOf(u8, current, "://") orelse return error.InsecureRedirect;
         return std.fmt.allocPrint(allocator, "{s}://{s}{s}", .{ current[0..scheme_end], hostOf(current), location });
@@ -229,7 +283,30 @@ pub fn fetchText(allocator: std.mem.Allocator, url: []const u8) ![]u8 {
 pub fn fetchWith(allocator: std.mem.Allocator, url: []const u8, bearer: ?[]const u8, accept: []const u8) ![]u8 {
     var threaded: std.Io.Threaded = .init(allocator, .{});
     defer threaded.deinit();
-    var client: std.http.Client = .{ .allocator = allocator, .io = threaded.io() };
+    return fetchWithin(allocator, threaded.io(), .fromSeconds(fetch_seconds), url, bearer, accept);
+}
+
+/// The download, given up after `limit`: a server that accepts and then says
+/// nothing, or a byte at a time, must not leave the refresh running for ever.
+fn fetchWithin(allocator: std.mem.Allocator, io: std.Io, limit: std.Io.Duration, url: []const u8, bearer: ?[]const u8, accept: []const u8) ![]u8 {
+    const Race = union(enum) { body: anyerror![]u8, clock: std.Io.Cancelable!void };
+    var results: [2]Race = undefined;
+    var race: std.Io.Select(Race) = .init(io, &results);
+    // Whatever is still running is stopped, and a body that came too late freed.
+    defer while (race.cancel()) |late| switch (late) {
+        .body => |b| if (b) |bytes| allocator.free(bytes) else |_| {},
+        .clock => {},
+    };
+    try race.concurrent(.clock, std.Io.sleep, .{ io, limit, .awake });
+    try race.concurrent(.body, download, .{ allocator, io, url, bearer, accept });
+    return switch (try race.await()) {
+        .body => |b| b,
+        .clock => error.TimedOut,
+    };
+}
+
+fn download(allocator: std.mem.Allocator, io: std.Io, url: []const u8, bearer: ?[]const u8, accept: []const u8) anyerror![]u8 {
+    var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
 
     const auth: ?[]u8 = if (bearer) |t| try std.fmt.allocPrint(allocator, "Bearer {s}", .{t}) else null;
@@ -242,7 +319,16 @@ pub fn fetchWith(allocator: std.mem.Allocator, url: []const u8, bearer: ?[]const
     var current = try allocator.dupe(u8, url);
     defer allocator.free(current);
     var hops: u8 = 0;
+    // The address redirected to, until the request that read it has been let go:
+    // that request's address still points into the old one.
+    var next: ?[]u8 = null;
+    defer if (next) |n| allocator.free(n);
     while (true) {
+        if (next) |n| {
+            allocator.free(current);
+            current = n;
+            next = null;
+        }
         const uri = try std.Uri.parse(current);
         var req = try client.request(.GET, uri, .{
             .redirect_behavior = .unhandled,
@@ -260,9 +346,7 @@ pub fn fetchWith(allocator: std.mem.Allocator, url: []const u8, bearer: ?[]const
         if (response.head.status.class() == .redirect) {
             if (bearer != null) return error.HttpStatus;
             if (hops >= max_redirects) return error.TooManyRedirects;
-            const next = try redirectTarget(allocator, current, response.head.location orelse return error.HttpStatus);
-            allocator.free(current);
-            current = next;
+            next = try redirectTarget(allocator, current, response.head.location orelse return error.HttpStatus);
             hops += 1;
             continue;
         }
@@ -289,6 +373,8 @@ pub fn describe(err: anyerror) []const u8 {
         error.TooLarge => "The calendar is larger than 8 MB.",
         error.InsecureRedirect => "The server tried to send the request to a plain http address, which is refused.",
         error.TooManyRedirects => "The server redirected the request too many times.",
+        error.TimedOut => "The server took too long to send the calendar.",
+        error.CalendarOff => "Calendar is turned off for this account in GNOME Online Accounts.",
         error.NotACalendar => "The address did not return an iCalendar file.",
         error.UnknownHostName, error.TemporaryNameServerFailure, error.NameServerFailure, error.ConnectionRefused, error.NetworkUnreachable, error.ConnectionTimedOut, error.ConnectionResetByPeer => "The server could not be reached.",
         error.TlsInitializationFailed, error.CertificateBundleLoadFailure => "A secure connection could not be made.",
@@ -392,6 +478,8 @@ fn looksLikeCalendar(text: []const u8) bool {
 
 /// The events of a calendar of a GOA account, as iCalendar text.
 fn fetchGoa(allocator: std.mem.Allocator, acct: Account) ![]u8 {
+    // Turned off for this account: its events are not asked for.
+    if (goa.calendarDisabled(acct.goa)) return error.CalendarOff;
     const token = goa.accessToken(allocator, acct.goa) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => error.SignInNeeded,
@@ -413,6 +501,8 @@ pub fn refresh(allocator: std.mem.Allocator, acct: Account) !usize {
         break :blk try fetchText(allocator, url);
     };
     defer allocator.free(body);
+    // A copy larger than this could not be read back; the one there is stays.
+    if (body.len > max_feed_bytes) return error.TooLarge;
     if (!looksLikeCalendar(body)) return error.NotACalendar;
     const count = try countEvents(allocator, body);
 
@@ -778,4 +868,20 @@ test "sameAccounts notices a change and ignores a rename" {
     try testing.expect(sameAccounts(&a1, &a2));
     try testing.expect(!sameAccounts(&a1, &a3));
     try testing.expect(!sameAccounts(&a1, &.{}));
+}
+
+test "a server that says nothing is given up on" {
+    const a = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(a, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+    // Listens, so the connection is made, and never answers it.
+    var address: std.Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    var buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&buf, "http://127.0.0.1:{d}/c.ics", .{server.socket.address.getPort()});
+    const began = std.Io.Clock.awake.now(io);
+    try std.testing.expectError(error.TimedOut, fetchWithin(a, io, .fromMilliseconds(400), url, null, "text/calendar"));
+    try std.testing.expect(began.durationTo(std.Io.Clock.awake.now(io)).toMilliseconds() < 10_000);
 }

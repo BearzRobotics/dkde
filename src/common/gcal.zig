@@ -95,8 +95,12 @@ pub fn fetchIcs(allocator: std.mem.Allocator, token: []const u8, calendar_id: []
         const next = try appendEvents(allocator, &out, body);
         allocator.free(page_token);
         page_token = next;
+        // The limit is on the calendar as a whole, which is what gets kept.
+        if (out.items.len > feeds.max_feed_bytes) return error.TooLarge;
         if (page_token.len == 0) break;
     }
+    // More pages than are read: part of a calendar is not passed off as all of it.
+    if (page_token.len > 0) return error.TooLarge;
     try out.appendSlice(allocator, "END:VCALENDAR\r\n");
     return out.toOwnedSlice(allocator);
 }

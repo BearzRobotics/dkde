@@ -315,6 +315,28 @@ pub fn accessToken(allocator: std.mem.Allocator, id: []const u8) TokenError![]u8
     return allocator.dupe(u8, text);
 }
 
+/// Whether the person has turned Calendar off for the account. An answer that
+/// cannot be had counts as no: the request for a token then says what is wrong.
+pub fn calendarDisabled(id: []const u8) bool {
+    var buf: [160]u8 = undefined;
+    const path = pathFor(&buf, id) orelse return false;
+    var path_z: [160:0]u8 = undefined;
+    @memcpy(path_z[0..path.len], path);
+    path_z[path.len] = 0;
+    const connection = gio.busGetSync(.session, null, null) orelse return false;
+    defer connection.as(gobject.Object).unref();
+    const reply_type = glib.VariantType.new("(v)");
+    defer reply_type.free();
+    var args = [_]*glib.Variant{ glib.Variant.newString(iface ++ "Account"), glib.Variant.newString("CalendarDisabled") };
+    const reply = connection.callSync(bus_name, &path_z, "org.freedesktop.DBus.Properties", "Get", glib.Variant.newTuple(&args, args.len), reply_type, .{}, 5000, null, null) orelse return false;
+    defer reply.unref();
+    const boxed = reply.getChildValue(0);
+    defer boxed.unref();
+    const value = boxed.getVariant();
+    defer value.unref();
+    return std.mem.eql(u8, std.mem.span(value.getTypeString()), "b") and value.getBoolean() != 0;
+}
+
 /// The program that opens GOA's own account window, if one is installed: GNOME's
 /// standalone window, or the Settings app on its Online Accounts page.
 pub fn managerCommand() ?[]const [:0]const u8 {

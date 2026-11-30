@@ -198,6 +198,7 @@ pub const CalendarApp = struct {
     /// A day was chosen while the note could not be saved.
     leave_unsaved: bool = false,
     save_source: c_uint = 0,
+    startup_sync: c_uint = 0,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*CalendarApp {
         const self = try allocator.create(CalendarApp);
@@ -515,7 +516,8 @@ pub const CalendarApp = struct {
 
         _ = gtk.Window.signals.close_request.connect(self.window.as(gtk.Window), *CalendarApp, &onCloseRequest, self, .{});
         _ = gtk.Widget.signals.destroy.connect(self.window, *CalendarApp, &onDestroy, self, .{});
-        self.syncNow(false);
+        // Once the window is up: a large sync file takes a while to take in.
+        self.startup_sync = glib.idleAdd(onStartupSync, self);
         // Online calendars the user set to update on start, if their copy is old enough.
         _ = self.refreshFeeds(true);
         self.rebuildGrid();
@@ -523,6 +525,17 @@ pub const CalendarApp = struct {
         self.showSyncStatus();
         self.refreshSave();
         return self;
+    }
+
+    fn onStartupSync(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *CalendarApp = @ptrCast(@alignCast(data.?));
+        self.startup_sync = 0;
+        self.syncNow(false);
+        self.rebuildGrid();
+        self.showEvents();
+        self.showSyncStatus();
+        self.refreshSave();
+        return 0;
     }
 
     pub fn present(self: *CalendarApp) void {
@@ -537,6 +550,8 @@ pub const CalendarApp = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *CalendarApp) callconv(.c) void {
+        if (self.startup_sync != 0) _ = glib.Source.remove(self.startup_sync);
+        self.startup_sync = 0;
         if (self.save_source != 0) {
             _ = glib.Source.remove(self.save_source);
             self.save_source = 0;
@@ -757,7 +772,8 @@ pub const CalendarApp = struct {
     }
 
     /// A small menu of ways to copy `date`, next to `anchor`.
-    fn showCopyMenu(self: *CalendarApp, anchor: *gtk.Widget, date: Date) void {
+    /// `at` is where in `anchor` the menu points; null for beside the anchor itself.
+    fn showCopyMenu(self: *CalendarApp, anchor: *gtk.Widget, at: ?gdk.Rectangle, date: Date) void {
         const popover = gtk.Popover.new();
         const box = gtk.Box.new(.vertical, 2);
         const rosq = self.sys.isRosquin();
@@ -780,18 +796,28 @@ pub const CalendarApp = struct {
         }
         popover.setChild(box.as(gtk.Widget));
         popover.as(gtk.Widget).setParent(anchor);
+        if (at) |rect| popover.setPointingTo(&rect);
         _ = gtk.Popover.signals.closed.connect(popover, *gtk.Popover, &onCopyClosed, popover, .{});
         popover.popup();
     }
 
-    fn onCellRight(gesture: *gtk.GestureClick, _: c_int, _: f64, _: f64, cell: *Cell) callconv(.c) void {
-        cell.app.selectDate(cell.date);
+    fn onCellRight(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, cell: *Cell) callconv(.c) void {
+        const app = cell.app;
+        const date = cell.date;
         const widget = gesture.as(gtk.EventController).getWidget() orelse return;
-        cell.app.showCopyMenu(widget, cell.date);
+        // Selecting the day builds the grid again and destroys the day that was
+        // clicked: the menu goes on what holds the grid, which stays, pointing
+        // where the click was.
+        const holder = app.grid.as(gtk.Widget).getParent() orelse return;
+        var in_holder_x: f64 = 0;
+        var in_holder_y: f64 = 0;
+        if (widget.translateCoordinates(holder, x, y, &in_holder_x, &in_holder_y) == 0) return;
+        app.selectDate(date);
+        app.showCopyMenu(holder, .{ .f_x = @intFromFloat(in_holder_x), .f_y = @intFromFloat(in_holder_y), .f_width = 1, .f_height = 1 }, date);
     }
 
     fn onCopyButton(button: *gtk.Button, self: *CalendarApp) callconv(.c) void {
-        self.showCopyMenu(button.as(gtk.Widget), self.selected);
+        self.showCopyMenu(button.as(gtk.Widget), null, self.selected);
     }
 
     fn onCell(_: *gtk.Button, cell: *Cell) callconv(.c) void {

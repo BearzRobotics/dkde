@@ -244,6 +244,45 @@ fn splitInto(a: std.mem.Allocator, list: *std.ArrayList([]const u8), text: []con
     while (it.next()) |line| try list.append(a, line);
 }
 
+/// One table of a file: its text, from the comment above its header to the next
+/// table's. The lines before the first header have no name.
+pub const Segment = struct { name: ?[]const u8, text: []const u8 };
+
+/// `text` cut at its tables (the parts joined are `text`, ended by a newline).
+/// The result is allocated from `arena`, which must outlive it. Editing a part
+/// costs what that part is long, not what the file is.
+pub fn segments(arena: std.mem.Allocator, text: []const u8) Error![]Segment {
+    var l = try parse(arena, text);
+    defer l.deinit();
+    var out: std.ArrayList(Segment) = .empty;
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    for (l.sections.items, 0..) |s, i| {
+        const from: usize = if (s.header == null) 0 else s.comment;
+        const to: usize = if (i + 1 < l.sections.items.len) l.sections.items[i + 1].comment else l.lines.items.len;
+        const name: ?[]const u8 = if (s.header == null) null else try arena.dupe(u8, s.name);
+        // A table written twice, or arrays of tables, cannot be told apart by name.
+        if (s.array_table) return error.Unsupported;
+        if (name) |n| if ((try seen.getOrPut(arena, n)).found_existing) return error.Unsupported;
+        const part: []const u8 = if (to > from) try join(arena, l.lines.items[from..to]) else "";
+        try out.append(arena, .{ .name = name, .text = part });
+    }
+    return out.toOwnedSlice(arena);
+}
+
+test "a file cut into its tables is the file" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "# top\nx = 1\n\n# about a\n[a]\nm = \"\"\"\n[not a table]\n\"\"\"\n\n[\"b c\"]\n# about k\nk = 2\n# last\n";
+    const parts = try segments(a, text);
+    try std.testing.expectEqual(@as(usize, 3), parts.len);
+    try std.testing.expectEqualStrings("a", parts[1].name.?);
+    try std.testing.expect(std.mem.startsWith(u8, parts[1].text, "# about a\n[a]"));
+    var whole: std.ArrayList(u8) = .empty;
+    for (parts) |p| try whole.appendSlice(a, p.text);
+    try std.testing.expectEqualStrings(text, whole.items);
+}
+
 /// A table name as it must appear in a header.
 pub fn headerFor(a: std.mem.Allocator, group: []const u8) Error![]u8 {
     var bare = group.len > 0;

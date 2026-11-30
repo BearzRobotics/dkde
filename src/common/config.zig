@@ -694,6 +694,17 @@ fn renderEntry(a: std.mem.Allocator, key: []const u8, v: toml.Value) tomltext.Er
     return a.dupe(u8, body);
 }
 
+/// Whether two values are plainly the same, without writing them out. False
+/// for tables, and for arrays holding anything but text and numbers.
+fn sameValue(x: toml.Value, y: toml.Value) bool {
+    return switch (x) {
+        .string => |s| y == .string and std.mem.eql(u8, s, y.string),
+        .integer => |n| y == .integer and n == y.integer,
+        .boolean => |b| y == .boolean and b == y.boolean,
+        else => false,
+    };
+}
+
 /// Applies the difference between two serialized documents to `orig`, the
 /// file's own text. Null when that cannot be done safely (an unsupported
 /// layout, or the result does not parse back to exactly `after`); the caller
@@ -709,29 +720,35 @@ fn patchTextInner(a: std.mem.Allocator, orig: []const u8, before_text: []const u
     var after = try toml.Document.parse(a, after_text, .{}, null);
     defer after.deinit();
 
-    var text = try a.dupe(u8, orig);
-    errdefer a.free(text);
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    // Each table is edited on its own, so that many changes cost no more than
+    // the tables they are in.
+    const parts = try tomltext.segments(scratch, orig);
+    var by_name: std.StringHashMapUnmanaged(usize) = .empty;
+    for (parts, 0..) |p, n| if (p.name) |name| try by_name.put(scratch, name, n);
+    // Tables the file does not have yet, in order, after the others.
+    var added: std.ArrayList([]const u8) = .empty;
+
     // Gone tables and keys first, then new and changed values.
     for (before.root.entries.keys(), before.root.entries.values()) |group, bv| {
         const bt = switch (bv) {
             .table => |t| t,
             else => continue,
         };
+        const n = by_name.get(group) orelse continue;
         const at: ?*toml.Table = if (after.root.get(group)) |av| switch (av) {
             .table => |t| t,
             else => null,
         } else null;
         if (at == null) {
-            const next = try tomltext.removeGroup(a, text, group);
-            a.free(text);
-            text = next;
+            parts[n].text = try tomltext.removeGroup(scratch, parts[n].text, group);
             continue;
         }
         for (bt.entries.keys()) |k| {
             if (at.?.get(k) != null) continue;
-            const next = try tomltext.removeKey(a, text, group, k);
-            a.free(text);
-            text = next;
+            parts[n].text = try tomltext.removeKey(scratch, parts[n].text, group, k);
         }
     }
     for (after.root.entries.keys(), after.root.entries.values()) |group, av| {
@@ -743,19 +760,27 @@ fn patchTextInner(a: std.mem.Allocator, orig: []const u8, before_text: []const u
             .table => |t| t,
             else => null,
         } else null;
+        var fresh: []const u8 = "";
         for (at.entries.keys(), at.entries.values()) |k, v| {
-            const new_text = try renderEntry(a, k, v);
-            defer a.free(new_text);
-            if (bt) |b| if (b.get(k)) |old| {
-                const old_text = try renderEntry(a, k, old);
-                defer a.free(old_text);
-                if (std.mem.eql(u8, old_text, new_text)) continue;
-            };
-            const next = try tomltext.setKey(a, text, group, k, new_text);
-            a.free(text);
-            text = next;
+            if (bt) |b| if (b.get(k)) |old| if (sameValue(v, old)) continue;
+            const new_text = try renderEntry(scratch, k, v);
+            if (by_name.get(group)) |n| {
+                parts[n].text = try tomltext.setKey(scratch, parts[n].text, group, k, new_text);
+            } else fresh = try tomltext.setKey(scratch, fresh, group, k, new_text);
         }
+        if (fresh.len > 0) try added.append(scratch, fresh);
     }
+
+    var whole: std.ArrayList(u8) = .empty;
+    errdefer whole.deinit(a);
+    for (parts) |p| try whole.appendSlice(a, p.text);
+    for (added.items) |table| {
+        // A blank line before each table.
+        if (whole.items.len > 0 and !std.mem.endsWith(u8, whole.items, "\n\n")) try whole.append(a, '\n');
+        try whole.appendSlice(a, table);
+    }
+    const text = try whole.toOwnedSlice(a);
+    errdefer a.free(text);
 
     // The edited text must mean exactly what the document says. Comments are
     // not part of the meaning (the file keeps its own, the document may differ).

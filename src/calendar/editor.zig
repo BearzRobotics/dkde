@@ -75,6 +75,8 @@ const Editor = struct {
     end_times: *gtk.Box,
     repeat: *gtk.DropDown,
     remind: *gtk.DropDown,
+    /// The event's own reminder, when the list had to have it added.
+    kept_remind: i32 = -1,
     color: *gtk.DropDown,
     notes: *gtk.TextView,
     error_label: *gtk.Label,
@@ -182,6 +184,11 @@ pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
     var db: [16]u8 = undefined;
     self.start_date.as(gtk.Editable).setText(zstr(events.formatDate(&db, ev.date)));
     self.end_date.as(gtk.Editable).setText(zstr(events.formatDate(&db, ev.end_date)));
+    // Room for the whole date: beside the time boxes it was squeezed to two characters.
+    inline for (.{ self.start_date, self.end_date }) |entry| {
+        entry.as(gtk.Editable).setWidthChars(10);
+        entry.as(gtk.Editable).setMaxWidthChars(10);
+    }
     self.start_date.setPlaceholderText("YYYY-MM-DD");
     self.end_date.setPlaceholderText("YYYY-MM-DD");
     self.all_day.setActive(@intFromBool(ev.all_day));
@@ -192,11 +199,22 @@ pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
     self.start_ampm.setSelected(if (ev.start >= 12 * 60) 1 else 0);
     self.end_ampm.setSelected(if (ev.end >= 12 * 60) 1 else 0);
     for (colors, 0..) |c, i| if (c.value == ev.color) self.color.setSelected(@intCast(i));
-    var pick: usize = 0;
+    var pick: ?usize = null;
     for (reminders, 0..) |r, i| if (r.minutes == ev.remind) {
         pick = i;
     };
-    self.remind.setSelected(@intCast(pick));
+    // A reminder the list does not offer (an imported 90 minutes) is added to it:
+    // choosing "No reminder" for it would take it away at the next Save.
+    self.kept_remind = -1;
+    if (pick == null and ev.remind >= 0) if (self.remind.getModel()) |model| {
+        var named: [48]u8 = undefined;
+        const text = std.fmt.bufPrintSentinel(&named, "{d} minutes before", .{ev.remind}, 0) catch "";
+        const list: *gtk.StringList = @ptrCast(@alignCast(model));
+        list.append(text);
+        self.kept_remind = ev.remind;
+        pick = reminders.len;
+    };
+    self.remind.setSelected(@intCast(pick orelse 0));
 
     self.notes.setWrapMode(.word_char);
     self.notes.setLeftMargin(6);
@@ -345,7 +363,7 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .end = end,
         .repeat = repeats[@min(self.repeat.getSelected(), repeats.len - 1)].value,
         .color = colors[@min(self.color.getSelected(), colors.len - 1)].value,
-        .remind = reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
+        .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
     if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
     events.save(a, &self.app.cfg, ev) catch return fail(self, "The event could not be saved.");

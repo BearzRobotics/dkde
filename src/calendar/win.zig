@@ -626,8 +626,10 @@ const color_labels = [_][*:0]const u16{ lit("Default"), lit("Red"), lit("Orange"
 /// The event being edited: its id and uid when it exists already.
 var ed_id: [64]u8 = undefined;
 var ed_id_len: usize = 0;
-var ed_uid: [128]u8 = undefined;
+var ed_uid: [1024]u8 = undefined;
 var ed_uid_len: usize = 0;
+/// The event's own reminder, when the list had to have it added; else -1.
+var ed_kept_remind: i32 = -1;
 
 fn child(parent: HWND, class: [*:0]const u16, title: [*:0]const u16, style: u32, x: i32, y: i32, w: i32, h: i32, id: usize) HWND {
     const inst = GetModuleHandleW(null);
@@ -697,11 +699,22 @@ fn openEditor(existing: ?*const events.Event, date: Date) void {
     caption(w, lit("Repeat"), 12, 148);
     combo(w, ID_REPEAT, &repeat_labels, 110, 148, 200, @intFromEnum(ev.repeat));
     caption(w, lit("Reminder"), 12, 182);
-    var rsel: usize = 0;
+    var rsel: ?usize = null;
     for (remind_minutes, 0..) |m, i| if (m == ev.remind) {
         rsel = i;
     };
-    combo(w, ID_REMIND, &remind_labels, 110, 182, 200, rsel);
+    combo(w, ID_REMIND, &remind_labels, 110, 182, 200, rsel orelse 0);
+    // A reminder the list does not offer is added to it, so that Save keeps it.
+    ed_kept_remind = -1;
+    if (rsel == null and ev.remind >= 0) {
+        var text_buf: [48]u8 = undefined;
+        var wide_buf: [48]u16 = undefined;
+        const label = std.fmt.bufPrint(&text_buf, "{d} minutes before", .{ev.remind}) catch "";
+        _ = wide(&wide_buf, label);
+        _ = SendMessageW(dlgItem(w, ID_REMIND), 0x143, 0, @bitCast(@intFromPtr(&wide_buf)));
+        _ = SendMessageW(dlgItem(w, ID_REMIND), 0x14E, remind_minutes.len, 0);
+        ed_kept_remind = ev.remind;
+    }
     caption(w, lit("Colour"), 12, 216);
     combo(w, ID_COLOR, &color_labels, 110, 216, 200, @intFromEnum(ev.color));
     caption(w, lit("Notes"), 12, 250);
@@ -777,7 +790,7 @@ fn saveEditor() void {
         .end = end,
         .repeat = @enumFromInt(@min(comboSel(w, ID_REPEAT), 4)),
         .color = @enumFromInt(@min(comboSel(w, ID_COLOR), 9)),
-        .remind = remind_minutes[@min(comboSel(w, ID_REMIND), remind_minutes.len - 1)],
+        .remind = if (comboSel(w, ID_REMIND) == remind_minutes.len and ed_kept_remind >= 0) ed_kept_remind else remind_minutes[@min(comboSel(w, ID_REMIND), remind_minutes.len - 1)],
     };
     if (st.list) |*list| if (list.find(id)) |old| events.carryOver(old, &ev);
     events.save(gpa, c, ev) catch {
