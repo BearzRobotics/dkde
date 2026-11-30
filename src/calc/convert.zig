@@ -77,6 +77,14 @@ pub fn request(text: []const u8) ?Request {
     return null;
 }
 
+/// Whether `word` asks for a way of writing a number ("hex", "fraction",
+/// "base"), which this module answers, not for a unit.
+pub fn isFormatWord(word: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(word, "base")) return true;
+    for (names) |n| if (std.ascii.eqlIgnoreCase(word, n[0])) return true;
+    return false;
+}
+
 pub const Shown = struct {
     text: []const u8,
     /// The answer is a rounding, not exact.

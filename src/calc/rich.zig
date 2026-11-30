@@ -7,6 +7,7 @@
 //! is tried here too.
 
 const std = @import("std");
+const formats = @import("convert.zig");
 const num = @import("num.zig");
 const eval = @import("eval.zig");
 const quantity = @import("quantity.zig");
@@ -536,7 +537,7 @@ fn isOneOf(name: []const u8, comptime list: anytype) bool {
     return false;
 }
 
-const Scan = struct { trigger: bool = false, unresolved: bool = false };
+const Scan = struct { trigger: bool = false, unresolved: bool = false, conversion: bool = false };
 
 fn isNum(n: *const Node) bool {
     return n.* == .number or (n.* == .unary and n.unary.op == .neg and n.unary.arg.* == .number);
@@ -572,7 +573,18 @@ fn scan(n: *const Node, session: *eval.Session, attached: bool, s: *Scan) void {
             }
         },
         .call => |c| {
-            if (std.mem.eql(u8, c.name, "to")) s.trigger = true;
+            if (std.mem.eql(u8, c.name, "to")) {
+                s.trigger = true;
+                // "to binary", "to base 16": a way of writing the number, left to others.
+                const target: ?*const Node = if (c.args.len == 2) c.args[1] else null;
+                const word: []const u8 = if (target) |t| switch (t.*) {
+                    .name => |nm| nm.text,
+                    .binary => |b| if (b.l.* == .name) b.l.name.text else "",
+                    .call => |inner| inner.name,
+                    else => "",
+                } else "";
+                if (!formats.isFormatWord(word)) s.conversion = true;
+            }
             for (c.args) |x| scan(x, session, false, s);
         },
     }
@@ -582,7 +594,9 @@ fn scan(n: *const Node, session: *eval.Session, attached: bool, s: *Scan) void {
 fn unitRoute(n: *const Node, session: *eval.Session) bool {
     var s: Scan = .{};
     scan(n, session, false, &s);
-    return s.trigger and !s.unresolved;
+    // A conversion is never algebra: with a name that is not a unit in it, it is
+    // an error here, not the entry written back as if it were the answer.
+    return s.trigger and (!s.unresolved or s.conversion);
 }
 
 /// Does the entry need this module?
@@ -1903,7 +1917,7 @@ pub const Stored = struct {
         const cols = std.fmt.parseInt(usize, f.next() orelse return error.Domain, 10) catch return error.Domain;
         const items = f.next() orelse return error.Domain;
         const units = f.next() orelse "";
-        if (kind.len != 1 or rows == 0 or cols == 0 or rows * cols > max_cells) return error.Domain;
+        if (kind.len != 1 or rows == 0 or cols == 0 or rows > max_cells or cols > max_cells or rows * cols > max_cells) return error.Domain;
         const n = rows * cols;
         const re = try gpa.alloc(eval.Stored, n);
         var made: usize = 0;
@@ -1938,6 +1952,8 @@ pub const Stored = struct {
         while (ut.next()) |tok| {
             const caret = std.mem.lastIndexOfScalar(u8, tok, '^') orelse return error.Domain;
             const e = std.fmt.parseInt(i32, tok[caret + 1 ..], 10) catch return error.Domain;
+            // No unit is raised to more than this; the arithmetic counts on it.
+            if (e < -100 or e > 100) return error.Domain;
             try names.append(gpa, try gpa.dupe(u8, tok[0..caret]));
             try exps.append(gpa, e);
         }
@@ -2070,4 +2086,22 @@ test "a nonlinear system is solved approximately" {
     const got = try runText(arena.allocator(), &session, "multisolve([x^2+y=3; x-y=1],[x,y])");
     // x² + x − 4 = 0 → x = (−1 ± √17)/2; either root is an answer.
     try std.testing.expect(std.mem.startsWith(u8, got, "[1.56155281") or std.mem.startsWith(u8, got, "[-2.56155281"));
+}
+
+test "a conversion to something that is no unit is an error, not an echo" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: eval.Problem = .{};
+    for ([_][]const u8{ "1 KB to L/100km", "5 foo to m", "5 km2 to m2" }) |text| {
+        const st = try eval.parse(a, text, .{}, &problem);
+        try std.testing.expect(needs(st.expr, &session));
+    }
+    // Number formats are not this module's business.
+    for ([_][]const u8{ "12 to binary", "255 to hex", "10 to base 7" }) |text| {
+        const st = eval.parse(a, text, .{}, &problem) catch continue;
+        try std.testing.expect(!needs(st.expr, &session));
+    }
 }

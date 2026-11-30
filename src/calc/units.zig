@@ -235,6 +235,30 @@ pub fn request(text: []const u8) ?Request {
     return best;
 }
 
+/// A `request` the pane's own conversion may answer: one whose amount is
+/// plain arithmetic. "3 km + 500 m to mi" ends in a unit like any other, but
+/// its amount, "3 km + 500", means nothing on its own: the calculator proper
+/// reads such an entry whole.
+pub fn shortcut(text: []const u8) ?Request {
+    const req = request(text) orelse return null;
+    for (req.amount, 0..) |c, i| {
+        if (std.mem.indexOfScalar(u8, "0123456789.,+-*/^() _", c) != null) continue;
+        // "1.5e3".
+        if ((c == 'e' or c == 'E') and i > 0 and std.ascii.isDigit(req.amount[i - 1])) continue;
+        return null;
+    }
+    return req;
+}
+
+test "the pane's conversion takes only plain amounts" {
+    try std.testing.expect(shortcut("5 km in mi") != null);
+    try std.testing.expect(shortcut("(2+3)*1.5e3 m to ft") != null);
+    try std.testing.expect(shortcut("30 mpg to L/100km") != null);
+    try std.testing.expect(shortcut("3 km + 500 m to mi") == null);
+    try std.testing.expect(shortcut("1 ft 6 in to cm") == null);
+    try std.testing.expect(shortcut("sin(1) m to ft") == null);
+}
+
 pub fn shortName(f: Found) []const u8 {
     return categories[f.category].units[f.unit].names[0];
 }

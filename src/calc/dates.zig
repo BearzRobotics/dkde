@@ -46,9 +46,13 @@ pub fn parse(sys: System, text: []const u8) ?Ymd {
         m = std.fmt.parseInt(u8, parts[1], 10) catch return null;
         d = std.fmt.parseInt(u16, parts[2], 10) catch return null;
     }
+    // The years `date()` takes; far past any calendar's use.
+    if (y < -max_year or y > max_year) return null;
     const v: Ymd = .{ .year = y, .month = m, .day = d };
     return if (valid(sys, v)) v else null;
 }
+
+pub const max_year = 9999;
 
 pub fn valid(sys: System, v: Ymd) bool {
     if (v.day == 0) return false;
@@ -67,12 +71,18 @@ pub fn write(buf: []u8, v: Ymd) []const u8 {
 /// month's last day when it is shorter), then by days.
 pub fn add(sys: System, v0: Ymd, years: i64, months: i64, days: i64) Ymd {
     var v = v0;
+    // What is typed into the boxes is not bounded, and the months are walked
+    // one by one: nothing past the range of years is meant.
+    const span_years: i64 = 2 * max_year;
+    const by_years = std.math.clamp(years, -span_years, span_years);
+    const by_months = std.math.clamp(months, -span_years * 13, span_years * 13);
+    const by_days = std.math.clamp(days, -span_years * 366, span_years * 366);
     // An inter-calendar day counts from the page it is shown with.
     if (v.month == 0) v.month = calsys.pageOf(sys, v);
-    var year: i64 = @as(i64, v.year) + years;
+    var year: i64 = std.math.clamp(@as(i64, v.year) +| by_years, -max_year, max_year);
     var month: i64 = v.month;
     if (month > calsys.monthsIn(sys, @intCast(year))) month = calsys.monthsIn(sys, @intCast(year));
-    var k = months;
+    var k = by_months;
     while (k > 0) : (k -= 1) {
         month += 1;
         if (month > calsys.monthsIn(sys, @intCast(year))) {
@@ -87,11 +97,11 @@ pub fn add(sys: System, v0: Ymd, years: i64, months: i64, days: i64) Ymd {
             month = calsys.monthsIn(sys, @intCast(year));
         }
     }
-    const y: i32 = @intCast(year);
-    const m: u8 = @intCast(month);
+    const y: i32 = @intCast(std.math.clamp(year, -max_year, max_year));
+    const m: u8 = @intCast(@min(month, calsys.monthsIn(sys, y)));
     const moved: Ymd = .{ .year = y, .month = m, .day = @min(v.day, calsys.monthDays(sys, y, m)) };
-    if (days == 0) return moved;
-    return calsys.fromCivil(sys, calsys.Date.fromDays(civilDays(sys, moved) + days));
+    if (by_days == 0) return moved;
+    return calsys.fromCivil(sys, calsys.Date.fromDays(civilDays(sys, moved) + by_days));
 }
 
 pub const Span = struct { years: i64, months: i64, days: i64, total_days: i64 };
@@ -144,4 +154,11 @@ test "the same span in other calendars" {
     // Julian: 13 days behind the Gregorian dates now.
     const j = calsys.fromCivil(.julian, .{ .year = 2027, .month = 1, .day = 7 });
     try std.testing.expectEqual(Ymd{ .year = 2026, .month = 12, .day = 25 }, j);
+}
+
+test "years and amounts out of all range are held, not followed" {
+    try std.testing.expect(parse(.gregorian, "2147483647-1-1") == null);
+    try std.testing.expect(parse(.gregorian, "9999-1-1") != null);
+    const far = add(.gregorian, .{ .year = 9999, .month = 12, .day = 31 }, std.math.maxInt(i64), std.math.maxInt(i64), std.math.maxInt(i64));
+    try std.testing.expect(far.year >= max_year);
 }

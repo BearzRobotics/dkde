@@ -213,6 +213,9 @@ const defs = [_]Def{
     d("L|l", "liter|litre", "m3", "0.001", .si),
     d("rad", "radian", "", "1", .si),
     d("bit", "bit", "bit", "1", .both),
+    // Spellings the Unit Conversion pane takes. (Their long names are only
+    // names: long ones ignore case.)
+    d("KB", "capitalkilobyte", "bit", "8000", .none),
     d("B", "byte", "bit", "8", .both),
     // Angle.
     d("°|deg", "degree", "", "p180", .none),
@@ -276,12 +279,14 @@ const defs = [_]Def{
     d("mmHg|torr|Torr", "torr", "kg m-1 s-2", "101325/760", .none),
     d("inHg", "inhg", "kg m-1 s-2", "3386.389", .none),
     d("cal", "calorie", "kg m2 s-2", "4.184", .si),
+    d("Cal", "foodcalorie", "kg m2 s-2", "4184", .none),
     d("Wh", "watthour", "kg m2 s-2", "3600", .si),
     d("eV", "electronvolt", "kg m2 s-2", "1.602176634e-19", .si),
     d("BTU|btu", "btu", "kg m2 s-2", "1055.05585262", .none),
     d("erg", "erg", "kg m2 s-2", "0.0000001", .none),
     d("hp", "horsepower", "kg m2 s-3", "745.69987158227022", .none),
-    d("PS", "ps", "kg m2 s-3", "735.49875", .none),
+    // Not "ps" as a long name: long names ignore case, and ps is the picosecond.
+    d("PS", "metrichorsepower", "kg m2 s-3", "735.49875", .none),
     d("kn|knot", "knot", "m s-1", "463/900", .none),
     d("mph", "mph", "m s-1", "0.44704", .none),
     d("Ci", "curie", "s-1", "3.7e10", .none),

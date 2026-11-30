@@ -1025,7 +1025,7 @@ const Calc = struct {
         };
 
         // "5 km in mi".
-        if (self.mode != .programmer) if (units.request(text)) |req| {
+        if (self.mode != .programmer) if (units.shortcut(text)) |req| {
             var p: eval.Problem = .{};
             const amount = eval.run(a, &self.session, req.amount, self.evalMode(), &p) catch |e| return self.showError(e, p, text);
             const amount_value = eval.plainValue(amount) orelse return self.showError(error.Syntax, p, text);
@@ -1400,7 +1400,7 @@ const Calc = struct {
             var buf: [512]u8 = undefined;
             return self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (sh.approx) "≈" else "=", sh.text }, 0) catch "");
         };
-        if (self.mode != .programmer) if (units.request(text)) |req| {
+        if (self.mode != .programmer) if (units.shortcut(text)) |req| {
             var p: eval.Problem = .{};
             const st = eval.parse(a, req.amount, self.evalMode(), &p) catch return self.preview.setText("");
             if (st != .expr) return self.preview.setText("");
@@ -4265,6 +4265,12 @@ const Calc = struct {
             } else if (std.mem.eql(u8, kind, "v")) {
                 const name = f.next() orelse continue;
                 const stored = eval.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
+                // A name written twice: the later value, in the place of the first.
+                if (self.session.vars.getPtr(name)) |there| {
+                    there.deinit(self.gpa);
+                    there.* = stored;
+                    continue;
+                }
                 const key = self.gpa.dupe(u8, name) catch {
                     stored.deinit(self.gpa);
                     continue;
@@ -4276,6 +4282,12 @@ const Calc = struct {
             } else if (std.mem.eql(u8, kind, "r")) {
                 const name = f.next() orelse continue;
                 const stored = rich.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
+                // A name written twice: the later value, in the place of the first.
+                if (self.session.rich.getPtr(name)) |there| {
+                    there.deinit(self.gpa);
+                    there.* = stored;
+                    continue;
+                }
                 const key = self.gpa.dupe(u8, name) catch {
                     stored.deinit(self.gpa);
                     continue;

@@ -337,7 +337,15 @@ pub const Scene = struct {
     pub fn figureToml(self: *Scene, a: std.mem.Allocator, title: []const u8) ![]u8 {
         var out: std.ArrayList(u8) = .empty;
         const w = &out;
-        try w.print(a, "id = \"{s}\"\ncourse = \"My figures\"\nbook = 1\norder = 1\ntitle = \"{s}\"\nstatement = \"A figure you drew.\"\n\n[[step]]\ntext = \"{s}\"\ndraw = [\n  \"clear\",\n", .{ title, title, title });
+        // The name goes into quoted TOML strings.
+        const name_text = title;
+        var quoted: std.ArrayList(u8) = .empty;
+        for (name_text) |c| switch (c) {
+            '"', '\\' => try quoted.appendSlice(a, &.{ '\\', c }),
+            else => try quoted.append(a, if (c < 0x20 or c == 0x7f) ' ' else c),
+        };
+        const safe = quoted.items;
+        try w.print(a, "id = \"{s}\"\ncourse = \"My figures\"\nbook = 1\norder = 1\ntitle = \"{s}\"\nstatement = \"A figure you drew.\"\n\n[[step]]\ntext = \"{s}\"\ndraw = [\n  \"clear\",\n", .{ safe, safe, safe });
         if (self.view3d) try w.appendSlice(a, "  \"view3d\",\n");
         var nb: [8]u8 = undefined;
         for (self.points.items, 0..) |p, i| {

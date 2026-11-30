@@ -116,6 +116,9 @@ const Parser = struct {
     mode: Mode,
     pos: usize = 0,
     depth: usize = 0,
+    /// How deep the operators that call themselves have gone: signs, powers and
+    /// roots, which brackets' own limit does not count.
+    chain: usize = 0,
     problem: *Problem,
 
     fn fail(self: *Parser, e: Error) Error {
@@ -353,7 +356,15 @@ const Parser = struct {
         return std.ascii.isDigit(c) and self.pos > 0 and self.text[self.pos - 1] == ')';
     }
 
+    /// The deepest the parser calls itself, and the deepest tree it hands on:
+    /// what walks an expression calls itself too.
+    const max_chain = 1000;
+    const max_height = 1500;
+
     fn unary(self: *Parser) Error!*Node {
+        self.chain += 1;
+        defer self.chain -= 1;
+        if (self.chain > max_chain) return self.fail(error.TooLarge);
         if (self.eat("-") or self.eat("−")) return self.node(.{ .unary = .{ .op = .neg, .arg = try self.unary() } });
         if (self.eat("+")) return self.unary();
         if (self.eat("~") or self.eatWord("not")) return self.node(.{ .unary = .{ .op = .bnot, .arg = try self.unary() } });
@@ -391,6 +402,9 @@ const Parser = struct {
     }
 
     fn primary(self: *Parser) Error!*Node {
+        self.chain += 1;
+        defer self.chain -= 1;
+        if (self.chain > max_chain) return self.fail(error.TooLarge);
         self.skipSpace();
         if (self.pos >= self.text.len) return self.fail(error.Syntax);
         const r = self.rest();
@@ -604,7 +618,36 @@ pub fn parse(a: std.mem.Allocator, raw: []const u8, mode: Mode, problem: *Proble
     const text = try letters.normalize(a, raw);
     var p: Parser = .{ .a = a, .text = text, .mode = mode, .problem = problem };
     if (std.mem.trim(u8, text, " \t").len == 0) return error.Syntax;
-    return p.statement();
+    const statement = try p.statement();
+    switch (statement) {
+        .expr => |n| try checkHeight(a, n),
+        .equation => |e| {
+            try checkHeight(a, e.l);
+            try checkHeight(a, e.r);
+        },
+    }
+    return statement;
+}
+
+/// Refuses a tree too tall to be walked: "1+1+1+…" builds one as tall as it is
+/// long without the parser ever going deep. Measured with a list of its own.
+fn checkHeight(a: std.mem.Allocator, root: *const Node) Error!void {
+    const At = struct { node: *const Node, height: usize };
+    var todo: std.ArrayList(At) = .empty;
+    defer todo.deinit(a);
+    try todo.append(a, .{ .node = root, .height = 1 });
+    while (todo.pop()) |at| {
+        if (at.height > Parser.max_height) return error.TooLarge;
+        switch (at.node.*) {
+            .number, .name => {},
+            .unary => |u| try todo.append(a, .{ .node = u.arg, .height = at.height + 1 }),
+            .binary => |b| {
+                try todo.append(a, .{ .node = b.l, .height = at.height + 1 });
+                try todo.append(a, .{ .node = b.r, .height = at.height + 1 });
+            },
+            .call => |c| for (c.args) |arg| try todo.append(a, .{ .node = arg, .height = at.height + 1 }),
+        }
+    }
 }
 
 pub fn parseExpr(a: std.mem.Allocator, raw: []const u8, mode: Mode, problem: *Problem) Error!*Node {
@@ -613,6 +656,7 @@ pub fn parseExpr(a: std.mem.Allocator, raw: []const u8, mode: Mode, problem: *Pr
     const n = try p.expr();
     p.skipSpace();
     if (p.pos != text.len) return p.fail(error.Syntax);
+    try checkHeight(a, n);
     return n;
 }
 
@@ -698,6 +742,8 @@ pub const Stored = union(enum) {
         const d = t[slash + 1 ..];
         for (n, 0..) |c, i| if (!(std.ascii.isDigit(c) or (i == 0 and c == '-'))) return error.Domain;
         for (d) |c| if (!std.ascii.isDigit(c)) return error.Domain;
+        // Nothing is divided by zero, whatever a file says.
+        if (n.len == 0 or d.len == 0 or std.mem.allEqual(u8, d, '0')) return error.Domain;
         if (n.len == 0 or d.len == 0) return error.Domain;
         return .{ .exact = .{ .num = try gpa.dupe(u8, n), .den = try gpa.dupe(u8, d) } };
     }
@@ -981,6 +1027,8 @@ pub const Eval = struct {
                         const s = try self.int(y);
                         if (s < 0 or s > 127) return error.Domain;
                         const v = try self.int(x);
+                        // Outside programmer mode there is no word to fall out of.
+                        if (bin.op == .shl and !self.mode.programmer) break :blk num.mul(a, try num.fromI128(a, v), try num.pow(a, try num.fromInt(a, 2), try num.fromI128(a, s)));
                         break :blk num.fromI128(a, if (bin.op == .shl) v << @intCast(s) else v >> @intCast(s));
                     },
                 };
@@ -2767,4 +2815,33 @@ test "stored values survive a round trip" {
     defer back.deinit(gpa);
     try std.testing.expectEqualStrings("-0.3333333333", try num.format(a, try back.load(a), .{}));
     try std.testing.expectError(error.Domain, Stored.fromText(gpa, "1/x"));
+}
+
+test "long chains are refused, not followed to the end of the stack" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var problem: Problem = .{};
+    for ([_]struct { piece: []const u8, end: []const u8 }{
+        .{ .piece = "-", .end = "1" },    .{ .piece = "1+", .end = "1" }, .{ .piece = "√", .end = "2" },
+        .{ .piece = "2^", .end = "2" },   .{ .piece = "not ", .end = "1" }, .{ .piece = "1*", .end = "1" },
+    }) |case| {
+        var text: std.ArrayList(u8) = .empty;
+        for (0..5000) |_| try text.appendSlice(a, case.piece);
+        try text.appendSlice(a, case.end);
+        try std.testing.expectError(error.TooLarge, parse(a, text.items, .{}, &problem));
+    }
+    var bangs: std.ArrayList(u8) = .empty;
+    try bangs.append(a, '3');
+    for (0..5000) |_| try bangs.append(a, '!');
+    try std.testing.expectError(error.TooLarge, parse(a, bangs.items, .{}, &problem));
+    // A long sum of ordinary length is still read.
+    var fine: std.ArrayList(u8) = .empty;
+    for (0..1000) |_| try fine.appendSlice(a, "1+");
+    try fine.append(a, '1');
+    _ = try parse(a, fine.items, .{}, &problem);
+}
+
+test "a saved value cannot divide by zero" {
+    for ([_][]const u8{ "1/0", "1/000", "/1", "1/" }) |text| try std.testing.expectError(error.Domain, Stored.fromText(std.testing.allocator, text));
 }
