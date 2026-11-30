@@ -28,8 +28,9 @@ if [ -z "$DKDE_SESSION_TYPE" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/dkde/s
 fi
 case "$DKDE_SESSION_TYPE" in x11) export XDG_SESSION_TYPE=x11 ;; *) export XDG_SESSION_TYPE=wayland ;; esac
 
-# This session's own messages go to ~/.local/state/dkde/session.log (the last
-# session only). When the compositor cannot start (no seat, no GPU), greetd just shows the
+# This session's own messages go to ~/.local/state/dkde/session.log, and the
+# session before it is kept as session.previous.log: after a crash or a freeze,
+# signing in again must not wipe what says why. When the compositor cannot start (no seat, no GPU), greetd just shows the
 # login screen again; without this log nothing says why. Run from a terminal,
 # the messages stay on the terminal. greetd also connects a session to a
 # terminal, so dkde's greeter sets DKDE_SESSION_LOG=1 (as can greetd's
@@ -37,11 +38,20 @@ case "$DKDE_SESSION_TYPE" in x11) export XDG_SESSION_TYPE=x11 ;; *) export XDG_S
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dkde"
 mkdir -p "$state_dir" 2>/dev/null
 session_log="$state_dir/session.log"
-if { [ "${DKDE_SESSION_LOG:-}" = 1 ] || [ ! -t 2 ]; } && { : > "$session_log"; } 2>/dev/null; then
-    exec >>"$session_log" 2>&1
+if [ "${DKDE_SESSION_LOG:-}" = 1 ] || [ ! -t 2 ]; then
+    # DKDE_LOG_BEGUN: this is the second run, inside startx. It adds to the log
+    # the first one began.
+    if [ -z "${DKDE_LOG_BEGUN:-}" ]; then
+        [ -s "$session_log" ] && mv -f "$session_log" "$state_dir/session.previous.log" 2>/dev/null
+        { : > "$session_log"; } 2>/dev/null
+    fi
+    if { : >> "$session_log"; } 2>/dev/null; then
+        exec >>"$session_log" 2>&1
+        began_log=1
+    fi
 fi
 # Not for what the session starts: dkde-session run in one of its terminals keeps to that terminal.
-unset DKDE_SESSION_LOG
+unset DKDE_SESSION_LOG DKDE_LOG_BEGUN
 echo "dkde-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
 # Keep each program's warnings and errors in ~/.local/state/dkde/<program>.log
 # (set DKDE_LOG=debug for more, or DKDE_LOG_FILE to somewhere else).
@@ -149,7 +159,10 @@ seat_check() {
 # An X11 session needs an X server: from a tty, startx makes one and runs this script again inside it.
 if [ "$XDG_SESSION_TYPE" = x11 ] && [ -z "$DISPLAY" ]; then
     self=$(command -v dkde-session || echo "$0")
-    if command -v startx >/dev/null 2>&1; then exec startx "$self" --x11; fi
+    if command -v startx >/dev/null 2>&1; then
+        if [ "${began_log:-}" = 1 ]; then export DKDE_LOG_BEGUN=1 DKDE_SESSION_LOG=1; fi
+        exec startx "$self" --x11
+    fi
     echo "dkde-session: no X server (DISPLAY is not set) and startx is not installed"
     exit 1
 fi

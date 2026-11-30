@@ -19,14 +19,19 @@ export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=dkde-greeter
 
 # The login screen runs as the greetd user, which has no home to log in. Its
-# messages go to /tmp/dkde-greeter-<uid>.log (the last start only): when the
-# compositor cannot start, the screen stays black with nothing to read.
+# messages go to /tmp/dkde-greeter-<uid>.log, and the start before is kept as
+# dkde-greeter-<uid>.previous.log: when the compositor cannot start, the screen
+# stays black with nothing to read. (Where /tmp is emptied at boot, neither
+# outlives a restart of the computer.)
 greeter_log="/tmp/dkde-greeter-$(id -u).log"
+previous_log="/tmp/dkde-greeter-$(id -u).previous.log"
 # greetd gives its greeter a terminal and GREETD_SOCK: log then too.
 # Written only when the name is free or is this user's own plain file.
-log_is_ours() { [ ! -L "$greeter_log" ] && { [ ! -e "$greeter_log" ] || { [ -f "$greeter_log" ] && [ -O "$greeter_log" ]; }; }; }
-if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && log_is_ours && { : > "$greeter_log"; } 2>/dev/null; then
-    exec >>"$greeter_log" 2>&1
+log_is_ours() { [ ! -L "$1" ] && { [ ! -e "$1" ] || { [ -f "$1" ] && [ -O "$1" ]; }; }; }
+if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && log_is_ours "$greeter_log"; then
+    # Never moved onto a name somebody else made: a link to a folder would take the file into it.
+    if [ -s "$greeter_log" ] && log_is_ours "$previous_log"; then mv -f "$greeter_log" "$previous_log" 2>/dev/null; fi
+    if { : > "$greeter_log"; } 2>/dev/null; then exec >>"$greeter_log" 2>&1; fi
 fi
 echo "dkde-greeter-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
 # Without logind or elogind the seat comes from seatd, whose socket belongs to

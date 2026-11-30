@@ -61,6 +61,46 @@ setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_
 seen=$(cat "$T/x11/seen" 2>/dev/null)
 [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
 
+# Signing in again keeps the log of the session before. DKDE_SESSION_LOG=1 makes
+# the script log wherever its output goes.
+run_session() {
+    rm -f "$T/x11/seen"
+    setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DKDE_SESSION_LOG=1 "$@" timeout 60 sh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
+}
+logs="$T/x11/home/.local/state/dkde"
+rm -rf "$logs"; mkdir -p "$logs"
+echo "what the crashed session said" > "$logs/session.log"
+run_session DISPLAY=:99
+grep -q "what the crashed session said" "$logs/session.previous.log" 2>/dev/null || fail "the previous session's log was not kept"
+grep -q "what the crashed session said" "$logs/session.log" && fail "the new session's log kept the old lines"
+grep -q "^dkde-session: " "$logs/session.log" || fail "the new session did not log"
+# From a console, startx runs the script a second time: that must not push the
+# crashed session's log out.
+printf '#!/bin/sh\nDISPLAY=:99 exec sh "$@"\n' > "$T/x11/bin/startx"
+chmod +x "$T/x11/bin/startx"
+echo "what the crashed session said" > "$logs/session.log"
+run_session
+grep -q "what the crashed session said" "$logs/session.previous.log" 2>/dev/null || fail "startx: the previous session's log was pushed out"
+[ "$(grep -c "^dkde-session: .*groups:" "$logs/session.log")" = 2 ] || fail "startx: the log does not hold both runs"
+
+# The greeter's: the same, in a /tmp where a name may be someone else's.
+sed -n '/^log_is_ours() /,/^fi$/p' "$root/scripts/dkde-greeter-session" > "$T/greeter-log.sh"
+[ -s "$T/greeter-log.sh" ] || fail "dkde-greeter-session: no logging part"
+keep_greeter_log() {
+    ( greeter_log="$T/g/now.log"; previous_log="$T/g/previous.log"; GREETD_SOCK=x; . "$T/greeter-log.sh"; echo "new start" )
+}
+mkdir -p "$T/g"
+echo "old start" > "$T/g/now.log"
+keep_greeter_log
+grep -q "old start" "$T/g/previous.log" && grep -q "new start" "$T/g/now.log" || fail "the greeter's previous log was not kept"
+rm -f "$T/g/previous.log"; mkdir "$T/g/elsewhere"; ln -s "$T/g/elsewhere" "$T/g/previous.log"
+keep_greeter_log
+[ -z "$(ls "$T/g/elsewhere")" ] || fail "the greeter moved its log through a link"
+rm -f "$T/g/now.log" "$T/g/previous.log"; echo secret > "$T/g/target"; ln -s "$T/g/target" "$T/g/now.log"
+keep_greeter_log > /dev/null
+[ "$(cat "$T/g/target")" = secret ] && [ ! -e "$T/g/previous.log" ] || fail "the greeter wrote or moved through a link"
+
 # The installer never overwrites a configuration file that is already there,
 # and picks the PAM form by what the system has.
 stage="$T/stage"
