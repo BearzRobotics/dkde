@@ -61,7 +61,17 @@ pub const Mode = struct {
     bits: u8 = 64,
     /// Formulas: "A = π·r²" is always an equation (never stores A).
     solve_only: bool = false,
+    /// How long long sums and functions that call themselves may run. The
+    /// window's preview, worked out at each key, gives them far less.
+    time_ms: u32 = 8000,
 };
+
+/// Nanoseconds on a clock that only goes forward.
+fn now() i128 {
+    var at: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.MONOTONIC, &at) != 0) return 0;
+    return @as(i128, at.sec) * std.time.ns_per_s + at.nsec;
+}
 
 pub const Error = error{
     Syntax,
@@ -938,6 +948,10 @@ pub fn isConstant(name: []const u8) bool {
 pub const Binding = struct { name: []const u8, value: Number, next: ?*const Binding = null };
 
 pub const Eval = struct {
+    /// When this evaluation's time is up; set by the first thing that can run long.
+    until_ns: ?i128 = null,
+    ticks: u32 = 0,
+
     a: std.mem.Allocator,
     session: *Session,
     mode: Mode,
@@ -945,6 +959,16 @@ pub const Eval = struct {
     depth: usize = 0,
     /// Functions' bodies, parsed once per calculation (a graph works one out thousands of times).
     bodies: std.StringHashMapUnmanaged(*Node) = .empty,
+
+    /// Called from whatever can go on and on: error.TooLarge once the time is up.
+    fn tick(self: *Eval) Error!void {
+        const until = self.until_ns orelse {
+            self.until_ns = now() + @as(i128, self.mode.time_ms) * std.time.ns_per_ms;
+            return;
+        };
+        self.ticks +%= 1;
+        if (self.ticks % 16 == 0 and now() > until) return error.TooLarge;
+    }
 
     pub fn lookupBinding(b: ?*const Binding, name: []const u8) ?Number {
         return lookup(b, name);
@@ -1049,6 +1073,7 @@ pub const Eval = struct {
             self.depth += 1;
             defer self.depth -= 1;
             if (self.depth > 64) return error.Recursion;
+            try self.tick();
             var chain: ?*const Binding = null;
             for (f.params, arg_nodes) |p, an| {
                 const bind = try a.create(Binding);
@@ -1068,6 +1093,7 @@ pub const Eval = struct {
             self.depth += 1;
             defer self.depth -= 1;
             if (self.depth > 64) return error.Recursion;
+            try self.tick();
             var chain: ?*const Binding = null;
             for (lf.params, arg_nodes) |prm, an| {
                 const bind = try a.create(Binding);
@@ -1139,6 +1165,7 @@ pub const Eval = struct {
             var acc = try num.fromInt(a, if (product) @as(i64, 1) else 0);
             var k = from;
             while (k <= to) : (k += 1) {
+                try self.tick();
                 const bind: Binding = .{ .name = args[1].name.text, .value = try num.fromInt(a, k), .next = b };
                 const v = try self.eval(args[0], &bind);
                 acc = if (product) try num.mul(a, acc, v) else try num.add(a, acc, v);
@@ -2844,4 +2871,15 @@ test "long chains are refused, not followed to the end of the stack" {
 
 test "a saved value cannot divide by zero" {
     for ([_][]const u8{ "1/0", "1/000", "/1", "1/" }) |text| try std.testing.expectError(error.Domain, Stored.fromText(std.testing.allocator, text));
+}
+
+test "a sum of a million terms gives up when its time is up" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: Problem = .{};
+    const began = now();
+    try std.testing.expectError(error.TooLarge, run(arena.allocator(), &session, "sum(1/k, k, 1, 1000000)", .{ .time_ms = 200 }, &problem));
+    try std.testing.expect(now() - began < 30 * std.time.ns_per_s);
 }

@@ -6,6 +6,7 @@
 //! as a PNG.
 
 const std = @import("std");
+const scene = @import("scene.zig");
 const cairo = @import("cairo1");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
@@ -909,16 +910,18 @@ pub const Graph = struct {
         layout.setFontDescription(font);
 
         cr.setLineWidth(1);
-        var x = @floor(self.toX(0) / xstep) * xstep;
-        while (x <= self.toX(w)) : (x += xstep) {
+        const across = scene.gridLines(@floor(self.toX(0) / xstep) * xstep, self.toX(w), xstep);
+        const down = scene.gridLines(@floor(self.toY(h) / ystep) * ystep, self.toY(0), ystep);
+        for (0..across.count) |i| {
+            const x = across.at(i);
             const px = @round(self.toPx(x)) + 0.5;
             cr.setSourceRgb(0.9, 0.9, 0.9);
             cr.moveTo(px, 0);
             cr.lineTo(px, h);
             cr.stroke();
         }
-        var y = @floor(self.toY(h) / ystep) * ystep;
-        while (y <= self.toY(0)) : (y += ystep) {
+        for (0..down.count) |i| {
+            const y = down.at(i);
             const py = @round(self.toPy(y)) + 0.5;
             cr.setSourceRgb(0.9, 0.9, 0.9);
             cr.moveTo(0, py);
@@ -935,13 +938,13 @@ pub const Graph = struct {
         cr.lineTo(w, ay);
         cr.stroke();
         cr.setSourceRgb(0.3, 0.3, 0.3);
-        x = @floor(self.toX(0) / xstep) * xstep;
-        while (x <= self.toX(w)) : (x += xstep) {
+        for (0..across.count) |i| {
+            const x = across.at(i);
             if (@abs(x) < xstep / 2) continue;
             self.label(cr, layout, self.toPx(x) + 2, @min(ay + 2, h - 14), x, xstep);
         }
-        y = @floor(self.toY(h) / ystep) * ystep;
-        while (y <= self.toY(0)) : (y += ystep) {
+        for (0..down.count) |i| {
+            const y = down.at(i);
             if (@abs(y) < ystep / 2) continue;
             self.label(cr, layout, @min(ax + 3, w - 60), self.toPy(y) - 14, y, ystep);
         }

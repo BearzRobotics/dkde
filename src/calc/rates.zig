@@ -129,7 +129,9 @@ pub fn parseCoingecko(a: std.mem.Allocator, json: []const u8, when: []const u8) 
 
 /// "2026-11-14 17:30 UTC" from a unix time.
 pub fn dateText(a: std.mem.Allocator, unix: i64) ![]u8 {
-    const secs: u64 = @intCast(@max(unix, 0));
+    // A time far out of any range would overflow the year; it is no date.
+    if (unix < 0 or unix > 253_402_300_799) return a.dupe(u8, "");
+    const secs: u64 = @intCast(unix);
     const es: std.time.epoch.EpochSeconds = .{ .secs = secs };
     const day = es.getEpochDay().calculateYearDay();
     const md = day.calculateMonthDay();

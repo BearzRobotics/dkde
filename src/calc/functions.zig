@@ -489,8 +489,12 @@ fn totient(c: *const Ctx, a: []const Number) Error!Number {
         if (n % p == 0) {
             while (n % p == 0) n /= p;
             result -= result / p;
+            // What is left may be a large prime: found at once, not by dividing up to its root.
+            if (n > 1_000_000 and isPrimeU(n)) break;
         }
-        if (p > 2_000_000_000) return error.TooLarge;
+        // Two factors this large would take seconds of the window's time.
+        if (p > 20_000_000) return error.TooLarge;
+        if (p == 1000 and isPrimeU(n)) break;
     }
     if (n > 1) result -= result / n;
     return whole(c, result);

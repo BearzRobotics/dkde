@@ -737,7 +737,8 @@ fn radicalText(a: std.mem.Allocator, n: u64) Error!?[]const u8 {
     var sq: u64 = 1;
     var rest = n;
     var p: u64 = 2;
-    while (p * p <= rest) : (p += 1) {
+    // Squares of larger primes are not looked for: the steps do without.
+    while (p * p <= rest and p <= 1_000_000) : (p += 1) {
         while (rest % (p * p) == 0) {
             rest /= p * p;
             sq *= p;

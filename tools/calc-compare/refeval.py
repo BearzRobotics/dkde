@@ -272,6 +272,24 @@ class _Rewrite(ast.NodeTransformer):
         return node
 
 
+# What an entry may be made of. A lesson file is data: an empty __builtins__
+# alone would not stop it reaching the rest of Python through an attribute.
+_ALLOWED = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.Call, ast.Name,
+            ast.Constant, ast.List, ast.Tuple, ast.Load, ast.operator, ast.unaryop, ast.boolop, ast.cmpop)
+
+
+def _only_arithmetic(tree):
+    for node in ast.walk(tree):
+        if not isinstance(node, _ALLOWED):
+            raise Unmapped("not arithmetic: %s" % type(node).__name__)
+        if isinstance(node, ast.Call) and (not isinstance(node.func, ast.Name) or node.keywords):
+            raise Unmapped("only plain functions are called")
+        if isinstance(node, ast.Name) and node.id.startswith("_"):
+            raise Unmapped("no such name")
+        if isinstance(node, ast.Constant) and not isinstance(node.value, (int, float, complex)):
+            raise Unmapped("only numbers")
+
+
 def reference(entry, base=10):
     """The reference value of an entry: an mpf, a list or a sympy Matrix. Raises Unmapped if not modelled."""
     s = to_python(entry)
@@ -289,6 +307,7 @@ def reference(entry, base=10):
         tree = ast.parse(s, mode="eval")
     except SyntaxError as e:
         raise Unmapped("syntax the reference does not read: %s" % e.msg)
+    _only_arithmetic(tree)
     if not bitwise:
         tree = _Rewrite().visit(tree)
     else:

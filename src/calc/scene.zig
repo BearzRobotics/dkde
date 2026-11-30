@@ -399,14 +399,16 @@ pub const Scene = struct {
         cr.setSourceRgba(fg[0], fg[1], fg[2], 0.12);
         const left = self.toWorld(0, 0);
         const right = self.toWorld(w, h);
-        var gx = @ceil(left.x / step) * step;
-        while (!self.view3d and gx <= right.x) : (gx += step) {
+        const across = gridLines(@ceil(left.x / step) * step, right.x, step);
+        for (0..if (self.view3d) 0 else across.count) |i| {
+            const gx = across.at(i);
             const px = self.toPx(.{ .x = gx, .y = 0 }).x;
             cr.moveTo(px + 0.5, 0);
             cr.lineTo(px + 0.5, h);
         }
-        var gy = @ceil(right.y / step) * step;
-        while (!self.view3d and gy <= left.y) : (gy += step) {
+        const down = gridLines(@ceil(right.y / step) * step, left.y, step);
+        for (0..if (self.view3d) 0 else down.count) |i| {
+            const gy = down.at(i);
             const py = self.toPx(.{ .x = 0, .y = gy }).y;
             cr.moveTo(0, py + 0.5);
             cr.lineTo(w, py + 0.5);
@@ -608,4 +610,38 @@ test "a figure written out reads back the same" {
     try std.testing.expectEqual(scene.points.items.len, again.points.items.len);
     try std.testing.expectEqual(scene.shapes.items.len, again.shapes.items.len);
     try std.testing.expectEqual(@as(usize, 0), problems.items.len);
+}
+
+/// More grid lines than any screen could show apart.
+const most_grid_lines = 2000;
+
+pub const Lines = struct {
+    first: f64,
+    step: f64,
+    count: usize,
+
+    pub fn at(self: Lines, i: usize) f64 {
+        return self.first + @as(f64, @floatFromInt(i)) * self.step;
+    }
+};
+
+/// The lines every `step` from `first` to `last`, counted rather than walked:
+/// far from zero, a value plus a step is the same value, and a walk never
+/// ends. None where there are too many, or the numbers are not numbers.
+pub fn gridLines(first: f64, last: f64, step: f64) Lines {
+    const none: Lines = .{ .first = 0, .step = 1, .count = 0 };
+    if (!std.math.isFinite(first) or !std.math.isFinite(last) or !(step > 0) or !std.math.isFinite(step)) return none;
+    const span = (last - first) / step;
+    if (!(span >= 0) or span >= most_grid_lines) return none;
+    // Too far from zero for neighbouring lines to differ.
+    if (first + step == first or last + step == last) return none;
+    return .{ .first = first, .step = step, .count = @as(usize, @intFromFloat(span)) + 1 };
+}
+
+test "grid lines are counted, and there are never endlessly many" {
+    try std.testing.expectEqual(@as(usize, 11), gridLines(0, 10, 1).count);
+    try std.testing.expectEqual(@as(usize, 0), gridLines(1e18, 1e18 + 256, 20).count);
+    try std.testing.expectEqual(@as(usize, 0), gridLines(-1e300, 1e300, 1).count);
+    try std.testing.expectEqual(@as(usize, 0), gridLines(0, std.math.inf(f64), 1).count);
+    try std.testing.expectEqual(@as(usize, 0), gridLines(5, 4, 1).count);
 }
