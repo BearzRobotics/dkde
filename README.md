@@ -402,7 +402,8 @@ On a regular Wayland-only system none of this applies.
 - Administrator actions (Settings > User, start menu > right-click an app >
   Run as administrator, Files > Open Folder as Administrator) ask for your
   password in a dkde dialog and run through `sudo`, so your account must be
-  allowed to use sudo. There is no polkit agent in a dkde session.
+  allowed to use sudo. These do not use polkit. For other programs that do,
+  the session starts dkde's polkit agent (`dkde-polkit`) where `pkexec` is installed.
 
 ## First-run check: `dkde-setup`
 

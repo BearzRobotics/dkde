@@ -16,9 +16,8 @@ pub fn appendJsonString(allocator: std.mem.Allocator, out: *std.ArrayList(u8), t
         '\r' => try out.appendSlice(allocator, "\\r"),
         '\t' => try out.appendSlice(allocator, "\\t"),
         0...8, 11, 12, 14...31 => {
-            const escaped = try std.fmt.allocPrint(allocator, "\\u{x:0>4}", .{c});
-            defer allocator.free(escaped);
-            try out.appendSlice(allocator, escaped);
+            var escaped: [6]u8 = undefined;
+            try out.appendSlice(allocator, std.fmt.bufPrint(&escaped, "\\u{x:0>4}", .{c}) catch unreachable);
         },
         else => try out.append(allocator, c),
     };
@@ -34,15 +33,38 @@ pub fn createSession(allocator: std.mem.Allocator, username: []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+const response_head = "{\"type\":\"post_auth_message_response\",\"response\":";
+
 /// `response` is null to acknowledge an informational or error message.
-pub fn postAuthResponse(allocator: std.mem.Allocator, response: ?[]const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
+///
+/// The response may be a password. The whole buffer is reserved before any of
+/// it is copied in, so that the list never moves and leaves a copy behind; the
+/// part not used is zeros. `secureZero` the message before freeing it with
+/// `freeResponse`.
+pub fn postAuthResponse(allocator: std.mem.Allocator, response: ?[]const u8) !Response {
+    // At worst each byte becomes the six of a \u escape.
+    const most = response_head.len + 3 + 6 * (if (response) |r| r.len else 1);
+    var out: std.ArrayList(u8) = try .initCapacity(allocator, most);
     errdefer out.deinit(allocator);
-    try out.appendSlice(allocator, "{\"type\":\"post_auth_message_response\",\"response\":");
-    if (response) |r| try appendJsonString(allocator, &out, r) else try out.appendSlice(allocator, "null");
-    try out.append(allocator, '}');
-    return out.toOwnedSlice(allocator);
+    out.appendSliceAssumeCapacity(response_head);
+    if (response) |r| try appendJsonString(allocator, &out, r) else out.appendSliceAssumeCapacity("null");
+    out.appendAssumeCapacity('}');
+    return .{ .buffer = out.allocatedSlice(), .len = out.items.len };
 }
+
+pub const Response = struct {
+    buffer: []u8,
+    len: usize,
+
+    pub fn text(self: Response) []const u8 {
+        return self.buffer[0..self.len];
+    }
+
+    pub fn deinit(self: Response, allocator: std.mem.Allocator) void {
+        std.crypto.secureZero(u8, self.buffer);
+        allocator.free(self.buffer);
+    }
+};
 
 /// A session's Exec line as the one word that `/bin/sh -c` must be given.
 ///
@@ -228,11 +250,15 @@ test "requests are valid json with escaping" {
     defer a.free(msg);
     try std.testing.expectEqualStrings("{\"type\":\"create_session\",\"username\":\"da\\\"ko\\\\ta\"}", msg);
     const pw = try postAuthResponse(a, "p\nw\x01");
-    defer a.free(pw);
-    try std.testing.expectEqualStrings("{\"type\":\"post_auth_message_response\",\"response\":\"p\\nw\\u0001\"}", pw);
+    defer pw.deinit(a);
+    try std.testing.expectEqualStrings("{\"type\":\"post_auth_message_response\",\"response\":\"p\\nw\\u0001\"}", pw.text());
     const none = try postAuthResponse(a, null);
-    defer a.free(none);
-    try std.testing.expectEqualStrings("{\"type\":\"post_auth_message_response\",\"response\":null}", none);
+    defer none.deinit(a);
+    try std.testing.expectEqualStrings("{\"type\":\"post_auth_message_response\",\"response\":null}", none.text());
+    // Text that is all escapes still fits what was reserved.
+    const worst = try postAuthResponse(a, &@as([300]u8, @splat(1)));
+    defer worst.deinit(a);
+    try std.testing.expect(worst.len > 1800 and worst.len <= worst.buffer.len);
     const start = try startSession(a, &.{ "dkde-session", "--x" }, &.{"A=b"});
     defer a.free(start);
     try std.testing.expectEqualStrings("{\"type\":\"start_session\",\"cmd\":[\"dkde-session\",\"--x\"],\"env\":[\"A=b\"]}", start);

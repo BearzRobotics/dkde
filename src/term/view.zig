@@ -469,7 +469,7 @@ pub const TerminalView = struct {
         if (self.menu_link) |l| self.allocator.free(l);
         if (self.pending_link) |l| self.allocator.free(l);
         if (self.pending_paste) |p| {
-            @memset(p, 0);
+            std.crypto.secureZero(u8, p);
             self.allocator.free(p);
         }
         self.pty.deinit();
@@ -1495,7 +1495,7 @@ pub const TerminalView = struct {
         const text = self.pending_paste orelse return;
         self.pending_paste = null;
         defer {
-            @memset(text, 0);
+            std.crypto.secureZero(u8, text);
             self.allocator.free(text);
         }
         if (self.dead) return;

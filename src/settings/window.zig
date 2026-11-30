@@ -1305,7 +1305,7 @@ pub const SettingsWindow = struct {
 
                 var stdin_buf: [512]u8 = undefined;
                 const stdin_data = std.fmt.bufPrint(&stdin_buf, "{s}\n", .{pw}) catch return fail(ctx, common.tr("That password is too long."));
-                defer @memset(&stdin_buf, 0);
+                defer std.crypto.secureZero(u8, &stdin_buf);
                 var reason_buf: [160]u8 = undefined;
                 const reason = std.fmt.bufPrint(&reason_buf, "Create the account {s}", .{name}) catch return;
                 const group = users.adminGroup(group_file) orelse "sudo";
@@ -1319,7 +1319,7 @@ pub const SettingsWindow = struct {
                 if (!std.mem.eql(u8, pw, fieldText(ctx, 1))) return fail(ctx, common.tr("The passwords do not match."));
                 var stdin_buf: [512]u8 = undefined;
                 const stdin_data = std.fmt.bufPrint(&stdin_buf, "{s}\n", .{pw}) catch return fail(ctx, common.tr("That password is too long."));
-                defer @memset(&stdin_buf, 0);
+                defer std.crypto.secureZero(u8, &stdin_buf);
                 const target = ctx.target orelse return;
                 var reason_buf: [160]u8 = undefined;
                 const reason = std.fmt.bufPrint(&reason_buf, "Change the password of {s}", .{target}) catch return;

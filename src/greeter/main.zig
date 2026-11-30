@@ -214,6 +214,10 @@ const Greeter = struct {
         if (try_exec) |t| if (!commandExists(a, t)) return;
         const first = firstCommand(exec.?);
         if (first.len > 0 and !commandExists(a, first)) return;
+        if (x11 and !startsOwnServer(first)) {
+            std.log.info("{s} is not listed: it expects the login screen to start an X server", .{path});
+            return;
+        }
         for (self.sessions.items) |s| if (std.mem.eql(u8, s.file, file)) return;
         const n = a.dupeSentinel(u8, name.?, 0) catch return;
         const e = a.dupeSentinel(u8, exec.?, 0) catch return;
@@ -408,11 +412,8 @@ const Greeter = struct {
     fn respond(self: *Greeter, response: ?[]const u8) !void {
         const connection = self.connection orelse return error.NoSocket;
         const message = try greetd.postAuthResponse(self.allocator, response);
-        defer {
-            @memset(message, 0);
-            self.allocator.free(message);
-        }
-        try connection.send(message);
+        defer message.deinit(self.allocator);
+        try connection.send(message.text());
     }
 
     fn startSession(self: *Greeter) !void {
@@ -449,6 +450,23 @@ fn firstCommand(exec: []const u8) []const u8 {
         return w;
     }
     return "";
+}
+
+/// The greeter starts no X server, so an X11 session is offered only when its
+/// command brings one up: dkde's own (through startx), or startx and xinit.
+fn startsOwnServer(command: []const u8) bool {
+    const name = std.fs.path.basename(command);
+    for ([_][]const u8{ "dkde-session", "startx", "xinit" }) |known| {
+        if (std.mem.eql(u8, name, known)) return true;
+    }
+    return false;
+}
+
+test "only X11 sessions that start their own server are offered" {
+    try std.testing.expect(startsOwnServer(firstCommand("dkde-session --x11")));
+    try std.testing.expect(startsOwnServer(firstCommand("env A=b /usr/bin/startx /usr/bin/startxfce4")));
+    try std.testing.expect(!startsOwnServer(firstCommand("startxfce4")));
+    try std.testing.expect(!startsOwnServer(firstCommand("openbox-session")));
 }
 
 fn commandExists(a: std.mem.Allocator, cmd: []const u8) bool {

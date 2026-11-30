@@ -40,12 +40,57 @@ fn print(comptime fmt: []const u8, args: anytype) void {
 /// Asks a yes/no question; `default` is used for a bare Enter or end of input.
 fn confirm(question: []const u8, default: bool) bool {
     print("{s} [{s}] ", .{ question, if (default) "Y/n" else "y/N" });
-    var buf: [16]u8 = undefined;
-    const n = read(0, &buf, buf.len);
-    if (n <= 0) return default;
-    const answer = std.mem.trim(u8, buf[0..@intCast(n)], " \t\r\n");
+    return readAnswer(0, default);
+}
+
+/// Reads one whole line from `fd`, so that nothing of a long answer is left to
+/// answer the next question.
+fn readAnswer(fd: c_int, default: bool) bool {
+    var line: [16]u8 = undefined;
+    var len: usize = 0;
+    var too_long = false;
+    while (true) {
+        var byte: [1]u8 = undefined;
+        if (read(fd, &byte, 1) != 1) {
+            // The end of input in the middle of a line is not a yes.
+            if (len > 0 or too_long) return false;
+            return default;
+        }
+        if (byte[0] == '\n') break;
+        if (len < line.len) {
+            line[len] = byte[0];
+            len += 1;
+        } else if (!std.ascii.isWhitespace(byte[0])) too_long = true;
+    }
+    return !too_long and answerOf(line[0..len], default);
+}
+
+/// Only "y" and "yes" agree; an empty line takes the default.
+fn answerOf(line: []const u8, default: bool) bool {
+    const answer = std.mem.trim(u8, line, " \t\r");
     if (answer.len == 0) return default;
-    return answer[0] == 'y' or answer[0] == 'Y';
+    return std.ascii.eqlIgnoreCase(answer, "y") or std.ascii.eqlIgnoreCase(answer, "yes");
+}
+
+extern fn pipe(fds: *[2]c_int) c_int;
+extern fn close(fd: c_int) c_int;
+
+test "each question takes a whole line, and only yes agrees" {
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), pipe(&fds));
+    defer _ = close(fds[0]);
+    const typed = "no thanks, maybe yesterday\ny\n  YES \nyep\n\ny";
+    try std.testing.expectEqual(@as(isize, typed.len), write(fds[1], typed.ptr, typed.len));
+    _ = close(fds[1]);
+    // The long line is one refusal: its tail does not answer what follows.
+    try std.testing.expect(!readAnswer(fds[0], false));
+    try std.testing.expect(readAnswer(fds[0], false));
+    try std.testing.expect(readAnswer(fds[0], false));
+    try std.testing.expect(!readAnswer(fds[0], true));
+    try std.testing.expect(readAnswer(fds[0], true));
+    // A line cut off by the end of input is not agreed to; plain end of input is the default.
+    try std.testing.expect(!readAnswer(fds[0], true));
+    try std.testing.expect(readAnswer(fds[0], true));
 }
 
 const Status = enum { ok, todo, info };

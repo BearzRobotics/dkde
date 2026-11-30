@@ -182,10 +182,17 @@ PAM
     # The greeter remembers the last session here (writable by the greeter's account).
     install -d -m 755 "$DESTDIR/var/cache/dkde-greeter"
     chown "$GREETD_USER" "$DESTDIR/var/cache/dkde-greeter" 2>/dev/null || true
+    # The seatd service files name dkde-seatd where this build installs it.
+    sed "s|/usr/bin/dkde-seatd|$PREFIX/bin/dkde-seatd|g" data/dinit.d/seatd > "$made/seatd.dinit"
+    sed "s|/usr/bin/dkde-seatd|$PREFIX/bin/dkde-seatd|g" data/sysvinit/seatd > "$made/seatd.sysv"
     case "$INIT" in
     dinit)
         install -d "$etc/dinit.d"
-        for f in data/dinit.d/*; do install_config "$f" "$etc/dinit.d/$(basename "$f")" 644; done
+        for f in data/dinit.d/*; do
+            name=$(basename "$f")
+            [ "$name" != seatd ] || f=$made/seatd.dinit
+            install_config "$f" "$etc/dinit.d/$name" 644
+        done
         ;;
     systemd)
         install -D -m 644 data/systemd/greetd.service "$DESTDIR/usr/lib/systemd/system/greetd.service"
@@ -193,7 +200,7 @@ PAM
     sysvinit)
         install -d "$etc/rc.d"
         install_config data/sysvinit/greetd "$etc/rc.d/rc.greetd" 755
-        install_config data/sysvinit/seatd "$etc/rc.d/rc.seatd" 755
+        install_config "$made/seatd.sysv" "$etc/rc.d/rc.seatd" 755
         ;;
     none) ;;
     *) rm -rf "$made"; die "unknown INIT=$INIT" ;;

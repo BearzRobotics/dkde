@@ -1538,7 +1538,7 @@ pub const Editor = struct {
     fn freeAdmin(ctx: *AdminCtx) void {
         const a = std.heap.c_allocator;
         a.free(ctx.target);
-        @memset(ctx.bytes, 0);
+        std.crypto.secureZero(u8, ctx.bytes);
         a.free(ctx.bytes);
         a.destroy(ctx);
     }

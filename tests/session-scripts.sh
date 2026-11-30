@@ -75,6 +75,17 @@ echo "x" > "$stage/etc/pam.d/common-auth"
 [ "$(cat "$stage/etc/dinit.d/dbus")" = "my own dbus" ] || fail "the dbus service was overwritten"
 [ -s "$stage/etc/greetd/config.toml.dkde-new" ] && [ -s "$stage/etc/dinit.d/dbus.dkde-new" ] || fail "the new versions were not put beside"
 grep -q common-auth "$stage/etc/pam.d/greetd" || fail "the Debian PAM form was not chosen"
+# The seatd services name dkde-seatd where the chosen prefix installs it.
+for init in dinit:etc/dinit.d/seatd sysvinit:etc/rc.d/rc.seatd; do
+    where="$T/prefix-${init%%:*}"
+    mkdir -p "$where/etc/pam.d"
+    echo x > "$where/etc/pam.d/system-auth"
+    (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$where" PREFIX=/opt/dkde INIT="${init%%:*}" PAM_DIR=/nonexistent \
+        sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/prefix.log" 2>&1 ||
+        fail "install_extras with another prefix failed: $(tail -3 "$T/prefix.log")"
+    grep -q /opt/dkde/bin/dkde-seatd "$where/${init#*:}" && ! grep -q /usr/bin/dkde-seatd "$where/${init#*:}" ||
+        fail "the ${init%%:*} seatd service does not name the installed dkde-seatd"
+done
 mkdir -p "$T/stage2/etc"
 if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent \
     sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/install2.log" 2>&1; then

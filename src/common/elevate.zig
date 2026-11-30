@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Running something as administrator from a dkde app (SPEC.md 5.5, 5.7).
 //!
-//! There is no polkit agent or D-Bus in a dkde session, so this asks for the
-//! user's password in a small dialog of its own and runs the command through
-//! sudo. The password goes only to sudo's stdin and is wiped from memory
+//! dkde's own tools work without polkit: this asks for the user's password in a
+//! small dialog of its own and runs the command through sudo. The password goes only to sudo's stdin and is wiped from memory
 //! afterwards; it is never put on a command line, in the environment or on disk.
 //!
 //! sudo reads a password only when its rules want one for that command: under
@@ -183,7 +182,7 @@ pub fn lock() void {
     if (idle_timer != 0) _ = glib.Source.remove(idle_timer);
     idle_timer = 0;
     if (session_password) |p| {
-        @memset(p, 0);
+        std.crypto.secureZero(u8, p);
         gpa.free(p);
         session_password = null;
         changed();
@@ -438,7 +437,7 @@ fn unwatchParent(job: *Job) void {
 
 fn forgetSecret(job: *Job) void {
     if (job.secret) |s| {
-        @memset(s, 0);
+        std.crypto.secureZero(u8, s);
         gpa.free(s);
         job.secret = null;
     }
@@ -458,7 +457,7 @@ fn finish(job: *Job, outcome: Outcome, message: []const u8) void {
     if (job.window) |w| w.destroy();
     forgetSecret(job);
     if (job.out_fd >= 0) _ = close(job.out_fd);
-    @memset(job.stdin_data, 0); // it may hold a new account's password
+    std.crypto.secureZero(u8, job.stdin_data); // it may hold a new account's password
     a.free(job.stdin_data);
     for (job.argv) |arg| a.free(arg);
     a.free(job.argv);
@@ -752,7 +751,7 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
         if (job.remember) {
             if (job.secret) |s| {
                 if (session_password) |old| {
-                    @memset(old, 0);
+                    std.crypto.secureZero(u8, old);
                     gpa.free(old);
                 }
                 session_password = s;
