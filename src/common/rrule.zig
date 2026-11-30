@@ -7,11 +7,11 @@
 //! the days it falls on, so the feed loader can store each one as its own
 //! event instead of repeating forever and being wrong.
 //!
-//! Supported: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT, UNTIL and,
-//! for WEEKLY, BYDAY (plain weekdays such as MO,WE,FR). Everything else
-//! (BYMONTHDAY, BYSETPOS, BYDAY with a number such as 2TU, BYMONTH, ...) makes
-//! `parse` return null, and the caller keeps the plain FREQ repeat, which is
-//! only an approximation. Week days start on Monday (the RFC's default WKST).
+//! Supported: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY with INTERVAL, COUNT, UNTIL,
+//! WKST, BYDAY (with numbers such as 2TU and -1FR where the repeat is monthly
+//! or yearly), BYMONTHDAY, BYMONTH and BYSETPOS. Anything else (BYWEEKNO,
+//! BYYEARDAY, times of day, shorter frequencies) makes `parse` return null; the
+//! callers then show the first occurrence only, rather than invent dates.
 
 const std = @import("std");
 const civil = @import("civil.zig");
@@ -22,6 +22,9 @@ pub const Freq = enum { daily, weekly, monthly, yearly };
 
 const max_interval = 1000;
 
+/// "2TU" is the second Tuesday, "-1FR" the last Friday; `nth` 0 is every one.
+pub const WeekdayNth = struct { nth: i8 = 0, weekday: u3 = 0 };
+
 pub const Rule = struct {
     freq: Freq,
     interval: u32 = 1,
@@ -29,14 +32,28 @@ pub const Rule = struct {
     count: ?u32 = null,
     /// Last day an occurrence may fall on.
     until: ?Date = null,
-    /// Weekly only: bit n is set for weekday n (0 = Sunday ... 6 = Saturday). 0 means
-    /// "the weekday of the first occurrence".
+    /// BYDAY without numbers: bit n is set for weekday n (0 = Sunday ... 6 = Saturday).
     byday: u8 = 0,
+    /// BYDAY with numbers.
+    nth: [14]WeekdayNth = @splat(.{}),
+    nth_count: u8 = 0,
+    /// BYMONTHDAY: bit d-1 is day d; in `monthdays_back`, bit 0 is the last day.
+    monthdays: u31 = 0,
+    monthdays_back: u31 = 0,
+    /// BYMONTH: bit m-1 is month m.
+    months: u12 = 0,
+    /// BYSETPOS: which of each period's days are meant; negative from the end.
+    setpos: [8]i16 = @splat(0),
+    setpos_count: u8 = 0,
+    /// The weekday a week starts on.
+    wkst: u3 = 1,
 
     /// True when the rule is only FREQ (INTERVAL 1) with no end: dkde's own
     /// forever-repeat says the same thing, so no expansion is needed.
     pub fn isPlain(self: Rule) bool {
-        return self.interval == 1 and self.count == null and self.until == null and self.byday == 0;
+        return self.interval == 1 and self.count == null and self.until == null and self.byday == 0 and
+            self.nth_count == 0 and self.monthdays == 0 and self.monthdays_back == 0 and
+            self.months == 0 and self.setpos_count == 0;
     }
 };
 
@@ -53,9 +70,9 @@ fn parseUntil(text: []const u8) ?Date {
     return .{ .year = y, .month = m, .day = d };
 }
 
-fn weekdayBit(code: []const u8) ?u8 {
+fn weekdayNumber(code: []const u8) ?u3 {
     const names = [_][]const u8{ "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
-    for (names, 0..) |n, i| if (std.ascii.eqlIgnoreCase(code, n)) return @as(u8, 1) << @intCast(i);
+    for (names, 0..) |n, i| if (std.ascii.eqlIgnoreCase(code, n)) return @intCast(i);
     return null;
 }
 
@@ -69,6 +86,7 @@ pub fn parse(value: []const u8) ?Rule {
         const eq = std.mem.indexOfScalar(u8, p, '=') orelse continue;
         const key = p[0..eq];
         const val = p[eq + 1 ..];
+        var items = std.mem.splitScalar(u8, val, ',');
         if (std.ascii.eqlIgnoreCase(key, "FREQ")) {
             if (std.ascii.eqlIgnoreCase(val, "DAILY")) rule.freq = .daily else if (std.ascii.eqlIgnoreCase(val, "WEEKLY")) rule.freq = .weekly else if (std.ascii.eqlIgnoreCase(val, "MONTHLY")) rule.freq = .monthly else if (std.ascii.eqlIgnoreCase(val, "YEARLY")) rule.freq = .yearly else return null;
             have_freq = true;
@@ -82,21 +100,122 @@ pub fn parse(value: []const u8) ?Rule {
         } else if (std.ascii.eqlIgnoreCase(key, "UNTIL")) {
             rule.until = parseUntil(val) orelse return null;
         } else if (std.ascii.eqlIgnoreCase(key, "BYDAY")) {
-            var days = std.mem.splitScalar(u8, val, ',');
-            while (days.next()) |d| rule.byday |= weekdayBit(d) orelse return null; // "2TU" and the like
+            while (items.next()) |d| {
+                if (d.len < 2) return null;
+                const weekday = weekdayNumber(d[d.len - 2 ..]) orelse return null;
+                const number = d[0 .. d.len - 2];
+                if (number.len == 0) {
+                    rule.byday |= @as(u8, 1) << weekday;
+                    continue;
+                }
+                const n = std.fmt.parseInt(i8, number, 10) catch return null;
+                if (n == 0 or n > 53 or n < -53 or rule.nth_count == rule.nth.len) return null;
+                rule.nth[rule.nth_count] = .{ .nth = n, .weekday = weekday };
+                rule.nth_count += 1;
+            }
+        } else if (std.ascii.eqlIgnoreCase(key, "BYMONTHDAY")) {
+            while (items.next()) |d| {
+                const n = std.fmt.parseInt(i8, d, 10) catch return null;
+                if (n == 0 or n > 31 or n < -31) return null;
+                if (n > 0) rule.monthdays |= @as(u31, 1) << @intCast(n - 1) else rule.monthdays_back |= @as(u31, 1) << @intCast(-n - 1);
+            }
+        } else if (std.ascii.eqlIgnoreCase(key, "BYMONTH")) {
+            while (items.next()) |d| {
+                const n = std.fmt.parseInt(u8, d, 10) catch return null;
+                if (n < 1 or n > 12) return null;
+                rule.months |= @as(u12, 1) << @intCast(n - 1);
+            }
+        } else if (std.ascii.eqlIgnoreCase(key, "BYSETPOS")) {
+            while (items.next()) |d| {
+                const n = std.fmt.parseInt(i16, d, 10) catch return null;
+                if (n == 0 or n > 366 or n < -366 or rule.setpos_count == rule.setpos.len) return null;
+                rule.setpos[rule.setpos_count] = n;
+                rule.setpos_count += 1;
+            }
         } else if (std.ascii.eqlIgnoreCase(key, "WKST")) {
-            // Only matters for an interval above 1 with BYDAY; Monday is assumed.
+            rule.wkst = weekdayNumber(val) orelse return null;
         } else return null;
     }
     if (!have_freq) return null;
-    if (rule.byday != 0 and rule.freq != .weekly) return null;
+    // Numbered weekdays count within a month or a year.
+    if (rule.nth_count > 0 and rule.freq != .monthly and rule.freq != .yearly) return null;
+    // The RFC gives weekly rules no days of the month.
+    if (rule.freq == .weekly and (rule.monthdays != 0 or rule.monthdays_back != 0)) return null;
     return rule;
 }
 
-/// Days since the epoch of the Monday of the week that holds `n`.
-fn mondayOf(n: i64) i64 {
-    const wd: i64 = civil.weekdayOfDays(n); // 0 = Sunday
-    return n - @mod(wd + 6, 7);
+/// The days of one period of a rule, in order.
+const Period = struct {
+    days: [372]i64 = undefined,
+    len: usize = 0,
+
+    fn add(self: *Period, day: i64) void {
+        if (self.len < self.days.len) {
+            self.days[self.len] = day;
+            self.len += 1;
+        }
+    }
+};
+
+fn hasMonth(rule: Rule, month: u8) bool {
+    return rule.months == 0 or rule.months & (@as(u12, 1) << @intCast(month - 1)) != 0;
+}
+
+/// Whether BYMONTHDAY lets day `day` of a month of `length` days through.
+fn hasMonthDay(rule: Rule, day: u8, length: u8) bool {
+    if (rule.monthdays == 0 and rule.monthdays_back == 0) return true;
+    return rule.monthdays & (@as(u31, 1) << @intCast(day - 1)) != 0 or
+        rule.monthdays_back & (@as(u31, 1) << @intCast(length - day)) != 0;
+}
+
+/// Whether BYDAY lets `day` through, where numbers count within [from, to].
+fn hasWeekday(rule: Rule, day: i64, from: i64, to: i64) bool {
+    if (rule.byday == 0 and rule.nth_count == 0) return true;
+    const weekday: u3 = @intCast(civil.weekdayOfDays(day));
+    if (rule.byday & (@as(u8, 1) << weekday) != 0) return true;
+    for (rule.nth[0..rule.nth_count]) |want| {
+        if (want.weekday != weekday) continue;
+        const n: i64 = if (want.nth > 0) @divFloor(day - from, 7) + 1 else -(@divFloor(to - day, 7) + 1);
+        if (n == want.nth) return true;
+    }
+    return false;
+}
+
+/// The days a month contributes. `scope` is what BYDAY numbers count within:
+/// the month, or for some yearly rules the whole year.
+fn addMonth(period: *Period, rule: Rule, first: Date, year: i32, month: u8, scope: ?[2]i64) void {
+    const length: u8 = civil.daysInMonth(year, month);
+    const start = civil.daysFromCivil(year, month, 1);
+    const within = scope orelse [2]i64{ start, start + length - 1 };
+    const by_weekday = rule.byday != 0 or rule.nth_count != 0;
+    const by_monthday = rule.monthdays != 0 or rule.monthdays_back != 0;
+    if (!by_weekday and !by_monthday) {
+        // The first day's day of the month; a month too short is skipped.
+        if (first.day <= length) period.add(start + first.day - 1);
+        return;
+    }
+    var day: u8 = 1;
+    while (day <= length) : (day += 1) {
+        const n = start + day - 1;
+        if (hasMonthDay(rule, day, length) and hasWeekday(rule, n, within[0], within[1])) period.add(n);
+    }
+}
+
+/// Keeps only the positions BYSETPOS names.
+fn applySetPos(rule: Rule, period: *Period) void {
+    if (rule.setpos_count == 0) return;
+    var kept: Period = .{};
+    const n: i64 = @intCast(period.len);
+    for (period.days[0..period.len], 0..) |day, i| {
+        for (rule.setpos[0..rule.setpos_count]) |pos| {
+            const want: i64 = if (pos > 0) pos - 1 else n + pos;
+            if (want == @as(i64, @intCast(i))) {
+                kept.add(day);
+                break;
+            }
+        }
+    }
+    period.* = kept;
 }
 
 /// Whether the rule has an occurrence on day `day` (days since 1970-01-01).
@@ -123,58 +242,63 @@ pub fn occurrences(
     var seen: u32 = 0; // occurrences so far, listed or not
     var listed: usize = 0;
     const last: i64 = if (rule.until) |u| @min(u.days(), to) else to;
+    // The start of the week that holds the first day.
+    const week_start = start - @mod(@as(i64, civil.weekdayOfDays(start)) - rule.wkst, 7);
 
-    // One candidate day at a time; `visit` returns false when the rule is done.
     var k: i64 = 0;
-    var guard: u32 = 0;
-    while (guard < 100_000) : (guard += 1) {
-        // The candidates of period k, in day order, as up to seven days.
-        var cand: [7]i64 = undefined;
-        var n: usize = 0;
+    while (k < 100_000) : (k += 1) {
+        var period: Period = .{};
+        // The first day the period could hold: past `last`, the rule is done.
+        var earliest: i64 = undefined;
         switch (rule.freq) {
             .daily => {
-                cand[0] = start + k * rule.interval;
-                n = 1;
+                const day = start + k * rule.interval;
+                earliest = day;
+                const date = Date.fromDays(day);
+                if (hasMonth(rule, date.month) and hasMonthDay(rule, date.day, civil.daysInMonth(date.year, date.month)) and hasWeekday(rule, day, day, day)) period.add(day);
             },
             .weekly => {
-                const week = mondayOf(start) + 7 * k * rule.interval;
+                const week = week_start + 7 * k * rule.interval;
+                earliest = week;
                 const mask: u8 = if (rule.byday != 0) rule.byday else @as(u8, 1) << @intCast(first.weekday());
                 var off: i64 = 0;
                 while (off < 7) : (off += 1) {
                     const day = week + off;
-                    if (mask & (@as(u8, 1) << @intCast(civil.weekdayOfDays(day))) != 0 and day >= start) {
-                        cand[n] = day;
-                        n += 1;
-                    }
+                    if (mask & (@as(u8, 1) << @intCast(civil.weekdayOfDays(day))) != 0 and hasMonth(rule, Date.fromDays(day).month)) period.add(day);
                 }
             },
             .monthly => {
                 const months = @as(i64, first.month - 1) + k * rule.interval;
                 const year: i32 = first.year + @as(i32, @intCast(@divFloor(months, 12)));
                 const month: u8 = @intCast(@mod(months, 12) + 1);
-                // A month too short for the day is skipped, as the RFC says.
-                if (first.day <= civil.daysInMonth(year, month)) {
-                    cand[0] = civil.daysFromCivil(year, month, first.day);
-                    n = 1;
-                }
                 if (year > first.year + 400) return; // cannot happen with a sane window; stops runaway rules
+                earliest = civil.daysFromCivil(year, month, 1);
+                if (hasMonth(rule, month)) addMonth(&period, rule, first, year, month, null);
             },
             .yearly => {
                 const year: i32 = first.year + @as(i32, @intCast(k * rule.interval));
-                if (first.month != 2 or first.day != 29 or civil.isLeap(year)) {
-                    cand[0] = civil.daysFromCivil(year, first.month, first.day);
-                    n = 1;
-                }
                 if (year > first.year + 400) return;
+                earliest = civil.daysFromCivil(year, 1, 1);
+                const by_monthday = rule.monthdays != 0 or rule.monthdays_back != 0;
+                const by_weekday = rule.byday != 0 or rule.nth_count != 0;
+                if (rule.months == 0 and !by_monthday and !by_weekday) {
+                    if (first.month != 2 or first.day != 29 or civil.isLeap(year)) period.add(civil.daysFromCivil(year, first.month, first.day));
+                } else {
+                    // Without BYMONTH, BYDAY numbers count through the year.
+                    const scope: ?[2]i64 = if (rule.months == 0 and by_weekday) .{ earliest, civil.daysFromCivil(year, 12, 31) } else null;
+                    var month: u8 = 1;
+                    while (month <= 12) : (month += 1) {
+                        if (hasMonth(rule, month)) addMonth(&period, rule, first, year, month, scope);
+                    }
+                }
             },
         }
-        var past_end = n > 0 and cand[0] > last;
-        for (cand[0..n]) |day| {
+        if (earliest > last) return;
+        applySetPos(rule, &period);
+        for (period.days[0..period.len]) |day| {
+            if (day < start) continue;
             if (rule.count) |c| if (seen >= c) return;
-            if (day > last) {
-                past_end = true;
-                break;
-            }
+            if (day > last) return;
             seen += 1;
             if (day >= from) {
                 try out.append(a, day);
@@ -182,17 +306,6 @@ pub fn occurrences(
                 if (listed >= max_occurrences) return;
             }
         }
-        if (past_end) return;
-        // A skipped period has no candidates, so judge the end by where it would be.
-        if (n == 0) {
-            const approx: i64 = switch (rule.freq) {
-                .monthly => start + (k + 1) * rule.interval * 28,
-                .yearly => start + (k + 1) * rule.interval * 365,
-                else => start,
-            };
-            if (approx > last + 366) return;
-        }
-        k += 1;
     }
 }
 
@@ -213,9 +326,13 @@ test "parse: what is supported and what is not" {
     try testing.expect(!r.isPlain());
     try testing.expect(parse("FREQ=DAILY").?.isPlain());
     try testing.expectEqual(@as(?Date, .{ .year = 2026, .month = 3, .day = 1 }), parse("FREQ=DAILY;UNTIL=20260301T000000Z").?.until);
-    try testing.expect(parse("FREQ=MONTHLY;BYDAY=2TU") == null);
-    try testing.expect(parse("FREQ=MONTHLY;BYMONTHDAY=15") == null);
-    try testing.expect(parse("FREQ=MONTHLY;BYDAY=MO") == null); // BYDAY is weekly only
+    try testing.expectEqual(@as(u8, 1), parse("FREQ=MONTHLY;BYDAY=2TU").?.nth_count);
+    try testing.expect(!parse("FREQ=MONTHLY;BYMONTHDAY=15").?.isPlain());
+    try testing.expect(parse("FREQ=WEEKLY;BYDAY=2TU") == null);
+    try testing.expect(parse("FREQ=YEARLY;BYWEEKNO=20") == null);
+    try testing.expect(parse("FREQ=YEARLY;BYYEARDAY=1") == null);
+    try testing.expect(parse("FREQ=MONTHLY;BYDAY=0MO") == null);
+    try testing.expect(parse("FREQ=MONTHLY;BYMONTHDAY=32") == null);
     try testing.expect(parse("INTERVAL=2") == null);
     try testing.expect(parse("FREQ=SECONDLY") == null);
     try testing.expect(parse("FREQ=DAILY;INTERVAL=0") == null);
@@ -282,4 +399,42 @@ test "the window ends the list and a plain endless rule stays bounded" {
     out.clearRetainingCapacity();
     try occurrences(testing.allocator, parse("FREQ=DAILY").?, .{ .year = 2000, .month = 1, .day = 1 }, dn(2000, 1, 1), dn(2100, 1, 1), &out);
     try testing.expectEqual(@as(usize, max_occurrences), out.items.len);
+}
+
+fn expectDays(text: []const u8, first: Date, want: []const [3]i32) !void {
+    var out: std.ArrayList(i64) = .empty;
+    defer out.deinit(testing.allocator);
+    try occurrences(testing.allocator, parse(text).?, first, 0, dn(2040, 1, 1), &out);
+    try testing.expect(out.items.len >= want.len);
+    for (want, out.items[0..want.len]) |w, got| {
+        testing.expectEqual(dn(w[0], @intCast(w[1]), @intCast(w[2])), got) catch |e| {
+            std.debug.print("{s}\n", .{text});
+            return e;
+        };
+    }
+}
+
+test "the rules ordinary calendars send" {
+    // The second Tuesday, until April: three meetings, not one on the 10th for ever.
+    var out: std.ArrayList(i64) = .empty;
+    defer out.deinit(testing.allocator);
+    try occurrences(testing.allocator, parse("FREQ=MONTHLY;BYDAY=2TU;UNTIL=20230401").?, .{ .year = 2023, .month = 1, .day = 10 }, 0, dn(2040, 1, 1), &out);
+    try testing.expectEqualSlices(i64, &.{ dn(2023, 1, 10), dn(2023, 2, 14), dn(2023, 3, 14) }, out.items);
+    try expectDays("FREQ=MONTHLY;BYDAY=-1FR", .{ .year = 2026, .month = 11, .day = 27 }, &.{ .{ 2026, 11, 27 }, .{ 2026, 12, 25 }, .{ 2027, 1, 29 } });
+    try expectDays("FREQ=MONTHLY;BYMONTHDAY=-1", .{ .year = 2027, .month = 1, .day = 31 }, &.{ .{ 2027, 1, 31 }, .{ 2027, 2, 28 }, .{ 2027, 3, 31 } });
+    try expectDays("FREQ=MONTHLY;BYMONTHDAY=1,15", .{ .year = 2026, .month = 11, .day = 1 }, &.{ .{ 2026, 11, 1 }, .{ 2026, 11, 15 }, .{ 2026, 12, 1 } });
+    // The last working day of the month.
+    try expectDays("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1", .{ .year = 2027, .month = 1, .day = 29 }, &.{ .{ 2027, 1, 29 }, .{ 2027, 2, 26 }, .{ 2027, 3, 31 } });
+    // Thanksgiving, and a redundant BYMONTH and BYMONTHDAY.
+    try expectDays("FREQ=YEARLY;BYMONTH=11;BYDAY=4TH", .{ .year = 2026, .month = 11, .day = 26 }, &.{ .{ 2026, 11, 26 }, .{ 2027, 11, 25 }, .{ 2028, 11, 23 } });
+    try expectDays("FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=17", .{ .year = 2026, .month = 3, .day = 17 }, &.{ .{ 2026, 3, 17 }, .{ 2027, 3, 17 } });
+    try expectDays("FREQ=YEARLY;BYDAY=20MO", .{ .year = 1997, .month = 5, .day = 19 }, &.{ .{ 1997, 5, 19 }, .{ 1998, 5, 18 }, .{ 1999, 5, 17 } });
+    try expectDays("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", .{ .year = 2026, .month = 11, .day = 27 }, &.{ .{ 2026, 11, 27 }, .{ 2026, 11, 30 } });
+    // The RFC's own example of what WKST changes.
+    try expectDays("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=MO", .{ .year = 1997, .month = 8, .day = 5 }, &.{ .{ 1997, 8, 5 }, .{ 1997, 8, 10 }, .{ 1997, 8, 19 }, .{ 1997, 8, 24 } });
+    try expectDays("FREQ=WEEKLY;INTERVAL=2;COUNT=4;BYDAY=TU,SU;WKST=SU", .{ .year = 1997, .month = 8, .day = 5 }, &.{ .{ 1997, 8, 5 }, .{ 1997, 8, 17 }, .{ 1997, 8, 19 }, .{ 1997, 8, 31 } });
+    // A rule that names no day that exists ends, and quickly.
+    out.clearRetainingCapacity();
+    try occurrences(testing.allocator, parse("FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30").?, .{ .year = 2026, .month = 1, .day = 1 }, 0, dn(9000, 1, 1), &out);
+    try testing.expectEqual(@as(usize, 0), out.items.len);
 }

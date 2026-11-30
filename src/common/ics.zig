@@ -5,12 +5,14 @@
 //! simple repeat (daily, weekly, monthly, yearly), one reminder and a colour.
 //!
 //! Times are written as "floating" local times (no zone), which phones show
-//! as the same wall-clock time. On reading, times in UTC (a trailing Z) are
-//! turned into local time with the converter you pass; a TZID is ignored and
-//! the time is taken as local. Repeat details beyond FREQ (INTERVAL, BYDAY,
-//! COUNT, UNTIL) are not kept.
+//! as the same wall-clock time. On reading, times in UTC (a trailing Z) and in
+//! a named zone (TZID) are turned into local time when you pass a converter; a
+//! zone that is not known, and any zone on Windows, is taken as local. A series
+//! is worked out in its own zone, so that its days of the week and its time
+//! across daylight saving are the zone's.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const events = @import("events.zig");
 const civil = @import("civil.zig");
 const rrule = @import("rrule.zig");
@@ -168,6 +170,9 @@ fn upper(a: std.mem.Allocator, text: []const u8) []const u8 {
 
 // ---- reading ---------------------------------------------------------------------------------
 
+/// The UTC time of a wall-clock time in a named zone, or null if the zone is not known.
+pub const ZoneToUtc = *const fn (zone: []const u8, wall_minutes: i64) ?i64;
+
 /// Turns minutes since 1970 in UTC into the same in local time.
 pub const UtcToLocal = *const fn (utc_minutes: i64) i64;
 
@@ -186,7 +191,28 @@ pub const Parsed = struct {
     }
 };
 
-const Stamp = struct { date: Date, minute: u16, all_day: bool };
+const Stamp = struct {
+    /// In local time.
+    date: Date,
+    minute: u16,
+    all_day: bool,
+    /// As written: the day and time on the clock of `zone`.
+    written_date: Date = undefined,
+    written_minute: u16 = 0,
+    /// "UTC", a TZID that is known, or null for local (floating) time.
+    zone: ?[]const u8 = null,
+};
+
+/// How times are converted while reading.
+const Converters = struct {
+    to_local: UtcToLocal,
+    zones: ?ZoneToUtc,
+
+    fn utcIn(self: Converters, zone: []const u8, wall: i64) ?i64 {
+        if (std.mem.eql(u8, zone, "UTC")) return wall;
+        return if (self.zones) |f| f(zone, wall) else null;
+    }
+};
 
 /// `text` with every byte that is not part of UTF-8 replaced by U+FFFD.
 fn validUtf8(a: std.mem.Allocator, text: []const u8) ![]const u8 {
@@ -211,26 +237,39 @@ fn digits(comptime T: type, text: []const u8) ?T {
     return std.fmt.parseInt(T, text, 10) catch null;
 }
 
-fn parseStamp(text: []const u8, utc_to_local: UtcToLocal) ?Stamp {
+/// `zone` is the line's TZID, if it has one.
+fn parseStamp(text: []const u8, zone: ?[]const u8, convert: Converters) ?Stamp {
     if (text.len < 8) return null;
     const y = digits(i32, text[0..4]) orelse return null;
     const mo = digits(u8, text[4..6]) orelse return null;
     const d = digits(u8, text[6..8]) orelse return null;
     if (y < 1 or mo < 1 or mo > 12 or d < 1 or d > civil.daysInMonth(y, mo)) return null;
-    var date: Date = .{ .year = y, .month = mo, .day = d };
-    if (text.len < 15 or text[8] != 'T') return .{ .date = date, .minute = 0, .all_day = true };
+    const date: Date = .{ .year = y, .month = mo, .day = d };
+    if (text.len < 15 or text[8] != 'T') return .{ .date = date, .minute = 0, .all_day = true, .written_date = date };
     const h = digits(u16, text[9..11]) orelse return null;
     const mi = digits(u16, text[11..13]) orelse return null;
     if (h > 23 or mi > 59) return null;
-    var minute: u16 = h * 60 + mi;
-    if (text[text.len - 1] == 'Z') {
-        const local = utc_to_local(date.days() * 1440 + minute);
-        date = Date.fromDays(@divFloor(local, 1440));
-        minute = @intCast(@mod(local, 1440));
-        // The time zone may carry the first or last day out of the years kept.
-        if (date.year < 1 or date.year > 9999) return null;
+    var stamp: Stamp = .{ .date = date, .minute = h * 60 + mi, .all_day = false, .written_date = date, .written_minute = h * 60 + mi };
+    const named: ?[]const u8 = if (text[text.len - 1] == 'Z') "UTC" else zone;
+    const from = named orelse return stamp;
+    const utc = convert.utcIn(from, date.days() * 1440 + stamp.minute) orelse return stamp;
+    const local = convert.to_local(utc);
+    stamp.date = Date.fromDays(@divFloor(local, 1440));
+    stamp.minute = @intCast(@mod(local, 1440));
+    stamp.zone = from;
+    // The time zone may carry the first or last day out of the years kept.
+    if (stamp.date.year < 1 or stamp.date.year > 9999) return null;
+    return stamp;
+}
+
+/// The value of the TZID parameter of a line's `NAME;PARAM=x` part.
+fn zoneOf(head: []const u8) ?[]const u8 {
+    var parts = std.mem.splitScalar(u8, head, ';');
+    _ = parts.next();
+    while (parts.next()) |p| {
+        if (std.ascii.startsWithIgnoreCase(p, "TZID=")) return std.mem.trim(u8, p["TZID=".len..], "\"");
     }
-    return .{ .date = date, .minute = minute, .all_day = false };
+    return null;
 }
 
 /// "-PT15M", "-P1D", "-P1DT2H30M", "PT0S": minutes before the start, or null
@@ -303,10 +342,12 @@ const Draft = struct {
     color: events.Color = .default,
     remind: i32 = -1,
     rrule: []const u8 = "",
-    /// Days (since 1970-01-01) that an EXDATE removes from the repeat.
+    /// Days (since 1970-01-01) that an EXDATE removes from the repeat: in
+    /// local time, and as written (on the series' own clock).
     exdates: std.ArrayList(i64) = .empty,
+    written_exdates: std.ArrayList(i64) = .empty,
     /// Set on an event that replaces one occurrence of another event of the same UID.
-    recurrence_id: ?i64 = null,
+    recurrence_id: ?Stamp = null,
     cancelled: bool = false,
 };
 
@@ -320,6 +361,9 @@ pub const Options = struct {
     /// skips, and each changed occurrence is an event of its own with
     /// `recurrence` set; cancelled events are dropped.
     window: ?Window = null,
+    /// What a TZID means; the system's zones when not given. Only used with a
+    /// converter to local time.
+    zones: ?ZoneToUtc = null,
 };
 
 pub const Window = struct { from: Date, to: Date };
@@ -333,9 +377,12 @@ pub const max_events = 50_000;
 const Overrides = struct {
     by_uid: std.StringHashMapUnmanaged(std.AutoArrayHashMapUnmanaged(i64, void)) = .empty,
 
-    fn build(a: std.mem.Allocator, raws: []const Raw) !Overrides {
+    fn build(a: std.mem.Allocator, raws: []const Raw, written: bool) !Overrides {
         var self: Overrides = .{};
-        for (raws) |r| if (r.recurrence_id) |day| {
+        for (raws) |r| if (r.recurrence_id) |at| {
+            // The occurrence replaced is named by its day: on the series' clock
+            // where the series is worked out, else the local one.
+            const day = if (written) at.written_date.days() else at.date.days();
             const entry = try self.by_uid.getOrPut(a, r.ev.uid);
             if (!entry.found_existing) entry.value_ptr.* = .empty;
             try entry.value_ptr.put(a, day, {});
@@ -345,7 +392,15 @@ const Overrides = struct {
 };
 
 /// One VEVENT as read, before the repeats are looked at.
-const Raw = struct { ev: Event, draft_rrule: []const u8, exdates: []const i64, recurrence_id: ?i64, cancelled: bool };
+const Raw = struct {
+    ev: Event,
+    draft_rrule: []const u8,
+    exdates: []const i64,
+    written_exdates: []const i64,
+    recurrence_id: ?Stamp,
+    cancelled: bool,
+    start: Stamp,
+};
 
 pub fn parse(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?UtcToLocal) !Parsed {
     return parseWith(allocator, text, utc_to_local, .{});
@@ -355,7 +410,13 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
-    const convert = utc_to_local orelse identity;
+    // The system's zones go with the system's local time. (The branch is not
+    // compiled for Windows, which has no GLib.)
+    const system_zones: ?ZoneToUtc = if (comptime builtin.os.tag == .windows) null else @import("zones.zig").toUtc;
+    const convert: Converters = .{
+        .to_local = utc_to_local orelse identity,
+        .zones = if (utc_to_local == null) null else opts.zones orelse system_zones,
+    };
     // What is read from here reaches the screen, notifications and calendar.toml,
     // which all want UTF-8: bytes that are not are replaced.
     const text = if (std.unicode.utf8ValidateSlice(text_in)) text_in else try validUtf8(a, text_in);
@@ -449,8 +510,10 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
                     },
                     .draft_rrule = draft.rrule,
                     .exdates = try draft.exdates.toOwnedSlice(a),
+                    .written_exdates = try draft.written_exdates.toOwnedSlice(a),
                     .recurrence_id = draft.recurrence_id,
                     .cancelled = draft.cancelled,
+                    .start = start,
                 });
             }
             continue;
@@ -472,27 +535,30 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
         } else if (std.ascii.eqlIgnoreCase(name, "DESCRIPTION")) {
             draft.notes = try unescape(a, value);
         } else if (std.ascii.eqlIgnoreCase(name, "DTSTART")) {
-            draft.start = parseStamp(value, convert);
+            draft.start = parseStamp(value, zoneOf(head), convert);
         } else if (std.ascii.eqlIgnoreCase(name, "DTEND")) {
-            draft.end = parseStamp(value, convert);
+            draft.end = parseStamp(value, zoneOf(head), convert);
         } else if (std.ascii.eqlIgnoreCase(name, "RRULE")) {
             draft.repeat = parseRule(value);
             draft.rrule = try a.dupe(u8, value);
         } else if (std.ascii.eqlIgnoreCase(name, "EXDATE")) {
             var each = std.mem.splitScalar(u8, value, ',');
-            while (each.next()) |one| if (parseStamp(one, convert)) |st| try draft.exdates.append(a, st.date.days());
+            while (each.next()) |one| if (parseStamp(one, zoneOf(head), convert)) |st| {
+                try draft.exdates.append(a, st.date.days());
+                try draft.written_exdates.append(a, st.written_date.days());
+            };
         } else if (std.ascii.eqlIgnoreCase(name, "RECURRENCE-ID")) {
-            if (parseStamp(value, convert)) |st| draft.recurrence_id = st.date.days();
+            if (parseStamp(value, zoneOf(head), convert)) |st| draft.recurrence_id = st;
         } else if (std.ascii.eqlIgnoreCase(name, "STATUS")) {
             draft.cancelled = std.ascii.eqlIgnoreCase(value, "CANCELLED");
         } else if (std.ascii.eqlIgnoreCase(name, "COLOR")) {
             draft.color = events.Color.parse(lower(a, value));
         }
     }
-    const overrides = try Overrides.build(a, raws.items);
+    const overrides = try Overrides.build(a, raws.items, opts.window != null);
     var truncated = false;
     if (opts.window) |w| {
-        truncated = try expandRepeats(a, raws.items, &overrides, w, &result);
+        truncated = try expandRepeats(a, raws.items, &overrides, w, convert, &result);
     } else truncated = try keepSeries(a, raws.items, &overrides, &result);
     return .{ .arena = arena, .events = try result.toOwnedSlice(a), .truncated = truncated };
 }
@@ -504,12 +570,15 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
         if (result.items.len >= max_events) return true;
         var ev = r.ev;
         var buf: [16]u8 = undefined;
-        if (r.recurrence_id) |day| {
+        if (r.recurrence_id) |at| {
             ev.repeat = .none;
-            ev.recurrence = try a.dupe(u8, events.formatDate(&buf, Date.fromDays(day)));
+            ev.recurrence = try a.dupe(u8, events.formatDate(&buf, at.date));
         } else if (r.draft_rrule.len > 0) {
-            const rule = rrule.parse(r.draft_rrule);
-            if (rule == null or !rule.?.isPlain()) ev.rrule = r.draft_rrule;
+            // The days of the week are those of the series' own zone: moved along
+            // with the first day when local time puts that on another day.
+            const text = try shiftRule(a, r.draft_rrule, r.start.date.days() - r.start.written_date.days());
+            const rule = rrule.parse(text);
+            if (rule == null or !rule.?.isPlain()) ev.rrule = text;
             // Skipped days: the removed ones, and those a changed or cancelled occurrence stands for.
             var skipped: std.ArrayList(u8) = .empty;
             for (r.exdates) |day| try addDay(a, &skipped, day);
@@ -540,33 +609,48 @@ pub fn assignIds(a: std.mem.Allocator, list: []Event) !void {
 }
 
 /// Turns the events read into the ones to show: see `Options.window`.
-fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, w: Window, result: *std.ArrayList(Event)) !bool {
+fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, w: Window, convert: Converters, result: *std.ArrayList(Event)) !bool {
     for (raws) |r| {
         if (r.cancelled) continue;
         if (result.items.len >= max_events) return true;
         const span = r.ev.end_date.days() - r.ev.date.days();
-        if (r.recurrence_id != null) {
+        if (r.recurrence_id) |at| {
             // One changed occurrence: its own event, with a UID of its own.
             var ev = r.ev;
             ev.repeat = .none;
-            ev.uid = try std.fmt.allocPrint(a, "{s}#{d}", .{ r.ev.uid, r.recurrence_id.? });
+            ev.uid = try std.fmt.allocPrint(a, "{s}#{d}", .{ r.ev.uid, at.written_date.days() });
             try result.append(a, ev);
             continue;
         }
-        const rule = if (r.draft_rrule.len > 0) rrule.parse(r.draft_rrule) else null;
+        var rule = if (r.draft_rrule.len > 0) rrule.parse(r.draft_rrule) else null;
         const replaced_days = overrides.by_uid.getPtr(r.ev.uid);
-        const changed = r.exdates.len > 0 or replaced_days != null;
-        if (rule == null or (rule.?.isPlain() and !changed)) {
-            // No repeat, a rule dkde cannot expand (kept as its FREQ), or one it already says.
-            try result.append(a, r.ev);
+        const changed = r.written_exdates.len > 0 or replaced_days != null;
+        // A timed series in a zone is worked out on that zone's clock.
+        const zone: ?[]const u8 = if (r.start.all_day) null else r.start.zone;
+        if (rule == null or (rule.?.isPlain() and !changed and zone == null)) {
+            var ev = r.ev;
+            // A rule that cannot be worked out: the first occurrence, no others.
+            if (rule == null and r.draft_rrule.len > 0) ev.repeat = .none;
+            try result.append(a, ev);
             continue;
         }
+        // An end given as a moment is compared as one; its day alone may be
+        // the day before or after on the series' clock.
+        var until_utc: ?i64 = null;
+        if (zone != null) if (untilMoment(r.draft_rrule)) |moment| {
+            until_utc = moment;
+            rule.?.until = Date.fromDays(@divFloor(moment, 1440) + 1);
+        };
+        const first = if (zone != null) r.start.written_date else r.ev.date;
+        // How long each occurrence lasts, from the first.
+        const length = (r.ev.end_date.days() * 1440 + r.ev.end) - (r.ev.date.days() * 1440 + r.ev.start);
         var days: std.ArrayList(i64) = .empty;
         defer days.deinit(a);
-        try rrule.occurrences(a, rule.?, r.ev.date, w.from.days() - span, w.to.days(), &days);
+        const margin: i64 = if (zone != null) 2 else 0;
+        try rrule.occurrences(a, rule.?, first, w.from.days() - span - margin, w.to.days() + margin, &days);
         var skipped: std.AutoHashMapUnmanaged(i64, void) = .empty;
         defer skipped.deinit(a);
-        for (r.exdates) |day| try skipped.put(a, day, {});
+        for (r.written_exdates) |day| try skipped.put(a, day, {});
         for (days.items) |day| {
             if (skipped.contains(day)) continue;
             if (replaced_days) |taken| if (taken.contains(day)) continue;
@@ -575,11 +659,71 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Over
             ev.repeat = .none;
             ev.date = Date.fromDays(day);
             ev.end_date = Date.fromDays(day + span);
+            if (zone) |name| {
+                const utc = convert.utcIn(name, day * 1440 + r.start.written_minute) orelse continue;
+                if (until_utc) |end| if (utc > end) continue;
+                const start = convert.to_local(utc);
+                const end = start + @max(length, 0);
+                ev.date = Date.fromDays(@divFloor(start, 1440));
+                ev.start = @intCast(@mod(start, 1440));
+                ev.end_date = Date.fromDays(@divFloor(end, 1440));
+                ev.end = @intCast(@mod(end, 1440));
+            }
             ev.uid = try std.fmt.allocPrint(a, "{s}#{d}", .{ r.ev.uid, day });
             try result.append(a, ev);
         }
     }
     return false;
+}
+
+/// The moment an UNTIL in UTC names ("UNTIL=20261124T035959Z"), in minutes.
+fn untilMoment(rule_text: []const u8) ?i64 {
+    var parts = std.mem.splitScalar(u8, rule_text, ';');
+    while (parts.next()) |p| {
+        if (!std.ascii.startsWithIgnoreCase(p, "UNTIL=")) continue;
+        const v = p["UNTIL=".len..];
+        if (v.len != 16 or v[8] != 'T' or v[15] != 'Z') return null;
+        const y = digits(i32, v[0..4]) orelse return null;
+        const mo = digits(u8, v[4..6]) orelse return null;
+        const d = digits(u8, v[6..8]) orelse return null;
+        const h = digits(u16, v[9..11]) orelse return null;
+        const mi = digits(u16, v[11..13]) orelse return null;
+        if (mo < 1 or mo > 12 or d < 1 or d > civil.daysInMonth(y, mo)) return null;
+        return civil.daysFromCivil(y, mo, d) * 1440 + h * 60 + mi;
+    }
+    return null;
+}
+
+/// `rule_text` with its plain weekdays and the day of its UNTIL moved by
+/// `days` (-1, 0 or 1). Rules that name days in other ways are left as they are.
+fn shiftRule(a: std.mem.Allocator, rule_text: []const u8, days: i64) ![]const u8 {
+    if (days == 0) return rule_text;
+    const rule = rrule.parse(rule_text) orelse return rule_text;
+    if (rule.nth_count != 0 or rule.monthdays != 0 or rule.monthdays_back != 0 or rule.setpos_count != 0 or rule.months != 0) return rule_text;
+    const codes = [_][]const u8{ "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
+    var out: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitScalar(u8, rule_text, ';');
+    while (parts.next()) |p| {
+        if (out.items.len > 0) try out.append(a, ';');
+        if (std.ascii.startsWithIgnoreCase(p, "BYDAY=")) {
+            try out.appendSlice(a, "BYDAY=");
+            var each = std.mem.splitScalar(u8, p["BYDAY=".len..], ',');
+            var n: usize = 0;
+            while (each.next()) |code| : (n += 1) {
+                if (n > 0) try out.append(a, ',');
+                const at = for (codes, 0..) |c, i| {
+                    if (std.ascii.eqlIgnoreCase(c, code)) break i;
+                } else return rule_text;
+                try out.appendSlice(a, codes[@intCast(@mod(@as(i64, @intCast(at)) + days, 7))]);
+            }
+        } else if (std.ascii.startsWithIgnoreCase(p, "UNTIL=") and p.len >= "UNTIL=".len + 8) {
+            const v = p["UNTIL=".len..];
+            const until = rule.until orelse return rule_text;
+            var buf: [24]u8 = undefined;
+            try out.print(a, "UNTIL={s}{s}", .{ dateStamp(&buf, Date.fromDays(until.days() + days)), v[8..] });
+        } else try out.appendSlice(a, p);
+    }
+    return out.items;
 }
 
 fn lower(a: std.mem.Allocator, text: []const u8) []const u8 {
@@ -814,4 +958,58 @@ test "a small file asking for a million events is cut off" {
     try std.testing.expect(parsed.truncated);
     try std.testing.expectEqual(@as(usize, max_events), parsed.events.len);
     try std.testing.expect(parsed.arena.queryCapacity() < 100 << 20);
+}
+
+/// A stand-in zone five hours ahead of UTC all year.
+fn testZone(name: []const u8, wall: i64) ?i64 {
+    return if (std.mem.eql(u8, name, "East")) wall - 300 else null;
+}
+
+fn fiveAhead(utc: i64) i64 {
+    return utc + 300;
+}
+
+test "a series keeps the days of its own zone" {
+    const a = std.testing.allocator;
+    // 23:00 UTC on Tuesdays is 04:00 on Wednesdays five hours east.
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nSUMMARY:s\r\nDTSTART:20261103T230000Z\r\nDTEND:20261104T000000Z\r\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=3\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const window: Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 1, .day = 1 } };
+    var feed = try parseWith(a, text, fiveAhead, .{ .window = window });
+    defer feed.deinit();
+    try std.testing.expectEqual(@as(usize, 3), feed.events.len);
+    for (feed.events, [_]u8{ 4, 11, 18 }) |ev, day| {
+        try std.testing.expectEqual(day, ev.date.day);
+        try std.testing.expectEqual(@as(u16, 4 * 60), ev.start);
+        try std.testing.expectEqual(@as(u16, 5 * 60), ev.end);
+    }
+    // Imported, it stays one series, now on Wednesdays.
+    var kept = try parse(a, text, fiveAhead);
+    defer kept.deinit();
+    try std.testing.expectEqualStrings("FREQ=WEEKLY;BYDAY=WE;COUNT=3", kept.events[0].rrule);
+    try std.testing.expect(events.startsOn(&kept.events[0], .{ .year = 2026, .month = 11, .day = 11 }));
+    try std.testing.expect(!events.startsOn(&kept.events[0], .{ .year = 2026, .month = 11, .day = 10 }));
+
+    // A named zone, with an UNTIL given in UTC whose date is the day before, and a day taken out.
+    const named = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:v\r\nSUMMARY:s\r\nDTSTART;TZID=East:20261104T003000\r\nRRULE:FREQ=WEEKLY;UNTIL=20261124T193000Z\r\nEXDATE;TZID=East:20261111T003000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const same = struct {
+        fn local(utc: i64) i64 {
+            return utc;
+        }
+    }.local;
+    var east = try parseWith(a, named, same, .{ .window = window, .zones = testZone });
+    defer east.deinit();
+    try std.testing.expectEqual(@as(usize, 3), east.events.len);
+    for (east.events, [_]u8{ 3, 17, 24 }) |ev, day| {
+        try std.testing.expectEqual(day, ev.date.day);
+        try std.testing.expectEqual(@as(u16, 19 * 60 + 30), ev.start);
+    }
+}
+
+test "a rule that cannot be worked out is not made up" {
+    const a = std.testing.allocator;
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:w\r\nSUMMARY:s\r\nDTSTART;VALUE=DATE:20261103\r\nRRULE:FREQ=YEARLY;BYWEEKNO=45\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    var feed = try parseWith(a, text, null, .{ .window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2030, .month = 1, .day = 1 } } });
+    defer feed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), feed.events.len);
+    try std.testing.expectEqual(events.Repeat.none, feed.events[0].repeat);
 }

@@ -27,6 +27,7 @@ pub const gcal = @import("gcal.zig");
 pub const i18n = @import("i18n.zig");
 pub const icons = @import("icons.zig");
 pub const ics = @import("ics.zig");
+pub const zones = @import("zones.zig");
 pub const labwc = @import("labwc.zig");
 pub const log = @import("log.zig");
 pub const migrate = @import("migrate.zig");

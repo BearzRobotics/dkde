@@ -162,7 +162,9 @@ pub fn startsOn(ev: *const Event, d: Date) bool {
     }
     if (ev.rrule.len > 0 and ev.repeat != .none) {
         if (rrule_mod.parse(ev.rrule)) |rule| return rrule_mod.fallsOn(rule, ev.date, dn);
-        // A rule dkde cannot work out is shown as its plain frequency; it is still exported as it was.
+        // A rule dkde cannot work out is shown once, on its first day, rather
+        // than on days it may not mean. It is still exported as it was.
+        return dn == first;
     }
     return switch (ev.repeat) {
         .none => dn == first,
@@ -173,11 +175,22 @@ pub fn startsOn(ev: *const Event, d: Date) bool {
     };
 }
 
+/// How far back an occurrence of a repeating event may have begun and still be
+/// looked for. A longer one overlaps its own next occurrences anyway.
+const max_repeat_span = 400;
+
 /// Whether `ev` is on at all during day `d` (an occurrence may span days).
 pub fn occursOn(ev: *const Event, d: Date) bool {
-    var back: i64 = 0;
     const span = spanDays(ev);
-    while (back <= span) : (back += 1) {
+    // One occurrence is a range of days, however long: compared, not walked.
+    if (ev.repeat == .none) {
+        const n = d.days();
+        const first = ev.date.days();
+        if (n < first or n > first + span) return false;
+        return span == 0 or ev.except.len == 0 or startsOn(ev, ev.date);
+    }
+    var back: i64 = 0;
+    while (back <= @min(span, max_repeat_span)) : (back += 1) {
         if (startsOn(ev, d.addDays(-back))) return true;
     }
     return false;
@@ -445,6 +458,21 @@ test "repeats" {
     try std.testing.expect(occursOn(&ev, .{ .year = 2026, .month = 3, .day = 31 }));
     ev.repeat = .yearly;
     try std.testing.expect(occursOn(&ev, .{ .year = 2031, .month = 1, .day = 31 }));
+}
+
+test "an event spanning millennia is answered at once" {
+    var ev = testEvent(.{ .year = 1, .month = 1, .day = 1 }, .none, -1);
+    ev.end_date = .{ .year = 9999, .month = 12, .day = 31 };
+    var n: i64 = 0;
+    // A month's grid, many times over.
+    while (n < 100_000) : (n += 1) try std.testing.expect(occursOn(&ev, Date.fromDays(20_000 + @mod(n, 42))));
+    ev.end_date = .{ .year = 2000, .month = 1, .day = 1 };
+    try std.testing.expect(!occursOn(&ev, .{ .year = 2026, .month = 11, .day = 1 }));
+    // A rule that cannot be worked out shows its first day and no other.
+    var odd = testEvent(.{ .year = 2026, .month = 11, .day = 3 }, .yearly, -1);
+    odd.rrule = "FREQ=YEARLY;BYWEEKNO=45";
+    try std.testing.expect(startsOn(&odd, odd.date));
+    try std.testing.expect(!startsOn(&odd, .{ .year = 2027, .month = 11, .day = 3 }));
 }
 
 test "multi-day events" {

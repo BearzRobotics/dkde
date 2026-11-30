@@ -41,7 +41,7 @@ pub const Reminders = struct {
         errdefer shared.deinit();
         var accounts = try feeds.loadAccounts(allocator, &shared);
         errdefer accounts.deinit();
-        const list = try feeds.loadAll(allocator, &config, accounts.items, null);
+        const list = try feeds.loadAll(allocator, &config, accounts.items, feeds.utcToLocal);
         self.* = .{ .allocator = allocator, .config = config, .shared = shared, .accounts = accounts, .list = list, .checked = startFrom(readChecked(allocator), nowMinutes().minute) };
         self.config.watch(Reminders, onFileChanged, self) catch |err|
             log.warn("calendar not watched: {s}", .{@errorName(err)});
@@ -89,7 +89,7 @@ pub const Reminders = struct {
         // What is due now is sent from the old list; an event added with a time
         // already past does not then ring.
         self.fireDue();
-        const fresh = feeds.loadAll(self.allocator, &self.config, self.accounts.items, null) catch |err| {
+        const fresh = feeds.loadAll(self.allocator, &self.config, self.accounts.items, feeds.utcToLocal) catch |err| {
             log.warn("cannot read the events: {s}", .{@errorName(err)});
             return;
         };

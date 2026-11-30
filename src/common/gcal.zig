@@ -15,6 +15,7 @@
 
 const std = @import("std");
 const civil = @import("civil.zig");
+const zones = @import("zones.zig");
 const feeds = @import("feeds.zig");
 
 const api = "https://www.googleapis.com/calendar/v3";
@@ -184,9 +185,9 @@ fn utcFromRfc3339(buf: *[16]u8, s: []const u8) ?[]const u8 {
     }) catch null;
 }
 
-/// Writes `name` with a Google time. A repeating event keeps its own clock time (floating,
-/// like the iCalendar reader's TZID times), so its repeats stay at the same hour across
-/// daylight saving; a single event is converted to UTC and shown at the right local time.
+/// Writes `name` with a Google time. A repeating event keeps the clock of its own
+/// zone, with the zone named, so that its repeats are worked out there; a single
+/// event is written in UTC and shown at the right local time.
 fn writeTime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), name: []const u8, t: Time, floating: bool) !bool {
     if (t.date.len == 10) {
         const y = digits(t.date, 0, 4) orelse return false;
@@ -196,6 +197,20 @@ fn writeTime(allocator: std.mem.Allocator, out: *std.ArrayList(u8), name: []cons
         return true;
     }
     if (t.dateTime.len < 20) return false;
+    if (floating and t.timeZone.len > 0) zoned: {
+        // Google writes the time with whatever offset it likes: what the clock
+        // says in the event's zone is worked out from the moment.
+        var moment_buf: [16]u8 = undefined;
+        const moment = utcFromRfc3339(&moment_buf, t.dateTime) orelse break :zoned;
+        const minutes = civil.daysFromCivil(@intCast(digits(moment, 0, 4) orelse break :zoned), @intCast(digits(moment, 4, 2) orelse break :zoned), @intCast(digits(moment, 6, 2) orelse break :zoned)) * 1440 +
+            (digits(moment, 9, 2) orelse break :zoned) * 60 + (digits(moment, 11, 2) orelse break :zoned);
+        const wall = zones.fromUtc(t.timeZone, minutes) orelse break :zoned;
+        if (std.mem.indexOfAny(u8, t.timeZone, ":;\"\r\n") != null) break :zoned;
+        const date = civil.civilFromDays(@divFloor(wall, 1440));
+        const minute: u32 = @intCast(@mod(wall, 1440));
+        try out.print(allocator, "{s};TZID={s}:{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}00\r\n", .{ name, t.timeZone, @as(u32, @intCast(date.year)), date.month, date.day, minute / 60, minute % 60 });
+        return true;
+    }
     if (floating) {
         const s = t.dateTime;
         const y = digits(s, 0, 4) orelse return false;
@@ -296,11 +311,26 @@ test "events become iCalendar the existing reader understands" {
     try testing.expect(std.mem.indexOf(u8, out.items, "SUMMARY:Dentist\\; 2nd\\, visit") != null);
     try testing.expect(std.mem.indexOf(u8, out.items, "DTSTART:20261112T153000Z") != null);
     try testing.expect(std.mem.indexOf(u8, out.items, "DTSTART;VALUE=DATE:20261126") != null);
-    try testing.expect(std.mem.indexOf(u8, out.items, "DTSTART:20261112T090000\r\n") != null); // repeats keep their clock time
+    try testing.expect(std.mem.indexOf(u8, out.items, "DTSTART;TZID=America/New_York:20261112T090000\r\n") != null); // repeats keep their zone's clock time
 
     const w: ics.Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 1, .day = 1 } };
     var parsed = try ics.parseWith(testing.allocator, out.items, null, .{ .window = w });
     defer parsed.deinit();
     // dentist, holiday, standup on 12 Nov and 26 Nov (19 Nov excluded, 26 Nov cancelled -> only Nov 12 + Dec 3 are within COUNT=3: 12, 19x, 26x, so 1)
     try testing.expect(parsed.events.len >= 3);
+}
+
+test "a series is written on its own zone's clock, whatever offset Google used" {
+    if (zones.toUtc("America/New_York", 0) == null) return error.SkipZigTest;
+    // 09:00 in New York, given as 15:00 at +01:00 (a calendar kept in Europe).
+    const json =
+        \\{"items":[{"id":"1","iCalUID":"a","summary":"s","recurrence":["RRULE:FREQ=WEEKLY;COUNT=2"],
+        \\  "start":{"dateTime":"2026-11-12T15:00:00+01:00","timeZone":"America/New_York"},"end":{"dateTime":"2026-11-12T16:00:00+01:00","timeZone":"America/New_York"}}]}
+    ;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    const next = try appendEvents(testing.allocator, &out, json);
+    defer testing.allocator.free(next);
+    try testing.expect(std.mem.indexOf(u8, out.items, "DTSTART;TZID=America/New_York:20261112T090000\r\n") != null);
+    try testing.expect(std.mem.indexOf(u8, out.items, "DTEND;TZID=America/New_York:20261112T100000\r\n") != null);
 }
