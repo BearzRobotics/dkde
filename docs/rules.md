@@ -58,6 +58,8 @@ Files, network replies, D-Bus messages, window titles, drive labels and anything
 
 - **Anything that can hang gets a time limit or leaves the window's thread:** network, D-Bus, sound and network tools, network drives, slow disks. (`settings/window.zig`, `common/feeds.zig`, `view/loader.zig`)
 - **A time limit must cover a slow trickle**, not only silence.
+- **Use `common.background` for work that can take a while.** The thread gets copies of what it needs and touches nothing else; `finish` runs on the window's thread and, when the job was abandoned, only frees it. Quick work still looks immediate. (`common/background.zig`, `calc/evaljob.zig`)
+- **The calculator's window thread may only calculate with a short time limit** (`eval.window_time_ms`); a debug warning says when something breaks that. (`calc/eval.zig`)
 - **Timers don't count time asleep.** For anything tied to the clock, wake now and then and compare with the wall clock. (`panel/reminders.zig`)
 - **Handle the clock going backwards**, and times in another time zone.
 - **Don't poll for things that may never happen.** No battery, no battery timer. (`panel/powerwatch.zig`)

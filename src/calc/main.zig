@@ -40,6 +40,7 @@ const rates = @import("rates.zig");
 const highlight = @import("highlight.zig");
 const mathview = @import("mathview.zig");
 const export_session = @import("export.zig");
+const evaljob = @import("evaljob.zig");
 const steps_mod = @import("steps.zig");
 const progsteps = @import("progsteps.zig");
 const function_info = @import("function_info.zig");
@@ -212,6 +213,15 @@ const Calc = struct {
     /// The value of the last result or preview in programmer mode, for the bits.
     int_value: i128 = 0,
     memory: ?eval.Stored = null,
+    /// The entry being worked out on another thread that the window waits for.
+    pending: ?*evaljob.Pending = null,
+    /// Every one still running, given-up ones too.
+    jobs: std.ArrayList(*evaljob.Pending) = .empty,
+    /// Rate tables replaced while a calculation that may be reading them ran.
+    old_rates: std.ArrayList(std.heap.ArenaAllocator) = .empty,
+    /// "Working… Cancel", shown for an answer that takes a while.
+    busy_bar: ?*gtk.Box = null,
+    busy_covers: ?*gtk.Widget = null,
     previewing: bool = false,
     /// The saved state as this calculator last read or wrote it (see statemerge.zig).
     saved_state: []const u8 = "",
@@ -284,7 +294,8 @@ const Calc = struct {
             .app = app,
             .window = gtk.ApplicationWindow.new(app),
             .config = try common.Config.load(gpa, "calc.toml"),
-            .session = .{ .gpa = gpa },
+            // Its own allocator: copies of it go to other threads and back.
+            .session = .{ .gpa = std.heap.c_allocator },
             .entry = gtk.Entry.new(),
             .expr_label = gtk.Label.new(""),
             .preview = gtk.Label.new(""),
@@ -304,6 +315,7 @@ const Calc = struct {
             .formula_form = gtk.Box.new(.vertical, 6),
             .formula_search = gtk.SearchEntry.new(),
         };
+        eval.on_window_thread = true;
         self.graph = try graph_mod.Graph.create(gpa, &self.session);
         self.geometry = try geometry_mod.Geometry.create(gpa, self, useGeometryValue);
         self.readSettings();
@@ -471,8 +483,29 @@ const Calc = struct {
         body.append(self.learn_scroll.as(gtk.Widget));
         body.as(gtk.Widget).setVexpand(1);
 
+        const busy = gtk.Box.new(.horizontal, 10);
+        const spinner = gtk.Spinner.new();
+        spinner.start();
+        busy.append(spinner.as(gtk.Widget));
+        const working = gtk.Label.new(t("Working\u{2026}"));
+        working.setXalign(0);
+        working.as(gtk.Widget).setHexpand(1);
+        busy.append(working.as(gtk.Widget));
+        const stop = gtk.Button.newWithLabel(t("Cancel"));
+        stop.as(gtk.Widget).setTooltipText(t("Give this calculation up (Esc)"));
+        _ = gtk.Button.signals.clicked.connect(stop, *Calc, &onCancelClicked, self, .{});
+        busy.append(stop.as(gtk.Widget));
+        busy.as(gtk.Widget).setMarginStart(8);
+        busy.as(gtk.Widget).setMarginEnd(8);
+        busy.as(gtk.Widget).setMarginTop(4);
+        busy.as(gtk.Widget).setMarginBottom(4);
+        busy.as(gtk.Widget).setVisible(0);
+        self.busy_bar = busy;
+        self.busy_covers = body.as(gtk.Widget);
+
         const root = gtk.Box.new(.vertical, 0);
         root.append(menu_bar);
+        root.append(busy.as(gtk.Widget));
         root.append(body.as(gtk.Widget));
         win.setChild(root.as(gtk.Widget));
 
@@ -526,6 +559,13 @@ const Calc = struct {
         const n = @min(v.len, buf.len);
         @memcpy(buf[0..n], v[0..n]);
         return buf[0..n];
+    }
+
+    /// `evalMode` for what is still worked out on the window's thread.
+    fn windowMode(self: *const Calc) eval.Mode {
+        var mode = self.evalMode();
+        mode.time_ms = @min(mode.time_ms, eval.window_time_ms);
+        return mode;
     }
 
     fn evalMode(self: *const Calc) eval.Mode {
@@ -996,54 +1036,141 @@ const Calc = struct {
         return raw;
     }
 
+    /// How long the window waits for an answer before it shows that it is working.
+    const quick_ms = 150;
+
     fn calculate(self: *Calc) void {
+        if (self.pending != null) return;
         if (self.rpn) return self.rpnEnter();
         var arena0 = std.heap.ArenaAllocator.init(self.gpa);
         defer arena0.deinit();
         const raw = self.withAns(arena0.allocator(), self.entryText());
         if (std.mem.trim(u8, raw, " ").len == 0) return;
         if (self.fresh) return; // the result of the last calculation: nothing new
-        var arena = std.heap.ArenaAllocator.init(self.gpa);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const text = cleaned(a, raw) catch return;
-        const expr_copy = a.dupe(u8, raw) catch return;
+        const job = evaljob.Pending.create(self, onWorkedOut) catch return;
+        const handed_over = self.prepare(job, raw) catch false;
+        if (!handed_over) job.destroy();
+    }
 
-        // With Show Work open, the steps to the answer are written out too.
-        if (self.pane == .steps) self.showSteps(a, text);
+    /// Fills `job` and starts it; false when there is nothing for it to do.
+    fn prepare(self: *Calc, job: *evaljob.Pending, raw: []const u8) !bool {
+        const a = job.arena.allocator();
+        job.shown = try a.dupe(u8, raw);
+        job.text = try cleaned(a, job.shown);
+        job.expr = job.text;
 
         // With the Graph pane open, functions of x are drawn: "sin(x)", "y = x^2", "sin(x); cos(x)".
-        if (self.pane == .graph and self.formula == null and self.mode != .programmer and self.plotFunctions(a, text)) return;
+        if (self.pane == .graph and self.formula == null and self.mode != .programmer) {
+            if (self.plotFunctions(a, job.text)) return false;
+        }
 
-        // "255 to hex", "0.75 to fraction", "360 to factors".
-        if (self.mode != .programmer) if (convert.request(text)) |req| {
-            var p: eval.Problem = .{};
-            const out = eval.run(a, &self.session, req.expr, self.evalMode(), &p) catch |e| return self.showError(e, p, text);
-            const out_value = eval.plainValue(out) orelse return self.showError(error.Syntax, p, text);
-            const sh = convert.apply(a, out_value, req.kind, self.style) catch |e| return self.showError(switch (e) {
-                error.OutOfMemory => error.OutOfMemory,
-                error.TooLarge => error.TooLarge,
-                else => error.Domain,
-            }, p, text);
-            self.finishResultAs(expr_copy, sh.text, null, a, false);
-            return;
+        // "255 to hex", "0.75 to fraction", "360 to factors"; and "5 km in mi".
+        if (self.mode != .programmer) {
+            if (convert.request(job.text)) |req| {
+                job.kind = .{ .convert = req };
+                job.expr = req.expr;
+            } else if (units.shortcut(job.text)) |req| {
+                job.kind = .{ .shortcut = req };
+                job.expr = req.amount;
+            }
+        }
+
+        job.session.deinit();
+        job.session = .{ .gpa = std.heap.c_allocator };
+        job.session = try self.session.clone(std.heap.c_allocator);
+        job.mode = self.evalMode();
+        job.rates = quantity.currencies();
+        try self.jobs.append(self.gpa, job);
+        self.pending = job;
+        if (job.job.start(quick_ms) == .running) {
+            // `finish` comes from the main loop, so the job is still there.
+            job.quick = false;
+            self.showBusy(true);
+        }
+        return true;
+    }
+
+    fn showBusy(self: *Calc, on: bool) void {
+        if (self.busy_bar) |bar| bar.as(gtk.Widget).setVisible(@intFromBool(on));
+        // Nothing else changes the variables while a copy of them is away.
+        if (self.busy_covers) |w| w.setSensitive(@intFromBool(!on));
+        if (!on) _ = self.entry.as(gtk.Widget).grabFocus();
+    }
+
+    fn onCancelClicked(_: *gtk.Button, self: *Calc) callconv(.c) void {
+        self.cancelCalculation();
+    }
+
+    /// Gives the running calculation up at once; its thread ends when it next looks.
+    fn cancelCalculation(self: *Calc) void {
+        const job = self.pending orelse return;
+        job.job.abandoned = true;
+        job.cancel.store(true, .monotonic);
+        self.pending = null;
+        self.showBusy(false);
+        self.preview.as(gtk.Widget).removeCssClass("error");
+        self.preview.setText(t("Cancelled."));
+    }
+
+    fn freeOldRates(self: *Calc) void {
+        if (self.jobs.items.len > 0) return;
+        for (self.old_rates.items) |*arena| arena.deinit();
+        self.old_rates.clearRetainingCapacity();
+    }
+
+    fn onWorkedOut(base: *common.background.Job) void {
+        const job: *evaljob.Pending = @fieldParentPtr("job", base);
+        defer job.destroy();
+        const self: *Calc = @ptrCast(@alignCast(job.owner orelse return));
+        for (self.jobs.items, 0..) |other, i| if (other == job) {
+            _ = self.jobs.swapRemove(i);
+            break;
         };
+        // After the answer is shown: it may name rates from a table since replaced.
+        defer self.freeOldRates();
+        if (base.abandoned) return;
+        self.pending = null;
+        if (!job.quick) self.showBusy(false);
+        self.showAnswer(job);
+    }
 
-        // "5 km in mi".
-        if (self.mode != .programmer) if (units.shortcut(text)) |req| {
-            var p: eval.Problem = .{};
-            const amount = eval.run(a, &self.session, req.amount, self.evalMode(), &p) catch |e| return self.showError(e, p, text);
-            const amount_value = eval.plainValue(amount) orelse return self.showError(error.Syntax, p, text);
-            const v = units.convert(req.from.category, req.from.unit, req.to.unit, amount_value.toFloat());
-            const shown = num.format(a, .{ .approx = v }, self.style) catch return;
-            const result = std.fmt.allocPrint(a, "{s} {s}", .{ shown, units.shortName(req.to) }) catch return;
-            self.finishResult(expr_copy, result, num.fromFloat(v) catch null, a);
-            return;
-        };
+    /// The window's side of a finished calculation.
+    fn showAnswer(self: *Calc, job: *evaljob.Pending) void {
+        const a = job.arena.allocator();
+        const text = job.text;
+        const expr_copy = job.shown;
+        // With Show Work open, the steps to the answer are written out too. They
+        // are worked out here, so only for an answer that came quickly, and from
+        // the variables as they were before it.
+        if (self.pane == .steps) {
+            if (job.quick) self.showSteps(a, text) else self.stepsMessage(t("This calculation takes too long for its steps to be written out."));
+        }
+        const p = job.problem;
+        const outcome = job.result catch |e| return self.showError(e, p, text);
+        // The copy, with what the calculation stored in it, takes the place of the variables.
+        std.mem.swap(eval.Session, &self.session, &job.session);
+        quantity.setUsed(job.used_rates);
 
-        var p: eval.Problem = .{};
-        quantity.resetUsed();
-        const outcome = eval.run(a, &self.session, text, self.evalMode(), &p) catch |e| return self.showError(e, p, text);
+        switch (job.kind) {
+            .plain => {},
+            .convert => |req| {
+                const out_value = eval.plainValue(outcome) orelse return self.showError(error.Syntax, p, text);
+                const sh = convert.apply(a, out_value, req.kind, self.style) catch |e| return self.showError(switch (e) {
+                    error.OutOfMemory => error.OutOfMemory,
+                    error.TooLarge => error.TooLarge,
+                    else => error.Domain,
+                }, p, text);
+                return self.finishResultAs(expr_copy, sh.text, null, a, false);
+            },
+            .shortcut => |req| {
+                const amount_value = eval.plainValue(outcome) orelse return self.showError(error.Syntax, p, text);
+                const v = units.convert(req.from.category, req.from.unit, req.to.unit, amount_value.toFloat());
+                const shown = num.format(a, .{ .approx = v }, self.style) catch return;
+                const result = std.fmt.allocPrint(a, "{s} {s}", .{ shown, units.shortName(req.to) }) catch return;
+                return self.finishResult(expr_copy, result, num.fromFloat(v) catch null, a);
+            },
+        }
+
         switch (outcome) {
             .value => |v| {
                 const shown = self.displayText(a, v) catch return;
@@ -2127,7 +2254,7 @@ const Calc = struct {
 
     /// Makes `fetched` (copied) plus the manual rates the rates in use.
     fn setRates(self: *Calc, fetched: []const quantity.Currency) void {
-        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
         const a = arena.allocator();
         const text = rates.serialize(a, fetched) catch return arena.deinit();
         const copy = rates.deserialize(a, text) catch return arena.deinit();
@@ -2136,7 +2263,11 @@ const Calc = struct {
         const table = rates.deserialize(a, text2) catch return arena.deinit();
         quantity.setCurrencies(table);
         self.fetched = copy;
-        if (self.rate_arena) |*old| old.deinit();
+        if (self.rate_arena) |*old| {
+            var kept = old.*;
+            // A calculation on another thread may still be reading it.
+            if (self.jobs.items.len == 0) kept.deinit() else self.old_rates.append(self.gpa, kept) catch {};
+        }
         self.rate_arena = arena;
         self.showRateStatus();
     }
@@ -2469,7 +2600,10 @@ const Calc = struct {
         if (amount.len == 0) return self.cur_result.setText("");
         const text = std.fmt.allocPrint(a, "({s}) {s} to {s}", .{ amount, currencyCode(self.cur_from.getSelected()), currencyCode(self.cur_to.getSelected()) }) catch return;
         var p: eval.Problem = .{};
-        const out = eval.run(a, &self.session, text, self.evalMode(), &p) catch |e| {
+        // Worked out at each key.
+        var mode = self.evalMode();
+        mode.time_ms = 200;
+        const out = eval.run(a, &self.session, text, mode, &p) catch |e| {
             return self.cur_result.setText(if (e == error.NoRates) t("No exchange rates yet.") else "");
         };
         switch (out) {
@@ -3180,7 +3314,7 @@ const Calc = struct {
         const raw = self.entryText();
         const text = cleaned(a, raw) catch return null;
         var p: eval.Problem = .{};
-        const out = eval.run(a, &self.session, text, self.evalMode(), &p) catch |e| {
+        const out = eval.run(a, &self.session, text, self.windowMode(), &p) catch |e| {
             self.showError(e, p, text);
             return null;
         };
@@ -3267,7 +3401,7 @@ const Calc = struct {
             _ = self.session.remove("rpnb");
         }
         var p: eval.Problem = .{};
-        const out = eval.run(a, &self.session, expression, self.evalMode(), &p) catch |e| {
+        const out = eval.run(a, &self.session, expression, self.windowMode(), &p) catch |e| {
             // Put the operands back so that nothing is lost.
             if (lower) |l| self.rpnPush(l);
             self.rpnPush(b);
@@ -3325,7 +3459,7 @@ const Calc = struct {
             const a = arena.allocator();
             if (!self.rpnFlushEntry(a)) return true;
             var p: eval.Problem = .{};
-            const out = eval.run(a, &self.session, text, self.evalMode(), &p) catch return true;
+            const out = eval.run(a, &self.session, text, self.windowMode(), &p) catch return true;
             if (eval.plainValue(out)) |v| self.rpnPush(v);
             return true;
         }
@@ -3566,7 +3700,7 @@ const Calc = struct {
 
     fn showSteps(self: *Calc, a: std.mem.Allocator, text: []const u8) void {
         if (std.mem.trim(u8, text, " ").len == 0) return self.stepsMessage(t("Type an entry first."));
-        const ctx: steps_mod.Ctx = .{ .a = a, .session = &self.session, .mode = self.evalMode() };
+        const ctx: steps_mod.Ctx = .{ .a = a, .session = &self.session, .mode = self.windowMode() };
         const result = if (self.mode == .programmer) progsteps.explain(ctx, text) else steps_mod.explain(ctx, text);
         const found = result catch {
             return self.stepsMessage(t("The steps could not be worked out for this entry."));
@@ -3804,6 +3938,8 @@ const Calc = struct {
     }
 
     fn onMenuAction(self: *Calc, action: []const u8) void {
+        // A menu may change the variables, which a running calculation has a copy of.
+        self.cancelCalculation();
         const eql = std.mem.eql;
         if (eql(u8, action, "close")) return self.window.as(gtk.Window).close();
         if (eql(u8, action, "save-session")) return self.sessionDialog(true);
@@ -3904,6 +4040,14 @@ const Calc = struct {
     /// Enter works anywhere in the window; typing goes to the entry even
     /// when a key has the focus; Up and Down go through the history.
     fn onKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *Calc) callconv(.c) c_int {
+        if (self.pending != null) {
+            if (keyval == gdk.KEY_Escape) {
+                self.cancelCalculation();
+                return 1;
+            }
+            // Shortcuts still work; typing waits.
+            return @intFromBool(!state.control_mask and !state.alt_mask);
+        }
         const focus = self.window.as(gtk.Window).getFocus();
         const in_main = focus != null and (focus.? == self.entry.as(gtk.Widget) or focus.?.isAncestor(self.entry.as(gtk.Widget)) != 0);
         const in_other_field = focus != null and !in_main and gobject.typeCheckInstanceIsA(@ptrCast(focus.?), gtk.Text.getGObjectType()) != 0;
@@ -4277,7 +4421,7 @@ const Calc = struct {
         while (self.session.vars.count() > 0) _ = self.session.remove(self.session.vars.keys()[0]);
         while (self.session.rich.count() > 0) _ = self.session.remove(self.session.rich.keys()[0]);
         while (self.session.funcs.count() > 0) _ = self.session.remove(self.session.funcs.keys()[0]);
-        if (self.session.ans) |s| s.deinit(self.gpa);
+        if (self.session.ans) |s| s.deinit(self.session.gpa);
         self.session.ans = null;
         if (self.memory) |mm| mm.deinit(self.gpa);
         self.memory = null;
@@ -4302,37 +4446,37 @@ const Calc = struct {
                 };
             } else if (std.mem.eql(u8, kind, "v")) {
                 const name = f.next() orelse continue;
-                const stored = eval.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
+                const stored = eval.Stored.fromText(self.session.gpa, f.next() orelse continue) catch continue;
                 // A name written twice: the later value, in the place of the first.
                 if (self.session.vars.getPtr(name)) |there| {
-                    there.deinit(self.gpa);
+                    there.deinit(self.session.gpa);
                     there.* = stored;
                     continue;
                 }
-                const key = self.gpa.dupe(u8, name) catch {
-                    stored.deinit(self.gpa);
+                const key = self.session.gpa.dupe(u8, name) catch {
+                    stored.deinit(self.session.gpa);
                     continue;
                 };
-                self.session.vars.put(self.gpa, key, stored) catch {
-                    self.gpa.free(key);
-                    stored.deinit(self.gpa);
+                self.session.vars.put(self.session.gpa, key, stored) catch {
+                    self.session.gpa.free(key);
+                    stored.deinit(self.session.gpa);
                 };
             } else if (std.mem.eql(u8, kind, "r")) {
                 const name = f.next() orelse continue;
-                const stored = rich.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
+                const stored = rich.Stored.fromText(self.session.gpa, f.next() orelse continue) catch continue;
                 // A name written twice: the later value, in the place of the first.
                 if (self.session.rich.getPtr(name)) |there| {
-                    there.deinit(self.gpa);
+                    there.deinit(self.session.gpa);
                     there.* = stored;
                     continue;
                 }
-                const key = self.gpa.dupe(u8, name) catch {
-                    stored.deinit(self.gpa);
+                const key = self.session.gpa.dupe(u8, name) catch {
+                    stored.deinit(self.session.gpa);
                     continue;
                 };
-                self.session.rich.put(self.gpa, key, stored) catch {
-                    self.gpa.free(key);
-                    stored.deinit(self.gpa);
+                self.session.rich.put(self.session.gpa, key, stored) catch {
+                    self.session.gpa.free(key);
+                    stored.deinit(self.session.gpa);
                 };
             } else if (std.mem.eql(u8, kind, "f")) {
                 const name = f.next() orelse continue;
@@ -4357,9 +4501,11 @@ const Calc = struct {
                     self.own_formulas.append(self.gpa, owned) catch self.gpa.free(owned);
                 }
             } else if (std.mem.eql(u8, kind, "a") or std.mem.eql(u8, kind, "m")) {
-                const stored = eval.Stored.fromText(self.gpa, f.next() orelse continue) catch continue;
+                // The last answer belongs to the variables; the memory to the window.
+                const owner = if (kind[0] == 'a') self.session.gpa else self.gpa;
+                const stored = eval.Stored.fromText(owner, f.next() orelse continue) catch continue;
                 if (kind[0] == 'a') {
-                    if (self.session.ans) |s| s.deinit(self.gpa);
+                    if (self.session.ans) |s| s.deinit(self.session.gpa);
                     self.session.ans = stored;
                 } else {
                     if (self.memory) |m| m.deinit(self.gpa);
@@ -4385,6 +4531,18 @@ const Calc = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Calc) callconv(.c) void {
+        const still_running = self.jobs.items.len > 0;
+        for (self.jobs.items) |job| {
+            job.owner = null;
+            job.job.abandoned = true;
+            job.cancel.store(true, .monotonic);
+        }
+        self.jobs.deinit(self.gpa);
+        self.pending = null;
+        self.busy_bar = null;
+        self.busy_covers = null;
+        if (!still_running) for (self.old_rates.items) |*arena| arena.deinit();
+        self.old_rates.deinit(self.gpa);
         for (self.keys.items) |key| self.gpa.destroy(key);
         self.keys.deinit(self.gpa);
         for (self.date_fields.items) |f| self.gpa.destroy(f);
@@ -4408,7 +4566,8 @@ const Calc = struct {
         if (self.learn) |l| l.destroy();
         // The exchange rates: the table in use, the arena behind it, and the rates typed in by hand.
         quantity.setCurrencies(&.{});
-        if (self.rate_arena) |*arena| arena.deinit();
+        // A thread still running reads them until the program ends.
+        if (!still_running) if (self.rate_arena) |*arena| arena.deinit();
         for (self.manual.items) |c| {
             self.gpa.free(c.usd);
             self.gpa.free(c.date);
@@ -4437,6 +4596,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("statemerge.zig");
+    _ = @import("evaljob.zig");
     _ = @import("typeset.zig");
     _ = @import("geom.zig");
     _ = @import("figure.zig");

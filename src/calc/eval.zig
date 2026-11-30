@@ -64,7 +64,17 @@ pub const Mode = struct {
     /// How long long sums and functions that call themselves may run. The
     /// window's preview, worked out at each key, gives them far less.
     time_ms: u32 = 8000,
+    /// Set by another thread to give the calculation up.
+    cancel: ?*const std.atomic.Value(bool) = null,
 };
+
+/// Set by the calculator's window on its own thread. What runs there holds the
+/// window up, so it may only have a short time limit; longer work goes to a
+/// thread of its own (`common.background`).
+pub threadlocal var on_window_thread = false;
+pub const window_time_ms = 1000;
+/// How often that rule was broken, for the test of it.
+pub threadlocal var window_breaches: u32 = 0;
 
 /// Nanoseconds on a clock that only goes forward.
 fn now() i128 {
@@ -715,6 +725,18 @@ pub const Stored = union(enum) {
         }
     }
 
+    pub fn clone(self: Stored, gpa: std.mem.Allocator) error{OutOfMemory}!Stored {
+        return switch (self) {
+            .approx => self,
+            .big => |b| .{ .big = .{ .mant = try gpa.dupe(u8, b.mant), .exp = b.exp } },
+            .exact => |e| blk: {
+                const n = try gpa.dupe(u8, e.num);
+                errdefer gpa.free(n);
+                break :blk .{ .exact = .{ .num = n, .den = try gpa.dupe(u8, e.den) } };
+            },
+        };
+    }
+
     pub fn of(gpa: std.mem.Allocator, n: Number) error{OutOfMemory}!Stored {
         return switch (n) {
             .approx => |f| .{ .approx = f },
@@ -826,6 +848,30 @@ pub const Session = struct {
         }
         self.rich.deinit(self.gpa);
         if (self.ans) |s| s.deinit(self.gpa);
+    }
+
+    /// A copy that shares nothing with this one, for a calculation on another
+    /// thread. It takes this one's place if the calculation is kept.
+    pub fn clone(self: *const Session, gpa: std.mem.Allocator) error{OutOfMemory}!Session {
+        var copy: Session = .{ .gpa = gpa, .rng = self.rng };
+        errdefer copy.deinit();
+        for (self.vars.keys(), self.vars.values()) |name, value| {
+            const stored = try value.clone(gpa);
+            errdefer stored.deinit(gpa);
+            const key = try gpa.dupe(u8, name);
+            errdefer gpa.free(key);
+            try copy.vars.put(gpa, key, stored);
+        }
+        for (self.funcs.keys(), self.funcs.values()) |name, f| try copy.define(name, f.params, f.body);
+        for (self.rich.keys(), self.rich.values()) |name, value| {
+            const stored = try value.clone(gpa);
+            errdefer stored.deinit(gpa);
+            const key = try gpa.dupe(u8, name);
+            errdefer gpa.free(key);
+            try copy.rich.put(gpa, key, stored);
+        }
+        if (self.ans) |value| copy.ans = try value.clone(gpa);
+        return copy;
     }
 
     pub fn setVar(self: *Session, name: []const u8, value: Number) error{OutOfMemory}!void {
@@ -992,6 +1038,7 @@ pub const Eval = struct {
             return;
         };
         self.ticks +%= 1;
+        if (self.mode.cancel) |cancel| if (cancel.load(.monotonic)) return error.TooLarge;
         if (self.ticks % 16 == 0 and now() > until) return error.TooLarge;
     }
 
@@ -1736,6 +1783,9 @@ pub const Eval = struct {
 
     /// The tree worked out with floats; NaN where it has no value.
     pub fn float(self: *Eval, n: *const Node, x_name: []const u8, x: f64) f64 {
+        // A calculation given up: nothing it finds will be used, so it may as
+        // well end. (No time limit here: a search cut short would look finished.)
+        if (self.mode.cancel) |cancel| if (cancel.load(.monotonic)) return std.math.nan(f64);
         return self.floatIn(n, x_name, x, null) catch std.math.nan(f64);
     }
 
@@ -1983,6 +2033,10 @@ pub fn mentionsAngles(text: []const u8) bool {
 }
 
 pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode, problem: *Problem) Error!Outcome {
+    if (on_window_thread and mode.time_ms > window_time_ms) {
+        window_breaches += 1;
+        std.log.warn("a calculation on the window's thread may take {d} ms", .{mode.time_ms});
+    }
     // solve(x^2 = 4, x) and solve(x^2 - 4): the equation itself. simplify(2x + 3x): the entry itself.
     if (!mode.programmer) {
         if (unwrapCall(text, "solve")) |inner| {
@@ -2700,6 +2754,29 @@ test "arithmetic, precedence and exactness" {
     try t.expect("512", "2^3^2");
     try t.expect("9", "3²");
     try t.expect("1267650600228229401496703205376", "2^100");
+}
+
+test "a copy of the variables shares nothing, and a cancelled calculation ends" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var p: Problem = .{};
+    for ([_][]const u8{ "x = 3/7", "big = 2^200", "f(n) = n + x", "M = [1,2;3,4]", "d = 5 km", "6 * 7" }) |line| _ = try run(a, &session, line, .{}, &p);
+    var copy = try session.clone(std.testing.allocator);
+    defer copy.deinit();
+    _ = try run(a, &copy, "x = 100", .{}, &p);
+    // The first still has its own x.
+    try std.testing.expectEqualStrings("3/7", try num.fraction(a, (try run(a, &session, "x", .{}, &p)).value) orelse "");
+    try std.testing.expectEqual(@as(f64, 101), (try run(a, &copy, "f(1)", .{}, &p)).value.toFloat());
+    for ([_][]const u8{ "big", "ans" }) |name| try std.testing.expectEqual((try run(a, &session, name, .{}, &p)).value.toFloat(), (try run(a, &copy, name, .{}, &p)).value.toFloat());
+    for ([_][]const u8{ "M", "d" }) |name| {
+        const one = try rich.format(a, (try run(a, &session, name, .{}, &p)).rich, .{});
+        try std.testing.expectEqualStrings(one, try rich.format(a, (try run(a, &copy, name, .{}, &p)).rich, .{}));
+    }
+    var cancel: std.atomic.Value(bool) = .init(true);
+    try std.testing.expectError(error.TooLarge, run(a, &session, "sum(1/k, k, 1, 1000000)", .{ .cancel = &cancel }, &p));
 }
 
 test "implicit multiplication" {

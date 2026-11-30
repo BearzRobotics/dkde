@@ -638,7 +638,7 @@ pub const Learn = struct {
         var p: eval.Problem = .{};
         var sess: eval.Session = .{ .gpa = self.gpa };
         defer sess.deinit();
-        const out = eval.run(a, &sess, text, .{}, &p) catch return null;
+        const out = eval.run(a, &sess, text, .{ .time_ms = eval.window_time_ms }, &p) catch return null;
         const n = eval.plainValue(out) orelse return null;
         return steps_mod.numText(a, n) catch null;
     }

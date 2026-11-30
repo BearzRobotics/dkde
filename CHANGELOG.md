@@ -14,6 +14,9 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - The login screen no longer lists X11 sessions that expect it to start the X server.
 - Disabled autostart entries and AppImages removed from the menu stay that way.
 
+**Windows that keep answering**
+- Calculator: Enter works the entry out away from the window. One that takes a while shows "Working…" with Cancel (or Esc); before, the window froze, for 14 seconds and more with some equations. Show Work is written only for answers that come quickly. Reverse-notation keys, still worked out in the window, now stop after 1 second.
+
 **Calculator temperatures now follow qalc**
 - On one scale the numbers are worked as they stand, as before: `10 °C + 5 °C` is 15 °C.
 - Mixing units, each is the temperature it names, in kelvin: `100 °C + 10 K` is 383.15 K (it gave -163.15 °C).

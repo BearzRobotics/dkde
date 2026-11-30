@@ -45,6 +45,7 @@ pub const user = core.user;
 pub const userdb = core.userdb;
 
 // GTK parts.
+pub const background = @import("background.zig");
 pub const contextmenu = @import("contextmenu.zig");
 pub const dialogs = @import("dialogs.zig");
 pub const elevate = @import("elevate.zig");
@@ -58,4 +59,5 @@ pub const tr = core.tr;
 
 test {
     @import("std").testing.refAllDecls(@This());
+    _ = @import("background.zig");
 }

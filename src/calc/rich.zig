@@ -1999,6 +1999,14 @@ pub const Stored = struct {
         }
     }
 
+    pub fn clone(self: Stored, gpa: std.mem.Allocator) error{OutOfMemory}!Stored {
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const line = self.text(arena.allocator()) catch return error.OutOfMemory;
+        // Its own text form reads back as the same value.
+        return fromText(gpa, line) catch return error.OutOfMemory;
+    }
+
     /// One line for the state file: kind|rows|cols|re,im;re,im…|unit^exp unit^exp
     pub fn text(self: Stored, a: std.mem.Allocator) ![]u8 {
         var out: std.ArrayList(u8) = .empty;

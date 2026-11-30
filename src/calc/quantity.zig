@@ -120,7 +120,9 @@ pub fn currencyKnown(name: []const u8) bool {
     return canonicalCode(name) != null;
 }
 
-var rate_table: []const Currency = &.{};
+/// One for each thread. A calculation on a thread of its own is given the table
+/// that was in use when it began.
+threadlocal var rate_table: []const Currency = &.{};
 
 /// The rates in use. The slice must outlive its use (the program keeps it).
 pub fn setCurrencies(list: []const Currency) void {
@@ -132,11 +134,17 @@ pub fn currencies() []const Currency {
 }
 
 /// The rates an entry used (for showing their source and date).
-var used_buf: [16]Currency = undefined;
-var used_n: usize = 0;
+threadlocal var used_buf: [16]Currency = undefined;
+threadlocal var used_n: usize = 0;
 
 pub fn resetUsed() void {
     used_n = 0;
+}
+
+/// Takes over what a calculation on another thread used.
+pub fn setUsed(list: []const Currency) void {
+    used_n = @min(list.len, used_buf.len);
+    @memcpy(used_buf[0..used_n], list[0..used_n]);
 }
 
 pub fn usedRates() []const Currency {

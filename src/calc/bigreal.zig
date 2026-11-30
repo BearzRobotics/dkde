@@ -205,10 +205,21 @@ pub fn roundToInt(a: Allocator, x: Real) Error!i64 {
 // ---- constants ---------------------------------------------------------------------------
 
 const cache_alloc = std.heap.page_allocator;
-var pi_bits: usize = 0;
-var pi_fixed: ?Big = null;
-var ln2_bits: usize = 0;
-var ln2_fixed: ?Big = null;
+// One set for each thread: a long calculation runs beside the window's.
+threadlocal var pi_bits: usize = 0;
+threadlocal var pi_fixed: ?Big = null;
+threadlocal var ln2_bits: usize = 0;
+threadlocal var ln2_fixed: ?Big = null;
+
+/// Frees this thread's cached constants, before the thread ends.
+pub fn dropCaches() void {
+    if (pi_fixed) |*v| v.deinit();
+    if (ln2_fixed) |*v| v.deinit();
+    pi_fixed = null;
+    ln2_fixed = null;
+    pi_bits = 0;
+    ln2_bits = 0;
+}
 
 /// atan(1/n) · 2^bits, as a fixed-point integer.
 fn atanInv(a: Allocator, n: u64, bits: usize) Error!Big {

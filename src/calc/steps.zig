@@ -46,7 +46,7 @@ fn bigText(a: std.mem.Allocator, b: Big) ![]u8 {
 }
 
 /// Decimals are written as decimals only when the entry used a decimal point.
-var prefer_decimals: bool = false;
+threadlocal var prefer_decimals: bool = false;
 
 /// 5, −3, 7/12; 0.75 when the entry was written with decimals.
 pub fn numText(a: std.mem.Allocator, x: Number) Error![]u8 {
@@ -111,7 +111,7 @@ fn mk(a: std.mem.Allocator, n: N) Error!*N {
     return p;
 }
 
-var allow_letters: bool = false;
+threadlocal var allow_letters: bool = false;
 
 fn fromNode(a: std.mem.Allocator, n: *const eval.Node) Error!?*N {
     switch (n.*) {
