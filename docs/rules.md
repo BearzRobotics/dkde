@@ -52,7 +52,7 @@ Files, network replies, D-Bus messages, window titles, drive labels and anything
 - **While locked, only real keyboards and pointers act.** Nothing else gets keys, and no menu or drag keeps its grab.
 - **If locking fails, tell the user**, and keep the message on screen. (`common/screenlock.zig`)
 - **The password answers only a hidden prompt.** (`greeter/greetd.zig`)
-- **Every new compositor protocol needs a decision:** may a sandboxed program use it? If it can see the screen, type, click, manage other windows or outputs, lock, or draw over things, add it to the blocked list. (`compositor/src/protect.zig`)
+- **Every new compositor protocol needs a decision:** may a sandboxed program use it? If it can see the screen, type, click, manage other windows or outputs, lock, or draw over things, add it to `privileged`; otherwise to `ordinary`. `tests/protocols.py` fails on one that is in neither. (`compositor/src/protect.zig`)
 
 ## Never freeze the window
 

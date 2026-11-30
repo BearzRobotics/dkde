@@ -20,6 +20,34 @@ const privileged = [_][]const u8{
     "wp_security_context_manager_v1",
 };
 
+/// What a sandboxed program may use. Every protocol the compositor offers is in
+/// this list or in `privileged`: tests/protocols.py asks the running compositor
+/// and fails on one that is in neither, so a new protocol cannot reach sandboxes
+/// without somebody having decided that it may.
+const ordinary = [_][]const u8{
+    // Drawing, windows and the outputs' sizes.
+    "wl_compositor",
+    "wl_subcompositor",
+    "wl_shm",
+    "wl_drm",
+    "zwp_linux_dmabuf_v1",
+    "wl_output",
+    "zxdg_output_manager_v1",
+    "xdg_wm_base",
+    "zxdg_decoration_manager_v1",
+    "wp_viewporter",
+    "wp_fractional_scale_manager_v1",
+    // Input and the clipboard, which reach a program only while it has the focus.
+    "wl_seat",
+    "wl_data_device_manager",
+    "zwp_primary_selection_device_manager_v1",
+    "wp_cursor_shape_manager_v1",
+    // Says when the user has been away; media players and chat programs ask.
+    "ext_idle_notifier_v1",
+    // wlroots lets only Xwayland bind it (tests/protocols.py checks that).
+    "xwayland_shell_v1",
+};
+
 pub fn isPrivileged(interface: []const u8) bool {
     for (privileged) |name| if (std.mem.eql(u8, name, interface)) return true;
     return false;
@@ -29,4 +57,8 @@ test "a sandbox keeps what programs need and nothing that reaches past it" {
     try std.testing.expect(isPrivileged("zwlr_screencopy_manager_v1"));
     try std.testing.expect(isPrivileged("ext_session_lock_manager_v1"));
     for ([_][]const u8{ "wl_compositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base", "wl_data_device_manager", "zxdg_output_manager_v1", "ext_idle_notifier_v1" }) |name| try std.testing.expect(!isPrivileged(name));
+}
+
+test "no protocol is both blocked and ordinary" {
+    for (ordinary) |name| try std.testing.expect(!isPrivileged(name));
 }

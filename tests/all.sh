@@ -36,6 +36,7 @@ check "tests" zig build test
 check "every test file is run" python3 -I tests/test-reach.py
 check "session scripts" sh tests/session-scripts.sh
 check "config defaults" python3 -I scripts/check-config-defaults.py
+check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 
 # The login screen against a stand-in greetd; 77 says it cannot be run here.
 echo "== login screen"
