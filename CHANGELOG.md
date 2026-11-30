@@ -14,6 +14,13 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - The login screen no longer lists X11 sessions that expect it to start the X server.
 - Disabled autostart entries and AppImages removed from the menu stay that way.
 
+**New**
+- Formatting a drive that stores file owners (ext2/3/4, btrfs, xfs and some others) can make the new top folder yours, so you can write to it. On by default for removable and USB drives.
+- Files offers **Take Ownership…** in the top folder of a drive under `/media`, `/run/media` or `/mnt` that you cannot write to. It uses udisks, which asks for an administrator password, and changes only the top folder.
+- The session's and the login screen's previous logs are kept (`session.previous.log`, `dkde-greeter-<uid>.previous.log`), so signing in again after a crash does not wipe the evidence. The saved report includes them. The login screen's are in `/tmp`, which many systems empty at boot.
+- Tests: the whole login screen against a stand-in greetd (`tests/greeter.py`), and a check that every compositor protocol has been allowed to or blocked from sandboxed programs (`tests/protocols.py`).
+- `docs/rules.md` gathers the rules that are easy to break.
+
 **Fixed**
 - Admin rights and setup: passwords are wiped so the compiler cannot skip it; each setup question reads a whole line; the seatd service follows the install prefix; SECURITY.md is corrected.
 - Settings and Task Manager: one password for the firewall and AppArmor pages; an editor saves to the item it read; config files that cannot be read are never overwritten; the dhcpcd.conf rewrite keeps the rest of the file; AppArmor profile files are found by what they declare; a hung sound or network service no longer hangs Settings.

@@ -156,6 +156,117 @@ pub fn mountSource(allocator: std.mem.Allocator, content: []const u8, mount_poin
     return found;
 }
 
+/// Filesystems that keep an owner for each file.
+fn keepsOwners(fs_type: []const u8) bool {
+    for ([_][]const u8{ "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "jfs", "reiserfs", "nilfs2" }) |name| {
+        if (std.mem.eql(u8, name, fs_type)) return true;
+    }
+    return false;
+}
+
+/// Where drives that are not part of the system are mounted.
+fn isDriveFolder(path: []const u8) bool {
+    for ([_][]const u8{ "/media/", "/run/media/", "/mnt/" }) |prefix| {
+        if (path.len > prefix.len and std.mem.startsWith(u8, path, prefix)) return true;
+    }
+    return false;
+}
+
+fn hasOption(options: []const u8, want: []const u8) bool {
+    var it = std.mem.splitScalar(u8, options, ',');
+    while (it.next()) |option| if (std.mem.eql(u8, option, want)) return true;
+    return false;
+}
+
+const MountLine = struct { device: []const u8, root: []const u8, point: []const u8, options: []const u8, fs_type: []const u8, source: []const u8, super: []const u8 };
+
+/// One line of mountinfo, its paths still escaped.
+fn mountLine(line: []const u8) ?MountLine {
+    const dash = std.mem.indexOf(u8, line, " - ") orelse return null;
+    var pre = std.mem.tokenizeScalar(u8, line[0..dash], ' ');
+    _ = pre.next() orelse return null;
+    _ = pre.next() orelse return null;
+    const device = pre.next() orelse return null;
+    const root = pre.next() orelse return null;
+    const point = pre.next() orelse return null;
+    const options = pre.next() orelse return null;
+    var post = std.mem.tokenizeScalar(u8, line[dash + 3 ..], ' ');
+    const fs_type = post.next() orelse return null;
+    const source = post.next() orelse return null;
+    return .{ .device = device, .root = root, .point = point, .options = options, .fs_type = fs_type, .source = source, .super = post.next() orelse "" };
+}
+
+/// The device of the drive whose top folder `folder` is, when it is one whose
+/// ownership may be offered; owned by the caller. Never a part of the system:
+/// the filesystem must be mounted under a folder for drives and nowhere else,
+/// so one that is also `/` or `/home` is left alone wherever else it shows.
+pub fn ownableDrive(allocator: std.mem.Allocator, content: []const u8, folder: []const u8) !?[]u8 {
+    if (!isDriveFolder(folder)) return null;
+    // The last mount there is the one in view.
+    var top: ?MountLine = null;
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw| {
+        const line = mountLine(raw) orelse continue;
+        const point = try unescape(allocator, line.point);
+        defer allocator.free(point);
+        if (std.mem.eql(u8, point, folder)) top = line;
+    }
+    const drive = top orelse return null;
+    if (!std.mem.eql(u8, drive.root, "/") or !keepsOwners(drive.fs_type)) return null;
+    if (!std.mem.startsWith(u8, drive.source, "/dev/")) return null;
+    // chown would fail, and could not be what was wanted.
+    if (hasOption(drive.options, "ro") or hasOption(drive.super, "ro")) return null;
+    lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |raw| {
+        const line = mountLine(raw) orelse continue;
+        if (!std.mem.eql(u8, line.device, drive.device) and !std.mem.eql(u8, line.source, drive.source)) continue;
+        const point = try unescape(allocator, line.point);
+        defer allocator.free(point);
+        if (!isDriveFolder(point)) return null;
+    }
+    return try unescape(allocator, drive.source);
+}
+
+test "ownership is offered for a drive's top folder only, never for part of the system" {
+    const a = std.testing.allocator;
+    const mounts =
+        \\22 1 8:2 / / rw,relatime - ext4 /dev/sda2 rw
+        \\40 22 8:17 / /media/me/My\040Stick rw,nosuid - ext4 /dev/sdb1 rw
+        \\41 22 8:33 / /run/media/me/data rw - btrfs /dev/sdc1 rw,subvolid=5
+        \\42 22 8:49 / /mnt/cd ro,relatime - ext4 /dev/sdd1 rw
+        \\43 22 8:65 / /mnt/failed rw - ext4 /dev/sde1 ro,errors=remount-ro
+        \\44 22 8:81 / /mnt/fat rw - vfat /dev/sdf1 rw
+        \\45 22 0:50 / /mnt/share rw - nfs4 host:/x rw
+        \\46 22 8:2 / /mnt/again rw - ext4 /dev/sda2 rw
+        \\47 22 8:2 / /mnt/rootalias rw - ext4 /dev/root rw
+        \\48 22 8:97 /photos /mnt/bound rw - ext4 /dev/sdg1 rw
+        \\49 22 8:113 / /data rw - ext4 /dev/sdh1 rw
+        \\50 22 0:60 /@home /home rw - btrfs /dev/nvme0n1p3 rw
+        \\51 22 0:60 / /mnt/pool rw - btrfs /dev/nvme0n1p3 rw
+        \\
+    ;
+    const offered = [_]struct { folder: []const u8, device: []const u8 }{
+        .{ .folder = "/media/me/My Stick", .device = "/dev/sdb1" },
+        .{ .folder = "/run/media/me/data", .device = "/dev/sdc1" },
+    };
+    for (offered) |want| {
+        const device = (try ownableDrive(a, mounts, want.folder)).?;
+        defer a.free(device);
+        try std.testing.expectEqualStrings(want.device, device);
+    }
+    const never = [_][]const u8{
+        "/", "/home", "/data", "/mnt", "/mnt/", "/media/me", "/media/me/My Stick/folder",
+        "/mnt/cd", "/mnt/failed", "/mnt/fat", "/mnt/share", "/mnt/again", "/mnt/rootalias", "/mnt/bound", "/mnt/pool",
+    };
+    for (never) |folder| {
+        if (try ownableDrive(a, mounts, folder)) |device| {
+            a.free(device);
+            std.debug.print("offered for {s}\n", .{folder});
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 test "administrator mounts never honour setuid programs or device nodes" {
     var b: [96]u8 = undefined;
     for ([_][]const u8{ "ext4", "btrfs", "xfs", "", "udf" }) |fs| try std.testing.expectEqualStrings("nosuid,nodev", try mountOptions(&b, fs, 1000, 100));

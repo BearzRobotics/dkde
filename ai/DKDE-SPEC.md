@@ -110,7 +110,7 @@ Integrate through available Wayland protocols, workspace protocols among them; d
 ## 9. Desktop applications
 
 ### 9.1 File manager
-Nautilus-level local-file operations, drag/drop, copy/cut/paste, rename, trash, properties, views and removable media integration. Windows 11-style compact icon/emoji action row is a UI target.
+Nautilus-level local-file operations, drag/drop, copy/cut/paste, rename, trash, properties, views and removable media integration. Where a drive's top folder belongs to someone else, the file manager offers to take ownership of it (udisks `Filesystem.TakeOwnership`, an administrator's password; top folder only, never part of the system). The partition tool offers the same when it formats, on by default for removable and USB drives. Windows 11-style compact icon/emoji action row is a UI target.
 
 Search is by name. By default it filters the folder shown; it can also search the folders below. Plain text matches part of a name; `*` and `?` make a pattern for the whole name; case is ignored in any script. It is built in (no `find`, no regular expressions). The subfolder search is asynchronous and can be stopped, does not enter links to folders, and is limited in how many matches it lists. Its results are not a folder: they offer no paste or new folder, accept no drop on empty space, and are not offered in the Trash.
 

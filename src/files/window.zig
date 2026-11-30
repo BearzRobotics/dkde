@@ -19,6 +19,7 @@ const folder_model = @import("folder.zig");
 const progress = @import("progress.zig");
 const props = @import("props.zig");
 const pure = @import("pure.zig");
+const ownership = @import("ownership.zig");
 const trashcan = @import("trash.zig");
 const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
@@ -190,6 +191,8 @@ pub const FilesWindow = struct {
     path_entry: *gtk.Entry,
     search: *gtk.SearchEntry,
     status: *gtk.Label,
+    /// Offers a drive that cannot be written to. Made with the window's widgets.
+    ownership_bar: ?*ownership.Bar = null,
     /// For archive commands that finish after the user may have closed the window.
     proc_guard: *common.proc.Guard(FilesWindow) = undefined,
     /// The Trash folders: the one in your home folder first, then the ones
@@ -583,6 +586,8 @@ pub const FilesWindow = struct {
         if (self.unmount_pending) |t| self.allocator.free(t);
         for (self.monitor_handlers.items) |id| gobject.signalHandlerDisconnect(gio.VolumeMonitor.get().as(gobject.Object), id);
         self.monitor_handlers.deinit(self.allocator);
+        if (self.ownership_bar) |bar| bar.destroy();
+        self.ownership_bar = null;
         self.proc_guard.kill();
         trashcan.freePlaces(std.heap.c_allocator, &self.trash_places);
         self.trash_places = .empty;
@@ -809,6 +814,8 @@ pub const FilesWindow = struct {
         side_scroller.as(gtk.Widget).setSizeRequest(190, -1);
 
         const right = gtk.Box.new(.vertical, 0);
+        self.ownership_bar = ownership.Bar.create(self.allocator, window.as(gtk.Window)) catch null;
+        if (self.ownership_bar) |bar| right.append(bar.widget());
         right.append(self.notebook.as(gtk.Widget));
         const status_row = gtk.Box.new(.horizontal, 6);
         self.status.as(gtk.Widget).setHexpand(1);
@@ -1405,6 +1412,11 @@ pub const FilesWindow = struct {
     }
 
     fn rebuildCrumbs(self: *FilesWindow) void {
+        if (self.ownership_bar) |bar| {
+            const shown = self.current.getPath();
+            defer if (shown) |p| glib.free(p);
+            bar.show(if (shown) |p| std.mem.span(p) else null);
+        }
         while (self.crumbs.as(gtk.Widget).getFirstChild()) |child| self.crumbs.remove(child);
         for (self.crumb_ctxs.items) |ctx| {
             self.allocator.free(ctx.path);
