@@ -160,7 +160,8 @@ pub fn logreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![3]f64
 }
 
 fn tTwoSided(t: f64, df: f64) f64 {
-    return 2 * (1 - functions.cdfT(@abs(t), df, 0, 0));
+    // The two tails themselves: taken from 1, a small one rounds away to 0.
+    return functions.betaI(df / 2, 0.5, df / (t * t + df));
 }
 
 pub fn ttest(x: []const f64, mu: f64) Error![3]f64 {
@@ -218,7 +219,7 @@ pub fn chisqtest(observed: []const f64, expected: []const f64) Error![3]f64 {
         chi += (o - e) * (o - e) / e;
     }
     const df: f64 = @floatFromInt(observed.len - 1);
-    return .{ chi, df, 1 - functions.cdfChi(chi, df, 0, 0) };
+    return .{ chi, df, functions.gammaQ(df / 2, chi / 2) };
 }
 
 pub fn anova(groups: []const []const f64) Error![4]f64 {
@@ -242,7 +243,8 @@ pub fn anova(groups: []const []const f64) Error![4]f64 {
     const df2 = total_n - @as(f64, @floatFromInt(groups.len));
     if (df2 <= 0 or ss_within == 0) return error.Domain;
     const f = (ss_between / df1) / (ss_within / df2);
-    return .{ f, df1, df2, 1 - functions.cdfF(f, df1, df2, 0) };
+    // The upper tail, worked out as itself.
+    return .{ f, df1, df2, functions.betaI(df2 / 2, df1 / 2, df2 / (df2 + df1 * f)) };
 }
 
 // ---- tests --------------------------------------------------------------------------------------
@@ -302,4 +304,12 @@ test "tests and intervals" {
     const f = try anova(&.{ &.{ 4, 5, 6 }, &.{ 7, 8, 9 }, &.{ 10, 11, 12 } });
     try near(27, f[0], 1e-9);
     try near(0.001, f[3], 1e-6);
+}
+
+test "a small p-value is not lost to rounding" {
+    // Twelve values around 101: t is about 410 with 11 degrees of freedom.
+    // mpmath: p = 2.2657173e-24.
+    const x = [_]f64{ 100, 101, 102, 100, 101, 102, 100, 101, 102, 100, 101, 102 };
+    const r = try ttest(&x, 0);
+    try std.testing.expectApproxEqRel(@as(f64, 2.26571732874897e-24), r[2], 1e-6);
 }

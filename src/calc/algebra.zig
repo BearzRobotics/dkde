@@ -318,7 +318,11 @@ pub fn text(a: std.mem.Allocator, poly: Poly) Error![]u8 {
             continue;
         }
         if (!num_one) try out.appendSlice(a, try bigText(a, nbig));
+        var lettered = false;
         for (t.exps, 0..) |e, vi| if (e != 0) {
+            // A dot between letters: "xy" typed back is one name.
+            if (lettered) try out.appendSlice(a, "·");
+            lettered = true;
             try out.appendSlice(a, p.vars[vi]);
             try exponentText(a, &out, e);
         };
@@ -524,7 +528,77 @@ fn rationalRoot(a: std.mem.Allocator, c: []const Number) Error!?Coefs {
     return null;
 }
 
-/// Factors over the rationals as far as rational roots and a square in x² go.
+/// The largest coefficient this search handles, and the largest middle one it tries.
+const most_coefficient = 1_000_000;
+const most_middle = 1000;
+
+/// The value of a polynomial with whole coefficients at `x`.
+fn valueAt(c: []const i64, x: i64) i128 {
+    var v: i128 = 0;
+    var i = c.len;
+    while (i > 0) {
+        i -= 1;
+        v = v *| x +| c[i];
+    }
+    return v;
+}
+
+/// A factor a x² + b x + c with whole numbers of the primitive polynomial
+/// `poly`, or null when the search finds none. A factor's leading and constant
+/// numbers divide the polynomial's, so the search is short.
+fn quadraticFactor(a: std.mem.Allocator, poly: []const Number) Error!?[]Number {
+    const n = degree(poly) + 1;
+    if (n > 33) return null;
+    var c: [33]i64 = undefined;
+    var biggest: i64 = 0;
+    for (poly[0..n], 0..) |v, i| {
+        const whole = num.intValue(v) orelse return null;
+        if (whole > most_coefficient or whole < -most_coefficient) return null;
+        c[i] = @intCast(whole);
+        biggest = @max(biggest, @as(i64, @intCast(@abs(whole))));
+    }
+    const lead: i64 = @intCast(@abs(c[n - 1]));
+    const last: i64 = @intCast(@abs(c[0]));
+    if (lead == 0 or last == 0 or lead > 10_000 or last > 10_000) return null;
+    var qa: i64 = 1;
+    while (qa <= lead) : (qa += 1) {
+        if (@rem(lead, qa) != 0) continue;
+        // No root of the factor is further out than the polynomial's can be.
+        const reach: i64 = @min(2 * qa * (1 + @divFloor(biggest, lead)), most_middle);
+        var size: i64 = 1;
+        while (size <= last) : (size += 1) {
+            if (@rem(last, size) != 0) continue;
+            for ([_]i64{ size, -size }) |qc| {
+                var qb: i64 = -reach;
+                while (qb <= reach) : (qb += 1) {
+                    // A factor's values divide the polynomial's: a cheap test first.
+                    const at1: i128 = qa + qb + qc;
+                    const atm: i128 = qa - qb + qc;
+                    if (at1 == 0 or atm == 0) continue;
+                    if (@rem(valueAt(c[0..n], 1), at1) != 0 or @rem(valueAt(c[0..n], -1), atm) != 0) continue;
+                    const f = try a.alloc(Number, 3);
+                    f[0] = try num.fromInt(a, qc);
+                    f[1] = try num.fromInt(a, qb);
+                    f[2] = try num.fromInt(a, qa);
+                    const dm = try divmod(a, poly, f);
+                    const exact = for (trimmed(dm.r)) |v| {
+                        if (!v.isZero()) break false;
+                    } else true;
+                    if (!exact) continue;
+                    // With whole numbers throughout.
+                    const whole = for (trimmed(dm.q)) |v| {
+                        if (!v.isInteger()) break false;
+                    } else true;
+                    if (whole) return f;
+                }
+            }
+        }
+    }
+    return null;
+}
+
+/// Factors over the rationals as far as rational roots, a square in x² and
+/// quadratic factors with small numbers go.
 pub fn factorDense(a: std.mem.Allocator, c_in: []const Number) Error!Factored {
     var current = try a.dupe(Number, trimmed(c_in));
     var list: std.ArrayList(Factor) = .empty;
@@ -559,6 +633,14 @@ pub fn factorDense(a: std.mem.Allocator, c_in: []const Number) Error!Factored {
             }
             current = rest;
         };
+    }
+    // What is left may still be a product of quadratics with no rational root:
+    // x⁴ + 4 is (x² + 2x + 2)(x² − 2x + 2).
+    while (degree(current) >= 4) {
+        const pr = try primitive(a, current);
+        const f = (try quadraticFactor(a, pr.prim)) orelse break;
+        current = try a.dupe(Number, trimmed((try divmod(a, current, f)).q));
+        try addFactor(a, &list, f);
     }
     const pr = try primitive(a, current);
     var content = pr.content;
@@ -699,7 +781,10 @@ fn factorMonomial(a: std.mem.Allocator, p: Poly) Error![]u8 {
             try out.appendSlice(a, "−");
         } else try out.appendSlice(a, try numberText(a, pr.content));
     }
+    var lettered = false;
     for (min_exps, 0..) |e, i| if (e != 0) {
+        if (lettered) try out.appendSlice(a, "·");
+        lettered = true;
         try out.appendSlice(a, sorted.vars[i]);
         try exponentText(a, &out, e);
     };
@@ -714,6 +799,7 @@ fn factorMonomial(a: std.mem.Allocator, p: Poly) Error![]u8 {
             if (out.items.len == 0 or std.mem.eql(u8, out.items, "−")) try out.appendSlice(a, "1");
             return out.items;
         }
+        if (lettered and rest_text.len > 0 and std.ascii.isAlphabetic(rest_text[0])) try out.appendSlice(a, "·");
         try out.appendSlice(a, rest_text);
         return out.items;
     }
@@ -917,7 +1003,7 @@ fn run(want: []const u8, which: enum { expand, factor, cancel }, source: []const
 
 test "expand" {
     try run("x³ + 3x² + 3x + 1", .expand, "(x+1)^3");
-    try run("x² + 2xy + y²", .expand, "(x+y)^2");
+    try run("x² + 2x·y + y²", .expand, "(x+y)^2");
     try run("x² − 1", .expand, "(x-1)(x+1)");
     try run("6x² + 7x − 3", .expand, "(2x+3)(3x-1)");
     try run("x/2 + 1/3", .expand, "(3x+2)/6");
@@ -935,7 +1021,7 @@ test "factor" {
     try run("(x² − 2)(x² − 3)", .factor, "x^4-5x^2+6");
     try run("−(x − 1)(x + 2)", .factor, "-x^2-x+2");
     try run("2x(x + 1)", .factor, "2x^2+2x");
-    try run("xy(x + y)", .factor, "x^2*y+x*y^2");
+    try run("x·y(x + y)", .factor, "x^2*y+x*y^2");
     try run("(x − 2)³", .factor, "x^3-6x^2+12x-8");
 }
 

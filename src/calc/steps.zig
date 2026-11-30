@@ -1685,6 +1685,25 @@ fn systemSteps(ctx: Ctx, text: []const u8) Error!?[]Step {
         try push(a, &steps, "The two equations are multiples of each other, or can never both hold: there is no single solution", try std.fmt.allocPrint(a, "{s}\n{s}", .{ eq1, eq2 }));
         return steps.items;
     }
+    // One equation holds only the first letter: it is solved by itself, and its
+    // value put into the other. (There is nothing to eliminate, and matching
+    // the coefficients would mean multiplying by zero.)
+    if (e1.b.isZero() or e2.b.isZero()) {
+        const first = e1.b.isZero();
+        const alone = if (first) e1 else e2;
+        const other = if (first) e2 else e1;
+        const xv = try num.div(a, alone.c, alone.a);
+        try push(a, &steps, if (first) "The first equation holds only one letter: solve it" else "The second equation holds only one letter: solve it", try eqText(a, n1, try numText(a, xv)));
+        const part_x = try num.mul(a, other.a, xv);
+        const rest = try num.sub(a, other.c, part_x);
+        try push(a, &steps, try std.fmt.allocPrint(a, "Put {s} = {s} into the other equation and move the number across", .{ n1, try numText(a, xv) }), try eqText(a, try lin2(a, try num.fromInt(a, 0), other.b, n1, n2), try numText(a, rest)));
+        const yv = try num.div(a, rest, other.b);
+        if (!num.isOneNumber(other.b)) try push(a, &steps, try std.fmt.allocPrint(a, "Divide both sides by {s}", .{try numText(a, other.b)}), try eqText(a, n2, try numText(a, yv)));
+        const lhs = try num.add(a, part_x, try num.mul(a, other.b, yv));
+        try push(a, &steps, "Check in the other equation", try checkText(a, lhs, other.c));
+        try push(a, &steps, "The solution", try std.fmt.allocPrint(a, "{s} = {s},   {s} = {s}", .{ n1, try numText(a, xv), n2, try numText(a, yv) }));
+        return steps.items;
+    }
     var s1 = e1;
     var s2 = e2;
     var how: []const u8 = "";
@@ -1728,9 +1747,15 @@ fn systemSteps(ctx: Ctx, text: []const u8) Error!?[]Step {
     if (!num.isOneNumber(e1.b)) try push(a, &steps, try std.fmt.allocPrint(a, "Divide both sides by {s}", .{try numText(a, e1.b)}), try eqText(a, n2, try numText(a, yv)));
     // Check in the second equation.
     const lhs2 = try num.add(a, try num.mul(a, e2.a, xv), try num.mul(a, e2.b, yv));
-    try push(a, &steps, "Check in the second equation", try std.fmt.allocPrint(a, "{s} = {s}  ✓", .{ try numText(a, lhs2), try numText(a, e2.c) }));
+    try push(a, &steps, "Check in the second equation", try checkText(a, lhs2, e2.c));
     try push(a, &steps, "The solution", try std.fmt.allocPrint(a, "{s} = {s},   {s} = {s}", .{ n1, try numText(a, xv), n2, try numText(a, yv) }));
     return steps.items;
+}
+
+/// The two sides of a check, ticked only when they are the same.
+fn checkText(a: std.mem.Allocator, left: Number, right: Number) Error![]const u8 {
+    const same = (try num.order(a, left, right)) == .eq;
+    return std.fmt.allocPrint(a, "{s} {s} {s}  {s}", .{ try numText(a, left), if (same) "=" else "≠", try numText(a, right), if (same) "✓" else "✗" });
 }
 
 // ---- the entry point -------------------------------------------------------------------------------------------------------
@@ -1971,8 +1996,8 @@ test "expanding" {
         "(x + y)²",
         "(x + y)(x + y)",
         "x × x + x × y + y × x + y × y",
-        "x² + xy + xy + y²",
-        "x² + 2xy + y²",
+        "x² + x·y + x·y + y²",
+        "x² + 2x·y + y²",
     }, "(x+y)^2");
     try lines(&.{ "3x + 2x − 5 + 1", "5x − 4" }, "3x + 2x - 5 + 1");
 }

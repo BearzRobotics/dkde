@@ -855,14 +855,17 @@ pub const Rich = struct {
             for (0..n) |i| aug.items[i * (n + 1) + j] = try C.real(try num.sub(a, fj[i], f0[i]), a);
         }
         for (0..n) |i| aug.items[i * (n + 1) + n] = try C.real(try num.neg(a, f0[i]), a);
-        // Linear? Check at another point.
-        for (point, 0..) |*p, j| p.* = try num.fromInt(a, @as(i64, @intCast(j + 2)));
-        const fp = try Probe.at(self, eqs, vars, point, b);
-        for (0..n) |i| {
-            var want = f0[i];
-            for (0..n) |j| want = try num.add(a, want, try num.mul(a, aug.items[i * (n + 1) + j].re, point[j]));
-            const d = try num.sub(a, fp[i], want);
-            if (!(d.isZero() or @abs(d.toFloat()) <= 1e-9 * @max(1.0, @abs(want.toFloat())))) return self.newtonSystem(eqs, vars, b);
+        // Linear? Checked at three more points: a curve can pass through the
+        // straight line's value at any one of them.
+        for ([_][2]i64{ .{ 1, 2 }, .{ -3, -5 }, .{ 7, 11 } }) |probe| {
+            for (point, 0..) |*p, j| p.* = try num.fromInt(a, probe[1] + probe[0] * @as(i64, @intCast(j)));
+            const fp = try Probe.at(self, eqs, vars, point, b);
+            for (0..n) |i| {
+                var want = f0[i];
+                for (0..n) |j| want = try num.add(a, want, try num.mul(a, aug.items[i * (n + 1) + j].re, point[j]));
+                const d = try num.sub(a, fp[i], want);
+                if (!(d.isZero() or @abs(d.toFloat()) <= 1e-9 * @max(1.0, @abs(want.toFloat())))) return self.newtonSystem(eqs, vars, b);
+            }
         }
         const e = try eliminate(a, aug, n, true);
         if (e.rank < n) return error.NoSolution;
@@ -871,8 +874,9 @@ pub const Rich = struct {
         return .{ .matrix = out };
     }
 
-    /// A system that is not linear: Newton's method from several starting points,
-    /// the first solution found (it is approximate).
+    /// A system that is not linear: Newton's method from several starting points.
+    /// Every different solution they reach is given (approximately), one a row;
+    /// there may be others none of them reached.
     fn newtonSystem(self: *Rich, eqs: []*Node, vars: []*Node, b: ?*const eval.Binding) Error!Value {
         const a = self.a;
         const n = vars.len;
@@ -900,6 +904,7 @@ pub const Rich = struct {
         const fh = try a.alloc(f64, n);
         const jac = try a.alloc(f64, n * (n + 1));
         const starts = [_]f64{ 0.5, -0.5, 1.5, -1.5, 3, -3, 7, -7, 20, -20 };
+        var found: std.ArrayList([]f64) = .empty;
         for (starts) |s0| {
             for (x, 0..) |*xi, i| xi.* = s0 * (1.0 + 0.37 * @as(f64, @floatFromInt(i)));
             var iter: usize = 0;
@@ -908,12 +913,14 @@ pub const Rich = struct {
                 var norm: f64 = 0;
                 for (fx) |v| norm = @max(norm, @abs(v));
                 if (norm < 1e-12) {
-                    const out = try newMatrix(a, 1, n);
-                    for (0..n) |i| {
-                        const v = if (@abs(x[i]) < 1e-14) 0.0 else x[i];
-                        out.items[i] = try C.real(.{ .approx = v }, a);
-                    }
-                    return .{ .matrix = out };
+                    const known = for (found.items) |other| {
+                        const same = for (x, other) |u, v| {
+                            if (@abs(u - v) > 1e-6 * @max(1.0, @abs(v))) break false;
+                        } else true;
+                        if (same) break true;
+                    } else false;
+                    if (!known) try found.append(a, try a.dupe(f64, x));
+                    break;
                 }
                 // Jacobian by central differences.
                 for (0..n) |j| {
@@ -959,7 +966,19 @@ pub const Rich = struct {
                 break;
             }
         }
-        return error.NoSolution;
+        if (found.items.len == 0) return error.NoSolution;
+        std.mem.sort([]f64, found.items, {}, struct {
+            fn less(_: void, p: []f64, q: []f64) bool {
+                for (p, q) |u, v| if (u != v) return u < v;
+                return false;
+            }
+        }.less);
+        const out = try newMatrix(a, found.items.len, n);
+        for (found.items, 0..) |solution, row| for (solution, 0..) |unknown, i| {
+            const v = if (@abs(unknown) < 1e-14) 0.0 else unknown;
+            out.items[row * n + i] = try C.real(.{ .approx = v }, a);
+        };
+        return .{ .matrix = out };
     }
 
     // ---- calls ---------------------------------------------------------------------

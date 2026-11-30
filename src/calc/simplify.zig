@@ -339,14 +339,17 @@ pub const Ctx = struct {
         var bottom_items: usize = 0;
         // The number's numerator in front, its denominator below.
         var den_text: ?[]u8 = null;
-        // Fractions with short denominators (x/2, 2x/3); long ones as decimals.
-        if (coef.isExact() and !coef.isInteger() and coef.exact.den.bitCountAbs() <= 10) {
+        // Fractions with short denominators (x/2, 2x/3) and those that have no
+        // exact decimal (x/3000); the rest as decimals, every digit of them:
+        // what is printed here is read back, so nothing may be rounded off.
+        const whole_decimal = if (coef.isExact() and !coef.isInteger() and coef.exact.den.bitCountAbs() > 10) try exactDecimal(a, coef) else null;
+        if (coef.isExact() and !coef.isInteger() and whole_decimal == null) {
             const n = try num.format(a, .{ .exact = .{ .num = coef.exact.num, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{});
             const d = try num.format(a, .{ .exact = .{ .num = coef.exact.den, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{});
             if (!std.mem.eql(u8, n, "1")) try top.appendSlice(a, n);
             den_text = d;
         } else if (!(coef.isExact() and coef.isInteger() and std.mem.eql(u8, try num.format(a, coef, .{}), "1"))) {
-            try top.appendSlice(a, try num.format(a, coef, .{}));
+            try top.appendSlice(a, whole_decimal orelse try num.format(a, coef, .{}));
         }
         if (den_text) |d| {
             try bottom.appendSlice(a, d);
@@ -411,7 +414,14 @@ pub const Ctx = struct {
         const a = self.a;
         const p = prec(n);
         const text: []u8 = switch (n.*) {
-            .number => |v| try num.format(a, v, .{}),
+            .number => |v| blk: {
+                if (v.isExact() and !v.isInteger() and v.exact.den.bitCountAbs() > 10) {
+                    if (try exactDecimal(a, v)) |digits| break :blk digits;
+                    // Bracketed: the stroke must not take what stands beside it.
+                    break :blk try std.fmt.allocPrint(a, "({s}/{s})", .{ try digitsOf(a, v.exact.num), try digitsOf(a, v.exact.den) });
+                }
+                break :blk try a.dupe(u8, try num.format(a, v, .{}));
+            },
             .name => |nm| try a.dupe(u8, nm.text),
             .call => |c| blk: {
                 var out: std.ArrayList(u8) = .empty;
@@ -468,6 +478,39 @@ pub const Ctx = struct {
         return text;
     }
 };
+
+fn digitsOf(a: std.mem.Allocator, v: std.math.big.int.Managed) eval.Error![]u8 {
+    return v.toString(a, 10, .lower) catch error.OutOfMemory;
+}
+
+/// The exact fraction `v` written out as a decimal, or null when it has none
+/// that ends within thirty places.
+fn exactDecimal(a: std.mem.Allocator, v: Number) eval.Error!?[]u8 {
+    var rest = v.exact.den.toInt(u128) catch return null;
+    var twos: usize = 0;
+    var fives: usize = 0;
+    while (rest % 2 == 0) : (twos += 1) rest /= 2;
+    while (rest % 5 == 0) : (fives += 1) rest /= 5;
+    const places = @max(twos, fives);
+    if (rest != 1 or places > 30) return null;
+    const scaled = try num.mul(a, v, try num.pow(a, try num.fromInt(a, 10), try num.fromInt(a, places)));
+    if (!scaled.isExact()) return null;
+    var digits: []const u8 = try digitsOf(a, scaled.exact.num);
+    const negative = digits.len > 0 and digits[0] == '-';
+    if (negative) digits = digits[1..];
+    var out: std.ArrayList(u8) = .empty;
+    if (negative) try out.appendSlice(a, "−");
+    if (digits.len <= places) {
+        try out.appendSlice(a, "0.");
+        for (0..places - digits.len) |_| try out.append(a, '0');
+        try out.appendSlice(a, digits);
+    } else {
+        try out.appendSlice(a, digits[0 .. digits.len - places]);
+        try out.append(a, '.');
+        try out.appendSlice(a, digits[digits.len - places ..]);
+    }
+    return out.items;
+}
 
 /// The coefficients of `n` (constant first) when it is a polynomial in `x`
 /// with numbers for coefficients (π and e count as numbers), else null.

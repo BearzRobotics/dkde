@@ -636,7 +636,12 @@ fn inverseImpl(ev: *eval.Eval, f: *const Node, s: []const u8, den_out: ?*[]const
             const root = try sqrtText(a, wv);
             const rest = try num.sub(a, beta, try num.mul(a, alpha, h));
             const ex = try expText(a, try num.neg(a, h));
-            const wtp = if (std.mem.eql(u8, root.text, "1")) "t" else if (root.exact != null) try std.fmt.allocPrint(a, "{s}t", .{root.text}) else try std.fmt.allocPrint(a, "{s}·t", .{root.text});
+            // "t/2", not "1/2t": typed back, that is 1/(2t).
+            const wtp = if (std.mem.eql(u8, root.text, "1")) "t" else if (std.mem.indexOfScalar(u8, root.text, '/')) |stroke| blk: {
+                const top = root.text[0..stroke];
+                const joined = if (std.mem.eql(u8, top, "1")) "t" else try std.fmt.allocPrint(a, "{s}{s}t", .{ top, if (root.exact != null) "" else "·" });
+                break :blk try std.fmt.allocPrint(a, "{s}/{s}", .{ joined, root.text[stroke + 1 ..] });
+            } else if (root.exact != null) try std.fmt.allocPrint(a, "{s}t", .{root.text}) else try std.fmt.allocPrint(a, "{s}·t", .{root.text});
             const cos_f = try std.fmt.allocPrint(a, "{s}({s})", .{ if (hyper) "cosh" else "cos", wtp });
             const sin_f = try std.fmt.allocPrint(a, "{s}({s})", .{ if (hyper) "sinh" else "sin", wtp });
             // (rest/w)·sin: a division by an inexact root stays in the text.

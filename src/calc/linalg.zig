@@ -84,21 +84,34 @@ pub fn eigenvalues(a: std.mem.Allocator, m: M) Error![]Eigen {
     const coefs = try charPoly(a, m);
     var out: std.ArrayList(Eigen) = .empty;
     const zero = try num.fromInt(a, 0);
-    // Exact roots, each as often as it occurs.
-    if (try algebra.solveDense(a, coefs)) |sol| {
-        const fac = try algebra.factorDense(a, coefs);
-        for (sol.real) |r| {
-            const value = try symbolic.toNumber(a, r.re);
-            const rational: ?Number = if (r.re.isRational()) (if (r.re.terms.len == 0) zero else r.re.terms[0].c) else null;
-            const mult = multiplicityOf(a, fac, rational) catch 1;
-            for (0..mult) |_| try out.append(a, .{ .re = value, .im = zero, .exact_real = true, .rational = rational });
+    // Exact roots, factor by factor, each as often as its factor occurs: a
+    // factor with two irrational roots may be there twice as well.
+    const fac = try algebra.factorDense(a, coefs);
+    const exact = for (fac.factors) |factor| {
+        const degree = algebra.degree(factor.coefs);
+        if (degree == 0) continue;
+        if (degree > 2) break false;
+        const sol = (try algebra.solveDense(a, factor.coefs)) orelse break false;
+        for (0..factor.mult) |_| {
+            for (sol.real) |r| {
+                const value = try symbolic.toNumber(a, r.re);
+                const rational: ?Number = if (r.re.isRational()) (if (r.re.terms.len == 0) zero else r.re.terms[0].c) else null;
+                try out.append(a, .{ .re = value, .im = zero, .exact_real = true, .rational = rational });
+            }
+            for (sol.complex) |r| try out.append(a, .{ .re = try symbolic.toNumber(a, r.re), .im = try symbolic.toNumber(a, r.im), .exact_real = false, .rational = null });
         }
-        for (sol.complex) |r| {
-            try out.append(a, .{ .re = try symbolic.toNumber(a, r.re), .im = try symbolic.toNumber(a, r.im), .exact_real = false, .rational = null });
-        }
-        if (out.items.len == m.rows) return out.items;
-        out.clearRetainingCapacity();
+    } else true;
+    if (exact and out.items.len == m.rows) {
+        // Real ones first, in increasing order; the others as they came.
+        std.mem.sort(Eigen, out.items, {}, struct {
+            fn lt(_: void, x: Eigen, y: Eigen) bool {
+                if (x.exact_real != y.exact_real) return x.exact_real;
+                return x.exact_real and x.re.toFloat() < y.re.toFloat();
+            }
+        }.lt);
+        return out.items;
     }
+    out.clearRetainingCapacity();
     // Otherwise the roots as floats.
     const f = try a.alloc(f64, coefs.len);
     for (coefs, 0..) |x, i| f[i] = x.toFloat();
@@ -115,19 +128,6 @@ pub fn eigenvalues(a: std.mem.Allocator, m: M) Error![]Eigen {
         }
     }.lt);
     return out.items;
-}
-
-/// How many times the rational root occurs among the factors (the factor's multiplicity).
-fn multiplicityOf(a: std.mem.Allocator, fac: algebra.Factored, rational: ?Number) !usize {
-    _ = a;
-    const r = rational orelse return 1;
-    for (fac.factors) |f| {
-        if (algebra.degree(f.coefs) != 1) continue;
-        // f = c0 + c1 x: its root is −c0/c1.
-        const root = num.div(std.heap.page_allocator, num.neg(std.heap.page_allocator, f.coefs[0]) catch return 1, f.coefs[1]) catch return 1;
-        if ((num.order(std.heap.page_allocator, root, r) catch return 1) == .eq) return f.mult;
-    }
-    return 1;
 }
 
 /// A reduced row echelon form, with the columns of the pivots.
@@ -305,6 +305,16 @@ pub fn qr(a: std.mem.Allocator, m: M) Error!struct { q: M, r: M } {
 pub fn cholesky(a: std.mem.Allocator, m: M) Error!M {
     if (m.rows != m.cols) return error.Domain;
     const n = m.rows;
+    // Only the lower half is read below, so the other has to be its mirror:
+    // exactly, or to rounding where the entries are approximations.
+    for (0..n) |i| for (0..i) |j| {
+        const x = m.at(i, j);
+        const y = m.at(j, i);
+        const gap = try num.sub(a, x, y);
+        if (gap.isZero()) continue;
+        if (x.isExact() and y.isExact()) return error.Domain;
+        if (@abs(gap.toFloat()) > 1e-9 * @max(1.0, @abs(x.toFloat()))) return error.Domain;
+    };
     const l = try zeros(a, n, n);
     for (0..n) |i| for (0..i + 1) |j| {
         var sum = m.at(i, j);
