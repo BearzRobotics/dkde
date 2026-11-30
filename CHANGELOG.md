@@ -2,6 +2,34 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+Since 0.3.8: the rest of the audit's findings outside the PDF reader, its renderer and the image viewer (17 of those wait while pdf-zig changes). Some are fixed only in part; see the end of this entry.
+
+**Crashes fixed that 0.3.8 still has:** Ctrl+T and Ctrl+W ended the Help viewer; right-clicking a day ended the calendar.
+
+**Behaviour changes worth knowing**
+- Calendar: repeat rules such as "the second Tuesday" are worked out, events are read in their own time zone, and a rule that cannot be worked out shows its first day only. Reminders for subscribed meetings sent in UTC now use local time.
+- Calculator: converting to something that is no unit is an error instead of the entry written back; products of letters print with a dot ("2x·y"), so they read back the same; a system of curved equations gives each solution found; long sums stop after a few seconds.
+- The login screen no longer lists X11 sessions that expect it to start the X server.
+- Disabled autostart entries and AppImages removed from the menu stay that way.
+
+**Fixed**
+- Admin rights and setup: passwords are wiped so the compiler cannot skip it; each setup question reads a whole line; the seatd service follows the install prefix; SECURITY.md is corrected.
+- Settings and Task Manager: one password for the firewall and AppArmor pages; an editor saves to the item it read; config files that cannot be read are never overwritten; the dhcpcd.conf rewrite keeps the rest of the file; AppArmor profile files are found by what they declare; a hung sound or network service no longer hangs Settings.
+- Files, editor and Help: shell keys reach the editor's terminal; Save As saves the tab that asked; the Find box is wide enough to read; large deletions no longer freeze search results; Help shows files that are not UTF-8.
+- Calendar: downloads time out; calendars too large are reported instead of cut short; editing keeps reminder times the list does not offer; the editor shows whole dates.
+- Calculator: unit names, exact symbolic output, eigenvalues, Cholesky, factoring, small p-values, two-equation steps, hangs when drawing far from zero, and two calculators overwriting each other's saved state.
+- Settings storage: saving one list keeps the others; writes go through symlinked config files; calendar notes are not written or lost by looking at a day.
+- Hex editor: pattern files cannot overflow the stack or fill memory; a failed reload cannot be saved over the file; saving keeps symlinks.
+- Tests: `tests/all.sh` runs every check; several tests that could not fail now can.
+
+**Fixed only in part**
+- Long calculations, large calendar imports and hex patterns still run on the window's own thread.
+- "km2", "sq m" and "L/100km" work in the calculator's Unit pane but not in an entry.
+- The Help viewer still reads its index and draws pages on the window's thread.
+- The partition self-test's new checks have not been run (they need root).
+
 ## 0.3.8 (2026-11-29)
 
 **Pre-release, for testing on real hardware.** Every audit finding for the compositor, dkde-wm and dkde-xcomp, the terminal, and the panel and desktop services is now fixed, along with many elsewhere: 225 of the audit's 328 findings, counting 0.3.7's 49.
