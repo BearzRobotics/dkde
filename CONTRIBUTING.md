@@ -4,6 +4,9 @@ Thanks for looking. dkde is a small project with a written design, so the main
 rule is: read [ai/DKDE-SPEC.md](ai/DKDE-SPEC.md) first, and change it in the same pull request
 as the code when the code changes the design.
 
+Before changing code, also read [docs/rules.md](docs/rules.md): the rules that are easy to break
+(the user's files, outside input, administrator rights, the lock screen, tests).
+
 ## The rules (see ai/DKDE-SPEC.md)
 
 - **Spec first.** No new dependency, Wayland protocol or config key without
