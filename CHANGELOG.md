@@ -14,6 +14,13 @@ Since 0.3.8: the rest of the audit's findings outside the PDF reader, its render
 - The login screen no longer lists X11 sessions that expect it to start the X server.
 - Disabled autostart entries and AppImages removed from the menu stay that way.
 
+**Calculator temperatures now follow qalc**
+- On one scale the numbers are worked as they stand, as before: `10 °C + 5 °C` is 15 °C.
+- Mixing units, each is the temperature it names, in kelvin: `100 °C + 10 K` is 383.15 K (it gave -163.15 °C).
+- Multiplied or divided by another temperature unit, a temperature is taken in kelvin: `8.314 J/(mol*K) * 25 °C` is 2478.8 J/mol. A bracket is worked out in kelvin first, so a difference stays one: `5 W/(m*K) * (30 °C - 20 °C)` is 50 W/m.
+- `100 °C / 50 °C` is 2, not 2 °C/°C.
+- One difference from qalc is kept: in `5 J/°C * 20 K` a "per °C" is a degree of difference, so the answer is 100 J.
+
 **New**
 - Formatting a drive that stores file owners (ext2/3/4, btrfs, xfs and some others) can make the new top folder yours, so you can write to it. On by default for removable and USB drives.
 - Files offers **Take Ownership…** in the top folder of a drive under `/media`, `/run/media` or `/mnt` that you cannot write to. It uses udisks, which asks for an administrator password, and changes only the top folder.

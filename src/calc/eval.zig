@@ -120,6 +120,14 @@ pub const Statement = union(enum) {
 
 // ---- parsing ----------------------------------------------------------------------
 
+/// The temperature scales that are not counted from absolute zero in kelvin.
+const scale_names = [_][]const u8{ "°C", "°F", "°R", "degC", "degF", "degR", "celsius", "fahrenheit", "rankine" };
+
+pub fn isScaleName(text: []const u8) bool {
+    for (scale_names) |name| if (std.mem.eql(u8, name, text)) return true;
+    return false;
+}
+
 const Parser = struct {
     a: std.mem.Allocator,
     text: []const u8,
@@ -313,7 +321,12 @@ const Parser = struct {
         while (true) {
             const loop_start = self.pos;
             if (self.eat("*") or self.eat("×") or self.eat("·") or self.eat("⋅")) {
-                l = try self.binary(.mul, l, try self.unary());
+                var r = try self.unary();
+                // "R * 25 °C" multiplies by the temperature 25 °C, not by 25
+                // and then by 1 °C: on a scale with its own zero those differ.
+                const plain = r.* == .number or (r.* == .unary and r.unary.op == .neg and r.unary.arg.* == .number);
+                if (plain and self.scaleNext()) r = try self.binary(.mul, r, try self.power());
+                l = try self.binary(.mul, l, r);
             } else if (self.eat("/") or self.eat("÷")) {
                 // As Qalculate reads it: after " / " the divisor is everything
                 // juxtaposed (10 m / 2 s); after "/" only what touches it (1/2π is 1/(2π),
@@ -344,6 +357,18 @@ const Parser = struct {
                 l = try self.binary(.mul, l, try self.power());
             } else return l;
         }
+    }
+
+    /// A temperature unit whose zero is not absolute zero comes next.
+    fn scaleNext(self: *Parser) bool {
+        const here = self.pos;
+        self.skipSpace();
+        const r = self.rest();
+        for (scale_names) |unit| {
+            if (std.mem.startsWith(u8, r, unit) and (r.len == unit.len or !isNameChar(r[unit.len]))) return true;
+        }
+        self.pos = here;
+        return false;
     }
 
     /// 2π, 2x, 2(3+4), (1+2)(3+4), 3sin(30): a factor right after another,

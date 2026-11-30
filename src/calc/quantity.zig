@@ -764,7 +764,9 @@ fn normalize(a: std.mem.Allocator, value_in: Number, list_in: []const UPow) Erro
     while (i < list.items.len) : (i += 1) {
         var j = i + 1;
         while (j < list.items.len) {
-            if (dimsEqual(list.items[i].unit.dims, list.items[j].unit.dims) and list.items[i].unit.offset == null and list.items[j].unit.offset == null) {
+            // A temperature scale merges with itself only: °C/°C cancels, °C·K stays two units.
+            const plain = list.items[i].unit.offset == null and list.items[j].unit.offset == null;
+            if (dimsEqual(list.items[i].unit.dims, list.items[j].unit.dims) and (plain or sameUnit(list.items[i].unit, list.items[j].unit))) {
                 const ui = list.items[i];
                 const uj = list.items[j];
                 if (!sameUnit(ui.unit, uj.unit)) {
@@ -819,12 +821,76 @@ fn derive(a: std.mem.Allocator, q: Quantity) Error!Quantity {
     return q;
 }
 
+// Temperatures follow qalc, the reference calculator. On one scale the numbers
+// are worked with as they stand (10 °C + 5 °C is 15 °C, twice 100 °C is
+// 200 °C). Where a scale with its own zero meets another temperature unit, each
+// is first the temperature it names, in kelvin: 100 °C + 10 K is 383.15 K, and
+// R·(25 °C) with R in J/(mol·K) uses 298.15 K.
+
+/// A temperature by itself: one temperature unit, to the first power.
+fn isTemperature(q: Quantity, kelvin: Unit) bool {
+    return q.units.len == 1 and q.units[0].exp == 1 and dimsEqual(q.units[0].unit.dims, kelvin.dims);
+}
+
+/// `q` as the temperature it names, in kelvin.
+fn inKelvin(a: std.mem.Allocator, q: Quantity, kelvin: Unit) Error!Quantity {
+    const units = try a.alloc(UPow, 1);
+    units[0] = .{ .unit = kelvin, .exp = 1 };
+    return .{ .value = try inUnitsOf(a, q, units), .units = units };
+}
+
+/// A whole sum at once, as qalc takes it: when every term is a temperature and
+/// they do not share one unit (one of them on a scale with its own zero), each
+/// is put in kelvin before any is added, so that `10 °C + 5 °C + 1 K` is the
+/// three temperatures added and not (15 °C) + 1 K. False when left as they were.
+pub fn sumInKelvin(a: std.mem.Allocator, terms: []Quantity) Error!bool {
+    const kelvin = (try resolve(a, "K")) orelse return false;
+    var mixed = false;
+    var offset = false;
+    for (terms) |q| {
+        if (!isTemperature(q, kelvin)) return false;
+        if (q.units[0].unit.offset != null) offset = true;
+        if (!sameUnit(q.units[0].unit, terms[0].units[0].unit)) mixed = true;
+    }
+    if (!mixed or !offset) return false;
+    for (terms) |*q| q.* = try inKelvin(a, q.*, kelvin);
+    return true;
+}
+
+/// `q` as a factor beside `other`: in kelvin when it is on a scale with its own
+/// zero and `other` brings in a different temperature unit.
+fn asFactor(a: std.mem.Allocator, q: Quantity, other: Quantity) Error!Quantity {
+    const kelvin = (try resolve(a, "K")) orelse return q;
+    if (!isTemperature(q, kelvin) or q.units[0].unit.offset == null) return q;
+    for (other.units) |u| {
+        if (dimsEqual(u.unit.dims, kelvin.dims) and !sameUnit(u.unit, q.units[0].unit)) return inKelvin(a, q, kelvin);
+    }
+    return q;
+}
+
+/// Whether `q`, a factor beside `other`, is taken in kelvin. The caller works
+/// the whole of `q`'s expression out again with each temperature in kelvin:
+/// in k·(30 °C − 20 °C) the bracket is 10 K, not 10 °C and then 283.15 K.
+pub fn takenInKelvin(a: std.mem.Allocator, q: Quantity, other: Quantity) Error!bool {
+    const as = try asFactor(a, q, other);
+    return as.units.len == 1 and q.units.len == 1 and !sameUnit(as.units[0].unit, q.units[0].unit);
+}
+
+/// A temperature on a scale with its own zero, in kelvin; anything else as it is.
+pub fn scaleInKelvin(a: std.mem.Allocator, q: Quantity) Error!Quantity {
+    const kelvin = (try resolve(a, "K")) orelse return q;
+    if (!isTemperature(q, kelvin) or q.units[0].unit.offset == null) return q;
+    return inKelvin(a, q, kelvin);
+}
+
 pub fn mul(a: std.mem.Allocator, x: Quantity, y: Quantity) Error!Quantity {
     if (isDate(x) or isDate(y)) return error.Units;
+    const left = try asFactor(a, x, y);
+    const right = try asFactor(a, y, x);
     var list: std.ArrayList(UPow) = .empty;
-    try list.appendSlice(a, x.units);
-    try list.appendSlice(a, y.units);
-    return normalize(a, try num.mul(a, x.value, y.value), list.items);
+    try list.appendSlice(a, left.units);
+    try list.appendSlice(a, right.units);
+    return normalize(a, try num.mul(a, left.value, right.value), list.items);
 }
 
 pub fn inverse(a: std.mem.Allocator, x: Quantity) Error!Quantity {
@@ -834,7 +900,9 @@ pub fn inverse(a: std.mem.Allocator, x: Quantity) Error!Quantity {
 }
 
 pub fn div(a: std.mem.Allocator, x: Quantity, y: Quantity) Error!Quantity {
-    return mul(a, x, try inverse(a, y));
+    // Before turning it over: 1/(50 °F) is not a temperature any more.
+    const divisor = try asFactor(a, y, x);
+    return mul(a, try asFactor(a, x, y), try inverse(a, divisor));
 }
 
 pub fn powInt(a: std.mem.Allocator, x: Quantity, n: i32) Error!Quantity {
@@ -861,6 +929,16 @@ pub fn neg(a: std.mem.Allocator, x: Quantity) Error!Quantity {
 pub fn add(a: std.mem.Allocator, x: Quantity, y: Quantity, subtract: bool) Error!Quantity {
     if (isDate(x) or isDate(y)) return dateAdd(a, x, y, subtract);
     if (!dimsEqual(dimsOf(x.units), dimsOf(y.units))) return error.Units;
+    if (try resolve(a, "K")) |kelvin| {
+        if (isTemperature(x, kelvin) and isTemperature(y, kelvin) and !sameUnit(x.units[0].unit, y.units[0].unit) and
+            (x.units[0].unit.offset != null or y.units[0].unit.offset != null))
+        {
+            const left = try inKelvin(a, x, kelvin);
+            const right = try inKelvin(a, y, kelvin);
+            const sum_ = if (subtract) try num.sub(a, left.value, right.value) else try num.add(a, left.value, right.value);
+            return .{ .value = sum_, .units = left.units };
+        }
+    }
     const yv = try inUnitsOf(a, y, x.units);
     const v = if (subtract) try num.sub(a, x.value, yv) else try num.add(a, x.value, yv);
     return .{ .value = v, .units = x.units };

@@ -626,6 +626,8 @@ fn needsRich(n: *const Node, session: *eval.Session) bool {
 pub const Rich = struct {
     ev: *eval.Eval,
     a: std.mem.Allocator,
+    /// Set while a factor is worked out again with its temperatures in kelvin.
+    in_kelvin: bool = false,
 
     pub fn init(ev: *eval.Eval) Rich {
         return .{ .ev = ev, .a = ev.a };
@@ -681,9 +683,93 @@ pub const Rich = struct {
                     },
                 }
             },
-            .binary => |bin| return self.binary(bin.op, try self.value(bin.l, b), try self.value(bin.r, b)),
+            .binary => |bin| {
+                if (bin.op == .add or bin.op == .sub) return self.sum(n, b);
+                if (bin.op == .mul or bin.op == .div) return self.product(n, b);
+                return self.binary(bin.op, try self.value(bin.l, b), try self.value(bin.r, b));
+            },
             .call => |c| return self.call(c.name, c.args, c.pos, b),
         }
+    }
+
+    /// `25 °C` as written: a number and a scale. It is one factor.
+    fn isScaleLiteral(n: *const Node) bool {
+        if (n.* != .binary or n.binary.op != .mul or n.binary.r.* != .name) return false;
+        const l = n.binary.l;
+        const number = l.* == .number or (l.* == .unary and l.unary.op == .neg and l.unary.arg.* == .number);
+        return number and eval.isScaleName(n.binary.r.name.text);
+    }
+
+    const Factor = struct { op: eval.Op, node: *const Node, value: Value };
+
+    /// A chain of × and ÷, from its first factor on. It is looked at whole: in
+    /// `25 °C · 8.314 J/(mol·K)` the kelvin that makes 25 °C a temperature
+    /// (298.15 K) comes after it.
+    fn product(self: *Rich, n: *const Node, b: ?*const eval.Binding) Error!Value {
+        const a = self.a;
+        if (isScaleLiteral(n)) {
+            const result = try self.binary(.mul, try self.value(n.binary.l, b), try self.value(n.binary.r, b));
+            if (self.in_kelvin and result == .quantity) return .{ .quantity = try quantity.scaleInKelvin(a, result.quantity) };
+            return result;
+        }
+        var spine: std.ArrayList(*const Node) = .empty;
+        var at = n;
+        while (at.* == .binary and (at.binary.op == .mul or at.binary.op == .div) and !isScaleLiteral(at)) : (at = at.binary.l) try spine.append(a, at);
+        const factors = try a.alloc(Factor, spine.items.len + 1);
+        factors[0] = .{ .op = .mul, .node = at, .value = try self.value(at, b) };
+        for (factors[1..], 0..) |*factor, i| {
+            const node = spine.items[spine.items.len - 1 - i];
+            factor.* = .{ .op = node.binary.op, .node = node.binary.r, .value = try self.value(node.binary.r, b) };
+        }
+        if (!self.in_kelvin) {
+            for (factors, 0..) |*factor, i| {
+                if (factor.value != .quantity) continue;
+                for (factors, 0..) |other, j| {
+                    if (i == j or other.value != .quantity) continue;
+                    if (!try quantity.takenInKelvin(a, factor.value.quantity, other.value.quantity)) continue;
+                    self.in_kelvin = true;
+                    defer self.in_kelvin = false;
+                    factor.value = try self.value(factor.node, b);
+                    // A name that holds a temperature is still on its scale.
+                    if (factor.value == .quantity and factor.node.* != .name) factor.value = .{ .quantity = try quantity.scaleInKelvin(a, factor.value.quantity) };
+                    break;
+                }
+            }
+        }
+        var acc = factors[0].value;
+        for (factors[1..]) |factor| acc = try self.binary(factor.op, acc, factor.value);
+        return acc;
+    }
+
+    const Term = struct { op: eval.Op, value: Value };
+
+    /// A chain of + and −, from its first term on. The chain is looked at whole
+    /// because temperatures on different scales are added all in kelvin.
+    fn sum(self: *Rich, n: *const Node, b: ?*const eval.Binding) Error!Value {
+        const a = self.a;
+        var spine: std.ArrayList(*const Node) = .empty;
+        var at = n;
+        while (at.* == .binary and (at.binary.op == .add or at.binary.op == .sub)) : (at = at.binary.l) try spine.append(a, at);
+        const first = try self.value(at, b);
+        const rest = try a.alloc(Term, spine.items.len);
+        for (rest, 0..) |*term, i| {
+            const node = spine.items[spine.items.len - 1 - i];
+            term.* = .{ .op = node.binary.op, .value = try self.value(node.binary.r, b) };
+        }
+        var acc = first;
+        if (first == .quantity) all: {
+            const terms = try a.alloc(quantity.Quantity, rest.len + 1);
+            terms[0] = first.quantity;
+            for (rest, terms[1..]) |term, *q| {
+                if (term.value != .quantity) break :all;
+                q.* = term.value.quantity;
+            }
+            if (!try quantity.sumInKelvin(a, terms)) break :all;
+            acc = .{ .quantity = terms[0] };
+            for (rest, terms[1..]) |*term, q| term.value = .{ .quantity = q };
+        }
+        for (rest) |term| acc = try self.binary(term.op, acc, term.value);
+        return acc;
     }
 
     fn mapValue(a: std.mem.Allocator, v: Value, comptime f: fn (std.mem.Allocator, C) Error!C) Error!Value {
@@ -2076,6 +2162,36 @@ test "units in entries" {
     try expectRich("3 in to cm", "7.62 cm");
     try expectRich("sqrt(9 m^2)", "3 m");
     try expectRich("1 GiB to MB", "1073.741824 MB");
+}
+
+test "temperatures are worked as qalc (5.9.0) works them" {
+    // One scale: the numbers as they stand.
+    try expectRich("100 °C - 0 °C", "100 °C");
+    try expectRich("10 °C + 5 °C", "15 °C");
+    try expectRich("2 * 100 °C", "200 °C");
+    try expectRich("100 °C / 50 °C", "2");
+    // Different units: each is the temperature it names, in kelvin.
+    try expectRich("100 °C + 10 K", "383.15 K");
+    try expectRich("100 °C - 10 K", "363.15 K");
+    try expectRich("100 K + 10 °C", "383.15 K");
+    try expectRich("100 °C - 212 °F", "0 K");
+    try expectRich("10 °C + 5 °F", "541.3 K");
+    // The whole sum at once, not 15 °C and then 1 K.
+    try expectRich("10 °C + 5 °C + 1 K", "562.3 K");
+    try expectRich("10 K + 5 K + 1 °C", "289.15 K");
+    // In a product with another temperature unit, wherever in it that comes.
+    try expectRich("8.314 J/(mol*K) * 25 °C", "2478.8191 J/mol");
+    try expectRich("25 °C * 8.314 J/(mol*K)", "2478.8191 J/mol");
+    try expectRich("4186 J/(kg*K) * 2 kg * 10 °C", "2370531.8 J");
+    try expectRich("100 °C / 2 K", "186.575");
+    // A bracket is worked out in kelvin first, so a difference stays one.
+    try expectRich("5 W/(m*K) * (30 °C - 20 °C)", "50 W/m");
+    try expectRich("(30 °C - 20 °C) * 5 W/(m*K)", "50 W/m");
+    try expectRich("(212 °F - 32 °F) * 2 J/K", "200 J");
+    try expectRich("5 W/(m*K) * (2 * 10 °C)", "2831.5 W/m");
+    // Nothing else brings kelvin in.
+    try expectRich("5 J/°C * 20 °C", "100 J");
+    try expectRich("100 J / (30 °C - 20 °C)", "10 J/°C");
 }
 
 test "matrices and quantities survive being stored as text" {
