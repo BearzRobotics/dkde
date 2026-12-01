@@ -34,6 +34,7 @@ const organise = @import("organise.zig");
 const stamp_mod = @import("stamp.zig");
 const stampdialog = @import("stampdialog.zig");
 const session_mod = @import("session.zig");
+const signatures = @import("signatures.zig");
 const Session = session_mod.Session;
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
@@ -118,6 +119,8 @@ const DocView = struct {
     pending_page: ?usize = null,
     /// Text recognition running for this tab.
     ocr_job: ?*OcrJob = null,
+    /// The signatures being looked at, away from the window.
+    sig_check: ?*signatures.Check = null,
     paned: *gtk.Paned,
     sidebar: *gtk.Box,
     sidebar_list: *gtk.ListBox,
@@ -489,6 +492,11 @@ const DocView = struct {
     /// still have a laid-out view (`rememberPlace`); at teardown it is gone.
     fn closeDocument(self: *DocView) void {
         self.pending_page = null;
+        if (self.sig_check) |c| {
+            self.sig_check = null;
+            c.job.abandoned = true;
+            c.job.finishNow();
+        }
         if (self.ocr_job) |job| {
             self.ocr_job = null;
             job.detach();
@@ -1955,6 +1963,53 @@ const DocView = struct {
         self.changed();
     }
 
+    // ---- signatures ---------------------------------------------------------------------------
+
+    /// Shows what the file's signatures say, and whether the signed bytes are
+    /// unaltered. Not who signed: see signatures.zig.
+    fn showSignatures(self: *DocView) void {
+        const s = self.session orelse return;
+        if (self.sig_check != null) return self.status.setText(common.tr("The signatures are being looked at already\u{2026}"));
+        const check = signatures.Check.create(self, onSignaturesDone, s.doc.bytes) catch return;
+        self.sig_check = check;
+        self.status.setText(common.tr("Looking at the signatures\u{2026}"));
+        // Quick for most files; the window answers meanwhile for a slow one.
+        _ = check.job.start(250);
+    }
+
+    fn onSignaturesDone(job: *common.background.Job) void {
+        const check: *signatures.Check = @fieldParentPtr("job", job);
+        defer check.destroy();
+        if (job.abandoned) return;
+        const self: *DocView = @ptrCast(@alignCast(check.owner));
+        self.sig_check = null;
+        self.status.setText("");
+        const text = check.text orelse return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The signatures could not be looked at"), null);
+        const z = std.heap.c_allocator.allocSentinel(u8, text.len, 0) catch return;
+        defer std.heap.c_allocator.free(z);
+        @memcpy(z, text);
+        const win = gtk.Window.new();
+        win.setTitle(common.tr("Signatures"));
+        win.setTransientFor(self.window.as(gtk.Window));
+        win.setModal(1);
+        win.setDefaultSize(640, 480);
+        const scroll = gtk.ScrolledWindow.new();
+        const label = gtk.Label.new(z.ptr);
+        label.setWrap(1);
+        label.setSelectable(1);
+        label.setXalign(0);
+        label.setYalign(0);
+        const lw = label.as(gtk.Widget);
+        lw.setMarginStart(16);
+        lw.setMarginEnd(16);
+        lw.setMarginTop(12);
+        lw.setMarginBottom(12);
+        scroll.setChild(lw);
+        win.setChild(scroll.as(gtk.Widget));
+        common.dialogs.closeOnEscape(win);
+        win.present();
+    }
+
     fn askToFlatten(self: *DocView) void {
         if (self.session == null) return;
         self.ensureFields();
@@ -2714,6 +2769,7 @@ const DocView = struct {
         if (eql(u8, action, "stamp")) return self.askStamp();
         if (eql(u8, action, "reset-form")) return self.resetForm(null);
         if (eql(u8, action, "flatten-form")) return self.askToFlatten();
+        if (eql(u8, action, "signatures")) return self.showSignatures();
         if (eql(u8, action, "add-bookmark")) return self.askBookmarkTitle(self.currentPage(), null);
         if (eql(u8, action, "toggle-sidebar")) {
             const w = self.sidebar.as(gtk.Widget);
@@ -2817,6 +2873,7 @@ const Window = struct {
                 mb.item("_Save", "save", "<Control>s"),
                 mb.item("Save _As…", "save-as", "<Control><Shift>s"),
                 mb.item("Organise Pa_ges…", "organise", null),
+                mb.item("Signat_ures…", "signatures", null),
                 mb.item("_Print…", "print", "<Control>p"),
                 mb.item("Recognise _Text (OCR)", "ocr", null),
                 mb.item("_Reload", "reload", "F5"),
@@ -3566,5 +3623,6 @@ test {
     _ = @import("session.zig");
     _ = @import("pageops.zig");
     _ = @import("stamp.zig");
+    _ = @import("signatures.zig");
     _ = @import("fonts.zig");
 }
