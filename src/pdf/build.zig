@@ -13,4 +13,5 @@ pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     mod.addImport("pdfrender", ctx.pdfrender);
     mod.addImport("imgcodec", ctx.imgcodec); // pictures to stamp on pages
     mod.addImport("pdf", ctx.pdf);
+    mod.addImport("pdf_openssl", ctx.pdf_openssl); // checks signatures
 }

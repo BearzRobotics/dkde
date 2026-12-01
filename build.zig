@@ -89,6 +89,8 @@ pub const Ctx = struct {
     /// The PDF page renderer and pdf-zig.
     pdfrender: *std.Build.Module,
     pdf: *std.Build.Module,
+    /// pdf-zig's OpenSSL backend: checking and making signatures.
+    pdf_openssl: *std.Build.Module,
     /// polkit's line protocol, shared by the agent and its dialog.
     polkit_proto: *std.Build.Module,
 
@@ -243,7 +245,10 @@ pub fn build(b: *std.Build) void {
     imgcodec.addImport("zigimg", zigimg.module("zigimg"));
 
     // The PDF page renderer: cairo drawing from pdf-zig's display list.
-    const pdf_mod = b.dependency("pdf", .{ .target = target, .optimize = optimize }).module("pdf");
+    // With pdf-zig's optional OpenSSL backend (OpenSSL 3.5 or later), which checks signatures.
+    const pdf_dep = b.dependency("pdf", .{ .target = target, .optimize = optimize, .openssl = true });
+    const pdf_mod = pdf_dep.module("pdf");
+    const pdf_openssl = pdf_dep.module("pdf_openssl");
     const truetype = b.createModule(.{ .root_source_file = b.path("src/truetype.zig"), .target = target, .optimize = optimize, .link_libc = true });
     const pdfrender = b.createModule(.{ .root_source_file = b.path("src/pdfrender/render.zig"), .target = target, .optimize = optimize, .link_libc = true });
     pdfrender.addImport("pdf", pdf_mod);
@@ -274,6 +279,7 @@ pub fn build(b: *std.Build) void {
         .imgcodec = imgcodec,
         .pdfrender = pdfrender,
         .pdf = pdf_mod,
+        .pdf_openssl = pdf_openssl,
         .polkit_proto = polkit_proto,
     };
 

@@ -1197,11 +1197,13 @@ test "a JPEG image is decoded, and an image that cannot be decoded is counted" {
     const surface = try renderTest(a, bytes, &diag, 400, 200);
     defer surface.destroy();
     savePng(surface, "jpeg-and-unsupported");
-    // Not real JBIG2 data: counted as a failed decode, or as "no library"
-    // where jbig2dec is not installed. Either way a pale box is drawn.
+    // Not real JBIG2 data: since pdf-zig 0.9.0 it decodes most JBIG2 itself and
+    // calls damaged data a bad image ("image-failed"); what it hands on is
+    // counted by jbig2dec's outcome, or as "no library" where that is missing.
     const failed = diag.counts.get("image-jbig2-failed") orelse 0;
     const nolib = diag.counts.get("image-jbig2-nolib") orelse 0;
-    try std.testing.expectEqual(@as(u32, 1), failed + nolib);
+    const bad = diag.counts.get("image-failed") orelse 0;
+    try std.testing.expectEqual(@as(u32, 1), failed + nolib + bad);
 }
 
 test {

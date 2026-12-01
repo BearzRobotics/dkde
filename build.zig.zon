@@ -26,8 +26,8 @@
         // pdf-zig: reader, display lists, text layout, outlines, annotations, forms and the
         // incremental writer.
         .pdf = .{
-            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.6.0/pdf-0.6.0.tar.gz",
-            .hash = "pdf-0.6.0-H1tZ4pAwGwDhRQPd1gHrTt3Z607F0DSDs9cKKosZgQVP",
+            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.9.0/pdf-0.9.0.tar.gz",
+            .hash = "pdf-0.9.0-H1tZ4nk0OAAYKZQbEP9L9ladIAUD2Xj6zX2Q_3x3iIiA",
         },
         // DKTermCore: terminal state, key encoding, schemes, PTY, and libghostty-vt.
         .dkterm = .{
