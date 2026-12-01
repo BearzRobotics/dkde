@@ -1601,6 +1601,7 @@ const DocView = struct {
     /// Reports an editing failure to the user.
     fn editFailed(self: *DocView, err: anyerror) void {
         std.log.warn("the document could not be changed: {s}", .{@errorName(err)});
+        if (err == error.SignedFile) return self.askAboutSigned();
         const msg: [:0]const u8 = switch (err) {
             error.CannotEdit => common.tr("This file cannot be edited in place."),
             error.CannotFlattenText => common.tr("A read-only field holds characters beyond Western European, which flattening would turn into question marks. Nothing was flattened."),
@@ -1611,6 +1612,31 @@ const DocView = struct {
             else => common.tr("The change could not be made."),
         };
         common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot change the PDF"), msg);
+    }
+
+    /// A signed or certified file is changed only when the user has said so:
+    /// what is added goes after the signature, and checkers then report the
+    /// file as changed after signing (a certified one may be called broken).
+    fn askAboutSigned(self: *DocView) void {
+        const buttons = [_][*:0]const u8{ common.tr("Cancel"), common.tr("Allow Changes") };
+        common.dialogs.choose(
+            self.window.as(gtk.Window),
+            common.tr("This file is signed"),
+            common.tr("Anything added is put after the signature. Programs that check signatures will then report that the file changed after it was signed, and a certified document may be called broken. Undo takes the changes out again until the file is saved.\n\nKeep the original, and save changes under another name. The change you just asked for was not made: ask for it again after allowing changes."),
+            &buttons,
+            0,
+            Window,
+            onSignedChosen,
+            self.host,
+        );
+    }
+
+    fn onSignedChosen(window: *Window, index: c_int) void {
+        if (index != 1) return;
+        const self = window.active() orelse return;
+        const s = self.session orelse return;
+        s.changes_allowed = true;
+        self.status.setText(common.tr("Changes are allowed to this signed file now. Ask for the change again."));
     }
 
     // ---- text recognition (OCR) ---------------------------------------------------------------------

@@ -13,12 +13,13 @@ const pdf = @import("pdf");
 const render = @import("pdfrender");
 const fonts = @import("fonts.zig");
 const stamp = @import("stamp.zig");
+const signatures = @import("signatures.zig");
 
 const Allocator = std.mem.Allocator;
 
 pub const max_undo = 50;
 
-pub const Error = render.Document.OpenError || pdf.write.Error || pdf.annot.Error || pdf.form.Error || pdf.outline.EditError || pdf.draw.StampError || pdf.flatten.Error || fonts.Error || stamp.Error || error{ NoSuchPage, NothingToUndo, CannotEdit, CannotFlattenText };
+pub const Error = render.Document.OpenError || pdf.write.Error || pdf.annot.Error || pdf.form.Error || pdf.outline.EditError || pdf.draw.StampError || pdf.flatten.Error || fonts.Error || stamp.Error || error{ NoSuchPage, NothingToUndo, CannotEdit, CannotFlattenText, SignedFile };
 
 pub const Session = struct {
     gpa: Allocator,
@@ -35,6 +36,10 @@ pub const Session = struct {
     saved_at: usize = 0,
     /// Bumped whenever the document is replaced; lets callers drop caches.
     generation: u32 = 0,
+    /// Whether the file holds a signature or certification (found at the first
+    /// edit), and whether the user has said that it may be changed anyway.
+    signed: ?bool = null,
+    changes_allowed: bool = false,
 
     pub fn open(gpa: Allocator, path: [:0]const u8, password: []const u8) !*Session {
         const doc = try render.Document.openWithPassword(gpa, path, password);
@@ -86,6 +91,18 @@ pub const Session = struct {
     /// ones whose cross-reference data was damaged and rebuilt.
     pub fn canEdit(self: *const Session) bool {
         return self.doc.doc.crypt == null and !self.doc.doc.repaired;
+    }
+
+    /// Whether the file is signed or certified, as far as is told without
+    /// checking anything. Asked once; the signature stays in the file whatever
+    /// is added after it.
+    pub fn isSigned(self: *Session) bool {
+        if (self.signed) |known| return known;
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const found = if (self.fields(arena.allocator())) |list| signatures.isSigned(&self.doc.doc, list) else |_| signatures.isSigned(&self.doc.doc, &.{});
+        self.signed = found;
+        return found;
     }
 
     pub fn canUndo(self: *const Session) bool {
@@ -141,6 +158,7 @@ pub const Session = struct {
 
     fn begin(self: *Session) Error!pdf.write.Update {
         if (!self.canEdit()) return error.CannotEdit;
+        if (!self.changes_allowed and self.isSigned()) return error.SignedFile;
         return pdf.write.Update.init(self.gpa, &self.doc.doc);
     }
 
@@ -307,8 +325,9 @@ pub const Session = struct {
         var upd = try self.begin();
         defer upd.deinit();
         const p = try self.page(index);
-        // The destination is in user space (y up): the page's top is crop_box.y1 (pages are unrotated here).
-        const top: ?f64 = if (top_from_page_top) |t| p.crop_box.y1 - t else null;
+        // The destination is in user space (y up): the page's top is crop_box.y1 (pages are unrotated here),
+        // and a page can say its user space unit is more than a point (`/UserUnit`).
+        const top: ?f64 = if (top_from_page_top) |t| p.crop_box.y1 - t / p.user_unit else null;
         _ = try pdf.outline.add(&upd, p.num, title, top);
         try self.commit(&upd);
     }
@@ -907,4 +926,22 @@ test "text is counted, and a replaced file is unsaved with nothing to undo" {
     try testing.expectEqualSlices(u8, original, s.bytes());
     s.markSaved();
     try testing.expect(!s.dirty());
+}
+
+test "a signed file is changed only after the user has allowed it" {
+    const s = try Session.openBytes(testing.allocator, @embedFile("testdata/signed.pdf"));
+    defer s.close();
+    try testing.expect(s.isSigned());
+    try testing.expectError(error.SignedFile, s.addBookmark(0, "Start", 10));
+    try testing.expect(!s.dirty());
+    s.changes_allowed = true;
+    try s.addBookmark(0, "Start", 10);
+    try testing.expect(s.dirty());
+}
+
+test "a file that is not signed is changed at once" {
+    const s = try Session.openBytes(testing.allocator, @embedFile("testdata/unsigned.pdf"));
+    defer s.close();
+    try testing.expect(!s.isSigned());
+    try s.addBookmark(0, "Start", 10);
 }
