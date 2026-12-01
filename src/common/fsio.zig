@@ -141,6 +141,26 @@ fn rewrite(path: []const u8, data: []const u8) !void {
     if (kept) std.Io.Dir.cwd().deleteFile(i, spare) catch {};
 }
 
+/// What a file was like when it was read: to see, before it is written over,
+/// whether something else has changed it since.
+pub const Stamp = struct {
+    mtime: i128,
+    size: u64,
+
+    pub fn eql(a: Stamp, b: Stamp) bool {
+        return a.mtime == b.mtime and a.size == b.size;
+    }
+};
+
+/// The stamp of the file at `path` (a link is followed), or null when it is not there.
+pub fn stamp(path: []const u8) ?Stamp {
+    const i = io();
+    const f = std.Io.Dir.cwd().openFile(i, path, .{}) catch return null;
+    defer f.close(i);
+    const st = f.stat(i) catch return null;
+    return .{ .mtime = st.mtime.nanoseconds, .size = st.size };
+}
+
 /// The file a settings file's path leads to: one kept elsewhere and linked into
 /// place (as dotfile tools do) is written there, and stays a link.
 pub fn linkTarget(path: []const u8, buf: *[std.fs.max_path_bytes]u8) []const u8 {
@@ -275,4 +295,19 @@ test "writing through a link changes what it leads to and keeps the link" {
     var read_buf: [8]u8 = undefined;
     try std.testing.expectEqualStrings("new", try tmp.dir.readFile(io(), "kept-elsewhere", &read_buf));
     try std.testing.expectEqual(std.Io.File.Kind.sym_link, (try tmp.dir.statFile(io(), "in-place", .{ .follow_symlinks = false })).kind);
+}
+
+test "a file's stamp changes when it is written" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io(), &dir_buf)];
+    var path_buf: [std.fs.max_path_bytes + 8]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/f", .{dir});
+    try std.testing.expect(stamp(path) == null);
+    try tmp.dir.writeFile(io(), .{ .sub_path = "f", .data = "one" });
+    const first = stamp(path).?;
+    try std.testing.expect(first.eql(stamp(path).?));
+    try tmp.dir.writeFile(io(), .{ .sub_path = "f", .data = "longer" });
+    try std.testing.expect(!first.eql(stamp(path).?));
 }

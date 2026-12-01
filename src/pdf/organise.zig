@@ -19,6 +19,10 @@ const Allocator = std.mem.Allocator;
 pub const Open = struct {
     context: *anyopaque,
     open: *const fn (*anyopaque, [:0]const u8) void,
+    /// Asked before anything is written at `path`; false to stop (it has said why).
+    before: *const fn (*anyopaque, [:0]const u8) bool,
+    /// Told after a file was written at `path`, so that a tab showing it is made right.
+    wrote: *const fn (*anyopaque, [:0]const u8) void,
 };
 
 /// More pages than this are not listed: each is a row of its own.
@@ -355,7 +359,9 @@ const Organiser = struct {
     fn saveTo(self: *Organiser, path: [:0]const u8) void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
+        if (!self.opener.before(self.opener.context, path)) return;
         if (self.write(arena.allocator(), path)) {
+            self.opener.wrote(self.opener.context, path);
             if (self.saving != .all) return;
             // Done with: show the new file. The window goes last, with `self`.
             self.opener.open(self.opener.context, path);
@@ -398,7 +404,8 @@ const Organiser = struct {
                 }
                 const bytes = try self.compose(a, items);
                 defer self.allocator.free(bytes);
-                try common.fsio.writeFileAtomic(path, bytes);
+                var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+                try common.fsio.saveDocument(common.fsio.linkTarget(path, &link_buf), bytes);
                 self.say("Saved {d} pages.", .{items.len});
             },
             .parts => {

@@ -31,6 +31,7 @@ const places = @import("places.zig");
 const render = @import("pdfrender");
 const fonts = @import("fonts.zig");
 const organise = @import("organise.zig");
+const pageops = @import("pageops.zig");
 const stamp_mod = @import("stamp.zig");
 const stampdialog = @import("stampdialog.zig");
 const session_mod = @import("session.zig");
@@ -119,6 +120,9 @@ const DocView = struct {
     pending_page: ?usize = null,
     /// Text recognition running for this tab.
     ocr_job: ?*OcrJob = null,
+    /// How the file was when it was read or last saved here: to see whether
+    /// something else changed it before it is written over.
+    disk: ?common.fsio.Stamp = null,
     /// The signatures being looked at, away from the window.
     sig_check: ?*signatures.Check = null,
     paned: *gtk.Paned,
@@ -577,6 +581,7 @@ const DocView = struct {
         const owned = self.allocator.dupeSentinel(u8, path, 0) catch return .failed;
         if (self.path) |old| self.allocator.free(old);
         self.path = owned;
+        self.disk = common.fsio.stamp(owned);
 
         self.stack.setVisibleChildName("doc");
         self.fit = .width;
@@ -610,12 +615,26 @@ const DocView = struct {
     }
 
     fn saveTo(self: *DocView, path: []const u8, s: *Session) bool {
-        common.fsio.writeFileAtomic(path, s.bytes()) catch |err| {
-            var buf: [200]u8 = undefined;
-            const msg = std.fmt.bufPrintSentinel(&buf, "{s}", .{@errorName(err)}, 0) catch "";
-            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot save the file"), msg);
+        const parent = self.window.as(gtk.Window);
+        const title = common.tr("Cannot save the file");
+        // A link is followed: the file it leads to is the one written.
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const real = common.fsio.linkTarget(path, &link_buf);
+        if (!self.host.mayWrite(self, real)) return false;
+        // Another program may have written the file since it was read here.
+        const same_file = if (self.path) |own| std.mem.eql(u8, own, path) else false;
+        if (same_file) if (self.disk) |was| if (common.fsio.stamp(real)) |now| if (!was.eql(now)) {
+            common.dialogs.showError(parent, title, common.tr("The file has changed on disk since it was opened here. Saving would replace the newer version. Use Save As to keep both, or reload the file and make the changes again."));
             return false;
         };
+        common.fsio.saveDocument(real, s.bytes()) catch |err| {
+            var buf: [200]u8 = undefined;
+            const msg = std.fmt.bufPrintSentinel(&buf, "{s}", .{@errorName(err)}, 0) catch "";
+            common.dialogs.showError(parent, title, msg);
+            return false;
+        };
+        self.disk = common.fsio.stamp(real);
+        self.host.wrote(self, real);
         s.markSaved();
         self.updateTitle();
         self.status.setText(common.tr("Saved."));
@@ -2618,7 +2637,7 @@ const DocView = struct {
     fn organisePages(self: *DocView) void {
         const s = self.session orelse return;
         const path = self.path orelse return;
-        organise.show(self.allocator, self.window.as(gtk.Window), s.bytes(), path, .{ .context = self.host, .open = openFromOrganiser }) catch |e| {
+        organise.show(self.allocator, self.window.as(gtk.Window), s.bytes(), path, .{ .context = self.host, .open = openFromOrganiser, .before = organiserBefore, .wrote = organiserWrote }) catch |e| {
             const why: [:0]const u8 = switch (e) {
                 error.Encrypted => common.tr("The pages of an encrypted file cannot be organised: the new file would not be protected."),
                 error.TooManyPages => common.tr("This document has more pages than this window can handle."),
@@ -2626,6 +2645,18 @@ const DocView = struct {
             };
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot organise the pages"), why);
         };
+    }
+
+    fn organiserBefore(context: *anyopaque, path: [:0]const u8) bool {
+        const window: *Window = @ptrCast(@alignCast(context));
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        return window.mayWrite(null, common.fsio.linkTarget(path, &link_buf));
+    }
+
+    fn organiserWrote(context: *anyopaque, path: [:0]const u8) void {
+        const window: *Window = @ptrCast(@alignCast(context));
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        window.wrote(null, common.fsio.linkTarget(path, &link_buf));
     }
 
     fn openFromOrganiser(context: *anyopaque, path: [:0]const u8) void {
@@ -3284,6 +3315,32 @@ const Window = struct {
 
     /// Opens `path` in the empty tab that is showing, or in a new tab. A file
     /// that is open already is shown, not opened twice.
+    /// Whether `path` may be written by `writer` (null: the organiser): not while
+    /// another tab holds the same file with changes that are not saved, for
+    /// whichever of the two saved last would silently win.
+    fn mayWrite(self: *Window, writer: ?*DocView, path: []const u8) bool {
+        for (self.tabs.items) |t| {
+            if (t == writer or t.session == null) continue;
+            const p = t.path orelse continue;
+            if (!pageops.sameFile(common.fsio.io(), p, path)) continue;
+            if (!t.isDirty()) continue;
+            const parent = if (writer) |w| w.window.as(gtk.Window) else t.window.as(gtk.Window);
+            common.dialogs.showError(parent, common.tr("Cannot save the file"), common.tr("That file is open in another tab with changes that are not saved. Save or close that tab first."));
+            return false;
+        }
+        return true;
+    }
+
+    /// `path` was written: a tab that shows the file without changes of its own
+    /// reads it again, so that it does not show (and later save) the old one.
+    fn wrote(self: *Window, writer: ?*DocView, path: []const u8) void {
+        for (self.tabs.items) |t| {
+            if (t == writer or t.session == null or t.isDirty()) continue;
+            const p = t.path orelse continue;
+            if (pageops.sameFile(common.fsio.io(), p, path)) t.reload();
+        }
+    }
+
     fn openFile(self: *Window, path: [:0]const u8) void {
         for (self.tabs.items, 0..) |t, i| {
             const p = t.path orelse continue;

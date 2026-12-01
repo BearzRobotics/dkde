@@ -42,6 +42,9 @@ fn has(haystack: []const u8, needle: []const u8) ?usize {
 // ---- documents ----------------------------------------------------------------------------
 
 /// An open PDF file with what the renderer keeps for it between pages.
+/// The most a file read here may be: pdf-zig takes no more (its own limit is 1 GiB).
+pub const max_file_bytes: u64 = 1 << 30;
+
 pub const Document = struct {
     gpa: std.mem.Allocator,
     /// The file's bytes (the pdf-zig document borrows them).
@@ -66,12 +69,19 @@ pub const Document = struct {
     pub fn openWithPassword(gpa: std.mem.Allocator, path: [:0]const u8, password: []const u8) OpenError!*Document {
         const f = std.c.fopen(path.ptr, "rb") orelse return error.FileUnreadable;
         defer _ = std.c.fclose(f);
+        // A regular file only: a device or a pipe named x.pdf has no end to read to.
+        // (Reading stops at the limit anyway, whatever the file turns into.)
+        const info = std.Io.Dir.cwd().statFile(std.Io.Threaded.global_single_threaded.io(), path, .{}) catch return error.FileUnreadable;
+        if (info.kind != .file) return error.FileUnreadable;
+        if (info.size > max_file_bytes) return error.NotPdf;
         var list: std.ArrayList(u8) = .empty;
         errdefer list.deinit(gpa);
         var chunk: [65536]u8 = undefined;
         while (true) {
             const n = std.c.fread(&chunk, 1, chunk.len, f);
             if (n == 0) break;
+            // The file may have grown since it was looked at.
+            if (list.items.len + n > max_file_bytes) return error.NotPdf;
             try list.appendSlice(gpa, chunk[0..n]);
         }
         const buf = try list.toOwnedSlice(gpa);
@@ -1210,4 +1220,9 @@ test {
     _ = @import("diag.zig");
     _ = @import("cff.zig");
     _ = @import("type1.zig");
+}
+
+test "a device or a folder is not read as a file" {
+    try std.testing.expectError(error.FileUnreadable, Document.open(std.testing.allocator, "/dev/zero"));
+    try std.testing.expectError(error.FileUnreadable, Document.open(std.testing.allocator, "/"));
 }
