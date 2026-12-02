@@ -11,6 +11,8 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const cairo = @import("cairo1");
 const render = @import("pdfrender");
+const pdf = @import("pdf");
+const signatures = @import("signatures.zig");
 const pageops = @import("pageops.zig");
 
 const Allocator = std.mem.Allocator;
@@ -43,6 +45,8 @@ const Organiser = struct {
     list: *gtk.ListBox,
     preview: *gtk.DrawingArea,
     status: *gtk.Label,
+    /// What the pages as arranged will lose: shown beside the note, before saving.
+    warning: *gtk.Label,
     part_size: *gtk.SpinButton,
     opener: Open,
     sources: std.ArrayList(Source) = .empty,
@@ -114,7 +118,31 @@ const Organiser = struct {
     }
 
     /// Makes the rows again, selecting those that `marked` names.
+    /// Tells what the result will not keep, from the pages as they are arranged.
+    fn updateWarning(self: *Organiser) void {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
+        if (pageops.copiedInPieces(self.allocator, self.items.items) catch false) {
+            text.appendSlice(self.allocator, common.tr("Pages of one file are placed in more than one piece (another file's pages or a blank page come between them): links between those pieces are lost, a form field shared by them becomes two, and what they share is stored twice. Keep the pages of each file together to avoid this. ")) catch {};
+        }
+        for (self.sources.items) |s| {
+            var arena = std.heap.ArenaAllocator.init(self.allocator);
+            defer arena.deinit();
+            const list = pdf.form.fields(arena.allocator(), &s.doc.doc, s.doc.pages) catch &.{};
+            if (signatures.isSigned(&s.doc.doc, list)) {
+                text.appendSlice(self.allocator, common.tr("A file here is signed: the signature is not copied, but what it looks like on the page is, so the new file can look signed when it is not. ")) catch {};
+                break;
+            }
+        }
+        const z = self.allocator.allocSentinel(u8, text.items.len, 0) catch return;
+        defer self.allocator.free(z);
+        @memcpy(z, text.items);
+        self.warning.setText(z.ptr);
+        self.warning.as(gtk.Widget).setVisible(@intFromBool(text.items.len > 0));
+    }
+
     fn fill(self: *Organiser, marked: ?[]const bool) void {
+        self.updateWarning();
         self.filling = true;
         while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
         for (self.items.items, 0..) |item, i| {
@@ -418,14 +446,23 @@ const Organiser = struct {
                     const name = try pageops.partPath(a, path, i + 1, count);
                     if (cwd.statFile(io, name, .{})) |_| return error.PathAlreadyExists else |e| if (e != error.FileNotFound) return e;
                 }
+                // Each part is written beside its place and linked into it, so a failed
+                // write leaves no half-file, and one that appeared meanwhile is not
+                // replaced. If a part fails, the ones this run made are taken away.
+                var made: std.ArrayList([]const u8) = .empty;
+                errdefer {
+                    for (made.items) |name| cwd.deleteFile(io, name) catch |e| std.log.warn("{s}: left behind: {t}", .{ name, e });
+                }
                 for (0..count) |i| {
                     const name = try pageops.partPath(a, path, i + 1, count);
                     const part = self.items.items[i * size .. @min((i + 1) * size, self.items.items.len)];
                     const bytes = try self.compose(a, part);
                     defer self.allocator.free(bytes);
-                    var file = try cwd.createFile(io, name, .{ .exclusive = true });
-                    defer file.close(io);
-                    try file.writeStreamingAll(io, bytes);
+                    var atomic = try cwd.createFileAtomic(io, name, .{ .replace = false });
+                    defer atomic.deinit(io);
+                    try atomic.file.writeStreamingAll(io, bytes);
+                    try atomic.link(io);
+                    try made.append(a, name);
                 }
                 self.say("Saved {d} files.", .{count});
             },
@@ -463,6 +500,7 @@ pub fn show(allocator: Allocator, parent: *gtk.Window, bytes: []const u8, path: 
         .list = gtk.ListBox.new(),
         .preview = gtk.DrawingArea.new(),
         .status = gtk.Label.new(""),
+        .warning = gtk.Label.new(""),
         .part_size = gtk.SpinButton.newWithRange(1, max_pages, 1),
         .opener = opener,
         .diag = render.Diag.init(allocator),
@@ -516,6 +554,11 @@ pub fn show(allocator: Allocator, parent: *gtk.Window, bytes: []const u8, path: 
     note.setWrap(1);
     note.setXalign(0);
     outer.append(note.as(gtk.Widget));
+    self.warning.setWrap(1);
+    self.warning.setXalign(0);
+    self.warning.as(gtk.Widget).addCssClass("warning");
+    self.warning.as(gtk.Widget).setVisible(0);
+    outer.append(self.warning.as(gtk.Widget));
 
     const saves = gtk.Box.new(.horizontal, 6);
     self.status.setXalign(0);

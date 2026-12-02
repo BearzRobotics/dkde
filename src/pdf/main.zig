@@ -1677,6 +1677,7 @@ const DocView = struct {
 
         const job = self.allocator.create(OcrJob) catch return;
         job.* = .{ .viewer = self, .gpa = self.allocator, .total = self.pages };
+        OcrJob.live += 1;
         self.ocr_job = job;
         job.idle = glib.idleAdd(OcrJob.onScanIdle, job);
         self.status.setText(common.tr("Looking for scanned pages\u{2026}"));
@@ -3208,7 +3209,9 @@ const Window = struct {
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         for (self.recent.items) |p| self.allocator.free(p);
         self.recent.deinit(self.allocator);
+        OcrJob.quitting = true;
         for (self.tabs.items) |t| t.deinit();
+        OcrJob.waitForStopped();
         self.tabs.deinit(self.allocator);
         self.labels.deinit(self.allocator);
         for (self.closers.items) |c| self.allocator.destroy(c);
@@ -3635,7 +3638,7 @@ const OcrJob = struct {
         // clean up; a kill would leave them running. It is killed only if it
         // has not stopped a few seconds later. `onDone` then frees the job.
         sub.sendSignal(@intFromEnum(std.posix.SIG.INT));
-        job.kill_timer = glib.timeoutAdd(5000, onKillTimer, job);
+        job.kill_timer = glib.timeoutAdd(if (quitting) 1500 else 5000, onKillTimer, job);
     }
 
     fn onKillTimer(data: ?*anyopaque) callconv(.c) c_int {
@@ -3645,7 +3648,25 @@ const OcrJob = struct {
         return 0;
     }
 
+    /// Jobs not yet finished: each holds a temporary folder with the whole document.
+    var live: usize = 0;
+
+    /// Set when the program is ending: a job told to stop is then made to
+    /// after a short while, not a long one.
+    var quitting = false;
+
+    /// At quit, where the main loop is about to end: waits a moment for the jobs
+    /// that were told to stop, so that their folders are not left behind.
+    fn waitForStopped() void {
+        const until = glib.getMonotonicTime() + 4 * std.time.us_per_s;
+        while (live > 0 and glib.getMonotonicTime() < until) {
+            _ = glib.MainContext.iteration(null, 0);
+            glib.usleep(5000);
+        }
+    }
+
     fn finish(job: *OcrJob) void {
+        live -= 1;
         if (job.viewer) |v| v.ocr_job = null;
         if (job.dir) |d| {
             std.Io.Dir.cwd().deleteTree(common.fsio.io(), d) catch {};

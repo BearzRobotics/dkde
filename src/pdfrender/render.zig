@@ -481,10 +481,17 @@ fn drawCommands(d: *Draw, cr: *cairo.Context, cmds: []const display.Command) voi
             var old: cairo.Matrix = undefined;
             cr.getMatrix(&old);
             var m = cm(c.ctm);
-            cr.transform(&m);
-            buildPath(cr, c.path);
-            cr.setMatrix(&old);
-            cr.setFillRule(if (c.rule == .even_odd) .even_odd else .winding);
+            if (usable(m)) {
+                cr.transform(&m);
+                buildPath(cr, c.path);
+                cr.setMatrix(&old);
+                cr.setFillRule(if (c.rule == .even_odd) .even_odd else .winding);
+            } else {
+                // A clip with no area lets nothing through.
+                d.diag.note("matrix-unusable", "");
+                cr.newPath();
+                cr.rectangle(0, 0, 0, 0);
+            }
             cr.clip();
         },
         .fill => |f| drawFill(d, cr, f),
@@ -503,10 +510,22 @@ fn drawCommands(d: *Draw, cr: *cairo.Context, cmds: []const display.Command) voi
     while (saves > 0) : (saves -= 1) cr.restore();
 }
 
+/// Whether cairo can use `m`. One it cannot (all zeros, not a number) puts the
+/// whole context in an error state that `restore` does not clear, and every
+/// later drawing on the page is lost: so such a thing is skipped, as it has no
+/// area to show anyway.
+fn usable(m: cairo.Matrix) bool {
+    const vals = [_]f64{ m.xx, m.yx, m.xy, m.yy, m.x0, m.y0 };
+    for (vals) |v| if (!std.math.isFinite(v) or @abs(v) > 1e15) return false;
+    const det = m.xx * m.yy - m.yx * m.xy;
+    return std.math.isFinite(det) and @abs(det) > 1e-12;
+}
+
 fn drawFill(d: *Draw, cr: *cairo.Context, f: display.Fill) void {
+    var m = cm(f.ctm);
+    if (!usable(m)) return d.diag.note("matrix-unusable", "");
     cr.save();
     defer cr.restore();
-    var m = cm(f.ctm);
     cr.transform(&m);
     buildPath(cr, f.path);
     cr.setFillRule(if (f.rule == .even_odd) .even_odd else .winding);
@@ -526,9 +545,10 @@ fn drawFill(d: *Draw, cr: *cairo.Context, f: display.Fill) void {
 }
 
 fn drawStroke(d: *Draw, cr: *cairo.Context, s: display.Stroke) void {
+    var m = cm(s.ctm);
+    if (!usable(m)) return d.diag.note("matrix-unusable", "");
     cr.save();
     defer cr.restore();
-    var m = cm(s.ctm);
     cr.transform(&m);
     buildPath(cr, s.path);
     cr.setLineWidth(s.style.width);
@@ -558,11 +578,14 @@ fn drawText(d: *Draw, cr: *cairo.Context, t: display.Text) void {
     // Mode 3 is invisible; so is 7 (clip only). Type 3 glyphs are drawn as paths already.
     if (t.mode == 3 or t.mode == 7) return;
     const r = rfont(d, t.font);
+    var ctm = cm(t.ctm);
+    var tm = cm(t.tm);
+    if (!usable(ctm) or !usable(tm) or !std.math.isFinite(t.h_scale) or t.h_scale == 0 or !std.math.isFinite(t.size) or t.size == 0 or !std.math.isFinite(t.rise)) {
+        return d.diag.note("matrix-unusable", "");
+    }
     cr.save();
     defer cr.restore();
-    var ctm = cm(t.ctm);
     cr.transform(&ctm);
-    var tm = cm(t.tm);
     cr.transform(&tm);
     if (!setPaint(d, cr, t.fill, t.alpha)) {
         // A pattern fill on text: use plain black rather than nothing.

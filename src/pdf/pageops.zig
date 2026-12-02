@@ -79,6 +79,37 @@ pub fn compose(gpa: Allocator, sources: []const *render.Document, items: []const
     return out.toOwnedSlice();
 }
 
+/// Whether `compose` copies some source in more than one piece, because
+/// pages of another source or a blank page come between its pages (or a page is
+/// used twice in a row). The pieces are copied one by one: a link from one
+/// piece to another is lost, a form field they share is split in two (and the
+/// second renamed), and what they share is stored twice.
+pub fn copiedInPieces(gpa: Allocator, items: []const Item) Allocator.Error!bool {
+    var pieces: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    defer pieces.deinit(gpa);
+    var seen: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    defer seen.deinit(gpa);
+    var in_run: std.AutoHashMapUnmanaged(usize, void) = .empty;
+    defer in_run.deinit(gpa);
+    var start: usize = 0;
+    while (start < items.len) {
+        if (items[start].blank != null) {
+            start += 1;
+            continue;
+        }
+        const source = items[start].source;
+        in_run.clearRetainingCapacity();
+        var end = start;
+        while (end < items.len and items[end].blank == null and items[end].source == source and !in_run.contains(items[end].page)) : (end += 1) {
+            try in_run.put(gpa, items[end].page, {});
+        }
+        if (seen.contains(source)) try pieces.put(gpa, source, {});
+        try seen.put(gpa, source, {});
+        start = end;
+    }
+    return pieces.count() > 0;
+}
+
 /// The title, author, subject and keywords `doc` gives for itself.
 fn describe(a: Allocator, doc: *render.Document) Allocator.Error!pdf.compose.Builder.Info {
     var info: pdf.compose.Builder.Info = .{};
@@ -290,4 +321,14 @@ test "links to a file count as that file" {
     try testing.expect(sameFile(io, one, try path.of(a, dir, "./one.pdf")));
     try testing.expect(!sameFile(io, one, try path.of(a, dir, "two.pdf")));
     try testing.expect(!sameFile(io, one, try path.of(a, dir, "missing.pdf")));
+}
+
+test "pages copied in more than one piece are told apart" {
+    const a = testing.allocator;
+    const one = [_]Item{ .{ .source = 0, .page = 0 }, .{ .source = 0, .page = 1 }, .{ .source = 1, .page = 0 } };
+    try testing.expect(!try copiedInPieces(a, &one));
+    const blank = [_]Item{ .{ .source = 0, .page = 0 }, .{ .source = 0, .page = 0, .blank = .{ 100, 100 } }, .{ .source = 0, .page = 1 } };
+    try testing.expect(try copiedInPieces(a, &blank));
+    const mixed = [_]Item{ .{ .source = 0, .page = 0 }, .{ .source = 1, .page = 0 }, .{ .source = 0, .page = 1 } };
+    try testing.expect(try copiedInPieces(a, &mixed));
 }

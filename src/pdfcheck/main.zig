@@ -176,7 +176,10 @@ fn checkFile(run: *Run, path: [:0]const u8) void {
             if (run.opt.out_dir) |dir| {
                 surface.flush();
                 var nb: [1024]u8 = undefined;
-                if (std.fmt.bufPrintSentinel(&nb, "{s}/{s}-p{d}.png", .{ dir, baseName(path), i + 1 }, 0)) |png| _ = surface.writeToPng(png) else |_| {}
+                if (std.fmt.bufPrintSentinel(&nb, "{s}/{d}-{s}-p{d}.png", .{ dir, run.files, baseName(path), i + 1 }, 0)) |png| {
+                    // Never through a link that was left in the folder.
+                    if (glib.fileTest(png, .{ .is_symlink = true }) == 0) _ = surface.writeToPng(png);
+                } else |_| {}
             }
         }
     }
@@ -271,7 +274,9 @@ fn walk(run: *Run, path: [:0]const u8, depth: u32) void {
     }.less);
     for (names.items) |full| {
         if (glib.fileTest(full, .{ .is_dir = true }) != 0) {
-            walk(run, full, depth + 1);
+            // A link to a folder is not followed: two that lead back to each
+            // other would be walked over and over.
+            if (glib.fileTest(full, .{ .is_symlink = true }) == 0) walk(run, full, depth + 1);
         } else if (isPdf(full)) considerFile(run, full);
     }
 }
