@@ -1,5 +1,7 @@
 # Handoff — 2026-11-12, branch `build-and-apps`
 
+**Newer handoff: `docs/handoff.md` (2026-12-01). This file is history.**
+
 (Historical: this list was written before the commit; everything is committed now.) Files then modified: `src/common/core.zig`, `src/common/root.zig`, `src/common/contextmenu.zig`, `src/settings/onlinepage.zig`, `src/calc/graph.zig`, `src/tasks/columns.zig`, `src/tasks/table.zig`, `src/tasks/simplelist.zig`; new `src/common/goa.zig`.
 
 ## Direction from the owner
