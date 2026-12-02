@@ -54,6 +54,19 @@ case $? in
   login screen" ;;
 esac
 
+# The PDF viewer's page helper shuts itself in: with Landlock, a file outside
+# the fonts cannot be opened afterwards. 77 says this kernel has none.
+echo "== pdf page helper sandbox"
+sandbox_home=$(mktemp -d)
+env -i PATH=/usr/bin:/bin HOME="$sandbox_home" zig-out/bin/dkde-pdf --check-sandbox
+case $? in
+    0) ;;
+    77) skipped="$skipped
+  pdf page helper sandbox: no Landlock in this kernel" ;;
+    *) failed="$failed
+  pdf page helper sandbox" ;;
+esac
+
 # dkde-xcomp is a build of its own, which "zig build" here does not compile.
 xcb=${XCB_PREFIX:-}
 if [ -n "$xcb" ] || pkg-config --exists xcb-composite xcb-damage xcb-xfixes 2>/dev/null; then

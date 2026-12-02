@@ -45,8 +45,16 @@ fn has(haystack: []const u8, needle: []const u8) ?usize {
 /// The most a file read here may be: pdf-zig takes no more (its own limit is 1 GiB).
 pub const max_file_bytes: u64 = 1 << 30;
 
+/// Which document is which, for the page helper: a number never used twice.
+var next_serial: std.atomic.Value(u64) = .init(1);
+
+pub const isolate = @import("isolate.zig");
+
 pub const Document = struct {
     gpa: std.mem.Allocator,
+    serial: u64 = 0,
+    /// The password the file was opened with (the helper opens it again).
+    password: []u8 = &.{},
     /// The file's bytes (the pdf-zig document borrows them).
     bytes: []u8,
     doc: pdf.Document,
@@ -93,12 +101,20 @@ pub const Document = struct {
         return fromOwned(gpa, try gpa.dupe(u8, bytes), "");
     }
 
+    pub fn openFromMemoryWithPassword(gpa: std.mem.Allocator, bytes: []const u8, password: []const u8) OpenError!*Document {
+        return fromOwned(gpa, try gpa.dupe(u8, bytes), password);
+    }
+
     fn fromOwned(gpa: std.mem.Allocator, buf: []u8, password: []const u8) OpenError!*Document {
         errdefer gpa.free(buf);
         const self = try gpa.create(Document);
         errdefer gpa.destroy(self);
+        const kept_password = try gpa.dupe(u8, password);
+        errdefer gpa.free(kept_password);
         self.* = .{
             .gpa = gpa,
+            .serial = next_serial.fetchAdd(1, .monotonic),
+            .password = kept_password,
             .bytes = buf,
             .doc = pdf.Document.open(gpa, buf, .{ .password = password }) catch |e| return switch (e) {
                 error.OutOfMemory => error.OutOfMemory,
@@ -122,6 +138,7 @@ pub const Document = struct {
         self.renderer.deinit();
         self.arena.deinit();
         self.doc.deinit();
+        gpa.free(self.password);
         gpa.free(self.bytes);
         gpa.destroy(self);
     }

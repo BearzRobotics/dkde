@@ -255,6 +255,7 @@ pub fn build(b: *std.Build) void {
     pdfrender.addImport("truetype", truetype);
     pdfrender.addImport("imgcodec", imgcodec);
     pdfrender.addImport("cairo1", gobject.module("cairo1"));
+    pdfrender.addImport("glib2", gobject.module("glib2"));
     pdfrender.linkSystemLibrary("cairo", .{});
     // JPEG decoding for image streams: stb_image, vendored, built by Zig's own C compiler.
     pdfrender.addCSourceFile(.{ .file = b.path("third_party/stb/stb_impl.c"), .flags = &.{"-O2"} });

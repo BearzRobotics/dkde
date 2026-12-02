@@ -232,15 +232,25 @@ const Organiser = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.fillPreserve();
         cr.clip();
+        if (item.blank != null) return;
+        // Drawn away from this process, on a surface of its own, then put here.
+        const sf = cairo.Surface.imageCreate(.argb32, @intFromFloat(@ceil(w * scale)), @intFromFloat(@ceil(h * scale)));
+        defer sf.destroy();
+        const pcr = cairo.Context.create(sf);
+        defer pcr.destroy();
+        pcr.setSourceRgb(1, 1, 1);
+        pcr.paint();
         switch (item.turn) {
             0 => {},
-            1 => cr.translate(size.h * scale, 0),
-            2 => cr.translate(size.w * scale, size.h * scale),
-            3 => cr.translate(0, size.w * scale),
+            1 => pcr.translate(size.h * scale, 0),
+            2 => pcr.translate(size.w * scale, size.h * scale),
+            3 => pcr.translate(0, size.w * scale),
         }
-        cr.rotate(@as(f64, @floatFromInt(item.turn)) * std.math.pi / 2.0);
-        if (item.blank != null) return;
-        render.renderPage(self.allocator, doc, item.page, cr, scale, &self.diag) catch {};
+        pcr.rotate(@as(f64, @floatFromInt(item.turn)) * std.math.pi / 2.0);
+        render.isolate.renderPage(doc, item.page, pcr, scale, &self.diag);
+        sf.flush();
+        cr.setSourceSurface(sf, 0, 0);
+        cr.paint();
     }
 
     // ---- changing the list --------------------------------------------------------------------

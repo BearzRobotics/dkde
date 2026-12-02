@@ -936,7 +936,7 @@ const DocView = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         const scale_ = @as(f64, @floatFromInt(width)) / @max(self.page_points[page].w, 1);
-        render.renderPage(self.allocator, s.doc, page, cr, scale_, &self.diag) catch {};
+        render.isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
         sf.flush();
         self.thumb_cache.put(self.allocator, page, sf) catch {
             sf.destroy();
@@ -1108,8 +1108,7 @@ const DocView = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         self.rotateContext(cr, index);
-        render.renderPage(self.allocator, s.doc, index, cr, self.scale(), &self.diag) catch |e|
-            std.log.warn("page {d} not drawn: {s}", .{ index + 1, @errorName(e) });
+        render.isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
         if (self.diag.incomplete) {
             var buf: [96]u8 = undefined;
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
@@ -2772,11 +2771,26 @@ const DocView = struct {
         const size = self.page_points[page];
         if (size.w <= 0 or size.h <= 0) return;
         const fit = @min(pw / size.w, ph / size.h);
+        // The page is drawn away from this process, as pixels, then put on the
+        // paper: at a resolution that is good for print (the paper is `pw` by
+        // `ph` units of 1/72 inch, or finer) but bounded in memory.
+        const dots = std.math.clamp(@min(3000.0 / @max(size.w * fit, 1), 3000.0 / @max(size.h * fit, 1)), 1.0, 4.0);
+        const img_w: c_int = @intFromFloat(@ceil(size.w * fit * dots));
+        const img_h: c_int = @intFromFloat(@ceil(size.h * fit * dots));
+        const sf = cairo.Surface.imageCreate(.argb32, img_w, img_h);
+        defer sf.destroy();
+        const pcr = cairo.Context.create(sf);
+        defer pcr.destroy();
+        pcr.setSourceRgb(1, 1, 1);
+        pcr.paint();
+        render.isolate.renderPage(s.doc, page, pcr, fit * dots, &self.diag);
+        sf.flush();
         cr.save();
         defer cr.restore();
         cr.translate((pw - size.w * fit) / 2, (ph - size.h * fit) / 2);
-        render.renderPage(self.allocator, s.doc, page, cr, fit, &self.diag) catch |e|
-            std.log.warn("printing page {d}: {s}", .{ page + 1, @errorName(e) });
+        cr.scale(1 / dots, 1 / dots);
+        cr.setSourceSurface(sf, 0, 0);
+        cr.paint();
     }
 
     fn perform(self: *DocView, action: []const u8) void {
@@ -3716,6 +3730,12 @@ fn savePlace(gpa: std.mem.Allocator, path: []const u8, place: places.Place) void
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
+    // The same program is the page helper (pdfrender/isolate.zig): it draws and nothing else.
+    if (init.args.vector.len == 2) {
+        const arg = std.mem.span(init.args.vector[1]);
+        if (std.mem.eql(u8, arg, "--render-helper")) std.process.exit(render.isolate.runHelper());
+        if (std.mem.eql(u8, arg, "--check-sandbox")) std.process.exit(render.isolate.checkSandbox());
+    }
     cli.handle(init.args, .{ .name = "dkde-pdf", .summary = "PDF viewer and annotator", .usage = "[FILE...]" });
     try common.runapp.run("org.dkde.pdf", Window, init);
 }

@@ -2728,6 +2728,8 @@ pub const FilesWindow = struct {
         is_regular: bool = false,
         is_exec: bool = false,
         archive: ?archive.Kind = null,
+        /// A picture (by its content type).
+        image: bool = false,
         /// An AppImage, and whether it is in the applications menu.
         appimage: bool = false,
         appimage_in_menu: bool = false,
@@ -2746,12 +2748,15 @@ pub const FilesWindow = struct {
         if (files.items.len != 1) return facts;
         const file = files.items[0];
         facts.single = @ptrCast(file.as(gobject.Object).ref());
-        const info = file.queryInfo("standard::type,standard::name,unix::mode", .{}, null, null) orelse return facts;
+        const info = file.queryInfo("standard::type,standard::name,standard::content-type,unix::mode", .{}, null, null) orelse return facts;
         defer info.as(gobject.Object).unref();
         facts.is_dir = info.getFileType() == .directory;
         facts.is_regular = info.getFileType() == .regular;
         if (info.hasAttribute("unix::mode") != 0) facts.is_exec = info.getAttributeUint32("unix::mode") & 0o111 != 0;
         if (facts.is_regular) facts.archive = archive.kindOf(std.mem.span(info.getName()));
+        if (facts.is_regular) if (info.getContentType()) |ct| {
+            facts.image = std.mem.startsWith(u8, std.mem.span(ct), "image/");
+        };
         if (facts.is_regular) if (file.getPath()) |p| {
             defer glib.free(p);
             const path = std.mem.span(p);
@@ -2772,6 +2777,7 @@ pub const FilesWindow = struct {
         const t = common.tr;
         if (eql(u8, id, "open")) return if (item) .{ .label = t("Open") } else null;
         if (eql(u8, id, "open-with-choose")) return if (item and !sel.in_trash and !sel.is_dir) .{ .label = t("Open With\u{2026}") } else null;
+        if (eql(u8, id, "wallpaper")) return if (item and sel.image and sel.count == 1 and !sel.in_trash) .{ .label = t("Set as Wallpaper") } else null;
         if (eql(u8, id, "open-tab")) return if (item and (sel.is_dir or sel.archive != null)) .{ .label = t("Open in New Tab") } else null;
         if (eql(u8, id, "open-window")) return if (!item or sel.is_dir or sel.archive != null) .{ .label = t("Open in New Window") } else null;
         if (eql(u8, id, "run")) return if (item and sel.is_regular and sel.is_exec and !sel.in_trash) .{ .label = t("Run") } else null;
@@ -3256,6 +3262,7 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "run")) return self.runSelected(false);
         if (eql(u8, action, "run-admin")) return self.runSelected(true);
         if (eql(u8, action, "exec")) return self.toggleExecutable();
+        if (eql(u8, action, "wallpaper")) return self.setWallpaper();
         if (eql(u8, action, "appimage-menu")) return self.toggleAppImageInMenu();
         if (std.mem.startsWith(u8, action, context.command_prefix)) return self.runCustomCommand(action[context.command_prefix.len..]);
         if (eql(u8, action, "close")) return self.window.as(gtk.Window).close();
@@ -3702,6 +3709,20 @@ pub const FilesWindow = struct {
             }
         };
         if (std.Thread.spawn(.{}, Job.run, .{owned})) |t| t.detach() else |_| Job.run(owned);
+    }
+
+    /// Makes the selected picture the desktop's wallpaper, and turns off a
+    /// slideshow folder, which would override it. The panel notices the change.
+    fn setWallpaper(self: *FilesWindow) void {
+        const file = self.singleSelected() orelse return;
+        defer file.as(gobject.Object).unref();
+        const title = common.tr("Cannot set the wallpaper");
+        const path = file.getPath() orelse return common.dialogs.showError(self.window.as(gtk.Window), title, common.tr("Only pictures on this computer can be the wallpaper."));
+        defer glib.free(path);
+        var cfg = common.Config.load(self.allocator, "panel.toml") catch return common.dialogs.showError(self.window.as(gtk.Window), title, common.tr("The panel's settings could not be read."));
+        defer cfg.deinit();
+        cfg.setString("wallpaper", "slideshow-dir", "") catch return common.dialogs.showError(self.window.as(gtk.Window), title, common.tr("The panel's settings could not be saved."));
+        cfg.setString("wallpaper", "image", std.mem.span(path)) catch return common.dialogs.showError(self.window.as(gtk.Window), title, common.tr("The panel's settings could not be saved."));
     }
 
     fn toggleExecutable(self: *FilesWindow) void {

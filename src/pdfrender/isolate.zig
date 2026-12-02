@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Drawing pages in a process of its own. A PDF is hostile input: its fonts,
+//! pictures and drawing go through hand-written parsers and C decoders (stb,
+//! OpenJPEG, jbig2dec). Here they run in a helper, the same program started with
+//! `--render-helper`, which is given the file's bytes and nothing else:
+//!
+//!  - Landlock takes away every file but the font folders (read only), and with
+//!    a new enough kernel the network too; `no_new_privs` is set;
+//!  - memory, processor time and open files are limited;
+//!  - a page that takes too long gets the helper killed, not the window frozen.
+//!
+//! The helper sends back the pixels of the page; the window paints them. If the
+//! helper dies, or hangs, the page shows nothing and the window goes on. Where
+//! Landlock is missing the helper still runs, limited but not shut in, and says
+//! so once in the log.
+//!
+//! Wire format: native-endian structs, over the helper's stdin and stdout.
+
+const std = @import("std");
+const glib = @import("glib2");
+const cairo = @import("cairo1");
+const render = @import("render.zig");
+const codecs = @import("codecs.zig");
+
+extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
+extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
+extern fn close(fd: c_int) c_int;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn kill(pid: c_int, sig: c_int) c_int;
+extern fn poll(fds: [*]PollFd, n: c_ulong, timeout: c_int) c_int;
+extern fn prctl(option: c_int, ...) c_int;
+extern fn syscall(number: c_long, ...) c_long;
+extern fn setrlimit(resource: c_int, limit: *const Rlimit) c_int;
+extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+extern fn cairo_image_surface_create_for_data(data: [*]u8, format: c_int, w: c_int, h: c_int, stride: c_int) *cairo.Surface;
+extern fn cairo_image_surface_get_data(s: *cairo.Surface) [*]u8;
+extern fn cairo_image_surface_get_stride(s: *cairo.Surface) c_int;
+extern fn cairo_image_surface_get_width(s: *cairo.Surface) c_int;
+extern fn cairo_image_surface_get_height(s: *cairo.Surface) c_int;
+
+const PollFd = extern struct { fd: c_int, events: c_short, revents: c_short };
+const Rlimit = extern struct { cur: u64, max: u64 };
+
+const pollin: c_short = 1;
+const o_path = 0o10000000;
+const o_cloexec = 0o2000000;
+const sigkill = 9;
+
+/// Longest the window waits for one page.
+const page_timeout_ms: c_int = 30_000;
+/// Largest picture the helper is asked for: more than any screen or print.
+const max_side = 16384;
+const max_pixels: u64 = 128 * 1000 * 1000;
+
+const Kind = enum(u32) { open = 1, render = 2 };
+
+const Request = extern struct {
+    kind: u32,
+    /// open: bytes' length. render: the page.
+    a: u32,
+    /// open: password's length. render: width in pixels.
+    b: u32,
+    /// render: height in pixels.
+    c: u32,
+};
+
+const Render = extern struct {
+    scale: f64,
+    xx: f64,
+    yx: f64,
+    xy: f64,
+    yy: f64,
+    x0: f64,
+    y0: f64,
+};
+
+const Reply = extern struct {
+    /// 0: drawn. 1: the page could not be drawn. 2: the file could not be opened.
+    status: u32,
+    incomplete: u32,
+    /// Bytes of `key\tcount\n` lines that follow, then the pixels.
+    diag_len: u32,
+    sandbox: u32,
+};
+
+// ---- the parent's side ------------------------------------------------------------------------
+
+pub const Helper = struct {
+    pid: glib.Pid = 0,
+    to: c_int = -1,
+    from: c_int = -1,
+    /// The document the helper holds, by its serial.
+    loaded: u64 = 0,
+    told: bool = false,
+
+    pub fn alive(self: *const Helper) bool {
+        return self.pid != 0;
+    }
+
+    fn start(self: *Helper) bool {
+        const exe = glib.fileReadLink("/proc/self/exe", null) orelse return false;
+        defer glib.free(exe);
+        var argv = [_:null]?[*:0]u8{ @ptrCast(exe), @constCast("--render-helper"), null };
+        var pid: glib.Pid = 0;
+        var in_fd: c_int = -1;
+        var out_fd: c_int = -1;
+        var err: ?*glib.Error = null;
+        if (glib.spawnAsyncWithPipes(null, &argv, null, .{ .cloexec_pipes = true, .child_inherits_stderr = true }, null, null, &pid, &in_fd, &out_fd, null, &err) == 0) {
+            if (err) |e| {
+                std.log.warn("the page helper could not be started: {s}", .{e.f_message orelse "unknown"});
+                e.free();
+            }
+            return false;
+        }
+        self.* = .{ .pid = pid, .to = in_fd, .from = out_fd, .told = self.told };
+        return true;
+    }
+
+    /// Stops the helper, if there is one.
+    pub fn stop(self: *Helper) void {
+        if (self.to >= 0) _ = close(self.to);
+        if (self.from >= 0) _ = close(self.from);
+        if (self.pid != 0) _ = kill(self.pid, sigkill);
+        glib.spawnClosePid(self.pid);
+        self.pid = 0;
+        self.to = -1;
+        self.from = -1;
+        self.loaded = 0;
+    }
+
+    fn sendAll(self: *Helper, data: []const u8) bool {
+        var done: usize = 0;
+        while (done < data.len) {
+            var fds = [_]PollFd{.{ .fd = self.to, .events = 4, .revents = 0 }}; // POLLOUT
+            const ready = poll(&fds, 1, page_timeout_ms);
+            if (ready <= 0) return false;
+            const n = write(self.to, data[done..].ptr, data.len - done);
+            if (n <= 0) return false;
+            done += @intCast(n);
+        }
+        return true;
+    }
+
+    fn readAll(self: *Helper, buf: []u8) bool {
+        var done: usize = 0;
+        while (done < buf.len) {
+            var fds = [_]PollFd{.{ .fd = self.from, .events = pollin, .revents = 0 }};
+            const ready = poll(&fds, 1, page_timeout_ms);
+            if (ready <= 0) return false;
+            const n = read(self.from, buf[done..].ptr, buf.len - done);
+            if (n <= 0) return false;
+            done += @intCast(n);
+        }
+        return true;
+    }
+
+    fn give(self: *Helper, doc: *render.Document) bool {
+        if (self.loaded == doc.serial) return true;
+        const req: Request = .{ .kind = @intFromEnum(Kind.open), .a = @intCast(doc.bytes.len), .b = @intCast(doc.password.len), .c = 0 };
+        if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(doc.bytes) or !self.sendAll(doc.password)) return false;
+        var reply: Reply = undefined;
+        if (!self.readAll(std.mem.asBytes(&reply))) return false;
+        self.noteSandbox(reply.sandbox);
+        if (reply.status != 0) return false;
+        self.loaded = doc.serial;
+        return true;
+    }
+
+    fn noteSandbox(self: *Helper, level: u32) void {
+        if (self.told) return;
+        self.told = true;
+        switch (level) {
+            2 => std.log.info("pages are drawn in a helper process with no access to files or the network", .{}),
+            1 => std.log.info("pages are drawn in a helper process with no access to files", .{}),
+            else => std.log.warn("pages are drawn in a helper process, but this kernel has no Landlock: it can still read the user's files", .{}),
+        }
+    }
+
+    /// Draws page `index` of `doc` onto `cr`, which must draw on an image
+    /// surface, as `render.renderPage` would. False when it could not be done
+    /// there (the helper is not to be had, or died), with the reason noted in
+    /// `diag`; the page is then left as it was.
+    pub fn draw(self: *Helper, doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag) bool {
+        const target = cr.getTarget();
+        const w = cairo_image_surface_get_width(target);
+        const h = cairo_image_surface_get_height(target);
+        if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) {
+            diag.note("helper-size", "");
+            return false;
+        }
+        var m: cairo.Matrix = undefined;
+        cr.getMatrix(&m);
+        // One retry: a helper that died while idle is replaced.
+        for (0..2) |attempt| {
+            if (!self.alive() and !self.start()) {
+                diag.note("helper-unavailable", "");
+                return false;
+            }
+            if (self.exchange(doc, index, scale, m, w, h, cr, diag)) return true;
+            self.stop();
+            if (attempt == 1) diag.note("helper-failed", "");
+        }
+        return false;
+    }
+
+    fn exchange(self: *Helper, doc: *render.Document, index: usize, scale: f64, m: cairo.Matrix, w: c_int, h: c_int, cr: *cairo.Context, diag: *render.Diag) bool {
+        if (!self.give(doc)) return false;
+        const req: Request = .{ .kind = @intFromEnum(Kind.render), .a = @intCast(index), .b = @intCast(w), .c = @intCast(h) };
+        const rr: Render = .{ .scale = scale, .xx = m.xx, .yx = m.yx, .xy = m.xy, .yy = m.yy, .x0 = m.x0, .y0 = m.y0 };
+        if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(std.mem.asBytes(&rr))) return false;
+        var reply: Reply = undefined;
+        if (!self.readAll(std.mem.asBytes(&reply))) return false;
+        if (reply.diag_len > 1 << 20) return false;
+        const gpa = std.heap.c_allocator;
+        const text = gpa.alloc(u8, reply.diag_len) catch return false;
+        defer gpa.free(text);
+        if (!self.readAll(text)) return false;
+        const stride: usize = @as(usize, @intCast(w)) * 4;
+        const pixels = gpa.alloc(u8, stride * @as(usize, @intCast(h))) catch return false;
+        defer gpa.free(pixels);
+        if (reply.status == 0 and !self.readAll(pixels)) return false;
+        // What the helper noticed on the page.
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+            const times = std.fmt.parseInt(u32, line[tab + 1 ..], 10) catch continue;
+            for (0..@min(times, 1000)) |_| diag.note(line[0..tab], "");
+        }
+        diag.page = index;
+        diag.incomplete = reply.incomplete != 0;
+        if (reply.status != 0) return true;
+        const surface = cairo_image_surface_create_for_data(pixels.ptr, 0, w, h, @intCast(stride));
+        defer surface.destroy();
+        cr.save();
+        defer cr.restore();
+        cr.identityMatrix();
+        cr.setSourceSurface(surface, 0, 0);
+        cr.paint();
+        return true;
+    }
+};
+
+var shared_helper: Helper = .{};
+
+/// The one helper of the program, for the window that draws (one thread).
+pub fn shared() *Helper {
+    return &shared_helper;
+}
+
+/// Draws as `render.renderPage`, but in the helper. Where there is none to be
+/// had, the page is not drawn in the program's own process: it is left blank
+/// and noted.
+pub fn renderPage(doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag) void {
+    if (!shared().draw(doc, index, cr, scale, diag)) {
+        std.log.warn("page {d} not drawn: the page helper did not answer", .{index + 1});
+    }
+}
+
+// ---- the helper's side ------------------------------------------------------------------------
+
+fn fdRead(buf: []u8) bool {
+    var done: usize = 0;
+    while (done < buf.len) {
+        const n = read(0, buf[done..].ptr, buf.len - done);
+        if (n <= 0) return false;
+        done += @intCast(n);
+    }
+    return true;
+}
+
+fn fdWrite(data: []const u8) bool {
+    var done: usize = 0;
+    while (done < data.len) {
+        const n = write(1, data[done..].ptr, data.len - done);
+        if (n <= 0) return false;
+        done += @intCast(n);
+    }
+    return true;
+}
+
+/// Where the fonts are: the only files the helper may read besides the system's
+/// libraries. Fontconfig reads them while drawing.
+const readable = [_][*:0]const u8{
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "/usr/share/X11/fonts",
+    "/usr/share/fontconfig",
+    "/etc/fonts",
+    "/var/cache/fontconfig",
+    "/usr/lib",
+    "/usr/lib64",
+    "/lib",
+    "/lib64",
+};
+
+const LandlockPath = extern struct { allowed: u64 align(1), fd: i32 align(1) };
+
+const sys_landlock_create_ruleset = 444;
+const sys_landlock_add_rule = 445;
+const sys_landlock_restrict_self = 446;
+
+/// 0: nothing could be taken away. 1: files. 2: files and the network.
+fn shutIn() u32 {
+    _ = prctl(38, @as(c_ulong, 1), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)); // PR_SET_NO_NEW_PRIVS
+    const abi = syscall(sys_landlock_create_ruleset, @as(?*anyopaque, null), @as(usize, 0), @as(u32, 1));
+    if (abi < 1) return 0;
+    // Every kind of file access this kernel knows is refused; reading is then
+    // given back for the folders above.
+    var handled: u64 = 0x1FFF;
+    if (abi >= 2) handled |= 1 << 13;
+    if (abi >= 3) handled |= 1 << 14;
+    if (abi >= 5) handled |= 1 << 15;
+    const attr_fs: [1]u64 = .{handled};
+    const attr_net: [2]u64 = .{ handled, 3 }; // bind and connect (TCP)
+    const ruleset: c_long = if (abi >= 4)
+        syscall(sys_landlock_create_ruleset, &attr_net, @as(usize, 16), @as(u32, 0))
+    else
+        syscall(sys_landlock_create_ruleset, &attr_fs, @as(usize, 8), @as(u32, 0));
+    if (ruleset < 0) return 0;
+    const rfd: c_int = @intCast(ruleset);
+    defer _ = close(rfd);
+    const read_access: u64 = (1 << 2) | (1 << 3); // READ_FILE, READ_DIR
+    var home_buf: [4][512]u8 = undefined;
+    var extra: [4]?[*:0]const u8 = .{ null, null, null, null };
+    if (getenv("HOME")) |home| {
+        const h = std.mem.span(home);
+        const names = [_][]const u8{ ".fonts", ".local/share/fonts", ".cache/fontconfig", ".config/fontconfig" };
+        for (names, 0..) |name, i| {
+            if (std.fmt.bufPrintSentinel(&home_buf[i], "{s}/{s}", .{ h, name }, 0)) |p| extra[i] = p.ptr else |_| {}
+        }
+    }
+    for (readable ++ extra) |maybe| {
+        const path = maybe orelse continue;
+        const dir = open(path, o_path | o_cloexec);
+        if (dir < 0) continue;
+        defer _ = close(dir);
+        const rule: LandlockPath = .{ .allowed = read_access, .fd = dir };
+        _ = syscall(sys_landlock_add_rule, rfd, @as(u32, 1), &rule, @as(u32, 0));
+    }
+    if (syscall(sys_landlock_restrict_self, rfd, @as(u32, 0)) != 0) return 0;
+    return if (abi >= 4) 2 else 1;
+}
+
+fn limits() void {
+    const caps = [_]struct { c_int, u64 }{
+        .{ 9, 3 << 30 }, // RLIMIT_AS
+        .{ 0, 300 }, // RLIMIT_CPU, seconds
+        .{ 4, 0 }, // RLIMIT_CORE
+        .{ 7, 64 }, // RLIMIT_NOFILE
+        .{ 6, 0 }, // RLIMIT_NPROC: no new processes
+    };
+    for (caps) |c| _ = setrlimit(c.@"0", &.{ .cur = c.@"1", .max = c.@"1" });
+}
+
+/// The helper: runs until its input ends. Called before anything else starts.
+pub fn runHelper() u8 {
+    const gpa = std.heap.c_allocator;
+    // What is loaded lazily is loaded now, while files can still be opened: the
+    // codec libraries, and the fonts that fontconfig finds.
+    codecs.preload();
+    {
+        const s = cairo.Surface.imageCreate(.argb32, 8, 8);
+        defer s.destroy();
+        const cr = cairo.Context.create(s);
+        defer cr.destroy();
+        cr.selectFontFace("sans-serif", .normal, .normal);
+        cr.setFontSize(8);
+        cr.showText("A");
+    }
+    limits();
+    const level = shutIn();
+    var doc: ?*render.Document = null;
+    defer if (doc) |d| d.close();
+    var diag = render.Diag.init(gpa);
+    defer diag.deinit();
+
+    while (true) {
+        var req: Request = undefined;
+        if (!fdRead(std.mem.asBytes(&req))) return 0;
+        switch (req.kind) {
+            @intFromEnum(Kind.open) => {
+                if (doc) |d| d.close();
+                doc = null;
+                var status: u32 = 2;
+                if (req.a > 0 and req.a <= 1 << 30 and req.b <= 4096) blk: {
+                    const bytes = gpa.alloc(u8, req.a) catch return 1;
+                    defer gpa.free(bytes);
+                    const password = gpa.alloc(u8, req.b) catch return 1;
+                    defer gpa.free(password);
+                    if (!fdRead(bytes) or !fdRead(password)) return 0;
+                    doc = render.Document.openFromMemoryWithPassword(gpa, bytes, password) catch break :blk;
+                    status = 0;
+                } else return 1;
+                const reply: Reply = .{ .status = status, .incomplete = 0, .diag_len = 0, .sandbox = level };
+                if (!fdWrite(std.mem.asBytes(&reply))) return 0;
+            },
+            @intFromEnum(Kind.render) => {
+                var rr: Render = undefined;
+                if (!fdRead(std.mem.asBytes(&rr))) return 0;
+                const w: usize = req.b;
+                const h: usize = req.c;
+                if (doc == null or w == 0 or h == 0 or w > max_side or h > max_side or @as(u64, w) * h > max_pixels) return 1;
+                const surface = cairo.Surface.imageCreate(.argb32, @intCast(w), @intCast(h));
+                defer surface.destroy();
+                const cr = cairo.Context.create(surface);
+                defer cr.destroy();
+                cr.setSourceRgb(1, 1, 1);
+                cr.paint();
+                var m: cairo.Matrix = undefined;
+                m.init(rr.xx, rr.yx, rr.xy, rr.yy, rr.x0, rr.y0);
+                cr.setMatrix(&m);
+                var status: u32 = 0;
+                diag.counts.clearRetainingCapacity();
+                render.renderPage(gpa, doc.?, req.a, cr, rr.scale, &diag) catch {
+                    status = 1;
+                };
+                surface.flush();
+                var text: std.Io.Writer.Allocating = .init(gpa);
+                defer text.deinit();
+                var it = diag.counts.iterator();
+                while (it.next()) |e| text.writer.print("{s}\t{d}\n", .{ e.key_ptr.*, e.value_ptr.* }) catch {};
+                const reply: Reply = .{ .status = status, .incomplete = @intFromBool(diag.incomplete), .diag_len = @intCast(text.written().len), .sandbox = level };
+                if (!fdWrite(std.mem.asBytes(&reply)) or !fdWrite(text.written())) return 0;
+                if (status == 0) {
+                    const stride: usize = @intCast(cairo_image_surface_get_stride(surface));
+                    const data = cairo_image_surface_get_data(surface);
+                    // Rows are packed on the wire, as the window expects.
+                    for (0..h) |y| if (!fdWrite(data[y * stride ..][0 .. w * 4])) return 0;
+                }
+            },
+            else => return 1,
+        }
+    }
+}
+
+/// For a test of the shutting-in: with Landlock, a file outside the fonts cannot
+/// be opened afterwards. Prints one line and gives the exit status.
+pub fn checkSandbox() u8 {
+    const level = shutIn();
+    const fd = open("/etc/passwd", 0);
+    const blocked = fd < 0;
+    if (fd >= 0) _ = close(fd);
+    var buf: [128]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "landlock level {d}; /etc/passwd {s}\n", .{ level, if (blocked) "cannot be opened" else "can be opened" }) catch return 2;
+    _ = write(1, line.ptr, line.len);
+    return if (level == 0) 77 else if (blocked) 0 else 1;
+}

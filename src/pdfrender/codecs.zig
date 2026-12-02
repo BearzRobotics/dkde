@@ -123,6 +123,13 @@ fn loadOpj() ?*const Opj {
     return if (opj) |*o| o else null;
 }
 
+/// Loads the libraries now, while the program may still open files (the page
+/// helper shuts itself in before it draws).
+pub fn preload() void {
+    _ = loadOpj();
+    _ = loadJbig2();
+}
+
 /// A decoded JPEG 2000 image: 8-bit samples, `channels` per pixel, rows
 /// packed, top row first. `alpha` says the last channel is opacity.
 pub const Jpx = struct {
