@@ -343,7 +343,19 @@ const Draw = struct {
     /// Default user space to device pixels: `base` of the display list, then the scale.
     device: display.Matrix,
     nesting: u8 = 0,
+    /// What the page has used, shared with the cells drawn inside it.
+    work: *Work,
 };
+
+/// What one page may spend on pattern cells. Depth is limited, but a cell that
+/// paints itself several times at each of eight levels is that number to the
+/// eighth: a page of a few KB could take minutes.
+const Work = struct {
+    cells: u32 = 0,
+    pixels: u64 = 0,
+};
+const max_cells = 400;
+const max_cell_pixels: u64 = 1 << 28;
 
 fn cm(m: display.Matrix) cairo.Matrix {
     var r: cairo.Matrix = undefined;
@@ -442,6 +454,12 @@ fn setTiling(d: *Draw, cr: *cairo.Context, t: display.Tiling) bool {
     const sy = @sqrt(dm.c * dm.c + dm.d * dm.d);
     const pw: c_int = @intFromFloat(std.math.clamp(@ceil(@abs(xs) * sx), 1, 2048));
     const ph: c_int = @intFromFloat(std.math.clamp(@ceil(@abs(ys) * sy), 1, 2048));
+    d.work.cells += 1;
+    d.work.pixels += @as(u64, @intCast(pw)) * @as(u64, @intCast(ph));
+    if (d.work.cells > max_cells or d.work.pixels > max_cell_pixels) {
+        d.diag.note("omit-work-limit", "");
+        return false;
+    }
     const surface = cairo.Surface.imageCreate(.argb32, pw, ph);
     defer surface.destroy();
     const cell = cairo.Context.create(surface);
@@ -452,7 +470,7 @@ fn setTiling(d: *Draw, cr: *cairo.Context, t: display.Tiling) bool {
     cell.translate(0, fh);
     cell.scale(fw / @abs(xs), -fh / @abs(ys));
     cell.translate(-t.bbox[0], -t.bbox[1]);
-    var inner: Draw = .{ .doc = d.doc, .gpa = d.gpa, .diag = d.diag, .scale = 1, .device = .identity, .nesting = d.nesting + 1 };
+    var inner: Draw = .{ .doc = d.doc, .gpa = d.gpa, .diag = d.diag, .scale = 1, .device = .identity, .nesting = d.nesting + 1, .work = d.work };
     drawCommands(&inner, cell, t.cell.commands);
     surface.flush();
 
@@ -1008,7 +1026,8 @@ pub fn renderPage(allocator: std.mem.Allocator, doc: *Document, index: usize, cr
     cr.transform(&base);
     cr.setSourceRgb(0, 0, 0);
     cr.setLineWidth(1);
-    var d: Draw = .{ .doc = doc, .gpa = allocator, .diag = diag, .scale = scale, .device = dl.base.mul(display.Matrix.scale(scale, scale)) };
+    var work: Work = .{};
+    var d: Draw = .{ .doc = doc, .gpa = allocator, .diag = diag, .scale = scale, .device = dl.base.mul(display.Matrix.scale(scale, scale)), .work = &work };
     drawCommands(&d, cr, dl.commands);
 }
 
@@ -1237,6 +1256,36 @@ test "a JPEG image is decoded, and an image that cannot be decoded is counted" {
     const nolib = diag.counts.get("image-jbig2-nolib") orelse 0;
     const bad = diag.counts.get("image-failed") orelse 0;
     try std.testing.expectEqual(@as(u32, 1), failed + nolib + bad);
+}
+
+test "an object with no usable matrix is skipped, and the rest of the page is drawn" {
+    const a = std.testing.allocator;
+    const bytes = try buildPdf(a, "q 0 0 0 0 0 0 cm 0 0 10 10 re f Q 0 Tz 1 0 0 rg 10 10 50 50 re f", "", 0, &.{});
+    defer a.free(bytes);
+    var diag = Diag.init(a);
+    diag.verbose = false;
+    defer diag.deinit();
+    const surface = try renderTest(a, bytes, &diag, 400, 200);
+    defer surface.destroy();
+    const p = pixel(surface, 70, 130);
+    try std.testing.expect(p[0] > 200 and p[1] < 60 and p[2] < 60);
+}
+
+test "a pattern that paints itself many times does not take forever" {
+    const a = std.testing.allocator;
+    var cell: std.ArrayList(u8) = .empty;
+    defer cell.deinit(a);
+    try cell.appendSlice(a, "/Pattern cs /P1 scn ");
+    for (0..40) |_| try cell.appendSlice(a, "0 0 10 10 re f ");
+    const bytes = try buildPdf(a, "/Pattern cs /P1 scn 0 0 200 100 re f", "/Pattern << /P1 6 0 R >>", 0, &.{
+        .{ .dict = "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 20] /XStep 20 /YStep 20 /Resources << /Pattern << /P1 6 0 R >> >>", .stream = cell.items },
+    });
+    defer a.free(bytes);
+    var diag = Diag.init(a);
+    diag.verbose = false;
+    defer diag.deinit();
+    const surface = try renderTest(a, bytes, &diag, 400, 200);
+    surface.destroy();
 }
 
 test {

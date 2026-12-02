@@ -9,7 +9,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - A signed or certified file asks before the first change (what is added goes after the signature).
 - Bookmarks on pages with `/UserUnit`; scans with JBIG2 pictures now draw through pdf-zig's own decoder (jbig2dec still takes what that one hands on).
 - Fixed from the audit: PARSE-026 (a zero or non-finite matrix no longer blanks the rest of the page), PARSE-033 (saving follows links, keeps owner and links, refuses if the file changed on disk), PARSE-036 (OCR copy removed at quit), PARSE-037 (pdfcheck skips linked folders, unique image names), PARSE-040 (saving over a file open in another tab), PARSE-041 and PARSE-039 (Organise Pages warns about signatures and pieces), PARSE-042 (a failed Split removes the parts it made), PARSE-044 (only regular files, at most 1 GiB, are read).
-- Not done yet: PARSE-025 (work budgets in the renderer), PARSE-034 (rendering in a restricted helper process), the Flatten of read-only fields beyond Western European text (pdf-zig 0.8.0's `widgetsWith` can now do it), and checking who signed (certificate trust is the user's choice; nothing offers it yet).
+- Also fixed: PARSE-025 (a glyph may run only so many operators and visit so many pieces, and a page only so many pattern cells), and Flatten Form now draws read-only fields with non-Western-European text with an embedded font instead of refusing (it still refuses when no installed font has the characters).
+- Not done yet: PARSE-034 (rendering in a restricted helper process), and checking who signed (certificate trust is the user's choice; nothing offers it yet).
 
 ## 0.3.9-rc1 (2026-11-30)
 

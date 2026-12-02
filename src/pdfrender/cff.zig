@@ -13,6 +13,9 @@ const std_strings = pdf.cff_strings.std_strings;
 pub const Error = error{ BadFont, OutOfMemory };
 
 const max_subr_depth = 10;
+/// Operators one glyph may run. Subroutines can call each other ten deep, each
+/// several times: without this a small font takes hours.
+const max_ops = 200_000;
 const max_stack = 96;
 
 const Index = struct {
@@ -515,6 +518,7 @@ const Interp = struct {
     width_done: bool = false,
     depth_glyph: u8 = 0,
     finished: bool = false,
+    ops: u32 = 0,
 
     fn push(self: *Interp, v: f64) void {
         if (self.sp < self.stack.len) {
@@ -572,6 +576,8 @@ const Interp = struct {
         if (depth > max_subr_depth) return error.BadFont;
         var i: usize = 0;
         while (i < code.len and !self.finished) {
+            self.ops += 1;
+            if (self.ops > max_ops) return error.BadFont;
             const b = code[i];
             i += 1;
             switch (b) {

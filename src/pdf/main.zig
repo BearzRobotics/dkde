@@ -1623,7 +1623,7 @@ const DocView = struct {
         if (err == error.SignedFile) return self.askAboutSigned();
         const msg: [:0]const u8 = switch (err) {
             error.CannotEdit => common.tr("This file cannot be edited in place."),
-            error.CannotFlattenText => common.tr("A read-only field holds characters beyond Western European, which flattening would turn into question marks. Nothing was flattened."),
+            error.CannotFlattenText => common.tr("A read-only field holds characters beyond Western European, and no installed TrueType (.ttf) font has them, so flattening would turn them into question marks. Nothing was flattened."),
             error.ReadOnly => common.tr("This field is read-only."),
             error.TooLong => common.tr("That text is longer than the field allows."),
             error.NoFont, error.MissingGlyph => common.tr("No installed font that can be embedded in a PDF has all of these characters. Installing a TrueType (.ttf) font that has them will help; .otf fonts with CFF outlines and .ttc collections cannot be used."),
@@ -2082,7 +2082,7 @@ const DocView = struct {
         if (result.flattened == 0) return self.status.setText(common.tr("Nothing could be flattened."));
         self.changed();
         var buf: [128]u8 = undefined;
-        if (result.kept > 0) self.status.setText(std.fmt.bufPrintSentinel(&buf, "Flattened. {d} fields stay as they were (signatures, hidden fields and the like).", .{result.kept}, 0) catch "");
+        if (result.unencodable > 0) self.status.setText(std.fmt.bufPrintSentinel(&buf, "Flattened, but {d} fields stay as they were: their text cannot be drawn in this file.", .{result.unencodable}, 0) catch "") else if (result.kept > 0) self.status.setText(std.fmt.bufPrintSentinel(&buf, "Flattened. {d} fields stay as they were (signatures, hidden fields and the like).", .{result.kept}, 0) catch "");
     }
 
     fn activateField(self: *DocView, f: pdf.form.Field, which: usize, spot: Spot) void {

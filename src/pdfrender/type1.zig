@@ -12,6 +12,8 @@ pub const Error = error{ BadFont, OutOfMemory };
 
 const unmapped: u16 = 0xFFFF;
 const max_subr_depth = 12;
+/// Operators one glyph may run (see cff.zig).
+const max_ops = 200_000;
 const max_stack = 64;
 
 const Glyph = struct { name: []const u8, code: []const u8 };
@@ -300,6 +302,7 @@ const Interp = struct {
     flex_pts: [7][2]f64 = undefined,
     flex_n: usize = 0,
     finished: bool = false,
+    ops: u32 = 0,
     glyph_depth: u8 = 0,
 
     fn push(self: *Interp, v: f64) void {
@@ -361,6 +364,8 @@ const Interp = struct {
         if (depth > max_subr_depth) return error.BadFont;
         var i: usize = 0;
         while (i < code.len and !self.finished) {
+            self.ops += 1;
+            if (self.ops > max_ops) return error.BadFont;
             const b = code[i];
             i += 1;
             switch (b) {

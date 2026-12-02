@@ -9,6 +9,9 @@ const std = @import("std");
 pub const Error = error{ BadFont, Unsupported };
 
 /// The most points one glyph may have (real glyphs have a few hundred).
+/// The most glyph pieces one outline may visit, however they nest.
+const max_components = 256;
+
 const max_points = 4096;
 
 fn u16At(d: []const u8, off: usize) Error!u16 {
@@ -223,11 +226,16 @@ pub const Font = struct {
     /// Sends the outline of `gid` to `sink` in font units, y up. `sink` has
     /// `moveTo(x, y)`, `lineTo(x, y)`, `quadTo(cx, cy, x, y)` and `close()`.
     pub fn outline(self: Font, gid: u16, sink: anytype) Error!void {
-        try self.outlineAt(gid, sink, .{ 1, 0, 0, 1, 0, 0 }, 0);
+        // Pieces of pieces multiply: a small font can name a glyph made of a
+        // few that are each made of a few, six levels deep. One outline may
+        // visit this many in all.
+        var left: u32 = max_components;
+        try self.outlineAt(gid, sink, .{ 1, 0, 0, 1, 0, 0 }, 0, &left);
     }
 
-    fn outlineAt(self: Font, gid: u16, sink: anytype, m: [6]f64, depth: u8) Error!void {
-        if (depth > 6) return error.BadFont;
+    fn outlineAt(self: Font, gid: u16, sink: anytype, m: [6]f64, depth: u8, left: *u32) Error!void {
+        if (depth > 6 or left.* == 0) return error.BadFont;
+        left.* -= 1;
         const g = (try self.glyphRange(gid)) orelse return;
         const ncont = try i16At(g, 0);
         if (ncont >= 0) return self.simple(g, @intCast(ncont), sink, m);
@@ -279,7 +287,7 @@ pub const Font = struct {
             }
             // child space -> this glyph's space -> the parent's `m`.
             const local = [6]f64{ a, b, c, d, dx, dy };
-            try self.outlineAt(child, sink, mul(local, m), depth + 1);
+            try self.outlineAt(child, sink, mul(local, m), depth + 1, left);
             if (flags & 0x0020 == 0) break; // MORE_COMPONENTS
         }
     }

@@ -481,7 +481,8 @@ pub const Session = struct {
                 else => false,
             };
             if (!beyond) continue;
-            if (f.read_only) return error.CannotFlattenText;
+            // A read-only field cannot be filled again; flattenWidgets draws it itself.
+            if (f.read_only) continue;
             try wanted.append(arena.allocator(), f.num);
         }
         for (wanted.items) |num| {
@@ -530,14 +531,41 @@ pub const Session = struct {
     }
 
     fn flattenWidgets(self: *Session) Error!pdf.flatten.Result {
+        // What read-only fields show beyond Western European text: pdf-zig would
+        // keep those fields (it will not turn their text into `?`), so they are
+        // flattened with a font that has the characters, if one is installed.
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        var texts: std.ArrayList([]const u8) = .empty;
+        for (try self.fields(arena.allocator())) |f| {
+            if (!f.read_only or f.password) continue;
+            switch (f.kind) {
+                .text => if (fonts.needsEmbedding(f.value)) try texts.append(arena.allocator(), f.value),
+                .combo, .list => {
+                    if (fonts.needsEmbedding(f.value)) try texts.append(arena.allocator(), f.value);
+                    for (f.options) |o| if (fonts.needsEmbedding(o)) try texts.append(arena.allocator(), o);
+                },
+                else => {},
+            }
+        }
+        var font: ?pdf.truetype.Font = if (texts.items.len > 0) try self.fontFor(texts.items) else null;
+        defer if (font) |*f| f.deinit();
+        if (texts.items.len > 0 and font == null) return error.CannotFlattenText;
+
         var upd = try self.begin();
         defer upd.deinit();
+        var embedder = pdf.draw.Embedder.init(&upd);
         var total: pdf.flatten.Result = .{};
         for (0..self.pageCount()) |i| {
-            const one = try pdf.flatten.widgets(&upd, try self.page(i));
+            const one = if (font) |*f|
+                try pdf.flatten.widgetsWith(&upd, try self.page(i), .{ .embedder = &embedder, .font = f })
+            else
+                try pdf.flatten.widgets(&upd, try self.page(i));
             total.flattened += one.flattened;
             total.kept += one.kept;
+            total.unencodable += one.unencodable;
         }
+        if (font != null) try embedder.finish();
         if (total.flattened > 0) try self.commit(&upd);
         return total;
     }
@@ -784,13 +812,22 @@ test "flattening a form keeps characters beyond Western European, or does nothin
     const aa = arena.allocator();
     const greek = "\u{391}\u{3b8}\u{3ae}\u{3bd}\u{3b1}";
     {
-        // Read-only: it cannot be drawn with a font first, so nothing changes.
+        // Read-only: it is drawn with an embedded font while flattening; with no
+        // font that has the characters, nothing changes at all.
         const original = try greekForm(aa, "/Ff 1");
         const s = try Session.openBytes(testing.allocator, original);
         defer s.close();
-        try testing.expectError(error.CannotFlattenText, s.flattenForm());
-        try testing.expectEqualSlices(u8, original, s.bytes());
-        try testing.expect(!s.dirty() and !s.canUndo());
+        if (s.flattenForm()) |done| {
+            try testing.expectEqual(@as(usize, 1), done.flattened);
+            try testing.expectEqual(@as(usize, 0), done.unencodable);
+            try testing.expect(s.dirty());
+        } else |e| switch (e) {
+            error.CannotFlattenText => {
+                try testing.expectEqualSlices(u8, original, s.bytes());
+                try testing.expect(!s.dirty() and !s.canUndo());
+            },
+            else => return e,
+        }
     }
     const original = try greekForm(aa, "");
     const s = try Session.openBytes(testing.allocator, original);
