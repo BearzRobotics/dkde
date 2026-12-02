@@ -353,7 +353,8 @@ pub const Page = struct {
 
     fn onBooleans(self: *Page, ok: bool, out: []const u8) void {
         if (!ok) {
-            self.status.setText(t("Could not read the SELinux settings (getsebool)."));
+            var buf: [500]u8 = undefined;
+            self.status.setText(common.proc.explain(&buf, t("Could not read the SELinux settings (getsebool)")));
             return;
         }
         self.booleans = &.{};

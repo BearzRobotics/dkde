@@ -485,7 +485,7 @@ pub const FilesWindow = struct {
     fn onUdisksMounted(self: *FilesWindow, ok: bool, out: []const u8) void {
         self.updateStatus();
         self.refreshVolumes();
-        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not mount the drive"), null);
+        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not mount the drive"), common.proc.lastErrorDetail());
         // "Mounted /dev/sdb1 at /run/media/user/LABEL"
         const at = std.mem.indexOf(u8, out, " at ") orelse return;
         const path = std.mem.trim(u8, out[at + 4 ..], " \n\r.");
@@ -3098,7 +3098,7 @@ pub const FilesWindow = struct {
         defer self.allocator.free(pending.dest);
         if (!ok) {
             self.updateStatus();
-            const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else "The archive could not be opened.", 0) catch return;
+            const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else if (common.proc.lastErrorDetail()) |why| why else "The archive could not be opened.", 0) catch return;
             defer self.allocator.free(text);
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), text);
         }

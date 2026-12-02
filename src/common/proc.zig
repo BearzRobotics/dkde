@@ -55,19 +55,62 @@ fn writeWord(w: *std.Io.Writer, word: []const u8) !void {
     try w.writeAll(word[start + at ..]);
 }
 
+/// What the command that finished last said on standard error (its last line, "Error: " dropped),
+/// kept so the callback that runs next can show a person why it failed instead of "it failed".
+/// Valid only inside that callback: the next command to finish replaces it.
+var last_error_buf: [400:0]u8 = std.mem.zeroes([400:0]u8);
+var last_error_len: usize = 0;
+
+/// Why the command whose callback is running failed, or "" when it said nothing.
+pub fn lastError() []const u8 {
+    return last_error_buf[0..last_error_len];
+}
+
+/// `lastError()` for a dialog or label, or `fallback` when the command said nothing.
+pub fn lastErrorOr(fallback: [:0]const u8) [:0]const u8 {
+    return if (last_error_len == 0) fallback else last_error_buf[0..last_error_len :0];
+}
+
+/// `lastError()` as the detail of an error dialog, or none when the command said nothing.
+pub fn lastErrorDetail() ?[:0]const u8 {
+    return if (last_error_len == 0) null else last_error_buf[0..last_error_len :0];
+}
+
+/// "`what`: why it failed" for a label or dialog, built in `buf`; just `what` when the command said
+/// nothing (or `buf` is too small).
+pub fn explain(buf: []u8, what: [:0]const u8) [:0]const u8 {
+    if (last_error_len == 0) return what;
+    return std.fmt.bufPrintSentinel(buf, "{s}: {s}", .{ what, lastError() }, 0) catch what;
+}
+
+/// Keeps the last non-empty line of `text`, without a leading "Error: ".
+fn rememberError(text: []const u8) void {
+    last_error_len = 0;
+    last_error_buf[0] = 0;
+    var it = std.mem.splitBackwardsScalar(u8, std.mem.trim(u8, text, " \t\r\n"), '\n');
+    var line = std.mem.trim(u8, it.next() orelse return, " \t\r");
+    for ([_][]const u8{ "Error: ", "error: " }) |prefix| {
+        if (std.mem.startsWith(u8, line, prefix)) line = line[prefix.len..];
+    }
+    const n = @min(line.len, last_error_buf.len);
+    @memcpy(last_error_buf[0..n], line[0..n]);
+    last_error_buf[n] = 0;
+    last_error_len = n;
+}
+
 /// Programs that have already been reported as failing, so one that is polled
 /// does not fill the log.
 var failing: std.StringHashMapUnmanaged(void) = .empty;
 
-fn noteResult(line: []const u8, ok: bool, status: c_int) void {
+fn noteResult(line: []const u8, ok: bool, status: c_int, why: []const u8) void {
     var words = std.mem.splitScalar(u8, line, ' ');
     const program = words.first();
     if (ok) {
         if (failing.fetchRemove(program)) |old| std.heap.c_allocator.free(old.key);
         return;
     }
-    if (failing.contains(program)) return log.debug("failed again ({d}): {s}", .{ status, line });
-    log.warn("failed ({d}): {s}", .{ status, line });
+    if (failing.contains(program)) return log.debug("failed again ({d}): {s}{s}{s}", .{ status, line, if (why.len > 0) ": " else "", why });
+    log.warn("failed ({d}): {s}{s}{s}", .{ status, line, if (why.len > 0) ": " else "", why });
     const key = std.heap.c_allocator.dupe(u8, program) catch return;
     failing.put(std.heap.c_allocator, key, {}) catch std.heap.c_allocator.free(key);
 }
@@ -177,11 +220,9 @@ pub fn runInput(
     var line_buf: [400]u8 = undefined;
     const line = describeForLog(&line_buf, argv);
     log.debug("run: {s}", .{line});
-    // With debug logging the command's own error output is kept (it goes
-    // wherever ours does); otherwise it is dropped.
-    const verbose = std.log.logEnabled(.debug, .command) and @import("log.zig").wantsDebug();
+    // Its error output is read with the rest (see `lastError`); debug logging keeps all of it.
     var err: ?*glib.Error = null;
-    const proc = gio.Subprocess.newv(@ptrCast(z.ptr), .{ .stdout_pipe = true, .stderr_silence = !verbose, .stdin_pipe = input != null }, &err) orelse {
+    const proc = gio.Subprocess.newv(@ptrCast(z.ptr), .{ .stdout_pipe = true, .stderr_pipe = true, .stdin_pipe = input != null }, &err) orelse {
         log.warn("could not start: {s}: {s}", .{ line, if (err) |e| std.mem.span(e.f_message orelse "?") else "?" });
         if (err) |e| e.free();
         callback(guard.page, false, "");
@@ -216,13 +257,18 @@ fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque)
     }
     var buf: [*:0]u8 = undefined;
     var err: ?*glib.Error = null;
-    const finished = proc.communicateUtf8Finish(result, &buf, null, &err) != 0;
+    var err_text: ?[*:0]u8 = null;
+    const finished = proc.communicateUtf8Finish(result, &buf, @ptrCast(&err_text), &err) != 0;
+    defer if (err_text) |e| glib.free(e);
     if (err) |e| e.free();
+    const said: []const u8 = if (err_text) |e| std.mem.span(e) else "";
+    rememberError(said);
+    if (said.len > 0) log.debug("stderr of {s}: {s}", .{ job.line, std.mem.trim(u8, said, " \r\n") });
     const out: ?[*:0]u8 = if (finished) buf else null;
     defer if (out) |o| glib.free(o);
     const exited = finished and proc.getIfExited() != 0;
     const ok = exited and proc.getExitStatus() == 0;
-    noteResult(job.line, ok, if (exited) proc.getExitStatus() else -1);
+    noteResult(job.line, ok, if (exited) proc.getExitStatus() else -1, lastError());
     std.heap.c_allocator.free(job.line);
     const dead = job.alive.*;
     const text: []const u8 = if (out) |o| std.mem.span(o) else "";
@@ -239,4 +285,15 @@ test "passwords are left out of the log" {
     try std.testing.expectEqualStrings("lsblk -J", describeForLog(&buf, &.{ "lsblk", "-J" }));
     try std.testing.expectEqualStrings("lpadmin -v smb://***@server/queue", describeForLog(&buf, &.{ "lpadmin", "-v", "smb://who:p@ss@server/queue" }));
     try std.testing.expectEqualStrings("open https://host/a@b", describeForLog(&buf, &.{ "open", "https://host/a@b" }));
+}
+
+test "the reason a command failed is the last line it said, without Error:" {
+    rememberError("warning: scanning is slow\nError: Not authorized to control networking.\n");
+    try std.testing.expectEqualStrings("Not authorized to control networking.", lastError());
+    var buf: [100]u8 = undefined;
+    try std.testing.expectEqualStrings("Could not connect: Not authorized to control networking.", explain(&buf, "Could not connect"));
+    rememberError("  \n");
+    try std.testing.expectEqualStrings("", lastError());
+    try std.testing.expectEqualStrings("Could not connect", explain(&buf, "Could not connect"));
+    try std.testing.expect(lastErrorDetail() == null);
 }

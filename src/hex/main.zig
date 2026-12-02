@@ -1863,7 +1863,7 @@ const HexEditor = struct {
     fn onDownloadDone(self: *HexEditor, ok: bool, _: []const u8) void {
         if (!ok) {
             self.status.setText("");
-            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The download did not work"), common.tr("Check the network, and that the formats folder is empty or does not exist yet."));
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The download did not work"), common.proc.lastErrorOr(common.tr("Check the network, and that the formats folder is empty or does not exist yet.")));
         }
         self.rescanLibrary();
         const count = if (self.library) |l| l.entries.items.len else 0;
@@ -2970,7 +2970,7 @@ const HexEditor = struct {
             self.allocator.free(dir);
             self.disasm_dir = null;
         }
-        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Disassembly failed"), common.tr("objdump could not read this as code for that processor."));
+        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Disassembly failed"), common.proc.lastErrorOr(common.tr("objdump could not read this as code for that processor.")));
         self.showText(common.tr("Disassembly"), out);
     }
 

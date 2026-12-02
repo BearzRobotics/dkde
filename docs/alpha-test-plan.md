@@ -144,3 +144,13 @@ Settings > Effects and the compositor's log open:
    stale areas, opacity and fades work, the cube turns on Ctrl+Alt+Left/Right, Super+Ctrl+F steps the filters, and
    switching every effect off logs "not compositing" and leaves the desktop as it was. Check CPU use while a window
    animates (GetImage copies every damaged window; a texture-from-pixmap path would avoid that) and with two monitors.
+
+## Test machine, 2026-12-02 (N95 mini PC, FenrirOS, 0.3.9-rc1 packages, Wi-Fi only)
+
+Driven over ssh with `dkde-pointer` and `dkde-snip` in the live Wayland session. Found and fixed in source (unbuilt): Wi-Fi connect (polkit rule and error display), Services page on dinit, the polkit dialog's `--uid`. See the CHANGELOG.
+
+To repeat after a build with these fixes:
+1. Settings > Network > Connect on a secured network; the password form opens only when a password could help; a wrong password shows nmcli's own words; a right one connects.
+2. Task Manager > Services lists the dinit services (padlock for the system ones); Start/Stop asks for the password with the dkde dialog.
+3. `~/.local/state/dkde/<program>.log` at the default level shows the reason after `failed (N): ...`.
+4. X11: nested test (`Xephyr :5`, then `dkde-wm`, `dkde-xcomp`, `dkde-panel` with `DISPLAY=:5` under `dbus-run-session`; skip dkde-polkit and dkde-idle so the live session is left alone) passed for the panel, Start menu, Settings, Task Manager, Maximize. Still to do on a real X server: the greeter's X11 entry, the Super key, snapping, Alt+Tab, effects, multi-monitor.

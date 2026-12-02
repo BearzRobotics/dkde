@@ -686,7 +686,10 @@ const Flyout = struct {
     }
 
     fn onAirplaneDone(self: *Flyout, ok: bool, _: []const u8) void {
-        if (!ok) self.status.setText(common.tr("Airplane mode needs permission to use /dev/rfkill."));
+        if (!ok) {
+            var buf: [500]u8 = undefined;
+            self.status.setText(proc.explain(&buf, common.tr("Airplane mode could not be changed (it needs permission to use /dev/rfkill)")));
+        }
         self.quick.poll();
         self.refresh();
     }

@@ -935,7 +935,8 @@ pub const NetworkPage = struct {
 
     fn onDevices(self: *NetworkPage, ok: bool, out: []const u8) void {
         if (!ok) {
-            self.status.setText(common.tr("Cannot list the network interfaces."));
+            var buf: [500]u8 = undefined;
+            self.status.setText(common.proc.explain(&buf, common.tr("Cannot list the network interfaces")));
             return;
         }
         var text: std.ArrayList(u8) = .empty;
@@ -1048,7 +1049,10 @@ pub const NetworkPage = struct {
     }
 
     fn onPasswordTried(self: *NetworkPage, ok: bool, _: []const u8) void {
-        if (!ok) self.status.setText(common.tr("Could not connect. Check the password."));
+        if (!ok) {
+            var buf: [500]u8 = undefined;
+            self.status.setText(common.proc.explain(&buf, common.tr("Could not connect (check the password)")));
+        }
         self.refresh();
     }
 };
@@ -1145,7 +1149,8 @@ pub const BluetoothPage = struct {
 
     fn onShow(self: *BluetoothPage, ok: bool, out: []const u8) void {
         if (!ok) {
-            self.status.setText(common.tr("No Bluetooth adapter found, or bluetoothd is not running."));
+            var buf: [500]u8 = undefined;
+            self.status.setText(common.proc.explain(&buf, common.tr("No Bluetooth adapter found, or bluetoothd is not running")));
         } else {
             self.status.setText("");
             self.syncing = true;
@@ -1238,7 +1243,8 @@ pub const BluetoothPage = struct {
 
     fn onPaired2(self: *BluetoothPage, ok: bool, _: []const u8) void {
         if (!ok) {
-            self.status.setText(common.tr("Pairing failed. The device may need a PIN, which this page does not support yet."));
+            var buf: [500]u8 = undefined;
+            self.status.setText(common.proc.explain(&buf, common.tr("Pairing failed. The device may need a PIN, which this page does not support yet")));
             return self.refresh();
         }
         self.status.setText("");

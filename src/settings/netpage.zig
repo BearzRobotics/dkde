@@ -41,6 +41,9 @@ pub const NmPage = struct {
     window: *SettingsWindow,
     guard: *hw.Guard(NmPage) = undefined,
     status: *gtk.Label,
+    /// What the last action did or why it failed. Separate from `status` (the device list), which
+    /// every refresh rewrites: a message sharing that label was gone before it could be read.
+    message: *gtk.Label,
     wifi_switch: *gtk.Switch,
     syncing: bool = false,
     wifi_box: *gtk.Box,
@@ -63,6 +66,7 @@ pub const NmPage = struct {
         self.* = .{
             .window = window,
             .status = gtk.Label.new(""),
+            .message = gtk.Label.new(""),
             .wifi_switch = gtk.Switch.new(),
             .wifi_box = gtk.Box.new(.vertical, 8),
             .saved_box = gtk.Box.new(.vertical, 8),
@@ -75,6 +79,12 @@ pub const NmPage = struct {
         self.status.setWrap(1);
         self.status.as(gtk.Widget).addCssClass("dim-label");
         page.append(self.status.as(gtk.Widget));
+        self.message.setXalign(0);
+        self.message.setWrap(1);
+        self.message.setSelectable(1);
+        self.message.as(gtk.Widget).addCssClass("error");
+        self.message.as(gtk.Widget).setVisible(0);
+        page.append(self.message.as(gtk.Widget));
         _ = gtk.Switch.signals.state_set.connect(self.wifi_switch, *NmPage, &onWifiSwitch, self, .{});
         win.SettingsWindow.addRow(page, common.tr("Wi-Fi"), self.wifi_switch.as(gtk.Widget));
         const rescan = hp.button(NmPage, self, common.tr("Refresh networks"), onRescan, "", "");
@@ -128,18 +138,54 @@ pub const NmPage = struct {
         hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }, onSaved);
     }
 
+    /// Shows `text` under the device list (nothing hides it until the next action).
+    fn tell(self: *NmPage, text: []const u8) void {
+        var buf: [600]u8 = undefined;
+        self.message.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch "");
+        self.message.as(gtk.Widget).setVisible(@intFromBool(text.len > 0));
+    }
+
+    /// Whether the command that just failed did so because the user may not do this (not a wrong or
+    /// missing password), or because the network is not there: a password would not help either way.
+    fn isPlainFailure(why: []const u8) bool {
+        for ([_][]const u8{ "privileges", "not authorized", "not authorised", "permission denied", "policy prevents", "no network with ssid", "not found", "does not exist" }) |needle| {
+            if (std.ascii.indexOfIgnoreCase(why, needle) != null) return true;
+        }
+        return false;
+    }
+
+    fn isPermission(why: []const u8) bool {
+        for ([_][]const u8{ "privileges", "not authorized", "not authorised", "permission denied", "policy prevents" }) |needle| {
+            if (std.ascii.indexOfIgnoreCase(why, needle) != null) return true;
+        }
+        return false;
+    }
+
+    /// Shows why the command whose callback is running failed (what it said on standard error).
+    fn failure(self: *NmPage, what: []const u8) void {
+        var buf: [600]u8 = undefined;
+        const why = common.proc.lastError();
+        const text = if (isPermission(why))
+            std.fmt.bufPrint(&buf, "{s}: {s}. This account is not allowed to change network connections.", .{ what, why }) catch what
+        else if (why.len > 0)
+            std.fmt.bufPrint(&buf, "{s}: {s}", .{ what, why }) catch what
+        else
+            what;
+        self.tell(text);
+    }
+
     fn onRescan(self: *NmPage, _: []const u8, _: []const u8) void {
         hw.run(NmPage, self.guard, &.{ "nmcli", "device", "wifi", "rescan" }, onChanged);
     }
 
     /// After any command that changes something: look again.
     fn onChanged(self: *NmPage, ok: bool, _: []const u8) void {
-        if (!ok) self.say(common.tr("NetworkManager refused that (it may need permission, or the device is busy)."));
+        if (!ok) self.failure(common.tr("NetworkManager refused that"));
         self.refresh();
     }
 
     fn onDevices(self: *NmPage, ok: bool, out: []const u8) void {
-        if (!ok) return self.say(common.tr("Cannot reach NetworkManager."));
+        if (!ok) return self.failure(common.tr("Cannot reach NetworkManager"));
         _ = self.dev_arena.reset(.retain_capacity);
         const a = self.dev_arena.allocator();
         const devs = np.parseDevices(a, out) catch return;
@@ -198,30 +244,47 @@ pub const NmPage = struct {
     fn onConnect(self: *NmPage, ssid: []const u8, secured: []const u8) void {
         if (self.pending_ssid) |s| gpa.free(s);
         self.pending_ssid = gpa.dupe(u8, ssid) catch return;
-        self.say(common.tr("Connecting\u{2026}"));
+        self.tell(common.tr("Connecting\u{2026}"));
         hw.run(NmPage, self.guard, &.{ "nmcli", "device", "wifi", "connect", ssid }, if (secured.len > 0) onTriedSecured else onTriedOpen);
     }
 
     fn onTriedOpen(self: *NmPage, ok: bool, _: []const u8) void {
-        if (!ok) self.say(common.tr("Could not connect to that network."));
+        if (ok) self.tell("") else self.failure(common.tr("Could not connect to that network"));
         self.refresh();
     }
 
     fn onTriedSecured(self: *NmPage, ok: bool, _: []const u8) void {
-        if (ok) return self.refresh();
+        if (ok) {
+            self.tell("");
+            return self.refresh();
+        }
+        // Not allowed, or the network is gone: a password would not help, so say so instead of asking.
+        if (isPlainFailure(common.proc.lastError())) {
+            self.failure(common.tr("Could not connect"));
+            return self.refresh();
+        }
+        self.tell("");
         hp.openForm(NmPage, self.window.window.as(gtk.Window), self, common.tr("Wi-Fi password"), common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
     }
 
     /// The password goes to nmcli on its standard input (--ask), never on the command line where
-    /// other local users could read it; NetworkManager then stores it itself.
+    /// other local users could read it; NetworkManager then stores it itself. nmcli reads a line, so
+    /// the password is sent with its newline, and the copy is wiped afterwards.
     fn onPassword(self: *NmPage, values: []const []const u8) void {
         const ssid = self.pending_ssid orelse return;
-        self.say(common.tr("Connecting\u{2026}"));
-        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "device", "wifi", "connect", ssid }, values[0], onPasswordTried);
+        self.tell(common.tr("Connecting\u{2026}"));
+        const line = gpa.alloc(u8, values[0].len + 1) catch return;
+        defer {
+            std.crypto.secureZero(u8, line);
+            gpa.free(line);
+        }
+        @memcpy(line[0..values[0].len], values[0]);
+        line[values[0].len] = '\n';
+        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "device", "wifi", "connect", ssid }, line, onPasswordTried);
     }
 
     fn onPasswordTried(self: *NmPage, ok: bool, _: []const u8) void {
-        if (!ok) self.say(common.tr("Could not connect. Check the password."));
+        if (ok) self.tell("") else self.failure(common.tr("Could not connect"));
         self.refresh();
     }
 
@@ -250,7 +313,7 @@ pub const NmPage = struct {
     }
 
     fn onUp(self: *NmPage, uuid: []const u8, _: []const u8) void {
-        self.say(common.tr("Connecting\u{2026}"));
+        self.tell(common.tr("Connecting\u{2026}"));
         hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", uuid }, onChanged);
     }
 
@@ -302,7 +365,7 @@ pub const NmPage = struct {
 
     fn onSettings(self: *NmPage, ok: bool, out: []const u8) void {
         self.edit_pending = false;
-        if (!ok) return self.say(common.tr("Could not read that connection."));
+        if (!ok) return self.failure(common.tr("Could not read that connection"));
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
         const s = np.parseSettings(arena.allocator(), out) catch return;
@@ -494,15 +557,15 @@ pub const NmPage = struct {
     fn onModified(self: *NmPage, ok: bool, _: []const u8) void {
         self.edit_pending = false;
         if (!ok) {
-            self.say(common.tr("NetworkManager did not accept those settings."));
+            self.failure(common.tr("NetworkManager did not accept those settings"));
             return self.refresh();
         }
         // Already connected: reconnect so the change applies now.
         if (self.edit_active) if (self.edit_uuid) |u| {
-            self.say(common.tr("Saved. Reconnecting\u{2026}"));
+            self.tell(common.tr("Saved. Reconnecting\u{2026}"));
             return hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", u }, onChanged);
         };
-        self.say(common.tr("Saved."));
+        self.tell(common.tr("Saved."));
         self.refresh();
     }
 };

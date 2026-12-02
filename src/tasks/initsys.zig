@@ -17,10 +17,13 @@ pub fn systemInit() Init {
     if (readSmall("/proc/1/comm", &buf)) |comm| {
         if (std.mem.eql(u8, comm, "systemd")) return .systemd;
         if (std.mem.eql(u8, comm, "dinit")) return .dinit;
-        // An init that is not one of these.
-        return .none;
+        // An init with some other name is a different init. But a plain "init" tells nothing: dinit started
+        // as /sbin/init (a symlink to it, as on FenrirOS) reports "init", and an ordinary user cannot read
+        // /proc/1/exe to see through that. Those go by what each manager leaves behind, like an
+        // unreadable /proc.
+        if (!std.mem.eql(u8, comm, "init")) return .none;
     }
-    // /proc/1 is unreadable (hidepid, or a locked-down /proc): go by what each manager leaves behind.
+    // /proc/1 is unreadable (hidepid, or a locked-down /proc) or says only "init": go by what each manager leaves behind.
     if (glib.fileTest("/run/systemd/system", .{ .is_dir = true }) != 0) return .systemd;
     if (glib.fileTest("/run/dinitctl", .{ .exists = true }) != 0) return .dinit;
     if (glib.fileTest("/etc/dinit.d", .{ .is_dir = true }) != 0 and glib.findProgramInPath("dinitctl") != null) return .dinit;

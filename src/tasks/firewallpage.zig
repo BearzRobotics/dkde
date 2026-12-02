@@ -402,7 +402,13 @@ pub const Page = struct {
         if (!ok) {
             // The daemon is not running (or refused): say so and offer to start it.
             self.running = false;
-            self.status.setText(t("firewalld is not running, so nothing is being filtered by it. Turn it on to read and change its rules."));
+            // "Not running" is only one reason a read fails; when the tool says another (it was not
+            // allowed, say), show that instead of claiming the daemon is down.
+            const why = common.proc.lastError();
+            if (why.len > 0 and std.ascii.indexOfIgnoreCase(why, "not running") == null) {
+                var buf: [500]u8 = undefined;
+                self.status.setText(common.proc.explain(&buf, t("Could not read the firewall")));
+            } else self.status.setText(t("firewalld is not running, so nothing is being filtered by it. Turn it on to read and change its rules."));
             self.power_button.setLabel(t("Turn on"));
             self.power_button.as(gtk.Widget).setSensitive(1);
             self.add_button.as(gtk.Widget).setSensitive(0);

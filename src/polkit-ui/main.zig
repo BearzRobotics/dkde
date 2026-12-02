@@ -479,7 +479,7 @@ fn activate(app: *gtk.Application, _: ?*anyopaque) callconv(.c) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH]", .value_options = &.{ "--message", "--icon", "--program" } });
+    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH] --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" } });
     common.perf.init();
     ui = .{ .app = undefined };
     ui.message = try gpa.dupeSentinel(u8, "", 0);
