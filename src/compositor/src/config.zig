@@ -9,6 +9,7 @@
 //!   gap = 6                  # pixels between tiled windows and the screen edge
 //!   master_ratio = 0.55      # the master window's share of the width when tiling
 //!   edge-snap = true         # dragging a window to a screen edge snaps it (halves, quarters, top = maximize)
+//!   snap-layouts = true      # the card of layouts shown at the top of the screen while dragging (needs edge-snap)
 //!   focus = "click"          # or "follow": focus follows the mouse (dkde-wm; the compositor always focuses on click)
 //!
 //!   [input]
@@ -132,6 +133,9 @@ pub const Config = struct {
     focus_follows_mouse: bool = false,
     /// Dragging a window to a screen edge snaps it (left or right half, a corner quarter, the top edge maximizes).
     edge_snap: bool = true,
+    /// While a window is dragged to the top of the screen, a card of more layouts (thirds, mixed) appears, and
+    /// dropping on it offers the other windows for the empty zones (snap assist). Off: edges only.
+    snap_layouts: bool = true,
     placement: Placement = .cascade,
     /// Dragged windows meet the edges of other windows (and the screen).
     snap_windows: bool = true,
@@ -373,6 +377,10 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
     if (windows.get("edge-snap")) |v| switch (v) {
         .boolean => |b| config.edge_snap = b,
         else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] edge-snap: expected true or false; using true")),
+    };
+    if (windows.get("snap-layouts")) |v| switch (v) {
+        .boolean => |b| config.snap_layouts = b,
+        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-layouts: expected true or false; using true")),
     };
     if (windows.get("gap")) |v| switch (v) {
         .integer => |i| {

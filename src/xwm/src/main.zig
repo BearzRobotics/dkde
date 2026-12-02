@@ -1804,7 +1804,7 @@ fn updateSnapPreview(root_x: i32, root_y: i32) void {
     if (!cfg.edge_snap) return;
     const mon = monitorOf(.{ .x = root_x, .y = root_y, .w = 1, .h = 1 });
     const box = monitors[mon].rect;
-    const drop = layout.dropTarget(box, root_x, root_y, overlay_on);
+    const drop = layout.dropTarget(box, root_x, root_y, overlay_on, cfg.snap_layouts);
     const hover = layout.overlayZoneAt(box, root_x, root_y);
     if (drop.overlay) showOverlay(box, hover) else if (overlay_on) hideOverlay();
     overlay_on = drop.overlay;

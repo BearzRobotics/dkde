@@ -49,12 +49,13 @@ const layouts = [_][]const []const u8{
     &.{ "top-half", "bottom-half" },
 };
 
-const card_w = 168;
-const card_h = 104;
+// Small on purpose (they were 168x104 with 14 pixels between, a 750 pixel wide card): the picker is a menu, not a page.
+const card_w = 112;
+const card_h = 70;
 
 const style =
-    \\.dkde-snap-overlay { background: rgba(0, 0, 0, 0.38); }
-    \\.dkde-snap-card { background: rgba(247, 247, 247, 0.98); border-radius: 14px; padding: 18px; }
+    \\.dkde-snap-overlay { background: rgba(0, 0, 0, 0.16); }
+    \\.dkde-snap-card { background: rgba(247, 247, 247, 0.98); border-radius: 12px; padding: 12px; }
     \\.dkde-snap-title { color: #222; font-weight: bold; }
     \\.dkde-snap-hint { color: #666; }
     \\.dkde-snap-assist { background: rgba(247, 247, 247, 0.96); border-radius: 12px; padding: 12px; border: 2px solid rgba(60, 120, 220, 0.8); }
@@ -241,8 +242,12 @@ const Assist = struct {
             const y = self.area.y + @divTrunc(self.area.h * r.y, 100) + margin;
             const w = @divTrunc(self.area.w * r.w, 100) - 2 * margin;
             const h = @divTrunc(self.area.h * r.h, 100) - 2 * margin;
-            card.as(gtk.Widget).setSizeRequest(@max(w, 120), @max(h, 80));
-            self.fixed.put(card.as(gtk.Widget), @floatFromInt(x), @floatFromInt(y));
+            // A compact card in the middle of its zone, not the whole zone: it is a list to pick from, and
+            // covering the empty half of the screen hid what was to be arranged.
+            const cw = @min(@max(w, 120), 320);
+            const ch = @min(@max(h, 80), 240);
+            card.as(gtk.Widget).setSizeRequest(cw, ch);
+            self.fixed.put(card.as(gtk.Widget), @floatFromInt(x + @divTrunc(w - cw, 2)), @floatFromInt(y + @divTrunc(h - ch, 2)));
             self.zones[self.count] = .{ .assist = self, .region = r_index, .card = card, .list = list, .filled = false };
             self.count += 1;
         }
@@ -509,7 +514,7 @@ fn activate(_: *gtk.Application, self: *App) callconv(.c) void {
     _ = gtk.GestureClick.signals.pressed.connect(click, *App, &onBackdrop, self, .{});
     backdrop.as(gtk.Widget).addController(click.as(gtk.EventController));
 
-    const card = gtk.Box.new(.vertical, 12);
+    const card = gtk.Box.new(.vertical, 8);
     card.as(gtk.Widget).addCssClass("dkde-snap-card");
     card.as(gtk.Widget).setHalign(.center);
     card.as(gtk.Widget).setValign(.center);
@@ -519,8 +524,8 @@ fn activate(_: *gtk.Application, self: *App) callconv(.c) void {
     title.as(gtk.Widget).addCssClass("dkde-snap-title");
     card.append(title.as(gtk.Widget));
     const grid = gtk.Grid.new();
-    grid.setColumnSpacing(14);
-    grid.setRowSpacing(14);
+    grid.setColumnSpacing(10);
+    grid.setRowSpacing(10);
     for (0..layouts.len) |i| grid.attach(buildLayout(self, i), @intCast(i % 4), @intCast(i / 4), 1, 1);
     card.append(grid.as(gtk.Widget));
     const hint = gtk.Label.new(t("Click a zone to put the active window there. Esc closes."));

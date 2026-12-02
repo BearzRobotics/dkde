@@ -312,7 +312,10 @@ pub const Page = struct {
 
     fn onAaStatus(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.status.setText(t("Could not read the profiles. Is the apparmor-utils package installed?"));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.status.setText(common.proc.explainWith(&b, t("Could not read the profiles. Is the apparmor-utils package installed?"), out));
+            }
             return;
         }
         // The list goes before what its rows are drawn from does.
@@ -371,7 +374,10 @@ pub const Page = struct {
 
     fn onLog(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.detail.setText(t("Could not read the log of refused actions."));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.detail.setText(common.proc.explainWith(&b, t("Could not read the log of refused actions."), out));
+            }
             return;
         }
         self.denials = &.{};
@@ -1000,7 +1006,10 @@ pub const Page = struct {
 
     fn onModulesRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.detail.setText(t("Could not list the modules (semodule)."));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.detail.setText(common.proc.explainWith(&b, t("Could not list the modules (semodule)."), out));
+            }
             return;
         }
         fillTable(self.modules, &.{});
@@ -1037,7 +1046,10 @@ pub const Page = struct {
 
     fn onPortsRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.detail.setText(t("Could not list the ports (semanage, from policycoreutils-python-utils)."));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.detail.setText(common.proc.explainWith(&b, t("Could not list the ports (semanage, from policycoreutils-python-utils)."), out));
+            }
             return;
         }
         fillTable(self.ports, &.{});

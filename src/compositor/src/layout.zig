@@ -181,10 +181,12 @@ pub const snap_layouts = [_][]const Region{
 
 pub const overlay = struct {
     pub const cols: i32 = 4;
-    pub const cell_w: i32 = 120;
-    pub const cell_h: i32 = 76;
-    pub const gap: i32 = 10;
-    pub const pad: i32 = 12;
+    // Small on purpose: the card is only there to be hit while a window is being dragged (it was 120x76
+    // cells with 10 and 12 pixels around them, 534x186 in all; now 424x144).
+    pub const cell_w: i32 = 96;
+    pub const cell_h: i32 = 60;
+    pub const gap: i32 = 8;
+    pub const pad: i32 = 8;
     /// The overlay appears when the pointer is this close to the top of the screen.
     pub const reveal: i32 = 48;
     /// The card sits this far below the top edge.
@@ -244,11 +246,12 @@ pub fn overlayHit(box: Rect, x: i32, y: i32) ?Region {
 pub const Target = union(enum) { region: Region, maximize };
 
 /// What dropping the dragged window at (x, y) would do, and whether the overlay shows. `overlay_was` keeps the
-/// card up while the pointer moves down onto it from the top edge.
-pub fn dropTarget(box: Rect, x: i32, y: i32, overlay_was: bool) struct { overlay: bool, target: ?Target } {
+/// card up while the pointer moves down onto it from the top edge. `overlay_enabled` is the "snap-layouts"
+/// setting: without it there is no card, and the top edge maximizes as the other edges snap.
+pub fn dropTarget(box: Rect, x: i32, y: i32, overlay_was: bool, overlay_enabled: bool) struct { overlay: bool, target: ?Target } {
     const card = overlayCard(box);
     const held = Rect{ .x = card.x - 8, .y = box.y, .w = card.w + 16, .h = card.y + card.h + 8 - box.y };
-    const show = y < box.y + overlay.reveal or (overlay_was and inside(held, x, y));
+    const show = overlay_enabled and (y < box.y + overlay.reveal or (overlay_was and inside(held, x, y)));
     if (show) if (overlayHit(box, x, y)) |region| return .{ .overlay = true, .target = .{ .region = region } };
     const edge = edgeZone(box, x, y, 8, 80) orelse return .{ .overlay = show, .target = null };
     return .{ .overlay = show, .target = if (zoneRegion(edge)) |r| .{ .region = r } else .maximize };
@@ -261,13 +264,16 @@ test "overlay hit testing" {
     const z = overlayZone(card, 0, 0);
     try std.testing.expectEqual(Region.left_half, overlayHit(box, z.x + 3, z.y + 3).?);
     const second = overlayZone(card, 0, 1);
-    try std.testing.expectEqual(Region.right_half, dropTarget(box, second.x + 3, second.y + 3, true).target.?.region);
-    try std.testing.expect(dropTarget(box, second.x + 3, second.y + 3, true).overlay);
+    try std.testing.expectEqual(Region.right_half, dropTarget(box, second.x + 3, second.y + 3, true, true).target.?.region);
+    try std.testing.expect(dropTarget(box, second.x + 3, second.y + 3, true, true).overlay);
+    // Switched off: no card at the top, the edge still maximizes.
+    try std.testing.expect(!dropTarget(box, second.x + 3, second.y + 3, true, false).overlay);
+    try std.testing.expect(dropTarget(box, 640, 2, false, false).target.? == .maximize);
     // Far from the top: no overlay, no target.
-    const away = dropTarget(box, 640, 400, false);
+    const away = dropTarget(box, 640, 400, false, true);
     try std.testing.expect(!away.overlay and away.target == null);
     // The very top, off the card: maximize.
-    try std.testing.expect(dropTarget(box, 100, 2, false).target.? == .maximize);
+    try std.testing.expect(dropTarget(box, 100, 2, false, true).target.? == .maximize);
 }
 
 test "edge zones" {

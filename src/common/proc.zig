@@ -83,15 +83,36 @@ pub fn explain(buf: []u8, what: [:0]const u8) [:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}: {s}", .{ what, lastError() }, 0) catch what;
 }
 
-/// Keeps the last non-empty line of `text`, without a leading "Error: ".
-fn rememberError(text: []const u8) void {
-    last_error_len = 0;
-    last_error_buf[0] = 0;
+/// "`what`: why" where `why` is what an elevated command said (the `message` of an `elevate` callback, or
+/// the `out` of a failed `runCapture`): its last line, without "Error: ". Just `what` when it said nothing.
+pub fn explainWith(buf: []u8, what: [:0]const u8, why: []const u8) [:0]const u8 {
+    const line = reasonLine(why);
+    if (line.len == 0) return what;
+    return std.fmt.bufPrintSentinel(buf, "{s}: {s}", .{ what, line }, 0) catch what;
+}
+
+/// What an elevated command said, as the detail of an error dialog (built in `buf`); none when it said nothing.
+pub fn reasonDetail(buf: []u8, why: []const u8) ?[:0]const u8 {
+    const line = reasonLine(why);
+    if (line.len == 0) return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}", .{line}, 0) catch null;
+}
+
+/// The last non-empty line of `text`, without a leading "Error: ".
+fn reasonLine(text: []const u8) []const u8 {
     var it = std.mem.splitBackwardsScalar(u8, std.mem.trim(u8, text, " \t\r\n"), '\n');
-    var line = std.mem.trim(u8, it.next() orelse return, " \t\r");
+    var line = std.mem.trim(u8, it.next() orelse return "", " \t\r");
     for ([_][]const u8{ "Error: ", "error: " }) |prefix| {
         if (std.mem.startsWith(u8, line, prefix)) line = line[prefix.len..];
     }
+    return line;
+}
+
+/// Keeps the reason line of `text` for `lastError()`.
+fn rememberError(text: []const u8) void {
+    last_error_len = 0;
+    last_error_buf[0] = 0;
+    const line = reasonLine(text);
     const n = @min(line.len, last_error_buf.len);
     @memcpy(last_error_buf[0..n], line[0..n]);
     last_error_buf[n] = 0;
@@ -296,4 +317,8 @@ test "the reason a command failed is the last line it said, without Error:" {
     try std.testing.expectEqualStrings("", lastError());
     try std.testing.expectEqualStrings("Could not connect", explain(&buf, "Could not connect"));
     try std.testing.expect(lastErrorDetail() == null);
+    try std.testing.expectEqualStrings("Could not read: sudo: a password is required", explainWith(&buf, "Could not read", "x\nError: sudo: a password is required\n"));
+    try std.testing.expectEqualStrings("Could not read", explainWith(&buf, "Could not read", " \n"));
+    try std.testing.expectEqualStrings("sudo: no tty", reasonDetail(&buf, "Error: sudo: no tty\n").?);
+    try std.testing.expect(reasonDetail(&buf, "") == null);
 }

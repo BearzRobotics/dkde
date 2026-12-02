@@ -338,7 +338,10 @@ pub const Page = struct {
 
     fn onUfwRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.status.setText(t("Could not read the firewall. Is ufw installed?"));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.status.setText(common.proc.explainWith(&b, t("Could not read the firewall. Is ufw installed?"), out));
+            }
             return;
         }
         const sep = std.mem.indexOf(u8, out, "\n====\n") orelse out.len;
@@ -488,7 +491,10 @@ pub const Page = struct {
 
     fn onNetfilterRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         if (outcome != .ok) {
-            if (outcome == .failed) self.status.setText(t("Could not read the firewall. Is nft (or iptables) installed?"));
+            if (outcome == .failed) {
+                var b: [500]u8 = undefined;
+                self.status.setText(common.proc.explainWith(&b, t("Could not read the firewall. Is nft (or iptables) installed?"), out));
+            }
             return;
         }
         const sep = std.mem.indexOf(u8, out, "\n====\n") orelse out.len;

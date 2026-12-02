@@ -287,12 +287,15 @@ pub const Page = struct {
     }
 
     fn onDone(self: *Page, ok: bool, _: []const u8) void {
-        if (!ok) common.dialogs.showError(self.window, t("The user could not be signed out"), null);
+        if (!ok) common.dialogs.showError(self.window, t("The user could not be signed out"), common.proc.lastErrorDetail());
         self.reload();
     }
 
-    fn onElevated(self: *Page, outcome: common.elevate.Outcome, _: []const u8) void {
-        if (outcome == .failed) common.dialogs.showError(self.window, t("The user could not be signed out"), null);
+    fn onElevated(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (outcome == .failed) {
+            var b: [400]u8 = undefined;
+            common.dialogs.showError(self.window, t("The user could not be signed out"), common.proc.reasonDetail(&b, message));
+        }
         self.reload();
     }
 };

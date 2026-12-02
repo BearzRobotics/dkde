@@ -372,7 +372,7 @@ pub const Page = struct {
     }
 
     fn onServiceChanged(self: *Page, ok: bool, _: []const u8) void {
-        if (!ok) common.dialogs.showError(self.window, t("The service could not be changed"), null);
+        if (!ok) common.dialogs.showError(self.window, t("The service could not be changed"), common.proc.lastErrorDetail());
         self.reload();
     }
 

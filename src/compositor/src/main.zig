@@ -138,6 +138,8 @@ const Server = struct {
     layout_options: layout.Options = .{},
     /// Edge snapping while a window is dragged: on or off (compositor.toml), the zone under the pointer and its preview.
     edge_snap: bool = true,
+    /// The card of layouts shown at the top of the screen during a drag (and snap assist after a drop on it).
+    snap_layouts: bool = true,
     snap_target: ?layout.Target = null,
     /// The overlay zone the drop landed on (layout, zone), for snap assist.
     snap_hit: ?layout.ZoneIndex = null,
@@ -3104,7 +3106,7 @@ fn updateSnapPreview() void {
     const box = outputBoxAtCursor();
     const x: i32 = @intFromFloat(server.cursor.*.x);
     const y: i32 = @intFromFloat(server.cursor.*.y);
-    const drop = layout.dropTarget(box, x, y, server.overlay_on);
+    const drop = layout.dropTarget(box, x, y, server.overlay_on, server.snap_layouts);
     server.overlay_on = drop.overlay;
     server.snap_hit = if (drop.overlay) layout.overlayZoneAt(box, x, y) else null;
     if (drop.overlay) showOverlay(box, layout.overlayZoneAt(box, x, y)) else if (server.overlay_tree) |t| c.wlr_scene_node_set_enabled(&t.node, false);
@@ -4044,7 +4046,8 @@ fn loadConfig() void {
     server.policy = cfg.policy;
     server.layout_options = cfg.options;
     server.edge_snap = cfg.edge_snap;
-    if (!cfg.edge_snap) hideSnapPreview();
+    server.snap_layouts = cfg.snap_layouts;
+    if (!cfg.edge_snap or !cfg.snap_layouts) hideSnapPreview();
     // The policy changed: put windows where it says (or back where they were).
     if (was != cfg.policy) {
         if (cfg.policy == .floating) {

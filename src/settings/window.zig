@@ -1627,6 +1627,11 @@ pub const SettingsWindow = struct {
         _ = gtk.Switch.signals.state_set.connect(edge, *SettingsWindow, &onEdgeSnap, self, .{});
         addRowDesc(page, common.tr("Snap windows dragged to a screen edge"), common.tr("Drop a window on the left or right edge for that half, on a corner for that quarter, on the very top edge to maximize; a tinted outline shows where it will go. Drag to the top of the screen for a card of more layouts (thirds, mixed); Super+Z offers the same ones from the keyboard."), edge.as(gtk.Widget));
 
+        const layouts_switch = gtk.Switch.new();
+        layouts_switch.setActive(@intFromBool(cfg.snap_layouts));
+        _ = gtk.Switch.signals.state_set.connect(layouts_switch, *SettingsWindow, &onSnapLayouts, self, .{});
+        addRowDesc(page, common.tr("Show snap layouts when dragging to the top"), common.tr("The small card of more layouts (thirds, mixed) that appears at the top of the screen while you drag a window, and the list of windows offered for the empty zones after you drop on it. Off: dragging to an edge or corner still snaps. Needs the setting above."), layouts_switch.as(gtk.Widget));
+
         const places = [_]?[*:0]const u8{ "Cascade", "Centre", "Smart (cover the least)", "At the pointer", null };
         const place_drop = gtk.DropDown.newFromStrings(@ptrCast(&places));
         place_drop.setSelected(@intFromEnum(cfg.placement));
@@ -1672,6 +1677,11 @@ pub const SettingsWindow = struct {
 
     fn onEdgeSnap(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
         self.setCompositorValue("windows", "edge-snap", if (state != 0) "edge-snap = true" else "edge-snap = false");
+        return 0;
+    }
+
+    fn onSnapLayouts(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
+        self.setCompositorValue("windows", "snap-layouts", if (state != 0) "snap-layouts = true" else "snap-layouts = false");
         return 0;
     }
 

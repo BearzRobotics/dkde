@@ -899,6 +899,10 @@ pub const Page = struct {
 
     fn onOverrideRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         self.read_pending = false;
+        if (outcome == .failed) {
+            var b: [400]u8 = undefined;
+            return common.dialogs.showError(self.window, t("The service's override could not be read"), common.proc.reasonDetail(&b, out));
+        }
         if (outcome != .ok) return;
         self.editDialog(if (unitedit.hasContent(out)) out else unitedit.template);
     }
@@ -916,12 +920,16 @@ pub const Page = struct {
 
     fn onDinitFileRead(self: *Page, ok: bool, out: []const u8) void {
         self.read_pending = false;
-        if (!ok) return common.dialogs.showError(self.window, t("The service's file could not be read"), null);
+        if (!ok) return common.dialogs.showError(self.window, t("The service's file could not be read"), common.proc.lastErrorDetail());
         self.editDialog(out);
     }
 
     fn onDinitFileReadElevated(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
         self.read_pending = false;
+        if (outcome == .failed) {
+            var b: [400]u8 = undefined;
+            return common.dialogs.showError(self.window, t("The service's file could not be read"), common.proc.reasonDetail(&b, out));
+        }
         if (outcome == .ok) self.editDialog(out);
     }
 
