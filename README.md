@@ -27,6 +27,7 @@ are Wayland only).
 | `dkde-pdf` | PDF viewer: tabs, search, text selection, links, bookmarks, highlights, notes, form filling, stamps and watermarks, and organising pages |
 | `dkde-charmap` | Character map: every assigned Unicode block with names, search, and private-use fonts such as Rosquin Glyphs and RE_iO Script |
 | `dkde-clock` | Stopwatch, timer, alarm |
+| `dkde-store` | Software: find, install and remove apps (skeleton; apk and Flatpak backends to come) |
 | `dkde-calendar` | Calendar with events, notes and liturgical calendars |
 | `dkde-color` | Colour mixer |
 | `dkde-parted` | Partitions: tables, partitions, formatting, mounting |

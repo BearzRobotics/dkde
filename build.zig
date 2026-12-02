@@ -46,6 +46,7 @@ const programs = .{
     .{ "polkit-ui", @import("src/polkit-ui/build.zig") },
     .{ "help", @import("src/help/build.zig") },
     .{ "pdfcheck", @import("src/pdfcheck/build.zig") },
+    .{ "store", @import("src/store/build.zig") },
 };
 
 /// -Dapp names that are packages of their own (see `addSessionPackages`).

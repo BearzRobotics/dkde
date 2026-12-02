@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! What the store knows about an app, where it comes from, and how the list is narrowed.
+//! A backend (apk, Flatpak; see docs/appstore.md) fills a list of `App`; the window only reads it.
+
+const std = @import("std");
+
+pub const Source = enum {
+    apk,
+    flatpak,
+
+    pub fn label(self: Source) []const u8 {
+        return switch (self) {
+            .apk => "System packages (apk)",
+            .flatpak => "Flathub (Flatpak)",
+        };
+    }
+};
+
+pub const Category = enum {
+    all,
+    internet,
+    office,
+    graphics,
+    media,
+    games,
+    development,
+    system,
+    utilities,
+
+    pub fn label(self: Category) []const u8 {
+        return switch (self) {
+            .all => "All apps",
+            .internet => "Internet",
+            .office => "Office",
+            .graphics => "Graphics",
+            .media => "Audio and video",
+            .games => "Games",
+            .development => "Development",
+            .system => "System",
+            .utilities => "Utilities",
+        };
+    }
+};
+
+pub const App = struct {
+    /// apk: the package name; Flatpak: the application ID.
+    id: []const u8,
+    name: []const u8,
+    summary: []const u8,
+    description: []const u8 = "",
+    source: Source,
+    category: Category,
+    version: []const u8 = "",
+    license: []const u8 = "",
+    homepage: []const u8 = "",
+    size_kb: u64 = 0,
+    installed: bool = false,
+    update_available: bool = false,
+};
+
+/// What the list on the left shows.
+pub const View = union(enum) {
+    category: Category,
+    installed,
+    updates,
+};
+
+pub const Filter = struct {
+    view: View = .{ .category = .all },
+    /// Words typed in the search box; every word must appear in the name, summary or ID.
+    query: []const u8 = "",
+};
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    return std.ascii.findIgnoreCase(haystack, needle) != null;
+}
+
+pub fn matches(app: App, f: Filter) bool {
+    switch (f.view) {
+        .category => |c| if (c != .all and app.category != c) return false,
+        .installed => if (!app.installed) return false,
+        .updates => if (!app.update_available) return false,
+    }
+    var words = std.mem.tokenizeAny(u8, f.query, " \t");
+    while (words.next()) |w| {
+        if (!(containsIgnoreCase(app.name, w) or containsIgnoreCase(app.summary, w) or containsIgnoreCase(app.id, w))) return false;
+    }
+    return true;
+}
+
+/// The indices into `apps` that pass `f`, apps by name (case ignored), apk before Flatpak when a name is shared.
+pub fn select(gpa: std.mem.Allocator, apps: []const App, f: Filter) std.mem.Allocator.Error![]usize {
+    var out: std.ArrayList(usize) = .empty;
+    errdefer out.deinit(gpa);
+    for (apps, 0..) |a, i| if (matches(a, f)) try out.append(gpa, i);
+    std.mem.sort(usize, out.items, apps, lessThan);
+    return out.toOwnedSlice(gpa);
+}
+
+fn lessThan(apps: []const App, a: usize, b: usize) bool {
+    const x = apps[a];
+    const y = apps[b];
+    var i: usize = 0;
+    while (i < x.name.len and i < y.name.len) : (i += 1) {
+        const cx = std.ascii.toLower(x.name[i]);
+        const cy = std.ascii.toLower(y.name[i]);
+        if (cx != cy) return cx < cy;
+    }
+    if (x.name.len != y.name.len) return x.name.len < y.name.len;
+    return @intFromEnum(x.source) < @intFromEnum(y.source);
+}
+
+/// The same app offered by another source ("Also on Flathub"), if any: same name, case ignored.
+pub fn alsoOn(apps: []const App, index: usize) ?usize {
+    const a = apps[index];
+    for (apps, 0..) |b, i| {
+        if (i != index and b.source != a.source and std.ascii.eqlIgnoreCase(a.name, b.name)) return i;
+    }
+    return null;
+}
+
+/// How many apps `view` holds (the sidebar's counts).
+pub fn count(apps: []const App, view: View) usize {
+    var n: usize = 0;
+    for (apps) |a| if (matches(a, .{ .view = view })) {
+        n += 1;
+    };
+    return n;
+}
+
+/// Sample apps for the skeleton and the tests; the real backends replace this.
+pub const sample = [_]App{
+    .{ .id = "pinta", .name = "Pinta", .summary = "Simple image editor", .source = .apk, .category = .graphics, .version = "3.0", .license = "MIT", .size_kb = 18000 },
+    .{ .id = "com.github.PintaProject.Pinta", .name = "Pinta", .summary = "Simple image editor", .source = .flatpak, .category = .graphics, .version = "3.0", .size_kb = 55000, .installed = true },
+    .{ .id = "firefox", .name = "Firefox", .summary = "Web browser", .source = .apk, .category = .internet, .version = "150.0", .license = "MPL-2.0", .size_kb = 260000, .installed = true, .update_available = true },
+    .{ .id = "libreoffice", .name = "LibreOffice", .summary = "Office suite", .source = .apk, .category = .office, .version = "26.2", .license = "MPL-2.0", .size_kb = 900000 },
+    .{ .id = "com.valvesoftware.Steam", .name = "Steam", .summary = "Game store and launcher", .source = .flatpak, .category = .games, .installed = true },
+    .{ .id = "mpv", .name = "mpv", .summary = "Video player", .source = .apk, .category = .media, .version = "0.40", .license = "GPL-2.0-or-later", .size_kb = 4000 },
+};
+
+test "a category narrows the list" {
+    const got = try select(std.testing.allocator, &sample, .{ .view = .{ .category = .graphics } });
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    // apk first when the name is shared.
+    try std.testing.expectEqual(Source.apk, sample[got[0]].source);
+}
+
+test "search needs every word, in any of name, summary or id, ignoring case" {
+    const a = std.testing.allocator;
+    const one = try select(a, &sample, .{ .query = "VIDEO player" });
+    defer a.free(one);
+    try std.testing.expectEqual(@as(usize, 1), one.len);
+    try std.testing.expectEqualStrings("mpv", sample[one[0]].id);
+    const by_id = try select(a, &sample, .{ .query = "valvesoftware" });
+    defer a.free(by_id);
+    try std.testing.expectEqual(@as(usize, 1), by_id.len);
+    const none = try select(a, &sample, .{ .query = "video zzz" });
+    defer a.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "installed and updates views" {
+    try std.testing.expectEqual(@as(usize, 3), count(&sample, .installed));
+    try std.testing.expectEqual(@as(usize, 1), count(&sample, .updates));
+}
+
+test "the same app from the other source" {
+    try std.testing.expectEqual(@as(?usize, 1), alsoOn(&sample, 0));
+    try std.testing.expectEqual(@as(?usize, 0), alsoOn(&sample, 1));
+    try std.testing.expectEqual(@as(?usize, null), alsoOn(&sample, 2));
+}
+
+test "sorted by name, ignoring case" {
+    const got = try select(std.testing.allocator, &sample, .{});
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualStrings("Firefox", sample[got[0]].name);
+    try std.testing.expectEqualStrings("mpv", sample[got[2]].name);
+}

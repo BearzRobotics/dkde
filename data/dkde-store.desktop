@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Software
+Comment=Find, install and remove apps
+Exec=dkde-store
+Icon=system-software-install
+Terminal=false
+Categories=System;PackageManager;
+Keywords=apps;store;install;flatpak;apk;

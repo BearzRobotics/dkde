@@ -16,7 +16,7 @@ mkdir -m 700 "$work/home" "$work/run"
 
 # Every program the build installs; dkde-xcomp is a build of its own, checked
 # when it is there.
-for app in panel term files settings calc edit view tasks snip snap setup greeter pointer charmap clock calendar color idle pdf parted hex notify polkit polkit-ui help pdfcheck compositor wm; do
+for app in panel term files settings calc edit view tasks snip snap setup greeter pointer charmap clock calendar color idle pdf parted hex notify polkit polkit-ui help pdfcheck store compositor wm; do
     [ -x "$bindir/dkde-$app" ] || { echo "FAIL dkde-$app: not in $bindir" >&2; status=1; }
 done
 
