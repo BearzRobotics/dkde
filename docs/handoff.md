@@ -81,9 +81,7 @@ gathered from code comments) and `CONTRIBUTING.md` first.
    drive and password prompt, mount-and-chown for non-ext filesystems. Windows calendar is
    built, not run.
 6. **Fixed only in part**: see "Fixed only in part" in the rc's changelog entry.
-7. **Rediwm notes** (`docs/rediwm-notes.md`) are uncommitted on purpose. Items 1–3, the rules
-   file and the JSON socket were approved and are done; implement nothing more from that
-   repository without the owner's say.
+7. **Rediwm**: items 1–3, the rules file and the JSON socket were approved and are done; implement nothing more from that repository without the owner's say. The write-up was deleted at the owner's request.
 
 ## Rules from the owner (do not break)
 
