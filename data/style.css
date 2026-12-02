@@ -10,7 +10,6 @@
 @define-color dkde_caution #ff7800;
 @define-color dkde_danger #e01b24;
 @define-color dkde_osd #1e1e1e;
-@define-color dkde_close #c42b1c;
 
 window.dkde {
   background-color: @dkde_bg;
@@ -204,11 +203,6 @@ window.dkde headerbar windowcontrols button:hover {
 
 window.dkde headerbar windowcontrols button:active {
   background-color: alpha(@dkde_fg, 0.18);
-}
-
-window.dkde headerbar windowcontrols button.close:hover {
-  background-color: @dkde_close;
-  color: white;
 }
 
 window.dkde headerbar button {

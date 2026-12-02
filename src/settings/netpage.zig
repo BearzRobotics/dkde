@@ -149,14 +149,14 @@ pub const NmPage = struct {
     /// missing password), or because the network is not there: a password would not help either way.
     fn isPlainFailure(why: []const u8) bool {
         for ([_][]const u8{ "privileges", "not authorized", "not authorised", "permission denied", "policy prevents", "no network with ssid", "not found", "does not exist" }) |needle| {
-            if (std.ascii.indexOfIgnoreCase(why, needle) != null) return true;
+            if (std.ascii.findIgnoreCase(why, needle) != null) return true;
         }
         return false;
     }
 
     fn isPermission(why: []const u8) bool {
         for ([_][]const u8{ "privileges", "not authorized", "not authorised", "permission denied", "policy prevents" }) |needle| {
-            if (std.ascii.indexOfIgnoreCase(why, needle) != null) return true;
+            if (std.ascii.findIgnoreCase(why, needle) != null) return true;
         }
         return false;
     }

@@ -408,7 +408,7 @@ pub const Page = struct {
             // "Not running" is only one reason a read fails; when the tool says another (it was not
             // allowed, say), show that instead of claiming the daemon is down.
             const why = common.proc.lastError();
-            if (why.len > 0 and std.ascii.indexOfIgnoreCase(why, "not running") == null) {
+            if (why.len > 0 and std.ascii.findIgnoreCase(why, "not running") == null) {
                 var buf: [500]u8 = undefined;
                 self.status.setText(common.proc.explain(&buf, t("Could not read the firewall")));
             } else self.status.setText(t("firewalld is not running, so nothing is being filtered by it. Turn it on to read and change its rules."));

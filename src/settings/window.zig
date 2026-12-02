@@ -1931,7 +1931,7 @@ pub const SettingsWindow = struct {
         addRowDesc(page, common.tr("Show desktop icons"), "Needs the panel to be restarted to take effect", self.toggle(&self.panel, "desktop", "icons", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Align desktop icons to grid"), "Off lets icons rest anywhere you drop them", self.toggle(&self.panel, "desktop", "snap-to-grid", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Combine windows of the same app"), "Group an app's windows into one button", self.toggle(&self.panel, "panel", "group-windows", true).as(gtk.Widget));
-        addRowDesc(page, common.tr("Show window titles (off for icons only)"), "Turn off for a compact, icons-only taskbar", self.toggle(&self.panel, "panel", "show-labels", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show window titles (off for icons only)"), "Turn off for a compact, icons-only taskbar", self.toggle(&self.panel, "panel", "show-labels", false).as(gtk.Widget));
         return page;
     }
 

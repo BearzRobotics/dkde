@@ -205,7 +205,7 @@ const App = struct {
             .pinned = @ptrCast(pinned),
             .group = self.config.getBool("panel", "group-windows", true),
             // A side panel is too narrow for titles.
-            .labels = self.config.getBool("panel", "show-labels", true) and !self.panelPosition().isVertical(),
+            .labels = self.config.getBool("panel", "show-labels", false) and !self.panelPosition().isVertical(),
         };
         for (self.bars.items) |bar| bar.taskbar.sync(self.desktop.windows(), opts);
     }
