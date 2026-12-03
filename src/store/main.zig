@@ -13,14 +13,16 @@
 const std = @import("std");
 const cli = @import("cli");
 const common = @import("common");
+const gdk = @import("gdk4");
 const glib = @import("glib2");
 const gtk = @import("gtk4");
 
 const backend = @import("backend.zig");
 const apk = @import("apk.zig");
+const flatpak = @import("flatpak.zig");
 
 /// Every source this program knows. A provider whose tool is missing is skipped at run time.
-const providers = [_]*const backend.Provider{&apk.provider};
+const providers = [_]*const backend.Provider{ &apk.provider, &flatpak.provider };
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
@@ -36,6 +38,10 @@ const Store = struct {
     busy: bool = false,
     /// The window is gone; a command that was still running only frees what is left.
     closed: bool = false,
+    /// A change that runs without root, waiting for its answer.
+    plain: ?*Changing = null,
+    /// Update all: the next provider to look at (providers.len: not running).
+    upgrade_from: usize = providers.len,
     selected: ?usize = null,
     everything: *gtk.CheckButton,
     sidebar: *gtk.ListBox,
@@ -147,6 +153,10 @@ const Store = struct {
     fn freeStore(data: *anyopaque) void {
         const self: *Store = @ptrCast(@alignCast(data));
         if (self.job) |j| j.deinit(self.allocator);
+        if (self.plain) |c| {
+            self.allocator.free(c.name);
+            self.allocator.destroy(c);
+        }
         self.builder.deinit();
         self.allocator.free(self.shown);
         self.allocator.destroy(self);
@@ -293,16 +303,35 @@ const Store = struct {
         self.refill();
     }
 
+    /// An image for `icon` (a theme icon name), or a generic one when the theme has none by that name.
+    fn iconFor(icon: []const u8, size: c_int) *gtk.Image {
+        var buf: [200]u8 = undefined;
+        const fallback: [:0]const u8 = "application-x-executable";
+        var name: [:0]const u8 = fallback;
+        if (icon.len > 0) if (std.fmt.bufPrintSentinel(&buf, "{s}", .{icon}, 0)) |z| {
+            if (gdk.Display.getDefault()) |d| {
+                if (gtk.IconTheme.getForDisplay(d).hasIcon(z.ptr) != 0) name = z;
+            }
+        } else |_| {};
+        const image = gtk.Image.newFromIconName(name.ptr);
+        image.setPixelSize(size);
+        return image;
+    }
+
     fn refill(self: *Store) void {
         while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
         self.allocator.free(self.shown);
         self.shown = backend.select(self.allocator, self.apps, self.filter) catch &.{};
         for (self.shown) |i| {
             const a = self.apps[i];
+            const outer = gtk.Box.new(.horizontal, 10);
+            outer.as(gtk.Widget).setMarginTop(6);
+            outer.as(gtk.Widget).setMarginBottom(6);
+            outer.as(gtk.Widget).setMarginStart(10);
+            outer.append(iconFor(a.icon, 32).as(gtk.Widget));
             const row = gtk.Box.new(.vertical, 2);
-            row.as(gtk.Widget).setMarginTop(6);
-            row.as(gtk.Widget).setMarginBottom(6);
-            row.as(gtk.Widget).setMarginStart(10);
+            row.as(gtk.Widget).setHexpand(1);
+            outer.append(row.as(gtk.Widget));
             var nb: [160]u8 = undefined;
             const title = std.fmt.bufPrintSentinel(&nb, "{s}{s}", .{ a.name, if (a.installed) "   (installed)" else "" }, 0) catch continue;
             const name = gtk.Label.new(title);
@@ -316,7 +345,7 @@ const Store = struct {
             summary.as(gtk.Widget).addCssClass("dim-label");
             row.append(name.as(gtk.Widget));
             row.append(summary.as(gtk.Widget));
-            self.list.append(row.as(gtk.Widget));
+            self.list.append(outer.as(gtk.Widget));
         }
         var buf: [512]u8 = undefined;
         const text = if (self.job != null)
@@ -346,6 +375,18 @@ const Store = struct {
         const hint = gtk.Label.new(common.tr("Choose an app to see its details."));
         hint.as(gtk.Widget).addCssClass("dim-label");
         hint.as(gtk.Widget).setVexpand(1);
+        const updates = backend.count(self.apps, .updates);
+        if (self.filter.view == .updates and updates > 0) {
+            var b: [96]u8 = undefined;
+            const text = std.fmt.bufPrintSentinel(&b, "{s} ({d})", .{ common.tr("Update all"), updates }, 0) catch common.tr("Update all");
+            const button = gtk.Button.newWithLabel(text);
+            button.as(gtk.Widget).setHalign(.start);
+            button.as(gtk.Widget).setMarginTop(12);
+            button.as(gtk.Widget).setMarginStart(12);
+            button.as(gtk.Widget).setSensitive(@intFromBool(!self.busy));
+            _ = gtk.Button.signals.clicked.connect(button, *Store, &onUpdateAll, self, .{});
+            self.detail.append(button.as(gtk.Widget));
+        }
         self.detail.append(hint.as(gtk.Widget));
     }
 
@@ -363,6 +404,9 @@ const Store = struct {
         self.clearDetail();
         const a = self.apps[index];
         var buf: [512]u8 = undefined;
+        const big = iconFor(a.icon, 64);
+        big.as(gtk.Widget).setHalign(.start);
+        self.detail.append(big.as(gtk.Widget));
         const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{a.name}, 0) catch return;
         _ = self.addLine(title, "title-1");
         const summary = std.fmt.bufPrintSentinel(&buf, "{s}", .{a.summary}, 0) catch return;
@@ -398,35 +442,80 @@ const Store = struct {
         return null;
     }
 
-    /// What a change is for, kept until its command answers.
-    const Changing = struct { store: *Store, action: backend.Action, name: [:0]u8 };
+    /// What is running now (one change at a time), for the message when it ends.
+    const Changing = struct { store: *Store, action: backend.Action, name: [:0]u8, source: backend.Source };
 
     fn onAction(_: *gtk.Button, self: *Store) callconv(.c) void {
         const index = self.selected orelse return;
         if (self.busy or index >= self.apps.len) return;
         const app = self.apps[index];
-        const p = providerOf(app.source) orelse return;
+        self.startChange(app.source, if (app.installed) .remove else .install, app.id, app.name);
+        self.showApp(index);
+    }
+
+    fn onUpdateAll(_: *gtk.Button, self: *Store) callconv(.c) void {
+        if (self.busy) return;
+        self.upgrade_from = 0;
+        self.nextUpgrade();
+    }
+
+    /// Update all: each source that has something to update, one after another (a failure or a cancel stops).
+    fn nextUpgrade(self: *Store) void {
+        while (self.upgrade_from < providers.len) {
+            const p = providers[self.upgrade_from];
+            self.upgrade_from += 1;
+            for (self.apps) |a| if (a.source == p.source and a.update_available) {
+                return self.startChange(p.source, .upgrade_all, "", common.tr("all updates"));
+            };
+        }
+        self.upgrade_from = providers.len;
+    }
+
+    fn startChange(self: *Store, source: backend.Source, action: backend.Action, id: []const u8, name: []const u8) void {
+        const p = providerOf(source) orelse return;
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const action: backend.Action = if (app.installed) .remove else .install;
-        const change = p.change(a, repositoriesFor(a, p.name), action, app.id) catch return;
+        const change = p.change(a, repositoriesFor(a, p.name), action, id) catch return;
         const changing = self.allocator.create(Changing) catch return;
-        changing.* = .{ .store = self, .action = action, .name = self.allocator.dupeSentinel(u8, app.name, 0) catch {
+        changing.* = .{ .store = self, .action = action, .source = source, .name = self.allocator.dupeSentinel(u8, name, 0) catch {
             self.allocator.destroy(changing);
             return;
         } };
         self.busy = true;
         var buf: [300]u8 = undefined;
-        const doing = std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ if (action == .install) common.tr("Installing") else common.tr("Removing"), app.name }, 0) catch "";
-        self.status.setText(doing);
-        self.showApp(index);
-        var reason_buf: [300]u8 = undefined;
-        const reason = std.fmt.bufPrint(&reason_buf, "{s} {s}", .{ if (action == .install) "Install" else "Remove", app.name }) catch "Change software";
-        common.elevate.run(self.window.as(gtk.Window), reason, change.argv, "", Changing, onChanged, changing);
+        const verb = switch (action) {
+            .install => common.tr("Installing"),
+            .remove => common.tr("Removing"),
+            .upgrade_all => common.tr("Updating"),
+        };
+        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ verb, name }, 0) catch "");
+        if (change.needs_root) {
+            var reason_buf: [300]u8 = undefined;
+            const reason = std.fmt.bufPrint(&reason_buf, "{s} {s}", .{ switch (action) {
+                .install => "Install",
+                .remove => "Remove",
+                .upgrade_all => "Update",
+            }, name }) catch "Change software";
+            common.elevate.run(self.window.as(gtk.Window), reason, change.argv, "", Changing, onChanged, changing);
+        } else {
+            // No root: the tool asks for what it needs itself (flatpak, through polkit).
+            self.plain = changing;
+            common.proc.run(Store, self.guard, change.argv, onPlainDone);
+        }
+    }
+
+    fn onPlainDone(self: *Store, ok: bool, _: []const u8) void {
+        const changing = self.plain orelse return;
+        self.plain = null;
+        finishChange(changing, if (ok) .ok else .failed, common.proc.lastError());
     }
 
     fn onChanged(changing: *Changing, outcome: common.elevate.Outcome, message: []const u8) void {
+        finishChange(changing, outcome, message);
+    }
+
+    fn finishChange(changing: *Changing, outcome: common.elevate.Outcome, message: []const u8) void {
         const self = changing.store;
         const name = changing.name;
         const action = changing.action;
@@ -437,14 +526,23 @@ const Store = struct {
         if (self.closed) return;
         self.busy = false;
         switch (outcome) {
-            .cancelled => {},
+            .cancelled => self.upgrade_from = providers.len,
             .failed => {
+                self.upgrade_from = providers.len;
                 var buf: [600]u8 = undefined;
-                const what = std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (action == .install) common.tr("Could not install") else common.tr("Could not remove"), name }, 0) catch common.tr("The change failed");
+                const what = std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ switch (action) {
+                    .install => common.tr("Could not install"),
+                    .remove => common.tr("Could not remove"),
+                    .upgrade_all => common.tr("Could not update"),
+                }, name }, 0) catch common.tr("The change failed");
                 var detail_buf: [600]u8 = undefined;
                 common.dialogs.showError(self.window.as(gtk.Window), what, common.proc.reasonDetail(&detail_buf, message));
             },
             .ok => {},
+        }
+        if (outcome == .ok and action == .upgrade_all and self.upgrade_from < providers.len) {
+            self.nextUpgrade();
+            if (self.busy) return;
         }
         // What the system now has: read the lists again (also after a failure or a cancel, which changes nothing).
         self.startLoad();
@@ -460,4 +558,5 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("backend.zig");
     _ = @import("apk.zig");
+    _ = @import("flatpak.zig");
 }

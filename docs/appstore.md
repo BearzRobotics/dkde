@@ -50,13 +50,15 @@ it to `providers` in `src/store/main.zig`; the window does not change. Settings 
   separate root helper: apk checks its own arguments, and the package names come from the repository's list.
   The repositories of store.toml are passed on the command line, so an install uses the same ones the list did.
 
-### Flatpak (next)
+### Flatpak
 
-- Prefer libflatpak through C bindings (`flatpak-devel` is packaged) over parsing `flatpak` output: it gives
-  AppStream data (screenshots, descriptions, icons) from Flathub's appstream and progress callbacks.
-  Fallback if bindings are a problem: `flatpak remote-ls`, `flatpak info`, `flatpak install -y --noninteractive`.
-- A per-user install needs no root (`Change.needs_root = false`); a system one goes through polkit (flatpak's own).
-- Remotes: Flathub is configured on FenrirOS (`/etc/flatpak/remotes.d/flathub.flatpakrepo`).
+- Reads `flatpak remote-ls --app --columns=application,name,description,version,installed-size REMOTE`
+  (3,558 apps from Flathub in 1.5 s), `flatpak list --app` and `flatpak remote-ls --updates`; tab-separated,
+  no libflatpak. Remote: `[flatpak] repositories = ["flathub"]` (default flathub). Without the AppStream data
+  cached the description column is empty; the category is a guess from name and summary. Screenshots and
+  long descriptions (Flathub's appstream.xml.gz is 11 MB) are not used yet.
+- Install, remove and update run without sudo: flatpak asks polkit itself, dkde's polkit agent answers.
+- The icon is the application ID, which the theme has once the app is installed.
 
 ## Errors
 
@@ -74,9 +76,10 @@ offers "Choose a repository…" (a folder or a mounted disc), rather than showin
 1. Done: the window, categories, search, the provider interface.
 2. Done: the apk provider (read, install, remove, upgrade command), the catalog, repositories in store.toml.
    Checked with a fake `apk` replaying the real index; **not yet with a real install or removal.**
-3. Next: progress while a command runs (elevate gives the answer at the end only), "Update all", icons
-   (catalog `icon`, else the installed entry's), screenshots.
-4. Flatpak provider (libflatpak), "Also on Flathub".
+3. Done: Update all (Updates view; one command per source, stops at a failure), icons (catalog `icon` or
+   the app ID, a generic one when the theme has none).
+4. Done: Flatpak provider (CLI). Checked with fakes only; not with a real install.
+   Next: progress while a command runs, Flathub appstream (descriptions, screenshots), "Also on Flathub" view.
 5. Packaging: desktop entry, icon, man page (`docs/manpages/dkde-store.1.md`), CLI contract test, Start menu
    entry, `desktop-dkde` dependency; dkbuild recipe and catalog generation (dkbuild session).
 
