@@ -2,7 +2,16 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc2 (2026-12-02)
+
+**Release candidate 2, for testing on real hardware.** Since rc1: the fixes found on the first real test machine (Wi-Fi, polkit prompts, Services on dinit, errors that say why, games, an unplug crash), a smaller snap overlay with an off switch, an icons-only taskbar by default, and a first version of the Software app. The 12 findings that wait for the new pdf-zig are still open.
+
+**Worth trying**
+- Settings > Network: join a Wi-Fi network (with and without a password); a failure now says why.
+- Task Manager > Services on FenrirOS; any action that needs a password (a polkit dialog should appear).
+- Drag a window to the top of the screen: the layout card is smaller; Settings > Windows turns it off.
+- A game that grabs the mouse (Proton/SDL), and unplugging a screen with windows open: the compositor must stay up.
+- Software (Start menu): shows a sample list only; Install and Remove do nothing yet.
 
 **Found on the real test machine (2026-12-02), for the first full release**
 - **Settings could not join a Wi-Fi network, and said nothing.** Two causes. (1) NetworkManager answered "Insufficient privileges" because the polkit rule it shipped trusts only a `network` group that does not exist; the dkbuild package (networkmanager r8) now also trusts an administrator (`wheel`) in an active local session. (2) The Network page wrote every message into the label the device list rewrites on each refresh, and the command's error output was thrown away. There is now a separate message line under the device list that shows what `nmcli` said, and the password form is not offered when the failure was a permission or a network that is gone. The password is sent with its newline, which `nmcli --ask` needs.

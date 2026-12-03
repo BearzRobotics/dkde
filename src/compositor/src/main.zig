@@ -3211,8 +3211,8 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
 
 var relative_pointer: ?*c.wlr_relative_pointer_manager_v1 = null;
 var pointer_constraints: ?*c.wlr_pointer_constraints_v1 = null;
-var new_constraint_listener: c.wl_listener = undefined;
-var activation_listener: c.wl_listener = undefined;
+var new_constraint_listener: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var activation_listener: c.wl_listener = std.mem.zeroes(c.wl_listener);
 /// The constraint in force: its surface has the pointer.
 var constraint_active: ?*c.wlr_pointer_constraint_v1 = null;
 /// Where the surface under the pointer has its origin in layout coordinates (cursor minus the surface position).
@@ -4375,7 +4375,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc1";
+const version = "0.3.9-rc2";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
@@ -4548,6 +4548,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         c.wlr_xwayland_destroy(xw);
     }
     // Detach the listeners first: wlroots asserts that none are left when it frees an object.
+    // wlroots asserts at display destruction that nobody listens on these any more.
+    unlisten(&new_constraint_listener);
+    unlisten(&activation_listener);
     unlisten(&server.new_output);
     unlisten(&server.session_destroy);
     unlisten(&server.layout_change);
