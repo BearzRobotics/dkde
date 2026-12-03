@@ -16,36 +16,46 @@ One GTK4 program, `dkde-store`, in the same style as dkde-settings and dkde-task
 - When one app exists in both sources, apk is preselected and the other is offered ("Also on Flathub").
 - Updates: apk upgrades and Flatpak updates listed together; "Update all".
 
-## Backends
+## Providers (backends)
 
-A backend is a Zig interface: `search`, `list(category)`, `details(id)`, `installed`, `updates`,
-`install(id)`, `remove(id)`, each reporting progress and an error text (see below).
+A source of apps is a `Provider` (src/store/backend.zig): data and functions, no windows.
+It says which commands read its package list and how to read what they print (`steps`), what to do once
+they have all run (`finish`), and which command installs, removes or upgrades (`change`, with whether it
+needs root). The store runs the commands, so it can keep the window alive, ask for the password
+(`common.elevate`, the same dialog and the same "why it failed" messages as the other dkde tools) and show
+the reason. A provider whose tool is not installed is skipped at run time, so apk and Flatpak are both
+optional. **A port to another system** (apt, pacman, dnf) writes one file like `src/store/apk.zig` and adds
+it to `providers` in `src/store/main.zig`; the window does not change. Settings per provider go in
+`~/.config/dkde/store.toml`, in a group named after the provider (`[apk] repositories = [...]`).
 
 ### apk (default)
 
-- Reading: `apk query --format json --fields name,version,description,url,license,installed-size,tags <spec>`
-  (apk-tools 3.0.11). Verified on the test machine for the installed database; **to verify**: the same for
-  available packages (`--available`, or after `apk update`) with the repo disc mounted, and the time for the
-  whole index (the installed query for everything is about 110 KB of JSON).
-- Names, icons and categories: apk has no AppStream data. Sources, in order: the package's own
-  `/usr/share/metainfo/*.metainfo.xml` and `.desktop` (for installed ones, through `appstreamcli`), and a
-  **catalog generated at build time**: dkbuild runs `appstreamcli` over each package's files and ships
-  `fenriros-catalog` (an AppStream collection XML for the repo, in `/usr/share/swcatalog/xml/`).
-  This needs a request to the dkbuild session; until it exists, not-yet-installed apps are listed
-  with name, summary and a generic icon.
-- Which packages are apps: those that ship a `.desktop` file with `Type=Application` and no `NoDisplay`.
-  The catalog carries that; libraries and tools stay out of the store (a "Show everything" switch lists all).
-- Writing: `apk add` / `apk del` / `apk upgrade` as root. Not through sudo: a small root helper,
-  `dkde-store-helper`, run by polkit (`pkexec`), action `org.dkde.store.apk` (auth_admin_keep), taking only
-  verbs `add|del|upgrade|update` and package names matched against `^[a-z0-9][a-z0-9._+-]*$`. No shell,
-  no free arguments. This is the same pattern as dkde-polkit's other helpers.
+- Reads need no root. Everything the repositories offer comes from one call,
+  `apk --no-cache [--repository URL]... --available query --format json --fields name,version,description,url,license,installed-size,provides,depends '*'`
+  (apk-tools 3.0.11; about 0.2 s and 740 KB for 3,260 packages from the local repository). Installed: `apk query --format json --fields name,version '*'`.
+  Upgradable: `apk list --upgradable`.
+- Repositories: `[apk] repositories = ["http://host:8080/x86_64/Packages.adb"]`. Empty: the system's own
+  (`/etc/apk/repositories`). Nothing is built into an image; see "Repository" below.
+- Which packages are apps: apk's index has no file lists (verified: `contents` is empty for available
+  packages), so metadata alone cannot tell. The repository publishes a **catalog**,
+  `dkde-catalog.json`, beside `Packages.adb` (the store fetches it with curl for an http(s) repository, or
+  reads the file): a JSON array of `{"package", "name", "summary", "categories": [...], "icon"}`, one entry
+  per package that ships a desktop entry (categories are the entry's freedesktop.org categories). With it the list is
+  exactly the apps, with proper names, summaries and categories. Without it `looksLikeApp` guesses (a
+  command provided and a GTK, Qt, SDL, X11 or Wayland library needed) and the list is noisy (dbus, ffmpeg
+  and gcr appear); "Show everything" lists the rest either way.
+  **Request for the repository builder (dkbuild):** generate this file from the desktop entries in the built packages
+  and publish it next to `Packages.adb` in every repository (and the repository ISO).
+- Writing: `apk add|del|upgrade` run through `common.elevate` (sudo with the dkde password dialog). No
+  separate root helper: apk checks its own arguments, and the package names come from the repository's list.
+  The repositories of store.toml are passed on the command line, so an install uses the same ones the list did.
 
-### Flatpak
+### Flatpak (next)
 
 - Prefer libflatpak through C bindings (`flatpak-devel` is packaged) over parsing `flatpak` output: it gives
   AppStream data (screenshots, descriptions, icons) from Flathub's appstream and progress callbacks.
   Fallback if bindings are a problem: `flatpak remote-ls`, `flatpak info`, `flatpak install -y --noninteractive`.
-- System installs go through polkit (flatpak's own `org.freedesktop.Flatpak.app-install`); no helper needed.
+- A per-user install needs no root (`Change.needs_root = false`); a system one goes through polkit (flatpak's own).
 - Remotes: Flathub is configured on FenrirOS (`/etc/flatpak/remotes.d/flathub.flatpakrepo`).
 
 ## Errors
@@ -61,16 +71,17 @@ offers "Choose a repository…" (a folder or a mounted disc), rather than showin
 
 ## Plan, in order
 
-1. `src/store/` skeleton: window, category list, search, backend interface, an in-memory fake backend and
-   tests. (Builds and runs; nothing installed.)
-2. apk backend, read side (installed first, available once the catalog and repo access are checked).
-3. `dkde-store-helper` + polkit policy + install/remove with progress.
-4. Flatpak backend (libflatpak), updates view, "Also on Flathub".
+1. Done: the window, categories, search, the provider interface.
+2. Done: the apk provider (read, install, remove, upgrade command), the catalog, repositories in store.toml.
+   Checked with a fake `apk` replaying the real index; **not yet with a real install or removal.**
+3. Next: progress while a command runs (elevate gives the answer at the end only), "Update all", icons
+   (catalog `icon`, else the installed entry's), screenshots.
+4. Flatpak provider (libflatpak), "Also on Flathub".
 5. Packaging: desktop entry, icon, man page (`docs/manpages/dkde-store.1.md`), CLI contract test, Start menu
    entry, `desktop-dkde` dependency; dkbuild recipe and catalog generation (dkbuild session).
 
 ## Open questions for the owner
 
 - Name in the menu: "Software" or "App Store"?
-- Is the Flathub entry on by default in the store, or only when the remote is present? (Proposed: only when present.)
+- (Decided: only when the remote exists.) Is the Flathub entry on by default in the store, or only when the remote is present? (Proposed: only when present.)
 - Should the store hide libraries and tools by default (proposed yes)?

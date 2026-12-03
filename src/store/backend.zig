@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! What the store knows about an app, where it comes from, and how the list is narrowed.
-//! A backend (apk, Flatpak; see docs/appstore.md) fills a list of `App`; the window only reads it.
+//!
+//! A source of apps is a `Provider` (apk, Flatpak; an apt or pacman port writes its own and adds it to
+//! `providers` in main.zig). A provider is plain data and functions, no windows: it says which commands read
+//! its package list and how to read what they print, and which command installs or removes one. The store runs
+//! the commands (so it can keep the window alive, ask for the password and show why a command failed). A
+//! provider whose tool is not on the system is not offered. See docs/appstore.md.
 
 const std = @import("std");
 
@@ -26,8 +31,9 @@ pub const Category = enum {
     development,
     system,
     utilities,
+    other,
 
-    pub fn label(self: Category) []const u8 {
+    pub fn label(self: Category) [:0]const u8 {
         return switch (self) {
             .all => "All apps",
             .internet => "Internet",
@@ -38,6 +44,7 @@ pub const Category = enum {
             .development => "Development",
             .system => "System",
             .utilities => "Utilities",
+            .other => "Other",
         };
     }
 };
@@ -56,6 +63,12 @@ pub const App = struct {
     size_kb: u64 = 0,
     installed: bool = false,
     update_available: bool = false,
+    /// A program people start, not a library or a tool; false ones show only under "Show everything".
+    is_app: bool = true,
+    /// The source's own list (a catalog) named it: it is then an app whatever its metadata says.
+    in_catalog: bool = false,
+    /// An icon name from the catalog, if it gave one.
+    icon: []const u8 = "",
 };
 
 /// What the list on the left shows.
@@ -69,6 +82,8 @@ pub const Filter = struct {
     view: View = .{ .category = .all },
     /// Words typed in the search box; every word must appear in the name, summary or ID.
     query: []const u8 = "",
+    /// Libraries, tools and the like too, not only apps.
+    everything: bool = false,
 };
 
 fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
@@ -76,6 +91,7 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 }
 
 pub fn matches(app: App, f: Filter) bool {
+    if (!app.is_app and !f.everything) return false;
     switch (f.view) {
         .category => |c| if (c != .all and app.category != c) return false,
         .installed => if (!app.installed) return false,
@@ -128,7 +144,84 @@ pub fn count(apps: []const App, view: View) usize {
     return n;
 }
 
-/// Sample apps for the skeleton and the tests; the real backends replace this.
+// ---- providers ---------------------------------------------------------------------------------------------
+
+pub const Action = enum { install, remove, upgrade_all };
+
+/// A command that changes the system, and whether it needs root (apk does; a per-user Flatpak does not).
+pub const Change = struct {
+    argv: []const []const u8,
+    needs_root: bool,
+};
+
+/// One command that reads part of the package list, and how to read what it printed.
+pub const Step = struct {
+    argv: []const []const u8,
+    /// Reads the command's standard output into `b`. Must not fail the load: it logs and goes on.
+    parse: *const fn (b: *Builder, text: []const u8) void,
+    /// A step that may fail without the list being wrong (a catalog that is not there): its failure is not shown.
+    optional: bool = false,
+};
+
+pub const Provider = struct {
+    source: Source,
+    /// The group in store.toml that holds its settings (`[apk] repositories = [...]`).
+    name: [:0]const u8,
+    /// Whether this system has the tool. Without it the provider is not used at all.
+    available: *const fn () bool,
+    /// The commands that read the packages, in order. Everything allocated goes in `arena`, which the store
+    /// frees when the load ends. `repositories` are the ones the user set in store.toml (may be empty).
+    steps: *const fn (arena: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocator.Error![]const Step,
+    /// Called once after the last step: reconcile what the steps found.
+    finish: *const fn (b: *Builder) void,
+    /// The command that installs, removes or upgrades. `id` is an `App.id` (unused by `upgrade_all`).
+    change: *const fn (arena: std.mem.Allocator, repositories: []const []const u8, action: Action, id: []const u8) std.mem.Allocator.Error!Change,
+};
+
+/// The list a load builds. Its strings live in its arena; it is freed whole when a newer list replaces it.
+pub const Builder = struct {
+    arena: std.heap.ArenaAllocator,
+    apps: std.ArrayList(App) = .empty,
+    by_id: std.StringHashMapUnmanaged(usize) = .empty,
+    /// A source's catalog was read: it decides what is an app.
+    have_catalog: bool = false,
+
+    pub fn init(gpa: std.mem.Allocator) Builder {
+        return .{ .arena = .init(gpa) };
+    }
+
+    pub fn deinit(self: *Builder) void {
+        self.arena.deinit();
+    }
+
+    pub fn allocator(self: *Builder) std.mem.Allocator {
+        return self.arena.allocator();
+    }
+
+    pub fn dupe(self: *Builder, text: []const u8) []const u8 {
+        return self.allocator().dupe(u8, text) catch "";
+    }
+
+    /// Adds `app` (strings must already be in the arena); a second one with the same ID and source is ignored.
+    pub fn add(self: *Builder, app: App) void {
+        const a = self.allocator();
+        var key_buf: [512]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buf, "{d}:{s}", .{ @intFromEnum(app.source), app.id }) catch return;
+        if (self.by_id.contains(key)) return;
+        const owned = a.dupe(u8, key) catch return;
+        self.apps.append(a, app) catch return;
+        self.by_id.put(a, owned, self.apps.items.len - 1) catch {};
+    }
+
+    pub fn find(self: *Builder, source: Source, id: []const u8) ?*App {
+        var key_buf: [512]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buf, "{d}:{s}", .{ @intFromEnum(source), id }) catch return null;
+        const i = self.by_id.get(key) orelse return null;
+        return &self.apps.items[i];
+    }
+};
+
+/// Sample apps for the tests and for `DKDE_STORE_SAMPLE=1` (a look at the window without any package tool).
 pub const sample = [_]App{
     .{ .id = "pinta", .name = "Pinta", .summary = "Simple image editor", .source = .apk, .category = .graphics, .version = "3.0", .license = "MIT", .size_kb = 18000 },
     .{ .id = "com.github.PintaProject.Pinta", .name = "Pinta", .summary = "Simple image editor", .source = .flatpak, .category = .graphics, .version = "3.0", .size_kb = 55000, .installed = true },

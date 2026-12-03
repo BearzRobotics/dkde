@@ -1,28 +1,51 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! dkde-store, shown as "Software": find, install and remove apps. apk is the default source and
-//! Flatpak the second (docs/appstore.md). This is the skeleton: the window, the categories, search and
-//! the details are real; the list comes from `backend.sample` until the apk and Flatpak backends exist,
-//! so Install and Remove only say so.
+//! dkde-store, shown as "Software": find, install and remove apps. The sources are providers (backend.zig):
+//! apk is the default, Flatpak comes next (docs/appstore.md); a port to another system adds its own to
+//! `providers`. Each provider whose tool is installed is read, one command after another, off the main
+//! thread; Install and Remove run the provider's command as root (the password dialog and the reason a
+//! command failed are the ones the other dkde tools use).
+//!
+//! `~/.config/dkde/store.toml` can name repositories, for a system whose own list is not the one to use:
+//!     [apk]
+//!     repositories = ["http://host:8080/x86_64/Packages.adb"]
+//! `DKDE_STORE_SAMPLE=1` shows a made-up list (to look at the window without any package tool).
 
 const std = @import("std");
 const cli = @import("cli");
 const common = @import("common");
+const glib = @import("glib2");
 const gtk = @import("gtk4");
 
 const backend = @import("backend.zig");
+const apk = @import("apk.zig");
+
+/// Every source this program knows. A provider whose tool is missing is skipped at run time.
+const providers = [_]*const backend.Provider{&apk.provider};
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 const Store = struct {
     allocator: std.mem.Allocator,
     window: *gtk.ApplicationWindow,
-    apps: []const backend.App,
+    /// The list on show; it lives in `builder`.
+    apps: []const backend.App = &.{},
+    builder: backend.Builder,
+    guard: *common.proc.Guard(Store),
+    job: ?*Job = null,
+    /// An install or removal is running (its button is off meanwhile).
+    busy: bool = false,
+    /// The window is gone; a command that was still running only frees what is left.
+    closed: bool = false,
+    selected: ?usize = null,
+    everything: *gtk.CheckButton,
     sidebar: *gtk.ListBox,
     search: *gtk.SearchEntry,
     list: *gtk.ListBox,
     detail: *gtk.Box,
     status: *gtk.Label,
     filter: backend.Filter = .{},
+    /// Shown after the count when the last load had trouble.
+    problem_text: [:0]const u8 = "",
     /// Indices into `apps` for the rows of `list`.
     shown: []usize = &.{},
     /// The sidebar's rows, in order, as views.
@@ -36,13 +59,16 @@ const Store = struct {
         self.* = .{
             .allocator = allocator,
             .window = gtk.ApplicationWindow.new(app),
-            .apps = &backend.sample,
+            .builder = backend.Builder.init(allocator),
+            .guard = undefined,
+            .everything = gtk.CheckButton.newWithLabel(common.tr("Show everything (libraries and tools too)")),
             .sidebar = gtk.ListBox.new(),
             .search = gtk.SearchEntry.new(),
             .list = gtk.ListBox.new(),
             .detail = gtk.Box.new(.vertical, 8),
             .status = gtk.Label.new(""),
         };
+        self.guard = common.proc.Guard(Store).create(self);
         const window = self.window.as(gtk.Window);
         window.setTitle(common.tr("Software"));
         window.setDefaultSize(1000, 640);
@@ -51,10 +77,10 @@ const Store = struct {
         // Sidebar: the categories, then Installed and Updates.
         var n: usize = 0;
         for (std.enums.values(backend.Category)) |c| {
-            self.addView(&n, .{ .category = c }, c.label(), null);
+            self.addView(&n, .{ .category = c }, c.label());
         }
-        self.addView(&n, .installed, "Installed", backend.count(self.apps, .installed));
-        self.addView(&n, .updates, "Updates", backend.count(self.apps, .updates));
+        self.addView(&n, .installed, "Installed");
+        self.addView(&n, .updates, "Updates");
         self.sidebar.as(gtk.Widget).addCssClass("navigation-sidebar");
         _ = gtk.ListBox.signals.row_selected.connect(self.sidebar, *Store, &onView, self, .{});
         const side_scroll = gtk.ScrolledWindow.new();
@@ -96,8 +122,14 @@ const Store = struct {
         outer.setResizeStartChild(0);
         window.setChild(outer.as(gtk.Widget));
 
+        _ = gtk.CheckButton.signals.toggled.connect(self.everything, *Store, &onEverything, self, .{});
+        self.everything.as(gtk.Widget).setMarginStart(10);
+        self.everything.as(gtk.Widget).setMarginBottom(6);
+        middle.append(self.everything.as(gtk.Widget));
+
         self.sidebar.selectRow(self.sidebar.getRowAtIndex(0));
         self.showNothing();
+        self.startLoad();
         return self;
     }
 
@@ -106,17 +138,134 @@ const Store = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Store) callconv(.c) void {
+        self.closed = true;
+        self.guard.kill();
+        // An install may still be running with its callback pointing here: free once none waits.
+        common.elevate.whenIdle(freeStore, self);
+    }
+
+    fn freeStore(data: *anyopaque) void {
+        const self: *Store = @ptrCast(@alignCast(data));
+        if (self.job) |j| j.deinit(self.allocator);
+        self.builder.deinit();
         self.allocator.free(self.shown);
         self.allocator.destroy(self);
     }
 
-    fn addView(self: *Store, n: *usize, view: backend.View, text: []const u8, number: ?usize) void {
-        var buf: [96]u8 = undefined;
-        const text_line = if (number) |k|
-            std.fmt.bufPrintSentinel(&buf, "{s}  ({d})", .{ text, k }, 0) catch return
-        else
-            std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch return;
-        const label = gtk.Label.new(text_line);
+    // ---- loading the list ---------------------------------------------------------------------------
+
+    /// One reading of every provider's packages: the commands run one after another, each parsed into `builder`.
+    const Job = struct {
+        arena: std.heap.ArenaAllocator,
+        builder: backend.Builder,
+        provider: usize = 0,
+        steps: ?[]const backend.Step = null,
+        step: usize = 0,
+        used_a_provider: bool = false,
+        problem: [300]u8 = undefined,
+        problem_len: usize = 0,
+
+        fn deinit(self: *Job, gpa: std.mem.Allocator) void {
+            self.builder.deinit();
+            self.arena.deinit();
+            gpa.destroy(self);
+        }
+
+        fn note(self: *Job, text: []const u8) void {
+            if (self.problem_len > 0) return;
+            const n = @min(text.len, self.problem.len);
+            @memcpy(self.problem[0..n], text[0..n]);
+            self.problem_len = n;
+        }
+    };
+
+    /// The repositories the user named for `provider` in store.toml (none: the system's own).
+    fn repositoriesFor(a: std.mem.Allocator, provider: [:0]const u8) []const []const u8 {
+        var cfg = common.Config.load(a, "store.toml") catch return &.{};
+        defer cfg.deinit();
+        const maybe = cfg.getStringList(a, provider, "repositories") catch return &.{};
+        const list = maybe orelse return &.{};
+        return @ptrCast(list);
+    }
+
+    fn startLoad(self: *Store) void {
+        if (self.job != null) return;
+        if (glib.getenv("DKDE_STORE_SAMPLE") != null) {
+            var sample = backend.Builder.init(self.allocator);
+            for (backend.sample) |a| sample.add(a);
+            self.useList(&sample, "");
+            return;
+        }
+        const job = self.allocator.create(Job) catch return;
+        job.* = .{ .arena = .init(self.allocator), .builder = backend.Builder.init(self.allocator) };
+        self.job = job;
+        self.status.setText(common.tr("Reading the package lists…"));
+        self.nextStep();
+    }
+
+    fn nextStep(self: *Store) void {
+        const job = self.job orelse return;
+        const a = job.arena.allocator();
+        while (job.provider < providers.len) {
+            const p = providers[job.provider];
+            if (job.steps == null) {
+                if (!p.available()) {
+                    job.provider += 1;
+                    continue;
+                }
+                job.used_a_provider = true;
+                job.steps = p.steps(a, repositoriesFor(a, p.name)) catch {
+                    job.provider += 1;
+                    continue;
+                };
+                job.step = 0;
+            }
+            if (job.step < job.steps.?.len) {
+                common.proc.run(Store, self.guard, job.steps.?[job.step].argv, onStep);
+                return;
+            }
+            p.finish(&job.builder);
+            job.provider += 1;
+            job.steps = null;
+        }
+        self.finishLoad();
+    }
+
+    fn onStep(self: *Store, ok: bool, out: []const u8) void {
+        const job = self.job orelse return;
+        const step = job.steps.?[job.step];
+        if (ok) step.parse(&job.builder, out) else if (!step.optional) job.note(common.proc.lastError());
+        job.step += 1;
+        self.nextStep();
+    }
+
+    fn finishLoad(self: *Store) void {
+        const job = self.job orelse return;
+        self.job = null;
+        var text: [:0]const u8 = "";
+        var buf: [400]u8 = undefined;
+        if (!job.used_a_provider) {
+            text = common.tr("No package manager found. Software needs apk (or another source added to it).");
+        } else if (job.problem_len > 0) {
+            text = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Could not read the whole list"), job.problem[0..job.problem_len] }, 0) catch "";
+        }
+        self.useList(&job.builder, text);
+        job.builder = backend.Builder.init(self.allocator); // moved out: nothing left in the job's
+        job.deinit(self.allocator);
+    }
+
+    /// Puts the list `next` in the window (taking what it owns) and shows `problem` after the count.
+    fn useList(self: *Store, next: *backend.Builder, problem: [:0]const u8) void {
+        self.selected = null;
+        self.builder.deinit();
+        self.builder = next.*;
+        self.apps = self.builder.apps.items;
+        self.problem_text = problem;
+        self.refill();
+    }
+
+    fn addView(self: *Store, n: *usize, view: backend.View, text: [:0]const u8) void {
+        const label = gtk.Label.new(text);
         label.setXalign(0);
         label.as(gtk.Widget).setMarginTop(6);
         label.as(gtk.Widget).setMarginBottom(6);
@@ -131,6 +280,11 @@ const Store = struct {
         const i: usize = @intCast(r.getIndex());
         if (i >= views_len) return;
         self.filter.view = self.views[i];
+        self.refill();
+    }
+
+    fn onEverything(button: *gtk.CheckButton, self: *Store) callconv(.c) void {
+        self.filter.everything = button.getActive() != 0;
         self.refill();
     }
 
@@ -164,8 +318,13 @@ const Store = struct {
             row.append(summary.as(gtk.Widget));
             self.list.append(row.as(gtk.Widget));
         }
-        var buf: [96]u8 = undefined;
-        const text = std.fmt.bufPrintSentinel(&buf, "{d} apps", .{self.shown.len}, 0) catch "";
+        var buf: [512]u8 = undefined;
+        const text = if (self.job != null)
+            common.tr("Reading the package lists…")
+        else if (self.problem_text.len > 0)
+            std.fmt.bufPrintSentinel(&buf, "{d} apps. {s}", .{ self.shown.len, self.problem_text }, 0) catch ""
+        else
+            std.fmt.bufPrintSentinel(&buf, "{d} apps", .{self.shown.len}, 0) catch "";
         self.status.setText(text);
         self.showNothing();
     }
@@ -174,6 +333,7 @@ const Store = struct {
         const r = row orelse return self.showNothing();
         const i: usize = @intCast(r.getIndex());
         if (i >= self.shown.len) return;
+        self.selected = self.shown[i];
         self.showApp(self.shown[i]);
     }
 
@@ -228,13 +388,67 @@ const Store = struct {
         const button = gtk.Button.newWithLabel(if (a.installed) common.tr("Remove") else common.tr("Install"));
         button.as(gtk.Widget).setHalign(.start);
         button.as(gtk.Widget).setMarginTop(12);
+        button.as(gtk.Widget).setSensitive(@intFromBool(!self.busy));
         _ = gtk.Button.signals.clicked.connect(button, *Store, &onAction, self, .{});
         self.detail.append(button.as(gtk.Widget));
     }
 
+    fn providerOf(source: backend.Source) ?*const backend.Provider {
+        for (providers) |p| if (p.source == source) return p;
+        return null;
+    }
+
+    /// What a change is for, kept until its command answers.
+    const Changing = struct { store: *Store, action: backend.Action, name: [:0]u8 };
+
     fn onAction(_: *gtk.Button, self: *Store) callconv(.c) void {
-        // Until the backends exist there is nothing to run; say so instead of seeming to work.
-        self.status.setText(common.tr("Installing and removing arrives with the apk and Flatpak backends."));
+        const index = self.selected orelse return;
+        if (self.busy or index >= self.apps.len) return;
+        const app = self.apps[index];
+        const p = providerOf(app.source) orelse return;
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const action: backend.Action = if (app.installed) .remove else .install;
+        const change = p.change(a, repositoriesFor(a, p.name), action, app.id) catch return;
+        const changing = self.allocator.create(Changing) catch return;
+        changing.* = .{ .store = self, .action = action, .name = self.allocator.dupeSentinel(u8, app.name, 0) catch {
+            self.allocator.destroy(changing);
+            return;
+        } };
+        self.busy = true;
+        var buf: [300]u8 = undefined;
+        const doing = std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ if (action == .install) common.tr("Installing") else common.tr("Removing"), app.name }, 0) catch "";
+        self.status.setText(doing);
+        self.showApp(index);
+        var reason_buf: [300]u8 = undefined;
+        const reason = std.fmt.bufPrint(&reason_buf, "{s} {s}", .{ if (action == .install) "Install" else "Remove", app.name }) catch "Change software";
+        common.elevate.run(self.window.as(gtk.Window), reason, change.argv, "", Changing, onChanged, changing);
+    }
+
+    fn onChanged(changing: *Changing, outcome: common.elevate.Outcome, message: []const u8) void {
+        const self = changing.store;
+        const name = changing.name;
+        const action = changing.action;
+        defer {
+            self.allocator.free(name);
+            self.allocator.destroy(changing);
+        }
+        if (self.closed) return;
+        self.busy = false;
+        switch (outcome) {
+            .cancelled => {},
+            .failed => {
+                var buf: [600]u8 = undefined;
+                const what = std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (action == .install) common.tr("Could not install") else common.tr("Could not remove"), name }, 0) catch common.tr("The change failed");
+                var detail_buf: [600]u8 = undefined;
+                common.dialogs.showError(self.window.as(gtk.Window), what, common.proc.reasonDetail(&detail_buf, message));
+            },
+            .ok => {},
+        }
+        // What the system now has: read the lists again (also after a failure or a cancel, which changes nothing).
+        self.startLoad();
+        if (self.selected) |i| if (i < self.apps.len) self.showApp(i);
     }
 };
 
@@ -245,4 +459,5 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("backend.zig");
+    _ = @import("apk.zig");
 }

@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! The apk provider (FenrirOS, Alpine, Chimera-like systems). Reads need no root: `apk query` prints JSON, and
+//! `--repository URL --no-cache` reads a repository's index without the system's cache.
+//!
+//! What apk's index does not say is which packages are apps: it has no file lists, so a library that ships
+//! a tool and depends on GTK looks like an app. The repository can say it: a `dkde-catalog.json` beside its
+//! `Packages.adb` (made by whoever builds the repository, from the desktop entries in the packages) lists
+//! the packages that are apps, with name, summary, categories and icon. With it the list is exact; without it
+//! `looksLikeApp` guesses from the package's own data, and "Show everything" shows the rest.
+//!
+//! Catalog format: a JSON array of
+//!   {"package": "firefox", "name": "Firefox", "summary": "Web browser", "categories": ["Network", "WebBrowser"], "icon": "firefox"}
+//! (`categories` are the freedesktop.org main and additional categories of its desktop entry).
+
+const std = @import("std");
+const common = @import("common");
+const backend = @import("backend.zig");
+
+const log = std.log.scoped(.store_apk);
+
+pub const provider: backend.Provider = .{
+    .source = .apk,
+    .name = "apk",
+    .available = available,
+    .steps = steps,
+    .finish = finish,
+    .change = change,
+};
+
+fn available() bool {
+    return common.proc.hasProgram("apk");
+}
+
+/// The file name of the catalog beside a repository's index.
+pub const catalog_name = "dkde-catalog.json";
+
+fn repositoryArgs(a: std.mem.Allocator, argv: *std.ArrayList([]const u8), repositories: []const []const u8) !void {
+    for (repositories) |r| {
+        try argv.append(a, "--repository");
+        try argv.append(a, r);
+    }
+}
+
+fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocator.Error![]const backend.Step {
+    var out: std.ArrayList(backend.Step) = .empty;
+
+    // 1. Every package the repositories offer. `--no-cache`: a user may not write apk's cache.
+    var available_argv: std.ArrayList([]const u8) = .empty;
+    try available_argv.appendSlice(a, &.{ "apk", "--no-cache" });
+    try repositoryArgs(a, &available_argv, repositories);
+    try available_argv.appendSlice(a, &.{ "--available", "query", "--format", "json", "--fields", "name,version,description,url,license,installed-size,provides,depends", "*" });
+    try out.append(a, .{ .argv = try available_argv.toOwnedSlice(a), .parse = parseAvailable });
+
+    // 2. What is installed (the system's own database).
+    try out.append(a, .{ .argv = &.{ "apk", "query", "--format", "json", "--fields", "name,version", "*" }, .parse = parseInstalled });
+
+    // 3. What has a newer version in the repositories.
+    var upgrade_argv: std.ArrayList([]const u8) = .empty;
+    try upgrade_argv.appendSlice(a, &.{ "apk", "--no-cache" });
+    try repositoryArgs(a, &upgrade_argv, repositories);
+    try upgrade_argv.appendSlice(a, &.{ "list", "--upgradable" });
+    try out.append(a, .{ .argv = try upgrade_argv.toOwnedSlice(a), .parse = parseUpgradable, .optional = true });
+
+    // 4. The catalog beside the first repository that has one.
+    for (repositories) |r| {
+        if (catalogArgv(a, r) catch null) |argv| {
+            try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true });
+            break;
+        }
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// The command that prints the catalog beside the repository index `repository` (a URL or a path to Packages.adb).
+fn catalogArgv(a: std.mem.Allocator, repository: []const u8) !?[]const []const u8 {
+    const index = "Packages.adb";
+    const dir = if (std.mem.endsWith(u8, repository, index)) repository[0 .. repository.len - index.len] else return null;
+    const whole = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, catalog_name });
+    if (std.mem.startsWith(u8, repository, "http://") or std.mem.startsWith(u8, repository, "https://")) {
+        const argv = try a.alloc([]const u8, 5);
+        argv[0] = "curl";
+        argv[1] = "-fsSL";
+        argv[2] = "--max-time";
+        argv[3] = "20";
+        argv[4] = whole;
+        return argv;
+    }
+    const argv = try a.alloc([]const u8, 2);
+    argv[0] = "cat";
+    argv[1] = whole;
+    return argv;
+}
+
+// ---- reading ---------------------------------------------------------------------------------------------
+
+const Package = struct {
+    name: []const u8,
+    version: []const u8 = "",
+    description: []const u8 = "",
+    url: []const u8 = "",
+    license: []const u8 = "",
+    @"installed-size": u64 = 0,
+    provides: []const []const u8 = &.{},
+    depends: []const []const u8 = &.{},
+};
+
+fn parseAvailable(b: *backend.Builder, text: []const u8) void {
+    const gpa = std.heap.c_allocator;
+    const parsed = std.json.parseFromSlice([]const Package, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+        log.warn("the package list is not what was expected: {s}", .{@errorName(err)});
+        return;
+    };
+    defer parsed.deinit();
+    for (parsed.value) |p| {
+        if (p.name.len == 0) continue;
+        const app_like = looksLikeApp(p);
+        b.add(.{
+            .id = b.dupe(p.name),
+            .name = b.dupe(p.name),
+            .summary = b.dupe(p.description),
+            .source = .apk,
+            .category = guessCategory(p.name, p.description),
+            .version = b.dupe(p.version),
+            .license = b.dupe(p.license),
+            .homepage = b.dupe(p.url),
+            .size_kb = p.@"installed-size" / 1000,
+            .is_app = app_like,
+        });
+    }
+}
+
+fn parseInstalled(b: *backend.Builder, text: []const u8) void {
+    const gpa = std.heap.c_allocator;
+    const Entry = struct { name: []const u8, version: []const u8 = "" };
+    const parsed = std.json.parseFromSlice([]const Entry, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+        log.warn("the installed list is not what was expected: {s}", .{@errorName(err)});
+        return;
+    };
+    defer parsed.deinit();
+    for (parsed.value) |e| {
+        if (b.find(.apk, e.name)) |app| {
+            app.installed = true;
+        } else {
+            // Installed, but no repository offers it any more (or the repositories are not reachable): still listed.
+            b.add(.{ .id = b.dupe(e.name), .name = b.dupe(e.name), .summary = "", .source = .apk, .category = .other, .version = b.dupe(e.version), .installed = true, .is_app = false });
+        }
+    }
+}
+
+/// The package name in "name-1.2.3-r4".
+pub fn packageName(full: []const u8) []const u8 {
+    const last = std.mem.lastIndexOfScalar(u8, full, '-') orelse return full;
+    const before = std.mem.lastIndexOfScalar(u8, full[0..last], '-') orelse return full;
+    return full[0..before];
+}
+
+/// `apk list --upgradable`: "firefox-161.0-r8 x86_64 {firefox} (MPL-2.0) [upgradable from: firefox-161.0-r7]".
+fn parseUpgradable(b: *backend.Builder, text: []const u8) void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.indexOf(u8, line, "upgradable from") == null) continue;
+        const end = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
+        if (b.find(.apk, packageName(line[0..end]))) |app| app.update_available = true;
+    }
+}
+
+const CatalogEntry = struct {
+    package: []const u8,
+    name: []const u8 = "",
+    summary: []const u8 = "",
+    categories: []const []const u8 = &.{},
+    icon: []const u8 = "",
+};
+
+fn parseCatalog(b: *backend.Builder, text: []const u8) void {
+    const gpa = std.heap.c_allocator;
+    const parsed = std.json.parseFromSlice([]const CatalogEntry, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+        log.warn("the catalog is not what was expected: {s}", .{@errorName(err)});
+        return;
+    };
+    defer parsed.deinit();
+    b.have_catalog = true;
+    for (parsed.value) |e| {
+        const app = b.find(.apk, e.package) orelse continue;
+        app.in_catalog = true;
+        if (e.name.len > 0) app.name = b.dupe(e.name);
+        if (e.summary.len > 0) app.summary = b.dupe(e.summary);
+        if (e.icon.len > 0) app.icon = b.dupe(e.icon);
+        if (categoryOf(e.categories)) |c| app.category = c;
+    }
+}
+
+fn finish(b: *backend.Builder) void {
+    // With a catalog the apps are exactly what it lists; without, what `looksLikeApp` guessed stays.
+    if (!b.have_catalog) return;
+    for (b.apps.items) |*a| if (a.source == .apk) {
+        a.is_app = a.in_catalog;
+    };
+}
+
+// ---- what is an app -----------------------------------------------------------------------------------------
+
+const gui_libraries = [_][]const u8{ "so:libgtk-", "so:libadwaita", "so:libQt5Widgets", "so:libQt6Widgets", "so:libQt5Gui", "so:libQt6Gui", "so:libSDL2", "so:libSDL3", "so:libX11.so", "so:libX11-xcb", "so:libwayland-client" };
+
+/// Packages that only ever hold a part of another.
+const part_suffixes = [_][]const u8{ "-dev", "-devel", "-doc", "-static", "-lang", "-libs", "-openrc", "-dinit", "-bash-completion", "-zsh-completion", "-fish-completion", "-dbg", "-pyc", "-common", "-data" };
+
+/// A guess from the package's own metadata: it provides a command and depends on a toolkit. It misses apps
+/// that bundle their toolkit and lets through libraries that ship a tool; a catalog replaces it.
+pub fn looksLikeApp(p: Package) bool {
+    for (part_suffixes) |s| if (std.mem.endsWith(u8, p.name, s)) return false;
+    if (std.mem.startsWith(u8, p.name, "lib")) return false;
+    var has_command = false;
+    for (p.provides) |x| if (std.mem.startsWith(u8, x, "cmd:")) {
+        has_command = true;
+    };
+    if (!has_command) return false;
+    for (p.depends) |d| for (gui_libraries) |g| if (std.mem.startsWith(u8, d, g)) return true;
+    return false;
+}
+
+fn mentions(text: []const u8, words: []const []const u8) bool {
+    for (words) |w| if (std.ascii.findIgnoreCase(text, w) != null) return true;
+    return false;
+}
+
+/// A rough category from the name and one-line description, for packages no catalog has described.
+pub fn guessCategory(name: []const u8, description: []const u8) backend.Category {
+    var buf: [512]u8 = undefined;
+    const text = std.fmt.bufPrint(&buf, "{s} {s}", .{ name, description }) catch description;
+    if (mentions(text, &.{ "browser", " web ", "e-mail", "email", "mail client", "chat", "irc ", "torrent", "messenger" })) return .internet;
+    if (mentions(text, &.{ "office", "spreadsheet", "word processor", "pdf", "document", "calendar" })) return .office;
+    if (mentions(text, &.{ "image", "photo", "paint", "drawing", "graphics", "3d ", "vector" })) return .graphics;
+    if (mentions(text, &.{ "audio", "video", "music", "media player", "player", "synthesizer", "recorder" })) return .media;
+    if (mentions(text, &.{ "game", "emulator", "puzzle" })) return .games;
+    if (mentions(text, &.{ "compiler", "debugger", "editor", "ide ", "programming", "development", "version control" })) return .development;
+    if (mentions(text, &.{ "disk", "partition", "system monitor", "network manager", "firewall", "kernel", "boot" })) return .system;
+    return .utilities;
+}
+
+/// The store's category for a desktop entry's category list (the first that maps).
+pub fn categoryOf(categories: []const []const u8) ?backend.Category {
+    const map = [_]struct { []const u8, backend.Category }{
+        .{ "Network", .internet },
+        .{ "WebBrowser", .internet },
+        .{ "Email", .internet },
+        .{ "Office", .office },
+        .{ "Graphics", .graphics },
+        .{ "AudioVideo", .media },
+        .{ "Audio", .media },
+        .{ "Video", .media },
+        .{ "Game", .games },
+        .{ "Development", .development },
+        .{ "System", .system },
+        .{ "Settings", .system },
+        .{ "Utility", .utilities },
+    };
+    for (categories) |c| for (map) |m| if (std.mem.eql(u8, c, m[0])) return m[1];
+    return null;
+}
+
+// ---- changing ---------------------------------------------------------------------------------------------
+
+fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backend.Action, id: []const u8) std.mem.Allocator.Error!backend.Change {
+    var argv: std.ArrayList([]const u8) = .empty;
+    switch (action) {
+        .install, .upgrade_all => {
+            try argv.append(a, "apk");
+            try repositoryArgs(a, &argv, repositories);
+            if (action == .install) {
+                try argv.append(a, "add");
+                try argv.append(a, id);
+            } else try argv.append(a, "upgrade");
+        },
+        .remove => try argv.appendSlice(a, &.{ "apk", "del", id }),
+    }
+    return .{ .argv = try argv.toOwnedSlice(a), .needs_root = true };
+}
+
+// ---- tests -----------------------------------------------------------------------------------------------
+
+const available_json =
+    \\[
+    \\ {"name": "firefox", "version": "161.0-r7", "description": "Mozilla Firefox web browser", "url": "https://www.mozilla.org/firefox", "license": "MPL-2.0", "installed-size": 306621676,
+    \\  "provides": ["cmd:firefox=161.0-r7"], "depends": ["ffmpeg", "so:libX11.so.6", "so:libgtk-3.so.0"]},
+    \\ {"name": "gtk4", "version": "4.20-r1", "description": "GTK toolkit", "installed-size": 1000,
+    \\  "provides": ["cmd:gtk4-demo=4.20-r1"], "depends": ["so:libgtk-4.so.1"]},
+    \\ {"name": "firefox-lang", "version": "161.0-r7", "description": "Languages", "provides": ["cmd:x=1"], "depends": ["so:libX11.so.6"]},
+    \\ {"name": "mpv", "version": "0.40-r1", "description": "Video player", "installed-size": 4000000,
+    \\  "provides": ["cmd:mpv=0.40-r1"], "depends": ["so:libwayland-client.so.0"]},
+    \\ {"name": "zlib", "version": "1.3-r1", "description": "Compression library"}
+    \\]
+;
+
+test "the available list: apps are told from libraries and parts" {
+    var b = backend.Builder.init(std.testing.allocator);
+    defer b.deinit();
+    parseAvailable(&b, available_json);
+    try std.testing.expectEqual(@as(usize, 5), b.apps.items.len);
+    try std.testing.expect(b.find(.apk, "firefox").?.is_app);
+    try std.testing.expect(b.find(.apk, "mpv").?.is_app);
+    // gtk4 ships a command and needs GTK: the guess lets it through (a catalog would not).
+    try std.testing.expect(b.find(.apk, "gtk4").?.is_app);
+    try std.testing.expect(!b.find(.apk, "firefox-lang").?.is_app);
+    try std.testing.expect(!b.find(.apk, "zlib").?.is_app);
+    try std.testing.expectEqual(@as(u64, 306621), b.find(.apk, "firefox").?.size_kb);
+    try std.testing.expectEqual(backend.Category.internet, b.find(.apk, "firefox").?.category);
+    try std.testing.expectEqual(backend.Category.media, b.find(.apk, "mpv").?.category);
+}
+
+test "installed, upgradable and the catalog" {
+    var b = backend.Builder.init(std.testing.allocator);
+    defer b.deinit();
+    parseAvailable(&b, available_json);
+    parseInstalled(&b, "[{\"name\": \"firefox\", \"version\": \"161.0-r6\"}, {\"name\": \"orphan\", \"version\": \"1-r0\"}]");
+    try std.testing.expect(b.find(.apk, "firefox").?.installed);
+    try std.testing.expect(!b.find(.apk, "mpv").?.installed);
+    // Installed from a repository that is gone: listed, but not an app.
+    try std.testing.expect(b.find(.apk, "orphan").?.installed);
+    try std.testing.expect(!b.find(.apk, "orphan").?.is_app);
+
+    parseUpgradable(&b, "firefox-161.0-r8 x86_64 {firefox} (MPL-2.0) [upgradable from: firefox-161.0-r7]\nnothing here\n");
+    try std.testing.expect(b.find(.apk, "firefox").?.update_available);
+    try std.testing.expect(!b.find(.apk, "mpv").?.update_available);
+
+    parseCatalog(&b, "[{\"package\": \"firefox\", \"name\": \"Firefox\", \"summary\": \"Web browser\", \"categories\": [\"X-Foo\", \"Network\"], \"icon\": \"firefox\"}, {\"package\": \"not-in-the-index\"}]");
+    finish(&b);
+    const fx = b.find(.apk, "firefox").?;
+    try std.testing.expectEqualStrings("Firefox", fx.name);
+    try std.testing.expectEqualStrings("Web browser", fx.summary);
+    try std.testing.expectEqualStrings("firefox", fx.icon);
+    try std.testing.expectEqual(backend.Category.internet, fx.category);
+    // With a catalog only what it lists is an app: mpv and gtk4 are not.
+    try std.testing.expect(fx.is_app);
+    try std.testing.expect(!b.find(.apk, "mpv").?.is_app);
+    try std.testing.expect(!b.find(.apk, "gtk4").?.is_app);
+}
+
+test "bad output does not break the list" {
+    var b = backend.Builder.init(std.testing.allocator);
+    defer b.deinit();
+    parseAvailable(&b, "not json");
+    parseInstalled(&b, "");
+    parseCatalog(&b, "{}");
+    try std.testing.expectEqual(@as(usize, 0), b.apps.items.len);
+    try std.testing.expect(!b.have_catalog);
+}
+
+test "package names from apk's name-version-release" {
+    try std.testing.expectEqualStrings("firefox", packageName("firefox-161.0-r8"));
+    try std.testing.expectEqualStrings("gtk+3", packageName("gtk+3-3.24.43-r2"));
+    try std.testing.expectEqualStrings("a-b-c", packageName("a-b-c-1.0-r0"));
+}
+
+test "the commands" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const repos = [_][]const u8{"http://192.168.0.160:8080/x86_64/Packages.adb"};
+    const s = try steps(a, &repos);
+    try std.testing.expectEqual(@as(usize, 4), s.len);
+    try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
+    try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
+    try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/dkde-catalog.json", s[3].argv[4]);
+    // No repository given: the system's own, and no catalog to look for.
+    const plain = try steps(a, &.{});
+    try std.testing.expectEqual(@as(usize, 3), plain.len);
+    // A repository that is a file.
+    const local = try steps(a, &.{"/srv/repo/x86_64/Packages.adb"});
+    try std.testing.expectEqualStrings("cat", local[3].argv[0]);
+
+    const add = try change(a, &repos, .install, "mpv");
+    try std.testing.expect(add.needs_root);
+    try std.testing.expectEqualStrings("apk", add.argv[0]);
+    try std.testing.expectEqualStrings("add", add.argv[3]);
+    try std.testing.expectEqualStrings("mpv", add.argv[4]);
+    const del = try change(a, &repos, .remove, "mpv");
+    try std.testing.expectEqualStrings("del", del.argv[1]);
+}
+
+test "desktop entry categories" {
+    try std.testing.expectEqual(@as(?backend.Category, .graphics), categoryOf(&.{ "GTK", "Graphics", "Photography" }));
+    try std.testing.expectEqual(@as(?backend.Category, null), categoryOf(&.{"X-Unknown"}));
+}
