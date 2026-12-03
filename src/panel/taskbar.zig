@@ -6,6 +6,7 @@
 const std = @import("std");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
+const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
@@ -47,6 +48,12 @@ pub const Taskbar = struct {
         icon: *gtk.Image,
         label: *gtk.Label,
         count: *gtk.Label,
+        /// The number of windows as a badge on the icon (icon-only mode); `count` is the one beside a title.
+        badge: *gtk.Label,
+        /// Pending show or hide of the window list that hovering brings up (a glib source id, 0 for none).
+        hover_timer: c_uint = 0,
+        over_button: bool = false,
+        over_list: bool = false,
         menu: *gtk.Popover,
         restore: *gtk.Button,
         maximize: *gtk.Button,
@@ -72,6 +79,7 @@ pub const Taskbar = struct {
     }
 
     fn freeEntry(self: *Taskbar, entry: *Entry) void {
+        cancelHover(entry);
         entry.members.deinit(self.allocator);
         if (entry.pin_id) |p| self.allocator.free(p);
         self.allocator.free(entry.key);
@@ -206,7 +214,17 @@ pub const Taskbar = struct {
         label.setMaxWidthChars(20);
         const count = gtk.Label.new(null);
         count.as(gtk.Widget).addCssClass("dkde-task-count");
-        content.append(icon.as(gtk.Widget));
+        // The icon carries a badge with the number of windows in the corner, for the icon-only bar, so that
+        // an app with several windows does not make its button wider.
+        const badge = gtk.Label.new(null);
+        badge.as(gtk.Widget).addCssClass("dkde-task-badge");
+        badge.as(gtk.Widget).setHalign(.end);
+        badge.as(gtk.Widget).setValign(.start);
+        badge.as(gtk.Widget).setCanTarget(0);
+        const overlay = gtk.Overlay.new();
+        overlay.setChild(icon.as(gtk.Widget));
+        overlay.addOverlay(badge.as(gtk.Widget));
+        content.append(overlay.as(gtk.Widget));
         content.append(label.as(gtk.Widget));
         content.append(count.as(gtk.Widget));
 
@@ -241,6 +259,9 @@ pub const Taskbar = struct {
         const list_box = gtk.Box.new(.vertical, 0);
         list_popover.setChild(list_box.as(gtk.Widget));
         list_popover.as(gtk.Widget).setParent(button.as(gtk.Widget));
+        // Hovering brings the list up and it stays while the pointer is on the button or on the list, so
+        // it is not closed by a click elsewhere (autohide would take the pointer and end the hover).
+        list_popover.setAutohide(0);
 
         entry.* = .{
             .taskbar = self,
@@ -254,6 +275,7 @@ pub const Taskbar = struct {
             .icon = icon,
             .label = label,
             .count = count,
+            .badge = badge,
             .menu = menu,
             .restore = restore,
             .maximize = maximize,
@@ -274,6 +296,16 @@ pub const Taskbar = struct {
         clicks.as(gtk.GestureSingle).setButton(0);
         _ = gtk.GestureClick.signals.pressed.connect(clicks, *Entry, &onPressed, entry, .{});
         button.as(gtk.Widget).addController(clicks.as(gtk.EventController));
+
+        // Hover: the window list of an app with several windows.
+        const over = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(over, *Entry, &onButtonEnter, entry, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(over, *Entry, &onButtonLeave, entry, .{});
+        button.as(gtk.Widget).addController(over.as(gtk.EventController));
+        const over_list = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(over_list, *Entry, &onListEnter, entry, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(over_list, *Entry, &onListLeave, entry, .{});
+        list_popover.as(gtk.Widget).addController(over_list.as(gtk.EventController));
 
         // Keyboard access to the right-click menu: Menu key or Shift+F10.
         const keys = gtk.EventControllerKey.new();
@@ -314,7 +346,9 @@ pub const Taskbar = struct {
         entry.toplevel = null;
         entry.label.as(gtk.Widget).setVisible(0);
         entry.count.as(gtk.Widget).setVisible(0);
+        entry.badge.as(gtk.Widget).setVisible(0);
         setClass(widget, "icon-only", true);
+        setClass(widget, "running", false);
         setClass(widget, "stacked", false);
         setClass(widget, "active", false);
         setClass(widget, "minimized", false);
@@ -376,8 +410,13 @@ pub const Taskbar = struct {
         widget.setTooltipText(tip);
 
         var count_buf: [16]u8 = undefined;
-        entry.count.setText(std.fmt.bufPrintSentinel(&count_buf, "{d}", .{entry.members.items.len}, 0) catch "");
-        entry.count.as(gtk.Widget).setVisible(@intFromBool(stacked));
+        const number = std.fmt.bufPrintSentinel(&count_buf, "{d}", .{entry.members.items.len}, 0) catch "";
+        // With titles the number sits beside them; without, it is a badge on the icon.
+        entry.count.setText(number);
+        entry.count.as(gtk.Widget).setVisible(@intFromBool(stacked and opts.labels));
+        entry.badge.setText(number);
+        entry.badge.as(gtk.Widget).setVisible(@intFromBool(stacked and !opts.labels));
+        setClass(widget, "running", true);
         setClass(widget, "stacked", stacked);
 
         var any_active = false;
@@ -461,6 +500,50 @@ pub const Taskbar = struct {
         item.toplevel.activate();
     }
 
+    fn cancelHover(entry: *Entry) void {
+        if (entry.hover_timer != 0) _ = glib.Source.remove(entry.hover_timer);
+        entry.hover_timer = 0;
+    }
+
+    fn onHoverShow(data: ?*anyopaque) callconv(.c) c_int {
+        const entry: *Entry = @ptrCast(@alignCast(data.?));
+        entry.hover_timer = 0;
+        if (entry.over_button and entry.members.items.len > 1 and entry.list_popover.as(gtk.Widget).isVisible() == 0) showList(entry);
+        return 0;
+    }
+
+    fn onHoverHide(data: ?*anyopaque) callconv(.c) c_int {
+        const entry: *Entry = @ptrCast(@alignCast(data.?));
+        entry.hover_timer = 0;
+        if (!entry.over_button and !entry.over_list) entry.list_popover.popdown();
+        return 0;
+    }
+
+    fn onButtonEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, entry: *Entry) callconv(.c) void {
+        entry.over_button = true;
+        cancelHover(entry);
+        // A short wait, so that passing over the bar does not flash lists.
+        if (entry.members.items.len > 1) entry.hover_timer = glib.timeoutAdd(350, onHoverShow, entry);
+    }
+
+    fn onButtonLeave(_: *gtk.EventControllerMotion, entry: *Entry) callconv(.c) void {
+        entry.over_button = false;
+        cancelHover(entry);
+        // Time to reach the list.
+        entry.hover_timer = glib.timeoutAdd(300, onHoverHide, entry);
+    }
+
+    fn onListEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, entry: *Entry) callconv(.c) void {
+        entry.over_list = true;
+        cancelHover(entry);
+    }
+
+    fn onListLeave(_: *gtk.EventControllerMotion, entry: *Entry) callconv(.c) void {
+        entry.over_list = false;
+        cancelHover(entry);
+        entry.hover_timer = glib.timeoutAdd(300, onHoverHide, entry);
+    }
+
     fn showList(entry: *Entry) void {
         while (entry.list_box.as(gtk.Widget).getFirstChild()) |child| entry.list_box.remove(child);
         const a = entry.taskbar.allocator;
@@ -525,6 +608,7 @@ pub const Taskbar = struct {
 
     fn onButtonDestroy(button: *gtk.Button, entry: *Entry) callconv(.c) void {
         _ = button;
+        cancelHover(entry);
         entry.menu.as(gtk.Widget).unparent();
         entry.list_popover.as(gtk.Widget).unparent();
     }

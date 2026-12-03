@@ -28,7 +28,7 @@ clock-rosquin-layout = "months"
 # One button per app (with a count) instead of one per window.
 group-windows = true
 # false shows icons only.
-show-labels = true
+show-labels = false
 # Apps pinned to the taskbar (right-click a taskbar button or a Start menu
 # app). Desktop file IDs.
 taskbar-pinned = []

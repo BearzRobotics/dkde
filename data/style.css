@@ -59,12 +59,12 @@ window.dkde-panel label.dkde-clock {
   font-size: 90%;
 }
 
-/* Taskbar buttons: flat, rounded, with a small bar underneath for each open
-   app that grows and turns accent-coloured for the active one. */
+/* Taskbar buttons: flat, rounded. An open app has an accent-coloured bar
+   underneath (a pinned app that is not running has none); the active window's is longer. */
 window.dkde-panel button.dkde-task {
   background-color: transparent;
-  background-image: linear-gradient(alpha(@dkde_fg, 0.35), alpha(@dkde_fg, 0.35));
-  background-size: 8px 3px;
+  background-image: none;
+  background-size: 0 3px;
   background-position: center calc(100% - 1px);
   background-repeat: no-repeat;
   border: none;
@@ -78,6 +78,11 @@ window.dkde-panel button.dkde-task {
 
 window.dkde-panel button.dkde-task:hover {
   background-color: alpha(@dkde_fg, 0.1);
+}
+
+window.dkde-panel button.dkde-task.running {
+  background-image: linear-gradient(@dkde_accent, @dkde_accent);
+  background-size: 14px 3px;
 }
 
 window.dkde-panel button.dkde-task.active {
@@ -98,7 +103,6 @@ window.dkde-panel button.dkde-task.icon-only {
 
 window.dkde-panel button.dkde-task.stacked {
   box-shadow: none;
-  background-size: 14px 3px;
 }
 
 window.dkde-panel label.dkde-task-count {
@@ -113,7 +117,18 @@ window.dkde-panel label.dkde-task-count {
 
 window.dkde-panel button.dkde-task.minimized {
   opacity: 0.65;
-  background-image: none;
+}
+
+/* The number of windows, in the corner of the icon (icon-only taskbar). */
+window.dkde-panel label.dkde-task-badge {
+  font-size: 70%;
+  font-weight: 700;
+  background-color: @dkde_accent;
+  color: white;
+  border-radius: 8px;
+  min-width: 14px;
+  padding: 0 3px;
+  margin: -3px -5px 0 0;
 }
 
 window.dkde-menu-backdrop {

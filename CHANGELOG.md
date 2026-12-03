@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Icons-only taskbar, as on Cinnamon.** (Replaces the "icons-only by default" line of rc2's list: the default had not really changed, `data/panel.toml` still said `show-labels = true`; it is now `false`.) A button stays icon-sized when its app is open. An open app has an accent-blue bar underneath (a pinned app that is not running has none), longer for the active window; several windows of one app show their number as a badge on the icon instead of a pill beside it; resting the pointer on such a button shows the list of its windows to pick from (it stays while the pointer is on the button or the list). With titles on, nothing changes except that the bar is blue. Checked in a headless session; not on a real screen.
 - **Sound starts by itself.** The default session autostart (dkde-compositor's built-in one, `dkde-session --x11`, and the example `data/labwc/autostart`) now starts PipeWire, then WirePlumber and pipewire-pulse once PipeWire's socket is up, when they are installed. Nothing is started when the socket is already there (something else, such as systemd user units or a dinit user service, runs the audio stack). Before, they were installed and nothing started them, so no sound played; the dkbuild recipe carried a patch for this, which can be dropped from the first release that has this. A user's own `~/.config/dkde/autostart` still replaces the default, so it needs the same lines.
 
 ## 0.3.9-rc2 (2026-12-02)
