@@ -9,7 +9,14 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## State
 
-- **Release candidate 0.3.9-rc1** is out as a GitHub pre-release (tag `v0.3.9-rc1`,
+- **Release candidate 0.3.9-rc2** is out (2026-12-02): tag `v0.3.9-rc2`, asset `dkde-v0.3.9-rc2.tar.gz`,
+  sha256 `54ada94508815c47821b337f829261b7beea541ff76333f433ce204a082d31ab`. dkbuild recipe version `0.3.9_rc2`.
+  Queued for after it (owner's requests): **taskbar in icons-only mode** stays icon-sized when a window is
+  open, a blue underline marks an open app, a number badge for several windows, hover shows a list to pick a
+  window; **dkde-store** (Software; skeleton in src/store, design in docs/appstore.md) needs the apk backend
+  (repository given with `--repository http://HOST:8080/x86_64/Packages.adb`, never baked into an ISO), the
+  polkit helper and the Flatpak backend.
+- Release candidate 0.3.9-rc1 was out as a GitHub pre-release (tag `v0.3.9-rc1`,
   asset `dkde-v0.3.9-rc1.tar.gz`, sha256 `37995d60e0f871f5a1e6c9efc0d15f509e552feee2678d74231972e2b6928c7b`).
   It was built from an empty cache with the network off. dkbuild's recipes carry it as
   `0.3.9_rc1` (dkbuild forbids `-` in versions); the download URL keeps the hyphen.
