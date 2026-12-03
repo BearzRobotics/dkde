@@ -4343,7 +4343,15 @@ const default_autostart =
     "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" ] && sh \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" &\n" ++
     "(n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
     " [ $n -ge 5 ] && command -v notify-send >/dev/null 2>&1 && notify-send -u critical 'Screen lock' 'dkde-idle keeps ending: the screen will not lock by itself.') &\n" ++
-    "command -v pkexec >/dev/null 2>&1 && dkde-polkit &\n";
+    "command -v pkexec >/dev/null 2>&1 && dkde-polkit &\n" ++
+    // Sound: the audio server, its session manager and the PulseAudio socket. Left alone when something else
+    // already runs it (the socket is there: systemd user units, a dinit user service); the other two wait for
+    // the first one's socket, which they connect to.
+    "if command -v pipewire >/dev/null 2>&1 && [ ! -S \"${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0\" ]; then\n" ++
+    "  (pipewire & n=0; while [ ! -S \"$XDG_RUNTIME_DIR/pipewire-0\" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done\n" ++
+    "   command -v wireplumber >/dev/null 2>&1 && wireplumber &\n" ++
+    "   command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &) &\n" ++
+    "fi\n";
 
 fn runAutostart() void {
     if (kiosk) |command| {

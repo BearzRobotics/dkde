@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Sound starts by itself.** The default session autostart (dkde-compositor's built-in one, `dkde-session --x11`, and the example `data/labwc/autostart`) now starts PipeWire, then WirePlumber and pipewire-pulse once PipeWire's socket is up, when they are installed. Nothing is started when the socket is already there (something else, such as systemd user units or a dinit user service, runs the audio stack). Before, they were installed and nothing started them, so no sound played; the dkbuild recipe carried a patch for this, which can be dropped from the first release that has this. A user's own `~/.config/dkde/autostart` still replaces the default, so it needs the same lines.
+
 ## 0.3.9-rc2 (2026-12-02)
 
 **Release candidate 2, for testing on real hardware.** Since rc1: the fixes found on the first real test machine (Wi-Fi, polkit prompts, Services on dinit, errors that say why, games, an unplug crash), a smaller snap overlay with an off switch, an icons-only taskbar by default, and a first version of the Software app. The 12 findings that wait for the new pdf-zig are still open.

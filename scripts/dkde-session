@@ -210,6 +210,13 @@ else
     [ -f "$cfg/display.sh" ] && sh "$cfg/display.sh" &
     (n=0; while kill -0 "$wm" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done) &
     command -v pkexec >/dev/null 2>&1 && dkde-polkit &
+    # Sound: the audio server, its session manager and the PulseAudio socket. Left alone when something
+    # else already runs it (the socket is there); the other two wait for the socket of the first.
+    if command -v pipewire >/dev/null 2>&1 && [ ! -S "${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0" ]; then
+        (pipewire & n=0; while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
+         command -v wireplumber >/dev/null 2>&1 && wireplumber &
+         command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &) &
+    fi
 fi
 wait "$wm"
 '
