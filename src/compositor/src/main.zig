@@ -278,6 +278,14 @@ const Output = struct {
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Output = @fieldParentPtr("destroy", listener.?);
         c._wlr_log(c.WLR_INFO, "output %s removed", self.output.name);
+        // The scene output must go before anything else moves a window. wlroots would only destroy it after
+        // the output's destroy signal, and the output layout's change (which runs `arrange`, below) comes in
+        // between: windows are moved while the dying output is still a scene output, one overlapping it is
+        // sent "enter" for it again, and that adds a listener to the output's `bind` signal after its
+        // destroy signal has gone. `wlr_output_finish` then aborts (Assertion failed:
+        // wl_list_empty(&output->events.bind.listener_list)), the compositor with it. Seen when a TV's HDMI
+        // link dropped (docs/requests-2026-12-02-dkde-games.md): it happened only when a window overlapped.
+        if (c.wlr_scene_get_scene_output(server.scene, self.output)) |scene_output| c.wlr_scene_output_destroy(scene_output);
         for (server.outputs.items, 0..) |o, i| {
             if (o == self) {
                 _ = server.outputs.orderedRemove(i);
@@ -3196,6 +3204,103 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     }
 }
 
+// ---- pointer constraints, relative motion and activation (games, launchers) --------------------------------------
+//
+// A game that grabs the mouse (mouse-look) asks for a lock or a confinement of the pointer to its window and
+// reads relative motion; Proton and SDL ask the same through Xwayland. Without these the camera does not move.
+
+var relative_pointer: ?*c.wlr_relative_pointer_manager_v1 = null;
+var pointer_constraints: ?*c.wlr_pointer_constraints_v1 = null;
+var new_constraint_listener: c.wl_listener = undefined;
+var activation_listener: c.wl_listener = undefined;
+/// The constraint in force: its surface has the pointer.
+var constraint_active: ?*c.wlr_pointer_constraint_v1 = null;
+/// Where the surface under the pointer has its origin in layout coordinates (cursor minus the surface position).
+var focus_origin: [2]f64 = .{ 0, 0 };
+
+const Constraint = struct {
+    constraint: *c.wlr_pointer_constraint_v1,
+    destroy: c.wl_listener = undefined,
+
+    fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *Constraint = @fieldParentPtr("destroy", listener.?);
+        // The client let go (or went): the pointer goes where it said it would be, if it said.
+        if (constraint_active == self.constraint) {
+            releaseHint(self.constraint);
+            constraint_active = null;
+        }
+        unlisten(&self.destroy);
+        gpa.destroy(self);
+    }
+};
+
+fn onNewConstraint(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const constraint: *c.wlr_pointer_constraint_v1 = @ptrCast(@alignCast(data));
+    const tracker = gpa.create(Constraint) catch return;
+    tracker.* = .{ .constraint = constraint };
+    listen(&constraint.events.destroy, &tracker.destroy, Constraint.onDestroy);
+    // Already has the pointer: in force at once; otherwise when the pointer enters it.
+    const focused = server.seat.*.pointer_state.focused_surface;
+    if (focused != null and focused.? == constraint.surface) setConstraint(constraint);
+}
+
+/// After a lock ends, put the pointer where the client's cursor hint says (it draws its own cursor while locked).
+fn releaseHint(constraint: *c.wlr_pointer_constraint_v1) void {
+    if (constraint.type != c.WLR_POINTER_CONSTRAINT_V1_LOCKED or !constraint.current.cursor_hint.enabled) return;
+    _ = c.wlr_cursor_warp(server.cursor, null, focus_origin[0] + constraint.current.cursor_hint.x, focus_origin[1] + constraint.current.cursor_hint.y);
+}
+
+/// Makes `next` the constraint in force (null: none), telling the client whose pointer is freed or held.
+fn setConstraint(next: ?*c.wlr_pointer_constraint_v1) void {
+    if (constraint_active == next) return;
+    if (constraint_active) |old| {
+        c.wlr_pointer_constraint_v1_send_deactivated(old);
+        releaseHint(old);
+    }
+    constraint_active = next;
+    if (next) |n| c.wlr_pointer_constraint_v1_send_activated(n);
+}
+
+/// The surface that has the pointer is the one a constraint (if it asked for one) applies to.
+fn syncConstraint(surface: ?*c.wlr_surface) void {
+    const manager = pointer_constraints orelse return;
+    const found = if (surface) |sf| c.wlr_pointer_constraints_v1_constraint_for_surface(manager, sf, server.seat) else null;
+    setConstraint(found);
+}
+
+/// Applies the constraint in force to a motion by (dx, dy). Returns true when the pointer must stay where
+/// it is (locked); a confinement shortens the motion to what stays inside its region.
+fn constrainMotion(dx: *f64, dy: *f64) bool {
+    const constraint = constraint_active orelse return false;
+    if (server.cursor_mode != .passthrough or server.locked) return false;
+    const focused = server.seat.*.pointer_state.focused_surface;
+    if (focused == null or focused.? != constraint.surface) return false;
+    if (constraint.type == c.WLR_POINTER_CONSTRAINT_V1_LOCKED) return true;
+    const sx = server.cursor.*.x - focus_origin[0];
+    const sy = server.cursor.*.y - focus_origin[1];
+    var cx: f64 = sx;
+    var cy: f64 = sy;
+    if (c.wlr_region_confine(&constraint.region, sx, sy, sx + dx.*, sy + dy.*, &cx, &cy)) {
+        dx.* = cx - sx;
+        dy.* = cy - sy;
+    }
+    return false;
+}
+
+/// A program asks to be brought forward (a launcher after a click, a notification, a second start of an app):
+/// only with a token that came from input (it names a seat), so a program cannot raise itself unasked.
+fn onActivationRequest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const event: *c.wlr_xdg_activation_v1_request_activate_event = @ptrCast(@alignCast(data));
+    if (event.token.*.seat == null) return;
+    const root = c.wlr_surface_get_root_surface(event.surface);
+    for (server.toplevels.items) |t| {
+        if (t.surf() == @as(?*c.wlr_surface, root)) {
+            focus(t);
+            return;
+        }
+    }
+}
+
 fn processCursorMotion(time: u32) void {
     const cursor = server.cursor;
     if (server.zoom_now > 1.001) wakeOutputs();
@@ -3274,11 +3379,14 @@ fn processCursorMotion(time: u32) void {
 
     if (server.effects.opacify) updateOpacify(if (windowAt(cursor.*.x, cursor.*.y)) |h| h.toplevel else null);
     if (windowAt(cursor.*.x, cursor.*.y)) |hit| {
+        focus_origin = .{ cursor.*.x - hit.sx, cursor.*.y - hit.sy };
         c.wlr_seat_pointer_notify_enter(server.seat, hit.surface, hit.sx, hit.sy);
+        syncConstraint(hit.surface);
         c.wlr_seat_pointer_notify_motion(server.seat, time, hit.sx, hit.sy);
     } else {
         c.wlr_cursor_set_xcursor(cursor, server.cursor_mgr, "default");
         c.wlr_seat_pointer_clear_focus(server.seat);
+        syncConstraint(null);
     }
 }
 
@@ -3286,7 +3394,12 @@ fn onCursorMotion(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     noteActivity();
     const event: *c.wlr_pointer_motion_event = @ptrCast(@alignCast(data));
     if (heldBack(event.pointer)) return;
-    c.wlr_cursor_move(server.cursor, &event.pointer.*.base, event.delta_x, event.delta_y);
+    // Relative motion goes to the program that asked for it, locked or not.
+    if (relative_pointer) |rp| c.wlr_relative_pointer_manager_v1_send_relative_motion(rp, server.seat, @as(u64, event.time_msec) * 1000, event.delta_x, event.delta_y, event.unaccel_dx, event.unaccel_dy);
+    var dx = event.delta_x;
+    var dy = event.delta_y;
+    if (constrainMotion(&dx, &dy)) return;
+    c.wlr_cursor_move(server.cursor, &event.pointer.*.base, dx, dy);
     processCursorMotion(event.time_msec);
 }
 
@@ -3294,6 +3407,9 @@ fn onCursorMotionAbsolute(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) vo
     noteActivity();
     const event: *c.wlr_pointer_motion_absolute_event = @ptrCast(@alignCast(data));
     if (heldBack(event.pointer)) return;
+    // A locked pointer does not follow a device that reports positions (a tablet, a virtual machine's pointer).
+    var none: f64 = 0;
+    if (constraint_active != null and constrainMotion(&none, &none)) return;
     c.wlr_cursor_warp_absolute(server.cursor, &event.pointer.*.base, event.x, event.y);
     processCursorMotion(event.time_msec);
 }
@@ -4334,6 +4450,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const virtual_pointer = c.wlr_virtual_pointer_manager_v1_create(display) orelse return error.NoProtocol;
     _ = c.wlr_primary_selection_v1_device_manager_create(display);
     _ = c.wlr_viewporter_create(display);
+    relative_pointer = c.wlr_relative_pointer_manager_v1_create(display);
+    pointer_constraints = c.wlr_pointer_constraints_v1_create(display);
+    if (pointer_constraints) |pc| listen(&pc.*.events.new_constraint, &new_constraint_listener, onNewConstraint);
+    if (c.wlr_xdg_activation_v1_create(display)) |activation| listen(&activation.*.events.request_activate, &activation_listener, onActivationRequest);
     _ = c.wlr_fractional_scale_manager_v1_create(display, 1);
     const shape_manager = c.wlr_cursor_shape_manager_v1_create(display, 1) orelse return error.NoProtocol;
     const idle = c.wlr_idle_notifier_v1_create(display) orelse return error.NoProtocol;

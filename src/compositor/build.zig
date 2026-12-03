@@ -52,6 +52,9 @@ pub fn build(b: *std.Build) void {
         .{ "unstable/primary-selection/primary-selection-unstable-v1", "primary-selection-unstable-v1" },
         .{ "stable/viewporter/viewporter", "viewporter" },
         .{ "staging/ext-session-lock/ext-session-lock-v1", "ext-session-lock-v1" },
+        .{ "unstable/pointer-constraints/pointer-constraints-unstable-v1", "pointer-constraints-unstable-v1" },
+        .{ "unstable/relative-pointer/relative-pointer-unstable-v1", "relative-pointer-unstable-v1" },
+        .{ "staging/xdg-activation/xdg-activation-v1", "xdg-activation-v1" },
     };
     var more_headers: [more.len]std.Build.LazyPath = undefined;
     for (more, 0..) |entry, i| {

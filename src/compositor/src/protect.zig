@@ -42,6 +42,12 @@ const ordinary = [_][]const u8{
     "wl_data_device_manager",
     "zwp_primary_selection_device_manager_v1",
     "wp_cursor_shape_manager_v1",
+    // Games grab the mouse: a lock or confinement holds only while the program has the pointer, and relative
+    // motion reaches only the focused one. Both are what a sandboxed game (Steam, Proton) needs.
+    "zwp_pointer_constraints_v1",
+    "zwp_relative_pointer_manager_v1",
+    // Brings a program forward, and only with a token that came from input.
+    "xdg_activation_v1",
     // Says when the user has been away; media players and chat programs ask.
     "ext_idle_notifier_v1",
     // wlroots lets only Xwayland bind it (tests/protocols.py checks that).
