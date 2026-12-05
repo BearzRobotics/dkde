@@ -243,6 +243,7 @@ test "wheelSteps sends one click per whole notch" {
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0.3));
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0.3));
     try std.testing.expectEqual(@as(isize, 1), wheelSteps(&acc, 0.3));
+    acc = 0;
     try std.testing.expectEqual(@as(isize, -2), wheelSteps(&acc, -2));
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
 }
