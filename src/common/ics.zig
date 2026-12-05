@@ -614,12 +614,12 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
     var truncated = false;
     if (opts.window) |w| {
         truncated = try expandRepeats(a, raws.items, &overrides, w, convert, &result);
-    } else truncated = try keepSeries(a, raws.items, &overrides, &result);
+    } else truncated = try keepSeries(a, raws.items, &overrides, convert, &result);
     return .{ .arena = arena, .events = try result.toOwnedSlice(a), .truncated = truncated };
 }
 
 /// The events as an import stores them: see `Options.window`.
-fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, result: *std.ArrayList(Event)) !bool {
+fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrides, convert: Converters, result: *std.ArrayList(Event)) !bool {
     for (raws) |r| {
         if (r.cancelled) continue;
         if (result.items.len >= max_events) return true;
@@ -631,7 +631,13 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
         } else if (r.draft_rrule.len > 0) {
             // The days of the week are those of the series' own zone: moved along
             // with the first day when local time puts that on another day.
-            const text = try shiftRule(a, r.draft_rrule, r.start.date.days() - r.start.written_date.days());
+            var text = try shiftRule(a, r.draft_rrule, r.start.date.days() - r.start.written_date.days());
+            // An UNTIL in UTC is a moment, and the date alone is inclusive: the last day is the one of
+            // the last occurrence that is not after it, on the local clock, as a window works it out.
+            if (r.start.zone != null) if (untilMoment(r.draft_rrule)) |moment| {
+                const last = @divFloor(convert.to_local(moment) - r.start.minute, 1440);
+                text = try withUntilDay(a, text, last);
+            };
             const rule = rrule.parse(text);
             if (rule == null or !rule.?.isPlain()) ev.rrule = text;
             // Skipped days: the removed ones, and those a changed or cancelled occurrence stands for.
@@ -747,6 +753,20 @@ fn untilMoment(rule_text: []const u8) ?i64 {
         return civil.daysFromCivil(y, mo, d) * 1440 + h * 60 + mi;
     }
     return null;
+}
+
+/// `rule_text` with the day of its UNTIL (days since 1970-01-01) replaced, the rest of it kept.
+fn withUntilDay(a: std.mem.Allocator, rule_text: []const u8, day: i64) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var parts = std.mem.splitScalar(u8, rule_text, ';');
+    while (parts.next()) |p| {
+        if (out.items.len > 0) try out.append(a, ';');
+        if (std.ascii.startsWithIgnoreCase(p, "UNTIL=") and p.len >= "UNTIL=".len + 8) {
+            var buf: [24]u8 = undefined;
+            try out.print(a, "UNTIL={s}{s}", .{ dateStamp(&buf, Date.fromDays(day)), p["UNTIL=".len + 8 ..] });
+        } else try out.appendSlice(a, p);
+    }
+    return out.items;
 }
 
 /// `rule_text` with its plain weekdays and the day of its UNTIL moved by
@@ -1058,6 +1078,22 @@ test "a series keeps the days of its own zone" {
         try std.testing.expectEqual(day, ev.date.day);
         try std.testing.expectEqual(@as(u16, 19 * 60 + 30), ev.start);
     }
+}
+
+test "an import keeps a UTC UNTIL to the last occurrence that is not after it" {
+    const a = std.testing.allocator;
+    // UTC+5: Wednesdays at 04:00 from Nov 4. The UNTIL (Nov 24, 19:30 UTC) is Nov 25, 00:30 local, before the 25th's 04:00.
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u\r\nSUMMARY:s\r\nDTSTART:20261103T230000Z\r\nRRULE:FREQ=WEEKLY;UNTIL=20261124T193000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    var kept = try parse(a, text, plusFiveHours);
+    defer kept.deinit();
+    const ev = &kept.events[0];
+    try std.testing.expect(events.startsOn(ev, .{ .year = 2026, .month = 11, .day = 18 }));
+    try std.testing.expect(!events.startsOn(ev, .{ .year = 2026, .month = 11, .day = 25 }));
+    // The same file read through a window gives the same three.
+    const window: Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 12, .day = 31 } };
+    var feed = try parseWith(a, text, plusFiveHours, .{ .window = window });
+    defer feed.deinit();
+    try std.testing.expectEqual(@as(usize, 3), feed.events.len);
 }
 
 test "DURATION gives the end of an event with no DTEND" {
