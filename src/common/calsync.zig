@@ -213,7 +213,7 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
         if (changes.remove.len > 0) {
             const kept = try ics.write(a, changes.remove, stamp);
             const kept_path = try std.fmt.allocPrint(a, "{s}/calendar-removed-by-sync-{s}.ics", .{ folder, stamp });
-            fsio.writeFileAtomic(kept_path, kept) catch return error.BackupFailed;
+            fsio.writePrivateFile(kept_path, kept) catch return error.BackupFailed;
         }
         if (changes.save.len > 0) try events.saveMany(gpa, cfg, changes.save);
         for (changes.remove) |ev| try events.remove(gpa, cfg, ev.id);
@@ -229,7 +229,7 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
     if (old_text) |text| {
         if (text.len > 0 and std.mem.indexOf(u8, text, own_mark) == null) {
             const backup = try std.fmt.allocPrint(a, "{s}.before-dkde", .{sync_path});
-            if (!fsio.exists(backup)) fsio.writeFileAtomic(backup, text) catch return error.BackupFailed;
+            if (!fsio.exists(backup)) fsio.writePrivateFile(backup, text) catch return error.BackupFailed;
         }
     }
     fsio.writeFileAtomic(sync_path, new_text) catch return error.WriteFailed;
@@ -319,6 +319,12 @@ const Fixture = struct {
     }
 };
 
+/// The group and other permission bits of a file.
+fn otherBits(path: []const u8) !u32 {
+    const st = try std.Io.Dir.cwd().statFile(fsio.io(), path, .{});
+    return @as(u32, @intCast(st.permissions.toMode())) & 0o077;
+}
+
 test "removals and edits travel both ways" {
     var f = try Fixture.init();
     defer f.deinit();
@@ -343,6 +349,8 @@ test "removals and edits travel both ways" {
     const kept_path = try std.fmt.allocPrint(f.arena.allocator(), ".zig-cache/tmp/{s}/calendar-removed-by-sync-20261102T000000Z.ics", .{f.tmp.sub_path});
     const kept = (try fsio.readFile(f.arena.allocator(), kept_path, max_file_bytes)).?;
     try testing.expect(std.mem.indexOf(u8, kept, "Alpha") != null);
+    // It holds whole events: no one else may read it.
+    try testing.expectEqual(@as(u32, 0), try otherBits(kept_path));
 
     // Nothing changes when nothing changed.
     _ = try f.sync_("20261103T000000Z");
@@ -395,6 +403,7 @@ test "another program's file is copied aside before the first write" {
     try testing.expectEqualStrings("Alpha,Theirs", try f.titles());
     const backup = try std.fmt.allocPrint(f.arena.allocator(), "{s}.before-dkde", .{f.sync});
     try testing.expectEqualStrings(theirs, (try fsio.readFile(f.arena.allocator(), backup, max_file_bytes)).?);
+    try testing.expectEqual(@as(u32, 0), try otherBits(backup));
 }
 
 test "a file that has gone, or a different file, removes nothing here" {
