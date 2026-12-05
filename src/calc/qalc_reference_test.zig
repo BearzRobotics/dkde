@@ -156,6 +156,12 @@ const cases = [_][2][]const u8{
     .{ "normdist(3,0,1,1)", "0.998650101968369905" },
     .{ "normdistinv(0.975)", "1.95996398454005424" },
     .{ "normdistinv(0.3,10,2)", "8.95119897458391843" },
+    // The tails (the audit found the lower one 3 digits out at 1e-15 and refused below 1e-16).
+    .{ "normdistinv(1e-10)", "-6.36134090240405620" },
+    .{ "normdistinv(1e-15)", "-7.94134532617099678" },
+    .{ "normdistinv(1e-20)", "-9.26234008979840757" },
+    .{ "probit(1e-12)", "-7.03448382530113193" },
+    .{ "normdistinv(0.001,10,2)", "3.81953538766437292" },
     .{ "binomdist(3,10,0.5)", "0.1171875" },
     .{ "binomdist(3,10,0.5,1)", "0.171875" },
     .{ "binomdist(0,5,0.2)", "0.32768" },
@@ -239,16 +245,31 @@ const cases = [_][2][]const u8{
     .{ "ispmt(0.05,3,10,1000)", "-35" },
 };
 
-test "library functions agree with Qalculate" {
+/// Degree mode, the program's default: the same functions as in radians but in degrees
+/// (the first audit's suite ran only in radians).
+const degree_cases = [_][2][]const u8{
+    .{ "sin(30)", "0.5" },
+    .{ "cos(60)", "0.5" },
+    .{ "tan(45)", "1" },
+    .{ "asin(0.5)", "30" },
+    .{ "acos(0.5)", "60" },
+    .{ "atan(1)", "45" },
+    .{ "atan2(1,1)", "45" },
+    .{ "sinh(1)", "1.17520119364380146" },
+    .{ "arg(-1)", "180" },
+    .{ "arg(1+i)", "45" },
+};
+
+fn check(angle: eval.Angle, list: []const [2][]const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var session: eval.Session = .{ .gpa = std.testing.allocator };
     defer session.deinit();
     var failures: usize = 0;
-    for (cases) |c| {
+    for (list) |c| {
         var p: eval.Problem = .{};
-        const o = eval.run(a, &session, c[0], .{ .angle = .radians }, &p) catch |e| {
+        const o = eval.run(a, &session, c[0], .{ .angle = angle }, &p) catch |e| {
             std.debug.print("{s}: error {s}\n", .{ c[0], @errorName(e) });
             failures += 1;
             continue;
@@ -256,6 +277,7 @@ test "library functions agree with Qalculate" {
         const got = switch (o) {
             .value => |v| v.toFloat(),
             else => {
+                std.debug.print("{s}: not a plain value\n", .{c[0]});
                 failures += 1;
                 continue;
             },
@@ -268,4 +290,12 @@ test "library functions agree with Qalculate" {
         }
     }
     try std.testing.expectEqual(@as(usize, 0), failures);
+}
+
+test "library functions agree with Qalculate" {
+    try check(.radians, &cases);
+}
+
+test "degree mode agrees with Qalculate" {
+    try check(.degrees, &degree_cases);
 }
