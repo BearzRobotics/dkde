@@ -10,8 +10,8 @@ text = "Idea: a 4-byte int should sit at an address divisible by 4. Rounding an 
 calc = ["ceil(9/4)*4", "ceil(13/8)*8"]
 
 [[step]]
-text = "For a power of two a there is a bit trick: (x + a - 1) and not(a - 1). It adds almost a, then clears the low bits. With x = 9 and a = 4: (9 + 3) and not(3) = 12."
-calc = ["(9 + 3) and not(3)", "not(3)", "(13 + 7) and not(7)"]
+text = "For a power of two a there is a bit trick: (x + a - 1) & ~(a - 1). It adds almost a, then clears the low bits. With x = 9 and a = 4: (9 + 3) & ~(3) = 12."
+calc = ["(9 + 3) & ~(3)", "~(3)", "(13 + 7) & ~(7)"]
 
 [[step]]
 text = "A struct { char a; int b; char c; } puts a at offset 0, then pads 3 bytes so b is at 4, then c at offset 8; the whole struct is then padded to a multiple of 4: 12 bytes, not the 6 you might expect."

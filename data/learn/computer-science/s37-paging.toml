@@ -6,8 +6,8 @@ title = "Paging and virtual memory"
 statement = "A virtual address is split into a page number (looked up in a table) and an offset (kept as is); the TLB caches the lookups."
 
 [[step]]
-text = "Idea: with 4 KiB pages the low 12 bits are the offset within a page and the rest is the page number. Virtual address 0x403A7C: page number = address >> 12, offset = address and 0xFFF."
-calc = ["2^12", "shift(0x403A7C,-12)", "0x403A7C and 0xFFF"]
+text = "Idea: with 4 KiB pages the low 12 bits are the offset within a page and the rest is the page number. Virtual address 0x403A7C: page number = address >> 12, offset = address & 0xFFF."
+calc = ["2^12", "shift(0x403A7C,-12)", "0x403A7C & 0xFFF"]
 
 [[step]]
 text = "The page table maps page number to a physical frame. If page 0x403 lives in frame 0x1A, the physical address is 0x1A x 4096 + offset = 0x1AA7C."
@@ -31,6 +31,6 @@ answer = "shift(0x403A7C,-12)"
 hint = "0x403."
 
 [[exercise]]
-prompt = "What is the offset in the page? (0x403A7C and 0xFFF)"
-answer = "0x403A7C and 0xFFF"
+prompt = "What is the offset in the page? (0x403A7C & 0xFFF)"
+answer = "0x403A7C & 0xFFF"
 hint = "The low 12 bits."

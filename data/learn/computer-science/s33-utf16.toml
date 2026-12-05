@@ -10,8 +10,8 @@ text = "Idea: code points up to 0xFFFF (except the reserved block 0xD800 to 0xDF
 calc = ["0xFFFF", "0x10FFFF - 0x10000", "2^20 - 1"]
 
 [[step]]
-text = "Take U+1F600. Subtract 0x10000: 0xF600. The top ten bits are shift(0xF600, -10) = 0x3D and the low ten are 0xF600 and 0x3FF = 0x200."
-calc = ["0x1F600 - 0x10000", "shift(0xF600,-10)", "0xF600 and 0x3FF"]
+text = "Take U+1F600. Subtract 0x10000: 0xF600. The top ten bits are shift(0xF600, -10) = 0x3D and the low ten are 0xF600 & 0x3FF = 0x200."
+calc = ["0x1F600 - 0x10000", "shift(0xF600,-10)", "0xF600 & 0x3FF"]
 
 [[step]]
 text = "High surrogate = 0xD800 + 0x3D = 0xD83D. Low surrogate = 0xDC00 + 0x200 = 0xDE00. So the character is the two units D83D DE00."

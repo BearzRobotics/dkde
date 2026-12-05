@@ -6,15 +6,17 @@
 //! matters: for drawing graphs and for finding where equations hold.
 //!
 //!   statement = expr [ "=" expr ]
-//!   expr      = or-expr
-//!   or-expr   = xor-expr { ("|" | "or") xor-expr }      (programmer mode)
-//!   xor-expr  = and-expr { "xor" and-expr }
-//!   and-expr  = shift { ("&" | "and") shift }
+//!   expr      = and-expr
+//!   and-expr  = or-expr { ("&&" | "and") or-expr }       (logical: 0 or 1; "and" is bitwise in programmer mode)
+//!   or-expr   = bit-or { ("||" | "or") bit-or }          (logical, as in Qalculate)
+//!   bit-or    = xor-expr { "|" xor-expr }                ("or" too in programmer mode; |x| is the absolute value)
+//!   xor-expr  = bit-and { "xor" bit-and }
+//!   bit-and   = compare { "&" compare }                 ("and" too in programmer mode)
 //!   shift     = sum { ("<<" | ">>") sum }
 //!   sum       = product { ("+" | "-") product }          (a + b% = a + a·b/100)
 //!   product   = unary { ("*" | "×" | "·" | "/" | "÷" | "mod") unary | unary }
 //!                                                         (2π, 2(3+4): implicit ×)
-//!   unary     = ("-" | "+" | "~" | "not") unary | power
+//!   unary     = ("-" | "+" | "~" | "not" | "!") unary | power   (not, !: logical outside programmer mode)
 //!   power     = postfix [ ("^" | "**") unary ]            (right associative)
 //!   postfix   = primary { "!" | "%" | "²" | "³" }
 //!   primary   = number | "(" expr ")" | "|" expr "|" | ("√" | "∛") power
@@ -148,6 +150,8 @@ const Parser = struct {
     /// How deep the operators that call themselves have gone: signs, powers and
     /// roots, which brackets' own limit does not count.
     chain: usize = 0,
+    /// Inside |...|: a bar there closes the absolute value, it is not bitwise OR.
+    in_bars: bool = false,
     problem: *Problem,
 
     fn fail(self: *Parser, e: Error) Error {
@@ -241,14 +245,44 @@ const Parser = struct {
         self.depth += 1;
         defer self.depth -= 1;
         if (self.depth > 200) return self.fail(error.Syntax);
-        return self.orExpr();
+        const saved = self.in_bars;
+        self.in_bars = false;
+        defer self.in_bars = saved;
+        return self.logicalAnd();
+    }
+
+    /// Logical and, as Qalculate reads it: the loosest, looser than or. 0 and 1
+    /// are the answers; "&&" always, the word "and" outside programmer mode.
+    fn logicalAnd(self: *Parser) Error!*Node {
+        var l = try self.logicalOr();
+        while (self.eat("&&") or (!self.mode.programmer and self.eatWord("and"))) l = try self.logic("logic_and", l, try self.logicalOr());
+        return l;
+    }
+
+    fn logicalOr(self: *Parser) Error!*Node {
+        var l = try self.orExpr();
+        while (self.eat("||") or (!self.mode.programmer and self.eatWord("or"))) l = try self.logic("logic_or", l, try self.orExpr());
+        return l;
+    }
+
+    fn logic(self: *Parser, fname: []const u8, l: *Node, r: *Node) Error!*Node {
+        const args = try self.a.alloc(*Node, 2);
+        args[0] = l;
+        args[1] = r;
+        return self.node(.{ .call = .{ .name = fname, .args = args, .pos = self.pos } });
     }
 
     fn orExpr(self: *Parser) Error!*Node {
         var l = try self.xorExpr();
-        // "|" is OR only in programmer mode; elsewhere |x| is the absolute value.
-        while ((self.mode.programmer and self.eat("|")) or self.eatWord("or")) l = try self.binary(.bor, l, try self.xorExpr());
-        return l;
+        // "|" is bitwise OR (as in Qalculate) unless it closes |x|, the absolute value;
+        // the word "or" is bitwise only in programmer mode, elsewhere it is the logical one.
+        while (true) {
+            self.skipSpace();
+            if (std.mem.startsWith(u8, self.rest(), "||")) return l;
+            if ((!self.in_bars and self.eat("|")) or (self.mode.programmer and self.eatWord("or"))) {
+                l = try self.binary(.bor, l, try self.xorExpr());
+            } else return l;
+        }
     }
 
     fn xorExpr(self: *Parser) Error!*Node {
@@ -259,7 +293,11 @@ const Parser = struct {
 
     fn andExpr(self: *Parser) Error!*Node {
         var l = try self.compare();
-        while (self.eat("&") or self.eatWord("and")) l = try self.binary(.band, l, try self.compare());
+        while (true) {
+            self.skipSpace();
+            if (std.mem.startsWith(u8, self.rest(), "&&")) return l;
+            if (self.eat("&") or (self.mode.programmer and self.eatWord("and"))) l = try self.binary(.band, l, try self.compare()) else return l;
+        }
         return l;
     }
 
@@ -413,7 +451,17 @@ const Parser = struct {
         if (self.chain > max_chain) return self.fail(error.TooLarge);
         if (self.eat("-") or self.eat("−")) return self.node(.{ .unary = .{ .op = .neg, .arg = try self.unary() } });
         if (self.eat("+")) return self.unary();
-        if (self.eat("~") or self.eatWord("not")) return self.node(.{ .unary = .{ .op = .bnot, .arg = try self.unary() } });
+        if (self.eat("~")) return self.node(.{ .unary = .{ .op = .bnot, .arg = try self.unary() } });
+        if (self.mode.programmer and self.eatWord("not")) return self.node(.{ .unary = .{ .op = .bnot, .arg = try self.unary() } });
+        // Logical not: not 0 and !0 are 1, not 5 is 0.
+        self.skipSpace();
+        const bang = std.mem.startsWith(u8, self.rest(), "!") and !std.mem.startsWith(u8, self.rest(), "!=");
+        if (bang or (!self.mode.programmer and self.eatWord("not"))) {
+            if (bang) self.pos += 1;
+            const args = try self.a.alloc(*Node, 1);
+            args[0] = try self.unary();
+            return self.node(.{ .call = .{ .name = "logic_not", .args = args, .pos = self.pos } });
+        }
         return self.power();
     }
 
@@ -463,7 +511,13 @@ const Parser = struct {
         if (r[0] == '[') return self.matrixLiteral();
         if (r[0] == '|' and self.mode.programmer == false) {
             self.pos += 1;
-            const v = try self.expr();
+            self.depth += 1;
+            defer self.depth -= 1;
+            if (self.depth > 200) return self.fail(error.Syntax);
+            const saved = self.in_bars;
+            self.in_bars = true;
+            defer self.in_bars = saved;
+            const v = try self.logicalAnd();
             if (!self.eat("|")) return self.fail(error.Syntax);
             return self.call1("abs", v);
         }
@@ -992,7 +1046,7 @@ const builtin_functions = [_][]const u8{
     "trunc", "frac", "sign", "fact",  "gcd",   "lcm",   "ncr",  "npr",   "min",   "max",   "sum",    "mean",
     "avg",  "median", "stdev", "var", "mod",   "pow",   "atan2", "hypot", "rand",  "rol",  "ror",    "sec",
     "csc",  "cot",  "diff", "derivative", "integral", "integrate", "dsolve", "taylor", "laplace", "ilaplace", "limit", "prod",
-    "if",   "xor",  "parallel", "multifactorial", "shift", "randuniform", "randbetween", "randnorm", "randexp",
+    "if",   "xor",  "logic_not", "logic_and", "logic_or", "parallel", "multifactorial", "shift", "randuniform", "randbetween", "randnorm", "randexp",
     "randrayleigh", "randpoisson", "uncertainty", "midpoint", "errorPart", "lowerEndpoint", "upperEndpoint",
 };
 
@@ -1013,10 +1067,19 @@ fn compareNumbers(a: std.mem.Allocator, x: Number, y: Number) Error!std.math.Ord
     return std.math.order(xf, yf);
 }
 
+fn isLogic(name: []const u8) bool {
+    return std.mem.eql(u8, name, "logic_and") or std.mem.eql(u8, name, "logic_or") or std.mem.eql(u8, name, "logic_not");
+}
+
+fn allBoolean(args: []const *Node) bool {
+    for (args) |x| if (!isBoolean(x)) return false;
+    return true;
+}
+
 /// A comparison, or and/or/xor/not of them: its answer is true or false.
 fn isBoolean(n: *const Node) bool {
     return switch (n.*) {
-        .call => |c| comparison(c.name) != null,
+        .call => |c| comparison(c.name) != null or (isLogic(c.name) and allBoolean(c.args)),
         .binary => |b| (b.op == .band or b.op == .bor or b.op == .bxor) and isBoolean(b.l) and isBoolean(b.r),
         .unary => |u| u.op == .bnot and isBoolean(u.arg),
         else => false,
@@ -1041,7 +1104,7 @@ pub fn isBuiltin(name: []const u8) bool {
     return functions.isKnown(lower) or rich.isRichFunction(lower) or library.find(lower) != null;
 }
 
-const constants = [_][]const u8{ "pi", "π", "e", "tau", "τ", "phi", "φ", "ans" };
+const constants = [_][]const u8{ "pi", "π", "e", "tau", "τ", "phi", "φ", "ans", "true", "false" };
 
 pub fn isConstant(name: []const u8) bool {
     for (constants) |c| if (std.mem.eql(u8, c, name)) return true;
@@ -1112,6 +1175,8 @@ pub const Eval = struct {
             .name => |nm| {
                 if (lookup(b, nm.text)) |v| return v;
                 if (self.session.vars.get(nm.text)) |s| return s.load(a);
+                if (std.mem.eql(u8, nm.text, "true")) return num.fromInt(a, 1);
+                if (std.mem.eql(u8, nm.text, "false")) return num.fromInt(a, 0);
                 if (std.mem.eql(u8, nm.text, "ans")) return if (self.session.ans) |s| s.load(a) else num.fromInt(a, 0);
                 if (std.mem.eql(u8, nm.text, "pi") or std.mem.eql(u8, nm.text, "π")) return num.fromReal(try bigreal.pi(a, 8));
                 if (std.mem.eql(u8, nm.text, "tau") or std.mem.eql(u8, nm.text, "τ")) return num.fromReal(bigreal.scale2(try bigreal.pi(a, 8), 1));
@@ -1612,6 +1677,13 @@ pub const Eval = struct {
             if (args.len != 2) return error.WrongArguments;
             const o = try compareNumbers(a, args[0], args[1]);
             const yes = if (std.mem.eql(u8, f, "lt")) o == .lt else if (std.mem.eql(u8, f, "le")) o != .gt else if (std.mem.eql(u8, f, "gt")) o == .gt else if (std.mem.eql(u8, f, "ge")) o != .lt else o != .eq;
+            return num.fromInt(a, @as(i64, if (yes) 1 else 0));
+        }
+        if (isLogic(f)) {
+            const want: usize = if (std.mem.eql(u8, f, "logic_not")) 1 else 2;
+            if (args.len != want) return error.WrongArguments;
+            const x = !args[0].isZero();
+            const yes = if (std.mem.eql(u8, f, "logic_not")) !x else if (std.mem.eql(u8, f, "logic_and")) x and !args[1].isZero() else x or !args[1].isZero();
             return num.fromInt(a, @as(i64, if (yes) 1 else 0));
         }
         if (std.mem.eql(u8, f, "round") and args.len == 2) {
@@ -3047,6 +3119,48 @@ test "equations" {
     // A variable already set is set again, even from itself.
     try t.expect("2", "k = 2");
     try t.expect("3", "k = k + 1");
+}
+
+test "and, or, not are logical outside programmer mode, as in Qalculate" {
+    var t = Tester.init();
+    defer t.deinit();
+    try t.expect("1", "not 0");
+    try t.expect("0", "not 5");
+    try t.expect("1", "4 and 2");
+    try t.expect("1", "1 and 2");
+    try t.expect("1", "2 or 0");
+    try t.expect("1", "4 or 1");
+    try t.expect("0", "not true");
+    try t.expect("0", "true and false");
+    try t.expect("1", "true");
+    try t.expect("1", "!0");
+    try t.expect("0", "!5");
+    try t.expect("2", "!0+1");
+    try t.expect("1", "not not 1");
+    try t.expect("0", "1&&0");
+    try t.expect("1", "0||2");
+    try t.expect("1", "0.5 and 1");
+    try t.expect("0", "not 0.5");
+    try t.expect("2", "1 + not 0");
+    try t.expect("true", "3 > 2 and 1 < 2");
+    // "or" binds tighter than "and", and xor tighter than both.
+    try t.expect("0", "1 or 0 and 0");
+    try t.expect("0", "0 and 0 or 1");
+    try t.expect("1", "4 xor 6 or 2");
+    try t.expect("1", "4 or 1 | 2");
+    // The bit operators stay bitwise: ~ & | xor.
+    try t.expect("-6", "~5");
+    try t.expect("1", "5&3");
+    try t.expect("7", "5|3");
+    try t.expect("6", "5 xor 3");
+    try t.expect("4", "5 & 3 + 1");
+    try t.expect("4", "|-3| + 1");
+    try t.expect("3", "|3|");
+    // Programmer mode keeps the bitwise words.
+    const byte: Mode = .{ .programmer = true, .base = 10, .bits = 8 };
+    try std.testing.expectEqualStrings("8", try t.out("12 and 10", byte));
+    try std.testing.expectEqualStrings("14", try t.out("12 or 10", byte));
+    try std.testing.expectEqualStrings("-6", try t.out("not 5", byte));
 }
 
 test "programmer mode" {

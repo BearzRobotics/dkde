@@ -10,8 +10,8 @@ text = "Idea: a toy hash adds the character codes. cat is 99 + 97 + 116 = 312. W
 calc = ["99 + 97 + 116", "312 mod 10"]
 
 [[step]]
-text = "When the table size is a power of two, mod can be replaced by a mask: 312 and 15 is the same as 312 mod 16, which is 8. This is why real hash tables use sizes like 16, 32, 64."
-calc = ["312 mod 16", "312 and 15"]
+text = "When the table size is a power of two, mod can be replaced by a mask: 312 & 15 is the same as 312 mod 16, which is 8. This is why real hash tables use sizes like 16, 32, 64."
+calc = ["312 mod 16", "312 & 15"]
 
 [[step]]
 text = "Two keys landing in one bucket is a collision. The load factor is items divided by buckets; tables resize before it gets above about 0.75."

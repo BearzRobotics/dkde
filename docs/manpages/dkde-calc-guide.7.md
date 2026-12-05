@@ -26,17 +26,19 @@ Operations are done in this order, from the first (binding most tightly) to the 
 | 2 | functions **sin(…)**, **√**, **∛** | √9 + 1 = 4 |
 | 3 | after a number: factorial **!**, percent **%**, squares and cubes **²** **³** | 3! = 6, 3² = 9 |
 | 4 | powers **^** (right to left) | 2^3^2 = 2^9 = 512 |
-| 5 | sign **−x**, bitwise **not** | −2^2 = −4, (−2)^2 = 4 |
+| 5 | sign **−x**, bitwise **~**, logical **not** **!** | −2^2 = −4, (−2)^2 = 4, not 0 = 1 |
 | 6 | multiplication **×** **·** **\***, division **÷** **/**, **mod**, and multiplication without a sign (**2π**, **3x**, **2(1 + 1)**) | 10 − 6 ÷ 2 = 7 |
 | 7 | addition **+**, subtraction **−** | 10 − 2 − 1 = 7 |
 | 8 | shifts **<<** **>>** | 1 << 2 + 1 = 8 |
-| 9 | **and**, then **xor**, then **or** | 6 and 3 = 2 |
+| 9 | bitwise **&**, then **xor**, then **\|** | 6 & 3 = 2 |
+| 10 | logical **or** **\|\|**, then logical **and** **&&** | 4 and 2 = 1, 2 or 0 = 1 |
 
 Things to know:
 
 - **−2^2** is **−4**: the power comes first, then the sign. Write **(−2)^2** for 4.
 - **2^3^2** is **2^(3^2)** = 512, as in mathematics.
 - **6 ÷ 2(1 + 2)** is **9**: multiplication without a sign is ordinary multiplication, done from left to right with division (6 ÷ 2 = 3, then 3 × 3).
+- **and**, **or** and **not** are logical, as in Qalculate: **not 0** is 1, **not 5** is 0, **4 and 2** is 1, **2 or 0** is 1; **&&**, **\|\|** and **!** mean the same, and **true** and **false** are 1 and 0. For the bits of whole numbers use **&**, **\|**, **~** and **xor** (**6 & 3** is 2); Programmer mode reads the words **and**, **or**, **not** as bitwise.
 - A missing multiplication sign needs the two parts to touch: **2π** and **2(3)** multiply, but **2 3** is an error.
 - **ab** is one name ("ab"), not a × b. Write **a·b** (or **a b** inside a formula's fields). Greek letters are always single letters: **πr** is π × r.
 
@@ -360,6 +362,7 @@ Years and months are counted in the chosen calendar, so "one year later" in the 
 | **or**, **\|** | bitwise or |
 | **xor** | bitwise exclusive or |
 | **not**, **~** | bitwise not |
+| **&&**, **\|\|**, **!** | logical and, or, not (1 or 0) |
 | **<<**, **>>** | shift left, right |
 | **rol(x)**, **ror(x)**, **rol(x, n)** | rotate within the word |
 | **/** | whole-number division (towards zero) |

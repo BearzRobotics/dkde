@@ -10,8 +10,8 @@ text = "Idea: a 32 KiB cache with 64-byte lines holds 512 lines. With 8 lines pe
 calc = ["32768/64", "32768/64/8"]
 
 [[step]]
-text = "An address splits into offset (which byte in the line: log2(64) = 6 bits), index (which set: log2(64) = 6 bits) and tag (the rest). For address 0x12345678: offset = address and 63, index = (address >> 6) and 63, tag = address >> 12."
-calc = ["log2(64)", "0x12345678 and 63", "shift(0x12345678,-6) and 63", "shift(0x12345678,-12)"]
+text = "An address splits into offset (which byte in the line: log2(64) = 6 bits), index (which set: log2(64) = 6 bits) and tag (the rest). For address 0x12345678: offset = address & 63, index = (address >> 6) & 63, tag = address >> 12."
+calc = ["log2(64)", "0x12345678 & 63", "shift(0x12345678,-6) & 63", "shift(0x12345678,-12)"]
 
 [[step]]
 text = "Average memory access time = hit time + miss rate x miss penalty. With a 1 ns hit, 5 percent misses and a 100 ns penalty: 1 + 0.05 x 100 = 6 ns, six times slower than a hit."

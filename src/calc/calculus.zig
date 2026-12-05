@@ -620,7 +620,7 @@ test "the guide's examples" {
     defer f.deinit();
     try std.testing.expectEqualStrings("9", try f.out("6 ÷ 2(1 + 2)", .degrees));
     try std.testing.expectEqualStrings("8", try f.out("1 << 2 + 1", .degrees));
-    try std.testing.expectEqualStrings("2", try f.out("6 and 3", .degrees));
+    try std.testing.expectEqualStrings("2", try f.out("6 & 3", .degrees));
     try std.testing.expectEqualStrings("4", try f.out("√9 + 1", .degrees));
     try std.testing.expectEqualStrings("-3", try f.out("root(−27, 3)", .degrees));
     try std.testing.expectEqualStrings("30", try f.out("200 × 15%", .degrees));

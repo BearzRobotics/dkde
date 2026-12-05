@@ -27,7 +27,7 @@ calc = ["64*5"]
 
 [[step]]
 text = "Overflow: the carry out of the top column says an unsigned add overflowed. For signed numbers overflow happens when the two operands have the same sign and the result has the other."
-calc = ["250 + 10", "(250 + 10) and 255"]
+calc = ["250 + 10", "(250 + 10) & 255"]
 
 [[exercise]]
 prompt = "What is the sum bit of a full adder with a = 1, b = 1, carry-in = 1? (1 xor 1 xor 1)"

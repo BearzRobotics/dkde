@@ -300,6 +300,8 @@ def reference(entry, base=10):
                    lambda m: str(int(m.group(1), base)) if all(c in digits for c in m.group(1).lower()) and m.group(1).lower() not in words else m.group(0), s)
     s = re.sub(r"\bmod\b(?!\()", "@", s)
     s = re.sub(r"\bnot\(", "bnot(", s)
+    s = re.sub(r"~\s*\(", "bnot(", s)
+    s = re.sub(r"~\s*(\w+)", r"bnot(\1)", s)
     s = re.sub(r"0x([0-9a-fA-F]+)", lambda m: str(int(m.group(1), 16)), s)
     s = re.sub(r"0b([01]+)", lambda m: str(int(m.group(1), 2)), s)
     bitwise = bool(re.search(r"[&|]|(?<!\*)\^(?!\*)", s)) or "shift(" in s or "powmod(" in s or "gcd(" in s or "lcm(" in s or "bnot(" in s

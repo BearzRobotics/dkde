@@ -23,7 +23,7 @@ calc = ["nand(nand(1,1),nand(0,0))", "nand(nand(0,0),nand(0,0))"]
 
 [[step]]
 text = "Gates work on whole numbers bit by bit. Give the width as a third argument: nand(12, 10, 8) is the eight-bit NOT of 12 AND 10 (1100 and 1010 = 1000, flipped to 11110111)."
-calc = ["nand(12,10,8)", "12 and 10", "255 - (12 and 10)"]
+calc = ["nand(12,10,8)", "12 & 10", "255 - (12 & 10)"]
 
 [[step]]
 text = "Counting: n inputs have 2^n rows in the truth table, so there are 2^(2^n) different gates of n inputs. For 2 inputs that is 16 gates; all 16 can be built from NAND."

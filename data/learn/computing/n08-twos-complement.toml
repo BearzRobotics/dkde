@@ -10,8 +10,8 @@ text = "Idea: in 8 bits there are 256 patterns. We let the top half stand for ne
 calc = ["256 - 5", "251 to hex", "251 to binary"]
 
 [[step]]
-text = "The shortcut: flip the bits of 5 (00000101 becomes 11111010) and add 1 to get 11111011. The calculator's not does the flip, and not(x) + 1 gives -x."
-calc = ["not(5)", "not(5) + 1"]
+text = "The shortcut: flip the bits of 5 (00000101 becomes 11111010) and add 1 to get 11111011. The calculator's ~ does the flip, and ~x + 1 gives -x."
+calc = ["~(5)", "~(5) + 1"]
 
 [[step]]
 text = "Why it works: adding 5 and -5 gives 256, which overflows 8 bits and leaves 0. So ordinary binary addition handles negatives with no special case."
