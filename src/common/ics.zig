@@ -262,6 +262,17 @@ fn parseStamp(text: []const u8, zone: ?[]const u8, convert: Converters) ?Stamp {
     return stamp;
 }
 
+/// Where an event that starts at `start` and lasts `minutes` ends. An all-day
+/// one ends on the day after its last day, as a DTEND does.
+fn endAfter(start: Stamp, minutes: i64) Stamp {
+    if (start.all_day) {
+        const days = @divFloor(minutes + 1439, 1440);
+        return .{ .date = start.date.addDays(days), .minute = 0, .all_day = true };
+    }
+    const at = start.date.days() * 1440 + start.minute + minutes;
+    return .{ .date = Date.fromDays(@divFloor(at, 1440)), .minute = @intCast(@mod(at, 1440)), .all_day = false };
+}
+
 /// The value of the TZID parameter of a line's `NAME;PARAM=x` part.
 fn zoneOf(head: []const u8) ?[]const u8 {
     var parts = std.mem.splitScalar(u8, head, ';');
@@ -275,6 +286,23 @@ fn zoneOf(head: []const u8) ?[]const u8 {
 /// "-PT15M", "-P1D", "-P1DT2H30M", "PT0S": minutes before the start, or null
 /// when the trigger is after the start or unreadable.
 fn parseTrigger(text: []const u8) ?i32 {
+    const span = parseSpan(text) orelse return null;
+    if (span.total == 0) return 0;
+    if (!span.negative) return null;
+    return @intCast(@min(span.total, events.max_remind));
+}
+
+/// "PT3H", "P3D", "P1W": a DURATION in minutes, or null when unreadable or negative.
+fn parseDuration(text: []const u8) ?i64 {
+    const span = parseSpan(text) orelse return null;
+    if (span.negative and span.total != 0) return null;
+    return span.total;
+}
+
+const Span = struct { negative: bool, total: i64 };
+
+/// An iCalendar duration ("-P1DT2H30M"): its sign and its whole minutes.
+fn parseSpan(text: []const u8) ?Span {
     var s = text;
     var negative = false;
     if (s.len > 0 and (s[0] == '-' or s[0] == '+')) {
@@ -311,9 +339,7 @@ fn parseTrigger(text: []const u8) ?i32 {
             else => return null,
         }
     }
-    if (total == 0) return 0;
-    if (!negative) return null;
-    return @intCast(@min(total, events.max_remind));
+    return .{ .negative = negative, .total = total };
 }
 
 fn unescape(a: std.mem.Allocator, text: []const u8) ![]u8 {
@@ -341,6 +367,8 @@ const Draft = struct {
     repeat: events.Repeat = .none,
     color: events.Color = .default,
     remind: i32 = -1,
+    /// DURATION, in minutes, for an event that gives no DTEND.
+    duration: ?i64 = null,
     rrule: []const u8 = "",
     /// Days (since 1970-01-01) that an EXDATE removes from the repeat: in
     /// local time, and as written (on the series' own clock).
@@ -472,6 +500,10 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             } else if (std.ascii.eqlIgnoreCase(value, "VEVENT") and in_event) {
                 in_event = false;
                 const start = draft.start orelse continue; // no start, no event
+                // DURATION stands in for a DTEND that is not there.
+                if (draft.end == null) if (draft.duration) |minutes| {
+                    draft.end = endAfter(start, minutes);
+                };
                 var end = draft.end orelse start;
                 var end_date = end.date;
                 if (start.all_day) {
@@ -538,6 +570,8 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             draft.start = parseStamp(value, zoneOf(head), convert);
         } else if (std.ascii.eqlIgnoreCase(name, "DTEND")) {
             draft.end = parseStamp(value, zoneOf(head), convert);
+        } else if (std.ascii.eqlIgnoreCase(name, "DURATION")) {
+            draft.duration = parseDuration(value);
         } else if (std.ascii.eqlIgnoreCase(name, "RRULE")) {
             draft.repeat = parseRule(value);
             draft.rrule = try a.dupe(u8, value);
@@ -1003,6 +1037,25 @@ test "a series keeps the days of its own zone" {
         try std.testing.expectEqual(day, ev.date.day);
         try std.testing.expectEqual(@as(u16, 19 * 60 + 30), ev.start);
     }
+}
+
+test "DURATION gives the end of an event with no DTEND" {
+    const a = std.testing.allocator;
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:t\r\nSUMMARY:t\r\nDTSTART:20261105T100000\r\nDURATION:PT3H\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:d\r\nSUMMARY:d\r\nDTSTART;VALUE=DATE:20261105\r\nDURATION:P3D\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:n\r\nSUMMARY:n\r\nDTSTART:20261105T230000\r\nDURATION:PT2H30M\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:b\r\nDTSTART:20261105T100000\r\nDTEND:20261105T110000\r\nDURATION:PT5H\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    var parsed = try parse(a, text, null);
+    defer parsed.deinit();
+    const ev = parsed.events;
+    try std.testing.expectEqual(@as(u16, 10 * 60), ev[0].start);
+    try std.testing.expectEqual(@as(u16, 13 * 60), ev[0].end);
+    try std.testing.expect(ev[1].all_day);
+    try std.testing.expect(ev[1].end_date.eql(.{ .year = 2026, .month = 11, .day = 7 }));
+    try std.testing.expect(ev[2].end_date.eql(.{ .year = 2026, .month = 11, .day = 6 }));
+    try std.testing.expectEqual(@as(u16, 90), ev[2].end);
+    // A DTEND wins over a DURATION.
+    try std.testing.expectEqual(@as(u16, 11 * 60), ev[3].end);
 }
 
 test "a rule that cannot be worked out is not made up" {
