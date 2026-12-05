@@ -275,7 +275,23 @@ fn erfinv(_: *const Ctx, a: []const Number) Error!Number {
 }
 
 fn probitf(p: f64) f64 {
-    return std.math.sqrt2 * erfinvf(2 * p - 1);
+    if (p == 0.5) return 0;
+    // The upper tail is the lower one mirrored (1 - p is exact for p > 0.5).
+    if (p > 0.5) return -probitf(1 - p);
+    // Solve erfc(u) = 2p for u = -z/√2 directly: going through erfinv(2p - 1)
+    // rounds p into a number near -1 and keeps 16 - log10(1/p) digits of it.
+    // Newton on ln erfc, started from the asymptotic form or erfinv.
+    const target = @log(2 * p);
+    var u: f64 = if (p >= 1e-3) -erfinvf(2 * p - 1) else @sqrt(-target - 0.5 * @log(-target * std.math.pi));
+    var i: usize = 0;
+    while (i < 12) : (i += 1) {
+        const c = erfcf(u);
+        if (c <= 0) break;
+        const step = (@log(c) - target) / (-two_over_sqrt_pi * @exp(-u * u) / c);
+        u -= step;
+        if (@abs(step) < 1e-16 * @abs(u)) break;
+    }
+    return -std.math.sqrt2 * u;
 }
 
 fn probit(_: *const Ctx, a: []const Number) Error!Number {

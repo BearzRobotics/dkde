@@ -518,3 +518,34 @@ test "isprime of numbers above 2^63" {
     try runShows(&s, "0", "isprime(2.5)");
     try runShows(&s, "0", "isprime(-7)");
 }
+
+fn expectNear(text: []const u8, want: f64, rel: f64) !void {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var p: eval.Problem = .{};
+    const o = try eval.run(arena.allocator(), &s, text, .{}, &p);
+    const got = switch (o) {
+        .value => |v| v.toFloat(),
+        else => return error.TestUnexpectedResult,
+    };
+    if (@abs(got - want) > rel * @abs(want)) {
+        std.debug.print("{s}: got {d}, want {d}\n", .{ text, got, want });
+        return error.TestExpectedApproxEq;
+    }
+}
+
+test "normdistinv and probit keep their digits in the tails" {
+    // scipy.stats.norm.ppf
+    try expectNear("normdistinv(1e-10,0,1)", -6.361340902404056, 1e-12);
+    try expectNear("normdistinv(1e-12,0,1)", -7.034483825301131, 1e-12);
+    try expectNear("normdistinv(1e-15,0,1)", -7.941345326170998, 1e-12);
+    try expectNear("normdistinv(1e-20,0,1)", -9.262340089798409, 1e-12);
+    try expectNear("normdistinv(1e-50,0,1)", -14.933337534788487, 1e-12);
+    try expectNear("probit(1e-100)", -21.273453560965322, 1e-12);
+    try expectNear("probit(0.4)", -0.2533471031357997, 1e-12);
+    try expectNear("probit(0.975)", 1.959963984540054, 1e-12);
+    try expectNear("normdistinv(0.999999,0,1)", 4.753424308817087, 1e-12);
+    try expectNear("normdistinv(0.001, 10, 2)", 10 - 2 * 3.090232306167813, 1e-12);
+}
