@@ -37,7 +37,7 @@ Things to know:
 
 - **−2^2** is **−4**: the power comes first, then the sign. Write **(−2)^2** for 4.
 - **2^3^2** is **2^(3^2)** = 512, as in mathematics.
-- **6 ÷ 2(1 + 2)** is **9**: multiplication without a sign is ordinary multiplication, done from left to right with division (6 ÷ 2 = 3, then 3 × 3).
+- **6 ÷ 2(1 + 2)** is **1**: as in Qalculate, multiplication without a sign binds tighter than division, so the divisor is 2(1 + 2) = 6. Write **6 ÷ 2 × (1 + 2)** (with a sign) for 9. A space before the bracket ends the divisor when the slash has no spaces around it: **1/2 (3)** is 1.5, but **1 / 2 (3)** is 1/6.
 - **and**, **or** and **not** are logical, as in Qalculate: **not 0** is 1, **not 5** is 0, **4 and 2** is 1, **2 or 0** is 1; **&&**, **\|\|** and **!** mean the same, and **true** and **false** are 1 and 0. For the bits of whole numbers use **&**, **\|**, **~** and **xor** (**6 & 3** is 2); Programmer mode reads the words **and**, **or**, **not** as bitwise.
 - A missing multiplication sign needs the two parts to touch: **2π** and **2(3)** multiply, but **2 3** is an error.
 - **ab** is one name ("ab"), not a × b. Write **a·b** (or **a b** inside a formula's fields). Greek letters are always single letters: **πr** is π × r.

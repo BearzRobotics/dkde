@@ -388,8 +388,8 @@ const Parser = struct {
                     const here = self.pos;
                     self.skipSpace();
                     const spaced = self.spaceBefore(self.pos);
-                    // Brackets keep the written order (the guide's 6 ÷ 2(1 + 2) is 9).
-                    if ((spaced_slash or !spaced) and self.pos < self.text.len and self.text[self.pos] != '(' and self.text[self.pos] != '[' and self.implicitNext()) {
+                    // A bracket binds like a number does, as in Qalculate (6 ÷ 2(1 + 2) is 1).
+                    if ((spaced_slash or !spaced) and self.pos < self.text.len and self.implicitNext()) {
                         r = try self.binary(.mul, r, try self.power());
                     } else {
                         self.pos = here;
@@ -401,7 +401,19 @@ const Parser = struct {
                 // 20% of 50 is 10.
                 l = try self.binary(.mul, l, try self.unary());
             } else if (self.eatWord("mod")) {
-                l = try self.binary(.mod, l, try self.unary());
+                // As Qalculate reads it, the divisor is everything juxtaposed: 6 mod 4(2) is 6 mod 8.
+                var r = try self.unary();
+                while (true) {
+                    const here = self.pos;
+                    self.skipSpace();
+                    if (self.pos < self.text.len and self.implicitNext()) {
+                        r = try self.binary(.mul, r, try self.power());
+                    } else {
+                        self.pos = here;
+                        break;
+                    }
+                }
+                l = try self.binary(.mod, l, r);
             } else if (self.implicitNext()) {
                 l = try self.binary(.mul, l, try self.power());
             } else return l;
@@ -3026,6 +3038,34 @@ test "implicit multiplication" {
     try t.expect("6.2831853072", "2π");
     try t.expect("1.5", "3sin(30)");
     try std.testing.expectError(error.Syntax, t.out("2 3", .{}));
+}
+
+test "a bracket after a divisor binds like a number does, as in Qalculate" {
+    var t = Tester.init();
+    defer t.deinit();
+    try t.expect("0.1666666667", "1/2(3)");
+    try t.expect("1", "6/2(3)");
+    try t.expect("1", "6 ÷ 2(1 + 2)");
+    try t.expect("1", "8/2(2+2)");
+    try t.expect("0.5", "1/2(pi)*pi");
+    try t.expect("0.0416666667", "1/2(3)(4)");
+    try t.expect("-0.1666666667", "-1/2(3)");
+    try t.expect("1", "6/(2)(3)");
+    try t.expect("9", "6/2*(3)");
+    try t.expect("18", "2(3)^2");
+    // A space before the bracket after a tight slash ends the divisor; after a spaced one it does not.
+    try t.expect("6", "6 mod 4(2)");
+    try t.expect("6", "6 mod 4 (2)");
+    try t.expect("4", "6 mod 4*2");
+    try t.expect("4", "(6 mod 4)(2)");
+    try t.expect("1.5", "1/2 (3)");
+    try t.expect("1", "6 / 2 (3)");
+    try t.expect("9", "6/2 (3)");
+    // The same shape reads the same with a name or a bracket.
+    _ = try t.out("x = 3", .{});
+    try t.expect("0.1666666667", "1/2x");
+    try t.expect("0.1666666667", "1/2(x)");
+    try t.expect("0.0833333333", "1/2^2(3)");
 }
 
 test "percent like a desk calculator" {

@@ -618,7 +618,7 @@ test "the manual page's examples" {
 test "the guide's examples" {
     var f = Fix.init();
     defer f.deinit();
-    try std.testing.expectEqualStrings("9", try f.out("6 ÷ 2(1 + 2)", .degrees));
+    try std.testing.expectEqualStrings("1", try f.out("6 ÷ 2(1 + 2)", .degrees));
     try std.testing.expectEqualStrings("8", try f.out("1 << 2 + 1", .degrees));
     try std.testing.expectEqualStrings("2", try f.out("6 & 3", .degrees));
     try std.testing.expectEqualStrings("4", try f.out("√9 + 1", .degrees));
