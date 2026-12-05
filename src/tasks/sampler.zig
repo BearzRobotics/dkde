@@ -396,6 +396,8 @@ pub const Sampler = struct {
         const p = entry.value_ptr;
         p.seen = true;
         p.ppid = stat.ppid;
+        const known = p.identified;
+        const old_uid = p.uid;
         const comm = stat.comm[0..@min(stat.comm.len, p.comm.len)];
         if (!p.identified or !std.mem.eql(u8, comm, p.comm[0..p.comm_len])) {
             @memcpy(p.comm[0..comm.len], comm);
@@ -411,6 +413,9 @@ pub const Sampler = struct {
             p.swap_kb = st.swap_kb;
             p.private_kb = if (st.has_memory) st.private_kb else stat.rss_pages * self.page_kb;
         }
+        // A program can rewrite its command line (a database's connection
+        // title) or give up its privileges without changing its name.
+        if (known and self.identityChanged(p, old_uid, pid)) self.identify(p, stat.comm);
         p.nice = stat.nice;
         p.state = stat.state;
         p.threads = stat.threads;
@@ -421,6 +426,23 @@ pub const Sampler = struct {
         p.prev_ticks = stat.cpu_ticks;
         self.sampleIo(p, dt);
         if (!p.isKernel()) self.sampleGpu(p);
+    }
+
+    /// Whether what `identify` read for `p` is out of date: the owner changed
+    /// (from `old_uid`), or the command line is no longer the one shown.
+    fn identityChanged(self: *Sampler, p: *const Process, old_uid: u32, pid: u32) bool {
+        if (p.uid != old_uid) return true;
+        var pb: [64]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&pb, "/proc/{d}/cmdline", .{pid}, 0) catch return false;
+        const raw = readFile(self.gpa, path) orelse return false;
+        defer self.gpa.free(raw);
+        var cb: [256]u8 = undefined;
+        return cmdlineChanged(p, raw, &cb);
+    }
+
+    fn cmdlineChanged(p: *const Process, raw: []const u8, scratch: *[256]u8) bool {
+        const now = proc.cmdlineText(raw, scratch);
+        return !std.mem.eql(u8, now, p.cmdSlice());
     }
 
     /// Name, program file, command line, owner name and unit: once per program.
@@ -666,6 +688,14 @@ test "an app started by another app is an app of its own" {
     try std.testing.expectEqual(@as(u32, 10), s.processes.get(11).?.group);
     try std.testing.expectEqual(@as(u32, 20), s.processes.get(20).?.group);
     try std.testing.expectEqual(@as(u32, 20), s.processes.get(21).?.group);
+}
+
+test "a rewritten command line is noticed" {
+    var p: Process = .{ .pid = 1 };
+    copyInto(&p.cmd, &p.cmd_len, "postgres: app db 127.0.0.1 idle");
+    var scratch: [256]u8 = undefined;
+    try std.testing.expect(!Sampler.cmdlineChanged(&p, "postgres: app db 127.0.0.1 idle\x00", &scratch));
+    try std.testing.expect(Sampler.cmdlineChanged(&p, "postgres: app db 127.0.0.1 SELECT\x00", &scratch));
 }
 
 test "interpreters are not apps" {
