@@ -934,7 +934,12 @@ fn onSetAppId(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
 fn onHandleActivate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *Toplevel = @fieldParentPtr("handle_activate", listener.?);
     if (server.locked) return;
-    // Asking for a window on another workspace goes there first.
+    bringForward(t);
+}
+
+/// Shows a window that was asked for and gives it the keyboard: the workspace it is on first, and a minimized
+/// window is restored, so what is typed never goes to a window that cannot be seen.
+fn bringForward(t: *Toplevel) void {
     if (!onActiveWorkspace(t)) switchWorkspace(t.workspace);
     setMinimized(t, false);
     focus(t);
@@ -3291,11 +3296,11 @@ fn constrainMotion(dx: *f64, dy: *f64) bool {
 /// only with a token that came from input (it names a seat), so a program cannot raise itself unasked.
 fn onActivationRequest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_xdg_activation_v1_request_activate_event = @ptrCast(@alignCast(data));
-    if (event.token.*.seat == null) return;
+    if (server.locked or event.token.*.seat == null) return;
     const root = c.wlr_surface_get_root_surface(event.surface);
     for (server.toplevels.items) |t| {
         if (t.surf() == @as(?*c.wlr_surface, root)) {
-            focus(t);
+            bringForward(t);
             return;
         }
     }
