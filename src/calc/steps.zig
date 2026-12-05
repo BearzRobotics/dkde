@@ -467,7 +467,7 @@ fn workBinary(ctx: Ctx, op: u8, x: Number, y: Number) Error!Done {
                 }
                 return .{ .value = v, .note = try std.fmt.allocPrint(a, "{s} the numerators, keep the denominator {s}", .{ verb, try bigText(a, d) }), .between = between.items };
             }
-            return .{ .value = v, .note = try std.fmt.allocPrint(a, "{s} {s} {s} {s}", .{ verb, xt, if (plus) "and" else "from", yt }) };
+            return .{ .value = v, .note = try std.fmt.allocPrint(a, "{s} {s} {s} {s}", .{ verb, if (plus) xt else yt, if (plus) "and" else "from", if (plus) yt else xt }) };
         },
         '*' => {
             const v = try num.mul(a, x, y);
@@ -1927,6 +1927,30 @@ fn lines(want: []const []const u8, source: []const u8) !void {
         return error.TestExpectedEqual;
     }
     for (want, got.items) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+/// The notes (the sentences) of the steps, one per line, not the maths.
+fn notes(want: []const []const u8, source: []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    const steps = (try explain(.{ .a = a, .session = &session, .mode = .{} }, source)) orelse return error.TestUnexpectedResult;
+    var got: std.ArrayList([]const u8) = .empty;
+    for (steps) |s| try got.append(a, s.note);
+    if (got.items.len != want.len) {
+        for (got.items) |g| std.debug.print("  {s}\n", .{g});
+        return error.TestExpectedEqual;
+    }
+    for (want, got.items) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+test "a subtraction is described with its operands the right way round" {
+    try notes(&.{ "Start", "Subtract 4 from 10" }, "10-4");
+    try notes(&.{ "Start", "Subtract 9 from 7" }, "7-9");
+    try notes(&.{ "Start", "Add 2 and 3" }, "2+3");
+    try notes(&.{ "Start", "Write both over the common denominator 6", "Subtract the numerators, keep the denominator 6" }, "1/2 - 1/3");
 }
 
 test "order of operations, one operation at a time" {
