@@ -233,6 +233,18 @@ test "wheelSteps sends one click per whole notch" {
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
 }
 
+/// Is a notice due, `interval_s` seconds after the last at `last_us` (microseconds, as glib's monotonic clock)?
+fn noteDue(last_us: i64, now_us: i64, interval_s: i64) bool {
+    return now_us - last_us > interval_s * std.time.us_per_s;
+}
+
+test "notices are spaced out" {
+    const s = std.time.us_per_s;
+    try std.testing.expect(noteDue(-3600 * s, 0, 5));
+    try std.testing.expect(!noteDue(100 * s, 102 * s, 5));
+    try std.testing.expect(noteDue(100 * s, 106 * s, 5));
+}
+
 /// Does releasing `button` copy the highlighted text? Only the end of a selection made with the left button.
 fn copiesOnRelease(button: c_uint, was_selecting: bool) bool {
     return button == 1 and was_selecting;
@@ -330,6 +342,7 @@ pub const TerminalView = struct {
     selecting: bool = false,
     anchor: ?Anchor = null,
     last_clipboard_note: i64 = -3600 * std.time.us_per_s,
+    last_desktop_note: i64 = -3600 * std.time.us_per_s,
     /// A link waiting for the person to say it may open.
     pending_link: ?[:0]u8 = null,
     scroll_accum: f64 = 0,
@@ -629,6 +642,10 @@ pub const TerminalView = struct {
         const t = std.fmt.bufPrintSentinel(&tbuf, "{s}", .{if (n.title.len > 0) n.title[0..@min(n.title.len, 190)] else self.title() orelse "Terminal"}, 0) catch return;
         const b = std.fmt.bufPrintSentinel(&bbuf, "{s}", .{n.body[0..@min(n.body.len, 590)]}, 0) catch return;
         if (!std.unicode.utf8ValidateSlice(t) or !std.unicode.utf8ValidateSlice(b)) return;
+        // One at a time: a program (or a file shown with cat) can send thousands of these.
+        const now = glib.getMonotonicTime();
+        if (!noteDue(self.last_desktop_note, now, 5)) return;
+        self.last_desktop_note = now;
         common.notify.send(t, b, "utilities-terminal");
     }
 
