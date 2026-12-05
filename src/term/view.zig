@@ -1566,6 +1566,13 @@ pub const TerminalView = struct {
         defer self.allocator.free(copy);
         const opts = vt.input.PasteOptions.fromTerminal(&self.term);
         const parts = vt.input.encodePaste(copy, opts);
+        var total: usize = 0;
+        for (parts) |part| total += part.len;
+        // All or nothing: a paste cut in the middle would still end with its closing marker.
+        if (!self.pty.canQueue(total)) {
+            common.notify.send(common.tr("Paste too large"), common.tr("The text is larger than the terminal can pass on at once, so nothing was pasted."), "utilities-terminal");
+            return;
+        }
         for (parts) |part| if (part.len > 0) self.pty.send(part);
         self.scrollToBottom();
     }

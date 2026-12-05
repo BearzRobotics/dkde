@@ -42,6 +42,17 @@ const O_NONBLOCK = 0o4000;
 const EAGAIN = 11;
 const EINTR = 4;
 
+/// The outbox cap, as a function of what is waiting and what is to be added.
+fn fitsOutbox(waiting: usize, len: usize) bool {
+    return waiting + len <= Pty.most_waiting;
+}
+
+test "a message that would overflow the outbox is refused whole" {
+    try std.testing.expect(fitsOutbox(0, 4 << 20));
+    try std.testing.expect(!fitsOutbox(0, (4 << 20) + 1));
+    try std.testing.expect(!fitsOutbox(1, 4 << 20));
+}
+
 pub const Pty = struct {
     allocator: std.mem.Allocator,
     master: c_int,
@@ -173,6 +184,12 @@ pub const Pty = struct {
     }
 
     const most_waiting = 4 << 20;
+
+    /// Would `len` more bytes be queued rather than dropped? (A caller sending one message in several
+    /// parts asks first, so it never sends half of it.)
+    pub fn canQueue(self: *const Pty, len: usize) bool {
+        return fitsOutbox(self.outbox.items.len, len);
+    }
 
     /// Sends bytes to the child, queueing what it will not take yet.
     pub fn send(self: *Pty, bytes: []const u8) void {
