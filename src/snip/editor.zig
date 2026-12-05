@@ -142,6 +142,9 @@ pub const Editor = struct {
         overlay.setChild(self.area.as(gtk.Widget));
         self.window.setChild(overlay.as(gtk.Widget));
         self.area.setDrawFunc(onDraw, self, null);
+        // The toolbar follows the window's size: it is placed once the window is fullscreen, not at the size it
+        // first had (when it was left where the early size put it, it floated far from the selection).
+        _ = gtk.DrawingArea.signals.resize.connect(self.area, *Editor, &onAreaResize, self, .{});
         self.area.as(gtk.Widget).setCursorFromName("crosshair");
 
         self.buildBar();
@@ -191,6 +194,11 @@ pub const Editor = struct {
         // The toolbar needs the window's size, which it has once it is shown.
         if (area != null) _ = glib.idleAdd(onShownIdle, self);
         return self;
+    }
+
+    fn onAreaResize(_: *gtk.DrawingArea, _: c_int, _: c_int, self: *Editor) callconv(.c) void {
+        if (self.closed or self.sel == null) return;
+        self.placeBar();
     }
 
     fn onShownIdle(data: ?*anyopaque) callconv(.c) c_int {
