@@ -38,7 +38,7 @@ it to `providers` in `src/store/main.zig`; the window does not change. Settings 
   (`/etc/apk/repositories`). Nothing is built into an image; see "Repository" below.
 - Which packages are apps: apk's index has no file lists (verified: `contents` is empty for available
   packages), so metadata alone cannot tell. The repository publishes a **catalog**,
-  `dkde-catalog.json`, beside `Packages.adb` (the store fetches it with curl for an http(s) repository, or
+  `catalog.json`, beside `Packages.adb` (the store fetches it with curl for an http(s) repository, or
   reads the file): a JSON array of `{"package", "name", "summary", "categories": [...], "icon"}`, one entry
   per package that ships a desktop entry (categories are the entry's freedesktop.org categories). With it the list is
   exactly the apps, with proper names, summaries and categories. Without it `looksLikeApp` guesses (a

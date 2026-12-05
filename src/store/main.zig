@@ -8,6 +8,7 @@
 //! `~/.config/dkde/store.toml` can name repositories, for a system whose own list is not the one to use:
 //!     [apk]
 //!     repositories = ["http://host:8080/x86_64/Packages.adb"]
+//! `DKDE_STORE_SEARCH=text` starts with that typed in the search box (for tests).
 //! `DKDE_STORE_SAMPLE=1` shows a made-up list (to look at the window without any package tool).
 
 const std = @import("std");
@@ -20,6 +21,7 @@ const gtk = @import("gtk4");
 const backend = @import("backend.zig");
 const apk = @import("apk.zig");
 const flatpak = @import("flatpak.zig");
+const log = std.log.scoped(.store);
 
 /// Every source this program knows. A provider whose tool is missing is skipped at run time.
 const providers = [_]*const backend.Provider{ &apk.provider, &flatpak.provider };
@@ -100,6 +102,8 @@ const Store = struct {
         self.search.as(gtk.Widget).setMarginStart(8);
         self.search.as(gtk.Widget).setMarginEnd(8);
         _ = gtk.SearchEntry.signals.search_changed.connect(self.search, *Store, &onSearch, self, .{});
+        // For tests without a keyboard: DKDE_STORE_SEARCH=text starts with that in the search box.
+        if (glib.getenv("DKDE_STORE_SEARCH")) |text| self.search.as(gtk.Editable).setText(text);
         const list_scroll = gtk.ScrolledWindow.new();
         list_scroll.setChild(self.list.as(gtk.Widget));
         list_scroll.as(gtk.Widget).setVexpand(1);
@@ -271,6 +275,14 @@ const Store = struct {
         self.builder = next.*;
         self.apps = self.builder.apps.items;
         self.problem_text = problem;
+        var per_source = std.mem.zeroes([8]usize);
+        var shown: usize = 0;
+        for (self.apps) |a| {
+            per_source[@intFromEnum(a.source)] += 1;
+            if (a.is_app) shown += 1;
+        }
+        for (providers) |p| log.debug("{s}: {d} packages", .{ p.name, per_source[@intFromEnum(p.source)] });
+        log.debug("{d} listed as apps of {d}", .{ shown, self.apps.len });
         self.refill();
     }
 

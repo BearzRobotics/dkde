@@ -9,7 +9,7 @@ dkde-store
 # DESCRIPTION
 dkde-store, called Software in the menu, lists apps by category, searches them and shows their details. System packages (apk) are the default source and Flathub (Flatpak) the second; an app offered by both says so. It takes no operands. See docs/appstore.md for the design.
 
-Each source is a provider; one whose tool is not installed is not used. apk is the only one so far. Install and Remove ask for the administrator password. Libraries and tools are hidden unless "Show everything" is ticked; a repository that publishes a catalog (dkde-catalog.json beside its Packages.adb) lists exactly its apps.
+Each source is a provider; one whose tool is not installed is not used. apk is the only one so far. Install and Remove ask for the administrator password. Libraries and tools are hidden unless "Show everything" is ticked; a repository that publishes a catalog (catalog.json beside its Packages.adb) lists exactly its apps.
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.

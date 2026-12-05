@@ -3,7 +3,7 @@
 //! `--repository URL --no-cache` reads a repository's index without the system's cache.
 //!
 //! What apk's index does not say is which packages are apps: it has no file lists, so a library that ships
-//! a tool and depends on GTK looks like an app. The repository can say it: a `dkde-catalog.json` beside its
+//! a tool and depends on GTK looks like an app. The repository can say it: a `catalog.json` beside its
 //! `Packages.adb` (made by whoever builds the repository, from the desktop entries in the packages) lists
 //! the packages that are apps, with name, summary, categories and icon. With it the list is exact; without it
 //! `looksLikeApp` guesses from the package's own data, and "Show everything" shows the rest.
@@ -32,7 +32,7 @@ fn available() bool {
 }
 
 /// The file name of the catalog beside a repository's index.
-pub const catalog_name = "dkde-catalog.json";
+pub const catalog_name = "catalog.json";
 
 fn repositoryArgs(a: std.mem.Allocator, argv: *std.ArrayList([]const u8), repositories: []const []const u8) !void {
     for (repositories) |r| {
@@ -62,13 +62,32 @@ fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocat
     try out.append(a, .{ .argv = try upgrade_argv.toOwnedSlice(a), .parse = parseUpgradable, .optional = true });
 
     // 4. The catalog beside the first repository that has one.
-    for (repositories) |r| {
+    // With none given, the system's own list (/etc/apk/repositories) is where to look.
+    const catalog_sources = if (repositories.len > 0) repositories else systemRepositories(a);
+    for (catalog_sources) |r| {
         if (catalogArgv(a, r) catch null) |argv| {
             try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true });
             break;
         }
     }
     return out.toOwnedSlice(a);
+}
+
+/// The repositories in /etc/apk/repositories: one per line, `#` comments and an `@tag` prefix dropped.
+fn systemRepositories(a: std.mem.Allocator) []const []const u8 {
+    const text = (common.fsio.readFile(a, "/etc/apk/repositories", 1 << 16) catch return &.{}) orelse return &.{};
+    var out: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        var line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] == '@') {
+            const space = std.mem.indexOfAny(u8, line, " \t") orelse continue;
+            line = std.mem.trim(u8, line[space..], " \t");
+        }
+        out.append(a, line) catch break;
+    }
+    return out.items;
 }
 
 /// The command that prints the catalog beside the repository index `repository` (a URL or a path to Packages.adb).
@@ -180,13 +199,37 @@ fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     };
     defer parsed.deinit();
     b.have_catalog = true;
-    for (parsed.value) |e| {
+    // A package with several desktop entries (a suite) has several rows: it is listed once, under the
+    // package's own name, with the entries' names as its summary.
+    for (parsed.value, 0..) |e, i| {
         const app = b.find(.apk, e.package) orelse continue;
+        var first = true;
+        for (parsed.value[0..i]) |before| if (std.mem.eql(u8, before.package, e.package)) {
+            first = false;
+            break;
+        };
+        var rows: usize = 0;
+        for (parsed.value) |other| {
+            if (std.mem.eql(u8, other.package, e.package)) rows += 1;
+        }
         app.in_catalog = true;
-        if (e.name.len > 0) app.name = b.dupe(e.name);
-        if (e.summary.len > 0) app.summary = b.dupe(e.summary);
-        if (e.icon.len > 0) app.icon = b.dupe(e.icon);
-        if (categoryOf(e.categories)) |c| app.category = c;
+        if (rows == 1) {
+            if (e.name.len > 0) app.name = b.dupe(e.name);
+            if (e.summary.len > 0) app.summary = b.dupe(e.summary);
+        } else if (first) {
+            var list: std.ArrayList(u8) = .empty;
+            defer list.deinit(gpa);
+            for (parsed.value) |other| {
+                if (!std.mem.eql(u8, other.package, e.package) or other.name.len == 0) continue;
+                if (list.items.len > 0) list.appendSlice(gpa, ", ") catch break;
+                list.appendSlice(gpa, other.name) catch break;
+            }
+            if (list.items.len > 0) app.summary = b.dupe(list.items);
+        }
+        if (e.icon.len > 0 and (rows == 1 or first)) app.icon = b.dupe(e.icon);
+        if (first) {
+            if (categoryOf(e.categories)) |c| app.category = c;
+        }
     }
 }
 
@@ -362,7 +405,7 @@ test "the commands" {
     try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/dkde-catalog.json", s[3].argv[4]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[4]);
     // No repository given: the system's own, and no catalog to look for.
     const plain = try steps(a, &.{});
     try std.testing.expectEqual(@as(usize, 3), plain.len);
