@@ -522,12 +522,12 @@ const Store = struct {
             row.as(gtk.Widget).setHexpand(1);
             outer.append(row.as(gtk.Widget));
             var nb: [160]u8 = undefined;
-            const title = std.fmt.bufPrintSentinel(&nb, "{s}{s}", .{ a.name, if (a.installed) "   (installed)" else "" }, 0) catch continue;
+            const title = backend.fitPrintZ(&nb, "{s}{s}", .{ a.name, if (a.installed) "   (installed)" else "" });
             const name = gtk.Label.new(title);
             name.setXalign(0);
             name.as(gtk.Widget).addCssClass("heading");
             var sb: [200]u8 = undefined;
-            const sub = std.fmt.bufPrintSentinel(&sb, "{s}  ·  {s}", .{ a.summary, a.source.label() }, 0) catch continue;
+            const sub = backend.fitPrintZ(&sb, "{s}  ·  {s}", .{ a.summary, a.source.label() });
             const summary = gtk.Label.new(sub);
             summary.setXalign(0);
             summary.setEllipsize(.end);
@@ -596,29 +596,29 @@ const Store = struct {
         const big = iconFor(a, 64);
         big.as(gtk.Widget).setHalign(.start);
         self.detail.append(big.as(gtk.Widget));
-        const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{a.name}, 0) catch return;
+        const title = backend.fitPrintZ(&buf, "{s}", .{a.name});
         _ = self.addLine(title, "title-1");
-        const summary = std.fmt.bufPrintSentinel(&buf, "{s}", .{a.summary}, 0) catch return;
+        const summary = backend.fitPrintZ(&buf, "{s}", .{a.summary});
         _ = self.addLine(summary, null);
-        const src = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Source"), a.source.label() }, 0) catch return;
+        const src = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Source"), a.source.label() });
         _ = self.addLine(src, "dim-label");
         if (a.version.len > 0) {
-            const v = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Version"), a.version }, 0) catch return;
+            const v = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Version"), a.version });
             _ = self.addLine(v, "dim-label");
         }
         if (a.license.len > 0) {
-            const l = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("License"), a.license }, 0) catch return;
+            const l = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("License"), a.license });
             _ = self.addLine(l, "dim-label");
         }
         if (a.size_kb > 0) {
-            const s = std.fmt.bufPrintSentinel(&buf, "{s}: {d} MB", .{ common.tr("Size"), a.size_kb / 1000 }, 0) catch return;
+            const s = backend.fitPrintZ(&buf, "{s}: {d} MB", .{ common.tr("Size"), a.size_kb / 1000 });
             _ = self.addLine(s, "dim-label");
         }
         if (backend.alsoOn(self.apps, index)) |other| {
-            const o = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Also available from"), self.apps[other].source.label() }, 0) catch return;
+            const o = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Also available from"), self.apps[other].source.label() });
             _ = self.addLine(o, "dim-label");
             var bb: [200]u8 = undefined;
-            const go = gtk.Button.newWithLabel(std.fmt.bufPrintSentinel(&bb, "{s} {s}", .{ common.tr("Show in"), self.apps[other].source.label() }, 0) catch common.tr("Show"));
+            const go = gtk.Button.newWithLabel(backend.fitPrintZ(&bb, "{s} {s}", .{ common.tr("Show in"), self.apps[other].source.label() }));
             go.as(gtk.Widget).setHalign(.start);
             _ = gtk.Button.signals.clicked.connect(go, *Store, &onShowOther, self, .{});
             self.detail.append(go.as(gtk.Widget));

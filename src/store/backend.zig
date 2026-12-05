@@ -126,6 +126,25 @@ fn lessThan(apps: []const App, a: usize, b: usize) bool {
     return @intFromEnum(x.source) < @intFromEnum(y.source);
 }
 
+/// `fmt` printed into `buf` as a C string. Text that does not fit is cut at a character boundary and ends with
+/// "…" (never an error: a row or a detail line must not vanish because a name or a summary is long).
+pub fn fitPrintZ(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
+    const ellipsis = "\u{2026}";
+    std.debug.assert(buf.len > ellipsis.len + 1);
+    var w = std.Io.Writer.fixed(buf[0 .. buf.len - 1]);
+    w.print(fmt, args) catch {
+        // Cut so the ellipsis fits, then back up to the start of a character.
+        var n = buf.len - 1 - ellipsis.len;
+        while (n > 0 and (buf[n] & 0xC0) == 0x80) n -= 1;
+        @memcpy(buf[n..][0..ellipsis.len], ellipsis);
+        buf[n + ellipsis.len] = 0;
+        return buf[0 .. n + ellipsis.len :0];
+    };
+    const n = w.end;
+    buf[n] = 0;
+    return buf[0..n :0];
+}
+
 /// `text` in lower case with everything but letters and digits dropped ("Chocolate Doom", "chocolate-doom"
 /// and "ChocolateDoom" are all "chocolatedoom"), in `buf`.
 fn squash(buf: []u8, text: []const u8) []const u8 {
@@ -294,6 +313,21 @@ test "the same app from the other source" {
     try std.testing.expectEqual(@as(?usize, 1), alsoOn(&sample, 0));
     try std.testing.expectEqual(@as(?usize, 0), alsoOn(&sample, 1));
     try std.testing.expectEqual(@as(?usize, null), alsoOn(&sample, 2));
+}
+
+test "text that does not fit is cut, not dropped" {
+    var small: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("short", fitPrintZ(&small, "{s}", .{"short"}));
+    const cut = fitPrintZ(&small, "{s}  ·  {s}", .{ "a long summary that cannot fit", "Flathub" });
+    try std.testing.expect(cut.len < small.len);
+    try std.testing.expect(std.mem.endsWith(u8, cut, "\u{2026}"));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(cut));
+    try std.testing.expectEqual(@as(u8, 0), cut.ptr[cut.len]);
+    // A multi-byte character at the cut is not split.
+    const wide = fitPrintZ(&small, "{s}", .{"ééééééééééééééééé"});
+    try std.testing.expect(std.unicode.utf8ValidateSlice(wide));
+    // Exactly full still prints whole.
+    try std.testing.expectEqualStrings("123456789012345", fitPrintZ(&small, "{s}", .{"123456789012345"}));
 }
 
 test "the same app under different spellings" {
