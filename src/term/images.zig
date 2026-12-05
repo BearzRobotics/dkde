@@ -17,7 +17,10 @@ pub fn installPngDecoder() void {
     if (vt.sys.decode_png == null) vt.sys.decode_png = &decodePng;
 }
 
-const most_pixels = 64 * 1000 * 1000;
+/// What the picture store can hold (`kitty_image_storage_limit` in view.zig, 128 MB, is 4 bytes a pixel), and
+/// no side beyond what libghostty accepts: a larger picture would be decoded and then refused.
+const most_pixels = 32 * 1000 * 1000;
+const longest_side = 10000;
 
 /// Whether the PNG's own header gives a size worth decoding. Any program's
 /// output can send a picture, and a few bytes can claim billions of pixels.
@@ -25,7 +28,7 @@ fn sensibleSize(data: []const u8) bool {
     if (data.len < 24 or !std.mem.eql(u8, data[0..8], "\x89PNG\r\n\x1a\n") or !std.mem.eql(u8, data[12..16], "IHDR")) return false;
     const w: u64 = std.mem.readInt(u32, data[16..20], .big);
     const h: u64 = std.mem.readInt(u32, data[20..24], .big);
-    return w > 0 and h > 0 and w <= 32768 and h <= 32768 and w * h <= most_pixels;
+    return w > 0 and h > 0 and w <= longest_side and h <= longest_side and w * h <= most_pixels;
 }
 
 test "a picture's size is judged before it is decoded" {
@@ -37,6 +40,16 @@ test "a picture's size is judged before it is decoded" {
     std.mem.writeInt(u32, header[16..20], 0, .big);
     try std.testing.expect(!sensibleSize(&header));
     try std.testing.expect(!sensibleSize("GIF89a"));
+    // Between the store's limit and the old one: refused before any decoding.
+    std.mem.writeInt(u32, header[16..20], 7000, .big);
+    std.mem.writeInt(u32, header[20..24], 7000, .big);
+    try std.testing.expect(!sensibleSize(&header));
+    std.mem.writeInt(u32, header[16..20], 5000, .big);
+    std.mem.writeInt(u32, header[20..24], 5000, .big);
+    try std.testing.expect(sensibleSize(&header));
+    std.mem.writeInt(u32, header[16..20], 20000, .big);
+    std.mem.writeInt(u32, header[20..24], 100, .big);
+    try std.testing.expect(!sensibleSize(&header));
 }
 
 fn decodePng(gpa: std.mem.Allocator, data: []const u8) vt.sys.DecodeError!vt.sys.Image {
