@@ -124,7 +124,32 @@ const GpuState = struct {
     fd_count: usize = 0,
     prev: [8]?gpu.Client = @splat(null),
     scanned_tick: u64 = 0,
+
+    /// Records `fd` as a GPU file, keeping its last reading when an earlier
+    /// scan listed the same descriptor number (`old` is the state before the
+    /// scan), so a rescan does not make one refresh read 0.
+    fn push(self: *GpuState, old: *const GpuState, fd: u32) void {
+        self.fds[self.fd_count] = fd;
+        self.prev[self.fd_count] = for (old.fds[0..old.fd_count], old.prev[0..old.fd_count]) |f, pv| {
+            if (f == fd) break pv;
+        } else null;
+        self.fd_count += 1;
+    }
 };
+
+test "a rescan keeps the last reading of a descriptor it finds again" {
+    var old: GpuState = .{};
+    old.fds[0] = 7;
+    old.prev[0] = .{ .client_id = 42 };
+    old.fd_count = 1;
+    var g = old;
+    g.fd_count = 0;
+    g.push(&old, 7);
+    g.push(&old, 9);
+    try std.testing.expectEqual(@as(u64, 42), g.prev[0].?.client_id);
+    try std.testing.expect(g.prev[1] == null);
+    try std.testing.expectEqual(@as(usize, 2), g.fd_count);
+}
 
 pub const Sampler = struct {
     gpa: std.mem.Allocator,
@@ -492,6 +517,7 @@ pub const Sampler = struct {
 
     fn scanGpuFds(self: *Sampler, pid: u32, g: *GpuState) void {
         _ = self;
+        const old = g.*;
         g.fd_count = 0;
         var pb: [64]u8 = undefined;
         const dir_path = std.fmt.bufPrintSentinel(&pb, "/proc/{d}/fd", .{pid}, 0) catch return;
@@ -510,9 +536,7 @@ pub const Sampler = struct {
             if (n <= 0) continue;
             if (!std.mem.startsWith(u8, tb[0..@intCast(n)], "/dev/dri/")) continue;
             if (g.fd_count == g.fds.len) break;
-            g.fds[g.fd_count] = std.fmt.parseInt(u32, name, 10) catch continue;
-            g.prev[g.fd_count] = null;
-            g.fd_count += 1;
+            g.push(&old, std.fmt.parseInt(u32, name, 10) catch continue);
         }
     }
 
