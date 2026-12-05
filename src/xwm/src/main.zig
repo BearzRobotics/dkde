@@ -791,6 +791,40 @@ fn windowKind(win: c.xcb_window_t) struct { kind: Kind, float: bool } {
     return .{ .kind = .normal, .float = false };
 }
 
+/// A window title as valid UTF-8, which is all pango takes. Valid text is kept; text cut in the middle of a
+/// character (the read is capped) loses the broken tail; anything else is an ICCCM STRING, Latin-1.
+fn titleToUtf8(alloc: std.mem.Allocator, bytes: []const u8) std.mem.Allocator.Error![]u8 {
+    if (std.unicode.utf8ValidateSlice(bytes)) return alloc.dupe(u8, bytes);
+    var cut: usize = 1;
+    while (cut <= 3 and cut <= bytes.len) : (cut += 1) {
+        if (std.unicode.utf8ValidateSlice(bytes[0 .. bytes.len - cut])) return alloc.dupe(u8, bytes[0 .. bytes.len - cut]);
+    }
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+    for (bytes) |b| {
+        if (b < 0x80) {
+            try out.append(alloc, b);
+        } else {
+            try out.append(alloc, 0xC0 | (b >> 6));
+            try out.append(alloc, 0x80 | (b & 0x3F));
+        }
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+test "titles reach pango as valid UTF-8" {
+    const a = std.testing.allocator;
+    const latin = try titleToUtf8(a, "caf\xe9");
+    defer a.free(latin);
+    try std.testing.expectEqualStrings("caf\xc3\xa9", latin);
+    const cut = try titleToUtf8(a, "ab\xe2\x82");
+    defer a.free(cut);
+    try std.testing.expectEqualStrings("ab", cut);
+    const ok = try titleToUtf8(a, "\xe2\x82\xac!");
+    defer a.free(ok);
+    try std.testing.expectEqualStrings("\xe2\x82\xac!", ok);
+}
+
 fn readTitle(cl: *Client) void {
     var reply = getProp(cl.win, atom(._NET_WM_NAME), atom(.UTF8_STRING), 256);
     if (reply == null or c.xcb_get_property_value_length(reply.?) == 0) {
@@ -801,7 +835,7 @@ fn readTitle(cl: *Client) void {
     defer std.c.free(r);
     const len: usize = @intCast(c.xcb_get_property_value_length(r));
     const ptr: [*]const u8 = @ptrCast(c.xcb_get_property_value(r));
-    const copy = gpa.dupe(u8, ptr[0..len]) catch return;
+    const copy = titleToUtf8(gpa, ptr[0..len]) catch return;
     gpa.free(cl.title);
     cl.title = copy;
 }
