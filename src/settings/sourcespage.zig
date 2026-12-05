@@ -204,7 +204,7 @@ pub const SourcesPage = struct {
         page.append(intro.as(gtk.Widget));
 
         // apk
-        heading(page, t("System packages (apk)"));
+        _ = heading(page, t("System packages (apk)"));
         note(page, t("One repository per line in /etc/apk/repositories: the address of a Packages.adb, a folder, or a mounted disc. Software reads the catalog.json that sits beside it to tell apps from libraries."));
         self.apk_list.as(gtk.Widget).addCssClass("boxed-list");
         page.append(self.apk_list.as(gtk.Widget));
