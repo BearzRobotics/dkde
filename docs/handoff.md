@@ -1,4 +1,4 @@
-# Handoff, 2026-12-01
+# Handoff, 2026-12-05
 
 Where dkde stands after the audit-and-fix run, what to do next, and the rules that
 govern the work. Written for whoever (person or AI) picks this up. The older
@@ -6,6 +6,77 @@ govern the work. Written for whoever (person or AI) picks this up. The older
 
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
+
+## Session handoff, 2026-12-05 (rc3, bug-hunt round 2)
+
+**Where it stands.** v0.3.9-rc3 is released (pre-release) and master equals it plus docs commits. Everything
+from the second bug-hunt round is merged: 110 findings, one commit each (`R2-<AREA>-NNN`, see `git log`), all
+handled; the full suite (`zig build test`, `zig build`, `tests/test-reach.py`, `tests/session-scripts.sh`,
+`tests/cli-contract.sh`) passed before the tag. The owner will install rc3 or the next ISO dual-boot on a
+laptop: that is the second real-hardware point of reference.
+
+**What this session did, in order.** (1) Software (dkde-store): Flatpak and apk backends, "Also available
+from", an Output pane, icon fallbacks, polkit-friendly flatpak commands, a Software sources page in Settings
+(`src/settings/sourcespage.zig`), a Start-menu pin. (2) A round-2 audit by nine auditors (`docs/bugs/R2-*`,
+git-ignored; index `R2-README.md`, live checks `R2-10-live-verification.md`, per-batch `R2-PROGRESS-A1..A5`).
+(3) Fixes in batches by area, each batch run against the full suite before the next. (4) Extra bugs found while
+testing: tooltips were drawn off the bottom edge (the compositor ignored `xdg_popup.reposition`; fixed in
+`Popup` in the compositor), and the screenshot toolbar was never re-placed when its window changed size.
+The toolbar now sits beside the selection like Flameshot's (`annot.barLayout`), and the hint mentions scrolling.
+
+**Decisions the owner made.** Qalculate is the standard for the calculator; the only deviation allowed is the
+decimals setting (so `and`/`or`/`not` are logical outside programmer mode, `1/2(3)` is 1/6, `diff(f,x,n)` is
+the n-th derivative). A terminal notice names its pane. Library code (zig-pkg, third_party, other repos) is
+never edited: report it instead (zigimg panics are contained by a child process, not fixed).
+
+**Not done / open.**
+- The Flatpak install crash in the owner's real session (`General protection exception`, stripped build, store
+  0.3.9-rc2) was **not reproduced** with the current build: install and remove of DOSBox ran in a polkit-active
+  session without a crash. Unconfirmed whether it is fixed. If it comes back: build with
+  `-Doptimize=ReleaseSafe -Dstrip=false`, run it, read `~/.local/state/dkde/dkde-store.log` and stderr.
+- R2-CORE-004 (cross-program lock for the calendar state file) is a design question, left open. R2-CALC-008 is
+  partial (the solver finds stretches only on a -50..50 grid). Disagreements with Qalculate left alone: `%` as
+  mod, space-joined numbers (`2 3`), `x(3)` for an undefined `x`, `1/2[3]`, symbolic logic printing as
+  `logic_and(x, 1)`.
+- Visible behaviour changes to check by hand: an app started from another app gets its own Task Manager row
+  (TASK-005); ending init, the session root or Task Manager's own tree asks first (TASK-004).
+- Not exercised in a live session: the compositor, terminal, X11 and Task Manager fixes (tests and headless
+  runs only), TASK-001 (affinity dialog), the image child process on real files. xcomp compiles on the test
+  machine (it needs the xcb and GLES development files; it builds from `src/xcomp`, not `-Dapp=`).
+- Known and unfixed: the Software window sometimes opens partly off-screen on a 768 px screen (cascade
+  placement); the apk list shows only guessed apps when no catalog.json is found.
+- The owner's mouse problem was hardware (the kernel did not see the device).
+
+**The test machine** (FenrirOS: musl, dinit, apk, flatpak, dkde-compositor; a throwaway machine the owner
+allows root on and may reinstall; ask the owner for its address and logins, they are not recorded here). Build
+there: rsync `src/<app>` to `/root/dkde/src/`, `zig build -Dapp=<app>` (zig fetches the dependencies; do not copy
+zig-pkg), copy the binary to `/tmp` (the normal user cannot enter `/root`). Run as the normal user with
+`XDG_RUNTIME_DIR=/tmp/dkde-runtime-1000`, `WAYLAND_DISPLAY=wayland-0` and the compositor's
+`DBUS_SESSION_BUS_ADDRESS` (read it from `/proc/<pid>/environ`). A plain `su` is **not** a polkit-active session
+(flatpak system operations fail with "not allowed for user"): put the shell into the compositor's cgroup first
+(`echo $$ > /sys/fs/cgroup/<N>/cgroup.procs`, N from `cat /proc/<compositor pid>/cgroup`). Screenshot with
+`grim`. The store has test hooks documented at the top of `src/store/main.zig` (`DKDE_STORE_SEARCH`, `_OUTPUT`,
+`_SELECT`, `_ACTION`). The experimental apk repository is on the owner's LAN with `catalog.json` beside
+`Packages.adb` (it was down at times; ask the owner). Pointer input without a mouse: `dkde-pointer` (clicks
+and moves; it cannot drag). Headless checks on the dev machine: `dkde-compositor --kiosk SCRIPT` under
+`WLR_BACKENDS=headless WLR_RENDERER=pixman`, a private short `XDG_RUNTIME_DIR`, `dbus-run-session`, then `grim`.
+
+**Rules learned this session** (also in `docs/rules.md` spirit). Run every build and probe under a memory cap
+(`systemd-run --user --scope -p MemoryMax=...`); the dev machine is shared with the owner's own FenrirOS builds
+(load 25-30), so a full `zig build` takes 20-30 minutes: use long timeouts and wait, do not start a second one.
+Check the real exit code, not a pipe's (`zig build test` prints a "failed command" line even on success). A test
+that cannot fail is a bug: assert on the real input (an empty-string slice once stood in for `--user`), and make
+sure the test is actually compiled (a `test` inside a struct needs the struct referenced). Never `pkill -f` a
+pattern that appears in your own command line. Release steps: bump `.version` in `build.zig.zon` and
+`const version` in `src/{compositor,xwm,xcomp}/src/main.zig`, CHANGELOG, commit and push,
+`scripts/make-source-tarball.sh`, check an offline build from the tarball (`unshare -rn env -i HOME=empty`),
+tag, `gh release create --prerelease` with the tarball, its `.sha256` and the changelog section.
+
+**Next steps, in order.** (1) The owner tests rc3 / the next ISO on the laptop and reports; triage into
+`docs/bugs/PROGRESS.md`-style rows. (2) Reproduce or retire the Flatpak install crash. (3) Hand-check the
+Task Manager changes (TASK-004/005), the screenshot toolbar on a real screen, Software sources with a real
+second repository. (4) Taskbar icons-only polish and the dkde-store items queued in "State" below. (5) dinit
+service work waits for the owner's own distro. (6) One more rc if testing finds things, then the first release.
 
 ## State
 
