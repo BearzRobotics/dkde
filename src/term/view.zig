@@ -677,7 +677,11 @@ pub const TerminalView = struct {
         if (self.seen()) return;
         var tbuf: [200]u8 = undefined;
         var bbuf: [600]u8 = undefined;
-        const t = std.fmt.bufPrintSentinel(&tbuf, "{s}", .{if (n.title.len > 0) n.title[0..@min(n.title.len, 190)] else self.title() orelse "Terminal"}, 0) catch return;
+        // The pane's name comes first, so a notice can be told from another program's (and from one sent by a
+        // program running in the terminal that names itself something else).
+        const pane = self.title() orelse "Terminal";
+        const t = safety.notificationTitle(&tbuf, pane, n.title);
+        if (t.len == 0) return;
         const b = std.fmt.bufPrintSentinel(&bbuf, "{s}", .{n.body[0..@min(n.body.len, 590)]}, 0) catch return;
         if (!std.unicode.utf8ValidateSlice(t) or !std.unicode.utf8ValidateSlice(b)) return;
         // One at a time: a program (or a file shown with cat) can send thousands of these.

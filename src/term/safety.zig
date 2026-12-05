@@ -126,3 +126,23 @@ test "a title is cut between characters" {
     try std.testing.expectEqualStrings("abc", cutUtf8("abc", 250));
     try std.testing.expectEqualStrings("ab", cutUtf8("ab\u{e9}", 3));
 }
+
+/// The title of a desktop notification that terminal output asked for: the pane it came from, then what the
+/// program said ("\u{201c}build\u{201d}: Done"). The sender cannot make it look like another program's.
+pub fn notificationTitle(buf: []u8, pane: []const u8, sender: []const u8) [:0]const u8 {
+    if (sender.len == 0) return std.fmt.bufPrintSentinel(buf, "\u{201c}{s}\u{201d}", .{cutUtf8(pane, 160)}, 0) catch buf[0..0 :0];
+    return std.fmt.bufPrintSentinel(buf, "\u{201c}{s}\u{201d}: {s}", .{ cutUtf8(pane, 60), cutUtf8(sender, 100) }, 0) catch buf[0..0 :0];
+}
+
+test "a notification names the pane it came from" {
+    var b: [300]u8 = undefined;
+    try std.testing.expectEqualStrings("\u{201c}build\u{201d}: Done", notificationTitle(&b, "build", "Done"));
+    // Without a title of its own, the sender is shown under the pane name only.
+    try std.testing.expectEqualStrings("\u{201c}ssh host\u{201d}", notificationTitle(&b, "ssh host", ""));
+    // Long names are cut between characters and still fit.
+    var long: [400]u8 = undefined;
+    @memset(&long, 0xe2);
+    for (0..133) |i| @memcpy(long[i * 3 ..][0..3], "\u{20ac}");
+    const t = notificationTitle(&b, long[0..399], long[0..399]);
+    try std.testing.expect(t.len > 0 and std.unicode.utf8ValidateSlice(t));
+}
