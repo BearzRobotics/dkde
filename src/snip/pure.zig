@@ -68,6 +68,12 @@ fn rowHash(row: []const u8) u64 {
     return std.hash.Wyhash.hash(0, row);
 }
 
+/// How many whole rows of `width` RGBA pixels `bytes` hold, at most `max_rows`.
+pub fn stitchedRows(bytes: usize, width: usize, max_rows: usize) usize {
+    if (width == 0) return 0;
+    return @min(bytes / (width * 4), max_rows);
+}
+
 /// Finds how far `next` has scrolled relative to `prev`. Both are tightly
 /// packed RGBA frames of `width` x `height`. Only the middle band of rows is
 /// compared, so a fixed header or footer does not stop a match.
@@ -111,6 +117,14 @@ pub fn findScroll(allocator: std.mem.Allocator, prev: []const u8, next: []const 
     // Accept only a strong agreement (97% of the compared rows).
     if (best_d > 0 and best_matches * 100 >= best_total * 97) return .{ .moved = best_d };
     return .unknown;
+}
+
+test "a scrolling capture that stitched nothing has no rows" {
+    try std.testing.expectEqual(@as(usize, 0), stitchedRows(0, 100, 16000));
+    try std.testing.expectEqual(@as(usize, 0), stitchedRows(399, 100, 16000));
+    try std.testing.expectEqual(@as(usize, 0), stitchedRows(50, 0, 16000));
+    try std.testing.expectEqual(@as(usize, 2), stitchedRows(800, 100, 16000));
+    try std.testing.expectEqual(@as(usize, 3), stitchedRows(4000, 100, 3));
 }
 
 test "drag rectangles normalise in any direction" {

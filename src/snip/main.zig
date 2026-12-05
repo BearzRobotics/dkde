@@ -701,8 +701,14 @@ const ScrollJob = struct {
         const snip = self.snip;
         const a = snip.allocator;
         const w: usize = @intCast(self.rect.w);
-        const rows = if (w == 0) 0 else @min(self.stitched.items.len / (w * 4), max_rows);
-        const pixbuf = gdkpixbuf.Pixbuf.new(.rgb, 1, 8, @intCast(w), @intCast(@max(rows, 1)));
+        const rows = pure.stitchedRows(self.stitched.items.len, w, max_rows);
+        // Nothing was stitched (the region lay outside the screen): no picture,
+        // not one row of whatever the heap held.
+        if (rows == 0) {
+            self.abandon();
+            return snip.fail(common.tr("Nothing could be captured from that region."));
+        }
+        const pixbuf = gdkpixbuf.Pixbuf.new(.rgb, 1, 8, @intCast(w), @intCast(rows));
         if (pixbuf) |pb| {
             const dst = pb.getPixels();
             const stride: usize = @intCast(pb.getRowstride());
