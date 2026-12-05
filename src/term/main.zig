@@ -112,6 +112,7 @@ test {
     _ = @import("embed.zig");
     _ = @import("urls.zig");
     _ = @import("images.zig");
+    _ = @import("imgproto.zig");
     _ = @import("finder.zig");
     _ = @import("safety.zig");
     _ = @import("session.zig");

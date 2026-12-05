@@ -346,12 +346,27 @@ pub const Filter = struct {
     sixel_p2: u32 = 0,
     body: std.ArrayList(u8) = .empty,
     dropped: bool = false,
+    /// Which iTerm2 sequence is being read.
+    verb: Verb = .file,
+    /// A multipart picture (MultipartFile, FilePart..., FileEnd): its
+    /// arguments and the base64 gathered so far; null arguments when none is open.
+    multi_args: ?ItermArgs = null,
+    multi: std.ArrayList(u8) = .empty,
+    multi_dropped: bool = false,
 
     const State = enum { ground, esc, dcs, osc, sixel, sixel_esc, iterm, iterm_esc };
-    const osc_prefix = "\x1b]1337;File=";
+    const Verb = enum { file, multipart_file, file_part, file_end };
+    /// The OSC 1337 sequences that carry pictures; any other is the parser's.
+    const osc_verbs = [_]struct { text: []const u8, verb: Verb }{
+        .{ .text = "\x1b]1337;File=", .verb = .file },
+        .{ .text = "\x1b]1337;MultipartFile=", .verb = .multipart_file },
+        .{ .text = "\x1b]1337;FilePart=", .verb = .file_part },
+        .{ .text = "\x1b]1337;FileEnd", .verb = .file_end },
+    };
 
     pub fn deinit(self: *Filter) void {
         self.body.deinit(self.gpa);
+        self.multi.deinit(self.gpa);
     }
 
     fn flushHeld(self: *Filter) void {
@@ -427,17 +442,27 @@ pub const Filter = struct {
                 }
             },
             .osc => {
-                if (c == osc_prefix[self.held_len]) {
-                    _ = self.hold(c);
-                    if (self.held_len == osc_prefix.len) {
-                        self.held_len = 0;
-                        self.body.clearRetainingCapacity();
-                        self.dropped = false;
-                        self.state = .iterm;
+                // Still a prefix of one of the picture sequences?
+                var matched: ?Verb = null;
+                var any = false;
+                self.held[self.held_len] = c;
+                for (osc_verbs) |v| {
+                    if (v.text.len >= self.held_len + 1 and std.mem.eql(u8, v.text[0 .. self.held_len + 1], self.held[0 .. self.held_len + 1])) {
+                        any = true;
+                        if (v.text.len == self.held_len + 1) matched = v.verb;
                     }
-                } else {
+                }
+                if (!any) {
                     self.flushHeld();
                     return false;
+                }
+                self.held_len += 1;
+                if (matched) |verb| {
+                    self.verb = verb;
+                    self.held_len = 0;
+                    self.body.clearRetainingCapacity();
+                    self.dropped = false;
+                    self.state = .iterm;
                 }
             },
             .sixel, .iterm => {
@@ -497,11 +522,41 @@ pub const Filter = struct {
     }
 
     fn showIterm(self: *Filter) void {
+        switch (self.verb) {
+            .file => {
+                const colon = std.mem.indexOfScalar(u8, self.body.items, ':') orelse return;
+                self.showPicture(parseItermArgs(self.body.items[0..colon]), self.body.items[colon + 1 ..]);
+            },
+            .multipart_file => {
+                // MultipartFile=args: begins a picture whose data follows in FilePart sequences.
+                self.multi.clearRetainingCapacity();
+                self.multi_dropped = false;
+                self.multi_args = parseItermArgs(self.body.items);
+            },
+            .file_part => {
+                if (self.multi_args == null or self.multi_dropped) return;
+                if (self.multi.items.len + self.body.items.len > most_iterm_bytes) {
+                    self.multi_dropped = true;
+                    self.multi.clearRetainingCapacity();
+                    return;
+                }
+                self.multi.appendSlice(self.gpa, self.body.items) catch {
+                    self.multi_dropped = true;
+                };
+            },
+            .file_end => {
+                const args = self.multi_args orelse return;
+                self.multi_args = null;
+                defer self.multi.clearRetainingCapacity();
+                if (self.multi_dropped) return;
+                self.showPicture(args, self.multi.items);
+            },
+        }
+    }
+
+    fn showPicture(self: *Filter, args: ItermArgs, b64: []const u8) void {
         const decode = self.decode orelse return;
-        const colon = std.mem.indexOfScalar(u8, self.body.items, ':') orelse return;
-        const args = parseItermArgs(self.body.items[0..colon]);
         if (!args.inline_) return; // a download; never written anywhere
-        const b64 = self.body.items[colon + 1 ..];
         const dec = std.base64.Base64DecoderWithIgnore.init(std.base64.standard_alphabet_chars, '=', " \r\n\t");
         const raw = self.gpa.alloc(u8, dec.calcSizeUpperBound(b64.len)) catch return;
         defer self.gpa.free(raw);
@@ -628,6 +683,21 @@ test "filter: an iTerm2 picture, ended by BEL or ST; a download is ignored" {
     f.feed("\x1b]1337;File=name=Zm9v:Zm9v\x07x");
     const one = "\x1b_Ga=T,f=32,s=1,v=1,q=2,m=0;AQIDBA==\x1b\\";
     try std.testing.expectEqualStrings(one ++ one ++ "x", out.list.items);
+}
+
+test "filter: a multipart iTerm2 picture" {
+    var out: Collect = .{};
+    defer out.list.deinit(std.testing.allocator);
+    var f: Filter = .{ .gpa = std.testing.allocator, .sink_ctx = &out, .sink = Collect.put, .decode = fakeDecode };
+    defer f.deinit();
+    // The base64 of "foo" is split across two parts; the parts may be cut anywhere.
+    const text = "\x1b]1337;MultipartFile=inline=1;size=3\x07\x1b]1337;FilePart=Zm\x07\x1b]1337;FilePart=9v\x07\x1b]1337;FileEnd\x07";
+    for (text) |c| f.feed(&.{c});
+    try std.testing.expectEqualStrings("\x1b_Ga=T,f=32,s=1,v=1,q=2,m=0;AQIDBA==\x1b\\", out.list.items);
+    // A FileEnd with nothing open, and a download, show nothing.
+    out.list.clearRetainingCapacity();
+    f.feed("\x1b]1337;FileEnd\x07\x1b]1337;MultipartFile=name=Zm9v\x07\x1b]1337;FilePart=Zm9v\x07\x1b]1337;FileEnd\x07ok");
+    try std.testing.expectEqualStrings("ok", out.list.items);
 }
 
 test "filter: a cancelled or oversized picture shows nothing and does not wedge the stream" {
