@@ -24,6 +24,7 @@ const aboutpage = @import("aboutpage.zig");
 const developerpage = @import("developerpage.zig");
 const regionpage = @import("regionpage.zig");
 const onlinepage = @import("onlinepage.zig");
+const sourcespage = @import("sourcespage.zig");
 const termpreview = @import("termpreview.zig");
 
 const log = std.log.scoped(.settings);
@@ -59,6 +60,7 @@ const pages = [_]Page{
     .{ .id = "shortcuts", .title = "Keyboard shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 2, .desc = "Keys that open apps and manage windows" },
     .{ .id = "defaults", .title = "Default apps", .icon = "preferences-other-symbolic", .category = 3, .desc = "Which app opens which kind of file" },
     .{ .id = "terminal", .title = "Terminal", .icon = "utilities-terminal-symbolic", .category = 3, .desc = "The terminal window you open on the desktop (dkde-term). Your own settings, with profiles" },
+    .{ .id = "sources", .title = "Software sources", .icon = "system-software-install-symbolic", .category = 3, .desc = "Where Software gets apps: apk repositories and Flatpak remotes (administrator)" },
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
     .{ .id = "region", .title = "Language & region", .icon = "preferences-desktop-locale-symbolic", .category = 4, .desc = "Language, and how dates, numbers, currency and measurements are written" },
     .{ .id = "about", .title = "About", .icon = "help-about-symbolic", .category = 1, .desc = "This computer: name, system, processor, memory, storage" },
@@ -574,6 +576,8 @@ pub const SettingsWindow = struct {
                 regionpage.RegionPage.build(self)
             else if (std.mem.eql(u8, id, "online"))
                 onlinepage.OnlinePage.build(self)
+            else if (std.mem.eql(u8, id, "sources"))
+                sourcespage.SourcesPage.build(self)
             else if (std.mem.eql(u8, id, "power"))
                 hwpages.PowerPage.build(self)
             else if (std.mem.eql(u8, id, "datetime"))

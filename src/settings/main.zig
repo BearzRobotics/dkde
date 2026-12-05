@@ -68,6 +68,7 @@ test {
     _ = @import("shortcut_toml.zig");
     _ = @import("sessionconf.zig");
     _ = @import("powerextra.zig");
+    _ = @import("sourcespage.zig");
 }
 
 test {

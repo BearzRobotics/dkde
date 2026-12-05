@@ -8,6 +8,7 @@
 //! `~/.config/dkde/store.toml` can name repositories, for a system whose own list is not the one to use:
 //!     [apk]
 //!     repositories = ["http://host:8080/x86_64/Packages.adb"]
+//! `DKDE_STORE_OUTPUT=1` starts maximized with the output shown (for tests).
 //! `DKDE_STORE_SEARCH=text` starts with that typed in the search box (for tests).
 //! `DKDE_STORE_SAMPLE=1` shows a made-up list (to look at the window without any package tool).
 
@@ -51,6 +52,10 @@ const Store = struct {
     list: *gtk.ListBox,
     detail: *gtk.Box,
     status: *gtk.Label,
+    /// What the commands did: each command line, what it printed, why it failed. Shown by the Output button.
+    log_view: *gtk.TextView,
+    log_scroll: *gtk.ScrolledWindow,
+    log_scratch: std.ArrayList(u8) = .empty,
     filter: backend.Filter = .{},
     /// Shown after the count when the last load had trouble.
     problem_text: [:0]const u8 = "",
@@ -75,6 +80,8 @@ const Store = struct {
             .list = gtk.ListBox.new(),
             .detail = gtk.Box.new(.vertical, 8),
             .status = gtk.Label.new(""),
+            .log_view = gtk.TextView.new(),
+            .log_scroll = gtk.ScrolledWindow.new(),
         };
         self.guard = common.proc.Guard(Store).create(self);
         const window = self.window.as(gtk.Window);
@@ -130,12 +137,37 @@ const Store = struct {
         outer.setStartChild(side_scroll.as(gtk.Widget));
         outer.setEndChild(inner.as(gtk.Widget));
         outer.setResizeStartChild(0);
-        window.setChild(outer.as(gtk.Widget));
+        outer.as(gtk.Widget).setVexpand(1);
+        // Under everything: the output of the commands, shown with the Output button.
+        self.log_view.setEditable(0);
+        self.log_view.setCursorVisible(0);
+        self.log_view.setMonospace(1);
+        self.log_view.setWrapMode(.word_char);
+        self.log_scroll.setChild(self.log_view.as(gtk.Widget));
+        self.log_scroll.as(gtk.Widget).setSizeRequest(-1, 170);
+        self.log_scroll.as(gtk.Widget).setVisible(0);
+        const whole = gtk.Box.new(.vertical, 0);
+        whole.append(outer.as(gtk.Widget));
+        whole.append(self.log_scroll.as(gtk.Widget));
+        window.setChild(whole.as(gtk.Widget));
 
         _ = gtk.CheckButton.signals.toggled.connect(self.everything, *Store, &onEverything, self, .{});
         self.everything.as(gtk.Widget).setMarginStart(10);
         self.everything.as(gtk.Widget).setMarginBottom(6);
-        middle.append(self.everything.as(gtk.Widget));
+        const output = gtk.ToggleButton.newWithLabel(common.tr("Output"));
+        output.as(gtk.Widget).setTooltipText(common.tr("Show what the package commands printed"));
+        output.as(gtk.Widget).setMarginEnd(8);
+        output.as(gtk.Widget).setMarginBottom(6);
+        _ = gtk.ToggleButton.signals.toggled.connect(output, *Store, &onOutput, self, .{});
+        if (glib.getenv("DKDE_STORE_OUTPUT") != null) {
+            output.setActive(1);
+            window.maximize();
+        }
+        self.everything.as(gtk.Widget).setHexpand(1);
+        const bottom = gtk.Box.new(.horizontal, 0);
+        bottom.append(self.everything.as(gtk.Widget));
+        bottom.append(output.as(gtk.Widget));
+        middle.append(bottom.as(gtk.Widget));
 
         self.sidebar.selectRow(self.sidebar.getRowAtIndex(0));
         self.showNothing();
@@ -161,6 +193,7 @@ const Store = struct {
             self.allocator.free(c.name);
             self.allocator.destroy(c);
         }
+        self.log_scratch.deinit(self.allocator);
         self.builder.deinit();
         self.allocator.free(self.shown);
         self.allocator.destroy(self);
@@ -235,6 +268,7 @@ const Store = struct {
                 job.step = 0;
             }
             if (job.step < job.steps.?.len) {
+                self.logCommand(job.steps.?[job.step].argv);
                 common.proc.run(Store, self.guard, job.steps.?[job.step].argv, onStep);
                 return;
             }
@@ -248,6 +282,12 @@ const Store = struct {
     fn onStep(self: *Store, ok: bool, out: []const u8) void {
         const job = self.job orelse return;
         const step = job.steps.?[job.step];
+        var note_buf: [200]u8 = undefined;
+        if (ok) {
+            self.logText(std.fmt.bufPrint(&note_buf, "  ({d} bytes read)", .{out.len}) catch "");
+        } else {
+            self.logText(std.fmt.bufPrint(&note_buf, "  failed{s}: {s}", .{ if (step.optional) " (optional)" else "", common.proc.lastError() }) catch "  failed");
+        }
         if (ok) step.parse(&job.builder, out) else if (!step.optional) job.note(common.proc.lastError());
         job.step += 1;
         self.nextStep();
@@ -305,6 +345,60 @@ const Store = struct {
         self.refill();
     }
 
+    fn onOutput(button: *gtk.ToggleButton, self: *Store) callconv(.c) void {
+        self.log_scroll.as(gtk.Widget).setVisible(button.getActive());
+    }
+
+    /// Adds `text` (and a newline) to the output; long output keeps its first and last parts.
+    fn logText(self: *Store, text: []const u8) void {
+        if (self.closed) return;
+        const buffer = self.log_view.getBuffer();
+        const keep = 12000;
+        var it: gtk.TextIter = undefined;
+        if (text.len > 2 * keep) {
+            buffer.getEndIter(&it);
+            buffer.insert(&it, @ptrCast(self.logZ(text[0..keep])), -1);
+            buffer.getEndIter(&it);
+            buffer.insert(&it, "\n… (output shortened) …\n", -1);
+            buffer.getEndIter(&it);
+            buffer.insert(&it, @ptrCast(self.logZ(text[text.len - keep ..])), -1);
+        } else {
+            buffer.getEndIter(&it);
+            buffer.insert(&it, @ptrCast(self.logZ(text)), -1);
+        }
+        buffer.getEndIter(&it);
+        buffer.insert(&it, "\n", -1);
+        buffer.getEndIter(&it);
+        const mark = buffer.createMark(null, &it, 0);
+        self.log_view.scrollToMark(mark, 0, 0, 0, 0);
+        buffer.deleteMark(mark);
+    }
+
+    /// `text` as a C string in a scratch buffer owned by the store (valid until the next call).
+    fn logZ(self: *Store, text: []const u8) [*:0]const u8 {
+        self.log_scratch.clearRetainingCapacity();
+        // GTK needs valid UTF-8: replace what is not.
+        if (!std.unicode.utf8ValidateSlice(text)) {
+            for (text) |c| self.log_scratch.append(self.allocator, if (c < 0x80) c else '?') catch break;
+            self.log_scratch.append(self.allocator, 0) catch {};
+            return @ptrCast(self.log_scratch.items.ptr);
+        }
+        self.log_scratch.appendSlice(self.allocator, text) catch {};
+        self.log_scratch.append(self.allocator, 0) catch {};
+        return @ptrCast(self.log_scratch.items.ptr);
+    }
+
+    fn logCommand(self: *Store, argv: []const []const u8) void {
+        var line: std.ArrayList(u8) = .empty;
+        defer line.deinit(self.allocator);
+        line.appendSlice(self.allocator, "$") catch return;
+        for (argv) |word| {
+            line.append(self.allocator, ' ') catch return;
+            line.appendSlice(self.allocator, word) catch return;
+        }
+        self.logText(line.items);
+    }
+
     fn onEverything(button: *gtk.CheckButton, self: *Store) callconv(.c) void {
         self.filter.everything = button.getActive() != 0;
         self.refill();
@@ -315,14 +409,42 @@ const Store = struct {
         self.refill();
     }
 
-    /// An image for `icon` (a theme icon name), or a generic one when the theme has none by that name.
+    /// Other icon themes to look in when the one in use has no icon by that name (Fluent has far fewer app
+    /// icons than Papirus or Breeze). Made once; a theme that is not installed simply finds nothing.
+    var fallback_themes: [3]?*gtk.IconTheme = .{ null, null, null };
+    var fallback_made = false;
+    const fallback_names = [_][:0]const u8{ "Papirus", "breeze", "hicolor" };
+
+    fn fallbacks() []const ?*gtk.IconTheme {
+        if (!fallback_made) {
+            fallback_made = true;
+            for (fallback_names, 0..) |n, i| {
+                const theme = gtk.IconTheme.new();
+                theme.setThemeName(n.ptr);
+                fallback_themes[i] = theme;
+            }
+        }
+        return &fallback_themes;
+    }
+
+    /// An image for `icon` (a theme icon name): from the theme in use, else from another installed theme,
+    /// else a generic one.
     fn iconFor(icon: []const u8, size: c_int) *gtk.Image {
         var buf: [200]u8 = undefined;
         const fallback: [:0]const u8 = "application-x-executable";
         var name: [:0]const u8 = fallback;
         if (icon.len > 0) if (std.fmt.bufPrintSentinel(&buf, "{s}", .{icon}, 0)) |z| {
             if (gdk.Display.getDefault()) |d| {
-                if (gtk.IconTheme.getForDisplay(d).hasIcon(z.ptr) != 0) name = z;
+                if (gtk.IconTheme.getForDisplay(d).hasIcon(z.ptr) != 0) {
+                    name = z;
+                } else for (fallbacks()) |maybe| {
+                    const theme = maybe orelse continue;
+                    if (theme.hasIcon(z.ptr) == 0) continue;
+                    const paintable = theme.lookupIcon(z.ptr, null, size, 1, .none, .{});
+                    const image = gtk.Image.newFromPaintable(paintable.as(gdk.Paintable));
+                    image.setPixelSize(size);
+                    return image;
+                }
             }
         } else |_| {};
         const image = gtk.Image.newFromIconName(name.ptr);
@@ -502,6 +624,7 @@ const Store = struct {
             .upgrade_all => common.tr("Updating"),
         };
         self.status.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ verb, name }, 0) catch "");
+        self.logCommand(change.argv);
         if (change.needs_root) {
             var reason_buf: [300]u8 = undefined;
             const reason = std.fmt.bufPrint(&reason_buf, "{s} {s}", .{ switch (action) {
@@ -509,7 +632,7 @@ const Store = struct {
                 .remove => "Remove",
                 .upgrade_all => "Update",
             }, name }) catch "Change software";
-            common.elevate.run(self.window.as(gtk.Window), reason, change.argv, "", Changing, onChanged, changing);
+            common.elevate.runCapture(self.window.as(gtk.Window), reason, change.argv, Changing, onChanged, changing);
         } else {
             // No root: the tool asks for what it needs itself (flatpak, through polkit).
             self.plain = changing;
@@ -517,8 +640,9 @@ const Store = struct {
         }
     }
 
-    fn onPlainDone(self: *Store, ok: bool, _: []const u8) void {
+    fn onPlainDone(self: *Store, ok: bool, out: []const u8) void {
         const changing = self.plain orelse return;
+        self.logText(out);
         self.plain = null;
         finishChange(changing, if (ok) .ok else .failed, common.proc.lastError());
     }
@@ -531,6 +655,9 @@ const Store = struct {
         const self = changing.store;
         const name = changing.name;
         const action = changing.action;
+        // With root the command's own output comes on success; on failure, why.
+        if (!self.closed and message.len > 0) self.logText(message);
+        if (!self.closed and outcome == .cancelled) self.logText("(cancelled)");
         defer {
             self.allocator.free(name);
             self.allocator.destroy(changing);
