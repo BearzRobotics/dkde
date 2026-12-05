@@ -1495,6 +1495,15 @@ const Popup = struct {
     parent: *c.wlr_scene_tree,
     commit: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    reposition: c.wl_listener = std.mem.zeroes(c.wl_listener),
+
+    /// The program asked for the popup to be placed again (GTK does this for a tooltip once it knows its size):
+    /// the same rules keep it on the screen, or it is left where the new rules put it, possibly off the edge.
+    fn onReposition(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *Popup = @fieldParentPtr("reposition", listener.?);
+        self.keepOnScreen();
+        _ = c.wlr_xdg_surface_schedule_configure(self.xdg.base);
+    }
 
     fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Popup = @fieldParentPtr("commit", listener.?);
@@ -1520,6 +1529,7 @@ const Popup = struct {
         const self: *Popup = @fieldParentPtr("destroy", listener.?);
         unlisten(&self.commit);
         unlisten(&self.destroy);
+        unlisten(&self.reposition);
         gpa.destroy(self);
     }
 };
@@ -1539,6 +1549,7 @@ fn addPopup(xdg: *c.wlr_xdg_popup, parent_tree: *c.wlr_scene_tree) void {
     xdg.base.*.data = c.wlr_scene_xdg_surface_create(parent_tree, xdg.base);
     listen(&xdg.base.*.surface.*.events.commit, &popup.commit, Popup.onCommit);
     listen(&xdg.events.destroy, &popup.destroy, Popup.onDestroy);
+    listen(&xdg.events.reposition, &popup.reposition, Popup.onReposition);
 }
 
 /// Gives the keyboard focus to `t` and raises it.
