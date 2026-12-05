@@ -41,6 +41,7 @@ const integral = @import("integral.zig");
 const ode = @import("ode.zig");
 const seriesmod = @import("series.zig");
 const laplace = @import("laplace.zig");
+const convert = @import("convert.zig");
 const Number = num.Number;
 
 pub const Angle = enum {
@@ -2132,6 +2133,17 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
         inline for (.{ "expand", "factor", "simplify" }) |word| {
             if (unwrapCall(text, word)) |inner| {
                 const n = try parseExpr(a, inner, mode, problem);
+                // factor(360): the prime factors of a whole number, as "360 to factors" gives them.
+                if (comptime std.mem.eql(u8, word, "factor")) {
+                    var probe: Problem = .{};
+                    if (run(a, session, inner, mode, &probe)) |worked| {
+                        if (worked == .value and worked.value == .exact and num.isOne(worked.value.exact.den)) {
+                            if (convert.apply(a, worked.value, .factors, .{})) |shown| {
+                                return .{ .simplified = shown.text };
+                            } else |e| if (e != error.Domain) return e;
+                        }
+                    } else |_| {}
+                }
                 const ctx: algebra.Ctx = .{ .a = a, .session = session };
                 const answer: ?[]u8 = if (comptime std.mem.eql(u8, word, "expand"))
                     try algebra.expand(ctx, n)

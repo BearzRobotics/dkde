@@ -570,3 +570,14 @@ test "numbers above 2^131072 can be shown" {
     try runShows(&s, "-1×10^50000", "-(10^50000)");
     try runShows(&s, "1×10^50000", "abs(-10^50000)");
 }
+
+test "factor of a whole number gives its prime factors" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "2³ × 3² × 5", "factor(360)");
+    try runShows(&s, "−1 × 2² × 3", "factor(-12)");
+    try runShows(&s, "7 × 11 × 13", "factor(1001)");
+    try runShows(&s, "97", "factor(97)");
+    try runShows(&s, "1", "factor(1)");
+    try runShows(&s, "(x − 1)(x + 1)", "factor(x^2-1)");
+}
