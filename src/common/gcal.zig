@@ -302,7 +302,7 @@ test "events become iCalendar the existing reader understands" {
         \\ {"id":"3","iCalUID":"week@google.com","summary":"Standup","recurrence":["RRULE:FREQ=WEEKLY;COUNT=3","EXDATE;TZID=America/New_York:20261119T090000"],
         \\  "start":{"dateTime":"2026-11-12T09:00:00-05:00","timeZone":"America/New_York"},"end":{"dateTime":"2026-11-12T09:15:00-05:00","timeZone":"America/New_York"}},
         \\ {"id":"4","status":"cancelled"},
-        \\ {"id":"5","iCalUID":"x","status":"cancelled","recurringEventId":"3","originalStartTime":{"dateTime":"2026-11-26T09:00:00-05:00"}}
+        \\ {"id":"5","iCalUID":"week@google.com","status":"cancelled","recurringEventId":"3","originalStartTime":{"dateTime":"2026-11-26T09:00:00-05:00"}}
         \\],"nextPageToken":"more"}
     ;
     var out: std.ArrayList(u8) = .empty;
@@ -320,8 +320,15 @@ test "events become iCalendar the existing reader understands" {
     const w: ics.Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 1, .day = 1 } };
     var parsed = try ics.parseWith(testing.allocator, out.items, null, .{ .window = w });
     defer parsed.deinit();
-    // dentist, holiday, standup on 12 Nov and 26 Nov (19 Nov excluded, 26 Nov cancelled -> only Nov 12 + Dec 3 are within COUNT=3: 12, 19x, 26x, so 1)
-    try testing.expect(parsed.events.len >= 3);
+    // Dentist, holiday, and the standup on Nov 12 only: Nov 19 is an EXDATE and Nov 26 is a cancelled
+    // occurrence of the same series, so both are gone (COUNT=3 stops it there).
+    try testing.expectEqual(@as(usize, 3), parsed.events.len);
+    var standups: usize = 0;
+    for (parsed.events) |ev| if (std.mem.eql(u8, ev.title, "Standup")) {
+        standups += 1;
+        try testing.expect(ev.date.eql(.{ .year = 2026, .month = 11, .day = 12 }));
+    };
+    try testing.expectEqual(@as(usize, 1), standups);
 }
 
 test "a series is written on its own zone's clock, whatever offset Google used" {
