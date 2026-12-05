@@ -137,7 +137,8 @@ fn link(vertex: [*:0]const u8, fragment: [*:0]const u8) ?Program {
 const Vertex = extern struct { x: f32, y: f32, u: f32, v: f32 };
 const Pv = extern struct { x: f32, y: f32, z: f32, w: f32, u: f32, v: f32 };
 
-const Target = struct { tex: c.GLuint = 0, fbo: c.GLuint = 0 };
+/// `failed`: the framebuffer was incomplete (a screen larger than the GPU's textures); no retry until a resize.
+const Target = struct { tex: c.GLuint = 0, fbo: c.GLuint = 0, failed: bool = false };
 
 pub const Renderer = struct {
     display: c.EGLDisplay,
@@ -384,7 +385,12 @@ pub const Renderer = struct {
         c.glGenFramebuffers(1, &t.fbo);
         c.glBindFramebuffer(c.GL_FRAMEBUFFER, t.fbo);
         c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, t.tex, 0);
-        return c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) == c.GL_FRAMEBUFFER_COMPLETE;
+        if (c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) == c.GL_FRAMEBUFFER_COMPLETE) return true;
+        // Never treat an incomplete framebuffer as fine on the next frame: free it and remember the failure.
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, 0);
+        dropTarget(t);
+        t.failed = true;
+        return false;
     }
 
     fn dropTarget(t: *Target) void {
@@ -396,6 +402,7 @@ pub const Renderer = struct {
     pub fn maxTextureSize(_: *const Renderer) i32 {
         var size: c.GLint = 0;
         c.glGetIntegerv(c.GL_MAX_TEXTURE_SIZE, &size);
+        if (t.failed) return false;
         return if (size > 0) size else 2048;
     }
 
