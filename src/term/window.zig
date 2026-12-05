@@ -25,6 +25,7 @@ const profile_mod = @import("profile.zig");
 const finder_mod = @import("finder.zig");
 const TerminalView = @import("view.zig").TerminalView;
 const session = @import("session.zig");
+const safety = @import("safety.zig");
 
 const log = std.log.scoped(.term);
 
@@ -73,7 +74,7 @@ const Tab = struct {
         var buf: [300]u8 = undefined;
         const base: []const u8 = self.custom_title orelse
             (if (self.active.view.profile.title.len > 0) self.active.view.profile.title else self.active.view.title() orelse self.active.view.profile.name);
-        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (self.attention) "\u{1F514} " else "", base[0..@min(base.len, 250)] }, 0) catch return;
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (self.attention) "\u{1F514} " else "", safety.cutUtf8(base, 250) }, 0) catch return;
         self.label.setText(text);
         self.button.as(gtk.Widget).setTooltipText(text);
     }
@@ -980,7 +981,7 @@ pub const TermWindow = struct {
         label.setXalign(0);
         const entry = gtk.Entry.new();
         var name_buf: [256]u8 = undefined;
-        entry.as(gtk.Editable).setText(if (tab.custom_title) |t| (std.fmt.bufPrintSentinel(&name_buf, "{s}", .{t[0..@min(t.len, 250)]}, 0) catch "") else "");
+        entry.as(gtk.Editable).setText(if (tab.custom_title) |t| (std.fmt.bufPrintSentinel(&name_buf, "{s}", .{safety.cutUtf8(t, 250)}, 0) catch "") else "");
         box.append(label.as(gtk.Widget));
         box.append(entry.as(gtk.Widget));
         pop.setChild(box.as(gtk.Widget));
@@ -1127,7 +1128,7 @@ pub const TermWindow = struct {
     fn refreshPaneTitle(p: *Pane) void {
         var buf: [256]u8 = undefined;
         const t = p.view.title() orelse p.view.profile.name;
-        p.title.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{t[0..@min(t.len, 250)]}, 0) catch "");
+        p.title.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{safety.cutUtf8(t, 250)}, 0) catch "");
     }
 
     /// Fills the tab with the active pane, or brings the others back.
@@ -1435,7 +1436,7 @@ pub const TermWindow = struct {
         const tab = self.currentTab() orelse return;
         var buf: [256]u8 = undefined;
         const t = tab.custom_title orelse (tab.active.view.title() orelse "Terminal");
-        const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{t[0..@min(t.len, 250)]}, 0) catch return;
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{safety.cutUtf8(t, 250)}, 0) catch return;
         self.window.as(gtk.Window).setTitle(text);
     }
 

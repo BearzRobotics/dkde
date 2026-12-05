@@ -108,3 +108,21 @@ test "what is quoted comes back from the shell as it was" {
         try std.testing.expectEqualStrings(text, result.stdout);
     }
 }
+
+/// At most `max` bytes of `s`, cut at a character boundary (a title is UTF-8, and GTK warns about a cut one).
+pub fn cutUtf8(s: []const u8, max: usize) []const u8 {
+    if (s.len <= max) return s;
+    var end = max;
+    while (end > 0 and s[end] & 0xC0 == 0x80) end -= 1;
+    return s[0..end];
+}
+
+test "a title is cut between characters" {
+    var buf: [300]u8 = undefined;
+    for (0..100) |i| @memcpy(buf[i * 3 ..][0..3], "\u{20ac}");
+    const cut = cutUtf8(buf[0..300], 250);
+    try std.testing.expectEqual(@as(usize, 249), cut.len);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(cut));
+    try std.testing.expectEqualStrings("abc", cutUtf8("abc", 250));
+    try std.testing.expectEqualStrings("ab", cutUtf8("ab\u{e9}", 3));
+}
