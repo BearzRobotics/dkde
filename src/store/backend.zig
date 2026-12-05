@@ -271,6 +271,8 @@ pub const Builder = struct {
     by_id: std.StringHashMapUnmanaged(usize) = .empty,
     /// A source's catalog was read: it decides what is an app.
     have_catalog: bool = false,
+    /// How many sources' catalogs were read (apk: one per repository).
+    catalogs_read: usize = 0,
 
     pub fn init(gpa: std.mem.Allocator) Builder {
         return .{ .arena = .init(gpa) };

@@ -41,7 +41,17 @@ fn repositoryArgs(a: std.mem.Allocator, argv: *std.ArrayList([]const u8), reposi
     }
 }
 
+/// How many catalogs the current read asked for (one per repository that has a Packages.adb address). Set by
+/// `stepsFor`; a read happens one at a time (the store's LoadGate), so one value is enough.
+var catalogs_expected: usize = 0;
+
 fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocator.Error![]const backend.Step {
+    // With none given, the system's own list (/etc/apk/repositories) is where the catalogs are.
+    return stepsFor(a, repositories, if (repositories.len > 0) repositories else systemRepositories(a));
+}
+
+/// `steps` with the repositories whose catalogs to read given explicitly (tests give their own list, not the host's).
+fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sources: []const []const u8) std.mem.Allocator.Error![]const backend.Step {
     var out: std.ArrayList(backend.Step) = .empty;
 
     // 1. Every package the repositories offer. `--no-cache`: a user may not write apk's cache.
@@ -61,13 +71,12 @@ fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocat
     try upgrade_argv.appendSlice(a, &.{ "list", "--upgradable" });
     try out.append(a, .{ .argv = try upgrade_argv.toOwnedSlice(a), .parse = parseUpgradable, .optional = true });
 
-    // 4. The catalog beside the first repository that has one.
-    // With none given, the system's own list (/etc/apk/repositories) is where to look.
-    const catalog_sources = if (repositories.len > 0) repositories else systemRepositories(a);
+    // 4. The catalog beside each repository's index. Each is optional: one that is missing is not an error.
+    catalogs_expected = 0;
     for (catalog_sources) |r| {
         if (catalogArgv(a, r) catch null) |argv| {
             try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true });
-            break;
+            catalogs_expected += 1;
         }
     }
     return out.toOwnedSlice(a);
@@ -199,6 +208,7 @@ fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     };
     defer parsed.deinit();
     b.have_catalog = true;
+    b.catalogs_read += 1;
     // A package with several desktop entries (a suite) has several rows: it is listed once, under the
     // package's own name, with the entries' names as its summary.
     for (parsed.value, 0..) |e, i| {
@@ -234,10 +244,13 @@ fn parseCatalog(b: *backend.Builder, text: []const u8) void {
 }
 
 fn finish(b: *backend.Builder) void {
-    // With a catalog the apps are exactly what it lists; without, what `looksLikeApp` guessed stays.
+    // With every repository's catalog the apps are exactly what they list. With only some, a package the missing
+    // catalogs would have named must not vanish: what the catalogs list is an app, and so is what `looksLikeApp`
+    // guessed. With none, the guess alone.
     if (!b.have_catalog) return;
+    const exact = b.catalogs_read >= catalogs_expected;
     for (b.apps.items) |*a| if (a.source == .apk) {
-        a.is_app = a.in_catalog;
+        a.is_app = if (exact) a.in_catalog else (a.in_catalog or a.is_app);
     };
 }
 
@@ -389,6 +402,37 @@ test "bad output does not break the list" {
     try std.testing.expect(!b.have_catalog);
 }
 
+test "one catalog per repository, and exact mode only when every one was read" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const two = [_][]const u8{ "http://a/x86_64/Packages.adb", "http://b/x86_64/Packages.adb" };
+    const s = try stepsFor(a, &two, &two);
+    try std.testing.expectEqual(@as(usize, 5), s.len);
+    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[3].argv[4]);
+    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[4].argv[4]);
+    try std.testing.expectEqual(@as(usize, 2), catalogs_expected);
+
+    var b = backend.Builder.init(std.testing.allocator);
+    defer b.deinit();
+    parseAvailable(&b, "[{\"name\":\"fromA\",\"version\":\"1\"},{\"name\":\"fromB\",\"version\":\"1\"},{\"name\":\"lib\",\"version\":\"1\"}]");
+    // Only A's catalog was read (B's was a 404): B's package must not be hidden by it.
+    parseCatalog(&b, "[{\"package\":\"fromA\",\"name\":\"From A\"}]");
+    b.find(.apk, "fromB").?.is_app = true; // what the guess said
+    b.find(.apk, "lib").?.is_app = false;
+    finish(&b);
+    try std.testing.expect(b.find(.apk, "fromA").?.is_app);
+    try std.testing.expect(b.find(.apk, "fromB").?.is_app);
+    try std.testing.expect(!b.find(.apk, "lib").?.is_app);
+    // Both read: exactly what they list.
+    parseCatalog(&b, "[{\"package\":\"fromB\"}]");
+    finish(&b);
+    try std.testing.expect(b.find(.apk, "fromB").?.is_app);
+    b.find(.apk, "lib").?.is_app = true;
+    finish(&b);
+    try std.testing.expect(!b.find(.apk, "lib").?.is_app);
+}
+
 test "package names from apk's name-version-release" {
     try std.testing.expectEqualStrings("firefox", packageName("firefox-161.0-r8"));
     try std.testing.expectEqualStrings("gtk+3", packageName("gtk+3-3.24.43-r2"));
@@ -406,8 +450,8 @@ test "the commands" {
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
     try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[4]);
-    // No repository given: the system's own, and no catalog to look for.
-    const plain = try steps(a, &.{});
+    // No repository given and the system's list not read here: no catalog to look for.
+    const plain = try stepsFor(a, &.{}, &.{});
     try std.testing.expectEqual(@as(usize, 3), plain.len);
     // A repository that is a file.
     const local = try steps(a, &.{"/srv/repo/x86_64/Packages.adb"});
