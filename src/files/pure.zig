@@ -656,6 +656,19 @@ test "trashinfo path is percent-decoded" {
     try std.testing.expect((try trashOriginalPath(a, "[Trash Info]\n")) == null);
 }
 
+/// Whether a keyboard shortcut or menu action would change the Trash folder
+/// itself: those are left out there, as the menu already does, because a
+/// renamed, pasted or cut item no longer matches its .trashinfo note.
+pub fn changesTrashFolder(action: []const u8) bool {
+    for ([_][]const u8{ "rename", "cut", "paste", "new-folder" }) |a| if (std.mem.eql(u8, action, a)) return true;
+    return false;
+}
+
+test "the Trash folder is not renamed, cut into, pasted into or given folders" {
+    for ([_][]const u8{ "rename", "cut", "paste", "new-folder" }) |a| try std.testing.expect(changesTrashFolder(a));
+    for ([_][]const u8{ "copy", "restore", "open", "delete-permanent", "empty-trash" }) |a| try std.testing.expect(!changesTrashFolder(a));
+}
+
 test "copyName keeps a double extension together" {
     const a = std.testing.allocator;
     const n1 = try copyName(a, "backup.tar.gz", 1);

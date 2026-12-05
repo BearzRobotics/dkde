@@ -3246,6 +3246,10 @@ pub const FilesWindow = struct {
             // They would act on the folder being searched, which is not what is on screen.
             return self.status.setText(common.tr("Clear the search first to paste or to make a folder."));
         }
+        if (pure.changesTrashFolder(action) and self.isInTrash()) {
+            // The menu hides these there; the keyboard must agree.
+            return self.status.setText(common.tr("The Trash cannot be changed this way. Use Restore or Delete Permanently."));
+        }
         if (eql(u8, action, "show-in-folder")) return if (self.find.showing_results) self.showInFolder();
         if (eql(u8, action, "search-subfolders")) {
             if (self.subfolders_button.as(gtk.Widget).getSensitive() != 0)
