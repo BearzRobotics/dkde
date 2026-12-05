@@ -3552,6 +3552,19 @@ fn onCursorFrame(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
 
 // ---- keyboards -----------------------------------------------------------------------------------------------
 
+/// The xkb key code for an evdev one; null for a code no keyboard has (a virtual keyboard sends any u32,
+/// and the addition would overflow).
+fn xkbKeycode(evdev: u32) ?u32 {
+    if (evdev > 0xFFFF) return null;
+    return evdev + 8;
+}
+
+test "xkbKeycode drops codes that would overflow" {
+    try std.testing.expectEqual(@as(?u32, 38), xkbKeycode(30));
+    try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFFF));
+    try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFF8));
+}
+
 const Keyboard = struct {
     keyboard: *c.wlr_keyboard,
     /// A virtual keyboard (an on-screen keyboard, wtype) brings its own keymap.
@@ -3574,19 +3587,6 @@ const Keyboard = struct {
         if (server.overview) |ov| {
             if (ov.switcher != .off and !ov.closing and modsOf(c.wlr_keyboard_get_modifiers(self.keyboard)) & keys.Mod.alt == 0) confirmSwitcher();
         }
-    }
-
-    /// The xkb key code for an evdev one; null for a code no keyboard has (a virtual keyboard sends any u32,
-    /// and the addition would overflow).
-    fn xkbKeycode(evdev: u32) ?u32 {
-        if (evdev > 0xFFFF) return null;
-        return evdev + 8;
-    }
-
-    test "xkbKeycode drops codes that would overflow" {
-        try std.testing.expectEqual(@as(?u32, 38), xkbKeycode(30));
-        try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFFF));
-        try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFF8));
     }
 
     fn onKey(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
