@@ -469,7 +469,15 @@ pub const Style = struct {
 pub fn format(a: std.mem.Allocator, x: Number, style: Style) Error![]u8 {
     switch (x) {
         .approx => |f| return formatFloat(a, f, style),
-        .big => |r| return format(a, try realToExact(a, r), style),
+        .big => |r| {
+            if (realToExact(a, r)) |exact| return format(a, exact, style) else |e| if (e != error.TooLarge) return e;
+            // Above what an exact number may hold: the digits from m·2^e as they are,
+            // not reduced to lowest terms.
+            var n = try r.m.clone();
+            var d = try Big.initSet(a, 1);
+            if (r.e >= 0) try n.shiftLeft(&n, @intCast(r.e)) else try d.shiftLeft(&d, @intCast(-r.e));
+            return formatExactScientific(a, n, d, style);
+        },
         .exact => |e| {
             const int_digits = decimalDigits(e.num) -| decimalDigits(e.den);
             // Very large or very small values (and the scientific styles) as d.ddd×10^n.

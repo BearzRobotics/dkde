@@ -559,3 +559,14 @@ test "frac keeps the sign of its argument" {
     try runShows(&s, "0.5", "frac(2.5)");
     try runShows(&s, "0", "frac(-3)");
 }
+
+test "numbers above 2^131072 can be shown" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "1×10^39456", "10^39456");
+    try runShows(&s, "1×10^39457", "10^39457");
+    try runShows(&s, "4.014132182036×10^39456", "2^131072");
+    try runShows(&s, "2.806663360426×10^43429", "exp(1e5)");
+    try runShows(&s, "-1×10^50000", "-(10^50000)");
+    try runShows(&s, "1×10^50000", "abs(-10^50000)");
+}
