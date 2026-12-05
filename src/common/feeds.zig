@@ -207,16 +207,28 @@ const fetch_seconds = 120;
 /// At most this many redirects are followed.
 const max_redirects = 3;
 
+/// Whether an IPv6 address, in any spelling, is this computer or a private
+/// network: unspecified, loopback, link-local, site-local, unique local, or
+/// IPv4 written as IPv6. Text that is not an address is refused too.
+fn privateV6(text: []const u8) bool {
+    const parsed = std.Io.net.Ip6Address.Unresolved.parse(text);
+    const b = switch (parsed) {
+        .success => |ok| ok.bytes,
+        else => return true,
+    };
+    const first_ten_zero = std.mem.allEqual(u8, b[0..10], 0);
+    // ::, ::1, ::a.b.c.d and ::ffff:a.b.c.d
+    if (first_ten_zero and ((b[10] == 0 and b[11] == 0) or (b[10] == 0xff and b[11] == 0xff))) return true;
+    return (b[0] == 0xfe and (b[1] & 0x80) != 0) or (b[0] & 0xfe) == 0xfc;
+}
+
 /// Whether `host` (with or without a port) is by its form this computer or a
 /// private network: localhost, a ".local" name, or such an address.
 fn isPrivateHost(host: []const u8) bool {
     var name = host;
     if (name.len > 0 and name[0] == '[') {
         const end = std.mem.indexOfScalar(u8, name, ']') orelse return true;
-        const v6 = name[1..end];
-        // Loopback, link-local, unique local, and IPv4 written as IPv6.
-        return std.mem.eql(u8, v6, "::1") or std.mem.eql(u8, v6, "::") or std.ascii.startsWithIgnoreCase(v6, "fe80:") or
-            std.ascii.startsWithIgnoreCase(v6, "fc") or std.ascii.startsWithIgnoreCase(v6, "fd") or std.ascii.startsWithIgnoreCase(v6, "::ffff:");
+        return privateV6(name[1..end]);
     }
     if (std.mem.lastIndexOfScalar(u8, name, ':')) |i| name = name[0..i];
     name = std.mem.trimEnd(u8, name, ".");
@@ -239,10 +251,10 @@ fn isPrivateHost(host: []const u8) bool {
 }
 
 test "a redirect does not lead into the local network" {
-    for ([_][]const u8{ "localhost", "LocalHost:8443", "printer.local", "127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.1.1:443", "169.254.1.1", "[::1]", "[fd00::1]:443", "2130706433", "127.1" }) |h| {
+    for ([_][]const u8{ "localhost", "LocalHost:8443", "printer.local", "127.0.0.1", "10.1.2.3", "172.31.0.1", "192.168.1.1:443", "169.254.1.1", "[::1]", "[fd00::1]:443", "2130706433", "127.1", "[0:0:0:0:0:0:0:1]", "[0::1]", "[::0001]", "[::1%25lo]", "[::127.0.0.1]", "[0000:0000:0000:0000:0000:ffff:7f00:0001]", "[FE80::1]", "[febf::1]", "[fec0::1]", "[::]", "[nonsense]" }) |h| {
         try std.testing.expect(isPrivateHost(h));
     }
-    for ([_][]const u8{ "calendar.google.com", "example.org:443", "8.8.8.8", "172.32.0.1", "[2606:4700::1111]" }) |h| {
+    for ([_][]const u8{ "calendar.google.com", "example.org:443", "8.8.8.8", "172.32.0.1", "[2606:4700::1111]", "[2001:db8::1]", "[fe00::1]", "[64:ff9b::808:808]" }) |h| {
         try std.testing.expect(!isPrivateHost(h));
     }
     const a = std.testing.allocator;
