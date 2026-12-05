@@ -84,7 +84,7 @@ pub const Number = union(enum) {
     }
 };
 
-fn isOne(b: Big) bool {
+pub fn isOne(b: Big) bool {
     return b.isPositive() and b.len() == 1 and b.limbs[0] == 1;
 }
 

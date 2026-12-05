@@ -104,7 +104,7 @@ pub fn abs(x: Real) Real {
 }
 
 /// Where the top bit is: log2 of the magnitude, rounded down, plus one.
-fn topBit(x: Real) i64 {
+pub fn topBit(x: Real) i64 {
     return @as(i64, @intCast(x.m.bitCountAbs())) + x.e;
 }
 
@@ -452,14 +452,15 @@ pub const SinCos = struct { s: Real, c: Real };
 pub fn sinCos(a: Allocator, x: Real) Error!SinCos {
     if (x.isZero()) return .{ .s = try zero(a), .c = try one(a) };
     if (topBit(x) > 4000) return error.TooLarge;
-    // x = n·(π/2) + r.
+    // x = n·(π/2) + r, worked out exactly: the quotient and the product
+    // are not rounded to `prec` bits, or a big x loses every digit.
     const extra: usize = @intCast(@max(topBit(x), 0));
     const p = try piWide(a, prec + extra + 32);
     const half_pi = scale2(p, -1);
-    const n = try roundToIntBig(a, try div(a, x, half_pi));
-    const r = try sub(a, x, try mul(a, n.real, half_pi));
+    const red = try reduceHalfPi(a, x, half_pi);
+    const r = red.r;
     const sc = try sinCosSmall(a, r);
-    return switch (n.quadrant) {
+    return switch (red.quadrant) {
         0 => .{ .s = sc.s, .c = sc.c },
         1 => .{ .s = sc.c, .c = try neg(a, sc.s) },
         2 => .{ .s = try neg(a, sc.s), .c = try neg(a, sc.c) },
@@ -467,28 +468,34 @@ pub fn sinCos(a: Allocator, x: Real) Error!SinCos {
     };
 }
 
-const RoundedBig = struct { real: Real, quadrant: u2 };
+const Reduced = struct { r: Real, quadrant: u2 };
 
-/// The nearest whole number to x, as a Real, and it modulo 4.
-fn roundToIntBig(a: Allocator, x: Real) Error!RoundedBig {
-    if (x.e >= 0) {
-        var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
-        m.shiftLeft(&m, @intCast(x.e)) catch return error.OutOfMemory;
-        const q = quadrantOf(m);
-        return .{ .real = .{ .m = m, .e = 0 }, .quadrant = q };
-    }
-    const sh: usize = @intCast(-x.e);
-    var m = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
-    const negative = !m.isPositive();
-    m.abs();
-    if (sh > m.bitCountAbs() + 1) return .{ .real = try zero(a), .quadrant = 0 };
-    var half = try bigFrom(a, 1);
-    half.shiftLeft(&half, sh - 1) catch return error.OutOfMemory;
-    m.add(&m, &half) catch return error.OutOfMemory;
-    m.shiftRight(&m, sh) catch return error.OutOfMemory;
-    if (negative) m.negate();
-    const q = quadrantOf(m);
-    return .{ .real = .{ .m = m, .e = 0 }, .quadrant = q };
+/// x - n·h with n the whole number nearest x/h, all in exact integer arithmetic
+/// (h is wide, so the result is good to its width); and n modulo 4.
+fn reduceHalfPi(a: Allocator, x: Real, h: Real) Error!Reduced {
+    var num_ = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
+    var den = h.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
+    const s = x.e - h.e;
+    if (s >= 0) num_.shiftLeft(&num_, @intCast(s)) catch return error.OutOfMemory else den.shiftLeft(&den, @intCast(-s)) catch return error.OutOfMemory;
+    // n = floor((2·num + den) / (2·den))
+    var top = Big.init(a) catch return error.OutOfMemory;
+    top.shiftLeft(&num_, 1) catch return error.OutOfMemory;
+    top.add(&top, &den) catch return error.OutOfMemory;
+    var bottom = Big.init(a) catch return error.OutOfMemory;
+    bottom.shiftLeft(&den, 1) catch return error.OutOfMemory;
+    var n = Big.init(a) catch return error.OutOfMemory;
+    var rem = Big.init(a) catch return error.OutOfMemory;
+    n.divFloor(&rem, &top, &bottom) catch return error.OutOfMemory;
+    const quadrant = quadrantOf(n);
+    // r = mx·2^ex - n·mh·2^eh at the smaller exponent.
+    const e0 = @min(x.e, h.e);
+    var left = x.m.cloneWithDifferentAllocator(a) catch return error.OutOfMemory;
+    left.shiftLeft(&left, @intCast(x.e - e0)) catch return error.OutOfMemory;
+    var prod = Big.init(a) catch return error.OutOfMemory;
+    prod.mul(&n, &h.m) catch return error.OutOfMemory;
+    prod.shiftLeft(&prod, @intCast(h.e - e0)) catch return error.OutOfMemory;
+    left.sub(&left, &prod) catch return error.OutOfMemory;
+    return .{ .r = try norm(a, left, e0), .quadrant = quadrant };
 }
 
 fn quadrantOf(m: Big) u2 {

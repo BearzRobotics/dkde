@@ -1384,6 +1384,30 @@ pub const Eval = struct {
     }
 
     /// An angle as radians, to full precision.
+    /// Whether `x` is held as the very number it was written as in a real of
+    /// `bigreal.prec` bits (a float, or a whole number with 256 or fewer
+    /// significant bits): then nothing was rounded on the way in.
+    fn wholeInBits(x: Number) bool {
+        return switch (x) {
+            .approx => true,
+            .big => false,
+            .exact => |e| blk: {
+                if (!num.isOne(e.den)) break :blk false;
+                const m = e.num.toConst();
+                var zeros: usize = 0;
+                for (m.limbs) |l| {
+                    if (l == 0) {
+                        zeros += @bitSizeOf(std.math.big.Limb);
+                        continue;
+                    }
+                    zeros += @ctz(l);
+                    break;
+                }
+                break :blk e.num.bitCountAbs() - zeros <= bigreal.prec;
+            },
+        };
+    }
+
     fn bigRad(self: *Eval, x: Number) Error!bigreal.Real {
         const a = self.a;
         const r = try num.toReal(a, x);
@@ -1435,7 +1459,10 @@ pub const Eval = struct {
                 if (eql(u8, f, "cos") or eql(u8, f, "sec")) return one;
                 return error.Domain; // csc, cot
             }
-            const sc = bigreal.sinCos(a, try self.bigRad(x)) catch |e| return if (e == error.TooLarge) null else e;
+            // Too large to reduce to a quarter turn with the digits held: an error, not a wrong number.
+            const rad = try self.bigRad(x);
+            if (bigreal.topBit(rad) > 200 and !(self.mode.angle == .radians and Eval.wholeInBits(x))) return error.TooLarge;
+            const sc = try bigreal.sinCos(a, rad);
             const tiny = bigreal.scale2(try bigreal.one(a), -200);
             const v = if (eql(u8, f, "sin")) sc.s else if (eql(u8, f, "cos")) sc.c else if (eql(u8, f, "tan") or eql(u8, f, "cot")) blk: {
                 const den = if (eql(u8, f, "tan")) sc.c else sc.s;

@@ -474,3 +474,30 @@ test "the complex fallback follows the angle mode" {
     try std.testing.expectError(error.Domain, eval.run(arena.allocator(), &s, "tan(90)", .{}, &p));
     try std.testing.expectError(error.Domain, eval.run(arena.allocator(), &s, "tan(450)", .{}, &p));
 }
+
+fn radiansShow(want: []const u8, text: []const u8) !void {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var p: eval.Problem = .{};
+    const o = try eval.run(arena.allocator(), &s, text, .{ .angle = .radians }, &p);
+    try std.testing.expectEqualStrings(want, try show(arena.allocator(), o));
+}
+
+test "sin and cos of huge arguments are right or refused" {
+    // True values from mpmath at 400 digits.
+    try radiansShow("-0.148099131372", "sin(1e70)");
+    try radiansShow("-0.056589924428", "sin(1e80)");
+    try radiansShow("-0.998397506233", "cos(1e80)");
+    try radiansShow("-0.372376123661", "sin(1e100)");
+    try radiansShow("0.127816077931", "sin(2^400)");
+    try radiansShow("0.830389765219", "sin(1e60)");
+    // 1e300 does not fit the digits held: an error, never a wrong number.
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var p: eval.Problem = .{};
+    try std.testing.expectError(error.TooLarge, eval.run(arena.allocator(), &s, "tan(1e300)", .{ .angle = .radians }, &p));
+}
