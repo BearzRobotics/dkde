@@ -2349,6 +2349,83 @@ fn isIdentity(ev: *Eval, diff: *const Node, x: []const u8) bool {
     return seen >= 4;
 }
 
+/// Do both sides agree at x = point? Null where either is undefined.
+fn sidesAgree(ev: *Eval, l: *const Node, r: *const Node, x: []const u8, point: f64) ?bool {
+    const lv = ev.float(l, x, point);
+    const rv = ev.float(r, x, point);
+    if (!std.math.isFinite(lv) or !std.math.isFinite(rv)) return null;
+    return @abs(lv - rv) <= 1e-12 * @max(@abs(lv), @abs(rv));
+}
+
+/// How far apart the sides are at x = point (infinite where undefined).
+fn sidesApart(ev: *Eval, l: *const Node, r: *const Node, x: []const u8, point: f64) f64 {
+    const lv = ev.float(l, x, point);
+    const rv = ev.float(r, x, point);
+    if (!std.math.isFinite(lv) or !std.math.isFinite(rv)) return std.math.inf(f64);
+    return @abs(lv - rv);
+}
+
+/// A boundary of where the sides agree, between a point where they do and one
+/// where they do not, to nine decimals (and whether it belongs to the set).
+fn boundary(ev: *Eval, l: *const Node, r: *const Node, x: []const u8, yes: f64, no: f64) struct { at: f64, closed: bool } {
+    var lo = yes;
+    var hi = no;
+    var i: usize = 0;
+    while (i < 60) : (i += 1) {
+        const mid = (lo + hi) / 2;
+        if (sidesAgree(ev, l, r, x, mid) orelse false) lo = mid else hi = mid;
+    }
+    var at = @round(lo * 1e9) / 1e9;
+    if (at == 0) at = 0; // not -0
+    return .{ .at = at, .closed = sidesAgree(ev, l, r, x, at) orelse false };
+}
+
+/// Where the two sides agree over a whole stretch (abs(x) = x for x ≥ 0, floor(x) = 3
+/// for 3 ≤ x < 4), written as the stretches, or null when they do not. A search for
+/// crossings finds nothing, or one point of it, in those cases.
+fn agreeingStretches(a: std.mem.Allocator, ev: *Eval, l: *const Node, r: *const Node, x: []const u8) Error!?[]const u8 {
+    const lo_x: f64 = -50;
+    const step: f64 = 0.25;
+    const n: usize = 401;
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < n) {
+        const p = lo_x + step * @as(f64, @floatFromInt(i));
+        if (!(sidesAgree(ev, l, r, x, p) orelse false)) {
+            i += 1;
+            continue;
+        }
+        var j = i;
+        while (j + 1 < n and (sidesAgree(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(j + 1))) orelse false)) j += 1;
+        // A single point is a crossing, not a stretch. And where the sides only die away
+        // (exp(-x^2) = 0 is "true" past x = 27 because both come to 0 as floats), the points
+        // next to the stretch are as close to agreeing as the stretch is: not one.
+        const left_ok = i == 0 or sidesApart(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(i - 1))) > 1e-6;
+        const right_ok = j == n - 1 or sidesApart(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(j + 1))) > 1e-6;
+        if (j - i >= 2 and left_ok and right_ok) {
+            const pj = lo_x + step * @as(f64, @floatFromInt(j));
+            if (out.items.len > 0) try out.appendSlice(a, " or ");
+            const from_start = i == 0;
+            const to_end = j == n - 1;
+            if (from_start and to_end) return null;
+            if (from_start) {
+                const b = boundary(ev, l, r, x, pj, pj + step);
+                try out.print(a, "{s} {s} {d}", .{ x, if (b.closed) "≤" else "<", b.at });
+            } else if (to_end) {
+                const b = boundary(ev, l, r, x, p, p - step);
+                try out.print(a, "{s} {s} {d}", .{ x, if (b.closed) "≥" else ">", b.at });
+            } else {
+                const b0 = boundary(ev, l, r, x, p, p - step);
+                const b1 = boundary(ev, l, r, x, pj, pj + step);
+                try out.print(a, "{d} {s} {s} {s} {d}", .{ b0.at, if (b0.closed) "≤" else "<", x, if (b1.closed) "≤" else "<", b1.at });
+            }
+        }
+        i = j + 1;
+    }
+    if (out.items.len == 0) return null;
+    return out.items;
+}
+
 /// Where l = r, for the one unknown in it.
 fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
     var names: std.ArrayList([]const u8) = .empty;
@@ -2403,7 +2480,23 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
         }
     };
     // True for every value (x² = x², 0x = 0): no list of roots to give.
-    if (isIdentity(ev, diff, x_name)) return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number (both sides are always equal)", .{x_name}) };
+    if (isIdentity(ev, diff, x_name)) {
+        // Where a side is undefined (x/x = 1 at 0) the equation does not hold either.
+        var gaps: std.ArrayList(u8) = .empty;
+        var count: usize = 0;
+        var k: i32 = -40;
+        while (k <= 40) : (k += 1) {
+            const p = @as(f64, @floatFromInt(k)) / 2;
+            if (sidesAgree(ev, l, r, x_name, p) != null) continue;
+            if (count > 0) try gaps.appendSlice(a, ", ");
+            try gaps.print(a, "{d}", .{p});
+            count += 1;
+        }
+        if (count > 8) return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number for which both sides are defined (they are equal there)", .{x_name}) };
+        if (count > 0) return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number except {s} (both sides are equal wherever they are defined)", .{ x_name, gaps.items }) };
+        return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number (both sides are always equal)", .{x_name}) };
+    }
+    if (try agreeingStretches(a, ev, l, r, x_name)) |text| return .{ .simplified = text };
     const found = try findRoots(a, ev, diff, x_name);
     const roots = found.roots;
     if (roots.len == 0) {

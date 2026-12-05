@@ -587,6 +587,20 @@ test "integrals, limits, sums" {
     try std.testing.expectEqualStrings("6", try f.out("sum(1, 2, 3)", .radians));
 }
 
+test "an equation that holds on a stretch, or everywhere but a point, says so" {
+    var f = Fix.init();
+    defer f.deinit();
+    try std.testing.expectEqualStrings("x ≥ 0", try f.out("abs(x) = x", .radians));
+    try std.testing.expectEqualStrings("x ≤ 0", try f.out("abs(x) = -x", .radians));
+    try std.testing.expectEqualStrings("x ≥ 0", try f.out("sqrt(x^2) = x", .radians));
+    try std.testing.expectEqualStrings("x ≤ 0", try f.out("x + abs(x) = 0", .radians));
+    try std.testing.expectEqualStrings("3 ≤ x < 4", try f.out("floor(x) = 3", .radians));
+    try std.testing.expectEqualStrings("x can be any number except 0 (both sides are equal wherever they are defined)", try f.out("x/x = 1", .radians));
+    try std.testing.expectEqualStrings("x can be any number except 1 (both sides are equal wherever they are defined)", try f.out("(x^2-1)/(x-1) = x+1", .radians));
+    // Still no solution where there is none.
+    try std.testing.expectError(error.NoSolution, f.out("exp(-x) = 0", .radians));
+}
+
 test "the manual page's examples" {
     var f = Fix.init();
     defer f.deinit();
