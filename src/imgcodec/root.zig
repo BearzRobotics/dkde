@@ -25,6 +25,11 @@ pub const Decoded = struct {
 
 pub const max_pixels: usize = 200 * 1000 * 1000;
 
+/// Whether zigimg's decoding runs in a child process (see `decodeIsolated`).
+/// A program that already runs the decoding in a process it can afford to lose,
+/// like the PDF page helper, may turn it off.
+pub var isolate_decoding: bool = true;
+
 /// Decodes any format zigimg reads. For animated files this is the first frame.
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     // zigimg panics, ending the whole program, on some malformed TIFF, TGA and
@@ -40,8 +45,15 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     // a file of a few bytes can claim a picture of gigabytes.
     const claimed = headerPixels(bytes) orelse return error.Unsupported;
     if (claimed > max_pixels) return error.TooBig;
-    // Its memory comes from a pool of its own, thrown away whole: on some
-    // damaged files (a PNG cut short) zigimg does not free what it took.
+    if (!isolate_decoding) return decodeInProcess(allocator, bytes, null);
+    return decodeIsolated(allocator, bytes, claimed);
+}
+
+/// zigimg's decoding, with its memory from a pool of its own, thrown away
+/// whole: on some damaged files (a PNG cut short) it does not free what it took.
+/// The pixels are written to `dest` when that is given and large enough
+/// (`error.TooBig` otherwise), else to memory from `allocator`.
+fn decodeInProcess(allocator: std.mem.Allocator, bytes: []const u8, dest: ?[]u8) Error!Decoded {
     var pool: std.heap.ArenaAllocator = .init(allocator);
     defer pool.deinit();
     const scratch = pool.allocator();
@@ -52,7 +64,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     if (img.width * img.height > max_pixels) return error.TooBig;
     img.convert(scratch, .rgba32) catch return error.Unsupported;
     const px = img.pixels.rgba32;
-    const out = try allocator.alloc(u8, px.len * 4);
+    const out = if (dest) |d| blk: {
+        if (d.len < px.len * 4) return error.TooBig;
+        break :blk d[0 .. px.len * 4];
+    } else try allocator.alloc(u8, px.len * 4);
     for (px, 0..) |p, i| {
         out[i * 4] = p.r;
         out[i * 4 + 1] = p.g;
@@ -60,6 +75,88 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
         out[i * 4 + 3] = p.a;
     }
     return .{ .width = img.width, .height = img.height, .rgba = out };
+}
+
+extern fn fork() c_int;
+extern fn waitpid(pid: c_int, status: ?*c_int, options: c_int) c_int;
+extern fn _exit(code: c_int) noreturn;
+extern fn alarm(seconds: c_uint) c_uint;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn dup2(old: c_int, new: c_int) c_int;
+extern fn mmap(addr: ?*anyopaque, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) ?*anyopaque;
+extern fn munmap(addr: *anyopaque, len: usize) c_int;
+
+/// What a decoding child leaves for its parent, in memory they share, ahead of
+/// the pixels.
+const Shared = extern struct { state: u32, width: u64, height: u64 };
+const shared_ok: u32 = 1;
+const shared_big: u32 = 2;
+const shared_oom: u32 = 3;
+
+/// Longest a decoding child may run, in seconds.
+const child_seconds = 120;
+
+/// zigimg ends the program (a panic) on some damaged files: a chunk length near
+/// 2^32 in a PNG, an ASCII PPM whose largest value is 0, and in JPEG
+/// coefficients or run lengths that run past the block (R2-IMG-001). None of
+/// that can be seen from the header, and the library is not ours to change, so
+/// the decoding runs in a child process of its own: if it dies, the file is
+/// `error.Unsupported` (the viewer then gives it to gdk-pixbuf) and the caller
+/// goes on. The pixels come back through memory the two share. Where no child
+/// can be made (a sandbox that forbids it, no memory) the decoding is done here.
+fn decodeIsolated(allocator: std.mem.Allocator, bytes: []const u8, claimed: u64) Error!Decoded {
+    const pixel_bytes = std.math.mul(usize, @intCast(claimed), 4) catch return error.TooBig;
+    const total = std.math.add(usize, @sizeOf(Shared), pixel_bytes) catch return error.TooBig;
+    const prot_rw = 3;
+    const map_shared_anon_noreserve = 0x01 | 0x20 | 0x4000;
+    const raw = mmap(null, total, prot_rw, map_shared_anon_noreserve, -1, 0);
+    if (raw == null or @intFromPtr(raw.?) == std.math.maxInt(usize)) return decodeInProcess(allocator, bytes, null);
+    defer _ = munmap(raw.?, total);
+    const base: [*]u8 = @ptrCast(raw.?);
+    const shared: *volatile Shared = @ptrCast(@alignCast(base));
+    shared.state = 0;
+    const pid = fork();
+    if (pid < 0) return decodeInProcess(allocator, bytes, null);
+    if (pid == 0) {
+        // The child: nothing here returns, or runs the parent's exit handlers.
+        _ = alarm(child_seconds);
+        // A panic's stack trace is not for the user; the parent says what happened.
+        const null_fd = open("/dev/null", 1);
+        if (null_fd >= 0) _ = dup2(null_fd, 2);
+        const result = decodeInProcess(std.heap.c_allocator, bytes, base[@sizeOf(Shared)..total]);
+        if (result) |d| {
+            shared.width = d.width;
+            shared.height = d.height;
+            shared.state = shared_ok;
+        } else |e| shared.state = switch (e) {
+            error.TooBig => shared_big,
+            error.OutOfMemory => shared_oom,
+            error.Unsupported => 0,
+        };
+        _exit(0);
+    }
+    var status: c_int = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (std.c._errno().* != @intFromEnum(std.c.E.INTR)) return error.Unsupported;
+    }
+    if (status != 0) {
+        // It panicked or was killed: the file is damaged in a way the decoder cannot take.
+        std.log.warn("an image decoder crashed on a damaged file; leaving it to another reader", .{});
+        return error.Unsupported;
+    }
+    switch (shared.state) {
+        shared_ok => {},
+        shared_big => return error.TooBig,
+        shared_oom => return error.OutOfMemory,
+        else => return error.Unsupported,
+    }
+    const width: usize = @intCast(shared.width);
+    const height: usize = @intCast(shared.height);
+    const len = std.math.mul(usize, std.math.mul(usize, width, height) catch return error.Unsupported, 4) catch return error.Unsupported;
+    if (len > pixel_bytes) return error.Unsupported;
+    const out = try allocator.alloc(u8, len);
+    @memcpy(out, base[@sizeOf(Shared)..][0..len]);
+    return .{ .width = width, .height = height, .rgba = out };
 }
 
 fn big16(b: []const u8, at: usize) u64 {
@@ -448,4 +545,33 @@ test "formats that can end the program are not given to zigimg" {
 
 test {
     _ = pcx;
+}
+
+// Files that make zigimg panic (R2-IMG-001). Without the child process these
+// tests end the test program; with it they are `Unsupported`.
+test "a PNG chunk of nearly 4 GiB does not end the program" {
+    const a = std.testing.allocator;
+    // A valid header for a 1 by 1 picture, then an unknown chunk whose length is 2^32 - 2.
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde" ++
+        "\xff\xff\xff\xfeteXt\x00\x00\x00\x00";
+    try std.testing.expectError(error.Unsupported, decode(a, png));
+}
+
+test "an ASCII PPM whose largest value is 0 does not end the program" {
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.Unsupported, decode(a, "P3\n1 1\n0\n0 0 0\n"));
+}
+
+test "a child that dies leaves the caller alive, and a good file still decodes" {
+    const a = std.testing.allocator;
+    const d = try decode(a, "P6\n1 1\n255\n\x01\x02\x03");
+    defer d.deinit(a);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 2, 3, 255 }, d.rgba);
+}
+
+test "a JPEG that makes zigimg panic does not end the program" {
+    // A progressive grayscale JPEG with a few bytes of its entropy data changed
+    // (found by mutation testing): zigimg indexes past a block.
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.Unsupported, decode(a, @embedFile("testdata/panic-progressive.jpg")));
 }

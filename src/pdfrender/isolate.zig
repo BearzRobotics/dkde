@@ -23,6 +23,7 @@ const glib = @import("glib2");
 const cairo = @import("cairo1");
 const render = @import("render.zig");
 const codecs = @import("codecs.zig");
+const imgcodec = @import("imgcodec");
 
 extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
 extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
@@ -425,6 +426,8 @@ pub fn runHelper() u8 {
         cr.showText("A");
     }
     limits();
+    // This process is already the one that can be lost, and may not make more.
+    imgcodec.isolate_decoding = false;
     const level = shutIn();
     var doc: ?*render.Document = null;
     defer if (doc) |d| d.close();
