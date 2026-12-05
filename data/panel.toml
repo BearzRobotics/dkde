@@ -56,7 +56,7 @@ slideshow-minutes = 10
 
 [menu]
 # Desktop file IDs, in order.
-pinned = ["dkde-files.desktop", "dkde-term.desktop", "dkde-settings.desktop"]
+pinned = ["dkde-files.desktop", "dkde-term.desktop", "dkde-settings.desktop", "dkde-store.desktop"]
 recent-count = 5
 # Empty: the command that fits this system and session (loginctl where logind
 # runs, and for Log Off the compositor or window manager in use).

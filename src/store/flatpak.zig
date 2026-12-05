@@ -4,6 +4,8 @@
 //! change needs no sudo: flatpak asks polkit itself for a system-wide install, and dkde's polkit agent answers.
 
 const std = @import("std");
+const builtin = @import("builtin");
+const glib = @import("glib2");
 const common = @import("common");
 const backend = @import("backend.zig");
 const apk = @import("apk.zig");
@@ -27,8 +29,42 @@ fn remoteOf(repositories: []const []const u8) []const u8 {
     return if (repositories.len > 0) repositories[0] else "flathub";
 }
 
+/// The remote the list is read from, kept for the icon lookup (its appstream data is under its name).
+var remote_buf: [64]u8 = undefined;
+var remote_len: usize = 0;
+
+fn rememberRemote(remote: []const u8) void {
+    remote_len = @min(remote.len, remote_buf.len);
+    @memcpy(remote_buf[0..remote_len], remote[0..remote_len]);
+}
+
+/// Flatpak's appstream data for the remote (descriptions, and icons for apps that are not installed). It
+/// is downloaded by `flatpak update --appstream`; until then there is none.
+fn appstreamDir(buf: []u8) ?[]const u8 {
+    const remote = if (remote_len > 0) remote_buf[0..remote_len] else "flathub";
+    return std.fmt.bufPrint(buf, "/var/lib/flatpak/appstream/{s}/{s}/active", .{ remote, @tagName(builtin.cpu.arch) }) catch null;
+}
+
+pub fn hasAppstream() bool {
+    var buf: [200:0]u8 = undefined;
+    const dir = appstreamDir(&buf) orelse return true;
+    buf[dir.len] = 0;
+    return glib.fileTest(@ptrCast(&buf), .{ .is_dir = true }) != 0;
+}
+
+/// The path of the icon the remote's appstream data has for application `id`, when it has one.
+pub fn iconFile(buf: []u8, id: []const u8, size: c_int) ?[:0]const u8 {
+    var dir_buf: [200]u8 = undefined;
+    const dir = appstreamDir(&dir_buf) orelse return null;
+    const path = std.fmt.bufPrintSentinel(buf, "{s}/icons/{s}/{s}.png", .{ dir, if (size > 48) "128x128" else "64x64", id }, 0) catch return null;
+    if (std.mem.indexOf(u8, id, "/") != null) return null;
+    if (glib.fileTest(path.ptr, .{ .is_regular = true }) == 0) return null;
+    return path;
+}
+
 fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocator.Error![]const backend.Step {
     const remote = remoteOf(repositories);
+    rememberRemote(remote);
     var out: std.ArrayList(backend.Step) = .empty;
     const listing = try a.dupe([]const u8, &.{ "flatpak", "remote-ls", "--app", "--columns=application,name,description,version,installed-size", remote });
     try out.append(a, .{ .argv = listing, .parse = parseAvailable });
@@ -107,9 +143,9 @@ fn parseUpdates(b: *backend.Builder, text: []const u8) void {
 
 fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backend.Action, id: []const u8) std.mem.Allocator.Error!backend.Change {
     const argv: []const []const u8 = switch (action) {
-        .install => &.{ "flatpak", "install", "-y", "--noninteractive", remoteOf(repositories), id },
-        .remove => &.{ "flatpak", "uninstall", "-y", "--noninteractive", id },
-        .upgrade_all => &.{ "flatpak", "update", "-y", "--noninteractive" },
+        .install => &.{ "flatpak", "install", "-y", remoteOf(repositories), id },
+        .remove => &.{ "flatpak", "uninstall", "-y", id },
+        .upgrade_all => &.{ "flatpak", "update", "-y" },
     };
     return .{ .argv = try a.dupe([]const u8, argv), .needs_root = false };
 }
@@ -140,7 +176,7 @@ test "commands" {
     const a = arena.allocator();
     const add = try change(a, &.{}, .install, "org.x.App");
     try std.testing.expect(!add.needs_root);
-    try std.testing.expectEqualStrings("flathub", add.argv[4]);
+    try std.testing.expectEqualStrings("flathub", add.argv[3]);
     const s = try steps(a, &.{"other"});
     try std.testing.expectEqualStrings("other", s[0].argv[s[0].argv.len - 1]);
 }

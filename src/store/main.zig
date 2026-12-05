@@ -8,6 +8,7 @@
 //! `~/.config/dkde/store.toml` can name repositories, for a system whose own list is not the one to use:
 //!     [apk]
 //!     repositories = ["http://host:8080/x86_64/Packages.adb"]
+//! `DKDE_STORE_SELECT=id` and `DKDE_STORE_ACTION=1` select an app and press its button (for tests).
 //! `DKDE_STORE_OUTPUT=1` starts maximized with the output shown (for tests).
 //! `DKDE_STORE_SEARCH=text` starts with that typed in the search box (for tests).
 //! `DKDE_STORE_SAMPLE=1` shows a made-up list (to look at the window without any package tool).
@@ -56,6 +57,8 @@ const Store = struct {
     log_view: *gtk.TextView,
     log_scroll: *gtk.ScrolledWindow,
     log_scratch: std.ArrayList(u8) = .empty,
+    hooks_done: bool = false,
+    appstream_tried: bool = false,
     filter: backend.Filter = .{},
     /// Shown after the count when the last load had trouble.
     problem_text: [:0]const u8 = "",
@@ -305,7 +308,29 @@ const Store = struct {
         }
         self.useList(&job.builder, text);
         job.builder = backend.Builder.init(self.allocator); // moved out: nothing left in the job's
+        const used_flatpak = job.used_a_provider and flatpak.provider.available();
         job.deinit(self.allocator);
+        if (used_flatpak) self.fetchAppstream();
+    }
+
+    /// Once per run: Flatpak's descriptions and icons come from appstream data that nothing has downloaded yet
+    /// on a fresh system. Fetch it (flatpak asks polkit if it needs to), then read the lists again.
+    fn fetchAppstream(self: *Store) void {
+        if (self.appstream_tried or flatpak.hasAppstream()) return;
+        self.appstream_tried = true;
+        self.status.setText(common.tr("Fetching app descriptions and icons from Flathub…"));
+        self.logCommand(&.{ "flatpak", "update", "--appstream" });
+        common.proc.run(Store, self.guard, &.{ "flatpak", "update", "--appstream" }, onAppstream);
+    }
+
+    fn onAppstream(self: *Store, ok: bool, out: []const u8) void {
+        self.logText(out);
+        if (!ok) {
+            self.logText(common.proc.lastError());
+            self.refill(); // puts the count back in the status line
+            return;
+        }
+        self.startLoad();
     }
 
     /// Puts the list `next` in the window (taking what it owns) and shows `problem` after the count.
@@ -315,6 +340,7 @@ const Store = struct {
         self.builder = next.*;
         self.apps = self.builder.apps.items;
         self.problem_text = problem;
+        defer self.testHooks();
         var per_source = std.mem.zeroes([8]usize);
         var shown: usize = 0;
         for (self.apps) |a| {
@@ -324,6 +350,22 @@ const Store = struct {
         for (providers) |p| log.debug("{s}: {d} packages", .{ p.name, per_source[@intFromEnum(p.source)] });
         log.debug("{d} listed as apps of {d}", .{ shown, self.apps.len });
         self.refill();
+    }
+
+    /// For tests without a mouse: DKDE_STORE_SELECT=id selects the first listed app whose id contains it, and
+    /// DKDE_STORE_ACTION=1 then presses its Install/Remove button. Once, after the first list.
+    fn testHooks(self: *Store) void {
+        if (self.hooks_done) return;
+        self.hooks_done = true;
+        const want = glib.getenv("DKDE_STORE_SELECT") orelse return;
+        const needle = std.mem.span(want);
+        for (self.shown, 0..) |i, row_index| {
+            if (std.mem.indexOf(u8, self.apps[i].id, needle) == null) continue;
+            self.list.selectRow(self.list.getRowAtIndex(@intCast(row_index)));
+            if (glib.getenv("DKDE_STORE_ACTION") != null) self.onActionIndex(i);
+            return;
+        }
+        log.warn("DKDE_STORE_SELECT: nothing listed matches {s}", .{needle});
     }
 
     fn addView(self: *Store, n: *usize, view: backend.View, text: [:0]const u8) void {
@@ -429,7 +471,20 @@ const Store = struct {
 
     /// An image for `icon` (a theme icon name): from the theme in use, else from another installed theme,
     /// else a generic one.
-    fn iconFor(icon: []const u8, size: c_int) *gtk.Image {
+    fn iconFor(app: backend.App, size: c_int) *gtk.Image {
+        // A Flatpak app has an icon file in the remote's appstream data even before it is installed.
+        if (app.source == .flatpak) {
+            var path_buf: [400]u8 = undefined;
+            if (flatpak.iconFile(&path_buf, app.id, size)) |path| {
+                const image = gtk.Image.newFromFile(path.ptr);
+                image.setPixelSize(size);
+                return image;
+            }
+        }
+        return iconNamed(app.icon, size);
+    }
+
+    fn iconNamed(icon: []const u8, size: c_int) *gtk.Image {
         var buf: [200]u8 = undefined;
         const fallback: [:0]const u8 = "application-x-executable";
         var name: [:0]const u8 = fallback;
@@ -462,7 +517,7 @@ const Store = struct {
             outer.as(gtk.Widget).setMarginTop(6);
             outer.as(gtk.Widget).setMarginBottom(6);
             outer.as(gtk.Widget).setMarginStart(10);
-            outer.append(iconFor(a.icon, 32).as(gtk.Widget));
+            outer.append(iconFor(a, 32).as(gtk.Widget));
             const row = gtk.Box.new(.vertical, 2);
             row.as(gtk.Widget).setHexpand(1);
             outer.append(row.as(gtk.Widget));
@@ -538,7 +593,7 @@ const Store = struct {
         self.clearDetail();
         const a = self.apps[index];
         var buf: [512]u8 = undefined;
-        const big = iconFor(a.icon, 64);
+        const big = iconFor(a, 64);
         big.as(gtk.Widget).setHalign(.start);
         self.detail.append(big.as(gtk.Widget));
         const title = std.fmt.bufPrintSentinel(&buf, "{s}", .{a.name}, 0) catch return;
@@ -562,6 +617,11 @@ const Store = struct {
         if (backend.alsoOn(self.apps, index)) |other| {
             const o = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Also available from"), self.apps[other].source.label() }, 0) catch return;
             _ = self.addLine(o, "dim-label");
+            var bb: [200]u8 = undefined;
+            const go = gtk.Button.newWithLabel(std.fmt.bufPrintSentinel(&bb, "{s} {s}", .{ common.tr("Show in"), self.apps[other].source.label() }, 0) catch common.tr("Show"));
+            go.as(gtk.Widget).setHalign(.start);
+            _ = gtk.Button.signals.clicked.connect(go, *Store, &onShowOther, self, .{});
+            self.detail.append(go.as(gtk.Widget));
         }
         const button = gtk.Button.newWithLabel(if (a.installed) common.tr("Remove") else common.tr("Install"));
         button.as(gtk.Widget).setHalign(.start);
@@ -569,6 +629,19 @@ const Store = struct {
         button.as(gtk.Widget).setSensitive(@intFromBool(!self.busy));
         _ = gtk.Button.signals.clicked.connect(button, *Store, &onAction, self, .{});
         self.detail.append(button.as(gtk.Widget));
+    }
+
+    /// "Show in <other source>": selects the same app's entry from the other source (when the current view lists
+    /// it), or at least shows its page.
+    fn onShowOther(_: *gtk.Button, self: *Store) callconv(.c) void {
+        const index = self.selected orelse return;
+        const other = backend.alsoOn(self.apps, index) orelse return;
+        for (self.shown, 0..) |i, row| if (i == other) {
+            self.list.selectRow(self.list.getRowAtIndex(@intCast(row)));
+            return;
+        };
+        self.selected = other;
+        self.showApp(other);
     }
 
     fn providerOf(source: backend.Source) ?*const backend.Provider {
@@ -581,6 +654,10 @@ const Store = struct {
 
     fn onAction(_: *gtk.Button, self: *Store) callconv(.c) void {
         const index = self.selected orelse return;
+        self.onActionIndex(index);
+    }
+
+    fn onActionIndex(self: *Store, index: usize) void {
         if (self.busy or index >= self.apps.len) return;
         const app = self.apps[index];
         self.startChange(app.source, if (app.installed) .remove else .install, app.id, app.name);
@@ -634,7 +711,8 @@ const Store = struct {
             }, name }) catch "Change software";
             common.elevate.runCapture(self.window.as(gtk.Window), reason, change.argv, Changing, onChanged, changing);
         } else {
-            // No root: the tool asks for what it needs itself (flatpak, through polkit).
+            // No root: the tool asks for what it needs itself (flatpak, through polkit: so never --noninteractive,
+        // which makes flatpak refuse instead of asking the agent).
             self.plain = changing;
             common.proc.run(Store, self.guard, change.argv, onPlainDone);
         }

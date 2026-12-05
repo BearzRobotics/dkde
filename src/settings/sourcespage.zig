@@ -206,6 +206,7 @@ pub const SourcesPage = struct {
         // apk
         _ = heading(page, t("System packages (apk)"));
         note(page, t("One repository per line in /etc/apk/repositories: the address of a Packages.adb, a folder, or a mounted disc. Software reads the catalog.json that sits beside it to tell apps from libraries."));
+        self.apk_list.setSelectionMode(.none);
         self.apk_list.as(gtk.Widget).addCssClass("boxed-list");
         page.append(self.apk_list.as(gtk.Widget));
         self.apk_entry.setPlaceholderText(t("http://host:8080/x86_64/Packages.adb"));
@@ -224,6 +225,7 @@ pub const SourcesPage = struct {
         const fp_head = heading(page, t("Flatpak"));
         fp_head.as(gtk.Widget).setMarginTop(18);
         note(page, t("Remotes of the system-wide Flatpak installation (for every user)."));
+        self.fp_list.setSelectionMode(.none);
         self.fp_list.as(gtk.Widget).addCssClass("boxed-list");
         page.append(self.fp_list.as(gtk.Widget));
         self.fp_name.setPlaceholderText(t("Name, e.g. flathub"));

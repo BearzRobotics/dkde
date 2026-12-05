@@ -126,11 +126,43 @@ fn lessThan(apps: []const App, a: usize, b: usize) bool {
     return @intFromEnum(x.source) < @intFromEnum(y.source);
 }
 
-/// The same app offered by another source ("Also on Flathub"), if any: same name, case ignored.
+/// `text` in lower case with everything but letters and digits dropped ("Chocolate Doom", "chocolate-doom"
+/// and "ChocolateDoom" are all "chocolatedoom"), in `buf`.
+fn squash(buf: []u8, text: []const u8) []const u8 {
+    var n: usize = 0;
+    for (text) |c| {
+        if (!std.ascii.isAlphanumeric(c)) continue;
+        if (n == buf.len) break;
+        buf[n] = std.ascii.toLower(c);
+        n += 1;
+    }
+    return buf[0..n];
+}
+
+/// The words an app may be known by in another source: its name, its apk package name, or the last part of its
+/// Flatpak ID (org.kde.krita: "krita").
+fn keysOf(app: App, bufs: *[2][96]u8) [2][]const u8 {
+    const last = if (app.source == .flatpak) (if (std.mem.lastIndexOfScalar(u8, app.id, '.')) |dot| app.id[dot + 1 ..] else app.id) else app.id;
+    return .{ squash(&bufs[0], app.name), squash(&bufs[1], last) };
+}
+
+fn sameApp(a: App, b: App) bool {
+    var bufs_a: [2][96]u8 = undefined;
+    var bufs_b: [2][96]u8 = undefined;
+    const ka = keysOf(a, &bufs_a);
+    const kb = keysOf(b, &bufs_b);
+    for (ka) |x| for (kb) |y| {
+        if (x.len >= 3 and std.mem.eql(u8, x, y)) return true;
+    };
+    return false;
+}
+
+/// The same app offered by another source ("Also available from"), if any: the names agree once case and
+/// punctuation are ignored, or the apk package name is the Flatpak ID's last part.
 pub fn alsoOn(apps: []const App, index: usize) ?usize {
     const a = apps[index];
     for (apps, 0..) |b, i| {
-        if (i != index and b.source != a.source and std.ascii.eqlIgnoreCase(a.name, b.name)) return i;
+        if (i != index and b.source != a.source and b.is_app and sameApp(a, b)) return i;
     }
     return null;
 }
@@ -262,6 +294,22 @@ test "the same app from the other source" {
     try std.testing.expectEqual(@as(?usize, 1), alsoOn(&sample, 0));
     try std.testing.expectEqual(@as(?usize, 0), alsoOn(&sample, 1));
     try std.testing.expectEqual(@as(?usize, null), alsoOn(&sample, 2));
+}
+
+test "the same app under different spellings" {
+    const apps = [_]App{
+        .{ .id = "chocolate-doom", .name = "chocolate-doom", .summary = "", .source = .apk, .category = .games },
+        .{ .id = "org.chocolate_doom.ChocolateDoom", .name = "ChocolateDoom", .summary = "", .source = .flatpak, .category = .games },
+        .{ .id = "krita", .name = "Krita (suite)", .summary = "", .source = .apk, .category = .graphics },
+        .{ .id = "org.kde.krita", .name = "Digital Painting", .summary = "", .source = .flatpak, .category = .graphics },
+        .{ .id = "ab", .name = "ab", .summary = "", .source = .apk, .category = .other },
+        .{ .id = "org.x.ab", .name = "Ab", .summary = "", .source = .flatpak, .category = .other },
+    };
+    try std.testing.expectEqual(@as(?usize, 1), alsoOn(&apps, 0));
+    try std.testing.expectEqual(@as(?usize, 0), alsoOn(&apps, 1));
+    try std.testing.expectEqual(@as(?usize, 3), alsoOn(&apps, 2));
+    // Two-letter keys are too short to trust.
+    try std.testing.expectEqual(@as(?usize, null), alsoOn(&apps, 4));
 }
 
 test "sorted by name, ignoring case" {
