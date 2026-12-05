@@ -190,10 +190,7 @@ pub const Page = struct {
         const u = &self.users[row];
         return switch (@as(Col, @enumFromInt(col))) {
             .user => if (u.uid == self.sampler.my_uid) std.fmt.bufPrint(buf, "{s} (you)", .{u.nameSlice()}) catch "" else u.nameSlice(),
-            .status => blk: {
-                const st = std.mem.sliceTo(&u.state, 0);
-                break :blk if (std.mem.eql(u8, st, "active")) "Active" else if (std.mem.eql(u8, st, "online")) "Signed in" else if (std.mem.eql(u8, st, "lingering")) "Services only" else if (std.mem.eql(u8, st, "closing")) "Signing out" else st;
-            },
+            .status => statusText(std.mem.sliceTo(&u.state, 0)),
             .cpu => std.fmt.bufPrint(buf, "{d:.1}%", .{u.cpu}) catch "",
             .memory => std.fmt.bufPrint(buf, "{d:.1} MB", .{@as(f64, @floatFromInt(u.memory_kb)) / 1024}) catch "",
             .disk => blk: {
@@ -205,12 +202,29 @@ pub const Page = struct {
         };
     }
 
+    /// The words shown for a login state.
+    fn statusText(st: []const u8) []const u8 {
+        if (std.mem.eql(u8, st, "active")) return "Active";
+        if (std.mem.eql(u8, st, "online")) return "Signed in";
+        if (std.mem.eql(u8, st, "lingering")) return "Services only";
+        if (std.mem.eql(u8, st, "closing")) return "Signing out";
+        return st;
+    }
+
+    /// Status words first, then the name: users in one state stay together.
+    fn lessStatus(x: *const User, y: *const User) bool {
+        const order = std.ascii.orderIgnoreCase(statusText(std.mem.sliceTo(&x.state, 0)), statusText(std.mem.sliceTo(&y.state, 0)));
+        if (order != .eq) return order == .lt;
+        return std.ascii.lessThanIgnoreCase(x.nameSlice(), y.nameSlice());
+    }
+
     fn less(owner: *anyopaque, a: usize, b: usize, col: usize) bool {
         const self: *Page = @ptrCast(@alignCast(owner));
         const x = &self.users[a];
         const y = &self.users[b];
         return switch (@as(Col, @enumFromInt(col))) {
-            .user, .status => std.ascii.lessThanIgnoreCase(x.nameSlice(), y.nameSlice()),
+            .user => std.ascii.lessThanIgnoreCase(x.nameSlice(), y.nameSlice()),
+            .status => lessStatus(x, y),
             .cpu => x.cpu < y.cpu,
             .memory => x.memory_kb < y.memory_kb,
             .disk => x.disk_rate < y.disk_rate,
@@ -299,6 +313,21 @@ pub const Page = struct {
         self.reload();
     }
 };
+
+test "users sort by their status, then by name" {
+    var alice: User = .{ .uid = 1 };
+    var bob: User = .{ .uid = 2 };
+    var carol: User = .{ .uid = 3 };
+    inline for (.{ .{ &alice, "alice", "active" }, .{ &bob, "bob", "lingering" }, .{ &carol, "carol", "active" } }) |u| {
+        @memcpy(u[0].name[0..u[1].len], u[1]);
+        @memcpy(u[0].state[0..u[2].len], u[2]);
+    }
+    // "Active" before "Services only", and the two active ones by name.
+    try std.testing.expect(Page.lessStatus(&alice, &bob));
+    try std.testing.expect(Page.lessStatus(&carol, &bob));
+    try std.testing.expect(Page.lessStatus(&alice, &carol));
+    try std.testing.expect(!Page.lessStatus(&bob, &carol));
+}
 
 test "loginctl users" {
     var out: [4]User = undefined;
