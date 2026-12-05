@@ -65,14 +65,24 @@ pub const Developer = struct {
     glib_debug: bool = false,
 };
 
+/// The line up to a `#` that starts a comment: one inside a quoted string is text.
+fn withoutComment(line: []const u8) []const u8 {
+    var quoted = false;
+    for (line, 0..) |c, i| {
+        if (c == '"') quoted = !quoted;
+        if (c == '#' and !quoted) return line[0..i];
+    }
+    return line;
+}
+
 /// Reads the `[developer]` keys out of the text of developer.toml. Only what logging needs, so no TOML library.
 pub fn parseDeveloper(text: []const u8) Developer {
     var out: Developer = .{};
     var in_group = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
+        const line = std.mem.trim(u8, withoutComment(raw), " \t\r");
+        if (line.len == 0) continue;
         if (line[0] == '[') {
             in_group = std.mem.eql(u8, line, "[developer]");
             continue;
@@ -269,6 +279,15 @@ test "developer.toml" {
     try std.testing.expectEqual(std.log.Level.debug, d.level.?);
     try std.testing.expect(d.files and !d.glib_debug);
     try std.testing.expect(parseDeveloper("").level == null);
+}
+
+test "developer.toml accepts comments after headers and values" {
+    const a = parseDeveloper("[developer] # logging\nlog-level = \"debug\" # why\nlog-files = true # on\nglib-debug = true#x\n");
+    try std.testing.expectEqual(std.log.Level.debug, a.level.?);
+    try std.testing.expect(a.files and a.glib_debug);
+    // A # inside a quoted value is not a comment, and a commented-out group is not entered.
+    const b = parseDeveloper("# [developer]\n[other] # x\nlog-level = \"debug\"\n");
+    try std.testing.expect(b.level == null);
 }
 
 test "level names" {
