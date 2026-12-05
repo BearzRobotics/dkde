@@ -414,6 +414,17 @@ pub fn remove(allocator: std.mem.Allocator, cfg: *config_mod.Config, id: []const
     try cfg.removeGroup(group);
 }
 
+/// `remove` for several events, in one file write: a sync that drops thousands
+/// would otherwise rewrite the whole file, and have the panel reload it, for each.
+pub fn removeMany(allocator: std.mem.Allocator, cfg: *config_mod.Config, ids: []const []const u8) !void {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const groups = try a.alloc([:0]const u8, ids.len);
+    for (ids, 0..) |id, i| groups[i] = try std.fmt.allocPrintSentinel(a, "{s}{s}", .{ group_prefix, id }, 0);
+    try cfg.removeGroups(groups);
+}
+
 /// A new id from the clock: unique enough for one person's calendar.
 pub fn newId(buf: []u8, micros: i64) []const u8 {
     return std.fmt.bufPrint(buf, "{x}", .{@as(u64, @intCast(micros))}) catch "0";
@@ -555,6 +566,29 @@ fn expectSameEvent(want: Event, got: Event) !void {
     try t.expectEqualStrings(want.rrule, got.rrule);
     try t.expectEqualStrings(want.except, got.except);
     try t.expectEqualStrings(want.recurrence, got.recurrence);
+}
+
+test "removeMany takes events away in one file write" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/calendar.toml", .{tmp.sub_path}, 0);
+    defer a.free(path);
+    var cfg: config_mod.Config = .{ .allocator = a, .name = try a.dupe(u8, "calendar.toml"), .doc = try @import("toml").Document.init(a), .user_path_override = path };
+    defer cfg.deinit();
+    const day: Date = .{ .year = 2026, .month = 11, .day = 3 };
+    var one = testEvent(day, .none, -1);
+    one.id = "one";
+    var two = one;
+    two.id = "two";
+    var three = one;
+    three.id = "three";
+    try saveMany(a, &cfg, &.{ one, two, three });
+    try removeMany(a, &cfg, &.{ "one", "three", "missing" });
+    var list = try load(a, &cfg);
+    defer list.deinit();
+    try std.testing.expectEqual(@as(usize, 1), list.items.len);
+    try std.testing.expect(list.find("two") != null);
 }
 
 test "events written with quoted values are read as they were meant" {

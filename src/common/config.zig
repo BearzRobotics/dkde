@@ -549,6 +549,18 @@ pub const Config = struct {
         try self.finishWrite(&user);
     }
 
+    /// `removeGroup` for many groups, in one write.
+    pub fn removeGroups(self: *Config, groups: []const [:0]const u8) !void {
+        if (self.staged) {
+            for (groups) |group| try self.queue(.{ .remove_group = try self.allocator.dupeSentinel(u8, group, 0) });
+            return;
+        }
+        var user = try self.beginWrite();
+        defer user.end();
+        for (groups) |group| _ = user.doc.root.remove(group);
+        try self.finishWrite(&user);
+    }
+
     /// Names of the groups starting with `prefix` (prefix removed), in file
     /// order. Free with `freeStringList`.
     pub fn groupsWithPrefix(self: *const Config, allocator: std.mem.Allocator, prefix: []const u8) ![][]u8 {
