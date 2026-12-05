@@ -480,17 +480,32 @@ fn paintBorders() void {
     for (clients.items) |cl| if (cl.kind == .normal and cl.frame != 0) redrawFrame(cl);
 }
 
-/// Tells a client where it is, as ICCCM asks when we do not move it as it requested.
-fn sendConfigureNotify(cl: *const Client, r: layout.Rect) void {
-    var ev: c.xcb_configure_notify_event_t = std.mem.zeroes(c.xcb_configure_notify_event_t);
+/// The ConfigureNotify event as the 32 bytes xcb_send_event reads (the struct is only 28).
+fn configureNotifyEvent(win: c.xcb_window_t, r: layout.Rect) [32]u8 {
+    var buf: [32]u8 align(4) = @splat(0);
+    const ev: *c.xcb_configure_notify_event_t = @ptrCast(&buf);
     ev.response_type = c.XCB_CONFIGURE_NOTIFY;
-    ev.event = cl.win;
-    ev.window = cl.win;
+    ev.event = win;
+    ev.window = win;
     ev.x = pos16(r.x);
     ev.y = pos16(r.y);
     ev.width = @intCast(clampSize(r.w));
     ev.height = @intCast(clampSize(r.h));
-    _ = c.xcb_send_event(conn, 0, cl.win, c.XCB_EVENT_MASK_STRUCTURE_NOTIFY, @ptrCast(&ev));
+    return buf;
+}
+
+test "the configure notify event is a whole 32-byte event, padding zero" {
+    const buf = configureNotifyEvent(7, .{ .x = 5, .y = 6, .w = 100, .h = 50 });
+    try std.testing.expectEqual(@as(usize, 32), buf.len);
+    try std.testing.expect(@sizeOf(c.xcb_configure_notify_event_t) < buf.len);
+    try std.testing.expectEqual(@as(u8, c.XCB_CONFIGURE_NOTIFY), buf[0]);
+    for (buf[@sizeOf(c.xcb_configure_notify_event_t)..]) |b| try std.testing.expectEqual(@as(u8, 0), b);
+}
+
+/// Tells a client where it is, as ICCCM asks when we do not move it as it requested.
+fn sendConfigureNotify(cl: *const Client, r: layout.Rect) void {
+    var buf = configureNotifyEvent(cl.win, r);
+    _ = c.xcb_send_event(conn, 0, cl.win, c.XCB_EVENT_MASK_STRUCTURE_NOTIFY, &buf);
 }
 
 fn sendClientMessage(win: c.xcb_window_t, typ: Atom, data0: u32, data1: u32) void {
