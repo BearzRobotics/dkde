@@ -262,6 +262,14 @@ fn parseStamp(text: []const u8, zone: ?[]const u8, convert: Converters) ?Stamp {
     return stamp;
 }
 
+/// Whether a line's `NAME;PARAM=x` part has the parameter `param` ("RELATED=END"), as written.
+fn hasParam(head: []const u8, param: []const u8) bool {
+    var parts = std.mem.splitScalar(u8, head, ';');
+    _ = parts.next();
+    while (parts.next()) |p| if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, p, "\""), param)) return true;
+    return false;
+}
+
 /// Where an event that starts at `start` and lasts `minutes` ends. An all-day
 /// one ends on the day after its last day, as a DTEND does.
 fn endAfter(start: Stamp, minutes: i64) Stamp {
@@ -367,6 +375,8 @@ const Draft = struct {
     repeat: events.Repeat = .none,
     color: events.Color = .default,
     remind: i32 = -1,
+    /// The reminder counts from the end of the event (TRIGGER;RELATED=END).
+    remind_from_end: bool = false,
     /// DURATION, in minutes, for an event that gives no DTEND.
     duration: ?i64 = null,
     rrule: []const u8 = "",
@@ -515,6 +525,14 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
                 var end_minute: u16 = end.minute;
                 if (!start.all_day and draft.end == null) end_minute = @min(start.minute + 60, 23 * 60 + 59);
                 if (!start.all_day and end_date.eql(start.date) and end_minute < start.minute) end_minute = start.minute;
+                var remind = draft.remind;
+                if (draft.remind_from_end and remind >= 0) {
+                    // Counted back from the start: the end is `length` minutes later. A reminder
+                    // that then falls after the start cannot be shown as one, so it is dropped.
+                    const days: i64 = end_date.days() - start.date.days() + @as(i64, @intFromBool(start.all_day));
+                    const length = days * 1440 + @as(i64, end_minute) - @as(i64, start.minute);
+                    remind = if (remind - length >= 0) @intCast(remind - length) else -1;
+                }
                 const ev: Event = .{
                     .id = "",
                     .uid = draft.uid,
@@ -528,7 +546,7 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
                     .end = end_minute,
                     .repeat = draft.repeat,
                     .color = draft.color,
-                    .remind = draft.remind,
+                    .remind = remind,
                 };
                 try raws.append(a, .{
                     // Repeats and changed days are matched by UID, so every event needs one.
@@ -554,7 +572,10 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
 
         if (in_alarm) {
             if (std.ascii.eqlIgnoreCase(name, "TRIGGER") and draft.remind < 0) {
-                if (parseTrigger(value)) |m| draft.remind = m;
+                if (parseTrigger(value)) |m| {
+                    draft.remind = m;
+                    draft.remind_from_end = hasParam(head, "RELATED=END");
+                }
             }
             continue;
         }
@@ -1056,6 +1077,24 @@ test "DURATION gives the end of an event with no DTEND" {
     try std.testing.expectEqual(@as(u16, 90), ev[2].end);
     // A DTEND wins over a DURATION.
     try std.testing.expectEqual(@as(u16, 11 * 60), ev[3].end);
+}
+
+test "a reminder relative to the end counts from the end" {
+    const a = std.testing.allocator;
+    const head = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:r\r\nSUMMARY:r\r\nDTSTART:20261105T100000\r\nDTEND:20261105T110000\r\nBEGIN:VALARM\r\n";
+    const tail = "\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    // 15 minutes before the end of a 60-minute event is after the start: no reminder to show.
+    var after = try parse(a, head ++ "TRIGGER;RELATED=END:-PT15M" ++ tail, null);
+    defer after.deinit();
+    try std.testing.expectEqual(@as(i32, -1), after.events[0].remind);
+    // 90 minutes before the end of a 60-minute event is 30 minutes before the start.
+    var before = try parse(a, head ++ "TRIGGER;RELATED=END:-PT1H30M" ++ tail, null);
+    defer before.deinit();
+    try std.testing.expectEqual(@as(i32, 30), before.events[0].remind);
+    // And the usual one still counts from the start.
+    var start = try parse(a, head ++ "TRIGGER;RELATED=START:-PT15M" ++ tail, null);
+    defer start.deinit();
+    try std.testing.expectEqual(@as(i32, 15), start.events[0].remind);
 }
 
 test "a rule that cannot be worked out is not made up" {
