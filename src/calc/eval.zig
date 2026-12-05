@@ -1693,7 +1693,11 @@ pub const Eval = struct {
             const half = try num.div(a, try num.fromInt(a, 1), try num.fromInt(a, 2));
             return if (x.isNegative()) num.neg(a, try num.floor(a, try num.add(a, try num.neg(a, x), half))) else num.floor(a, try num.add(a, x, half));
         }
-        if (eql(u8, f, "frac")) return num.sub(a, x, try num.floor(a, x));
+        if (eql(u8, f, "frac")) {
+            // The part after the point, with the sign of x (-2.5 gives -0.5), as qalc has it.
+            const whole = if (x.isNegative()) try num.neg(a, try num.floor(a, try num.neg(a, x))) else try num.floor(a, x);
+            return num.sub(a, x, whole);
+        }
         if (eql(u8, f, "sign")) return num.fromInt(a, if (x.isZero()) @as(i64, 0) else if (x.isNegative()) @as(i64, -1) else 1);
         if (eql(u8, f, "fact")) return num.factorial(a, x);
         if (try self.highFunction(f, x)) |v| return v;

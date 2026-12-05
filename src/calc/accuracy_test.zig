@@ -549,3 +549,13 @@ test "normdistinv and probit keep their digits in the tails" {
     try expectNear("normdistinv(0.999999,0,1)", 4.753424308817087, 1e-12);
     try expectNear("normdistinv(0.001, 10, 2)", 10 - 2 * 3.090232306167813, 1e-12);
 }
+
+test "frac keeps the sign of its argument" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "-0.5", "frac(-2.5)");
+    try runShows(&s, "-0.25", "frac(-0.25)");
+    try runShows(&s, "-0.333333333333", "frac(-1/3)");
+    try runShows(&s, "0.5", "frac(2.5)");
+    try runShows(&s, "0", "frac(-3)");
+}
