@@ -595,16 +595,23 @@ pub const Sampler = struct {
             } else p.kind = .background;
         }
         // An app's helpers (its children, of the same user) belong to the
-        // topmost app process above them.
+        // topmost app process above them, of the same desktop entry: an app
+        // another app started is an app of its own, so ending the first does
+        // not end the second.
         var it2 = self.processes.valueIterator();
         while (it2.next()) |p| {
             if (p.kind == .system) continue;
             var top: ?u32 = null;
+            var top_app: ?*const AppEntry = null;
             var cur = p.pid;
             var hops: usize = 0;
             while (hops < 64) : (hops += 1) {
                 const q = self.processes.get(cur) orelse break;
-                if (q.kind == .app) top = q.pid;
+                if (q.kind == .app and q.app != null) {
+                    if (top != null and q.app != top_app) break;
+                    top = q.pid;
+                    top_app = q.app;
+                }
                 if (q.ppid == 0 or q.ppid == cur) break;
                 cur = q.ppid;
             }
@@ -641,6 +648,24 @@ fn readSmall(path: [:0]const u8, buf: []u8) ?[]const u8 {
     const n = std.c.read(fd, buf.ptr, buf.len);
     if (n <= 0) return null;
     return buf[0..@intCast(n)];
+}
+
+test "an app started by another app is an app of its own" {
+    const a = std.testing.allocator;
+    var files: AppEntry = .{};
+    var editor: AppEntry = .{};
+    var s: Sampler = .{ .gpa = a, .my_uid = 1000 };
+    defer s.processes.deinit(a);
+    // files (10) > editor (20) > its helper (21); files > helper of files (11).
+    try s.processes.put(a, 10, .{ .pid = 10, .ppid = 1, .uid = 1000, .app = &files });
+    try s.processes.put(a, 11, .{ .pid = 11, .ppid = 10, .uid = 1000, .app = &files });
+    try s.processes.put(a, 20, .{ .pid = 20, .ppid = 10, .uid = 1000, .app = &editor });
+    try s.processes.put(a, 21, .{ .pid = 21, .ppid = 20, .uid = 1000 });
+    s.classify();
+    try std.testing.expectEqual(@as(u32, 10), s.processes.get(10).?.group);
+    try std.testing.expectEqual(@as(u32, 10), s.processes.get(11).?.group);
+    try std.testing.expectEqual(@as(u32, 20), s.processes.get(20).?.group);
+    try std.testing.expectEqual(@as(u32, 20), s.processes.get(21).?.group);
 }
 
 test "interpreters are not apps" {
