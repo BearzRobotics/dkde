@@ -15,6 +15,7 @@ const gobject = @import("gobject2");
 
 const proc = @import("proc.zig");
 const gpu = @import("gpu.zig");
+const perf = @import("perf.zig");
 
 extern fn sysconf(name: c_int) c_long;
 extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
@@ -161,6 +162,9 @@ pub const Sampler = struct {
     passwd: ?[]u8 = null,
     my_uid: u32 = 0,
     cpu_count: usize = 1,
+    /// The numbers of the online CPUs (not always 0..cpu_count).
+    online: [256]u16 = undefined,
+    online_n: usize = 0,
     clock_ticks: f64 = 100,
     page_kb: u64 = 4,
     /// Seconds since the epoch at boot (for start times).
@@ -187,6 +191,14 @@ pub const Sampler = struct {
             .my_uid = @intCast(std.c.getuid()),
         };
         s.passwd = readFile(gpa, "/etc/passwd");
+        if (readFile(gpa, "/sys/devices/system/cpu/online")) |text| {
+            defer gpa.free(text);
+            s.online_n = perf.parseCpuList(text, &s.online);
+        }
+        if (s.online_n == 0) {
+            s.online_n = @min(s.cpu_count, s.online.len);
+            for (s.online[0..s.online_n], 0..) |*c, i| c.* = @intCast(i);
+        }
         if (readFile(gpa, "/proc/stat")) |stat| {
             defer gpa.free(stat);
             var lines = std.mem.splitScalar(u8, stat, '\n');

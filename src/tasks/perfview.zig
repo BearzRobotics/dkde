@@ -1195,7 +1195,14 @@ pub const Perf = struct {
         var mhz: f64 = self.cpuinfo.mhz;
         var sum_khz: u64 = 0;
         var cores_read: u64 = 0;
-        for (0..self.cpu_count) |i| {
+        var online: [256]u16 = undefined;
+        var online_buf: [512]u8 = undefined;
+        var online_n = if (readSmall("/sys/devices/system/cpu/online", &online_buf)) |text| perf.parseCpuList(text, &online) else 0;
+        if (online_n == 0) {
+            online_n = @min(self.cpu_count, online.len);
+            for (online[0..online_n], 0..) |*c, i| c.* = @intCast(i);
+        }
+        for (online[0..online_n]) |i| {
             if (readInt("/sys/devices/system/cpu/cpu{d}/cpufreq/scaling_cur_freq", .{i})) |khz| {
                 sum_khz += khz;
                 cores_read += 1;

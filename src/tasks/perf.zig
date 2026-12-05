@@ -102,6 +102,32 @@ pub fn countCpuList(list: []const u8) u32 {
     return n;
 }
 
+/// The CPU numbers in a list such as "0,2-4", in order, into `out`; how many.
+/// The online CPUs are not always 0..count: one may be taken offline.
+pub fn parseCpuList(list: []const u8, out: []u16) usize {
+    var n: usize = 0;
+    var parts = std.mem.tokenizeAny(u8, list, ",\n ");
+    while (parts.next()) |part| {
+        var lo: u16 = 0;
+        var hi: u16 = 0;
+        if (std.mem.indexOfScalar(u8, part, '-')) |dash| {
+            lo = std.fmt.parseInt(u16, part[0..dash], 10) catch continue;
+            hi = std.fmt.parseInt(u16, part[dash + 1 ..], 10) catch continue;
+        } else {
+            lo = std.fmt.parseInt(u16, part, 10) catch continue;
+            hi = lo;
+        }
+        var c = lo;
+        while (c <= hi) : (c += 1) {
+            if (n == out.len) return n;
+            out[n] = c;
+            n += 1;
+            if (c == std.math.maxInt(u16)) break;
+        }
+    }
+    return n;
+}
+
 /// "32K", "1024K", "32M" as kibibytes.
 pub fn parseCacheSize(text: []const u8) ?u64 {
     const t = std.mem.trim(u8, text, " \t\n");
@@ -356,6 +382,14 @@ test "cpu lists and cache sizes" {
     try std.testing.expectEqual(@as(?u64, 1024), parseCacheSize("1M\n"));
     try std.testing.expectEqual(@as(?u64, 32), parseCacheSize("32K"));
     try std.testing.expect(parseCacheSize("") == null);
+}
+
+test "the online CPUs are listed by number, not counted from 0" {
+    var out: [16]u16 = undefined;
+    const n = parseCpuList("0,2-4\n", &out);
+    try std.testing.expectEqualSlices(u16, &.{ 0, 2, 3, 4 }, out[0..n]);
+    var small: [2]u16 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), parseCpuList("0-7", &small));
 }
 
 test "meminfo" {

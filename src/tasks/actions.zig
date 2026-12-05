@@ -341,6 +341,8 @@ pub const Actions = struct {
         id: procid.Id,
         window: *gtk.Window,
         checks: std.ArrayList(*gtk.CheckButton) = .empty,
+        /// The CPU number of each box in `checks`.
+        cpus: std.ArrayList(u16) = .empty,
     };
 
     /// Which CPUs the process may run on.
@@ -367,12 +369,15 @@ pub const Actions = struct {
         const grid = gtk.FlowBox.new();
         grid.setMaxChildrenPerLine(8);
         grid.setSelectionMode(.none);
-        for (0..self.sampler.cpu_count) |i| {
+        for (self.sampler.online[0..self.sampler.online_n]) |cpu| {
+            const i: usize = cpu;
+            if (i >= @bitSizeOf(linux.cpu_set_t)) break;
             var lb: [16]u8 = undefined;
             const c = gtk.CheckButton.newWithLabel(std.fmt.bufPrintSentinel(&lb, "CPU {d}", .{i}, 0) catch "CPU");
             const word = set[i / @bitSizeOf(usize)];
             c.setActive(@intFromBool((word >> @intCast(i % @bitSizeOf(usize))) & 1 == 1));
             st.checks.append(self.gpa, c) catch {};
+            st.cpus.append(self.gpa, cpu) catch {};
             grid.append(c.as(gtk.Widget));
         }
         box.append(grid.as(gtk.Widget));
@@ -410,9 +415,11 @@ pub const Actions = struct {
         var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
         var list: std.ArrayList(u8) = .empty;
         defer list.deinit(gpa);
-        const buf = gpa.alloc(bool, st.checks.items.len) catch return;
+        // Indexed by CPU number: the boxes are the online CPUs only.
+        const buf = gpa.alloc(bool, @as(usize, if (st.cpus.items.len > 0) std.mem.max(u16, st.cpus.items) else 0) + 1) catch return;
         defer gpa.free(buf);
-        for (st.checks.items, buf) |c, *b| b.* = c.getActive() != 0;
+        @memset(buf, false);
+        for (st.checks.items, st.cpus.items) |c, cpu| buf[cpu] = c.getActive() != 0;
         const any = affinitySet(gpa, buf, &set, &list);
         if (!any) return common.dialogs.showError(st.window, t("Choose at least one processor"), null);
         const actions = st.actions;
@@ -430,6 +437,7 @@ pub const Actions = struct {
 
     fn onAffinityDestroy(_: *gtk.Window, st: *Affinity) callconv(.c) void {
         st.checks.deinit(st.actions.gpa);
+        st.cpus.deinit(st.actions.gpa);
         st.actions.gpa.destroy(st);
     }
 
