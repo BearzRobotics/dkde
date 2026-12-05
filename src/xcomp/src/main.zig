@@ -1049,6 +1049,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (active and (need_paint or animating) and since >= frame_ms) paint();
         if (active and !need_paint and !animating and !wanted()) deactivate();
         _ = c.xcb_flush(conn);
+        // paint() makes synchronous requests, and libxcb queues the events it reads while waiting for a reply;
+        // poll(2) on the socket would not report them. Handle them before sleeping.
+        if (c.xcb_poll_for_event(conn)) |queued| {
+            defer std.c.free(queued);
+            handle(queued);
+            continue;
+        }
         var timeout: c_int = -1;
         if (active and (need_paint or animating)) {
             timeout = @intCast(frame_ms -| (nowMs() -% last_paint_ms));
