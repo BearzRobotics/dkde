@@ -159,6 +159,15 @@ fn cardinal(win: c.xcb_window_t, prop: c.xcb_atom_t) ?u32 {
     return data[0];
 }
 
+/// A PIXMAP property (the root pixmap that wallpaper tools set); `cardinal` would get an empty reply for it.
+fn pixmapProp(win: c.xcb_window_t, prop: c.xcb_atom_t) ?u32 {
+    const reply = c.xcb_get_property_reply(conn, c.xcb_get_property(conn, 0, win, prop, c.XCB_ATOM_PIXMAP, 0, 1), null) orelse return null;
+    defer std.c.free(reply);
+    if (reply.*.format != 32 or reply.*.value_len < 1) return null;
+    const data: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
+    return data[0];
+}
+
 fn cardinals(win: c.xcb_window_t, prop: c.xcb_atom_t, out: []u32) usize {
     const reply = c.xcb_get_property_reply(conn, c.xcb_get_property(conn, 0, win, prop, c.XCB_ATOM_CARDINAL, 0, @intCast(out.len)), null) orelse return 0;
     defer std.c.free(reply);
@@ -361,7 +370,7 @@ const most_copied_pixels = 8192 * 8192;
 fn loadBackground() void {
     renderer.deleteTexture(bg_tex);
     bg_tex = 0;
-    const pm = cardinal(root, a_rootpmap) orelse cardinal(root, a_esetroot) orelse return;
+    const pm = pixmapProp(root, a_rootpmap) orelse pixmapProp(root, a_esetroot) orelse return;
     const geo = c.xcb_get_geometry_reply(conn, c.xcb_get_geometry(conn, pm), null) orelse return;
     defer std.c.free(geo);
     const reply = c.xcb_get_image_reply(conn, c.xcb_get_image(conn, c.XCB_IMAGE_FORMAT_Z_PIXMAP, pm, 0, 0, geo.*.width, geo.*.height, 0xffffffff), null) orelse return;
