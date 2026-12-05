@@ -880,8 +880,10 @@ fn quadraticEquation(ctx: Ctx, start: []const u8, diff: []const Number, name: []
     // b = 0: a square.
     if (qb == 0) {
         const rhs = try num.div(a, try num.neg(a, c[0]), c[2]);
-        if (!num.isOneNumber(c[2]) or true) {
-            try push(a, &steps, try std.fmt.allocPrint(a, "Move {s} to the other side", .{C}), try eqText(a, try polyOf(a, &[_]Number{ try num.fromInt(a, 0), try num.fromInt(a, 0), c[2] }, name), try numText(a, try num.neg(a, c[0]))));
+        // Said only when something moves: for x² = 2 the equation already reads so.
+        const moved = try eqText(a, try polyOf(a, &[_]Number{ try num.fromInt(a, 0), try num.fromInt(a, 0), c[2] }, name), try numText(a, try num.neg(a, c[0])));
+        if (steps.items.len == 0 or !std.mem.eql(u8, steps.items[steps.items.len - 1].math, moved)) {
+            try push(a, &steps, try std.fmt.allocPrint(a, "Move {s} to the other side", .{C}), moved);
         }
         if (!num.isOneNumber(c[2])) try push(a, &steps, try std.fmt.allocPrint(a, "Divide both sides by {s}", .{A}), try eqText(a, try std.fmt.allocPrint(a, "{s}²", .{name}), try numText(a, rhs)));
         const sym = try symbolic.rational(a, rhs);
@@ -1944,6 +1946,16 @@ fn notes(want: []const []const u8, source: []const u8) !void {
         return error.TestExpectedEqual;
     }
     for (want, got.items) |w, g| try std.testing.expectEqualStrings(w, g);
+}
+
+test "the notes name what each step does" {
+    try notes(&.{ "Start", "Multiply 2 × 3" }, "2*3");
+    try notes(&.{ "Start", "Divide 12 ÷ 4" }, "12/4");
+    try notes(&.{ "Start", "Subtract −2 from 3" }, "3 - (-2)");
+    try notes(&.{ "Start", "√16 = 4, because 4² = 16" }, "sqrt(16)");
+    try notes(&.{ "Start", "Subtract 3 from both sides", "Simplify", "Divide both sides by 2", "Simplify" }, "2x+3 = 11");
+    // x² = 2 needs no "move": it already reads that way. x² − 2 = 0 does.
+    try notes(&.{ "Start", "Take the square root of both sides (both signs)", "The two solutions" }, "x^2 = 2");
 }
 
 test "a subtraction is described with its operands the right way round" {
