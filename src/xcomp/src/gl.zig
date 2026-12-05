@@ -169,6 +169,17 @@ pub const Renderer = struct {
     blur_passes: u32 = 2,
     scratch: []u8 = &.{},
 
+    /// What a failed `init` gives back: the programs linked so far, the surface and context, and the display
+    /// are released (and the context is no longer current), so a retry on the next config reload starts clean.
+    fn unwind(display: c.EGLDisplay, surface: ?c.EGLSurface, context: ?c.EGLContext, programs: ?*const [5]c.GLuint) ?*Renderer {
+        if (programs) |ids| for (ids) |id| if (id != 0) c.glDeleteProgram(id);
+        _ = c.eglMakeCurrent(display, c.EGL_NO_SURFACE, c.EGL_NO_SURFACE, c.EGL_NO_CONTEXT);
+        if (surface) |sf| _ = c.eglDestroySurface(display, sf);
+        if (context) |cx| _ = c.eglDestroyContext(display, cx);
+        _ = c.eglTerminate(display);
+        return null;
+    }
+
     /// Null when EGL or GLES2 are not there (the caller then runs without compositing).
     pub fn init(allocator: std.mem.Allocator, conn: *c.xcb_connection_t, screen_num: c_int, overlay: c.xcb_window_t, visual: c.xcb_visualid_t, w: i32, h: i32) ?*Renderer {
         const get_display: c.PFNEGLGETPLATFORMDISPLAYEXTPROC = @ptrCast(c.eglGetProcAddress("eglGetPlatformDisplayEXT"));
@@ -193,7 +204,7 @@ pub const Renderer = struct {
             warn("eglInitialize failed", .{});
             return null;
         }
-        if (c.eglBindAPI(c.EGL_OPENGL_ES_API) == 0) return null;
+        if (c.eglBindAPI(c.EGL_OPENGL_ES_API) == 0) return unwind(display, null, null, null);
         // A configuration for GLES2 on a window of the root's visual.
         var configs: [64]c.EGLConfig = undefined;
         var count: c.EGLint = 0;
@@ -207,7 +218,7 @@ pub const Renderer = struct {
         };
         if (c.eglChooseConfig(display, &want, &configs, configs.len, &count) == 0 or count == 0) {
             warn("no EGL configuration for GLES2 on a window", .{});
-            return null;
+            return unwind(display, null, null, null);
         }
         var chosen: ?c.EGLConfig = null;
         for (configs[0..@intCast(count)]) |cfg| {
@@ -223,27 +234,33 @@ pub const Renderer = struct {
         const context = c.eglCreateContext(display, cfg, c.EGL_NO_CONTEXT, &ctx_attribs);
         if (context == c.EGL_NO_CONTEXT) {
             warn("cannot create a GLES2 context", .{});
-            return null;
+            return unwind(display, null, null, null);
         }
         var win = overlay;
         const surface = mk(display, cfg, &win, null);
         if (surface == c.EGL_NO_SURFACE) {
             warn("cannot create an EGL surface on the overlay window", .{});
-            return null;
+            return unwind(display, null, context, null);
         }
         if (c.eglMakeCurrent(display, surface, surface, context) == 0) {
             warn("eglMakeCurrent failed", .{});
-            return null;
+            return unwind(display, surface, context, null);
         }
         _ = c.eglSwapInterval(display, 0);
         const ext_ptr = c.glGetString(c.GL_EXTENSIONS);
         const bgra = ext_ptr != null and std.mem.indexOf(u8, std.mem.span(@as([*:0]const u8, @ptrCast(ext_ptr))), "GL_EXT_texture_format_BGRA8888") != null;
-        const tex = link(fx.vertex_src, fx.frag_tex) orelse return null;
-        const solid = link(fx.vertex_src, fx.frag_solid) orelse return null;
-        const post = link(fx.vertex_src, fx.frag_post) orelse return null;
-        const blur = link(fx.vertex_src, fx.frag_blur) orelse return null;
-        const persp = link(fx.vertex_persp, fx.frag_tex) orelse return null;
-        const self = allocator.create(Renderer) catch return null;
+        var made: [5]c.GLuint = @splat(0);
+        const tex = link(fx.vertex_src, fx.frag_tex) orelse return unwind(display, surface, context, &made);
+        made[0] = tex.id;
+        const solid = link(fx.vertex_src, fx.frag_solid) orelse return unwind(display, surface, context, &made);
+        made[1] = solid.id;
+        const post = link(fx.vertex_src, fx.frag_post) orelse return unwind(display, surface, context, &made);
+        made[2] = post.id;
+        const blur = link(fx.vertex_src, fx.frag_blur) orelse return unwind(display, surface, context, &made);
+        made[3] = blur.id;
+        const persp = link(fx.vertex_persp, fx.frag_tex) orelse return unwind(display, surface, context, &made);
+        made[4] = persp.id;
+        const self = allocator.create(Renderer) catch return unwind(display, surface, context, &made);
         self.* = .{ .display = display, .surface = surface, .context = context, .w = w, .h = h, .bgra = bgra, .tex = tex, .solid = solid, .post = post, .blur = blur, .persp = persp };
         c.glEnableVertexAttribArray(0);
         c.glEnableVertexAttribArray(1);
@@ -380,6 +397,7 @@ pub const Renderer = struct {
     }
 
     fn ensureTarget(t: *Target, w: i32, h: i32) bool {
+        if (t.failed) return false;
         if (t.fbo != 0) return true;
         t.tex = makeTexture(w, h);
         c.glGenFramebuffers(1, &t.fbo);
@@ -402,7 +420,6 @@ pub const Renderer = struct {
     pub fn maxTextureSize(_: *const Renderer) i32 {
         var size: c.GLint = 0;
         c.glGetIntegerv(c.GL_MAX_TEXTURE_SIZE, &size);
-        if (t.failed) return false;
         return if (size > 0) size else 2048;
     }
 
