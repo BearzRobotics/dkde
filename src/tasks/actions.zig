@@ -118,6 +118,22 @@ test "the ticked processors become a set and a taskset list" {
     try std.testing.expect(!affinitySet(gpa, &.{ false, false }, &none, &l2));
 }
 
+test "efficiency mode as administrator sets both priorities with one command" {
+    const gpa = std.testing.allocator;
+    const defs = "ionice() { echo ionice \"$@\"; }; renice() { echo renice \"$@\"; }; s=$1; shift; eval \"$s\"";
+    const cases = [_]struct { on: bool, out: []const u8 }{
+        .{ .on = true, .out = "ionice -c 3 -p 11 12\nrenice -n 19 -p 11 12\n" },
+        .{ .on = false, .out = "ionice -c 2 -n 4 -p 11 12\nrenice -n 0 -p 11 12\n" },
+    };
+    for (cases) |c| {
+        const result = try std.process.run(gpa, std.testing.io, .{ .argv = &.{ "/bin/sh", "-c", defs, "sh", Actions.efficiencyArgv(c.on)[2], "11", "12" } });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try std.testing.expectEqual(@as(u8, 0), result.term.exited);
+        try std.testing.expectEqualStrings(c.out, result.stdout);
+    }
+}
+
 test "a priority reaches every thread of a process" {
     const gpa = std.testing.allocator;
     var release: std.atomic.Value(bool) = .init(false);
@@ -276,15 +292,25 @@ pub const Actions = struct {
     /// disk priority; off again gives normal priority back.
     pub fn toggleEfficiency(self: *Actions, pid: u32) void {
         const p = self.sampler.processes.getPtr(pid) orelse return;
-        if (!procid.still(.{ .pid = pid, .start = p.start_ticks })) return self.ended();
+        const id: procid.Id = .{ .pid = pid, .start = p.start_ticks };
+        if (!procid.still(id)) return self.ended();
         const threads = threadsOf(self.gpa, pid) catch return;
         defer self.gpa.free(threads);
-        if (p.efficient()) {
-            _ = onEvery(threads, ioprio(.best_effort, 4), ioApply);
-            return self.setPriority(pid, 0);
-        }
-        _ = onEvery(threads, ioprio(.idle, 0), ioApply);
-        self.setPriority(pid, 19);
+        const on = !p.efficient();
+        const io_ok = onEvery(threads, if (on) ioprio(.idle, 0) else ioprio(.best_effort, 4), ioApply);
+        const nice_ok = onEvery(threads, Nice{ .value = if (on) 19 else 0 }, Nice.apply);
+        // One password for both: another user's process needs both as root.
+        if (!io_ok or !nice_ok) return self.asRootFor(id, efficiencyArgv(on), threads, "Raise a process's priority");
+        self.refreshed(self.owner);
+    }
+
+    /// The command that sets efficiency mode on (or off) for the thread ids
+    /// that follow it: disk priority and CPU priority, as one program.
+    fn efficiencyArgv(on: bool) []const []const u8 {
+        return if (on)
+            &.{ "sh", "-c", "ionice -c 3 -p \"$@\" && renice -n 19 -p \"$@\"", "sh" }
+        else
+            &.{ "sh", "-c", "ionice -c 2 -n 4 -p \"$@\" && renice -n 0 -p \"$@\"", "sh" };
     }
 
     /// Runs `argv` and the process's number as root, after asking for the
