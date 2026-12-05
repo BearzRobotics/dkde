@@ -238,6 +238,53 @@ pub fn displayName(exe: []const u8, cmdline: []const u8, comm: []const u8) []con
 }
 
 /// The command line with its NULs shown as spaces, into `out`.
+/// `text` as valid UTF-8 in `buf` (which may be `text` itself): a byte that is
+/// not part of a character becomes "?", and a character cut off at the end of
+/// `text` (a fixed buffer filled to its last byte) is dropped, not left in
+/// halves for the label to complain about.
+pub fn utf8Clean(buf: []u8, text: []const u8) []const u8 {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        const len: usize = std.unicode.utf8ByteSequenceLength(text[i]) catch 0;
+        // A character cut off at the end: dropped.
+        if (len > 0 and i + len > text.len and isPrefix(text[i..])) break;
+        if (len > 0 and i + len <= text.len and std.unicode.utf8ValidateSlice(text[i .. i + len])) {
+            if (n + len > buf.len) break;
+            if (@intFromPtr(buf.ptr + n) != @intFromPtr(text.ptr + i)) std.mem.copyForwards(u8, buf[n .. n + len], text[i .. i + len]);
+            n += len;
+            i += len;
+        } else {
+            if (n == buf.len) break;
+            buf[n] = '?';
+            n += 1;
+            i += 1;
+        }
+    }
+    return buf[0..n];
+}
+
+/// Whether `tail` is the start of a longer, valid character.
+fn isPrefix(tail: []const u8) bool {
+    const len = std.unicode.utf8ByteSequenceLength(tail[0]) catch return false;
+    if (tail.len >= len) return false;
+    for (tail[1..]) |c| if (c & 0xC0 != 0x80) return false;
+    return true;
+}
+
+test "text cut inside a character or holding stray bytes becomes valid UTF-8" {
+    var buf: [32]u8 = undefined;
+    // "é" is two bytes; cut after the first.
+    try std.testing.expectEqualStrings("ab", utf8Clean(&buf, "ab\xc3"));
+    try std.testing.expectEqualStrings("a\u{e9}b", utf8Clean(&buf, "a\u{e9}b"));
+    try std.testing.expectEqualStrings("a?b", utf8Clean(&buf, "a\xffb"));
+    // A three-byte character cut after two bytes.
+    try std.testing.expectEqualStrings("x", utf8Clean(&buf, "x\xe4\xb8"));
+    // In place.
+    var own = "n\xc3\xa9\xffz".*;
+    try std.testing.expectEqualStrings("n\u{e9}?z", utf8Clean(&own, &own));
+}
+
 pub fn cmdlineText(cmdline: []const u8, out: []u8) []const u8 {
     const n = @min(cmdline.len, out.len);
     for (cmdline[0..n], 0..) |c, i| out[i] = if (c == 0) ' ' else c;

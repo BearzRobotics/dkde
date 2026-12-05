@@ -25,10 +25,39 @@ const SC_NPROCESSORS_ONLN = 84;
 
 pub const Kind = enum { app, background, system };
 
+/// Copies `src` as far as it fits, cut between characters, and valid UTF-8.
 pub fn copyInto(dst: []u8, len: *usize, src: []const u8) void {
-    const n = @min(src.len, dst.len);
-    @memcpy(dst[0..n], src[0..n]);
-    len.* = n;
+    len.* = proc.utf8Clean(dst, src).len;
+}
+
+/// The program file of `p` in full: the sample keeps only its first bytes, and
+/// a longer path is read again from the process.
+pub fn fullPath(p: *const Process, buf: []u8) []const u8 {
+    if (p.path_len < p.path.len) return p.pathSlice();
+    var pb: [64]u8 = undefined;
+    const link = std.fmt.bufPrintSentinel(&pb, "/proc/{d}/exe", .{p.pid}, 0) catch return p.pathSlice();
+    const n = readlink(link, buf.ptr, buf.len);
+    if (n <= 0) return p.pathSlice();
+    const full = buf[0..@intCast(n)];
+    return if (std.mem.endsWith(u8, full, " (deleted)")) p.pathSlice() else full;
+}
+
+test "a long program path is read in full, and cut text stays valid" {
+    var p: Process = .{ .pid = @intCast(std.os.linux.getpid()) };
+    copyInto(&p.path, &p.path_len, "/short/path");
+    var buf: [4096]u8 = undefined;
+    try std.testing.expectEqualStrings("/short/path", fullPath(&p, &buf));
+    // A path that fills the field is taken from /proc/<pid>/exe.
+    p.path_len = p.path.len;
+    const full = fullPath(&p, &buf);
+    try std.testing.expect(full.len > 0 and full[0] == '/');
+    // A character cut by the end of the field is not left in halves.
+    var small: [4]u8 = undefined;
+    var n: usize = 0;
+    copyInto(&small, &n, "ab\u{e9}");
+    try std.testing.expectEqualStrings("ab\u{e9}", small[0..n]);
+    copyInto(small[0..3], &n, "ab\u{e9}");
+    try std.testing.expectEqualStrings("ab", small[0..n]);
 }
 
 pub const Process = struct {
@@ -471,7 +500,7 @@ pub const Sampler = struct {
         copyInto(&p.name, &p.name_len, proc.displayName(exe, cmdline, comm));
         copyInto(&p.path, &p.path_len, exe);
         if (std.mem.endsWith(u8, exe, " (deleted)")) p.path_len = 0;
-        p.cmd_len = proc.cmdlineText(cmdline, &p.cmd).len;
+        p.cmd_len = proc.utf8Clean(&p.cmd, proc.cmdlineText(cmdline, &p.cmd)).len;
         if (std.fmt.bufPrintSentinel(&pb, "/proc/{d}/cgroup", .{p.pid}, 0)) |path| {
             if (readFile(a, path)) |cg| {
                 defer a.free(cg);

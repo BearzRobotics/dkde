@@ -402,7 +402,8 @@ pub const Actions = struct {
     /// Shows the folder of the program in the file manager.
     pub fn openLocation(self: *Actions, pid: u32) void {
         const p = self.sampler.processes.getPtr(pid) orelse return;
-        const path = p.pathSlice();
+        var path_buf: [4096]u8 = undefined;
+        const path = sampler_mod.fullPath(p, &path_buf);
         const dir = std.fs.path.dirname(path) orelse "";
         if (dir.len == 0) return self.failed(t("Cannot open the file location"), t("The program file of this process is not known. It may belong to another user, or have no file."));
         common.appinfo.spawnIn(self.gpa, &.{ "dkde-files", dir }, dir);
@@ -658,6 +659,7 @@ pub const Actions = struct {
         inline for (.{ "setMarginStart", "setMarginEnd", "setMarginTop", "setMarginBottom" }) |m| @field(gtk.Widget, m)(grid.as(gtk.Widget), 14);
         var row: c_int = 0;
         var b: [512]u8 = undefined;
+        var path_buf: [4096]u8 = undefined;
         const s = self.sampler;
         const parent = if (s.processes.getPtr(p.ppid)) |pp| std.fmt.allocPrint(a, "{s} ({d})", .{ pp.nameSlice(), p.ppid }) catch "" else std.fmt.allocPrint(a, "{d}", .{p.ppid}) catch "";
         defer a.free(parent);
@@ -684,7 +686,7 @@ pub const Actions = struct {
             .{ "Swap", if (p.swap_kb > 0) columns.text(b[224..256], s, p, .swap) else "0" },
             .{ "Threads", std.fmt.bufPrint(&cb, "{d}", .{p.threads}) catch "" },
             .{ "Service", if (p.unit_len > 0) p.unitSlice() else "—" },
-            .{ "Program file", if (p.path_len > 0) p.pathSlice() else "— (another user's, or none)" },
+            .{ "Program file", if (p.path_len > 0) sampler_mod.fullPath(p, &path_buf) else "— (another user's, or none)" },
             .{ "Working folder", cwd orelse "—" },
             .{ "Command line", p.cmdSlice() },
         };

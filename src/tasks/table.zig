@@ -24,6 +24,7 @@ const sampler_mod = @import("sampler.zig");
 const columns = @import("columns.zig");
 const actions_mod = @import("actions.zig");
 const perf = @import("perf.zig");
+const proc = @import("proc.zig");
 
 const Sampler = sampler_mod.Sampler;
 const Process = sampler_mod.Process;
@@ -570,7 +571,9 @@ pub const Table = struct {
         var scratch: [256]u8 = undefined;
         var buf: [320]u8 = undefined;
         const raw = columns.text(&scratch, self.sampler, p, cell.column);
-        const clipped = raw[0..@min(raw.len, 280)];
+        // Cut between characters; other users' names and arguments may not be UTF-8 at all.
+        var clean: [300]u8 = undefined;
+        const clipped = proc.utf8Clean(&clean, raw[0..@min(raw.len, 280)]);
         const shown = if (cell.column == .name and row.aggregate and row.count > 1)
             std.fmt.bufPrintSentinel(&buf, "{s} ({d})", .{ clipped, row.count }, 0) catch ""
         else
@@ -890,18 +893,20 @@ pub const Table = struct {
             const p = self.sampler.processes.getPtr(pid) orelse return;
             const what = std.mem.span(param.?.getString(null));
             var buf: [300]u8 = undefined;
+            var path_buf: [4096]u8 = undefined;
             const text: []const u8 = if (eql(u8, what, "pid"))
                 std.fmt.bufPrint(&buf, "{d}", .{pid}) catch return
             else if (eql(u8, what, "command"))
                 p.cmdSlice()
             else if (eql(u8, what, "path"))
-                p.pathSlice()
+                sampler_mod.fullPath(p, &path_buf)
             else if (self.selectedIsApp() and p.app != null)
                 p.app.?.nameSlice()
             else
                 p.nameSlice();
-            var zb: [300]u8 = undefined;
-            const z = std.fmt.bufPrintSentinel(&zb, "{s}", .{text[0..@min(text.len, 290)]}, 0) catch return;
+            var zb: [4200]u8 = undefined;
+            var clean: [4200]u8 = undefined;
+            const z = std.fmt.bufPrintSentinel(&zb, "{s}", .{proc.utf8Clean(&clean, text)}, 0) catch return;
             self.view.as(gtk.Widget).getClipboard().setText(z);
         }
     }
