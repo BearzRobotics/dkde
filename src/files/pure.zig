@@ -498,7 +498,11 @@ pub fn trashOriginalPath(allocator: std.mem.Allocator, content: []const u8) !?[]
 
 /// "name (copy 2).ext": a free name next to a conflicting `name.ext`.
 pub fn copyName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
-    const dot = std.mem.lastIndexOfScalar(u8, name, '.');
+    var dot = std.mem.lastIndexOfScalar(u8, name, '.');
+    // "archive.tar.gz" has one extension, ".tar.gz": the copy must stay an archive.
+    if (dot) |d| if (d > 4 and std.ascii.eqlIgnoreCase(name[d - 4 .. d], ".tar")) {
+        dot = d - 4;
+    };
     if (dot) |d| if (d > 0) {
         return std.fmt.allocPrint(allocator, "{s} (copy {d}){s}", .{ name[0..d], n, name[d..] });
     };
@@ -650,6 +654,22 @@ test "trashinfo path is percent-decoded" {
     defer a.free(path);
     try std.testing.expectEqualStrings("/home/u/My Docs/a.txt", path);
     try std.testing.expect((try trashOriginalPath(a, "[Trash Info]\n")) == null);
+}
+
+test "copyName keeps a double extension together" {
+    const a = std.testing.allocator;
+    const n1 = try copyName(a, "backup.tar.gz", 1);
+    defer a.free(n1);
+    try std.testing.expectEqualStrings("backup (copy 1).tar.gz", n1);
+    const n2 = try copyName(a, "x.TAR.zst", 2);
+    defer a.free(n2);
+    try std.testing.expectEqualStrings("x (copy 2).TAR.zst", n2);
+    const n3 = try copyName(a, ".tar.gz", 1);
+    defer a.free(n3);
+    try std.testing.expectEqualStrings(".tar (copy 1).gz", n3);
+    const n4 = try copyName(a, "a.tar", 1);
+    defer a.free(n4);
+    try std.testing.expectEqualStrings("a (copy 1).tar", n4);
 }
 
 test "copyName keeps the extension" {
