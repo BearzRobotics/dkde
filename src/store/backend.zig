@@ -126,6 +126,41 @@ fn lessThan(apps: []const App, a: usize, b: usize) bool {
     return @intFromEnum(x.source) < @intFromEnum(y.source);
 }
 
+/// `src` copied into `dst` (at most `dst.len - 1` bytes, cut at a character boundary), as a C string. The store
+/// keeps text that GTK or a stack frame owned in buffers of its own with this.
+pub fn copyZ(dst: []u8, src: []const u8) [:0]const u8 {
+    var n = @min(src.len, dst.len - 1);
+    while (n > 0 and n < src.len and (src[n] & 0xC0) == 0x80) n -= 1;
+    @memcpy(dst[0..n], src[0..n]);
+    dst[n] = 0;
+    return dst[0..n :0];
+}
+
+/// Whether to read the package lists now: a request that arrives while a read is running is remembered and
+/// answered when that read ends, so a change made meanwhile is not lost to the older read.
+pub const LoadGate = struct {
+    running: bool = false,
+    again: bool = false,
+
+    /// True: start the read. False: one is running; it will be repeated.
+    pub fn request(self: *LoadGate) bool {
+        if (self.running) {
+            self.again = true;
+            return false;
+        }
+        self.running = true;
+        return true;
+    }
+
+    /// The read ended. True: a request came meanwhile; ask again to start the repeat.
+    pub fn finished(self: *LoadGate) bool {
+        const repeat = self.again;
+        self.again = false;
+        self.running = false;
+        return repeat;
+    }
+};
+
 /// `fmt` printed into `buf` as a C string. Text that does not fit is cut at a character boundary and ends with
 /// "…" (never an error: a row or a detail line must not vanish because a name or a summary is long).
 pub fn fitPrintZ(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
@@ -328,6 +363,26 @@ test "text that does not fit is cut, not dropped" {
     try std.testing.expect(std.unicode.utf8ValidateSlice(wide));
     // Exactly full still prints whole.
     try std.testing.expectEqualStrings("123456789012345", fitPrintZ(&small, "{s}", .{"123456789012345"}));
+}
+
+test "copies are cut at a character and end with a zero" {
+    var b: [6]u8 = undefined;
+    try std.testing.expectEqualStrings("abc", copyZ(&b, "abc"));
+    try std.testing.expectEqualStrings("abcde", copyZ(&b, "abcdefgh"));
+    // "éé" is 4 bytes; with room for 5 the second é (bytes 2-3) fits, a third would not be split.
+    try std.testing.expectEqualStrings("\u{e9}\u{e9}", copyZ(&b, "\u{e9}\u{e9}\u{e9}"));
+    try std.testing.expectEqual(@as(u8, 0), copyZ(&b, "abcdefgh").ptr[5]);
+}
+
+test "a read requested while one runs is repeated once" {
+    var g: LoadGate = .{};
+    try std.testing.expect(g.request());
+    try std.testing.expect(!g.request());
+    try std.testing.expect(!g.request());
+    try std.testing.expect(g.finished()); // a repeat is due
+    try std.testing.expect(g.request()); // and it may start
+    try std.testing.expect(!g.finished()); // nothing asked meanwhile: idle
+    try std.testing.expect(g.request());
 }
 
 test "the same app under different spellings" {

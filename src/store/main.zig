@@ -62,6 +62,10 @@ const Store = struct {
     filter: backend.Filter = .{},
     /// Shown after the count when the last load had trouble.
     problem_text: [:0]const u8 = "",
+    problem_store: [400]u8 = undefined,
+    /// The search words, owned here (GTK's own text is only valid until the next edit).
+    query_store: [256]u8 = undefined,
+    gate: backend.LoadGate = .{},
     /// Indices into `apps` for the rows of `list`.
     shown: []usize = &.{},
     /// The sidebar's rows, in order, as views.
@@ -239,14 +243,19 @@ const Store = struct {
     }
 
     fn startLoad(self: *Store) void {
-        if (self.job != null) return;
+        // A change made while a read runs must not be lost to that older read: ask again when it ends.
+        if (!self.gate.request()) return;
         if (glib.getenv("DKDE_STORE_SAMPLE") != null) {
             var sample = backend.Builder.init(self.allocator);
             for (backend.sample) |a| sample.add(a);
             self.useList(&sample, "");
+            _ = self.gate.finished();
             return;
         }
-        const job = self.allocator.create(Job) catch return;
+        const job = self.allocator.create(Job) catch {
+            _ = self.gate.finished();
+            return;
+        };
         job.* = .{ .arena = .init(self.allocator), .builder = backend.Builder.init(self.allocator) };
         self.job = job;
         self.status.setText(common.tr("Reading the package lists…"));
@@ -299,6 +308,7 @@ const Store = struct {
     fn finishLoad(self: *Store) void {
         const job = self.job orelse return;
         self.job = null;
+        const repeat = self.gate.finished();
         var text: [:0]const u8 = "";
         var buf: [400]u8 = undefined;
         if (!job.used_a_provider) {
@@ -310,6 +320,7 @@ const Store = struct {
         job.builder = backend.Builder.init(self.allocator); // moved out: nothing left in the job's
         const used_flatpak = job.used_a_provider and flatpak.provider.available();
         job.deinit(self.allocator);
+        if (repeat) return self.startLoad();
         if (used_flatpak) self.fetchAppstream();
     }
 
@@ -339,7 +350,7 @@ const Store = struct {
         self.builder.deinit();
         self.builder = next.*;
         self.apps = self.builder.apps.items;
-        self.problem_text = problem;
+        self.problem_text = backend.copyZ(&self.problem_store, problem);
         defer self.testHooks();
         var per_source = std.mem.zeroes([8]usize);
         var shown: usize = 0;
@@ -447,7 +458,7 @@ const Store = struct {
     }
 
     fn onSearch(entry: *gtk.SearchEntry, self: *Store) callconv(.c) void {
-        self.filter.query = std.mem.trim(u8, std.mem.span(entry.as(gtk.Editable).getText()), " ");
+        self.filter.query = std.mem.trim(u8, backend.copyZ(&self.query_store, std.mem.span(entry.as(gtk.Editable).getText())), " ");
         self.refill();
     }
 
