@@ -118,6 +118,8 @@ pub const Editor = struct {
     cursor_name: [:0]const u8 = "crosshair",
     text_at: annot.Point = .{ .x = 0, .y = 0 },
     closed: bool = false,
+    /// The `--area` idle callback, while it is registered: it must not outlive the editor.
+    idle_id: c_uint = 0,
 
     // ---- opening and closing ------------------------------------------------------
 
@@ -202,7 +204,7 @@ pub const Editor = struct {
         fullscreenOnCaptured(self.window);
         self.window.present();
         // The toolbar needs the window's size, which it has once it is shown.
-        if (area != null) _ = glib.idleAdd(onShownIdle, self);
+        if (area != null) self.idle_id = glib.idleAdd(onShownIdle, self);
         return self;
     }
 
@@ -213,11 +215,15 @@ pub const Editor = struct {
 
     fn onShownIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Editor = @ptrCast(@alignCast(data.?));
-        if (self.closed) return 0;
+        if (self.closed) {
+            self.idle_id = 0;
+            return 0;
+        }
         // Still no size: look again shortly.
         if (self.area.as(gtk.Widget).getWidth() < 2) return 1;
         self.placeBar();
         self.area.as(gtk.Widget).queueDraw();
+        self.idle_id = 0;
         return 0;
     }
 
@@ -225,6 +231,9 @@ pub const Editor = struct {
     pub fn destroy(self: *Editor) void {
         if (self.closed) return;
         self.closed = true;
+        // Before `self` is freed: the callback reads it.
+        if (self.idle_id != 0) _ = glib.Source.remove(self.idle_id);
+        self.idle_id = 0;
         self.window.destroy();
         for (self.shapes.items) |*s| s.deinit(self.allocator);
         for (self.redo.items) |*s| s.deinit(self.allocator);
