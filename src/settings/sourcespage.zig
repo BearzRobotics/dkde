@@ -80,6 +80,8 @@ pub fn validRepository(line: []const u8) bool {
 
 pub fn validRemoteName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64) return false;
+    // Not "-": a name that starts with one would be taken for an option of flatpak.
+    if (!std.ascii.isAlphanumeric(name[0])) return false;
     for (name) |c| {
         if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or c == '.')) return false;
     }
@@ -143,7 +145,11 @@ test "what may be added" {
     try std.testing.expect(!validRepository("@tag"));
     try std.testing.expect(validRemoteName("flathub"));
     try std.testing.expect(validRemoteName("my-remote_2.beta"));
-    try std.testing.expect(!validRemoteName("--user"[0..0]));
+    try std.testing.expect(!validRemoteName(""));
+    try std.testing.expect(!validRemoteName("--user"));
+    try std.testing.expect(!validRemoteName("--no-gpg-verify"));
+    try std.testing.expect(!validRemoteName("-x"));
+    try std.testing.expect(!validRemoteName(".hidden"));
     try std.testing.expect(!validRemoteName("a b"));
     try std.testing.expect(validRemoteUrl("https://dl.flathub.org/repo/flathub.flatpakrepo"));
     try std.testing.expect(!validRemoteUrl("-oFoo"));
@@ -166,6 +172,10 @@ pub const SourcesPage = struct {
     window: *SettingsWindow,
     guard: *common.proc.Guard(SourcesPage),
     closed: bool = false,
+    /// A write of /etc/apk/repositories is waiting or running: no second one may be built from the same text.
+    apk_busy: bool = false,
+    /// The file could not be read (not merely missing): Add and Remove stay off so nothing is written over it.
+    apk_unreadable: bool = false,
     /// /etc/apk/repositories as read (owned), "" when there is none.
     apk_text: []u8 = &.{},
     apk_list: *gtk.ListBox,
@@ -310,7 +320,13 @@ pub const SourcesPage = struct {
             self.apk_status.setText(t("apk is not installed on this system."));
             return;
         }
-        const text = (common.fsio.readFile(gpa, apk_file, 1 << 20) catch null) orelse gpa.dupe(u8, "") catch return;
+        self.apk_unreadable = false;
+        const text = readRepositories() catch |e| {
+            self.apk_unreadable = true;
+            var eb: [300]u8 = undefined;
+            self.apk_status.setText(std.fmt.bufPrintSentinel(&eb, "{s} ({s})", .{ t("The repository list could not be read, so it is not changed here"), @errorName(e) }, 0) catch t("The repository list could not be read."));
+            return;
+        };
         self.apk_text = text;
         const lines = repositoryLines(gpa, text) catch return;
         defer gpa.free(lines);
@@ -321,6 +337,29 @@ pub const SourcesPage = struct {
             self.apk_list.append(none.as(gtk.Widget));
         }
         for (lines) |line| self.apk_list.append(self.rowFor(line, onApkRemove).as(gtk.Widget));
+    }
+
+    /// The file now (owned); "" when it does not exist. Any other failure is an error, never "empty".
+    fn readRepositories() ![]u8 {
+        if (try common.fsio.readFile(gpa, apk_file, 1 << 20)) |text| return text;
+        return try gpa.dupe(u8, "");
+    }
+
+    /// The text to build an edit from: read again now, so a change made since the page opened (by another tool, or
+    /// by the write before) is kept. Null (and a message) when an edit must not go ahead.
+    fn textForEdit(self: *SourcesPage) ?[]u8 {
+        if (self.apk_busy) {
+            self.apk_status.setText(t("Wait for the change in progress to finish."));
+            return null;
+        }
+        if (self.apk_unreadable) {
+            self.apk_status.setText(t("The repository list could not be read, so it is not changed here."));
+            return null;
+        }
+        return readRepositories() catch {
+            self.apk_status.setText(t("The repository list could not be read, so it is not changed here."));
+            return null;
+        };
     }
 
     fn rowFor(self: *SourcesPage, text: []const u8, comptime onRemove: fn (*gtk.Button, *RowCtx) callconv(.c) void) *gtk.Box {
@@ -362,20 +401,24 @@ pub const SourcesPage = struct {
             self.apk_status.setText(t("That is not a repository: use an http(s) address or a full path to a Packages.adb, optionally after @tag and a space."));
             return;
         }
-        const lines = repositoryLines(gpa, self.apk_text) catch return;
+        const current = self.textForEdit() orelse return;
+        defer gpa.free(current);
+        const lines = repositoryLines(gpa, current) catch return;
         defer gpa.free(lines);
         for (lines) |l| if (std.mem.eql(u8, l, line)) {
             self.apk_status.setText(t("That repository is already in the list."));
             return;
         };
-        const next = withLine(gpa, self.apk_text, line) catch return;
+        const next = withLine(gpa, current, line) catch return;
         defer gpa.free(next);
         self.writeApk(next, t("Add an apk repository."));
     }
 
     fn onApkRemove(_: *gtk.Button, ctx: *RowCtx) callconv(.c) void {
         const self = ctx.page;
-        const next = withoutLine(gpa, self.apk_text, ctx.text) catch return;
+        const current = self.textForEdit() orelse return;
+        defer gpa.free(current);
+        const next = withoutLine(gpa, current, ctx.text) catch return;
         defer gpa.free(next);
         self.writeApk(next, t("Remove an apk repository."));
     }
@@ -383,12 +426,14 @@ pub const SourcesPage = struct {
     /// Writes the whole file through a temporary one (a reader never sees half of it), then reads the index again.
     fn writeApk(self: *SourcesPage, text: []const u8, reason: [:0]const u8) void {
         self.apk_status.setText(t("Waiting for the administrator…"));
+        self.apk_busy = true;
         const script = "cat > " ++ apk_file ++ ".dkde && chmod 644 " ++ apk_file ++ ".dkde && mv " ++ apk_file ++ ".dkde " ++ apk_file ++ " && apk update";
         common.elevate.run(self.window.window.as(gtk.Window), reason, &.{ "sh", "-c", script }, text, SourcesPage, onApkDone, self);
     }
 
     fn onApkDone(self: *SourcesPage, outcome: common.elevate.Outcome, message: []const u8) void {
         if (self.closed) return;
+        self.apk_busy = false;
         var buf: [400]u8 = undefined;
         switch (outcome) {
             .ok => {
