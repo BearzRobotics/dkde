@@ -600,9 +600,38 @@ const Parser = struct {
             }
             return self.node(.{ .call = .{ .name = ident, .args = try args.toOwnedSlice(self.a), .pos = start } });
         }
+        // sin pi, sqrt 4, ln e^2: a function name and then its argument, with no brackets.
+        if (bareFunction(ident) and self.pos < self.text.len and self.text[self.pos] == ' ') {
+            const mark = self.pos;
+            self.skipSpace();
+            const r = self.rest();
+            const operand = r.len > 0 and (std.ascii.isDigit(r[0]) or r[0] == '.' or isNameStart(r) or std.mem.startsWith(u8, r, "√") or
+                (r[0] == '-' and r.len > 1 and (std.ascii.isDigit(r[1]) or isNameStart(r[1..]))));
+            // Not a word that ends the function's turn (sin to deg) or a binary word (sin mod 3).
+            var is_word = false;
+            inline for (.{ "mod", "and", "or", "xor", "of", "to", "in" }) |w| {
+                if (std.ascii.startsWithIgnoreCase(r, w) and (r.len == w.len or !isNameChar(r[w.len]))) is_word = true;
+            }
+            if (operand and !is_word) {
+                const args = try self.a.alloc(*Node, 1);
+                args[0] = try self.unary();
+                return self.node(.{ .call = .{ .name = ident, .args = args, .pos = start } });
+            }
+            self.pos = mark;
+        }
         return self.node(.{ .name = .{ .text = ident, .pos = start } });
     }
 };
+
+/// The one-argument functions that may be written without brackets (sin pi).
+fn bareFunction(ident: []const u8) bool {
+    inline for (.{
+        "sin",  "cos",  "tan",   "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "ln",
+        "log",  "log2", "log10", "exp",  "sqrt", "cbrt", "abs",  "sec",  "csc",  "cot",  "floor", "ceil",  "trunc",
+        "sign", "fact",
+    }) |w| if (std.mem.eql(u8, ident, w)) return true;
+    return false;
+}
 
 fn digitValue(c: u8) ?u8 {
     return switch (c) {

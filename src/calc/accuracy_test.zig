@@ -581,3 +581,18 @@ test "factor of a whole number gives its prime factors" {
     try runShows(&s, "1", "factor(1)");
     try runShows(&s, "(x − 1)(x + 1)", "factor(x^2-1)");
 }
+
+test "a function name with no brackets takes the next term" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "0.5", "sin 30");
+    try runShows(&s, "1", "ln e");
+    try runShows(&s, "2", "ln e^2");
+    try runShows(&s, "2", "sqrt 4");
+    try runShows(&s, "5", "sqrt 16 + 1");
+    try runShows(&s, "6", "sqrt 4 * 3");
+    try runShows(&s, "-0.5", "cos 120");
+    // Brackets still work, and a name that is not a function is still a variable.
+    try runShows(&s, "2", "sqrt(4)");
+    try runShows(&s, "6", "x = 3; 2 x");
+}
