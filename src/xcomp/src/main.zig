@@ -653,6 +653,13 @@ fn onDamage(ev: *const c.xcb_damage_notify_event_t) void {
 
 fn handle(ev: *c.xcb_generic_event_t) void {
     const kind = ev.response_type & 0x7f;
+    // Another compositing manager has taken over: end whether or not compositing is on right now, so this
+    // one never activates against it later.
+    if (kind == c.XCB_SELECTION_CLEAR) {
+        warn("another compositing manager took over; ending", .{});
+        if (active) deactivate();
+        std.process.exit(0);
+    }
     if (!active) {
         // Waiting: only requests, and the desktop being tracked for the cube's sake.
         if (kind == c.XCB_CLIENT_MESSAGE) {
@@ -669,12 +676,6 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         return;
     }
     switch (kind) {
-        // Another compositing manager has taken over.
-        c.XCB_SELECTION_CLEAR => {
-            warn("another compositing manager took over; ending", .{});
-            deactivate();
-            std.process.exit(0);
-        },
         c.XCB_CREATE_NOTIFY => {
             const e: *c.xcb_create_notify_event_t = @ptrCast(ev);
             if (e.parent == root) _ = addWin(e.window);
