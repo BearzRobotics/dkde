@@ -3576,6 +3576,19 @@ const Keyboard = struct {
         }
     }
 
+    /// The xkb key code for an evdev one; null for a code no keyboard has (a virtual keyboard sends any u32,
+    /// and the addition would overflow).
+    fn xkbKeycode(evdev: u32) ?u32 {
+        if (evdev > 0xFFFF) return null;
+        return evdev + 8;
+    }
+
+    test "xkbKeycode drops codes that would overflow" {
+        try std.testing.expectEqual(@as(?u32, 38), xkbKeycode(30));
+        try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFFF));
+        try std.testing.expectEqual(@as(?u32, null), xkbKeycode(0xFFFFFFF8));
+    }
+
     fn onKey(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         const self: *Keyboard = @fieldParentPtr("key", listener.?);
         const event: *c.wlr_keyboard_key_event = @ptrCast(@alignCast(data));
@@ -3583,7 +3596,7 @@ const Keyboard = struct {
 
         // Translate the evdev keycode to an xkb one and look up what the key is without Shift
         // (level 0), so "S-1" matches the 1 key whatever the layout makes of Shift.
-        const keycode: u32 = event.keycode + 8;
+        const keycode: u32 = xkbKeycode(event.keycode) orelse return;
         // Console switching comes before everything that can take or forward a key: the screen lock,
         // painting, Scale and Expo, and the user's shortcuts.
         if (self.switchConsole(event, keycode)) return;
