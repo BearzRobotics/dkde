@@ -156,12 +156,18 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
 
 pub const CheckError = error{ BadAddress, BadPrefix, BadGateway, BadDns, AddressNeeded };
 
+fn allDigits(s: []const u8) bool {
+    if (s.len == 0) return false;
+    for (s) |c| if (!std.ascii.isDigit(c)) return false;
+    return true;
+}
+
 fn validV4(s: []const u8) bool {
     var parts: usize = 0;
     var it = std.mem.splitScalar(u8, s, '.');
     while (it.next()) |p| {
         parts += 1;
-        if (p.len == 0 or p.len > 3) return false;
+        if (p.len == 0 or p.len > 3 or !allDigits(p)) return false;
         const n = std.fmt.parseInt(u16, p, 10) catch return false;
         if (n > 255) return false;
     }
@@ -171,7 +177,8 @@ fn validV4(s: []const u8) bool {
 fn validV6(s: []const u8) bool {
     if (s.len < 2 or s.len > 45) return false;
     for (s) |c| if (!std.ascii.isHex(c) and c != ':' and c != '.') return false;
-    return std.mem.indexOfScalar(u8, s, ':') != null;
+    _ = std.Io.net.Ip6Address.parse(s, 0) catch return false;
+    return true;
 }
 
 fn validIp(s: []const u8, v6: bool) bool {
@@ -183,6 +190,7 @@ fn validIp(s: []const u8, v6: bool) bool {
 pub fn checkAddress(s: []const u8, v6: bool) CheckError!void {
     const slash = std.mem.indexOfScalar(u8, s, '/') orelse return error.BadPrefix;
     if (!validIp(s[0..slash], v6)) return error.BadAddress;
+    if (!allDigits(s[slash + 1 ..])) return error.BadPrefix;
     const prefix = std.fmt.parseInt(u8, s[slash + 1 ..], 10) catch return error.BadPrefix;
     if (prefix == 0 or prefix > (if (v6) @as(u8, 128) else 32)) return error.BadPrefix;
 }
@@ -441,4 +449,16 @@ test "dhcpcd block round trip and iface names" {
     try testing.expect(!validIface("a b"));
     try testing.expect(!validIface("../x"));
     try testing.expect(!validIface(""));
+}
+
+test "signs and half addresses are refused" {
+    try std.testing.expectError(error.BadAddress, checkAddress("+1.2.3.4/24", false));
+    try std.testing.expectError(error.BadPrefix, checkAddress("1.2.3.4/+24", false));
+    try std.testing.expectError(error.BadGateway, checkGateway("+1.2.3.4", false));
+    try std.testing.expectError(error.BadDns, checkDns("-0.0.0.1", false));
+    try std.testing.expectError(error.BadDns, checkDns("1:2", true));
+    try checkAddress("192.168.1.5/24", false);
+    try checkAddress("fe80::1/64", true);
+    try checkDns("2001:4860:4860::8888", true);
+    try checkGateway("10.0.0.1", false);
 }

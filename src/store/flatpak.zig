@@ -66,10 +66,10 @@ fn steps(a: std.mem.Allocator, repositories: []const []const u8) std.mem.Allocat
     const remote = remoteOf(repositories);
     rememberRemote(remote);
     var out: std.ArrayList(backend.Step) = .empty;
-    const listing = try a.dupe([]const u8, &.{ "flatpak", "remote-ls", "--app", "--columns=application,name,description,version,installed-size", remote });
+    const listing = try a.dupe([]const u8, &.{ "env", "LC_ALL=C", "flatpak", "remote-ls", "--app", "--columns=application,name,description,version,installed-size", remote });
     try out.append(a, .{ .argv = listing, .parse = parseAvailable });
-    try out.append(a, .{ .argv = &.{ "flatpak", "list", "--app", "--columns=application,name,version" }, .parse = parseInstalled });
-    const updates = try a.dupe([]const u8, &.{ "flatpak", "remote-ls", "--updates", "--app", "--columns=application", remote });
+    try out.append(a, .{ .argv = &.{ "env", "LC_ALL=C", "flatpak", "list", "--app", "--columns=application,name,version" }, .parse = parseInstalled });
+    const updates = try a.dupe([]const u8, &.{ "env", "LC_ALL=C", "flatpak", "remote-ls", "--updates", "--app", "--columns=application", remote });
     try out.append(a, .{ .argv = updates, .parse = parseUpdates, .optional = true });
     return out.toOwnedSlice(a);
 }
@@ -179,4 +179,9 @@ test "commands" {
     try std.testing.expectEqualStrings("flathub", add.argv[3]);
     const s = try steps(a, &.{"other"});
     try std.testing.expectEqualStrings("other", s[0].argv[s[0].argv.len - 1]);
+    // The reads run in the C locale: sizes ("12.3 MB") are parsed by their English units and decimal point.
+    for (s) |step| {
+        try std.testing.expectEqualStrings("env", step.argv[0]);
+        try std.testing.expectEqualStrings("LC_ALL=C", step.argv[1]);
+    }
 }
