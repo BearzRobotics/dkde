@@ -1720,9 +1720,8 @@ pub const Editor = struct {
                     if (std.fs.path.dirname(p)) |dir| common.fsio.makePath(dir) catch {};
                     const text = d.text(gpa) catch continue;
                     defer gpa.free(text);
-                    common.fsio.writeFileAtomic(p, text) catch {};
-                    // Drafts are private, like the files they come from may be.
-                    std.Io.Dir.cwd().setFilePermissions(common.fsio.io(), p, .fromMode(0o600), .{}) catch {};
+                    // Drafts are private, like the files they come from may be: made so from the start.
+                    common.fsio.writePrivateFile(p, text) catch {};
                 };
             } else if (d.draft != null) self.dropDraft(d);
             const keep_file = self.restore_session or (!last and d.draft != null);
