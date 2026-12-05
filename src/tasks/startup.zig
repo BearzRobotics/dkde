@@ -300,8 +300,7 @@ pub const Page = struct {
 
     fn key(owner: *anyopaque, row: usize) u64 {
         const self: *Page = @ptrCast(@alignCast(owner));
-        const e = &self.entries.items[row];
-        return simplelist.hashKey(autostart.Entry.get(&e.entry.id)) +% @intFromEnum(e.source) +% @as(u64, @intFromBool(e.entry.enabled)) * 7;
+        return entryKey(&self.entries.items[row]);
     }
 
     fn icon(owner: *anyopaque, row: usize) [:0]const u8 {
@@ -580,6 +579,24 @@ pub const Page = struct {
         st.page.gpa.destroy(st);
     }
 };
+
+/// What names a row across a reload. Not whether it is enabled: Disable and
+/// Enable change that, and the selection follows the row by this key.
+fn entryKey(e: *const Entry) u64 {
+    return simplelist.hashKey(autostart.Entry.get(&e.entry.id)) +% @intFromEnum(e.source);
+}
+
+test "a row keeps its key when it is disabled or enabled" {
+    var e: Entry = .{ .source = .user };
+    autostart.Entry.set(&e.entry.id, "foo.desktop");
+    e.entry.enabled = true;
+    const before = entryKey(&e);
+    e.entry.enabled = false;
+    try std.testing.expectEqual(before, entryKey(&e));
+    var other: Entry = .{ .source = .user };
+    autostart.Entry.set(&other.entry.id, "bar.desktop");
+    try std.testing.expect(entryKey(&other) != before);
+}
 
 test "autostart script lines" {
     var out: [8][]const u8 = undefined;
