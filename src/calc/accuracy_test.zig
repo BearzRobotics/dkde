@@ -442,3 +442,17 @@ test "calculus in degrees says it is in radians" {
     try std.testing.expect(eval.mentionsAngles("taylor(atan(x), x)"));
     try std.testing.expect(!eval.mentionsAngles("sinh(x) + cosh(x) + tanh(x)"));
 }
+
+test "comparisons of non-exact numbers keep their full precision" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "true", "pi*1e13 < pi*1e13+1");
+    try runShows(&s, "true", "pi*1e13 > pi*1e13-1");
+    try runShows(&s, "false", "pi*1e13 = pi*1e13+1");
+    try runShows(&s, "true", "sqrt(2)*1e14 < sqrt(2)*1e14+1");
+    try runShows(&s, "true", "exp(1000) > 1");
+    try runShows(&s, "true", "10^50000 > 0");
+    try runShows(&s, "false", "10^50000 < 1");
+    try runShows(&s, "true", "sqrt(2)^2 = 2");
+    try runShows(&s, "true", "sin(1)^2 + cos(1)^2 = 1");
+}

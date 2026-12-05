@@ -974,10 +974,13 @@ fn comparison(name: []const u8) ?void {
 
 fn compareNumbers(a: std.mem.Allocator, x: Number, y: Number) Error!std.math.Order {
     if (x.isExact() and y.isExact()) return num.order(a, x, y);
+    // Held to about 77 digits: compared at that precision, whatever the size.
+    if (x != .approx and y != .approx) return bigreal.orderRounded(a, try num.toReal(a, x), try num.toReal(a, y));
     const xf = x.toFloat();
     const yf = y.toFloat();
-    if (@abs(xf - yf) <= 1e-12 * @max(1, @abs(xf))) return .eq;
-    return if (xf < yf) .lt else .gt;
+    // A float carries about 15 digits; an infinite one is just compared.
+    if (std.math.isFinite(xf) and std.math.isFinite(yf) and @abs(xf - yf) <= 1e-12 * @max(1, @abs(xf))) return .eq;
+    return std.math.order(xf, yf);
 }
 
 /// A comparison, or and/or/xor/not of them: its answer is true or false.
@@ -2327,8 +2330,7 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
     if (names.items.len == 0) {
         const x = try ev.eval(l, null);
         const y = try ev.eval(r, null);
-        if (x.isExact() and y.isExact()) return .{ .truth = (try num.order(a, x, y)) == .eq };
-        return .{ .truth = @abs(x.toFloat() - y.toFloat()) <= 1e-12 * @max(1, @abs(x.toFloat())) };
+        return .{ .truth = (try compareNumbers(a, x, y)) == .eq };
     }
     if (names.items.len > 1) {
         if (ev.mode.programmer) {

@@ -157,6 +157,17 @@ pub fn order(a: Allocator, x: Real, y: Real) Error!std.math.Order {
     return if (d.isNegative()) .lt else .gt;
 }
 
+/// Like `order`, but values that agree to within the kept precision (about
+/// 2^-200 of the larger of 1 and the two sizes) count as equal, so the noise
+/// of a long calculation does not decide a comparison, and nothing larger is lost.
+pub fn orderRounded(a: Allocator, x: Real, y: Real) Error!std.math.Order {
+    const d = try sub(a, x, y);
+    if (d.isZero()) return .eq;
+    const size: i64 = @max(1, topBit(x), topBit(y));
+    if (topBit(d) < size - 200) return .eq;
+    return if (d.isNegative()) .lt else .gt;
+}
+
 /// Multiplies by 2^k.
 pub fn scale2(x: Real, k: i64) Real {
     if (x.isZero()) return x;
