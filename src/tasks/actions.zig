@@ -25,6 +25,7 @@ const t = common.tr;
 const linux = std.os.linux;
 
 extern fn setpriority(which: c_int, who: c_uint, prio: c_int) c_int;
+extern fn getpriority(which: c_int, who: c_uint) c_int;
 
 pub const SIGTERM = 15;
 pub const SIGKILL = 9;
@@ -152,12 +153,26 @@ test "a priority reaches every thread of a process" {
     const threads = try threadsOf(gpa, @intCast(linux.getpid()));
     defer gpa.free(threads);
     try std.testing.expect(std.mem.indexOfScalar(u32, threads, tid.load(.acquire)) != null);
+    const extra = tid.load(.acquire);
+    const main_tid: u32 = @intCast(linux.gettid());
+    // The CPU priority, the case users use: lowering it needs no privilege.
+    // Every thread must read back the new value, the extra one included.
+    const nice_before = getpriority(0, main_tid);
+    const lowered: c_int = @min(19, nice_before + 1);
+    try std.testing.expect(onEvery(threads, Nice{ .value = lowered }, Nice.apply));
+    try std.testing.expectEqual(lowered, getpriority(0, extra));
+    try std.testing.expectEqual(lowered, getpriority(0, main_tid));
+    // The processors: the set the process already has, applied to every thread.
+    var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
+    try std.testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.sched_getaffinity(0, @sizeOf(linux.cpu_set_t), &set)));
+    try std.testing.expect(onEvery(threads, @as(*const linux.cpu_set_t, &set), affinityApply));
     // Disk priority may be lowered and raised again by anyone, so the test
-    // process is left as it was.
+    // process is left as it was. A sandbox that refuses ioprio_set skips this.
     const idle = ioprio(.best_effort, 7);
-    try std.testing.expect(onEvery(threads, idle, ioApply));
-    try std.testing.expectEqual(@as(?usize, idle), ioprioGet(tid.load(.acquire)));
-    _ = onEvery(threads, ioprio(.none, 0), ioApply);
+    if (onEvery(threads, idle, ioApply)) {
+        try std.testing.expectEqual(@as(?usize, idle), ioprioGet(extra));
+        _ = onEvery(threads, ioprio(.none, 0), ioApply);
+    }
 }
 
 
