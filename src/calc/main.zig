@@ -4582,6 +4582,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("statemerge.zig");
     _ = @import("evaljob.zig");
+    _ = @import("calccli.zig");
     _ = @import("typeset.zig");
     _ = @import("geom.zig");
     _ = @import("figure.zig");

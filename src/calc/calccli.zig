@@ -23,6 +23,10 @@ const figure = @import("figure.zig");
 const lessonfile = @import("lessonfile.zig");
 const scene_mod = @import("scene.zig");
 const learn = @import("learn.zig");
+const convert = @import("convert.zig");
+const units = @import("units.zig");
+const quantity = @import("quantity.zig");
+const glib = @import("glib2");
 
 extern fn cairo_svg_surface_create(filename: [*:0]const u8, width: f64, height: f64) ?*cairo.Surface;
 
@@ -87,6 +91,41 @@ fn show(a: std.mem.Allocator, o: eval.Outcome, decimals: u8) ![]const u8 {
     };
 }
 
+fn todayDays() i64 {
+    const now = glib.DateTime.newNowLocal() orelse return 0;
+    defer now.unref();
+    return quantity.civilToDays(now.getYear(), @intCast(now.getMonth()), @intCast(now.getDayOfMonth()));
+}
+
+/// One entry of `eval`, as the window reads it: "255 to hex" and "5 km in mi" are
+/// conversions of the number before them, and the answer is `ans` for the next entry.
+fn evalOne(a: std.mem.Allocator, session: *eval.Session, mode: eval.Mode, decimals: u8, arg: []const u8, more: *bool) anyerror![]const u8 {
+    var p: eval.Problem = .{};
+    var conv: ?convert.Request = null;
+    var shortcut: ?units.Request = null;
+    var expr = arg;
+    if (!mode.programmer) {
+        if (convert.request(arg)) |req| {
+            conv = req;
+            expr = req.expr;
+        } else if (units.shortcut(arg)) |req| {
+            shortcut = req;
+            expr = req.amount;
+        }
+    }
+    const o = try eval.run(a, session, expr, mode, &p);
+    if (o == .solved) more.* = o.solved.more;
+    const v = eval.plainValue(o);
+    if (v) |value| session.setAns(value) catch {};
+    if (conv) |req| return (try convert.apply(a, v orelse return error.Syntax, req.kind, .{ .decimals = decimals })).text;
+    if (shortcut) |req| {
+        const r = units.convert(req.from.category, req.from.unit, req.to.unit, (v orelse return error.Syntax).toFloat());
+        const t = try num.format(a, .{ .approx = r }, .{ .decimals = decimals });
+        return std.fmt.allocPrint(a, "{s} {s}", .{ t, units.shortName(req.to) });
+    }
+    return show(a, o, decimals);
+}
+
 fn cmdEval(args: []const []const u8) u8 {
     var arena: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
     defer arena.deinit();
@@ -97,6 +136,8 @@ fn cmdEval(args: []const []const u8) u8 {
     var session: eval.Session = .{ .gpa = std.heap.c_allocator };
     defer session.deinit();
     var status: u8 = 0;
+    // `today` is the day on this machine, as in the window.
+    quantity.today_fn = &todayDays;
     var i: usize = 0;
     var any = false;
     while (i < args.len) : (i += 1) {
@@ -122,16 +163,11 @@ fn cmdEval(args: []const []const u8) u8 {
             decimals = std.fmt.parseInt(u8, args[i], 10) catch 10;
         } else {
             any = true;
-            var p: eval.Problem = .{};
-            if (eval.run(a, &session, arg, mode, &p)) |o| {
-                const text = show(a, o, decimals) catch |e| {
-                    err("{s}: {s}\n", .{ arg, @errorName(e) });
-                    status = 1;
-                    continue;
-                };
+            var more = false;
+            if (evalOne(a, &session, mode, decimals, arg, &more)) |text| {
                 if (verbose) out("{s}\t= {s}\n", .{ arg, text }) else out("{s}\n", .{text});
                 // On stderr, so that what is printed stays only the answer.
-                if (o == .solved and o.solved.more) err("{s}: these are the solutions nearest 0; there are more\n", .{arg});
+                if (more) err("{s}: these are the solutions nearest 0; there are more\n", .{arg});
             } else |e| {
                 err("{s}: {s}\n", .{ arg, @errorName(e) });
                 status = 1;
@@ -366,4 +402,18 @@ fn cmdCheck(args: []const []const u8) u8 {
     }
     out("{d} lessons, {d} problems\n", .{ loaded.lessons.len, problems });
     return if (problems == 0) 0 else 1;
+}
+
+test "eval has ans and conversions as the window does" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var more = false;
+    try std.testing.expectEqualStrings("4", try evalOne(a, &session, .{}, 10, "2+2", &more));
+    try std.testing.expectEqualStrings("8", try evalOne(a, &session, .{}, 10, "ans*2", &more));
+    try std.testing.expectEqualStrings("0xFF", try evalOne(a, &session, .{}, 10, "255 to hex", &more));
+    try std.testing.expectEqualStrings("333/1000", try evalOne(a, &session, .{}, 10, "0.333 to fraction", &more));
+    try std.testing.expectEqualStrings("2³ × 3² × 5", try evalOne(a, &session, .{}, 10, "360 to factors", &more));
 }
