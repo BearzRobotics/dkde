@@ -26,6 +26,7 @@ const urls = @import("urls.zig");
 const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
 const images = @import("images.zig");
+const imgproto = @import("imgproto.zig");
 const Pty = @import("pty.zig").Pty;
 
 const log = std.log.scoped(.term);
@@ -315,6 +316,8 @@ pub const TerminalView = struct {
     tiny_io: vt.TinyIo = .init,
     term: vt.Terminal,
     stream: vt.TerminalStream,
+    /// In front of `stream`: lifts sixel and iTerm2 pictures out of the output.
+    pictures: imgproto.Filter,
     render: vt.RenderState = .empty,
     /// Synchronized output (mode 2026): hold off drawing while true.
     hold: bool = false,
@@ -414,6 +417,7 @@ pub const TerminalView = struct {
             .pty = undefined,
             .term = undefined,
             .stream = undefined,
+            .pictures = undefined,
             .fonts = undefined,
             .layout = undefined,
         };
@@ -436,9 +440,18 @@ pub const TerminalView = struct {
         errdefer self.term.deinit(allocator);
         self.stream = self.term.vtStream();
         self.stream.handler.effects = effects;
+        self.pictures = .{ .gpa = allocator, .sink_ctx = self, .sink = feedStream, .decode = images.decodeInline };
+        self.pictures.metrics = self.pictureMetrics();
 
         self.setupFonts();
         self.measureCells();
+        // Until the first resize the terminal has no pixel size, and a picture
+        // from a program that starts printing at once would be sized wrongly.
+        self.stream.handler.resize(.{
+            .cols = self.cols,
+            .rows = self.rows,
+            .cell_size_px = .{ .width = @intFromFloat(self.cell_w), .height = @intFromFloat(self.cell_h) },
+        }) catch |err| log.warn("initial size not set: {s}", .{@errorName(err)});
 
         const area_widget = self.area.as(gtk.Widget);
         area_widget.setFocusable(1);
@@ -551,6 +564,7 @@ pub const TerminalView = struct {
         self.searchClose();
         self.finder.deinit(self.allocator);
         self.image_cache.deinit(self.allocator);
+        self.pictures.deinit();
         if (self.search_needle) |n| self.allocator.free(n);
         if (self.hover_link) |l| self.allocator.free(l);
         if (self.menu_link) |l| self.allocator.free(l);
@@ -771,7 +785,17 @@ pub const TerminalView = struct {
     }
 
     fn onDeviceAttributes(_: *vt.TerminalStream.Handler) vt.device_attributes.Attributes {
-        return .{};
+        // Sixel is among them: imgproto.zig draws it.
+        return .{ .primary = .{ .features = &.{ .ansi_color, .sixel } } };
+    }
+
+    fn feedStream(ctx: *anyopaque, bytes: []const u8) void {
+        const self: *TerminalView = @ptrCast(@alignCast(ctx));
+        self.stream.nextSlice(bytes);
+    }
+
+    fn pictureMetrics(self: *const TerminalView) imgproto.Metrics {
+        return .{ .cols = self.cols, .rows = self.rows, .cell_w = self.cell_w, .cell_h = self.cell_h };
     }
 
     fn onSizeReport(handler: *vt.TerminalStream.Handler) ?vt.size_report.Size {
@@ -885,7 +909,8 @@ pub const TerminalView = struct {
         while (rounds < 16) : (rounds += 1) {
             switch (self.pty.readSome(&buf)) {
                 .data => |n| {
-                    self.stream.nextSlice(buf[0..n]);
+                    self.pictures.metrics = self.pictureMetrics();
+                    self.pictures.feed(buf[0..n]);
                     if (rounds == 0) self.noteActivity();
                     if (self.search_needle != null) self.markSearchStale();
                 },

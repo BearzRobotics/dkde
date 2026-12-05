@@ -3,7 +3,8 @@
 //! icat`, chafa, timg, yazi, ranger and others use to show images. The
 //! protocol itself (receiving, storing and placing images) is libghostty-vt's;
 //! this draws the placements it reports, and gives it a PNG decoder (GDK's),
-//! since programs mostly send PNG.
+//! since programs mostly send PNG. Sixel and iTerm2 pictures are decoded in
+//! imgproto.zig and arrive here as Kitty ones.
 
 const std = @import("std");
 const cairo = @import("cairo1");
@@ -11,6 +12,7 @@ const gdkpixbuf = @import("gdkpixbuf2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const vt = @import("ghostty-vt");
+const imgproto = @import("imgproto.zig");
 
 /// Lets libghostty-vt accept PNG images (it has no decoder of its own here).
 pub fn installPngDecoder() void {
@@ -67,13 +69,20 @@ fn decodePng(gpa: std.mem.Allocator, data: []const u8) vt.sys.DecodeError!vt.sys
         return error.InvalidData;
     }
     const pix = loader.getPixbuf() orelse return error.InvalidData;
+    const rgba = pixbufRgba(gpa, pix) orelse return error.InvalidData;
+    return .{ .width = rgba.width, .height = rgba.height, .data = rgba.rgba };
+}
+
+/// The pixbuf's pixels as straight RGBA, allocated with `gpa`.
+fn pixbufRgba(gpa: std.mem.Allocator, pix: *gdkpixbuf.Pixbuf) ?imgproto.Picture {
     const w: u32 = @intCast(@max(0, pix.getWidth()));
     const h: u32 = @intCast(@max(0, pix.getHeight()));
-    if (w == 0 or h == 0 or @as(u64, w) * h > most_pixels) return error.InvalidData;
+    if (w == 0 or h == 0 or @as(u64, w) * h > most_pixels) return null;
     const stride: usize = @intCast(pix.getRowstride());
     const channels: usize = @intCast(pix.getNChannels());
+    if (channels < 3) return null;
     const src: [*]const u8 = @ptrCast(pix.readPixels());
-    const out = try gpa.alloc(u8, @as(usize, w) * h * 4);
+    const out = gpa.alloc(u8, @as(usize, w) * h * 4) catch return null;
     for (0..h) |y| {
         for (0..w) |x| {
             const s = src[y * stride + x * channels ..];
@@ -84,7 +93,45 @@ fn decodePng(gpa: std.mem.Allocator, data: []const u8) vt.sys.DecodeError!vt.sys
             d[3] = if (channels == 4) s[3] else 255;
         }
     }
-    return .{ .width = w, .height = h, .data = out };
+    return .{ .width = w, .height = h, .rgba = out };
+}
+
+/// Set by the loader's size-prepared signal when the picture's own header
+/// claims too much; the loader is then told to make it 1x1.
+fn onSizePrepared(loader: *gdkpixbuf.PixbufLoader, w: c_int, h: c_int, refused: *bool) callconv(.c) void {
+    if (w <= 0 or h <= 0 or w > imgproto.longest_side * 2 or h > imgproto.longest_side * 2 or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > most_pixels) {
+        refused.* = true;
+        loader.setSize(1, 1);
+    }
+}
+
+/// Decodes a picture of any format GDK knows (an iTerm2 inline image) and
+/// scales it as the sequence asked.
+pub fn decodeInline(gpa: std.mem.Allocator, data: []const u8, args: imgproto.ItermArgs, m: imgproto.Metrics) ?imgproto.Picture {
+    const loader = gdkpixbuf.PixbufLoader.new();
+    defer loader.as(gobject.Object).unref();
+    var refused = false;
+    _ = gdkpixbuf.PixbufLoader.signals.size_prepared.connect(loader, *bool, &onSizePrepared, &refused, .{});
+    var err: ?*glib.Error = null;
+    if (loader.write(@constCast(data.ptr), data.len, &err) == 0) {
+        if (err) |e| e.free();
+        _ = loader.close(null);
+        return null;
+    }
+    if (loader.close(&err) == 0) {
+        if (err) |e| e.free();
+        return null;
+    }
+    if (refused) return null;
+    var pix = loader.getPixbuf() orelse return null;
+    const want = imgproto.targetSize(args.width, args.height, args.keep_aspect, @intCast(@max(1, pix.getWidth())), @intCast(@max(1, pix.getHeight())), m);
+    var scaled: ?*gdkpixbuf.Pixbuf = null;
+    defer if (scaled) |sc| sc.as(gobject.Object).unref();
+    if (want[0] != pix.getWidth() or want[1] != pix.getHeight()) {
+        scaled = pix.scaleSimple(@intCast(want[0]), @intCast(want[1]), .bilinear);
+        if (scaled) |sc| pix = sc else return null;
+    }
+    return pixbufRgba(gpa, pix);
 }
 
 /// One image ready to draw, kept until its pixels change.

@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Terminal: sixel and iTerm2 pictures.** dkde-term now shows sixel graphics (`img2sixel`, `chafa -f sixels`, `lsix`, mpv's sixel output) and iTerm2 inline images (`imgcat`, OSC 1337 `File=`; PNG, JPEG, GIF and anything else GDK reads; `width`/`height` in cells, `px`, `%` or `auto`, `preserveAspectRatio`; `inline=0` downloads are ignored, never written). libghostty-vt only knows the Kitty protocol, so `src/term/imgproto.zig` decodes them in front of the parser and hands it a Kitty picture: placement, scrolling and deletion are the Kitty code's. Primary device attributes now report sixel. Pictures are bounded (10000 px a side, 16 million pixels, 32 MB of sixel data). **Fixed with it:** a picture a program printed before the window's first resize was sized for a terminal of unknown cell size, so the cursor moved too few rows and later text was drawn over it (Kitty pictures too).
+
 ## 0.3.9-rc3 (2026-12-05)
 
 **Release candidate 3.** Since rc2: the second audit round (110 findings fixed), Software with Flatpak and apk, and the screenshot fixes below. Needs real-hardware testing like rc2.
