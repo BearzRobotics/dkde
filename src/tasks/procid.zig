@@ -62,7 +62,7 @@ pub fn signal(id: Id, sig: u32) Sent {
 /// command (which ends with the number) runs only if that process still has
 /// it, checked after the password has been typed.
 pub const root_script =
-    \\now=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null)
+    \\now=$(tr '\n' ' ' < "/proc/$1/stat" 2>/dev/null | awk '{ sub(/^.*\) /, ""); print $20 }')
     \\if [ "$now" != "$2" ]; then
     \\    echo "That process has ended; nothing was done." >&2
     \\    exit 3
@@ -150,6 +150,32 @@ test "the root script runs its command only for the same process" {
         try testing.expectEqual(c.ends, result.term.exited);
         try testing.expectEqualStrings(c.prints, result.stdout);
     }
+}
+
+test "the root script finds a process whose name holds a newline" {
+    const gpa = testing.allocator;
+    var child = try std.process.spawn(testing.io, .{ .argv = &.{ "/bin/sh", "-c", "printf 'a\\nb) c' > /proc/$$/comm; sleep 30" } });
+    defer child.kill(testing.io);
+    const pid_n: u32 = @intCast(child.id.?);
+    var path: [48]u8 = undefined;
+    const stat_path = try std.fmt.bufPrint(&path, "/proc/{d}/stat", .{pid_n});
+    var tries: u16 = 0;
+    while (tries < 200) : (tries += 1) {
+        var buf: [1024]u8 = undefined;
+        const text = std.Io.Dir.cwd().readFile(fsio.io(), stat_path, &buf) catch "";
+        if (std.mem.indexOf(u8, text, "a\nb) c") != null) break;
+        try testing.io.sleep(.fromMilliseconds(20), .awake);
+    }
+    const id = current(pid_n).?;
+    var pid_buf: [16]u8 = undefined;
+    var start_buf: [24]u8 = undefined;
+    const pid = try std.fmt.bufPrint(&pid_buf, "{d}", .{id.pid});
+    const start = try std.fmt.bufPrint(&start_buf, "{d}", .{id.start});
+    const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, start, "echo", "ran" } });
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    try testing.expectEqual(@as(u8, 0), result.term.exited);
+    try testing.expectEqualStrings("ran\n", result.stdout);
 }
 
 test "the tree is read as it is now, children first" {
