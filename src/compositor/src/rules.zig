@@ -38,13 +38,14 @@ pub fn glob(pattern: []const u8, text: []const u8) bool {
     var star: ?usize = null;
     var mark: usize = 0;
     while (t < text.len) {
-        if (p < pattern.len and (pattern[p] == '?' or std.ascii.toLower(pattern[p]) == std.ascii.toLower(text[t]))) {
-            p += 1;
-            t += 1;
-        } else if (p < pattern.len and pattern[p] == '*') {
+        // The wildcard is tested first, so a `*` in the text never eats the pattern's own `*`.
+        if (p < pattern.len and pattern[p] == '*') {
             star = p;
             p += 1;
             mark = t;
+        } else if (p < pattern.len and (pattern[p] == '?' or std.ascii.toLower(pattern[p]) == std.ascii.toLower(text[t]))) {
+            p += 1;
+            t += 1;
         } else if (star) |s| {
             p = s + 1;
             mark += 1;
@@ -182,6 +183,11 @@ test "globs" {
     try std.testing.expect(!glob("a?c", "ac"));
     try std.testing.expect(!glob("dkde-*", "other"));
     try std.testing.expect(glob("*", ""));
+    // A `*` or `?` in the window's own text is ordinary text, not a wildcard consumed by the pattern's.
+    try std.testing.expect(glob("*scratch*", "*scratch* - Emacs"));
+    try std.testing.expect(glob("*b", "*ab"));
+    try std.testing.expect(glob("*b", "ab"));
+    try std.testing.expect(!glob("*b", "*ac"));
 }
 
 test "rules resolve in order" {
