@@ -90,6 +90,34 @@ fn waitForRelease(release: *std.atomic.Value(bool), tid: *std.atomic.Value(u32))
     while (!release.load(.acquire)) std.Thread.yield() catch {};
 }
 
+/// The processors ticked in `active` as a CPU set and as the "0,2,3" list that
+/// `taskset -c` takes. False when none is ticked.
+fn affinitySet(gpa: std.mem.Allocator, active: []const bool, set: *linux.cpu_set_t, list: *std.ArrayList(u8)) bool {
+    var any = false;
+    for (active, 0..) |on, i| if (on) {
+        if (i >= @bitSizeOf(linux.cpu_set_t)) break;
+        set[i / @bitSizeOf(usize)] |= @as(usize, 1) << @intCast(i % @bitSizeOf(usize));
+        any = true;
+        if (list.items.len > 0) list.append(gpa, ',') catch {};
+        list.print(gpa, "{d}", .{i}) catch {};
+    };
+    return any;
+}
+
+test "the ticked processors become a set and a taskset list" {
+    const gpa = std.testing.allocator;
+    var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(gpa);
+    try std.testing.expect(affinitySet(gpa, &.{ true, false, true, true }, &set, &list));
+    try std.testing.expectEqualStrings("0,2,3", list.items);
+    try std.testing.expectEqual(@as(usize, 0b1101), set[0]);
+    var none: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
+    var l2: std.ArrayList(u8) = .empty;
+    defer l2.deinit(gpa);
+    try std.testing.expect(!affinitySet(gpa, &.{ false, false }, &none, &l2));
+}
+
 test "a priority reaches every thread of a process" {
     const gpa = std.testing.allocator;
     var release: std.atomic.Value(bool) = .init(false);
@@ -375,16 +403,17 @@ pub const Actions = struct {
     }
 
     fn onAffinityOk(_: *gtk.Button, st: *Affinity) callconv(.c) void {
+        // Everything the rest of this function needs is copied out of `st`
+        // first: destroying the window below frees `st`, so nothing (not even
+        // a defer) may read it afterwards.
+        const gpa = st.actions.gpa;
         var set: linux.cpu_set_t = std.mem.zeroes(linux.cpu_set_t);
-        var any = false;
         var list: std.ArrayList(u8) = .empty;
-        defer list.deinit(st.actions.gpa);
-        for (st.checks.items, 0..) |c, i| if (c.getActive() != 0) {
-            set[i / @bitSizeOf(usize)] |= @as(usize, 1) << @intCast(i % @bitSizeOf(usize));
-            any = true;
-            if (list.items.len > 0) list.append(st.actions.gpa, ',') catch {};
-            list.print(st.actions.gpa, "{d}", .{i}) catch {};
-        };
+        defer list.deinit(gpa);
+        const buf = gpa.alloc(bool, st.checks.items.len) catch return;
+        defer gpa.free(buf);
+        for (st.checks.items, buf) |c, *b| b.* = c.getActive() != 0;
+        const any = affinitySet(gpa, buf, &set, &list);
         if (!any) return common.dialogs.showError(st.window, t("Choose at least one processor"), null);
         const actions = st.actions;
         const id = st.id;
