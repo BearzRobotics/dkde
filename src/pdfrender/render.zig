@@ -1309,6 +1309,7 @@ test {
     _ = @import("diag.zig");
     _ = @import("cff.zig");
     _ = @import("type1.zig");
+    _ = @import("isolate.zig");
 }
 
 test "a device or a folder is not read as a file" {

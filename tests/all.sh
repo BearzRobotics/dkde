@@ -55,7 +55,8 @@ case $? in
 esac
 
 # The PDF viewer's page helper shuts itself in: with Landlock, a file outside
-# the fonts cannot be opened afterwards. 77 says this kernel has none.
+# the fonts cannot be opened afterwards, and (seccomp, any kernel) no socket of
+# any kind can be made. 77 says this kernel has no Landlock.
 echo "== pdf page helper sandbox"
 sandbox_home=$(mktemp -d)
 env -i PATH=/usr/bin:/bin HOME="$sandbox_home" zig-out/bin/dkde-pdf --check-sandbox

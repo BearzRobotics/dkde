@@ -5,7 +5,9 @@
 //! `--render-helper`, which is given the file's bytes and nothing else:
 //!
 //!  - Landlock takes away every file but the font folders (read only), and with
-//!    a new enough kernel the network too; `no_new_privs` is set;
+//!    a new enough kernel TCP too; `no_new_privs` is set;
+//!  - a seccomp filter refuses every socket call (UDP and unix sockets, which
+//!    Landlock leaves open, included), whatever the kernel's Landlock;
 //!  - memory, processor time and open files are limited;
 //!  - a page that takes too long gets the helper killed, not the window frozen.
 //!
@@ -295,12 +297,66 @@ const readable = [_][*:0]const u8{
 
 const LandlockPath = extern struct { allowed: u64 align(1), fd: i32 align(1) };
 
+/// One classic-BPF instruction, as `struct sock_filter`.
+const SockFilter = extern struct { code: u16, jt: u8, jf: u8, k: u32 };
+const SockFprog = extern struct { len: u16, filter: [*]const SockFilter };
+
+const bpf_ld_w_abs: u16 = 0x20;
+const bpf_jeq_k: u16 = 0x15;
+const bpf_jge_k: u16 = 0x35;
+const bpf_ret_k: u16 = 0x06;
+const seccomp_ret_allow: u32 = 0x7fff0000;
+const seccomp_ret_kill_process: u32 = 0x80000000;
+const seccomp_ret_errno: u32 = 0x00050000 | 1; // EPERM
+
+const audit_arch: u32 = switch (@import("builtin").cpu.arch) {
+    .x86_64 => 0xc000003e,
+    .aarch64 => 0xc00000b7,
+    .riscv64 => 0xc00000f3,
+    else => 0,
+};
+
+/// Syscalls that make or use a socket. The helper talks over the pipes it was
+/// started with and needs no other; Landlock does not cover UDP or AF_UNIX
+/// (R2-PDF-002), so these are refused for good.
+const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg };
+
+/// Installs a seccomp filter that fails every socket syscall with EPERM (and
+/// kills the helper on a foreign ABI). False when it could not be installed.
+fn denySockets() bool {
+    if (audit_arch == 0) return false;
+    const n = denied_syscalls.len;
+    var prog: [6 + 2 * n + 1]SockFilter = undefined;
+    prog[0] = .{ .code = bpf_ld_w_abs, .jt = 0, .jf = 0, .k = 4 }; // seccomp_data.arch
+    prog[1] = .{ .code = bpf_jeq_k, .jt = 1, .jf = 0, .k = audit_arch };
+    prog[2] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_kill_process };
+    prog[3] = .{ .code = bpf_ld_w_abs, .jt = 0, .jf = 0, .k = 0 }; // seccomp_data.nr
+    // x32 calls carry bit 30 and would dodge the list below.
+    prog[4] = .{ .code = bpf_jge_k, .jt = 0, .jf = 1, .k = 0x40000000 };
+    prog[5] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_kill_process };
+    inline for (denied_syscalls, 0..) |sc, j| {
+        prog[6 + 2 * j] = .{ .code = bpf_jeq_k, .jt = 0, .jf = 1, .k = @intFromEnum(sc) };
+        prog[7 + 2 * j] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_errno };
+    }
+    prog[6 + 2 * n] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_allow };
+    const fprog: SockFprog = .{ .len = prog.len, .filter = &prog };
+    _ = prctl(38, @as(c_ulong, 1), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)); // PR_SET_NO_NEW_PRIVS
+    return prctl(22, @as(c_ulong, 2), @intFromPtr(&fprog), @as(c_ulong, 0), @as(c_ulong, 0)) == 0; // PR_SET_SECCOMP, FILTER
+}
+
 const sys_landlock_create_ruleset = 444;
 const sys_landlock_add_rule = 445;
 const sys_landlock_restrict_self = 446;
 
 /// 0: nothing could be taken away. 1: files. 2: files and the network.
 fn shutIn() u32 {
+    const sockets_denied = denySockets();
+    const level = shutInFiles();
+    // With the sockets refused by seccomp the network is shut whatever Landlock says.
+    return if (level == 1 and sockets_denied) 2 else level;
+}
+
+fn shutInFiles() u32 {
     _ = prctl(38, @as(c_ulong, 1), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)); // PR_SET_NO_NEW_PRIVS
     const abi = syscall(sys_landlock_create_ruleset, @as(?*anyopaque, null), @as(usize, 0), @as(u32, 1));
     if (abi < 1) return 0;
@@ -311,9 +367,10 @@ fn shutIn() u32 {
     if (abi >= 3) handled |= 1 << 14;
     if (abi >= 5) handled |= 1 << 15;
     const attr_fs: [1]u64 = .{handled};
-    const attr_net: [2]u64 = .{ handled, 3 }; // bind and connect (TCP)
+    // bind and connect (TCP); from ABI 6 also no abstract unix sockets and no signals out
+    const attr_net: [3]u64 = .{ handled, 3, if (abi >= 6) 3 else 0 };
     const ruleset: c_long = if (abi >= 4)
-        syscall(sys_landlock_create_ruleset, &attr_net, @as(usize, 16), @as(u32, 0))
+        syscall(sys_landlock_create_ruleset, &attr_net, @as(usize, if (abi >= 6) 24 else 16), @as(u32, 0))
     else
         syscall(sys_landlock_create_ruleset, &attr_fs, @as(usize, 8), @as(u32, 0));
     if (ruleset < 0) return 0;
@@ -433,15 +490,56 @@ pub fn runHelper() u8 {
     }
 }
 
+extern fn socket(domain: c_int, kind: c_int, protocol: c_int) c_int;
+extern fn fork() c_int;
+extern fn waitpid(pid: c_int, status: ?*c_int, options: c_int) c_int;
+extern fn _exit(code: c_int) noreturn;
+
+/// True when, after `shutIn`, no socket of any kind can be made: TCP, UDP and
+/// unix (R2-PDF-002: Landlock alone leaves UDP and AF_UNIX open).
+fn socketsRefused() bool {
+    const kinds = [_][2]c_int{ .{ 2, 1 }, .{ 2, 2 }, .{ 10, 2 }, .{ 1, 1 }, .{ 1, 2 } }; // inet stream/dgram, inet6 dgram, unix stream/dgram
+    for (kinds) |k| {
+        const fd = socket(k[0], k[1], 0);
+        if (fd >= 0) {
+            _ = close(fd);
+            return false;
+        }
+    }
+    return true;
+}
+
 /// For a test of the shutting-in: with Landlock, a file outside the fonts cannot
-/// be opened afterwards. Prints one line and gives the exit status.
+/// be opened afterwards, and no socket can be made at all. Prints one line and
+/// gives the exit status.
 pub fn checkSandbox() u8 {
     const level = shutIn();
     const fd = open("/etc/passwd", 0);
     const blocked = fd < 0;
     if (fd >= 0) _ = close(fd);
-    var buf: [128]u8 = undefined;
-    const line = std.fmt.bufPrint(&buf, "landlock level {d}; /etc/passwd {s}\n", .{ level, if (blocked) "cannot be opened" else "can be opened" }) catch return 2;
+    const no_sockets = socketsRefused();
+    var buf: [160]u8 = undefined;
+    const line = std.fmt.bufPrint(&buf, "landlock level {d}; /etc/passwd {s}; sockets {s}\n", .{
+        level,
+        if (blocked) "cannot be opened" else "can be opened",
+        if (no_sockets) "refused" else "allowed",
+    }) catch return 2;
     _ = write(1, line.ptr, line.len);
+    if (!no_sockets) return 1; // seccomp needs no Landlock: this must always hold
     return if (level == 0) 77 else if (blocked) 0 else 1;
+}
+
+test "the shut-in helper cannot make a socket of any kind" {
+    if (@import("builtin").cpu.arch != .x86_64 and @import("builtin").cpu.arch != .aarch64) return error.SkipZigTest;
+    // Unshut, a socket can be made (otherwise the test proves nothing).
+    try std.testing.expect(!socketsRefused());
+    const pid = fork();
+    try std.testing.expect(pid >= 0);
+    if (pid == 0) {
+        _ = denySockets();
+        _exit(if (socketsRefused()) 0 else 1);
+    }
+    var status: c_int = 0;
+    try std.testing.expectEqual(pid, waitpid(pid, &status, 0));
+    try std.testing.expectEqual(@as(c_int, 0), status);
 }
