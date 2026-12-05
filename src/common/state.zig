@@ -51,7 +51,12 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
     const keyfile = glib.KeyFile.new();
     defer keyfile.free();
     // The file holds other lists too: they are read first and written back.
-    _ = keyfile.loadFromFile(path, .{ .keep_comments = true }, null);
+    // A file that is there but cannot be read as a key file is not replaced:
+    // that would lose every other list in it. (A missing one starts fresh.)
+    if (keyfile.loadFromFile(path, .{ .keep_comments = true }, null) == 0 and fsio.exists(path)) {
+        log.warn("{s}: not saving; the file cannot be read. Fix or remove it.", .{path});
+        return;
+    }
     keyfile.setStringList(group, key, @ptrCast(z.ptr), items.len);
     // Not saveToFile: GLib flushes the file to the disk (fsync) before it renames it, and on a slow
     // or busy disk that stalls the program for seconds, once for each of the several saves a window makes
@@ -85,4 +90,21 @@ test "saving one list keeps the others" {
     var got = try loadList(a, file, "processes", "columns");
     defer freeList(a, &got);
     try std.testing.expectEqual(@as(usize, 2), got.items.len);
+}
+
+test "a state file that cannot be read is not replaced by one list" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = buf[0..try tmp.dir.realPath(std.testing.io, &buf)];
+    const file = try std.fmt.allocPrint(a, "{s}/t.state", .{dir});
+    defer a.free(file);
+    const damaged = "[processes]\ncolumns=cpu;memory;\noops\n";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "t.state", .data = damaged });
+    var one = [_][]u8{@constCast("name")};
+    try saveList(a, file, "processes", "sort", &one);
+    const after = (try fsio.readFile(a, file, 4096)).?;
+    defer a.free(after);
+    try std.testing.expectEqualStrings(damaged, after);
 }
