@@ -53,13 +53,28 @@ cat > "$T/x11/bin/dkde-panel" <<PANEL
 }
 sleep 1
 PANEL
-for p in dkde-idle dkde-polkit dkde-setup dkde-xcomp pkexec; do printf '#!/bin/sh\n' > "$T/x11/bin/$p"; done
+printf '#!/bin/sh\n' > "$T/x11/bin/pkexec"
+printf '#!/bin/sh\n' > "$T/x11/bin/dkde-setup"
+# The other programs the script starts record what they were told too.
+for p in dkde-idle dkde-polkit dkde-xcomp; do
+    cat > "$T/x11/bin/$p" <<STUB
+#!/bin/sh
+[ -e "$T/x11/seen-$p" ] || {
+    if [ -n "\$DKDE_SESSION_PID" ] && kill -0 "\$DKDE_SESSION_PID"; then pid=alive; else pid=missing; fi
+    echo "\${DKDE_SESSION_COMPOSITOR:-unset} \$pid" > "$T/x11/seen-$p"
+}
+STUB
+done
 chmod +x "$T/x11/bin/"*
 # A session of its own: on leaving, the script ends everything in its session.
 setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY=:99 timeout 60 sh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
 seen=$(cat "$T/x11/seen" 2>/dev/null)
 [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
+for p in dkde-idle dkde-polkit dkde-xcomp; do
+    seen=$(cat "$T/x11/seen-$p" 2>/dev/null)
+    [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told $p: '${seen:-nothing, it never started}'"
+done
 
 # Signing in again keeps the log of the session before. DKDE_SESSION_LOG=1 makes
 # the script log wherever its output goes.
