@@ -1185,6 +1185,12 @@ test "a move whose original cannot be removed is reported, not counted as moved"
     try expectContent(base, "ro/f", "keep me");
 }
 
+fn inodeOf(f: *gio.File) !u64 {
+    const info = f.queryInfo("unix::inode", .{ .nofollow_symlinks = true }, null, null) orelse return error.NoInfo;
+    defer info.as(gobject.Object).unref();
+    return info.getAttributeUint64("unix::inode");
+}
+
 test "a move within one disk renames at once" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
@@ -1201,9 +1207,14 @@ test "a move within one disk renames at once" {
     const dest = gio.File.newForPath(dest_path);
     defer dest.as(gobject.Object).unref();
 
+    const inode_before = try inodeOf(file);
     const final = try runJobStatus(.move, &.{file}, dest);
     try std.testing.expectEqual(@as(u64, 1), final.files_done);
     try std.testing.expect(file.queryExists(null) == 0);
+    // A copy and delete would make a new file with a new inode: a rename keeps it.
+    const moved_file = dest.getChild("a.txt");
+    defer moved_file.as(gobject.Object).unref();
+    try std.testing.expectEqual(inode_before, try inodeOf(moved_file));
     const moved = try readFile(dest_path, "a.txt");
     defer std.testing.allocator.free(moved);
     try std.testing.expectEqualStrings("alpha", moved);
