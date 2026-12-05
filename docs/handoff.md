@@ -9,8 +9,10 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## State
 
-- **Release candidate 0.3.9-rc2** is out (2026-12-02): tag `v0.3.9-rc2`, asset `dkde-v0.3.9-rc2.tar.gz`,
-  sha256 `54ada94508815c47821b337f829261b7beea541ff76333f433ce204a082d31ab`. dkbuild recipe version `0.3.9_rc2`.
+- **Release candidate 0.3.9-rc3** is out (2026-12-05): tag `v0.3.9-rc3`, asset `dkde-v0.3.9-rc3.tar.gz`,
+  sha256 `0a4b9f90ef13e374cc79638edfaec0db68b89211d99faea35f241ede010a651e`. dkbuild recipe version `0.3.9_rc3`.
+  It carries the second bug-hunt round (110 findings, all handled; see CHANGELOG), Software (Flatpak + apk),
+  and the screenshot fixes. (rc2 was 2026-12-02, sha256 `54ada94508815c47821b337f829261b7beea541ff76333f433ce204a082d31ab`.)
   Queued for after it (owner's requests): **taskbar in icons-only mode** stays icon-sized when a window is
   open, a blue underline marks an open app, a number badge for several windows, hover shows a list to pick a
   window; **dkde-store** (Software; skeleton in src/store, design in docs/appstore.md) needs the apk backend
