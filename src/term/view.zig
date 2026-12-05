@@ -214,6 +214,20 @@ test "what a paste is about to bring, shown safely" {
 /// The most a program may put on the clipboard.
 const clipboard_limit = 100 * 1000;
 
+/// May a program's OSC 52 write be applied? The profile allows it, the pane is being looked at, the text is
+/// of a sane size.
+fn clipboardWriteAllowed(osc52: bool, seen: bool, len: usize) bool {
+    return osc52 and seen and len <= clipboard_limit;
+}
+
+test "OSC 52 clipboard writes need the profile, the focus and a sane size" {
+    try std.testing.expect(clipboardWriteAllowed(true, true, 10));
+    try std.testing.expect(clipboardWriteAllowed(true, true, clipboard_limit));
+    try std.testing.expect(!clipboardWriteAllowed(true, true, clipboard_limit + 1));
+    try std.testing.expect(!clipboardWriteAllowed(false, true, 10));
+    try std.testing.expect(!clipboardWriteAllowed(true, false, 10));
+}
+
 /// Adds a scroll delta and returns the whole notches now due (negative: up), keeping the remainder.
 fn wheelSteps(accum: *f64, dy: f64) isize {
     accum.* += dy;
@@ -723,14 +737,13 @@ pub const TerminalView = struct {
     fn onClipboardWrite(handler: *vt.TerminalStream.Handler, write: vt.clipboard.Write) void {
         const self = fromHandler(handler);
         // OSC 52 is allowed per profile (SPEC.md 5.3).
-        if (!self.profile.osc52) return;
         // Only the terminal being looked at may change the clipboard: text
         // from a tab in the background would arrive unseen.
-        if (!self.seen()) return;
+        if (!self.profile.osc52 or !self.seen()) return;
         const content = for (write.contents) |c| {
             if (std.mem.eql(u8, c.mime, "text/plain")) break c;
         } else return;
-        if (content.data.len > clipboard_limit) return;
+        if (!clipboardWriteAllowed(self.profile.osc52, self.seen(), content.data.len)) return;
         const text = self.allocator.dupeSentinel(u8, content.data, 0) catch return;
         defer self.allocator.free(text);
         // Say so, though not for every one of a stream of copies.
