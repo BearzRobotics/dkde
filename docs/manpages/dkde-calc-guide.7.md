@@ -184,8 +184,8 @@ A formula in the entry is always solved; it never stores a variable. **Save Entr
 **diff(f, x)**
 : The derivative of f by x, as a formula: **diff(x³ + 2x, x)** is **3x² + 2**; **diff(sin(x), x)** is **cos(x)**. Functions of your own are differentiated through their definitions.
 
-**diff(f, x, a)**
-: The derivative at x = a: **diff(x³, x, 2)** is 12.
+**diff(f, x, n)**, **diff(f, x, n, a)**
+: The n-th derivative, and its value at x = a (as in Qalculate): **diff(x³, x, 2)** is **6x**, **diff(x³, x, 1, 2)** is 12.
 
 **integral(f, x, a, b)**
 : The definite integral from a to b, worked out numerically to about 12 digits (exact when it is a simple fraction): **integral(x², x, 0, 3)** is 9; **integral(sin(x), x, 0, π)** is 2.

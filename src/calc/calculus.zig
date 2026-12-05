@@ -3,7 +3,8 @@
 //!
 //!   diff(f, x)           the derivative of f by x, as a formula (by the rules
 //!                        of differentiation, then tidied)
-//!   diff(f, x, a)        its value at x = a
+//!   diff(f, x, n)        the n-th derivative
+//!   diff(f, x, n, a)     the n-th derivative's value at x = a
 //!   integral(f, x, a, b) the definite integral from a to b (numerically, to
 //!                        about 12 digits; exact when it is a simple fraction)
 //!   limit(f, x, a)       the limit as x goes to a (a may be inf or -inf)
@@ -274,13 +275,22 @@ pub fn expand(a: std.mem.Allocator, ev: *eval.Eval, n: *Node) Error!*Node {
             var args = try a.alloc(*Node, c.args.len);
             for (c.args, 0..) |arg, i| args[i] = try expand(a, ev, arg);
             if (std.ascii.eqlIgnoreCase(c.name, "diff") or std.ascii.eqlIgnoreCase(c.name, "derivative")) {
-                if (args.len < 2 or args.len > 3 or args[1].* != .name) {
+                if (args.len < 2 or args.len > 4 or args[1].* != .name) {
                     ev.problem.* = .{ .pos = c.pos, .name = c.name };
                     return error.WrongArguments;
                 }
                 const x = args[1].name.text;
-                const d = try derivative(a, ev, args[0], x);
-                return if (args.len == 3) substitute(a, d, x, args[2]) else d;
+                // diff(f, x, order, point), the order as Qalculate reads it.
+                var order: i64 = 1;
+                if (args.len >= 3) {
+                    const o = try ev.eval(args[2], null);
+                    order = num.intValue(o) orelse return error.Domain;
+                    if (order < 0 or order > 20) return error.Domain;
+                }
+                var d = args[0];
+                var k: i64 = 0;
+                while (k < order) : (k += 1) d = try derivative(a, ev, d, x);
+                return if (args.len == 4) substitute(a, d, x, args[3]) else d;
             }
             return mk(a, .{ .call = .{ .name = c.name, .args = args, .pos = c.pos } });
         },
@@ -545,12 +555,17 @@ test "derivatives" {
     try std.testing.expectEqualStrings("3x² + 2", try f.out("diff(x³ + 2x + 1, x)", .radians));
     try std.testing.expectEqualStrings("cos(x)", try f.out("diff(sin(x), x)", .radians));
     try std.testing.expectEqualStrings("1/x", try f.out("diff(ln(x), x)", .radians));
-    try std.testing.expectEqualStrings("12", try f.out("diff(x³, x, 2)", .radians));
-    try std.testing.expectEqualStrings("0.5", try f.out("diff(sqrt(x), x, 1)", .radians));
+    try std.testing.expectEqualStrings("12", try f.out("diff(x³, x, 1, 2)", .radians));
+    try std.testing.expectEqualStrings("0.5", try f.out("diff(sqrt(x), x, 1, 1)", .radians));
     // In degrees the derivative carries π/180.
-    try std.testing.expectEqualStrings("0.01745329", try f.out("diff(sin(x), x, 0)", .degrees));
+    try std.testing.expectEqualStrings("0.01745329", try f.out("diff(sin(x), x, 1, 0)", .degrees));
     _ = try f.out("g(t) = t²", .radians);
-    try std.testing.expectEqualStrings("6", try f.out("diff(g(x), x, 3)", .radians));
+    try std.testing.expectEqualStrings("6", try f.out("diff(g(x), x, 1, 3)", .radians));
+    // The third argument is the order, as in Qalculate: diff(x³, x, 2) is 6x.
+    try std.testing.expectEqualStrings("6x", try f.out("diff(x³, x, 2)", .radians));
+    try std.testing.expectEqualStrings("6", try f.out("diff(x³, x, 3)", .radians));
+    try std.testing.expectEqualStrings("12", try f.out("diff(x³, x, 2, 2)", .radians));
+    try std.testing.expectEqualStrings("−sin(x)", try f.out("diff(sin(x), x, 2)", .radians));
 }
 
 test "integrals, limits, sums" {
