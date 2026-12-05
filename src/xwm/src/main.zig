@@ -792,11 +792,12 @@ fn windowKind(win: c.xcb_window_t) struct { kind: Kind, float: bool } {
 }
 
 /// A window title as valid UTF-8, which is all pango takes. Valid text is kept; text cut in the middle of a
-/// character (the read is capped) loses the broken tail; anything else is an ICCCM STRING, Latin-1.
-fn titleToUtf8(alloc: std.mem.Allocator, bytes: []const u8) std.mem.Allocator.Error![]u8 {
+/// character (`capped`: the read hit its limit) loses the broken tail; anything else is an ICCCM STRING, Latin-1.
+fn titleToUtf8(alloc: std.mem.Allocator, bytes: []const u8, capped: bool) std.mem.Allocator.Error![]u8 {
     if (std.unicode.utf8ValidateSlice(bytes)) return alloc.dupe(u8, bytes);
     var cut: usize = 1;
-    while (cut <= 3 and cut <= bytes.len) : (cut += 1) {
+    // Only a read that hit the cap can have been cut; a lone 0xE9 elsewhere is a Latin-1 letter.
+    while (capped and cut <= 3 and cut <= bytes.len) : (cut += 1) {
         if (std.unicode.utf8ValidateSlice(bytes[0 .. bytes.len - cut])) return alloc.dupe(u8, bytes[0 .. bytes.len - cut]);
     }
     var out: std.ArrayList(u8) = .empty;
@@ -814,13 +815,13 @@ fn titleToUtf8(alloc: std.mem.Allocator, bytes: []const u8) std.mem.Allocator.Er
 
 test "titles reach pango as valid UTF-8" {
     const a = std.testing.allocator;
-    const latin = try titleToUtf8(a, "caf\xe9");
+    const latin = try titleToUtf8(a, "caf\xe9", false);
     defer a.free(latin);
     try std.testing.expectEqualStrings("caf\xc3\xa9", latin);
-    const cut = try titleToUtf8(a, "ab\xe2\x82");
+    const cut = try titleToUtf8(a, "ab\xe2\x82", true);
     defer a.free(cut);
     try std.testing.expectEqualStrings("ab", cut);
-    const ok = try titleToUtf8(a, "\xe2\x82\xac!");
+    const ok = try titleToUtf8(a, "\xe2\x82\xac!", false);
     defer a.free(ok);
     try std.testing.expectEqualStrings("\xe2\x82\xac!", ok);
 }
@@ -835,7 +836,7 @@ fn readTitle(cl: *Client) void {
     defer std.c.free(r);
     const len: usize = @intCast(c.xcb_get_property_value_length(r));
     const ptr: [*]const u8 = @ptrCast(c.xcb_get_property_value(r));
-    const copy = titleToUtf8(gpa, ptr[0..len]) catch return;
+    const copy = titleToUtf8(gpa, ptr[0..len], len >= 256 * 4) catch return;
     gpa.free(cl.title);
     cl.title = copy;
 }
