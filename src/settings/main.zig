@@ -71,6 +71,12 @@ test {
     _ = @import("sourcespage.zig");
 }
 
+// A test declared inside a struct is compiled only when the struct is referenced: name these two.
+test {
+    _ = @import("hwpages.zig").NetworkPage;
+    _ = @import("developerpage.zig").DeveloperPage;
+}
+
 test {
     _ = @import("users.zig");
     _ = @import("window.zig");
