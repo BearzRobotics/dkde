@@ -134,6 +134,13 @@ test "efficiency mode as administrator sets both priorities with one command" {
     }
 }
 
+test "ending the first process or this program's own tree asks first" {
+    const mine = 4242;
+    try std.testing.expect(Actions.endNeedsAsking(&.{ .{ .pid = 77, .start = 1 }, .{ .pid = 1, .start = 1 } }, mine));
+    try std.testing.expect(Actions.endNeedsAsking(&.{ .{ .pid = 5, .start = 1 }, .{ .pid = mine, .start = 1 } }, mine));
+    try std.testing.expect(!Actions.endNeedsAsking(&.{ .{ .pid = 5, .start = 1 }, .{ .pid = 6, .start = 1 } }, mine));
+}
+
 test "a priority reaches every thread of a process" {
     const gpa = std.testing.allocator;
     var release: std.atomic.Value(bool) = .init(false);
@@ -184,6 +191,7 @@ pub const Actions = struct {
     refreshed: *const fn (*anyopaque) void,
     owner: *anyopaque,
     pending: procid.Id = .{ .pid = 0, .start = 0 },
+    pending_sig: c_int = 0,
 
     fn failed(self: *Actions, title: [:0]const u8, detail: [:0]const u8) void {
         common.dialogs.showError(self.window, title, detail);
@@ -207,7 +215,28 @@ pub const Actions = struct {
     }
 
     pub fn signal(self: *Actions, pid: u32, sig: c_int) void {
-        self.signalProcess(self.target(pid) orelse return, sig);
+        const id = self.target(pid) orelse return;
+        // The first process: ending or stopping it takes the whole session along.
+        if (pid == 1 and sig != SIGCONT) {
+            var buf: [200]u8 = undefined;
+            const message = std.fmt.bufPrintSentinel(&buf, "End or pause “{s}”?", .{self.name(pid)}, 0) catch return;
+            self.pending = id;
+            self.pending_sig = sig;
+            return common.dialogs.choose(self.window, message, t("This is the first process of the system. Ending or pausing it can end the whole session, and unsaved work in it is lost."), &.{ t("Cancel"), t("Go Ahead") }, 0, Actions, onSignalAnswer, self);
+        }
+        self.signalProcess(id, sig);
+    }
+
+    fn onSignalAnswer(self: *Actions, index: c_int) void {
+        if (index == 1) self.signalProcess(self.pending, self.pending_sig);
+    }
+
+    /// Whether ending `tree` needs a question first: it holds the first
+    /// process (so it is the whole system), or this program itself (so it is
+    /// the session this program runs in).
+    fn endNeedsAsking(tree: []const procid.Id, own_pid: u32) bool {
+        for (tree) |p| if (p.pid == 1 or p.pid == own_pid) return true;
+        return false;
     }
 
     fn signalProcess(self: *Actions, id: procid.Id, sig: c_int) void {
@@ -235,6 +264,25 @@ pub const Actions = struct {
         const all = procid.liveTree(self.gpa, id) catch return;
         defer self.gpa.free(all);
         if (all.len == 0) return self.ended();
+        if (all.len > 1 and endNeedsAsking(all, @intCast(linux.getpid()))) {
+            var buf: [200]u8 = undefined;
+            const message = std.fmt.bufPrintSentinel(&buf, "End “{s}” and everything it started?", .{self.name(pid)}, 0) catch return;
+            self.pending = id;
+            return common.dialogs.choose(self.window, message, t("This includes the session you are working in, or the whole system. Every program in it is asked to end, and unsaved work in them is lost."), &.{ t("Cancel"), t("End Them") }, 0, Actions, onTreeAnswer, self);
+        }
+        self.endAll(all);
+    }
+
+    fn onTreeAnswer(self: *Actions, index: c_int) void {
+        if (index != 1) return;
+        // Read afresh: the question may have stood open a while.
+        const all = procid.liveTree(self.gpa, self.pending) catch return;
+        defer self.gpa.free(all);
+        if (all.len == 0) return self.ended();
+        self.endAll(all);
+    }
+
+    fn endAll(self: *Actions, all: []const procid.Id) void {
         var denied = false;
         for (all) |p| if (procid.signal(p, SIGTERM) == .denied) {
             denied = true;
