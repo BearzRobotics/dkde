@@ -456,3 +456,21 @@ test "comparisons of non-exact numbers keep their full precision" {
     try runShows(&s, "true", "sqrt(2)^2 = 2");
     try runShows(&s, "true", "sin(1)^2 + cos(1)^2 = 1");
 }
+
+test "the complex fallback follows the angle mode" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    // Degrees is the program's default.
+    try runShows(&s, "90 − 75.456129290217i", "asin(2)");
+    try runShows(&s, "75.456129290217i", "acos(2)");
+    try runShows(&s, "90 + 31.472923730945i", "atan(2i)");
+    try runShows(&s, "180", "arg(-1)");
+    try runShows(&s, "45", "arg(1+i)");
+    try runShows(&s, "30", "asin(0.5)");
+    // tan has no value at 90 degrees: an error, not tan of 90 radians.
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var p: eval.Problem = .{};
+    try std.testing.expectError(error.Domain, eval.run(arena.allocator(), &s, "tan(90)", .{}, &p));
+    try std.testing.expectError(error.Domain, eval.run(arena.allocator(), &s, "tan(450)", .{}, &p));
+}

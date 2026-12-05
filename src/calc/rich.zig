@@ -1260,6 +1260,15 @@ pub const Rich = struct {
         return error.Domain;
     }
 
+    /// Radians in one unit of the angle mode.
+    fn radiansPerUnit(self: *Rich) f64 {
+        return switch (self.ev.mode.angle) {
+            .degrees => std.math.pi / 180.0,
+            .radians => 1.0,
+            .gradians => std.math.pi / 200.0,
+        };
+    }
+
     fn complexFunction(self: *Rich, f: []const u8, args: []Value) Error!?C {
         const a = self.a;
         if (args.len == 0 or args[0] != .scalar) return null;
@@ -1276,9 +1285,21 @@ pub const Rich = struct {
             return null;
         }
         if (isOneOf(f, .{"exp"})) return try fromFloatC(std.math.complex.exp(z));
-        if (isOneOf(f, .{"sin"})) return try fromFloatC(std.math.complex.sin(z));
-        if (isOneOf(f, .{"cos"})) return try fromFloatC(std.math.complex.cos(z));
-        if (isOneOf(f, .{"tan"})) return try fromFloatC(std.math.complex.tan(z));
+        // The angle mode applies to the complex functions as it does to the real
+        // ones: trigonometry takes its argument in the unit, the inverse ones
+        // give their answer in it (qalc does the same).
+        const to_rad = self.radiansPerUnit();
+        const from_rad = 1.0 / to_rad;
+        if (isOneOf(f, .{ "sin", "cos", "tan" })) {
+            // tan of an odd multiple of 90 degrees has no value; the real path says so.
+            if (std.mem.eql(u8, f, "tan") and x.isReal() and x.re.isExact() and x.re.isInteger() and self.ev.mode.angle == .degrees) {
+                if (num.intValue(x.re)) |d| if (@mod(d, 180) == 90) return null;
+            }
+            const w = cplx.init(z.re * to_rad, z.im * to_rad);
+            if (std.mem.eql(u8, f, "sin")) return try fromFloatC(std.math.complex.sin(w));
+            if (std.mem.eql(u8, f, "cos")) return try fromFloatC(std.math.complex.cos(w));
+            return try fromFloatC(std.math.complex.tan(w));
+        }
         if (isOneOf(f, .{"sinh"})) return try fromFloatC(std.math.complex.sinh(z));
         if (isOneOf(f, .{"cosh"})) return try fromFloatC(std.math.complex.cosh(z));
         if (isOneOf(f, .{"tanh"})) return try fromFloatC(std.math.complex.tanh(z));
@@ -1288,18 +1309,21 @@ pub const Rich = struct {
             const xv = x.re.toFloat();
             const side: f64 = if (xv > 1) -0.0 else 0.0;
             const s = std.math.complex.asin(cplx.init(xv, side));
-            if (std.mem.eql(u8, f, "asin")) return try fromFloatC(s);
-            return try fromFloatC(cplx.init(std.math.pi / 2.0 - s.re, -s.im));
+            if (std.mem.eql(u8, f, "asin")) return try fromFloatC(cplx.init(s.re * from_rad, s.im * from_rad));
+            return try fromFloatC(cplx.init((std.math.pi / 2.0 - s.re) * from_rad, -s.im * from_rad));
         }
-        if (isOneOf(f, .{"asin"})) return try fromFloatC(std.math.complex.asin(z));
-        if (isOneOf(f, .{"acos"})) return try fromFloatC(std.math.complex.acos(z));
+        if (isOneOf(f, .{ "asin", "acos" })) {
+            const r = if (std.mem.eql(u8, f, "asin")) std.math.complex.asin(z) else std.math.complex.acos(z);
+            return try fromFloatC(cplx.init(r.re * from_rad, r.im * from_rad));
+        }
         if (isOneOf(f, .{"atan"})) {
             // On the imaginary axis beyond ±i the cut is crossed: π/2 on the upper half.
+            var r = std.math.complex.atan(z);
             if (z.re == 0 and @abs(z.im) > 1) {
                 const y = z.im;
-                return try fromFloatC(cplx.init(if (y > 0) std.math.pi / 2.0 else -std.math.pi / 2.0, 0.5 * @log(@abs((1 + y) / (1 - y)))));
+                r = cplx.init(if (y > 0) std.math.pi / 2.0 else -std.math.pi / 2.0, 0.5 * @log(@abs((1 + y) / (1 - y))));
             }
-            return try fromFloatC(std.math.complex.atan(z));
+            return try fromFloatC(cplx.init(r.re * from_rad, r.im * from_rad));
         }
         if (isOneOf(f, .{"asinh"})) return try fromFloatC(std.math.complex.asinh(z));
         if (isOneOf(f, .{"acosh"})) return try fromFloatC(std.math.complex.acosh(z));
@@ -1334,10 +1358,10 @@ pub const Rich = struct {
             }
             if (args.len != 1) return error.WrongArguments;
             return switch (args[0]) {
-                .scalar => |c| .{ .scalar = try complexPart(a, f, c) },
+                .scalar => |c| .{ .scalar = try self.complexPart(a, f, c) },
                 .matrix => |m| blk: {
                     const out = try newMatrix(a, m.rows, m.cols);
-                    for (m.items, 0..) |x, i| out.items[i] = try complexPart(a, f, x);
+                    for (m.items, 0..) |x, i| out.items[i] = try self.complexPart(a, f, x);
                     break :blk Value{ .matrix = out };
                 },
                 .quantity => return error.Units,
@@ -1606,16 +1630,25 @@ pub const Rich = struct {
         return try self.listFunction(f, args);
     }
 
-    fn complexPart(a: std.mem.Allocator, f: []const u8, c: C) Error!C {
+    /// An angle in radians, in the unit of the angle mode.
+    fn inAngleUnit(self: *Rich, radians: f64) f64 {
+        return switch (self.ev.mode.angle) {
+            .radians => radians,
+            .degrees => radians * 180.0 / std.math.pi,
+            .gradians => radians * 200.0 / std.math.pi,
+        };
+    }
+
+    fn complexPart(self: *Rich, a: std.mem.Allocator, f: []const u8, c: C) Error!C {
         if (std.mem.eql(u8, f, "re")) return C.real(c.re, a);
         if (std.mem.eql(u8, f, "im")) return C.real(c.im, a);
         if (std.mem.eql(u8, f, "conj")) return conj(a, c);
-        // arg: the angle, in radians.
+        // arg: the angle, in the unit of the angle mode.
         if (c.isReal()) {
             if (c.re.isZero()) return error.Domain;
-            return C.real(if (isNeg(c.re)) try num.fromFloat(std.math.pi) else try zero(a), a);
+            return C.real(if (isNeg(c.re)) try num.fromFloat(self.inAngleUnit(std.math.pi)) else try zero(a), a);
         }
-        return C.real(try num.fromFloat(std.math.atan2(c.im.toFloat(), c.re.toFloat())), a);
+        return C.real(try num.fromFloat(self.inAngleUnit(std.math.atan2(c.im.toFloat(), c.re.toFloat()))), a);
     }
 
     /// An argument that must be a single real number, not a list.
