@@ -233,6 +233,18 @@ test "wheelSteps sends one click per whole notch" {
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
 }
 
+/// Does releasing `button` copy the highlighted text? Only the end of a selection made with the left button.
+fn copiesOnRelease(button: c_uint, was_selecting: bool) bool {
+    return button == 1 and was_selecting;
+}
+
+test "only a left-button selection is copied on release" {
+    try std.testing.expect(copiesOnRelease(1, true));
+    try std.testing.expect(!copiesOnRelease(1, false));
+    try std.testing.expect(!copiesOnRelease(2, false));
+    try std.testing.expect(!copiesOnRelease(3, true));
+}
+
 pub const TerminalView = struct {
     allocator: std.mem.Allocator,
     callbacks: Callbacks,
@@ -1626,12 +1638,15 @@ pub const TerminalView = struct {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
         const was_tracking = self.selecting and self.mouseTracking() and !state.shift_mask;
+        const was_selecting = self.selecting;
         self.selecting = false;
         if (was_tracking) {
             self.sendMouse(.release, mouseButton(button), x, y, state);
             return;
         }
-        // Selecting text copies it to the primary selection, like other terminals.
+        // Selecting text copies it to the primary selection, like other terminals. Only the left button that
+        // began a selection does: a middle-click paste must not put the old highlight over what was copied.
+        if (!copiesOnRelease(button, was_selecting)) return;
         const screen = self.term.screens.active;
         if (screen.selection) |selection| {
             const text = screen.selectionString(self.allocator, .{ .sel = selection }) catch return;
