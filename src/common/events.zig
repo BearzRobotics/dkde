@@ -519,19 +519,42 @@ test "what is saved is what is loaded" {
     ev.rrule = "FREQ=WEEKLY;COUNT=4";
     ev.except = "2026-11-10";
     ev.uid = "series@elsewhere";
+    ev.recurrence = "2026-11-17";
+    ev.title = "He said \"hi\" \\ and #1\tnext";
+    ev.location = "Room \"B\"\nsecond line";
+    ev.notes = "line one\nline two with 'quotes', \"double\", a \\ and [brackets] = x # not a comment";
+    ev.end_date = .{ .year = 2026, .month = 11, .day = 5 };
+    ev.start = 7 * 60 + 5;
+    ev.end = 18 * 60 + 45;
+    ev.color = .purple;
     var plain = testEvent(day, .none, -1);
     plain.id = "plain";
     try saveMany(a, &cfg, &.{ ev, plain });
     var list = try load(a, &cfg);
     defer list.deinit();
-    const back = list.find("t").?;
-    try std.testing.expect(back.all_day);
-    try std.testing.expectEqual(@as(i32, 30), back.remind);
-    try std.testing.expectEqualStrings(ev.rrule, back.rrule);
-    try std.testing.expectEqualStrings(ev.except, back.except);
-    try std.testing.expectEqualStrings(ev.uid, back.uid);
-    try std.testing.expect(!list.find("plain").?.all_day);
-    try std.testing.expectEqual(@as(i32, -1), list.find("plain").?.remind);
+    try expectSameEvent(ev, list.find("t").?.*);
+    try expectSameEvent(plain, list.find("plain").?.*);
+}
+
+/// Every field a calendar.toml keeps, compared (`source` is not stored there).
+fn expectSameEvent(want: Event, got: Event) !void {
+    const t = std.testing;
+    try t.expectEqualStrings(want.id, got.id);
+    try t.expectEqualStrings(want.uid, got.uid);
+    try t.expectEqualStrings(want.title, got.title);
+    try t.expectEqualStrings(want.location, got.location);
+    try t.expectEqualStrings(want.notes, got.notes);
+    try t.expect(want.date.eql(got.date));
+    try t.expect(want.end_date.eql(got.end_date));
+    try t.expectEqual(want.all_day, got.all_day);
+    try t.expectEqual(want.start, got.start);
+    try t.expectEqual(want.end, got.end);
+    try t.expectEqual(want.repeat, got.repeat);
+    try t.expectEqual(want.color, got.color);
+    try t.expectEqual(want.remind, got.remind);
+    try t.expectEqualStrings(want.rrule, got.rrule);
+    try t.expectEqualStrings(want.except, got.except);
+    try t.expectEqualStrings(want.recurrence, got.recurrence);
 }
 
 test "events written with quoted values are read as they were meant" {
