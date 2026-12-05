@@ -11,6 +11,7 @@ const std = @import("std");
 const num = @import("num.zig");
 const Number = num.Number;
 const Error = num.Error;
+const Big = std.math.big.int.Managed;
 
 const two_over_sqrt_pi: f64 = 1.1283791670955126;
 
@@ -416,9 +417,77 @@ fn primeArg(x: Number) Error!u64 {
     return @intCast(v);
 }
 
+/// The most bits `isprime` tests (about 616 digits); more is refused, not guessed.
+const max_prime_bits = 2048;
+
+/// Miller-Rabin on a big integer: the first 25 primes as bases, which is exact
+/// below 3.3e24 and (as in GMP, which Qalculate uses) a certainty of 1 - 4^-25
+/// beyond. n has more than 64 bits.
+fn bigIsPrime(a: std.mem.Allocator, n: *const Big) Error!bool {
+    const small = [_]u8{ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97 };
+    const oom = error.OutOfMemory;
+    var t = Big.init(a) catch return oom;
+    var q = Big.init(a) catch return oom;
+    var r = Big.init(a) catch return oom;
+    for (small) |p| {
+        t.set(p) catch return oom;
+        q.divFloor(&r, n, &t) catch return oom;
+        if (r.eqlZero()) return false;
+    }
+    // n - 1 = d·2^s with d odd.
+    var d = Big.init(a) catch return oom;
+    t.set(1) catch return oom;
+    d.sub(n, &t) catch return oom;
+    const n1 = d.clone() catch return oom;
+    var s: usize = 0;
+    while (!d.isOdd()) : (s += 1) d.shiftRight(&d, 1) catch return oom;
+    const d_bits = d.bitCountAbs();
+    var x = Big.init(a) catch return oom;
+    var base = Big.init(a) catch return oom;
+    for (small) |p| {
+        base.set(p) catch return oom;
+        // x = base^d mod n, from the top bit of d.
+        x.set(1) catch return oom;
+        var i = d_bits;
+        while (i > 0) {
+            i -= 1;
+            t.mul(&x, &x) catch return oom;
+            q.divFloor(&x, &t, n) catch return oom;
+            if ((d.limbs[i / @bitSizeOf(std.math.big.Limb)] >> @intCast(i % @bitSizeOf(std.math.big.Limb))) & 1 == 1) {
+                t.mul(&x, &base) catch return oom;
+                q.divFloor(&x, &t, n) catch return oom;
+            }
+        }
+        if (x.toConst().orderAgainstScalar(1) == .eq or x.eql(n1)) continue;
+        var witness = true;
+        var k: usize = 1;
+        while (k < s) : (k += 1) {
+            t.mul(&x, &x) catch return oom;
+            q.divFloor(&x, &t, n) catch return oom;
+            if (x.eql(n1)) {
+                witness = false;
+                break;
+            }
+        }
+        if (witness) return false;
+    }
+    return true;
+}
+
 fn isprime(c: *const Ctx, a: []const Number) Error!Number {
-    const n = num.intValue(a[0]) orelse return whole(c, 0);
-    return whole(c, if (n >= 2 and isPrimeU(@intCast(n))) 1 else 0);
+    switch (a[0]) {
+        .exact => |e| {
+            // Not a whole number, or negative: not a prime.
+            if (!a[0].isInteger() or !e.num.isPositive() or e.num.eqlZero()) return whole(c, 0);
+            if (e.num.toInt(u64)) |n| return whole(c, if (isPrimeU(n)) 1 else 0) else |_| {}
+            if (e.num.bitCountAbs() > max_prime_bits) return error.TooLarge;
+            return whole(c, if (try bigIsPrime(c.a, &e.num)) 1 else 0);
+        },
+        else => {
+            const n = num.intValue(a[0]) orelse return if (a[0].isInteger() and a[0].toFloat() > 0) error.TooLarge else whole(c, 0);
+            return whole(c, if (n >= 2 and isPrimeU(@intCast(n))) 1 else 0);
+        },
+    }
 }
 
 fn nextprime(c: *const Ctx, a: []const Number) Error!Number {

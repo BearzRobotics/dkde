@@ -501,3 +501,20 @@ test "sin and cos of huge arguments are right or refused" {
     var p: eval.Problem = .{};
     try std.testing.expectError(error.TooLarge, eval.run(arena.allocator(), &s, "tan(1e300)", .{ .angle = .radians }, &p));
 }
+
+test "isprime of numbers above 2^63" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "1", "isprime(2^89-1)");
+    try runShows(&s, "1", "isprime(10^30+57)");
+    try runShows(&s, "1", "isprime(10^20+39)");
+    try runShows(&s, "1", "isprime(18446744073709551557)");
+    try runShows(&s, "1", "isprime(2^127-1)");
+    try runShows(&s, "1", "isprime(9223372036854775783)");
+    try runShows(&s, "0", "isprime(10^30+1)");
+    try runShows(&s, "0", "isprime((2^89-1)*(2^61-1))");
+    try runShows(&s, "0", "isprime(18446744073709551615)");
+    try runShows(&s, "0", "isprime(4)");
+    try runShows(&s, "0", "isprime(2.5)");
+    try runShows(&s, "0", "isprime(-7)");
+}
