@@ -240,7 +240,8 @@ const defs = [_]Def{
     d("mo", "month", "s", "2629800", .none),
     // A date: days since 1970-01-01 (its name cannot be typed).
     d("@date", "", "date", "1", .none),
-    d("rpm", "rpm", "s-1", "1/60", .none),
+    // A revolution is 2π rad: 1 rpm = 2π/60 rad/s.
+    d("rpm", "rpm", "s-1", "0.10471975511965977", .none),
     // Length.
     d("in", "inch|inches", "m", "0.0254", .none),
     d("ft", "foot|feet", "m", "0.3048", .none),
@@ -1060,6 +1061,17 @@ test "sums and conversions are exact" {
     const f = try convert(a, .{ .value = try num.fromInt(a, 100), .units = try parseUnits(a, &.{"°C"}, &.{1}) }, try parseUnits(a, &.{"°F"}, &.{1}));
     try std.testing.expectEqualStrings("212 °F", try format(a, f, .{}));
     try std.testing.expectError(error.Units, add(a, five_ft, .{ .value = try num.fromInt(a, 1), .units = try parseUnits(a, &.{"s"}, &.{1}) }, false));
+}
+
+test "rpm is a revolution a minute, 2π rad per 60 s" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one_rad_s: Quantity = .{ .value = try num.fromInt(a, 1), .units = try parseUnits(a, &.{ "rad", "s" }, &.{ 1, -1 }) };
+    try std.testing.expectEqualStrings("9.5492965855 rpm", try format(a, try convert(a, one_rad_s, try parseUnits(a, &.{"rpm"}, &.{1})), .{}));
+    const sixty_rpm: Quantity = .{ .value = try num.fromInt(a, 60), .units = try parseUnits(a, &.{"rpm"}, &.{1}) };
+    try std.testing.expectEqualStrings("6.2831853072 rad/s", try format(a, try convert(a, sixty_rpm, try parseUnits(a, &.{ "rad", "s" }, &.{ 1, -1 })), .{}));
+    try std.testing.expectEqualStrings("1 turn/s", try format(a, try convert(a, sixty_rpm, try parseUnits(a, &.{ "rev", "s" }, &.{ 1, -1 })), .{}));
 }
 
 test "products take derived names" {
