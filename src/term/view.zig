@@ -214,6 +214,25 @@ test "what a paste is about to bring, shown safely" {
 /// The most a program may put on the clipboard.
 const clipboard_limit = 100 * 1000;
 
+/// Adds a scroll delta and returns the whole notches now due (negative: up), keeping the remainder.
+fn wheelSteps(accum: *f64, dy: f64) isize {
+    accum.* += dy;
+    const whole: isize = @intFromFloat(@trunc(@max(-1000, @min(1000, accum.*))));
+    accum.* -= @floatFromInt(whole);
+    return whole;
+}
+
+test "wheelSteps sends one click per whole notch" {
+    var acc: f64 = 0;
+    try std.testing.expectEqual(@as(isize, 1), wheelSteps(&acc, 1));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0.3));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0.3));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0.3));
+    try std.testing.expectEqual(@as(isize, 1), wheelSteps(&acc, 0.3));
+    try std.testing.expectEqual(@as(isize, -2), wheelSteps(&acc, -2));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
+}
+
 pub const TerminalView = struct {
     allocator: std.mem.Allocator,
     callbacks: Callbacks,
@@ -302,6 +321,11 @@ pub const TerminalView = struct {
     /// A link waiting for the person to say it may open.
     pending_link: ?[:0]u8 = null,
     scroll_accum: f64 = 0,
+    /// Wheel movement not yet sent to a program that tracks the mouse, in notches.
+    wheel_accum: f64 = 0,
+    /// Where the pointer last was over the terminal, for wheel events (which carry no position).
+    pointer_x: f64 = 0,
+    pointer_y: f64 = 0,
 
     pub fn create(
         allocator: std.mem.Allocator,
@@ -1620,6 +1644,8 @@ pub const TerminalView = struct {
 
     fn onMotion(ctrl: *gtk.EventControllerMotion, x: f64, y: f64, self: *TerminalView) callconv(.c) void {
         const state = ctrl.as(gtk.EventController).getCurrentEventState();
+        self.pointer_x = x;
+        self.pointer_y = y;
         if (!self.selecting) self.updateHover(x, y);
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.term.flags.mouse_event == .any or (self.term.flags.mouse_event == .button and self.selecting))
@@ -1638,7 +1664,10 @@ pub const TerminalView = struct {
     fn onScroll(ctrl: *gtk.EventControllerScroll, _: f64, dy: f64, self: *TerminalView) callconv(.c) c_int {
         const state = ctrl.as(gtk.EventController).getCurrentEventState();
         if (self.mouseTracking() and !state.shift_mask) {
-            self.sendMouse(.press, if (dy < 0) .four else .five, 0, 0, state);
+            // One wheel click per whole notch, where the pointer is (a touchpad sends many small deltas).
+            const steps = wheelSteps(&self.wheel_accum, dy);
+            var n: usize = @min(@abs(steps), 10);
+            while (n > 0) : (n -= 1) self.sendMouse(.press, if (steps < 0) .four else .five, self.pointer_x, self.pointer_y, state);
             return 1;
         }
         self.scroll_accum += dy * 3;
