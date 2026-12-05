@@ -2,9 +2,9 @@
 //! dkde-snip: screenshots (SPEC.md 5.6) through `wlr-screencopy-unstable-v1`.
 //!
 //! The whole output is captured first; for a region the picture is shown
-//! frozen, full screen, and the user drags a rectangle on it. Window capture
-//! and scrolling capture are not offered: the protocols dkde uses give no
-//! window geometry and no way to drive another program's scrolling.
+//! frozen, full screen, and the user drags a rectangle on it. Scrolling capture
+//! turns the wheel over the chosen region through a virtual pointer (Wayland) or
+//! XTEST (X11) and stitches the pictures into one tall one.
 
 const std = @import("std");
 const cli = @import("cli");
@@ -860,7 +860,7 @@ const Picker = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-snip", .summary = "Screenshot tool", .usage = "[--full | --region | --window | --gui] [--area X,Y,W,H] [--delay SECONDS]", .accepted = &.{ "--full", "--region", "--window", "--gui", "gui" }, .value_options = &.{ "--area", "--delay", "--scroll-region" } });
+    cli.handle(init.args, .{ .name = "dkde-snip", .summary = "Screenshot tool", .usage = "[--full | --region | --window | --gui] [--area X,Y,W,H] [--scroll-region X,Y,W,H] [--delay SECONDS]", .accepted = &.{ "--full", "--region", "--window", "--gui", "gui" }, .value_options = &.{ "--area", "--delay", "--scroll-region" } });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();
