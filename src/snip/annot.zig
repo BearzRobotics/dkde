@@ -144,6 +144,34 @@ pub fn barPosition(sel: RectF, bar_w: f64, bar_h: f64, screen_w: f64, screen_h: 
     return .{ .x = x, .y = y };
 }
 
+/// Where the toolbar goes, and in which shape. `wide` is the one-row bar's size, `compact` the three-row block's.
+pub const BarLayout = struct { pos: Point, compact: bool };
+
+/// As Flameshot does, the bar stays by the selection wherever it is: below it, else above it (one row, flush with
+/// its right edge), else beside it (the three-row block, to the right, else to the left, top aligned with the
+/// selection), and inside the selection at the bottom only when there is no room anywhere. Always on screen.
+pub fn barLayout(sel: RectF, wide: Point, compact: Point, screen_w: f64, screen_h: f64) BarLayout {
+    const gap = 8.0;
+    const below = sel.y + sel.h + gap;
+    if (wide.x <= screen_w and below + wide.y <= screen_h) return .{ .pos = placed(sel.x + sel.w - wide.x, below, wide, screen_w, screen_h), .compact = false };
+    const above = sel.y - wide.y - gap;
+    if (wide.x <= screen_w and above >= 0) return .{ .pos = placed(sel.x + sel.w - wide.x, above, wide, screen_w, screen_h), .compact = false };
+    if (compact.y <= screen_h) {
+        const right = sel.x + sel.w + gap;
+        if (right + compact.x <= screen_w) return .{ .pos = placed(right, sel.y, compact, screen_w, screen_h), .compact = true };
+        const left = sel.x - compact.x - gap;
+        if (left >= 0) return .{ .pos = placed(left, sel.y, compact, screen_w, screen_h), .compact = true };
+    }
+    return .{ .pos = barPosition(sel, wide.x, wide.y, screen_w, screen_h), .compact = false };
+}
+
+fn placed(x: f64, y: f64, size: Point, screen_w: f64, screen_h: f64) Point {
+    return .{
+        .x = std.math.clamp(x, 0, @max(0, screen_w - size.x)),
+        .y = std.math.clamp(y, 0, @max(0, screen_h - size.y)),
+    };
+}
+
 // ---- the annotations ---------------------------------------------------------------------
 
 pub const Tool = enum { select, pen, line, arrow, rect, ellipse, marker, pixelate, text, counter };
@@ -333,6 +361,31 @@ test "the toolbar sits below, then above, then inside, and on screen" {
     // A selection at the left edge keeps the bar on screen.
     const left = barPosition(.{ .x = 0, .y = 50, .w = 60, .h = 60 }, 250, 40, 1280, 720);
     try testing.expectEqual(@as(f64, 0), left.x);
+}
+
+test "the toolbar goes beside a selection that leaves no room above or below" {
+    const wide: Point = .{ .x = 900, .y = 40 };
+    const compact: Point = .{ .x = 380, .y = 130 };
+    // Room below: one row below, flush right.
+    var l = barLayout(.{ .x = 100, .y = 100, .w = 300, .h = 200 }, wide, compact, 1360, 768);
+    try testing.expect(!l.compact);
+    try testing.expectEqual(@as(f64, 308), l.pos.y);
+    // A full-height column at the left: no room above or below, so beside it, at its right.
+    l = barLayout(.{ .x = 20, .y = 0, .w = 300, .h = 768 }, wide, compact, 1360, 768);
+    try testing.expect(l.compact);
+    try testing.expectEqual(@as(f64, 328), l.pos.x);
+    try testing.expectEqual(@as(f64, 0), l.pos.y);
+    // The same column at the right edge: to its left.
+    l = barLayout(.{ .x = 1040, .y = 0, .w = 300, .h = 768 }, wide, compact, 1360, 768);
+    try testing.expect(l.compact);
+    try testing.expectEqual(@as(f64, 652), l.pos.x);
+    // The whole screen: no room beside it either, so inside at the bottom, one row, on the screen.
+    l = barLayout(.{ .x = 0, .y = 0, .w = 1360, .h = 768 }, wide, compact, 1360, 768);
+    try testing.expect(!l.compact);
+    try testing.expect(l.pos.y + 40 <= 768 and l.pos.x + 900 <= 1360);
+    // A beside placement near the bottom is kept on the screen.
+    l = barLayout(.{ .x = 20, .y = 700, .w = 300, .h = 68 }, .{ .x = 1400, .y = 40 }, compact, 1360, 768);
+    try testing.expect(l.compact and l.pos.y + 130 <= 768);
 }
 
 test "thickness steps with the wheel, within limits" {

@@ -94,6 +94,12 @@ pub const Editor = struct {
     window: *gtk.Window,
     area: *gtk.DrawingArea,
     bar: *gtk.Box,
+    /// The bar's three groups, side by side in the one-row shape and stacked in the compact one.
+    row_tools: *gtk.Box,
+    row_style: *gtk.Box,
+    row_actions: *gtk.Box,
+    bar_seps: [2]*gtk.Separator,
+    compact: bool = false,
     colors: *gtk.DrawingArea,
     hint: *gtk.Label,
     entry: *gtk.Entry,
@@ -129,8 +135,12 @@ pub const Editor = struct {
             .window = gtk.Window.new(),
             .area = gtk.DrawingArea.new(),
             .bar = gtk.Box.new(.horizontal, 2),
+            .row_tools = gtk.Box.new(.horizontal, 2),
+            .row_style = gtk.Box.new(.horizontal, 2),
+            .row_actions = gtk.Box.new(.horizontal, 2),
+            .bar_seps = .{ gtk.Separator.new(.vertical), gtk.Separator.new(.vertical) },
             .colors = gtk.DrawingArea.new(),
-            .hint = gtk.Label.new(common.tr("Drag to choose an area. Ctrl+A takes the whole screen, Esc cancels.")),
+            .hint = gtk.Label.new(common.tr("Drag to choose an area. Ctrl+A takes the whole screen, Esc cancels.\nAfter choosing, the \u{21F5} button captures a page that scrolls, joined into one tall picture.")),
             .entry = gtk.Entry.new(),
             .undo_button = undefined,
             .redo_button = undefined,
@@ -235,6 +245,12 @@ pub const Editor = struct {
         const a = self.arena.allocator();
         self.bar.as(gtk.Widget).addCssClass("dkde-snip-bar");
 
+        self.bar.append(self.row_tools.as(gtk.Widget));
+        self.bar.append(self.bar_seps[0].as(gtk.Widget));
+        self.bar.append(self.row_style.as(gtk.Widget));
+        self.bar.append(self.bar_seps[1].as(gtk.Widget));
+        self.bar.append(self.row_actions.as(gtk.Widget));
+
         var first: ?*gtk.ToggleButton = null;
         for (tool_list) |t| {
             const b = gtk.ToggleButton.new();
@@ -245,10 +261,9 @@ pub const Editor = struct {
             const ctx = a.create(ToolCtx) catch continue;
             ctx.* = .{ .editor = self, .tool = t.tool };
             _ = gtk.ToggleButton.signals.toggled.connect(b, *ToolCtx, &onTool, ctx, .{});
-            self.bar.append(b.as(gtk.Widget));
+            self.row_tools.append(b.as(gtk.Widget));
         }
 
-        self.bar.append(gtk.Separator.new(.vertical).as(gtk.Widget));
         // The colours and the thickness.
         self.colors.as(gtk.Widget).setSizeRequest(annot.palette.len * 22 + 52, 28);
         self.colors.setDrawFunc(onDrawColors, self, null);
@@ -256,27 +271,33 @@ pub const Editor = struct {
         _ = gtk.GestureClick.signals.pressed.connect(click, *Editor, &onColorClick, self, .{});
         self.colors.as(gtk.Widget).addController(click.as(gtk.EventController));
         self.colors.as(gtk.Widget).setTooltipText(common.tr("Colour. The mouse wheel changes the thickness."));
-        self.bar.append(self.colors.as(gtk.Widget));
-        self.bar.append(gtk.Separator.new(.vertical).as(gtk.Widget));
+        self.row_style.append(self.colors.as(gtk.Widget));
+        self.row_style.append(gtk.Separator.new(.vertical).as(gtk.Widget));
 
-        self.undo_button = self.actionButton("edit-undo-symbolic", null, "Undo (Ctrl+Z)", .undo);
-        self.redo_button = self.actionButton("edit-redo-symbolic", null, "Redo (Ctrl+Shift+Z)", .redo);
+        self.undo_button = self.actionButton(self.row_style, "edit-undo-symbolic", null, "Undo (Ctrl+Z)", .undo);
+        self.redo_button = self.actionButton(self.row_style, "edit-redo-symbolic", null, "Redo (Ctrl+Shift+Z)", .redo);
         self.undo_button.as(gtk.Widget).setSensitive(0);
         self.redo_button.as(gtk.Widget).setSensitive(0);
-        self.bar.append(gtk.Separator.new(.vertical).as(gtk.Widget));
-        _ = self.actionButton(null, "\u{21F5}", "Scrolling capture: scrolls the window under the area and joins the pictures", .scroll);
-        _ = self.actionButton("document-save-symbolic", null, "Save (Ctrl+S)", .save);
-        _ = self.actionButton("edit-copy-symbolic", null, "Copy (Enter)", .copy);
-        _ = self.actionButton("window-close-symbolic", null, "Cancel (Esc)", .close);
+        _ = self.actionButton(self.row_actions, null, "\u{21F5}", "Scrolling capture: scrolls the window under the area and joins the pictures", .scroll);
+        _ = self.actionButton(self.row_actions, "document-save-symbolic", null, "Save (Ctrl+S)", .save);
+        _ = self.actionButton(self.row_actions, "edit-copy-symbolic", null, "Copy (Enter)", .copy);
+        _ = self.actionButton(self.row_actions, "window-close-symbolic", null, "Cancel (Esc)", .close);
     }
 
-    fn actionButton(self: *Editor, icon: ?[:0]const u8, glyph: ?[:0]const u8, tip: [:0]const u8, action: Action) *gtk.Button {
+    /// The one-row shape (groups side by side) or the compact one (stacked), for a selection with no room above or below.
+    fn setCompact(self: *Editor, compact: bool) void {
+        self.compact = compact;
+        self.bar.as(gtk.Orientable).setOrientation(if (compact) .vertical else .horizontal);
+        for (self.bar_seps) |sep| sep.as(gtk.Orientable).setOrientation(if (compact) .horizontal else .vertical);
+    }
+
+    fn actionButton(self: *Editor, row: *gtk.Box, icon: ?[:0]const u8, glyph: ?[:0]const u8, tip: [:0]const u8, action: Action) *gtk.Button {
         const b = if (icon) |i| gtk.Button.newFromIconName(i) else gtk.Button.newWithLabel(glyph.?);
         b.as(gtk.Widget).setTooltipText(tip);
         const ctx = self.arena.allocator().create(ActionCtx) catch return b;
         ctx.* = .{ .editor = self, .action = action };
         _ = gtk.Button.signals.clicked.connect(b, *ActionCtx, &onAction, ctx, .{});
-        self.bar.append(b.as(gtk.Widget));
+        row.append(b.as(gtk.Widget));
         return b;
     }
 
@@ -315,13 +336,25 @@ pub const Editor = struct {
         bar.setVisible(1);
         bar.setMarginStart(0);
         bar.setMarginTop(0);
-        var nat: gtk.Requisition = undefined;
-        bar.getPreferredSize(null, &nat);
+        // Both shapes' sizes, then the one that fits where the selection is.
+        var wide_nat: gtk.Requisition = undefined;
+        var compact_nat: gtk.Requisition = undefined;
+        self.setCompact(false);
+        bar.getPreferredSize(null, &wide_nat);
+        self.setCompact(true);
+        bar.getPreferredSize(null, &compact_nat);
         const k = self.imageToWidget();
         const sel_w: annot.RectF = .{ .x = sel.x * k.x, .y = sel.y * k.y, .w = sel.w * k.x, .h = sel.h * k.y };
-        const pos = annot.barPosition(sel_w, @floatFromInt(nat.f_width), @floatFromInt(nat.f_height), ww, wh);
-        bar.setMarginStart(@intFromFloat(pos.x));
-        bar.setMarginTop(@intFromFloat(pos.y));
+        const layout = annot.barLayout(
+            sel_w,
+            .{ .x = @floatFromInt(wide_nat.f_width), .y = @floatFromInt(wide_nat.f_height) },
+            .{ .x = @floatFromInt(compact_nat.f_width), .y = @floatFromInt(compact_nat.f_height) },
+            ww,
+            wh,
+        );
+        self.setCompact(layout.compact);
+        bar.setMarginStart(@intFromFloat(layout.pos.x));
+        bar.setMarginTop(@intFromFloat(layout.pos.y));
         bar.setVisible(1);
         self.hint.as(gtk.Widget).setVisible(0);
     }
