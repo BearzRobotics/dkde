@@ -1178,6 +1178,8 @@ fn keyboardEnter(surface: *c.wlr_surface) void {
         // still gets the focus, so that the keyboard that follows types into it.
         c.wlr_seat_keyboard_notify_enter(server.seat, surface, null, 0, null);
     }
+    // A pointer lock or confinement belongs to the window that has the keyboard: it follows the focus.
+    syncConstraint(server.seat.*.pointer_state.focused_surface);
 }
 
 fn Lock_onNewSurface(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
@@ -3255,8 +3257,35 @@ fn releaseHint(constraint: *c.wlr_pointer_constraint_v1) void {
     _ = c.wlr_cursor_warp(server.cursor, null, focus_origin[0] + constraint.current.cursor_hint.x, focus_origin[1] + constraint.current.cursor_hint.y);
 }
 
+/// A pointer constraint may hold only for a window that has the keyboard and can be seen: otherwise a program
+/// the user never switched to could trap the pointer, and a lock would outlive a workspace switch or a minimize.
+fn constraintMayHold(has_keyboard: bool, window_visible: bool) bool {
+    return has_keyboard and window_visible;
+}
+
+test "a pointer constraint needs the keyboard and a visible window" {
+    try std.testing.expect(constraintMayHold(true, true));
+    try std.testing.expect(!constraintMayHold(false, true));
+    try std.testing.expect(!constraintMayHold(true, false));
+}
+
+fn constraintAllowed(constraint: *c.wlr_pointer_constraint_v1) bool {
+    const root = c.wlr_surface_get_root_surface(constraint.surface);
+    const kb = server.seat.*.keyboard_state.focused_surface;
+    const has_keyboard = kb != null and c.wlr_surface_get_root_surface(kb) == root;
+    var visible = true;
+    for (server.toplevels.items) |t| {
+        if (t.surf() == @as(?*c.wlr_surface, root)) {
+            visible = !t.minimized and onActiveWorkspace(t);
+            break;
+        }
+    }
+    return constraintMayHold(has_keyboard, visible);
+}
+
 /// Makes `next` the constraint in force (null: none), telling the client whose pointer is freed or held.
-fn setConstraint(next: ?*c.wlr_pointer_constraint_v1) void {
+fn setConstraint(requested: ?*c.wlr_pointer_constraint_v1) void {
+    const next = if (requested) |r| (if (constraintAllowed(r)) r else null) else null;
     if (constraint_active == next) return;
     if (constraint_active) |old| {
         c.wlr_pointer_constraint_v1_send_deactivated(old);
@@ -3278,6 +3307,11 @@ fn syncConstraint(surface: ?*c.wlr_surface) void {
 fn constrainMotion(dx: *f64, dy: *f64) bool {
     const constraint = constraint_active orelse return false;
     if (server.cursor_mode != .passthrough or server.locked) return false;
+    // The window lost the keyboard, was minimized or left the workspace: the pointer is free again.
+    if (!constraintAllowed(constraint)) {
+        setConstraint(null);
+        return false;
+    }
     const focused = server.seat.*.pointer_state.focused_surface;
     if (focused == null or focused.? != constraint.surface) return false;
     if (constraint.type == c.WLR_POINTER_CONSTRAINT_V1_LOCKED) return true;
