@@ -593,7 +593,7 @@ pub const Job = struct {
                 if (cancelled) return self.finish(true);
                 return self.fail(item, std.mem.span(if (err) |e| e.f_message orelse "unknown error" else "unknown error"));
             }
-            if (self.mode == .move) _ = item.src.delete(null, null);
+            if (self.mode == .move and !self.removeSource(item)) return;
             return self.advance();
         }
         item.src.copyAsync(
@@ -630,8 +630,23 @@ pub const Job = struct {
             return;
         }
         // A move across filesystems is a copy followed by deleting the source.
-        if (self.mode == .move) _ = item.src.delete(null, null);
+        if (self.mode == .move and !self.removeSource(item)) return;
         self.advance();
+    }
+
+    /// Takes the original away after a move that had to copy. When it cannot
+    /// go (its folder is read-only, say), the item is reported, not counted as
+    /// moved, and the job goes on; false then means that is already done.
+    fn removeSource(self: *Job, item: Item) bool {
+        var err: ?*glib.Error = null;
+        if (item.src.delete(null, &err) != 0) return true;
+        defer if (err) |e| e.free();
+        var buf: [512]u8 = undefined;
+        const why = std.fmt.bufPrint(&buf, "copied, but the original could not be removed: {s}", .{
+            std.mem.span(if (err) |e| e.f_message orelse "unknown error" else "unknown error"),
+        }) catch "copied, but the original could not be removed";
+        self.fail(item, why);
+        return false;
     }
 
     /// How many failures the report at the end names.
@@ -1149,6 +1164,25 @@ test "a local copy counts its files and bytes first and ends with all of them do
     try std.testing.expectEqual(@as(u64, 8), final.bytes_total);
     try std.testing.expectEqual(@as(u64, 2), final.files_done);
     try std.testing.expectEqual(@as(u64, 8), final.bytes_done);
+}
+
+test "a move whose original cannot be removed is reported, not counted as moved" {
+    // Root removes anywhere, so there is nothing to see.
+    if (std.os.linux.geteuid() == 0) return error.SkipZigTest;
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "ro");
+    try makeFolder(base, "to");
+    try writeFile(base, "ro/f", "keep me");
+    const locked = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/ro", .{base}, 0);
+    defer std.testing.allocator.free(locked);
+    _ = std.c.chmod(locked, 0o500);
+    defer _ = std.c.chmod(locked, 0o700);
+    const r = try Answered.go(.move, base, &.{"ro/f"}, "to", .replace_all);
+    try std.testing.expectEqual(@as(u32, 1), r.failures);
+    try std.testing.expectEqual(@as(u64, 1), r.run.final.?.failed);
+    try expectContent(base, "ro/f", "keep me");
 }
 
 test "a move within one disk renames at once" {
