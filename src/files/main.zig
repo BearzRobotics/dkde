@@ -56,7 +56,9 @@ fn archiveHelper(init: std.process.Init.Minimal) ?u8 {
         var names = gpa.alloc([]const u8, args.len - 5) catch return 1;
         defer gpa.free(names);
         for (args[5..], 0..) |a, i| names[i] = std.mem.span(a);
-        arc.packAll(gpa, format, std.mem.span(args[3]), std.mem.span(args[4]), names) catch |err| return fail(&out, err);
+        const report = arc.packAll(gpa, format, std.mem.span(args[3]), std.mem.span(args[4]), names) catch |err| return fail(&out, err);
+        var said: [1600]u8 = undefined;
+        if (report.messageAs(&said, "Packed")) |text| _ = std.c.write(1, text.ptr, text.len);
         return 0;
     }
     return null;

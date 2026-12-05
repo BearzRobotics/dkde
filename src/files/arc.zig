@@ -21,6 +21,7 @@ const Entry = opaque {};
 const ok = 0;
 const eof = 1;
 const warn = -20;
+const fatal = -30;
 
 extern fn archive_read_new() ?*Archive;
 extern fn archive_read_support_filter_all(*Archive) c_int;
@@ -105,8 +106,13 @@ pub const Report = struct {
 
     /// A sentence and the names, for a person; null when nothing was left out. Written into `out`.
     pub fn message(self: *const Report, out: []u8) ?[]const u8 {
+        return self.messageAs(out, "Unpacked");
+    }
+
+    /// The same, for what was done: "Unpacked" or "Packed".
+    pub fn messageAs(self: *const Report, out: []u8, done: []const u8) ?[]const u8 {
         if (self.skipped == 0) return null;
-        return std.fmt.bufPrint(out, "Unpacked, but {d} {s} left out:{s}{s}", .{ self.skipped, if (self.skipped == 1) "item was" else "items were", self.buffer[0..self.len], if (self.skipped > named) "\n\u{2026}" else "" }) catch "Unpacked, but some items were left out.";
+        return std.fmt.bufPrint(out, "{s}, but {d} {s} left out:{s}{s}", .{ done, self.skipped, if (self.skipped == 1) "item was" else "items were", self.buffer[0..self.len], if (self.skipped > named) "\n\u{2026}" else "" }) catch "Some items were left out.";
     }
 };
 
@@ -380,8 +386,11 @@ pub fn extension(f: Format) []const u8 {
 }
 
 /// Packs `names` (relative to `dir`) into `out`, which must not exist. It is
-/// written to a new file of its own beside `out` and then renamed.
-pub fn packAll(gpa: std.mem.Allocator, format: Format, out_arg: []const u8, dir_arg: []const u8, names: []const []const u8) !void {
+/// written to a new file of its own beside `out` and then renamed. What the
+/// format cannot hold (a socket, or a fifo in a zip) and what may not be read is
+/// left out and named in the report; a failing disk still fails the whole pack.
+pub fn packAll(gpa: std.mem.Allocator, format: Format, out_arg: []const u8, dir_arg: []const u8, names: []const []const u8) !Report {
+    var report: Report = .{};
     const out = try absolute(gpa, out_arg);
     defer gpa.free(out);
     const dir = try absolute(gpa, dir_arg);
@@ -430,14 +439,33 @@ pub fn packAll(gpa: std.mem.Allocator, format: Format, out_arg: []const u8, dir_
         while (true) {
             const r = archive_read_next_header2(disk, entry);
             if (r == eof) break;
-            if (r < warn) return error.Damaged;
+            if (r < warn) {
+                // Failed, not fatal: this one entry cannot be read (no right to it); the walk goes on.
+                if (r <= fatal) return error.Damaged;
+                report.add(if (archive_entry_pathname(entry)) |named| std.mem.span(named) else name, "cannot be read");
+                _ = archive_entry_clear(entry);
+                continue;
+            }
             _ = archive_read_disk_descend(disk);
             const path = archive_entry_pathname(entry) orelse continue;
             if (fileIdentity(path)) |id| if (id.eql(own)) {
                 _ = archive_entry_clear(entry);
                 continue;
             };
-            if (archive_write_header(w, entry) < warn) return error.WriteFailed;
+            // A file that may not be read would leave a header with no data.
+            if ((archive_entry_filetype(entry) & ae_ifmt) == ae_ifreg and std.c.access(path, 4) != 0) {
+                report.add(std.mem.span(path), "cannot be read");
+                _ = archive_entry_clear(entry);
+                continue;
+            }
+            const header = archive_write_header(w, entry);
+            if (header < warn) {
+                // Failed (not fatal) means only this entry was refused: the archive is still usable.
+                if (header <= fatal or diskFailed(w)) return error.WriteFailed;
+                report.add(std.mem.span(path), "cannot be stored in this kind of archive");
+                _ = archive_entry_clear(entry);
+                continue;
+            }
             if ((archive_entry_filetype(entry) & ae_ifmt) == ae_ifreg and archive_entry_size(entry) > 0) {
                 // A sparse file's holes are not handed over: each block says
                 // where it belongs, and an archive needs the zeros between.
@@ -466,6 +494,7 @@ pub fn packAll(gpa: std.mem.Allocator, format: Format, out_arg: []const u8, dir_
     }
     if (archive_write_close(w) != ok) return error.WriteFailed;
     try publish(part, out_z);
+    return report;
 }
 
 fn writeAll(w: *Archive, bytes: []const u8) !void {
@@ -545,7 +574,7 @@ test "every format packs and unpacks again, keeping folders and file contents" {
         defer std.testing.allocator.free(out);
         const dest = try std.fmt.allocPrint(std.testing.allocator, "{s}/x{s}", .{ base, extension(format) });
         defer std.testing.allocator.free(dest);
-        try packAll(std.testing.allocator, format, out, src, &.{ "a file.txt", "sub" });
+        _ = try packAll(std.testing.allocator, format, out, src, &.{ "a file.txt", "sub" });
         _ = try extractAll(std.testing.allocator, out, dest);
         const a = try readTestFile(dest, "a file.txt");
         defer std.testing.allocator.free(a);
@@ -556,6 +585,44 @@ test "every format packs and unpacks again, keeping folders and file contents" {
         defer std.testing.allocator.free(b);
         try std.testing.expectEqualStrings("deep", b);
     }
+}
+
+extern fn mkfifo(path: [*:0]const u8, mode: c_uint) c_int;
+
+test "a fifo (zip) and a file that cannot be read are left out and named, the rest is packed" {
+    const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    const base = std.mem.span(root);
+    const src = try std.fmt.allocPrint(std.testing.allocator, "{s}/proj", .{base});
+    defer std.testing.allocator.free(src);
+    const src_z = try std.testing.allocator.dupeSentinel(u8, src, 0);
+    defer std.testing.allocator.free(src_z);
+    _ = glib.mkdirWithParents(src_z, 0o755);
+    try writeTestFile(src, "a.txt", "hello");
+    const fifo = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/pipe", .{src}, 0);
+    defer std.testing.allocator.free(fifo);
+    if (mkfifo(fifo, 0o600) != 0) return error.SkipZigTest;
+    try writeTestFile(src, "secret.txt", "no");
+    const secret = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/secret.txt", .{src}, 0);
+    defer std.testing.allocator.free(secret);
+    _ = std.c.chmod(secret, 0o000);
+    const readable = std.c.access(secret, 4) == 0; // running as root: nothing is unreadable
+
+    const out = try std.fmt.allocPrint(std.testing.allocator, "{s}/out.zip", .{base});
+    defer std.testing.allocator.free(out);
+    const dest = try std.fmt.allocPrint(std.testing.allocator, "{s}/x", .{base});
+    defer std.testing.allocator.free(dest);
+    const report = try packAll(std.testing.allocator, .zip, out, base, &.{"proj"});
+    try std.testing.expectEqual(@as(u64, if (readable) 1 else 2), report.skipped);
+    var buffer: [1600]u8 = undefined;
+    try std.testing.expect(std.mem.indexOf(u8, report.messageAs(&buffer, "Packed").?, "pipe") != null);
+    _ = try extractAll(std.testing.allocator, out, dest);
+    const sub = try std.fmt.allocPrint(std.testing.allocator, "{s}/proj", .{dest});
+    defer std.testing.allocator.free(sub);
+    const a = try readTestFile(sub, "a.txt");
+    defer std.testing.allocator.free(a);
+    try std.testing.expectEqualStrings("hello", a);
+    _ = std.c.chmod(secret, 0o600);
 }
 
 test "sparse files come out of every format byte for byte" {
@@ -590,7 +657,7 @@ test "sparse files come out of every format byte for byte" {
         defer alloc.free(out);
         const dest = try std.fmt.allocPrint(alloc, "{s}/y-{s}", .{ base, @tagName(format) });
         defer alloc.free(dest);
-        try packAll(alloc, format, out, src, &.{"disk.img"});
+        _ = try packAll(alloc, format, out, src, &.{"disk.img"});
         _ = try extractAll(alloc, out, dest);
         const got = try readTestFile(dest, "disk.img");
         defer alloc.free(got);
@@ -640,7 +707,7 @@ test "files that happen to be named like work files are left alone" {
 
     const zip = try std.fmt.allocPrint(alloc, "{s}/docs.zip", .{base});
     defer alloc.free(zip);
-    try packAll(alloc, .zip, zip, src, &.{"a.txt"});
+    _ = try packAll(alloc, .zip, zip, src, &.{"a.txt"});
     const dest = try std.fmt.allocPrint(alloc, "{s}/project", .{base});
     defer alloc.free(dest);
     _ = try extractAll(alloc, zip, dest);
@@ -672,7 +739,7 @@ test "an item named like the archive is packed, and the archive never is" {
     // Written beside the folder the items are in, as search results are.
     const out = try std.fmt.allocPrint(alloc, "{s}/Archive.zip", .{base});
     defer alloc.free(out);
-    try packAll(alloc, .zip, out, src, &.{ "Archive.zip", "notes.txt" });
+    _ = try packAll(alloc, .zip, out, src, &.{ "Archive.zip", "notes.txt" });
     const first = try std.fmt.allocPrint(alloc, "{s}/first", .{base});
     defer alloc.free(first);
     _ = try extractAll(alloc, out, first);
@@ -681,7 +748,7 @@ test "an item named like the archive is packed, and the archive never is" {
     // Packing the folder the archive is written into leaves the archive out.
     const whole = try std.fmt.allocPrint(alloc, "{s}/all.tar.gz", .{src});
     defer alloc.free(whole);
-    try packAll(alloc, .tar_gz, whole, base, &.{"sub"});
+    _ = try packAll(alloc, .tar_gz, whole, base, &.{"sub"});
     const second = try std.fmt.allocPrint(alloc, "{s}/second", .{base});
     defer alloc.free(second);
     _ = try extractAll(alloc, whole, second);
