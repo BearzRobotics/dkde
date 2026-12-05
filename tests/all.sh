@@ -90,6 +90,7 @@ else
     fi
 fi
 
+skip "per-app build and install (tests/build-isolation.sh)" "it builds from a clean cache with the network; run it by hand"
 skip "graphical start-up (tests/runtime-independence.sh)" "run it in a Wayland session of its own"
 
 echo

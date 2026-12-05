@@ -195,7 +195,13 @@ PAM
         done
         ;;
     systemd)
-        install -D -m 644 data/systemd/greetd.service "$DESTDIR/usr/lib/systemd/system/greetd.service"
+        # The distribution's own unit stays (the new one goes beside it), and ExecStart names the greetd that this
+        # system has: GREETD_BIN, else the one on PATH, else /usr/sbin/greetd.
+        greetd_bin=${GREETD_BIN:-$(command -v greetd 2>/dev/null || true)}
+        [ -n "$greetd_bin" ] || greetd_bin=/usr/sbin/greetd
+        sed "s|^ExecStart=.*|ExecStart=$greetd_bin|" data/systemd/greetd.service > "$made/greetd.service"
+        install -d "$DESTDIR/usr/lib/systemd/system"
+        install_config "$made/greetd.service" "$DESTDIR/usr/lib/systemd/system/greetd.service" 644
         ;;
     sysvinit)
         install -d "$etc/rc.d"

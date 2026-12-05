@@ -126,6 +126,17 @@ for init in dinit:etc/dinit.d/seatd sysvinit:etc/rc.d/rc.seatd; do
     grep -q /opt/dkde/bin/dkde-seatd "$where/${init#*:}" && ! grep -q /usr/bin/dkde-seatd "$where/${init#*:}" ||
         fail "the ${init%%:*} seatd service does not name the installed dkde-seatd"
 done
+# The systemd unit: a unit the distribution ships is kept, and ExecStart names the greetd given.
+sd="$T/stage-systemd"
+mkdir -p "$sd/etc/pam.d" "$sd/usr/lib/systemd/system"
+echo x > "$sd/etc/pam.d/system-auth"
+echo "[Service]
+ExecStart=/usr/bin/greetd" > "$sd/usr/lib/systemd/system/greetd.service"
+(cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$sd" INIT=systemd GREETD_BIN=/opt/fake/greetd PAM_DIR=/nonexistent \
+    sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/systemd.log" 2>&1 ||
+    fail "install_extras with systemd failed: $(tail -3 "$T/systemd.log")"
+grep -q '^ExecStart=/usr/bin/greetd$' "$sd/usr/lib/systemd/system/greetd.service" || fail "the distribution's greetd.service was overwritten"
+grep -q '^ExecStart=/opt/fake/greetd$' "$sd/usr/lib/systemd/system/greetd.service.dkde-new" || fail "the new unit does not name the greetd that was given"
 mkdir -p "$T/stage2/etc"
 if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent \
     sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/install2.log" 2>&1; then

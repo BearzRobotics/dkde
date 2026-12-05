@@ -15,7 +15,7 @@ set -u
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 bindir=${1:-$root/zig-out/bin}
 [ "$#" -gt 0 ] && shift
-apps=${*:-calc calendar charmap clock color edit files help hex parted pdf settings snip tasks term view}
+apps=${*:-calc calendar charmap clock color edit files help hex parted pdf settings snip store tasks term view}
 not_run="greeter:needs greetd's socket
 panel:needs a compositor with layer-shell, and starts the programs set to start at sign-in
 pointer:a test tool with no window
@@ -73,6 +73,7 @@ for app in $apps; do
     log=$work/$app.log
     # Private HOME/XDG dirs so a failure cannot touch the real configuration.
     env -u DISPLAY \
+        DKDE_STORE_SAMPLE=1 \
         DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent \
         XDG_RUNTIME_DIR="$work/run-$app" WAYLAND_DISPLAY=wayland-test \
         PATH="$only:$system" HOME="$work/home-$app" \
