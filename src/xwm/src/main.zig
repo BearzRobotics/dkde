@@ -1000,6 +1000,11 @@ fn manage(win: c.xcb_window_t) void {
     const info = windowKind(win);
     const cl = gpa.create(Client) catch return;
     cl.* = .{ .win = win, .kind = info.kind, .w = geo.*.width, .h = geo.*.height, .ws = ws_current };
+    // A dock stays where it put itself; which monitor its strut reserves space on depends on this position.
+    if (cl.kind == .dock) {
+        cl.x = geo.*.x;
+        cl.y = geo.*.y;
+    }
     clients.append(gpa, cl) catch {
         gpa.destroy(cl);
         return;
@@ -2000,6 +2005,24 @@ fn onMapRequest(ev: *const c.xcb_map_request_event_t) void {
     manage(ev.window);
 }
 
+/// Records what a dock asked for, so `workAreaOf` keeps judging its monitor from where it really is.
+fn dockConfigured(cl: *Client, mask: u16, x: i32, y: i32, w: u32, h: u32) void {
+    if (mask & c.XCB_CONFIG_WINDOW_X != 0) cl.x = x;
+    if (mask & c.XCB_CONFIG_WINDOW_Y != 0) cl.y = y;
+    if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = @intCast(clampSize(@intCast(w)));
+    if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = @intCast(clampSize(@intCast(h)));
+}
+
+test "a dock's configure request moves its recorded rectangle" {
+    var dock: Client = .{ .win = 9, .kind = .dock, .w = 1000, .h = 30 };
+    dockConfigured(&dock, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y, 1000, 570, 5, 5);
+    try std.testing.expectEqual(@as(i32, 1000), dock.x);
+    try std.testing.expectEqual(@as(i32, 570), dock.y);
+    try std.testing.expectEqual(@as(i32, 1000), dock.w);
+    dockConfigured(&dock, c.XCB_CONFIG_WINDOW_WIDTH, 0, 0, 800, 5);
+    try std.testing.expectEqual(@as(i32, 800), dock.w);
+}
+
 fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
     if (findClient(ev.window)) |cl| {
         if (cl.kind == .normal) {
@@ -2020,7 +2043,10 @@ fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
             return;
         }
     }
-    // Windows we do not manage get what they ask for.
+    // Windows we do not manage get what they ask for; a dock's request also moves its recorded rectangle.
+    if (findClient(ev.window)) |cl| {
+        if (cl.kind == .dock) dockConfigured(cl, ev.value_mask, ev.x, ev.y, ev.width, ev.height);
+    }
     var values: [7]u32 = undefined;
     var n: usize = 0;
     const m = ev.value_mask;
