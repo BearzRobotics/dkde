@@ -2170,11 +2170,8 @@ fn onProperty(ev: *const c.xcb_property_notify_event_t) void {
         readSizeHints(cl);
         arrange();
     }
-    // GTK announces its own frame after it has mapped the window.
-    if (cl.kind == .normal and (ev.atom == atom(._GTK_FRAME_EXTENTS) or ev.atom == atom(._MOTIF_WM_HINTS))) {
-        readBorder(cl);
-        arrange();
-    }
+    // _GTK_FRAME_EXTENTS / _MOTIF_WM_HINTS are read once, in manage(), where they decide whether the window
+    // gets a frame; a change after the map does not add or remove one (nothing used the re-read value).
     if (cl.kind == .dock and (ev.atom == atom(._NET_WM_STRUT) or ev.atom == atom(._NET_WM_STRUT_PARTIAL))) {
         readStruts(cl);
         arrange();
