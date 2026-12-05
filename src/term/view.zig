@@ -233,6 +233,29 @@ test "wheelSteps sends one click per whole notch" {
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
 }
 
+/// Where the stretch of cells starting at `start` (within `end`) that share one style and selection state ends.
+fn rtlSegmentEnd(raws: anytype, selected: ?[2]vt.size.CellCountInt, start: usize, end: usize) usize {
+    const inSel = struct {
+        fn at(sel: ?[2]vt.size.CellCountInt, x: usize) bool {
+            const range = sel orelse return false;
+            return x >= range[0] and x <= range[1];
+        }
+    }.at;
+    var b = start + 1;
+    while (b < end and raws[b].style_id == raws[start].style_id and inSel(selected, b) == inSel(selected, start)) b += 1;
+    return b;
+}
+
+test "a right-to-left run is split where style or selection changes" {
+    const Cell = struct { style_id: u16 };
+    const raws = [_]Cell{ .{ .style_id = 0 }, .{ .style_id = 0 }, .{ .style_id = 5 }, .{ .style_id = 5 }, .{ .style_id = 0 } };
+    try std.testing.expectEqual(@as(usize, 2), rtlSegmentEnd(&raws, null, 0, 5));
+    try std.testing.expectEqual(@as(usize, 4), rtlSegmentEnd(&raws, null, 2, 5));
+    try std.testing.expectEqual(@as(usize, 5), rtlSegmentEnd(&raws, null, 4, 5));
+    // Selecting only the first cell ends the first stretch after it.
+    try std.testing.expectEqual(@as(usize, 1), rtlSegmentEnd(&raws, .{ 0, 0 }, 0, 5));
+}
+
 /// Is a notice due, `interval_s` seconds after the last at `last_us` (microseconds, as glib's monotonic clock)?
 fn noteDue(last_us: i64, now_us: i64, interval_s: i64) bool {
     return now_us - last_us > interval_s * std.time.us_per_s;
@@ -1025,7 +1048,15 @@ pub const TerminalView = struct {
         for (0..n) |x| {
             const raw = raws[x];
             if (run_i < n_runs and x >= rtl_runs[run_i][0]) {
-                if (x == rtl_runs[run_i][0]) self.paintRtlRun(cr, raws, styles, graphemes, rtl_runs[run_i], top, default_fg, default_bg, selected);
+                if (x == rtl_runs[run_i][0]) {
+                    // One Pango layout per stretch of cells that look alike: colours, weight, selection.
+                    var a = rtl_runs[run_i][0];
+                    while (a < rtl_runs[run_i][1]) {
+                        const b = rtlSegmentEnd(raws, selected, a, rtl_runs[run_i][1]);
+                        self.paintRtlRun(cr, raws, styles, graphemes, .{ a, b }, top, default_fg, default_bg, selected);
+                        a = b;
+                    }
+                }
                 if (x + 1 >= rtl_runs[run_i][1]) run_i += 1;
                 continue;
             }
@@ -1108,8 +1139,11 @@ pub const TerminalView = struct {
             len += piece.len;
         }
         const style = if (raws[run[0]].style_id != 0) styles[run[0]] else vt.Style{};
+        if (style.flags.invisible) return;
         const colors = self.cellColors(raws[run[0]], styles[run[0]], default_fg, default_bg, isSelected(selected, run[0]));
-        setSource(cr, colors.fg);
+        var fg = colors.fg;
+        if (style.flags.faint) fg = .{ .r = fg.r / 2 + colors.bg.r / 2, .g = fg.g / 2 + colors.bg.g / 2, .b = fg.b / 2 + colors.bg.b / 2 };
+        setSource(cr, fg);
         const font_index: usize = @as(usize, @intFromBool(style.flags.bold)) | (@as(usize, @intFromBool(style.flags.italic)) << 1);
         self.layout.setFontDescription(self.fonts[font_index]);
         const width = @as(f64, @floatFromInt(run[1] - run[0])) * self.cell_w;
