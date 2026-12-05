@@ -126,24 +126,42 @@ fn ownKeyFor(buf: []u8, region: usize) []const u8 {
     return std.fmt.bufPrint(buf, "W-C-A-S-{c}", .{@as(u8, 'a') + @as(u8, @intCast(region))}) catch "";
 }
 
-fn onZone(_: *gtk.Button, zone: *Zone) callconv(.c) void {
+/// The key that snaps to `region` in the running compositor: its own, or
+/// labwc's from rc.xml.
+fn regionKey(buf: []u8, region: usize, own: bool) []const u8 {
+    return if (own) ownKeyFor(buf, region) else keyFor(buf, region);
+}
+
+test "the region key follows the compositor in use" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("W-C-A-S-b", regionKey(&buf, 1, true));
+    var chord: [96]u8 = undefined;
+    try std.testing.expectEqualStrings("super+ctrl+alt+shift+b", chordOf(&chord, regionKey(&buf, 1, true)).?);
+    try std.testing.expectEqualStrings("", regionKey(&buf, 13, true));
+}
+
+/// Presses the key of `region` after `delay_ms`, so the overlay has gone and
+/// the keys reach the window that is to be moved. No shell: the key's name
+/// comes from a settings file.
+fn pressRegionKey(region: usize, delay_ms: [:0]const u8) void {
     var key_buf: [64]u8 = undefined;
-    const key = if (ownCompositor()) ownKeyFor(&key_buf, zone.region) else keyFor(&key_buf, zone.region);
+    const key = regionKey(&key_buf, region, ownCompositor());
     var chord_buf: [96]u8 = undefined;
-    if (chordOf(&chord_buf, key)) |chord| {
-        // After the overlay has gone, so the keys go to the window that is to be moved.
-        var chord_z: [96]u8 = undefined;
-        const word = std.fmt.bufPrintSentinel(&chord_z, "{s}", .{chord}, 0) catch return;
-        // No shell: the key's name comes from a settings file.
-        var argv: [6:null]?[*:0]const u8 = .{ "dkde-pointer", "sleep", "300", "chord", word.ptr, null };
-        var err: ?*glib.Error = null;
-        if (glib.spawnAsync(null, @ptrCast(&argv), null, .{ .search_path = true }, null, null, null, &err) == 0) {
-            if (err) |e| {
-                log.err("cannot snap: {s}", .{e.f_message orelse "unknown error"});
-                e.free();
-            }
+    const chord = chordOf(&chord_buf, key) orelse return;
+    var chord_z: [96]u8 = undefined;
+    const word = std.fmt.bufPrintSentinel(&chord_z, "{s}", .{chord}, 0) catch return;
+    var argv: [6:null]?[*:0]const u8 = .{ "dkde-pointer", "sleep", delay_ms.ptr, "chord", word.ptr, null };
+    var err: ?*glib.Error = null;
+    if (glib.spawnAsync(null, @ptrCast(&argv), null, .{ .search_path = true }, null, null, null, &err) == 0) {
+        if (err) |e| {
+            log.err("cannot snap: {s}", .{e.f_message orelse "unknown error"});
+            e.free();
         }
     }
+}
+
+fn onZone(_: *gtk.Button, zone: *Zone) callconv(.c) void {
+    pressRegionKey(zone.region, "300");
     zone.app.app.as(gio.Application).quit();
 }
 
@@ -365,20 +383,7 @@ const Assist = struct {
             if (self.free == 0) _ = glib.timeoutAdd(900, onAllDone, self.app) else self.refill();
             return;
         }
-        var key_buf: [64]u8 = undefined;
-        const key = keyFor(&key_buf, zone.region);
-        var chord_buf: [96]u8 = undefined;
-        if (chordOf(&chord_buf, key)) |chord| {
-            var cmd: [256]u8 = undefined;
-            const line = std.fmt.bufPrintSentinel(&cmd, "sh -c 'sleep 0.4; dkde-pointer chord {s}'", .{chord}, 0) catch return;
-            var err: ?*glib.Error = null;
-            if (glib.spawnCommandLineAsync(line, &err) == 0) {
-                if (err) |e| {
-                    log.err("cannot snap: {s}", .{e.f_message orelse "unknown error"});
-                    e.free();
-                }
-            }
-        }
+        pressRegionKey(zone.region, "400");
         if (self.free == 0) {
             // Let the chord go out before the overlay (and this program) ends.
             _ = glib.timeoutAdd(900, onAllDone, self.app);
