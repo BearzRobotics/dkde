@@ -3150,5 +3150,10 @@ test "a sum of a million terms gives up when its time is up" {
     var problem: Problem = .{};
     const began = now();
     try std.testing.expectError(error.TooLarge, run(arena.allocator(), &session, "sum(1/k, k, 1, 1000000)", .{ .time_ms = 200 }, &problem));
-    try std.testing.expect(now() - began < 30 * std.time.ns_per_s);
+    // 200 ms asked for: seconds of slack for a busy machine, not half a minute.
+    const took = now() - began;
+    std.testing.expect(took < 3 * std.time.ns_per_s) catch |e| {
+        std.debug.print("the sum took {d} ms for a 200 ms limit\n", .{@divFloor(took, std.time.ns_per_ms)});
+        return e;
+    };
 }
