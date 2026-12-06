@@ -2,7 +2,12 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc4 (2026-12-06)
+
+**Release candidate 4.** Since rc3: the Rosquin calendar follows the author's rules (no day 0, no Year 0) and was checked against his lunar table, translations, input methods for Chinese, Japanese and Korean, many more Wayland protocols in the compositor, and PDF highlighting in the toolbar. Not run on a real machine: the Wi-Fi reconnect, a composed CJK character, the new Wayland protocols with real clients.
+
+- **Windows calendar (`rosquin-calendar.exe`, attached to the release).** Built from the same rules as dkde-calendar, so it has the no day 0 / no Year 0 numbering below. It was built and its tests pass, but it has not been run on a Windows machine from here.
+- **Rosquin calendar checked against the author's lunar table** (`docs/reference/recal/`): all moon-phase dates on the pages sampled (1975 to 2073, about 290 of them) agree with the table. The table's own day-code column is one lower for phases before local noon (a rounding in the spreadsheet); the calendar's codes follow the dates.
 
 - **Calendar: no day 0 and no Year 0.** The Rosquin day code skips 0 (the day before day 1, 1976-09-21, is day −1) and so does the year: 1976-09-21 starts Year 1 and the year before it is Year −1, matching the lunar table. Today, 2026-11-06, is in Year 51 (was 50). Go to a date takes negative codes and years and refuses 0. The moon-phase glyph is unchanged for the same dates.
 - **Translations.** Text now follows the language chosen in Settings, Language & region (`LANG`, `LANGUAGE`): programs read standard GNU `.mo` catalogs from `locale/<lang>/LC_MESSAGES/dkde.mo` in their data folder (their own reader, because musl has no gettext), and show English where a string has no translation. `po/dkde.pot` is the template (1182 strings); `tools/i18n.py` extracts it, merges updates and compiles `po/<lang>.po`; `po/README.md` explains how to add a language. No language is shipped yet. Plural forms are not supported yet.

@@ -4452,7 +4452,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc3";
+const version = "0.3.9-rc4";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
