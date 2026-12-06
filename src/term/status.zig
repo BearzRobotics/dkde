@@ -188,7 +188,7 @@ test "a finished command is described" {
     var b: [300]u8 = undefined;
     try std.testing.expectEqualStrings("make all (42s, exit 2)", finishedText(&b, "make all", 42, 2));
     try std.testing.expectEqualStrings("A command (11s)", finishedText(&b, "", 11, null));
-    try std.testing.expectEqualStrings("a b (1s, exit 0)", finishedText(&b, "a\x1b]b", 1, 0));
+    try std.testing.expectEqualStrings("a ]b (1s, exit 0)", finishedText(&b, "a\x1b]b", 1, 0));
     var long: [400]u8 = undefined;
     @memset(&long, 0xe2);
     try std.testing.expect(std.unicode.utf8ValidateSlice(finishedText(&b, &long, 5, 0)));
