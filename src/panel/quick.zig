@@ -17,6 +17,7 @@ const gtk = @import("gtk4");
 const common = @import("common");
 const proc = common.proc;
 const audio = common.audio;
+const NetWatch = @import("netwatch.zig").NetWatch;
 const Osd = @import("osd.zig").Osd;
 
 pub const Kind = enum { network, bluetooth, airplane, sound, brightness, battery };
@@ -27,6 +28,12 @@ pub fn kindName(kind: Kind) []const u8 {
 }
 
 // ---- parsers (pure) ------------------------------------------------------------------
+
+/// Waits for NetworkManager to see the radio, then connects the first Wi-Fi device.
+const reconnect_script =
+    "nmcli radio wifi on; sleep 2; " ++
+    "d=$(nmcli -t -f DEVICE,TYPE device status | sed -n 's/:wifi$//p' | head -n 1); " ++
+    "[ -n \"$d\" ] && nmcli -w 20 device connect \"$d\"";
 
 pub const Net = struct { wifi: bool = false, wired: bool = false };
 
@@ -210,6 +217,8 @@ pub const Quick = struct {
     enabled: [kinds.len]bool = @splat(true),
     bars: std.ArrayList(*BarIcons) = .empty,
     poll_source: c_uint = 0,
+    /// Wakes the network check the moment a link or address changes.
+    watch: ?*NetWatch = null,
 
     net: Net = .{},
     airplane: ?bool = null,
@@ -232,11 +241,13 @@ pub const Quick = struct {
         // timer the CPU can batch with other wake-ups) is plenty, and opening the
         // flyout polls at once.
         self.poll_source = glib.timeoutAddSeconds(60, onPoll, self);
+        if (proc.hasProgram("ip")) self.watch = NetWatch.start(onNetChanged, self);
         return self;
     }
 
     pub fn destroy(self: *Quick) void {
         if (self.poll_source != 0) _ = glib.Source.remove(self.poll_source);
+        if (self.watch) |w| w.stop();
         self.guard.kill();
         for (self.bars.items) |bar| self.allocator.destroy(bar);
         self.bars.deinit(self.allocator);
@@ -272,11 +283,21 @@ pub const Quick = struct {
         return 1;
     }
 
-    pub fn poll(self: *Quick) void {
-        self.battery = if (self.isEnabled(.battery)) readBattery(self.allocator) else null;
+    /// A link or address changed: look at the network only, at once.
+    fn onNetChanged(data: ?*anyopaque) void {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        self.pollNet();
+    }
+
+    fn pollNet(self: *Quick) void {
         if (self.isEnabled(.network) and proc.hasProgram("ip")) {
             proc.run(Quick, self.guard, &.{ "ip", "-br", "addr" }, onNet);
         }
+    }
+
+    pub fn poll(self: *Quick) void {
+        self.battery = if (self.isEnabled(.battery)) readBattery(self.allocator) else null;
+        self.pollNet();
         if (self.isEnabled(.airplane) and proc.hasProgram("rfkill")) {
             proc.run(Quick, self.guard, &.{ "rfkill", "list" }, onRfkill);
         }
@@ -672,7 +693,22 @@ const Flyout = struct {
 
     fn onWifi(button: *gtk.ToggleButton, self: *Flyout) callconv(.c) void {
         if (self.syncing) return;
-        proc.run(Flyout, self.guard, &.{ "rfkill", if (button.as(gtk.ToggleButton).getActive() != 0) "unblock" else "block", "wifi" }, onAfterChange);
+        const on = button.as(gtk.ToggleButton).getActive() != 0;
+        proc.run(Flyout, self.guard, &.{ "rfkill", if (on) "unblock" else "block", "wifi" }, onAfterChange);
+        if (on) reconnectWifi(self.guard);
+    }
+
+    /// NetworkManager does not join a network by itself again after the user
+    /// disconnected or the radio was off, so ask it to, once the radio is back.
+    /// It picks the saved network in range; nothing happens if there is none.
+    fn reconnectWifi(guard: *proc.Guard(Flyout)) void {
+        if (!proc.hasProgram("nmcli")) return;
+        proc.run(Flyout, guard, &.{ "sh", "-c", reconnect_script }, onReconnected);
+    }
+
+    fn onReconnected(self: *Flyout, _: bool, _: []const u8) void {
+        self.quick.pollNet();
+        self.refresh();
     }
 
     fn onBluetooth(button: *gtk.ToggleButton, self: *Flyout) callconv(.c) void {
@@ -683,6 +719,7 @@ const Flyout = struct {
     fn onAirplane(button: *gtk.ToggleButton, self: *Flyout) callconv(.c) void {
         if (self.syncing) return;
         proc.run(Flyout, self.guard, &.{ "rfkill", if (button.getActive() != 0) "block" else "unblock", "all" }, onAirplaneDone);
+        if (button.getActive() == 0) reconnectWifi(self.guard);
     }
 
     fn onAirplaneDone(self: *Flyout, ok: bool, _: []const u8) void {

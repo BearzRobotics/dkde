@@ -534,6 +534,7 @@ test {
     _ = @import("notifications.zig");
     _ = @import("reminders.zig");
     _ = @import("powerwatch.zig");
+    _ = @import("netwatch.zig");
 }
 
 test {
