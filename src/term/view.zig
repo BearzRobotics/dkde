@@ -390,6 +390,12 @@ pub const TerminalView = struct {
     selecting: bool = false,
     anchor: ?Anchor = null,
     last_clipboard_note: i64 = -3600 * std.time.us_per_s,
+    last_read_note: i64 = -3600 * std.time.us_per_s,
+    /// The clipboard's text (standard, primary) kept for programs that read it: the library wants an
+    /// answer at once and GTK only reads a clipboard later. Used only with `osc52-read`.
+    clip_cache: [2]?[]u8 = .{ null, null },
+    clip_handlers: [2]c_ulong = .{ 0, 0 },
+    clip_objs: [2]?*gdk.Clipboard = .{ null, null },
     last_desktop_note: i64 = -3600 * std.time.us_per_s,
     /// The command now running (OSC 133 C): when it began and its text.
     cmd_started: i64 = 0,
@@ -583,6 +589,8 @@ pub const TerminalView = struct {
         self.finder.deinit(self.allocator);
         self.image_cache.deinit(self.allocator);
         self.pictures.deinit();
+        for (self.clip_objs, 0..) |c, i| if (c) |clip| if (self.clip_handlers[i] != 0) gobject.signalHandlerDisconnect(clip.as(gobject.Object), self.clip_handlers[i]);
+        for (self.clip_cache) |t| if (t) |bytes| self.allocator.free(bytes);
         if (self.search_needle) |n| self.allocator.free(n);
         if (self.hover_link) |l| self.allocator.free(l);
         if (self.menu_link) |l| self.allocator.free(l);
@@ -668,6 +676,8 @@ pub const TerminalView = struct {
         e.program_status = onProgramStatus;
         e.reset = onReset;
         e.semantic_prompt = onSemanticPrompt;
+        e.clipboard_read = onClipboardRead;
+        e.resize_window = onResizeWindow;
         break :blk e;
     };
 
@@ -824,6 +834,98 @@ pub const TerminalView = struct {
     fn onTitleChanged(handler: *vt.TerminalStream.Handler) void {
         const self = fromHandler(handler);
         self.callbacks.title_changed(self.callbacks.data, self);
+    }
+
+    fn clipIndex(self: *TerminalView, c: *gdk.Clipboard) usize {
+        return if (c == self.area.as(gtk.Widget).getPrimaryClipboard()) 1 else 0;
+    }
+
+    fn onClipboardChanged(c: *gdk.Clipboard, self: *TerminalView) callconv(.c) void {
+        self.refreshClipCache(c);
+    }
+
+    fn refreshClipCache(self: *TerminalView, c: *gdk.Clipboard) void {
+        // The owner answers when it likes, and the pane may be gone by then.
+        _ = self.area.as(gobject.Object).ref();
+        c.readTextAsync(null, onClipCacheText, self);
+    }
+
+    fn onClipCacheText(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const self: *TerminalView = @ptrCast(@alignCast(data.?));
+        const c: *gdk.Clipboard = @ptrCast(@alignCast(source.?));
+        const area = self.area;
+        defer area.as(gobject.Object).unref();
+        var err: ?*glib.Error = null;
+        const text = c.readTextFinish(result, &err);
+        if (err) |e| e.free();
+        if (self.dead) {
+            if (text) |t| glib.free(t);
+            return;
+        }
+        const i = self.clipIndex(c);
+        if (self.clip_cache[i]) |old| self.allocator.free(old);
+        self.clip_cache[i] = null;
+        if (text) |t| {
+            defer glib.free(t);
+            const span = std.mem.span(t);
+            // A huge clipboard is not served to a program's read.
+            if (span.len <= max_clipboard_read) self.clip_cache[i] = self.allocator.dupe(u8, span) catch null;
+        }
+    }
+
+    const max_clipboard_read = 512 * 1024;
+
+    /// A program asked to read the clipboard (OSC 52 with "?", or Kitty's OSC 5522). Allowed only when the
+    /// profile says so and this pane is in view; each read says so on the screen.
+    fn onClipboardRead(handler: *vt.TerminalStream.Handler, read: vt.clipboard.Read) void {
+        const self = fromHandler(handler);
+        const now = glib.getMonotonicTime();
+        if (!self.profile.osc52_read) {
+            if (noteDue(self.last_read_note, now, 30) and self.seen()) {
+                self.last_read_note = now;
+                common.notify.send(common.tr("Clipboard read refused"), common.tr("A program in the terminal asked to read the clipboard. To allow it, set osc52-read = true in the profile (term.toml)."), "utilities-terminal");
+            }
+            return read.reply(.denied);
+        }
+        if (!self.seen()) return read.reply(.denied);
+        const i: usize = if (read.location == .primary) 1 else 0;
+        const wants_text = read.mimes.len == 0 or for (read.mimes) |m| {
+            if (vt.clipboard.isTextMime(m)) break true;
+        } else false;
+        const text = self.clip_cache[i] orelse "";
+        if (noteDue(self.last_read_note, now, 10)) {
+            self.last_read_note = now;
+            common.notify.send(common.tr("Clipboard read"), common.tr("A program in the terminal read the clipboard."), "utilities-terminal");
+        }
+        const content = [1]vt.clipboard.Content{.{ .mime = "text/plain", .data = text }};
+        const available = [1][]const u8{"text/plain"};
+        read.reply(.{ .success = .{
+            .contents = if (wants_text and read.mimes.len > 0) &content else &.{},
+            .available = if (read.list) &available else &.{},
+        } });
+    }
+
+    /// CSI 8 ; rows ; columns t: a program asks for a window of that many cells. Ignored unless the
+    /// profile allows it, and kept to a sensible size.
+    fn onResizeWindow(handler: *vt.TerminalStream.Handler, request: vt.TerminalStream.Handler.ResizeWindow) void {
+        const self = fromHandler(handler);
+        if (!self.profile.resize_requests) return;
+        switch (request) {
+            .grid => |g| {
+                const cols: u32 = if (g.columns == 0) self.cols else std.math.clamp(g.columns, 20, 400);
+                const rows: u32 = if (g.rows == 0) self.rows else std.math.clamp(g.rows, 5, 200);
+                const root = self.area.as(gtk.Widget).getRoot() orelse return;
+                const window: *gtk.Window = @ptrCast(@alignCast(root));
+                const w = window.as(gtk.Widget);
+                const area = self.area.as(gtk.Widget);
+                // The window around the text area (title bar, menu, tabs, scroll bar) stays as it is.
+                const extra_w = w.getWidth() - area.getWidth();
+                const extra_h = w.getHeight() - area.getHeight();
+                const new_w: f64 = @as(f64, @floatFromInt(cols)) * self.cell_w + 2 * self.pad() + @as(f64, @floatFromInt(extra_w));
+                const new_h: f64 = @as(f64, @floatFromInt(rows)) * self.cell_h + 2 * self.pad() + @as(f64, @floatFromInt(extra_h));
+                window.setDefaultSize(@intFromFloat(@min(new_w, 8000)), @intFromFloat(@min(new_h, 6000)));
+            },
+        }
     }
 
     fn onClipboardWrite(handler: *vt.TerminalStream.Handler, write: vt.clipboard.Write) void {
@@ -1524,6 +1626,15 @@ pub const TerminalView = struct {
         _ = gtk.DropTarget.signals.motion.connect(drop, *TerminalView, &onDragMove, self, .{});
         _ = gtk.DropTarget.signals.leave.connect(drop, *TerminalView, &onDragLeave, self, .{});
         widget_.addController(drop.as(gtk.EventController));
+
+        if (self.profile.osc52_read) {
+            const clips = [2]*gdk.Clipboard{ widget_.getClipboard(), widget_.getPrimaryClipboard() };
+            for (clips, 0..) |c, i| {
+                self.clip_objs[i] = c;
+                self.clip_handlers[i] = gdk.Clipboard.signals.changed.connect(c, *TerminalView, &onClipboardChanged, self, .{});
+                self.refreshClipCache(c);
+            }
+        }
 
         const scroll = gtk.EventControllerScroll.new(.{ .vertical = true });
         _ = gtk.EventControllerScroll.signals.scroll.connect(scroll, *TerminalView, &onScroll, self, .{});

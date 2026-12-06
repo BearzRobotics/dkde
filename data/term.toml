@@ -65,6 +65,13 @@ height = 560
 ## Ask before a paste that would run commands by itself (several lines,
 ## sudo, control characters).
 #paste-warning = true
+## Let a program in the terminal read the clipboard (OSC 52 "?" and Kitty's
+## OSC 5522), as tmux and neovim do over ssh. Only while you are looking at the
+## pane; a notice says each time it happens. Off by default: the clipboard can
+## hold passwords.
+#osc52-read = false
+## Let a program resize the window (CSI 8 ; rows ; columns t).
+#allow-resize-requests = false
 ## Seconds a command must run before a notice says it finished, shown only when
 ## you are looking at another window or tab (any shell that marks commands with
 ## OSC 133; bash and zsh do with shell-integration). 0 turns it off.
