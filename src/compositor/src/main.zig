@@ -19,6 +19,7 @@ const c = @import("c");
 const layout = @import("layout.zig");
 const config = @import("config.zig");
 const workspaces = @import("workspaces.zig");
+const extras = @import("extras.zig");
 const keys = @import("keys.zig");
 const developer = @import("developer.zig");
 const place_mod = @import("place.zig");
@@ -4556,6 +4557,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .seat = seat,
     };
 
+    extras.init(display, scene, seat, idle, cursor);
     workspaces.init(display, &server.ws);
     server.gfx = gfx.Gfx.create(gpa, renderer);
     if (server.gfx == null) c._wlr_log(c.WLR_INFO, "effects: not using the GLES renderer; zoom and colour filters are off");

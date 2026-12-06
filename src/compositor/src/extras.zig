@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Protocols that need little more than being offered: the programs that use
+//! them (clipboard managers, night-light tools, video players, browsers, games)
+//! expect them to exist.
+//!
+//!  * data control (wlr and ext): clipboard managers read and set the clipboard
+//!    without a window. Privileged: see protect.zig.
+//!  * gamma control: night-light and colour-temperature tools. Privileged.
+//!  * idle inhibit: a video player or a presentation keeps the screen from
+//!    blanking and locking while it shows.
+//!  * pointer gestures: touchpad swipes, pinches and holds, passed on to the
+//!    program under the pointer.
+//!  * single pixel buffer, alpha modifier, content type, tearing control, xdg
+//!    dialog, system bell and toplevel icon: offered; the compositor needs no
+//!    more than answering them (hints it does not act on are ignored).
+
+const std = @import("std");
+const c = @import("c");
+
+const gpa = std.heap.c_allocator;
+
+var idle_notifier: ?*c.wlr_idle_notifier_v1 = null;
+var seat: ?*c.wlr_seat = null;
+var gestures: ?*c.wlr_pointer_gestures_v1 = null;
+
+/// Inhibitors that are alive. While there is one, the screen does not blank or lock.
+var inhibitors: u32 = 0;
+
+fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_func_t) void {
+    listener.notify = notify;
+    c.wl_signal_add(signal, listener);
+}
+
+const Inhibitor = struct {
+    destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+};
+
+fn onNewInhibitor(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const inhibitor: *c.wlr_idle_inhibitor_v1 = @ptrCast(@alignCast(data));
+    const item = gpa.create(Inhibitor) catch return;
+    item.* = .{};
+    listen(&inhibitor.events.destroy, &item.destroy, onInhibitorDestroy);
+    inhibitors += 1;
+    apply();
+}
+
+fn onInhibitorDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    const item: *Inhibitor = @fieldParentPtr("destroy", listener.?);
+    c.wl_list_remove(&item.destroy.link);
+    gpa.destroy(item);
+    if (inhibitors > 0) inhibitors -= 1;
+    apply();
+}
+
+fn apply() void {
+    if (idle_notifier) |n| c.wlr_idle_notifier_v1_set_inhibited(n, inhibitors > 0);
+}
+
+// ---- touchpad gestures -------------------------------------------------------------------------
+
+var swipe_begin: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var swipe_update: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var swipe_end: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pinch_begin: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pinch_update: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pinch_end: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var hold_begin: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var hold_end: c.wl_listener = std.mem.zeroes(c.wl_listener);
+
+fn onSwipeBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_swipe_begin_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_swipe_begin(gestures, seat, e.time_msec, e.fingers);
+}
+
+fn onSwipeUpdate(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_swipe_update_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_swipe_update(gestures, seat, e.time_msec, e.dx, e.dy);
+}
+
+fn onSwipeEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_swipe_end_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_swipe_end(gestures, seat, e.time_msec, e.cancelled);
+}
+
+fn onPinchBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_pinch_begin_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_pinch_begin(gestures, seat, e.time_msec, e.fingers);
+}
+
+fn onPinchUpdate(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_pinch_update_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_pinch_update(gestures, seat, e.time_msec, e.dx, e.dy, e.scale, e.rotation);
+}
+
+fn onPinchEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_pinch_end_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_pinch_end(gestures, seat, e.time_msec, e.cancelled);
+}
+
+fn onHoldBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_hold_begin_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_hold_begin(gestures, seat, e.time_msec, e.fingers);
+}
+
+fn onHoldEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const e: *c.wlr_pointer_hold_end_event = @ptrCast(@alignCast(data));
+    c.wlr_pointer_gestures_v1_send_hold_end(gestures, seat, e.time_msec, e.cancelled);
+}
+
+/// Offers the protocols above. Call once, after the scene, the seat and the cursor exist.
+pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, idle: *c.wlr_idle_notifier_v1, cursor: *c.wlr_cursor) void {
+    seat = the_seat;
+    idle_notifier = idle;
+
+    _ = c.wlr_data_control_manager_v1_create(display);
+    _ = c.wlr_ext_data_control_manager_v1_create(display, 1);
+    if (c.wlr_gamma_control_manager_v1_create(display)) |g| c.wlr_scene_set_gamma_control_manager_v1(scene, g);
+
+    if (c.wlr_idle_inhibit_v1_create(display)) |m| {
+        const hook = gpa.create(c.wl_listener) catch return;
+        hook.* = std.mem.zeroes(c.wl_listener);
+        listen(&m.*.events.new_inhibitor, hook, onNewInhibitor);
+    }
+
+    gestures = c.wlr_pointer_gestures_v1_create(display);
+    if (gestures != null) {
+        listen(&cursor.events.swipe_begin, &swipe_begin, onSwipeBegin);
+        listen(&cursor.events.swipe_update, &swipe_update, onSwipeUpdate);
+        listen(&cursor.events.swipe_end, &swipe_end, onSwipeEnd);
+        listen(&cursor.events.pinch_begin, &pinch_begin, onPinchBegin);
+        listen(&cursor.events.pinch_update, &pinch_update, onPinchUpdate);
+        listen(&cursor.events.pinch_end, &pinch_end, onPinchEnd);
+        listen(&cursor.events.hold_begin, &hold_begin, onHoldBegin);
+        listen(&cursor.events.hold_end, &hold_end, onHoldEnd);
+    }
+
+    _ = c.wlr_single_pixel_buffer_manager_v1_create(display);
+    _ = c.wlr_alpha_modifier_v1_create(display);
+    _ = c.wlr_content_type_manager_v1_create(display, 1);
+    _ = c.wlr_tearing_control_manager_v1_create(display, 1);
+    _ = c.wlr_xdg_wm_dialog_v1_create(display, 1);
+    _ = c.wlr_xdg_system_bell_v1_create(display, 1);
+    _ = c.wlr_xdg_toplevel_icon_manager_v1_create(display, 1);
+}

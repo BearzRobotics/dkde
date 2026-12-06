@@ -18,6 +18,10 @@ const privileged = [_][]const u8{
     "zwlr_layer_shell_v1",
     "ext_session_lock_manager_v1",
     "wp_security_context_manager_v1",
+    // They read or set what the user copied without being asked, or change the screen's colours.
+    "zwlr_data_control_manager_v1",
+    "ext_data_control_manager_v1",
+    "zwlr_gamma_control_manager_v1",
 };
 
 /// What a sandboxed program may use. Every protocol the compositor offers is in
@@ -50,6 +54,18 @@ const ordinary = [_][]const u8{
     "xdg_activation_v1",
     // Says when the user has been away; media players and chat programs ask.
     "ext_idle_notifier_v1",
+    // Keeps the screen on while a video or a presentation shows.
+    "zwp_idle_inhibit_manager_v1",
+    // Touchpad gestures reach only the program under the pointer.
+    "zwp_pointer_gestures_v1",
+    // Hints and small helpers that give a program no reach beyond its own windows.
+    "wp_single_pixel_buffer_manager_v1",
+    "wp_alpha_modifier_v1",
+    "wp_content_type_manager_v1",
+    "wp_tearing_control_manager_v1",
+    "xdg_wm_dialog_v1",
+    "xdg_system_bell_v1",
+    "xdg_toplevel_icon_manager_v1",
     // wlroots lets only Xwayland bind it (tests/protocols.py checks that).
     "xwayland_shell_v1",
 };
@@ -62,7 +78,9 @@ pub fn isPrivileged(interface: []const u8) bool {
 test "a sandbox keeps what programs need and nothing that reaches past it" {
     try std.testing.expect(isPrivileged("zwlr_screencopy_manager_v1"));
     try std.testing.expect(isPrivileged("ext_session_lock_manager_v1"));
-    for ([_][]const u8{ "wl_compositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base", "wl_data_device_manager", "zxdg_output_manager_v1", "ext_idle_notifier_v1" }) |name| try std.testing.expect(!isPrivileged(name));
+    try std.testing.expect(isPrivileged("zwlr_data_control_manager_v1"));
+    try std.testing.expect(isPrivileged("zwlr_gamma_control_manager_v1"));
+    for ([_][]const u8{ "wl_compositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base", "wl_data_device_manager", "zxdg_output_manager_v1", "ext_idle_notifier_v1", "zwp_idle_inhibit_manager_v1" }) |name| try std.testing.expect(!isPrivileged(name));
 }
 
 test "no protocol is both blocked and ordinary" {
