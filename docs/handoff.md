@@ -1,51 +1,69 @@
-# Handoff, 2026-12-05
+# Handoff, 2026-12-06
 
-Where dkde stands after the audit-and-fix run, what to do next, and the rules that
-govern the work. Written for whoever (person or AI) picks this up. The older
-`ai/HANDOFF.md` is history from November 12–13; this file supersedes it.
+Where dkde stands, what to do next, and the rules that govern the work. Written for
+whoever (person or AI) picks this up. The older `ai/HANDOFF.md` is history from
+November 12-13; this file supersedes it.
 
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Session handoff, 2026-12-05 (rc3, bug-hunt round 2)
+## Session handoff, 2026-12-06 (rc4; the desktop is being moved)
 
-**Where it stands.** v0.3.9-rc3 is released (pre-release) and master equals it plus docs commits. Everything
-from the second bug-hunt round is merged: 110 findings, one commit each (`R2-<AREA>-NNN`, see `git log`), all
-handled; the full suite (`zig build test`, `zig build`, `tests/test-reach.py`, `tests/session-scripts.sh`,
-`tests/cli-contract.sh`) passed before the tag. The owner will install rc3 or the next ISO dual-boot on a
-laptop: that is the second real-hardware point of reference.
+**Where it stands.** v0.3.9-rc4 is released (pre-release) with the source tarball and, new,
+`rosquin-calendar.exe` for the calendar's author. master is rc4 plus documentation commits and
+is pushed; the working tree is clean, no stash. Before the tag: `zig build`, `zig build wincal`,
+`zig build test` (825 of 835 passed, 10 skipped) and `tests/cli-contract.sh` passed. The offline
+rebuild from the tarball was **not** done this time.
 
-**What this session did, in order.** (1) Software (dkde-store): Flatpak and apk backends, "Also available
-from", an Output pane, icon fallbacks, polkit-friendly flatpak commands, a Software sources page in Settings
-(`src/settings/sourcespage.zig`), a Start-menu pin. (2) A round-2 audit by nine auditors (`docs/bugs/R2-*`,
-git-ignored; index `R2-README.md`, live checks `R2-10-live-verification.md`, per-batch `R2-PROGRESS-A1..A5`).
-(3) Fixes in batches by area, each batch run against the full suite before the next. (4) Extra bugs found while
-testing: tooltips were drawn off the bottom edge (the compositor ignored `xdg_popup.reposition`; fixed in
-`Popup` in the compositor), and the screenshot toolbar was never re-placed when its window changed size.
-The toolbar now sits beside the selection like Flameshot's (`annot.barLayout`), and the hint mentions scrolling.
+**What this session did.** Panel: Wi-Fi reconnects when turned back on, network icon follows
+`ip monitor`, `@g` clock code draws the Rosquin glyph. Calendar: no day 0, no Year 0. Terminal
+and compositor: input methods (text-input-v3 / input-method-v2), plus a batch of Wayland
+protocols and xdg-foreign. PDF viewer: highlight buttons in the toolbar, right click selects
+the word, HiDPI pages. Translations: own `.mo` reader (`src/common/i18n.zig`), `tools/i18n.py`,
+`po/` (no language shipped). Calendar reference material in `docs/reference/recal/` (left out
+of source tarballs by `.gitattributes`). Roadmap for Windows apps:
+`docs/roadmap/windows-apps.md` (PDF viewer, calculator, hex editor, in that order).
 
-**Decisions the owner made.** Qalculate is the standard for the calculator; the only deviation allowed is the
-decimals setting (so `and`/`or`/`not` are logical outside programmer mode, `1/2(3)` is 1/6, `diff(f,x,n)` is
-the n-th derivative). A terminal notice names its pane. Library code (zig-pkg, third_party, other repos) is
-never edited: report it instead (zigimg panics are contained by a child process, not fixed).
+**Waiting on the owner or the calendar's author.**
+- Run `rosquin-calendar.exe` on Windows (never run from here): today's glyph, Go to, a date
+  before 1976-09-21.
+- The lunar table's day-code column is one lower than ours for moon phases before local noon
+  (the dates agree). Which does the author want?
+- The table labels the year starting 1975-09-21 as `0`; ours is Year -1 (the owner's rule).
+- The table has a four-year cycle code (1-9, then A, B, C...; inferred from the pages) that
+  the app does not show. Add it?
+- New glyphs are coming from the author. Today's font matches the layers in the reference
+  material; rebuild with `scripts/build-rosquin-font.py` when they arrive.
+- "Bad font rendering" in the PDF viewer was not reproduced: a sample file is needed.
+- Windows apps: say "start" (step 0 is a shared `src/winui` out of `src/calendar/win.zig`).
 
-**Not done / open.**
-- The Flatpak install crash in the owner's real session (`General protection exception`, stripped build, store
-  0.3.9-rc2) was **not reproduced** with the current build: install and remove of DOSBox ran in a polkit-active
-  session without a crash. Unconfirmed whether it is fixed. If it comes back: build with
-  `-Doptimize=ReleaseSafe -Dstrip=false`, run it, read `~/.local/state/dkde/dkde-store.log` and stderr.
-- R2-CORE-004 (cross-program lock for the calendar state file) is a design question, left open. R2-CALC-008 is
-  partial (the solver finds stretches only on a -50..50 grid). Disagreements with Qalculate left alone: `%` as
-  mod, space-joined numbers (`2 3`), `x(3)` for an undefined `x`, `1/2[3]`, symbolic logic printing as
-  `logic_and(x, 1)`.
-- Visible behaviour changes to check by hand: an app started from another app gets its own Task Manager row
-  (TASK-005); ending init, the session root or Task Manager's own tree asks first (TASK-004).
-- Not exercised in a live session: the compositor, terminal, X11 and Task Manager fixes (tests and headless
-  runs only), TASK-001 (affinity dialog), the image child process on real files. xcomp compiles on the test
-  machine (it needs the xcb and GLES development files; it builds from `src/xcomp`, not `-Dapp=`).
-- Known and unfixed: the Software window sometimes opens partly off-screen on a 768 px screen (cascade
-  placement); the apk list shows only guessed apps when no catalog.json is found.
-- The owner's mouse problem was hardware (the kernel did not see the device).
+**Not verified.** The Wi-Fi reconnect on real hardware; `@g` on screen; a composed Chinese,
+Japanese or Korean character (the session does not start fcitx5/ibus yet); gamma control,
+idle inhibit and gestures with real clients; clicking the new PDF buttons.
+
+**Compositor protocols still missing:** keyboard-shortcuts-inhibit, tablet-v2,
+presentation-time, output-power-management (no XML on the dev machine), ext-image-copy-capture,
+ext-foreign-toplevel-list, color-management, drm-lease, syncobj. About 100 UI strings are not
+wrapped in `tr()`; plural forms are not supported.
+
+**Older, still open (rc3).** The Flatpak install crash was not reproduced; R2-CORE-004 (a
+cross-program lock for the calendar state file) is a design question; R2-CALC-008 is partial;
+the Software window sometimes opens partly off-screen on a 768 px screen.
+
+**After moving the desktop.**
+- The network changes (a static address). Anything that named this machine or the LAN by
+  address may need it again: the test machine, and the experimental apk repository.
+  Addresses and logins are deliberately not recorded here.
+- Local only, not on any remote (safe on this disk, gone if it fails): the branches
+  `backup-r2a2` and `worktree-agent-*` (with worktrees under `.claude/worktrees/`; the owner
+  has not decided whether to delete them), `docs/bugs/` (git-ignored), `dist/`, the zip in
+  `docs/reference/recal/` (git-ignored; its contents are committed).
+- In the owner's other repositories, seen on 2026-12-06 and not touched from here: pdf-zig is
+  11 commits ahead of its remote and has uncommitted changes (`src/font.zig`,
+  `src/font_program.zig`); toml-zig is 1 commit ahead. Push or keep them deliberately.
+- Other sessions had processes running at shutdown time (dkbuild helpers, a build in
+  util-terminal); they stop with the machine.
+- Temporary files under `/stuff/tmp/claude` are disposable.
 
 **The test machine** (FenrirOS: musl, dinit, apk, flatpak, dkde-compositor; a throwaway machine the owner
 allows root on and may reinstall; ask the owner for its address and logins, they are not recorded here). Build
@@ -72,75 +90,22 @@ pattern that appears in your own command line. Release steps: bump `.version` in
 `scripts/make-source-tarball.sh`, check an offline build from the tarball (`unshare -rn env -i HOME=empty`),
 tag, `gh release create --prerelease` with the tarball, its `.sha256` and the changelog section.
 
-**Next steps, in order.** (1) The owner tests rc3 / the next ISO on the laptop and reports; triage into
-`docs/bugs/PROGRESS.md`-style rows. (2) Reproduce or retire the Flatpak install crash. (3) Hand-check the
-Task Manager changes (TASK-004/005), the screenshot toolbar on a real screen, Software sources with a real
-second repository. (4) Taskbar icons-only polish and the dkde-store items queued in "State" below. (5) dinit
-service work waits for the owner's own distro. (6) One more rc if testing finds things, then the first release.
+**Next steps, in order.** (1) The author tries the Windows calendar; the owner tries rc4 on the
+laptop (input method, Wi-Fi toggle, `@g`, PDF highlighting). (2) The calendar questions above.
+(3) Windows apps, per the roadmap, when the owner says to start. (4) The queued taskbar and
+Software items. (5) dinit service work waits for the owner's own distro.
 
 ## State
 
-- **Release candidate 0.3.9-rc3** is out (2026-12-05): tag `v0.3.9-rc3`, asset `dkde-v0.3.9-rc3.tar.gz`,
-  sha256 `0a4b9f90ef13e374cc79638edfaec0db68b89211d99faea35f241ede010a651e`. dkbuild recipe version `0.3.9_rc3`.
-  It carries the second bug-hunt round (110 findings, all handled; see CHANGELOG), Software (Flatpak + apk),
-  and the screenshot fixes. (rc2 was 2026-12-02, sha256 `54ada94508815c47821b337f829261b7beea541ff76333f433ce204a082d31ab`.)
-  Queued for after it (owner's requests): **taskbar in icons-only mode** stays icon-sized when a window is
-  open, a blue underline marks an open app, a number badge for several windows, hover shows a list to pick a
-  window; **dkde-store** (Software; skeleton in src/store, design in docs/appstore.md) needs the apk backend
-  (repository given with `--repository http://HOST:8080/x86_64/Packages.adb`, never baked into an ISO), the
-  polkit helper and the Flatpak backend.
-- Release candidate 0.3.9-rc1 was out as a GitHub pre-release (tag `v0.3.9-rc1`,
-  asset `dkde-v0.3.9-rc1.tar.gz`, sha256 `37995d60e0f871f5a1e6c9efc0d15f509e552feee2678d74231972e2b6928c7b`).
-  It was built from an empty cache with the network off. dkbuild's recipes carry it as
-  `0.3.9_rc1` (dkbuild forbids `-` in versions); the download URL keeps the hyphen.
-- **master is ahead of the rc** by the PDF work described below. Nothing after the rc is
-  released. The owner chose to wait for real-hardware tests before another candidate.
-- **The audit** (`docs/bugs/`, git-ignored, 328 findings): all fixed except the items under
-  "Open". `docs/bugs/PROGRESS.md` is the table of what was fixed in which commit.
-- `CHANGELOG.md` has an "Unreleased" entry (PDF work) above the 0.3.9-rc1 entry, which has
-  the test list and the "Not yet tried" list. Keep both current.
-
-### What changed since the rc (all on master)
-
-- **pdf-zig 0.11.0 with its OpenSSL backend** (`-Dopenssl=true` is set in `build.zig`; needs
-  OpenSSL 3.5 or later, so the dkbuild `dkde` recipe needs it as a build and run
-  dependency). pdf-zig asks that a program including OpenSSL be distributed under LGPL 3
-  or later; dkde is GPL-2.0-or-later. That licensing question is the owner's and is not
-  settled.
-- **File > Signatures…** (`src/pdf/signatures.zig`): claims, coverage, whether the signed
-  bytes are unaltered, changes after signing. Never says "valid". Who signed is checked only
-  against certificates in `~/.local/share/dkde/pdf-trust/` (and `time-stamps/`); never one
-  a file carries. Revocation is always "not checked" (nothing is fetched). It runs on a
-  thread (`common.background`). Test files in `src/pdf/testdata/` are signed with a
-  throwaway key.
-- **A signed or certified file asks before the first change** (`Session.begin` returns
-  `error.SignedFile`; `DocView.askAboutSigned`). The check is cheap and can miss a signature
-  that only the full listing finds.
-- **Save path**: follows links, keeps attributes (`fsio.saveDocument`), refuses when the file
-  changed on disk since it was read (`fsio.stamp`), refuses when another tab holds the same
-  file with unsaved changes and reloads clean tabs (`Window.mayWrite`/`wrote`). Reads are
-  limited to regular files up to 1 GiB. Split writes each part through `createFileAtomic`
-  and removes what it made on failure.
-- **Renderer**: matrices cairo cannot use are skipped (`usable`), per-glyph operator and
-  component budgets (cff.zig, type1.zig, truetype.zig) and a per-page pattern-cell budget
-  (`Work` in render.zig).
-- **Pages are drawn in a helper process** (`src/pdfrender/isolate.zig`): the same
-  executable run as `dkde-pdf --render-helper`. Landlock (files: fonts and system libraries
-  read-only; network on kernel 6.7+), `no_new_privs`, rlimits, a 30 s per-page timeout, and
-  a dead helper is replaced. All four drawing sites (`cached`, `thumbSurface`, print,
-  Organise preview) go through `render.isolate.renderPage`; `dkde-pdfcheck` still draws in
-  its own process on purpose. Without Landlock it runs apart but unshut, and logs that.
-  `dkde-pdf --check-sandbox` tests the shutting-in; `tests/all.sh` runs it.
-- **Flatten Form** draws read-only fields with non-Western text using an embedded font
-  (pdf-zig `widgetsWith`); it refuses when no installed font has the characters.
-- **Organise Pages** shows a warning when pages of one file end up in separate pieces
-  (links between pieces are lost, shared fields split) or when a source is signed.
-- **Files**: right-click a picture, "Set as Wallpaper" (id `wallpaper` in the `item` list;
-  users with their own list must add it).
-- Earlier in the same run (already in the rc): window-freezing work (`common/background.zig`,
-  `busybar.zig`; calculator, hex patterns, calendar sync, Help), the JSON test socket
-  (`-Dtest-ipc`, `src/compositor/src/testipc.zig`), drive take-ownership (parted format and
-  Files via udisks), image viewer fixes, qalc-matching temperatures.
+- **v0.3.9-rc4** (2026-12-06): tag `v0.3.9-rc4`; assets `dkde-v0.3.9-rc4.tar.gz` (sha256
+  `a3436fd2a079bbd80db5df409723fa7d44c1d6115930db0f236c317c51a39e4b`) and `rosquin-calendar.exe`
+  (sha256 `427d196ba23248c23220a5e34b8cdb525ca93c18f315a26adbb7e7d632e8195e`). The dkbuild
+  recipe has not been moved to rc4 from here (it was `0.3.9_rc3`; dkbuild forbids `-`).
+- pdf-zig 0.11.0 with its OpenSSL backend (needs OpenSSL 3.5 or later). pdf-zig asks that a
+  program including OpenSSL be distributed under LGPL 3 or later; dkde is GPL-2.0-or-later.
+  That licensing question is the owner's and is not settled.
+- The first audit (`docs/bugs/`, git-ignored, 328 findings) and the second (110) are handled;
+  `docs/bugs/PROGRESS.md` and `R2-README.md` list what was fixed where.
 
 ## Open
 
@@ -158,7 +123,7 @@ service work waits for the owner's own distro. (6) One more rc if testing finds 
 5. **Not yet tried on real hardware** (also listed in the changelog): login with real
    greetd, real `sudo`, firewalls/AppArmor/SELinux, sleep and lock, VT switching, monitor
    hotplug, several real screens, partitions on real disks, Wi-Fi, Take Ownership with a real
-   drive and password prompt, mount-and-chown for non-ext filesystems. Windows calendar is
+   drive and password prompt, mount-and-chown for non-ext filesystems. The Windows calendar is
    built, not run.
 6. **Fixed only in part**: see "Fixed only in part" in the rc's changelog entry.
 7. **Rediwm**: items 1–3, the rules file and the JSON socket were approved and are done; implement nothing more from that repository without the owner's say. The write-up was deleted at the owner's request.
