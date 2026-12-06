@@ -27,6 +27,7 @@ const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
 const images = @import("images.zig");
 const imgproto = @import("imgproto.zig");
+const status_mod = @import("status.zig");
 const Pty = @import("pty.zig").Pty;
 
 const log = std.log.scoped(.term);
@@ -69,6 +70,8 @@ pub const Callbacks = struct {
     focused: *const fn (data: *anyopaque, view: *TerminalView) void,
     /// The bell rang (the window marks a tab that is not showing).
     bell: ?*const fn (data: *anyopaque, view: *TerminalView) void = null,
+    /// What the program says about itself (progress, status reports) changed.
+    status_changed: ?*const fn (data: *anyopaque, view: *TerminalView) void = null,
     /// A right-click menu item the window carries out ("split-right", ...).
     /// Without it (a terminal embedded in another program) those items are
     /// not offered.
@@ -316,6 +319,8 @@ pub const TerminalView = struct {
     tiny_io: vt.TinyIo = .init,
     term: vt.Terminal,
     stream: vt.TerminalStream,
+    /// Progress and status reports from the program (shown on the tab).
+    status: status_mod.Status = .{},
     /// In front of `stream`: lifts sixel and iTerm2 pictures out of the output.
     pictures: imgproto.Filter,
     render: vt.RenderState = .empty,
@@ -335,6 +340,8 @@ pub const TerminalView = struct {
     surface_h: c_int = 0,
     needs_full_repaint: bool = true,
     refresh_source: c_uint = 0,
+    /// Wakes the view when the next frame of an animated picture is due.
+    animation_source: c_uint = 0,
     read_source: c_uint = 0,
     cursor_visible: bool = true,
     blink_source: c_uint = 0,
@@ -552,6 +559,8 @@ pub const TerminalView = struct {
             _ = glib.childWatchAdd(self.pty.pid, onAbandonedChild, null);
         }
         if (self.refresh_source != 0) _ = glib.Source.remove(self.refresh_source);
+        if (self.animation_source != 0) _ = glib.Source.remove(self.animation_source);
+        self.animation_source = 0;
         if (self.blink_source != 0) _ = glib.Source.remove(self.blink_source);
         self.read_source = 0;
         self.child_watch = 0;
@@ -645,6 +654,10 @@ pub const TerminalView = struct {
         e.size = onSizeReport;
         e.xtversion = onXtversion;
         e.desktop_notification = onDesktopNotification;
+        e.color_scheme = onColorScheme;
+        e.progress_report = onProgressReport;
+        e.program_status = onProgramStatus;
+        e.reset = onReset;
         break :blk e;
     };
 
@@ -808,6 +821,42 @@ pub const TerminalView = struct {
         };
     }
 
+    /// CSI ? 996 n: tells programs (neovim, helix) whether the theme is light or dark.
+    fn onColorScheme(handler: *vt.TerminalStream.Handler) ?vt.device_status.ColorScheme {
+        const self = fromHandler(handler);
+        const bg = self.colors.background;
+        const r: u32 = (bg >> 16) & 0xff;
+        const g: u32 = (bg >> 8) & 0xff;
+        const b: u32 = bg & 0xff;
+        // Perceived brightness, 0 to 255000.
+        return if (r * 299 + g * 587 + b * 114 > 128_000) .light else .dark;
+    }
+
+    fn statusChanged(self: *TerminalView) void {
+        if (self.callbacks.status_changed) |f| f(self.callbacks.data, self);
+    }
+
+    fn onProgressReport(handler: *vt.TerminalStream.Handler, r: vt.osc.Command.ProgressReport) void {
+        const self = fromHandler(handler);
+        const state = std.meta.stringToEnum(status_mod.ProgressState, @tagName(r.state)) orelse return;
+        self.status.setProgress(state, r.progress);
+        self.statusChanged();
+    }
+
+    fn onProgramStatus(handler: *vt.TerminalStream.Handler, r: vt.osc.Command.ProgramStatus.Report) void {
+        const self = fromHandler(handler);
+        const state = std.meta.stringToEnum(status_mod.AgentState, @tagName(r.state)) orelse return;
+        const kind: ?status_mod.Kind = if (r.readOption(.kind)) |k| std.meta.stringToEnum(status_mod.Kind, @tagName(k)) else null;
+        _ = self.status.report(r.readOption(.id) orelse "", state, kind, r.readOption(.progress));
+        self.statusChanged();
+    }
+
+    fn onReset(handler: *vt.TerminalStream.Handler) void {
+        const self = fromHandler(handler);
+        self.status.reset();
+        self.statusChanged();
+    }
+
     fn onXtversion(_: *vt.TerminalStream.Handler) []const u8 {
         return "dkde-term 0.1";
     }
@@ -938,6 +987,21 @@ pub const TerminalView = struct {
 
     // ---- drawing --------------------------------------------------------------
 
+    /// Moves animated Kitty pictures to the frame due now and wakes the view for the next one.
+    fn tickAnimations(self: *TerminalView) void {
+        const now_ms: u64 = @intCast(@divTrunc(glib.getMonotonicTime(), 1000));
+        const delay = self.term.screens.active.kitty_images.animationTick(self.tiny_io.io(), now_ms) orelse return;
+        if (self.animation_source != 0) return;
+        self.animation_source = glib.timeoutAdd(@intCast(std.math.clamp(delay, 10, 1000)), onAnimationDue, self);
+    }
+
+    fn onAnimationDue(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *TerminalView = @ptrCast(@alignCast(data.?));
+        self.animation_source = 0;
+        self.scheduleRefresh();
+        return 0;
+    }
+
     /// Coalesces bursts of output into one repaint a few milliseconds later.
     fn scheduleRefresh(self: *TerminalView) void {
         if (self.dead or self.refresh_source != 0) return;
@@ -971,6 +1035,8 @@ pub const TerminalView = struct {
 
     fn refresh(self: *TerminalView) void {
         const surface = self.surface orelse return;
+        // Before the update, so the placements it reports carry the new frame.
+        self.tickAnimations();
         self.render.update(self.allocator, &self.term) catch return;
         self.image_cache.collect(self.allocator, &self.render);
 
@@ -1254,6 +1320,8 @@ pub const TerminalView = struct {
 
     /// UTF-8 text of a cell, or null if it has none.
     fn cellText(buf: []u8, raw: vt.Cell, grapheme: []const u21) ?[]const u8 {
+        // U+10EEEE marks a cell of a Kitty picture shown by Unicode placeholders (the picture is drawn over it).
+        if ((raw.content_tag == .codepoint or raw.content_tag == .codepoint_grapheme) and raw.content.codepoint.data == 0x10EEEE) return buf[0..0];
         switch (raw.content_tag) {
             .codepoint => {
                 const cp = raw.content.codepoint.data;
@@ -1262,7 +1330,8 @@ pub const TerminalView = struct {
                 return buf[0..n];
             },
             .codepoint_grapheme => {
-                var len = std.unicode.utf8Encode(raw.content.codepoint.data, buf) catch return null;
+                // usize: utf8Encode's own type holds at most 7, and `len + 4` overflowed it after a 4-byte letter (an emoji).
+                var len: usize = std.unicode.utf8Encode(raw.content.codepoint.data, buf) catch return null;
                 for (grapheme) |cp| {
                     if (len + 4 > buf.len) break;
                     len += std.unicode.utf8Encode(cp, buf[len..]) catch break;
@@ -1390,6 +1459,10 @@ pub const TerminalView = struct {
         var types = [_]gobject.Type{ gdk.FileList.getGObjectType(), gobject.ext.types.string };
         drop.setGtypes(&types, types.len);
         _ = gtk.DropTarget.signals.drop.connect(drop, *TerminalView, &onDrop, self, .{});
+        // A program that registered for drops (Kitty's OSC 72) is told about the drag as it moves.
+        _ = gtk.DropTarget.signals.enter.connect(drop, *TerminalView, &onDragMove, self, .{});
+        _ = gtk.DropTarget.signals.motion.connect(drop, *TerminalView, &onDragMove, self, .{});
+        _ = gtk.DropTarget.signals.leave.connect(drop, *TerminalView, &onDragLeave, self, .{});
         widget_.addController(drop.as(gtk.EventController));
 
         const scroll = gtk.EventControllerScroll.new(.{ .vertical = true });
@@ -1399,6 +1472,7 @@ pub const TerminalView = struct {
 
     fn onFocusEnter(_: *gtk.EventControllerFocus, self: *TerminalView) callconv(.c) void {
         self.focused = true;
+        if (self.status.seen()) self.statusChanged();
         self.callbacks.focused(self.callbacks.data, self);
         self.cursor_visible = true;
         if (self.blink_source == 0) self.blink_source = glib.timeoutAdd(600, onBlink, self);
@@ -2063,8 +2137,88 @@ pub const TerminalView = struct {
 
     // ---- drops -----------------------------------------------------------------
 
-    fn onDrop(_: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, self: *TerminalView) callconv(.c) c_int {
+    /// What a drag over the terminal can be dropped as, for a program that registered for drops.
+    fn dragMimes(drop: *gtk.DropTarget, buf: *[2][]const u8) [][]const u8 {
+        var n: usize = 0;
+        if (drop.getFormats()) |formats| {
+            if (formats.containGtype(gdk.FileList.getGObjectType()) != 0) {
+                buf[n] = "text/uri-list";
+                n += 1;
+            }
+            if (formats.containGtype(gobject.ext.types.string) != 0) {
+                buf[n] = "text/plain";
+                n += 1;
+            }
+        }
+        return buf[0..n];
+    }
+
+    fn dragEvent(self: *const TerminalView, x: f64, y: f64) vt.kitty.dnd.MoveEvent {
+        const px = x - self.pad();
+        const py = y - self.pad();
+        return .{
+            .cell_x = @intFromFloat(std.math.clamp(@floor(px / self.cell_w), 0, @as(f64, @floatFromInt(self.cols -| 1)))),
+            .cell_y = @intFromFloat(std.math.clamp(@floor(py / self.cell_h), 0, @as(f64, @floatFromInt(self.rows -| 1)))),
+            .pixel_x = @intFromFloat(std.math.clamp(px, -1e6, 1e6)),
+            .pixel_y = @intFromFloat(std.math.clamp(py, -1e6, 1e6)),
+            // Copy only: a move would make the source delete what was dragged.
+            .operations = .{ .copy = true },
+        };
+    }
+
+    fn onDragMove(drop: *gtk.DropTarget, x: f64, y: f64, self: *TerminalView) callconv(.c) gdk.DragAction {
+        const state = self.term.kitty_dnd orelse return .{ .copy = true };
+        if (self.read_only) return .{};
+        var mimes: [2][]const u8 = undefined;
+        var buf: [4096]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        state.dragMove(self.allocator, &w, self.dragEvent(x, y), dragMimes(drop, &mimes)) catch return .{ .copy = true };
+        if (w.buffered().len > 0) self.pty.send(w.buffered());
+        // Until the program answers, show a copy; if it declined, no drop.
+        return if ((state.clientAccepted() orelse .copy) == .none) .{} else .{ .copy = true };
+    }
+
+    fn onDragLeave(_: *gtk.DropTarget, self: *TerminalView) callconv(.c) void {
+        const state = self.term.kitty_dnd orelse return;
+        var buf: [256]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        state.dragLeave(self.allocator, &w) catch return;
+        if (w.buffered().len > 0) self.pty.send(w.buffered());
+    }
+
+    /// A drop on a program that registered for them: it gets the data, not a paste.
+    fn dropToProgram(self: *TerminalView, state: *vt.kitty.dnd.State, value: *gobject.Value, x: f64, y: f64) bool {
+        var data: std.ArrayList(u8) = .empty;
+        defer data.deinit(self.allocator);
+        var item: vt.kitty.dnd.Item = undefined;
+        if (value.f_g_type == gdk.FileList.getGObjectType()) {
+            const list: *gdk.FileList = @ptrCast(@alignCast(value.getBoxed() orelse return false));
+            var node: ?*glib.SList = list.getFiles();
+            const head = node;
+            defer if (head) |h| h.free();
+            while (node) |n| : (node = n.f_next) {
+                const f: *gio.File = @ptrCast(@alignCast(n.f_data orelse continue));
+                const uri = f.getUri();
+                defer glib.free(uri);
+                data.appendSlice(self.allocator, std.mem.span(uri)) catch return false;
+                data.appendSlice(self.allocator, "\r\n") catch return false;
+            }
+            item = .{ .mime = "text/uri-list", .data = data.items };
+        } else {
+            const text = value.getString() orelse return false;
+            item = .{ .mime = "text/plain", .data = std.mem.span(text) };
+        }
+        var buf: [4096]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        state.dragDrop(self.allocator, &w, self.dragEvent(x, y), &.{item}) catch return false;
+        if (w.buffered().len > 0) self.pty.send(w.buffered());
+        self.grabFocus();
+        return true;
+    }
+
+    fn onDrop(_: *gtk.DropTarget, value: *gobject.Value, x: f64, y: f64, self: *TerminalView) callconv(.c) c_int {
         if (self.read_only) return 0;
+        if (self.term.kitty_dnd) |state| return @intFromBool(self.dropToProgram(state, value, x, y));
         if (value.f_g_type == gdk.FileList.getGObjectType()) {
             const list: *gdk.FileList = @ptrCast(@alignCast(value.getBoxed() orelse return 0));
             var out: std.ArrayList(u8) = .empty;

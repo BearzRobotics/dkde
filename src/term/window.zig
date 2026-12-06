@@ -74,7 +74,9 @@ const Tab = struct {
         var buf: [300]u8 = undefined;
         const base: []const u8 = self.custom_title orelse
             (if (self.active.view.profile.title.len > 0) self.active.view.profile.title else self.active.view.title() orelse self.active.view.profile.name);
-        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (self.attention) "\u{1F514} " else "", safety.cutUtf8(base, 250) }, 0) catch return;
+        var mark_buf: [32]u8 = undefined;
+        const mark = self.active.view.status.mark(&mark_buf) orelse "";
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ if (self.attention) "\u{1F514} " else "", mark, safety.cutUtf8(base, 250) }, 0) catch return;
         self.label.setText(text);
         self.button.as(gtk.Widget).setTooltipText(text);
     }
@@ -753,6 +755,7 @@ pub const TermWindow = struct {
         const view = try TerminalView.create(self.allocator, prof, command, directory, scrollback, .{
             .data = tab,
             .title_changed = onTitleChanged,
+            .status_changed = onStatusChanged,
             .exited = onExited,
             .focused = onPaneFocused,
             .bell = onBell,
@@ -1384,6 +1387,11 @@ pub const TermWindow = struct {
         if (tab.paneOf(view)) |p| refreshPaneTitle(p);
         if (view == tab.active.view) tab.refreshLabel();
         tab.window.updateWindowTitle();
+    }
+
+    fn onStatusChanged(data: *anyopaque, view: *TerminalView) void {
+        const tab: *Tab = @ptrCast(@alignCast(data));
+        if (view == tab.active.view) tab.refreshLabel();
     }
 
     fn onExited(data: *anyopaque, view: *TerminalView) void {

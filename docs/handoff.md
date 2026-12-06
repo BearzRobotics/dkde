@@ -102,7 +102,7 @@ service work waits for the owner's own distro. (6) One more rc if testing finds 
 
 ### What changed since the rc (all on master)
 
-- **pdf-zig 0.9.0 with its OpenSSL backend** (`-Dopenssl=true` is set in `build.zig`; needs
+- **pdf-zig 0.11.0 with its OpenSSL backend** (`-Dopenssl=true` is set in `build.zig`; needs
   OpenSSL 3.5 or later, so the dkbuild `dkde` recipe needs it as a build and run
   dependency). pdf-zig asks that a program including OpenSSL be distributed under LGPL 3
   or later; dkde is GPL-2.0-or-later. That licensing question is the owner's and is not
