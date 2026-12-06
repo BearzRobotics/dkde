@@ -394,6 +394,10 @@ pub const TerminalView = struct {
     /// The clipboard's text (standard, primary) kept for programs that read it: the library wants an
     /// answer at once and GTK only reads a clipboard later. Used only with `osc52-read`.
     clip_cache: [2]?[]u8 = .{ null, null },
+    /// The input method (typing Chinese, Japanese, Korean and the like): it turns
+    /// key presses into text, and shows what is being composed (`preedit`) at the cursor.
+    im: ?*gtk.IMMulticontext = null,
+    preedit: ?[:0]u8 = null,
     clip_handlers: [2]c_ulong = .{ 0, 0 },
     clip_objs: [2]?*gdk.Clipboard = .{ null, null },
     last_desktop_note: i64 = -3600 * std.time.us_per_s,
@@ -585,6 +589,13 @@ pub const TerminalView = struct {
 
     fn onWidgetDestroy(_: *gtk.DrawingArea, self: *TerminalView) callconv(.c) void {
         self.shutdown();
+        if (self.im) |im| {
+            im.as(gtk.IMContext).setClientWidget(null);
+            im.as(gobject.Object).unref();
+            self.im = null;
+        }
+        if (self.preedit) |t| self.allocator.free(t);
+        self.preedit = null;
         self.searchClose();
         self.finder.deinit(self.allocator);
         self.image_cache.deinit(self.allocator);
@@ -1512,6 +1523,8 @@ pub const TerminalView = struct {
         }
         if (!self.image_cache.empty()) self.image_cache.draw(self.allocator, cr, &self.term, self.pad(), self.pad(), self.cell_w, self.cell_h);
         self.drawCursor(cr);
+        self.updateImCursor();
+        self.drawPreedit(cr);
         self.drawOverlays(cr);
     }
 
@@ -1597,6 +1610,14 @@ pub const TerminalView = struct {
         const widget_ = self.area.as(gtk.Widget);
 
         const keys = gtk.EventControllerKey.new();
+        // Keys go through the input method first; what it does not take comes to onKeyPressed.
+        const im = gtk.IMMulticontext.new();
+        self.im = im;
+        const imc = im.as(gtk.IMContext);
+        imc.setClientWidget(widget_);
+        _ = gtk.IMContext.signals.commit.connect(imc, *TerminalView, &onImCommit, self, .{});
+        _ = gtk.IMContext.signals.preedit_changed.connect(imc, *TerminalView, &onImPreedit, self, .{});
+        keys.setImContext(imc);
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *TerminalView, &onKeyPressed, self, .{});
         _ = gtk.EventControllerKey.signals.key_released.connect(keys, *TerminalView, &onKeyReleased, self, .{});
         widget_.addController(keys.as(gtk.EventController));
@@ -1641,8 +1662,64 @@ pub const TerminalView = struct {
         widget_.addController(scroll.as(gtk.EventController));
     }
 
+    /// Text the input method finished composing: typed into the program.
+    fn onImCommit(_: *gtk.IMContext, text: [*:0]u8, self: *TerminalView) callconv(.c) void {
+        if (self.read_only) return;
+        self.scrollToBottom();
+        self.pty.send(std.mem.span(text));
+    }
+
+    fn onImPreedit(ctx: *gtk.IMContext, self: *TerminalView) callconv(.c) void {
+        if (self.preedit) |old| self.allocator.free(old);
+        self.preedit = null;
+        var str: [*:0]u8 = undefined;
+        var attrs: *pango.AttrList = undefined;
+        var cursor_pos: c_int = 0;
+        ctx.getPreeditString(&str, &attrs, &cursor_pos);
+        defer glib.free(str);
+        attrs.unref();
+        const text = std.mem.span(str);
+        if (text.len > 0) self.preedit = self.allocator.dupeSentinel(u8, text, 0) catch null;
+        self.area.as(gtk.Widget).queueDraw();
+    }
+
+    /// Tells the input method where the cursor is, so its candidate window opens next to it.
+    fn updateImCursor(self: *TerminalView) void {
+        const im = self.im orelse return;
+        const pos = self.render.cursor.viewport orelse return;
+        const rect: gdk.Rectangle = .{
+            .f_x = @intFromFloat(self.pad() + @as(f64, @floatFromInt(pos.x)) * self.cell_w),
+            .f_y = @intFromFloat(self.pad() + @as(f64, @floatFromInt(pos.y)) * self.cell_h),
+            .f_width = @intFromFloat(self.cell_w),
+            .f_height = @intFromFloat(self.cell_h),
+        };
+        im.as(gtk.IMContext).setCursorLocation(&rect);
+    }
+
+    /// What is being composed, underlined at the cursor over the text there.
+    fn drawPreedit(self: *TerminalView, cr: *cairo.Context) void {
+        const text = self.preedit orelse return;
+        const pos = self.render.cursor.viewport orelse return;
+        const left = self.pad() + @as(f64, @floatFromInt(pos.x)) * self.cell_w;
+        const top = self.pad() + @as(f64, @floatFromInt(pos.y)) * self.cell_h;
+        self.layout.setFontDescription(self.fonts[0]);
+        self.layout.setText(text.ptr, @intCast(text.len));
+        var w: c_int = 0;
+        var h: c_int = 0;
+        self.layout.getPixelSize(&w, &h);
+        setSource(cr, self.render.colors.background);
+        cr.rectangle(left, top, @floatFromInt(w), self.cell_h);
+        cr.fill();
+        setSource(cr, self.render.colors.foreground);
+        cr.moveTo(left, top);
+        pangocairo.showLayout(cr, self.layout);
+        cr.rectangle(left, top + self.cell_h - 1.5, @floatFromInt(w), 1.5);
+        cr.fill();
+    }
+
     fn onFocusEnter(_: *gtk.EventControllerFocus, self: *TerminalView) callconv(.c) void {
         self.focused = true;
+        if (self.im) |im| im.as(gtk.IMContext).focusIn();
         if (self.status.seen()) self.statusChanged();
         self.callbacks.focused(self.callbacks.data, self);
         self.cursor_visible = true;
@@ -1653,6 +1730,7 @@ pub const TerminalView = struct {
 
     fn onFocusLeave(_: *gtk.EventControllerFocus, self: *TerminalView) callconv(.c) void {
         self.focused = false;
+        if (self.im) |im| im.as(gtk.IMContext).focusOut();
         if (self.term.modes.get(.focus_event)) self.sendFocus(.lost);
         self.area.as(gtk.Widget).queueDraw();
     }
