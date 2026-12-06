@@ -9,7 +9,7 @@ dkde-pdf [FILE]
 # DESCRIPTION
 dkde-pdf shows PDF documents, drawn by pdf-zig, in tabs: open a file in a new tab with **Ctrl+T** and **Ctrl+O**. It zooms, searches (every match is highlighted), selects text with the mouse (double click a word, triple click a line) and copies it with **Ctrl+C**.
 
-The document's bookmarks are in a sidebar (**F9**); you can add bookmarks of your own (**Ctrl+D**) and remove them. Text can be highlighted (**Ctrl+H**), underlined (**Ctrl+U**) or struck out, and notes can be placed on a page (**Ctrl+M**, or the right-click menu). Form fields are tinted; click one to fill it in (text fields open a small editor, check boxes and radio buttons toggle, choice fields show a menu).
+The document's bookmarks are in a sidebar (**F9**); you can add bookmarks of your own (**Ctrl+D**) and remove them. Text can be highlighted (**Ctrl+H**), underlined (**Ctrl+U**) or struck out from the **Highlight**, **Underline** and **Strike out** buttons in the toolbar or from the right-click menu (a right click on a word with nothing selected selects that word first), and notes can be placed on a page (**Ctrl+M**, or the right-click menu). Form fields are tinted; click one to fill it in (text fields open a small editor, check boxes and radio buttons toggle, choice fields show a menu).
 
 Everything you add is written into the PDF as standard annotations, outline entries and field values, as a new revision at the end of the file. Other PDF programs show it, and the original content is never rewritten. **Ctrl+Z** undoes edits until the file is saved; **Ctrl+S** saves it in place and **Ctrl+Shift+S** saves a copy. Closing a tab or the window asks first when there are unsaved changes.
 

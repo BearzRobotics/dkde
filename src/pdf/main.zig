@@ -55,7 +55,7 @@ var print_settings: ?*gtk.PrintSettings = null;
 /// One occurrence of the searched text: a byte range in the page's layout text.
 const Match = struct { page: usize, start: u32, end: u32 };
 
-const CacheEntry = struct { page: usize = std.math.maxInt(usize), zoom: f64 = 0, surface: ?*cairo.Surface = null, generation: u32 = 0 };
+const CacheEntry = struct { page: usize = std.math.maxInt(usize), zoom: f64 = 0, surface: ?*cairo.Surface = null, generation: u32 = 0, dpr: f64 = 1 };
 
 /// A bookmark row of the sidebar.
 const Row = struct { item: pdf.outline.Item, depth: usize, expanded: bool };
@@ -1099,10 +1099,14 @@ const DocView = struct {
 
     fn cached(self: *DocView, index: usize) ?*cairo.Surface {
         const s = self.session orelse return null;
-        for (self.cache) |e| if (e.page == index and e.zoom == self.zoom and e.generation == s.generation) return e.surface;
+        // On a scaled screen (2x, 3x) the page is drawn with that many pixels per
+        // point of layout, or its text would be a soft picture stretched up.
+        const dpr: f64 = @floatFromInt(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
+        for (self.cache) |e| if (e.page == index and e.zoom == self.zoom and e.generation == s.generation and e.dpr == dpr) return e.surface;
         const l = self.layout orelse return null;
         const size = l.sizes[index];
-        const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(size.w), @intFromFloat(size.h));
+        const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(size.w * dpr), @intFromFloat(size.h * dpr));
+        surface.setDeviceScale(dpr, dpr);
         const cr = cairo.Context.create(surface);
         defer cr.destroy();
         cr.setSourceRgb(1, 1, 1);
@@ -1117,7 +1121,7 @@ const DocView = struct {
         const slot = &self.cache[self.next_slot];
         self.next_slot = (self.next_slot + 1) % cache_size;
         if (slot.surface) |old| old.destroy();
-        slot.* = .{ .page = index, .zoom = self.zoom, .surface = surface, .generation = s.generation };
+        slot.* = .{ .page = index, .zoom = self.zoom, .surface = surface, .generation = s.generation, .dpr = dpr };
         return surface;
     }
 
@@ -1573,6 +1577,23 @@ const DocView = struct {
         self.sel_start = @intCast(lo);
         self.sel_end = @intCast(hi);
         self.drag_moved = true; // the click that follows must not clear it
+        self.area.as(gtk.Widget).queueDraw();
+    }
+
+    fn selectWordAt(self: *DocView, spot: Spot) void {
+        const s = self.session orelse return;
+        const lay = s.layout(spot.page) catch return;
+        if (!nearText(lay, spot.x, spot.y)) return;
+        const off = lay.offsetAt(spot.x, spot.y) orelse return;
+        var lo: usize = off;
+        var hi: usize = off;
+        const text = lay.text;
+        while (lo > 0 and isWordByte(text[lo - 1])) lo -= 1;
+        while (hi < text.len and isWordByte(text[hi])) hi += 1;
+        if (lo == hi) return;
+        self.sel_page = spot.page;
+        self.sel_start = @intCast(lo);
+        self.sel_end = @intCast(hi);
         self.area.as(gtk.Widget).queueDraw();
     }
 
@@ -2222,6 +2243,9 @@ const DocView = struct {
 
     fn onRightClick(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *DocView) callconv(.c) void {
         const spot = self.spotAt(x, y) orelse return;
+        // Nothing selected: the word under the pointer is, as in a browser, so the
+        // highlight choices are there with one right click.
+        if (self.selectedText() == null) self.selectWordAt(spot);
         const pop = self.newPopover(x, y);
         const box = gtk.Box.new(.vertical, 0);
         pop.setChild(box.as(gtk.Widget));
@@ -3030,6 +3054,14 @@ const Window = struct {
         toolbar.append(gtk.Label.new(common.tr("Page")).as(gtk.Widget));
         toolbar.append(self.page_spin.as(gtk.Widget));
         toolbar.append(self.page_total.as(gtk.Widget));
+        // Marking up text is something done all the time: buttons here, not only in a menu.
+        const marks = gtk.Box.new(.horizontal, 0);
+        marks.as(gtk.Widget).addCssClass("linked");
+        marks.as(gtk.Widget).setMarginStart(12);
+        marks.append(zoomButton(self, common.tr("Highlight"), common.tr("Highlight the selected text (Ctrl+H)"), onToolHighlight));
+        marks.append(zoomButton(self, common.tr("Underline"), common.tr("Underline the selected text"), onToolUnderline));
+        marks.append(zoomButton(self, common.tr("Strike out"), common.tr("Strike out the selected text"), onToolStrikeout));
+        toolbar.append(marks.as(gtk.Widget));
         const spacer = gtk.Box.new(.horizontal, 0);
         spacer.as(gtk.Widget).setHexpand(1);
         toolbar.append(spacer.as(gtk.Widget));
@@ -3405,6 +3437,18 @@ const Window = struct {
 
     fn onPageSpin(button: *gtk.SpinButton, self: *Window) callconv(.c) void {
         if (self.active()) |d| d.gotoPageNumber(button.getValueAsInt());
+    }
+
+    fn onToolHighlight(_: *gtk.Button, self: *Window) callconv(.c) void {
+        if (self.active()) |d| d.markSelection(.highlight);
+    }
+
+    fn onToolUnderline(_: *gtk.Button, self: *Window) callconv(.c) void {
+        if (self.active()) |d| d.markSelection(.underline);
+    }
+
+    fn onToolStrikeout(_: *gtk.Button, self: *Window) callconv(.c) void {
+        if (self.active()) |d| d.markSelection(.strikeout);
     }
 
     fn onZoomIn(_: *gtk.Button, self: *Window) callconv(.c) void {
