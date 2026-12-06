@@ -18,6 +18,8 @@ const common = @import("common");
 const civil = common.civil;
 const rosquin = common.rosquin;
 const worldcal = @import("worldcal.zig");
+/// The day glyph, for the panel clock (@g).
+pub const rosstamp = @import("rosstamp.zig");
 
 pub const Date = civil.Date;
 

@@ -13,7 +13,8 @@ clock-format = "%-I:%M %p\n%-m/%-d/%Y"
 # Dates in other calendars can be shown in the clock with these codes in
 # clock-format (the % codes are always Gregorian): @Y year, @n month name,
 # @m its number, @d day of the month, @N weekday name, @e weekday number,
-# @@ for a literal @. @D day code, @y day of the year (starts over at 1 on
+# @@ for a literal @. @g the day's Rosquin glyph (drawn in the Rosquin Glyphs
+# font, in any calendar). @D day code, @y day of the year (starts over at 1 on
 # September 21) and @w week of the year are Rosquin codes and give the
 # Rosquin values in any calendar (the Rosquin calendars also count @Y, @n, @m
 # and @d in their layout). For example "%-I:%M %p\n@N, @n @d, @Y".

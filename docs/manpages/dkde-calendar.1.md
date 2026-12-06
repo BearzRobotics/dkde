@@ -212,6 +212,7 @@ Token	Meaning
 @w	week of the year, 1 to 28 (empty on the two special days)
 @e	day of the 13-day week, 1 to 13 (empty on the two special days)
 @N	name of the day (Harrow)
+@g	the day's Rosquin glyph, drawn in the Rosquin Glyphs font (built into the panel; it counts the moon quarter at the place set in dkde-calendar)
 @@	a literal @
 
 panel.clock-calendar names the calendar the tokens count in (gregorian, julian, fixed, rosquin_weeks, rosquin_months, rosquin_quarters, chinese, hebrew, coptic or ethiopian); Settings has it as "Calendar" on the Date & time page. In the other calendars only @Y, @n, @m, @d, @N (weekday name) and @e (weekday number, Sunday 1) apply, and @D, @y and @w keep their Rosquin values; the % codes are always Gregorian. A format that uses @D while clock-calendar is gregorian is counted in the Rosquin layout named by the older panel.clock-rosquin-layout (weeks, months or quarters), as before. Example: clock-format = "%-I:%M %p\n@D/@y  Yr @Y  @n @d" shows "9:30 AM" over "18309/47  Yr 50  Gleaning 47". The clock redraws every minute and follows the local date.

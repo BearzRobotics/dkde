@@ -465,4 +465,9 @@ pub const Bar = struct {
     pub fn setClockText(self: *Bar, text: [:0]const u8) void {
         self.clock.setText(text);
     }
+
+    /// Pango markup, for a clock format with the Rosquin glyph (@g).
+    pub fn setClockMarkup(self: *Bar, markup: [:0]const u8) void {
+        self.clock.setMarkup(markup);
+    }
 };

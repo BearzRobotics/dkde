@@ -10,6 +10,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
 const calsys = @import("calsys");
+const rosstamp = calsys.rosstamp;
 
 const Bar = @import("bar.zig").Bar;
 const taskbar_mod = @import("taskbar.zig");
@@ -419,18 +420,52 @@ const App = struct {
         // the Rosquin ones are in common/rosquin.zig, the rest in the calendar's calsys.zig.
         const system = self.clockCalendar(format);
         const today: common.civil.Date = .{ .year = now.getYear(), .month = @intCast(now.getMonth()), .day = @intCast(now.getDayOfMonth()) };
-        const expanded = calsys.expandTokens(self.allocator, format, today, system) catch return;
+        // `@g` (the day's Rosquin glyph) is drawn in its own font, so it is marked here and put in below.
+        const marked = markGlyph(self.allocator, format) catch return;
+        defer self.allocator.free(marked);
+        const expanded = calsys.expandTokens(self.allocator, marked, today, system) catch return;
         defer self.allocator.free(expanded);
         const formatz = self.allocator.dupeSentinel(u8, expanded, 0) catch return;
         defer self.allocator.free(formatz);
 
         if (now.format(formatz)) |text| {
             defer glib.free(text);
-            for (self.bars.items) |bar| bar.setClockText(std.mem.span(text));
+            if (std.mem.indexOf(u8, std.mem.span(text), glyph_mark) != null) {
+                self.showGlyphClock(std.mem.span(text), today);
+            } else for (self.bars.items) |bar| bar.setClockText(std.mem.span(text));
         }
 
         const into_minute_ms: c_uint = @intCast(now.getSecond() * 1000 + @divTrunc(now.getMicrosecond(), 1000));
         self.clock_source = glib.timeoutAdd(60_000 - into_minute_ms + 1, onClockTick, self);
+    }
+
+    /// The clock text has the glyph mark where the format had `@g`: the day's Rosquin glyph,
+    /// in its own font, goes there and the rest is plain text.
+    fn showGlyphClock(self: *App, text: []const u8, today: common.civil.Date) void {
+        var gb: [128]u8 = undefined;
+        const glyph = rosstamp.glyphString(&gb, self.glyphSite(), today);
+        const markup = glyphMarkup(self.allocator, text, glyph) catch return;
+        defer self.allocator.free(markup);
+        for (self.bars.items) |bar| bar.setClockMarkup(markup);
+    }
+
+    /// Where the moon quarter of the glyph is counted: the place set in dkde-calendar.
+    fn glyphSite(self: *App) rosstamp.Site {
+        var site: rosstamp.Site = .{ .latitude = 42.7889, .longitude = -85.1417 };
+        var cfg = common.Config.load(self.allocator, "calendar.toml") catch return site;
+        defer cfg.deinit();
+        site.latitude = cfg.getFloat("location", "latitude", site.latitude);
+        site.longitude = cfg.getFloat("location", "longitude", site.longitude);
+        const zone_name = cfg.getString(self.allocator, "location", "timezone", "America/Detroit") catch return site;
+        defer self.allocator.free(zone_name);
+        if (zone_name.len > 0) {
+            const zone_z = self.allocator.dupeSentinel(u8, zone_name, 0) catch return site;
+            defer self.allocator.free(zone_z);
+            if (site_zone) |old| old.unref();
+            site_zone = glib.TimeZone.new(zone_z.ptr);
+            site.offset_fn = &siteOffset;
+        }
+        return site;
     }
 
     fn onClockTick(data: ?*anyopaque) callconv(.c) c_int {
@@ -463,11 +498,104 @@ const App = struct {
     }
 };
 
+/// Stands for `@g` between the format and strftime (a private-use character no format has).
+const glyph_mark = "\u{E000}";
+
+/// `format` with each `@g` replaced by the glyph mark; `@@` stays a literal @ (so `@@g` is "@g").
+fn markGlyph(allocator: std.mem.Allocator, format: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var i: usize = 0;
+    while (i < format.len) : (i += 1) {
+        if (format[i] == '@' and i + 1 < format.len) {
+            if (format[i + 1] == 'g') {
+                try out.appendSlice(allocator, glyph_mark);
+                i += 1;
+                continue;
+            }
+            if (format[i + 1] == '@') {
+                try out.appendSlice(allocator, "@@");
+                i += 1;
+                continue;
+            }
+        }
+        try out.append(allocator, format[i]);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+/// Pango markup of the clock text: escaped, with the glyph mark replaced by `glyph` in its own font.
+fn glyphMarkup(allocator: std.mem.Allocator, text: []const u8, glyph: []const u8) ![:0]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    var rest = text;
+    while (true) {
+        const at = std.mem.indexOf(u8, rest, glyph_mark) orelse rest.len;
+        for (rest[0..at]) |ch| switch (ch) {
+            '&' => try out.appendSlice(allocator, "&amp;"),
+            '<' => try out.appendSlice(allocator, "&lt;"),
+            '>' => try out.appendSlice(allocator, "&gt;"),
+            else => try out.append(allocator, ch),
+        };
+        if (at == rest.len) break;
+        try out.appendSlice(allocator, "<span font_family=\"Rosquin Glyphs\" size=\"x-large\">");
+        try out.appendSlice(allocator, glyph);
+        try out.appendSlice(allocator, "</span>");
+        rest = rest[at + glyph_mark.len ..];
+    }
+    return out.toOwnedSliceSentinel(allocator, 0);
+}
+
+test "the glyph goes in its own font and the rest is escaped" {
+    const a = std.testing.allocator;
+    const m = try glyphMarkup(a, "\u{E000} 9:30 <&>\n\u{E000}", "XY");
+    defer a.free(m);
+    try std.testing.expectEqualStrings(
+        "<span font_family=\"Rosquin Glyphs\" size=\"x-large\">XY</span> 9:30 &lt;&amp;&gt;\n<span font_family=\"Rosquin Glyphs\" size=\"x-large\">XY</span>",
+        m,
+    );
+    const plain = try glyphMarkup(a, "no glyph", "XY");
+    defer a.free(plain);
+    try std.testing.expectEqualStrings("no glyph", plain);
+}
+
+test "@g becomes the glyph mark, @@g does not" {
+    const a = std.testing.allocator;
+    const s = try markGlyph(a, "%H:%M @g @@g @d");
+    defer a.free(s);
+    try std.testing.expectEqualStrings("%H:%M \u{E000} @@g @d", s);
+}
+
+/// The place whose clock the moon quarter is counted by, for `Site.offset_fn` (which takes no context).
+var site_zone: ?*glib.TimeZone = null;
+
+fn siteOffset(utc_seconds: i64) i32 {
+    const tz = site_zone orelse return 0;
+    return tz.getOffset(@intCast(tz.findInterval(.universal, utc_seconds)));
+}
+
+extern fn FcConfigAppFontAddFile(config: ?*anyopaque, file: [*:0]const u8) c_int;
+const glyph_font = @embedFile("rosquin-font");
+
+/// The glyph font is part of the program: written to the cache and registered with
+/// fontconfig for this process, before GTK starts (Pango reads its font list once).
+fn loadGlyphFont(allocator: std.mem.Allocator) void {
+    const cache = std.mem.span(glib.getUserCacheDir());
+    const dir = std.fmt.allocPrintSentinel(allocator, "{s}/dkde", .{cache}, 0) catch return;
+    defer allocator.free(dir);
+    const path = std.fmt.allocPrintSentinel(allocator, "{s}/RosquinGlyphs.ttf", .{dir}, 0) catch return;
+    defer allocator.free(path);
+    _ = glib.mkdirWithParents(dir, 0o755);
+    if (!common.fsio.tryWrite(path, glyph_font)) return;
+    _ = FcConfigAppFontAddFile(null, path.ptr);
+}
+
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{ .name = "dkde-panel", .summary = "Desktop panel: taskbar, Start menu, clock and tray", .usage = "[msg COMMAND]" });
     common.perf.init();
+    loadGlyphFont(std.heap.c_allocator);
     // `dkde-panel msg <command>` talks to the running panel and exits.
     if (init.args.vector.len >= 2 and std.mem.eql(u8, std.mem.span(init.args.vector[1]), "msg")) {
         return sendMessage(init);
