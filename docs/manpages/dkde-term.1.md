@@ -19,7 +19,7 @@ Pasting text that would run commands by itself (several lines without bracketed 
 
 With shell integration (on by default for bash and zsh) the shell marks its prompts: **Ctrl+Shift+Up** and **Ctrl+Shift+Down** jump between them, and a command that ran 10 seconds or more sends a notification when it ends while you look elsewhere.
 
-Programs can show pictures with the Kitty graphics protocol (as kitten icat, chafa, timg, yazi and ranger do); PNG and raw pixels are accepted. Sixel graphics (img2sixel, chafa, lsix, mpv) and iTerm2 inline images (imgcat, OSC 1337; any format GDK reads, with width and height in cells, pixels or percent) are shown too. Right-to-left text (Arabic, Hebrew and others) is shown right to left with its letters joined, within the cells it occupies.
+Programs can show pictures with the Kitty graphics protocol (as kitten icat, chafa, timg, yazi and ranger do); PNG and raw pixels are accepted. Sixel graphics (img2sixel, chafa, lsix, mpv) and iTerm2 inline images (imgcat, OSC 1337; any format GDK reads, with width and height in cells, pixels or percent) are shown too. When a shell marks commands (OSC 133; bash and zsh do, and so do fish and nushell), a command that ran for `notify-after` seconds (10 by default, 0 turns it off) and ends while you are looking at another window or tab raises a desktop notice with its time and exit status. Progress (OSC 9;4) and program status (OSC 7501) reports show as a mark at the front of the tab's name. Right-to-left text (Arabic, Hebrew and others) is shown right to left with its letters joined, within the cells it occupies.
 
 **--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen (bound to **F12** in dkde's labwc settings).
 

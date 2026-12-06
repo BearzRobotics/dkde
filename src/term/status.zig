@@ -165,3 +165,31 @@ test "the record table is bounded" {
     var long: [200]u8 = @splat('x');
     try std.testing.expect(!s.report(&long, .working, null, null));
 }
+
+/// The text of a "command finished" notice: what ran, how long it took and
+/// how it ended. The command comes from the program's output, so control
+/// characters are replaced and a long one is cut between characters.
+pub fn finishedText(buf: []u8, command: []const u8, took_s: i64, exit_code: ?i32) []const u8 {
+    var cmd: [120]u8 = undefined;
+    var n: usize = 0;
+    for (command) |c| {
+        if (n == cmd.len) break;
+        cmd[n] = if (c < 0x20 or c == 0x7f) ' ' else c;
+        n += 1;
+    }
+    // Do not end inside a multi-byte character.
+    while (n > 0 and !std.unicode.utf8ValidateSlice(cmd[0..n])) n -= 1;
+    const name: []const u8 = if (n == 0) "A command" else cmd[0..n];
+    if (exit_code) |code| return std.fmt.bufPrint(buf, "{s} ({d}s, exit {d})", .{ name, took_s, code }) catch buf[0..0];
+    return std.fmt.bufPrint(buf, "{s} ({d}s)", .{ name, took_s }) catch buf[0..0];
+}
+
+test "a finished command is described" {
+    var b: [300]u8 = undefined;
+    try std.testing.expectEqualStrings("make all (42s, exit 2)", finishedText(&b, "make all", 42, 2));
+    try std.testing.expectEqualStrings("A command (11s)", finishedText(&b, "", 11, null));
+    try std.testing.expectEqualStrings("a b (1s, exit 0)", finishedText(&b, "a\x1b]b", 1, 0));
+    var long: [400]u8 = undefined;
+    @memset(&long, 0xe2);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(finishedText(&b, &long, 5, 0)));
+}

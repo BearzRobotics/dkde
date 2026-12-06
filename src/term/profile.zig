@@ -54,6 +54,9 @@ pub const Profile = struct {
     copy_on_select: bool,
     /// Ask before a paste that would run commands by itself.
     paste_warning: bool = true,
+    /// A notice when a command ends after this many seconds while you are looking elsewhere
+    /// (needs a shell that marks commands with OSC 133); 0 turns it off.
+    notify_after: u16 = 10,
     /// Teach bash and zsh to mark prompts and report long commands (see
     /// data/term-shell/).
     shell_integration: bool = true,
@@ -149,6 +152,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .padding = @intCast(std.math.clamp(cfg.getInt(group, "padding", 4), 0, 40)),
         .copy_on_select = cfg.getBool(group, "copy-on-select", true),
         .paste_warning = cfg.getBool(group, "paste-warning", true),
+        .notify_after = @intCast(std.math.clamp(cfg.getInt(group, "notify-after", 10), 0, 86400)),
         .shell_integration = cfg.getBool(group, "shell-integration", true),
     };
 }

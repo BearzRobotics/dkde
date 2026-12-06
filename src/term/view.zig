@@ -391,6 +391,14 @@ pub const TerminalView = struct {
     anchor: ?Anchor = null,
     last_clipboard_note: i64 = -3600 * std.time.us_per_s,
     last_desktop_note: i64 = -3600 * std.time.us_per_s,
+    /// The command now running (OSC 133 C): when it began and its text.
+    cmd_started: i64 = 0,
+    cmd_text: [120]u8 = undefined,
+    cmd_len: usize = 0,
+    /// A "command finished" notice waiting a moment, in case the shell sends its own (OSC 777).
+    finish_source: c_uint = 0,
+    finish_took: i64 = 0,
+    finish_exit: ?i32 = null,
     /// A link waiting for the person to say it may open.
     pending_link: ?[:0]u8 = null,
     scroll_accum: f64 = 0,
@@ -561,6 +569,7 @@ pub const TerminalView = struct {
         if (self.refresh_source != 0) _ = glib.Source.remove(self.refresh_source);
         if (self.animation_source != 0) _ = glib.Source.remove(self.animation_source);
         self.animation_source = 0;
+        self.cancelFinishNotice();
         if (self.blink_source != 0) _ = glib.Source.remove(self.blink_source);
         self.read_source = 0;
         self.child_watch = 0;
@@ -658,6 +667,7 @@ pub const TerminalView = struct {
         e.progress_report = onProgressReport;
         e.program_status = onProgramStatus;
         e.reset = onReset;
+        e.semantic_prompt = onSemanticPrompt;
         break :blk e;
     };
 
@@ -701,6 +711,8 @@ pub const TerminalView = struct {
     /// example the shell integration when a long command ends.
     fn onDesktopNotification(handler: *vt.TerminalStream.Handler, n: vt.TerminalStream.Action.ShowDesktopNotification) void {
         const self = fromHandler(handler);
+        // The shell has told us itself; ours would say the same.
+        self.cancelFinishNotice();
         if (self.seen()) return;
         var tbuf: [200]u8 = undefined;
         var bbuf: [600]u8 = undefined;
@@ -716,6 +728,54 @@ pub const TerminalView = struct {
         if (!noteDue(self.last_desktop_note, now, 5)) return;
         self.last_desktop_note = now;
         common.notify.send(t, b, "utilities-terminal");
+    }
+
+    fn cancelFinishNotice(self: *TerminalView) void {
+        if (self.finish_source != 0) _ = glib.Source.remove(self.finish_source);
+        self.finish_source = 0;
+    }
+
+    /// Shell integration (OSC 133): a command that ran long ends while the pane is not being
+    /// looked at. Our bash and zsh scripts also send their own notice (OSC 777, with the
+    /// command's name), so this waits a moment and gives way to it.
+    fn onSemanticPrompt(handler: *vt.TerminalStream.Handler, e: vt.TerminalStream.Handler.SemanticPrompt) void {
+        const self = fromHandler(handler);
+        switch (e.kind) {
+            .output_start => {
+                self.cmd_started = glib.getMonotonicTime();
+                self.cmd_len = @min(e.command.len, self.cmd_text.len);
+                @memcpy(self.cmd_text[0..self.cmd_len], e.command[0..self.cmd_len]);
+            },
+            .command_end => {
+                if (self.cmd_started == 0) return;
+                const took = @divTrunc(glib.getMonotonicTime() - self.cmd_started, std.time.us_per_s);
+                self.cmd_started = 0;
+                const limit = self.profile.notify_after;
+                if (limit == 0 or took < limit or self.seen()) return;
+                self.cancelFinishNotice();
+                self.finish_took = took;
+                self.finish_exit = e.exit_code;
+                self.finish_source = glib.timeoutAdd(400, onFinishNotice, self);
+            },
+            else => {},
+        }
+    }
+
+    fn onFinishNotice(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *TerminalView = @ptrCast(@alignCast(data.?));
+        self.finish_source = 0;
+        if (self.seen()) return 0;
+        const now = glib.getMonotonicTime();
+        if (!noteDue(self.last_desktop_note, now, 5)) return 0;
+        self.last_desktop_note = now;
+        var tbuf: [200]u8 = undefined;
+        var bbuf: [300]u8 = undefined;
+        const t = safety.notificationTitle(&tbuf, self.title() orelse "Terminal", "Command finished");
+        if (t.len == 0 or !std.unicode.utf8ValidateSlice(t)) return 0;
+        const text = status_mod.finishedText(&bbuf, self.cmd_text[0..self.cmd_len], self.finish_took, self.finish_exit);
+        bbuf[text.len] = 0;
+        common.notify.send(t, @ptrCast(bbuf[0..text.len :0]), "utilities-terminal");
+        return 0;
     }
 
     /// Output arrived: Konsole-style activity and silence monitoring.
