@@ -550,9 +550,13 @@ pub const Page = struct {
     }
 
     /// Runs `argv` as administrator after a question. `about` holds one {s}, for `target`.
-    fn ask(self: *Page, question: [:0]const u8, comptime about: []const u8, target: []const u8, yes: [:0]const u8, reason: []const u8, argv: []const []const u8) void {
-        var buf: [600]u8 = undefined;
-        const detail = std.fmt.bufPrint(&buf, about, .{target[0..@min(target.len, 200)]}) catch return;
+    /// `about` is a translated sentence with "{s}" where the target's name goes (a translation
+    /// is known only when the program runs, so it cannot be a format string).
+    fn ask(self: *Page, question: [:0]const u8, about: []const u8, target: []const u8, yes: [:0]const u8, reason: []const u8, argv: []const []const u8) void {
+        var buf: [900]u8 = undefined;
+        const name = target[0..@min(target.len, 200)];
+        const at = std.mem.indexOf(u8, about, "{s}") orelse about.len;
+        const detail = std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ about[0..at], name, if (at < about.len) about[at + 3 ..] else "" }) catch return;
         common.elevate.runAsked(self.window, question, detail, yes, reason, argv, "", Page, onChanged, self);
     }
 

@@ -1,0 +1,4738 @@
+# Translation template for DKDE.
+# Copy to po/<language>.po and translate the msgstr lines.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: dkde\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/settings/hwpages.zig:1485
+msgid "(none found)"
+msgstr ""
+
+#: src/pdf/signatures.zig:254
+msgid ", which says nothing of later."
+msgstr ""
+
+#: src/settings/hwpages.zig:1879
+msgid "0 never locks. Needs dkde-idle running (the session starts it)."
+msgstr ""
+
+#: src/settings/hwpages.zig:1880 src/settings/hwpages.zig:1883 src/settings/hwpages.zig:1884 src/settings/hwpages.zig:1885 ...
+msgid "0 never."
+msgstr ""
+
+#: src/settings/hwpages.zig:1881
+msgid "0 never. The machine must be able to suspend without a password."
+msgstr ""
+
+#: src/calendar/main.zig:379
+msgid "12-hour clock (AM/PM)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1032
+msgid "A Wi-Fi password cannot hold control characters."
+msgstr ""
+
+#: src/settings/window.zig:1845
+msgid "A faint trail follows windows as they move (a drag, an animation, the cube). Needs the GLES renderer."
+msgstr ""
+
+#: src/pdf/organise.zig:133
+msgid "A file here is signed: the signature is not copied, but what it looks like on the page is, so the new file can look signed when it is not. "
+msgstr ""
+
+#: src/pdf/organise.zig:410
+msgid "A file with the name of one of the parts exists already. Nothing was written; choose another name."
+msgstr ""
+
+#: src/calendar/main.zig:390
+msgid "A font of your own for the native names. Without one, the program uses the open-source fonts it carries (Noto Sans Hebrew, Ethiopic and Coptic, Droid Sans Fallback)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1888
+msgid "A notification while running on the battery. 0 turns the warnings off. A computer without a battery is never checked."
+msgstr ""
+
+#: src/pdf/stampdialog.zig:183
+msgid "A picture of a signature does not sign the document."
+msgstr ""
+
+#: src/term/view.zig:897
+msgid "A program in the terminal asked to read the clipboard. To allow it, set osc52-read = true in the profile (term.toml)."
+msgstr ""
+
+#: src/term/view.zig:958
+msgid "A program in the terminal put text on the clipboard. Check it before pasting somewhere else."
+msgstr ""
+
+#: src/term/view.zig:909
+msgid "A program in the terminal read the clipboard."
+msgstr ""
+
+#: src/pdf/main.zig:1646
+msgid "A read-only field holds characters beyond Western European, and no installed TrueType (.ttf) font has them, so flattening would turn them into question marks. Nothing was flattened."
+msgstr ""
+
+#: src/settings/window.zig:1815
+msgid "A round lens that magnifies what is under the pointer. Super+M turns it on and off. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/hwpages.zig:1889
+msgid "A second warning that stays on screen. 30 seconds later, if the charger is still not plugged in, the action below runs."
+msgstr ""
+
+#: src/settings/window.zig:290
+msgid "A settings file could not be written. Your changes are still pending."
+msgstr ""
+
+#: src/settings/window.zig:788
+msgid "A slideshow folder replaces the single wallpaper image. 0 minutes keeps the first picture."
+msgstr ""
+
+#: src/settings/window.zig:1791
+msgid "A window that is made translucent (the opacity below, or a rule) shows a frosted copy of what is behind it. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/window.zig:1648
+msgid "A window you drag meets the edges of the screen and of other windows."
+msgstr ""
+
+#: src/settings/aboutpage.zig:54
+msgid "About"
+msgstr ""
+
+#: src/settings/window.zig:748
+msgid "Accent colour"
+msgstr ""
+
+#: src/files/props.zig:81
+msgid "Accessed"
+msgstr ""
+
+#: src/settings/onlinepage.zig:144 src/settings/window.zig:931
+msgid "Accounts"
+msgstr ""
+
+#: src/pdf/main.zig:277 src/pdf/main.zig:2582 src/pdf/stampdialog.zig:192 src/settings/hwpages.zig:1377
+msgid "Add"
+msgstr ""
+
+#: src/pdf/organise.zig:546
+msgid "Add PDF…"
+msgstr ""
+
+#: src/settings/onlinepage.zig:96
+msgid "Add a calendar"
+msgstr ""
+
+#: src/charmap/main.zig:309
+msgid "Add a font file"
+msgstr ""
+
+#: src/charmap/main.zig:145
+msgid "Add a font file (TTF or OTF) without installing it"
+msgstr ""
+
+#: src/settings/hwpages.zig:1377
+msgid "Add a printer"
+msgstr ""
+
+#: src/settings/hwpages.zig:1390
+msgid "Add a printer."
+msgstr ""
+
+#: src/settings/hwpages.zig:1290
+msgid "Add a printer…"
+msgstr ""
+
+#: src/pdf/main.zig:2561
+msgid "Add bookmark"
+msgstr ""
+
+#: src/settings/onlinepage.zig:116
+msgid "Add calendar"
+msgstr ""
+
+#: src/pdf/main.zig:2269
+msgid "Add note here…"
+msgstr ""
+
+#: src/settings/onlinepage.zig:166
+msgid "Add or manage accounts…"
+msgstr ""
+
+#: src/calendar/main.zig:421
+msgid "Add or remove calendars from the internet, in Settings"
+msgstr ""
+
+#: src/settings/window.zig:2151
+msgid "Add profile"
+msgstr ""
+
+#: src/settings/window.zig:1086
+msgid "Add user"
+msgstr ""
+
+#: src/settings/hwpages.zig:754
+msgid "Address"
+msgstr ""
+
+#: src/settings/netpage.zig:458
+msgid "Address with prefix; separate several with commas"
+msgstr ""
+
+#: src/settings/hwpages.zig:1379
+msgid "Address, for example ipp://192.168.1.20/ipp/print"
+msgstr ""
+
+#: src/panel/bar.zig:52
+msgid "Adjust date/time"
+msgstr ""
+
+#: src/settings/window.zig:366
+msgid "Administrator"
+msgstr ""
+
+#: src/settings/window.zig:927
+msgid "Administrator (sudo)"
+msgstr ""
+
+#: src/settings/window.zig:928
+msgid "Administrator padlock locks after (minutes)"
+msgstr ""
+
+#: src/common/elevate.zig:478
+msgid "Administrator password"
+msgstr ""
+
+#: src/hex/main.zig:1936
+msgid "Administrator rights needed"
+msgstr ""
+
+#: src/settings/window.zig:928
+msgid "After this long without an administrator action the padlock closes and the password is forgotten. 0 keeps it open until the program closes. Applies the next time it is unlocked."
+msgstr ""
+
+#: src/panel/quick.zig:555
+msgid "Airplane mode"
+msgstr ""
+
+#: src/panel/quick.zig:728
+msgid "Airplane mode could not be changed (it needs permission to use /dev/rfkill)"
+msgstr ""
+
+#: src/clock/main.zig:85
+msgid "Alarm"
+msgstr ""
+
+#: src/clock/main.zig:254
+msgid "Alarm at"
+msgstr ""
+
+#: src/clock/main.zig:274
+msgid "Alarms only ring while this window is open."
+msgstr ""
+
+#: src/settings/window.zig:1936
+msgid "Align desktop icons to grid"
+msgstr ""
+
+#: src/panel/startmenu.zig:307
+msgid "All Programs"
+msgstr ""
+
+#: src/calendar/editor.zig:150
+msgid "All day"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:180
+msgid "All pages, or for example 1-3, 5"
+msgstr ""
+
+#: src/panel/quick.zig:599
+msgid "All settings"
+msgstr ""
+
+#: src/pdf/main.zig:1660
+msgid "Allow Changes"
+msgstr ""
+
+#: src/term/view.zig:2274
+msgid "Allow Typing"
+msgstr ""
+
+#: src/settings/window.zig:2246
+msgid "Allow programs to set the clipboard"
+msgstr ""
+
+#: src/store/main.zig:629
+msgid "Also available from"
+msgstr ""
+
+#: src/files/window.zig:3584
+msgid "Always use this application for this type of file"
+msgstr ""
+
+#: src/hex/main.zig:1062
+msgid "An image can only be written to a regular file, never to a device."
+msgstr ""
+
+#: src/hex/main.zig:1040 src/hex/main.zig:2171
+msgid "An image is already being written."
+msgstr ""
+
+#: src/edit/editor.zig:2297
+msgid "An unchanged file is read again in the encoding you pick; otherwise it is saved in it."
+msgstr ""
+
+#: src/settings/window.zig:1749
+msgid "Animation length"
+msgstr ""
+
+#: src/pdf/main.zig:1061
+msgid "Annotation colour"
+msgstr ""
+
+#: src/pdf/main.zig:1664
+msgid "Anything added is put after the signature. Programs that check signatures will then report that the file changed after it was signed, and a certified document may be called broken. Undo takes the changes out again until the file is saved.\n\nKeep the original, and save changes under another name. The change you just asked for was not made: ask for it again after allowing changes."
+msgstr ""
+
+#: src/settings/window.zig:736 src/settings/window.zig:2234
+msgid "Appearance"
+msgstr ""
+
+#: src/parted/main.zig:1430
+msgid "Applied."
+msgstr ""
+
+#: src/hex/main.zig:2807 src/parted/main.zig:294 src/parted/main.zig:971 src/settings/hwpages.zig:496 ...
+msgid "Apply"
+msgstr ""
+
+#: src/settings/hwpages.zig:354
+msgid "Apply arrangement"
+msgstr ""
+
+#: src/parted/main.zig:1343
+msgid "Apply the pending operations?"
+msgstr ""
+
+#: src/settings/window.zig:329
+msgid "Apply your changes?"
+msgstr ""
+
+#: src/files/window.zig:3092 src/files/window.zig:3240
+msgid "Archive"
+msgstr ""
+
+#: src/files/window.zig:2063
+msgid "Archive (a copy): changes are not saved. Extract to keep files."
+msgstr ""
+
+#: src/settings/hwpages.zig:335
+msgid "Arrangement"
+msgstr ""
+
+#: src/settings/hwpages.zig:1890
+msgid "At the critical level"
+msgstr ""
+
+#: src/common/elevate.zig:515 src/polkit-ui/main.zig:418
+msgid "Authenticate"
+msgstr ""
+
+#: src/polkit-ui/main.zig:386
+msgid "Authenticate as:"
+msgstr ""
+
+#: src/polkit-ui/main.zig:187
+msgid "Authentication could not be started. Is polkit installed?"
+msgstr ""
+
+#: src/common/elevate.zig:493 src/polkit-ui/main.zig:335 src/polkit-ui/main.zig:355
+msgid "Authentication required"
+msgstr ""
+
+#: src/settings/window.zig:1913
+msgid "Automatically hide"
+msgstr ""
+
+#: src/files/window.zig:3809
+msgid "A–Z"
+msgstr ""
+
+#: src/hex/main.zig:2389 src/panel/startmenu.zig:339 src/settings/window.zig:185
+msgid "Back"
+msgstr ""
+
+#: src/settings/window.zig:2241
+msgid "Background opacity (%)"
+msgstr ""
+
+#: src/settings/window.zig:2244
+msgid "Behaviour"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:142
+msgid "Behind what the page shows (a scanned page hides it)"
+msgstr ""
+
+#: src/hex/main.zig:914
+msgid "Big-endian number"
+msgstr ""
+
+#: src/pdf/organise.zig:547
+msgid "Blank Page"
+msgstr ""
+
+#: src/panel/quick.zig:554 src/settings/hwpages.zig:1080 src/settings/hwpages.zig:1099
+msgid "Bluetooth"
+msgstr ""
+
+#: src/settings/hwpages.zig:1082
+msgid "Bluetooth settings need BlueZ. Install the package bluez (provides bluetoothctl), start bluetoothd and make sure it can reach the system bus."
+msgstr ""
+
+#: src/settings/window.zig:1791
+msgid "Blur behind see-through windows"
+msgstr ""
+
+#: src/hex/main.zig:3064
+msgid "Bookmark"
+msgstr ""
+
+#: src/pdf/main.zig:278
+msgid "Bookmark the page you are looking at"
+msgstr ""
+
+#: src/pdf/main.zig:2270
+msgid "Bookmark this place"
+msgstr ""
+
+#: src/files/window.zig:1600 src/hex/main.zig:3157 src/pdf/main.zig:305
+msgid "Bookmarks"
+msgstr ""
+
+#: src/settings/hwpages.zig:1426
+msgid "Both"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:130
+msgid "Bottom"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:130
+msgid "Bottom left"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:130
+msgid "Bottom right"
+msgstr ""
+
+#: src/panel/quick.zig:784
+msgid "Brightness needs brightnessctl, or permission to write the backlight."
+msgstr ""
+
+#: src/settings/window.zig:770 src/settings/window.zig:781
+msgid "Browse…"
+msgstr ""
+
+#: src/calendar/main.zig:394
+msgid "Built-in"
+msgstr ""
+
+#: src/settings/hwpages.zig:752
+msgid "By default the network gives your computer its address (DHCP). To use a fixed one, choose the interface, write the address with its prefix length and apply. This is saved in /etc/dhcpcd.conf and needs your password. For Wi-Fi, connect to the network first."
+msgstr ""
+
+#: src/hex/main.zig:2797
+msgid "Bytes to repeat, in hex (for example 00 or de ad):"
+msgstr ""
+
+#: src/pdf/signatures.zig:220
+msgid "CHANGED AFTER SIGNING"
+msgstr ""
+
+#: src/calendar/main.zig:286 src/settings/hwpages.zig:1611
+msgid "Calendar"
+msgstr ""
+
+#: src/calendar/main.zig:317
+msgid "Calendar system"
+msgstr ""
+
+#: src/settings/onlinepage.zig:80
+msgid "Calendars"
+msgstr ""
+
+#: src/calendar/editor.zig:278 src/clock/main.zig:238 src/common/busybar.zig:23 src/common/elevate.zig:340 ...
+msgid "Cancel"
+msgstr ""
+
+#: src/files/progress.zig:331
+msgid "Cancelled"
+msgstr ""
+
+#: src/parted/main.zig:1579
+msgid "Cancelled."
+msgstr ""
+
+#: src/parted/main.zig:1417
+msgid "Cancelled. Nothing was applied."
+msgstr ""
+
+#: src/hex/main.zig:1279
+msgid "Cancelled. Use Structure ▸ Choose format… to try again."
+msgstr ""
+
+#: src/pdf/organise.zig:334
+msgid "Cannot add the file"
+msgstr ""
+
+#: src/pdf/main.zig:2705
+msgid "Cannot add the stamp"
+msgstr ""
+
+#: src/pdf/main.zig:1653
+msgid "Cannot change the PDF"
+msgstr ""
+
+#: src/files/props.zig:172 src/files/window.zig:3742
+msgid "Cannot change the permissions"
+msgstr ""
+
+#: src/hex/main.zig:2270
+msgid "Cannot check the target"
+msgstr ""
+
+#: src/hex/main.zig:2259
+msgid "Cannot clone onto the source"
+msgstr ""
+
+#: src/files/window.zig:3181
+msgid "Cannot compress these together"
+msgstr ""
+
+#: src/files/window.zig:1208
+msgid "Cannot connect: backend not installed"
+msgstr ""
+
+#: src/snip/main.zig:365
+msgid "Cannot create the Screenshots folder."
+msgstr ""
+
+#: src/files/window.zig:2464
+msgid "Cannot create the folder"
+msgstr ""
+
+#: src/settings/hwpages.zig:2098
+msgid "Cannot edit compositor.toml"
+msgstr ""
+
+#: src/settings/window.zig:2430
+msgid "Cannot edit the compositor settings"
+msgstr ""
+
+#: src/settings/window.zig:2461
+msgid "Cannot edit the labwc configuration"
+msgstr ""
+
+#: src/settings/hwpages.zig:939
+msgid "Cannot list the network interfaces"
+msgstr ""
+
+#: src/files/window.zig:2352 src/files/window.zig:3428
+msgid "Cannot move to Trash"
+msgstr ""
+
+#: src/hex/main.zig:1945
+msgid "Cannot open the disk"
+msgstr ""
+
+#: src/edit/editor.zig:1124 src/edit/editor.zig:1142 src/hex/main.zig:649 src/hex/main.zig:655 ...
+msgid "Cannot open the file"
+msgstr ""
+
+#: src/pdf/main.zig:1543
+msgid "Cannot open the link"
+msgstr ""
+
+#: src/files/window.zig:3051 src/files/window.zig:3103
+msgid "Cannot open this archive"
+msgstr ""
+
+#: src/files/window.zig:2157
+msgid "Cannot open this file"
+msgstr ""
+
+#: src/term/view.zig:2240
+msgid "Cannot open this link"
+msgstr ""
+
+#: src/pdf/main.zig:2670
+msgid "Cannot organise the pages"
+msgstr ""
+
+#: src/edit/editor.zig:2535 src/pdf/main.zig:2772
+msgid "Cannot print"
+msgstr ""
+
+#: src/settings/netpage.zig:188
+msgid "Cannot reach NetworkManager"
+msgstr ""
+
+#: src/hex/main.zig:2012
+msgid "Cannot read the disk"
+msgstr ""
+
+#: src/files/props.zig:18
+msgid "Cannot read the properties of this item"
+msgstr ""
+
+#: src/hex/main.zig:2329 src/hex/main.zig:2331
+msgid "Cannot read this process"
+msgstr ""
+
+#: src/pdf/main.zig:1696
+msgid "Cannot recognise the text"
+msgstr ""
+
+#: src/files/window.zig:2447
+msgid "Cannot rename"
+msgstr ""
+
+#: src/files/props.zig:180
+msgid "Cannot rename the item"
+msgstr ""
+
+#: src/files/window.zig:2353
+msgid "Cannot restore"
+msgstr ""
+
+#: src/edit/editor.zig:1513
+msgid "Cannot save in this encoding"
+msgstr ""
+
+#: src/edit/editor.zig:1473 src/edit/editor.zig:1534 src/edit/editor.zig:1574 src/edit/editor.zig:1607 ...
+msgid "Cannot save the file"
+msgstr ""
+
+#: src/term/window.zig:1604
+msgid "Cannot save the output"
+msgstr ""
+
+#: src/pdf/organise.zig:414
+msgid "Cannot save the pages"
+msgstr ""
+
+#: src/settings/window.zig:290
+msgid "Cannot save the settings"
+msgstr ""
+
+#: src/files/window.zig:3723
+msgid "Cannot set the wallpaper"
+msgstr ""
+
+#: src/files/progress.zig:121
+msgid "Cannot start the operation"
+msgstr ""
+
+#: src/files/window.zig:3646
+msgid "Cannot start the program"
+msgstr ""
+
+#: src/hex/main.zig:1336
+msgid "Cannot use this format"
+msgstr ""
+
+#: src/hex/main.zig:1331
+msgid "Cannot use this pattern"
+msgstr ""
+
+#: src/settings/window.zig:2419
+msgid "Cannot write the compositor settings"
+msgstr ""
+
+#: src/hex/main.zig:1060
+msgid "Cannot write the image"
+msgstr ""
+
+#: src/settings/window.zig:2475
+msgid "Cannot write the labwc configuration"
+msgstr ""
+
+#: src/settings/window.zig:1675
+msgid "Cannot write the session choice"
+msgstr ""
+
+#: src/hex/main.zig:2292
+msgid "Cannot write to the target"
+msgstr ""
+
+#: src/hex/main.zig:2082
+msgid "Cannot write to this disk"
+msgstr ""
+
+#: src/snip/main.zig:771
+msgid "Capture cancelled."
+msgstr ""
+
+#: src/pdf/stampdialog.zig:129
+msgid "Centre"
+msgstr ""
+
+#: src/pdf/signatures.zig:168
+msgid "Certification (the author's signature)"
+msgstr ""
+
+#: src/parted/main.zig:957 src/settings/window.zig:1101
+msgid "Change"
+msgstr ""
+
+#: src/parted/main.zig:952
+msgid "Change label"
+msgstr ""
+
+#: src/settings/window.zig:1098
+msgid "Change password"
+msgstr ""
+
+#: src/settings/window.zig:787
+msgid "Change picture every (minutes)"
+msgstr ""
+
+#: src/settings/hwpages.zig:892
+msgid "Change the network address."
+msgstr ""
+
+#: src/settings/hwpages.zig:1753
+msgid "Change the time zone."
+msgstr ""
+
+#: src/pdf/main.zig:1678
+msgid "Changes are allowed to this signed file now. Ask for the change again."
+msgstr ""
+
+#: src/settings/window.zig:967
+msgid "Changes ask for your password and need an administrator (sudo) account. The \"Administrator\" button grants or removes administrator rights for the selected account."
+msgstr ""
+
+#: src/settings/window.zig:1773
+msgid "Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/hwpages.zig:1633 src/settings/hwpages.zig:2048 src/settings/hwpages.zig:2124
+msgid "Change…"
+msgstr ""
+
+#: src/settings/hwpages.zig:1630
+msgid "Changing it asks for the administrator password."
+msgstr ""
+
+#: src/charmap/main.zig:117
+msgid "Character Map"
+msgstr ""
+
+#: src/edit/editor.zig:2313
+msgid "Character encoding"
+msgstr ""
+
+#: src/calendar/main.zig:1770
+msgid "Check calendar.toml for errors and that its folder can be written to. To go to another day without saving, choose it twice."
+msgstr ""
+
+#: src/hex/main.zig:1866
+msgid "Check the network, and that the formats folder is empty or does not exist yet."
+msgstr ""
+
+#: src/pdf/signatures.zig:244
+msgid "Checked as at"
+msgstr ""
+
+#: src/polkit-ui/main.zig:306
+msgid "Checking…"
+msgstr ""
+
+#: src/hex/main.zig:2557
+msgid "Checksums"
+msgstr ""
+
+#: src/settings/hwpages.zig:1947
+msgid "Choose Change, then press the new shortcut. Changes apply at once. A shortcut already used by another entry is refused."
+msgstr ""
+
+#: src/settings/hwpages.zig:1945
+msgid "Choose Change, then press the new shortcut. Changes are saved to compositor.toml and apply at once. A shortcut already used by another entry is refused."
+msgstr ""
+
+#: src/settings/window.zig:865
+msgid "Choose a folder"
+msgstr ""
+
+#: src/hex/main.zig:1551
+msgid "Choose a format"
+msgstr ""
+
+#: src/edit/editor.zig:1473
+msgid "Choose a place on this computer, or in a folder mounted on it."
+msgstr ""
+
+#: src/settings/window.zig:995
+msgid "Choose a profile picture"
+msgstr ""
+
+#: src/files/window.zig:3572
+msgid "Choose a program to open the selected files:"
+msgstr ""
+
+#: src/settings/window.zig:857
+msgid "Choose a wallpaper"
+msgstr ""
+
+#: src/store/main.zig:575
+msgid "Choose an app to see its details."
+msgstr ""
+
+#: src/settings/onlinepage.zig:250
+msgid "Choose calendars…"
+msgstr ""
+
+#: src/hex/main.zig:1799
+msgid "Choose folder…"
+msgstr ""
+
+#: src/settings/window.zig:911
+msgid "Choose picture…"
+msgstr ""
+
+#: src/calendar/main.zig:1481
+msgid "Choose the file to keep in sync"
+msgstr ""
+
+#: src/snip/main.zig:117
+msgid "Choose what to capture"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:170
+msgid "Choose…"
+msgstr ""
+
+#: src/charmap/main.zig:179
+msgid "Clear"
+msgstr ""
+
+#: src/term/view.zig:2276
+msgid "Clear Scrollback"
+msgstr ""
+
+#: src/parted/main.zig:292
+msgid "Clear all"
+msgstr ""
+
+#: src/files/window.zig:3247
+msgid "Clear the search first to paste or to make a folder."
+msgstr ""
+
+#: src/charmap/main.zig:174
+msgid "Click characters to collect them here"
+msgstr ""
+
+#: src/term/view.zig:958
+msgid "Clipboard changed"
+msgstr ""
+
+#: src/term/view.zig:909
+msgid "Clipboard read"
+msgstr ""
+
+#: src/term/view.zig:897
+msgid "Clipboard read refused"
+msgstr ""
+
+#: src/clock/main.zig:77
+msgid "Clock"
+msgstr ""
+
+#: src/panel/bar.zig:53
+msgid "Clock format"
+msgstr ""
+
+#: src/settings/hwpages.zig:1602
+msgid "Clock style"
+msgstr ""
+
+#: src/hex/main.zig:2183
+msgid "Clone to which disk?"
+msgstr ""
+
+#: src/edit/panels.zig:263 src/hex/main.zig:1800 src/panel/taskbar.zig:247 src/parted/main.zig:1160
+msgid "Close"
+msgstr ""
+
+#: src/term/view.zig:2278
+msgid "Close Pane"
+msgstr ""
+
+#: src/panel/taskbar.zig:248
+msgid "Close all windows"
+msgstr ""
+
+#: src/edit/editor.zig:2624 src/files/window.zig:974 src/hex/main.zig:248 src/pdf/main.zig:3287 ...
+msgid "Close tab"
+msgstr ""
+
+#: src/help/main.zig:170
+msgid "Close tab (Ctrl+W)"
+msgstr ""
+
+#: src/term/window.zig:784
+msgid "Close this pane"
+msgstr ""
+
+#: src/term/window.zig:548
+msgid "Close this pane?"
+msgstr ""
+
+#: src/term/window.zig:549
+msgid "Close this tab?"
+msgstr ""
+
+#: src/term/window.zig:550
+msgid "Close this window?"
+msgstr ""
+
+#: src/color/main.zig:43
+msgid "Colour"
+msgstr ""
+
+#: src/settings/window.zig:2239
+msgid "Colour scheme"
+msgstr ""
+
+#: src/snip/editor.zig:282
+msgid "Colour. The mouse wheel changes the thickness."
+msgstr ""
+
+#: src/settings/window.zig:2225
+msgid "Columns"
+msgstr ""
+
+#: src/settings/window.zig:1937
+msgid "Combine windows of the same app"
+msgstr ""
+
+#: src/settings/window.zig:2219
+msgid "Command"
+msgstr ""
+
+#: src/parted/main.zig:1317
+msgid "Commands that will run"
+msgstr ""
+
+#: src/hex/main.zig:3088
+msgid "Comment (optional)"
+msgstr ""
+
+#: src/settings/window.zig:2284
+msgid "Common layouts"
+msgstr ""
+
+#: src/hex/main.zig:2662
+msgid "Compare with"
+msgstr ""
+
+#: src/files/window.zig:3227
+msgid "Compressing…"
+msgstr ""
+
+#: src/files/window.zig:1328 src/settings/hwpages.zig:999 src/settings/hwpages.zig:1025 src/settings/hwpages.zig:1188 ...
+msgid "Connect"
+msgstr ""
+
+#: src/settings/netpage.zig:423
+msgid "Connect automatically"
+msgstr ""
+
+#: src/files/window.zig:1303
+msgid "Connect to Server"
+msgstr ""
+
+#: src/files/window.zig:1618
+msgid "Connect to Server…"
+msgstr ""
+
+#: src/files/window.zig:1262 src/settings/hwpages.zig:1015 src/settings/hwpages.zig:1035 src/settings/netpage.zig:247 ...
+msgid "Connecting…"
+msgstr ""
+
+#: src/pdf/signatures.zig:188
+msgid "Contact it gives"
+msgstr ""
+
+#: src/pdf/main.zig:1627
+msgid "Copied the text of this page."
+msgstr ""
+
+#: src/hex/main.zig:2752 src/pdf/main.zig:1618
+msgid "Copied."
+msgstr ""
+
+#: src/charmap/main.zig:176 src/color/main.zig:103 src/hex/main.zig:2519 src/pdf/main.zig:2255 ...
+msgid "Copy"
+msgstr ""
+
+#: src/term/view.zig:2264
+msgid "Copy Link Address"
+msgstr ""
+
+#: src/term/view.zig:2267
+msgid "Copy as HTML"
+msgstr ""
+
+#: src/hex/main.zig:3264
+msgid "Copy cancelled. What was already written stays; a half-cloned disk is not usable."
+msgstr ""
+
+#: src/calendar/main.zig:353
+msgid "Copy date"
+msgstr ""
+
+#: src/files/window.zig:3051
+msgid "Copy it to this computer first."
+msgstr ""
+
+#: src/settings/window.zig:2245
+msgid "Copy on select"
+msgstr ""
+
+#: src/calendar/main.zig:354
+msgid "Copy the selected date as text, or its Rosquin glyph (right-click a day does the same)"
+msgstr ""
+
+#: src/files/window.zig:1289 src/settings/netpage.zig:263 src/settings/netpage.zig:287
+msgid "Could not connect"
+msgstr ""
+
+#: src/settings/hwpages.zig:1054
+msgid "Could not connect (check the password)"
+msgstr ""
+
+#: src/settings/netpage.zig:252
+msgid "Could not connect to that network"
+msgstr ""
+
+#: src/settings/hwpages.zig:1022
+msgid "Could not connect to that network."
+msgstr ""
+
+#: src/snip/main.zig:553
+msgid "Could not create the virtual pointer."
+msgstr ""
+
+#: src/files/window.zig:4261
+msgid "Could not disconnect"
+msgstr ""
+
+#: src/files/ops.zig:666
+msgid "Could not finish copying or moving"
+msgstr ""
+
+#: src/store/main.zig:762
+msgid "Could not install"
+msgstr ""
+
+#: src/files/window.zig:488 src/files/window.zig:504
+msgid "Could not mount the drive"
+msgstr ""
+
+#: src/files/window.zig:2482 src/hex/main.zig:1997
+msgid "Could not open as administrator"
+msgstr ""
+
+#: src/settings/netpage.zig:368
+msgid "Could not read that connection"
+msgstr ""
+
+#: src/store/main.zig:317
+msgid "Could not read the whole list"
+msgstr ""
+
+#: src/store/main.zig:763
+msgid "Could not remove"
+msgstr ""
+
+#: src/panel/startmenu.zig:608
+msgid "Could not run as administrator"
+msgstr ""
+
+#: src/settings/hwpages.zig:669
+msgid "Could not save the display layout."
+msgstr ""
+
+#: src/snip/main.zig:374
+msgid "Could not save the screenshot."
+msgstr ""
+
+#: src/snip/main.zig:332
+msgid "Could not show the region selector."
+msgstr ""
+
+#: src/snip/main.zig:317
+msgid "Could not show the screenshot editor."
+msgstr ""
+
+#: src/files/ownership.zig:296
+msgid "Could not take ownership of the drive"
+msgstr ""
+
+#: src/greeter/main.zig:307
+msgid "Could not talk to the login service (greetd)."
+msgstr ""
+
+#: src/files/window.zig:548
+msgid "Could not unmount the drive"
+msgstr ""
+
+#: src/store/main.zig:764
+msgid "Could not update"
+msgstr ""
+
+#: src/settings/hwpages.zig:1535
+msgid "Could not write the test tone."
+msgstr ""
+
+#: src/parted/main.zig:947 src/parted/main.zig:1017 src/settings/window.zig:1092
+msgid "Create"
+msgstr ""
+
+#: src/settings/window.zig:1433
+msgid "Create group"
+msgstr ""
+
+#: src/parted/main.zig:914
+msgid "Create table"
+msgstr ""
+
+#: src/files/props.zig:82
+msgid "Created"
+msgstr ""
+
+#: src/parted/main.zig:1001
+msgid "Creates a sparse image file (it only uses disk space as data is written) with an empty partition table. You can then partition and format it here."
+msgstr ""
+
+#: src/settings/hwpages.zig:1889
+msgid "Critical battery level (%)"
+msgstr ""
+
+#: src/pdf/organise.zig:563
+msgid "Ctrl or Shift selects several pages. The result is a new file with this document's title and author: page labels, attachments, other properties, scripts, signatures and links to other files are not copied. Leaving a page out is not redaction."
+msgstr ""
+
+#: src/settings/window.zig:2240
+msgid "Cursor"
+msgstr ""
+
+#: src/settings/hwpages.zig:1619
+msgid "Custom format"
+msgstr ""
+
+#: src/settings/hwpages.zig:757
+msgid "DNS servers, for example 1.1.1.1 9.9.9.9"
+msgstr ""
+
+#: src/settings/netpage.zig:463
+msgid "DNS servers, separated by spaces (leave empty to use the network's)"
+msgstr ""
+
+#: src/settings/window.zig:738
+msgid "Dark mode"
+msgstr ""
+
+#: src/hex/main.zig:424
+msgid "Data inspector"
+msgstr ""
+
+#: src/settings/hwpages.zig:1587
+msgid "Date & time"
+msgstr ""
+
+#: src/settings/hwpages.zig:1760
+msgid "Date and time as YYYY-MM-DD HH:MM"
+msgstr ""
+
+#: src/pdf/signatures.zig:185
+msgid "Date it gives"
+msgstr ""
+
+#: src/settings/window.zig:805
+msgid "Default (Fluent)"
+msgstr ""
+
+#: src/settings/window.zig:805
+msgid "Default (dkde-ui, Microsoft Fluent UI)"
+msgstr ""
+
+#: src/settings/window.zig:2685
+msgid "Default apps"
+msgstr ""
+
+#: src/charmap/main.zig:92
+msgid "Default font"
+msgstr ""
+
+#: src/settings/window.zig:2136
+msgid "Default profile"
+msgstr ""
+
+#: src/snip/main.zig:171
+msgid "Delay (s)"
+msgstr ""
+
+#: src/calendar/main.zig:1407 src/hex/main.zig:3176 src/pdf/main.zig:1908 src/pdf/organise.zig:545
+msgid "Delete"
+msgstr ""
+
+#: src/pdf/main.zig:2267
+msgid "Delete annotation"
+msgstr ""
+
+#: src/files/window.zig:2377
+msgid "Delete permanently?"
+msgstr ""
+
+#: src/calendar/main.zig:1453
+msgid "Delete this event?"
+msgstr ""
+
+#: src/settings/window.zig:1417
+msgid "Delete this group"
+msgstr ""
+
+#: src/settings/window.zig:1797
+msgid "Desktop cube"
+msgstr ""
+
+#: src/greeter/main.zig:119
+msgid "Desktop session"
+msgstr ""
+
+#: src/files/window.zig:3802
+msgid "Details"
+msgstr ""
+
+#: src/files/window.zig:1690
+msgid "Devices"
+msgstr ""
+
+#: src/settings/hwpages.zig:1877
+msgid "Dim the screen after (minutes idle)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1878
+msgid "Dimmed brightness (%)"
+msgstr ""
+
+#: src/hex/main.zig:2914
+msgid "Disassemble"
+msgstr ""
+
+#: src/hex/main.zig:2894
+msgid "Disassemble selection"
+msgstr ""
+
+#: src/hex/main.zig:2974
+msgid "Disassembly"
+msgstr ""
+
+#: src/hex/main.zig:2973
+msgid "Disassembly failed"
+msgstr ""
+
+#: src/files/window.zig:4336 src/settings/hwpages.zig:997 src/settings/hwpages.zig:1186 src/settings/netpage.zig:230 ...
+msgid "Disconnect"
+msgstr ""
+
+#: src/files/window.zig:4251
+msgid "Disconnecting…"
+msgstr ""
+
+#: src/settings/hwpages.zig:222
+msgid "Display"
+msgstr ""
+
+#: src/settings/hwpages.zig:272
+msgid "Display settings need a session that can configure outputs: a Wayland compositor with wlr-output-management (labwc and dkde-compositor have it), or X11 with RandR."
+msgstr ""
+
+#: src/files/window.zig:3233
+msgid "Done."
+msgstr ""
+
+#: src/hex/main.zig:2195
+msgid "Double-click a disk or partition. It opens read-only; writing is a separate step."
+msgstr ""
+
+#: src/hex/main.zig:2430
+msgid "Double-click a process. Its memory opens read-only."
+msgstr ""
+
+#: src/hex/main.zig:2195
+msgid "Double-click the disk or partition to OVERWRITE with a copy of the open disk. Everything on it is lost. Mounted disks and the source itself are refused."
+msgstr ""
+
+#: src/hex/main.zig:1801
+msgid "Download"
+msgstr ""
+
+#: src/hex/main.zig:1858
+msgid "Downloading…"
+msgstr ""
+
+#: src/snip/editor.zig:145
+msgid "Drag to choose an area. Ctrl+A takes the whole screen, Esc cancels.\nAfter choosing, the ⇵ button captures a page that scrolls, joined into one tall picture."
+msgstr ""
+
+#: src/settings/window.zig:1833
+msgid "Draw on the screen (Super+Shift+P)"
+msgstr ""
+
+#: src/pdf/main.zig:1052
+msgid "Drawing: drag on the page. Escape stops."
+msgstr ""
+
+#: src/settings/window.zig:1632
+msgid "Drop a window on the left or right edge for that half, on a corner for that quarter, on the very top edge to maximize; a tinted outline shows where it will go. Drag to the top of the screen for a card of more layouts (thirds, mixed); Super+Z offers the same ones from the keyboard."
+msgstr ""
+
+#: src/calendar/main.zig:1403
+msgid "Edit"
+msgstr ""
+
+#: src/settings/netpage.zig:96
+msgid "Edit a connection to give it a fixed address, gateway or DNS servers. Forget removes it, with its saved password."
+msgstr ""
+
+#: src/calendar/editor.zig:170
+msgid "Edit event"
+msgstr ""
+
+#: src/pdf/main.zig:2266
+msgid "Edit note…"
+msgstr ""
+
+#: src/hex/main.zig:2066
+msgid "Edits are written straight to the device when you choose Write changes. A wrong edit can make a disk or its files unreadable. Nothing is written until you confirm each write."
+msgstr ""
+
+#: src/hex/main.zig:3175 src/settings/netpage.zig:304
+msgid "Edit…"
+msgstr ""
+
+#: src/settings/window.zig:1718
+msgid "Effects"
+msgstr ""
+
+#: src/settings/window.zig:1721
+msgid "Effects are part of DKDE's own compositor (Wayland) and of dkde-wm with its compositing manager dkde-xcomp (X11). They are not available under labwc, where nothing draws the windows but the program itself. Choose a DKDE window system under Windows to use them."
+msgstr ""
+
+#: src/files/window.zig:2400
+msgid "Empty the Trash?"
+msgstr ""
+
+#: src/hex/main.zig:2065
+msgid "Enable writing to this disk?"
+msgstr ""
+
+#: src/pdf/organise.zig:329
+msgid "Encrypted files cannot be added: the new file would not be protected."
+msgstr ""
+
+#: src/pdf/organise.zig:411
+msgid "Encrypted files cannot be used: the new file would not be protected."
+msgstr ""
+
+#: src/settings/window.zig:1299 src/settings/window.zig:1321
+msgid "Enter a password."
+msgstr ""
+
+#: src/hex/main.zig:2582
+msgid "Entropy and byte histogram"
+msgstr ""
+
+#: src/settings/window.zig:2221
+msgid "Environment"
+msgstr ""
+
+#: src/calendar/main.zig:490
+msgid "Events"
+msgstr ""
+
+#: src/pdf/main.zig:1710
+msgid "Every page has text already: there is nothing to recognise."
+msgstr ""
+
+#: src/files/window.zig:2401
+msgid "Everything in the Trash, with what was trashed on other drives, will be gone for good. This cannot be undone."
+msgstr ""
+
+#: src/settings/window.zig:1132
+msgid "Expected a group named sudo, wheel or admin."
+msgstr ""
+
+#: src/settings/window.zig:1761
+msgid "Expo (Super+E)"
+msgstr ""
+
+#: src/calendar/main.zig:1480
+msgid "Export the calendar"
+msgstr ""
+
+#: src/files/window.zig:3157
+msgid "Extract to"
+msgstr ""
+
+#: src/files/window.zig:3149
+msgid "Extracting…"
+msgstr ""
+
+#: src/store/main.zig:332
+msgid "Fetching app descriptions and icons from Flathub…"
+msgstr ""
+
+#: src/files/window.zig:1463
+msgid "File System"
+msgstr ""
+
+#: src/files/progress.zig:71
+msgid "File operations"
+msgstr ""
+
+#: src/files/window.zig:719
+msgid "Files"
+msgstr ""
+
+#: src/files/window.zig:556
+msgid "Files are still being copied or moved"
+msgstr ""
+
+#: src/files/window.zig:2289
+msgid "Files cannot be added to an archive"
+msgstr ""
+
+#: src/settings/window.zig:1541
+msgid "Files owned by this group keep the group's number."
+msgstr ""
+
+#: src/parted/main.zig:1158
+msgid "Filesystem support"
+msgstr ""
+
+#: src/hex/main.zig:2785
+msgid "Fill selection"
+msgstr ""
+
+#: src/edit/editor.zig:1980 src/hex/main.zig:880 src/hex/main.zig:920
+msgid "Find"
+msgstr ""
+
+#: src/settings/window.zig:210
+msgid "Find a setting"
+msgstr ""
+
+#: src/edit/panels.zig:254
+msgid "Find in files"
+msgstr ""
+
+#: src/term/view.zig:2271
+msgid "Find…"
+msgstr ""
+
+#: src/settings/window.zig:1827
+msgid "Fire (Super+Shift+F)"
+msgstr ""
+
+#: src/files/window.zig:3812
+msgid "First Modified"
+msgstr ""
+
+#: src/calendar/main.zig:314
+msgid "Fixed (13 months)"
+msgstr ""
+
+#: src/settings/hwpages.zig:747
+msgid "Fixed address (IPv4)"
+msgstr ""
+
+#: src/settings/window.zig:1827
+msgid "Flames follow the pointer; Super+Shift+F turns them on and off. Needs the GLES renderer."
+msgstr ""
+
+#: src/pdf/main.zig:2083
+msgid "Flatten"
+msgstr ""
+
+#: src/pdf/main.zig:2086
+msgid "Flatten the form?"
+msgstr ""
+
+#: src/settings/window.zig:1617
+msgid "Floating keeps windows where you put them; tiling shares the screen between them (Super+T switches)."
+msgstr ""
+
+#: src/files/window.zig:761
+msgid "Folder actions"
+msgstr ""
+
+#: src/hex/main.zig:1472
+msgid "Folder of Kaitai .ksy files"
+msgstr ""
+
+#: src/settings/window.zig:2238
+msgid "Font"
+msgstr ""
+
+#: src/charmap/main.zig:127
+msgid "Font: also shows what a font puts in the Private Use Area"
+msgstr ""
+
+#: src/charmap/main.zig:311
+msgid "Fonts (TTF, OTF)"
+msgstr ""
+
+#: src/settings/netpage.zig:309
+msgid "Forget"
+msgstr ""
+
+#: src/settings/netpage.zig:349
+msgid "Forget this connection?"
+msgstr ""
+
+#: src/parted/main.zig:998
+msgid "Format"
+msgstr ""
+
+#: src/parted/main.zig:976
+msgid "Format partition"
+msgstr ""
+
+#: src/hex/main.zig:1410
+msgid "Formats and patterns (*.ksy, *.hexpat)"
+msgstr ""
+
+#: src/calendar/main.zig:1395
+msgid "From an online calendar; change it there"
+msgstr ""
+
+#: src/settings/window.zig:1102
+msgid "Full name"
+msgstr ""
+
+#: src/snip/main.zig:158
+msgid "Full screen"
+msgstr ""
+
+#: src/settings/onlinepage.zig:197
+msgid "GNOME Online Accounts is not running, so there are no accounts to show. It is optional: everything else works without it."
+msgstr ""
+
+#: src/settings/window.zig:1622
+msgid "Gap between tiled windows"
+msgstr ""
+
+#: src/settings/netpage.zig:460
+msgid "Gateway (fixed address only)"
+msgstr ""
+
+#: src/settings/hwpages.zig:756
+msgid "Gateway, for example 192.168.1.1"
+msgstr ""
+
+#: src/parted/main.zig:1097
+msgid "Give a full file path, such as /home/you/disk.img."
+msgstr ""
+
+#: src/parted/main.zig:1122
+msgid "Give a full folder path, such as /mnt/data."
+msgstr ""
+
+#: src/common/busybar.zig:24
+msgid "Give this up"
+msgstr ""
+
+#: src/calendar/goto.zig:157 src/calendar/goto.zig:161 src/hex/main.zig:920
+msgid "Go"
+msgstr ""
+
+#: src/calendar/main.zig:395
+msgid "Go back to the fonts the program carries"
+msgstr ""
+
+#: src/edit/editor.zig:2248
+msgid "Go to a line (Ctrl+I)"
+msgstr ""
+
+#: src/calendar/goto.zig:136
+msgid "Go to date"
+msgstr ""
+
+#: src/edit/editor.zig:2243
+msgid "Go to line (line:column)"
+msgstr ""
+
+#: src/hex/main.zig:880
+msgid "Go to offset"
+msgstr ""
+
+#: src/hex/main.zig:880
+msgid "Go to sector"
+msgstr ""
+
+#: src/calendar/main.zig:308
+msgid "Go to…"
+msgstr ""
+
+#: src/settings/onlinepage.zig:483
+msgid "Google account"
+msgstr ""
+
+#: src/calendar/main.zig:314
+msgid "Gregorian"
+msgstr ""
+
+#: src/color/main.zig:80
+msgid "HSL"
+msgstr ""
+
+#: src/help/main.zig:69 src/help/main.zig:165 src/help/main.zig:210
+msgid "Help"
+msgstr ""
+
+#: src/color/main.zig:76
+msgid "Hex"
+msgstr ""
+
+#: src/hex/main.zig:100
+msgid "Hex Editor"
+msgstr ""
+
+#: src/pdf/main.zig:2256 src/pdf/main.zig:3061
+msgid "Highlight"
+msgstr ""
+
+#: src/pdf/main.zig:3061
+msgid "Highlight the selected text (Ctrl+H)"
+msgstr ""
+
+#: src/settings/window.zig:1767
+msgid "Hold Alt and press Tab to step through the windows with previews; let go of Alt to go to the one shown in front. Escape cancels."
+msgstr ""
+
+#: src/settings/window.zig:1851
+msgid "Hold Super and drag with the right button; the direction you draw runs an action (left and right change desktop, up maximizes, down shows the desktop). More in compositor.toml under [gestures]."
+msgstr ""
+
+#: src/settings/hwpages.zig:2237
+msgid "Hold the modifiers and press a key, for example Ctrl+Alt+T. Esc cancels."
+msgstr ""
+
+#: src/settings/hwpages.zig:2237
+msgid "Hold the modifiers and press a key. Press Super alone to use the Super key by itself. Esc cancels."
+msgstr ""
+
+#: src/files/window.zig:1460 src/files/window.zig:1567
+msgid "Home"
+msgstr ""
+
+#: src/help/main.zig:79
+msgid "How the list is arranged"
+msgstr ""
+
+#: src/settings/netpage.zig:431
+msgid "IPv4"
+msgstr ""
+
+#: src/settings/netpage.zig:432
+msgid "IPv6"
+msgstr ""
+
+#: src/settings/window.zig:2231
+msgid "Icon"
+msgstr ""
+
+#: src/settings/window.zig:750
+msgid "Icon theme"
+msgstr ""
+
+#: src/hex/main.zig:1472
+msgid "ImHex-Patterns folder"
+msgstr ""
+
+#: src/hex/main.zig:1095 src/hex/main.zig:1100
+msgid "Image not finished"
+msgstr ""
+
+#: src/calendar/main.zig:1479
+msgid "Import a calendar file"
+msgstr ""
+
+#: src/settings/window.zig:1749
+msgid "In milliseconds."
+msgstr ""
+
+#: src/settings/window.zig:1622
+msgid "In pixels."
+msgstr ""
+
+#: src/calendar/main.zig:384
+msgid "In the Chinese, Hebrew, Coptic and Ethiopian calendars, write the month, day and year in their own script beside the Latin names"
+msgstr ""
+
+#: src/calendar/main.zig:339
+msgid "In the month grid, show only Sundays, feasts, memorials and other special days, not every plain weekday"
+msgstr ""
+
+#: src/greeter/main.zig:391
+msgid "Incorrect user name or password."
+msgstr ""
+
+#: src/edit/editor.zig:2279
+msgid "Indentation"
+msgstr ""
+
+#: src/settings/hwpages.zig:1420
+msgid "Input device"
+msgstr ""
+
+#: src/edit/editor.zig:2315
+msgid "Insert or overwrite (the Insert key)"
+msgstr ""
+
+#: src/store/main.zig:637
+msgid "Install"
+msgstr ""
+
+#: src/hex/main.zig:2889
+msgid "Install binutils (objdump) to disassemble. For other processors, binutils-multiarch."
+msgstr ""
+
+#: src/files/window.zig:1256
+msgid "Install gvfs (and gvfs-smb, gvfs-backends) to open sftp://, ftp:// and smb:// locations."
+msgstr ""
+
+#: src/store/main.zig:710
+msgid "Installing"
+msgstr ""
+
+#: src/calendar/main.zig:888
+msgid "Inter"
+msgstr ""
+
+#: src/settings/hwpages.zig:753
+msgid "Interface"
+msgstr ""
+
+#: src/settings/window.zig:767
+msgid "Interface font"
+msgstr ""
+
+#: src/settings/window.zig:751
+msgid "Interface icons"
+msgstr ""
+
+#: src/pdf/signatures.zig:196
+msgid "It cannot be relied on: the part of the file it covers cannot be told"
+msgstr ""
+
+#: src/edit/editor.zig:1175
+msgid "It could not be read as text in that encoding."
+msgstr ""
+
+#: src/pdf/signatures.zig:210
+msgid "It does not say which certificate is its own, so another with the same key could stand in for it."
+msgstr ""
+
+#: src/edit/editor.zig:1174
+msgid "It is not a text file."
+msgstr ""
+
+#: src/edit/editor.zig:1146
+msgid "It is not an ordinary file."
+msgstr ""
+
+#: src/snip/main.zig:390
+msgid "It is on the clipboard."
+msgstr ""
+
+#: src/hex/main.zig:2331
+msgid "It may have exited."
+msgstr ""
+
+#: src/pdf/signatures.zig:180
+msgid "It says it allows"
+msgstr ""
+
+#: src/calendar/main.zig:314
+msgid "Julian"
+msgstr ""
+
+#: src/calendar/main.zig:309
+msgid "Jump to any date, past or future, by date, day code or Rosquin year"
+msgstr ""
+
+#: src/edit/doc.zig:103
+msgid "Keep Mine"
+msgstr ""
+
+#: src/settings/hwpages.zig:578
+msgid "Keep changes"
+msgstr ""
+
+#: src/settings/hwpages.zig:531
+msgid "Keep or revert the last change first."
+msgstr ""
+
+#: src/edit/doc.zig:104
+msgid "Keep the text as it is here; saving will overwrite the file"
+msgstr ""
+
+#: src/hex/main.zig:2797
+msgid "Key bytes in hex; they repeat over the selection (for example 5a or de ad be ef):"
+msgstr ""
+
+#: src/settings/window.zig:2279
+msgid "Keyboard"
+msgstr ""
+
+#: src/settings/window.zig:1656
+msgid "Keyboard focus"
+msgstr ""
+
+#: src/settings/hwpages.zig:1940
+msgid "Keyboard shortcuts"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:163
+msgid "Kind"
+msgstr ""
+
+#: src/clock/main.zig:263 src/parted/main.zig:943 src/parted/main.zig:994
+msgid "Label (optional)"
+msgstr ""
+
+#: src/settings/regionpage.zig:71
+msgid "Language & region"
+msgstr ""
+
+#: src/clock/main.zig:127
+msgid "Lap"
+msgstr ""
+
+#: src/files/window.zig:3806
+msgid "Large Icons"
+msgstr ""
+
+#: src/files/window.zig:3811
+msgid "Last Modified"
+msgstr ""
+
+#: src/calendar/main.zig:376
+msgid "Lay the Novus Ordo, 1962 or Russian Orthodox liturgical calendar over the days"
+msgstr ""
+
+#: src/settings/window.zig:2304
+msgid "Layout (press Enter to apply)"
+msgstr ""
+
+#: src/calendar/goto.zig:168
+msgid "Leap Day →"
+msgstr ""
+
+#: src/settings/hwpages.zig:1891
+msgid "Leave empty to use the detected one."
+msgstr ""
+
+#: src/pdf/stampdialog.zig:129 src/settings/hwpages.zig:1424
+msgid "Left"
+msgstr ""
+
+#: src/store/main.zig:621
+msgid "License"
+msgstr ""
+
+#: src/edit/editor.zig:2293
+msgid "Line endings"
+msgstr ""
+
+#: src/files/window.zig:3803
+msgid "List"
+msgstr ""
+
+#: src/calendar/main.zig:375
+msgid "Liturgical"
+msgstr ""
+
+#: src/hex/main.zig:1397
+msgid "Load a Kaitai format or ImHex pattern"
+msgstr ""
+
+#: src/settings/window.zig:366
+msgid "Local account"
+msgstr ""
+
+#: src/files/props.zig:76 src/files/window.zig:692
+msgid "Location"
+msgstr ""
+
+#: src/panel/startmenu.zig:411
+msgid "Lock"
+msgstr ""
+
+#: src/settings/hwpages.zig:1879
+msgid "Lock after (minutes idle)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1887
+msgid "Lock before sleeping"
+msgstr ""
+
+#: src/settings/hwpages.zig:1891
+msgid "Lock command"
+msgstr ""
+
+#: src/common/elevate.zig:207
+msgid "Locked: click to unlock administrator actions once, instead of typing the password for each."
+msgstr ""
+
+#: src/pdf/signatures.zig:182
+msgid "Locks fields"
+msgstr ""
+
+#: src/panel/startmenu.zig:423
+msgid "Log Off"
+msgstr ""
+
+#: src/settings/window.zig:1999
+msgid "Log Off command"
+msgstr ""
+
+#: src/tasks/perfview.zig:560
+msgid "Logical processors"
+msgstr ""
+
+#: src/settings/window.zig:925
+msgid "Login"
+msgstr ""
+
+#: src/pdf/main.zig:2041
+msgid "Looking at the signatures…"
+msgstr ""
+
+#: src/pdf/main.zig:1703
+msgid "Looking for scanned pages…"
+msgstr ""
+
+#: src/settings/hwpages.zig:1877
+msgid "Lowers the backlight before the lock and screen-off times; it comes back when you move. Needs brightnessctl (or light). 0 never."
+msgstr ""
+
+#: src/settings/window.zig:1815
+msgid "Magnifier lens (Super+M)"
+msgstr ""
+
+#: src/settings/window.zig:1779
+msgid "Magnifies the screen around the pointer, up to eight times; Super+0 puts it back. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/hwpages.zig:341
+msgid "Main display"
+msgstr ""
+
+#: src/settings/window.zig:1627
+msgid "Main window width when tiling"
+msgstr ""
+
+#: src/calendar/main.zig:359
+msgid "Make the calendar and the liturgical calendars shown now the ones the program opens with. Changing the view to look at something does not change the default."
+msgstr ""
+
+#: src/settings/hwpages.zig:493
+msgid "Makes text and apps larger or smaller."
+msgstr ""
+
+#: src/edit/editor.zig:119 src/edit/panels.zig:244 src/term/window.zig:220
+msgid "Match _Case"
+msgstr ""
+
+#: src/panel/taskbar.zig:434
+msgid "Maximize"
+msgstr ""
+
+#: src/term/window.zig:781
+msgid "Maximize this pane (Ctrl+Shift+E)"
+msgstr ""
+
+#: src/files/window.zig:3805
+msgid "Medium Icons"
+msgstr ""
+
+#: src/panel/taskbar.zig:433
+msgid "Minimize"
+msgstr ""
+
+#: src/files/props.zig:80
+msgid "Modified"
+msgstr ""
+
+#: src/parted/main.zig:207
+msgid "More"
+msgstr ""
+
+#: src/settings/window.zig:1845
+msgid "Motion blur"
+msgstr ""
+
+#: src/parted/main.zig:1042 src/parted/main.zig:1049
+msgid "Mount"
+msgstr ""
+
+#: src/files/window.zig:440
+msgid "Mounting…"
+msgstr ""
+
+#: src/settings/window.zig:2579
+msgid "Mouse & touchpad"
+msgstr ""
+
+#: src/settings/window.zig:1851
+msgid "Mouse gestures"
+msgstr ""
+
+#: src/pdf/organise.zig:542
+msgid "Move Down"
+msgstr ""
+
+#: src/pdf/organise.zig:541
+msgid "Move Up"
+msgstr ""
+
+#: src/panel/desktop.zig:285
+msgid "Move to Trash"
+msgstr ""
+
+#: src/settings/window.zig:2543
+msgid "Mute"
+msgstr ""
+
+#: src/files/props.zig:44 src/hex/main.zig:3081 src/settings/window.zig:924
+msgid "Name"
+msgstr ""
+
+#: src/settings/hwpages.zig:1378
+msgid "Name (letters, digits and underscores)"
+msgstr ""
+
+#: src/pdf/organise.zig:364
+msgid "Name for the parts (a number is added)"
+msgstr ""
+
+#: src/pdf/signatures.zig:184
+msgid "Name it gives"
+msgstr ""
+
+#: src/settings/onlinepage.zig:108
+msgid "Name, for example Work"
+msgstr ""
+
+#: src/calendar/main.zig:337
+msgid "Named days only"
+msgstr ""
+
+#: src/calendar/main.zig:387
+msgid "Native font"
+msgstr ""
+
+#: src/settings/window.zig:2603
+msgid "Natural scrolling"
+msgstr ""
+
+#: src/files/window.zig:1617 src/settings/hwpages.zig:706 src/settings/netpage.zig:64
+msgid "Network"
+msgstr ""
+
+#: src/settings/hwpages.zig:708
+msgid "Network settings need wpa_supplicant (provides wpa_cli) and iproute2 (provides ip). Start the wpa_supplicant and dhcpcd services."
+msgstr ""
+
+#: src/settings/netpage.zig:560
+msgid "NetworkManager did not accept those settings"
+msgstr ""
+
+#: src/settings/netpage.zig:183
+msgid "NetworkManager refused that"
+msgstr ""
+
+#: src/settings/hwpages.zig:1878
+msgid "Never brightens a screen that is already dimmer than this."
+msgstr ""
+
+#: src/files/window.zig:2454
+msgid "New Folder"
+msgstr ""
+
+#: src/parted/main.zig:1001
+msgid "New disk image"
+msgstr ""
+
+#: src/calendar/editor.zig:170 src/calendar/main.zig:342
+msgid "New event"
+msgstr ""
+
+#: src/settings/window.zig:1431
+msgid "New group name"
+msgstr ""
+
+#: src/pdf/main.zig:2332 src/pdf/main.zig:2863
+msgid "New note"
+msgstr ""
+
+#: src/parted/main.zig:919
+msgid "New partition"
+msgstr ""
+
+#: src/parted/main.zig:910
+msgid "New partition table"
+msgstr ""
+
+#: src/settings/window.zig:2150
+msgid "New profile name"
+msgstr ""
+
+#: src/settings/hwpages.zig:2220
+msgid "New shortcut"
+msgstr ""
+
+#: src/parted/main.zig:1034
+msgid "New size (MiB)"
+msgstr ""
+
+#: src/pdf/main.zig:3282 src/term/window.zig:246
+msgid "New tab"
+msgstr ""
+
+#: src/help/main.zig:105
+msgid "New tab (Ctrl+T)"
+msgstr ""
+
+#: src/term/window.zig:288
+msgid "Newer match"
+msgstr ""
+
+#: src/charmap/main.zig:110
+msgid "Next"
+msgstr ""
+
+#: src/edit/editor.zig:1985
+msgid "Next match (F3)"
+msgstr ""
+
+#: src/settings/window.zig:927 src/tasks/perfview.zig:810 src/tasks/perfview.zig:921
+msgid "No"
+msgstr ""
+
+#: src/settings/hwpages.zig:1153
+msgid "No Bluetooth adapter found, or bluetoothd is not running"
+msgstr ""
+
+#: src/settings/regionpage.zig:138
+msgid "No UTF-8 locales are installed. Generate some first (on Debian and Ubuntu: dpkg-reconfigure locales; elsewhere edit /etc/locale.gen and run locale-gen), then open this page again."
+msgstr ""
+
+#: src/settings/hwpages.zig:990 src/settings/netpage.zig:222
+msgid "No Wi-Fi networks found."
+msgstr ""
+
+#: src/greeter/main.zig:312
+msgid "No accounts to sign in to."
+msgstr ""
+
+#: src/settings/onlinepage.zig:203
+msgid "No accounts yet."
+msgstr ""
+
+#: src/settings/window.zig:1132
+msgid "No administrator group found"
+msgstr ""
+
+#: src/pdf/main.zig:2468
+msgid "No bookmarks yet.\nPress Ctrl+D to bookmark a page."
+msgstr ""
+
+#: src/settings/hwpages.zig:1179
+msgid "No devices yet. Put a device in pairing mode and choose Scan for devices."
+msgstr ""
+
+#: src/hex/main.zig:2224
+msgid "No disks were found. You can also start dkde-hex with --device /dev/sdX."
+msgstr ""
+
+#: src/hex/main.zig:1311 src/hex/structure.zig:714
+msgid "No format applied. Use Structure ▸ Choose format… or Load definition…"
+msgstr ""
+
+#: src/snip/main.zig:552
+msgid "No input seat found."
+msgstr ""
+
+#: src/pdf/main.zig:2734
+msgid "No installed font that can be embedded in a PDF has all of these characters."
+msgstr ""
+
+#: src/pdf/main.zig:1649
+msgid "No installed font that can be embedded in a PDF has all of these characters. Installing a TrueType (.ttf) font that has them will help; .otf fonts with CFF outlines and .ttc collections cannot be used."
+msgstr ""
+
+#: src/charmap/main.zig:550
+msgid "No matches"
+msgstr ""
+
+#: src/parted/main.zig:988
+msgid "No mkfs tools are installed. Press Filesystems to see what to install."
+msgstr ""
+
+#: src/settings/onlinepage.zig:456
+msgid "No online calendars."
+msgstr ""
+
+#: src/store/main.zig:315
+msgid "No package manager found. Software needs apk (or another source added to it)."
+msgstr ""
+
+#: src/settings/hwpages.zig:1541
+msgid "No player found. Install pipewire-bin (pw-play) or pulseaudio-utils (paplay)."
+msgstr ""
+
+#: src/settings/hwpages.zig:1319
+msgid "No printers are set up, or the CUPS service (cupsd) is not running."
+msgstr ""
+
+#: src/edit/editor.zig:2100 src/term/window.zig:1634
+msgid "No results"
+msgstr ""
+
+#: src/settings/netpage.zig:298
+msgid "No saved connections."
+msgstr ""
+
+#: src/settings/window.zig:533
+msgid "No setting matches that."
+msgstr ""
+
+#: src/pdf/signatures.zig:151
+msgid "No signatures were found."
+msgstr ""
+
+#: src/pdf/main.zig:1718
+msgid "No temporary folder could be made."
+msgstr ""
+
+#: src/settings/window.zig:2524
+msgid "No working sound control found. Install the package wireplumber (provides wpctl, for PipeWire) or pulseaudio-utils (provides pactl, for PulseAudio and WSL) and make sure a sound server is running."
+msgstr ""
+
+#: src/files/window.zig:1366
+msgid "Not a server address"
+msgstr ""
+
+#: src/tasks/perfview.zig:809
+msgid "Not available"
+msgstr ""
+
+#: src/hex/main.zig:2865
+msgid "Not enough bytes here."
+msgstr ""
+
+#: src/hex/main.zig:1025 src/hex/main.zig:1146
+msgid "Not found."
+msgstr ""
+
+#: src/pdf/main.zig:1860
+msgid "Note"
+msgstr ""
+
+#: src/calendar/main.zig:487
+msgid "Notes"
+msgstr ""
+
+#: src/snip/main.zig:709
+msgid "Nothing could be captured from that region."
+msgstr ""
+
+#: src/pdf/main.zig:2102
+msgid "Nothing could be flattened."
+msgstr ""
+
+#: src/pdf/signatures.zig:218
+msgid "Nothing follows the signed bytes."
+msgstr ""
+
+#: src/edit/panels.zig:448
+msgid "Nothing found."
+msgstr ""
+
+#: src/hex/main.zig:2102
+msgid "Nothing has changed."
+msgstr ""
+
+#: src/calendar/main.zig:1320
+msgid "Nothing planned."
+msgstr ""
+
+#: src/files/window.zig:2349
+msgid "Nothing to restore"
+msgstr ""
+
+#: src/pdf/main.zig:2838
+msgid "Nothing to undo."
+msgstr ""
+
+#: src/parted/main.zig:1388
+msgid "Nothing was applied"
+msgstr ""
+
+#: src/calendar/main.zig:323
+msgid "Novus Ordo"
+msgstr ""
+
+#: src/pdf/main.zig:1746
+msgid "OCRmyPDF could not be started."
+msgstr ""
+
+#: src/pdf/main.zig:1774
+msgid "OCRmyPDF left no result."
+msgstr ""
+
+#: src/files/props.zig:127 src/files/window.zig:2614 src/pdf/main.zig:1902 src/pdf/main.zig:2402
+msgid "OK"
+msgstr ""
+
+#: src/hex/main.zig:893
+msgid "Offset (decimal, or hex with 0x)"
+msgstr ""
+
+#: src/term/window.zig:286
+msgid "Older match (Shift+Enter)"
+msgstr ""
+
+#: src/settings/window.zig:2582
+msgid "On X11 the pointer and touchpad are set with xinput or the X server's configuration, not here."
+msgstr ""
+
+#: src/settings/window.zig:1731
+msgid "On X11 these effects are drawn by dkde-xcomp, DKDE's compositing manager (the session starts it). Scale, Expo, the Alt+Tab previews, wobbly windows, fire, drawing on the screen and the shelf are only in the Wayland compositor, so they are not listed."
+msgstr ""
+
+#: src/settings/hwpages.zig:1883
+msgid "On battery: dim after (minutes)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1884
+msgid "On battery: lock after (minutes)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1885
+msgid "On battery: screen off after (minutes)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1886
+msgid "On battery: sleep after (minutes)"
+msgstr ""
+
+#: src/files/ops.zig:664
+msgid "One item could not be copied or moved"
+msgstr ""
+
+#: src/settings/onlinepage.zig:53
+msgid "Online accounts"
+msgstr ""
+
+#: src/calendar/main.zig:419
+msgid "Online calendars…"
+msgstr ""
+
+#: src/edit/editor.zig:1124
+msgid "Only files on this computer or on a mounted share can be opened."
+msgstr ""
+
+#: src/files/window.zig:3724
+msgid "Only pictures on this computer can be the wallpaper."
+msgstr ""
+
+#: src/pdf/main.zig:1523
+msgid "Only web and email links are opened."
+msgstr ""
+
+#: src/files/window.zig:2349
+msgid "Only what lies directly in the Trash can be restored. Open the Trash and choose the item there."
+msgstr ""
+
+#: src/settings/window.zig:1839
+msgid "Opacify"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:179
+msgid "Opacity (%)"
+msgstr ""
+
+#: src/settings/window.zig:1868
+msgid "Opacity of windows without focus"
+msgstr ""
+
+#: src/files/window.zig:3589 src/files/window.zig:4331 src/panel/desktop.zig:284 src/panel/taskbar.zig:244 ...
+msgid "Open"
+msgstr ""
+
+#: src/panel/wallpaper.zig:59
+msgid "Open Files"
+msgstr ""
+
+#: src/term/view.zig:2263
+msgid "Open Link"
+msgstr ""
+
+#: src/panel/wallpaper.zig:58
+msgid "Open Terminal"
+msgstr ""
+
+#: src/files/window.zig:3559
+msgid "Open With"
+msgstr ""
+
+#: src/pdf/main.zig:331
+msgid "Open a PDF with File › Open (Ctrl+O), or drop one on this window."
+msgstr ""
+
+#: src/hex/main.zig:2183
+msgid "Open a disk"
+msgstr ""
+
+#: src/parted/main.zig:1526
+msgid "Open a disk image"
+msgstr ""
+
+#: src/hex/main.zig:1039
+msgid "Open a disk, partition or process first."
+msgstr ""
+
+#: src/term/window.zig:250
+msgid "Open a tab with a profile or in a container"
+msgstr ""
+
+#: src/settings/window.zig:2227
+msgid "Open as"
+msgstr ""
+
+#: src/panel/startmenu.zig:565
+msgid "Open file location"
+msgstr ""
+
+#: src/files/window.zig:4332
+msgid "Open in new tab"
+msgstr ""
+
+#: src/files/window.zig:4333
+msgid "Open in new window"
+msgstr ""
+
+#: src/files/window.zig:4334
+msgid "Open in terminal"
+msgstr ""
+
+#: src/hex/main.zig:2376
+msgid "Open process memory"
+msgstr ""
+
+#: src/hex/main.zig:2169
+msgid "Open the disk to copy from first."
+msgstr ""
+
+#: src/pdf/main.zig:1531 src/term/view.zig:2221
+msgid "Open this link?"
+msgstr ""
+
+#: src/files/window.zig:3082
+msgid "Opening the archive…"
+msgstr ""
+
+#: src/parted/main.zig:1479 src/parted/main.zig:1481
+msgid "Operation log"
+msgstr ""
+
+#: src/settings/onlinepage.zig:86
+msgid "Optional. Calendars you choose above, or add by link below, show in the calendar and in reminders. Nothing is contacted until you choose or add one, and nothing is ever sent to the server: the events are only read. Sync all updates every calendar here."
+msgstr ""
+
+#: src/settings/onlinepage.zig:149
+msgid "Optional. If you use GNOME Online Accounts, the accounts you set up there (Google, Microsoft, Nextcloud, Fastmail, mail servers and more) are listed here, and dkde apps can use them. Sign in and out in its own window; dkde never asks for a password and never changes an account."
+msgstr ""
+
+#: src/calendar/main.zig:436
+msgid "Options"
+msgstr ""
+
+#: src/pdf/organise.zig:525
+msgid "Organise Pages"
+msgstr ""
+
+#: src/snip/main.zig:281 src/snip/main.zig:288 src/snip/main.zig:725
+msgid "Out of memory"
+msgstr ""
+
+#: src/pdf/main.zig:567
+msgid "Out of memory."
+msgstr ""
+
+#: src/store/main.zig:164
+msgid "Output"
+msgstr ""
+
+#: src/settings/hwpages.zig:1419
+msgid "Output device"
+msgstr ""
+
+#: src/hex/main.zig:2278
+msgid "Overwrite this disk?"
+msgstr ""
+
+#: src/files/props.zig:89
+msgid "Owner"
+msgstr ""
+
+#: src/pdf/main.zig:2958 src/pdf/main.zig:3431
+msgid "PDF Viewer"
+msgstr ""
+
+#: src/settings/window.zig:2242
+msgid "Padding (pixels)"
+msgstr ""
+
+#: src/pdf/main.zig:3054
+msgid "Page"
+msgstr ""
+
+#: src/pdf/main.zig:304 src/pdf/stampdialog.zig:181
+msgid "Pages"
+msgstr ""
+
+#: src/pdf/organise.zig:126
+msgid "Pages of one file are placed in more than one piece (another file's pages or a blank page come between them): links between those pieces are lost, a form field shared by them becomes two, and what they share is stored twice. Keep the pages of each file together to avoid this. "
+msgstr ""
+
+#: src/pdf/organise.zig:577
+msgid "Pages per part:"
+msgstr ""
+
+#: src/settings/hwpages.zig:1190
+msgid "Pair"
+msgstr ""
+
+#: src/settings/hwpages.zig:1247
+msgid "Pairing failed. The device may need a PIN, which this page does not support yet"
+msgstr ""
+
+#: src/settings/hwpages.zig:1240
+msgid "Pairing…"
+msgstr ""
+
+#: src/hex/main.zig:2140
+msgid "Part of the changes may have been written."
+msgstr ""
+
+#: src/parted/main.zig:962
+msgid "Partition flag"
+msgstr ""
+
+#: src/parted/main.zig:181
+msgid "Partitions"
+msgstr ""
+
+#: src/settings/hwpages.zig:1025 src/settings/netpage.zig:267
+msgid "Password"
+msgstr ""
+
+#: src/pdf/main.zig:650
+msgid "Password required"
+msgstr ""
+
+#: src/polkit-ui/main.zig:400
+msgid "Password:"
+msgstr ""
+
+#: src/term/view.zig:2268
+msgid "Paste"
+msgstr ""
+
+#: src/settings/onlinepage.zig:102
+msgid "Paste the private iCal (.ics) link of the calendar. Google Calendar calls it \"Secret address in iCal format\" (calendar settings), Nextcloud and Fastmail \"subscription link\", Outlook \"Publish calendar\". Anyone with the link can read that calendar, so do not share it; it is kept in your dkde.toml."
+msgstr ""
+
+#: src/term/view.zig:1973
+msgid "Paste too large"
+msgstr ""
+
+#: src/parted/main.zig:284
+msgid "Pending operations (nothing changes until you Apply)"
+msgstr ""
+
+#: src/settings/window.zig:1627
+msgid "Percent of the screen the first tiled window takes."
+msgstr ""
+
+#: src/settings/window.zig:1868
+msgid "Percent; 100 turns dimming off. Super+Ctrl+Up and Down change the opacity of one window."
+msgstr ""
+
+#: src/files/props.zig:114
+msgid "Permissions"
+msgstr ""
+
+#: src/panel/wallpaper.zig:57
+msgid "Personalize"
+msgstr ""
+
+#: src/files/window.zig:1653 src/files/window.zig:1678
+msgid "Phones and cameras"
+msgstr ""
+
+#: src/snip/main.zig:165
+msgid "Pick a region; the page is scrolled and stitched into one tall picture"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:126
+msgid "Picture"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:173
+msgid "Picture file"
+msgstr ""
+
+#: src/settings/window.zig:1986
+msgid "Pin"
+msgstr ""
+
+#: src/panel/startmenu.zig:563
+msgid "Pin to Start menu"
+msgstr ""
+
+#: src/panel/startmenu.zig:564 src/panel/taskbar.zig:249 src/panel/taskbar.zig:442
+msgid "Pin to taskbar"
+msgstr ""
+
+#: src/settings/window.zig:1963
+msgid "Pinned apps"
+msgstr ""
+
+#: src/calendar/editor.zig:183 src/pdf/stampdialog.zig:174
+msgid "Place"
+msgstr ""
+
+#: src/pdf/signatures.zig:187
+msgid "Place it gives"
+msgstr ""
+
+#: src/edit/editor.zig:2346
+msgid "Plain Text"
+msgstr ""
+
+#: src/settings/hwpages.zig:1430
+msgid "Plays a short tone on the selected output."
+msgstr ""
+
+#: src/settings/window.zig:2598
+msgid "Pointer speed"
+msgstr ""
+
+#: src/settings/window.zig:1912
+msgid "Position on screen"
+msgstr ""
+
+#: src/settings/hwpages.zig:1869
+msgid "Power & lock"
+msgstr ""
+
+#: src/charmap/main.zig:109
+msgid "Previous"
+msgstr ""
+
+#: src/edit/editor.zig:1983
+msgid "Previous match (Shift+F3)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1339
+msgid "Print test page"
+msgstr ""
+
+#: src/settings/hwpages.zig:1275
+msgid "Printer settings need CUPS. Install the package cups (and cups-client) and start cupsd."
+msgstr ""
+
+#: src/settings/hwpages.zig:1273
+msgid "Printers"
+msgstr ""
+
+#: src/charmap/main.zig:530
+msgid "Private use character"
+msgstr ""
+
+#: src/charmap/main.zig:569
+msgid "Private use character (the font gives it no name)"
+msgstr ""
+
+#: src/hex/main.zig:2170
+msgid "Process memory can be saved as an image, not cloned onto a disk."
+msgstr ""
+
+#: src/hex/main.zig:2052
+msgid "Process memory is read-only."
+msgstr ""
+
+#: src/hex/main.zig:2906
+msgid "Processor"
+msgstr ""
+
+#: src/settings/window.zig:2139
+msgid "Profiles"
+msgstr ""
+
+#: src/files/props.zig:24
+msgid "Properties"
+msgstr ""
+
+#: src/settings/hwpages.zig:1826
+msgid "Quick settings icons and the flyout next to the clock"
+msgstr ""
+
+#: src/pdf/signatures.zig:255
+msgid "REVOKED on"
+msgstr ""
+
+#: src/color/main.zig:79
+msgid "RGB"
+msgstr ""
+
+#: src/term/view.zig:2274
+msgid "Read-Only"
+msgstr ""
+
+#: src/term/view.zig:1546
+msgid "Read-only"
+msgstr ""
+
+#: src/hex/main.zig:1937
+msgid "Reading a disk needs administrator rights. dkde-hex can open it in a second window running as administrator; it asks for your password."
+msgstr ""
+
+#: src/hex/main.zig:2012
+msgid "Reading failed at that position."
+msgstr ""
+
+#: src/parted/main.zig:403
+msgid "Reading the disks…"
+msgstr ""
+
+#: src/store/main.zig:261 src/store/main.zig:552
+msgid "Reading the package lists…"
+msgstr ""
+
+#: src/hex/main.zig:1100
+msgid "Reading the source failed: it may have been removed. What was written is not a complete copy."
+msgstr ""
+
+#: src/hex/structure.zig:683
+msgid "Reading the structure…"
+msgstr ""
+
+#: src/pdf/signatures.zig:186
+msgid "Reason it gives"
+msgstr ""
+
+#: src/charmap/main.zig:165
+msgid "Recent"
+msgstr ""
+
+#: src/pdf/main.zig:324
+msgid "Recent Documents"
+msgstr ""
+
+#: src/settings/window.zig:1993
+msgid "Recent apps shown"
+msgstr ""
+
+#: src/settings/hwpages.zig:734 src/settings/netpage.zig:90
+msgid "Refresh networks"
+msgstr ""
+
+#: src/snip/main.zig:160
+msgid "Region"
+msgstr ""
+
+#: src/edit/editor.zig:121 src/edit/panels.zig:246 src/term/window.zig:222
+msgid "Regular E_xpression"
+msgstr ""
+
+#: src/edit/doc.zig:87
+msgid "Reload"
+msgstr ""
+
+#: src/pdf/main.zig:545
+msgid "Reload and discard the changes?"
+msgstr ""
+
+#: src/edit/editor.zig:1242
+msgid "Reload and lose your changes?"
+msgstr ""
+
+#: src/calendar/editor.zig:272
+msgid "Reminders are sent by the panel, so it has to be running."
+msgstr ""
+
+#: src/files/window.zig:1255
+msgid "Remote locations need gvfs"
+msgstr ""
+
+#: src/pdf/main.zig:279 src/settings/hwpages.zig:1191 src/settings/hwpages.zig:1340 src/settings/onlinepage.zig:520 ...
+msgid "Remove"
+msgstr ""
+
+#: src/files/window.zig:4335
+msgid "Remove from bookmarks"
+msgstr ""
+
+#: src/settings/window.zig:2248
+msgid "Remove profile"
+msgstr ""
+
+#: src/pdf/main.zig:280
+msgid "Remove the selected bookmark"
+msgstr ""
+
+#: src/settings/onlinepage.zig:571
+msgid "Remove this calendar?"
+msgstr ""
+
+#: src/settings/hwpages.zig:1368
+msgid "Remove this printer."
+msgstr ""
+
+#: src/store/main.zig:711
+msgid "Removing"
+msgstr ""
+
+#: src/files/window.zig:2430
+msgid "Rename"
+msgstr ""
+
+#: src/edit/editor.zig:1998
+msgid "Replace"
+msgstr ""
+
+#: src/edit/editor.zig:1999
+msgid "Replace All"
+msgstr ""
+
+#: src/files/ops.zig:728
+msgid "Replace it, keep both files, or skip this one?"
+msgstr ""
+
+#: src/edit/editor.zig:1996
+msgid "Replace with"
+msgstr ""
+
+#: src/clock/main.zig:129 src/settings/hwpages.zig:2049 src/settings/hwpages.zig:2125 src/term/view.zig:2277
+msgid "Reset"
+msgstr ""
+
+#: src/pdf/main.zig:2262
+msgid "Reset this field"
+msgstr ""
+
+#: src/parted/main.zig:1037
+msgid "Resize"
+msgstr ""
+
+#: src/parted/main.zig:1029
+msgid "Resize partition"
+msgstr ""
+
+#: src/settings/hwpages.zig:482
+msgid "Resolution and refresh rate"
+msgstr ""
+
+#: src/panel/startmenu.zig:422
+msgid "Restart"
+msgstr ""
+
+#: src/settings/window.zig:1998
+msgid "Restart command"
+msgstr ""
+
+#: src/panel/taskbar.zig:433
+msgid "Restore"
+msgstr ""
+
+#: src/settings/hwpages.zig:581 src/settings/window.zig:233
+msgid "Revert"
+msgstr ""
+
+#: src/settings/hwpages.zig:632
+msgid "Reverted to the previous display settings."
+msgstr ""
+
+#: src/pdf/signatures.zig:256
+msgid "Revoked on"
+msgstr ""
+
+#: src/pdf/signatures.zig:257
+msgid "Revoked: NOT CHECKED, for want of data. That does not mean it was not revoked."
+msgstr ""
+
+#: src/pdf/signatures.zig:215
+msgid "Revoked: not checked. Nothing is fetched from the network."
+msgstr ""
+
+#: src/pdf/signatures.zig:254
+msgid "Revoked: not, by data from"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:129 src/settings/hwpages.zig:1425
+msgid "Right"
+msgstr ""
+
+#: src/settings/window.zig:1821
+msgid "Ripples spread from the pointer as you move it. Needs the GLES renderer."
+msgstr ""
+
+#: src/pdf/organise.zig:543
+msgid "Rotate Left"
+msgstr ""
+
+#: src/pdf/organise.zig:544
+msgid "Rotate Right"
+msgstr ""
+
+#: src/settings/window.zig:2226
+msgid "Rows"
+msgstr ""
+
+#: src/settings/window.zig:1643
+msgid "Rules for single programs can be written in compositor.toml ([[rules]])."
+msgstr ""
+
+#: src/panel/startmenu.zig:566
+msgid "Run as administrator"
+msgstr ""
+
+#: src/panel/desktop.zig:375
+msgid "Run this launcher?"
+msgstr ""
+
+#: src/calendar/main.zig:332
+msgid "Russian Orthodox"
+msgstr ""
+
+#: src/settings/window.zig:808
+msgid "Same as the icon theme"
+msgstr ""
+
+#: src/calendar/editor.zig:279 src/hex/main.zig:3097 src/settings/netpage.zig:472 src/settings/window.zig:1104
+msgid "Save"
+msgstr ""
+
+#: src/pdf/organise.zig:581
+msgid "Save All…"
+msgstr ""
+
+#: src/term/view.zig:2275
+msgid "Save Output As…"
+msgstr ""
+
+#: src/pdf/organise.zig:580
+msgid "Save Selected…"
+msgstr ""
+
+#: src/pdf/organise.zig:364
+msgid "Save as a new PDF"
+msgstr ""
+
+#: src/calendar/main.zig:358
+msgid "Save as default"
+msgstr ""
+
+#: src/hex/main.zig:806
+msgid "Save changes?"
+msgstr ""
+
+#: src/hex/main.zig:1043
+msgid "Save image as"
+msgstr ""
+
+#: src/pdf/main.zig:3320
+msgid "Save the changes to this PDF?"
+msgstr ""
+
+#: src/pdf/main.zig:3485
+msgid "Save the changes to your PDFs?"
+msgstr ""
+
+#: src/edit/editor.zig:1624
+msgid "Save your changes?"
+msgstr ""
+
+#: src/hex/main.zig:781
+msgid "Saved a copy of the part shown. The disk itself is unchanged."
+msgstr ""
+
+#: src/settings/netpage.zig:95
+msgid "Saved connections"
+msgstr ""
+
+#: src/settings/hwpages.zig:898
+msgid "Saved in /etc/dhcpcd.conf. If the address does not change, restart the dhcpcd service."
+msgstr ""
+
+#: src/edit/editor.zig:1550 src/pdf/main.zig:640 src/settings/netpage.zig:568
+msgid "Saved."
+msgstr ""
+
+#: src/settings/regionpage.zig:199
+msgid "Saved. It applies the next time you sign in."
+msgstr ""
+
+#: src/settings/netpage.zig:565
+msgid "Saved. Reconnecting…"
+msgstr ""
+
+#: src/settings/hwpages.zig:671
+msgid "Saved. The layout is restored at login (the session's autostart runs display.sh)."
+msgstr ""
+
+#: src/edit/editor.zig:1359 src/edit/editor.zig:1425
+msgid "Saving replaces those changes with your text."
+msgstr ""
+
+#: src/settings/netpage.zig:545
+msgid "Saving…"
+msgstr ""
+
+#: src/settings/hwpages.zig:493
+msgid "Scale"
+msgstr ""
+
+#: src/settings/window.zig:1755
+msgid "Scale (Super+W)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1100
+msgid "Scan for devices"
+msgstr ""
+
+#: src/settings/hwpages.zig:1209
+msgid "Scanning for 10 seconds…"
+msgstr ""
+
+#: src/settings/window.zig:1773
+msgid "Screen colour filter"
+msgstr ""
+
+#: src/settings/window.zig:1779
+msgid "Screen magnifier (Super+= and Super+-)"
+msgstr ""
+
+#: src/snip/editor.zig:151 src/snip/main.zig:134
+msgid "Screenshot"
+msgstr ""
+
+#: src/snip/main.zig:390
+msgid "Screenshot copied"
+msgstr ""
+
+#: src/snip/main.zig:423 src/snip/main.zig:434
+msgid "Screenshot not saved"
+msgstr ""
+
+#: src/snip/main.zig:438
+msgid "Screenshot saved"
+msgstr ""
+
+#: src/settings/window.zig:2137
+msgid "Scrollback (lines)"
+msgstr ""
+
+#: src/snip/main.zig:164
+msgid "Scrolling"
+msgstr ""
+
+#: src/pdf/main.zig:3071
+msgid "Search"
+msgstr ""
+
+#: src/charmap/main.zig:123
+msgid "Search by name, character or code (U+00E9)"
+msgstr ""
+
+#: src/hex/main.zig:893
+msgid "Search for"
+msgstr ""
+
+#: src/hex/main.zig:1564
+msgid "Search formats"
+msgstr ""
+
+#: src/help/main.zig:74
+msgid "Search help"
+msgstr ""
+
+#: src/files/window.zig:4142
+msgid "Search here and below"
+msgstr ""
+
+#: src/panel/startmenu.zig:268
+msgid "Search programs and settings"
+msgstr ""
+
+#: src/settings/window.zig:524
+msgid "Search results"
+msgstr ""
+
+#: src/files/window.zig:783
+msgid "Search the folders below this one too (Ctrl+Shift+F)"
+msgstr ""
+
+#: src/files/window.zig:777 src/files/window.zig:4142
+msgid "Search this folder"
+msgstr ""
+
+#: src/edit/panels.zig:414
+msgid "Searching…"
+msgstr ""
+
+#: src/hex/main.zig:893
+msgid "Sector number (LBA, decimal or hex with 0x)"
+msgstr ""
+
+#: src/term/view.zig:2269
+msgid "Select All"
+msgstr ""
+
+#: src/pdf/main.zig:2552
+msgid "Select a bookmark to remove."
+msgstr ""
+
+#: src/snip/main.zig:745
+msgid "Select a region"
+msgstr ""
+
+#: src/settings/window.zig:1095
+msgid "Select an account first"
+msgstr ""
+
+#: src/files/window.zig:3181
+msgid "Select items that are in the same folder."
+msgstr ""
+
+#: src/hex/main.zig:2766 src/hex/main.zig:2781
+msgid "Select some bytes first."
+msgstr ""
+
+#: src/edit/editor.zig:1007 src/pdf/main.zig:1810 src/pdf/main.zig:1811
+msgid "Select some text first."
+msgstr ""
+
+#: src/hex/main.zig:2890
+msgid "Select the bytes to disassemble first."
+msgstr ""
+
+#: src/edit/editor.zig:1070
+msgid "Select the lines to sort."
+msgstr ""
+
+#: src/pdf/main.zig:1455
+msgid "Selected. Ctrl+C copies, Ctrl+H highlights."
+msgstr ""
+
+#: src/settings/window.zig:2306
+msgid "Separate several layouts with commas, for example us,de. Written to compositor.toml, or labwc's environment file under labwc."
+msgstr ""
+
+#: src/files/window.zig:1316
+msgid "Server address, for example sftp://host/path, ftp://host or smb://host/share:"
+msgstr ""
+
+#: src/settings/hwpages.zig:1759
+msgid "Set"
+msgstr ""
+
+#: src/clock/main.zig:265
+msgid "Set alarm"
+msgstr ""
+
+#: src/settings/hwpages.zig:1337
+msgid "Set as default"
+msgstr ""
+
+#: src/settings/hwpages.zig:1635 src/settings/hwpages.zig:1759
+msgid "Set date and time"
+msgstr ""
+
+#: src/settings/hwpages.zig:1780
+msgid "Set the system clock."
+msgstr ""
+
+#: src/settings/hwpages.zig:1635
+msgid "Sets the system clock. Without a time service the clock is not corrected automatically."
+msgstr ""
+
+#: src/panel/bar.zig:35 src/panel/startmenu.zig:388 src/settings/window.zig:145
+msgid "Settings"
+msgstr ""
+
+#: src/settings/window.zig:1857
+msgid "Shelf (Super+Shift+S)"
+msgstr ""
+
+#: src/hex/main.zig:1666
+msgid "Shortest string"
+msgstr ""
+
+#: src/files/window.zig:3817
+msgid "Show Hidden Files"
+msgstr ""
+
+#: src/files/window.zig:3582
+msgid "Show all applications"
+msgstr ""
+
+#: src/parted/main.zig:293
+msgid "Show commands"
+msgstr ""
+
+#: src/settings/window.zig:1935
+msgid "Show desktop icons"
+msgstr ""
+
+#: src/store/main.zig:84
+msgid "Show everything (libraries and tools too)"
+msgstr ""
+
+#: src/store/main.zig:632
+msgid "Show in"
+msgstr ""
+
+#: src/files/window.zig:2672
+msgid "Show in Its Folder"
+msgstr ""
+
+#: src/calendar/main.zig:382
+msgid "Show native script"
+msgstr ""
+
+#: src/settings/window.zig:1914
+msgid "Show on other screens"
+msgstr ""
+
+#: src/settings/window.zig:1637
+msgid "Show snap layouts when dragging to the top"
+msgstr ""
+
+#: src/calendar/main.zig:334
+msgid "Show the Russian Orthodox calendar (Old Calendar, Julian Pascha) and its fasts"
+msgstr ""
+
+#: src/calendar/main.zig:329
+msgid "Show the liturgical calendar of the 1962 Roman Missal"
+msgstr ""
+
+#: src/calendar/main.zig:325
+msgid "Show the liturgical calendar of the Roman Rite as it is now"
+msgstr ""
+
+#: src/settings/onlinepage.zig:516
+msgid "Show this calendar"
+msgstr ""
+
+#: src/store/main.zig:165
+msgid "Show what the package commands printed"
+msgstr ""
+
+#: src/settings/window.zig:1938
+msgid "Show window titles (off for icons only)"
+msgstr ""
+
+#: src/settings/window.zig:1761
+msgid "Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."
+msgstr ""
+
+#: src/settings/window.zig:1755
+msgid "Shows every window of the desktop at once. Click one, or press Return, to go to it; Escape leaves."
+msgstr ""
+
+#: src/settings/window.zig:1857
+msgid "Shrinks the window to a thumbnail at the bottom right; click the thumbnail to bring it back."
+msgstr ""
+
+#: src/panel/startmenu.zig:400
+msgid "Shut Down"
+msgstr ""
+
+#: src/settings/window.zig:1997
+msgid "Shut Down command"
+msgstr ""
+
+#: src/greeter/main.zig:86 src/greeter/main.zig:92
+msgid "Sign in"
+msgstr ""
+
+#: src/settings/onlinepage.zig:242
+msgid "Sign in again in the accounts window"
+msgstr ""
+
+#: src/greeter/main.zig:393
+msgid "Sign-in failed."
+msgstr ""
+
+#: src/pdf/signatures.zig:167
+msgid "Signature"
+msgstr ""
+
+#: src/pdf/main.zig:2058
+msgid "Signatures"
+msgstr ""
+
+#: src/pdf/signatures.zig:161
+msgid "Signatures are checked here for one thing only: whether the signed bytes are still the ones that were signed. Who signed is NOT checked: dkde trusts no certificate, so every name below is only what the signature says about itself."
+msgstr ""
+
+#: src/pdf/signatures.zig:212
+msgid "Signed bytes: ALTERED, or this is not the signature of that certificate."
+msgstr ""
+
+#: src/pdf/signatures.zig:199 src/pdf/signatures.zig:213
+msgid "Signed bytes: not checked"
+msgstr ""
+
+#: src/pdf/signatures.zig:205
+msgid "Signed bytes: unaltered since signing, by the key in the certificate it carries."
+msgstr ""
+
+#: src/files/props.zig:67 src/files/props.zig:69 src/files/window.zig:3813 src/store/main.zig:625
+msgid "Size"
+msgstr ""
+
+#: src/parted/main.zig:925 src/parted/main.zig:1011
+msgid "Size (MiB)"
+msgstr ""
+
+#: src/settings/window.zig:1915
+msgid "Size (pixels)"
+msgstr ""
+
+#: src/panel/startmenu.zig:417
+msgid "Sleep"
+msgstr ""
+
+#: src/settings/hwpages.zig:1881
+msgid "Sleep after (minutes)"
+msgstr ""
+
+#: src/settings/hwpages.zig:1894
+msgid "Sleep command"
+msgstr ""
+
+#: src/settings/hwpages.zig:1890
+msgid "Sleep needs a sleep command (below). Power off needs nothing else."
+msgstr ""
+
+#: src/settings/window.zig:786
+msgid "Slideshow folder"
+msgstr ""
+
+#: src/files/window.zig:3804
+msgid "Small Icons"
+msgstr ""
+
+#: src/settings/window.zig:1632
+msgid "Snap windows dragged to a screen edge"
+msgstr ""
+
+#: src/settings/window.zig:1803
+msgid "Snow"
+msgstr ""
+
+#: src/settings/window.zig:1803
+msgid "Snow falls over the desktop. Super+P also shows a ring around the pointer for a moment, to find it. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/hwpages.zig:1887
+msgid "So the machine wakes locked. It stays awake if the screen cannot be locked."
+msgstr ""
+
+#: src/store/main.zig:95
+msgid "Software"
+msgstr ""
+
+#: src/files/window.zig:2351
+msgid "Some items could not be deleted"
+msgstr ""
+
+#: src/parted/main.zig:1315 src/parted/main.zig:1394 src/parted/main.zig:1398
+msgid "Some operation cannot be turned into commands."
+msgstr ""
+
+#: src/settings/window.zig:330
+msgid "Some settings have been changed but not applied."
+msgstr ""
+
+#: src/edit/editor.zig:1624
+msgid "Some tabs have changes that are not saved."
+msgstr ""
+
+#: src/polkit-ui/main.zig:251
+msgid "Sorry, that didn't work. Please try again."
+msgstr ""
+
+#: src/files/window.zig:3815
+msgid "Sort"
+msgstr ""
+
+#: src/settings/window.zig:2521
+msgid "Sound"
+msgstr ""
+
+#: src/store/main.zig:614
+msgid "Source"
+msgstr ""
+
+#: src/term/view.zig:2272
+msgid "Split Left/Right"
+msgstr ""
+
+#: src/term/view.zig:2273
+msgid "Split Top/Bottom"
+msgstr ""
+
+#: src/pdf/organise.zig:579
+msgid "Split…"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:146
+msgid "Stamp or Watermark"
+msgstr ""
+
+#: src/clock/main.zig:65 src/clock/main.zig:70 src/clock/main.zig:156 src/clock/main.zig:188 ...
+msgid "Start"
+msgstr ""
+
+#: src/settings/window.zig:1961
+msgid "Start menu"
+msgstr ""
+
+#: src/files/window.zig:1367
+msgid "Start the address with sftp://, ftp:// or smb://."
+msgstr ""
+
+#: src/settings/window.zig:2220
+msgid "Starting directory"
+msgstr ""
+
+#: src/files/window.zig:3049
+msgid "Still opening an archive…"
+msgstr ""
+
+#: src/clock/main.zig:161 src/files/window.zig:824
+msgid "Stop"
+msgstr ""
+
+#: src/files/window.zig:825
+msgid "Stop searching and keep what was found"
+msgstr ""
+
+#: src/files/window.zig:557
+msgid "Stopping leaves the rest where it was. The window closes once the work has stopped."
+msgstr ""
+
+#: src/clock/main.zig:83
+msgid "Stopwatch"
+msgstr ""
+
+#: src/pdf/main.zig:2258 src/pdf/main.zig:3063
+msgid "Strike out"
+msgstr ""
+
+#: src/pdf/main.zig:3063
+msgid "Strike out the selected text"
+msgstr ""
+
+#: src/hex/main.zig:1655
+msgid "Strings"
+msgstr ""
+
+#: src/hex/structure.zig:681 src/hex/structure.zig:738
+msgid "Structure"
+msgstr ""
+
+#: src/files/window.zig:782
+msgid "Subfolders"
+msgstr ""
+
+#: src/settings/window.zig:1863
+msgid "Super+G groups the window with the one below it into tabs (a strip of coloured tabs shows above it); Super+] and Super+[ switch tabs, Super+G again takes the window out."
+msgstr ""
+
+#: src/settings/window.zig:1833
+msgid "Super+Shift+P lets you draw on the screen with the pointer (Escape stops, Super+Shift+C wipes it). Needs the GLES renderer."
+msgstr ""
+
+#: src/tasks/perfview.zig:809
+msgid "Supported"
+msgstr ""
+
+#: src/files/window.zig:3791
+msgid "Switch between list and icons"
+msgstr ""
+
+#: src/settings/window.zig:1797
+msgid "Switching to another desktop turns a cube, with each desktop on a face. Needs the GLES renderer and at least three desktops."
+msgstr ""
+
+#: src/settings/onlinepage.zig:74
+msgid "Sync all"
+msgstr ""
+
+#: src/calendar/main.zig:415
+msgid "Sync now"
+msgstr ""
+
+#: src/edit/editor.zig:2264
+msgid "Syntax highlighting language"
+msgstr ""
+
+#: src/settings/window.zig:2229
+msgid "Tab"
+msgstr ""
+
+#: src/settings/window.zig:2232
+msgid "Tab colour"
+msgstr ""
+
+#: src/settings/window.zig:1863
+msgid "Tab groups (Super+G)"
+msgstr ""
+
+#: src/term/window.zig:983
+msgid "Tab name (empty: the program's title)"
+msgstr ""
+
+#: src/files/ownership.zig:68
+msgid "Take Ownership…"
+msgstr ""
+
+#: src/files/ownership.zig:248
+msgid "Take ownership of this drive?"
+msgstr ""
+
+#: src/parted/main.zig:857
+msgid "Take ownership, so that I can write to it"
+msgstr ""
+
+#: src/settings/window.zig:1600
+msgid "Takes effect the next time you sign in. labwc is used instead of the DKDE compositor when that is not installed or fails to start. New features come to the DKDE compositor and window manager only."
+msgstr ""
+
+#: src/settings/window.zig:2608
+msgid "Tap to click"
+msgstr ""
+
+#: src/hex/main.zig:2267
+msgid "Target is mounted"
+msgstr ""
+
+#: src/hex/main.zig:2262 src/hex/main.zig:2302
+msgid "Target too small"
+msgstr ""
+
+#: src/panel/bar.zig:34
+msgid "Task Manager"
+msgstr ""
+
+#: src/settings/window.zig:1911
+msgid "Taskbar"
+msgstr ""
+
+#: src/panel/startmenu.zig:387 src/settings/window.zig:2133 src/term/window.zig:230
+msgid "Terminal"
+msgstr ""
+
+#: src/settings/hwpages.zig:1364
+msgid "Test page sent to the printer."
+msgstr ""
+
+#: src/settings/hwpages.zig:1430
+msgid "Test speakers"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:165
+msgid "Text"
+msgstr ""
+
+#: src/pdf/main.zig:1449
+msgid "Text box"
+msgstr ""
+
+#: src/pdf/main.zig:1053
+msgid "Text box: drag out a box, or click. Escape stops."
+msgstr ""
+
+#: src/pdf/main.zig:1713 src/pdf/main.zig:1760
+msgid "Text recognition failed"
+msgstr ""
+
+#: src/pdf/main.zig:1693
+msgid "Text recognition is not installed"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:126
+msgid "Text watermark"
+msgstr ""
+
+#: src/pdf/signatures.zig:152
+msgid "That does not prove the file was never signed: a signature can be kept in ways that are not looked for."
+msgstr ""
+
+#: src/charmap/main.zig:340
+msgid "That file could not be used as a font."
+msgstr ""
+
+#: src/pdf/organise.zig:409
+msgid "That file is one the pages come from. Choose another name: the new file does not carry everything the old one has."
+msgstr ""
+
+#: src/pdf/main.zig:3377
+msgid "That file is open in another tab with changes that are not saved. Save or close that tab first."
+msgstr ""
+
+#: src/hex/main.zig:2684
+msgid "That file is too large to compare."
+msgstr ""
+
+#: src/charmap/main.zig:372
+msgid "That font is already in the list."
+msgstr ""
+
+#: src/settings/window.zig:1515
+msgid "That group already exists."
+msgstr ""
+
+#: src/settings/window.zig:2339
+msgid "That is not a keyboard layout"
+msgstr ""
+
+#: src/hex/main.zig:3322
+msgid "That is not valid here."
+msgstr ""
+
+#: src/hex/main.zig:2259
+msgid "That is the disk being copied, or a partition of it (or the other way round)."
+msgstr ""
+
+#: src/hex/main.zig:1061
+msgid "That is the file being read. Choose another name."
+msgstr ""
+
+#: src/settings/window.zig:1311 src/settings/window.zig:1325
+msgid "That password is too long."
+msgstr ""
+
+#: src/pdf/main.zig:1648
+msgid "That text is longer than the field allows."
+msgstr ""
+
+#: src/settings/window.zig:1308
+msgid "That username is taken."
+msgstr ""
+
+#: src/pdf/organise.zig:331
+msgid "That would be more pages than this window can handle."
+msgstr ""
+
+#: src/snip/main.zig:423
+msgid "The Screenshots folder could not be made. The picture is on the clipboard."
+msgstr ""
+
+#: src/files/window.zig:3251
+msgid "The Trash cannot be changed this way. Use Restore or Delete Permanently."
+msgstr ""
+
+#: src/files/window.zig:2354
+msgid "The Trash could not be emptied completely"
+msgstr ""
+
+#: src/settings/window.zig:1163
+msgid "The account must not be signed in. Deleting its files cannot be undone."
+msgstr ""
+
+#: src/settings/onlinepage.zig:198
+msgid "The accounts could not be read from GNOME Online Accounts."
+msgstr ""
+
+#: src/clock/main.zig:329
+msgid "The alarm rang."
+msgstr ""
+
+#: src/settings/hwpages.zig:1611
+msgid "The calendar the date codes in the clock format count in: @Y year, @n month name, @m month number, @d day, @N weekday name, @e weekday number. The Rosquin calendars add @D day code, @y day of the year and @w week. The % codes (strftime) are always Gregorian."
+msgstr ""
+
+#: src/settings/hwpages.zig:1746 src/settings/window.zig:1119
+msgid "The change could not be made"
+msgstr ""
+
+#: src/pdf/main.zig:1651 src/pdf/main.zig:2735
+msgid "The change could not be made."
+msgstr ""
+
+#: src/store/main.zig:765
+msgid "The change failed"
+msgstr ""
+
+#: src/snip/main.zig:283
+msgid "The compositor refused the capture."
+msgstr ""
+
+#: src/snip/main.zig:280
+msgid "The compositor used a pixel format dkde-snip cannot read."
+msgstr ""
+
+#: src/hex/main.zig:1945
+msgid "The device could not be opened."
+msgstr ""
+
+#: src/hex/main.zig:2056
+msgid "The disk could not be opened again; writing is still on."
+msgstr ""
+
+#: src/parted/main.zig:481
+msgid "The disks were read again, so the queued operations were dropped."
+msgstr ""
+
+#: src/settings/hwpages.zig:426
+msgid "The display refused that arrangement."
+msgstr ""
+
+#: src/settings/hwpages.zig:552
+msgid "The display refused that setting."
+msgstr ""
+
+#: src/pdf/main.zig:1770
+msgid "The document changed while its text was being recognised. Run it again to include the changes."
+msgstr ""
+
+#: src/pdf/main.zig:1729
+msgid "The document could not be written to a temporary file."
+msgstr ""
+
+#: src/hex/main.zig:1866
+msgid "The download did not work"
+msgstr ""
+
+#: src/pdf/main.zig:564 src/pdf/organise.zig:332
+msgid "The file cannot be read."
+msgstr ""
+
+#: src/hex/main.zig:1064
+msgid "The file could not be created."
+msgstr ""
+
+#: src/pdf/signatures.zig:140
+msgid "The file could not be read to look at its signatures."
+msgstr ""
+
+#: src/snip/main.zig:434
+msgid "The file could not be written. The picture is on the clipboard."
+msgstr ""
+
+#: src/hex/main.zig:684
+msgid "The file grew while it was being read. Open it again when it has stopped changing."
+msgstr ""
+
+#: src/pdf/main.zig:627
+msgid "The file has changed on disk since it was opened here. Saving would replace the newer version. Use Save As to keep both, or reload the file and make the changes again."
+msgstr ""
+
+#: src/pdf/main.zig:3223
+msgid "The file is no longer there."
+msgstr ""
+
+#: src/hex/main.zig:1336
+msgid "The file is not a readable Kaitai Struct description."
+msgstr ""
+
+#: src/hex/main.zig:645 src/hex/main.zig:667
+msgid "The file is too large"
+msgstr ""
+
+#: src/edit/editor.zig:1359 src/edit/editor.zig:1424
+msgid "The file was changed by another program"
+msgstr ""
+
+#: src/edit/doc.zig:316
+msgid "The file was changed by another program."
+msgstr ""
+
+#: src/edit/doc.zig:314
+msgid "The file was changed by another program. Reloading it loses your changes here."
+msgstr ""
+
+#: src/edit/doc.zig:321
+msgid "The file was deleted or moved. Save to keep this text."
+msgstr ""
+
+#: src/pdf/signatures.zig:145
+msgid "The file's pages could not be read."
+msgstr ""
+
+#: src/pdf/signatures.zig:221
+msgid "The file's trailer points elsewhere than the signed one did."
+msgstr ""
+
+#: src/hex/main.zig:2712
+msgid "The files are identical."
+msgstr ""
+
+#: src/edit/panels.zig:260
+msgid "The folder to search"
+msgstr ""
+
+#: src/pdf/main.zig:1650
+msgid "The font found for these characters cannot be embedded in this PDF."
+msgstr ""
+
+#: src/settings/window.zig:1298 src/settings/window.zig:1335
+msgid "The full name cannot contain : or , or control characters."
+msgstr ""
+
+#: src/settings/regionpage.zig:143
+msgid "The keyboard layout is on the Keyboard page. The time zone and clock format are on Date & time."
+msgstr ""
+
+#: src/settings/regionpage.zig:82
+msgid "The language and formats for your programs. This is your own setting and needs no password. It applies the next time you sign in."
+msgstr ""
+
+#: src/hex/main.zig:2270
+msgid "The list of disks could not be read, so mounted disks cannot be ruled out."
+msgstr ""
+
+#: src/pdf/organise.zig:412
+msgid "The new file could not be made."
+msgstr ""
+
+#: src/parted/main.zig:858
+msgid "The new filesystem's top folder will belong to you. Without this only the administrator can add files to it."
+msgstr ""
+
+#: src/calendar/main.zig:1770
+msgid "The note could not be saved"
+msgstr ""
+
+#: src/parted/main.zig:1586
+msgid "The operation failed"
+msgstr ""
+
+#: src/parted/main.zig:1433
+msgid "The operations failed"
+msgstr ""
+
+#: src/settings/window.zig:1603
+msgid "The options below are for DKDE's own compositor and window manager. This session runs labwc, which is set through its own files."
+msgstr ""
+
+#: src/settings/window.zig:2470
+msgid "The original could not be backed up, so nothing was changed"
+msgstr ""
+
+#: src/pdf/main.zig:2666
+msgid "The pages of an encrypted file cannot be organised: the new file would not be protected."
+msgstr ""
+
+#: src/files/window.zig:3726
+msgid "The panel's settings could not be read."
+msgstr ""
+
+#: src/files/window.zig:3728 src/files/window.zig:3729
+msgid "The panel's settings could not be saved."
+msgstr ""
+
+#: src/settings/window.zig:1300 src/settings/window.zig:1322
+msgid "The password cannot contain line breaks."
+msgstr ""
+
+#: src/common/elevate.zig:783
+msgid "The password was not accepted. Enter it again."
+msgstr ""
+
+#: src/settings/window.zig:1301 src/settings/window.zig:1323
+msgid "The passwords do not match."
+msgstr ""
+
+#: src/pdf/main.zig:2723
+msgid "The picture file cannot be read (64 MiB at most)."
+msgstr ""
+
+#: src/pdf/main.zig:2733
+msgid "The picture is too large."
+msgstr ""
+
+#: src/settings/hwpages.zig:1372
+msgid "The printer could not be changed"
+msgstr ""
+
+#: src/settings/hwpages.zig:1386
+msgid "The printer was not added"
+msgstr ""
+
+#: src/pdf/main.zig:1776
+msgid "The result could not be opened."
+msgstr ""
+
+#: src/settings/hwpages.zig:341
+msgid "The screen the others are placed around."
+msgstr ""
+
+#: src/hex/main.zig:1155
+msgid "The search stopped: the disk could not be read."
+msgstr ""
+
+#: src/files/window.zig:2378
+msgid "The selected items will be gone for good. This cannot be undone."
+msgstr ""
+
+#: src/greeter/main.zig:362
+msgid "The session could not be started."
+msgstr ""
+
+#: src/settings/regionpage.zig:196
+msgid "The setting could not be saved."
+msgstr ""
+
+#: src/settings/window.zig:1585
+msgid "The settings file could not be read, so nothing was changed"
+msgstr ""
+
+#: src/pdf/signatures.zig:252
+msgid "The signature does not say which certificate is its own, so the name may not be the signer's."
+msgstr ""
+
+#: src/pdf/main.zig:2038
+msgid "The signatures are being looked at already…"
+msgstr ""
+
+#: src/pdf/main.zig:2053
+msgid "The signatures could not be looked at"
+msgstr ""
+
+#: src/settings/window.zig:1637
+msgid "The small card of more layouts (thirds, mixed) that appears at the top of the screen while you drag a window, and the list of windows offered for the empty zones after you drop on it. Off: dragging to an edge or corner still snaps. Needs the setting above."
+msgstr ""
+
+#: src/hex/main.zig:2329
+msgid "The system does not allow reading it. Processes of other users need dkde-hex started as administrator, and some systems (ptrace_scope) restrict even your own."
+msgstr ""
+
+#: src/hex/main.zig:2297
+msgid "The target could not be opened."
+msgstr ""
+
+#: src/hex/main.zig:2262 src/hex/main.zig:2302
+msgid "The target is smaller than the disk being copied."
+msgstr ""
+
+#: src/hex/main.zig:2267
+msgid "The target, or one of its partitions, is in use. Unmount it first."
+msgstr ""
+
+#: src/hex/main.zig:2293
+msgid "The target, or something on it, is in use. Unmount or close it first. Nothing was written."
+msgstr ""
+
+#: src/settings/hwpages.zig:1364
+msgid "The test page could not be sent."
+msgstr ""
+
+#: src/pdf/main.zig:1689
+msgid "The text is being recognised already…"
+msgstr ""
+
+#: src/term/view.zig:1973
+msgid "The text is larger than the terminal can pass on at once, so nothing was pasted."
+msgstr ""
+
+#: src/pdf/main.zig:1805
+msgid "The text is saved correctly, but this script may not be drawn correctly on the page."
+msgstr ""
+
+#: src/settings/hwpages.zig:1777
+msgid "The time was not changed"
+msgstr ""
+
+#: src/pdf/main.zig:2668
+msgid "The window could not be opened."
+msgstr ""
+
+#: src/hex/main.zig:2140
+msgid "The write failed"
+msgstr ""
+
+#: src/hex/main.zig:1848
+msgid "There are already files in that folder. Remove it first, or choose another folder."
+msgstr ""
+
+#: src/pdf/main.zig:2028
+msgid "There are no fields that can be reset."
+msgstr ""
+
+#: src/parted/main.zig:1178
+msgid "There is no checker for this filesystem."
+msgstr ""
+
+#: src/files/window.zig:447
+msgid "There is no free folder to mount this drive in."
+msgstr ""
+
+#: src/settings/hwpages.zig:876
+msgid "There is no interface to configure."
+msgstr ""
+
+#: src/hex/main.zig:667
+msgid "There is not enough memory to hold this file."
+msgstr ""
+
+#: src/hex/main.zig:1251
+msgid "There is not enough memory to read the structure."
+msgstr ""
+
+#: src/settings/window.zig:1153
+msgid "This account cannot be deleted"
+msgstr ""
+
+#: src/pdf/main.zig:2536
+msgid "This bookmark has no destination."
+msgstr ""
+
+#: src/pdf/signatures.zig:162
+msgid "This checking is new and has not been reviewed by anyone independent. Do not rely on it where a mistake would matter."
+msgstr ""
+
+#: src/snip/main.zig:551
+msgid "This compositor does not allow scrolling windows for you (wlr-virtual-pointer is missing)."
+msgstr ""
+
+#: src/snip/main.zig:251 src/snip/main.zig:282
+msgid "This compositor does not support screen capture (wlr-screencopy)."
+msgstr ""
+
+#: src/pdf/main.zig:2667
+msgid "This document has more pages than this window can handle."
+msgstr ""
+
+#: src/pdf/main.zig:1696
+msgid "This document is encrypted. Save an unencrypted copy first."
+msgstr ""
+
+#: src/pdf/main.zig:662
+msgid "This document is protected. Enter its password."
+msgstr ""
+
+#: src/pdf/main.zig:566
+msgid "This document uses encryption that is not supported."
+msgstr ""
+
+#: src/files/ownership.zig:282
+msgid "This drive is yours now: you can add files to it."
+msgstr ""
+
+#: src/pdf/main.zig:1647 src/pdf/main.zig:2110
+msgid "This field is read-only."
+msgstr ""
+
+#: src/pdf/main.zig:600
+msgid "This file cannot be edited in place (it is encrypted or was damaged); you can still read it."
+msgstr ""
+
+#: src/pdf/main.zig:1645
+msgid "This file cannot be edited in place."
+msgstr ""
+
+#: src/pdf/main.zig:2082
+msgid "This file has no form to flatten."
+msgstr ""
+
+#: src/pdf/main.zig:1663
+msgid "This file is signed"
+msgstr ""
+
+#: src/pdf/signatures.zig:136
+msgid "This file is too large to check its signatures."
+msgstr ""
+
+#: src/files/window.zig:1957
+msgid "This folder"
+msgstr ""
+
+#: src/files/window.zig:2130
+msgid "This folder could not be displayed"
+msgstr ""
+
+#: src/charmap/main.zig:552
+msgid "This font has no characters here. Pick a font made for the Private Use Area."
+msgstr ""
+
+#: src/pdf/main.zig:565 src/pdf/organise.zig:330
+msgid "This is not a PDF document, or it is damaged."
+msgstr ""
+
+#: src/pdf/main.zig:2125
+msgid "This kind of field cannot be filled here."
+msgstr ""
+
+#: src/edit/editor.zig:920
+msgid "This kind of file has no line comments."
+msgstr ""
+
+#: src/pdf/main.zig:1494 src/pdf/main.zig:1513 src/pdf/main.zig:1516
+msgid "This kind of link is not supported."
+msgstr ""
+
+#: src/pdf/main.zig:2732
+msgid "This kind of picture is not supported. PNG and JPEG work."
+msgstr ""
+
+#: src/files/window.zig:1973
+msgid "This name contains hidden characters that change the direction of the text, a trick used to disguise the real file type."
+msgstr ""
+
+#: src/term/view.zig:1911
+msgid "This paste may run commands"
+msgstr ""
+
+#: src/pdf/signatures.zig:209
+msgid "This signature uses an old or weak method (a short key, or MD5 or SHA-1)."
+msgstr ""
+
+#: src/settings/window.zig:1392
+msgid "Tick the groups this account belongs to. Groups you created can be deleted."
+msgstr ""
+
+#: src/pdf/signatures.zig:170
+msgid "Time stamp"
+msgstr ""
+
+#: src/settings/hwpages.zig:1630
+msgid "Time zone"
+msgstr ""
+
+#: src/clock/main.zig:84
+msgid "Timer"
+msgstr ""
+
+#: src/calendar/editor.zig:180 src/settings/window.zig:2230
+msgid "Title"
+msgstr ""
+
+#: src/calendar/main.zig:307
+msgid "Today"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:128
+msgid "Top"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:128
+msgid "Top left"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:128
+msgid "Top right"
+msgstr ""
+
+#: src/calendar/main.zig:327
+msgid "Traditional (1962)"
+msgstr ""
+
+#: src/settings/window.zig:1809
+msgid "Trailing focus"
+msgstr ""
+
+#: src/files/window.zig:1584
+msgid "Trash"
+msgstr ""
+
+#: src/panel/desktop.zig:375
+msgid "Trust and Run"
+msgstr ""
+
+#: src/hex/main.zig:2096
+msgid "Turn on Disk ▸ Enable writing first."
+msgstr ""
+
+#: src/settings/hwpages.zig:1880
+msgid "Turn the screen off after (minutes)"
+msgstr ""
+
+#: src/files/props.zig:61 src/files/window.zig:3814
+msgid "Type"
+msgstr ""
+
+#: src/pdf/main.zig:2257 src/pdf/main.zig:3062
+msgid "Underline"
+msgstr ""
+
+#: src/pdf/main.zig:3062
+msgid "Underline the selected text"
+msgstr ""
+
+#: src/parted/main.zig:291
+msgid "Undo last"
+msgstr ""
+
+#: src/charmap/main.zig:126
+msgid "Unicode block"
+msgstr ""
+
+#: src/common/elevate.zig:199
+msgid "Unlock administrator actions. The password is kept only in this program, until it is locked again (Settings > Accounts sets how long after the last action)."
+msgstr ""
+
+#: src/common/elevate.zig:207
+msgid "Unlocked: administrator actions run without asking. Click to lock."
+msgstr ""
+
+#: src/panel/taskbar.zig:434
+msgid "Unmaximize"
+msgstr ""
+
+#: src/files/window.zig:4337
+msgid "Unmount"
+msgstr ""
+
+#: src/panel/startmenu.zig:563
+msgid "Unpin from Start menu"
+msgstr ""
+
+#: src/panel/startmenu.zig:564 src/panel/taskbar.zig:369 src/panel/taskbar.zig:438
+msgid "Unpin from taskbar"
+msgstr ""
+
+#: src/hex/main.zig:1927 src/hex/main.zig:2004 src/hex/main.zig:2254 src/hex/main.zig:2323
+msgid "Unsaved changes"
+msgstr ""
+
+#: src/hex/main.zig:466
+msgid "Untitled"
+msgstr ""
+
+#: src/edit/editor.zig:1396
+msgid "Untitled tabs need a name: save them one by one."
+msgstr ""
+
+#: src/settings/onlinepage.zig:114
+msgid "Update"
+msgstr ""
+
+#: src/store/main.zig:581 src/store/main.zig:581
+msgid "Update all"
+msgstr ""
+
+#: src/store/main.zig:712
+msgid "Updating"
+msgstr ""
+
+#: src/pdf/signatures.zig:169
+msgid "Usage rights"
+msgstr ""
+
+#: src/settings/window.zig:1138
+msgid "Use another administrator account for that, so you cannot lock yourself out."
+msgstr ""
+
+#: src/settings/window.zig:914
+msgid "Use default"
+msgstr ""
+
+#: src/settings/hwpages.zig:1882
+msgid "Use different times on battery"
+msgstr ""
+
+#: src/settings/hwpages.zig:2143
+msgid "Use dkde's shortcuts only"
+msgstr ""
+
+#: src/settings/window.zig:1297
+msgid "Use lower-case letters, digits, _ and -, starting with a letter."
+msgstr ""
+
+#: src/settings/window.zig:1511
+msgid "Use lower-case letters, digits, _, - and ., starting with a letter."
+msgstr ""
+
+#: src/settings/window.zig:2339
+msgid "Use names such as us, de or us(dvorak), with commas between several."
+msgstr ""
+
+#: src/edit/editor.zig:132
+msgid "Use spaces"
+msgstr ""
+
+#: src/settings/window.zig:903
+msgid "User"
+msgstr ""
+
+#: src/tasks/perfview.zig:1131 src/tasks/perfview.zig:1376
+msgid "Utilization"
+msgstr ""
+
+#: src/tasks/perfview.zig:1380
+msgid "Utilization is not reported by this driver"
+msgstr ""
+
+#: src/store/main.zig:617
+msgid "Version"
+msgstr ""
+
+#: src/files/window.zig:3822
+msgid "View and sort options"
+msgstr ""
+
+#: src/panel/bar.zig:347 src/settings/window.zig:1933
+msgid "Virtual desktops"
+msgstr ""
+
+#: src/settings/window.zig:2538
+msgid "Volume"
+msgstr ""
+
+#: src/settings/hwpages.zig:891
+msgid "Waiting for your password…"
+msgstr ""
+
+#: src/settings/window.zig:777
+msgid "Wallpaper colour"
+msgstr ""
+
+#: src/settings/window.zig:778
+msgid "Wallpaper fit"
+msgstr ""
+
+#: src/settings/window.zig:775
+msgid "Wallpaper image"
+msgstr ""
+
+#: src/settings/hwpages.zig:1888
+msgid "Warn when the battery is at (%)"
+msgstr ""
+
+#: src/settings/window.zig:1821
+msgid "Water ripples"
+msgstr ""
+
+#: src/pdf/main.zig:2087
+msgid "What is filled in becomes part of the pages and can no longer be edited. Undo brings the fields back until the file is closed.\n\nThis is not redaction: the saved file still holds the earlier version, with the fields and their values."
+msgstr ""
+
+#: src/pdf/signatures.zig:195
+msgid "What it covers: the file up to its own value."
+msgstr ""
+
+#: src/settings/hwpages.zig:1602
+msgid "What the taskbar clock shows."
+msgstr ""
+
+#: src/edit/editor.zig:1242
+msgid "What you changed since the last save will be replaced by the file on disk."
+msgstr ""
+
+#: src/files/window.zig:2289
+msgid "What you see is an unpacked copy. Extract the archive, then work in the extracted folder."
+msgstr ""
+
+#: src/settings/hwpages.zig:1882
+msgid "When on, the four times below apply while the computer runs on its battery; the ones above apply on mains power."
+msgstr ""
+
+#: src/settings/window.zig:2222
+msgid "When the program ends"
+msgstr ""
+
+#: src/settings/window.zig:1643
+msgid "Where new windows open"
+msgstr ""
+
+#: src/settings/hwpages.zig:1419
+msgid "Where sound plays."
+msgstr ""
+
+#: src/settings/hwpages.zig:352
+msgid "Where this screen is, compared with the main display. Ignored for the main display itself."
+msgstr ""
+
+#: src/settings/window.zig:1656
+msgid "Whether a window gets the keyboard by clicking it or by pointing at it."
+msgstr ""
+
+#: src/pdf/signatures.zig:222
+msgid "Whether the changes were allowed is not judged here."
+msgstr ""
+
+#: src/pdf/signatures.zig:159
+msgid "Whether the signed bytes are still the ones that were signed is checked. Who signed is checked only against the certificates you put in your trust folder; a name that is not backed by one is only what the signature says about itself."
+msgstr ""
+
+#: src/settings/hwpages.zig:1420
+msgid "Which microphone is used."
+msgstr ""
+
+#: src/pdf/signatures.zig:207
+msgid "Who signed: NOT CHECKED. Anyone can make a certificate in any name."
+msgstr ""
+
+#: src/pdf/signatures.zig:248
+msgid "Who signed: NOT TRUSTED: the certificate does not lead to one you trust"
+msgstr ""
+
+#: src/pdf/signatures.zig:249
+msgid "Who signed: not checked"
+msgstr ""
+
+#: src/pdf/signatures.zig:239
+msgid "Who signed: not checked (the check failed)."
+msgstr ""
+
+#: src/pdf/signatures.zig:247
+msgid "Who signed: the certificate leads to one you trust. The names in it are then as good as that certificate."
+msgstr ""
+
+#: src/panel/quick.zig:553 src/settings/hwpages.zig:733 src/settings/netpage.zig:89
+msgid "Wi-Fi"
+msgstr ""
+
+#: src/settings/netpage.zig:93
+msgid "Wi-Fi networks"
+msgstr ""
+
+#: src/settings/hwpages.zig:1025 src/settings/netpage.zig:267
+msgid "Wi-Fi password"
+msgstr ""
+
+#: src/pdf/stampdialog.zig:177
+msgid "Width (% of page)"
+msgstr ""
+
+#: src/settings/window.zig:2224
+msgid "Window"
+msgstr ""
+
+#: src/settings/window.zig:1744
+msgid "Window animations"
+msgstr ""
+
+#: src/settings/window.zig:1617
+msgid "Window layout"
+msgstr ""
+
+#: src/settings/window.zig:1767
+msgid "Window switcher (Alt+Tab)"
+msgstr ""
+
+#: src/settings/window.zig:1600
+msgid "Window system at next sign-in"
+msgstr ""
+
+#: src/settings/window.zig:1589
+msgid "Windows"
+msgstr ""
+
+#: src/settings/window.zig:1744
+msgid "Windows fade and grow when they open, and shrink away when minimized."
+msgstr ""
+
+#: src/settings/window.zig:1809
+msgid "Windows further back in the order you used them are more see-through, instead of one dimming for every window without focus."
+msgstr ""
+
+#: src/settings/window.zig:1839
+msgid "Windows on top of the one you point at turn see-through, so you can see it without raising it."
+msgstr ""
+
+#: src/files/window.zig:1205
+msgid "Windows shares (smb://) need the gvfs SMB backend: install gvfs-smb (or gvfs-backends) and smbclient."
+msgstr ""
+
+#: src/settings/window.zig:1648
+msgid "Windows stick to edges"
+msgstr ""
+
+#: src/settings/window.zig:1785
+msgid "Windows stretch and swing like jelly when you drag them, snap them or maximize them. Needs the GLES renderer."
+msgstr ""
+
+#: src/settings/window.zig:1785
+msgid "Wobbly windows"
+msgstr ""
+
+#: src/edit/editor.zig:750
+msgid "Word completion changes for tabs opened from now on."
+msgstr ""
+
+#: src/calendar/main.zig:523
+msgid "Working on your calendar…"
+msgstr ""
+
+#: src/parted/main.zig:1514 src/parted/main.zig:1560
+msgid "Working…"
+msgstr ""
+
+#: src/parted/main.zig:1402
+msgid "Working… (this cannot be cancelled once started)"
+msgstr ""
+
+#: src/hex/main.zig:2123
+msgid "Write changes to the disk?"
+msgstr ""
+
+#: src/hex/main.zig:2004
+msgid "Write or discard your changes before moving to another part of the disk."
+msgstr ""
+
+#: src/hex/main.zig:1927
+msgid "Write or discard your changes before opening another disk."
+msgstr ""
+
+#: src/hex/main.zig:2323
+msgid "Write or discard your changes before opening process memory."
+msgstr ""
+
+#: src/hex/main.zig:2254
+msgid "Write or discard your changes first; a clone copies what is on the disk."
+msgstr ""
+
+#: src/pdf/main.zig:2707
+msgid "Write the pages as numbers and ranges, for example 1-3, 5, within this document."
+msgstr ""
+
+#: src/pdf/main.zig:2731
+msgid "Write the text to put on the pages."
+msgstr ""
+
+#: src/hex/main.zig:1095
+msgid "Writing failed, probably because the disk is full."
+msgstr ""
+
+#: src/hex/main.zig:2096
+msgid "Writing is off"
+msgstr ""
+
+#: src/hex/main.zig:2082
+msgid "Writing needs administrator rights. Open the disk as administrator (Disk ▸ Open disk…, then choose Open as administrator)."
+msgstr ""
+
+#: src/hex/main.zig:2295
+msgid "Writing to a disk needs administrator rights. Start dkde-hex as administrator and try again."
+msgstr ""
+
+#: src/hex/main.zig:2148
+msgid "Written."
+msgstr ""
+
+#: src/common/elevate.zig:786
+msgid "Wrong password. Try again."
+msgstr ""
+
+#: src/hex/main.zig:2785
+msgid "XOR selection"
+msgstr ""
+
+#: src/calendar/goto.zig:170
+msgid "Year-End Day →"
+msgstr ""
+
+#: src/settings/window.zig:927 src/tasks/perfview.zig:810 src/tasks/perfview.zig:921
+msgid "Yes"
+msgstr ""
+
+#: src/files/ownership.zig:220
+msgid "You cannot add files to this drive: its top folder belongs to someone else."
+msgstr ""
+
+#: src/settings/window.zig:1153
+msgid "You cannot delete the account you are signed in with, or root."
+msgstr ""
+
+#: src/settings/window.zig:1138
+msgid "You cannot remove your own administrator rights"
+msgstr ""
+
+#: src/settings/window.zig:1488
+msgid "You cannot remove your own administrator rights; use another administrator account."
+msgstr ""
+
+#: src/files/window.zig:2127
+msgid "You do not have permission to view the contents of this folder."
+msgstr ""
+
+#: src/hex/main.zig:1063
+msgid "You may not write there."
+msgstr ""
+
+#: src/pdf/main.zig:3320 src/pdf/main.zig:3485
+msgid "Your annotations, bookmarks and form entries are not saved yet."
+msgstr ""
+
+#: src/pdf/main.zig:545
+msgid "Your annotations, bookmarks, form entries and recognised text are not saved. Reading the file again loses them, and Undo cannot bring them back."
+msgstr ""
+
+#: src/edit/editor.zig:1274 src/hex/main.zig:807
+msgid "Your changes will be lost if you don't save them."
+msgstr ""
+
+#: src/settings/hwpages.zig:2073
+msgid "Your other shortcuts (from compositor.toml)"
+msgstr ""
+
+#: src/settings/hwpages.zig:2157
+msgid "Your other shortcuts (from rc.xml)"
+msgstr ""
+
+#: src/pdf/main.zig:3070
+msgid "Zoom in"
+msgstr ""
+
+#: src/pdf/main.zig:3068
+msgid "Zoom out"
+msgstr ""
+
+#: src/files/window.zig:3810
+msgid "Z–A"
+msgstr ""
+
+#: src/edit/editor.zig:120 src/edit/panels.zig:245 src/term/window.zig:221
+msgid "_Whole Words"
+msgstr ""
+
+#: src/pdf/signatures.zig:256
+msgid "after the time checked."
+msgstr ""
+
+#: src/store/main.zig:690
+msgid "all updates"
+msgstr ""
+
+#: src/pdf/signatures.zig:220
+msgid "bytes were added"
+msgstr ""
+
+#: src/settings/onlinepage.zig:131
+msgid "dkde-calendar updates these on start when you chose that above, and with Sync now in its Options menu. It never updates them otherwise."
+msgstr ""
+
+#: src/hex/main.zig:645
+msgid "dkde-hex holds the whole file in memory and opens files up to 1 GiB, fewer when memory is short."
+msgstr ""
+
+#: src/settings/onlinepage.zig:56
+msgid "dkde.toml could not be read, so online calendars cannot be set up. Fix or remove the file and open this page again."
+msgstr ""
+
+#: src/pdf/signatures.zig:172
+msgid "field"
+msgstr ""
+
+#: src/pdf/signatures.zig:177
+msgid "filling forms and signing"
+msgstr ""
+
+#: src/pdf/signatures.zig:178
+msgid "filling forms, signing and annotating"
+msgstr ""
+
+#: src/edit/panels.zig:403
+msgid "grep could not be started."
+msgstr ""
+
+#: src/edit/panels.zig:269
+msgid "in"
+msgstr ""
+
+#: src/settings/hwpages.zig:2142
+msgid "labwc adds its built-in shortcuts on top of the list above, and those cannot be changed here. Take them over to manage every shortcut in one place."
+msgstr ""
+
+#: src/settings/hwpages.zig:1935
+msgid "labwc's own shortcuts are now written into your list above, so they can be changed here."
+msgstr ""
+
+#: src/settings/hwpages.zig:2141
+msgid "labwc's own shortcuts are still active"
+msgstr ""
+
+#: src/parted/main.zig:422
+msgid "lsblk is missing or failed, so the disks cannot be listed."
+msgstr ""
+
+#: src/clock/main.zig:202
+msgid "min"
+msgstr ""
+
+#: src/pdf/signatures.zig:176
+msgid "no changes"
+msgstr ""
+
+#: src/hex/main.zig:2973
+msgid "objdump could not read this as code for that processor."
+msgstr ""
+
+#: src/hex/main.zig:2889
+msgid "objdump is not installed"
+msgstr ""
+
+#: src/clock/main.zig:204
+msgid "sec"
+msgstr ""
+
+#: src/files/window.zig:1207
+msgid "sftp:// and ftp:// need the gvfs network backends: install gvfs-backends (and openssh for sftp://)."
+msgstr ""
+
+#: src/pdf/signatures.zig:179
+msgid "something this program does not know"
+msgstr ""
+
+#: src/settings/hwpages.zig:1619
+msgid "strftime codes, for example %a %d %b %H:%M. Write \\n for a second line."
+msgstr ""
+
+#: src/pdf/signatures.zig:244
+msgid "which a time stamp proves."
+msgstr ""
+
+#: src/calendar/goto.zig:167
+msgid "← Leap Day"
+msgstr ""
+
+#: src/calendar/goto.zig:169
+msgid "← Year-End Day"
+msgstr ""
+
