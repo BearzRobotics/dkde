@@ -141,6 +141,12 @@ pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, 
         listen(&cursor.events.hold_end, &hold_end, onHoldEnd);
     }
 
+    // Lets a dialog (a portal's file chooser) be attached to a window of another program.
+    if (c.wlr_xdg_foreign_registry_create(display)) |registry| {
+        _ = c.wlr_xdg_foreign_v1_create(display, registry);
+        _ = c.wlr_xdg_foreign_v2_create(display, registry);
+    }
+
     _ = c.wlr_single_pixel_buffer_manager_v1_create(display);
     _ = c.wlr_alpha_modifier_v1_create(display);
     _ = c.wlr_content_type_manager_v1_create(display, 1);

@@ -58,6 +58,11 @@ const ordinary = [_][]const u8{
     "ext_idle_notifier_v1",
     // A text field tells the input method about itself, only while its program has the keyboard.
     "zwp_text_input_manager_v3",
+    // A program names one of its own windows to another program, which then shows a dialog over it.
+    "zxdg_exporter_v1",
+    "zxdg_importer_v1",
+    "zxdg_exporter_v2",
+    "zxdg_importer_v2",
     // Keeps the screen on while a video or a presentation shows.
     "zwp_idle_inhibit_manager_v1",
     // Touchpad gestures reach only the program under the pointer.
