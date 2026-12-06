@@ -105,7 +105,7 @@ Fixed (the International Fixed Calendar)
 Rosquin
 A calendar of 13-day weeks whose year starts at the September equinox, in three layouts that all count the same days. The rules are in src/common/rosquin.zig (shared with the panel's clock). The source material is the Rosquin calendar workbook and glyph master supplied with the project (src/calendar/rosquincalander/); the workbook has one sheet per layout.
 
-*Day code.* Every day has a number: 1976-09-21 is day 1, so 2026-11-06 is day 18309. The code is printed in every cell of the grid, at the start of the day panel's heading, and is available to the panel clock as @D.
+*Day code.* Every day has a number: 1976-09-21 is day 1, so 2026-11-06 is day 18309. There is no day 0: the day before the first is day −1, and everything earlier is negative (Go to a date accepts negative codes, and refuses 0). The code is printed in every cell of the grid, at the start of the day panel's heading, and is available to the panel clock as @D.
 
 *Day of the year.* A second number that starts over at 1 on September 21 and reaches 364 on September 20. Year-End Day is 365 and Leap Day is 366, as in the workbook, so the regular days of a year are 1 to 364 and the two special days follow in their own right. It is printed after the day code in every cell (18309 · 47), in the day panel's heading, and is @y in the panel clock.
 

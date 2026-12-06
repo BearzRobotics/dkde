@@ -55,7 +55,8 @@ fn onDay(cal: *gtk.Calendar, d: *Dialog) callconv(.c) void {
 
 fn onCode(_: *gtk.Button, d: *Dialog) callconv(.c) void {
     const code: i64 = d.code.getValueAsInt();
-    d.go(Date.fromDays(code - 1 + civil.daysFromCivil(rosquin.epoch_year, 9, 21)));
+    // There is no day 0.
+    d.go(Date.fromDays(rosquin.daysFromCode(code) orelse return d.say("There is no day 0: the day before day 1 is day -1.", .{})));
 }
 
 fn onYear(_: *gtk.Button, d: *Dialog) callconv(.c) void {
@@ -124,7 +125,7 @@ pub fn open(app: *App) void {
         .app = app,
         .window = gtk.Window.new(),
         .calendar = gtk.Calendar.new(),
-        .code = gtk.SpinButton.newWithRange(1, 999999, 1),
+        .code = gtk.SpinButton.newWithRange(-999999, 999999, 1),
         .year = gtk.SpinButton.newWithRange(0, 9999, 1),
         .doy = gtk.SpinButton.newWithRange(1, 366, 1),
         .status = gtk.Label.new(""),

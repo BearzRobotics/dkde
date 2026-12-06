@@ -76,9 +76,17 @@ pub fn isSpecial(v: Ymd) bool {
     return v.day >= year_end_day;
 }
 
-/// The day code of a civil day: 1976-09-21 is 1.
+/// The day code of a civil day: 1976-09-21 is 1. There is no day 0: the day
+/// before the first is -1, and everything earlier is negative.
 pub fn dayCode(date: Date) i64 {
-    return date.days() - civil.daysFromCivil(epoch_year, 9, 21) + 1;
+    const n = date.days() - civil.daysFromCivil(epoch_year, 9, 21);
+    return if (n >= 0) n + 1 else n;
+}
+
+/// The civil day (as days) of a day code; null for 0, which does not exist.
+pub fn daysFromCode(code: i64) ?i64 {
+    if (code == 0) return null;
+    return civil.daysFromCivil(epoch_year, 9, 21) + (if (code > 0) code - 1 else code);
 }
 
 fn cycleStartYear(g: Date) i32 {
@@ -340,4 +348,42 @@ test "round trip and year length in every layout" {
             try std.testing.expectEqual(@as(u32, if (civil.isLeap(y + epoch_year + 1)) 366 else 365), yearDays(y));
         }
     }
+}
+
+test "every year starts on September 21, and the first day is September 21, 1976" {
+    // The epoch: the first day of the calendar is 1976-09-21, day 1, day 1 of the year, in year 0.
+    const first: Date = .{ .year = 1976, .month = 9, .day = 21 };
+    try std.testing.expectEqual(@as(i64, 1), dayCode(first));
+    try std.testing.expectEqual(@as(u16, 1), dayOfYear(first));
+    inline for (.{ Layout.weeks, Layout.months, Layout.quarters }) |layout| {
+        try std.testing.expectEqual(Ymd{ .year = 0, .month = 1, .day = 1 }, fromCivil(layout, first));
+        // The day before belongs to the year before.
+        const before = fromCivil(layout, .{ .year = 1976, .month = 9, .day = 20 });
+        try std.testing.expectEqual(@as(i32, -1), before.year);
+        // Every September 21 starts a year (its number is the civil year minus 1976) at month 1, day 1,
+        // and the day before it is the last regular day of the year before.
+        var y: i32 = 1900;
+        while (y <= 2200) : (y += 1) {
+            const start = fromCivil(layout, .{ .year = y, .month = 9, .day = 21 });
+            try std.testing.expectEqual(Ymd{ .year = y - epoch_year, .month = 1, .day = 1 }, start);
+            const last = fromCivil(layout, .{ .year = y, .month = 9, .day = 20 });
+            try std.testing.expectEqual(y - 1 - epoch_year, last.year);
+            try std.testing.expectEqual(layout.monthsPerYear(), last.month);
+            try std.testing.expectEqual(layout.monthLen(), last.day);
+            // The day code of a September 21 is one more than the days since the first.
+            try std.testing.expectEqual(toDays(layout, start), civil.daysFromCivil(y, 9, 21));
+        }
+    }
+    // The day code counts every civil day, special days included; it skips 0 and nothing else.
+    var n = civil.daysFromCivil(1900, 1, 1);
+    var prev: i64 = dayCode(Date.fromDays(n - 1));
+    while (n < civil.daysFromCivil(2100, 1, 1)) : (n += 1) {
+        const code = dayCode(Date.fromDays(n));
+        try std.testing.expect(code != 0);
+        try std.testing.expectEqual(if (prev == -1) @as(i64, 1) else prev + 1, code);
+        try std.testing.expectEqual(@as(?i64, n), daysFromCode(code));
+        prev = code;
+    }
+    try std.testing.expectEqual(@as(i64, -1), dayCode(.{ .year = 1976, .month = 9, .day = 20 }));
+    try std.testing.expectEqual(@as(?i64, null), daysFromCode(0));
 }

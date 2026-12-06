@@ -1103,7 +1103,7 @@ fn parseGoto(text: []const u8) ?Date {
     }
     switch (n) {
         // A day code reaches some 27 000 years either way.
-        1 => return if (nums[0] > 10_000_000) null else Date.fromDays(nums[0] - 1 + civil.daysFromCivil(rosquin.epoch_year, 9, 21)),
+        1 => return if (nums[0] > 10_000_000) null else Date.fromDays(rosquin.daysFromCode(nums[0]) orelse return null),
         2 => {
             if (nums[0] > 99_999) return null;
             const year: i32 = @intCast(nums[0]);
