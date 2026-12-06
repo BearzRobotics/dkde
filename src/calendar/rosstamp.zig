@@ -52,7 +52,7 @@ pub fn stamp(site: lunar.Site, date: civil.Date) Stack {
     var s: Stack = .{};
     const v = rosquin.fromCivil(.months, date); // the glyph always counts months of 4 weeks
 
-    s.bits(@intCast(@mod(v.year, 4)), &.{ g.yrz_4x_t_l_1_1, g.yrz_4x_t_r_2 });
+    s.bits(@intCast(@mod(rosquin.startYear(v.year), 4)), &.{ g.yrz_4x_t_l_1_1, g.yrz_4x_t_r_2 });
     s.bits(lunar.quarterOf(site, date), &.{ g.qrt_moon_l_1_1, g.qrt_moon_r_2_2 });
     if (date.weekday() == 6) s.add(g.every_sabbath_day_t);
     if (rosquin.dayOfYear(date) % 5 == 0) s.add(g.every_fifth_day_1_365_b);
@@ -98,11 +98,11 @@ pub fn glyphString(buf: []u8, site: lunar.Site, date: civil.Date) []const u8 {
 test "stamps" {
     const site: lunar.Site = .{ .latitude = 42.79, .longitude = -85.14 };
     // Day 13 of a week is the Ankh and carries; day 12 is dots 3 and 4.
-    var d = rosquin.toCivil(.months, .{ .year = 45, .month = 1, .day = 13 });
+    var d = rosquin.toCivil(.months, .{ .year = 46, .month = 1, .day = 13 });
     var st = stamp(site, d);
     try std.testing.expect(std.mem.indexOfScalar(u21, st.slice(), g.day_13_wkz_ankh_black_unmark_d_14932) != null);
     try std.testing.expect(std.mem.indexOfScalar(u21, st.slice(), g.carry_r_carry_r_new) != null);
-    d = rosquin.toCivil(.months, .{ .year = 45, .month = 1, .day = 12 });
+    d = rosquin.toCivil(.months, .{ .year = 46, .month = 1, .day = 12 });
     st = stamp(site, d);
     try std.testing.expect(std.mem.indexOfScalar(u21, st.slice(), g.g_12x_dayz_wk_3_4) != null);
     try std.testing.expect(std.mem.indexOfScalar(u21, st.slice(), g.g_12x_dayz_wk_4_8) != null);

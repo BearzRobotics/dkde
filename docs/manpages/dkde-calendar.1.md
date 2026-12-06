@@ -111,7 +111,7 @@ A calendar of 13-day weeks whose year starts at the September equinox, in three 
 
 *Week.* 13 days: days 1 to 12 and day 13, the Ankh. A year has 28 weeks (364 days). The week is not tied to the 7-day week. The grid has 13 columns, one per day of the week, headed 1 to 12 and the Ankh (☥), and a 14th for the inter-calendar days.
 
-*Year.* A year starts on September 21 and ends on September 20. Its number is the civil year of the September 21 that starts it, minus 1976. September 21, 2026 begins Year 50. The workbook formulas count the day of the year from September 21 in the same way: September 21 is day 1, December 30 is day 101, January 1 is day 102 and September 20 is day 364.
+*Year.* A year starts on September 21 and ends on September 20. Its number is the civil year of the September 21 that starts it, minus 1975, so 1976-09-21 begins Year 1 and September 21, 2026 begins Year 51. There is no Year 0: the year before Year 1 is Year −1 (Go to a date accepts negative years and refuses 0). The workbook formulas count the day of the year from September 21 in the same way: September 21 is day 1, December 30 is day 101, January 1 is day 102 and September 20 is day 364.
 
 *Inter-calendar days.* Year-End Day (every December 31) and Leap Day (every February 29) belong to no week and no month; they are days of the year only. They keep their place in the count: Year-End Day falls in week 8, after day 101 (December 30) and before day 102 (January 1); Leap Day falls in week 13, after day 160 (February 28) and before day 161 (March 1). Every month and every week keeps its length, so a year is 364 regular days plus these. In the grid they stand in a 14th column, headed "Inter", to the right of the 13 days of the week: in the row of the week they fall in, on the page that holds that week (week 8 is the 4th row of Month 2 in the 7-month layout, the first row of the 4-month layout's Month 2 and row 8 of the 28-week layout; week 13 is row 13, row 1 of Month 4 and the last row but one of Month 2 respectively). Selecting one shows that page. Their day of the year is 365 and 366. The first row of the 14th column always carries the calendar's branding picture (a gold ankh in a shield and ring on a white ground, data/branding.png, built into the program), on every page of every Rosquin layout. Where an inter-calendar day falls in that same row (Leap Day on month 4 of the 7-month layout, Year-End Day on month 2 of the 4-month layout), the picture shrinks to the top of the cell and the day takes the rest.
 
@@ -345,7 +345,7 @@ Opens the window on today's month in the saved system.
 
 Starting in the Rosquin calendar
 printf '[view]\nsystem = "rosquin_months"\n' >> ~/.config/dkde/calendar.toml && dkde-calendar
-The first Rosquin month, Gleaning of Year 50, opens when run on 2026-11-06, with day code 18309 in today's cell.
+The first Rosquin month, Gleaning of Year 51, opens when run on 2026-11-06, with day code 18309 in today's cell.
 
 Running from a build tree
 DKDE_DATA_DIR=zig-out/share/dkde zig-out/bin/dkde-calendar

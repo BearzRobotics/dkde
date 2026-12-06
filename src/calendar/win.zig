@@ -526,6 +526,7 @@ fn stepSpecial(day: u16, forward: bool) void {
     var best: ?Date = null;
     var y: i32 = year - 9;
     while (y <= year + 9) : (y += 1) {
+        if (y == 0) continue;
         if (day == rosquin.leap_day and !rosquin.hasLeapDay(y)) continue;
         const date = rosquin.toCivil(.weeks, .{ .year = y, .month = 0, .day = day });
         const n = date.days();
@@ -1107,6 +1108,7 @@ fn parseGoto(text: []const u8) ?Date {
         2 => {
             if (nums[0] > 99_999) return null;
             const year: i32 = @intCast(nums[0]);
+            if (year == 0) return null; // there is no Year 0
             const doy = nums[1];
             if (doy == 365) return rosquin.toCivil(.weeks, .{ .year = year, .month = 0, .day = rosquin.year_end_day });
             if (doy == 366) {

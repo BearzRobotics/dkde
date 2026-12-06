@@ -10,9 +10,10 @@
 //!    belong to no week and no month; they are days of the year only.
 //!  * The weeks group three ways (a `Layout`): the whole year as 28 weeks, 7
 //!    months of 4 weeks (52 days), or 4 quarters of 7 weeks (91 days).
-//!  * Day code: 1976-09-21 is day 1, so 2026-11-06 is day 18309. The year is the
-//!    civil year of the September 21 that starts it, minus 1976 (2026-11-06 is
-//!    in Year 50).
+//!  * Day code: 1976-09-21 is day 1, so 2026-11-06 is day 18309. There is no day 0:
+//!    the day before is day -1. The year is the civil year of the September 21 that
+//!    starts it, minus 1975 (2026-11-06 is in Year 51); 1976 starts Year 1 and there
+//!    is no Year 0: the year before is Year -1.
 //!
 //! The names are the project's own; the author of the calendar has not named
 //! the days or months yet.
@@ -64,8 +65,19 @@ pub const Ymd = struct { year: i32, month: u8, day: u16 };
 pub const year_end_day: u16 = 1000;
 pub const leap_day: u16 = 1001;
 
-/// 1976-09-21 is day 1 of the day code.
+/// 1976-09-21 is day 1 of the day code and the first day of Year 1.
 pub const epoch_year = 1976;
+
+/// The number of the year that starts on September 21 of civil year `sy`. There is
+/// no year 0: 1976 starts Year 1 and 1975 starts Year -1.
+pub fn yearNumber(sy: i32) i32 {
+    return if (sy >= epoch_year) sy - epoch_year + 1 else sy - epoch_year;
+}
+
+/// The civil year whose September 21 starts Rosquin year `year` (not 0).
+pub fn startYear(year: i32) i32 {
+    return if (year > 0) year + epoch_year - 1 else year + epoch_year;
+}
 
 // Regular days (0 based) before each special day: Dec 30 is the 101st day of
 // the year and Feb 28 the 160th, so the special days follow index 100 and 159.
@@ -96,7 +108,7 @@ fn cycleStartYear(g: Date) i32 {
 pub fn fromDays(layout: Layout, n: i64) Ymd {
     const g = civil.civilFromDays(n);
     const sy = cycleStartYear(g);
-    const year = sy - epoch_year;
+    const year = yearNumber(sy);
     const len = layout.monthLen();
     if (g.month == 12 and g.day == 31) return .{ .year = year, .month = 0, .day = year_end_day };
     if (g.month == 2 and g.day == 29) return .{ .year = year, .month = 0, .day = leap_day };
@@ -107,7 +119,7 @@ pub fn fromDays(layout: Layout, n: i64) Ymd {
 }
 
 pub fn toDays(layout: Layout, v: Ymd) i64 {
-    const sy = v.year + epoch_year;
+    const sy = startYear(v.year);
     if (v.day == year_end_day) return civil.daysFromCivil(sy, 12, 31);
     if (v.day == leap_day) return civil.daysFromCivil(sy + 1, 2, 29);
     const k: i64 = (@as(i64, v.month) - 1) * layout.monthLen() + v.day - 1;
@@ -127,7 +139,7 @@ pub fn toCivil(layout: Layout, v: Ymd) Date {
 
 /// Whether the year has a Leap Day (Year-End Day every year has).
 pub fn hasLeapDay(year: i32) bool {
-    return civil.isLeap(year + epoch_year + 1);
+    return civil.isLeap(startYear(year) + 1);
 }
 
 /// Days in a page. Only regular days count; the two special days are in no page.
@@ -267,7 +279,7 @@ test "clock tokens" {
     const d: Date = .{ .year = 2026, .month = 11, .day = 6 };
     const s = try expand(a, "%H:%M\n@D/@y \u{b7} Yr @Y @n @d (@N) @@ @q", d, .months);
     defer a.free(s);
-    try std.testing.expectEqualStrings("%H:%M\n18309/47 \u{b7} Yr 50 Gleaning 47 (Harrow) @ @q", s);
+    try std.testing.expectEqualStrings("%H:%M\n18309/47 \u{b7} Yr 51 Gleaning 47 (Harrow) @ @q", s);
     const y = try expand(a, "@N @w|@e|@n", .{ .year = 2026, .month = 12, .day = 31 }, .weeks);
     defer a.free(y);
     try std.testing.expectEqualStrings("Stillpoint ||", y);
@@ -278,9 +290,9 @@ test "clock tokens" {
 test "day code and year" {
     const d: Date = .{ .year = 2026, .month = 11, .day = 6 };
     try std.testing.expectEqual(@as(i64, 18309), dayCode(d));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 1, .day = 47 }, fromCivil(.months, d));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 1, .day = 47 }, fromCivil(.quarters, d));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 1, .day = 47 }, fromCivil(.weeks, d));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 1, .day = 47 }, fromCivil(.months, d));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 1, .day = 47 }, fromCivil(.quarters, d));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 1, .day = 47 }, fromCivil(.weeks, d));
     try std.testing.expectEqual(@as(?u8, 4), weekOfYear(d));
     try std.testing.expectEqual(@as(?u8, 8), dayOfWeek(d));
     try std.testing.expectEqual(@as(i64, 1), dayCode(.{ .year = 1976, .month = 9, .day = 21 }));
@@ -292,33 +304,33 @@ test "day code and year" {
     try std.testing.expectEqual(@as(u16, 102), dayOfYear(.{ .year = 2027, .month = 1, .day = 1 }));
     try std.testing.expectEqual(@as(u16, 366), dayOfYear(.{ .year = 2028, .month = 2, .day = 29 }));
     try std.testing.expectEqual(@as(u16, 364), dayOfYear(.{ .year = 2027, .month = 9, .day = 20 }));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 1, .day = 1 }, fromCivil(.months, .{ .year = 2026, .month = 9, .day = 21 }));
-    try std.testing.expectEqual(Ymd{ .year = 49, .month = 7, .day = 52 }, fromCivil(.months, .{ .year = 2026, .month = 9, .day = 20 }));
-    try std.testing.expectEqual(Ymd{ .year = 49, .month = 1, .day = 364 }, fromCivil(.weeks, .{ .year = 2026, .month = 9, .day = 20 }));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 1, .day = 1 }, fromCivil(.months, .{ .year = 2026, .month = 9, .day = 21 }));
+    try std.testing.expectEqual(Ymd{ .year = 50, .month = 7, .day = 52 }, fromCivil(.months, .{ .year = 2026, .month = 9, .day = 20 }));
+    try std.testing.expectEqual(Ymd{ .year = 50, .month = 1, .day = 364 }, fromCivil(.weeks, .{ .year = 2026, .month = 9, .day = 20 }));
 }
 
 test "the three layouts" {
     // Mid-year: day 200 of the year is month 4 day 44 (months), quarter 3 day 18 (quarters).
-    const d = toCivil(.weeks, .{ .year = 50, .month = 1, .day = 200 });
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 4, .day = 44 }, fromCivil(.months, d));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 3, .day = 18 }, fromCivil(.quarters, d));
+    const d = toCivil(.weeks, .{ .year = 51, .month = 1, .day = 200 });
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 4, .day = 44 }, fromCivil(.months, d));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 3, .day = 18 }, fromCivil(.quarters, d));
 }
 
 test "special days" {
     // Dec 30 is day 101, Year-End Day follows it, then Jan 1 is day 102.
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 2, .day = 49 }, fromCivil(.months, .{ .year = 2026, .month = 12, .day = 30 }));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 0, .day = year_end_day }, fromCivil(.months, .{ .year = 2026, .month = 12, .day = 31 }));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 2, .day = 50 }, fromCivil(.months, .{ .year = 2027, .month = 1, .day = 1 }));
-    try std.testing.expectEqual(Ymd{ .year = 50, .month = 0, .day = year_end_day }, fromCivil(.weeks, .{ .year = 2026, .month = 12, .day = 31 }));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 2, .day = 49 }, fromCivil(.months, .{ .year = 2026, .month = 12, .day = 30 }));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 0, .day = year_end_day }, fromCivil(.months, .{ .year = 2026, .month = 12, .day = 31 }));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 2, .day = 50 }, fromCivil(.months, .{ .year = 2027, .month = 1, .day = 1 }));
+    try std.testing.expectEqual(Ymd{ .year = 51, .month = 0, .day = year_end_day }, fromCivil(.weeks, .{ .year = 2026, .month = 12, .day = 31 }));
     // 2028 is a leap year.
-    try std.testing.expectEqual(Ymd{ .year = 51, .month = 0, .day = leap_day }, fromCivil(.months, .{ .year = 2028, .month = 2, .day = 29 }));
-    try std.testing.expectEqual(Ymd{ .year = 51, .month = 0, .day = leap_day }, fromCivil(.quarters, .{ .year = 2028, .month = 2, .day = 29 }));
-    try std.testing.expectEqual(Ymd{ .year = 51, .month = 4, .day = 5 }, fromCivil(.months, .{ .year = 2028, .month = 3, .day = 1 }));
+    try std.testing.expectEqual(Ymd{ .year = 52, .month = 0, .day = leap_day }, fromCivil(.months, .{ .year = 2028, .month = 2, .day = 29 }));
+    try std.testing.expectEqual(Ymd{ .year = 52, .month = 0, .day = leap_day }, fromCivil(.quarters, .{ .year = 2028, .month = 2, .day = 29 }));
+    try std.testing.expectEqual(Ymd{ .year = 52, .month = 4, .day = 5 }, fromCivil(.months, .{ .year = 2028, .month = 3, .day = 1 }));
     // The special days are in no month: every month keeps its length, and the year adds them.
     try std.testing.expectEqual(@as(u16, 52), monthDays(.months, 4));
     try std.testing.expectEqual(@as(u16, 91), monthDays(.quarters, 2));
-    try std.testing.expectEqual(@as(u16, 366), yearDays(51));
-    try std.testing.expectEqual(@as(u16, 365), yearDays(50));
+    try std.testing.expectEqual(@as(u16, 366), yearDays(52));
+    try std.testing.expectEqual(@as(u16, 365), yearDays(51));
     // Rows of the page where the 14th column shows them: week 8 is the 4th week of month 2 (months of 4 weeks).
     try std.testing.expectEqual(@as(u8, 3), rowNear(.months, year_end_day));
     try std.testing.expectEqual(@as(u8, 0), rowNear(.months, leap_day));
@@ -345,29 +357,29 @@ test "round trip and year length in every layout" {
             var m: u8 = 1;
             while (m <= layout.monthsPerYear()) : (m += 1) total += monthDays(layout, m);
             try std.testing.expectEqual(@as(u32, 364), total);
-            try std.testing.expectEqual(@as(u32, if (civil.isLeap(y + epoch_year + 1)) 366 else 365), yearDays(y));
+            try std.testing.expectEqual(@as(u32, if (civil.isLeap(startYear(y) + 1)) 366 else 365), yearDays(y));
         }
     }
 }
 
 test "every year starts on September 21, and the first day is September 21, 1976" {
-    // The epoch: the first day of the calendar is 1976-09-21, day 1, day 1 of the year, in year 0.
+    // The epoch: the first day of the calendar is 1976-09-21: day 1, day 1 of the year, Year 1 (there is no Year 0).
     const first: Date = .{ .year = 1976, .month = 9, .day = 21 };
     try std.testing.expectEqual(@as(i64, 1), dayCode(first));
     try std.testing.expectEqual(@as(u16, 1), dayOfYear(first));
     inline for (.{ Layout.weeks, Layout.months, Layout.quarters }) |layout| {
-        try std.testing.expectEqual(Ymd{ .year = 0, .month = 1, .day = 1 }, fromCivil(layout, first));
+        try std.testing.expectEqual(Ymd{ .year = 1, .month = 1, .day = 1 }, fromCivil(layout, first));
         // The day before belongs to the year before.
         const before = fromCivil(layout, .{ .year = 1976, .month = 9, .day = 20 });
         try std.testing.expectEqual(@as(i32, -1), before.year);
-        // Every September 21 starts a year (its number is the civil year minus 1976) at month 1, day 1,
+        // Every September 21 starts a year (its number is the civil year minus 1975, and there is no Year 0) at month 1, day 1,
         // and the day before it is the last regular day of the year before.
         var y: i32 = 1900;
         while (y <= 2200) : (y += 1) {
             const start = fromCivil(layout, .{ .year = y, .month = 9, .day = 21 });
-            try std.testing.expectEqual(Ymd{ .year = y - epoch_year, .month = 1, .day = 1 }, start);
+            try std.testing.expectEqual(Ymd{ .year = yearNumber(y), .month = 1, .day = 1 }, start);
             const last = fromCivil(layout, .{ .year = y, .month = 9, .day = 20 });
-            try std.testing.expectEqual(y - 1 - epoch_year, last.year);
+            try std.testing.expectEqual(yearNumber(y - 1), last.year);
             try std.testing.expectEqual(layout.monthsPerYear(), last.month);
             try std.testing.expectEqual(layout.monthLen(), last.day);
             // The day code of a September 21 is one more than the days since the first.

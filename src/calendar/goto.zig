@@ -61,6 +61,7 @@ fn onCode(_: *gtk.Button, d: *Dialog) callconv(.c) void {
 
 fn onYear(_: *gtk.Button, d: *Dialog) callconv(.c) void {
     const year: i32 = d.year.getValueAsInt();
+    if (year == 0) return d.say("There is no Year 0: the year before Year 1 is Year -1.", .{});
     const doy: u16 = @intCast(d.doy.getValueAsInt());
     if (doy == 365) return d.go(rosquin.toCivil(.weeks, .{ .year = year, .month = 0, .day = rosquin.year_end_day }));
     if (doy == 366) {
@@ -77,6 +78,7 @@ fn step(d: *Dialog, day: u16, forward: bool) void {
     var best: ?Date = null;
     var y: i32 = year - 9;
     while (y <= year + 9) : (y += 1) {
+        if (y == 0) continue;
         if (day == rosquin.leap_day and !rosquin.hasLeapDay(y)) continue;
         const date = rosquin.toCivil(.weeks, .{ .year = y, .month = 0, .day = day });
         const n = date.days();
@@ -126,7 +128,7 @@ pub fn open(app: *App) void {
         .window = gtk.Window.new(),
         .calendar = gtk.Calendar.new(),
         .code = gtk.SpinButton.newWithRange(-999999, 999999, 1),
-        .year = gtk.SpinButton.newWithRange(0, 9999, 1),
+        .year = gtk.SpinButton.newWithRange(-9999, 9999, 1),
         .doy = gtk.SpinButton.newWithRange(1, 366, 1),
         .status = gtk.Label.new(""),
     };
