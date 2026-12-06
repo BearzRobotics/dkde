@@ -22,6 +22,8 @@ const privileged = [_][]const u8{
     "zwlr_data_control_manager_v1",
     "ext_data_control_manager_v1",
     "zwlr_gamma_control_manager_v1",
+    // An input method sees every key that is typed.
+    "zwp_input_method_manager_v2",
 };
 
 /// What a sandboxed program may use. Every protocol the compositor offers is in
@@ -54,6 +56,8 @@ const ordinary = [_][]const u8{
     "xdg_activation_v1",
     // Says when the user has been away; media players and chat programs ask.
     "ext_idle_notifier_v1",
+    // A text field tells the input method about itself, only while its program has the keyboard.
+    "zwp_text_input_manager_v3",
     // Keeps the screen on while a video or a presentation shows.
     "zwp_idle_inhibit_manager_v1",
     // Touchpad gestures reach only the program under the pointer.

@@ -20,6 +20,7 @@ const layout = @import("layout.zig");
 const config = @import("config.zig");
 const workspaces = @import("workspaces.zig");
 const extras = @import("extras.zig");
+const inputmethod = @import("inputmethod.zig");
 const keys = @import("keys.zig");
 const developer = @import("developer.zig");
 const place_mod = @import("place.zig");
@@ -3592,6 +3593,7 @@ const Keyboard = struct {
     fn onModifiers(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Keyboard = @fieldParentPtr("modifiers", listener.?);
         if (server.locked and self.virtual) return;
+        if (!server.locked and !self.virtual and inputmethod.forwardModifiers(self.keyboard)) return;
         c.wlr_seat_set_keyboard(server.seat, self.keyboard);
         c.wlr_seat_keyboard_notify_modifiers(server.seat, &self.keyboard.*.modifiers);
         // The switcher goes to the chosen window when Alt comes up (a key release, or a virtual keyboard
@@ -3678,6 +3680,9 @@ const Keyboard = struct {
             }
         }
         if (!handled) {
+            // The input method (typing Chinese, Japanese, Korean) gets the key first, when it has asked
+            // for them; what it does not use comes back through its own virtual keyboard.
+            if (!self.virtual and inputmethod.forwardKey(self.keyboard, event.time_msec, event.keycode, event.state)) return;
             c.wlr_seat_set_keyboard(server.seat, self.keyboard);
             c.wlr_seat_keyboard_notify_key(server.seat, event.time_msec, event.keycode, event.state);
         }
@@ -4558,6 +4563,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
 
     extras.init(display, scene, seat, idle, cursor);
+    inputmethod.init(display, seat, output_layout, trees[4]);
     workspaces.init(display, &server.ws);
     server.gfx = gfx.Gfx.create(gpa, renderer);
     if (server.gfx == null) c._wlr_log(c.WLR_INFO, "effects: not using the GLES renderer; zoom and colour filters are off");
@@ -4647,6 +4653,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.request_cursor);
     unlisten(&server.pointer_focus_change);
     unlisten(&server.request_set_selection);
+    extras.finish();
+    inputmethod.finish();
     // Shut down in the order wlroots wants: clients, then the scene, then the rest.
     c.wl_display_destroy_clients(display);
     c.wlr_scene_node_destroy(&scene.*.tree.node);

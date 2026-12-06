@@ -26,6 +26,15 @@ var gestures: ?*c.wlr_pointer_gestures_v1 = null;
 /// Inhibitors that are alive. While there is one, the screen does not blank or lock.
 var inhibitors: u32 = 0;
 
+fn unlisten(listener: *c.wl_listener) void {
+    if (listener.link.next == null or listener.link.prev == null) return;
+    c.wl_list_remove(&listener.link);
+    listener.link.next = null;
+    listener.link.prev = null;
+}
+
+var inhibit_hook: c.wl_listener = std.mem.zeroes(c.wl_listener);
+
 fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_func_t) void {
     listener.notify = notify;
     c.wl_signal_add(signal, listener);
@@ -117,9 +126,7 @@ pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, 
     if (c.wlr_gamma_control_manager_v1_create(display)) |g| c.wlr_scene_set_gamma_control_manager_v1(scene, g);
 
     if (c.wlr_idle_inhibit_v1_create(display)) |m| {
-        const hook = gpa.create(c.wl_listener) catch return;
-        hook.* = std.mem.zeroes(c.wl_listener);
-        listen(&m.*.events.new_inhibitor, hook, onNewInhibitor);
+        listen(&m.*.events.new_inhibitor, &inhibit_hook, onNewInhibitor);
     }
 
     gestures = c.wlr_pointer_gestures_v1_create(display);
@@ -141,4 +148,17 @@ pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, 
     _ = c.wlr_xdg_wm_dialog_v1_create(display, 1);
     _ = c.wlr_xdg_system_bell_v1_create(display, 1);
     _ = c.wlr_xdg_toplevel_icon_manager_v1_create(display, 1);
+}
+
+/// Takes the listeners off before the cursor and the seat are destroyed (wlroots checks that none are left).
+pub fn finish() void {
+    unlisten(&inhibit_hook);
+    unlisten(&swipe_begin);
+    unlisten(&swipe_update);
+    unlisten(&swipe_end);
+    unlisten(&pinch_begin);
+    unlisten(&pinch_update);
+    unlisten(&pinch_end);
+    unlisten(&hold_begin);
+    unlisten(&hold_end);
 }

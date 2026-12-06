@@ -100,8 +100,12 @@ Work in dkde itself, in the order that matters most:
    and the label lookup has been seen only in unit tests (the test machine's
    disk has no label).
 5. **Do Not Disturb** for the notification toasts.
-6. **Input methods** (Chinese, Japanese, Korean typing): not wired up
-   (SPEC.md 5.3). Needs `fcitx5` and the Wayland text-input protocol.
+6. **Input methods** (Chinese, Japanese, Korean typing): dkde-compositor now relays
+   the Wayland text-input and input-method protocols (tested with IBus's Wayland panel
+   binding and a GTK text field; a real composed character was not typed). The session
+   still has to start an input method (`fcitx5`, or `ibus-daemon` with `ibus-ui-gtk3 -i`)
+   and set no `GTK_IM_MODULE`; dkde-edit and dkde-term then use it. X11 programs
+   under Xwayland need XIM and are not covered.
 7. **Accessibility:** the session sets `NO_AT_BRIDGE=1`, so screen readers
    cannot see dkde apps.
 
