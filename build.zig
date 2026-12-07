@@ -482,8 +482,7 @@ fn pdfRenderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     mod.addImport("canvas", imports.canvas);
     // JPEG 2000: built in on Windows, the system's OpenJPEG elsewhere.
     mod.addImport("openjpeg", dep.module("openjpeg"));
-    mod.addCSourceFile(.{ .file = dep.path("third_party/stb/stb_impl.c"), .flags = &.{"-O2"} });
-    mod.addIncludePath(dep.path("third_party/stb"));
+    mod.addImport("stb", dep.module("stb"));
     return mod;
 }
 
