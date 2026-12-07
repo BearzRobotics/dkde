@@ -38,6 +38,10 @@ const WM_MOUSEHWHEEL = 0x020E;
 const WM_DROPFILES = 0x0233;
 const WM_DPICHANGED = 0x02E0;
 const WM_PAGE_READY = 0x8000; // WM_APP
+const WM_THUMB_READY = 0x8001;
+const WM_NOTIFY = 0x004E;
+/// Thumbnails kept drawn, those in view aside.
+const thumbs_kept = 200;
 const WM_CLOSE = 0x0010;
 const WM_QUERYENDSESSION = 0x0011;
 const WM_SETCURSOR = 0x0020;
@@ -77,6 +81,9 @@ const cmd = struct {
     const highlight = 50;
     const underline = 51;
     const strike_out = 52;
+    const sidebar = 25;
+    const tab_outline = 60;
+    const tab_pages = 61;
 };
 
 const Fit = enum { custom, width, page };
@@ -90,6 +97,14 @@ const Drawn = struct {
     surface: *canvas.Surface,
 };
 
+const Thumb = struct {
+    surface: *canvas.Surface,
+    /// The width it was drawn for.
+    width: u32,
+    /// False once the document has changed since.
+    fresh: bool,
+};
+
 const Worker = struct {
     thread: ui.HANDLE = null,
     wake: ui.HANDLE = null,
@@ -101,10 +116,38 @@ const Worker = struct {
     first: usize = 0,
     end: usize = 0,
     drawn: [cache_slots]?Drawn = @splat(null),
+    /// Small pictures of pages for the sidebar, one place for each page.
+    thumbs: []?Thumb = &.{},
+    /// Those in view there: thumb_first..thumb_end.
+    thumb_first: usize = 0,
+    thumb_end: usize = 0,
+    thumb_width: u32 = 0,
     /// A newer copy of the document for the thread to take up.
     next_doc: ?*render.Document = null,
     /// What the thread draws from; its own while it runs.
     doc: ?*render.Document = null,
+
+    fn wantedThumb(self: *Worker) ?usize {
+        var i = self.thumb_first;
+        while (i < @min(self.thumb_end, self.thumbs.len)) : (i += 1) {
+            const t = self.thumbs[i] orelse return i;
+            if (!t.fresh or t.width != self.thumb_width) return i;
+        }
+        return null;
+    }
+
+    fn keepThumb(self: *Worker, page: usize, thumb: Thumb) void {
+        if (page >= self.thumbs.len) return thumb.surface.destroy();
+        if (self.thumbs[page]) |old| old.surface.destroy();
+        self.thumbs[page] = thumb;
+        var held: usize = 0;
+        for (self.thumbs) |t| held += @intFromBool(t != null);
+        if (held <= thumbs_kept) return;
+        for (self.thumbs, 0..) |*t, i| if (i < self.thumb_first or i >= self.thumb_end) if (t.*) |old| {
+            old.surface.destroy();
+            t.* = null;
+        };
+    }
 
     fn find(self: *Worker, page: usize) ?*Drawn {
         for (&self.drawn) |*slot| if (slot.*) |*d| if (d.page == page) return d;
@@ -188,13 +231,29 @@ const Worker = struct {
                 for (&w.drawn) |*slot| if (slot.*) |*x| {
                     x.scale = 0;
                 };
+                for (w.thumbs) |*t| if (t.*) |*x| {
+                    x.fresh = false;
+                };
             }
             const page = w.wanted(app.sizes.len);
             const scale = w.scale;
+            const thumb = if (page == null) w.wantedThumb() else null;
+            const thumb_width = w.thumb_width;
             ui.ReleaseSRWLockExclusive(&w.lock);
             if (old) |d| d.close();
             if (quit) return 0;
             const index = page orelse {
+                if (thumb) |i| {
+                    const size = app.sizes[i];
+                    const width: f64 = @floatFromInt(thumb_width);
+                    // Very tall pages are held to twice the width.
+                    const picture = drawPage(i, @min(width / size.w, 2 * width / size.h), &diag);
+                    ui.AcquireSRWLockExclusive(&w.lock);
+                    w.keepThumb(i, .{ .surface = picture, .width = thumb_width, .fresh = true });
+                    ui.ReleaseSRWLockExclusive(&w.lock);
+                    _ = ui.PostMessageW(app.thumbs, WM_THUMB_READY, 0, 0);
+                    continue;
+                }
                 _ = ui.WaitForSingleObject(w.wake, 0xFFFFFFFF);
                 continue;
             };
@@ -239,6 +298,8 @@ const Worker = struct {
             _ = ui.CloseHandle(self.wake);
         }
         for (&self.drawn) |*slot| drop(slot);
+        for (self.thumbs) |t| if (t) |x| x.surface.destroy();
+        gpa.free(self.thumbs);
         if (self.next_doc) |d| d.close();
         if (self.doc) |d| d.close();
         self.* = .{};
@@ -274,8 +335,28 @@ const App = struct {
     search_page: usize = 0,
     search_from: usize = 0,
     match_shown: bool = false,
+    // The sidebar: the outline or small pictures of the pages.
+    side_open: bool = false,
+    side_tab: enum { outline, pages } = .outline,
+    /// Its width in pixels, 0 when closed. The page view is to its right.
+    side: i32 = 0,
+    tab_outline: ui.HWND = null,
+    tab_pages: ui.HWND = null,
+    tree: ui.HWND = null,
+    thumbs: ui.HWND = null,
+    side_font: ui.HANDLE = null,
+    /// Where each outline entry leads, by the number the tree keeps with it.
+    outline: std.ArrayList(?pdf.outline.Destination) = .empty,
+    outline_filled: bool = false,
+    /// The top of each thumbnail's cell in the list, and its end after the last.
+    thumb_tops: []i32 = &.{},
+    thumb_scroll: i32 = 0,
+    thumb_page: usize = 0,
+    /// The link under the pointer: its page and corner.
+    over_link: ?[3]f64 = null,
     /// A few words in the title about what was just done.
     note: []const u8 = "",
+    note_buf: [160]u8 = undefined,
     /// Page sizes in points.
     sizes: []layout.Size = &.{},
     column: ?layout.Layout = null,
@@ -356,6 +437,11 @@ fn closeDocument() void {
     endSearch();
     clearSelection();
     app.worker.stop();
+    clearOutline();
+    gpa.free(app.thumb_tops);
+    app.thumb_tops = &.{};
+    app.thumb_scroll = 0;
+    app.thumb_page = 0;
     if (app.column) |*c| c.deinit(gpa);
     app.column = null;
     gpa.free(app.sizes);
@@ -380,12 +466,23 @@ fn openFile(path: [*:0]const u16) void {
         error.Unreadable => ui.lit("The file cannot be read."),
     });
     defer gpa.free(bytes);
-    const session = Session.openBytes(gpa, bytes) catch |e| return complain(switch (e) {
-        error.PasswordRequired => ui.lit("The file needs a password. This version cannot open such files yet."),
-        error.Unsupported => ui.lit("The file is encrypted in a way this program cannot read."),
-        error.OutOfMemory => ui.lit("There is not enough memory to open the file."),
-        else => ui.lit("The file is not a PDF, or is too damaged to read."),
-    });
+    var password_buf: [256]u8 = undefined;
+    defer std.crypto.secureZero(u8, &password_buf);
+    var password: []const u8 = "";
+    const session = while (true) {
+        break Session.openBytesWithPassword(gpa, bytes, password) catch |e| {
+            if (e != error.PasswordRequired) return complain(switch (e) {
+                error.Unsupported => ui.lit("The file is encrypted in a way this program cannot read."),
+                error.OutOfMemory => ui.lit("There is not enough memory to open the file."),
+                else => ui.lit("The file is not a PDF, or is too damaged to read."),
+            });
+            // A screenshot run has nobody to ask.
+            if (app.shot_len > 0) ui.ExitProcess(3);
+            const prompt = if (password.len == 0) ui.lit("This document is protected. Enter its password.") else ui.lit("That password does not open it. Try again.");
+            password = ui.askPassword(app.hwnd, app.dpi, ui.lit("Password"), prompt, &password_buf) orelse return;
+            continue;
+        };
+    };
     const count = session.pageCount();
     const sizes = if (count == 0) null else gpa.alloc(layout.Size, count) catch null;
     if (sizes == null) {
@@ -397,7 +494,7 @@ fn openFile(path: [*:0]const u16) void {
         s.* = if (p) |q| layout.usableSize(q.w, q.h) else layout.usableSize(0, 0);
     }
 
-    const drawing = render.Document.openFromMemory(gpa, bytes) catch {
+    const drawing = render.Document.openFromMemoryWithPassword(gpa, bytes, password) catch {
         session.close();
         gpa.free(sizes.?);
         return complain(ui.lit("There is not enough memory to open the file."));
@@ -416,7 +513,10 @@ fn openFile(path: [*:0]const u16) void {
     app.fit = .width;
     relayout();
     app.worker.doc = drawing;
+    app.worker.thumbs = gpa.alloc(?Thumb, count) catch &.{};
+    @memset(app.worker.thumbs, null);
     if (!app.worker.start()) complain(ui.lit("The pages cannot be drawn: no thread could be started."));
+    fillSidebar();
     changed();
 }
 
@@ -462,7 +562,8 @@ fn relayout() void {
         // layout.zig fits for a 96 dpi screen.
         const page = app.sizes[at.page];
         const per_96 = 96.0 / app.dpi;
-        const w = (@as(f64, @floatFromInt(app.view_w)) - 2 * gap) * per_96;
+        // A pixel to spare: page sizes are rounded, and one too wide brings a scroll bar.
+        const w = (@as(f64, @floatFromInt(app.view_w)) - 2 * gap - 1) * per_96;
         const h = (@as(f64, @floatFromInt(app.view_h)) - 2 * gap) * per_96;
         app.zoom = if (app.fit == .width) layout.fitWidth(page.w, w) else layout.fitPage(page.w, page.h, w, h);
     }
@@ -487,7 +588,7 @@ fn contentWidth() f64 {
 fn pageRect(i: usize) ui.RECT {
     const c = app.column.?;
     const span = @max(contentWidth(), @as(f64, @floatFromInt(app.view_w)));
-    const x: i32 = @intFromFloat(@round((span - c.max_width) / 2 + c.xs[i] - app.scroll_x));
+    const x: i32 = app.side + @as(i32, @intFromFloat(@round((span - c.max_width) / 2 + c.xs[i] - app.scroll_x)));
     const y: i32 = @intFromFloat(@round(c.tops[i] - app.scroll_y));
     return .{ .left = x, .top = y, .right = x + @as(i32, @intFromFloat(c.sizes[i].w)), .bottom = y + @as(i32, @intFromFloat(c.sizes[i].h)) };
 }
@@ -520,6 +621,7 @@ fn changed() void {
         ui.ReleaseSRWLockExclusive(&app.worker.lock);
         _ = ui.SetEvent(app.worker.wake);
     }
+    followThumbs();
     setTitle();
     _ = ui.InvalidateRect(app.hwnd, null, 0);
 }
@@ -586,6 +688,9 @@ fn command(id: usize) void {
         cmd.highlight => markSelection(.highlight),
         cmd.underline => markSelection(.underline),
         cmd.strike_out => markSelection(.strikeout),
+        cmd.sidebar => toggleSidebar(),
+        cmd.tab_outline => showTab(.outline),
+        cmd.tab_pages => showTab(.pages),
         cmd.zoom_in => setZoom(layout.stepZoom(app.zoom, true)),
         cmd.zoom_out => setZoom(layout.stepZoom(app.zoom, false)),
         cmd.actual => setZoom(1),
@@ -763,12 +868,386 @@ fn contextMenu(at: ui.POINT) void {
 fn setCursor() void {
     var at: ui.POINT = .{};
     var text = app.dragging;
+    var link: ?pdf.link.Target = null;
+    var place_of: [3]f64 = @splat(0);
     if (!text and ui.GetCursorPos(&at) != 0 and ui.ScreenToClient(app.hwnd, &at) != 0) {
-        if (spotAt(at)) |spot| if (pageText(spot.page)) |lay| {
-            text = textsel.nearText(lay, spot.x, spot.y);
-        };
+        if (spotAt(at)) |spot| {
+            if (linkAt(spot)) |found| {
+                link = found.target;
+                place_of = .{ @floatFromInt(spot.page), found.rect.x0, found.rect.y0 };
+            } else if (pageText(spot.page)) |lay| {
+                text = textsel.nearText(lay, spot.x, spot.y);
+            }
+        }
     }
-    _ = ui.SetCursor(ui.LoadCursorW(null, if (text) 32513 else 32512)); // I-beam, arrow
+    // Where a link goes is told in the title when the pointer comes onto it; not
+    // again while it stays, so that what a click then says can be read.
+    if (link) |target| {
+        const same = if (app.over_link) |was| std.mem.eql(f64, &was, &place_of) else false;
+        app.over_link = place_of;
+        if (!same) say(switch (target) {
+            .page => |dest| std.fmt.bufPrint(&app.note_buf, "link to page {d}", .{dest.page + 1}) catch "link",
+            .uri => |uri| std.fmt.bufPrint(&app.note_buf, "link: {s}", .{uri[0..@min(uri.len, 140)]}) catch "link",
+            else => "link",
+        });
+    } else if (app.over_link != null) {
+        app.over_link = null;
+        say("");
+    }
+    _ = ui.SetCursor(ui.LoadCursorW(null, if (link != null) 32649 else if (text) 32513 else 32512)); // hand, I-beam, arrow
+}
+
+// ---- links and places --------------------------------------------------------------------------
+
+fn linkAt(spot: Spot) ?pdf.link.Link {
+    const x = app.session orelse return null;
+    return x.linkAt(spot.page, spot.x, spot.y);
+}
+
+/// To a place an outline entry or a link names.
+fn goTo(dest: pdf.outline.Destination) void {
+    const x = app.session orelse return;
+    const c = app.column orelse return;
+    if (dest.page >= app.sizes.len) return;
+    if (dest.y) |uy| if (pdf.pages.page(&x.doc.doc, x.doc.pages, dest.page)) |p| {
+        const at = pdf.interp.baseMatrix(p).apply(dest.x orelse 0, uy);
+        app.scroll_y = c.tops[dest.page] + std.math.clamp(at.y * app.scale(), 0, c.sizes[dest.page].h) - gap;
+        return changed();
+    };
+    goToPage(dest.page);
+}
+
+fn followLink(target: pdf.link.Target) void {
+    const eql = std.mem.eql;
+    switch (target) {
+        .page => |dest| goTo(dest),
+        .named => |name| if (eql(u8, name, "NextPage"))
+            command(cmd.next)
+        else if (eql(u8, name, "PrevPage"))
+            command(cmd.previous)
+        else if (eql(u8, name, "FirstPage"))
+            command(cmd.first)
+        else if (eql(u8, name, "LastPage"))
+            command(cmd.last)
+        else
+            say("this kind of link is not supported"),
+        .uri => |uri| openAddress(uri),
+        .unsupported => say("this kind of link is not supported"),
+    }
+}
+
+/// Web and mail addresses only, and only after a yes: the file chose them.
+fn openAddress(uri: []const u8) void {
+    if (!session_mod.mayOpen(uri)) return say("only web and email links are opened");
+    // A copy: the document may change while the question is up.
+    var buf: [4097]u8 = undefined;
+    @memcpy(buf[0..uri.len], uri);
+    var question: [4200]u8 = undefined;
+    var wide: [4200]u16 = undefined;
+    _ = ui.wtext.toWide(&wide, std.fmt.bufPrint(&question, "Open this link?\n\n{s}", .{buf[0..uri.len]}) catch return);
+    var address: [4100]u16 = undefined;
+    _ = ui.wtext.toWide(&address, buf[0..uri.len]);
+    if (ui.MessageBoxW(app.hwnd, @ptrCast(&wide), ui.lit("PDF Viewer"), 0x4 | 0x20 | 0x100) != 6) return; // yes/no, No first
+    const done = ui.ShellExecuteW(app.hwnd, ui.lit("open"), @ptrCast(&address), null, null, 1);
+    if (@intFromPtr(done) <= 32) complain(ui.lit("The link could not be opened."));
+}
+
+/// The button came up: a click that selected nothing follows a link.
+fn onRelease(at: ui.POINT) void {
+    const click = app.dragging and !app.drag_moved;
+    endDrag();
+    if (!click) return;
+    const spot = spotAt(at) orelse return;
+    if (linkAt(spot)) |found| followLink(found.target);
+}
+
+// ---- the sidebar -------------------------------------------------------------------------------
+
+fn dp(v: f64) i32 {
+    return @intFromFloat(v * app.dpi / 96);
+}
+
+/// Gives the window's width to the sidebar and the page view.
+fn arrange() void {
+    var r: ui.RECT = .{};
+    _ = ui.GetClientRect(app.hwnd, &r);
+    if (r.right <= 0 or r.bottom <= 0) return; // minimised
+    app.side = if (app.side_open) @min(dp(230), @divTrunc(r.right, 2)) else 0;
+    app.view_w = @max(1, r.right - app.side);
+    app.view_h = r.bottom;
+    const top = dp(32);
+    const half = @divTrunc(app.side, 2);
+    const show: i32 = if (app.side_open) 5 else 0;
+    _ = ui.MoveWindow(app.tab_outline, 0, 0, half, top, 1);
+    _ = ui.MoveWindow(app.tab_pages, half, 0, app.side - half, top, 1);
+    _ = ui.MoveWindow(app.tree, 0, top, app.side, @max(0, r.bottom - top), 1);
+    _ = ui.MoveWindow(app.thumbs, 0, top, app.side, @max(0, r.bottom - top), 1);
+    _ = ui.ShowWindow(app.tab_outline, show);
+    _ = ui.ShowWindow(app.tab_pages, show);
+    _ = ui.ShowWindow(app.tree, if (app.side_open and app.side_tab == .outline) 5 else 0);
+    _ = ui.ShowWindow(app.thumbs, if (app.side_open and app.side_tab == .pages) 5 else 0);
+    _ = ui.SendMessageW(app.tab_outline, 0x00F1, @intFromBool(app.side_tab == .outline), 0); // BM_SETCHECK
+    _ = ui.SendMessageW(app.tab_pages, 0x00F1, @intFromBool(app.side_tab == .pages), 0);
+    if (app.find_open) placeFindBox();
+    layoutThumbs();
+    relayout();
+    changed();
+}
+
+fn toggleSidebar() void {
+    app.side_open = !app.side_open;
+    // A file without an outline starts on the pictures of its pages.
+    if (app.side_open) app.side_tab = if (app.outline.items.len > 0 or app.session == null) .outline else .pages;
+    arrange();
+    _ = ui.SetFocus(app.hwnd);
+}
+
+fn showTab(tab: @TypeOf(app.side_tab)) void {
+    app.side_tab = tab;
+    arrange();
+    app.thumb_page = std.math.maxInt(usize); // bring the current page into view
+    followThumbs();
+    _ = ui.SetFocus(app.hwnd);
+}
+
+const tvi_root: ui.HANDLE = @ptrFromInt(@as(usize, @bitCast(@as(isize, -0x10000))));
+const tvi_last: ui.HANDLE = @ptrFromInt(@as(usize, @bitCast(@as(isize, -0x0FFFE))));
+
+fn clearOutline() void {
+    _ = ui.SendMessageW(app.tree, 0x1101, 0, @bitCast(@intFromPtr(tvi_root))); // TVM_DELETEITEM
+    app.outline.clearRetainingCapacity();
+}
+
+fn addOutline(parent: ui.HANDLE, items: []const pdf.outline.Item, depth: u32) void {
+    if (depth > 32) return;
+    for (items) |item| {
+        var wide: [512]u16 = undefined;
+        var end = @min(item.title.len, 500);
+        while (end > 0 and end < item.title.len and item.title[end] & 0xC0 == 0x80) end -= 1;
+        _ = ui.wtext.toWide(&wide, item.title[0..end]);
+        const number = app.outline.items.len;
+        app.outline.append(gpa, item.dest) catch return;
+        const insert: ui.TVINSERTSTRUCTW = .{
+            .parent = parent,
+            .after = tvi_last,
+            .item = .{ .mask = 0x1 | 0x4, .text = &wide, .param = @intCast(number) }, // text, param
+        };
+        const node: ui.HANDLE = @ptrFromInt(@as(usize, @bitCast(ui.SendMessageW(app.tree, 0x1132, 0, @bitCast(@intFromPtr(&insert)))))); // TVM_INSERTITEMW
+        if (node == null) return;
+        addOutline(node, item.children, depth + 1);
+        if (item.open and item.children.len > 0) _ = ui.SendMessageW(app.tree, 0x1102, 2, @bitCast(@intFromPtr(node))); // TVM_EXPAND
+    }
+}
+
+/// For a document just opened.
+fn fillSidebar() void {
+    const x = app.session orelse return;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    if (x.outline(arena.allocator())) |items| addOutline(tvi_root, items, 0) else |_| {}
+    if (app.side_open and app.outline.items.len == 0) app.side_tab = .pages;
+    arrange();
+}
+
+fn followItem(param: ui.LPARAM) void {
+    const n = std.math.cast(usize, param) orelse return;
+    if (n < app.outline.items.len) if (app.outline.items[n]) |dest| goTo(dest);
+}
+
+/// A click or a key in the outline.
+fn onTreeNotify(hdr: *const ui.NMHDR) void {
+    if (hdr.hwnd != app.tree) return;
+    if (hdr.code == -451) { // TVN_SELCHANGEDW; clicks are the case below
+        const change: *const ui.NMTREEVIEWW = @ptrCast(hdr);
+        if (change.action == 2) followItem(change.new.param); // by keyboard
+    } else if (hdr.code == -2) { // NM_CLICK, also on the entry already chosen
+        var hit: ui.TVHITTESTINFO = .{ .at = .{} };
+        _ = ui.GetCursorPos(&hit.at);
+        _ = ui.ScreenToClient(app.tree, &hit.at);
+        _ = ui.SendMessageW(app.tree, 0x1111, 0, @bitCast(@intFromPtr(&hit))); // TVM_HITTEST
+        if (hit.item == null or hit.flags & 0x46 == 0) return; // on its icon or label
+        var item: ui.TVITEMW = .{ .mask = 0x4, .item = hit.item };
+        _ = ui.SendMessageW(app.tree, 0x113E, 0, @bitCast(@intFromPtr(&item))); // TVM_GETITEMW
+        followItem(item.param);
+    }
+}
+
+// ---- thumbnails
+
+fn thumbWidth() i32 {
+    return @max(20, app.side - dp(56));
+}
+
+fn layoutThumbs() void {
+    gpa.free(app.thumb_tops);
+    app.thumb_tops = &.{};
+    if (app.sizes.len == 0) return;
+    const tops = gpa.alloc(i32, app.sizes.len + 1) catch return;
+    const w: f64 = @floatFromInt(thumbWidth());
+    var y: i32 = dp(8);
+    for (app.sizes, 0..) |size, i| {
+        tops[i] = y;
+        y +|= @as(i32, @intFromFloat(@min(w * size.h / size.w, 2 * w))) + dp(30);
+    }
+    tops[app.sizes.len] = y;
+    app.thumb_tops = tops;
+}
+
+fn thumbView() i32 {
+    var r: ui.RECT = .{};
+    _ = ui.GetClientRect(app.thumbs, &r);
+    return r.bottom;
+}
+
+/// Holds the list's position to its length, asks for what is in view.
+fn thumbsChanged() void {
+    const showing = app.side_open and app.side_tab == .pages and app.thumb_tops.len > 0;
+    var first: usize = 0;
+    var end: usize = 0;
+    if (showing) {
+        const total = app.thumb_tops[app.sizes.len];
+        const view = thumbView();
+        app.thumb_scroll = std.math.clamp(app.thumb_scroll, 0, @max(0, total - view));
+        const info: ui.SCROLLINFO = .{ .mask = 0x7, .max = @max(0, total - 1), .page = @intCast(@max(1, view)), .pos = app.thumb_scroll };
+        _ = ui.SetScrollInfo(app.thumbs, 1, &info, 1);
+        while (first + 1 < app.sizes.len and app.thumb_tops[first + 1] <= app.thumb_scroll) first += 1;
+        end = first;
+        while (end < app.sizes.len and app.thumb_tops[end] < app.thumb_scroll + view) end += 1;
+    }
+    ui.AcquireSRWLockExclusive(&app.worker.lock);
+    app.worker.thumb_first = first;
+    app.worker.thumb_end = end;
+    app.worker.thumb_width = @intCast(thumbWidth());
+    ui.ReleaseSRWLockExclusive(&app.worker.lock);
+    if (app.worker.wake != null) _ = ui.SetEvent(app.worker.wake);
+    _ = ui.InvalidateRect(app.thumbs, null, 0);
+}
+
+/// When the page view has moved to another page, the list shows it.
+fn followThumbs() void {
+    if (app.side_open and app.side_tab == .pages and app.thumb_tops.len > 0) {
+        const page = currentPage();
+        if (page != app.thumb_page) {
+            app.thumb_page = page;
+            const view = thumbView();
+            const top = app.thumb_tops[page];
+            const bottom = app.thumb_tops[page + 1];
+            if (top < app.thumb_scroll or bottom > app.thumb_scroll + view) app.thumb_scroll = top - @divTrunc(view, 3);
+        }
+    }
+    thumbsChanged();
+}
+
+fn paintThumbs(hwnd: ui.HWND) void {
+    var ps: ui.PAINTSTRUCT = .{};
+    const screen = ui.BeginPaint(hwnd, &ps);
+    defer _ = ui.EndPaint(hwnd, &ps);
+    var all: ui.RECT = .{};
+    _ = ui.GetClientRect(hwnd, &all);
+    const hdc = ui.CreateCompatibleDC(screen);
+    defer _ = ui.DeleteDC(hdc);
+    const bmp = ui.CreateCompatibleBitmap(screen, all.right, all.bottom);
+    defer _ = ui.DeleteObject(bmp);
+    const old_bmp = ui.SelectObject(hdc, bmp);
+    defer _ = ui.SelectObject(hdc, old_bmp);
+    const face = ui.CreateSolidBrush(0x00F0F0F0);
+    defer _ = ui.DeleteObject(face);
+    _ = ui.FillRect(hdc, &all, face);
+    if (app.thumb_tops.len > 0) {
+        const blue = ui.CreateSolidBrush(0x00D77800);
+        defer _ = ui.DeleteObject(blue);
+        const white = ui.GetStockObject(0);
+        const old_font = ui.SelectObject(hdc, app.side_font);
+        defer _ = ui.SelectObject(hdc, old_font);
+        _ = ui.SetBkMode(hdc, 1);
+        const w = thumbWidth();
+        const current = currentPage();
+        ui.AcquireSRWLockExclusive(&app.worker.lock);
+        for (app.sizes, 0..) |_, i| {
+            const top = app.thumb_tops[i] - app.thumb_scroll;
+            const height = app.thumb_tops[i + 1] - app.thumb_tops[i] - dp(30);
+            if (top + height + dp(30) < 0) continue;
+            if (top > all.bottom) break;
+            const picture = if (i < app.worker.thumbs.len) app.worker.thumbs[i] else null;
+            // A page held to twice the width is narrower than the others.
+            const pw: i32 = if (picture) |t| @min(w, @as(i32, @intCast(t.surface.w))) else w;
+            const left = @divTrunc(all.right - pw, 2);
+            const frame: i32 = if (i == current) dp(3) else 1;
+            const around: ui.RECT = .{ .left = left - frame, .top = top - frame, .right = left + pw + frame, .bottom = top + height + frame };
+            _ = ui.FillRect(hdc, &around, if (i == current) blue else ui.GetStockObject(2)); // grey
+            const page: ui.RECT = .{ .left = left, .top = top, .right = left + pw, .bottom = top + height };
+            _ = ui.FillRect(hdc, &page, white);
+            if (picture) |t| if (t.surface.w > 0) {
+                const info: ui.BITMAPINFOHEADER = .{ .width = @intCast(t.surface.w), .height = -@as(i32, @intCast(t.surface.h)) };
+                _ = ui.StretchDIBits(hdc, left, top, pw, height, 0, 0, @intCast(t.surface.w), @intCast(t.surface.h), t.surface.pixels.ptr, &info, 0, 0x00CC0020);
+            };
+            var buf: [16]u8 = undefined;
+            const label = std.fmt.bufPrint(&buf, "{d}", .{i + 1}) catch "";
+            ui.drawText(hdc, @divTrunc(all.right - ui.textWidth(hdc, label), 2), top + height + dp(5), label, 0x00000000);
+        }
+        ui.ReleaseSRWLockExclusive(&app.worker.lock);
+    }
+    _ = ui.BitBlt(screen, 0, 0, all.right, all.bottom, hdc, 0, 0, 0x00CC0020);
+}
+
+fn thumbsProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.winapi) ui.LRESULT {
+    switch (msg) {
+        ui.WM_PAINT => paintThumbs(hwnd),
+        ui.WM_ERASEBKGND => return 1,
+        WM_THUMB_READY => _ = ui.InvalidateRect(hwnd, null, 0),
+        ui.WM_MOUSEWHEEL => {
+            app.thumb_scroll -= high(wp);
+            thumbsChanged();
+        },
+        ui.WM_VSCROLL => {
+            switch (wp & 0xFFFF) {
+                0 => app.thumb_scroll -= dp(48),
+                1 => app.thumb_scroll += dp(48),
+                2 => app.thumb_scroll -= thumbView(),
+                3 => app.thumb_scroll += thumbView(),
+                4, 5 => {
+                    var info: ui.SCROLLINFO = .{ .mask = 0x10 };
+                    _ = ui.GetScrollInfo(hwnd, 1, &info);
+                    app.thumb_scroll = info.track;
+                },
+                else => return 0,
+            }
+            thumbsChanged();
+        },
+        WM_LBUTTONDOWN => {
+            const y = mousePoint(lp).y + app.thumb_scroll;
+            if (app.thumb_tops.len > 0) for (0..app.sizes.len) |i| {
+                if (y >= app.thumb_tops[i] and y < app.thumb_tops[i + 1]) {
+                    app.thumb_page = i; // already in view: the list stays
+                    goToPage(i);
+                    break;
+                }
+            };
+            _ = ui.SetFocus(app.hwnd);
+        },
+        else => return ui.DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    return 0;
+}
+
+/// The sidebar's windows, hidden until asked for.
+fn makeSidebar(inst: ui.HANDLE) void {
+    _ = ui.InitCommonControlsEx(&.{ .classes = 0x2 }); // tree view
+    _ = ui.RegisterClassExW(&.{ .lpfnWndProc = &thumbsProc, .hInstance = inst, .hCursor = ui.LoadCursorW(null, 32512), .lpszClassName = ui.lit("DkdePdfThumbs") });
+    // Two radio buttons that look like push buttons.
+    app.tab_outline = ui.CreateWindowExW(0, ui.lit("BUTTON"), ui.lit("Outline"), ui.WS_CHILD | 0x9 | 0x1000, 0, 0, 0, 0, app.hwnd, @ptrFromInt(cmd.tab_outline), inst, null);
+    app.tab_pages = ui.CreateWindowExW(0, ui.lit("BUTTON"), ui.lit("Pages"), ui.WS_CHILD | 0x9 | 0x1000, 0, 0, 0, 0, app.hwnd, @ptrFromInt(cmd.tab_pages), inst, null);
+    // Expand buttons, lines, also at the root; the choice stays visible.
+    app.tree = ui.CreateWindowExW(0, ui.lit("SysTreeView32"), ui.lit(""), ui.WS_CHILD | 0x1 | 0x2 | 0x4 | 0x20, 0, 0, 0, 0, app.hwnd, null, inst, null);
+    app.thumbs = ui.CreateWindowExW(0, ui.lit("DkdePdfThumbs"), ui.lit(""), ui.WS_CHILD | ui.WS_VSCROLL, 0, 0, 0, 0, app.hwnd, null, inst, null);
+    sidebarFont();
+}
+
+fn sidebarFont() void {
+    const old = app.side_font;
+    app.side_font = ui.uiFont(dp(14), 400);
+    for ([_]ui.HWND{ app.tab_outline, app.tab_pages, app.tree }) |w| _ = ui.SendMessageW(w, WM_SETFONT, @intFromPtr(app.side_font), 1);
+    if (old != null) _ = ui.DeleteObject(old);
 }
 
 // ---- finding -----------------------------------------------------------------------------------
@@ -776,7 +1255,8 @@ fn setCursor() void {
 /// The find box and the count beside it, in the top right corner.
 fn findPanel() ui.RECT {
     const d = app.dpi / 96;
-    return .{ .left = app.view_w - @as(i32, @intFromFloat(360 * d)), .top = 0, .right = app.view_w, .bottom = @intFromFloat(38 * d) };
+    const right = app.side + app.view_w;
+    return .{ .left = right - @as(i32, @intFromFloat(360 * d)), .top = 0, .right = right, .bottom = @intFromFloat(38 * d) };
 }
 
 fn placeFindBox() void {
@@ -888,7 +1368,7 @@ fn showMatch() void {
     // Only scroll when the match is out of view or under the find box.
     const under = if (app.find_open) findPanel().bottom else 0;
     const dy: i32 = if (top < under or bottom > app.view_h) top - @divTrunc(app.view_h, 3) else 0;
-    const dx: i32 = if (left < 0 or right > app.view_w) left - @divTrunc(app.view_w, 3) else 0;
+    const dx: i32 = if (left < app.side or right > app.side + app.view_w) left - app.side - @divTrunc(app.view_w, 3) else 0;
     if (dx != 0 or dy != 0) scrollBy(@floatFromInt(dx), @floatFromInt(dy)) else repaint();
 }
 
@@ -1103,7 +1583,7 @@ fn paintFind(hdc: ui.HDC) void {
 
 /// Draws the window into `hdc`; false while a visible page is not yet drawn.
 fn paint(hdc: ui.HDC) bool {
-    const all: ui.RECT = .{ .right = app.view_w, .bottom = app.view_h };
+    const all: ui.RECT = .{ .right = app.side + app.view_w, .bottom = app.view_h };
     const grey = ui.CreateSolidBrush(background);
     defer _ = ui.DeleteObject(grey);
     _ = ui.FillRect(hdc, &all, grey);
@@ -1111,7 +1591,7 @@ fn paint(hdc: ui.HDC) bool {
         _ = ui.SetBkMode(hdc, 1);
         const font = ui.uiFont(@intFromFloat(16 * app.dpi / 96), 400);
         const old = ui.SelectObject(hdc, font);
-        var r: ui.RECT = .{ .left = 20, .top = 20, .right = app.view_w - 20, .bottom = app.view_h - 20 };
+        var r: ui.RECT = .{ .left = app.side + 20, .top = 20, .right = app.side + app.view_w - 20, .bottom = app.view_h - 20 };
         _ = ui.paragraph(hdc, &r, "Open a PDF with Ctrl+O, or drop one on this window.", 0x00FFFFFF);
         _ = ui.SelectObject(hdc, old);
         _ = ui.DeleteObject(font);
@@ -1155,13 +1635,14 @@ fn onPaint(hwnd: ui.HWND) void {
     defer _ = ui.EndPaint(hwnd, &ps);
     const mem = ui.CreateCompatibleDC(hdc);
     defer _ = ui.DeleteDC(mem);
-    const bmp = ui.CreateCompatibleBitmap(hdc, app.view_w, app.view_h);
+    const width = app.side + app.view_w;
+    const bmp = ui.CreateCompatibleBitmap(hdc, width, app.view_h);
     defer _ = ui.DeleteObject(bmp);
     const old = ui.SelectObject(mem, bmp);
     const complete = paint(mem);
-    _ = ui.BitBlt(hdc, 0, 0, app.view_w, app.view_h, mem, 0, 0, 0x00CC0020);
+    _ = ui.BitBlt(hdc, 0, 0, width, app.view_h, mem, 0, 0, 0x00CC0020);
     _ = ui.SelectObject(mem, old);
-    if (app.shot_len > 0 and complete) ui.saveShot(@ptrCast(&app.shot), mem, bmp, app.view_w, app.view_h);
+    if (app.shot_len > 0 and complete) ui.saveShot(@ptrCast(&app.shot), mem, bmp, width, app.view_h);
 }
 
 // ---- input -------------------------------------------------------------------------------------
@@ -1171,6 +1652,7 @@ fn onKey(vk: usize) void {
     const line = 48 * app.dpi / 96;
     const screen = @as(f64, @floatFromInt(app.view_h)) * 0.9;
     const shift = ui.GetKeyState(0x10) < 0;
+    if (vk == 0x78) return command(cmd.sidebar); // F9
     if (vk == 0x72) return command(if (shift) cmd.find_previous else cmd.find_next); // F3
     if (vk == 0x1B) { // Escape
         if (app.find_open) return closeFind();
@@ -1252,19 +1734,13 @@ fn mainProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.win
         ui.WM_ERASEBKGND => return 1,
         ui.WM_SIZE => {
             app.hwnd = hwnd;
-            var r: ui.RECT = .{};
-            _ = ui.GetClientRect(hwnd, &r);
-            if (r.right <= 0 or r.bottom <= 0) return 0; // minimised
-            app.view_w = r.right;
-            app.view_h = r.bottom;
-            if (app.find_open) placeFindBox();
-            relayout();
-            changed();
+            arrange();
         },
         ui.WM_KEYDOWN => onKey(wp),
         WM_LBUTTONDOWN => onPress(mousePoint(lp)),
         WM_MOUSEMOVE => onDrag(mousePoint(lp)),
-        WM_LBUTTONUP => endDrag(),
+        WM_LBUTTONUP => onRelease(mousePoint(lp)),
+        WM_NOTIFY => onTreeNotify(@ptrFromInt(@as(usize, @bitCast(lp)))),
         WM_CAPTURECHANGED => {
             app.dragging = false;
             _ = ui.KillTimer(hwnd, timer_drag);
@@ -1309,8 +1785,8 @@ fn mainProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.win
             app.dpi = @floatFromInt(wp & 0xFFFF);
             const r: *const ui.RECT = @ptrFromInt(@as(usize, @bitCast(lp)));
             _ = ui.SetWindowPos(hwnd, null, r.left, r.top, r.right - r.left, r.bottom - r.top, 0x4 | 0x10);
-            relayout();
-            changed();
+            sidebarFont();
+            arrange();
         },
         WM_PAGE_READY => _ = ui.InvalidateRect(hwnd, null, 0),
         ui.WM_DESTROY => ui.PostQuitMessage(0),
@@ -1352,6 +1828,8 @@ fn buildMenu() ui.HANDLE {
     items.add(view, 0, ui.lit(""));
     items.add(view, cmd.fit_width, ui.lit("Fit &width\tCtrl+1"));
     items.add(view, cmd.fit_page, ui.lit("Fit &page\tCtrl+2"));
+    items.add(view, 0, ui.lit(""));
+    items.add(view, cmd.sidebar, ui.lit("&Sidebar\tF9"));
     const go = ui.CreatePopupMenu();
     items.add(go, cmd.previous, ui.lit("&Previous page"));
     items.add(go, cmd.next, ui.lit("&Next page"));
@@ -1386,6 +1864,7 @@ pub fn main() void {
     _ = ui.SetMenu(hwnd, buildMenu());
     // The find box, hidden until asked for: a child with a border that scrolls its text.
     app.find_box = ui.CreateWindowExW(0, ui.lit("EDIT"), ui.lit(""), 0x40000000 | 0x00800000 | 0x80, 0, 0, 10, 10, hwnd, null, inst, null);
+    makeSidebar(inst);
     ui.DragAcceptFiles(hwnd, 1);
     _ = ui.ShowWindow(hwnd, 1);
 
@@ -1416,6 +1895,13 @@ pub fn main() void {
                     continue;
                 },
                 else => {},
+            }
+        }
+        // The window's shortcuts also while the sidebar has the keyboard.
+        if (msg.message == ui.WM_KEYDOWN and msg.hwnd != app.hwnd and msg.hwnd != app.find_box) {
+            if (ui.GetKeyState(0x11) < 0 or msg.wParam == 0x72 or msg.wParam == 0x78 or msg.wParam == 0x1B) {
+                onKey(msg.wParam);
+                continue;
             }
         }
         _ = ui.TranslateMessage(&msg);

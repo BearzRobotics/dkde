@@ -393,3 +393,98 @@ pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;
 pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
 pub extern "kernel32" fn GetSystemTimeAsFileTime(*u64) callconv(.winapi) void;
 pub extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
+
+// ---- common controls, the shell, and a dialog for a password -----------------------------------
+
+pub extern "user32" fn EnableWindow(HWND, i32) callconv(.winapi) i32;
+pub extern "user32" fn GetWindowRect(HWND, *RECT) callconv(.winapi) i32;
+pub extern "shell32" fn ShellExecuteW(HWND, ?[*:0]const u16, [*:0]const u16, ?[*:0]const u16, ?[*:0]const u16, i32) callconv(.winapi) HANDLE;
+pub extern "comctl32" fn InitCommonControlsEx(*const extern struct { size: u32 = 8, classes: u32 }) callconv(.winapi) i32;
+
+pub const NMHDR = extern struct { hwnd: HWND, id: usize, code: i32 };
+pub const TVITEMW = extern struct { mask: u32 = 0, item: HANDLE = null, state: u32 = 0, state_mask: u32 = 0, text: ?[*]const u16 = null, text_max: i32 = 0, image: i32 = 0, selected_image: i32 = 0, children: i32 = 0, param: LPARAM = 0 };
+/// The item is the larger TVITEMEXW to Windows: `rest` keeps its other fields zero.
+pub const TVINSERTSTRUCTW = extern struct { parent: HANDLE, after: HANDLE, item: TVITEMW, rest: [6]u64 = @splat(0) };
+pub const NMTREEVIEWW = extern struct { hdr: NMHDR, action: u32, old: TVITEMW, new: TVITEMW, drag: POINT };
+pub const TVHITTESTINFO = extern struct { at: POINT, flags: u32 = 0, item: HANDLE = null };
+
+var asked: enum { waiting, ok, cancel } = .waiting;
+
+fn passwordProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) callconv(.winapi) LRESULT {
+    switch (msg) {
+        WM_COMMAND => switch (wp & 0xFFFF) {
+            1 => asked = .ok, // IDOK, also Enter
+            2 => asked = .cancel, // IDCANCEL, also Escape
+            else => {},
+        },
+        0x0010 => asked = .cancel, // WM_CLOSE
+        else => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    return 0;
+}
+
+/// Asks for a password over `owner`: its UTF-8 bytes in `out`, or null when the
+/// user gives up. The caller wipes `out`; the copies made here are wiped here.
+pub fn askPassword(owner: HWND, dpi: f64, title: [*:0]const u16, prompt: [*:0]const u16, out: []u8) ?[]u8 {
+    const inst = GetModuleHandleW(null);
+    const class = lit("DkdePassword");
+    // Registering a second time fails, harmlessly.
+    _ = RegisterClassExW(&.{ .lpfnWndProc = &passwordProc, .hInstance = inst, .hCursor = LoadCursorW(null, 32512), .hbrBackground = @ptrFromInt(16), .lpszClassName = class }); // COLOR_BTNFACE + 1
+    const px = struct {
+        fn f(v: f64, scale: f64) i32 {
+            return @intFromFloat(v * scale);
+        }
+    }.f;
+    const d = dpi / 96;
+    var over: RECT = .{};
+    _ = GetWindowRect(owner, &over);
+    const w = px(380, d);
+    const h = px(160, d);
+    // A popup with a caption and a close box, in the dialog frame.
+    const box = CreateWindowExW(0x1, class, title, 0x80000000 | 0x00C00000 | 0x00080000, over.left + @divTrunc(over.right - over.left - w, 2), over.top + @divTrunc(over.bottom - over.top - h, 3), w, h, owner, null, inst, null);
+    if (box == null) return null;
+    const font = uiFont(px(15, d), 400);
+    defer _ = DeleteObject(font);
+    const child = struct {
+        fn make(parent: HWND, f: HANDLE, kind: [*:0]const u16, text: [*:0]const u16, style: u32, id: usize, x: i32, y: i32, cw: i32, ch: i32) HWND {
+            const c = CreateWindowExW(0, kind, text, WS_CHILD | WS_VISIBLE | style, x, y, cw, ch, parent, @ptrFromInt(id), GetModuleHandleW(null), null);
+            _ = SendMessageW(c, 0x30, @intFromPtr(f), 1); // WM_SETFONT
+            return c;
+        }
+    }.make;
+    _ = child(box, font, lit("STATIC"), prompt, 0, 100, px(16, d), px(12, d), px(340, d), px(22, d));
+    // A border, Tab stop, hidden characters, scrolling.
+    const edit = child(box, font, lit("EDIT"), lit(""), 0x00800000 | WS_TABSTOP | 0x20 | 0x80, 101, px(16, d), px(40, d), px(332, d), px(26, d));
+    _ = SendMessageW(edit, 0x00C5, 127, 0); // EM_LIMITTEXT
+    _ = child(box, font, lit("BUTTON"), lit("OK"), WS_TABSTOP | 0x1, 1, px(160, d), px(80, d), px(90, d), px(28, d));
+    _ = child(box, font, lit("BUTTON"), lit("Cancel"), WS_TABSTOP, 2, px(258, d), px(80, d), px(90, d), px(28, d));
+    asked = .waiting;
+    _ = EnableWindow(owner, 0);
+    _ = ShowWindow(box, 5);
+    _ = SetFocus(edit);
+    var msg: MSG = .{};
+    while (asked == .waiting) {
+        if (GetMessageW(&msg, null, 0, 0) <= 0) {
+            PostQuitMessage(0); // for the loop outside
+            asked = .cancel;
+            break;
+        }
+        if (IsDialogMessageW(box, &msg) != 0) continue;
+        _ = TranslateMessage(&msg);
+        _ = DispatchMessageW(&msg);
+    }
+    var wide16: [128]u16 = @splat(0);
+    const n: usize = @intCast(@max(0, GetWindowTextW(edit, &wide16, wide16.len)));
+    _ = SetWindowTextW(edit, lit(""));
+    // The owner is enabled before the box goes, so that it gets the focus back.
+    _ = EnableWindow(owner, 1);
+    _ = DestroyWindow(box);
+    defer std.crypto.secureZero(u16, &wide16);
+    if (asked != .ok) return null;
+    var bytes: [384]u8 = undefined;
+    defer std.crypto.secureZero(u8, &bytes);
+    const text = wtext.fromWide(&bytes, wide16[0..n]);
+    const len = @min(text.len, out.len);
+    @memcpy(out[0..len], text[0..len]);
+    return out[0..len];
+}

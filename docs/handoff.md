@@ -100,8 +100,9 @@ Software items. (5) dinit service work waits for the owner's own distro.
 - **Windows ports started** (`docs/roadmap/windows-apps.md`): `src/winui`, pages drawn without
   cairo (now in pdfrender-zig, below), and a first Windows PDF viewer (`zig build winpdf`),
   tried under Wine only.
-- **The Windows PDF viewer now selects, finds, marks and saves** (still Wine only). Next there:
-  passwords, outline/thumbnails, links.
+- **The Windows PDF viewer now selects, finds, marks and saves** (still Wine only), opens
+  protected files, has a sidebar and follows links. Next there: real Windows, then JPEG
+  2000/JBIG2 and a sandbox before any release.
 - **The page renderer left this repo** for `BearzRobotics/pdfrender-zig` (0.1.1; checkout at
   `/stuff/git/pdfrender-zig`), which util-terminal uses too. Fix drawing faults there, release,
   then `zig fetch --save=pdfrender <url>` here (try it first with `zig build --fork=...`).

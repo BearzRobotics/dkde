@@ -529,8 +529,8 @@ fn addWindowsPdf(b: *std.Build) void {
     mod.addImport("imgcodec", imgcodec); // named by session.zig's stamps, which are not offered here
     mod.addImport("canvas", canvas);
     mod.addImport("winui", b.createModule(.{ .root_source_file = b.path("src/winui/winui.zig"), .target = target, .optimize = optimize }));
-    for ([_][]const u8{ "user32", "gdi32", "comdlg32", "kernel32", "shell32" }) |lib| mod.linkSystemLibrary(lib, .{});
-    const exe = b.addExecutable(.{ .name = "dkde-pdf", .root_module = mod });
+    for ([_][]const u8{ "user32", "gdi32", "comdlg32", "comctl32", "kernel32", "shell32" }) |lib| mod.linkSystemLibrary(lib, .{});
+    const exe = b.addExecutable(.{ .name = "dkde-pdf", .root_module = mod, .win32_manifest = b.path("src/pdf/dkde-pdf.manifest") });
     exe.subsystem = .windows;
     step.dependOn(&b.addInstallArtifact(exe, .{}).step);
 }

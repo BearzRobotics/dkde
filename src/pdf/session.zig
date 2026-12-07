@@ -50,6 +50,10 @@ pub const Session = struct {
         return fromDocument(gpa, try render.Document.openFromMemory(gpa, file_bytes));
     }
 
+    pub fn openBytesWithPassword(gpa: Allocator, file_bytes: []const u8, password: []const u8) !*Session {
+        return fromDocument(gpa, try render.Document.openFromMemoryWithPassword(gpa, file_bytes, password));
+    }
+
     fn fromDocument(gpa: Allocator, doc: *render.Document) !*Session {
         errdefer doc.close();
         const self = try gpa.create(Session);

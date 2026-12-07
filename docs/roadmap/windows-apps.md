@@ -49,7 +49,10 @@ Windows: it lacks Segoe UI and some symbol fonts.
 * Text and edits (done): selection (drag, double and triple click) and copy, find,
   highlight/underline/strike-out, undo, save and save as; `session.zig` and `textsel.zig`
   shared with dkde-pdf. Driven under Wine, with a non-ASCII file name and a certified file.
-* Next: passwords, thumbnails/outline, links; then the two points above that block a release.
+* Passwords, sidebar (outline and thumbnails) and links (done): same rules for links as
+  dkde-pdf (web and mail only, after a question). Driven under Wine; F3 and F9 could not be
+  tried there (the test X server presses Alt with function keys): try them on Windows.
+* Next: run it on real Windows; then the two points above that block a release.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).
