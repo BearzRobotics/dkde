@@ -16,12 +16,15 @@ written from scratch).
   or `zig build test`. The common modules a Windows app may use are listed in
   `src/common/wincommon.zig` (pure code only, no GLib).
 
-## Step 0 (shared): `src/winui`
+## Step 0 (shared): `src/winui` (done)
 
-`src/calendar/win.zig` declares its own Win32 bindings (lines 43-255), window class, message loop,
-GDI text and font helpers, DPI handling and file dialogs. Move those into a shared `src/winui/`
-module before the second app, so the apps do not each carry a copy. Do it by extracting, not
-by rewriting: the calendar must build and look the same afterwards.
+`src/winui/winui.zig` holds what the Windows front ends share: the Win32 and GDI declarations,
+UTF-16 text (`wtext.zig`), fonts and text drawing, the clipboard, the Open and Save dialogs and
+the screenshot hook. Window classes, the message loop and dialog controls stay in each app.
+There is no DPI handling yet (the calendar never had any): the PDF viewer must add it.
+
+The exes can be smoke-tested here under Wine on a private X server (`xvfb-run`). Wine is not
+Windows: it lacks Segoe UI and some symbol fonts.
 
 ## 1. PDF viewer (`dkde-pdf` -> `rosquin`-style standalone `dkde-pdf.exe`)
 

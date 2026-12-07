@@ -1810,7 +1810,6 @@ test "date keys" {
 
 test {
     _ = @import("liturgy.zig");
-    _ = @import("wtext.zig");
     _ = @import("calsys.zig");
     _ = @import("lunar.zig");
     _ = @import("worldcal.zig");

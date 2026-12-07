@@ -305,6 +305,8 @@ pub fn build(b: *std.Build) void {
         _ = addTests(b, test_step, pdfrender);
         _ = addTests(b, test_step, truetype);
     }
+    // The Windows front ends' text conversions are plain code: tested here, on this system.
+    if (selection.any(&.{"calendar"})) _ = addTests(b, test_step, b.createModule(.{ .root_source_file = b.path("src/winui/wtext.zig"), .target = target, .optimize = optimize }));
     if (selection.any(&.{"panel"})) addTests(b, test_step, x11desktop).has_side_effects = true; // DKDE_X11_TEST is read from the environment
     if (selection.any(&.{ "polkit", "polkit-ui" })) _ = addTests(b, test_step, polkit_proto);
 
@@ -483,6 +485,7 @@ fn addWindowsCalendar(b: *std.Build) void {
     const mod = b.createModule(.{ .root_source_file = b.path("src/calendar/win.zig"), .target = target, .optimize = .ReleaseSafe, .strip = true });
     rules.addImport("toml", b.dependency("toml", .{ .target = target, .optimize = .ReleaseSafe }).module("toml"));
     mod.addImport("common", rules);
+    mod.addImport("winui", b.createModule(.{ .root_source_file = b.path("src/winui/winui.zig"), .target = target, .optimize = .ReleaseSafe }));
     mod.addAnonymousImport("rosquin-font", .{ .root_source_file = b.path("data/fonts/RosquinGlyphs.ttf") });
     mod.addAnonymousImport("calendar-defaults", .{ .root_source_file = b.path("data/calendar.toml") });
     mod.addAnonymousImport("branding", .{ .root_source_file = b.path("data/branding-128.bgra") });

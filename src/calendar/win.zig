@@ -20,7 +20,8 @@
 //! ROSQUIN_NATIVE=1 shows the native names; ROSQUIN_SHOW=1..7 turns on the liturgical calendars (bits: Novus Ordo, 1962, Russian).
 
 const std = @import("std");
-const wtext = @import("wtext.zig");
+const ui = @import("winui");
+const wtext = ui.wtext;
 const common = @import("common");
 const civil = common.civil;
 const rosquin = common.rosquin;
@@ -39,250 +40,6 @@ const gpa = std.heap.page_allocator;
 const default_config = @embedFile("calendar-defaults");
 
 const Date = civil.Date;
-
-// ---- Win32 ---------------------------------------------------------------------------------
-
-const HANDLE = ?*anyopaque;
-const HWND = ?*anyopaque;
-const HDC = ?*anyopaque;
-const HGDI = ?*anyopaque;
-const WPARAM = usize;
-const LPARAM = isize;
-const LRESULT = isize;
-const WNDPROC = *const fn (HWND, u32, WPARAM, LPARAM) callconv(.winapi) LRESULT;
-
-const RECT = extern struct { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 };
-const POINT = extern struct { x: i32 = 0, y: i32 = 0 };
-const MSG = extern struct { hwnd: HWND = null, message: u32 = 0, wParam: WPARAM = 0, lParam: LPARAM = 0, time: u32 = 0, pt: POINT = .{}, lPrivate: u32 = 0 };
-const WNDCLASSEXW = extern struct {
-    cbSize: u32 = @sizeOf(WNDCLASSEXW),
-    style: u32 = 0,
-    lpfnWndProc: WNDPROC,
-    cbClsExtra: i32 = 0,
-    cbWndExtra: i32 = 0,
-    hInstance: HANDLE = null,
-    hIcon: HANDLE = null,
-    hCursor: HANDLE = null,
-    hbrBackground: HANDLE = null,
-    lpszMenuName: ?[*:0]const u16 = null,
-    lpszClassName: [*:0]const u16,
-    hIconSm: HANDLE = null,
-};
-const PAINTSTRUCT = extern struct { hdc: HDC = null, fErase: i32 = 0, rcPaint: RECT = .{}, fRestore: i32 = 0, fIncUpdate: i32 = 0, rgb: [32]u8 = undefined };
-const SCROLLINFO = extern struct { size: u32 = @sizeOf(SCROLLINFO), mask: u32 = 0, min: i32 = 0, max: i32 = 0, page: u32 = 0, pos: i32 = 0, track: i32 = 0 };
-const LOGFONTW = extern struct {
-    height: i32 = -16,
-    width: i32 = 0,
-    escapement: i32 = 0,
-    orientation: i32 = 0,
-    weight: i32 = 400,
-    italic: u8 = 0,
-    underline: u8 = 0,
-    strike: u8 = 0,
-    charset: u8 = 1,
-    out_precision: u8 = 0,
-    clip_precision: u8 = 0,
-    quality: u8 = 0,
-    pitch_family: u8 = 0,
-    face: [32]u16 = @splat(0),
-};
-const CHOOSEFONTW = extern struct {
-    size: u32 = @sizeOf(CHOOSEFONTW),
-    owner: HWND = null,
-    dc: HDC = null,
-    log_font: *LOGFONTW,
-    point_size: i32 = 0,
-    flags: u32 = 0,
-    colors: u32 = 0,
-    cust_data: isize = 0,
-    hook: ?*anyopaque = null,
-    template: ?[*:0]const u16 = null,
-    instance: HANDLE = null,
-    style: ?[*:0]u16 = null,
-    font_type: u16 = 0,
-    pad: u16 = 0,
-    size_min: i32 = 0,
-    size_max: i32 = 0,
-};
-const OPENFILENAMEW = extern struct {
-    lStructSize: u32 = @sizeOf(OPENFILENAMEW),
-    hwndOwner: HWND = null,
-    hInstance: HANDLE = null,
-    lpstrFilter: ?[*:0]const u16 = null,
-    lpstrCustomFilter: ?[*]u16 = null,
-    nMaxCustFilter: u32 = 0,
-    nFilterIndex: u32 = 1,
-    lpstrFile: [*]u16,
-    nMaxFile: u32,
-    lpstrFileTitle: ?[*]u16 = null,
-    nMaxFileTitle: u32 = 0,
-    lpstrInitialDir: ?[*:0]const u16 = null,
-    lpstrTitle: ?[*:0]const u16 = null,
-    Flags: u32 = 0,
-    nFileOffset: u16 = 0,
-    nFileExtension: u16 = 0,
-    lpstrDefExt: ?[*:0]const u16 = null,
-    lCustData: isize = 0,
-    lpfnHook: ?*anyopaque = null,
-    lpTemplateName: ?[*:0]const u16 = null,
-    pvReserved: ?*anyopaque = null,
-    dwReserved: u32 = 0,
-    FlagsEx: u32 = 0,
-};
-const SYSTEMTIME = extern struct { year: u16, month: u16, dow: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 };
-const BITMAPINFOHEADER = extern struct { size: u32 = 40, width: i32 = 0, height: i32 = 0, planes: u16 = 1, bits: u16 = 32, compression: u32 = 0, image: u32 = 0, xppm: i32 = 0, yppm: i32 = 0, used: u32 = 0, important: u32 = 0 };
-
-extern "user32" fn RegisterClassExW(*const WNDCLASSEXW) callconv(.winapi) u16;
-extern "user32" fn CreateWindowExW(u32, [*:0]const u16, [*:0]const u16, u32, i32, i32, i32, i32, HWND, HANDLE, HANDLE, ?*anyopaque) callconv(.winapi) HWND;
-extern "user32" fn DefWindowProcW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) LRESULT;
-extern "user32" fn ShowWindow(HWND, i32) callconv(.winapi) i32;
-extern "user32" fn UpdateWindow(HWND) callconv(.winapi) i32;
-extern "user32" fn GetMessageW(*MSG, HWND, u32, u32) callconv(.winapi) i32;
-extern "user32" fn TranslateMessage(*const MSG) callconv(.winapi) i32;
-extern "user32" fn DispatchMessageW(*const MSG) callconv(.winapi) LRESULT;
-extern "user32" fn IsDialogMessageW(HWND, *MSG) callconv(.winapi) i32;
-extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
-extern "user32" fn LoadCursorW(HANDLE, usize) callconv(.winapi) HANDLE;
-extern "user32" fn BeginPaint(HWND, *PAINTSTRUCT) callconv(.winapi) HDC;
-extern "user32" fn EndPaint(HWND, *const PAINTSTRUCT) callconv(.winapi) i32;
-extern "user32" fn GetClientRect(HWND, *RECT) callconv(.winapi) i32;
-extern "user32" fn InvalidateRect(HWND, ?*const RECT, i32) callconv(.winapi) i32;
-extern "user32" fn FillRect(HDC, *const RECT, HGDI) callconv(.winapi) i32;
-extern "user32" fn DrawTextW(HDC, [*]const u16, i32, *RECT, u32) callconv(.winapi) i32;
-extern "user32" fn CreateMenu() callconv(.winapi) HANDLE;
-extern "user32" fn CreatePopupMenu() callconv(.winapi) HANDLE;
-extern "user32" fn AppendMenuW(HANDLE, u32, usize, ?[*:0]const u16) callconv(.winapi) i32;
-extern "user32" fn SetMenu(HWND, HANDLE) callconv(.winapi) i32;
-extern "user32" fn CheckMenuRadioItem(HANDLE, u32, u32, u32, u32) callconv(.winapi) i32;
-extern "user32" fn GetWindowTextW(HWND, [*]u16, i32) callconv(.winapi) i32;
-extern "user32" fn GetWindowTextLengthW(HWND) callconv(.winapi) i32;
-extern "user32" fn SetWindowTextW(HWND, [*:0]const u16) callconv(.winapi) i32;
-extern "user32" fn DestroyWindow(HWND) callconv(.winapi) i32;
-extern "user32" fn SetFocus(HWND) callconv(.winapi) HWND;
-extern "user32" fn SendMessageW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) LRESULT;
-extern "user32" fn TrackPopupMenu(HANDLE, u32, i32, i32, i32, HWND, ?*const RECT) callconv(.winapi) i32;
-extern "user32" fn ClientToScreen(HWND, *POINT) callconv(.winapi) i32;
-extern "user32" fn SetScrollInfo(HWND, i32, *const SCROLLINFO, i32) callconv(.winapi) i32;
-extern "user32" fn SystemParametersInfoW(u32, u32, ?*anyopaque, u32) callconv(.winapi) i32;
-extern "user32" fn GetDlgItem(HWND, i32) callconv(.winapi) HWND;
-extern "user32" fn GetKeyState(i32) callconv(.winapi) i16;
-extern "user32" fn GetDC(HWND) callconv(.winapi) HDC;
-extern "user32" fn ReleaseDC(HWND, HDC) callconv(.winapi) i32;
-
-extern "gdi32" fn CreateFontW(i32, i32, i32, i32, i32, u32, u32, u32, u32, u32, u32, u32, u32, [*:0]const u16) callconv(.winapi) HGDI;
-extern "gdi32" fn SelectObject(HDC, HGDI) callconv(.winapi) HGDI;
-extern "gdi32" fn DeleteObject(HGDI) callconv(.winapi) i32;
-extern "gdi32" fn SetBkMode(HDC, i32) callconv(.winapi) i32;
-extern "gdi32" fn SetTextColor(HDC, u32) callconv(.winapi) u32;
-extern "gdi32" fn TextOutW(HDC, i32, i32, [*]const u16, i32) callconv(.winapi) i32;
-extern "gdi32" fn CreateSolidBrush(u32) callconv(.winapi) HGDI;
-extern "gdi32" fn CreatePen(i32, i32, u32) callconv(.winapi) HGDI;
-extern "gdi32" fn Rectangle(HDC, i32, i32, i32, i32) callconv(.winapi) i32;
-extern "gdi32" fn Ellipse(HDC, i32, i32, i32, i32) callconv(.winapi) i32;
-extern "gdi32" fn Pie(HDC, i32, i32, i32, i32, i32, i32, i32, i32) callconv(.winapi) i32;
-extern "gdi32" fn CreateCompatibleDC(HDC) callconv(.winapi) HDC;
-extern "gdi32" fn CreateCompatibleBitmap(HDC, i32, i32) callconv(.winapi) HGDI;
-extern "gdi32" fn BitBlt(HDC, i32, i32, i32, i32, HDC, i32, i32, u32) callconv(.winapi) i32;
-extern "gdi32" fn DeleteDC(HDC) callconv(.winapi) i32;
-extern "gdi32" fn AddFontMemResourceEx(*const anyopaque, u32, ?*anyopaque, *u32) callconv(.winapi) HANDLE;
-extern "gdi32" fn GetDIBits(HDC, HGDI, u32, u32, ?*anyopaque, *BITMAPINFOHEADER, u32) callconv(.winapi) i32;
-extern "user32" fn MessageBoxW(HWND, [*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
-extern "user32" fn SetTimer(HWND, usize, u32, ?*anyopaque) callconv(.winapi) usize;
-extern "user32" fn KillTimer(HWND, usize) callconv(.winapi) i32;
-extern "user32" fn MoveWindow(HWND, i32, i32, i32, i32, i32) callconv(.winapi) i32;
-extern "user32" fn ShowWindowAsync(HWND, i32) callconv(.winapi) i32;
-extern "user32" fn CheckMenuItem(HANDLE, u32, u32) callconv(.winapi) u32;
-extern "comdlg32" fn GetOpenFileNameW(*OPENFILENAMEW) callconv(.winapi) i32;
-extern "comdlg32" fn GetSaveFileNameW(*OPENFILENAMEW) callconv(.winapi) i32;
-extern "kernel32" fn GetSystemTime(*SYSTEMTIME) callconv(.winapi) void;
-extern "kernel32" fn SystemTimeToTzSpecificLocalTime(?*anyopaque, *const SYSTEMTIME, *SYSTEMTIME) callconv(.winapi) i32;
-extern "gdi32" fn StretchDIBits(HDC, i32, i32, i32, i32, i32, i32, i32, i32, *const anyopaque, *const BITMAPINFOHEADER, u32, u32) callconv(.winapi) i32;
-extern "gdi32" fn SetStretchBltMode(HDC, i32) callconv(.winapi) i32;
-extern "user32" fn OpenClipboard(HWND) callconv(.winapi) i32;
-extern "user32" fn EmptyClipboard() callconv(.winapi) i32;
-extern "user32" fn SetClipboardData(u32, HANDLE) callconv(.winapi) HANDLE;
-extern "user32" fn CloseClipboard() callconv(.winapi) i32;
-extern "kernel32" fn GlobalAlloc(u32, usize) callconv(.winapi) HANDLE;
-extern "kernel32" fn GlobalLock(HANDLE) callconv(.winapi) ?*anyopaque;
-extern "kernel32" fn GlobalUnlock(HANDLE) callconv(.winapi) i32;
-extern "comdlg32" fn ChooseFontW(*CHOOSEFONTW) callconv(.winapi) i32;
-extern "gdi32" fn GetGlyphIndicesW(HDC, [*]const u16, i32, [*]u16, u32) callconv(.winapi) u32;
-extern "gdi32" fn ExtTextOutW(HDC, i32, i32, u32, ?*const RECT, [*]const u16, u32, ?[*]const i32) callconv(.winapi) i32;
-extern "gdi32" fn IntersectClipRect(HDC, i32, i32, i32, i32) callconv(.winapi) i32;
-extern "gdi32" fn SelectClipRgn(HDC, HGDI) callconv(.winapi) i32;
-extern "gdi32" fn GetStockObject(i32) callconv(.winapi) HGDI;
-
-extern "kernel32" fn GetModuleHandleW(?[*:0]const u16) callconv(.winapi) HANDLE;
-extern "kernel32" fn GetLocalTime(*SYSTEMTIME) callconv(.winapi) void;
-extern "kernel32" fn GetEnvironmentVariableW([*:0]const u16, ?[*]u16, u32) callconv(.winapi) u32;
-extern "kernel32" fn CreateFileW([*:0]const u16, u32, u32, ?*anyopaque, u32, u32, HANDLE) callconv(.winapi) HANDLE;
-extern "kernel32" fn WriteFile(HANDLE, [*]const u8, u32, *u32, ?*anyopaque) callconv(.winapi) i32;
-extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) i32;
-extern "kernel32" fn ExitProcess(u32) callconv(.winapi) noreturn;
-
-const WM_DESTROY = 0x0002;
-const WM_SIZE = 0x0005;
-const WM_PAINT = 0x000F;
-const WM_CLOSE = 0x0010;
-const WM_ERASEBKGND = 0x0014;
-const WM_KEYDOWN = 0x0100;
-const WM_COMMAND = 0x0111;
-const WM_LBUTTONDOWN = 0x0201;
-const WM_MOUSEWHEEL = 0x020A;
-const WM_VSCROLL = 0x0115;
-const WM_TIMER = 0x0113;
-const WS_CLIPCHILDREN = 0x02000000;
-const ES_MULTILINE = 0x4;
-const ES_AUTOVSCROLL = 0x40;
-const ES_WANTRETURN = 0x1000;
-const CBS_DROPDOWNLIST = 0x3;
-const BS_AUTOCHECKBOX = 0x3;
-const WM_HSCROLL = 0x0114;
-const WS_VSCROLL = 0x00200000;
-const WS_HSCROLL = 0x00100000;
-const WM_SETFONT = 0x0030;
-const WS_OVERLAPPEDWINDOW = 0x00CF0000;
-const WS_CAPTION_SYSMENU = 0x00C00000 | 0x00080000;
-const WS_CHILD = 0x40000000;
-const WS_VISIBLE = 0x10000000;
-const WS_TABSTOP = 0x00010000;
-const WS_BORDER = 0x00800000;
-const BS_DEFPUSHBUTTON = 0x1;
-const MF_STRING = 0x0;
-const MF_POPUP = 0x10;
-const MF_SEPARATOR = 0x800;
-const CW_USEDEFAULT: i32 = @bitCast(@as(u32, 0x80000000));
-
-// ---- strings -----------------------------------------------------------------------------------
-
-fn lit(comptime s: []const u8) [*:0]const u16 {
-    @setEvalBranchQuota(100000);
-    return std.unicode.utf8ToUtf16LeStringLiteral(s);
-}
-
-/// Never past the end of `buf`, whatever the length of `text`.
-fn wide(buf: []u16, text: []const u8) []const u16 {
-    return wtext.toWide(buf, text);
-}
-
-/// The whole of a text box, however long, in `a`'s memory. What is read here is
-/// saved again: it must not be cut to the size of a buffer.
-fn windowText(a: std.mem.Allocator, hwnd: HWND) []const u8 {
-    const length: usize = @intCast(@max(GetWindowTextLengthW(hwnd), 0));
-    const w = a.alloc(u16, length + 1) catch return "";
-    const n: usize = @intCast(@max(GetWindowTextW(hwnd, w.ptr, @intCast(w.len)), 0));
-    // At most three bytes for each unit.
-    const out = a.alloc(u8, n * 3) catch return "";
-    return wtext.fromWide(out, w[0..n]);
-}
-
-/// Puts the whole of `text` in a text box. False when there is no memory for it.
-fn setWindowText(hwnd: HWND, text: []const u8) bool {
-    const w = gpa.alloc(u16, text.len + 1) catch return false;
-    defer gpa.free(w);
-    _ = wtext.toWide(w, text);
-    return SetWindowTextW(hwnd, @ptrCast(w.ptr)) != 0;
-}
 
 // ---- state ---------------------------------------------------------------------------------------
 
@@ -304,10 +61,10 @@ const kinds = [3]liturgy.Kind{ .novus_ordo, .tlm1962, .orthodox_ru };
 const kind_names = [3][]const u8{ "Novus Ordo", "Traditional (1962)", "Russian Orthodox" };
 
 const State = struct {
-    hwnd: HWND = null,
-    goto: HWND = null,
-    goto_edit: HWND = null,
-    goto_note: HWND = null,
+    hwnd: ui.HWND = null,
+    goto: ui.HWND = null,
+    goto_edit: ui.HWND = null,
+    goto_note: ui.HWND = null,
     sys: calsys.System = .rosquin_months,
     year: i32 = 0,
     month: u8 = 1,
@@ -316,12 +73,12 @@ const State = struct {
     cells: [400]Cell = undefined,
     ncells: usize = 0,
     glyph_size: i32 = 0,
-    glyph_font: HGDI = null,
+    glyph_font: ui.HGDI = null,
     shot: [260]u16 = undefined,
     shot_len: usize = 0,
-    menu: HANDLE = null,
-    sys_menu: HANDLE = null,
-    options_menu: HANDLE = null,
+    menu: ui.HANDLE = null,
+    sys_menu: ui.HANDLE = null,
+    options_menu: ui.HANDLE = null,
     // The settings file, the events in it, and the clock style.
     cfg: ?common.Config = null,
     list: ?events.List = null,
@@ -336,13 +93,13 @@ const State = struct {
     saved_show: [3]bool = .{ false, false, false },
     saved_named: bool = true,
     // The note of the selected day (an EDIT control) and the event editor window.
-    notes: HWND = null,
+    notes: ui.HWND = null,
     note_loading: bool = false,
     note_dirty: bool = false,
     note_key: [10:0]u8 = @splat(0),
-    editor: HWND = null,
+    editor: ui.HWND = null,
     last_check: i64 = 0,
-    gui_font: HGDI = null,
+    gui_font: ui.HGDI = null,
     // The liturgical calendars (built in), and which are shown.
     show: [3]bool = .{ false, false, false },
     tables: [3]?liturgy.Table = .{ null, null, null },
@@ -364,9 +121,9 @@ var st: State = .{};
 fn utcToLocal(utc_minutes: i64) i64 {
     const d = civil.civilFromDays(@divFloor(utc_minutes, 1440));
     const m: i64 = @mod(utc_minutes, 1440);
-    const u: SYSTEMTIME = .{ .year = @intCast(d.year), .month = d.month, .dow = 0, .day = d.day, .hour = @intCast(@divFloor(m, 60)), .minute = @intCast(@mod(m, 60)), .second = 0, .ms = 0 };
-    var l: SYSTEMTIME = undefined;
-    if (SystemTimeToTzSpecificLocalTime(null, &u, &l) == 0) return utc_minutes;
+    const u: ui.SYSTEMTIME = .{ .year = @intCast(d.year), .month = d.month, .dow = 0, .day = d.day, .hour = @intCast(@divFloor(m, 60)), .minute = @intCast(@mod(m, 60)), .second = 0, .ms = 0 };
+    var l: ui.SYSTEMTIME = undefined;
+    if (ui.SystemTimeToTzSpecificLocalTime(null, &u, &l) == 0) return utc_minutes;
     return civil.daysFromCivil(l.year, @intCast(l.month), @intCast(l.day)) * 1440 + @as(i64, l.hour) * 60 + l.minute;
 }
 
@@ -378,8 +135,8 @@ fn systemOffset(utc_seconds: i64) i32 {
 
 /// Local minutes since 1970 now.
 fn nowMinutes() i64 {
-    var now: SYSTEMTIME = undefined;
-    GetLocalTime(&now);
+    var now: ui.SYSTEMTIME = undefined;
+    ui.GetLocalTime(&now);
     return civil.daysFromCivil(now.year, @intCast(now.month), @intCast(now.day)) * 1440 + @as(i64, now.hour) * 60 + now.minute;
 }
 
@@ -449,7 +206,7 @@ fn saveView() void {
     st.saved_sys = st.sys;
     st.saved_show = st.show;
     st.saved_named = st.named_only;
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn saveBool(key: [:0]const u8, value: bool) void {
@@ -461,7 +218,7 @@ fn reloadEvents() void {
     const fresh = events.load(gpa, c) catch return;
     if (st.list) |*old| old.deinit();
     st.list = fresh;
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn eventColor(c: events.Color) u32 {
@@ -493,7 +250,7 @@ fn select(date: Date) void {
     }
     st.year = v.year;
     st.month = page;
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn shiftPage(delta: i32) void {
@@ -509,13 +266,13 @@ fn shiftPage(delta: i32) void {
     st.month = @intCast(m);
     st.ox = 0;
     st.oy = 0;
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn setSystem(index: usize) void {
     if (index > 9) return;
     st.sys = @enumFromInt(index);
-    _ = CheckMenuRadioItem(st.sys_menu, 100, 109, @intCast(100 + index), 0);
+    _ = ui.CheckMenuRadioItem(st.sys_menu, 100, 109, @intCast(100 + index), 0);
     select(st.selected);
 }
 
@@ -561,13 +318,13 @@ fn oldNoteKey(key: *const [10:0]u8) [11:0]u8 {
 
 /// Saves the visible note if it changed.
 fn flushNote() void {
-    _ = KillTimer(st.hwnd, 2);
+    _ = ui.KillTimer(st.hwnd, 2);
     if (!st.note_dirty or st.notes == null) return;
     st.note_dirty = false;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const text = a.dupeSentinel(u8, windowText(a, st.notes), 0) catch return;
+    const text = a.dupeSentinel(u8, ui.windowText(a, st.notes), 0) catch return;
     if (st.cfg) |*c| {
         if (text.len == 0) c.removeKey("notes", &st.note_key) catch {} else c.setString("notes", &st.note_key, text) catch return;
         // The note now lives under the right key.
@@ -589,20 +346,20 @@ fn loadNote(date: Date) void {
             const old = oldNoteKey(&st.note_key);
             const earlier: ?[]u8 = if (s.len == 0) (c.getString(gpa, "notes", &old, "") catch null) else null;
             defer if (earlier) |e| gpa.free(e);
-            shown = setWindowText(st.notes, earlier orelse s);
+            shown = ui.setWindowText(st.notes, earlier orelse s);
         } else |_| {}
     }
-    if (!shown) _ = setWindowText(st.notes, "");
+    if (!shown) _ = ui.setWindowText(st.notes, "");
 }
 
 fn layoutNotes(w: i32, h: i32) void {
     if (st.notes == null) return;
     if (w <= 760) {
-        _ = ShowWindowAsync(st.notes, 0);
+        _ = ui.ShowWindowAsync(st.notes, 0);
         return;
     }
-    _ = ShowWindowAsync(st.notes, 5);
-    _ = MoveWindow(st.notes, w - 330 + 4, h - 8 - 150, 330 - 20, 150, 1);
+    _ = ui.ShowWindowAsync(st.notes, 5);
+    _ = ui.MoveWindow(st.notes, w - 330 + 4, h - 8 - 150, 330 - 20, 150, 1);
 }
 
 // ---- events: the editor ------------------------------------------------------------------------
@@ -620,9 +377,9 @@ const ID_COLOR = 19;
 const ID_NOTES = 20;
 
 const remind_minutes = [_]i32{ -1, 0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080 };
-const remind_labels = [_][*:0]const u16{ lit("No reminder"), lit("At the start"), lit("5 minutes before"), lit("10 minutes before"), lit("15 minutes before"), lit("30 minutes before"), lit("1 hour before"), lit("2 hours before"), lit("1 day before"), lit("2 days before"), lit("1 week before") };
-const repeat_labels = [_][*:0]const u16{ lit("Does not repeat"), lit("Daily"), lit("Weekly"), lit("Monthly"), lit("Yearly") };
-const color_labels = [_][*:0]const u16{ lit("Default"), lit("Red"), lit("Orange"), lit("Yellow"), lit("Green"), lit("Teal"), lit("Blue"), lit("Purple"), lit("Pink"), lit("Gray") };
+const remind_labels = [_][*:0]const u16{ ui.lit("No reminder"), ui.lit("At the start"), ui.lit("5 minutes before"), ui.lit("10 minutes before"), ui.lit("15 minutes before"), ui.lit("30 minutes before"), ui.lit("1 hour before"), ui.lit("2 hours before"), ui.lit("1 day before"), ui.lit("2 days before"), ui.lit("1 week before") };
+const repeat_labels = [_][*:0]const u16{ ui.lit("Does not repeat"), ui.lit("Daily"), ui.lit("Weekly"), ui.lit("Monthly"), ui.lit("Yearly") };
+const color_labels = [_][*:0]const u16{ ui.lit("Default"), ui.lit("Red"), ui.lit("Orange"), ui.lit("Yellow"), ui.lit("Green"), ui.lit("Teal"), ui.lit("Blue"), ui.lit("Purple"), ui.lit("Pink"), ui.lit("Gray") };
 
 /// The event being edited: its id and uid when it exists already.
 var ed_id: [64]u8 = undefined;
@@ -632,47 +389,47 @@ var ed_uid_len: usize = 0;
 /// The event's own reminder, when the list had to have it added; else -1.
 var ed_kept_remind: i32 = -1;
 
-fn child(parent: HWND, class: [*:0]const u16, title: [*:0]const u16, style: u32, x: i32, y: i32, w: i32, h: i32, id: usize) HWND {
-    const inst = GetModuleHandleW(null);
-    const c = CreateWindowExW(if (class[0] == 'E') 0x200 else 0, class, title, WS_CHILD | WS_VISIBLE | style, x, y, w, h, parent, @ptrFromInt(id), inst, null);
-    if (st.gui_font != null) _ = SendMessageW(c, WM_SETFONT, @intFromPtr(st.gui_font), 1);
+fn child(parent: ui.HWND, class: [*:0]const u16, title: [*:0]const u16, style: u32, x: i32, y: i32, w: i32, h: i32, id: usize) ui.HWND {
+    const inst = ui.GetModuleHandleW(null);
+    const c = ui.CreateWindowExW(if (class[0] == 'E') 0x200 else 0, class, title, ui.WS_CHILD | ui.WS_VISIBLE | style, x, y, w, h, parent, @ptrFromInt(id), inst, null);
+    if (st.gui_font != null) _ = ui.SendMessageW(c, ui.WM_SETFONT, @intFromPtr(st.gui_font), 1);
     return c;
 }
 
-fn caption(parent: HWND, text16: [*:0]const u16, x: i32, y: i32) void {
-    _ = child(parent, lit("STATIC"), text16, 0, x, y + 3, 90, 20, 0);
+fn caption(parent: ui.HWND, text16: [*:0]const u16, x: i32, y: i32) void {
+    _ = child(parent, ui.lit("STATIC"), text16, 0, x, y + 3, 90, 20, 0);
 }
 
-fn dlgItem(parent: HWND, id: usize) HWND {
-    return GetDlgItem(parent, @intCast(id));
+fn dlgItem(parent: ui.HWND, id: usize) ui.HWND {
+    return ui.GetDlgItem(parent, @intCast(id));
 }
 
-fn setText8(parent: HWND, id: usize, s: []const u8) void {
-    _ = setWindowText(dlgItem(parent, id), s);
+fn setText8(parent: ui.HWND, id: usize, s: []const u8) void {
+    _ = ui.setWindowText(dlgItem(parent, id), s);
 }
 
-fn getText8(a: std.mem.Allocator, parent: HWND, id: usize) []const u8 {
-    return windowText(a, dlgItem(parent, id));
+fn getText8(a: std.mem.Allocator, parent: ui.HWND, id: usize) []const u8 {
+    return ui.windowText(a, dlgItem(parent, id));
 }
 
-fn combo(parent: HWND, id: usize, items: []const [*:0]const u16, x: i32, y: i32, w: i32, sel: usize) void {
-    const c = child(parent, lit("COMBOBOX"), lit(""), CBS_DROPDOWNLIST | WS_TABSTOP | 0x200000, x, y, w, 240, id);
-    for (items) |it| _ = SendMessageW(c, 0x143, 0, @bitCast(@intFromPtr(it)));
-    _ = SendMessageW(c, 0x14E, sel, 0);
+fn combo(parent: ui.HWND, id: usize, items: []const [*:0]const u16, x: i32, y: i32, w: i32, sel: usize) void {
+    const c = child(parent, ui.lit("COMBOBOX"), ui.lit(""), ui.CBS_DROPDOWNLIST | ui.WS_TABSTOP | 0x200000, x, y, w, 240, id);
+    for (items) |it| _ = ui.SendMessageW(c, 0x143, 0, @bitCast(@intFromPtr(it)));
+    _ = ui.SendMessageW(c, 0x14E, sel, 0);
 }
 
-fn comboSel(parent: HWND, id: usize) usize {
-    const v = SendMessageW(dlgItem(parent, id), 0x147, 0, 0);
+fn comboSel(parent: ui.HWND, id: usize) usize {
+    const v = ui.SendMessageW(dlgItem(parent, id), 0x147, 0, 0);
     return if (v < 0) 0 else @intCast(v);
 }
 
 fn openEditor(existing: ?*const events.Event, date: Date) void {
     if (st.editor != null) {
-        _ = SetFocus(st.editor);
+        _ = ui.SetFocus(st.editor);
         return;
     }
-    const inst = GetModuleHandleW(null);
-    const w = CreateWindowExW(0, lit("RosquinEvent"), if (existing != null) lit("Edit event") else lit("New event"), WS_CAPTION_SYSMENU | WS_VISIBLE, 160, 120, 500, 470, st.hwnd, null, inst, null);
+    const inst = ui.GetModuleHandleW(null);
+    const w = ui.CreateWindowExW(0, ui.lit("RosquinEvent"), if (existing != null) ui.lit("Edit event") else ui.lit("New event"), ui.WS_CAPTION_SYSMENU | ui.WS_VISIBLE, 160, 120, 500, 470, st.hwnd, null, inst, null);
     st.editor = w;
     var ev: events.Event = .{ .id = "", .title = "", .date = date, .end_date = date };
     if (existing) |e| ev = e.*;
@@ -684,22 +441,22 @@ fn openEditor(existing: ?*const events.Event, date: Date) void {
         ed_uid_len = @min(e.uid.len, ed_uid.len);
         @memcpy(ed_uid[0..ed_uid_len], e.uid[0..ed_uid_len]);
     }
-    caption(w, lit("Title"), 12, 12);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 110, 12, 370, 24, ID_TITLE);
-    caption(w, lit("Place"), 12, 46);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 110, 46, 370, 24, ID_PLACE);
-    caption(w, lit("Date"), 12, 80);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 110, 80, 110, 24, ID_DATE);
-    caption(w, lit("to"), 236, 80);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 262, 80, 110, 24, ID_END);
-    _ = child(w, lit("BUTTON"), lit("All day"), BS_AUTOCHECKBOX | WS_TABSTOP, 110, 114, 90, 22, ID_ALLDAY);
-    caption(w, lit("Start"), 212, 114);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 258, 112, 60, 24, ID_START);
-    caption(w, lit("End"), 332, 114);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER, 366, 112, 60, 24, ID_ENDT);
-    caption(w, lit("Repeat"), 12, 148);
+    caption(w, ui.lit("Title"), 12, 12);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 110, 12, 370, 24, ID_TITLE);
+    caption(w, ui.lit("Place"), 12, 46);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 110, 46, 370, 24, ID_PLACE);
+    caption(w, ui.lit("Date"), 12, 80);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 110, 80, 110, 24, ID_DATE);
+    caption(w, ui.lit("to"), 236, 80);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 262, 80, 110, 24, ID_END);
+    _ = child(w, ui.lit("BUTTON"), ui.lit("All day"), ui.BS_AUTOCHECKBOX | ui.WS_TABSTOP, 110, 114, 90, 22, ID_ALLDAY);
+    caption(w, ui.lit("Start"), 212, 114);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 258, 112, 60, 24, ID_START);
+    caption(w, ui.lit("End"), 332, 114);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER, 366, 112, 60, 24, ID_ENDT);
+    caption(w, ui.lit("Repeat"), 12, 148);
     combo(w, ID_REPEAT, &repeat_labels, 110, 148, 200, @intFromEnum(ev.repeat));
-    caption(w, lit("Reminder"), 12, 182);
+    caption(w, ui.lit("Reminder"), 12, 182);
     var rsel: ?usize = null;
     for (remind_minutes, 0..) |m, i| if (m == ev.remind) {
         rsel = i;
@@ -711,18 +468,18 @@ fn openEditor(existing: ?*const events.Event, date: Date) void {
         var text_buf: [48]u8 = undefined;
         var wide_buf: [48]u16 = undefined;
         const label = std.fmt.bufPrint(&text_buf, "{d} minutes before", .{ev.remind}) catch "";
-        _ = wide(&wide_buf, label);
-        _ = SendMessageW(dlgItem(w, ID_REMIND), 0x143, 0, @bitCast(@intFromPtr(&wide_buf)));
-        _ = SendMessageW(dlgItem(w, ID_REMIND), 0x14E, remind_minutes.len, 0);
+        _ = ui.wide(&wide_buf, label);
+        _ = ui.SendMessageW(dlgItem(w, ID_REMIND), 0x143, 0, @bitCast(@intFromPtr(&wide_buf)));
+        _ = ui.SendMessageW(dlgItem(w, ID_REMIND), 0x14E, remind_minutes.len, 0);
         ed_kept_remind = ev.remind;
     }
-    caption(w, lit("Colour"), 12, 216);
+    caption(w, ui.lit("Colour"), 12, 216);
     combo(w, ID_COLOR, &color_labels, 110, 216, 200, @intFromEnum(ev.color));
-    caption(w, lit("Notes"), 12, 250);
-    _ = child(w, lit("EDIT"), lit(""), WS_TABSTOP | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL, 110, 250, 370, 120, ID_NOTES);
-    _ = child(w, lit("BUTTON"), lit("Save"), WS_TABSTOP | BS_DEFPUSHBUTTON, 290, 390, 90, 28, 1);
-    _ = child(w, lit("BUTTON"), lit("Cancel"), WS_TABSTOP, 390, 390, 90, 28, 2);
-    if (existing != null) _ = child(w, lit("BUTTON"), lit("Delete"), WS_TABSTOP, 12, 390, 90, 28, 3);
+    caption(w, ui.lit("Notes"), 12, 250);
+    _ = child(w, ui.lit("EDIT"), ui.lit(""), ui.WS_TABSTOP | ui.WS_BORDER | ui.ES_MULTILINE | ui.ES_AUTOVSCROLL | ui.ES_WANTRETURN | ui.WS_VSCROLL, 110, 250, 370, 120, ID_NOTES);
+    _ = child(w, ui.lit("BUTTON"), ui.lit("Save"), ui.WS_TABSTOP | ui.BS_DEFPUSHBUTTON, 290, 390, 90, 28, 1);
+    _ = child(w, ui.lit("BUTTON"), ui.lit("Cancel"), ui.WS_TABSTOP, 390, 390, 90, 28, 2);
+    if (existing != null) _ = child(w, ui.lit("BUTTON"), ui.lit("Delete"), ui.WS_TABSTOP, 12, 390, 90, 28, 3);
 
     var db: [16]u8 = undefined;
     var tb: [8]u8 = undefined;
@@ -733,8 +490,8 @@ fn openEditor(existing: ?*const events.Event, date: Date) void {
     setText8(w, ID_START, events.formatTime(&tb, ev.start));
     setText8(w, ID_ENDT, events.formatTime(&tb, ev.end));
     setText8(w, ID_NOTES, ev.notes);
-    _ = SendMessageW(dlgItem(w, ID_ALLDAY), 0xF1, @intFromBool(ev.all_day), 0);
-    _ = SetFocus(dlgItem(w, ID_TITLE));
+    _ = ui.SendMessageW(dlgItem(w, ID_ALLDAY), 0xF1, @intFromBool(ev.all_day), 0);
+    _ = ui.SetFocus(dlgItem(w, ID_TITLE));
 }
 
 fn saveEditor() void {
@@ -745,36 +502,36 @@ fn saveEditor() void {
     const a = arena.allocator();
     const title = std.mem.trim(u8, getText8(a, w, ID_TITLE), " \t");
     if (title.len == 0) {
-        _ = MessageBoxW(w, lit("Please give the event a title."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("Please give the event a title."), ui.lit("Event"), 0x30);
         return;
     }
     const date = events.parseDate(std.mem.trim(u8, getText8(a, w, ID_DATE), " ")) orelse {
-        _ = MessageBoxW(w, lit("The date must look like 2026-11-06."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("The date must look like 2026-11-06."), ui.lit("Event"), 0x30);
         return;
     };
     const end_text = std.mem.trim(u8, getText8(a, w, ID_END), " ");
     const end_date = if (end_text.len == 0) date else (events.parseDate(end_text) orelse {
-        _ = MessageBoxW(w, lit("The end date must look like 2026-11-06."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("The end date must look like 2026-11-06."), ui.lit("Event"), 0x30);
         return;
     });
     if (end_date.days() < date.days()) {
-        _ = MessageBoxW(w, lit("The event cannot end before it starts."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("The event cannot end before it starts."), ui.lit("Event"), 0x30);
         return;
     }
-    const all_day = SendMessageW(dlgItem(w, ID_ALLDAY), 0xF0, 0, 0) == 1;
+    const all_day = ui.SendMessageW(dlgItem(w, ID_ALLDAY), 0xF0, 0, 0) == 1;
     const start = events.parseTime(std.mem.trim(u8, getText8(a, w, ID_START), " ")) orelse if (all_day) @as(u16, 540) else {
-        _ = MessageBoxW(w, lit("The start time must look like 09:00."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("The start time must look like 09:00."), ui.lit("Event"), 0x30);
         return;
     };
     const end = events.parseTime(std.mem.trim(u8, getText8(a, w, ID_ENDT), " ")) orelse if (all_day) @as(u16, 600) else {
-        _ = MessageBoxW(w, lit("The end time must look like 10:00."), lit("Event"), 0x30);
+        _ = ui.MessageBoxW(w, ui.lit("The end time must look like 10:00."), ui.lit("Event"), 0x30);
         return;
     };
     var idbuf: [32]u8 = undefined;
     var id: []const u8 = ed_id[0..ed_id_len];
     if (id.len == 0) {
-        var now: SYSTEMTIME = undefined;
-        GetSystemTime(&now);
+        var now: ui.SYSTEMTIME = undefined;
+        ui.GetSystemTime(&now);
         const secs = civil.daysFromCivil(now.year, @intCast(now.month), @intCast(now.day)) * 86400 + @as(i64, now.hour) * 3600 + @as(i64, now.minute) * 60 + now.second;
         id = events.newId(&idbuf, secs * 1000000 + @as(i64, now.ms) * 1000);
     }
@@ -795,74 +552,60 @@ fn saveEditor() void {
     };
     if (st.list) |*list| if (list.find(id)) |old| events.carryOver(old, &ev);
     events.save(gpa, c, ev) catch {
-        _ = MessageBoxW(w, lit("The event could not be saved."), lit("Event"), 0x10);
+        _ = ui.MessageBoxW(w, ui.lit("The event could not be saved."), ui.lit("Event"), 0x10);
         return;
     };
     reloadEvents();
-    _ = DestroyWindow(w);
+    _ = ui.DestroyWindow(w);
 }
 
 fn deleteEvent(id: []const u8) void {
     const c = &(st.cfg orelse return);
-    if (MessageBoxW(st.hwnd, lit("Delete this event?"), lit("Delete"), 0x34) != 6) return; // YES/NO + warning
+    if (ui.MessageBoxW(st.hwnd, ui.lit("Delete this event?"), ui.lit("Delete"), 0x34) != 6) return; // YES/NO + warning
     if (st.list) |*list| {
         if (list.find(id)) |gone| events.removeWithChanges(gpa, c, list.items, gone) catch {};
     }
     reloadEvents();
 }
 
-fn editorProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) callconv(.winapi) LRESULT {
+fn editorProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.winapi) ui.LRESULT {
     switch (msg) {
-        WM_COMMAND => {
+        ui.WM_COMMAND => {
             const id = wp & 0xFFFF;
             if (id == 1) saveEditor();
-            if (id == 2) _ = DestroyWindow(hwnd);
+            if (id == 2) _ = ui.DestroyWindow(hwnd);
             if (id == 3) {
                 const keep = ed_id[0..ed_id_len];
-                _ = DestroyWindow(hwnd);
+                _ = ui.DestroyWindow(hwnd);
                 deleteEvent(keep);
             }
             return 0;
         },
-        WM_CLOSE => {
-            _ = DestroyWindow(hwnd);
+        ui.WM_CLOSE => {
+            _ = ui.DestroyWindow(hwnd);
             return 0;
         },
-        WM_DESTROY => {
+        ui.WM_DESTROY => {
             st.editor = null;
             return 0;
         },
-        else => return DefWindowProcW(hwnd, msg, wp, lp),
+        else => return ui.DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
 // ---- import, export and sync -----------------------------------------------------------------
 
 fn pickFile(save: bool, out: *[520]u16) ?[]const u8 {
-    return pickFileOf(save, out, lit("iCalendar files (*.ics)\x00*.ics\x00All files\x00*.*\x00"), lit("ics"));
+    return pickFileOf(save, out, ui.lit("iCalendar files (*.ics)\x00*.ics\x00All files\x00*.*\x00"), ui.lit("ics"));
 }
 
 fn pickFileOf(save: bool, out: *[520]u16, filter: [*:0]const u16, ext: [*:0]const u16) ?[]const u8 {
-    var ofn: OPENFILENAMEW = .{
-        .hwndOwner = st.hwnd,
-        .lpstrFilter = filter,
-        .lpstrFile = out,
-        .nMaxFile = 520,
-        .lpstrDefExt = ext,
-        .Flags = if (save) 0x2 | 0x800 | 0x8 else 0x1000 | 0x800 | 0x8,
-    };
-    const ok = if (save) GetSaveFileNameW(&ofn) else GetOpenFileNameW(&ofn);
-    if (ok == 0) return null;
-    var n: usize = 0;
-    while (out[n] != 0) n += 1;
-    var u8b: [1600]u8 = undefined;
-    const text = utf8Of(&u8b, out[0..n]);
-    return gpa.dupe(u8, text) catch null;
+    return ui.pickPath(st.hwnd, gpa, save, out, filter, ext);
 }
 
 fn utcStamp(buf: *[20]u8) []const u8 {
-    var now: SYSTEMTIME = undefined;
-    GetSystemTime(&now);
+    var now: ui.SYSTEMTIME = undefined;
+    ui.GetSystemTime(&now);
     return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}{d:0>2}Z", .{ now.year, now.month, now.day, now.hour, now.minute, now.second }) catch "19700101T000000Z";
 }
 
@@ -909,7 +652,7 @@ fn syncPath() ?[]u8 {
 
 fn syncNow(show: bool) void {
     const path = syncPath() orelse {
-        if (show) _ = MessageBoxW(st.hwnd, lit("Choose a file to keep in sync first (File, Choose sync file)."), lit("Sync"), 0x40);
+        if (show) _ = ui.MessageBoxW(st.hwnd, ui.lit("Choose a file to keep in sync first (File, Choose sync file)."), ui.lit("Sync"), 0x40);
         return;
     };
     defer gpa.free(path);
@@ -921,12 +664,12 @@ fn syncNow(show: bool) void {
     var w16: [160]u16 = undefined;
     if (outcome) |done| {
         if (!show) return;
-        _ = wide(&w16, std.fmt.bufPrint(&mb, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.");
-        _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Sync"), 0x40);
+        _ = ui.wide(&w16, std.fmt.bufPrint(&mb, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.");
+        _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Sync"), 0x40);
     } else |err| {
         // Said even when not asked for: the file is now out of date.
-        _ = wide(&w16, common.calsync.describe(err));
-        _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Sync"), 0x10);
+        _ = ui.wide(&w16, common.calsync.describe(err));
+        _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Sync"), 0x10);
     }
 }
 
@@ -936,26 +679,26 @@ fn menuImport() void {
     const path = pickFile(false, &buf) orelse return;
     defer gpa.free(path);
     const n = importFrom(path) catch {
-        _ = MessageBoxW(st.hwnd, lit("That file could not be read as a calendar."), lit("Import"), 0x10);
+        _ = ui.MessageBoxW(st.hwnd, ui.lit("That file could not be read as a calendar."), ui.lit("Import"), 0x10);
         return;
     };
     var mb: [96]u8 = undefined;
     var w16: [96]u16 = undefined;
-    _ = wide(&w16, std.fmt.bufPrint(&mb, "{d} events read.", .{n}) catch "Imported.");
-    _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Import"), 0x40);
+    _ = ui.wide(&w16, std.fmt.bufPrint(&mb, "{d} events read.", .{n}) catch "Imported.");
+    _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Import"), 0x40);
 }
 
 fn menuExport() void {
     var buf: [520]u16 = undefined;
     buf[0] = 0;
-    const name = lit("dkde-calendar.ics");
+    const name = ui.lit("dkde-calendar.ics");
     var i: usize = 0;
     while (name[i] != 0) : (i += 1) buf[i] = name[i];
     buf[i] = 0;
     const path = pickFile(true, &buf) orelse return;
     defer gpa.free(path);
     exportTo(path) catch {
-        _ = MessageBoxW(st.hwnd, lit("The file could not be written."), lit("Export"), 0x10);
+        _ = ui.MessageBoxW(st.hwnd, ui.lit("The file could not be written."), ui.lit("Export"), 0x10);
     };
 }
 
@@ -975,15 +718,7 @@ fn menuChooseSync() void {
 const CopyKind = enum { text, code, glyph, both, iso };
 
 fn clipboardSet(text16: []const u16) void {
-    if (OpenClipboard(st.hwnd) == 0) return;
-    defer _ = CloseClipboard();
-    _ = EmptyClipboard();
-    const mem = GlobalAlloc(0x2, (text16.len + 1) * 2) orelse return; // GMEM_MOVEABLE
-    const ptr: [*]u16 = @ptrCast(@alignCast(GlobalLock(mem) orelse return));
-    @memcpy(ptr[0..text16.len], text16);
-    ptr[text16.len] = 0;
-    _ = GlobalUnlock(mem);
-    _ = SetClipboardData(13, mem); // CF_UNICODETEXT
+    ui.setClipboard(st.hwnd, text16);
 }
 
 /// Puts the selected date on the clipboard. The glyph forms are the Rosquin glyph as
@@ -1020,30 +755,30 @@ fn copyDate(kind: CopyKind) void {
 
 /// The copy menu, at a screen position (a right click, or the Copy date button).
 fn showCopyMenu(x: i32, y: i32) void {
-    const m = CreatePopupMenu();
-    _ = AppendMenuW(m, MF_STRING, 400, lit("Copy date as text\tCtrl+C"));
+    const m = ui.CreatePopupMenu();
+    _ = ui.AppendMenuW(m, ui.MF_STRING, 400, ui.lit("Copy date as text\tCtrl+C"));
     if (st.sys.isRosquin()) {
-        _ = AppendMenuW(m, MF_STRING, 401, lit("Copy day code"));
-        _ = AppendMenuW(m, MF_STRING, 402, lit("Copy glyph (needs the Rosquin font)"));
-        _ = AppendMenuW(m, MF_STRING, 403, lit("Copy glyph and text"));
+        _ = ui.AppendMenuW(m, ui.MF_STRING, 401, ui.lit("Copy day code"));
+        _ = ui.AppendMenuW(m, ui.MF_STRING, 402, ui.lit("Copy glyph (needs the Rosquin font)"));
+        _ = ui.AppendMenuW(m, ui.MF_STRING, 403, ui.lit("Copy glyph and text"));
     }
-    _ = AppendMenuW(m, MF_STRING, 404, lit("Copy date as 2026-11-06"));
-    _ = TrackPopupMenu(m, 0, x, y, 0, st.hwnd, null);
+    _ = ui.AppendMenuW(m, ui.MF_STRING, 404, ui.lit("Copy date as 2026-11-06"));
+    _ = ui.TrackPopupMenu(m, 0, x, y, 0, st.hwnd, null);
 }
 
 fn menuSaveFont() void {
     var buf: [520]u16 = undefined;
-    const name = lit("RosquinGlyphs.ttf");
+    const name = ui.lit("RosquinGlyphs.ttf");
     var i: usize = 0;
     while (name[i] != 0) : (i += 1) buf[i] = name[i];
     buf[i] = 0;
-    const path = pickFileOf(true, &buf, lit("TrueType fonts (*.ttf)\x00*.ttf\x00"), lit("ttf")) orelse return;
+    const path = pickFileOf(true, &buf, ui.lit("TrueType fonts (*.ttf)\x00*.ttf\x00"), ui.lit("ttf")) orelse return;
     defer gpa.free(path);
     fsio.writeFileAtomic(path, glyph_font_data) catch {
-        _ = MessageBoxW(st.hwnd, lit("The font could not be written."), lit("Rosquin font"), 0x10);
+        _ = ui.MessageBoxW(st.hwnd, ui.lit("The font could not be written."), ui.lit("Rosquin font"), 0x10);
         return;
     };
-    _ = MessageBoxW(st.hwnd, lit("Saved. Right-click the file and choose Install (or Install for all users), then pick the font \"Rosquin Glyphs\" in the program where you paste a copied glyph."), lit("Rosquin font"), 0x40);
+    _ = ui.MessageBoxW(st.hwnd, ui.lit("Saved. Right-click the file and choose Install (or Install for all users), then pick the font \"Rosquin Glyphs\" in the program where you paste a copied glyph."), ui.lit("Rosquin font"), 0x40);
 }
 
 // ---- reminders -----------------------------------------------------------------------------------
@@ -1074,8 +809,8 @@ fn checkReminders() void {
         used += line.len;
     }
     var w16: [1500]u16 = undefined;
-    _ = wide(&w16, msg[0..used]);
-    _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Reminder"), 0x40 | 0x10000 | 0x40000);
+    _ = ui.wide(&w16, msg[0..used]);
+    _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Reminder"), 0x40 | 0x10000 | 0x40000);
 }
 
 // ---- go to -------------------------------------------------------------------------------------
@@ -1132,115 +867,86 @@ fn parseGoto(text: []const u8) ?Date {
 
 fn gotoGo() void {
     var buf: [64]u16 = undefined;
-    const len: usize = @intCast(GetWindowTextW(st.goto_edit, &buf, 64));
+    const len: usize = @intCast(ui.GetWindowTextW(st.goto_edit, &buf, 64));
     var u8buf: [200]u8 = undefined;
     if (parseGoto(wtext.fromWide(&u8buf, buf[0..len]))) |d| {
         select(d);
-        _ = DestroyWindow(st.goto);
+        _ = ui.DestroyWindow(st.goto);
     } else {
-        _ = SetWindowTextW(st.goto_note, lit("Not a date. Try 2028-02-29, a day code like 18789, or \"51 366\"."));
+        _ = ui.SetWindowTextW(st.goto_note, ui.lit("Not a date. Try 2028-02-29, a day code like 18789, or \"51 366\"."));
     }
 }
 
-fn gotoProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) callconv(.winapi) LRESULT {
+fn gotoProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.winapi) ui.LRESULT {
     switch (msg) {
-        WM_COMMAND => {
+        ui.WM_COMMAND => {
             const id = wp & 0xFFFF;
             if (id == 1) gotoGo();
-            if (id == 2) _ = DestroyWindow(hwnd);
+            if (id == 2) _ = ui.DestroyWindow(hwnd);
             return 0;
         },
-        WM_CLOSE => {
-            _ = DestroyWindow(hwnd);
+        ui.WM_CLOSE => {
+            _ = ui.DestroyWindow(hwnd);
             return 0;
         },
-        WM_DESTROY => {
+        ui.WM_DESTROY => {
             st.goto = null;
             return 0;
         },
-        else => return DefWindowProcW(hwnd, msg, wp, lp),
+        else => return ui.DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
 fn openGoto() void {
     if (st.goto != null) {
-        _ = SetFocus(st.goto_edit);
+        _ = ui.SetFocus(st.goto_edit);
         return;
     }
-    const inst = GetModuleHandleW(null);
-    const w = CreateWindowExW(0, lit("RosquinGoto"), lit("Go to date"), WS_CAPTION_SYSMENU | WS_VISIBLE, 200, 200, 420, 150, st.hwnd, null, inst, null);
+    const inst = ui.GetModuleHandleW(null);
+    const w = ui.CreateWindowExW(0, ui.lit("RosquinGoto"), ui.lit("Go to date"), ui.WS_CAPTION_SYSMENU | ui.WS_VISIBLE, 200, 200, 420, 150, st.hwnd, null, inst, null);
     st.goto = w;
-    const gui_font = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, lit("Segoe UI"));
-    const note = CreateWindowExW(0, lit("STATIC"), lit("Date (2028-02-29), day code (18789) or year and day of year (51 366)"), WS_CHILD | WS_VISIBLE, 12, 10, 390, 22, w, null, inst, null);
+    const gui_font = ui.CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, ui.lit("Segoe UI"));
+    const note = ui.CreateWindowExW(0, ui.lit("STATIC"), ui.lit("Date (2028-02-29), day code (18789) or year and day of year (51 366)"), ui.WS_CHILD | ui.WS_VISIBLE, 12, 10, 390, 22, w, null, inst, null);
     st.goto_note = note;
-    const edit = CreateWindowExW(0x200, lit("EDIT"), lit(""), WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER, 12, 40, 390, 26, w, null, inst, null);
+    const edit = ui.CreateWindowExW(0x200, ui.lit("EDIT"), ui.lit(""), ui.WS_CHILD | ui.WS_VISIBLE | ui.WS_TABSTOP | ui.WS_BORDER, 12, 40, 390, 26, w, null, inst, null);
     st.goto_edit = edit;
-    const ok = CreateWindowExW(0, lit("BUTTON"), lit("Go"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 232, 76, 80, 28, w, @ptrFromInt(1), inst, null);
-    const cancel = CreateWindowExW(0, lit("BUTTON"), lit("Cancel"), WS_CHILD | WS_VISIBLE | WS_TABSTOP, 322, 76, 80, 28, w, @ptrFromInt(2), inst, null);
-    inline for (.{ note, edit, ok, cancel }) |c| _ = SendMessageW(c, WM_SETFONT, @intFromPtr(gui_font), 1);
-    _ = SetFocus(edit);
+    const ok = ui.CreateWindowExW(0, ui.lit("BUTTON"), ui.lit("Go"), ui.WS_CHILD | ui.WS_VISIBLE | ui.WS_TABSTOP | ui.BS_DEFPUSHBUTTON, 232, 76, 80, 28, w, @ptrFromInt(1), inst, null);
+    const cancel = ui.CreateWindowExW(0, ui.lit("BUTTON"), ui.lit("Cancel"), ui.WS_CHILD | ui.WS_VISIBLE | ui.WS_TABSTOP, 322, 76, 80, 28, w, @ptrFromInt(2), inst, null);
+    inline for (.{ note, edit, ok, cancel }) |c| _ = ui.SendMessageW(c, ui.WM_SETFONT, @intFromPtr(gui_font), 1);
+    _ = ui.SetFocus(edit);
 }
 
 // ---- drawing ---------------------------------------------------------------------------------------
 
-fn uiFont(size: i32, weight: i32) HGDI {
-    return CreateFontW(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, lit("Segoe UI"));
-}
-
-fn glyphFont(size: i32) HGDI {
+fn glyphFont(size: i32) ui.HGDI {
     if (st.glyph_font != null and st.glyph_size == size) return st.glyph_font;
-    if (st.glyph_font != null) _ = DeleteObject(st.glyph_font);
+    if (st.glyph_font != null) _ = ui.DeleteObject(st.glyph_font);
     st.glyph_size = size;
-    st.glyph_font = CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, lit("Rosquin Glyphs"));
+    st.glyph_font = ui.CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, ui.lit("Rosquin Glyphs"));
     return st.glyph_font;
 }
 
-fn drawText(hdc: HDC, x: i32, y: i32, s: []const u8, color: u32) void {
-    var buf: [256]u16 = undefined;
-    const w = wide(&buf, s);
-    _ = SetTextColor(hdc, color);
-    _ = TextOutW(hdc, x, y, w.ptr, @intCast(w.len));
-}
-
-fn textWidth(hdc: HDC, s: []const u8) i32 {
-    var buf: [256]u16 = undefined;
-    const w = wide(&buf, s);
-    var r: RECT = .{};
-    _ = DrawTextW(hdc, w.ptr, @intCast(w.len), &r, 0x400 | 0x20 | 0x100); // DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX
-    return r.right;
-}
-
-fn paragraph(hdc: HDC, r: *RECT, s: []const u8, color: u32) i32 {
-    var buf: [1024]u16 = undefined;
-    const w = wide(&buf, s);
-    _ = SetTextColor(hdc, color);
-    var calc = r.*;
-    _ = DrawTextW(hdc, w.ptr, @intCast(w.len), &calc, 0x400 | 0x10 | 0x100); // DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX
-    _ = DrawTextW(hdc, w.ptr, @intCast(w.len), r, 0x10 | 0x100);
-    return calc.bottom - calc.top;
-}
-
-fn moon(hdc: HDC, phase: lunar.Phase, x: i32, y: i32, d: i32) void {
-    const dark = CreateSolidBrush(rgb.c(40, 50, 70));
-    const light = CreateSolidBrush(rgb.c(250, 245, 215));
-    const pen = CreatePen(0, 1, rgb.c(40, 50, 70));
-    const old_pen = SelectObject(hdc, pen);
-    const old = SelectObject(hdc, if (phase == .new) dark else light);
-    _ = Ellipse(hdc, x, y, x + d, y + d);
+fn moon(hdc: ui.HDC, phase: lunar.Phase, x: i32, y: i32, d: i32) void {
+    const dark = ui.CreateSolidBrush(rgb.c(40, 50, 70));
+    const light = ui.CreateSolidBrush(rgb.c(250, 245, 215));
+    const pen = ui.CreatePen(0, 1, rgb.c(40, 50, 70));
+    const old_pen = ui.SelectObject(hdc, pen);
+    const old = ui.SelectObject(hdc, if (phase == .new) dark else light);
+    _ = ui.Ellipse(hdc, x, y, x + d, y + d);
     if (phase == .first_quarter or phase == .last_quarter) {
-        _ = SelectObject(hdc, dark);
+        _ = ui.SelectObject(hdc, dark);
         const cx = x + @divTrunc(d, 2);
         if (phase == .first_quarter) {
-            _ = Pie(hdc, x, y, x + d, y + d, cx, y, cx, y + d); // left half
+            _ = ui.Pie(hdc, x, y, x + d, y + d, cx, y, cx, y + d); // left half
         } else {
-            _ = Pie(hdc, x, y, x + d, y + d, cx, y + d, cx, y); // right half
+            _ = ui.Pie(hdc, x, y, x + d, y + d, cx, y + d, cx, y); // right half
         }
     }
-    _ = SelectObject(hdc, old);
-    _ = SelectObject(hdc, old_pen);
-    _ = DeleteObject(dark);
-    _ = DeleteObject(light);
-    _ = DeleteObject(pen);
+    _ = ui.SelectObject(hdc, old);
+    _ = ui.SelectObject(hdc, old_pen);
+    _ = ui.DeleteObject(dark);
+    _ = ui.DeleteObject(light);
+    _ = ui.DeleteObject(pen);
 }
 
 fn addCell(x: i32, y: i32, w: i32, h: i32, date: Date) void {
@@ -1261,14 +967,14 @@ fn candidatesFor(sys: calsys.System) []const []const u8 {
     };
 }
 
-fn fontNamed(family: []const u8, size: i32) HGDI {
+fn fontNamed(family: []const u8, size: i32) ui.HGDI {
     var name: [64]u16 = undefined;
     _ = wtext.toWide(&name, family);
-    return CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, @ptrCast(&name));
+    return ui.CreateFontW(-size, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, @ptrCast(&name));
 }
 
 /// Whether `font` has a glyph for every character of `text16` beyond plain ASCII.
-fn fontCovers(hdc: HDC, font_handle: HGDI, text16: []const u16) bool {
+fn fontCovers(hdc: ui.HDC, font_handle: ui.HGDI, text16: []const u16) bool {
     var wanted: [256]u16 = undefined;
     var n: usize = 0;
     for (text16) |ch| if (ch > 0x7F and n < wanted.len) {
@@ -1276,10 +982,10 @@ fn fontCovers(hdc: HDC, font_handle: HGDI, text16: []const u16) bool {
         n += 1;
     };
     if (n == 0) return true;
-    const old = SelectObject(hdc, font_handle);
-    defer _ = SelectObject(hdc, old);
+    const old = ui.SelectObject(hdc, font_handle);
+    defer _ = ui.SelectObject(hdc, old);
     var idx: [256]u16 = undefined;
-    if (GetGlyphIndicesW(hdc, &wanted, @intCast(n), &idx, 1) == 0xFFFFFFFF) return false; // GDI_ERROR
+    if (ui.GetGlyphIndicesW(hdc, &wanted, @intCast(n), &idx, 1) == 0xFFFFFFFF) return false; // GDI_ERROR
     for (idx[0..n]) |g| if (g == 0xFFFF) return false;
     return true;
 }
@@ -1287,35 +993,35 @@ fn fontCovers(hdc: HDC, font_handle: HGDI, text16: []const u16) bool {
 /// A GDI font that has all the characters of `text16`: the user's chosen font, then the
 /// built-in one, then Windows' own. If none has them all, the first one is used. Delete it
 /// after use.
-fn pickNativeFont(hdc: HDC, sys: calsys.System, size: i32, text16: []const u16) HGDI {
+fn pickNativeFont(hdc: ui.HDC, sys: calsys.System, size: i32, text16: []const u16) ui.HGDI {
     if (st.native_font_len > 0) {
         const f = fontNamed(st.native_font[0..st.native_font_len], size);
         if (fontCovers(hdc, f, text16)) return f;
-        _ = DeleteObject(f);
+        _ = ui.DeleteObject(f);
     }
     for (candidatesFor(sys)) |name| {
         const f = fontNamed(name, size);
         if (fontCovers(hdc, f, text16)) return f;
-        _ = DeleteObject(f);
+        _ = ui.DeleteObject(f);
     }
     return fontNamed(if (st.native_font_len > 0) st.native_font[0..st.native_font_len] else candidatesFor(sys)[0], size);
 }
 
-fn drawNativeText(hdc: HDC, x: i32, y: i32, s: []const u8, color: u32, sys: calsys.System, size: i32) void {
+fn drawNativeText(hdc: ui.HDC, x: i32, y: i32, s: []const u8, color: u32, sys: calsys.System, size: i32) void {
     if (s.len == 0) return;
     var w16: [512]u16 = undefined;
-    const w = wide(&w16, s);
+    const w = ui.wide(&w16, s);
     const f = pickNativeFont(hdc, sys, size, w);
-    const old = SelectObject(hdc, f);
-    _ = SetTextColor(hdc, color);
+    const old = ui.SelectObject(hdc, f);
+    _ = ui.SetTextColor(hdc, color);
     // Hebrew reads from right to left.
-    _ = ExtTextOutW(hdc, x, y, if (sys == .hebrew) 0x80 else 0, null, w.ptr, @intCast(w.len), null);
-    _ = SelectObject(hdc, old);
-    _ = DeleteObject(f);
+    _ = ui.ExtTextOutW(hdc, x, y, if (sys == .hebrew) 0x80 else 0, null, w.ptr, @intCast(w.len), null);
+    _ = ui.SelectObject(hdc, old);
+    _ = ui.DeleteObject(f);
 }
 
 /// One line of native text in the side panel; returns its height.
-fn nativeLine(hdc: HDC, r: *const RECT, sys: calsys.System, s: []const u8, color: u32, size: i32) i32 {
+fn nativeLine(hdc: ui.HDC, r: *const ui.RECT, sys: calsys.System, s: []const u8, color: u32, size: i32) i32 {
     drawNativeText(hdc, r.left, r.top, s, color, sys, size);
     return size + 8;
 }
@@ -1324,13 +1030,13 @@ fn toggleNative() void {
     st.native_on = !st.native_on;
     saveBool("native-script", st.native_on);
     syncOptionChecks();
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 /// Options, Native font check: which font each script is drawn in on this PC.
 fn nativeFontReport() void {
-    const hdc = GetDC(st.hwnd);
-    defer _ = ReleaseDC(st.hwnd, hdc);
+    const hdc = ui.GetDC(st.hwnd);
+    defer _ = ui.ReleaseDC(st.hwnd, hdc);
     var msg: [1800]u8 = undefined;
     var used: usize = 0;
     const head = std.fmt.bufPrint(msg[used..], "Built-in native fonts registered: {d} of 4.\n\n", .{st.fonts_added}) catch "";
@@ -1339,18 +1045,18 @@ fn nativeFontReport() void {
     inline for (.{ calsys.System.chinese, calsys.System.hebrew, calsys.System.coptic, calsys.System.ethiopian }) |sys| {
         var nb: [160]u8 = undefined;
         var w16: [256]u16 = undefined;
-        const w = wide(&w16, native.dateLine(&nb, sys, today));
+        const w = ui.wide(&w16, native.dateLine(&nb, sys, today));
         var chosen: []const u8 = "no font that has all the characters";
         if (st.native_font_len > 0) {
             const f = fontNamed(st.native_font[0..st.native_font_len], 16);
             if (fontCovers(hdc, f, w)) chosen = st.native_font[0..st.native_font_len];
-            _ = DeleteObject(f);
+            _ = ui.DeleteObject(f);
         }
         if (std.mem.startsWith(u8, chosen, "no font")) {
             for (candidatesFor(sys)) |name| {
                 const f = fontNamed(name, 16);
                 const ok = fontCovers(hdc, f, w);
-                _ = DeleteObject(f);
+                _ = ui.DeleteObject(f);
                 if (ok) {
                     chosen = name;
                     break;
@@ -1361,14 +1067,14 @@ fn nativeFontReport() void {
         used += line.len;
     }
     var w16: [1800]u16 = undefined;
-    _ = wide(&w16, msg[0..used]);
-    _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Native fonts"), 0x40);
+    _ = ui.wide(&w16, msg[0..used]);
+    _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Native fonts"), 0x40);
 }
 
 fn chooseNativeFont() void {
-    var lf: LOGFONTW = .{};
-    var cf: CHOOSEFONTW = .{ .owner = st.hwnd, .log_font = &lf, .flags = 0x1 | 0x40 | 0x10000 | 0x200000 };
-    if (ChooseFontW(&cf) == 0) return;
+    var lf: ui.LOGFONTW = .{};
+    var cf: ui.CHOOSEFONTW = .{ .owner = st.hwnd, .log_font = &lf, .flags = 0x1 | 0x40 | 0x10000 | 0x200000 };
+    if (ui.ChooseFontW(&cf) == 0) return;
     var n: usize = 0;
     while (n < 32 and lf.face[n] != 0) n += 1;
     var u8b: [128]u8 = undefined;
@@ -1380,13 +1086,13 @@ fn chooseNativeFont() void {
         defer gpa.free(z);
         c.setString("view", "native-font", z) catch {};
     }
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn resetNativeFont() void {
     st.native_font_len = 0;
     if (st.cfg) |*c| c.setString("view", "native-font", "") catch {};
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn addButton(x: i32, y: i32, w: i32, h: i32, id: u16) void {
@@ -1398,7 +1104,7 @@ fn addButton(x: i32, y: i32, w: i32, h: i32, id: u16) void {
 fn toggleKind(i: usize) void {
     st.show[i] = !st.show[i];
     if (st.show[i] and st.tables[i] == null) st.tables[i] = liturgy.Table.load(std.heap.page_allocator, kinds[i]) catch null;
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
 fn litColor(c: liturgy.Color) u32 {
@@ -1415,88 +1121,88 @@ fn litColor(c: liturgy.Color) u32 {
 }
 
 /// One line of a liturgical calendar in a cell: its colour, a fast emoji, the name.
-fn litLine(hdc: HDC, x: i32, y: i32, w: i32, day: *const liturgy.Day, hide_name: bool) void {
-    const band = CreateSolidBrush(litColor(day.color));
-    const rc: RECT = .{ .left = x, .top = y, .right = x + w, .bottom = y + 15 };
-    if (!hide_name) _ = FillRect(hdc, &rc, band);
-    _ = DeleteObject(band);
+fn litLine(hdc: ui.HDC, x: i32, y: i32, w: i32, day: *const liturgy.Day, hide_name: bool) void {
+    const band = ui.CreateSolidBrush(litColor(day.color));
+    const rc: ui.RECT = .{ .left = x, .top = y, .right = x + w, .bottom = y + 15 };
+    if (!hide_name) _ = ui.FillRect(hdc, &rc, band);
+    _ = ui.DeleteObject(band);
     var tx = x + 3;
     if (day.fast_emoji.len > 0) {
-        const emoji = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, lit("Segoe UI Emoji"));
-        const old = SelectObject(hdc, emoji);
+        const emoji = ui.CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, ui.lit("Segoe UI Emoji"));
+        const old = ui.SelectObject(hdc, emoji);
         var eb: [32]u16 = undefined;
-        const ew = wide(&eb, day.fast_emoji);
-        _ = SetTextColor(hdc, rgb.c(30, 30, 30));
-        _ = TextOutW(hdc, tx, y, ew.ptr, @intCast(ew.len));
-        _ = SelectObject(hdc, old);
-        _ = DeleteObject(emoji);
+        const ew = ui.wide(&eb, day.fast_emoji);
+        _ = ui.SetTextColor(hdc, rgb.c(30, 30, 30));
+        _ = ui.TextOutW(hdc, tx, y, ew.ptr, @intCast(ew.len));
+        _ = ui.SelectObject(hdc, old);
+        _ = ui.DeleteObject(emoji);
         tx += 17;
     }
     if (!hide_name) {
         var nb: [256]u16 = undefined;
-        const nw = wide(&nb, day.name);
-        var r2: RECT = .{ .left = tx, .top = y, .right = x + w - 2, .bottom = y + 15 };
-        _ = SetTextColor(hdc, rgb.c(30, 30, 30));
-        _ = DrawTextW(hdc, nw.ptr, @intCast(nw.len), &r2, 0x8000 | 0x20 | 0x100 | 0x4); // END_ELLIPSIS | SINGLELINE | NOPREFIX | VCENTER
+        const nw = ui.wide(&nb, day.name);
+        var r2: ui.RECT = .{ .left = tx, .top = y, .right = x + w - 2, .bottom = y + 15 };
+        _ = ui.SetTextColor(hdc, rgb.c(30, 30, 30));
+        _ = ui.DrawTextW(hdc, nw.ptr, @intCast(nw.len), &r2, 0x8000 | 0x20 | 0x100 | 0x4); // END_ELLIPSIS | SINGLELINE | NOPREFIX | VCENTER
     }
 }
 
-fn drawCell(hdc: HDC, c: Cell, in_page: bool) void {
+fn drawCell(hdc: ui.HDC, c: Cell, in_page: bool) void {
     const date = c.date;
     const v = calsys.fromCivil(st.sys, date);
     const is_sel = date.eql(st.selected);
     const is_today = date.eql(st.today);
     // Day 13 of the Rosquin week, the Ankh, has a very light orange ground.
     const ankh = st.sys.isRosquin() and rosquin.dayOfWeek(date) == 13;
-    const fill = CreateSolidBrush(if (is_sel) rgb.c(205, 222, 250) else if (is_today) rgb.c(255, 240, 200) else if (ankh) rgb.c(255, 243, 224) else rgb.c(255, 255, 255));
-    const edge = CreatePen(0, if (is_sel) 2 else 1, if (is_sel) rgb.c(40, 110, 220) else rgb.c(205, 205, 205));
-    const old_b = SelectObject(hdc, fill);
-    const old_p = SelectObject(hdc, edge);
-    _ = Rectangle(hdc, c.x, c.y, c.x + c.w, c.y + c.h);
-    _ = SelectObject(hdc, old_b);
-    _ = SelectObject(hdc, old_p);
-    _ = DeleteObject(fill);
-    _ = DeleteObject(edge);
+    const fill = ui.CreateSolidBrush(if (is_sel) rgb.c(205, 222, 250) else if (is_today) rgb.c(255, 240, 200) else if (ankh) rgb.c(255, 243, 224) else rgb.c(255, 255, 255));
+    const edge = ui.CreatePen(0, if (is_sel) 2 else 1, if (is_sel) rgb.c(40, 110, 220) else rgb.c(205, 205, 205));
+    const old_b = ui.SelectObject(hdc, fill);
+    const old_p = ui.SelectObject(hdc, edge);
+    _ = ui.Rectangle(hdc, c.x, c.y, c.x + c.w, c.y + c.h);
+    _ = ui.SelectObject(hdc, old_b);
+    _ = ui.SelectObject(hdc, old_p);
+    _ = ui.DeleteObject(fill);
+    _ = ui.DeleteObject(edge);
 
     const ink = if (in_page) rgb.c(30, 30, 30) else rgb.c(150, 150, 150);
     const dim = rgb.c(120, 120, 120);
     var buf: [96]u8 = undefined;
-    const small = uiFont(11, 400);
-    const bold = uiFont(14, 700);
+    const small = ui.uiFont(11, 400);
+    const bold = ui.uiFont(14, 700);
     defer {
-        _ = DeleteObject(small);
-        _ = DeleteObject(bold);
+        _ = ui.DeleteObject(small);
+        _ = ui.DeleteObject(bold);
     }
     if (st.sys.isRosquin()) {
         const size = @max(10, @min(c.w - 16, c.h - 20)); // the strip at the right is for the moon
         const stamp = rosstamp.stamp(site, date);
         const gf = glyphFont(size);
-        const old = SelectObject(hdc, gf);
-        _ = SetTextColor(hdc, ink);
+        const old = ui.SelectObject(hdc, gf);
+        _ = ui.SetTextColor(hdc, ink);
         for (stamp.slice()) |ch| {
             const one = [1]u16{@intCast(ch)};
-            _ = TextOutW(hdc, c.x + 2, c.y + 2, &one, 1);
+            _ = ui.TextOutW(hdc, c.x + 2, c.y + 2, &one, 1);
         }
-        _ = SelectObject(hdc, old);
-        _ = SelectObject(hdc, small);
+        _ = ui.SelectObject(hdc, old);
+        _ = ui.SelectObject(hdc, small);
         const label = std.fmt.bufPrint(&buf, "{d} \u{b7} {d}", .{ rosquin.dayCode(date), rosquin.dayOfYear(date) }) catch "";
-        drawText(hdc, c.x + 3, c.y + c.h - 16, label, ink);
+        ui.drawText(hdc, c.x + 3, c.y + c.h - 16, label, ink);
         if (c.w > 70) {
             const civil_label = std.fmt.bufPrint(&buf, "{d}/{d}", .{ date.month, date.day }) catch "";
-            drawText(hdc, c.x + c.w - textWidth(hdc, civil_label) - 4, c.y + 3, civil_label, dim);
+            ui.drawText(hdc, c.x + c.w - ui.textWidth(hdc, civil_label) - 4, c.y + 3, civil_label, dim);
         }
     } else {
-        _ = SelectObject(hdc, bold);
+        _ = ui.SelectObject(hdc, bold);
         const label = if (calsys.isSpecial(st.sys, v)) calsys.specialName(v) else (std.fmt.bufPrint(&buf, "{d}", .{v.day}) catch "");
-        drawText(hdc, c.x + 5, c.y + 4, label, ink);
+        ui.drawText(hdc, c.x + 5, c.y + 4, label, ink);
         if (st.native_on and native.has(st.sys) and !calsys.isSpecial(st.sys, v)) {
             var nb: [32]u8 = undefined;
             drawNativeText(hdc, c.x + 32, c.y + 5, native.day(&nb, st.sys, v.day), rgb.c(110, 110, 110), st.sys, 13);
         }
         if (st.sys != .gregorian) {
-            _ = SelectObject(hdc, small);
+            _ = ui.SelectObject(hdc, small);
             const civil_label = std.fmt.bufPrint(&buf, "{d}/{d}", .{ date.month, date.day }) catch "";
-            drawText(hdc, c.x + c.w - textWidth(hdc, civil_label) - 5, c.y + 6, civil_label, dim);
+            ui.drawText(hdc, c.x + c.w - ui.textWidth(hdc, civil_label) - 5, c.y + 6, civil_label, dim);
         }
     }
     // The liturgical calendars that are on.
@@ -1512,10 +1218,10 @@ fn drawCell(hdc: HDC, c: Cell, in_page: bool) void {
         if (st.sys.isRosquin()) {
             // The cell is the glyph: a colour strip along the bottom, one part for each calendar.
             const seg = @divTrunc(c.w - 2, 3);
-            const strip = CreateSolidBrush(litColor(day.color));
-            const rc: RECT = .{ .left = bar_x, .top = c.y + c.h - 5, .right = bar_x + seg - 1, .bottom = c.y + c.h - 1 };
-            if (!hide_name) _ = FillRect(hdc, &rc, strip);
-            _ = DeleteObject(strip);
+            const strip = ui.CreateSolidBrush(litColor(day.color));
+            const rc: ui.RECT = .{ .left = bar_x, .top = c.y + c.h - 5, .right = bar_x + seg - 1, .bottom = c.y + c.h - 1 };
+            if (!hide_name) _ = ui.FillRect(hdc, &rc, strip);
+            _ = ui.DeleteObject(strip);
             bar_x += seg;
         } else if (lit_y + 15 <= c.y + c.h - 2) {
             litLine(hdc, c.x + 2, lit_y, c.w - 4, &day, hide_name);
@@ -1531,33 +1237,33 @@ fn drawCell(hdc: HDC, c: Cell, in_page: bool) void {
             total += 1;
             if (st.sys.isRosquin()) {
                 if (shown < 4 and c.w > 40) {
-                    const sq = CreateSolidBrush(eventColor(ev.color));
+                    const sq = ui.CreateSolidBrush(eventColor(ev.color));
                     const y0 = c.y + 36 + shown * 9;
-                    const rc: RECT = .{ .left = c.x + c.w - 12, .top = y0, .right = c.x + c.w - 5, .bottom = y0 + 7 };
-                    _ = FillRect(hdc, &rc, sq);
-                    _ = DeleteObject(sq);
+                    const rc: ui.RECT = .{ .left = c.x + c.w - 12, .top = y0, .right = c.x + c.w - 5, .bottom = y0 + 7 };
+                    _ = ui.FillRect(hdc, &rc, sq);
+                    _ = ui.DeleteObject(sq);
                     shown += 1;
                 }
             } else if (shown < 2 and lit_y + 15 <= c.y + c.h - 2) {
-                const pill = CreateSolidBrush(eventColor(ev.color));
-                const rc: RECT = .{ .left = c.x + 2, .top = lit_y, .right = c.x + c.w - 2, .bottom = lit_y + 15 };
-                _ = FillRect(hdc, &rc, pill);
-                _ = DeleteObject(pill);
+                const pill = ui.CreateSolidBrush(eventColor(ev.color));
+                const rc: ui.RECT = .{ .left = c.x + 2, .top = lit_y, .right = c.x + c.w - 2, .bottom = lit_y + 15 };
+                _ = ui.FillRect(hdc, &rc, pill);
+                _ = ui.DeleteObject(pill);
                 var eb: [200]u8 = undefined;
                 var tb2: [24]u8 = undefined;
                 const label = if (ev.all_day) (std.fmt.bufPrint(&eb, "{s}", .{ev.title}) catch "") else (std.fmt.bufPrint(&eb, "{s} {s}", .{ events.formatClock(&tb2, ev.start, st.twelve_hour), ev.title }) catch "");
                 var wbuf: [200]u16 = undefined;
-                const ww = wide(&wbuf, label);
-                var rt: RECT = .{ .left = c.x + 5, .top = lit_y, .right = c.x + c.w - 4, .bottom = lit_y + 15 };
-                _ = SetTextColor(hdc, rgb.c(255, 255, 255));
-                _ = DrawTextW(hdc, ww.ptr, @intCast(ww.len), &rt, 0x8000 | 0x20 | 0x100 | 0x4);
+                const ww = ui.wide(&wbuf, label);
+                var rt: ui.RECT = .{ .left = c.x + 5, .top = lit_y, .right = c.x + c.w - 4, .bottom = lit_y + 15 };
+                _ = ui.SetTextColor(hdc, rgb.c(255, 255, 255));
+                _ = ui.DrawTextW(hdc, ww.ptr, @intCast(ww.len), &rt, 0x8000 | 0x20 | 0x100 | 0x4);
                 lit_y += 16;
                 shown += 1;
             }
         }
         if (!st.sys.isRosquin() and total > shown and lit_y + 15 <= c.y + c.h - 2) {
             var mb: [24]u8 = undefined;
-            drawText(hdc, c.x + 5, lit_y, std.fmt.bufPrint(&mb, "+{d} more", .{total - shown}) catch "", rgb.c(110, 110, 110));
+            ui.drawText(hdc, c.x + 5, lit_y, std.fmt.bufPrint(&mb, "+{d} more", .{total - shown}) catch "", rgb.c(110, 110, 110));
         }
     }
     if (lunar.phaseOn(site, date)) |p| moon(hdc, p, c.x + c.w - 14, c.y + (if (st.sys.isRosquin() and c.w > 70) @as(i32, 20) else if (st.sys.isRosquin()) @as(i32, 4) else c.h - 15), 11);
@@ -1573,19 +1279,19 @@ fn updateScrollBars(w: i32, h: i32) void {
     _ = w;
     _ = h;
     clampScroll();
-    const horz: SCROLLINFO = .{ .mask = 0x7, .max = @max(st.content_w, st.view_w) - 1, .page = @intCast(st.view_w), .pos = st.ox };
-    const vert: SCROLLINFO = .{ .mask = 0x7, .max = @max(st.content_h, st.view_h) - 1, .page = @intCast(st.view_h), .pos = st.oy };
-    _ = SetScrollInfo(st.hwnd, 0, &horz, 1);
-    _ = SetScrollInfo(st.hwnd, 1, &vert, 1);
+    const horz: ui.SCROLLINFO = .{ .mask = 0x7, .max = @max(st.content_w, st.view_w) - 1, .page = @intCast(st.view_w), .pos = st.ox };
+    const vert: ui.SCROLLINFO = .{ .mask = 0x7, .max = @max(st.content_h, st.view_h) - 1, .page = @intCast(st.view_h), .pos = st.oy };
+    _ = ui.SetScrollInfo(st.hwnd, 0, &horz, 1);
+    _ = ui.SetScrollInfo(st.hwnd, 1, &vert, 1);
 }
 
 fn scrollTo(bar: i32, pos: i32) void {
     if (bar == 0) st.ox = pos else st.oy = pos;
     clampScroll();
-    _ = InvalidateRect(st.hwnd, null, 0);
+    _ = ui.InvalidateRect(st.hwnd, null, 0);
 }
 
-fn onScroll(bar: i32, wp: WPARAM) void {
+fn onScroll(bar: i32, wp: ui.WPARAM) void {
     const code = wp & 0xFFFF;
     const cur = if (bar == 0) st.ox else st.oy;
     const page = if (bar == 0) st.view_w else st.view_h;
@@ -1601,27 +1307,27 @@ fn onScroll(bar: i32, wp: WPARAM) void {
     }
 }
 
-fn paint(hdc: HDC, w: i32, h: i32) void {
-    const bg = CreateSolidBrush(rgb.c(250, 250, 250));
-    var all: RECT = .{ .right = w, .bottom = h };
-    _ = FillRect(hdc, &all, bg);
-    _ = DeleteObject(bg);
-    _ = SetBkMode(hdc, 1);
+fn paint(hdc: ui.HDC, w: i32, h: i32) void {
+    const bg = ui.CreateSolidBrush(rgb.c(250, 250, 250));
+    var all: ui.RECT = .{ .right = w, .bottom = h };
+    _ = ui.FillRect(hdc, &all, bg);
+    _ = ui.DeleteObject(bg);
+    _ = ui.SetBkMode(hdc, 1);
     st.ncells = 0;
 
     const sys = st.sys;
-    const title = uiFont(22, 700);
-    const small = uiFont(12, 400);
-    const ui = uiFont(14, 400);
+    const title = ui.uiFont(22, 700);
+    const small = ui.uiFont(12, 400);
+    const plain = ui.uiFont(14, 400);
     defer {
-        _ = DeleteObject(ui);
-        _ = DeleteObject(title);
-        _ = DeleteObject(small);
+        _ = ui.DeleteObject(plain);
+        _ = ui.DeleteObject(title);
+        _ = ui.DeleteObject(small);
     }
 
     // Header, first row: the page buttons and the title.
     st.nbuttons = 0;
-    _ = SelectObject(hdc, title);
+    _ = ui.SelectObject(hdc, title);
     var tb: [96]u8 = undefined;
     const title_text = if (sys == .rosquin_weeks)
         std.fmt.bufPrint(&tb, "Yr {d} \u{b7} 28 weeks", .{st.year}) catch ""
@@ -1632,71 +1338,71 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
         var yb: [64]u8 = undefined;
         break :blk std.fmt.bufPrint(&tb, "{s} {s}{s}", .{ calsys.monthLabel(&mb, sys, st.year, st.month), calsys.yearLabel(&yb, sys, st.year), if (sys == .julian) " (Julian)" else "" }) catch "";
     };
-    drawText(hdc, 140, 8, title_text, rgb.c(20, 20, 20));
+    ui.drawText(hdc, 140, 8, title_text, rgb.c(20, 20, 20));
     if (st.native_on and native.has(sys)) {
         var pb: [160]u8 = undefined;
-        drawNativeText(hdc, 140 + textWidth(hdc, title_text) + 18, 10, native.pageLine(&pb, sys, st.year, st.month), rgb.c(60, 60, 60), sys, 20);
+        drawNativeText(hdc, 140 + ui.textWidth(hdc, title_text) + 18, 10, native.pageLine(&pb, sys, st.year, st.month), rgb.c(60, 60, 60), sys, 20);
     }
-    _ = SelectObject(hdc, small);
-    const btn = CreateSolidBrush(rgb.c(232, 232, 232));
-    defer _ = DeleteObject(btn);
+    _ = ui.SelectObject(hdc, small);
+    const btn = ui.CreateSolidBrush(rgb.c(232, 232, 232));
+    defer _ = ui.DeleteObject(btn);
     const row1 = [_]struct { l: []const u8, x: i32, w: i32, id: u16 }{
         .{ .l = "<", .x = 8, .w = 32, .id = 1 },
         .{ .l = ">", .x = 44, .w = 32, .id = 2 },
         .{ .l = "Today", .x = 80, .w = 50, .id = 3 },
     };
     for (row1) |b1| {
-        const rb: RECT = .{ .left = b1.x, .top = 8, .right = b1.x + b1.w, .bottom = 34 };
-        _ = FillRect(hdc, &rb, btn);
-        drawText(hdc, b1.x + 8, 13, b1.l, rgb.c(20, 20, 20));
+        const rb: ui.RECT = .{ .left = b1.x, .top = 8, .right = b1.x + b1.w, .bottom = 34 };
+        _ = ui.FillRect(hdc, &rb, btn);
+        ui.drawText(hdc, b1.x + 8, 13, b1.l, rgb.c(20, 20, 20));
         addButton(b1.x, 8, b1.w, 26, b1.id);
     }
     // New event, at the right end of the grid.
     {
         const nx = @max(300, w - 330 - 16 - 110);
-        const accent = CreateSolidBrush(rgb.c(60, 120, 215));
-        const rn: RECT = .{ .left = nx, .top = 8, .right = nx + 104, .bottom = 34 };
-        _ = FillRect(hdc, &rn, accent);
-        _ = DeleteObject(accent);
-        drawText(hdc, nx + 14, 13, "New event", rgb.c(255, 255, 255));
+        const accent = ui.CreateSolidBrush(rgb.c(60, 120, 215));
+        const rn: ui.RECT = .{ .left = nx, .top = 8, .right = nx + 104, .bottom = 34 };
+        _ = ui.FillRect(hdc, &rn, accent);
+        _ = ui.DeleteObject(accent);
+        ui.drawText(hdc, nx + 14, 13, "New event", rgb.c(255, 255, 255));
         addButton(nx, 8, 104, 26, 20);
     }
     // Second row: the calendar selector, Go to, and the liturgical calendars.
     const sel_w: i32 = 250;
-    const rs: RECT = .{ .left = 8, .top = 42, .right = 8 + sel_w, .bottom = 70 };
-    _ = FillRect(hdc, &rs, btn);
+    const rs: ui.RECT = .{ .left = 8, .top = 42, .right = 8 + sel_w, .bottom = 70 };
+    _ = ui.FillRect(hdc, &rs, btn);
     var sb: [96]u8 = undefined;
-    drawText(hdc, 14, 48, std.fmt.bufPrint(&sb, "{s}", .{sys.label()}) catch "", rgb.c(20, 20, 20));
-    const marlett = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 2, 0, 0, 4, 0, lit("Marlett")); // SYMBOL_CHARSET; "6" is a down arrow
-    const old_font = SelectObject(hdc, marlett);
-    drawText(hdc, 8 + sel_w - 22, 47, "6", rgb.c(20, 20, 20));
-    _ = SelectObject(hdc, old_font);
-    _ = DeleteObject(marlett);
+    ui.drawText(hdc, 14, 48, std.fmt.bufPrint(&sb, "{s}", .{sys.label()}) catch "", rgb.c(20, 20, 20));
+    const marlett = ui.CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 2, 0, 0, 4, 0, ui.lit("Marlett")); // SYMBOL_CHARSET; "6" is a down arrow
+    const old_font = ui.SelectObject(hdc, marlett);
+    ui.drawText(hdc, 8 + sel_w - 22, 47, "6", rgb.c(20, 20, 20));
+    _ = ui.SelectObject(hdc, old_font);
+    _ = ui.DeleteObject(marlett);
     addButton(8, 42, sel_w, 28, 5);
     const dirty = viewDirty();
-    const rsv: RECT = .{ .left = 266, .top = 42, .right = 376, .bottom = 70 };
-    _ = FillRect(hdc, &rsv, btn);
-    drawText(hdc, 274, 48, "Save as default", if (dirty) rgb.c(20, 20, 20) else rgb.c(150, 150, 150));
+    const rsv: ui.RECT = .{ .left = 266, .top = 42, .right = 376, .bottom = 70 };
+    _ = ui.FillRect(hdc, &rsv, btn);
+    ui.drawText(hdc, 274, 48, "Save as default", if (dirty) rgb.c(20, 20, 20) else rgb.c(150, 150, 150));
     addButton(266, 42, 110, 28, 22);
-    const rg: RECT = .{ .left = 384, .top = 42, .right = 458, .bottom = 70 };
-    _ = FillRect(hdc, &rg, btn);
-    drawText(hdc, 394, 48, "Go to\u{2026}", rgb.c(20, 20, 20));
+    const rg: ui.RECT = .{ .left = 384, .top = 42, .right = 458, .bottom = 70 };
+    _ = ui.FillRect(hdc, &rg, btn);
+    ui.drawText(hdc, 394, 48, "Go to\u{2026}", rgb.c(20, 20, 20));
     addButton(384, 42, 74, 28, 4);
-    const rc2: RECT = .{ .left = 466, .top = 42, .right = 546, .bottom = 70 };
-    _ = FillRect(hdc, &rc2, btn);
-    drawText(hdc, 476, 48, "Copy date", rgb.c(20, 20, 20));
+    const rc2: ui.RECT = .{ .left = 466, .top = 42, .right = 546, .bottom = 70 };
+    _ = ui.FillRect(hdc, &rc2, btn);
+    ui.drawText(hdc, 476, 48, "Copy date", rgb.c(20, 20, 20));
     addButton(466, 42, 80, 28, 21);
     // What to show: the liturgical calendars, named days only and native script, in one
     // drop-down so they never run out of room.
-    const rshow: RECT = .{ .left = 562, .top = 42, .right = 662, .bottom = 70 };
-    _ = FillRect(hdc, &rshow, btn);
-    drawText(hdc, 572, 48, "Show", rgb.c(20, 20, 20));
+    const rshow: ui.RECT = .{ .left = 562, .top = 42, .right = 662, .bottom = 70 };
+    _ = ui.FillRect(hdc, &rshow, btn);
+    ui.drawText(hdc, 572, 48, "Show", rgb.c(20, 20, 20));
     {
-        const marlett2 = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 2, 0, 0, 4, 0, lit("Marlett"));
-        const old2 = SelectObject(hdc, marlett2);
-        drawText(hdc, 562 + 100 - 22, 47, "6", rgb.c(20, 20, 20));
-        _ = SelectObject(hdc, old2);
-        _ = DeleteObject(marlett2);
+        const marlett2 = ui.CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 2, 0, 0, 4, 0, ui.lit("Marlett"));
+        const old2 = ui.SelectObject(hdc, marlett2);
+        ui.drawText(hdc, 562 + 100 - 22, 47, "6", rgb.c(20, 20, 20));
+        _ = ui.SelectObject(hdc, old2);
+        _ = ui.DeleteObject(marlett2);
     }
     addButton(562, 42, 100, 28, 23);
 
@@ -1734,10 +1440,10 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
     const gx0 = gx - ox;
 
     // Day headings (they scroll sideways with the grid).
-    _ = SelectObject(hdc, small);
-    const symbols = CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, lit("Segoe UI Symbol"));
-    defer _ = DeleteObject(symbols);
-    _ = IntersectClipRect(hdc, gx, 78, gx + gw, top);
+    _ = ui.SelectObject(hdc, small);
+    const symbols = ui.CreateFontW(-12, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, ui.lit("Segoe UI Symbol"));
+    defer _ = ui.DeleteObject(symbols);
+    _ = ui.IntersectClipRect(hdc, gx, 78, gx + gw, top);
     var i: i32 = 0;
     while (i < cols) : (i += 1) {
         var hb: [24]u8 = undefined;
@@ -1746,12 +1452,12 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
         else
             calsys.weekday_names[@intCast(i)][0..3];
         const sym = rosq and i == 12;
-        const old_head = if (sym) SelectObject(hdc, symbols) else null;
-        drawText(hdc, gx0 + i * cw + @divTrunc(cw, 2) - 8, 82, head, rgb.c(90, 90, 90));
-        if (sym) _ = SelectObject(hdc, old_head);
+        const old_head = if (sym) ui.SelectObject(hdc, symbols) else null;
+        ui.drawText(hdc, gx0 + i * cw + @divTrunc(cw, 2) - 8, 82, head, rgb.c(90, 90, 90));
+        if (sym) _ = ui.SelectObject(hdc, old_head);
     }
-    _ = SelectClipRgn(hdc, null);
-    _ = IntersectClipRect(hdc, gx, top, gx + gw, top + gh);
+    _ = ui.SelectClipRgn(hdc, null);
+    _ = ui.IntersectClipRect(hdc, gx, top, gx + gw, top + gh);
 
     var branding_h: i32 = 0;
     if (rosq) {
@@ -1796,32 +1502,32 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
         const area: i32 = if (branding_h > 0) branding_h else ch;
         const side = @min(cw, area) - 8;
         if (side > 8) {
-            const info: BITMAPINFOHEADER = .{ .width = 128, .height = -128, .planes = 1, .bits = 32 };
-            _ = SetStretchBltMode(hdc, 4); // HALFTONE
-            _ = StretchDIBits(hdc, gx0 + 13 * cw + @divTrunc(cw - side, 2), gy + @divTrunc(area - side, 2), side, side, 0, 0, 128, 128, branding_bgra.ptr, &info, 0, 0x00CC0020);
+            const info: ui.BITMAPINFOHEADER = .{ .width = 128, .height = -128, .planes = 1, .bits = 32 };
+            _ = ui.SetStretchBltMode(hdc, 4); // HALFTONE
+            _ = ui.StretchDIBits(hdc, gx0 + 13 * cw + @divTrunc(cw - side, 2), gy + @divTrunc(area - side, 2), side, side, 0, 0, 128, 128, branding_bgra.ptr, &info, 0, 0x00CC0020);
         }
     }
-    _ = SelectClipRgn(hdc, null);
+    _ = ui.SelectClipRgn(hdc, null);
 
     // The side panel: the selected day in every system.
     const px = w - panel_w;
-    var r: RECT = .{ .left = px, .top = 8, .right = w - 12, .bottom = h - 8 };
+    var r: ui.RECT = .{ .left = px, .top = 8, .right = w - 12, .bottom = h - 8 };
     var db: [256]u8 = undefined;
-    _ = SelectObject(hdc, title);
-    var used = paragraph(hdc, &r, calsys.describe(&db, sys, st.selected), rgb.c(20, 20, 20));
+    _ = ui.SelectObject(hdc, title);
+    var used = ui.paragraph(hdc, &r, calsys.describe(&db, sys, st.selected), rgb.c(20, 20, 20));
     if (st.native_on and native.has(sys)) {
         var nb: [160]u8 = undefined;
         r.top += used;
         used = nativeLine(hdc, &r, sys, native.dateLine(&nb, sys, st.selected), rgb.c(60, 60, 60), 17);
     }
     r.top += used + 10;
-    _ = SelectObject(hdc, small);
+    _ = ui.SelectObject(hdc, small);
     const systems = [_]calsys.System{ .julian, .gregorian, .fixed, .rosquin_weeks, .rosquin_months, .rosquin_quarters, .chinese, .hebrew, .coptic, .ethiopian };
     for (systems) |other| {
         if (other == sys) continue;
         var ob: [256]u8 = undefined;
         const line = std.fmt.bufPrint(&ob, "{s}: {s}", .{ other.label(), calsys.describe(&db, other, st.selected) }) catch "";
-        used = paragraph(hdc, &r, line, rgb.c(100, 100, 100));
+        used = ui.paragraph(hdc, &r, line, rgb.c(100, 100, 100));
         if (st.native_on and native.has(other)) {
             var nb: [160]u8 = undefined;
             r.top += used;
@@ -1831,7 +1537,7 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
     }
     if (lunar.phaseOn(site, st.selected)) |p| {
         var mb: [64]u8 = undefined;
-        used = paragraph(hdc, &r, std.fmt.bufPrint(&mb, "Moon: {s}", .{p.label()}) catch "", rgb.c(40, 50, 70));
+        used = ui.paragraph(hdc, &r, std.fmt.bufPrint(&mb, "Moon: {s}", .{p.label()}) catch "", rgb.c(40, 50, 70));
         r.top += used + 6;
     }
     for (kinds, 0..) |_, k| {
@@ -1840,131 +1546,111 @@ fn paint(hdc: HDC, w: i32, h: i32) void {
         var day: liturgy.Day = undefined;
         liturgy.compute(table, st.selected, &day);
         r.top += 6;
-        _ = SelectObject(hdc, small);
-        used = paragraph(hdc, &r, kind_names[k], rgb.c(120, 120, 120));
+        _ = ui.SelectObject(hdc, small);
+        used = ui.paragraph(hdc, &r, kind_names[k], rgb.c(120, 120, 120));
         r.top += used + 1;
-        const swatch = CreateSolidBrush(litColor(day.color));
-        const sw: RECT = .{ .left = r.left, .top = r.top + 2, .right = r.left + 10, .bottom = r.top + 14 };
-        _ = FillRect(hdc, &sw, swatch);
-        _ = DeleteObject(swatch);
+        const swatch = ui.CreateSolidBrush(litColor(day.color));
+        const sw: ui.RECT = .{ .left = r.left, .top = r.top + 2, .right = r.left + 10, .bottom = r.top + 14 };
+        _ = ui.FillRect(hdc, &sw, swatch);
+        _ = ui.DeleteObject(swatch);
         var nr = r;
         nr.left += 16;
-        _ = SelectObject(hdc, ui);
-        used = paragraph(hdc, &nr, day.name, rgb.c(20, 20, 20));
+        _ = ui.SelectObject(hdc, plain);
+        used = ui.paragraph(hdc, &nr, day.name, rgb.c(20, 20, 20));
         r.top += @max(used, 16) + 2;
-        _ = SelectObject(hdc, small);
+        _ = ui.SelectObject(hdc, small);
         var lb: [320]u8 = undefined;
         const detail = std.fmt.bufPrint(&lb, "{s}{s}{s}{s}{s}", .{ day.rank, if (day.season.len > 0) " \u{b7} " else "", day.season, if (day.cycle.len > 0) " \u{b7} " else "", day.cycle }) catch "";
-        used = paragraph(hdc, &r, detail, rgb.c(100, 100, 100));
+        used = ui.paragraph(hdc, &r, detail, rgb.c(100, 100, 100));
         r.top += used + 2;
         if (day.fast_text.len > 0) {
-            used = paragraph(hdc, &r, day.fast_text, rgb.c(100, 100, 100));
+            used = ui.paragraph(hdc, &r, day.fast_text, rgb.c(100, 100, 100));
             r.top += used + 2;
         }
         for (day.alsoLines()) |line| {
             var ab: [320]u8 = undefined;
-            used = paragraph(hdc, &r, std.fmt.bufPrint(&ab, "{s}: {s}", .{ line.label, line.text }) catch "", rgb.c(100, 100, 100));
+            used = ui.paragraph(hdc, &r, std.fmt.bufPrint(&ab, "{s}: {s}", .{ line.label, line.text }) catch "", rgb.c(100, 100, 100));
             r.top += used + 2;
         }
     }
     // The events of the day, each with Edit and Delete.
     r.top += 8;
-    _ = SelectObject(hdc, small);
-    used = paragraph(hdc, &r, "Events", rgb.c(120, 120, 120));
+    _ = ui.SelectObject(hdc, small);
+    used = ui.paragraph(hdc, &r, "Events", rgb.c(120, 120, 120));
     r.top += used + 2;
     var any = false;
     if (st.list) |list| {
         for (list.items, 0..) |*ev, idx| {
             if (!events.occursOn(ev, st.selected) or idx >= 850) continue;
             any = true;
-            const sw = CreateSolidBrush(eventColor(ev.color));
-            const rc: RECT = .{ .left = r.left, .top = r.top + 2, .right = r.left + 8, .bottom = r.top + 16 };
-            _ = FillRect(hdc, &rc, sw);
-            _ = DeleteObject(sw);
+            const sw = ui.CreateSolidBrush(eventColor(ev.color));
+            const rc: ui.RECT = .{ .left = r.left, .top = r.top + 2, .right = r.left + 8, .bottom = r.top + 16 };
+            _ = ui.FillRect(hdc, &rc, sw);
+            _ = ui.DeleteObject(sw);
             var eb: [300]u8 = undefined;
             var tb2: [24]u8 = undefined;
             const text_line = if (ev.all_day) (std.fmt.bufPrint(&eb, "{s}", .{ev.title}) catch "") else (std.fmt.bufPrint(&eb, "{s}  {s}", .{ events.formatClock(&tb2, ev.start, st.twelve_hour), ev.title }) catch "");
             var er = r;
             er.left += 14;
             er.right -= 66;
-            _ = SelectObject(hdc, small);
-            const eh = paragraph(hdc, &er, text_line, rgb.c(30, 30, 30));
-            const small_btn = CreateSolidBrush(rgb.c(232, 232, 232));
+            _ = ui.SelectObject(hdc, small);
+            const eh = ui.paragraph(hdc, &er, text_line, rgb.c(30, 30, 30));
+            const small_btn = ui.CreateSolidBrush(rgb.c(232, 232, 232));
             const bx = r.right - 62;
-            const be: RECT = .{ .left = bx, .top = r.top, .right = bx + 30, .bottom = r.top + 16 };
-            const bd: RECT = .{ .left = bx + 32, .top = r.top, .right = bx + 62, .bottom = r.top + 16 };
-            _ = FillRect(hdc, &be, small_btn);
-            _ = FillRect(hdc, &bd, small_btn);
-            _ = DeleteObject(small_btn);
-            drawText(hdc, bx + 3, r.top, "Edit", rgb.c(30, 30, 30));
-            drawText(hdc, bx + 36, r.top, "Del", rgb.c(160, 40, 40));
+            const be: ui.RECT = .{ .left = bx, .top = r.top, .right = bx + 30, .bottom = r.top + 16 };
+            const bd: ui.RECT = .{ .left = bx + 32, .top = r.top, .right = bx + 62, .bottom = r.top + 16 };
+            _ = ui.FillRect(hdc, &be, small_btn);
+            _ = ui.FillRect(hdc, &bd, small_btn);
+            _ = ui.DeleteObject(small_btn);
+            ui.drawText(hdc, bx + 3, r.top, "Edit", rgb.c(30, 30, 30));
+            ui.drawText(hdc, bx + 36, r.top, "Del", rgb.c(160, 40, 40));
             addButton(bx, r.top, 30, 16, @intCast(300 + idx * 2));
             addButton(bx + 32, r.top, 30, 16, @intCast(301 + idx * 2));
             if (ev.location.len > 0) {
                 var lr = r;
                 lr.top += @max(eh, 16);
                 lr.left += 14;
-                const lh = paragraph(hdc, &lr, ev.location, rgb.c(120, 120, 120));
+                const lh = ui.paragraph(hdc, &lr, ev.location, rgb.c(120, 120, 120));
                 r.top += lh;
             }
             r.top += @max(eh, 16) + 4;
         }
     }
     if (!any) {
-        used = paragraph(hdc, &r, "Nothing planned.", rgb.c(140, 140, 140));
+        used = ui.paragraph(hdc, &r, "Nothing planned.", rgb.c(140, 140, 140));
         r.top += used + 4;
     }
     if (px > 0) {
-        _ = SelectObject(hdc, small);
-        drawText(hdc, px + 4, h - 8 - 150 - 18, "Notes", rgb.c(120, 120, 120));
+        _ = ui.SelectObject(hdc, small);
+        ui.drawText(hdc, px + 4, h - 8 - 150 - 18, "Notes", rgb.c(120, 120, 120));
     }
     r.top += 8;
-    _ = paragraph(hdc, &r, "Arrows move a day, PgUp/PgDn a page, Home is today, Ctrl+G is Go to.", rgb.c(130, 130, 130));
+    _ = ui.paragraph(hdc, &r, "Arrows move a day, PgUp/PgDn a page, Home is today, Ctrl+G is Go to.", rgb.c(130, 130, 130));
 }
 
 // ---- the window ----------------------------------------------------------------------------------
 
-fn saveShot(mem: HDC, bmp: HGDI, w: i32, h: i32) void {
-    var info: BITMAPINFOHEADER = .{ .width = w, .height = -h };
-    const bytes: usize = @intCast(w * h * 4);
-    const pixels = std.heap.page_allocator.alloc(u8, bytes) catch return;
-    defer std.heap.page_allocator.free(pixels);
-    _ = GetDIBits(mem, bmp, 0, @intCast(h), pixels.ptr, &info, 0);
-    const f = CreateFileW(@ptrCast(&st.shot), 0x40000000, 0, null, 2, 0, null);
-    var header: [54]u8 = @splat(0);
-    header[0] = 'B';
-    header[1] = 'M';
-    std.mem.writeInt(u32, header[2..6], @intCast(54 + bytes), .little);
-    std.mem.writeInt(u32, header[10..14], 54, .little);
-    @memcpy(header[14..54], std.mem.asBytes(&info)[0..40]);
-    var written: u32 = 0;
-    _ = WriteFile(f, &header, 54, &written, null);
-    _ = WriteFile(f, pixels.ptr, @intCast(bytes), &written, null);
-    _ = CloseHandle(f);
-    ExitProcess(0);
-}
-
-fn onPaint(hwnd: HWND) void {
-    var ps: PAINTSTRUCT = .{};
-    const hdc = BeginPaint(hwnd, &ps);
-    var rc: RECT = .{};
-    _ = GetClientRect(hwnd, &rc);
+fn onPaint(hwnd: ui.HWND) void {
+    var ps: ui.PAINTSTRUCT = .{};
+    const hdc = ui.BeginPaint(hwnd, &ps);
+    var rc: ui.RECT = .{};
+    _ = ui.GetClientRect(hwnd, &rc);
     const w = rc.right;
     const h = rc.bottom;
-    const mem = CreateCompatibleDC(hdc);
-    const bmp = CreateCompatibleBitmap(hdc, w, h);
-    const old = SelectObject(mem, bmp);
+    const mem = ui.CreateCompatibleDC(hdc);
+    const bmp = ui.CreateCompatibleBitmap(hdc, w, h);
+    const old = ui.SelectObject(mem, bmp);
     paint(mem, w, h);
-    _ = BitBlt(hdc, 0, 0, w, h, mem, 0, 0, 0x00CC0020);
-    _ = SelectObject(mem, old);
-    if (st.shot_len > 0) saveShot(mem, bmp, w, h);
-    _ = DeleteObject(bmp);
-    _ = DeleteDC(mem);
-    _ = EndPaint(hwnd, &ps);
+    _ = ui.BitBlt(hdc, 0, 0, w, h, mem, 0, 0, 0x00CC0020);
+    _ = ui.SelectObject(mem, old);
+    if (st.shot_len > 0) ui.saveShot(@ptrCast(&st.shot), mem, bmp, w, h);
+    _ = ui.DeleteObject(bmp);
+    _ = ui.DeleteDC(mem);
+    _ = ui.EndPaint(hwnd, &ps);
 }
 
 fn onKey(vk: usize) void {
-    const ctrl = GetKeyState(0x11) < 0;
+    const ctrl = ui.GetKeyState(0x11) < 0;
     const cols: i64 = if (st.sys.isRosquin()) 13 else 7;
     switch (vk) {
         0x25 => select(st.selected.addDays(-1)),
@@ -1990,33 +1676,33 @@ fn onClick(x: i32, y: i32) void {
             3 => select(st.today),
             4 => openGoto(),
             5 => {
-                var pt: POINT = .{ .x = b.x, .y = b.y + b.h };
-                _ = ClientToScreen(st.hwnd, &pt);
-                _ = TrackPopupMenu(st.sys_menu, 0, pt.x, pt.y, 0, st.hwnd, null);
+                var pt: ui.POINT = .{ .x = b.x, .y = b.y + b.h };
+                _ = ui.ClientToScreen(st.hwnd, &pt);
+                _ = ui.TrackPopupMenu(st.sys_menu, 0, pt.x, pt.y, 0, st.hwnd, null);
             },
             6, 7, 8 => toggleKind(b.id - 6),
             9 => {
                 st.named_only = !st.named_only;
                 syncOptionChecks();
-                _ = InvalidateRect(st.hwnd, null, 0);
+                _ = ui.InvalidateRect(st.hwnd, null, 0);
             },
             23 => {
-                const m = CreatePopupMenu();
+                const m = ui.CreatePopupMenu();
                 inline for (kind_names, 0..) |name, k| {
-                    _ = AppendMenuW(m, MF_STRING | (if (st.show[k]) @as(u32, 8) else 0), 230 + k, lit(name));
+                    _ = ui.AppendMenuW(m, ui.MF_STRING | (if (st.show[k]) @as(u32, 8) else 0), 230 + k, ui.lit(name));
                 }
-                _ = AppendMenuW(m, MF_SEPARATOR, 0, null);
-                _ = AppendMenuW(m, MF_STRING | (if (st.named_only) @as(u32, 8) else 0), 233, lit("Named days only"));
-                _ = AppendMenuW(m, MF_STRING | (if (st.native_on) @as(u32, 8) else 0), 234, lit("Native script"));
-                var pt: POINT = .{ .x = b.x, .y = b.y + b.h };
-                _ = ClientToScreen(st.hwnd, &pt);
-                _ = TrackPopupMenu(m, 0, pt.x, pt.y, 0, st.hwnd, null);
+                _ = ui.AppendMenuW(m, ui.MF_SEPARATOR, 0, null);
+                _ = ui.AppendMenuW(m, ui.MF_STRING | (if (st.named_only) @as(u32, 8) else 0), 233, ui.lit("Named days only"));
+                _ = ui.AppendMenuW(m, ui.MF_STRING | (if (st.native_on) @as(u32, 8) else 0), 234, ui.lit("Native script"));
+                var pt: ui.POINT = .{ .x = b.x, .y = b.y + b.h };
+                _ = ui.ClientToScreen(st.hwnd, &pt);
+                _ = ui.TrackPopupMenu(m, 0, pt.x, pt.y, 0, st.hwnd, null);
             },
             20 => openEditor(null, st.selected),
             22 => saveView(),
             21 => {
-                var pt: POINT = .{ .x = b.x, .y = b.y + b.h };
-                _ = ClientToScreen(st.hwnd, &pt);
+                var pt: ui.POINT = .{ .x = b.x, .y = b.y + b.h };
+                _ = ui.ClientToScreen(st.hwnd, &pt);
                 showCopyMenu(pt.x, pt.y);
             },
             300...2000 => {
@@ -2049,7 +1735,7 @@ fn onCommand(id: usize) void {
         122 => stepSpecial(rosquin.year_end_day, false),
         123 => stepSpecial(rosquin.year_end_day, true),
         // Closing the window saves the note on the way (WM_DESTROY), and quits.
-        130 => _ = DestroyWindow(st.hwnd),
+        130 => _ = ui.DestroyWindow(st.hwnd),
         200 => openEditor(null, st.selected),
         201 => menuImport(),
         202 => menuExport(),
@@ -2059,12 +1745,12 @@ fn onCommand(id: usize) void {
             st.twelve_hour = !st.twelve_hour;
             saveBool("twelve-hour", st.twelve_hour);
             syncOptionChecks();
-            _ = InvalidateRect(st.hwnd, null, 0);
+            _ = ui.InvalidateRect(st.hwnd, null, 0);
         },
         211 => {
             st.named_only = !st.named_only;
             syncOptionChecks();
-            _ = InvalidateRect(st.hwnd, null, 0);
+            _ = ui.InvalidateRect(st.hwnd, null, 0);
         },
         212 => showSettingsPath(),
         213 => toggleNative(),
@@ -2072,7 +1758,7 @@ fn onCommand(id: usize) void {
         233 => {
             st.named_only = !st.named_only;
             syncOptionChecks();
-            _ = InvalidateRect(st.hwnd, null, 0);
+            _ = ui.InvalidateRect(st.hwnd, null, 0);
         },
         234 => toggleNative(),
         216 => nativeFontReport(),
@@ -2088,26 +1774,26 @@ fn onCommand(id: usize) void {
     }
 }
 
-fn mainProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) callconv(.winapi) LRESULT {
+fn mainProc(hwnd: ui.HWND, msg: u32, wp: ui.WPARAM, lp: ui.LPARAM) callconv(.winapi) ui.LRESULT {
     switch (msg) {
-        WM_PAINT => {
+        ui.WM_PAINT => {
             onPaint(hwnd);
             return 0;
         },
-        WM_ERASEBKGND => return 1,
-        WM_SIZE => {
-            var rc: RECT = .{};
-            _ = GetClientRect(hwnd, &rc);
+        ui.WM_ERASEBKGND => return 1,
+        ui.WM_SIZE => {
+            var rc: ui.RECT = .{};
+            _ = ui.GetClientRect(hwnd, &rc);
             layoutNotes(rc.right, rc.bottom);
-            _ = InvalidateRect(hwnd, null, 0);
+            _ = ui.InvalidateRect(hwnd, null, 0);
             return 0;
         },
-        WM_TIMER => {
+        ui.WM_TIMER => {
             if (wp == 2) flushNote();
             if (wp == 1) checkReminders();
             return 0;
         },
-        WM_KEYDOWN => {
+        ui.WM_KEYDOWN => {
             onKey(wp);
             return 0;
         },
@@ -2117,113 +1803,113 @@ fn mainProc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) callconv(.winapi) LRES
             for (st.cells[0..st.ncells]) |c| {
                 if (x >= c.x and x < c.x + c.w and y >= c.y and y < c.y + c.h and y >= 104 and y <= 104 + st.view_h) {
                     select(c.date);
-                    var pt: POINT = .{ .x = x, .y = y };
-                    _ = ClientToScreen(hwnd, &pt);
+                    var pt: ui.POINT = .{ .x = x, .y = y };
+                    _ = ui.ClientToScreen(hwnd, &pt);
                     showCopyMenu(pt.x, pt.y);
                     break;
                 }
             }
             return 0;
         },
-        WM_LBUTTONDOWN => {
+        ui.WM_LBUTTONDOWN => {
             onClick(@as(i16, @truncate(lp)), @as(i16, @truncate(lp >> 16)));
             return 0;
         },
-        WM_MOUSEWHEEL => {
+        ui.WM_MOUSEWHEEL => {
             const delta: i16 = @truncate(@as(isize, @bitCast(wp)) >> 16);
-            if (st.content_h > st.view_h and GetKeyState(0x11) >= 0) {
+            if (st.content_h > st.view_h and ui.GetKeyState(0x11) >= 0) {
                 scrollTo(1, st.oy - @divTrunc(@as(i32, delta), 3)); // a notch is 120: 40 pixels
             } else shiftPage(if (delta > 0) -1 else 1);
             return 0;
         },
-        WM_VSCROLL => {
+        ui.WM_VSCROLL => {
             onScroll(1, wp);
             return 0;
         },
-        WM_HSCROLL => {
+        ui.WM_HSCROLL => {
             onScroll(0, wp);
             return 0;
         },
-        WM_COMMAND => {
+        ui.WM_COMMAND => {
             if ((wp & 0xFFFF) == 40) { // the note's EDIT control
                 if ((wp >> 16) == 0x300 and !st.note_loading) {
                     st.note_dirty = true;
-                    _ = SetTimer(hwnd, 2, 600, null);
+                    _ = ui.SetTimer(hwnd, 2, 600, null);
                 }
                 return 0;
             }
             onCommand(wp & 0xFFFF);
             return 0;
         },
-        WM_DESTROY => {
+        ui.WM_DESTROY => {
             flushNote();
-            PostQuitMessage(0);
+            ui.PostQuitMessage(0);
             return 0;
         },
-        else => return DefWindowProcW(hwnd, msg, wp, lp),
+        else => return ui.DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
 
-fn buildMenu() HANDLE {
-    const bar = CreateMenu();
-    const file = CreatePopupMenu();
-    _ = AppendMenuW(file, MF_STRING, 200, lit("New event\tCtrl+N"));
-    _ = AppendMenuW(file, MF_SEPARATOR, 0, null);
-    _ = AppendMenuW(file, MF_STRING, 201, lit("Import calendar file\u{2026}"));
-    _ = AppendMenuW(file, MF_STRING, 202, lit("Export calendar\u{2026}"));
-    _ = AppendMenuW(file, MF_STRING, 203, lit("Choose sync file\u{2026}"));
-    _ = AppendMenuW(file, MF_STRING, 204, lit("Sync now"));
-    _ = AppendMenuW(file, MF_SEPARATOR, 0, null);
-    _ = AppendMenuW(file, MF_STRING, 206, lit("Save this view as the default"));
-    _ = AppendMenuW(file, MF_STRING, 205, lit("Save the Rosquin font\u{2026}"));
-    _ = AppendMenuW(file, MF_SEPARATOR, 0, null);
-    _ = AppendMenuW(file, MF_STRING, 130, lit("Exit"));
-    _ = AppendMenuW(bar, MF_POPUP, @intFromPtr(file), lit("File"));
-    const edit = CreatePopupMenu();
-    _ = AppendMenuW(edit, MF_STRING, 400, lit("Copy date as text\tCtrl+C"));
-    _ = AppendMenuW(edit, MF_STRING, 401, lit("Copy day code"));
-    _ = AppendMenuW(edit, MF_STRING, 402, lit("Copy glyph (needs the Rosquin font)"));
-    _ = AppendMenuW(edit, MF_STRING, 403, lit("Copy glyph and text"));
-    _ = AppendMenuW(edit, MF_STRING, 404, lit("Copy date as 2026-11-06"));
-    _ = AppendMenuW(bar, MF_POPUP, @intFromPtr(edit), lit("Edit"));
-    const cal = CreatePopupMenu();
+fn buildMenu() ui.HANDLE {
+    const bar = ui.CreateMenu();
+    const file = ui.CreatePopupMenu();
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 200, ui.lit("New event\tCtrl+N"));
+    _ = ui.AppendMenuW(file, ui.MF_SEPARATOR, 0, null);
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 201, ui.lit("Import calendar file\u{2026}"));
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 202, ui.lit("Export calendar\u{2026}"));
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 203, ui.lit("Choose sync file\u{2026}"));
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 204, ui.lit("Sync now"));
+    _ = ui.AppendMenuW(file, ui.MF_SEPARATOR, 0, null);
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 206, ui.lit("Save this view as the default"));
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 205, ui.lit("Save the Rosquin font\u{2026}"));
+    _ = ui.AppendMenuW(file, ui.MF_SEPARATOR, 0, null);
+    _ = ui.AppendMenuW(file, ui.MF_STRING, 130, ui.lit("Exit"));
+    _ = ui.AppendMenuW(bar, ui.MF_POPUP, @intFromPtr(file), ui.lit("File"));
+    const edit = ui.CreatePopupMenu();
+    _ = ui.AppendMenuW(edit, ui.MF_STRING, 400, ui.lit("Copy date as text\tCtrl+C"));
+    _ = ui.AppendMenuW(edit, ui.MF_STRING, 401, ui.lit("Copy day code"));
+    _ = ui.AppendMenuW(edit, ui.MF_STRING, 402, ui.lit("Copy glyph (needs the Rosquin font)"));
+    _ = ui.AppendMenuW(edit, ui.MF_STRING, 403, ui.lit("Copy glyph and text"));
+    _ = ui.AppendMenuW(edit, ui.MF_STRING, 404, ui.lit("Copy date as 2026-11-06"));
+    _ = ui.AppendMenuW(bar, ui.MF_POPUP, @intFromPtr(edit), ui.lit("Edit"));
+    const cal = ui.CreatePopupMenu();
     const items = [_][*:0]const u16{
-        lit("Julian"),                 lit("Gregorian"),               lit("Fixed (13 months)"),
-        lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}28.w\u{47b}"),
-        lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}7\u{1d0d}\u{1ecd}/4.w\u{47b}"),
-        lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}4\u{1d0d}\u{1ecd}/7.w\u{47b}"),
-        lit("Chinese"), lit("Hebrew (Jewish)"), lit("Coptic"), lit("Ethiopian"),
+        ui.lit("Julian"),                 ui.lit("Gregorian"),               ui.lit("Fixed (13 months)"),
+        ui.lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}28.w\u{47b}"),
+        ui.lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}7\u{1d0d}\u{1ecd}/4.w\u{47b}"),
+        ui.lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}\u{2014}4\u{1d0d}\u{1ecd}/7.w\u{47b}"),
+        ui.lit("Chinese"), ui.lit("Hebrew (Jewish)"), ui.lit("Coptic"), ui.lit("Ethiopian"),
     };
-    for (items, 0..) |item, i| _ = AppendMenuW(cal, MF_STRING, 100 + @as(usize, i), item);
+    for (items, 0..) |item, i| _ = ui.AppendMenuW(cal, ui.MF_STRING, 100 + @as(usize, i), item);
     st.sys_menu = cal;
-    _ = AppendMenuW(bar, MF_POPUP, @intFromPtr(cal), lit("Calendar"));
-    const go = CreatePopupMenu();
-    _ = AppendMenuW(go, MF_STRING, 112, lit("Today\tHome"));
-    _ = AppendMenuW(go, MF_STRING, 113, lit("Go to date\u{2026}\tCtrl+G"));
-    _ = AppendMenuW(go, MF_SEPARATOR, 0, null);
-    _ = AppendMenuW(go, MF_STRING, 120, lit("Previous Leap Day"));
-    _ = AppendMenuW(go, MF_STRING, 121, lit("Next Leap Day"));
-    _ = AppendMenuW(go, MF_STRING, 122, lit("Previous Year-End Day"));
-    _ = AppendMenuW(go, MF_STRING, 123, lit("Next Year-End Day"));
-    _ = AppendMenuW(bar, MF_POPUP, @intFromPtr(go), lit("Go"));
-    const opt = CreatePopupMenu();
-    _ = AppendMenuW(opt, MF_STRING, 210, lit("12-hour clock"));
-    _ = AppendMenuW(opt, MF_STRING, 211, lit("Named days only"));
-    _ = AppendMenuW(opt, MF_STRING, 213, lit("Show native script"));
-    _ = AppendMenuW(opt, MF_STRING, 214, lit("Native font\u{2026}"));
-    _ = AppendMenuW(opt, MF_STRING, 215, lit("Use the built-in native fonts"));
-    _ = AppendMenuW(opt, MF_STRING, 216, lit("Native font check\u{2026}"));
-    _ = AppendMenuW(opt, MF_SEPARATOR, 0, null);
-    _ = AppendMenuW(opt, MF_STRING, 212, lit("Where are my settings?"));
+    _ = ui.AppendMenuW(bar, ui.MF_POPUP, @intFromPtr(cal), ui.lit("Calendar"));
+    const go = ui.CreatePopupMenu();
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 112, ui.lit("Today\tHome"));
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 113, ui.lit("Go to date\u{2026}\tCtrl+G"));
+    _ = ui.AppendMenuW(go, ui.MF_SEPARATOR, 0, null);
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 120, ui.lit("Previous Leap Day"));
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 121, ui.lit("Next Leap Day"));
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 122, ui.lit("Previous Year-End Day"));
+    _ = ui.AppendMenuW(go, ui.MF_STRING, 123, ui.lit("Next Year-End Day"));
+    _ = ui.AppendMenuW(bar, ui.MF_POPUP, @intFromPtr(go), ui.lit("Go"));
+    const opt = ui.CreatePopupMenu();
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 210, ui.lit("12-hour clock"));
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 211, ui.lit("Named days only"));
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 213, ui.lit("Show native script"));
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 214, ui.lit("Native font\u{2026}"));
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 215, ui.lit("Use the built-in native fonts"));
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 216, ui.lit("Native font check\u{2026}"));
+    _ = ui.AppendMenuW(opt, ui.MF_SEPARATOR, 0, null);
+    _ = ui.AppendMenuW(opt, ui.MF_STRING, 212, ui.lit("Where are my settings?"));
     st.options_menu = opt;
-    _ = AppendMenuW(bar, MF_POPUP, @intFromPtr(opt), lit("Options"));
+    _ = ui.AppendMenuW(bar, ui.MF_POPUP, @intFromPtr(opt), ui.lit("Options"));
     return bar;
 }
 
 fn syncOptionChecks() void {
-    _ = CheckMenuItem(st.options_menu, 210, if (st.twelve_hour) 8 else 0);
-    _ = CheckMenuItem(st.options_menu, 211, if (st.named_only) 8 else 0);
-    _ = CheckMenuItem(st.options_menu, 213, if (st.native_on) 8 else 0);
+    _ = ui.CheckMenuItem(st.options_menu, 210, if (st.twelve_hour) 8 else 0);
+    _ = ui.CheckMenuItem(st.options_menu, 211, if (st.named_only) 8 else 0);
+    _ = ui.CheckMenuItem(st.options_menu, 213, if (st.native_on) 8 else 0);
 }
 
 fn showSettingsPath() void {
@@ -2231,44 +1917,37 @@ fn showSettingsPath() void {
     defer gpa.free(path);
     var msg: [700]u8 = undefined;
     var w16: [700]u16 = undefined;
-    _ = wide(&w16, std.fmt.bufPrint(&msg, "Settings, events and notes are kept in\n{s}\n\nIt is a plain TOML file; it is made on the first run.", .{path}) catch "");
-    _ = MessageBoxW(st.hwnd, @ptrCast(&w16), lit("Settings"), 0x40);
-}
-
-fn envNumber(name: [*:0]const u16) ?usize {
-    var buf: [16]u16 = undefined;
-    const n = GetEnvironmentVariableW(name, &buf, 16);
-    if (n == 0 or n >= 16) return null;
-    return std.fmt.parseInt(usize, std.unicode.utf16LeToUtf8Alloc(std.heap.page_allocator, buf[0..n]) catch return null, 10) catch null;
+    _ = ui.wide(&w16, std.fmt.bufPrint(&msg, "Settings, events and notes are kept in\n{s}\n\nIt is a plain TOML file; it is made on the first run.", .{path}) catch "");
+    _ = ui.MessageBoxW(st.hwnd, @ptrCast(&w16), ui.lit("Settings"), 0x40);
 }
 
 pub fn main() void {
     var fonts: u32 = 0;
-    _ = AddFontMemResourceEx(glyph_font_data.ptr, glyph_font_data.len, null, &fonts);
+    _ = ui.AddFontMemResourceEx(glyph_font_data.ptr, glyph_font_data.len, null, &fonts);
     inline for (.{ @embedFile("font-cjk"), @embedFile("font-he"), @embedFile("font-et"), @embedFile("font-cop") }) |data| {
-        if (AddFontMemResourceEx(data.ptr, data.len, null, &fonts) != null) st.fonts_added += 1;
+        if (ui.AddFontMemResourceEx(data.ptr, data.len, null, &fonts) != null) st.fonts_added += 1;
     }
 
-    st.gui_font = CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, lit("Segoe UI"));
+    st.gui_font = ui.CreateFontW(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, ui.lit("Segoe UI"));
     loadSettings();
 
-    var now: SYSTEMTIME = undefined;
-    GetLocalTime(&now);
+    var now: ui.SYSTEMTIME = undefined;
+    ui.GetLocalTime(&now);
     st.today = .{ .year = now.year, .month = @intCast(now.month), .day = @intCast(now.day) };
     st.selected = st.today;
 
-    const n = GetEnvironmentVariableW(lit("ROSQUIN_SHOT"), &st.shot, 259);
+    const n = ui.GetEnvironmentVariableW(ui.lit("ROSQUIN_SHOT"), &st.shot, 259);
     st.shot_len = n;
-    if (envNumber(lit("ROSQUIN_SYS"))) |i| if (i <= 9) {
+    if (ui.envNumber(ui.lit("ROSQUIN_SYS"))) |i| if (i <= 9) {
         st.sys = @enumFromInt(i);
     };
-    if (envNumber(lit("ROSQUIN_NATIVE"))) |_| st.native_on = true;
-    if (envNumber(lit("ROSQUIN_SHOW"))) |mask| {
+    if (ui.envNumber(ui.lit("ROSQUIN_NATIVE"))) |_| st.native_on = true;
+    if (ui.envNumber(ui.lit("ROSQUIN_SHOW"))) |mask| {
         var k: usize = 0;
         while (k < 3) : (k += 1) if (mask & (@as(usize, 1) << @intCast(k)) != 0) toggleKind(k);
     }
     var datebuf: [16]u16 = undefined;
-    const dn = GetEnvironmentVariableW(lit("ROSQUIN_DATE"), &datebuf, 16);
+    const dn = ui.GetEnvironmentVariableW(ui.lit("ROSQUIN_DATE"), &datebuf, 16);
     if (dn > 0 and dn < 16) {
         var u8buf: [32]u8 = undefined;
         if (parseGoto(wtext.fromWide(&u8buf, datebuf[0..dn]))) |d| st.selected = d;
@@ -2277,43 +1956,43 @@ pub fn main() void {
     st.year = v.year;
     st.month = calsys.pageOf(st.sys, v);
 
-    const inst = GetModuleHandleW(null);
-    const arrow = LoadCursorW(null, 32512);
-    const white = GetStockObject(0);
-    _ = RegisterClassExW(&.{ .lpfnWndProc = &mainProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = white, .lpszClassName = lit("RosquinCalendar") });
-    _ = RegisterClassExW(&.{ .lpfnWndProc = &editorProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = @ptrFromInt(16), .lpszClassName = lit("RosquinEvent") });
-    _ = RegisterClassExW(&.{ .lpfnWndProc = &gotoProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = @ptrFromInt(16), .lpszClassName = lit("RosquinGoto") });
+    const inst = ui.GetModuleHandleW(null);
+    const arrow = ui.LoadCursorW(null, 32512);
+    const white = ui.GetStockObject(0);
+    _ = ui.RegisterClassExW(&.{ .lpfnWndProc = &mainProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = white, .lpszClassName = ui.lit("RosquinCalendar") });
+    _ = ui.RegisterClassExW(&.{ .lpfnWndProc = &editorProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = @ptrFromInt(16), .lpszClassName = ui.lit("RosquinEvent") });
+    _ = ui.RegisterClassExW(&.{ .lpfnWndProc = &gotoProc, .hInstance = inst, .hCursor = arrow, .hbrBackground = @ptrFromInt(16), .lpszClassName = ui.lit("RosquinGoto") });
 
     st.menu = buildMenu();
     // Never bigger than the usable part of the screen: the grid scrolls instead.
-    var work: RECT = .{ .left = 0, .top = 0, .right = 1280, .bottom = 720 };
-    _ = SystemParametersInfoW(0x30, 0, &work, 0);
+    var work: ui.RECT = .{ .left = 0, .top = 0, .right = 1280, .bottom = 720 };
+    _ = ui.SystemParametersInfoW(0x30, 0, &work, 0);
     const ww = @min(1500, work.right - work.left - 20);
     const wh = @min(860, work.bottom - work.top - 20);
     const wx = work.left + @divTrunc(work.right - work.left - ww, 2);
     const wy = work.top + @divTrunc(work.bottom - work.top - wh, 2);
-    const hwnd = CreateWindowExW(0, lit("RosquinCalendar"), lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}"), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | WS_CLIPCHILDREN, wx, wy, ww, wh, null, null, inst, null);
+    const hwnd = ui.CreateWindowExW(0, ui.lit("RosquinCalendar"), ui.lit("R\u{25b}\u{b0}C\u{1d00}\u{29f}"), ui.WS_OVERLAPPEDWINDOW | ui.WS_VISIBLE | ui.WS_VSCROLL | ui.WS_HSCROLL | ui.WS_CLIPCHILDREN, wx, wy, ww, wh, null, null, inst, null);
     st.hwnd = hwnd;
-    _ = SetMenu(hwnd, st.menu);
-    st.notes = CreateWindowExW(0x200, lit("EDIT"), lit(""), WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, 0, 0, 10, 10, hwnd, @ptrFromInt(40), inst, null);
-    _ = SendMessageW(st.notes, WM_SETFONT, @intFromPtr(st.gui_font), 1);
+    _ = ui.SetMenu(hwnd, st.menu);
+    st.notes = ui.CreateWindowExW(0x200, ui.lit("EDIT"), ui.lit(""), ui.WS_CHILD | ui.WS_VISIBLE | ui.WS_BORDER | ui.WS_VSCROLL | ui.ES_MULTILINE | ui.ES_AUTOVSCROLL | ui.ES_WANTRETURN, 0, 0, 10, 10, hwnd, @ptrFromInt(40), inst, null);
+    _ = ui.SendMessageW(st.notes, ui.WM_SETFONT, @intFromPtr(st.gui_font), 1);
     {
-        var crc: RECT = .{};
-        _ = GetClientRect(hwnd, &crc);
+        var crc: ui.RECT = .{};
+        _ = ui.GetClientRect(hwnd, &crc);
         layoutNotes(crc.right, crc.bottom);
     }
     loadNote(st.selected);
     syncOptionChecks();
-    _ = SetTimer(hwnd, 1, 15000, null);
-    _ = CheckMenuRadioItem(st.sys_menu, 100, 109, 100 + @as(u32, @intFromEnum(st.sys)), 0);
-    _ = ShowWindow(hwnd, 1);
-    _ = UpdateWindow(hwnd);
+    _ = ui.SetTimer(hwnd, 1, 15000, null);
+    _ = ui.CheckMenuRadioItem(st.sys_menu, 100, 109, 100 + @as(u32, @intFromEnum(st.sys)), 0);
+    _ = ui.ShowWindow(hwnd, 1);
+    _ = ui.UpdateWindow(hwnd);
 
-    var msg: MSG = .{};
-    while (GetMessageW(&msg, null, 0, 0) > 0) {
-        if (st.goto != null and IsDialogMessageW(st.goto, &msg) != 0) continue;
-        if (st.editor != null and IsDialogMessageW(st.editor, &msg) != 0) continue;
-        _ = TranslateMessage(&msg);
-        _ = DispatchMessageW(&msg);
+    var msg: ui.MSG = .{};
+    while (ui.GetMessageW(&msg, null, 0, 0) > 0) {
+        if (st.goto != null and ui.IsDialogMessageW(st.goto, &msg) != 0) continue;
+        if (st.editor != null and ui.IsDialogMessageW(st.editor, &msg) != 0) continue;
+        _ = ui.TranslateMessage(&msg);
+        _ = ui.DispatchMessageW(&msg);
     }
 }
