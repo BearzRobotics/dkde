@@ -28,8 +28,12 @@ Windows: it lacks Segoe UI and some symbol fonts.
 
 ## 1. PDF viewer (`dkde-pdf` -> `rosquin`-style standalone `dkde-pdf.exe`)
 
-* Engine: `src/pdfrender` (4k lines, pure except one file that touches GLib) over the pdf-zig
-  library. First spike: compile both for `x86_64-windows-gnu` and render a page to a bitmap.
+* Engine: pdf-zig compiles for `x86_64-windows-gnu` unchanged; its `pdftext` example runs
+  under Wine (2026-12-06).
+* **Drawing is the open question.** `src/pdfrender/render.zig` draws with cairo (paths,
+  clipping, dashes, gradients, tiling patterns, images, blend modes, fallback-font text), so it
+  does not build for Windows as it is. Not yet decided how pages are drawn there.
+* Also Linux-only: `isolate.zig` (the sandboxed page helper) and the `dlopen` in `codecs.zig`.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).
