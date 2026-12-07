@@ -26,6 +26,7 @@ const common = @import("common");
 const pdf = @import("pdf");
 
 const layout_mod = @import("layout.zig");
+const textsel = @import("textsel.zig");
 const ocr = @import("ocr.zig");
 const places = @import("places.zig");
 const render = @import("pdfrender");
@@ -257,7 +258,7 @@ const DocView = struct {
         self.area.as(gtk.Widget).addController(motion.as(gtk.EventController));
         const multi = gtk.GestureClick.new();
         multi.as(gtk.GestureSingle).setButton(1);
-        _ = gtk.GestureClick.signals.pressed.connect(multi, *DocView, &onMultiClick, self, .{});
+        _ = gtk.GestureClick.signals.released.connect(multi, *DocView, &onMultiClick, self, .{});
         self.area.as(gtk.Widget).addController(multi.as(gtk.EventController));
         const right = gtk.GestureClick.new();
         right.as(gtk.GestureSingle).setButton(3);
@@ -1363,25 +1364,12 @@ const DocView = struct {
         self.anchored = false;
         self.sel_start = 0;
         self.sel_end = 0;
-        if (!nearText(lay, spot.x, spot.y)) return;
+        if (!textsel.nearText(lay, spot.x, spot.y)) return;
         const off = lay.offsetAt(spot.x, spot.y) orelse return;
         self.anchored = true;
         self.anchor = off;
         self.sel_start = off;
         self.sel_end = off;
-    }
-
-    /// Whether a page point is on or close to a glyph (within about a line's
-    /// height). A press on a scanned picture or an empty margin then selects
-    /// nothing, instead of jumping to the nearest text, which may be far away.
-    fn nearText(lay: anytype, x: f64, y: f64) bool {
-        for (lay.boxes) |b| {
-            const h = @max(b.rect.y1 - b.rect.y0, 4.0);
-            const dx = if (x < b.rect.x0) b.rect.x0 - x else if (x > b.rect.x1) x - b.rect.x1 else 0;
-            const dy = if (y < b.rect.y0) b.rect.y0 - y else if (y > b.rect.y1) y - b.rect.y1 else 0;
-            if (dy <= h * 0.6 and dx <= h * 1.5) return true;
-        }
-        return false;
     }
 
     fn onDragUpdate(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *DocView) callconv(.c) void {
@@ -1411,7 +1399,7 @@ const DocView = struct {
         const lay = s.layout(page) catch return;
         if (!self.anchored) {
             // Begun on a picture: start where the drag first reaches text.
-            if (!nearText(lay, px, py)) return;
+            if (!textsel.nearText(lay, px, py)) return;
             self.anchor = lay.offsetAt(px, py) orelse return;
             self.anchored = true;
         }
@@ -1556,50 +1544,34 @@ const DocView = struct {
         self.scrollToPage(dest.page);
     }
 
-    /// Double click selects a word, triple click the line.
+    /// Double click selects a word, triple click the line. On release: the drag
+    /// gesture sees the same press, and would wipe what was picked at the press.
     fn onMultiClick(_: *gtk.GestureClick, n_press: c_int, x: f64, y: f64, self: *DocView) callconv(.c) void {
         if (n_press < 2 or self.tool != .select) return;
         const s = self.session orelse return;
         const spot = self.spotAt(x, y) orelse return;
         const lay = s.layout(spot.page) catch return;
-        if (!nearText(lay, spot.x, spot.y)) return;
+        if (!textsel.nearText(lay, spot.x, spot.y)) return;
         const off = lay.offsetAt(spot.x, spot.y) orelse return;
-        var lo: usize = off;
-        var hi: usize = off;
-        const text = lay.text;
-        if (n_press == 2) {
-            while (lo > 0 and isWordByte(text[lo - 1])) lo -= 1;
-            while (hi < text.len and isWordByte(text[hi])) hi += 1;
-        } else {
-            while (lo > 0 and text[lo - 1] != '\n') lo -= 1;
-            while (hi < text.len and text[hi] != '\n') hi += 1;
-        }
+        const picked = if (n_press == 2) textsel.wordAt(lay.text, off) else textsel.lineAt(lay.text, off);
         self.sel_page = spot.page;
-        self.sel_start = @intCast(lo);
-        self.sel_end = @intCast(hi);
-        self.drag_moved = true; // the click that follows must not clear it
+        self.sel_start = picked.start;
+        self.sel_end = picked.end;
+        self.drag_moved = true; // the end of the drag, if still to come, must not clear it
         self.area.as(gtk.Widget).queueDraw();
     }
 
     fn selectWordAt(self: *DocView, spot: Spot) void {
         const s = self.session orelse return;
         const lay = s.layout(spot.page) catch return;
-        if (!nearText(lay, spot.x, spot.y)) return;
+        if (!textsel.nearText(lay, spot.x, spot.y)) return;
         const off = lay.offsetAt(spot.x, spot.y) orelse return;
-        var lo: usize = off;
-        var hi: usize = off;
-        const text = lay.text;
-        while (lo > 0 and isWordByte(text[lo - 1])) lo -= 1;
-        while (hi < text.len and isWordByte(text[hi])) hi += 1;
-        if (lo == hi) return;
+        const word = textsel.wordAt(lay.text, off);
+        if (word.start == word.end) return;
         self.sel_page = spot.page;
-        self.sel_start = @intCast(lo);
-        self.sel_end = @intCast(hi);
+        self.sel_start = word.start;
+        self.sel_end = word.end;
         self.area.as(gtk.Widget).queueDraw();
-    }
-
-    fn isWordByte(c: u8) bool {
-        return std.ascii.isAlphanumeric(c) or c >= 0x80 or c == '_';
     }
 
     fn selectedText(self: *DocView) ?[]const u8 {
@@ -3787,6 +3759,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("layout.zig");
+    _ = @import("textsel.zig");
     _ = @import("ocr.zig");
     _ = @import("places.zig");
     _ = @import("session.zig");

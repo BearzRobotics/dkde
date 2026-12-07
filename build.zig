@@ -522,12 +522,11 @@ fn addWindowsPdf(b: *std.Build) void {
     const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
     imgcodec.addImport("zigimg", b.dependency("zigimg", .{ .target = target, .optimize = optimize }).module("zigimg"));
     const canvas = dep.module("canvas");
+    const pdf = b.dependency("pdf", .{ .target = target, .optimize = optimize }).module("pdf");
     const mod = b.createModule(.{ .root_source_file = b.path("src/pdf/win.zig"), .target = target, .optimize = optimize, .strip = true, .link_libc = true });
-    mod.addImport("pdfrender", pdfRenderModule(b, target, optimize, dep, .{
-        .pdf = b.dependency("pdf", .{ .target = target, .optimize = optimize }).module("pdf"),
-        .imgcodec = imgcodec,
-        .canvas = canvas,
-    }));
+    mod.addImport("pdfrender", pdfRenderModule(b, target, optimize, dep, .{ .pdf = pdf, .imgcodec = imgcodec, .canvas = canvas }));
+    mod.addImport("pdf", pdf);
+    mod.addImport("imgcodec", imgcodec); // named by session.zig's stamps, which are not offered here
     mod.addImport("canvas", canvas);
     mod.addImport("winui", b.createModule(.{ .root_source_file = b.path("src/winui/winui.zig"), .target = target, .optimize = optimize }));
     for ([_][]const u8{ "user32", "gdi32", "comdlg32", "kernel32", "shell32" }) |lib| mod.linkSystemLibrary(lib, .{});

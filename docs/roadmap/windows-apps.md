@@ -43,10 +43,13 @@ Windows: it lacks Segoe UI and some symbol fonts.
   read by the viewer itself. Both need an answer before a release.
 * First window (done): `src/pdf/win.zig`, `zig build winpdf`. Open, scroll, zoom, fit, page
   keys, drop, per-monitor DPI, drawing on a second thread; `layout.zig` shared with dkde-pdf.
-  Driven under Wine with xdotool (2026-12-06); never run on Windows. DPI changes, drag and
-  drop and non-ASCII file names are untried.
-* Next: text selection and search, highlight/underline/strike-out and saving, passwords,
-  thumbnails/outline.
+  Driven under Wine with xdotool (2026-12-06); never run on Windows. DPI changes and drag and
+  drop are untried. Under Wine, text with no embedded font needs an `arial.ttf` put in the
+  prefix's `windows/Fonts`.
+* Text and edits (done): selection (drag, double and triple click) and copy, find,
+  highlight/underline/strike-out, undo, save and save as; `session.zig` and `textsel.zig`
+  shared with dkde-pdf. Driven under Wine, with a non-ASCII file name and a certified file.
+* Next: passwords, thumbnails/outline, links; then the two points above that block a release.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).

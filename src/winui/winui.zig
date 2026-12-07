@@ -374,3 +374,22 @@ pub fn saveShot(path: [*:0]const u16, mem: HDC, bmp: HGDI, w: i32, h: i32) void 
     _ = CloseHandle(f);
     ExitProcess(0);
 }
+
+// ---- the mouse, text selection and saving (the PDF viewer) --------------------------------------
+
+pub extern "user32" fn SetCapture(HWND) callconv(.winapi) HWND;
+pub extern "user32" fn ReleaseCapture() callconv(.winapi) i32;
+pub extern "user32" fn GetCursorPos(*POINT) callconv(.winapi) i32;
+pub extern "user32" fn ScreenToClient(HWND, *POINT) callconv(.winapi) i32;
+pub extern "user32" fn SetCursor(HANDLE) callconv(.winapi) HANDLE;
+pub extern "user32" fn DestroyMenu(HANDLE) callconv(.winapi) i32;
+pub extern "user32" fn GetDoubleClickTime() callconv(.winapi) u32;
+pub extern "user32" fn GetMessageTime() callconv(.winapi) i32;
+pub extern "gdi32" fn PatBlt(HDC, i32, i32, i32, i32, u32) callconv(.winapi) i32;
+pub extern "kernel32" fn FlushFileBuffers(HANDLE) callconv(.winapi) i32;
+pub extern "kernel32" fn ReplaceFileW([*:0]const u16, [*:0]const u16, ?[*:0]const u16, u32, ?*anyopaque, ?*anyopaque) callconv(.winapi) i32;
+pub extern "kernel32" fn MoveFileExW([*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
+pub extern "kernel32" fn DeleteFileW([*:0]const u16) callconv(.winapi) i32;
+pub extern "kernel32" fn GetCurrentProcessId() callconv(.winapi) u32;
+pub extern "kernel32" fn GetSystemTimeAsFileTime(*u64) callconv(.winapi) void;
+pub extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
