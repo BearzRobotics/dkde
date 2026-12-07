@@ -95,6 +95,19 @@ laptop (input method, Wi-Fi toggle, `@g`, PDF highlighting). (2) The calendar qu
 (3) Windows apps, per the roadmap, when the owner says to start. (4) The queued taskbar and
 Software items. (5) dinit service work waits for the owner's own distro.
 
+## Later on 2026-12-06 (desktop moved; test machine back)
+
+- **Windows ports started** (`docs/roadmap/windows-apps.md`): `src/winui`, pages drawn without
+  cairo (`src/pdfrender/canvas.zig`), and a first Windows PDF viewer (`zig build winpdf`),
+  tried under Wine only.
+- **Tried on the test machine:** Wi-Fi rejoin (rc4's did not work; fixed and verified on its
+  radio, running the panel's command rather than clicking the tile), `@g` on an off-screen
+  panel (it draws, but small and set high beside the time), PDF toolbar Highlight and
+  Underline, lines of width 0. Still untried: composed CJK text, the new Wayland protocols.
+- A fresh FenrirOS install needs `-devel` packages before dkde builds there (gtk4,
+  gtk4-layer-shell, wayland, wayland-protocols, cairo, pango, glib, libxkbcommon, libxcb).
+- The experimental apk repository is served by the dev machine and works at its new address.
+
 ## State
 
 - **v0.3.9-rc4** (2026-12-06): tag `v0.3.9-rc4`; assets `dkde-v0.3.9-rc4.tar.gz` (sha256
