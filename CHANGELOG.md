@@ -5,7 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## Unreleased
 
 - **PDF viewer: the thinnest lines are drawn.** A line a PDF asks for with width 0 (common in drawings and tables) was not drawn at all; it is now one pixel wide.
-- **Windows PDF viewer, groundwork (no program to run yet).** Pages can be drawn without cairo (`src/pdfrender/canvas.zig`, over z2d), the same code reading and laying out the file as on Linux.
+- **Windows PDF viewer, first version (`zig build winpdf`, `dkde-pdf.exe`).** Open a file (dialog, command line or drop), scroll, zoom, fit width or page, go between pages. No text selection, search or highlighting yet; password-protected files are refused; JPEG 2000 and JBIG2 images show as pale boxes. Tried under Wine only, not on Windows. Pages are drawn without cairo (`src/pdfrender/canvas.zig`, over z2d).
 
 ## 0.3.9-rc4 (2026-12-06)
 

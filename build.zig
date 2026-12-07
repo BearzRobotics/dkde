@@ -156,6 +156,7 @@ pub const Ctx = struct {
 
 pub fn build(b: *std.Build) void {
     addWindowsCalendar(b);
+    addWindowsPdf(b);
 
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -533,6 +534,32 @@ fn addPdfCompare(b: *std.Build, gobject: *std.Build.Dependency) void {
         mod.addImport("canvas", canvas);
         step.dependOn(&b.addInstallArtifact(b.addExecutable(.{ .name = v.name, .root_module = mod }), .{}).step);
     }
+}
+
+/// `zig build winpdf`: the standalone Windows PDF viewer (zig-out/bin/dkde-pdf.exe).
+/// Opt-in, as wincal is. It draws with canvas.zig, having no cairo.
+fn addWindowsPdf(b: *std.Build) void {
+    const step = b.step("winpdf", "Build the standalone Windows PDF viewer (dkde-pdf.exe)");
+    const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .gnu });
+    // With safety checks: it reads files that anyone may have written.
+    const optimize: std.builtin.OptimizeMode = .ReleaseSafe;
+    const truetype = b.createModule(.{ .root_source_file = b.path("src/truetype.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    imgcodec.addImport("zigimg", b.dependency("zigimg", .{ .target = target, .optimize = optimize }).module("zigimg"));
+    const canvas = canvasModule(b, target, optimize, truetype);
+    const mod = b.createModule(.{ .root_source_file = b.path("src/pdf/win.zig"), .target = target, .optimize = optimize, .strip = true, .link_libc = true });
+    mod.addImport("pdfrender", pdfRenderModule(b, target, optimize, .{
+        .pdf = b.dependency("pdf", .{ .target = target, .optimize = optimize }).module("pdf"),
+        .truetype = truetype,
+        .imgcodec = imgcodec,
+        .canvas = canvas,
+    }));
+    mod.addImport("canvas", canvas);
+    mod.addImport("winui", b.createModule(.{ .root_source_file = b.path("src/winui/winui.zig"), .target = target, .optimize = optimize }));
+    for ([_][]const u8{ "user32", "gdi32", "comdlg32", "kernel32", "shell32" }) |lib| mod.linkSystemLibrary(lib, .{});
+    const exe = b.addExecutable(.{ .name = "dkde-pdf", .root_module = mod });
+    exe.subsystem = .windows;
+    step.dependOn(&b.addInstallArtifact(exe, .{}).step);
 }
 
 /// `zig build wincal`: the standalone Windows calendar (zig-out/bin/rosquin-calendar.exe).

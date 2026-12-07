@@ -188,6 +188,29 @@ pub extern "kernel32" fn WriteFile(HANDLE, [*]const u8, u32, *u32, ?*anyopaque) 
 pub extern "kernel32" fn CloseHandle(HANDLE) callconv(.winapi) i32;
 pub extern "kernel32" fn ExitProcess(u32) callconv(.winapi) noreturn;
 
+// Threads and locks, files, drag and drop, and the screen's scale.
+pub const SRWLOCK = extern struct { ptr: ?*anyopaque = null };
+pub const ThreadProc = *const fn (?*anyopaque) callconv(.winapi) u32;
+pub extern "kernel32" fn CreateThread(?*anyopaque, usize, ThreadProc, ?*anyopaque, u32, ?*u32) callconv(.winapi) HANDLE;
+pub extern "kernel32" fn CreateEventW(?*anyopaque, i32, i32, ?[*:0]const u16) callconv(.winapi) HANDLE;
+pub extern "kernel32" fn SetEvent(HANDLE) callconv(.winapi) i32;
+pub extern "kernel32" fn WaitForSingleObject(HANDLE, u32) callconv(.winapi) u32;
+pub extern "kernel32" fn AcquireSRWLockExclusive(*SRWLOCK) callconv(.winapi) void;
+pub extern "kernel32" fn ReleaseSRWLockExclusive(*SRWLOCK) callconv(.winapi) void;
+pub extern "kernel32" fn GetFileSizeEx(HANDLE, *i64) callconv(.winapi) i32;
+pub extern "kernel32" fn ReadFile(HANDLE, [*]u8, u32, *u32, ?*anyopaque) callconv(.winapi) i32;
+pub extern "kernel32" fn GetWindowsDirectoryW([*]u16, u32) callconv(.winapi) u32;
+pub extern "kernel32" fn GetCommandLineW() callconv(.winapi) [*:0]const u16;
+pub extern "shell32" fn CommandLineToArgvW([*:0]const u16, *i32) callconv(.winapi) ?[*][*:0]const u16;
+pub extern "shell32" fn DragAcceptFiles(HWND, i32) callconv(.winapi) void;
+pub extern "shell32" fn DragQueryFileW(HANDLE, u32, ?[*]u16, u32) callconv(.winapi) u32;
+pub extern "shell32" fn DragFinish(HANDLE) callconv(.winapi) void;
+pub extern "user32" fn PostMessageW(HWND, u32, WPARAM, LPARAM) callconv(.winapi) i32;
+pub extern "user32" fn GetScrollInfo(HWND, i32, *SCROLLINFO) callconv(.winapi) i32;
+pub extern "user32" fn SetProcessDpiAwarenessContext(isize) callconv(.winapi) i32;
+pub extern "user32" fn GetDpiForWindow(HWND) callconv(.winapi) u32;
+pub extern "user32" fn SetWindowPos(HWND, HWND, i32, i32, i32, i32, u32) callconv(.winapi) i32;
+
 pub const WM_DESTROY = 0x0002;
 pub const WM_SIZE = 0x0005;
 pub const WM_PAINT = 0x000F;

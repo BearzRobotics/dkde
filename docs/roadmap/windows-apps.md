@@ -41,8 +41,12 @@ Windows: it lacks Segoe UI and some symbol fonts.
 * Missing on Windows: JPEG 2000 and JBIG2 images (pale boxes; often the whole page of a
   scanned book), and the sandboxed page helper (`isolate.zig`): a damaged or hostile file is
   read by the viewer itself. Both need an answer before a release.
-* The app must give `canvas.font_loader` the system fonts, and open files by reading them
-  itself (`openFromMemory`): `Document.open` cannot take a non-ASCII Windows path.
+* First window (done): `src/pdf/win.zig`, `zig build winpdf`. Open, scroll, zoom, fit, page
+  keys, drop, per-monitor DPI, drawing on a second thread; `layout.zig` shared with dkde-pdf.
+  Driven under Wine with xdotool (2026-12-06); never run on Windows. DPI changes, drag and
+  drop and non-ASCII file names are untried.
+* Next: text selection and search, highlight/underline/strike-out and saving, passwords,
+  thumbnails/outline.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).
