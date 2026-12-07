@@ -102,7 +102,7 @@ Software items. (5) dinit service work waits for the owner's own distro.
   tried under Wine only.
 - **Tried on the test machine:** Wi-Fi rejoin (rc4's did not work; fixed and verified on its
   radio, running the panel's command rather than clicking the tile), `@g` on an off-screen
-  panel (it draws, but small and set high beside the time), PDF toolbar Highlight and
+  panel (now large, beside both lines), PDF toolbar Highlight and
   Underline, lines of width 0. Still untried: composed CJK text, the new Wayland protocols.
 - A fresh FenrirOS install needs `-devel` packages before dkde builds there (gtk4,
   gtk4-layer-shell, wayland, wayland-protocols, cairo, pango, glib, libxkbcommon, libxcb).

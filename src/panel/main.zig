@@ -444,6 +444,13 @@ const App = struct {
     fn showGlyphClock(self: *App, text: []const u8, today: common.civil.Date) void {
         var gb: [128]u8 = undefined;
         const glyph = rosstamp.glyphString(&gb, self.glyphSite(), today);
+        // At either end of the clock it stands beside the text, as tall as both lines.
+        if (splitGlyph(text)) |split| {
+            const rest = self.allocator.dupeSentinel(u8, split.rest, 0) catch return;
+            defer self.allocator.free(rest);
+            for (self.bars.items) |bar| bar.setClockGlyph(rest, glyph, split.before);
+            return;
+        }
         const markup = glyphMarkup(self.allocator, text, glyph) catch return;
         defer self.allocator.free(markup);
         for (self.bars.items) |bar| bar.setClockMarkup(markup);
@@ -524,6 +531,31 @@ fn markGlyph(allocator: std.mem.Allocator, format: []const u8) ![]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+const SplitClock = struct { rest: []const u8, before: bool };
+
+/// The clock text without its glyph, when the only glyph is at the start or the end.
+fn splitGlyph(text: []const u8) ?SplitClock {
+    const space = " \n";
+    const t = std.mem.trim(u8, text, space);
+    const before = std.mem.startsWith(u8, t, glyph_mark);
+    if (!before and !std.mem.endsWith(u8, t, glyph_mark)) return null;
+    const rest = std.mem.trim(u8, if (before) t[glyph_mark.len..] else t[0 .. t.len - glyph_mark.len], space);
+    if (std.mem.indexOf(u8, rest, glyph_mark) != null) return null;
+    return .{ .rest = rest, .before = before };
+}
+
+test "a glyph at either end of the clock stands beside the text" {
+    const first = splitGlyph("\u{E000} 9:30\nSunday").?;
+    try std.testing.expect(first.before);
+    try std.testing.expectEqualStrings("9:30\nSunday", first.rest);
+    const last = splitGlyph("9:30\n\u{E000}").?;
+    try std.testing.expect(!last.before);
+    try std.testing.expectEqualStrings("9:30", last.rest);
+    try std.testing.expectEqualStrings("", splitGlyph("\u{E000}").?.rest);
+    try std.testing.expectEqual(null, splitGlyph("9:30 \u{E000} Sunday"));
+    try std.testing.expectEqual(null, splitGlyph("\u{E000} 9:30 \u{E000}"));
+}
+
 /// Pango markup of the clock text: escaped, with the glyph mark replaced by `glyph` in its own font.
 fn glyphMarkup(allocator: std.mem.Allocator, text: []const u8, glyph: []const u8) ![:0]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -538,7 +570,7 @@ fn glyphMarkup(allocator: std.mem.Allocator, text: []const u8, glyph: []const u8
             else => try out.append(allocator, ch),
         };
         if (at == rest.len) break;
-        try out.appendSlice(allocator, "<span font_family=\"Rosquin Glyphs\" size=\"x-large\">");
+        try out.appendSlice(allocator, "<span font_family=\"Rosquin Glyphs\" size=\"x-large\" rise=\"-2pt\">");
         try out.appendSlice(allocator, glyph);
         try out.appendSlice(allocator, "</span>");
         rest = rest[at + glyph_mark.len ..];
@@ -551,7 +583,7 @@ test "the glyph goes in its own font and the rest is escaped" {
     const m = try glyphMarkup(a, "\u{E000} 9:30 <&>\n\u{E000}", "XY");
     defer a.free(m);
     try std.testing.expectEqualStrings(
-        "<span font_family=\"Rosquin Glyphs\" size=\"x-large\">XY</span> 9:30 &lt;&amp;&gt;\n<span font_family=\"Rosquin Glyphs\" size=\"x-large\">XY</span>",
+        "<span font_family=\"Rosquin Glyphs\" size=\"x-large\" rise=\"-2pt\">XY</span> 9:30 &lt;&amp;&gt;\n<span font_family=\"Rosquin Glyphs\" size=\"x-large\" rise=\"-2pt\">XY</span>",
         m,
     );
     const plain = try glyphMarkup(a, "no glyph", "XY");

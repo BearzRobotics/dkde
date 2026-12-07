@@ -58,6 +58,12 @@ window.dkde-panel label.dkde-clock {
   padding: 0 12px;
   font-size: 90%;
 }
+/* The Rosquin glyph beside the clock: one block with it. */
+window.dkde-panel label.dkde-clock.glyph-before { padding-left: 6px; }
+window.dkde-panel label.dkde-clock.glyph-after { padding-right: 6px; }
+window.dkde-panel label.dkde-clock-glyph.glyph-before { padding-left: 8px; }
+window.dkde-panel label.dkde-clock-glyph.glyph-after { padding-right: 8px; }
+window.dkde-panel.vertical label.dkde-clock-glyph { padding: 0; }
 
 /* Taskbar buttons: flat, rounded. An open app has an accent-coloured bar
    underneath (a pinned app that is not running has none); the active window's is longer. */

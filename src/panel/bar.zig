@@ -82,6 +82,9 @@ pub const Bar = struct {
     root: *gtk.Box,
     revealer: *gtk.Revealer,
     clock: *gtk.Label,
+    /// The day's glyph beside the clock, for a format with @g at one end.
+    clock_glyph: *gtk.Label,
+    quick_box_widget: *gtk.Widget,
     taskbar: *Taskbar,
     tray_box: *gtk.Box,
     tray: ?*Tray,
@@ -224,6 +227,20 @@ pub const Bar = struct {
         clock_right.as(gtk.GestureSingle).setButton(3);
         _ = gtk.GestureClick.signals.pressed.connect(clock_right, *gtk.Label, &onClockRightClick, clock, .{});
         clock.as(gtk.Widget).addController(clock_right.as(gtk.EventController));
+
+        // A click on the glyph is a click on the clock.
+        const clock_glyph = gtk.Label.new(null);
+        clock_glyph.as(gtk.Widget).addCssClass("dkde-clock-glyph");
+        clock_glyph.as(gtk.Widget).setVisible(0);
+        const glyph_left = gtk.GestureClick.new();
+        glyph_left.as(gtk.GestureSingle).setButton(1);
+        _ = gtk.GestureClick.signals.pressed.connect(glyph_left, *gtk.Label, &onClockClick, clock, .{});
+        clock_glyph.as(gtk.Widget).addController(glyph_left.as(gtk.EventController));
+        const glyph_right = gtk.GestureClick.new();
+        glyph_right.as(gtk.GestureSingle).setButton(3);
+        _ = gtk.GestureClick.signals.pressed.connect(glyph_right, *gtk.Label, &onClockRightClick, clock, .{});
+        clock_glyph.as(gtk.Widget).addController(glyph_right.as(gtk.EventController));
+        root.append(clock_glyph.as(gtk.Widget));
         root.append(clock.as(gtk.Widget));
 
         const self = try allocator.create(Bar);
@@ -234,6 +251,8 @@ pub const Bar = struct {
             .root = root,
             .revealer = revealer,
             .clock = clock,
+            .clock_glyph = clock_glyph,
+            .quick_box_widget = quick_box.as(gtk.Widget),
             .taskbar = taskbar,
             .tray_box = tray_box,
             .tray = tray,
@@ -463,7 +482,36 @@ pub const Bar = struct {
     }
 
     pub fn setClockText(self: *Bar, text: [:0]const u8) void {
+        self.showGlyph(false, false);
         self.clock.setText(text);
+    }
+
+    /// `text` as the clock with `glyph` (Rosquin Glyphs characters) beside it,
+    /// nearly as tall as the bar is thick. The font's line box is its drawing
+    /// square, so centring the label centres the glyph.
+    pub fn setClockGlyph(self: *Bar, text: [:0]const u8, glyph: []const u8, before: bool) void {
+        const px = std.math.clamp(self.thickness - 6, 16, 40);
+        var buf: [256]u8 = undefined;
+        // Pango sizes are 1024ths of a point; a point is 4/3 pixel.
+        const markup = std.fmt.bufPrintSentinel(&buf, "<span font_family=\"Rosquin Glyphs\" size=\"{d}\">{s}</span>", .{ px * 768, glyph }, 0) catch return;
+        self.clock_glyph.setMarkup(markup);
+        self.clock.setText(text);
+        self.showGlyph(true, before);
+    }
+
+    fn showGlyph(self: *Bar, visible: bool, before: bool) void {
+        const glyph = self.clock_glyph.as(gtk.Widget);
+        const clock = self.clock.as(gtk.Widget);
+        glyph.setVisible(@intFromBool(visible));
+        clock.removeCssClass("glyph-before");
+        clock.removeCssClass("glyph-after");
+        glyph.removeCssClass("glyph-before");
+        glyph.removeCssClass("glyph-after");
+        if (!visible) return;
+        const side = if (before) "glyph-before" else "glyph-after";
+        clock.addCssClass(side);
+        glyph.addCssClass(side);
+        self.root.reorderChildAfter(glyph, if (before) self.quick_box_widget else clock);
     }
 
     /// Pango markup, for a clock format with the Rosquin glyph (@g).
