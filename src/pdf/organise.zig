@@ -11,6 +11,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const cairo = @import("cairo1");
 const render = @import("pdfrender");
+const isolate = @import("isolate.zig");
 const pdf = @import("pdf");
 const signatures = @import("signatures.zig");
 const pageops = @import("pageops.zig");
@@ -247,7 +248,7 @@ const Organiser = struct {
             3 => pcr.translate(0, size.w * scale),
         }
         pcr.rotate(@as(f64, @floatFromInt(item.turn)) * std.math.pi / 2.0);
-        render.isolate.renderPage(doc, item.page, pcr, scale, &self.diag);
+        isolate.renderPage(doc, item.page, pcr, scale, &self.diag);
         sf.flush();
         cr.setSourceSurface(sf, 0, 0);
         cr.paint();

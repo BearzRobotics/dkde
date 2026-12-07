@@ -29,6 +29,7 @@ const layout_mod = @import("layout.zig");
 const ocr = @import("ocr.zig");
 const places = @import("places.zig");
 const render = @import("pdfrender");
+const isolate = @import("isolate.zig");
 const fonts = @import("fonts.zig");
 const organise = @import("organise.zig");
 const pageops = @import("pageops.zig");
@@ -936,7 +937,7 @@ const DocView = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         const scale_ = @as(f64, @floatFromInt(width)) / @max(self.page_points[page].w, 1);
-        render.isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
+        isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
         sf.flush();
         self.thumb_cache.put(self.allocator, page, sf) catch {
             sf.destroy();
@@ -1112,7 +1113,7 @@ const DocView = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         self.rotateContext(cr, index);
-        render.isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
+        isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
         if (self.diag.incomplete) {
             var buf: [96]u8 = undefined;
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
@@ -2807,7 +2808,7 @@ const DocView = struct {
         defer pcr.destroy();
         pcr.setSourceRgb(1, 1, 1);
         pcr.paint();
-        render.isolate.renderPage(s.doc, page, pcr, fit * dots, &self.diag);
+        isolate.renderPage(s.doc, page, pcr, fit * dots, &self.diag);
         sf.flush();
         cr.save();
         defer cr.restore();
@@ -3774,11 +3775,11 @@ fn savePlace(gpa: std.mem.Allocator, path: []const u8, place: places.Place) void
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    // The same program is the page helper (pdfrender/isolate.zig): it draws and nothing else.
+    // The same program is the page helper (isolate.zig): it draws and nothing else.
     if (init.args.vector.len == 2) {
         const arg = std.mem.span(init.args.vector[1]);
-        if (std.mem.eql(u8, arg, "--render-helper")) std.process.exit(render.isolate.runHelper());
-        if (std.mem.eql(u8, arg, "--check-sandbox")) std.process.exit(render.isolate.checkSandbox());
+        if (std.mem.eql(u8, arg, "--render-helper")) std.process.exit(isolate.runHelper());
+        if (std.mem.eql(u8, arg, "--check-sandbox")) std.process.exit(isolate.checkSandbox());
     }
     cli.handle(init.args, .{ .name = "dkde-pdf", .summary = "PDF viewer and annotator", .usage = "[FILE...]" });
     try common.runapp.run("org.dkde.pdf", Window, init);
@@ -3793,4 +3794,5 @@ test {
     _ = @import("stamp.zig");
     _ = @import("signatures.zig");
     _ = @import("fonts.zig");
+    _ = @import("isolate.zig");
 }

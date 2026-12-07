@@ -246,23 +246,14 @@ pub fn build(b: *std.Build) void {
     const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
     imgcodec.addImport("zigimg", zigimg.module("zigimg"));
 
-    // The PDF page renderer: cairo drawing from pdf-zig's display list.
+    // The PDF page renderer (pdfrender-zig), here drawing with cairo.
     // With pdf-zig's optional OpenSSL backend (OpenSSL 3.5 or later), which checks signatures.
     const pdf_dep = b.dependency("pdf", .{ .target = target, .optimize = optimize, .openssl = true });
     const pdf_mod = pdf_dep.module("pdf");
     const pdf_openssl = pdf_dep.module("pdf_openssl");
-    const truetype = b.createModule(.{ .root_source_file = b.path("src/truetype.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    const pdfrender = b.createModule(.{ .root_source_file = b.path("src/pdfrender/render.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    pdfrender.addImport("pdf", pdf_mod);
-    pdfrender.addImport("truetype", truetype);
-    pdfrender.addImport("imgcodec", imgcodec);
-    pdfrender.addImport("cairo1", gobject.module("cairo1"));
-    pdfrender.addImport("canvas", gobject.module("cairo1"));
-    pdfrender.addImport("glib2", gobject.module("glib2"));
+    const render_dep = b.dependency("pdfrender", .{ .target = target, .optimize = optimize });
+    const pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
     pdfrender.linkSystemLibrary("cairo", .{});
-    // JPEG decoding for image streams: stb_image, vendored, built by Zig's own C compiler.
-    pdfrender.addCSourceFile(.{ .file = b.path("third_party/stb/stb_impl.c"), .flags = &.{"-O2"} });
-    pdfrender.addIncludePath(b.path("third_party/stb"));
 
     const polkit_proto = b.createModule(.{ .root_source_file = b.path("src/polkit/proto.zig"), .target = target, .optimize = optimize });
 
@@ -306,17 +297,8 @@ pub fn build(b: *std.Build) void {
         addTests(b, test_step, imgcodec).has_side_effects = true; // DKDE_TEST_IMAGE is read from the environment
     }
     if (selection.any(&.{ "pdf", "pdfcheck" })) {
+        // pdfrender-zig tests itself with its own canvas; these are the same tests over cairo.
         _ = addTests(b, test_step, pdfrender);
-        _ = addTests(b, test_step, truetype);
-        // The Windows drawing backend (canvas.zig over z2d), tested here: its own
-        // tests, and the renderer's tests again with it in cairo's place.
-        const canvas = canvasModule(b, target, optimize, truetype);
-        _ = addTests(b, test_step, canvas);
-        const z2d_render = pdfRenderModule(b, target, optimize, .{ .pdf = pdf_mod, .truetype = truetype, .imgcodec = imgcodec, .canvas = canvas });
-        z2d_render.addImport("glib2", gobject.module("glib2"));
-        z2d_render.addImport("cairo1", gobject.module("cairo1"));
-        z2d_render.linkSystemLibrary("cairo", .{});
-        _ = addTests(b, test_step, z2d_render);
     }
     // The Windows front ends' text conversions are plain code: tested here, on this system.
     if (selection.any(&.{"calendar"})) _ = addTests(b, test_step, b.createModule(.{ .root_source_file = b.path("src/winui/wtext.zig"), .target = target, .optimize = optimize }));
@@ -485,33 +467,26 @@ fn installDataFile(b: *std.Build, file: []const u8) void {
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path(b.fmt("data/{s}", .{file})), .prefix, b.fmt("share/dkde/{s}", .{file})).step);
 }
 
-/// canvas.zig: what render.zig draws with where there is no cairo.
-fn canvasModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, truetype: *std.Build.Module) *std.Build.Module {
-    const canvas = b.createModule(.{ .root_source_file = b.path("src/pdfrender/canvas.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    canvas.addImport("z2d", b.dependency("z2d", .{ .target = target, .optimize = optimize }).module("z2d"));
-    canvas.addImport("truetype", truetype);
-    return canvas;
-}
-
-/// The page renderer over a canvas of the caller's choosing.
-fn pdfRenderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, imports: struct {
+/// The page renderer of pdfrender-zig over modules of this build: its pdf-zig and
+/// image decoder, so that a program has one of each, and the canvas to draw with
+/// (cairo, or the package's own where there is none).
+fn pdfRenderModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, dep: *std.Build.Dependency, imports: struct {
     pdf: *std.Build.Module,
-    truetype: *std.Build.Module,
     imgcodec: *std.Build.Module,
     canvas: *std.Build.Module,
 }) *std.Build.Module {
-    const mod = b.createModule(.{ .root_source_file = b.path("src/pdfrender/render.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const mod = b.createModule(.{ .root_source_file = dep.path("src/render.zig"), .target = target, .optimize = optimize, .link_libc = true });
     mod.addImport("pdf", imports.pdf);
-    mod.addImport("truetype", imports.truetype);
+    mod.addImport("truetype", dep.module("truetype"));
     mod.addImport("imgcodec", imports.imgcodec);
     mod.addImport("canvas", imports.canvas);
-    mod.addCSourceFile(.{ .file = b.path("third_party/stb/stb_impl.c"), .flags = &.{"-O2"} });
-    mod.addIncludePath(b.path("third_party/stb"));
+    mod.addCSourceFile(.{ .file = dep.path("third_party/stb/stb_impl.c"), .flags = &.{"-O2"} });
+    mod.addIncludePath(dep.path("third_party/stb"));
     return mod;
 }
 
-/// `zig build pdfcompare`: one PDF page drawn with cairo, with canvas.zig, and with
-/// canvas.zig on Windows (for Wine), as zig-out/bin/pdfpage-*. See tools/pdf-compare.
+/// `zig build pdfcompare`: one PDF page drawn with cairo, with pdfrender-zig's canvas,
+/// and with that canvas on Windows (for Wine), as zig-out/bin/pdfpage-*. See tools/pdf-compare.
 fn addPdfCompare(b: *std.Build, gobject: *std.Build.Dependency) void {
     const step = b.step("pdfcompare", "Build the cairo and z2d page drawers that tools/pdf-compare compares");
     const windows = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .gnu });
@@ -522,12 +497,12 @@ fn addPdfCompare(b: *std.Build, gobject: *std.Build.Dependency) void {
     };
     const optimize: std.builtin.OptimizeMode = .ReleaseSafe;
     for (variants) |v| {
-        const truetype = b.createModule(.{ .root_source_file = b.path("src/truetype.zig"), .target = v.target, .optimize = optimize, .link_libc = true });
+        const dep = b.dependency("pdfrender", .{ .target = v.target, .optimize = optimize });
         const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = v.target, .optimize = optimize, .link_libc = true });
         imgcodec.addImport("zigimg", b.dependency("zigimg", .{ .target = v.target, .optimize = optimize }).module("zigimg"));
         const pdf = b.dependency("pdf", .{ .target = v.target, .optimize = optimize }).module("pdf");
-        const canvas = if (v.cairo) gobject.module("cairo1") else canvasModule(b, v.target, optimize, truetype);
-        const render = pdfRenderModule(b, v.target, optimize, .{ .pdf = pdf, .truetype = truetype, .imgcodec = imgcodec, .canvas = canvas });
+        const canvas = if (v.cairo) gobject.module("cairo1") else dep.module("canvas");
+        const render = pdfRenderModule(b, v.target, optimize, dep, .{ .pdf = pdf, .imgcodec = imgcodec, .canvas = canvas });
         if (v.cairo) render.linkSystemLibrary("cairo", .{});
         const mod = b.createModule(.{ .root_source_file = b.path("tools/pdf-compare/page.zig"), .target = v.target, .optimize = optimize, .link_libc = true });
         mod.addImport("pdfrender", render);
@@ -537,20 +512,19 @@ fn addPdfCompare(b: *std.Build, gobject: *std.Build.Dependency) void {
 }
 
 /// `zig build winpdf`: the standalone Windows PDF viewer (zig-out/bin/dkde-pdf.exe).
-/// Opt-in, as wincal is. It draws with canvas.zig, having no cairo.
+/// Opt-in, as wincal is. It draws with pdfrender-zig's canvas, having no cairo.
 fn addWindowsPdf(b: *std.Build) void {
     const step = b.step("winpdf", "Build the standalone Windows PDF viewer (dkde-pdf.exe)");
     const target = b.resolveTargetQuery(.{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .gnu });
     // With safety checks: it reads files that anyone may have written.
     const optimize: std.builtin.OptimizeMode = .ReleaseSafe;
-    const truetype = b.createModule(.{ .root_source_file = b.path("src/truetype.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const dep = b.dependency("pdfrender", .{ .target = target, .optimize = optimize });
     const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
     imgcodec.addImport("zigimg", b.dependency("zigimg", .{ .target = target, .optimize = optimize }).module("zigimg"));
-    const canvas = canvasModule(b, target, optimize, truetype);
+    const canvas = dep.module("canvas");
     const mod = b.createModule(.{ .root_source_file = b.path("src/pdf/win.zig"), .target = target, .optimize = optimize, .strip = true, .link_libc = true });
-    mod.addImport("pdfrender", pdfRenderModule(b, target, optimize, .{
+    mod.addImport("pdfrender", pdfRenderModule(b, target, optimize, dep, .{
         .pdf = b.dependency("pdf", .{ .target = target, .optimize = optimize }).module("pdf"),
-        .truetype = truetype,
         .imgcodec = imgcodec,
         .canvas = canvas,
     }));

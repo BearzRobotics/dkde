@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The standalone Windows PDF viewer: one .exe, no GTK, no installer. The file
 //! is read and its pages drawn by the same code as in dkde-pdf (pdf-zig and
-//! pdfrender), with canvas.zig in cairo's place; the page column and the zoom
+//! pdfrender), with pdfrender-zig's canvas in cairo's place; the page column and the zoom
 //! steps are layout.zig, as there. Only this window is Windows' own.
 //!
 //! Pages are drawn on a second thread, which alone touches the open document

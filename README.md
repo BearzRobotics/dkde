@@ -136,6 +136,7 @@ below for the full list and one install command.
 | toml-zig, dkman (which brings md-zig, gtroff-zig and regex-zig), pdf-zig, yaml-zig, DKTermCore | GitHub releases of BearzRobotics' own libraries (TOML, YAML, man pages, PDF, terminal core) |
 | zig-gobject (GTK bindings) | Ghostty's build of zig-gobject (`deps.files.ghostty.org`, from ghostty-org/zig-gobject), the same bindings Ghostty uses |
 | zig-wayland | `deps.files.ghostty.org`, from ifreund/zig-wayland |
+| pdfrender-zig | `github.com/BearzRobotics/pdfrender-zig` releases: draws PDF pages |
 | z2d (2D drawing, MPL-2.0) | `deps.files.ghostty.org`, from vancluever/z2d: draws the Windows PDF pages |
 | libghostty-vt | Ghostty tag `v1.4.0` (needs Zig 0.17.1), through DKTermCore |
 

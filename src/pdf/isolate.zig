@@ -21,8 +21,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const cairo = @import("cairo1");
-const render = @import("render.zig");
-const codecs = @import("codecs.zig");
+const render = @import("pdfrender");
 const imgcodec = @import("imgcodec");
 
 extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
@@ -415,7 +414,7 @@ pub fn runHelper() u8 {
     const gpa = std.heap.c_allocator;
     // What is loaded lazily is loaded now, while files can still be opened: the
     // codec libraries, and the fonts that fontconfig finds.
-    codecs.preload();
+    render.preloadCodecs();
     {
         const s = cairo.Surface.imageCreate(.argb32, 8, 8);
         defer s.destroy();

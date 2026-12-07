@@ -4,10 +4,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **The PDF page renderer is now its own package, [pdfrender-zig](https://github.com/BearzRobotics/pdfrender-zig)**, so other programs can use it. The viewer draws as before; its sandboxed page helper moved to `src/pdf/isolate.zig`.
 - **Panel: a bigger Rosquin glyph in the clock.** With `@g` at the start or end of the clock format, the glyph stands beside both lines, nearly as tall as the bar. In the middle of other text it stays small and now sits level with it.
 - **Panel: Wi-Fi really comes back after being turned on again.** rc4's reconnect tried once, 2 seconds after the radio returned, which is before a scan has found the network (6 to 7 seconds on the laptop hardware tried): it failed. It now tries for up to half a minute.
 - **PDF viewer: the thinnest lines are drawn.** A line a PDF asks for with width 0 (common in drawings and tables) was not drawn at all; it is now one pixel wide.
-- **Windows PDF viewer, first version (`zig build winpdf`, `dkde-pdf.exe`).** Open a file (dialog, command line or drop), scroll, zoom, fit width or page, go between pages. No text selection, search or highlighting yet; password-protected files are refused; JPEG 2000 and JBIG2 images show as pale boxes. Tried under Wine only, not on Windows. Pages are drawn without cairo (`src/pdfrender/canvas.zig`, over z2d).
+- **Windows PDF viewer, first version (`zig build winpdf`, `dkde-pdf.exe`).** Open a file (dialog, command line or drop), scroll, zoom, fit width or page, go between pages. No text selection, search or highlighting yet; password-protected files are refused; JPEG 2000 and JBIG2 images show as pale boxes. Tried under Wine only, not on Windows. Pages are drawn without cairo (pdfrender-zig's canvas, over z2d).
 
 ## 0.3.9-rc4 (2026-12-06)
 

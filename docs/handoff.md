@@ -98,8 +98,13 @@ Software items. (5) dinit service work waits for the owner's own distro.
 ## Later on 2026-12-06 (desktop moved; test machine back)
 
 - **Windows ports started** (`docs/roadmap/windows-apps.md`): `src/winui`, pages drawn without
-  cairo (`src/pdfrender/canvas.zig`), and a first Windows PDF viewer (`zig build winpdf`),
+  cairo (now in pdfrender-zig, below), and a first Windows PDF viewer (`zig build winpdf`),
   tried under Wine only.
+- **The page renderer left this repo** for `BearzRobotics/pdfrender-zig` (0.1.1; checkout at
+  `/stuff/git/pdfrender-zig`), which util-terminal uses too. Fix drawing faults there, release,
+  then `zig fetch --save=pdfrender <url>` here (try it first with `zig build --fork=...`).
+  It pins pdf-zig 0.11.0, the released one, as the owner asked; dkde passes it its own pdf-zig
+  and image decoder.
 - **Tried on the test machine:** Wi-Fi rejoin (rc4's did not work; fixed and verified on its
   radio, running the panel's command rather than clicking the tile), `@g` on an off-screen
   panel (now large, beside both lines), PDF toolbar Highlight and
@@ -187,7 +192,7 @@ Software items. (5) dinit service work waits for the owner's own distro.
 ## Where the pieces are
 
 - PDF viewer: `src/pdf/` (`main.zig` window, `session.zig` edits, `signatures.zig`,
-  `organise.zig`, `pageops.zig`), `src/pdfrender/` (renderer, `isolate.zig` helper,
+  `organise.zig`, `pageops.zig`), pdfrender-zig (renderer; `src/pdf/isolate.zig` is the helper,
   codecs), `src/pdfcheck/`.
 - Background work: `src/common/background.zig`, `busybar.zig`.
 - Compositor test socket: `src/compositor/src/testipc.zig`, `tests/compositor-ipc.py`.

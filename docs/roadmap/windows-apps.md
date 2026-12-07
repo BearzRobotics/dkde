@@ -31,7 +31,7 @@ Windows: it lacks Segoe UI and some symbol fonts.
 * Engine: pdf-zig compiles for `x86_64-windows-gnu` unchanged; its `pdftext` example runs
   under Wine (2026-12-06).
 * Drawing (done): `render.zig` imports `canvas`, which is cairo on Linux and
-  `src/pdfrender/canvas.zig` (cairo's names, z2d for coverage) on Windows. The renderer's tests
+  pdfrender-zig's `canvas.zig` (cairo's names, z2d for coverage) on Windows. The renderer's tests
   run against both. `zig build pdfcompare`, then `tools/pdf-compare/compare.py`, shows pages side
   by side; `zig-out/bin/pdfpage-win.exe` runs under Wine and matched the Linux z2d build byte
   for byte on the pages tried (2026-12-06).
