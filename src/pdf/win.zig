@@ -234,7 +234,7 @@ var fonts: [3][4]?[]const u8 = @splat(@splat(null));
 /// Windows. Called by the drawing thread only.
 fn systemFont(family: canvas.FontFamily, bold: bool, italic: bool) ?[]const u8 {
     const style: usize = @as(usize, @intFromBool(bold)) + 2 * @as(usize, @intFromBool(italic));
-    const slot = &fonts[@intFromEnum(family)][style];
+    const slot = &fonts[@backingInt(family)][style];
     if (slot.*) |data| return data;
     const names = [3][4][]const u8{
         .{ "arial", "arialbd", "ariali", "arialbi" },
@@ -246,7 +246,7 @@ fn systemFont(family: canvas.FontFamily, bold: bool, italic: bool) ?[]const u8 {
     if (n == 0 or n >= dir.len) return null;
     var dir8: [800]u8 = undefined;
     var path: [900]u8 = undefined;
-    const full = std.fmt.bufPrint(&path, "{s}\\Fonts\\{s}.ttf", .{ ui.wtext.fromWide(&dir8, dir[0..n]), names[@intFromEnum(family)][style] }) catch return null;
+    const full = std.fmt.bufPrint(&path, "{s}\\Fonts\\{s}.ttf", .{ ui.wtext.fromWide(&dir8, dir[0..n]), names[@backingInt(family)][style] }) catch return null;
     var wide: [900]u16 = undefined;
     _ = ui.wtext.toWide(&wide, full);
     slot.* = readFile(@ptrCast(&wide), 32 << 20) catch return null;

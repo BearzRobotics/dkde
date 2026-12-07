@@ -27,7 +27,7 @@ fn loadFont(family: cairo.FontFamily, bold: bool, italic: bool) ?[]const u8 {
     };
     const folder = if (builtin.os.tag == .windows) "C:\\Windows\\Fonts\\" else "/usr/share/fonts/truetype/liberation/";
     var path: [256]u8 = undefined;
-    const z = std.fmt.bufPrintSentinel(&path, "{s}{s}.ttf", .{ folder, names[@intFromEnum(family)][style] }, 0) catch return null;
+    const z = std.fmt.bufPrintSentinel(&path, "{s}{s}.ttf", .{ folder, names[@backingInt(family)][style] }, 0) catch return null;
     // Read each time and never freed: this program draws one page and ends.
     const f = std.c.fopen(z.ptr, "rb") orelse return null;
     defer _ = std.c.fclose(f);
