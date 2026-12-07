@@ -2,6 +2,11 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **PDF viewer: the thinnest lines are drawn.** A line a PDF asks for with width 0 (common in drawings and tables) was not drawn at all; it is now one pixel wide.
+- **Windows PDF viewer, groundwork (no program to run yet).** Pages can be drawn without cairo (`src/pdfrender/canvas.zig`, over z2d), the same code reading and laying out the file as on Linux.
+
 ## 0.3.9-rc4 (2026-12-06)
 
 **Release candidate 4.** Since rc3: the Rosquin calendar follows the author's rules (no day 0, no Year 0) and was checked against his lunar table, translations, input methods for Chinese, Japanese and Korean, many more Wayland protocols in the compositor, and PDF highlighting in the toolbar. Not run on a real machine: the Wi-Fi reconnect, a composed CJK character, the new Wayland protocols with real clients.

@@ -4,6 +4,12 @@
     .version = "0.3.9-rc4",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        // z2d (MPL-2.0): rasterizes paths for the Windows PDF viewer, which has no cairo.
+        // The same pin as the one ghostty asks for.
+        .z2d = .{
+            .url = "https://deps.files.ghostty.org/z2d-40af3e84a4e15a9f31d126b3f281f23ce6a3dae5.tar.gz",
+            .hash = "z2d-0.13.0-j5P_HgsRFABzZDH54gI35P0OSrg7HFyJwS2bXX5uBdU4",
+        },
         .zigimg = .{ .path = "third_party/zigimg" },
         // The Wayland compositor and the X11 window manager: packages of their own (each also
         // builds alone from its folder), configured only when they are being built.

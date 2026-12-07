@@ -17,19 +17,26 @@ const max_pixels: u64 = 128 * 1000 * 1000;
 
 // ---- loading ---------------------------------------------------------------
 
-extern fn dlopen(name: [*:0]const u8, flags: c_int) ?*anyopaque;
-extern fn dlsym(handle: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+/// Windows has neither the libraries nor these calls: such images are pale boxes there.
+const windows = @import("builtin").os.tag == .windows;
+
+const libc = struct {
+    extern fn dlopen(name: [*:0]const u8, flags: c_int) ?*anyopaque;
+    extern fn dlsym(handle: *anyopaque, name: [*:0]const u8) ?*anyopaque;
+};
 const RTLD_NOW: c_int = 2;
 
 fn openFirst(names: []const [*:0]const u8) ?*anyopaque {
-    for (names) |n| if (dlopen(n, RTLD_NOW)) |h| return h;
+    if (windows) return null;
+    for (names) |n| if (libc.dlopen(n, RTLD_NOW)) |h| return h;
     return null;
 }
 
 /// Fills every function pointer field of `T` from `handle`; false if one is missing.
 fn bind(comptime T: type, handle: *anyopaque, out: *T) bool {
+    if (windows) return false;
     inline for (@typeInfo(T).@"struct".field_names) |name| {
-        const sym = dlsym(handle, name) orelse return false;
+        const sym = libc.dlsym(handle, name) orelse return false;
         @field(out, name) = @ptrCast(@alignCast(sym));
     }
     return true;

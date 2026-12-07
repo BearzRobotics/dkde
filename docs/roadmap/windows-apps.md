@@ -30,15 +30,22 @@ Windows: it lacks Segoe UI and some symbol fonts.
 
 * Engine: pdf-zig compiles for `x86_64-windows-gnu` unchanged; its `pdftext` example runs
   under Wine (2026-12-06).
-* **Drawing is the open question.** `src/pdfrender/render.zig` draws with cairo (paths,
-  clipping, dashes, gradients, tiling patterns, images, blend modes, fallback-font text), so it
-  does not build for Windows as it is. Not yet decided how pages are drawn there.
-* Also Linux-only: `isolate.zig` (the sandboxed page helper) and the `dlopen` in `codecs.zig`.
+* Drawing (done): `render.zig` imports `canvas`, which is cairo on Linux and
+  `src/pdfrender/canvas.zig` (cairo's names, z2d for coverage) on Windows. The renderer's tests
+  run against both. `zig build pdfcompare`, then `tools/pdf-compare/compare.py`, shows pages side
+  by side; `zig-out/bin/pdfpage-win.exe` runs under Wine and matched the Linux z2d build byte
+  for byte on the pages tried (2026-12-06).
+* Speed (ReleaseSafe, 1.5x): text pages and images about as cairo, simple forms up to 3x
+  slower (about 70 ms), thousands of large strokes 4x (about 600 ms). Draw pages off the
+  window's thread.
+* Missing on Windows: JPEG 2000 and JBIG2 images (pale boxes; often the whole page of a
+  scanned book), and the sandboxed page helper (`isolate.zig`): a damaged or hostile file is
+  read by the viewer itself. Both need an answer before a release.
+* The app must give `canvas.font_loader` the system fonts, and open files by reading them
+  itself (`openFromMemory`): `Document.open` cannot take a non-ASCII Windows path.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).
-* Fonts: PDFs that do not embed fonts need fallback fonts; on Windows the system fonts are
-  available, so the renderer's font lookup needs a Windows path (not Linux directories).
 
 ## 2. Calculator (`src/calc`, 31k lines)
 

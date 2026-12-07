@@ -13,7 +13,8 @@
 //! What cannot be drawn is counted in a `Diag`.
 
 const std = @import("std");
-const cairo = @import("cairo1");
+// cairo itself, or on Windows canvas.zig, which offers the same names.
+const cairo = @import("canvas");
 const pdf = @import("pdf");
 const truetype = @import("truetype");
 const cff = @import("cff.zig");
@@ -409,12 +410,12 @@ fn operatorOf(blend: []const u8) cairo.Operator {
 /// A line thinner than one device pixel (PDF's "0 w" asks for the thinnest line
 /// there is) is drawn one pixel wide, as other viewers do, rather than fading away.
 fn hairlineMinimum(cr: *cairo.Context) void {
-    const w = cr.getLineWidth();
-    var dx: f64 = w;
+    // The pixels one unit covers. Not the width's own size: a width of 0 has none.
+    var dx: f64 = 1;
     var dy: f64 = 0;
     cr.userToDeviceDistance(&dx, &dy);
-    const device = @sqrt(dx * dx + dy * dy);
-    if (device > 0 and device < 1.0) cr.setLineWidth(w / device);
+    const unit = @sqrt(dx * dx + dy * dy);
+    if (unit > 0 and cr.getLineWidth() * unit < 1.0) cr.setLineWidth(1.0 / unit);
 }
 
 /// Makes `paint` the source of `cr`. Returns false if there is nothing to draw
@@ -742,7 +743,7 @@ fn codecMask(d: *Draw, a: std.mem.Allocator, im: display.Image, px: *pdf.image.P
         alpha = a.alloc(u8, @as(usize, mw) * mh) catch return;
         for (alpha, 0..) |*v, i| v.* = j.samples[i * j.channels];
     } else if (std.mem.eql(u8, codec, "DCTDecode")) {
-        const j = imgcodec.decodeJpeg(a, dec.data) catch return d.diag.note("mask-jpeg-failed", "");
+        const j = jpeg(a, dec.data) catch return d.diag.note("mask-jpeg-failed", "");
         mw = @intCast(j.width);
         mh = @intCast(j.height);
         alpha = a.alloc(u8, @as(usize, mw) * mh) catch return;
@@ -761,16 +762,33 @@ fn codecMask(d: *Draw, a: std.mem.Allocator, im: display.Image, px: *pdf.image.P
     }
 }
 
+/// A JPEG as RGBA. dkde's codec contains its decoder's crashes in a child
+/// process, which Windows has no like of: there stb_image reads it.
+fn jpeg(a: std.mem.Allocator, data: []const u8) imgcodec.Error!imgcodec.Decoded {
+    if (@import("builtin").os.tag != .windows) return imgcodec.decodeJpeg(a, data);
+    var x: c_int = 0;
+    var y: c_int = 0;
+    var n: c_int = 0;
+    const len = std.math.cast(c_int, data.len) orelse return error.TooBig;
+    const raw = stbi_load_from_memory(data.ptr, len, &x, &y, &n, 4) orelse return error.Unsupported;
+    defer stbi_image_free(raw);
+    const w: usize = @intCast(x);
+    const h: usize = @intCast(y);
+    return .{ .width = w, .height = h, .rgba = try a.dupe(u8, raw[0 .. w * h * 4]) };
+}
+
 /// Pixels for a stream that needs a codec: JPEG through dkde's codec (stb_image
 /// for what it refuses), the rest is marked with a pale box.
 fn codecPixels(d: *Draw, a: std.mem.Allocator, cr: *cairo.Context, im: display.Image, k: pdf.image.Codec) ?pdf.image.Pixels {
     const doc = &d.doc.doc;
     const name = k.name;
     if (std.mem.eql(u8, name, "DCTDecode")) {
-        if (imgcodec.decodeJpeg(a, k.data)) |dec| {
-            const base: pdf.image.Pixels = .{ .width = @intCast(dec.width), .height = @intCast(dec.height), .rgba = dec.rgba };
-            return pdf.image.withMasks(doc, a, im.stream.dict, base) catch base;
-        } else |_| {}
+        if (im.space != .cmyk) {
+            if (jpeg(a, k.data)) |dec| {
+                const base: pdf.image.Pixels = .{ .width = @intCast(dec.width), .height = @intCast(dec.height), .rgba = dec.rgba };
+                return pdf.image.withMasks(doc, a, im.stream.dict, base) catch base;
+            } else |_| {}
+        }
         d.diag.note("jpeg-fallback-stb", "");
         if (im.space == .cmyk) {
             // A CMYK JPEG: take the four components raw and let the PDF's /Decode and colour space apply.
@@ -1143,6 +1161,19 @@ test "paths, colours and text are drawn" {
     try std.testing.expect(red[0] > 200 and red[1] < 60 and red[2] < 60);
     const white = pixel(surface, 300, 20);
     try std.testing.expect(white[0] > 240 and white[1] > 240 and white[2] > 240);
+}
+
+test "a line of width 0 is drawn, one pixel wide" {
+    const a = std.testing.allocator;
+    const bytes = try buildPdf(a, "0 w 10 50.25 m 190 50.25 l S", "", 0, &.{});
+    defer a.free(bytes);
+    var diag: Diag = .init(a);
+    defer diag.deinit();
+    const surface = try renderTest(a, bytes, &diag, 400, 200);
+    defer surface.destroy();
+    // Page y 50.25 at scale 2 is the middle of surface row 99.
+    try std.testing.expect(pixel(surface, 200, 99)[0] < 100);
+    try std.testing.expectEqual(@as(u8, 255), pixel(surface, 200, 97)[0]);
 }
 
 test "content the library leaves out is reported" {
