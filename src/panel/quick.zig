@@ -29,11 +29,19 @@ pub fn kindName(kind: Kind) []const u8 {
 
 // ---- parsers (pure) ------------------------------------------------------------------
 
-/// Waits for NetworkManager to see the radio, then connects the first Wi-Fi device.
+/// Joins the first Wi-Fi device to a saved network once the radio is back.
+/// Connecting fails until a scan has found the network again (6 to 7 seconds on
+/// the hardware tried), so it is tried every 2 seconds for half a minute. A
+/// device that NetworkManager is already connecting is left alone.
 const reconnect_script =
-    "nmcli radio wifi on; sleep 2; " ++
+    "nmcli radio wifi on; " ++
     "d=$(nmcli -t -f DEVICE,TYPE device status | sed -n 's/:wifi$//p' | head -n 1); " ++
-    "[ -n \"$d\" ] && nmcli -w 20 device connect \"$d\"";
+    "[ -n \"$d\" ] || exit 0; " ++
+    "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do " ++
+    "sleep 2; " ++
+    "case $(nmcli -t -f DEVICE,STATE device status | sed -n \"s/^$d://p\") in connect*) exit 0;; esac; " ++
+    "nmcli -w 20 device connect \"$d\" && exit 0; " ++
+    "done; exit 1";
 
 pub const Net = struct { wifi: bool = false, wired: bool = false };
 
