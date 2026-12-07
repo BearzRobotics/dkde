@@ -38,9 +38,14 @@ Windows: it lacks Segoe UI and some symbol fonts.
 * Speed (ReleaseSafe, 1.5x): text pages and images about as cairo, simple forms up to 3x
   slower (about 70 ms), thousands of large strokes 4x (about 600 ms). Draw pages off the
   window's thread.
-* Missing on Windows: JPEG 2000 and JBIG2 images (pale boxes; often the whole page of a
-  scanned book), and the sandboxed page helper (`isolate.zig`): a damaged or hostile file is
-  read by the viewer itself. Both need an answer before a release.
+* Images (done): pdfrender-zig 0.2.0 builds OpenJPEG in for Windows, from an upstream commit
+  (the project calls itself unmaintained; the commit has an overflow fix that 2.5.4 lacks).
+  On 250 scanned books and magazines, JPEG 2000 samples decoded under Wine were the same as
+  with Linux's library; pages differ from the Linux z2d build by faint shading at most, when
+  the fonts match. JBIG2 is pdf-zig's own decoder; what it cannot read is a pale box.
+* Missing on Windows: the sandboxed page helper (`isolate.zig`): a damaged or hostile file is
+  read by the viewer itself, now with OpenJPEG's C code too. Needed before a release.
+* A release must ship OpenJPEG's BSD-2-Clause notice (and z2d's MPL-2.0) beside the exe.
 * First window (done): `src/pdf/win.zig`, `zig build winpdf`. Open, scroll, zoom, fit, page
   keys, drop, per-monitor DPI, drawing on a second thread; `layout.zig` shared with dkde-pdf.
   Driven under Wine with xdotool (2026-12-06); never run on Windows. DPI changes and drag and
@@ -52,7 +57,7 @@ Windows: it lacks Segoe UI and some symbol fonts.
 * Passwords, sidebar (outline and thumbnails) and links (done): same rules for links as
   dkde-pdf (web and mail only, after a question). Driven under Wine; F3 and F9 could not be
   tried there (the test X server presses Alt with function keys): try them on Windows.
-* Next: run it on real Windows; then the two points above that block a release.
+* Next: run it on real Windows; then the sandbox.
 * Front end: page view with smooth scroll and zoom, thumbnails/outline, text selection and
   search, highlight/underline/strike-out and saving them, open/save dialogs, HiDPI.
 * Leave out at first: digital signatures UI, forms, printing (add after the basics).

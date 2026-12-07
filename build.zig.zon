@@ -46,8 +46,8 @@
         },
         // pdfrender-zig: draws the PDF pages (cairo here, z2d on Windows).
         .pdfrender = .{
-            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.1.1/pdfrender-0.1.1.tar.gz",
-            .hash = "pdfrender-0.1.1-TqPhU9iLFwAu8hJB1V86wMnlgPrCImbbwE7pSJsYmVuK",
+            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.2.0/pdfrender-0.2.0.tar.gz",
+            .hash = "pdfrender-0.2.0-TqPhU42iFwCX0XWF12lJjD-48HoAWS3O_ommkYmcJrvh",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "README.md", "CHANGELOG.md" },
