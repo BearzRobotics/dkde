@@ -335,6 +335,14 @@ pub const TerminalView = struct {
     look: ?look_mod.Look = null,
     look_scale: u32 = 1,
     painted_cursor: ?look_mod.Cursor = null,
+    look_place: look_mod.Place = .{ .cols = 80, .rows = 24, .x = 0, .y = 0 },
+    /// The place in the history the pane was last drawn at.
+    look_history: look_mod.History = .{ .total = 0, .offset = 0, .len = 0 },
+    look_timer: c_uint = 0,
+    /// The look's own scroll bar is being dragged.
+    bar_dragging: bool = false,
+    /// Keys the look took, whose release is not the program's either.
+    look_keys: std.StaticBitSet(768) = .empty,
     cell_w: f64 = 8,
     cell_h: f64 = 16,
     ascent: f64 = 12,
@@ -504,6 +512,7 @@ pub const TerminalView = struct {
         _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
         if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
         self.installControllers();
+        if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
         _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
 
         // Start the child.
@@ -576,6 +585,7 @@ pub const TerminalView = struct {
     /// (a focus-leave while the widget is torn down, for instance).
     pub fn shutdown(self: *TerminalView) void {
         self.dead = true;
+        self.stopLookCommands();
         if (self.search_source != 0) _ = glib.Source.remove(self.search_source);
         if (self.bell_source != 0) _ = glib.Source.remove(self.bell_source);
         if (self.silence_source != 0) _ = glib.Source.remove(self.silence_source);
@@ -594,10 +604,17 @@ pub const TerminalView = struct {
         self.animation_source = 0;
         self.cancelFinishNotice();
         if (self.blink_source != 0) _ = glib.Source.remove(self.blink_source);
+        if (self.look_timer != 0) _ = glib.Source.remove(self.look_timer);
+        self.look_timer = 0;
         self.read_source = 0;
         self.child_watch = 0;
         self.refresh_source = 0;
         self.blink_source = 0;
+    }
+
+    /// Ends what keys of dkconsole mode started: the pane is closing.
+    pub fn stopLookCommands(self: *TerminalView) void {
+        if (self.look) |l| l.vtable.stop(l.context);
     }
 
     fn onWidgetDestroy(_: *gtk.DrawingArea, self: *TerminalView) callconv(.c) void {
@@ -946,8 +963,15 @@ pub const TerminalView = struct {
                 // The window around the text area (title bar, menu, tabs, scroll bar) stays as it is.
                 const extra_w = w.getWidth() - area.getWidth();
                 const extra_h = w.getHeight() - area.getHeight();
-                const new_w: f64 = @as(f64, @floatFromInt(cols)) * self.cell_w + 2 * self.pad() + @as(f64, @floatFromInt(extra_w));
-                const new_h: f64 = @as(f64, @floatFromInt(rows)) * self.cell_h + 2 * self.pad() + @as(f64, @floatFromInt(extra_h));
+                // The room beside the cells: the padding, and in dkconsole mode the status bar.
+                var margin_w = 2 * self.pad();
+                var margin_h = 2 * self.pad();
+                if (self.look != null) {
+                    margin_w = @max(0, @as(f64, @floatFromInt(area.getWidth())) - @as(f64, @floatFromInt(self.cols)) * self.cell_w);
+                    margin_h = @max(0, @as(f64, @floatFromInt(area.getHeight())) - @as(f64, @floatFromInt(self.rows)) * self.cell_h);
+                }
+                const new_w: f64 = @as(f64, @floatFromInt(cols)) * self.cell_w + margin_w + @as(f64, @floatFromInt(extra_w));
+                const new_h: f64 = @as(f64, @floatFromInt(rows)) * self.cell_h + margin_h + @as(f64, @floatFromInt(extra_h));
                 window.setDefaultSize(@intFromFloat(@min(new_w, 8000)), @intFromFloat(@min(new_h, 6000)));
             },
         }
@@ -1076,7 +1100,6 @@ pub const TerminalView = struct {
         const open = look_mod.open orelse return;
         const scale: u32 = @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
         const opened = open(self.allocator, scale, self.zoom) orelse return;
-        if (self.look) |old| old.deinit();
         self.look = opened;
         self.look_scale = scale;
         self.colors = opened.colors;
@@ -1084,7 +1107,11 @@ pub const TerminalView = struct {
 
     /// Fonts and cell size again, after the zoom or the screen's scale changed.
     fn rebuildCells(self: *TerminalView) void {
-        if (self.look != null) self.openLook();
+        if (self.look) |*l| {
+            // In place: the help, copy mode and running commands stay.
+            self.look_scale = @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
+            l.vtable.rezoom(l, self.look_scale, self.zoom);
+        }
         self.measureCells();
         const w = self.area.as(gtk.Widget);
         self.resizeTo(w.getWidth(), w.getHeight(), true);
@@ -1121,8 +1148,18 @@ pub const TerminalView = struct {
     }
 
     fn pad(self: *const TerminalView) f64 {
-        if (self.look) |l| return @as(f64, @floatFromInt(l.padding)) / @as(f64, @floatFromInt(self.look_scale));
         return @floatFromInt(self.profile.padding);
+    }
+
+    /// The top-left corner of the grid of cells.
+    fn padX(self: *const TerminalView) f64 {
+        if (self.look != null) return @as(f64, @floatFromInt(self.look_place.x)) / @as(f64, @floatFromInt(self.look_scale));
+        return self.pad();
+    }
+
+    fn padY(self: *const TerminalView) f64 {
+        if (self.look != null) return @as(f64, @floatFromInt(self.look_place.y)) / @as(f64, @floatFromInt(self.look_scale));
+        return self.pad();
     }
 
     fn ptySize(self: *const TerminalView) Pty.Size {
@@ -1144,9 +1181,19 @@ pub const TerminalView = struct {
 
     fn resizeTo(self: *TerminalView, width: c_int, height: c_int, force: bool) void {
         if (width <= 0 or height <= 0) return;
-        const cols: u16 = @intFromFloat(@max(2, @floor((@as(f64, @floatFromInt(width)) - 2 * self.pad()) / self.cell_w)));
-        const rows: u16 = @intFromFloat(@max(1, @floor((@as(f64, @floatFromInt(height)) - 2 * self.pad()) / self.cell_h)));
-        if (!force and cols == self.cols and rows == self.rows and self.surface != null) return;
+        var cols: u16 = @intFromFloat(@max(2, @floor((@as(f64, @floatFromInt(width)) - 2 * self.pad()) / self.cell_w)));
+        var rows: u16 = @intFromFloat(@max(1, @floor((@as(f64, @floatFromInt(height)) - 2 * self.pad()) / self.cell_h)));
+        // dkconsole mode centres its grid, so any change of size redraws it.
+        var same = true;
+        if (self.look) |l| {
+            const scale: c_int = @intCast(self.look_scale);
+            self.look_place = l.vtable.place(l.context, @intCast(width * scale), @intCast(height * scale));
+            cols = self.look_place.cols;
+            rows = self.look_place.rows;
+            same = width == self.surface_w and height == self.surface_h;
+        }
+        if (!force and same and cols == self.cols and rows == self.rows and self.surface != null) return;
+        if (cols != self.cols or rows != self.rows) if (self.look) |l| l.vtable.cancel(l.context, &self.term);
         self.cols = cols;
         self.rows = rows;
 
@@ -1272,8 +1319,12 @@ pub const TerminalView = struct {
         const dirty = row_data.items(.dirty);
         const cells = row_data.items(.cells);
         const selection = row_data.items(.selection);
-        const full = self.needs_full_repaint or self.render.dirty != .false;
+        var full = self.needs_full_repaint or self.render.dirty != .false;
         if (self.look != null) {
+            // The look's scroll bar goes when the view returns to the bottom.
+            const history = self.lookHistory();
+            if (!std.meta.eql(history, self.look_history)) full = true;
+            self.look_history = history;
             self.refreshLook(surface, full, dirty);
         } else if (full) {
             // The margins around the cell grid carry the background too.
@@ -1315,18 +1366,29 @@ pub const TerminalView = struct {
         const l = self.look.?;
         const size = self.deviceSize();
         const out = lookPixels(surface, size.w, size.h) orelse return;
-        l.drawRow(l.context, out, l.padding, &self.render, y, cursor);
+        l.vtable.drawRow(l.context, out, &self.render, y, cursor);
+    }
+
+    fn lookHistory(self: *const TerminalView) look_mod.History {
+        const sb = self.term.screens.active.pages.scrollbar();
+        return .{ .total = sb.total, .offset = sb.offset, .len = sb.len };
+    }
+
+    /// The status bar, clock, scroll bar and boxes, over the rows.
+    fn decorateLook(self: *TerminalView, surface: *cairo.Surface) void {
+        const l = self.look.?;
+        const size = self.deviceSize();
+        surface.flush();
+        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.decorate(l.context, out, &self.render, self.lookHistory());
+        surface.markDirty();
     }
 
     fn refreshLook(self: *TerminalView, surface: *cairo.Surface, full: bool, dirty: []const bool) void {
         const size = self.deviceSize();
         surface.flush();
-        if (full) {
-            const bg = self.render.colors.background;
-            const color = (@as(u32, bg.r) << 16) | (@as(u32, bg.g) << 8) | bg.b;
-            if (lookPixels(surface, size.w, size.h)) |out| @memset(std.mem.bytesAsSlice(u32, out.bytes), color);
-            self.painted_cursor = null;
-        }
+        const l = self.look.?;
+        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.prepare(l.context, out, &self.render, full);
+        if (full) self.painted_cursor = null;
         for (0..self.render.rows) |y| {
             if (!full and !dirty[y]) continue;
             self.drawLookRow(surface, y, null);
@@ -1336,6 +1398,7 @@ pub const TerminalView = struct {
         }
         surface.markDirty();
         if (self.finder.matches.items.len > 0) self.tintMatches(surface, full, dirty);
+        self.decorateLook(surface);
     }
 
     /// Search matches, tinted over text the look has drawn.
@@ -1348,7 +1411,7 @@ pub const TerminalView = struct {
             if (!full and !dirty[y]) continue;
             for (0..self.cols) |x| {
                 if (isSelected(selection[y], x) or !self.finder.covers(self.view_top + @as(u32, @intCast(y)), @intCast(x))) continue;
-                cr.rectangle(self.pad() + @as(f64, @floatFromInt(x)) * self.cell_w, self.pad() + @as(f64, @floatFromInt(y)) * self.cell_h, self.cell_w, self.cell_h);
+                cr.rectangle(self.padX() + @as(f64, @floatFromInt(x)) * self.cell_w, self.padY() + @as(f64, @floatFromInt(y)) * self.cell_h, self.cell_w, self.cell_h);
             }
         }
         cr.fill();
@@ -1373,12 +1436,15 @@ pub const TerminalView = struct {
                 .color = self.render.colors.cursor orelse l.cursor_color orelse self.render.colors.foreground,
             };
         }
+        // The keyboard's copy mode has its own cursor, which does not blink.
+        if (l.vtable.copyCursor(l.context, &self.render)) |c| wanted = c;
         if (std.meta.eql(wanted, self.painted_cursor)) return;
         surface.flush();
         const rows = self.render.rows;
         if (self.painted_cursor) |old| if (old.y < rows) self.drawLookRow(surface, old.y, null);
         if (wanted) |c| if (c.y < rows) self.drawLookRow(surface, c.y, c);
         surface.markDirty();
+        self.decorateLook(surface);
         self.painted_cursor = wanted;
         // Rows drawn again lose their tint.
         if (self.finder.matches.items.len > 0) {
@@ -1400,7 +1466,8 @@ pub const TerminalView = struct {
             @floatFromInt(@max(sb.len, 1)),
             @floatFromInt(@max(sb.len, 1)),
         );
-        self.scrollbar.as(gtk.Widget).setVisible(@intFromBool(sb.total > sb.len));
+        // dkconsole mode draws its own.
+        self.scrollbar.as(gtk.Widget).setVisible(@intFromBool(self.look == null and sb.total > sb.len));
     }
 
     fn onScrollbarMoved(adj: *gtk.Adjustment, self: *TerminalView) callconv(.c) void {
@@ -1426,7 +1493,7 @@ pub const TerminalView = struct {
     fn paintRow(self: *TerminalView, cr: *cairo.Context, y: usize, cells: anytype, selected: ?[2]vt.size.CellCountInt) void {
         const default_bg = self.render.colors.background;
         const default_fg = self.render.colors.foreground;
-        const top = self.pad() + @as(f64, @floatFromInt(y)) * self.cell_h;
+        const top = self.padY() + @as(f64, @floatFromInt(y)) * self.cell_h;
 
         // Row background; the default colour carries the profile's opacity.
         cr.setOperator(.source);
@@ -1454,8 +1521,8 @@ pub const TerminalView = struct {
             setSource(cr, bg.bg);
             const width: f64 = if (raws[x].wide == .wide) 2 else 1;
             // Whole pixels, so neighbouring cells meet without a seam.
-            const x0 = @round(self.pad() + @as(f64, @floatFromInt(x)) * self.cell_w);
-            const x1 = @round(self.pad() + (@as(f64, @floatFromInt(x)) + width) * self.cell_w);
+            const x0 = @round(self.padX() + @as(f64, @floatFromInt(x)) * self.cell_w);
+            const x1 = @round(self.padX() + (@as(f64, @floatFromInt(x)) + width) * self.cell_w);
             cr.rectangle(x0, top, x1 - x0, self.cell_h);
             cr.fill();
         }
@@ -1486,7 +1553,7 @@ pub const TerminalView = struct {
             const style = if (raw.style_id != 0) styles[x] else vt.Style{};
             var colors = self.cellColors(raw, styles[x], default_fg, default_bg, isSelected(selected, x));
             if (searching and !isSelected(selected, x) and self.finder.covers(self.view_top + @as(u32, @intCast(y)), @intCast(x))) colors = .{ .fg = .{ .r = 0, .g = 0, .b = 0 }, .bg = search_bg };
-            const left = self.pad() + @as(f64, @floatFromInt(x)) * self.cell_w;
+            const left = self.padX() + @as(f64, @floatFromInt(x)) * self.cell_w;
 
             if (style.flags.invisible) continue;
             const text = cellText(&buf, raw, graphemes[x]) orelse continue;
@@ -1572,7 +1639,7 @@ pub const TerminalView = struct {
         self.layout.setWidth(@intFromFloat(width * pango.SCALE));
         self.layout.setAlignment(.right);
         self.layout.setText(@ptrCast(&text), @intCast(len));
-        cr.moveTo(self.pad() + @as(f64, @floatFromInt(run[0])) * self.cell_w, top);
+        cr.moveTo(self.padX() + @as(f64, @floatFromInt(run[0])) * self.cell_w, top);
         pangocairo.showLayout(cr, self.layout);
         // Back to one cell at a time.
         self.layout.setWidth(-1);
@@ -1662,7 +1729,7 @@ pub const TerminalView = struct {
             cr.setSourceSurface(surface, 0, 0);
             cr.paint();
         }
-        if (!self.image_cache.empty()) self.image_cache.draw(self.allocator, cr, &self.term, self.pad(), self.pad(), self.cell_w, self.cell_h);
+        if (!self.image_cache.empty()) self.image_cache.draw(self.allocator, cr, &self.term, self.padX(), self.padY(), self.cell_w, self.cell_h);
         if (self.look == null) self.drawCursor(cr);
         self.updateImCursor();
         self.drawPreedit(cr);
@@ -1673,9 +1740,9 @@ pub const TerminalView = struct {
     fn drawOverlays(self: *TerminalView, cr: *cairo.Context) void {
         if (self.hover) |h| {
             setSource(cr, self.render.colors.foreground);
-            const left = self.pad() + @as(f64, @floatFromInt(h.x0)) * self.cell_w;
+            const left = self.padX() + @as(f64, @floatFromInt(h.x0)) * self.cell_w;
             const width = @as(f64, @floatFromInt(h.x1 - h.x0 + 1)) * self.cell_w;
-            cr.rectangle(left, self.pad() + @as(f64, @floatFromInt(h.row + 1)) * self.cell_h - 1.5, width, 1);
+            cr.rectangle(left, self.padY() + @as(f64, @floatFromInt(h.row + 1)) * self.cell_h - 1.5, width, 1);
             cr.fill();
         }
         if (self.bell_flash) {
@@ -1706,8 +1773,8 @@ pub const TerminalView = struct {
         const pos = cursor.viewport orelse return;
         if (cursor.blinking and !self.cursor_visible and self.focused) return;
 
-        const left = self.pad() + @as(f64, @floatFromInt(pos.x)) * self.cell_w;
-        const top = self.pad() + @as(f64, @floatFromInt(pos.y)) * self.cell_h;
+        const left = self.padX() + @as(f64, @floatFromInt(pos.x)) * self.cell_w;
+        const top = self.padY() + @as(f64, @floatFromInt(pos.y)) * self.cell_h;
         const fg = self.render.colors.cursor orelse self.render.colors.foreground;
         setSource(cr, fg);
         if (!self.focused) {
@@ -1749,6 +1816,16 @@ pub const TerminalView = struct {
 
     fn installControllers(self: *TerminalView) void {
         const widget_ = self.area.as(gtk.Widget);
+
+        // Before the input method: in copy mode and over the key help, letters
+        // are not text to be typed.
+        if (self.look != null) {
+            const first = gtk.EventControllerKey.new();
+            first.as(gtk.EventController).setPropagationPhase(.capture);
+            _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onLookKey, self, .{});
+            _ = gtk.EventControllerKey.signals.key_released.connect(first, *TerminalView, &onLookKeyReleased, self, .{});
+            widget_.addController(first.as(gtk.EventController));
+        }
 
         const keys = gtk.EventControllerKey.new();
         // Keys go through the input method first; what it does not take comes to onKeyPressed.
@@ -1829,8 +1906,8 @@ pub const TerminalView = struct {
         const im = self.im orelse return;
         const pos = self.render.cursor.viewport orelse return;
         const rect: gdk.Rectangle = .{
-            .f_x = @intFromFloat(self.pad() + @as(f64, @floatFromInt(pos.x)) * self.cell_w),
-            .f_y = @intFromFloat(self.pad() + @as(f64, @floatFromInt(pos.y)) * self.cell_h),
+            .f_x = @intFromFloat(self.padX() + @as(f64, @floatFromInt(pos.x)) * self.cell_w),
+            .f_y = @intFromFloat(self.padY() + @as(f64, @floatFromInt(pos.y)) * self.cell_h),
             .f_width = @intFromFloat(self.cell_w),
             .f_height = @intFromFloat(self.cell_h),
         };
@@ -1841,8 +1918,8 @@ pub const TerminalView = struct {
     fn drawPreedit(self: *TerminalView, cr: *cairo.Context) void {
         const text = self.preedit orelse return;
         const pos = self.render.cursor.viewport orelse return;
-        const left = self.pad() + @as(f64, @floatFromInt(pos.x)) * self.cell_w;
-        const top = self.pad() + @as(f64, @floatFromInt(pos.y)) * self.cell_h;
+        const left = self.padX() + @as(f64, @floatFromInt(pos.x)) * self.cell_w;
+        const top = self.padY() + @as(f64, @floatFromInt(pos.y)) * self.cell_h;
         self.layout.setFontDescription(self.fonts[0]);
         self.layout.setText(text.ptr, @intCast(text.len));
         var w: c_int = 0;
@@ -1912,8 +1989,78 @@ pub const TerminalView = struct {
         return @intFromBool(self.sendKey(.press, keyval, keycode, state));
     }
 
+    /// The keys of dkconsole mode: its commands, help, copy mode and bindings.
+    fn onLookKey(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) c_int {
+        const l = self.look orelse return 0;
+        // GTK counts keys from 8 above the kernel's codes.
+        if (keycode < 8 or keycode - 8 >= self.look_keys.capacity()) return 0;
+        const code: u16 = @intCast(keycode - 8);
+        const action = l.vtable.key(l.context, &self.term, &self.render, .{
+            .code = code,
+            .unshifted = @intCast(gdk.keyvalToUnicode(gdk.keyvalToLower(keyval))),
+            .ctrl = state.control_mask,
+            .shift = state.shift_mask,
+            .alt = state.alt_mask,
+            .super = state.super_mask,
+        });
+        switch (action) {
+            .pass => return 0,
+            .done => {},
+            .copy => self.copySelection(),
+            .copy_and_leave => {
+                self.copySelection();
+                l.vtable.endCopy(l.context, &self.term);
+            },
+            .paste => self.pasteClipboard(false),
+            .scroll => |to| {
+                const page: isize = @as(isize, self.rows) - 1;
+                self.term.scrollViewport(switch (to) {
+                    .up => .{ .delta = -page },
+                    .down => .{ .delta = page },
+                    .top => .top,
+                    .bottom => .bottom,
+                });
+            },
+            .type_line => |text| {
+                self.scrollToBottom();
+                self.typeText(text);
+                self.typeText("\r");
+            },
+        }
+        self.look_keys.set(code);
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+        return 1;
+    }
+
+    fn onLookKeyReleased(_: *gtk.EventControllerKey, _: c_uint, keycode: c_uint, _: gdk.ModifierType, self: *TerminalView) callconv(.c) void {
+        if (keycode >= 8 and keycode - 8 < self.look_keys.capacity()) self.look_keys.unset(keycode - 8);
+    }
+
+    fn onLookTick(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *TerminalView = @ptrCast(@alignCast(data.?));
+        const l = self.look orelse return 1;
+        if (l.vtable.tick(l.context)) {
+            self.needs_full_repaint = true;
+            self.scheduleRefresh();
+        }
+        return 1;
+    }
+
+    /// Scrolls to where a pointer on the look's scroll bar asks. False off it.
+    fn dragLookScrollbar(self: *TerminalView, x: f64, y: f64, held: bool) bool {
+        const l = self.look orelse return false;
+        const scale: f64 = @floatFromInt(self.look_scale);
+        const row = l.vtable.scrollbarLine(l.context, &self.render, @intFromFloat(std.math.clamp(x * scale, -1e6, 1e6)), @intFromFloat(std.math.clamp(y * scale, -1e6, 1e6)), self.lookHistory(), held) orelse return false;
+        self.term.screens.active.scroll(.{ .row = row });
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+        return true;
+    }
+
     fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) void {
         if (self.read_only) return;
+        if (keycode >= 8 and keycode - 8 < self.look_keys.capacity() and self.look_keys.isSet(keycode - 8)) return;
         _ = self.sendKey(.release, keyval, keycode, state);
     }
 
@@ -2121,8 +2268,8 @@ pub const TerminalView = struct {
     // ---- mouse -----------------------------------------------------------------
 
     fn cellAt(self: *const TerminalView, x: f64, y: f64) struct { col: u16, row: u16 } {
-        const col = @max(0, @min(@as(f64, @floatFromInt(self.cols - 1)), @floor((x - self.pad()) / self.cell_w)));
-        const row = @max(0, @min(@as(f64, @floatFromInt(self.rows - 1)), @floor((y - self.pad()) / self.cell_h)));
+        const col = @max(0, @min(@as(f64, @floatFromInt(self.cols - 1)), @floor((x - self.padX()) / self.cell_w)));
+        const row = @max(0, @min(@as(f64, @floatFromInt(self.rows - 1)), @floor((y - self.padY()) / self.cell_h)));
         return .{ .col = @intFromFloat(col), .row = @intFromFloat(row) };
     }
 
@@ -2137,7 +2284,7 @@ pub const TerminalView = struct {
         const size: MouseSize = .{
             .screen = .{ .width = @as(u32, @intCast(@max(1, self.surface_w))), .height = @as(u32, @intCast(@max(1, self.surface_h))) },
             .cell = .{ .width = @as(u32, @intFromFloat(self.cell_w)), .height = @as(u32, @intFromFloat(self.cell_h)) },
-            .padding = .{ .top = @as(u32, @intFromFloat(self.pad())), .bottom = @as(u32, @intFromFloat(self.pad())), .right = @as(u32, @intFromFloat(self.pad())), .left = @as(u32, @intFromFloat(self.pad())) },
+            .padding = .{ .top = @as(u32, @intFromFloat(self.padY())), .bottom = @as(u32, @intFromFloat(self.padY())), .right = @as(u32, @intFromFloat(self.padX())), .left = @as(u32, @intFromFloat(self.padX())) },
         };
         var opts = vt.input.MouseEncodeOptions.fromTerminal(&self.term, size);
         opts.any_button_pressed = self.selecting;
@@ -2155,6 +2302,10 @@ pub const TerminalView = struct {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
 
+        if (button == 1 and self.dragLookScrollbar(x, y, false)) {
+            self.bar_dragging = true;
+            return;
+        }
         // Ctrl+click opens a link: one a program marked (OSC 8), or an
         // address in the text.
         if (button == 1 and state.control_mask) {
@@ -2202,6 +2353,10 @@ pub const TerminalView = struct {
     fn onReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *TerminalView) callconv(.c) void {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
+        if (self.bar_dragging) {
+            self.bar_dragging = false;
+            return;
+        }
         const was_tracking = self.selecting and self.mouseTracking() and !state.shift_mask;
         const was_selecting = self.selecting;
         self.selecting = false;
@@ -2226,6 +2381,11 @@ pub const TerminalView = struct {
         const state = ctrl.as(gtk.EventController).getCurrentEventState();
         self.pointer_x = x;
         self.pointer_y = y;
+        if (self.bar_dragging) {
+            // A release lost to another window must not leave the bar held.
+            if (state.button1_mask) _ = self.dragLookScrollbar(x, y, true) else self.bar_dragging = false;
+            return;
+        }
         if (!self.selecting) self.updateHover(x, y);
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.term.flags.mouse_event == .any or (self.term.flags.mouse_event == .button and self.selecting))
@@ -2544,8 +2704,8 @@ pub const TerminalView = struct {
     }
 
     fn dragEvent(self: *const TerminalView, x: f64, y: f64) vt.kitty.dnd.MoveEvent {
-        const px = x - self.pad();
-        const py = y - self.pad();
+        const px = x - self.padX();
+        const py = y - self.padY();
         return .{
             .cell_x = @intFromFloat(std.math.clamp(@floor(px / self.cell_w), 0, @as(f64, @floatFromInt(self.cols -| 1)))),
             .cell_y = @intFromFloat(std.math.clamp(@floor(py / self.cell_h), 0, @as(f64, @floatFromInt(self.rows -| 1)))),

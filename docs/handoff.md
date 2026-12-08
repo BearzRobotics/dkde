@@ -103,10 +103,11 @@ Software items. (5) dinit service work waits for the owner's own distro.
 - **The Windows PDF viewer now selects, finds, marks and saves** (still Wine only), opens
   protected files, has a sidebar, follows links and draws JPEG 2000 scans. Next there: real
   Windows, then a sandbox before any release.
-- **dkconsole mode in dkde-term** (branch `dkconsole-mode`, not on master: it pins an untagged
-  dkconsole commit). `src/term/look.zig` and `consolelook.zig`; step 3 of
-  `/stuff/git/dkconsole/docs/DKCONSOLE-MODE-PLAN.md`. Next: dkconsole's `ui.view` (status bar,
-  clock, background), then the plan's list of gaps.
+- **dkconsole mode in dkde-term**, opt-in per profile. `src/term/look.zig` (the interface) and
+  `consolelook.zig` (over dkconsole's `dkconsole-ui` module); steps 3 to 6 of
+  `/stuff/git/dkconsole/docs/DKCONSOLE-MODE-PLAN.md` are in. Tried on a headless screen at 1x and
+  2x. Not tried: input methods, pictures from programs, a real desktop. The plan's list of gaps
+  is next, if the owner wants it.
 - **Ebooks open in dkde-pdf** (`src/pdf/book.zig`, `bookview.zig`; drawing in `isolate.zig`),
   over ebook-zig 0.1.0-rc.5 and pdfrender-zig's `ebookrender`. Next there: Hebrew and other
   right-to-left text (needs a fallback font and reordering in pdfrender-zig), then a final

@@ -3,6 +3,9 @@
 //! as dkconsole's own settings give them.
 
 const std = @import("std");
+const gdkpixbuf = @import("gdkpixbuf2");
+const glib = @import("glib2");
+const gobject = @import("gobject2");
 const vt = @import("ghostty-vt");
 const termcore = @import("termcore");
 const common = @import("common");
@@ -13,6 +16,9 @@ const log = std.log.scoped(.dkconsole_mode);
 
 const settings_max = 64 * 1024;
 const font_max = 32 << 20;
+const picture_max = 64 << 20;
+/// A background picture is decoded no larger than this on a side.
+const picture_side = 3840;
 const max_fallbacks = 8;
 /// The size of a built-in font when `font-size` is 0. (On a virtual terminal
 /// dkconsole picks it from the display's size.)
@@ -20,26 +26,113 @@ const default_height = 16;
 /// A font file with cells taller than this is not used.
 const max_cell = 256;
 
+const Picture = struct { rgba: []u8, width: usize, height: usize };
+
 const Console = struct {
     allocator: std.mem.Allocator,
+    /// The settings files, which `settings` points into.
     arena: std.heap.ArenaAllocator,
+    settings: ui.config.Settings = undefined,
+    scale: u32 = 1,
+
+    /// The fonts, made again at another zoom.
+    font_arena: std.heap.ArenaAllocator,
     faces: std.ArrayList(*ui.ttf.Face) = .empty,
     fonts: std.ArrayList(*const ui.psf.Font) = .empty,
     renderer: ui.render.Renderer = undefined,
 
+    /// Where the grid and bar are in the pane, and the pane's size.
+    layout: ui.view.Layout = .{ .cols = 80, .rows = 24, .origin_x = 0, .origin_y = 0, .bar_y = null },
+    width: u32 = 0,
+    height: u32 = 0,
+
+    picture: ?Picture = null,
+    picture_tried: bool = false,
+    backdrop: ui.view.Backdrop = .{},
+
+    clock_shown: i64 = 0,
+    help: bool = false,
+    popup: ?ui.boxes.Popup = null,
+    select: ui.select.Selector = .{},
+    running: ui.commands.Set = .{},
+
+    fn from(context: *anyopaque) *Console {
+        return @ptrCast(@alignCast(context));
+    }
+
     fn destroy(context: *anyopaque) void {
-        const self: *Console = @ptrCast(@alignCast(context));
+        const self = from(context);
         const allocator = self.allocator;
-        // Faces keep a glyph cache of their own; the rest is in the arena.
-        for (self.faces.items) |face| face.deinit();
+        self.running.end();
+        self.dropFonts();
+        self.font_arena.deinit();
+        self.backdrop.drop(allocator);
+        if (self.picture) |p| allocator.free(p.rgba);
         self.arena.deinit();
         allocator.destroy(self);
     }
 
-    fn drawRow(context: *anyopaque, out: look.Pixels, origin: u32, state: *const vt.RenderState, y: usize, cursor: ?look.Cursor) void {
-        const self: *Console = @ptrCast(@alignCast(context));
-        const canvas: ui.canvas.Canvas = .{ .pitch = out.pitch, .width = out.width, .height = out.height, .pixels = out.bytes };
-        self.renderer.drawRow(&canvas, origin, origin, state, y, if (cursor) |c| .{
+    /// As on the console, what a command started goes with the session.
+    fn stop(context: *anyopaque) void {
+        from(context).running.end();
+    }
+
+    fn dropFonts(self: *Console) void {
+        // Faces keep a glyph cache of their own; the rest is in the arena.
+        for (self.faces.items) |face| face.deinit();
+        _ = self.font_arena.reset(.free_all);
+        self.faces = .empty;
+        self.fonts = .empty;
+    }
+
+    fn canvas(out: look.Pixels) ui.canvas.Canvas {
+        return .{ .pitch = out.pitch, .width = out.width, .height = out.height, .pixels = out.bytes };
+    }
+
+    fn frame(self: *const Console, state: *const vt.RenderState) ui.view.Frame {
+        return .{ .renderer = &self.renderer, .settings = &self.settings, .colors = &state.colors, .layout = self.layout };
+    }
+
+    fn place(context: *anyopaque, width: u32, height: u32) look.Place {
+        const self = from(context);
+        self.width = width;
+        self.height = height;
+        var scaled = self.settings;
+        scaled.padding = @min(self.settings.padding, 200) * self.scale;
+        self.layout = ui.view.layout(width, height, self.renderer.cell_w, self.renderer.cell_h, &scaled);
+        return .{ .cols = self.layout.cols, .rows = self.layout.rows, .x = self.layout.origin_x, .y = self.layout.origin_y };
+    }
+
+    fn rezoom(l: *look.Look, scale: u32, zoom: f64) void {
+        const self = from(l.context);
+        self.dropFonts();
+        self.scale = scale;
+        // The built-in fonts always load.
+        self.loadFonts(self.settings, scale, zoom) catch {
+            self.dropFonts();
+            self.addBuiltin(default_height) catch @panic("no memory for a font");
+            self.renderer = ui.render.Renderer.init(self.fonts.items, scale);
+        };
+        l.cell_w = self.renderer.cell_w;
+        l.cell_h = self.renderer.cell_h;
+    }
+
+    fn prepare(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, all: bool) void {
+        const self = from(context);
+        const color = ui.render.pack(state.colors.background);
+        self.updateBackdrop(out.width, out.height);
+        const buf = canvas(out);
+        self.renderer.backdrop = self.backdrop.behind(&buf, color);
+        if (!all) return;
+        if (self.renderer.backdrop) |picture| {
+            for (0..out.height) |y| @memcpy(buf.row(@intCast(y)), picture[y * out.width ..][0..out.width]);
+        } else for (0..out.height) |y| @memset(buf.row(@intCast(y)), color);
+    }
+
+    fn drawRow(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, y: usize, cursor: ?look.Cursor) void {
+        const self = from(context);
+        const buf = canvas(out);
+        const shown: ?ui.render.Cursor = if (cursor) |c| .{
             .x = c.x,
             .y = c.y,
             .style = switch (c.shape) {
@@ -49,11 +142,153 @@ const Console = struct {
                 .hollow => .hollow,
             },
             .color = c.color,
-        } else null);
+        } else null;
+        const at = self.layout;
+        if (self.renderer.backdrop == null) {
+            self.renderer.drawRow(&buf, at.origin_x, at.origin_y, state, y, shown);
+        } else {
+            // In layers, so the picture shows behind cells with no colour of their own.
+            for ([_]ui.render.Renderer.Pass{ .base, .backgrounds, .text }) |pass| self.renderer.drawRowPass(&buf, at.origin_x, at.origin_y, state, y, shown, pass);
+        }
+    }
+
+    fn decorate(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, history: look.History) void {
+        const self = from(context);
+        const buf = canvas(out);
+        const f = self.frame(state);
+        const at: ui.view.History = .{ .total = history.total, .offset = history.offset, .len = history.len };
+        ui.view.drawStatusBar(f, &buf);
+        if (ui.view.scrollbarShown(&self.settings, at)) ui.view.drawScrollbar(f, &buf, at);
+        ui.view.drawClock(f, &buf);
+        if (self.popup) |*popup| popup.draw(f, &buf, nowMs());
+        // A window has no tty, and screenshots are the desktop's.
+        if (self.help) ui.boxes.drawHelp(f, &buf, .{ .tty = false, .blank = false, .screenshot = false, .record = false }, true);
+    }
+
+    fn key(context: *anyopaque, term: *vt.Terminal, state: *vt.RenderState, k: look.Key) look.Action {
+        const self = from(context);
+        const modifier = ui.boxes.isModifierKey(k.code);
+        if (self.popup != null and ui.boxes.closesPopup(k.code)) {
+            self.popup = null;
+            return .done;
+        }
+        // A command's key comes before the console's own: whoever set it meant it.
+        if (!self.help and !self.select.copy_mode) {
+            if (self.settings.commands.match(k.code, k.unshifted, k.ctrl, k.shift, k.alt, k.super)) |command| {
+                if (command.kind == .type) return .{ .type_line = command.text };
+                if (self.running.run(command.text, std.c.getuid(), "xterm-256color", @ptrCast(std.c.environ))) |why| {
+                    self.popup = .make("Command not run", command.text, why, "");
+                }
+                return .done;
+            }
+        }
+        if (self.help) {
+            if (modifier) return .pass;
+            self.help = false;
+            return .done;
+        }
+        if (self.select.copy_mode) {
+            if (modifier) return .pass;
+            switch (self.select.key(term, ui.select.usCode(k.code, k.unshifted), k.shift)) {
+                .stay => return .done,
+                .copy => return .copy_and_leave,
+                .leave => {
+                    self.select.end(term);
+                    return .done;
+                },
+            }
+        }
+        const action = self.settings.binds.match(k.code, k.unshifted, k.ctrl, k.shift, k.alt, k.super) orelse return .pass;
+        switch (action) {
+            .copy => return .copy,
+            // Shift+Insert is left to the pane, which pastes the selection with it.
+            .paste => return if (k.shift and !k.ctrl and k.code == 110) .pass else .paste,
+            .copy_mode => {
+                const at = state.cursor.viewport;
+                self.select.start(term, if (at) |c| .{ .x = c.x, .y = c.y } else null);
+                return .done;
+            },
+            .help => {
+                self.help = true;
+                return .done;
+            },
+            .scroll_up => return .{ .scroll = .up },
+            .scroll_down => return .{ .scroll = .down },
+            .scroll_top => return .{ .scroll = .top },
+            .scroll_bottom => return .{ .scroll = .bottom },
+            .screenshot, .blank, .record => return .pass,
+        }
+    }
+
+    fn copyCursor(context: *anyopaque, state: *const vt.RenderState) ?look.Cursor {
+        const self = from(context);
+        if (!self.select.copy_mode) return null;
+        return .{ .x = self.select.x, .y = self.select.y, .shape = .block, .color = state.colors.palette[11] };
+    }
+
+    fn endCopy(context: *anyopaque, term: *vt.Terminal) void {
+        from(context).select.end(term);
+    }
+
+    fn cancel(context: *anyopaque, term: *vt.Terminal) void {
+        from(context).select.cancel(term);
+    }
+
+    fn scrollbarLine(context: *anyopaque, state: *const vt.RenderState, x: i32, y: i32, history: look.History, held: bool) ?usize {
+        const self = from(context);
+        const f = self.frame(state);
+        const at: ui.view.History = .{ .total = history.total, .offset = history.offset, .len = history.len };
+        if (!held and (!ui.view.scrollbarShown(&self.settings, at) or !ui.view.onScrollbar(f, x, y))) return null;
+        return ui.view.scrollbarLine(f, y, at);
+    }
+
+    fn tick(context: *anyopaque) bool {
+        const self = from(context);
+        var changed = false;
+        // The clocks change with the second or the minute, whichever they show.
+        if (self.layout.bar_y != null or ui.view.clockOn(&self.settings)) {
+            const now = @divTrunc(glib.getRealTime(), 1000 * ui.view.tickMs(&self.settings));
+            changed = now != self.clock_shown;
+            self.clock_shown = now;
+        }
+        for (&self.running.slots) |*r| r.drain();
+        var why: [64]u8 = undefined;
+        while (self.running.failure(&why)) |failed| {
+            log.warn("command {s}: {s}", .{ failed.command, failed.why });
+            self.popup = .make("Command failed", failed.command, failed.why, failed.said);
+            changed = true;
+        }
+        if (self.popup) |popup| if (popup.until) |until| if (nowMs() >= until) {
+            self.popup = null;
+            changed = true;
+        };
+        return changed;
+    }
+
+    /// The picture behind the text, made again when the pane's size changes.
+    fn updateBackdrop(self: *Console, width: u32, height: u32) void {
+        if (self.settings.background_image.len == 0) return;
+        if (self.backdrop.pixels.len == @as(usize, width) * height) return;
+        if (!self.picture_tried) {
+            self.picture_tried = true;
+            self.picture = readPicture(self.allocator, self.settings.background_image) catch |e| none: {
+                log.warn("background-image {s}: not used ({s})", .{ self.settings.background_image, @errorName(e) });
+                break :none null;
+            };
+        }
+        const p = self.picture orelse return;
+        const color = ui.render.pack(termcore.glue.rgb(self.colorsNow().background));
+        self.backdrop.make(self.allocator, width, height, p.rgba, p.width, p.height, color, self.settings.background_opacity) catch {};
+    }
+
+    fn colorsNow(self: *const Console) termcore.schemes.Scheme {
+        var colors = termcore.schemes.scheme(self.settings.color_scheme);
+        ui.config.applyColors(&colors, self.settings);
+        return colors;
     }
 
     fn addPsf(self: *Console, data: []const u8) !void {
-        const a = self.arena.allocator();
+        const a = self.font_arena.allocator();
         const font = try a.create(ui.psf.Font);
         font.* = try ui.psf.Font.parse(a, data);
         try self.fonts.append(a, font);
@@ -74,7 +309,7 @@ const Console = struct {
     }
 
     fn tryFile(self: *Console, path: []const u8, cell_h: u32) !void {
-        const a = self.arena.allocator();
+        const a = self.font_arena.allocator();
         var data = try readRegular(a, path, font_max) orelse return error.FileNotFound;
         if (data.len >= 2 and data[0] == 0x1f and data[1] == 0x8b) {
             var in: std.Io.Reader = .fixed(data);
@@ -135,6 +370,57 @@ const Console = struct {
         }
     }
 };
+
+fn nowMs() i64 {
+    return @divTrunc(glib.getMonotonicTime(), 1000);
+}
+
+/// The background picture as RGBA, from the file the settings name.
+fn readPicture(allocator: std.mem.Allocator, named: []const u8) !Picture {
+    var home_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var path = named;
+    if (std.mem.startsWith(u8, path, "~/")) path = try std.fmt.bufPrint(&home_buf, "{s}/{s}", .{ env("HOME") orelse "", path[2..] });
+    // A name written with the shell's backslashes is understood as well.
+    var plain: [std.fs.max_path_bytes]u8 = undefined;
+    const bytes = try readRegular(allocator, path, picture_max) orelse
+        try readRegular(allocator, ui.config.unshell(&plain, path), picture_max) orelse return error.FileNotFound;
+    defer allocator.free(bytes);
+
+    const loader = gdkpixbuf.PixbufLoader.new();
+    defer loader.as(gobject.Object).unref();
+    _ = gdkpixbuf.PixbufLoader.signals.size_prepared.connect(loader, ?*anyopaque, &onPictureSize, null, .{});
+    var failed: ?*glib.Error = null;
+    const written = loader.write(bytes.ptr, bytes.len, &failed) != 0;
+    if (failed) |e| e.free();
+    failed = null;
+    const closed = loader.close(&failed) != 0;
+    if (failed) |e| e.free();
+    if (!written or !closed) return error.NotAPicture;
+    const pix = loader.getPixbuf() orelse return error.NotAPicture;
+
+    const width: usize = @intCast(pix.getWidth());
+    const height: usize = @intCast(pix.getHeight());
+    const channels: usize = @intCast(pix.getNChannels());
+    const stride: usize = @intCast(pix.getRowstride());
+    if (width == 0 or height == 0 or channels < 3 or pix.getBitsPerSample() != 8) return error.NotAPicture;
+    const from_pixels: [*]const u8 = @ptrCast(pix.readPixels());
+    const rgba = try allocator.alloc(u8, width * height * 4);
+    for (0..height) |y| for (0..width) |x| {
+        const in = from_pixels + y * stride + x * channels;
+        const out = rgba[(y * width + x) * 4 ..][0..4];
+        out[0] = in[0];
+        out[1] = in[1];
+        out[2] = in[2];
+        out[3] = if (channels == 4) in[3] else 255;
+    };
+    return .{ .rgba = rgba, .width = width, .height = height };
+}
+
+fn onPictureSize(loader: *gdkpixbuf.PixbufLoader, width: c_int, height: c_int, _: ?*anyopaque) callconv(.c) void {
+    const longest = @max(width, height);
+    if (longest <= picture_side) return;
+    loader.setSize(@max(1, @divTrunc(width * picture_side, longest)), @max(1, @divTrunc(height * picture_side, longest)));
+}
 
 /// How many presses of zoom in (or, below zero, out) make `zoom`: each is a
 /// tenth more.
@@ -202,26 +488,42 @@ pub fn open(allocator: std.mem.Allocator, scale: u32, zoom: f64) ?look.Look {
     };
 }
 
+const vtable: look.Look.VTable = .{
+    .place = Console.place,
+    .rezoom = Console.rezoom,
+    .prepare = Console.prepare,
+    .drawRow = Console.drawRow,
+    .decorate = Console.decorate,
+    .key = Console.key,
+    .copyCursor = Console.copyCursor,
+    .endCopy = Console.endCopy,
+    .cancel = Console.cancel,
+    .scrollbarLine = Console.scrollbarLine,
+    .tick = Console.tick,
+    .stop = Console.stop,
+    .destroy = Console.destroy,
+};
+
 fn tryOpen(allocator: std.mem.Allocator, scale: u32, zoom: f64) !look.Look {
     const self = try allocator.create(Console);
-    self.* = .{ .allocator = allocator, .arena = .init(allocator) };
+    self.* = .{ .allocator = allocator, .arena = .init(allocator), .font_arena = .init(allocator), .scale = scale };
     errdefer Console.destroy(self);
 
-    const settings = resolve(self.arena.allocator());
-    try self.loadFonts(settings, scale, zoom);
+    self.settings = resolve(self.arena.allocator());
+    // A window is on no tty.
+    for ([_][]const u8{ "tty{vt}  ", "tty{vt}" }) |tty| {
+        self.settings.status_left = try std.mem.replaceOwned(u8, self.arena.allocator(), self.settings.status_left, tty, "");
+    }
+    try self.loadFonts(self.settings, scale, zoom);
 
-    var colors = termcore.schemes.scheme(settings.color_scheme);
-    ui.config.applyColors(&colors, settings);
     return .{
         .context = self,
         .cell_w = self.renderer.cell_w,
         .cell_h = self.renderer.cell_h,
-        .padding = @min(settings.padding, 200) * scale,
-        .colors = colors,
-        .cursor_color = if (ui.config.parseColor(settings.cursor_color)) |c| .{ .r = @truncate(c >> 16), .g = @truncate(c >> 8), .b = @truncate(c) } else null,
-        .cursor_shape = settings.cursor,
-        .scrollback_lines = settings.scrollback_lines,
-        .drawRow = Console.drawRow,
-        .destroy = Console.destroy,
+        .colors = self.colorsNow(),
+        .cursor_color = if (ui.config.parseColor(self.settings.cursor_color)) |c| .{ .r = @truncate(c >> 16), .g = @truncate(c >> 8), .b = @truncate(c) } else null,
+        .cursor_shape = self.settings.cursor,
+        .scrollback_lines = self.settings.scrollback_lines,
+        .vtable = &vtable,
     };
 }
