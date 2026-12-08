@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc5 (2026-12-08)
+
+**Release candidate 5, for testing dkconsole mode in the terminal.** It is off unless a terminal profile chooses it. Also since rc4: ebooks in the PDF viewer, the page renderer as its own package, and fixes to the panel and PDF viewer. dkconsole mode was tried on a headless screen only, not on a real desktop. No Windows programs are attached to this one.
+
 - **Terminal: an optional dkconsole mode, for testing.** Choose it per profile (Settings, Terminal, **Mode**; or `mode = "dkconsole"`). The pane looks and works like dkconsole, from dkconsole's own settings: its fonts and colours, status bar, clock, background picture, scroll bar, key help (Shift+F1), keyboard copy mode and custom key commands. Normal mode is unchanged and stays the default.
 - **The PDF viewer reads ebooks (EPUB, MOBI, AZW3).** Contents sidebar, pages that fit the window, text size, links and pop-up footnotes, selection and copy, search, night mode, and each book opens where it was left. Pages are drawn in the same sandboxed helper as PDF pages. Not yet: right-to-left or fallback fonts (Hebrew shows as boxes), marking up, printing, DRM.
 - **PDF viewer: closing a window with several tabs no longer touches widgets that are already gone.**

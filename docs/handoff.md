@@ -7,6 +7,12 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## 2026-12-08: v0.3.9-rc5
+
+Released as a pre-release to test dkconsole mode in dkde-term (opt-in per profile). Before the
+tag: `zig build`, `zig build test`, `tests/cli-contract.sh` and an offline build from the source
+tarball. No Windows programs attached. Waiting: it has not been run on a real desktop.
+
 ## Session handoff, 2026-12-06 (rc4; the desktop is being moved)
 
 **Where it stands.** v0.3.9-rc4 is released (pre-release) with the source tarball and, new,
