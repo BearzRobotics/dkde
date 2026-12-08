@@ -63,7 +63,7 @@ const Console = struct {
     fn destroy(context: *anyopaque) void {
         const self = from(context);
         const allocator = self.allocator;
-        self.running.end();
+        stop(context);
         self.dropFonts();
         self.font_arena.deinit();
         self.backdrop.drop(allocator);
@@ -74,7 +74,14 @@ const Console = struct {
 
     /// As on the console, what a command started goes with the session.
     fn stop(context: *anyopaque) void {
-        from(context).running.end();
+        const self = from(context);
+        self.running.end();
+        // One still dying is left to GLib to collect: the pane may be gone
+        // before it is.
+        for (&self.running.slots) |*r| if (r.pid > 0) {
+            _ = glib.childWatchAdd(r.pid, onEnded, null);
+            r.pid = -1;
+        };
     }
 
     fn dropFonts(self: *Console) void {
@@ -143,13 +150,7 @@ const Console = struct {
             },
             .color = c.color,
         } else null;
-        const at = self.layout;
-        if (self.renderer.backdrop == null) {
-            self.renderer.drawRow(&buf, at.origin_x, at.origin_y, state, y, shown);
-        } else {
-            // In layers, so the picture shows behind cells with no colour of their own.
-            for ([_]ui.render.Renderer.Pass{ .base, .backgrounds, .text }) |pass| self.renderer.drawRowPass(&buf, at.origin_x, at.origin_y, state, y, shown, pass);
-        }
+        self.renderer.drawRow(&buf, self.layout.origin_x, self.layout.origin_y, state, y, shown);
     }
 
     fn decorate(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, history: look.History) void {
@@ -162,7 +163,7 @@ const Console = struct {
         ui.view.drawClock(f, &buf);
         if (self.popup) |*popup| popup.draw(f, &buf, nowMs());
         // A window has no tty, and screenshots are the desktop's.
-        if (self.help) ui.boxes.drawHelp(f, &buf, .{ .tty = false, .blank = false, .screenshot = false, .record = false }, true);
+        if (self.help) ui.boxes.drawHelp(f, &buf, .{ .tty = false, .blank = false, .screenshot = false, .record = false, .right_click = false }, true);
     }
 
     fn key(context: *anyopaque, term: *vt.Terminal, state: *vt.RenderState, k: look.Key) look.Action {
@@ -371,6 +372,10 @@ const Console = struct {
     }
 };
 
+fn onEnded(pid: glib.Pid, _: c_int, _: ?*anyopaque) callconv(.c) void {
+    glib.spawnClosePid(pid);
+}
+
 fn nowMs() i64 {
     return @divTrunc(glib.getMonotonicTime(), 1000);
 }
@@ -510,10 +515,6 @@ fn tryOpen(allocator: std.mem.Allocator, scale: u32, zoom: f64) !look.Look {
     errdefer Console.destroy(self);
 
     self.settings = resolve(self.arena.allocator());
-    // A window is on no tty.
-    for ([_][]const u8{ "tty{vt}  ", "tty{vt}" }) |tty| {
-        self.settings.status_left = try std.mem.replaceOwned(u8, self.arena.allocator(), self.settings.status_left, tty, "");
-    }
     try self.loadFonts(self.settings, scale, zoom);
 
     return .{
