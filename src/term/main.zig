@@ -10,6 +10,8 @@ const common = @import("common");
 
 const TermWindow = @import("window.zig").TermWindow;
 const dropdown = @import("dropdown.zig");
+const look = @import("look.zig");
+const consolelook = @import("consolelook.zig");
 
 const App = struct {
     /// No window could be made: the program ends saying so.
@@ -48,6 +50,7 @@ const App = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
+    look.open = consolelook.open;
     cli.handle(init.args, .{
         .name = "dkde-term",
         .summary = "Terminal emulator",
@@ -116,6 +119,7 @@ test {
     _ = @import("status.zig");
     _ = @import("finder.zig");
     _ = @import("safety.zig");
+    _ = @import("consolelook.zig");
     _ = @import("session.zig");
     _ = @import("dropdown.zig");
     _ = @import("schemes.zig");

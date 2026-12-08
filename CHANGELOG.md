@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Terminal: a dkconsole mode, chosen per profile (first part).** Text is drawn with dkconsole's renderer, fonts and colours, read from dkconsole's own settings. Normal mode is unchanged and stays the default. Not yet: the status bar, clock and background picture.
 - **The PDF viewer reads ebooks (EPUB, MOBI, AZW3).** Contents sidebar, pages that fit the window, text size, links and pop-up footnotes, selection and copy, search, night mode, and each book opens where it was left. Pages are drawn in the same sandboxed helper as PDF pages. Not yet: right-to-left or fallback fonts (Hebrew shows as boxes), marking up, printing, DRM.
 - **PDF viewer: closing a window with several tabs no longer touches widgets that are already gone.**
 - **PDF viewer: double and triple click select the word and the line.** The selection was made and then wiped by the same click.

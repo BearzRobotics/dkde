@@ -17,4 +17,9 @@ pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     mod.addImport("ghostty-vt", dkterm.module("ghostty-vt"));
     mod.addImport("termcore", dkterm.module("termcore"));
     ctx.imports(mod, &.{ "cairo1", "pangocairo1", "graphene1" });
+    // dkconsole mode: its renderer, fonts and settings, over the same DKTermCore.
+    const console = ctx.b.dependency("dkconsole", .{ .target = ctx.target, .optimize = ctx.optimize }).module("dkconsole-ui");
+    console.addImport("ghostty-vt", dkterm.module("ghostty-vt"));
+    console.addImport("termcore", dkterm.module("termcore"));
+    mod.addImport("dkconsole-ui", console);
 }

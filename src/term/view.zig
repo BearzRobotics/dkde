@@ -22,6 +22,7 @@ const common = @import("common");
 const keymap = @import("termcore").keymap;
 const glue = @import("termcore").glue;
 const profile_mod = @import("profile.zig");
+const look_mod = @import("look.zig");
 const urls = @import("urls.zig");
 const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
@@ -329,6 +330,11 @@ pub const TerminalView = struct {
 
     cols: u16 = 80,
     rows: u16 = 24,
+    /// Set for a pane in dkconsole mode, with the screen scale it was made
+    /// for and the cursor as it is drawn into the surface now.
+    look: ?look_mod.Look = null,
+    look_scale: u32 = 1,
+    painted_cursor: ?look_mod.Cursor = null,
     cell_w: f64 = 8,
     cell_h: f64 = 16,
     ascent: f64 = 12,
@@ -448,15 +454,21 @@ pub const TerminalView = struct {
         };
 
         images.installPngDecoder();
+        self.openLook();
+        errdefer if (self.look) |l| l.deinit();
         self.term = try vt.Terminal.init(self.tiny_io.io(), allocator, .{
             // Room for the pictures programs show (the library's default is 10 MB).
             .kitty_image_storage_limit = 128 * 1000 * 1000,
             .cols = self.cols,
             .rows = self.rows,
-            .max_scrollback_lines = scrollback_lines,
+            .max_scrollback_lines = if (self.look) |l| l.scrollback_lines else scrollback_lines,
             // The scheme's 16 colours too, not only its background and text.
             .colors = try glue.terminalColors(allocator, self.colors),
-            .default_cursor_style = switch (profile.cursor) {
+            .default_cursor_style = if (self.look) |l| switch (l.cursor_shape) {
+                .block => .block,
+                .bar => .bar,
+                .underline => .underline,
+            } else switch (profile.cursor) {
                 .block => .block,
                 .bar => .bar,
                 .underline => .underline,
@@ -490,6 +502,7 @@ pub const TerminalView = struct {
         self.box.append(self.scrollbar.as(gtk.Widget));
         self.area.setDrawFunc(onDraw, self, null);
         _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
+        if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
         self.installControllers();
         _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
 
@@ -615,6 +628,7 @@ pub const TerminalView = struct {
         self.render.deinit(self.allocator);
         self.term.deinit(self.allocator);
         if (self.surface) |s| s.destroy();
+        if (self.look) |l| l.deinit();
         for (self.fonts) |f| f.free();
         self.layout.as(gobject.Object).unref();
         self.profile.deinit(self.allocator);
@@ -1055,7 +1069,38 @@ pub const TerminalView = struct {
         self.layout = self.area.as(gtk.Widget).createPangoLayout(null);
     }
 
+    /// For a profile in dkconsole mode: its renderer, at the screen's scale
+    /// and the pane's zoom, and its colours.
+    fn openLook(self: *TerminalView) void {
+        if (self.profile.mode != .dkconsole) return;
+        const open = look_mod.open orelse return;
+        const scale: u32 = @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
+        const opened = open(self.allocator, scale, self.zoom) orelse return;
+        if (self.look) |old| old.deinit();
+        self.look = opened;
+        self.look_scale = scale;
+        self.colors = opened.colors;
+    }
+
+    /// Fonts and cell size again, after the zoom or the screen's scale changed.
+    fn rebuildCells(self: *TerminalView) void {
+        if (self.look != null) self.openLook();
+        self.measureCells();
+        const w = self.area.as(gtk.Widget);
+        self.resizeTo(w.getWidth(), w.getHeight(), true);
+    }
+
+    fn onScaleFactor(_: *gtk.DrawingArea, _: *gobject.ParamSpec, self: *TerminalView) callconv(.c) void {
+        if (@as(u32, @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()))) != self.look_scale) self.rebuildCells();
+    }
+
     fn measureCells(self: *TerminalView) void {
+        if (self.look) |l| {
+            const scale: f64 = @floatFromInt(self.look_scale);
+            self.cell_w = @as(f64, @floatFromInt(l.cell_w)) / scale;
+            self.cell_h = @as(f64, @floatFromInt(l.cell_h)) / scale;
+            return;
+        }
         const context = self.layout.getContext();
         const metrics = context.getMetrics(self.fonts[0], null);
         defer metrics.unref();
@@ -1076,6 +1121,7 @@ pub const TerminalView = struct {
     }
 
     fn pad(self: *const TerminalView) f64 {
+        if (self.look) |l| return @as(f64, @floatFromInt(l.padding)) / @as(f64, @floatFromInt(self.look_scale));
         return @floatFromInt(self.profile.padding);
     }
 
@@ -1093,9 +1139,7 @@ pub const TerminalView = struct {
         for (self.fonts) |f| f.free();
         self.layout.as(gobject.Object).unref();
         self.setupFonts();
-        self.measureCells();
-        const w = self.area.as(gtk.Widget);
-        self.resizeTo(w.getWidth(), w.getHeight(), true);
+        self.rebuildCells();
     }
 
     fn resizeTo(self: *TerminalView, width: c_int, height: c_int, force: bool) void {
@@ -1116,7 +1160,12 @@ pub const TerminalView = struct {
         if (self.surface) |s| s.destroy();
         self.surface_w = width;
         self.surface_h = height;
-        self.surface = cairo.Surface.imageCreate(.argb32, width, height);
+        if (self.look != null) {
+            const scale: c_int = @intCast(self.look_scale);
+            self.surface = cairo.Surface.imageCreate(.rgb24, width * scale, height * scale);
+            self.surface.?.setDeviceScale(@floatFromInt(scale), @floatFromInt(scale));
+            self.painted_cursor = null;
+        } else self.surface = cairo.Surface.imageCreate(.argb32, width, height);
         self.needs_full_repaint = true;
         self.scheduleRefresh();
     }
@@ -1224,7 +1273,9 @@ pub const TerminalView = struct {
         const cells = row_data.items(.cells);
         const selection = row_data.items(.selection);
         const full = self.needs_full_repaint or self.render.dirty != .false;
-        if (full) {
+        if (self.look != null) {
+            self.refreshLook(surface, full, dirty);
+        } else if (full) {
             // The margins around the cell grid carry the background too.
             const bg = self.render.colors.background;
             cr.setOperator(.source);
@@ -1237,14 +1288,103 @@ pub const TerminalView = struct {
             cr.paint();
             cr.setOperator(.over);
         }
-        for (0..self.render.rows) |y| {
+        if (self.look == null) for (0..self.render.rows) |y| {
             if (!full and !dirty[y]) continue;
             self.paintRow(cr, y, cells[y], selection[y]);
-        }
+        };
         self.needs_full_repaint = false;
         self.render.clean();
         self.syncScrollbar();
         self.area.as(gtk.Widget).queueDraw();
+    }
+
+    /// The pixels of the pane's surface, for the look to draw into.
+    fn lookPixels(surface: *cairo.Surface, width: c_int, height: c_int) ?look_mod.Pixels {
+        const data = surface.imageGetData() orelse return null;
+        const pitch: u32 = @intCast(surface.imageGetStride());
+        return .{ .bytes = @alignCast(data[0 .. @as(usize, pitch) * @as(usize, @intCast(height))]), .pitch = pitch, .width = @intCast(width), .height = @intCast(height) };
+    }
+
+    fn deviceSize(self: *const TerminalView) struct { w: c_int, h: c_int } {
+        const scale: c_int = @intCast(self.look_scale);
+        return .{ .w = self.surface_w * scale, .h = self.surface_h * scale };
+    }
+
+    /// One row of a pane in dkconsole mode; the surface is flushed.
+    fn drawLookRow(self: *TerminalView, surface: *cairo.Surface, y: usize, cursor: ?look_mod.Cursor) void {
+        const l = self.look.?;
+        const size = self.deviceSize();
+        const out = lookPixels(surface, size.w, size.h) orelse return;
+        l.drawRow(l.context, out, l.padding, &self.render, y, cursor);
+    }
+
+    fn refreshLook(self: *TerminalView, surface: *cairo.Surface, full: bool, dirty: []const bool) void {
+        const size = self.deviceSize();
+        surface.flush();
+        if (full) {
+            const bg = self.render.colors.background;
+            const color = (@as(u32, bg.r) << 16) | (@as(u32, bg.g) << 8) | bg.b;
+            if (lookPixels(surface, size.w, size.h)) |out| @memset(std.mem.bytesAsSlice(u32, out.bytes), color);
+            self.painted_cursor = null;
+        }
+        for (0..self.render.rows) |y| {
+            if (!full and !dirty[y]) continue;
+            self.drawLookRow(surface, y, null);
+            if (self.painted_cursor) |c| if (c.y == y) {
+                self.painted_cursor = null;
+            };
+        }
+        surface.markDirty();
+        if (self.finder.matches.items.len > 0) self.tintMatches(surface, full, dirty);
+    }
+
+    /// Search matches, tinted over text the look has drawn.
+    fn tintMatches(self: *TerminalView, surface: *cairo.Surface, full: bool, dirty: []const bool) void {
+        const cr = cairo.Context.create(surface);
+        defer cr.destroy();
+        cr.setSourceRgba(@as(f64, @floatFromInt(search_bg.r)) / 255.0, @as(f64, @floatFromInt(search_bg.g)) / 255.0, @as(f64, @floatFromInt(search_bg.b)) / 255.0, 0.4);
+        const selection = self.render.row_data.slice().items(.selection);
+        for (0..self.render.rows) |y| {
+            if (!full and !dirty[y]) continue;
+            for (0..self.cols) |x| {
+                if (isSelected(selection[y], x) or !self.finder.covers(self.view_top + @as(u32, @intCast(y)), @intCast(x))) continue;
+                cr.rectangle(self.pad() + @as(f64, @floatFromInt(x)) * self.cell_w, self.pad() + @as(f64, @floatFromInt(y)) * self.cell_h, self.cell_w, self.cell_h);
+            }
+        }
+        cr.fill();
+    }
+
+    /// The look draws the cursor as part of its row, so the rows it left and
+    /// came to are drawn again when it moves or blinks.
+    fn syncLookCursor(self: *TerminalView, surface: *cairo.Surface) void {
+        const l = self.look.?;
+        const state = self.render.cursor;
+        var wanted: ?look_mod.Cursor = null;
+        if (state.visible and !(state.blinking and !self.cursor_visible and self.focused)) {
+            if (state.viewport) |pos| wanted = .{
+                .x = pos.x,
+                .y = pos.y,
+                .shape = if (!self.focused) .hollow else switch (state.visual_style) {
+                    .block => .block,
+                    .block_hollow => .hollow,
+                    .bar => .bar,
+                    .underline => .underline,
+                },
+                .color = self.render.colors.cursor orelse l.cursor_color orelse self.render.colors.foreground,
+            };
+        }
+        if (std.meta.eql(wanted, self.painted_cursor)) return;
+        surface.flush();
+        const rows = self.render.rows;
+        if (self.painted_cursor) |old| if (old.y < rows) self.drawLookRow(surface, old.y, null);
+        if (wanted) |c| if (c.y < rows) self.drawLookRow(surface, c.y, c);
+        surface.markDirty();
+        self.painted_cursor = wanted;
+        // Rows drawn again lose their tint.
+        if (self.finder.matches.items.len > 0) {
+            self.needs_full_repaint = true;
+            self.scheduleRefresh();
+        }
     }
 
     /// Mirrors the scrollback position into the scroll bar.
@@ -1518,11 +1658,12 @@ pub const TerminalView = struct {
     fn onDraw(_: *gtk.DrawingArea, cr: *cairo.Context, _: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
         const self: *TerminalView = @ptrCast(@alignCast(data.?));
         if (self.surface) |surface| {
+            if (self.look != null and self.render.rows > 0) self.syncLookCursor(surface);
             cr.setSourceSurface(surface, 0, 0);
             cr.paint();
         }
         if (!self.image_cache.empty()) self.image_cache.draw(self.allocator, cr, &self.term, self.pad(), self.pad(), self.cell_w, self.cell_h);
-        self.drawCursor(cr);
+        if (self.look == null) self.drawCursor(cr);
         self.updateImCursor();
         self.drawPreedit(cr);
         self.drawOverlays(cr);
@@ -1996,7 +2137,7 @@ pub const TerminalView = struct {
         const size: MouseSize = .{
             .screen = .{ .width = @as(u32, @intCast(@max(1, self.surface_w))), .height = @as(u32, @intCast(@max(1, self.surface_h))) },
             .cell = .{ .width = @as(u32, @intFromFloat(self.cell_w)), .height = @as(u32, @intFromFloat(self.cell_h)) },
-            .padding = .{ .top = @as(u32, self.profile.padding), .bottom = @as(u32, self.profile.padding), .right = @as(u32, self.profile.padding), .left = @as(u32, self.profile.padding) },
+            .padding = .{ .top = @as(u32, @intFromFloat(self.pad())), .bottom = @as(u32, @intFromFloat(self.pad())), .right = @as(u32, @intFromFloat(self.pad())), .left = @as(u32, @intFromFloat(self.pad())) },
         };
         var opts = vt.input.MouseEncodeOptions.fromTerminal(&self.term, size);
         opts.any_button_pressed = self.selecting;

@@ -2237,6 +2237,7 @@ pub const SettingsWindow = struct {
             inner.append(preview.widget());
             addRow(inner, common.tr("Font"), self.fontButton(&self.term, group, "font", "Monospace 11").as(gtk.Widget));
             addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, "campbell").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Mode"), "dkconsole draws text as the console does, from dkconsole's settings; new tabs use it", self.choice(&self.term, group, "mode", &.{ "normal", "dkconsole" }, "normal").as(gtk.Widget));
             addRow(inner, common.tr("Cursor"), self.choice(&self.term, group, "cursor-style", &.{ "block", "bar", "underline" }, "block").as(gtk.Widget));
             addRow(inner, common.tr("Background opacity (%)"), self.spin(&self.term, group, "opacity", 20, 100, 100).as(gtk.Widget));
             addRow(inner, common.tr("Padding (pixels)"), self.spin(&self.term, group, "padding", 0, 40, 4).as(gtk.Widget));

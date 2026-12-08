@@ -36,6 +36,9 @@ height = 560
 #command = ""
 ## Starting folder; empty is your home.
 #directory = ""
+## normal, or dkconsole: text drawn as the console draws it, with the font,
+## colours and so on from dkconsole's settings (see dkde-term(1))
+#mode = "normal"
 #font = "Monospace 11"
 ## campbell, one-half-dark, one-half-light, solarized-dark, solarized-light,
 ## tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord,
