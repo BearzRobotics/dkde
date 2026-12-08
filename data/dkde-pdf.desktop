@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=PDF Viewer
-Comment=Read PDF documents
+Comment=Read PDF documents and ebooks
 Exec=dkde-pdf %f
 Icon=application-pdf
 Terminal=false
 Categories=Office;Viewer;
-MimeType=application/pdf;
+MimeType=application/pdf;application/epub+zip;application/x-mobipocket-ebook;application/vnd.amazon.mobi8-ebook;application/x-mobi8-ebook;application/vnd.amazon.ebook;

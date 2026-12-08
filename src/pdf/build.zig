@@ -11,6 +11,8 @@ pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.imports(mod, &.{ "cairo1", "glib2" });
     mod.linkSystemLibrary("fontconfig", .{}); // finds a font to embed (fonts.zig)
     mod.addImport("pdfrender", ctx.pdfrender);
+    mod.addImport("ebook", ctx.ebook); // reads EPUB and MOBI
+    mod.addImport("ebookrender", ctx.ebookrender);
     mod.addImport("imgcodec", ctx.imgcodec); // pictures to stamp on pages
     mod.addImport("pdf", ctx.pdf);
     mod.addImport("pdf_openssl", ctx.pdf_openssl); // checks signatures

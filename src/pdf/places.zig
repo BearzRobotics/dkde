@@ -7,6 +7,8 @@
 //!     page<TAB>fit<TAB>zoom<TAB>path
 //!
 //! A path cannot hold a newline here; such a file is simply not remembered.
+//! For an ebook the page number holds the chapter (upper half) and the position
+//! in its text (lower half), and the zoom is the text size.
 
 const std = @import("std");
 

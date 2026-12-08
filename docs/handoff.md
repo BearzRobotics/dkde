@@ -103,11 +103,11 @@ Software items. (5) dinit service work waits for the owner's own distro.
 - **The Windows PDF viewer now selects, finds, marks and saves** (still Wine only), opens
   protected files, has a sidebar, follows links and draws JPEG 2000 scans. Next there: real
   Windows, then a sandbox before any release.
-- **Ebooks (not in dkde yet).** pdfrender-zig's `ebookrender` module lays out and draws pages
-  from ebook-zig (0.1.0-rc.2; its session is `/stuff/git/ebook-zig`). To do here: open EPUB and
-  MOBI in dkde-pdf, drawn in the sandboxed helper. It needs pdfrender's `imgcodec`, or the
-  Windows fix there copied to `src/imgcodec`.
-- **The page renderer left this repo** for `BearzRobotics/pdfrender-zig` (0.3.0-rc.1; checkout at
+- **Ebooks open in dkde-pdf** (`src/pdf/book.zig`, `bookview.zig`; drawing in `isolate.zig`),
+  over ebook-zig 0.1.0-rc.5 and pdfrender-zig's `ebookrender`. Next there: Hebrew and other
+  right-to-left text (needs a fallback font and reordering in pdfrender-zig), then a final
+  pdfrender 0.3.0.
+- **The page renderer left this repo** for `BearzRobotics/pdfrender-zig` (0.3.0-rc.2; checkout at
   `/stuff/git/pdfrender-zig`), which util-terminal uses too. Fix drawing faults there, release,
   then `zig fetch --save=pdfrender <url>` here (try it first with `zig build --fork=...`).
   It pins pdf-zig 0.11.0, the released one, as the owner asked; dkde passes it its own pdf-zig

@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **The PDF viewer reads ebooks (EPUB, MOBI, AZW3).** Contents sidebar, pages that fit the window, text size, links and pop-up footnotes, selection and copy, search, night mode, and each book opens where it was left. Pages are drawn in the same sandboxed helper as PDF pages. Not yet: right-to-left or fallback fonts (Hebrew shows as boxes), marking up, printing, DRM.
+- **PDF viewer: closing a window with several tabs no longer touches widgets that are already gone.**
 - **PDF viewer: double and triple click select the word and the line.** The selection was made and then wiped by the same click.
 - **The PDF page renderer is now its own package, [pdfrender-zig](https://github.com/BearzRobotics/pdfrender-zig)**, so other programs can use it. The viewer draws as before; its sandboxed page helper moved to `src/pdf/isolate.zig`.
 - **Panel: a bigger Rosquin glyph in the clock.** With `@g` at the start or end of the clock format, the glyph stands beside both lines, nearly as tall as the bar. In the middle of other text it stays small and now sits level with it.

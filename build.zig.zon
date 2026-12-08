@@ -46,8 +46,13 @@
         },
         // pdfrender-zig: draws the PDF pages (cairo here, z2d on Windows).
         .pdfrender = .{
-            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.1/pdfrender-0.3.0-rc.1.tar.gz",
-            .hash = "pdfrender-0.3.0-rc.1-TqPhU9mOGACVZ2S5swI-DE25qqfc9La6vo723nu27m1j",
+            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.2/pdfrender-0.3.0-rc.2.tar.gz",
+            .hash = "pdfrender-0.3.0-rc.2-TqPhUyzGGAA2me4djM-C44s2sQVpm_mQszPLfJxHsm4T",
+        },
+        // ebook-zig: reads EPUB and MOBI. The release pdfrender-zig is written against.
+        .ebook = .{
+            .url = "https://github.com/BearzRobotics/ebook-zig/releases/download/v0.1.0-rc.5/ebook-0.1.0-rc.5.tar.gz",
+            .hash = "ebook-0.1.0-rc.5-aK2GCf8vGwCdK-Hfy6yVUev_GaNg_RMIsjvTW0Y0pA2Q",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "README.md", "CHANGELOG.md" },

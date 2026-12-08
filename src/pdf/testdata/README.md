@@ -1,3 +1,5 @@
+`book.epub` is a two-chapter EPUB made for the ebook tests (a footnote, links, a picture).
+
 Signed test files, made with pdf-zig 0.9.0's `pdfsign` and a throwaway key and
 certificate (made for this, thrown away at once; the private key is not kept).
 `signed.pdf` is invisibly signed; `tampered.pdf` has one byte changed inside

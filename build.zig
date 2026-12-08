@@ -90,6 +90,9 @@ pub const Ctx = struct {
     /// The PDF page renderer and pdf-zig.
     pdfrender: *std.Build.Module,
     pdf: *std.Build.Module,
+    /// ebook-zig, and pdfrender-zig's layout and drawing of what it reads.
+    ebook: *std.Build.Module,
+    ebookrender: *std.Build.Module,
     /// pdf-zig's OpenSSL backend: checking and making signatures.
     pdf_openssl: *std.Build.Module,
     /// polkit's line protocol, shared by the agent and its dialog.
@@ -254,6 +257,13 @@ pub fn build(b: *std.Build) void {
     const render_dep = b.dependency("pdfrender", .{ .target = target, .optimize = optimize });
     const pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
     pdfrender.linkSystemLibrary("cairo", .{});
+    // ebook-zig, the same release pdfrender-zig is written against.
+    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize }).module("ebook");
+    const ebookrender = b.createModule(.{ .root_source_file = render_dep.path("src/ebook.zig"), .target = target, .optimize = optimize });
+    ebookrender.addImport("ebook", ebook_mod);
+    ebookrender.addImport("canvas", gobject.module("cairo1"));
+    ebookrender.addImport("imgcodec", imgcodec);
+    ebookrender.addImport("stb", render_dep.module("stb"));
 
     const polkit_proto = b.createModule(.{ .root_source_file = b.path("src/polkit/proto.zig"), .target = target, .optimize = optimize });
 
@@ -274,6 +284,8 @@ pub fn build(b: *std.Build) void {
         .imgcodec = imgcodec,
         .pdfrender = pdfrender,
         .pdf = pdf_mod,
+        .ebook = ebook_mod,
+        .ebookrender = ebookrender,
         .pdf_openssl = pdf_openssl,
         .polkit_proto = polkit_proto,
     };

@@ -31,6 +31,8 @@ const ocr = @import("ocr.zig");
 const places = @import("places.zig");
 const render = @import("pdfrender");
 const isolate = @import("isolate.zig");
+const book_mod = @import("book.zig");
+const BookView = @import("bookview.zig").BookView;
 const fonts = @import("fonts.zig");
 const organise = @import("organise.zig");
 const pageops = @import("pageops.zig");
@@ -159,6 +161,8 @@ const DocView = struct {
     diag: render.Diag,
 
     session: ?*Session = null,
+    /// The reader, when the tab holds an ebook; there is no `session` then.
+    book: ?*BookView = null,
     path: ?[:0]u8 = null,
     pages: usize = 0,
     page_points: []layout_mod.Size = &.{},
@@ -330,7 +334,7 @@ const DocView = struct {
         self.start_list.as(gtk.Widget).addCssClass("boxed-list");
         self.start_list.as(gtk.Widget).addCssClass("dkde-pdf-recent");
         _ = gtk.ListBox.signals.row_activated.connect(self.start_list, *DocView, &onRecentRow, self, .{});
-        const hint = gtk.Label.new(common.tr("Open a PDF with File \u{203a} Open (Ctrl+O), or drop one on this window."));
+        const hint = gtk.Label.new(common.tr("Open a PDF or an ebook with File \u{203a} Open (Ctrl+O), or drop one on this window."));
         hint.setWrap(1);
         hint.setXalign(0);
         hint.as(gtk.Widget).addCssClass("dim-label");
@@ -358,13 +362,23 @@ const DocView = struct {
         return self.stack.as(gtk.Widget);
     }
 
+    /// A tab with neither a PDF nor a book.
+    fn isEmpty(self: *const DocView) bool {
+        return self.session == null and self.book == null;
+    }
+
+    /// The panel F9 shows and hides.
+    fn sidePanel(self: *DocView) *gtk.Widget {
+        return if (self.book) |b| b.sidebar else self.sidebar.as(gtk.Widget);
+    }
+
     /// Lists the window's recent documents on the start page.
     fn fillStart(self: *DocView) void {
         self.start_list.removeAll();
         const recent = self.host.recent.items;
         self.start_list.as(gtk.Widget).setVisible(@intFromBool(recent.len > 0));
         for (recent) |path| {
-            const icon = gtk.Image.newFromIconName("application-pdf");
+            const icon = gtk.Image.newFromIconName(if (std.ascii.endsWithIgnoreCase(path, ".pdf")) "application-pdf" else "x-office-document");
             icon.setPixelSize(32);
             // The base name ends where the path does, at its 0.
             const base = std.fs.path.basename(path);
@@ -429,6 +443,10 @@ const DocView = struct {
 
     /// Remembers where this document is being left, for next time.
     fn rememberPlace(self: *DocView) void {
+        if (self.book) |b| {
+            if (self.path) |path| savePlace(self.allocator, path, b.place());
+            return;
+        }
         if (self.session == null) return;
         const path = self.path orelse return;
         const page = self.pending_page orelse self.currentPage();
@@ -480,6 +498,10 @@ const DocView = struct {
 
     /// Puts this tab's page count, zoom and title in the shared toolbar.
     fn syncToolbar(self: *DocView) void {
+        if (self.book) |b| {
+            b.sync();
+            return self.updateTitle();
+        }
         self.host.syncing = true;
         self.page_spin.setRange(1, @floatFromInt(@max(1, self.pages)));
         self.page_spin.setValue(@floatFromInt(self.currentPage() + 1));
@@ -513,6 +535,10 @@ const DocView = struct {
         self.layout = null;
         if (self.session) |s| s.close();
         self.session = null;
+        if (self.book) |b| {
+            self.book = null;
+            b.deinit();
+        }
         self.allocator.free(self.page_points);
         self.page_points = &.{};
         self.pages = 0;
@@ -521,6 +547,14 @@ const DocView = struct {
         self.fields = &.{};
         self.fields_generation = std.math.maxInt(u32);
         self.rows.clearRetainingCapacity();
+    }
+
+    /// Takes the reader out of the tab before another document goes in it. Not
+    /// part of `closeDocument`, which also runs when the widgets are gone.
+    fn removeBookPage(self: *DocView) void {
+        const b = self.book orelse return;
+        self.stack.setVisibleChildName("start");
+        self.stack.remove(b.widget());
     }
 
     fn dropCache(self: *DocView) void {
@@ -556,6 +590,7 @@ const DocView = struct {
     }
 
     pub fn openPath(self: *DocView, path: [:0]const u8, password: ?[:0]const u8) OpenResult {
+        if (isBook(path)) return self.openBook(path);
         const session = Session.open(self.allocator, path, if (password) |p| p else "") catch |e| {
             const title = common.tr("Cannot open the file");
             switch (e) {
@@ -571,6 +606,7 @@ const DocView = struct {
             return .failed;
         };
         self.rememberPlace();
+        self.removeBookPage();
         self.closeDocument();
         self.session = session;
         const count = session.pageCount();
@@ -603,6 +639,81 @@ const DocView = struct {
         // Dev aid: run a search at once, for screenshots.
         if (glib.getenv("DKDE_DEBUG_SEARCH")) |t| self.runSearch(std.mem.span(t));
         return .opened;
+    }
+
+    /// Whether the file starts as an EPUB or a Mobipocket book does.
+    fn isBook(path: []const u8) bool {
+        var head: [68]u8 = undefined;
+        const io = common.fsio.io();
+        const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
+        defer file.close(io);
+        const n = file.readPositionalAll(io, &head, 0) catch return false;
+        return book_mod.looksLike(head[0..n]);
+    }
+
+    fn openBook(self: *DocView, path: [:0]const u8) OpenResult {
+        const parent = self.window.as(gtk.Window);
+        const title = common.tr("Cannot open the file");
+        const bytes = (common.fsio.readFile(self.allocator, path, book_mod.max_file) catch null) orelse {
+            common.dialogs.showError(parent, title, common.tr("The file cannot be read, or it is too large."));
+            return .failed;
+        };
+        defer self.allocator.free(bytes);
+        const book = book_mod.Book.open(self.allocator, bytes) catch |e| {
+            common.dialogs.showError(parent, title, switch (e) {
+                error.Unsupported, error.UnsupportedVersion => common.tr("This book is protected (DRM), or is a kind of ebook that is not supported."),
+                error.LimitExceeded => common.tr("This book is too large to open."),
+                error.OutOfMemory => common.tr("Out of memory."),
+                else => common.tr("This is not an ebook, or it is damaged."),
+            });
+            return .failed;
+        };
+        const owned = self.allocator.dupeSentinel(u8, path, 0) catch {
+            book.close();
+            return .failed;
+        };
+        const view = BookView.create(self.allocator, .{
+            .context = self,
+            .openUri = bookOpensUri,
+            .isActive = bookIsActive,
+            .page_spin = self.page_spin,
+            .page_total = self.page_total,
+            .zoom_label = self.zoom_label,
+            .status = self.status,
+            .clipboard_of = self.window.as(gtk.Widget),
+            .syncing = &self.host.syncing,
+            .night = &self.host.night,
+        }, book) catch {
+            self.allocator.free(owned);
+            book.close();
+            return .failed;
+        };
+        self.rememberPlace();
+        self.removeBookPage();
+        self.closeDocument();
+        if (self.path) |old| self.allocator.free(old);
+        self.path = owned;
+        self.disk = common.fsio.stamp(owned);
+        self.book = view;
+        _ = self.stack.addNamed(view.widget(), "book");
+        self.stack.setVisibleChildName("book");
+        if (loadPlace(self.allocator, owned)) |place| view.restore(place);
+        self.host.noteRecent(owned);
+        if (self.isActive()) self.syncToolbar() else self.updateTitle();
+        view.focus();
+        // Dev aid: run a search at once, for screenshots.
+        if (glib.getenv("DKDE_DEBUG_SEARCH")) |t| view.find(std.mem.span(t));
+        return .opened;
+    }
+
+    fn bookOpensUri(context: *anyopaque, uri: []const u8) void {
+        const self: *DocView = @ptrCast(@alignCast(context));
+        self.askToOpen(uri);
+    }
+
+    fn bookIsActive(context: *anyopaque) bool {
+        const self: *DocView = @ptrCast(@alignCast(context));
+        return self.isActive();
     }
 
     fn updateTitle(self: *DocView) void {
@@ -786,6 +897,7 @@ const DocView = struct {
     }
 
     fn setZoom(self: *DocView, zoom: f64) void {
+        if (self.book) |b| return b.setZoom(zoom);
         // Keep the page that is at the top of the view there.
         const page = self.currentPage();
         self.fit = .custom;
@@ -827,6 +939,7 @@ const DocView = struct {
     }
 
     fn gotoPageNumber(self: *DocView, number: c_int) void {
+        if (self.book) |b| return b.gotoPageNumber(number);
         if (self.host.syncing) return;
         const page: usize = @intCast(@max(1, number));
         self.scrollToPage(page - 1);
@@ -1256,6 +1369,7 @@ const DocView = struct {
     // ---- search ------------------------------------------------------------------------------------
 
     fn searchFor(self: *DocView, text: []const u8) void {
+        if (self.book) |b| return b.find(text);
         if (self.needle) |n| if (std.mem.eql(u8, n, text)) return self.step(true);
         self.runSearch(text);
     }
@@ -1289,6 +1403,7 @@ const DocView = struct {
     }
 
     fn step(self: *DocView, forward: bool) void {
+        if (self.book) |b| return b.step(forward);
         const count = self.matches.items.len;
         if (count == 0) return;
         self.match_index = if (forward) (self.match_index + 1) % count else (self.match_index + count - 1) % count;
@@ -1779,6 +1894,7 @@ const DocView = struct {
     }
 
     fn markSelection(self: *DocView, kind: pdf.annot.Kind) void {
+        if (self.book != null) return self.status.setText(common.tr("Ebooks cannot be marked up yet."));
         const s = self.session orelse return;
         const page = self.sel_page orelse return self.status.setText(common.tr("Select some text first."));
         if (self.sel_start == self.sel_end) return self.status.setText(common.tr("Select some text first."));
@@ -2805,6 +2921,8 @@ const DocView = struct {
             return dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
         }
         if (eql(u8, action, "reload")) return self.askReload();
+        if (eql(u8, action, "find")) return self.focusSearch();
+        if (self.book) |b| return b.perform(action);
         if (eql(u8, action, "ocr")) return self.startOcr();
         if (eql(u8, action, "undo")) {
             const s = self.session orelse return;
@@ -2822,7 +2940,6 @@ const DocView = struct {
             self.sel_end = @intCast(lay.text.len);
             return self.area.as(gtk.Widget).queueDraw();
         }
-        if (eql(u8, action, "find")) return self.focusSearch();
         if (eql(u8, action, "find-next")) return self.step(true);
         if (eql(u8, action, "find-prev")) return self.step(false);
         if (eql(u8, action, "highlight")) return self.markSelection(.highlight);
@@ -2877,6 +2994,16 @@ const DocView = struct {
     }
 };
 
+/// What the recent documents are picked by.
+const recent_types = [_][]const u8{
+    "application/pdf",
+    "application/epub+zip",
+    "application/x-mobipocket-ebook",
+    "application/vnd.amazon.mobi8-ebook",
+    "application/x-mobi8-ebook",
+    "application/vnd.amazon.ebook",
+};
+
 /// One window: the menu, the toolbar and a notebook with one tab per open PDF.
 const Window = struct {
     allocator: std.mem.Allocator,
@@ -2897,6 +3024,9 @@ const Window = struct {
     /// the desktop's shared recent-files list.
     recent: std.ArrayList([:0]u8) = .empty,
     recent_handler: c_ulong = 0,
+    switch_handler: c_ulong = 0,
+    /// The window is closing: its widgets are going, one after another.
+    closing: bool = false,
     /// Set while a tab writes its page into the shared page box, so that
     /// does not scroll: not again, and not the tab being left (the box changes
     /// while the notebook still reports that one as showing).
@@ -3049,8 +3179,10 @@ const Window = struct {
         toolbar.append(self.search.as(gtk.Widget));
 
         self.notebook.setScrollable(1);
+        // Kept until `onDestroy`, to take its handler off.
+        _ = self.notebook.as(gobject.Object).ref();
         self.notebook.as(gtk.Widget).setVexpand(1);
-        _ = gtk.Notebook.signals.switch_page.connect(self.notebook, *Window, &onSwitchPage, self, .{});
+        self.switch_handler = gtk.Notebook.signals.switch_page.connect(self.notebook, *Window, &onSwitchPage, self, .{ .after = true });
 
         self.status.setXalign(0);
         self.status.as(gtk.Widget).setMarginStart(8);
@@ -3121,7 +3253,9 @@ const Window = struct {
             const info: *gtk.RecentInfo = @ptrCast(@alignCast(n.f_data orelse continue));
             defer info.unref();
             const mime = std.mem.span(info.getMimeType());
-            if (!std.mem.eql(u8, mime, "application/pdf")) continue;
+            for (recent_types) |t| {
+                if (std.mem.eql(u8, mime, t)) break;
+            } else continue;
             const file = gio.File.newForUri(info.getUri());
             defer file.as(gobject.Object).unref();
             const path = file.getPath() orelse continue;
@@ -3155,7 +3289,7 @@ const Window = struct {
                 menu.appendItem(it);
             }
         }
-        for (self.tabs.items) |t| if (t.session == null) t.fillStart();
+        for (self.tabs.items) |t| if (t.isEmpty()) t.fillStart();
     }
 
     fn mnemonicSafe(buf: []u8, name: []const u8) [:0]const u8 {
@@ -3224,6 +3358,9 @@ const Window = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Window) callconv(.c) void {
+        // The notebook can outlive this: taking its pages away "switches" tabs.
+        gobject.signalHandlerDisconnect(self.notebook.as(gobject.Object), self.switch_handler);
+        self.notebook.as(gobject.Object).unref();
         // The recent-files list outlives the window.
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         for (self.recent.items) |p| self.allocator.free(p);
@@ -3315,7 +3452,7 @@ const Window = struct {
         doc.rememberPlace();
         // The last tab is emptied, not removed: the window always shows something.
         if (self.tabs.items.len == 1) {
-            if (doc.session == null) return;
+            if (doc.isEmpty()) return;
             self.dropTab(i);
             doc.deinit();
             _ = self.newTab() catch return;
@@ -3366,14 +3503,14 @@ const Window = struct {
     fn openFile(self: *Window, path: [:0]const u8) void {
         for (self.tabs.items, 0..) |t, i| {
             const p = t.path orelse continue;
-            if (t.session == null or !std.mem.eql(u8, p, path)) continue;
+            if (t.isEmpty() or !std.mem.eql(u8, p, path)) continue;
             // An empty tab that was opened just to pick the file goes away.
-            if (self.active()) |a| if (a != t and a.session == null) self.removeTab(a);
+            if (self.active()) |a| if (a != t and a.isEmpty()) self.removeTab(a);
             self.notebook.setCurrentPage(@intCast(self.indexOf(t) orelse i));
             return;
         }
         var doc = self.active() orelse return;
-        if (doc.session != null) doc = self.newTab() catch return;
+        if (!doc.isEmpty()) doc = self.newTab() catch return;
         const result = doc.openPath(path, null);
         if (result == .failed and self.tabs.items.len > 1) self.removeTab(doc);
     }
@@ -3396,11 +3533,11 @@ const Window = struct {
     }
 
     fn onSwitchPage(_: *gtk.Notebook, _: *gtk.Widget, number: c_uint, self: *Window) callconv(.c) void {
-        // The signal comes before the page changes: use the number it gives.
-        if (number >= self.tabs.items.len) return;
+        // Connected "after", so that `isActive` is true of the new tab and its title is set.
+        if (self.closing or number >= self.tabs.items.len) return;
         const doc = self.tabs.items[number];
         doc.syncToolbar();
-        if (doc.session == null) {
+        if (doc.isEmpty()) {
             self.window.as(gtk.Window).setTitle(common.tr("PDF Viewer"));
             self.status.setText("");
         }
@@ -3425,11 +3562,11 @@ const Window = struct {
     }
 
     fn onZoomIn(_: *gtk.Button, self: *Window) callconv(.c) void {
-        if (self.active()) |d| d.setZoom(layout_mod.stepZoom(d.zoom, true));
+        if (self.active()) |d| d.perform("zoom-in");
     }
 
     fn onZoomOut(_: *gtk.Button, self: *Window) callconv(.c) void {
-        if (self.active()) |d| d.setZoom(layout_mod.stepZoom(d.zoom, false));
+        if (self.active()) |d| d.perform("zoom-out");
     }
 
     fn onSearchActivate(entry: *gtk.SearchEntry, self: *Window) callconv(.c) void {
@@ -3453,6 +3590,7 @@ const Window = struct {
         if (!dirty) {
             // While the views are still laid out.
             for (self.tabs.items) |t| t.rememberPlace();
+            self.closing = true;
             return 0;
         }
         common.dialogs.chooseWithDefault(self.window.as(gtk.Window), common.tr("Save the changes to your PDFs?"), common.tr("Your annotations, bookmarks and form entries are not saved yet."), &.{ "Save all", "Discard", "Cancel" }, 2, 0, Window, onWindowCloseChoice, self);
@@ -3511,6 +3649,7 @@ const Window = struct {
             for (self.tabs.items) |d| {
                 d.area.as(gtk.Widget).queueDraw();
                 d.thumbs.as(gtk.Widget).queueDraw();
+                if (d.book) |b| b.area.as(gtk.Widget).queueDraw();
             }
             return;
         }
@@ -3525,7 +3664,7 @@ const Window = struct {
         if (screen == self.screen) return;
         const d = self.active();
         // Leave the current mode first.
-        if (self.screen == .presentation) if (d) |doc| {
+        if (self.screen == .presentation) if (d) |doc| if (doc.book == null) {
             doc.scroller.as(gtk.Widget).removeCssClass("dkde-pdf-presentation");
             doc.fit = self.saved_fit;
             doc.zoom = self.saved_zoom;
@@ -3540,12 +3679,12 @@ const Window = struct {
         self.status.as(gtk.Widget).setVisible(@intFromBool(chrome));
         self.notebook.setShowTabs(@intFromBool(chrome));
         if (d) |doc| {
-            const side = doc.sidebar.as(gtk.Widget);
+            const side = doc.sidePanel();
             if (self.screen == .normal) self.sidebar_was_visible = side.getVisible() != 0;
             side.setVisible(@intFromBool(chrome and self.sidebar_was_visible));
         }
         if (screen == .normal) self.window.as(gtk.Window).unfullscreen() else self.window.as(gtk.Window).fullscreen();
-        if (screen == .presentation) if (d) |doc| {
+        if (screen == .presentation) if (d) |doc| if (doc.book == null) {
             self.saved_fit = doc.fit;
             self.saved_zoom = doc.zoom;
             doc.scroller.as(gtk.Widget).addCssClass("dkde-pdf-presentation");
@@ -3584,6 +3723,7 @@ const Window = struct {
         }
         if (self.screen != .presentation) return 0;
         const d = self.active() orelse return 0;
+        if (d.book != null) return 0;
         const page = d.currentPage();
         switch (keyval) {
             gdk.KEY_space, gdk.KEY_Page_Down, gdk.KEY_Right, gdk.KEY_Down, gdk.KEY_Return, gdk.KEY_KP_Enter => d.scrollToPage(@min(d.pages -| 1, page + 1)),
@@ -3753,7 +3893,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (std.mem.eql(u8, arg, "--render-helper")) std.process.exit(isolate.runHelper());
         if (std.mem.eql(u8, arg, "--check-sandbox")) std.process.exit(isolate.checkSandbox());
     }
-    cli.handle(init.args, .{ .name = "dkde-pdf", .summary = "PDF viewer and annotator", .usage = "[FILE...]" });
+    cli.handle(init.args, .{ .name = "dkde-pdf", .summary = "PDF and ebook viewer", .usage = "[FILE...]" });
     try common.runapp.run("org.dkde.pdf", Window, init);
 }
 
@@ -3768,4 +3908,5 @@ test {
     _ = @import("signatures.zig");
     _ = @import("fonts.zig");
     _ = @import("isolate.zig");
+    _ = @import("book.zig");
 }

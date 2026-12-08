@@ -1,5 +1,5 @@
 # NAME
-dkde-pdf - PDF viewer and annotator
+dkde-pdf - PDF viewer and annotator, and ebook reader
 
 # SYNOPSIS
 dkde-pdf [-h | --help] [-V | --version]
@@ -25,6 +25,13 @@ Stamps: **Annotate > Stamp or Watermark** draws a line of text diagonally across
 
 Limits: selection works on one page at a time. Filled form fields and text boxes use Helvetica for Western European text. For other characters an installed TrueType font that has all of them is found through fontconfig, and the part of it that is used is embedded in the file. One font must cover the whole of a field or box; **.otf** fonts with CFF outlines, **.ttc** collections and fonts that do not allow it are not used, and when no font fits, the change is refused. Hebrew, Arabic and Indic scripts are stored correctly but may be drawn wrongly (no shaping or right-to-left layout). The field keeps its own font setting, so another program that edits the value later may not have these characters. In a list box with entries no font covers, those entries show as ?. Signature fields are not filled, and XFA forms are not supported. Encrypted files and files whose structure had to be repaired when opened can be read but not edited in place.
 
+# EBOOKS
+EPUB, MOBI and AZW3 books open in a tab too. The table of contents is at the side (**F9**). A page fills the window: the arrow keys, **Page Up**, **Page Down**, **Space** and the wheel turn pages, and **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** change the text size. The page box counts the pages of the current chapter; the status line names the chapter. A click on a link follows it (**Backspace** goes back) and a footnote pops up where it is called for. Text can be selected and copied, and searched through the whole book (ASCII letters match in either case). Each book opens where it was left, and **View > Night Mode** applies.
+
+Limits: books cannot be marked up or printed. The reader's serif, sans or fixed-width font is used, not the book's own. There is no right-to-left layout and no fallback font, so Hebrew, Arabic and some other scripts show as boxes or in the wrong order. Tables are only spaced apart, SVG pictures show their description, and books protected by DRM do not open.
+
+Pages of a book, like those of a PDF, are drawn in a helper process that has no access to your files or the network.
+
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
@@ -34,7 +41,7 @@ Operands are file names or URIs and are never interpreted as shell text.
 
 # OPERANDS
 # FILE
-: The PDF to open. Without it the program starts with an empty tab.
+: The PDF or ebook to open. Without it the program starts with an empty tab.
 
 # OPTIONS
 -h, --help

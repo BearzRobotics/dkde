@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Drawing pages in a process of its own. A PDF is hostile input: its fonts,
-//! pictures and drawing go through hand-written parsers and C decoders (stb,
-//! OpenJPEG, jbig2dec). Here they run in a helper, the same program started with
+//! Drawing pages in a process of its own. A PDF or an ebook is hostile input:
+//! its fonts, pictures and drawing go through hand-written parsers and C
+//! decoders (stb, OpenJPEG, jbig2dec). Here they run in a helper, the same program started with
 //! `--render-helper`, which is given the file's bytes and nothing else:
 //!
 //!  - Landlock takes away every file but the font folders (read only), and with
@@ -23,6 +23,7 @@ const glib = @import("glib2");
 const cairo = @import("cairo1");
 const render = @import("pdfrender");
 const imgcodec = @import("imgcodec");
+const book = @import("book.zig");
 
 extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
 extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
@@ -54,7 +55,7 @@ const page_timeout_ms: c_int = 30_000;
 const max_side = 16384;
 const max_pixels: u64 = 128 * 1000 * 1000;
 
-const Kind = enum(u32) { open = 1, render = 2 };
+const Kind = enum(u32) { open = 1, render = 2, open_book = 3, render_book = 4 };
 
 const Request = extern struct {
     kind: u32,
@@ -74,6 +75,17 @@ const Render = extern struct {
     yy: f64,
     x0: f64,
     y0: f64,
+};
+
+/// Follows a `render_book` request (a: the chapter, b and c: the picture).
+const BookPage = extern struct {
+    width: f64,
+    height: f64,
+    margin: f64,
+    font_size: f64,
+    pixel_scale: f64,
+    page: u32,
+    night: u32,
 };
 
 const Reply = extern struct {
@@ -168,6 +180,62 @@ pub const Helper = struct {
         return true;
     }
 
+    fn giveBook(self: *Helper, b: *book.Book) bool {
+        if (self.loaded == b.serial) return true;
+        const req: Request = .{ .kind = @intFromEnum(Kind.open_book), .a = @intCast(b.bytes.len), .b = 0, .c = 0 };
+        if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(b.bytes)) return false;
+        var reply: Reply = undefined;
+        if (!self.readAll(std.mem.asBytes(&reply))) return false;
+        self.noteSandbox(reply.sandbox);
+        if (reply.status != 0) return false;
+        self.loaded = b.serial;
+        return true;
+    }
+
+    /// Draws page `page` of a chapter, laid out as `o` says, over the whole of
+    /// the image surface `cr` draws on. False when it could not be done.
+    pub fn drawBook(self: *Helper, b: *book.Book, chapter: u32, page: u32, o: book.Options, night: bool, cr: *cairo.Context) bool {
+        const target = cr.getTarget();
+        const w = cairo_image_surface_get_width(target);
+        const h = cairo_image_surface_get_height(target);
+        if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) return false;
+        const req: Request = .{ .kind = @intFromEnum(Kind.render_book), .a = chapter, .b = @intCast(w), .c = @intCast(h) };
+        const bp: BookPage = .{ .width = o.width, .height = o.height, .margin = o.margin, .font_size = o.font_size, .pixel_scale = o.pixel_scale, .page = page, .night = @intFromBool(night) };
+        for (0..2) |_| {
+            if (!self.alive() and !self.start()) return false;
+            if (self.giveBook(b) and self.sendAll(std.mem.asBytes(&req)) and self.sendAll(std.mem.asBytes(&bp))) {
+                var reply: Reply = undefined;
+                if (self.readAll(std.mem.asBytes(&reply)) and reply.diag_len == 0) {
+                    if (reply.status != 0) return false;
+                    if (self.paintReply(w, h, cr)) return true;
+                }
+            }
+            self.stop();
+        }
+        return false;
+    }
+
+    /// Reads the pixels that follow a reply and paints them.
+    fn paintReply(self: *Helper, w: c_int, h: c_int, cr: *cairo.Context) bool {
+        const gpa = std.heap.c_allocator;
+        const stride: usize = @as(usize, @intCast(w)) * 4;
+        const pixels = gpa.alloc(u8, stride * @as(usize, @intCast(h))) catch return false;
+        defer gpa.free(pixels);
+        if (!self.readAll(pixels)) return false;
+        paintPixels(pixels, w, h, cr);
+        return true;
+    }
+
+    fn paintPixels(pixels: []u8, w: c_int, h: c_int, cr: *cairo.Context) void {
+        const surface = cairo_image_surface_create_for_data(pixels.ptr, 0, w, h, w * 4);
+        defer surface.destroy();
+        cr.save();
+        defer cr.restore();
+        cr.identityMatrix();
+        cr.setSourceSurface(surface, 0, 0);
+        cr.paint();
+    }
+
     fn noteSandbox(self: *Helper, level: u32) void {
         if (self.told) return;
         self.told = true;
@@ -230,14 +298,7 @@ pub const Helper = struct {
         }
         diag.page = index;
         diag.incomplete = reply.incomplete != 0;
-        if (reply.status != 0) return true;
-        const surface = cairo_image_surface_create_for_data(pixels.ptr, 0, w, h, @intCast(stride));
-        defer surface.destroy();
-        cr.save();
-        defer cr.restore();
-        cr.identityMatrix();
-        cr.setSourceSurface(surface, 0, 0);
-        cr.paint();
+        if (reply.status == 0) paintPixels(pixels, w, h, cr);
         return true;
     }
 };
@@ -432,6 +493,13 @@ pub fn runHelper() u8 {
     defer if (doc) |d| d.close();
     var diag = render.Diag.init(gpa);
     defer diag.deinit();
+    // At most one of `doc` and `novel` is held.
+    var novel: ?*book.Book = null;
+    defer if (novel) |b| b.close();
+    const measure_surface = cairo.Surface.imageCreate(.argb32, 8, 8);
+    defer measure_surface.destroy();
+    const measure = cairo.Context.create(measure_surface);
+    defer measure.destroy();
 
     while (true) {
         var req: Request = undefined;
@@ -440,6 +508,8 @@ pub fn runHelper() u8 {
             @intFromEnum(Kind.open) => {
                 if (doc) |d| d.close();
                 doc = null;
+                if (novel) |b| b.close();
+                novel = null;
                 var status: u32 = 2;
                 if (req.a > 0 and req.a <= 1 << 30 and req.b <= 4096) blk: {
                     const bytes = gpa.alloc(u8, req.a) catch return 1;
@@ -484,6 +554,58 @@ pub fn runHelper() u8 {
                     const stride: usize = @intCast(cairo_image_surface_get_stride(surface));
                     const data = cairo_image_surface_get_data(surface);
                     // Rows are packed on the wire, as the window expects.
+                    for (0..h) |y| if (!fdWrite(data[y * stride ..][0 .. w * 4])) return 0;
+                }
+            },
+            @intFromEnum(Kind.open_book) => {
+                if (doc) |d| d.close();
+                doc = null;
+                if (novel) |b| b.close();
+                novel = null;
+                if (req.a == 0 or req.a > book.max_file) return 1;
+                const bytes = gpa.alloc(u8, req.a) catch return 1;
+                defer gpa.free(bytes);
+                if (!fdRead(bytes)) return 0;
+                var status: u32 = 0;
+                novel = book.Book.open(gpa, bytes) catch null;
+                if (novel == null) status = 2;
+                const reply: Reply = .{ .status = status, .incomplete = 0, .diag_len = 0, .sandbox = level };
+                if (!fdWrite(std.mem.asBytes(&reply))) return 0;
+            },
+            @intFromEnum(Kind.render_book) => {
+                var bp: BookPage = undefined;
+                if (!fdRead(std.mem.asBytes(&bp))) return 0;
+                const w: usize = req.b;
+                const h: usize = req.c;
+                if (novel == null or w == 0 or h == 0 or w > max_side or h > max_side or @as(u64, w) * h > max_pixels) return 1;
+                const surface = cairo.Surface.imageCreate(.argb32, @intCast(w), @intCast(h));
+                defer surface.destroy();
+                const cr = cairo.Context.create(surface);
+                defer cr.destroy();
+                const night = bp.night != 0;
+                const paper = if (night) book.Page.night else book.Page.paper;
+                cr.setSourceRgb(paper[0], paper[1], paper[2]);
+                cr.paint();
+                // The same options as the window made, so the same pages.
+                var o = book.options(bp.width, bp.height, bp.font_size / 17, night, bp.pixel_scale);
+                o.width = bp.width;
+                o.height = bp.height;
+                o.margin = bp.margin;
+                o.font_size = bp.font_size;
+                var status: u32 = 1;
+                if (novel.?.show(req.a, o, measure)) |pages| {
+                    if (bp.page < pages.pageCount()) {
+                        cr.scale(bp.pixel_scale, bp.pixel_scale);
+                        pages.draw(cr, bp.page);
+                        status = 0;
+                    }
+                } else |_| {}
+                surface.flush();
+                const reply: Reply = .{ .status = status, .incomplete = 0, .diag_len = 0, .sandbox = level };
+                if (!fdWrite(std.mem.asBytes(&reply))) return 0;
+                if (status == 0) {
+                    const stride: usize = @intCast(cairo_image_surface_get_stride(surface));
+                    const data = cairo_image_surface_get_data(surface);
                     for (0..h) |y| if (!fdWrite(data[y * stride ..][0 .. w * 4])) return 0;
                 }
             },
