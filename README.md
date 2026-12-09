@@ -463,7 +463,9 @@ MIT License.
 
 Libraries linked into dkde's programs include
 DKTermCore (dkterm, LGPL-2.0-or-later; in dkde-term, dkde-files, dkde-edit and
-dkde-settings); and pdf-zig (LGPL-2.0-or-later; in dkde-pdf and dkde-pdfcheck).
+dkde-settings); **pdf-zig** (in dkde-pdf and dkde-pdfcheck) and **pdfrender-zig** (in dkde-pdf), both
+LGPL-2.1-or-later with the Simple Library Usage exception; their copyright notices are in
+[NOTICE](NOTICE), which is installed to `share/doc/dkde/`.
 
 dkde-calendar has fonts built in that keep their own licenses
 (`data/fonts/native/LICENSES.txt`). One of them, a Droid Sans Fallback subset, is under

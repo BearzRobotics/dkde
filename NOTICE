@@ -1,0 +1,14 @@
+dkde uses these libraries. dkde-pdf and dkde-pdfcheck contain them in binary form.
+
+pdf-zig (reads PDF files)
+  Copyright (c) 2026 Dakota James Owen Keeler.
+  LGPL-2.1-or-later with the Simple Library Usage exception.
+  https://github.com/BearzRobotics/pdf-zig
+
+pdfrender-zig (draws PDF pages; in dkde-pdf)
+  Copyright (c) 2026 the pdfrender-zig authors.
+  LGPL-2.1-or-later with the Simple Library Usage exception.
+  https://github.com/BearzRobotics/pdfrender-zig
+
+dkde itself is GPL-2.0-or-later (see LICENSE). Other parts and their licences
+are listed in README.md under "License".

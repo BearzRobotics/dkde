@@ -26,8 +26,8 @@
         // pdf-zig: reader, display lists, text layout, outlines, annotations, forms and the
         // incremental writer.
         .pdf = .{
-            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.11.0/pdf-0.11.0.tar.gz",
-            .hash = "pdf-0.11.0-H1tZ4pXYQACgP0zH2KegVD_h1TAlo1tmc3jIHiyzyVUa",
+            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.12.0/pdf-0.12.0.tar.gz",
+            .hash = "pdf-0.12.0-H1tZ4ua6RwBoY74pknnR9sah8Lt7W-JTawtmubxkB_i3",
         },
         // DKTermCore: terminal state, key encoding, schemes, PTY, and libghostty-vt.
         .dkterm = .{
@@ -46,8 +46,8 @@
         },
         // pdfrender-zig: draws the PDF pages (cairo here, z2d on Windows).
         .pdfrender = .{
-            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.2/pdfrender-0.3.0-rc.2.tar.gz",
-            .hash = "pdfrender-0.3.0-rc.2-TqPhUyzGGAA2me4djM-C44s2sQVpm_mQszPLfJxHsm4T",
+            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.3/pdfrender-0.3.0-rc.3.tar.gz",
+            .hash = "pdfrender-0.3.0-rc.3-TqPhU68sGQCq2qqCnLPYZzSILGBHKZq48KV23Fa43yTY",
         },
         // ebook-zig: reads EPUB and MOBI. The release pdfrender-zig is written against.
         .ebook = .{
@@ -59,5 +59,5 @@
             .hash = "dkconsole-0.7.0-rc1-UMOgNkYaHwAICcoGHoQbxrjdSOCOd5VNqz1wwvKuPKW3",
         },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "README.md", "CHANGELOG.md" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "NOTICE", "README.md", "CHANGELOG.md" },
 }

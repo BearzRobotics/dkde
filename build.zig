@@ -369,6 +369,9 @@ pub fn build(b: *std.Build) void {
         b.installDirectory(.{ .source_dir = b.path("data"), .install_dir = .prefix, .install_subdir = "share/dkde" });
     }
 
+    // The PDF libraries' licence asks that every copy says they are used.
+    b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("NOTICE"), .prefix, "share/doc/dkde/NOTICE").step);
+
     if (selection.all) {
         // Session scripts and the login-manager entry.
         for ([_][]const u8{ "dkde-session", "dkde-greeter-session", "dkde-greeter-start", "dkde-seatd" }) |script| {

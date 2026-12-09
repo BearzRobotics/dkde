@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **PDF viewer: pdf-zig 0.12.0 and pdfrender-zig 0.3.0-rc.3.** Mesh shadings, transparency groups with soft masks, and clipping to text are now drawn.
+- **A `NOTICE` file says which PDF libraries are used**, as their licence asks; it installs to `share/doc/dkde/`. Packagers should ship it.
+
 ## 0.3.9-rc5 (2026-12-08)
 
 **Release candidate 5, for testing dkconsole mode in the terminal.** It is off unless a terminal profile chooses it. Also since rc4: ebooks in the PDF viewer, the page renderer as its own package, and fixes to the panel and PDF viewer. dkconsole mode was tried on a headless screen only, not on a real desktop. No Windows programs are attached to this one.
