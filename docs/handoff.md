@@ -7,9 +7,9 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## 2026-12-08: pdf-zig 0.12.0 and pdfrender 0.3.0-rc.3 (on master, not in a dkde release)
+## 2026-12-08: v0.3.9-rc6, pdf-zig 0.12.0 and pdfrender 0.3.0-rc.4
 
-pdfrender-zig 0.3.0-rc.3 is published, now with the Simple Library Usage exception like pdf-zig. Both require a prominent notice: `NOTICE` at the root, installed to `share/doc/dkde/`. Seen on screen: pdfrender drops the "fi" ligature ("specif cation" on page 1 of shared-mime-info-spec.pdf); not fixed. Also reported against pdfrender and open: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.
+pdfrender-zig 0.3.0-rc.4 is published (rc.3 on, it comes with the Simple Library Usage exception like pdf-zig). Both require a prominent notice: `NOTICE` at the root, installed to `share/doc/dkde/`. rc.4 fixes the dropped "fi" ligature. Still reported against pdfrender and open: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.
 
 ## 2026-12-08: v0.3.9-rc5
 

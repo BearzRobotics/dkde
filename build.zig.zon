@@ -1,7 +1,7 @@
 .{
     .name = .dkde,
     .fingerprint = 0xedcba0fd02e2c514,
-    .version = "0.3.9-rc5",
+    .version = "0.3.9-rc6",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zigimg = .{ .path = "third_party/zigimg" },
@@ -46,8 +46,8 @@
         },
         // pdfrender-zig: draws the PDF pages (cairo here, z2d on Windows).
         .pdfrender = .{
-            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.3/pdfrender-0.3.0-rc.3.tar.gz",
-            .hash = "pdfrender-0.3.0-rc.3-TqPhU68sGQCq2qqCnLPYZzSILGBHKZq48KV23Fa43yTY",
+            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.4/pdfrender-0.3.0-rc.4.tar.gz",
+            .hash = "pdfrender-0.3.0-rc.4-TqPhUwo2GQBQTb5Emymt-cX8j-rVYYZFSFzxlyvm9FfS",
         },
         // ebook-zig: reads EPUB and MOBI. The release pdfrender-zig is written against.
         .ebook = .{

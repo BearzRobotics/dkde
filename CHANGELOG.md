@@ -4,7 +4,12 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **PDF viewer: pdf-zig 0.12.0 and pdfrender-zig 0.3.0-rc.3.** Mesh shadings, transparency groups with soft masks, and clipping to text are now drawn.
+## 0.3.9-rc6 (2026-12-08)
+
+**Release candidate 6.** Since rc5: PDF pages are drawn better. dkconsole mode is the same as in rc5. No Windows programs are attached to this one.
+
+- **PDF viewer: "fi", "fl" and other joined letters are drawn.** They showed as a single "f" ("f les" for "files") in many documents.
+- **PDF viewer: pdf-zig 0.12.0 and pdfrender-zig 0.3.0-rc.4.** Mesh shadings, transparency groups with soft masks, and clipping to text are now drawn.
 - **A `NOTICE` file says which PDF libraries are used**, as their licence asks; it installs to `share/doc/dkde/`. Packagers should ship it.
 
 ## 0.3.9-rc5 (2026-12-08)
