@@ -1,7 +1,7 @@
 .{
     .name = .dkde,
     .fingerprint = 0xedcba0fd02e2c514,
-    .version = "0.3.9-rc6",
+    .version = "0.3.9-rc7",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .zigimg = .{ .path = "third_party/zigimg" },
@@ -55,8 +55,8 @@
             .hash = "ebook-0.1.0-rc.5-aK2GCf8vGwCdK-Hfy6yVUev_GaNg_RMIsjvTW0Y0pA2Q",
         },
         .dkconsole = .{
-            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc1/dkconsole-0.7.0-rc1.tar.gz",
-            .hash = "dkconsole-0.7.0-rc1-UMOgNkYaHwAICcoGHoQbxrjdSOCOd5VNqz1wwvKuPKW3",
+            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc2/dkconsole-0.7.0-rc2.tar.gz",
+            .hash = "dkconsole-0.7.0-rc2-UMOgNpZ9IABNaAIhZmjT6lYS4JC0B0oBxBag_sOEZyfo",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "NOTICE", "README.md", "CHANGELOG.md" },

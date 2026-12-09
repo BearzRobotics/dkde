@@ -4,6 +4,12 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc7 (2026-12-09)
+
+**Release candidate 7.** The same as rc6 with dkconsole 0.7.0-rc2, the version that adds dual-monitor support to the console. The terminal's dkconsole mode does not use that feature (it is one window), so what it does is as in rc5. Tried on a headless screen only.
+
+- **Terminal: dkconsole 0.7.0-rc2.** Its new "next screen" key is left to the console.
+
 ## 0.3.9-rc6 (2026-12-08)
 
 **Release candidate 6.** Since rc5: PDF pages are drawn better. dkconsole mode is the same as in rc5. No Windows programs are attached to this one.

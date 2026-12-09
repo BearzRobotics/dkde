@@ -24,7 +24,7 @@ const snow_mod = shared.snow;
 const cube_mod = shared.cube;
 const fx = shared.fx;
 
-const version = "0.3.9-rc6";
+const version = "0.3.9-rc7";
 const gpa = std.heap.c_allocator;
 
 var debug_on = false;

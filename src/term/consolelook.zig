@@ -217,7 +217,8 @@ const Console = struct {
             .scroll_down => return .{ .scroll = .down },
             .scroll_top => return .{ .scroll = .top },
             .scroll_bottom => return .{ .scroll = .bottom },
-            .screenshot, .blank, .record => return .pass,
+            // Recording and screenshots belong to the console; there is no second monitor to type on here.
+            .screenshot, .blank, .record, .next_screen => return .pass,
         }
     }
 
