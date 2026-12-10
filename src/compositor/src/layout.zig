@@ -72,6 +72,20 @@ pub fn cascade(area: Rect, index: usize) struct { x: i32, y: i32 } {
     return .{ .x = area.x + 48 + k * step, .y = area.y + 48 + k * step };
 }
 
+/// `spot` moved up and left so that a window of this size stays inside `area`.
+/// One larger than the area starts at its edge, where the title bar can be reached.
+pub fn within(area: Rect, x: i32, y: i32, w: i32, h: i32) struct { x: i32, y: i32 } {
+    return .{ .x = @max(area.x, @min(x, area.x + area.w - w)), .y = @max(area.y, @min(y, area.y + area.h - h)) };
+}
+
+test "a new window is not left partly off the screen" {
+    const area = Rect{ .x = 0, .y = 0, .w = 1366, .h = 720 };
+    try std.testing.expectEqual(80, within(area, 368, 368, 1000, 640).y);
+    try std.testing.expectEqual(366, within(area, 400, 80, 1000, 640).x);
+    try std.testing.expectEqual(48, within(area, 48, 48, 640, 420).x);
+    try std.testing.expectEqual(0, within(area, 48, 48, 1000, 900).y);
+}
+
 test "one window fills the area, less the gap" {
     var out: [1]Rect = undefined;
     tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 1, .{ .gap = 10 }, &out);

@@ -2668,7 +2668,8 @@ fn placeNew(t: *Toplevel, r: rules.Rule) void {
         rect = place_mod.put(area, w, h, p);
     } else switch (server.placement) {
         .cascade => {
-            const spot = layout.cascade(area, server.opened);
+            const step = layout.cascade(area, server.opened);
+            const spot = layout.within(area, step.x, step.y, w, h);
             rect.x = spot.x;
             rect.y = spot.y;
         },
@@ -3654,13 +3655,21 @@ const Keyboard = struct {
         while (i < @as(usize, @intCast(@max(count, 0)))) : (i += 1) {
             const sym = syms[i];
             if (pressed) {
-                if (isSuper(sym)) {
+                if (isSuper(sym) and activeInhibitor() == null) {
                     // A bare Super tap acts when the key comes up, if nothing else was pressed meanwhile.
                     server.super_pending = true;
                     handled = true;
                     continue;
                 }
                 server.super_pending = false;
+                if (activeInhibitor()) |inhibitor| {
+                    // The program has the keys. Super+Escape takes them back.
+                    if (mods == keys.Mod.logo and sym == c.XKB_KEY_Escape) {
+                        c.wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
+                        handled = true;
+                    }
+                    continue;
+                }
                 if (runBinding(mods, sym)) handled = true;
             } else if (isSuper(sym)) {
                 if (server.super_pending) {
@@ -3805,6 +3814,28 @@ fn buildBindings(user: []const keys.Entry) void {
     if (kiosk != null) return;
     for (keys.defaults) |d| addBinding(d.key, d.action);
     for (user) |e| addBinding(e.key, e.action);
+}
+
+// ---- programs that ask for the shortcut keys --------------------------------------------------
+
+var shortcuts_inhibit: ?*c.wlr_keyboard_shortcuts_inhibit_manager_v1 = null;
+var new_inhibitor: c.wl_listener = std.mem.zeroes(c.wl_listener);
+
+fn onNewInhibitor(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const inhibitor: *c.wlr_keyboard_shortcuts_inhibitor_v1 = @ptrCast(@alignCast(data));
+    c.wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
+}
+
+/// The inhibitor in force: an active one of the window that has the keyboard.
+fn activeInhibitor() ?*c.wlr_keyboard_shortcuts_inhibitor_v1 {
+    const manager = shortcuts_inhibit orelse return null;
+    const focused = server.seat.*.keyboard_state.focused_surface orelse return null;
+    var node = manager.inhibitors.next;
+    while (node != &manager.inhibitors) : (node = node.*.next) {
+        const inhibitor: *c.wlr_keyboard_shortcuts_inhibitor_v1 = @alignCast(@fieldParentPtr("link", @as(*c.wl_list, @ptrCast(node))));
+        if (inhibitor.active and inhibitor.surface == focused) return inhibitor;
+    }
+    return null;
 }
 
 fn runBinding(mods: u8, sym: c.xkb_keysym_t) bool {
@@ -4512,6 +4543,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.wlr_subcompositor_create(display);
     _ = c.wlr_data_device_manager_create(display);
     _ = c.wlr_screencopy_manager_v1_create(display);
+    // The newer way to capture the screen, which recorders and screen sharing are moving to.
+    _ = c.wlr_ext_image_copy_capture_manager_v1_create(display, 1);
+    _ = c.wlr_ext_output_image_capture_source_manager_v1_create(display, 1);
+    // Virtual machines and remote desktops ask for the keys that are otherwise ours.
+    shortcuts_inhibit = c.wlr_keyboard_shortcuts_inhibit_v1_create(display) orelse return error.NoProtocol;
 
     const output_layout = c.wlr_output_layout_create(display) orelse return error.NoLayout;
     _ = c.wlr_xdg_output_manager_v1_create(display, output_layout);
@@ -4589,6 +4625,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     listen(&output_manager.*.events.@"test", &server.output_test, onOutputTest);
     listen(&decoration_manager.*.events.new_toplevel_decoration, &server.new_decoration, onNewDecoration);
     listen(&virtual_keyboard.*.events.new_virtual_keyboard, &server.new_virtual_keyboard, onNewVirtualKeyboard);
+    listen(&shortcuts_inhibit.?.events.new_inhibitor, &new_inhibitor, onNewInhibitor);
     listen(&virtual_pointer.*.events.new_virtual_pointer, &server.new_virtual_pointer, onNewVirtualPointer);
     listen(&shape_manager.*.events.request_set_shape, &server.request_set_shape, onRequestSetShape);
     listen(&seat.*.events.request_set_primary_selection, &server.request_set_primary, onRequestSetPrimary);

@@ -58,8 +58,15 @@ pub fn init(display: *c.wl_display, the_seat: *c.wlr_seat, the_layout: *c.wlr_ou
     seat = the_seat;
     layout = the_layout;
     popup_parent = popups_tree;
-    if (c.wlr_text_input_manager_v3_create(display)) |m| listen(&m.*.events.text_input, &new_text_input, onNewTextInput);
-    if (c.wlr_input_method_manager_v2_create(display)) |m| listen(&m.*.events.input_method, &new_method, onNewMethod);
+    // wlroots 0.20 renamed these two events.
+    if (c.wlr_text_input_manager_v3_create(display)) |m| {
+        const made = if (@hasField(@TypeOf(m.*.events), "new_text_input")) &m.*.events.new_text_input else &m.*.events.text_input;
+        listen(made, &new_text_input, onNewTextInput);
+    }
+    if (c.wlr_input_method_manager_v2_create(display)) |m| {
+        const made = if (@hasField(@TypeOf(m.*.events), "new_input_method")) &m.*.events.new_input_method else &m.*.events.input_method;
+        listen(made, &new_method, onNewMethod);
+    }
     listen(&seat.keyboard_state.events.focus_change, &focus_change, onFocusChange);
 }
 

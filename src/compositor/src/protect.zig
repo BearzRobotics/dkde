@@ -10,6 +10,8 @@ const std = @import("std");
 /// new security contexts.
 const privileged = [_][]const u8{
     "zwlr_screencopy_manager_v1",
+    "ext_image_copy_capture_manager_v1",
+    "ext_output_image_capture_source_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_output_manager_v1",
@@ -65,6 +67,9 @@ const ordinary = [_][]const u8{
     "zxdg_importer_v2",
     // Keeps the screen on while a video or a presentation shows.
     "zwp_idle_inhibit_manager_v1",
+    // Virtual machines and remote desktops take the shortcut keys while they have the focus;
+    // Super+Escape takes them back.
+    "zwp_keyboard_shortcuts_inhibit_manager_v1",
     // Touchpad gestures reach only the program under the pointer.
     "zwp_pointer_gestures_v1",
     // Hints and small helpers that give a program no reach beyond its own windows.
