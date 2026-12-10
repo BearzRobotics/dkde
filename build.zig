@@ -258,7 +258,8 @@ pub fn build(b: *std.Build) void {
     const pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
     pdfrender.linkSystemLibrary("cairo", .{});
     // ebook-zig, the same release pdfrender-zig is written against.
-    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize }).module("ebook");
+    // No CBR comics: that would compile libarchive in, and the viewer opens no comics.
+    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize, .cbr = false }).module("ebook");
     const ebookrender = b.createModule(.{ .root_source_file = render_dep.path("src/ebook.zig"), .target = target, .optimize = optimize });
     ebookrender.addImport("ebook", ebook_mod);
     ebookrender.addImport("canvas", gobject.module("cairo1"));
