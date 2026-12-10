@@ -46,6 +46,7 @@ pub const userdb = @import("userdb.zig");
 
 pub const Config = config.Config;
 pub const tr = i18n.tr;
+pub const trn = i18n.trn;
 
 test {
     @import("std").testing.refAllDecls(@This());

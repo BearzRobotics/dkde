@@ -71,7 +71,7 @@ pub const Doc = struct {
         _ = buffer.getTagTable().add(tag);
         tag.as(gobject.Object).unref();
 
-        const label = gtk.Label.new("Untitled");
+        const label = gtk.Label.new(common.tr("Untitled"));
         label.setEllipsize(.end);
         label.setWidthChars(10);
         label.setMaxWidthChars(22);

@@ -735,7 +735,7 @@ pub const SettingsWindow = struct {
     fn appearancePage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Appearance"));
 
-        addRowDesc(page, common.tr("Dark mode"), "Use a dark colour scheme for dkde apps", self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Dark mode"), common.tr("Use a dark colour scheme for dkde apps"), self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
 
         const accent = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
         var rgba: gdk.RGBA = undefined;
@@ -745,10 +745,10 @@ pub const SettingsWindow = struct {
         const current_z = std.fmt.bufPrintSentinel(&cbuf, "{s}", .{current orelse common.style.default_accent}, 0) catch common.style.default_accent;
         if (rgba.parse(current_z) != 0) accent.setRgba(&rgba);
         _ = gobject.Object.signals.notify.connect(accent, *Binding, &onAccent, self.bind(&self.shared, "appearance", "accent"), .{ .detail = "rgba" });
-        addRowDesc(page, common.tr("Accent colour"), "Used for the Start button, selections and highlights", accent.as(gtk.Widget));
+        addRowDesc(page, common.tr("Accent colour"), common.tr("Used for the Start button, selections and highlights"), accent.as(gtk.Widget));
 
-        addRowDesc(page, common.tr("Icon theme"), "Icons for apps, folders and file types", self.iconThemePicker(false).as(gtk.Widget));
-        addRowDesc(page, common.tr("Interface icons"), "The small glyphs on buttons, toolbars and window controls; they are looked up before the icon theme", self.iconThemePicker(true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Icon theme"), common.tr("Icons for apps, folders and file types"), self.iconThemePicker(false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Interface icons"), common.tr("The small glyphs on buttons, toolbars and window controls; they are looked up before the icon theme"), self.iconThemePicker(true).as(gtk.Widget));
 
         const font = gtk.FontDialogButton.new(gtk.FontDialog.new());
         font.setLevel(.family);
@@ -764,7 +764,7 @@ pub const SettingsWindow = struct {
             }
         }
         _ = gobject.Object.signals.notify.connect(font, *Binding, &onFont, self.bind(&self.shared, "appearance", "font"), .{ .detail = "font-desc" });
-        addRowDesc(page, common.tr("Interface font"), "The font dkde apps use for their text", font.as(gtk.Widget));
+        addRowDesc(page, common.tr("Interface font"), common.tr("The font dkde apps use for their text"), font.as(gtk.Widget));
 
         const wallpaper = self.textEntry(&self.panel, "wallpaper", "image", "");
         const browse = gtk.Button.newWithLabel(common.tr("Browse…"));
@@ -774,8 +774,8 @@ pub const SettingsWindow = struct {
         wallpaper_row.append(browse.as(gtk.Widget));
         addRowDesc(page, common.tr("Wallpaper image"), "A picture for the desktop background", wallpaper_row.as(gtk.Widget));
 
-        addRowDesc(page, common.tr("Wallpaper colour"), "Shown behind the picture, or on its own", self.textEntry(&self.panel, "wallpaper", "color", "#3a6ea5").as(gtk.Widget));
-        addRowDesc(page, common.tr("Wallpaper fit"), "How the picture fills the screen", self.choice(&self.panel, "wallpaper", "fit", &.{ "cover", "contain", "fill", "center" }, "cover").as(gtk.Widget));
+        addRowDesc(page, common.tr("Wallpaper colour"), common.tr("Shown behind the picture, or on its own"), self.textEntry(&self.panel, "wallpaper", "color", "#3a6ea5").as(gtk.Widget));
+        addRowDesc(page, common.tr("Wallpaper fit"), common.tr("How the picture fills the screen"), self.choice(&self.panel, "wallpaper", "fit", &.{ "cover", "contain", "fill", "center" }, "cover").as(gtk.Widget));
 
         const slide_dir = self.textEntry(&self.panel, "wallpaper", "slideshow-dir", "");
         const slide_browse = gtk.Button.newWithLabel(common.tr("Browse…"));
@@ -783,7 +783,7 @@ pub const SettingsWindow = struct {
         const slide_row = gtk.Box.new(.horizontal, 6);
         slide_row.append(slide_dir.as(gtk.Widget));
         slide_row.append(slide_browse.as(gtk.Widget));
-        addRowDesc(page, common.tr("Slideshow folder"), "Cycle through the pictures in a folder", slide_row.as(gtk.Widget));
+        addRowDesc(page, common.tr("Slideshow folder"), common.tr("Cycle through the pictures in a folder"), slide_row.as(gtk.Widget));
         addRow(page, common.tr("Change picture every (minutes)"), self.spin(&self.panel, "wallpaper", "slideshow-minutes", 0, 1440, 10).as(gtk.Widget));
         const hint = gtk.Label.new(common.tr("A slideshow folder replaces the single wallpaper image. 0 minutes keeps the first picture."));
         hint.setXalign(0);
@@ -1909,9 +1909,9 @@ pub const SettingsWindow = struct {
 
     fn taskbarPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Taskbar"));
-        addRowDesc(page, common.tr("Position on screen"), "Which edge of the screen the taskbar sits on", self.choice(&self.panel, "panel", "position", &.{ "bottom", "top", "left", "right" }, "bottom").as(gtk.Widget));
-        addRowDesc(page, common.tr("Automatically hide"), "Slide the taskbar out of the way; touch the edge to show it", self.toggle(&self.panel, "panel", "autohide", false).as(gtk.Widget));
-        addRowDesc(page, common.tr("Show on other screens"), "Put a taskbar on the second and later screens as well", self.toggle(&self.panel, "panel", "other-monitors", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Position on screen"), common.tr("Which edge of the screen the taskbar sits on"), self.choice(&self.panel, "panel", "position", &.{ "bottom", "top", "left", "right" }, "bottom").as(gtk.Widget));
+        addRowDesc(page, common.tr("Automatically hide"), common.tr("Slide the taskbar out of the way; touch the edge to show it"), self.toggle(&self.panel, "panel", "autohide", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show on other screens"), common.tr("Put a taskbar on the second and later screens as well"), self.toggle(&self.panel, "panel", "other-monitors", true).as(gtk.Widget));
         addRow(page, common.tr("Size (pixels)"), self.spin(&self.panel, "panel", "height", 24, 120, 40).as(gtk.Widget));
         hwpages.QuickRows.add(self, page);
         {
@@ -1930,12 +1930,12 @@ pub const SettingsWindow = struct {
             const spin_button = gtk.SpinButton.newWithRange(1, 9, 1);
             spin_button.setValue(current);
             _ = gtk.SpinButton.signals.value_changed.connect(spin_button, *SettingsWindow, &onDesktopsChanged, self, .{});
-            addRowDesc(page, common.tr("Virtual desktops"), "How many desktops to switch between. Ctrl+Alt+Left/Right switches; add Shift to take the window along", spin_button.as(gtk.Widget));
+            addRowDesc(page, common.tr("Virtual desktops"), common.tr("How many desktops to switch between. Ctrl+Alt+Left/Right switches; add Shift to take the window along"), spin_button.as(gtk.Widget));
         }
-        addRowDesc(page, common.tr("Show desktop icons"), "Needs the panel to be restarted to take effect", self.toggle(&self.panel, "desktop", "icons", true).as(gtk.Widget));
-        addRowDesc(page, common.tr("Align desktop icons to grid"), "Off lets icons rest anywhere you drop them", self.toggle(&self.panel, "desktop", "snap-to-grid", true).as(gtk.Widget));
-        addRowDesc(page, common.tr("Combine windows of the same app"), "Group an app's windows into one button", self.toggle(&self.panel, "panel", "group-windows", true).as(gtk.Widget));
-        addRowDesc(page, common.tr("Show window titles (off for icons only)"), "Turn off for a compact, icons-only taskbar", self.toggle(&self.panel, "panel", "show-labels", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show desktop icons"), common.tr("Needs the panel to be restarted to take effect"), self.toggle(&self.panel, "desktop", "icons", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Align desktop icons to grid"), common.tr("Off lets icons rest anywhere you drop them"), self.toggle(&self.panel, "desktop", "snap-to-grid", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Combine windows of the same app"), common.tr("Group an app's windows into one button"), self.toggle(&self.panel, "panel", "group-windows", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show window titles (off for icons only)"), common.tr("Turn off for a compact, icons-only taskbar"), self.toggle(&self.panel, "panel", "show-labels", false).as(gtk.Widget));
         return page;
     }
 
@@ -1990,7 +1990,7 @@ pub const SettingsWindow = struct {
         add_row.append(add.as(gtk.Widget));
         page.append(add_row.as(gtk.Widget));
 
-        addRowDesc(page, common.tr("Recent apps shown"), "How many recently used apps the Start menu lists", self.spin(&self.panel, "menu", "recent-count", 0, 15, 5).as(gtk.Widget));
+        addRowDesc(page, common.tr("Recent apps shown"), common.tr("How many recently used apps the Start menu lists"), self.spin(&self.panel, "menu", "recent-count", 0, 15, 5).as(gtk.Widget));
         // Empty means the command that fits, which the box shows in grey.
         const a = self.allocator;
         const commands = [_]struct { label: [:0]const u8, key: [:0]const u8, fits: []const u8 }{
@@ -2216,19 +2216,19 @@ pub const SettingsWindow = struct {
                 }
             };
             sub.section(inner, common.tr("Start"));
-            addRowDesc(inner, common.tr("Command"), "Program and arguments, for example ssh myserver. Empty runs your login shell", self.textEntry(&self.term, group, "command", "").as(gtk.Widget));
-            addRowDesc(inner, common.tr("Starting directory"), "Empty starts in your home folder", self.textEntry(&self.term, group, "directory", "").as(gtk.Widget));
-            addRowDesc(inner, common.tr("Environment"), "Extra variables for the program: NAME=value;OTHER=value", self.textEntry(&self.term, group, "environment", "").as(gtk.Widget));
-            addRowDesc(inner, common.tr("When the program ends"), "Keep the tab open to read what it printed", self.choice(&self.term, group, "close-on-exit", &.{ "always", "success", "never" }, "always").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Command"), common.tr("Program and arguments, for example ssh myserver. Empty runs your login shell"), self.textEntry(&self.term, group, "command", "").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Starting directory"), common.tr("Empty starts in your home folder"), self.textEntry(&self.term, group, "directory", "").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Environment"), common.tr("Extra variables for the program: NAME=value;OTHER=value"), self.textEntry(&self.term, group, "environment", "").as(gtk.Widget));
+            addRowDesc(inner, common.tr("When the program ends"), common.tr("Keep the tab open to read what it printed"), self.choice(&self.term, group, "close-on-exit", &.{ "always", "success", "never" }, "always").as(gtk.Widget));
 
             sub.section(inner, common.tr("Window"));
-            addRowDesc(inner, common.tr("Columns"), "Width of a new window in characters; 0 uses the default size", self.spin(&self.term, group, "columns", 0, 500, 0).as(gtk.Widget));
-            addRowDesc(inner, common.tr("Rows"), "Height of a new window in lines; 0 uses the default size", self.spin(&self.term, group, "rows", 0, 300, 0).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Columns"), common.tr("Width of a new window in characters; 0 uses the default size"), self.spin(&self.term, group, "columns", 0, 500, 0).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Rows"), common.tr("Height of a new window in lines; 0 uses the default size"), self.spin(&self.term, group, "rows", 0, 300, 0).as(gtk.Widget));
             addRow(inner, common.tr("Open as"), self.choice(&self.term, group, "startup", &.{ "windowed", "maximized", "fullscreen" }, "windowed").as(gtk.Widget));
 
             sub.section(inner, common.tr("Tab"));
-            addRowDesc(inner, common.tr("Title"), "Fixed tab title; empty follows the program", self.textEntry(&self.term, group, "title", "").as(gtk.Widget));
-            addRowDesc(inner, common.tr("Icon"), "An icon name such as utilities-terminal, or an image path", self.textEntry(&self.term, group, "icon", "").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Title"), common.tr("Fixed tab title; empty follows the program"), self.textEntry(&self.term, group, "title", "").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Icon"), common.tr("An icon name such as utilities-terminal, or an image path"), self.textEntry(&self.term, group, "icon", "").as(gtk.Widget));
             addRowDesc(inner, common.tr("Tab colour"), "A colour such as #e74856 or orange", self.textEntry(&self.term, group, "tab-color", "").as(gtk.Widget));
 
             sub.section(inner, common.tr("Appearance"));
@@ -2243,7 +2243,7 @@ pub const SettingsWindow = struct {
             addRow(inner, common.tr("Padding (pixels)"), self.spin(&self.term, group, "padding", 0, 40, 4).as(gtk.Widget));
 
             sub.section(inner, common.tr("Behaviour"));
-            addRowDesc(inner, common.tr("Copy on select"), "Selecting text also copies it to the clipboard", self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
             addRow(inner, common.tr("Allow programs to set the clipboard"), self.toggle(&self.term, group, "osc52", true).as(gtk.Widget));
 
             const remove = gtk.Button.newWithLabel(common.tr("Remove profile"));
@@ -2303,6 +2303,8 @@ pub const SettingsWindow = struct {
         }
         _ = gtk.Entry.signals.activate.connect(entry, *SettingsWindow, &onLayoutEntry, self, .{});
         addRow(page, common.tr("Layout (press Enter to apply)"), entry.as(gtk.Widget));
+
+        addRowDesc(page, common.tr("Input method"), common.tr("For typing Chinese, Japanese or Korean (needs fcitx5 or IBus). Automatic runs one only if the system is in one of those languages. Applies from your next sign-in."), self.choice(&self.panel, "session", "input-method", &.{ "auto", "fcitx5", "ibus", "off" }, "auto").as(gtk.Widget));
 
         const hint = gtk.Label.new(common.tr("Separate several layouts with commas, for example us,de. Written to compositor.toml, or labwc's environment file under labwc."));
         hint.setXalign(0);

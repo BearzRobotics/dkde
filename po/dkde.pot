@@ -40,11 +40,11 @@ msgstr ""
 msgid "A faint trail follows windows as they move (a drag, an animation, the cube). Needs the GLES renderer."
 msgstr ""
 
-#: src/pdf/organise.zig:133
+#: src/pdf/organise.zig:134
 msgid "A file here is signed: the signature is not copied, but what it looks like on the page is, so the new file can look signed when it is not. "
 msgstr ""
 
-#: src/pdf/organise.zig:410
+#: src/pdf/organise.zig:411
 msgid "A file with the name of one of the parts exists already. Nothing was written; choose another name."
 msgstr ""
 
@@ -60,19 +60,19 @@ msgstr ""
 msgid "A picture of a signature does not sign the document."
 msgstr ""
 
-#: src/term/view.zig:897
+#: src/term/view.zig:928
 msgid "A program in the terminal asked to read the clipboard. To allow it, set osc52-read = true in the profile (term.toml)."
 msgstr ""
 
-#: src/term/view.zig:958
+#: src/term/view.zig:996
 msgid "A program in the terminal put text on the clipboard. Check it before pasting somewhere else."
 msgstr ""
 
-#: src/term/view.zig:909
+#: src/term/view.zig:940
 msgid "A program in the terminal read the clipboard."
 msgstr ""
 
-#: src/pdf/main.zig:1646
+#: src/pdf/main.zig:1734
 msgid "A read-only field holds characters beyond Western European, and no installed TrueType (.ttf) font has them, so flattening would turn them into question marks. Nothing was flattened."
 msgstr ""
 
@@ -116,12 +116,36 @@ msgstr ""
 msgid "Accounts"
 msgstr ""
 
-#: src/pdf/main.zig:277 src/pdf/main.zig:2582 src/pdf/stampdialog.zig:192 src/settings/hwpages.zig:1377
+#: src/pdf/main.zig:283 src/pdf/main.zig:2671 src/pdf/stampdialog.zig:192 src/settings/hwpages.zig:1377
 msgid "Add"
 msgstr ""
 
-#: src/pdf/organise.zig:546
+#: src/edit/editor.zig:420
+msgid "Add Cursor A_bove"
+msgstr ""
+
+#: src/edit/editor.zig:421
+msgid "Add Cursor Be_low"
+msgstr ""
+
+#: src/pdf/organise.zig:547
 msgid "Add PDF…"
+msgstr ""
+
+#: src/files/window.zig:896
+msgid "Add _Bookmark"
+msgstr ""
+
+#: src/pdf/main.zig:3104
+msgid "Add _bookmark here"
+msgstr ""
+
+#: src/hex/main.zig:164
+msgid "Add _bookmark…"
+msgstr ""
+
+#: src/pdf/main.zig:3098
+msgid "Add _note…"
 msgstr ""
 
 #: src/settings/onlinepage.zig:96
@@ -148,7 +172,7 @@ msgstr ""
 msgid "Add a printer…"
 msgstr ""
 
-#: src/pdf/main.zig:2561
+#: src/pdf/main.zig:2650
 msgid "Add bookmark"
 msgstr ""
 
@@ -156,7 +180,7 @@ msgstr ""
 msgid "Add calendar"
 msgstr ""
 
-#: src/pdf/main.zig:2269
+#: src/pdf/main.zig:2358
 msgid "Add note here…"
 msgstr ""
 
@@ -216,11 +240,11 @@ msgstr ""
 msgid "After this long without an administrator action the padlock closes and the password is forgotten. 0 keeps it open until the program closes. Applies the next time it is unlocked."
 msgstr ""
 
-#: src/panel/quick.zig:555
+#: src/panel/quick.zig:619
 msgid "Airplane mode"
 msgstr ""
 
-#: src/panel/quick.zig:728
+#: src/panel/quick.zig:818
 msgid "Airplane mode could not be changed (it needs permission to use /dev/rfkill)"
 msgstr ""
 
@@ -252,19 +276,19 @@ msgstr ""
 msgid "All pages, or for example 1-3, 5"
 msgstr ""
 
-#: src/panel/quick.zig:599
+#: src/panel/quick.zig:663
 msgid "All settings"
 msgstr ""
 
-#: src/pdf/main.zig:1660
+#: src/pdf/main.zig:1748
 msgid "Allow Changes"
 msgstr ""
 
-#: src/term/view.zig:2274
+#: src/term/view.zig:2575
 msgid "Allow Typing"
 msgstr ""
 
-#: src/settings/window.zig:2246
+#: src/settings/window.zig:2247
 msgid "Allow programs to set the clipboard"
 msgstr ""
 
@@ -274,6 +298,10 @@ msgstr ""
 
 #: src/files/window.zig:3584
 msgid "Always use this application for this type of file"
+msgstr ""
+
+#: src/settings/window.zig:2231
+msgid "An icon name such as utilities-terminal, or an image path"
 msgstr ""
 
 #: src/hex/main.zig:1062
@@ -292,11 +320,15 @@ msgstr ""
 msgid "Animation length"
 msgstr ""
 
-#: src/pdf/main.zig:1061
+#: src/pdf/main.zig:3102
+msgid "Annotation _Colour…"
+msgstr ""
+
+#: src/pdf/main.zig:1176
 msgid "Annotation colour"
 msgstr ""
 
-#: src/pdf/main.zig:1664
+#: src/pdf/main.zig:1752
 msgid "Anything added is put after the signature. Programs that check signatures will then report that the file changed after it was signed, and a certified document may be called broken. Undo takes the changes out again until the file is saved.\n\nKeep the original, and save changes under another name. The change you just asked for was not made: ask for it again after allowing changes."
 msgstr ""
 
@@ -368,11 +400,11 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: src/settings/window.zig:2241
+#: src/settings/window.zig:2242
 msgid "Background opacity (%)"
 msgstr ""
 
-#: src/settings/window.zig:2244
+#: src/settings/window.zig:2245
 msgid "Behaviour"
 msgstr ""
 
@@ -384,11 +416,11 @@ msgstr ""
 msgid "Big-endian number"
 msgstr ""
 
-#: src/pdf/organise.zig:547
+#: src/pdf/organise.zig:548
 msgid "Blank Page"
 msgstr ""
 
-#: src/panel/quick.zig:554 src/settings/hwpages.zig:1080 src/settings/hwpages.zig:1099
+#: src/panel/quick.zig:618 src/settings/hwpages.zig:1080 src/settings/hwpages.zig:1099
 msgid "Bluetooth"
 msgstr ""
 
@@ -404,15 +436,15 @@ msgstr ""
 msgid "Bookmark"
 msgstr ""
 
-#: src/pdf/main.zig:278
+#: src/pdf/main.zig:284
 msgid "Bookmark the page you are looking at"
 msgstr ""
 
-#: src/pdf/main.zig:2270
+#: src/pdf/main.zig:2359
 msgid "Bookmark this place"
 msgstr ""
 
-#: src/files/window.zig:1600 src/hex/main.zig:3157 src/pdf/main.zig:305
+#: src/files/window.zig:1600 src/hex/main.zig:3157 src/pdf/main.zig:311
 msgid "Bookmarks"
 msgstr ""
 
@@ -432,7 +464,7 @@ msgstr ""
 msgid "Bottom right"
 msgstr ""
 
-#: src/panel/quick.zig:784
+#: src/panel/quick.zig:874
 msgid "Brightness needs brightnessctl, or permission to write the backlight."
 msgstr ""
 
@@ -456,6 +488,26 @@ msgstr ""
 msgid "CHANGED AFTER SIGNING"
 msgstr ""
 
+#: src/hex/main.zig:198
+msgid "C_lear"
+msgstr ""
+
+#: src/term/window.zig:340
+msgid "C_lear Scrollback"
+msgstr ""
+
+#: src/hex/main.zig:156
+msgid "C_lear comparison"
+msgstr ""
+
+#: src/hex/main.zig:189
+msgid "C_lone to another disk…"
+msgstr ""
+
+#: src/hex/main.zig:153
+msgid "C_ompare with file…"
+msgstr ""
+
 #: src/calendar/main.zig:286 src/settings/hwpages.zig:1611
 msgid "Calendar"
 msgstr ""
@@ -470,6 +522,10 @@ msgstr ""
 
 #: src/calendar/editor.zig:278 src/clock/main.zig:238 src/common/busybar.zig:23 src/common/elevate.zig:340 ...
 msgid "Cancel"
+msgstr ""
+
+#: src/hex/main.zig:190
+msgid "Cancel _imaging"
 msgstr ""
 
 #: src/files/progress.zig:331
@@ -488,15 +544,15 @@ msgstr ""
 msgid "Cancelled. Use Structure ▸ Choose format… to try again."
 msgstr ""
 
-#: src/pdf/organise.zig:334
+#: src/pdf/organise.zig:335
 msgid "Cannot add the file"
 msgstr ""
 
-#: src/pdf/main.zig:2705
+#: src/pdf/main.zig:2794
 msgid "Cannot add the stamp"
 msgstr ""
 
-#: src/pdf/main.zig:1653
+#: src/pdf/main.zig:1741
 msgid "Cannot change the PDF"
 msgstr ""
 
@@ -532,11 +588,11 @@ msgstr ""
 msgid "Cannot edit compositor.toml"
 msgstr ""
 
-#: src/settings/window.zig:2430
+#: src/settings/window.zig:2433
 msgid "Cannot edit the compositor settings"
 msgstr ""
 
-#: src/settings/window.zig:2461
+#: src/settings/window.zig:2464
 msgid "Cannot edit the labwc configuration"
 msgstr ""
 
@@ -556,7 +612,7 @@ msgstr ""
 msgid "Cannot open the file"
 msgstr ""
 
-#: src/pdf/main.zig:1543
+#: src/pdf/main.zig:1647
 msgid "Cannot open the link"
 msgstr ""
 
@@ -568,15 +624,15 @@ msgstr ""
 msgid "Cannot open this file"
 msgstr ""
 
-#: src/term/view.zig:2240
+#: src/term/view.zig:2541
 msgid "Cannot open this link"
 msgstr ""
 
-#: src/pdf/main.zig:2670
+#: src/pdf/main.zig:2759
 msgid "Cannot organise the pages"
 msgstr ""
 
-#: src/edit/editor.zig:2535 src/pdf/main.zig:2772
+#: src/edit/editor.zig:2535 src/pdf/main.zig:2861
 msgid "Cannot print"
 msgstr ""
 
@@ -596,7 +652,7 @@ msgstr ""
 msgid "Cannot read this process"
 msgstr ""
 
-#: src/pdf/main.zig:1696
+#: src/pdf/main.zig:1784
 msgid "Cannot recognise the text"
 msgstr ""
 
@@ -620,11 +676,11 @@ msgstr ""
 msgid "Cannot save the file"
 msgstr ""
 
-#: src/term/window.zig:1604
+#: src/term/window.zig:1605
 msgid "Cannot save the output"
 msgstr ""
 
-#: src/pdf/organise.zig:414
+#: src/pdf/organise.zig:415
 msgid "Cannot save the pages"
 msgstr ""
 
@@ -652,7 +708,7 @@ msgstr ""
 msgid "Cannot use this pattern"
 msgstr ""
 
-#: src/settings/window.zig:2419
+#: src/settings/window.zig:2422
 msgid "Cannot write the compositor settings"
 msgstr ""
 
@@ -660,7 +716,7 @@ msgstr ""
 msgid "Cannot write the image"
 msgstr ""
 
-#: src/settings/window.zig:2475
+#: src/settings/window.zig:2478
 msgid "Cannot write the labwc configuration"
 msgstr ""
 
@@ -712,7 +768,7 @@ msgstr ""
 msgid "Change the time zone."
 msgstr ""
 
-#: src/pdf/main.zig:1678
+#: src/pdf/main.zig:1766
 msgid "Changes are allowed to this signed file now. Ask for the change again."
 msgstr ""
 
@@ -738,6 +794,10 @@ msgstr ""
 
 #: src/edit/editor.zig:2313
 msgid "Character encoding"
+msgstr ""
+
+#: src/edit/editor.zig:462
+msgid "Check _Spelling"
 msgstr ""
 
 #: src/calendar/main.zig:1770
@@ -824,7 +884,7 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-#: src/term/view.zig:2276
+#: src/term/view.zig:2577
 msgid "Clear Scrollback"
 msgstr ""
 
@@ -840,15 +900,15 @@ msgstr ""
 msgid "Click characters to collect them here"
 msgstr ""
 
-#: src/term/view.zig:958
+#: src/term/view.zig:996
 msgid "Clipboard changed"
 msgstr ""
 
-#: src/term/view.zig:909
+#: src/term/view.zig:940
 msgid "Clipboard read"
 msgstr ""
 
-#: src/term/view.zig:897
+#: src/term/view.zig:928
 msgid "Clipboard read refused"
 msgstr ""
 
@@ -872,15 +932,19 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
-#: src/term/view.zig:2278
+#: src/term/view.zig:2579
 msgid "Close Pane"
+msgstr ""
+
+#: src/term/window.zig:328
+msgid "Close _Pane"
 msgstr ""
 
 #: src/panel/taskbar.zig:248
 msgid "Close all windows"
 msgstr ""
 
-#: src/edit/editor.zig:2624 src/files/window.zig:974 src/hex/main.zig:248 src/pdf/main.zig:3287 ...
+#: src/edit/editor.zig:2624 src/files/window.zig:974 src/hex/main.zig:248 src/pdf/main.zig:3397 ...
 msgid "Close tab"
 msgstr ""
 
@@ -888,7 +952,7 @@ msgstr ""
 msgid "Close tab (Ctrl+W)"
 msgstr ""
 
-#: src/term/window.zig:784
+#: src/term/window.zig:785
 msgid "Close this pane"
 msgstr ""
 
@@ -936,7 +1000,7 @@ msgstr ""
 msgid "Comment (optional)"
 msgstr ""
 
-#: src/settings/window.zig:2284
+#: src/settings/window.zig:2285
 msgid "Common layouts"
 msgstr ""
 
@@ -964,6 +1028,10 @@ msgstr ""
 msgid "Connect to Server…"
 msgstr ""
 
+#: src/files/window.zig:859
+msgid "Connect to _Server…"
+msgstr ""
+
 #: src/files/window.zig:1262 src/settings/hwpages.zig:1015 src/settings/hwpages.zig:1035 src/settings/netpage.zig:247 ...
 msgid "Connecting…"
 msgstr ""
@@ -972,24 +1040,48 @@ msgstr ""
 msgid "Contact it gives"
 msgstr ""
 
-#: src/pdf/main.zig:1627
+#: src/pdf/main.zig:1715
 msgid "Copied the text of this page."
 msgstr ""
 
-#: src/hex/main.zig:2752 src/pdf/main.zig:1618
+#: src/hex/main.zig:2752 src/pdf/bookview.zig:584 src/pdf/main.zig:1706
 msgid "Copied."
 msgstr ""
 
-#: src/charmap/main.zig:176 src/color/main.zig:103 src/hex/main.zig:2519 src/pdf/main.zig:2255 ...
+#: src/charmap/main.zig:176 src/color/main.zig:103 src/hex/main.zig:2519 src/pdf/main.zig:2344 ...
 msgid "Copy"
 msgstr ""
 
-#: src/term/view.zig:2264
+#: src/term/view.zig:2565
 msgid "Copy Link Address"
 msgstr ""
 
-#: src/term/view.zig:2267
+#: src/term/view.zig:2568
 msgid "Copy as HTML"
+msgstr ""
+
+#: src/hex/main.zig:139
+msgid "Copy as _Base64"
+msgstr ""
+
+#: src/hex/main.zig:137
+msgid "Copy as _C array"
+msgstr ""
+
+#: src/term/window.zig:334
+msgid "Copy as _HTML"
+msgstr ""
+
+#: src/hex/main.zig:138
+msgid "Copy as _Python bytes"
+msgstr ""
+
+#: src/hex/main.zig:140
+msgid "Copy as escaped _string"
+msgstr ""
+
+#: src/hex/main.zig:127
+msgid "Copy as te_xt   Ctrl+Shift+C"
 msgstr ""
 
 #: src/hex/main.zig:3264
@@ -1004,8 +1096,12 @@ msgstr ""
 msgid "Copy it to this computer first."
 msgstr ""
 
-#: src/settings/window.zig:2245
+#: src/settings/window.zig:2246
 msgid "Copy on select"
+msgstr ""
+
+#: src/pdf/main.zig:3087
+msgid "Copy page _text"
 msgstr ""
 
 #: src/calendar/main.zig:354
@@ -1128,16 +1224,28 @@ msgstr ""
 msgid "Critical battery level (%)"
 msgstr ""
 
-#: src/pdf/organise.zig:563
+#: src/pdf/organise.zig:564
 msgid "Ctrl or Shift selects several pages. The result is a new file with this document's title and author: page labels, attachments, other properties, scripts, signatures and links to other files are not copied. Leaving a page out is not redaction."
 msgstr ""
 
-#: src/settings/window.zig:2240
+#: src/edit/editor.zig:401 src/files/window.zig:866
+msgid "Cu_t"
+msgstr ""
+
+#: src/hex/main.zig:125
+msgid "Cu_t          Ctrl+X"
+msgstr ""
+
+#: src/settings/window.zig:2241
 msgid "Cursor"
 msgstr ""
 
 #: src/settings/hwpages.zig:1619
 msgid "Custom format"
+msgstr ""
+
+#: src/settings/window.zig:786
+msgid "Cycle through the pictures in a folder"
 msgstr ""
 
 #: src/settings/hwpages.zig:757
@@ -1148,8 +1256,16 @@ msgstr ""
 msgid "DNS servers, separated by spaces (leave empty to use the network's)"
 msgstr ""
 
+#: src/edit/editor.zig:407
+msgid "D_elete Line"
+msgstr ""
+
 #: src/settings/window.zig:738
 msgid "Dark mode"
+msgstr ""
+
+#: src/hex/main.zig:175
+msgid "Data _inspector"
 msgstr ""
 
 #: src/hex/main.zig:424
@@ -1176,7 +1292,7 @@ msgstr ""
 msgid "Default (dkde-ui, Microsoft Fluent UI)"
 msgstr ""
 
-#: src/settings/window.zig:2685
+#: src/settings/window.zig:2688
 msgid "Default apps"
 msgstr ""
 
@@ -1192,11 +1308,11 @@ msgstr ""
 msgid "Delay (s)"
 msgstr ""
 
-#: src/calendar/main.zig:1407 src/hex/main.zig:3176 src/pdf/main.zig:1908 src/pdf/organise.zig:545
+#: src/calendar/main.zig:1407 src/hex/main.zig:3176 src/pdf/main.zig:1997 src/pdf/organise.zig:546
 msgid "Delete"
 msgstr ""
 
-#: src/pdf/main.zig:2267
+#: src/pdf/main.zig:2356
 msgid "Delete annotation"
 msgstr ""
 
@@ -1300,12 +1416,20 @@ msgstr ""
 msgid "Draw on the screen (Super+Shift+P)"
 msgstr ""
 
-#: src/pdf/main.zig:1052
+#: src/pdf/main.zig:1167
 msgid "Drawing: drag on the page. Escape stops."
 msgstr ""
 
 #: src/settings/window.zig:1632
 msgid "Drop a window on the left or right edge for that half, on a corner for that quarter, on the very top edge to maximize; a tinted outline shows where it will go. Drag to the top of the screen for a card of more layouts (thirds, mixed); Super+Z offers the same ones from the keyboard."
+msgstr ""
+
+#: src/edit/editor.zig:395 src/files/window.zig:863 src/hex/main.zig:119 src/pdf/main.zig:3081
+msgid "E_xit"
+msgstr ""
+
+#: src/pdf/main.zig:1897
+msgid "Ebooks cannot be marked up yet."
 msgstr ""
 
 #: src/calendar/main.zig:1403
@@ -1320,7 +1444,7 @@ msgstr ""
 msgid "Edit event"
 msgstr ""
 
-#: src/pdf/main.zig:2266
+#: src/pdf/main.zig:2355
 msgid "Edit note…"
 msgstr ""
 
@@ -1340,6 +1464,10 @@ msgstr ""
 msgid "Effects are part of DKDE's own compositor (Wayland) and of dkde-wm with its compositing manager dkde-xcomp (X11). They are not available under labwc, where nothing draws the windows but the program itself. Choose a DKDE window system under Windows to use them."
 msgstr ""
 
+#: src/settings/window.zig:2220
+msgid "Empty starts in your home folder"
+msgstr ""
+
 #: src/files/window.zig:2400
 msgid "Empty the Trash?"
 msgstr ""
@@ -1348,11 +1476,11 @@ msgstr ""
 msgid "Enable writing to this disk?"
 msgstr ""
 
-#: src/pdf/organise.zig:329
+#: src/pdf/organise.zig:330
 msgid "Encrypted files cannot be added: the new file would not be protected."
 msgstr ""
 
-#: src/pdf/organise.zig:411
+#: src/pdf/organise.zig:412
 msgid "Encrypted files cannot be used: the new file would not be protected."
 msgstr ""
 
@@ -1372,7 +1500,7 @@ msgstr ""
 msgid "Events"
 msgstr ""
 
-#: src/pdf/main.zig:1710
+#: src/pdf/main.zig:1798
 msgid "Every page has text already: there is nothing to recognise."
 msgstr ""
 
@@ -1392,12 +1520,20 @@ msgstr ""
 msgid "Export the calendar"
 msgstr ""
 
+#: src/settings/window.zig:2221
+msgid "Extra variables for the program: NAME=value;OTHER=value"
+msgstr ""
+
 #: src/files/window.zig:3157
 msgid "Extract to"
 msgstr ""
 
 #: src/files/window.zig:3149
 msgid "Extracting…"
+msgstr ""
+
+#: src/pdf/main.zig:3125
+msgid "F_ull Screen"
 msgstr ""
 
 #: src/store/main.zig:332
@@ -1412,7 +1548,7 @@ msgstr ""
 msgid "File operations"
 msgstr ""
 
-#: src/files/window.zig:719
+#: src/files/window.zig:719 src/files/window.zig:987 src/files/window.zig:1005
 msgid "Files"
 msgstr ""
 
@@ -1440,15 +1576,35 @@ msgstr ""
 msgid "Find"
 msgstr ""
 
+#: src/edit/editor.zig:426 src/hex/main.zig:133 src/pdf/main.zig:3091
+msgid "Find _Next"
+msgstr ""
+
+#: src/edit/editor.zig:427 src/hex/main.zig:134 src/pdf/main.zig:3092
+msgid "Find _Previous"
+msgstr ""
+
+#: src/hex/main.zig:159 src/hex/main.zig:208
+msgid "Find _strings…"
+msgstr ""
+
 #: src/settings/window.zig:210
 msgid "Find a setting"
+msgstr ""
+
+#: src/edit/editor.zig:425
+msgid "Find and _Replace…"
+msgstr ""
+
+#: src/edit/editor.zig:430
+msgid "Find in F_iles…"
 msgstr ""
 
 #: src/edit/panels.zig:254
 msgid "Find in files"
 msgstr ""
 
-#: src/term/view.zig:2271
+#: src/term/view.zig:2572
 msgid "Find…"
 msgstr ""
 
@@ -1460,6 +1616,18 @@ msgstr ""
 msgid "First Modified"
 msgstr ""
 
+#: src/pdf/main.zig:3121
+msgid "First Page _Alone"
+msgstr ""
+
+#: src/pdf/main.zig:3116
+msgid "Fit _page"
+msgstr ""
+
+#: src/pdf/main.zig:3115
+msgid "Fit _width"
+msgstr ""
+
 #: src/calendar/main.zig:314
 msgid "Fixed (13 months)"
 msgstr ""
@@ -1468,20 +1636,40 @@ msgstr ""
 msgid "Fixed address (IPv4)"
 msgstr ""
 
+#: src/settings/window.zig:2230
+msgid "Fixed tab title; empty follows the program"
+msgstr ""
+
 #: src/settings/window.zig:1827
 msgid "Flames follow the pointer; Super+Shift+F turns them on and off. Needs the GLES renderer."
 msgstr ""
 
-#: src/pdf/main.zig:2083
+#: src/pdf/main.zig:2172
 msgid "Flatten"
 msgstr ""
 
-#: src/pdf/main.zig:2086
+#: src/pdf/main.zig:2175
 msgid "Flatten the form?"
 msgstr ""
 
 #: src/settings/window.zig:1617
 msgid "Floating keeps windows where you put them; tiling shares the screen between them (Super+T switches)."
+msgstr ""
+
+#: src/term/window.zig:367
+msgid "Focus Pane A_bove"
+msgstr ""
+
+#: src/term/window.zig:368
+msgid "Focus Pane Bel_ow"
+msgstr ""
+
+#: src/term/window.zig:365
+msgid "Focus Pane on the Le_ft"
+msgstr ""
+
+#: src/term/window.zig:366
+msgid "Focus Pane on the Ri_ght"
 msgstr ""
 
 #: src/files/window.zig:761
@@ -1502,6 +1690,10 @@ msgstr ""
 
 #: src/charmap/main.zig:311
 msgid "Fonts (TTF, OTF)"
+msgstr ""
+
+#: src/settings/window.zig:2307
+msgid "For typing Chinese, Japanese or Korean (needs fcitx5 or IBus). Automatic runs one only if the system is in one of those languages. Applies from your next sign-in."
 msgstr ""
 
 #: src/settings/netpage.zig:309
@@ -1552,6 +1744,10 @@ msgstr ""
 msgid "Gateway, for example 192.168.1.1"
 msgstr ""
 
+#: src/hex/main.zig:204
+msgid "Get _ImHex patterns…"
+msgstr ""
+
 #: src/parted/main.zig:1097
 msgid "Give a full file path, such as /home/you/disk.img."
 msgstr ""
@@ -1570,6 +1766,10 @@ msgstr ""
 
 #: src/calendar/main.zig:395
 msgid "Go back to the fonts the program carries"
+msgstr ""
+
+#: src/hex/main.zig:181
+msgid "Go to _sector…"
 msgstr ""
 
 #: src/edit/editor.zig:2248
@@ -1604,8 +1804,16 @@ msgstr ""
 msgid "Gregorian"
 msgstr ""
 
+#: src/settings/window.zig:1937
+msgid "Group an app's windows into one button"
+msgstr ""
+
 #: src/color/main.zig:80
 msgid "HSL"
+msgstr ""
+
+#: src/settings/window.zig:2226
+msgid "Height of a new window in lines; 0 uses the default size"
 msgstr ""
 
 #: src/help/main.zig:69 src/help/main.zig:165 src/help/main.zig:210
@@ -1620,11 +1828,11 @@ msgstr ""
 msgid "Hex Editor"
 msgstr ""
 
-#: src/pdf/main.zig:2256 src/pdf/main.zig:3061
+#: src/pdf/main.zig:2345 src/pdf/main.zig:3164
 msgid "Highlight"
 msgstr ""
 
-#: src/pdf/main.zig:3061
+#: src/pdf/main.zig:3164
 msgid "Highlight the selected text (Ctrl+H)"
 msgstr ""
 
@@ -1648,8 +1856,20 @@ msgstr ""
 msgid "Home"
 msgstr ""
 
+#: src/settings/window.zig:1933
+msgid "How many desktops to switch between. Ctrl+Alt+Left/Right switches; add Shift to take the window along"
+msgstr ""
+
+#: src/settings/window.zig:1993
+msgid "How many recently used apps the Start menu lists"
+msgstr ""
+
 #: src/help/main.zig:79
 msgid "How the list is arranged"
+msgstr ""
+
+#: src/settings/window.zig:778
+msgid "How the picture fills the screen"
 msgstr ""
 
 #: src/settings/netpage.zig:431
@@ -1666,6 +1886,10 @@ msgstr ""
 
 #: src/settings/window.zig:750
 msgid "Icon theme"
+msgstr ""
+
+#: src/settings/window.zig:750
+msgid "Icons for apps, folders and file types"
 msgstr ""
 
 #: src/hex/main.zig:1472
@@ -1706,6 +1930,14 @@ msgstr ""
 
 #: src/settings/hwpages.zig:1420
 msgid "Input device"
+msgstr ""
+
+#: src/settings/window.zig:2307
+msgid "Input method"
+msgstr ""
+
+#: src/edit/editor.zig:456
+msgid "Insert _Spaces Instead of Tabs"
 msgstr ""
 
 #: src/edit/editor.zig:2315
@@ -1784,6 +2016,10 @@ msgstr ""
 msgid "Jump to any date, past or future, by date, day code or Rosquin year"
 msgstr ""
 
+#: src/hex/main.zig:205
+msgid "Kaitai formats _folder…"
+msgstr ""
+
 #: src/edit/doc.zig:103
 msgid "Keep Mine"
 msgstr ""
@@ -1796,6 +2032,10 @@ msgstr ""
 msgid "Keep or revert the last change first."
 msgstr ""
 
+#: src/settings/window.zig:2222
+msgid "Keep the tab open to read what it printed"
+msgstr ""
+
 #: src/edit/doc.zig:104
 msgid "Keep the text as it is here; saving will overwrite the file"
 msgstr ""
@@ -1804,7 +2044,7 @@ msgstr ""
 msgid "Key bytes in hex; they repeat over the selection (for example 5a or de ad be ef):"
 msgstr ""
 
-#: src/settings/window.zig:2279
+#: src/settings/window.zig:2280
 msgid "Keyboard"
 msgstr ""
 
@@ -1832,6 +2072,10 @@ msgstr ""
 msgid "Lap"
 msgstr ""
 
+#: src/files/window.zig:882
+msgid "Lar_ge Icons"
+msgstr ""
+
 #: src/files/window.zig:3806
 msgid "Large Icons"
 msgstr ""
@@ -1844,7 +2088,7 @@ msgstr ""
 msgid "Lay the Novus Ordo, 1962 or Russian Orthodox liturgical calendar over the days"
 msgstr ""
 
-#: src/settings/window.zig:2304
+#: src/settings/window.zig:2305
 msgid "Layout (press Enter to apply)"
 msgstr ""
 
@@ -1928,11 +2172,11 @@ msgstr ""
 msgid "Login"
 msgstr ""
 
-#: src/pdf/main.zig:2041
+#: src/pdf/main.zig:2130
 msgid "Looking at the signatures…"
 msgstr ""
 
-#: src/pdf/main.zig:1703
+#: src/pdf/main.zig:1791
 msgid "Looking for scanned pages…"
 msgstr ""
 
@@ -1972,7 +2216,7 @@ msgstr ""
 msgid "Maximize"
 msgstr ""
 
-#: src/term/window.zig:781
+#: src/term/window.zig:782
 msgid "Maximize this pane (Ctrl+Shift+E)"
 msgstr ""
 
@@ -1984,8 +2228,20 @@ msgstr ""
 msgid "Minimize"
 msgstr ""
 
+#: src/settings/window.zig:2240
+msgid "Mode"
+msgstr ""
+
 #: src/files/props.zig:80
 msgid "Modified"
+msgstr ""
+
+#: src/term/window.zig:353
+msgid "Monitor for _Activity"
+msgstr ""
+
+#: src/term/window.zig:354
+msgid "Monitor for _Silence"
 msgstr ""
 
 #: src/parted/main.zig:207
@@ -2004,7 +2260,7 @@ msgstr ""
 msgid "Mounting…"
 msgstr ""
 
-#: src/settings/window.zig:2579
+#: src/settings/window.zig:2582
 msgid "Mouse & touchpad"
 msgstr ""
 
@@ -2012,11 +2268,27 @@ msgstr ""
 msgid "Mouse gestures"
 msgstr ""
 
-#: src/pdf/organise.zig:542
+#: src/pdf/organise.zig:543
 msgid "Move Down"
 msgstr ""
 
-#: src/pdf/organise.zig:541
+#: src/edit/editor.zig:409
+msgid "Move Line Do_wn"
+msgstr ""
+
+#: src/edit/editor.zig:408
+msgid "Move Line _Up"
+msgstr ""
+
+#: src/term/window.zig:373
+msgid "Move Tab R_ight"
+msgstr ""
+
+#: src/term/window.zig:372
+msgid "Move Tab _Left"
+msgstr ""
+
+#: src/pdf/organise.zig:542
 msgid "Move Up"
 msgstr ""
 
@@ -2024,7 +2296,11 @@ msgstr ""
 msgid "Move to Trash"
 msgstr ""
 
-#: src/settings/window.zig:2543
+#: src/files/window.zig:871
+msgid "Move to _Trash"
+msgstr ""
+
+#: src/settings/window.zig:2546
 msgid "Mute"
 msgstr ""
 
@@ -2036,7 +2312,7 @@ msgstr ""
 msgid "Name (letters, digits and underscores)"
 msgstr ""
 
-#: src/pdf/organise.zig:364
+#: src/pdf/organise.zig:365
 msgid "Name for the parts (a number is added)"
 msgstr ""
 
@@ -2056,8 +2332,16 @@ msgstr ""
 msgid "Native font"
 msgstr ""
 
-#: src/settings/window.zig:2603
+#: src/settings/window.zig:2606
 msgid "Natural scrolling"
+msgstr ""
+
+#: src/edit/editor.zig:450
+msgid "Ne_xt Tab"
+msgstr ""
+
+#: src/settings/window.zig:1935
+msgid "Needs the panel to be restarted to take effect"
 msgstr ""
 
 #: src/files/window.zig:1617 src/settings/hwpages.zig:706 src/settings/netpage.zig:64
@@ -2084,6 +2368,18 @@ msgstr ""
 msgid "New Folder"
 msgstr ""
 
+#: src/files/window.zig:853
+msgid "New _Folder"
+msgstr ""
+
+#: src/files/window.zig:852 src/pdf/main.zig:3069 src/term/window.zig:323
+msgid "New _Tab"
+msgstr ""
+
+#: src/term/window.zig:324
+msgid "New _Window"
+msgstr ""
+
 #: src/parted/main.zig:1001
 msgid "New disk image"
 msgstr ""
@@ -2096,7 +2392,7 @@ msgstr ""
 msgid "New group name"
 msgstr ""
 
-#: src/pdf/main.zig:2332 src/pdf/main.zig:2863
+#: src/pdf/main.zig:2421 src/pdf/main.zig:2953
 msgid "New note"
 msgstr ""
 
@@ -2120,7 +2416,7 @@ msgstr ""
 msgid "New size (MiB)"
 msgstr ""
 
-#: src/pdf/main.zig:3282 src/term/window.zig:246
+#: src/pdf/main.zig:3392 src/term/window.zig:246
 msgid "New tab"
 msgstr ""
 
@@ -2168,7 +2464,7 @@ msgstr ""
 msgid "No administrator group found"
 msgstr ""
 
-#: src/pdf/main.zig:2468
+#: src/pdf/main.zig:2557
 msgid "No bookmarks yet.\nPress Ctrl+D to bookmark a page."
 msgstr ""
 
@@ -2188,11 +2484,11 @@ msgstr ""
 msgid "No input seat found."
 msgstr ""
 
-#: src/pdf/main.zig:2734
+#: src/pdf/main.zig:2823
 msgid "No installed font that can be embedded in a PDF has all of these characters."
 msgstr ""
 
-#: src/pdf/main.zig:1649
+#: src/pdf/main.zig:1737
 msgid "No installed font that can be embedded in a PDF has all of these characters. Installing a TrueType (.ttf) font that has them will help; .otf fonts with CFF outlines and .ttc collections cannot be used."
 msgstr ""
 
@@ -2220,7 +2516,7 @@ msgstr ""
 msgid "No printers are set up, or the CUPS service (cupsd) is not running."
 msgstr ""
 
-#: src/edit/editor.zig:2100 src/term/window.zig:1634
+#: src/edit/editor.zig:2100 src/term/window.zig:1635
 msgid "No results"
 msgstr ""
 
@@ -2236,11 +2532,11 @@ msgstr ""
 msgid "No signatures were found."
 msgstr ""
 
-#: src/pdf/main.zig:1718
+#: src/pdf/main.zig:1806
 msgid "No temporary folder could be made."
 msgstr ""
 
-#: src/settings/window.zig:2524
+#: src/settings/window.zig:2527
 msgid "No working sound control found. Install the package wireplumber (provides wpctl, for PipeWire) or pulseaudio-utils (provides pactl, for PulseAudio and WSL) and make sure a sound server is running."
 msgstr ""
 
@@ -2256,11 +2552,11 @@ msgstr ""
 msgid "Not enough bytes here."
 msgstr ""
 
-#: src/hex/main.zig:1025 src/hex/main.zig:1146
+#: src/hex/main.zig:1025 src/hex/main.zig:1146 src/pdf/bookview.zig:542
 msgid "Not found."
 msgstr ""
 
-#: src/pdf/main.zig:1860
+#: src/pdf/main.zig:1949
 msgid "Note"
 msgstr ""
 
@@ -2272,7 +2568,7 @@ msgstr ""
 msgid "Nothing could be captured from that region."
 msgstr ""
 
-#: src/pdf/main.zig:2102
+#: src/pdf/main.zig:2191
 msgid "Nothing could be flattened."
 msgstr ""
 
@@ -2296,7 +2592,7 @@ msgstr ""
 msgid "Nothing to restore"
 msgstr ""
 
-#: src/pdf/main.zig:2838
+#: src/pdf/main.zig:2929
 msgid "Nothing to undo."
 msgstr ""
 
@@ -2308,16 +2604,20 @@ msgstr ""
 msgid "Novus Ordo"
 msgstr ""
 
-#: src/pdf/main.zig:1746
+#: src/pdf/main.zig:1834
 msgid "OCRmyPDF could not be started."
 msgstr ""
 
-#: src/pdf/main.zig:1774
+#: src/pdf/main.zig:1862
 msgid "OCRmyPDF left no result."
 msgstr ""
 
-#: src/files/props.zig:127 src/files/window.zig:2614 src/pdf/main.zig:1902 src/pdf/main.zig:2402
+#: src/files/props.zig:127 src/files/window.zig:2614 src/pdf/main.zig:1991 src/pdf/main.zig:2491
 msgid "OK"
+msgstr ""
+
+#: src/settings/window.zig:1936
+msgid "Off lets icons rest anywhere you drop them"
 msgstr ""
 
 #: src/hex/main.zig:893
@@ -2328,7 +2628,7 @@ msgstr ""
 msgid "Older match (Shift+Enter)"
 msgstr ""
 
-#: src/settings/window.zig:2582
+#: src/settings/window.zig:2585
 msgid "On X11 the pointer and touchpad are set with xinput or the X server's configuration, not here."
 msgstr ""
 
@@ -2372,7 +2672,7 @@ msgstr ""
 msgid "Only pictures on this computer can be the wallpaper."
 msgstr ""
 
-#: src/pdf/main.zig:1523
+#: src/pdf/main.zig:1627
 msgid "Only web and email links are opened."
 msgstr ""
 
@@ -2400,7 +2700,11 @@ msgstr ""
 msgid "Open Files"
 msgstr ""
 
-#: src/term/view.zig:2263
+#: src/files/window.zig:858
+msgid "Open Folder as _Administrator"
+msgstr ""
+
+#: src/term/view.zig:2564
 msgid "Open Link"
 msgstr ""
 
@@ -2412,8 +2716,20 @@ msgstr ""
 msgid "Open With"
 msgstr ""
 
-#: src/pdf/main.zig:331
-msgid "Open a PDF with File › Open (Ctrl+O), or drop one on this window."
+#: src/files/window.zig:857
+msgid "Open _Terminal Here"
+msgstr ""
+
+#: src/files/window.zig:855
+msgid "Open _With…"
+msgstr ""
+
+#: src/hex/main.zig:180
+msgid "Open _process memory…"
+msgstr ""
+
+#: src/pdf/main.zig:337
+msgid "Open a PDF or an ebook with File › Open (Ctrl+O), or drop one on this window."
 msgstr ""
 
 #: src/hex/main.zig:2183
@@ -2440,6 +2756,10 @@ msgstr ""
 msgid "Open file location"
 msgstr ""
 
+#: src/files/window.zig:856
+msgid "Open in New _Window"
+msgstr ""
+
 #: src/files/window.zig:4332
 msgid "Open in new tab"
 msgstr ""
@@ -2460,7 +2780,7 @@ msgstr ""
 msgid "Open the disk to copy from first."
 msgstr ""
 
-#: src/pdf/main.zig:1531 src/term/view.zig:2221
+#: src/pdf/main.zig:1635 src/term/view.zig:2522
 msgid "Open this link?"
 msgstr ""
 
@@ -2484,7 +2804,11 @@ msgstr ""
 msgid "Options"
 msgstr ""
 
-#: src/pdf/organise.zig:525
+#: src/pdf/main.zig:3074
+msgid "Organise Pa_ges…"
+msgstr ""
+
+#: src/pdf/organise.zig:526
 msgid "Organise Pages"
 msgstr ""
 
@@ -2492,7 +2816,7 @@ msgstr ""
 msgid "Out of memory"
 msgstr ""
 
-#: src/pdf/main.zig:567
+#: src/pdf/main.zig:604 src/pdf/main.zig:666
 msgid "Out of memory."
 msgstr ""
 
@@ -2512,27 +2836,27 @@ msgstr ""
 msgid "Owner"
 msgstr ""
 
-#: src/pdf/main.zig:2958 src/pdf/main.zig:3431
+#: src/pdf/main.zig:3061 src/pdf/main.zig:3541
 msgid "PDF Viewer"
 msgstr ""
 
-#: src/settings/window.zig:2242
+#: src/settings/window.zig:2243
 msgid "Padding (pixels)"
 msgstr ""
 
-#: src/pdf/main.zig:3054
+#: src/pdf/main.zig:3157
 msgid "Page"
 msgstr ""
 
-#: src/pdf/main.zig:304 src/pdf/stampdialog.zig:181
+#: src/pdf/main.zig:310 src/pdf/stampdialog.zig:181
 msgid "Pages"
 msgstr ""
 
-#: src/pdf/organise.zig:126
+#: src/pdf/organise.zig:127
 msgid "Pages of one file are placed in more than one piece (another file's pages or a blank page come between them): links between those pieces are lost, a form field shared by them becomes two, and what they share is stored twice. Keep the pages of each file together to avoid this. "
 msgstr ""
 
-#: src/pdf/organise.zig:577
+#: src/pdf/organise.zig:578
 msgid "Pages per part:"
 msgstr ""
 
@@ -2564,7 +2888,7 @@ msgstr ""
 msgid "Password"
 msgstr ""
 
-#: src/pdf/main.zig:650
+#: src/pdf/main.zig:763
 msgid "Password required"
 msgstr ""
 
@@ -2572,7 +2896,7 @@ msgstr ""
 msgid "Password:"
 msgstr ""
 
-#: src/term/view.zig:2268
+#: src/term/view.zig:2569
 msgid "Paste"
 msgstr ""
 
@@ -2580,7 +2904,7 @@ msgstr ""
 msgid "Paste the private iCal (.ics) link of the calendar. Google Calendar calls it \"Secret address in iCal format\" (calendar settings), Nextcloud and Fastmail \"subscription link\", Outlook \"Publish calendar\". Anyone with the link can read that calendar, so do not share it; it is kept in your dkde.toml."
 msgstr ""
 
-#: src/term/view.zig:1973
+#: src/term/view.zig:2261
 msgid "Paste too large"
 msgstr ""
 
@@ -2652,7 +2976,7 @@ msgstr ""
 msgid "Plays a short tone on the selected output."
 msgstr ""
 
-#: src/settings/window.zig:2598
+#: src/settings/window.zig:2601
 msgid "Pointer speed"
 msgstr ""
 
@@ -2662,6 +2986,14 @@ msgstr ""
 
 #: src/settings/hwpages.zig:1869
 msgid "Power & lock"
+msgstr ""
+
+#: src/term/window.zig:343
+msgid "Pr_eferences…"
+msgstr ""
+
+#: src/edit/editor.zig:451
+msgid "Pre_vious Tab"
 msgstr ""
 
 #: src/charmap/main.zig:109
@@ -2708,8 +3040,16 @@ msgstr ""
 msgid "Profiles"
 msgstr ""
 
+#: src/settings/window.zig:2219
+msgid "Program and arguments, for example ssh myserver. Empty runs your login shell"
+msgstr ""
+
 #: src/files/props.zig:24
 msgid "Properties"
+msgstr ""
+
+#: src/settings/window.zig:1914
+msgid "Put a taskbar on the second and later screens as well"
 msgstr ""
 
 #: src/settings/hwpages.zig:1826
@@ -2724,11 +3064,19 @@ msgstr ""
 msgid "RGB"
 msgstr ""
 
-#: src/term/view.zig:2274
+#: src/edit/editor.zig:390
+msgid "Re_load"
+msgstr ""
+
+#: src/hex/main.zig:144
+msgid "Re_verse selection"
+msgstr ""
+
+#: src/term/view.zig:2575
 msgid "Read-Only"
 msgstr ""
 
-#: src/term/view.zig:1546
+#: src/term/view.zig:1754
 msgid "Read-only"
 msgstr ""
 
@@ -2764,12 +3112,16 @@ msgstr ""
 msgid "Recent"
 msgstr ""
 
-#: src/pdf/main.zig:324
+#: src/pdf/main.zig:330
 msgid "Recent Documents"
 msgstr ""
 
 #: src/settings/window.zig:1993
 msgid "Recent apps shown"
+msgstr ""
+
+#: src/pdf/main.zig:3077
+msgid "Recognise _Text (OCR)"
 msgstr ""
 
 #: src/settings/hwpages.zig:734 src/settings/netpage.zig:90
@@ -2788,7 +3140,7 @@ msgstr ""
 msgid "Reload"
 msgstr ""
 
-#: src/pdf/main.zig:545
+#: src/pdf/main.zig:581
 msgid "Reload and discard the changes?"
 msgstr ""
 
@@ -2804,7 +3156,7 @@ msgstr ""
 msgid "Remote locations need gvfs"
 msgstr ""
 
-#: src/pdf/main.zig:279 src/settings/hwpages.zig:1191 src/settings/hwpages.zig:1340 src/settings/onlinepage.zig:520 ...
+#: src/pdf/main.zig:285 src/settings/hwpages.zig:1191 src/settings/hwpages.zig:1340 src/settings/onlinepage.zig:520 ...
 msgid "Remove"
 msgstr ""
 
@@ -2812,11 +3164,11 @@ msgstr ""
 msgid "Remove from bookmarks"
 msgstr ""
 
-#: src/settings/window.zig:2248
+#: src/settings/window.zig:2249
 msgid "Remove profile"
 msgstr ""
 
-#: src/pdf/main.zig:280
+#: src/pdf/main.zig:286
 msgid "Remove the selected bookmark"
 msgstr ""
 
@@ -2852,11 +3204,11 @@ msgstr ""
 msgid "Replace with"
 msgstr ""
 
-#: src/clock/main.zig:129 src/settings/hwpages.zig:2049 src/settings/hwpages.zig:2125 src/term/view.zig:2277
+#: src/clock/main.zig:129 src/settings/hwpages.zig:2049 src/settings/hwpages.zig:2125 src/term/view.zig:2578
 msgid "Reset"
 msgstr ""
 
-#: src/pdf/main.zig:2262
+#: src/pdf/main.zig:2351
 msgid "Reset this field"
 msgstr ""
 
@@ -2916,12 +3268,20 @@ msgstr ""
 msgid "Ripples spread from the pointer as you move it. Needs the GLES renderer."
 msgstr ""
 
-#: src/pdf/organise.zig:543
+#: src/pdf/organise.zig:544
 msgid "Rotate Left"
 msgstr ""
 
-#: src/pdf/organise.zig:544
+#: src/pdf/organise.zig:545
 msgid "Rotate Right"
+msgstr ""
+
+#: src/pdf/main.zig:3118
+msgid "Rotate _Left"
+msgstr ""
+
+#: src/pdf/main.zig:3119
+msgid "Rotate _Right"
 msgstr ""
 
 #: src/settings/window.zig:2226
@@ -2944,6 +3304,18 @@ msgstr ""
 msgid "Russian Orthodox"
 msgstr ""
 
+#: src/term/window.zig:362
+msgid "S_hrink Pane"
+msgstr ""
+
+#: src/pdf/main.zig:3097
+msgid "S_trike out selection"
+msgstr ""
+
+#: src/edit/editor.zig:443
+msgid "S_yntax Highlighting"
+msgstr ""
+
 #: src/settings/window.zig:808
 msgid "Same as the icon theme"
 msgstr ""
@@ -2952,19 +3324,31 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: src/pdf/organise.zig:581
+#: src/edit/editor.zig:389
+msgid "Save A_ll"
+msgstr ""
+
+#: src/pdf/organise.zig:582
 msgid "Save All…"
 msgstr ""
 
-#: src/term/view.zig:2275
+#: src/term/view.zig:2576
 msgid "Save Output As…"
 msgstr ""
 
-#: src/pdf/organise.zig:580
+#: src/pdf/organise.zig:581
 msgid "Save Selected…"
 msgstr ""
 
-#: src/pdf/organise.zig:364
+#: src/edit/editor.zig:388 src/hex/main.zig:115 src/pdf/main.zig:3073
+msgid "Save _As…"
+msgstr ""
+
+#: src/hex/main.zig:188
+msgid "Save as _image…"
+msgstr ""
+
+#: src/pdf/organise.zig:365
 msgid "Save as a new PDF"
 msgstr ""
 
@@ -2980,11 +3364,11 @@ msgstr ""
 msgid "Save image as"
 msgstr ""
 
-#: src/pdf/main.zig:3320
+#: src/pdf/main.zig:3430
 msgid "Save the changes to this PDF?"
 msgstr ""
 
-#: src/pdf/main.zig:3485
+#: src/pdf/main.zig:3596
 msgid "Save the changes to your PDFs?"
 msgstr ""
 
@@ -3004,7 +3388,7 @@ msgstr ""
 msgid "Saved in /etc/dhcpcd.conf. If the address does not change, restart the dhcpcd service."
 msgstr ""
 
-#: src/edit/editor.zig:1550 src/pdf/main.zig:640 src/settings/netpage.zig:568
+#: src/edit/editor.zig:1550 src/pdf/main.zig:753 src/settings/netpage.zig:568
 msgid "Saved."
 msgstr ""
 
@@ -3076,8 +3460,12 @@ msgstr ""
 msgid "Scrolling"
 msgstr ""
 
-#: src/pdf/main.zig:3071
+#: src/pdf/main.zig:3174
 msgid "Search"
+msgstr ""
+
+#: src/files/window.zig:885
+msgid "Search Su_bfolders"
 msgstr ""
 
 #: src/charmap/main.zig:123
@@ -3124,11 +3512,23 @@ msgstr ""
 msgid "Sector number (LBA, decimal or hex with 0x)"
 msgstr ""
 
-#: src/term/view.zig:2269
+#: src/term/view.zig:2570
 msgid "Select All"
 msgstr ""
 
-#: src/pdf/main.zig:2552
+#: src/edit/editor.zig:404 src/term/window.zig:336
+msgid "Select _All"
+msgstr ""
+
+#: src/hex/main.zig:130
+msgid "Select _All  Ctrl+A"
+msgstr ""
+
+#: src/pdf/main.zig:3088
+msgid "Select _all on page"
+msgstr ""
+
+#: src/pdf/main.zig:2641
 msgid "Select a bookmark to remove."
 msgstr ""
 
@@ -3148,7 +3548,7 @@ msgstr ""
 msgid "Select some bytes first."
 msgstr ""
 
-#: src/edit/editor.zig:1007 src/pdf/main.zig:1810 src/pdf/main.zig:1811
+#: src/edit/editor.zig:1007 src/pdf/main.zig:1899 src/pdf/main.zig:1900
 msgid "Select some text first."
 msgstr ""
 
@@ -3160,11 +3560,15 @@ msgstr ""
 msgid "Select the lines to sort."
 msgstr ""
 
-#: src/pdf/main.zig:1455
+#: src/pdf/main.zig:1559
 msgid "Selected. Ctrl+C copies, Ctrl+H highlights."
 msgstr ""
 
-#: src/settings/window.zig:2306
+#: src/settings/window.zig:2246
+msgid "Selecting text also copies it to the clipboard"
+msgstr ""
+
+#: src/settings/window.zig:2309
 msgid "Separate several layouts with commas, for example us,de. Written to compositor.toml, or labwc's environment file under labwc."
 msgstr ""
 
@@ -3212,6 +3616,18 @@ msgstr ""
 msgid "Show Hidden Files"
 msgstr ""
 
+#: src/files/window.zig:884
+msgid "Show _Hidden Files"
+msgstr ""
+
+#: src/edit/editor.zig:442
+msgid "Show _Whitespace"
+msgstr ""
+
+#: src/hex/main.zig:200
+msgid "Show _colours"
+msgstr ""
+
 #: src/files/window.zig:3582
 msgid "Show all applications"
 msgstr ""
@@ -3226,6 +3642,10 @@ msgstr ""
 
 #: src/store/main.zig:84
 msgid "Show everything (libraries and tools too)"
+msgstr ""
+
+#: src/pdf/main.zig:3127
+msgid "Show form _fields"
 msgstr ""
 
 #: src/store/main.zig:632
@@ -3272,6 +3692,10 @@ msgstr ""
 msgid "Show window titles (off for icons only)"
 msgstr ""
 
+#: src/settings/window.zig:777
+msgid "Shown behind the picture, or on its own"
+msgstr ""
+
 #: src/settings/window.zig:1761
 msgid "Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."
 msgstr ""
@@ -3304,11 +3728,15 @@ msgstr ""
 msgid "Sign-in failed."
 msgstr ""
 
+#: src/pdf/main.zig:3075
+msgid "Signat_ures…"
+msgstr ""
+
 #: src/pdf/signatures.zig:167
 msgid "Signature"
 msgstr ""
 
-#: src/pdf/main.zig:2058
+#: src/pdf/main.zig:2147
 msgid "Signatures"
 msgstr ""
 
@@ -3354,6 +3782,10 @@ msgstr ""
 
 #: src/settings/hwpages.zig:1890
 msgid "Sleep needs a sleep command (below). Power off needs nothing else."
+msgstr ""
+
+#: src/settings/window.zig:1913
+msgid "Slide the taskbar out of the way; touch the edge to show it"
 msgstr ""
 
 #: src/settings/window.zig:786
@@ -3408,7 +3840,7 @@ msgstr ""
 msgid "Sort"
 msgstr ""
 
-#: src/settings/window.zig:2521
+#: src/settings/window.zig:2524
 msgid "Sound"
 msgstr ""
 
@@ -3416,16 +3848,28 @@ msgstr ""
 msgid "Source"
 msgstr ""
 
-#: src/term/view.zig:2272
+#: src/term/view.zig:2573
 msgid "Split Left/Right"
 msgstr ""
 
-#: src/term/view.zig:2273
+#: src/term/view.zig:2574
 msgid "Split Top/Bottom"
 msgstr ""
 
-#: src/pdf/organise.zig:579
+#: src/term/window.zig:357
+msgid "Split _Left/Right"
+msgstr ""
+
+#: src/term/window.zig:358
+msgid "Split _Top/Bottom"
+msgstr ""
+
+#: src/pdf/organise.zig:580
 msgid "Split…"
+msgstr ""
+
+#: src/pdf/main.zig:3105
+msgid "Stam_p or Watermark…"
 msgstr ""
 
 #: src/pdf/stampdialog.zig:146
@@ -3468,11 +3912,11 @@ msgstr ""
 msgid "Stopwatch"
 msgstr ""
 
-#: src/pdf/main.zig:2258 src/pdf/main.zig:3063
+#: src/pdf/main.zig:2347 src/pdf/main.zig:3166
 msgid "Strike out"
 msgstr ""
 
-#: src/pdf/main.zig:3063
+#: src/pdf/main.zig:3166
 msgid "Strike out the selected text"
 msgstr ""
 
@@ -3482,6 +3926,10 @@ msgstr ""
 
 #: src/hex/structure.zig:681 src/hex/structure.zig:738
 msgid "Structure"
+msgstr ""
+
+#: src/hex/main.zig:201
+msgid "Structure _panel"
 msgstr ""
 
 #: src/files/window.zig:782
@@ -3498,6 +3946,18 @@ msgstr ""
 
 #: src/tasks/perfview.zig:809
 msgid "Supported"
+msgstr ""
+
+#: src/hex/main.zig:145
+msgid "Swap _16-bit units"
+msgstr ""
+
+#: src/hex/main.zig:146
+msgid "Swap _32-bit units"
+msgstr ""
+
+#: src/hex/main.zig:147
+msgid "Swap _64-bit units"
 msgstr ""
 
 #: src/files/window.zig:3791
@@ -3532,7 +3992,7 @@ msgstr ""
 msgid "Tab groups (Super+G)"
 msgstr ""
 
-#: src/term/window.zig:983
+#: src/term/window.zig:984
 msgid "Tab name (empty: the program's title)"
 msgstr ""
 
@@ -3552,7 +4012,7 @@ msgstr ""
 msgid "Takes effect the next time you sign in. labwc is used instead of the DKDE compositor when that is not installed or fails to start. New features come to the DKDE compositor and window manager only."
 msgstr ""
 
-#: src/settings/window.zig:2608
+#: src/settings/window.zig:2611
 msgid "Tap to click"
 msgstr ""
 
@@ -3572,8 +4032,20 @@ msgstr ""
 msgid "Taskbar"
 msgstr ""
 
+#: src/pdf/main.zig:3101
+msgid "Te_xt Box"
+msgstr ""
+
 #: src/panel/startmenu.zig:387 src/settings/window.zig:2133 src/term/window.zig:230
 msgid "Terminal"
+msgstr ""
+
+#: src/edit/editor.zig:435
+msgid "Terminal: _Go to This File's Folder"
+msgstr ""
+
+#: src/files/window.zig:888
+msgid "Terminal: _Go to This Folder"
 msgstr ""
 
 #: src/settings/hwpages.zig:1364
@@ -3588,19 +4060,19 @@ msgstr ""
 msgid "Text"
 msgstr ""
 
-#: src/pdf/main.zig:1449
+#: src/pdf/main.zig:1553
 msgid "Text box"
 msgstr ""
 
-#: src/pdf/main.zig:1053
+#: src/pdf/main.zig:1168
 msgid "Text box: drag out a box, or click. Escape stops."
 msgstr ""
 
-#: src/pdf/main.zig:1713 src/pdf/main.zig:1760
+#: src/pdf/main.zig:1801 src/pdf/main.zig:1848
 msgid "Text recognition failed"
 msgstr ""
 
-#: src/pdf/main.zig:1693
+#: src/pdf/main.zig:1781
 msgid "Text recognition is not installed"
 msgstr ""
 
@@ -3616,11 +4088,11 @@ msgstr ""
 msgid "That file could not be used as a font."
 msgstr ""
 
-#: src/pdf/organise.zig:409
+#: src/pdf/organise.zig:410
 msgid "That file is one the pages come from. Choose another name: the new file does not carry everything the old one has."
 msgstr ""
 
-#: src/pdf/main.zig:3377
+#: src/pdf/main.zig:3487
 msgid "That file is open in another tab with changes that are not saved. Save or close that tab first."
 msgstr ""
 
@@ -3636,8 +4108,12 @@ msgstr ""
 msgid "That group already exists."
 msgstr ""
 
-#: src/settings/window.zig:2339
+#: src/settings/window.zig:2342
 msgid "That is not a keyboard layout"
+msgstr ""
+
+#: src/pdf/bookview.zig:608
+msgid "That is not available for ebooks."
 msgstr ""
 
 #: src/hex/main.zig:3322
@@ -3656,7 +4132,7 @@ msgstr ""
 msgid "That password is too long."
 msgstr ""
 
-#: src/pdf/main.zig:1648
+#: src/pdf/main.zig:1736
 msgid "That text is longer than the field allows."
 msgstr ""
 
@@ -3664,7 +4140,7 @@ msgstr ""
 msgid "That username is taken."
 msgstr ""
 
-#: src/pdf/organise.zig:331
+#: src/pdf/organise.zig:332
 msgid "That would be more pages than this window can handle."
 msgstr ""
 
@@ -3700,7 +4176,7 @@ msgstr ""
 msgid "The change could not be made"
 msgstr ""
 
-#: src/pdf/main.zig:1651 src/pdf/main.zig:2735
+#: src/pdf/main.zig:1739 src/pdf/main.zig:2824
 msgid "The change could not be made."
 msgstr ""
 
@@ -3736,11 +4212,11 @@ msgstr ""
 msgid "The display refused that setting."
 msgstr ""
 
-#: src/pdf/main.zig:1770
+#: src/pdf/main.zig:1858
 msgid "The document changed while its text was being recognised. Run it again to include the changes."
 msgstr ""
 
-#: src/pdf/main.zig:1729
+#: src/pdf/main.zig:1817
 msgid "The document could not be written to a temporary file."
 msgstr ""
 
@@ -3748,7 +4224,11 @@ msgstr ""
 msgid "The download did not work"
 msgstr ""
 
-#: src/pdf/main.zig:564 src/pdf/organise.zig:332
+#: src/pdf/main.zig:658
+msgid "The file cannot be read, or it is too large."
+msgstr ""
+
+#: src/pdf/main.zig:601 src/pdf/organise.zig:333
 msgid "The file cannot be read."
 msgstr ""
 
@@ -3768,11 +4248,11 @@ msgstr ""
 msgid "The file grew while it was being read. Open it again when it has stopped changing."
 msgstr ""
 
-#: src/pdf/main.zig:627
+#: src/pdf/main.zig:740
 msgid "The file has changed on disk since it was opened here. Saving would replace the newer version. Use Save As to keep both, or reload the file and make the changes again."
 msgstr ""
 
-#: src/pdf/main.zig:3223
+#: src/pdf/main.zig:3330
 msgid "The file is no longer there."
 msgstr ""
 
@@ -3816,7 +4296,11 @@ msgstr ""
 msgid "The folder to search"
 msgstr ""
 
-#: src/pdf/main.zig:1650
+#: src/settings/window.zig:767
+msgid "The font dkde apps use for their text"
+msgstr ""
+
+#: src/pdf/main.zig:1738
 msgid "The font found for these characters cannot be embedded in this PDF."
 msgstr ""
 
@@ -3836,7 +4320,7 @@ msgstr ""
 msgid "The list of disks could not be read, so mounted disks cannot be ruled out."
 msgstr ""
 
-#: src/pdf/organise.zig:412
+#: src/pdf/organise.zig:413
 msgid "The new file could not be made."
 msgstr ""
 
@@ -3860,11 +4344,11 @@ msgstr ""
 msgid "The options below are for DKDE's own compositor and window manager. This session runs labwc, which is set through its own files."
 msgstr ""
 
-#: src/settings/window.zig:2470
+#: src/settings/window.zig:2473
 msgid "The original could not be backed up, so nothing was changed"
 msgstr ""
 
-#: src/pdf/main.zig:2666
+#: src/pdf/main.zig:2755
 msgid "The pages of an encrypted file cannot be organised: the new file would not be protected."
 msgstr ""
 
@@ -3888,11 +4372,11 @@ msgstr ""
 msgid "The passwords do not match."
 msgstr ""
 
-#: src/pdf/main.zig:2723
+#: src/pdf/main.zig:2812
 msgid "The picture file cannot be read (64 MiB at most)."
 msgstr ""
 
-#: src/pdf/main.zig:2733
+#: src/pdf/main.zig:2822
 msgid "The picture is too large."
 msgstr ""
 
@@ -3904,7 +4388,7 @@ msgstr ""
 msgid "The printer was not added"
 msgstr ""
 
-#: src/pdf/main.zig:1776
+#: src/pdf/main.zig:1864
 msgid "The result could not be opened."
 msgstr ""
 
@@ -3936,16 +4420,20 @@ msgstr ""
 msgid "The signature does not say which certificate is its own, so the name may not be the signer's."
 msgstr ""
 
-#: src/pdf/main.zig:2038
+#: src/pdf/main.zig:2127
 msgid "The signatures are being looked at already…"
 msgstr ""
 
-#: src/pdf/main.zig:2053
+#: src/pdf/main.zig:2142
 msgid "The signatures could not be looked at"
 msgstr ""
 
 #: src/settings/window.zig:1637
 msgid "The small card of more layouts (thirds, mixed) that appears at the top of the screen while you drag a window, and the list of windows offered for the empty zones after you drop on it. Off: dragging to an edge or corner still snaps. Needs the setting above."
+msgstr ""
+
+#: src/settings/window.zig:751
+msgid "The small glyphs on buttons, toolbars and window controls; they are looked up before the icon theme"
 msgstr ""
 
 #: src/hex/main.zig:2329
@@ -3972,15 +4460,15 @@ msgstr ""
 msgid "The test page could not be sent."
 msgstr ""
 
-#: src/pdf/main.zig:1689
+#: src/pdf/main.zig:1777
 msgid "The text is being recognised already…"
 msgstr ""
 
-#: src/term/view.zig:1973
+#: src/term/view.zig:2261
 msgid "The text is larger than the terminal can pass on at once, so nothing was pasted."
 msgstr ""
 
-#: src/pdf/main.zig:1805
+#: src/pdf/main.zig:1893
 msgid "The text is saved correctly, but this script may not be drawn correctly on the page."
 msgstr ""
 
@@ -3988,7 +4476,7 @@ msgstr ""
 msgid "The time was not changed"
 msgstr ""
 
-#: src/pdf/main.zig:2668
+#: src/pdf/main.zig:2757
 msgid "The window could not be opened."
 msgstr ""
 
@@ -4000,7 +4488,7 @@ msgstr ""
 msgid "There are already files in that folder. Remove it first, or choose another folder."
 msgstr ""
 
-#: src/pdf/main.zig:2028
+#: src/pdf/main.zig:2117
 msgid "There are no fields that can be reset."
 msgstr ""
 
@@ -4028,7 +4516,15 @@ msgstr ""
 msgid "This account cannot be deleted"
 msgstr ""
 
-#: src/pdf/main.zig:2536
+#: src/pdf/main.zig:664
+msgid "This book is protected (DRM), or is a kind of ebook that is not supported."
+msgstr ""
+
+#: src/pdf/main.zig:665
+msgid "This book is too large to open."
+msgstr ""
+
+#: src/pdf/main.zig:2625
 msgid "This bookmark has no destination."
 msgstr ""
 
@@ -4044,19 +4540,19 @@ msgstr ""
 msgid "This compositor does not support screen capture (wlr-screencopy)."
 msgstr ""
 
-#: src/pdf/main.zig:2667
+#: src/pdf/main.zig:2756
 msgid "This document has more pages than this window can handle."
 msgstr ""
 
-#: src/pdf/main.zig:1696
+#: src/pdf/main.zig:1784
 msgid "This document is encrypted. Save an unencrypted copy first."
 msgstr ""
 
-#: src/pdf/main.zig:662
+#: src/pdf/main.zig:775
 msgid "This document is protected. Enter its password."
 msgstr ""
 
-#: src/pdf/main.zig:566
+#: src/pdf/main.zig:603
 msgid "This document uses encryption that is not supported."
 msgstr ""
 
@@ -4064,23 +4560,23 @@ msgstr ""
 msgid "This drive is yours now: you can add files to it."
 msgstr ""
 
-#: src/pdf/main.zig:1647 src/pdf/main.zig:2110
+#: src/pdf/main.zig:1735 src/pdf/main.zig:2199
 msgid "This field is read-only."
 msgstr ""
 
-#: src/pdf/main.zig:600
+#: src/pdf/main.zig:638
 msgid "This file cannot be edited in place (it is encrypted or was damaged); you can still read it."
 msgstr ""
 
-#: src/pdf/main.zig:1645
+#: src/pdf/main.zig:1733
 msgid "This file cannot be edited in place."
 msgstr ""
 
-#: src/pdf/main.zig:2082
+#: src/pdf/main.zig:2171
 msgid "This file has no form to flatten."
 msgstr ""
 
-#: src/pdf/main.zig:1663
+#: src/pdf/main.zig:1751
 msgid "This file is signed"
 msgstr ""
 
@@ -4100,11 +4596,15 @@ msgstr ""
 msgid "This font has no characters here. Pick a font made for the Private Use Area."
 msgstr ""
 
-#: src/pdf/main.zig:565 src/pdf/organise.zig:330
+#: src/pdf/main.zig:602 src/pdf/organise.zig:331
 msgid "This is not a PDF document, or it is damaged."
 msgstr ""
 
-#: src/pdf/main.zig:2125
+#: src/pdf/main.zig:667
+msgid "This is not an ebook, or it is damaged."
+msgstr ""
+
+#: src/pdf/main.zig:2214
 msgid "This kind of field cannot be filled here."
 msgstr ""
 
@@ -4112,19 +4612,27 @@ msgstr ""
 msgid "This kind of file has no line comments."
 msgstr ""
 
-#: src/pdf/main.zig:1494 src/pdf/main.zig:1513 src/pdf/main.zig:1516
+#: src/pdf/main.zig:1598 src/pdf/main.zig:1617 src/pdf/main.zig:1620
 msgid "This kind of link is not supported."
 msgstr ""
 
-#: src/pdf/main.zig:2732
+#: src/pdf/main.zig:2821
 msgid "This kind of picture is not supported. PNG and JPEG work."
+msgstr ""
+
+#: src/pdf/bookview.zig:486
+msgid "This link leads outside the reading order."
 msgstr ""
 
 #: src/files/window.zig:1973
 msgid "This name contains hidden characters that change the direction of the text, a trick used to disguise the real file type."
 msgstr ""
 
-#: src/term/view.zig:1911
+#: src/pdf/bookview.zig:322
+msgid "This part of the book cannot be read: it is damaged or protected."
+msgstr ""
+
+#: src/term/view.zig:2199
 msgid "This paste may run commands"
 msgstr ""
 
@@ -4152,8 +4660,16 @@ msgstr ""
 msgid "Title"
 msgstr ""
 
+#: src/edit/editor.zig:416
+msgid "Title Case"
+msgstr ""
+
 #: src/calendar/main.zig:307
 msgid "Today"
+msgstr ""
+
+#: src/edit/editor.zig:410
+msgid "Toggle Co_mment"
 msgstr ""
 
 #: src/pdf/stampdialog.zig:128
@@ -4184,6 +4700,10 @@ msgstr ""
 msgid "Trust and Run"
 msgstr ""
 
+#: src/settings/window.zig:1938
+msgid "Turn off for a compact, icons-only taskbar"
+msgstr ""
+
 #: src/hex/main.zig:2096
 msgid "Turn on Disk ▸ Enable writing first."
 msgstr ""
@@ -4196,11 +4716,11 @@ msgstr ""
 msgid "Type"
 msgstr ""
 
-#: src/pdf/main.zig:2257 src/pdf/main.zig:3062
+#: src/pdf/main.zig:2346 src/pdf/main.zig:3165
 msgid "Underline"
 msgstr ""
 
-#: src/pdf/main.zig:3062
+#: src/pdf/main.zig:3165
 msgid "Underline the selected text"
 msgstr ""
 
@@ -4210,6 +4730,10 @@ msgstr ""
 
 #: src/charmap/main.zig:126
 msgid "Unicode block"
+msgstr ""
+
+#: src/edit/editor.zig:412
+msgid "Unin_dent"
 msgstr ""
 
 #: src/common/elevate.zig:199
@@ -4240,7 +4764,7 @@ msgstr ""
 msgid "Unsaved changes"
 msgstr ""
 
-#: src/hex/main.zig:466
+#: src/edit/doc.zig:74 src/hex/main.zig:466
 msgid "Untitled"
 msgstr ""
 
@@ -4262,6 +4786,10 @@ msgstr ""
 
 #: src/pdf/signatures.zig:169
 msgid "Usage rights"
+msgstr ""
+
+#: src/settings/window.zig:738
+msgid "Use a dark colour scheme for dkde apps"
 msgstr ""
 
 #: src/settings/window.zig:1138
@@ -4288,12 +4816,16 @@ msgstr ""
 msgid "Use lower-case letters, digits, _, - and ., starting with a letter."
 msgstr ""
 
-#: src/settings/window.zig:2339
+#: src/settings/window.zig:2342
 msgid "Use names such as us, de or us(dvorak), with commas between several."
 msgstr ""
 
 #: src/edit/editor.zig:132
 msgid "Use spaces"
+msgstr ""
+
+#: src/settings/window.zig:748
+msgid "Used for the Start button, selections and highlights"
 msgstr ""
 
 #: src/settings/window.zig:903
@@ -4316,11 +4848,11 @@ msgstr ""
 msgid "View and sort options"
 msgstr ""
 
-#: src/panel/bar.zig:347 src/settings/window.zig:1933
+#: src/panel/bar.zig:366 src/settings/window.zig:1933
 msgid "Virtual desktops"
 msgstr ""
 
-#: src/settings/window.zig:2538
+#: src/settings/window.zig:2541
 msgid "Volume"
 msgstr ""
 
@@ -4348,7 +4880,7 @@ msgstr ""
 msgid "Water ripples"
 msgstr ""
 
-#: src/pdf/main.zig:2087
+#: src/pdf/main.zig:2176
 msgid "What is filled in becomes part of the pages and can no longer be edited. Undo brings the fields back until the file is closed.\n\nThis is not redaction: the saved file still holds the earlier version, with the fields and their values."
 msgstr ""
 
@@ -4400,6 +4932,10 @@ msgstr ""
 msgid "Whether the signed bytes are still the ones that were signed is checked. Who signed is checked only against the certificates you put in your trust folder; a name that is not backed by one is only what the signature says about itself."
 msgstr ""
 
+#: src/settings/window.zig:1912
+msgid "Which edge of the screen the taskbar sits on"
+msgstr ""
+
 #: src/settings/hwpages.zig:1420
 msgid "Which microphone is used."
 msgstr ""
@@ -4424,7 +4960,7 @@ msgstr ""
 msgid "Who signed: the certificate leads to one you trust. The names in it are then as good as that certificate."
 msgstr ""
 
-#: src/panel/quick.zig:553 src/settings/hwpages.zig:733 src/settings/netpage.zig:89
+#: src/panel/quick.zig:617 src/settings/hwpages.zig:733 src/settings/netpage.zig:89
 msgid "Wi-Fi"
 msgstr ""
 
@@ -4438,6 +4974,10 @@ msgstr ""
 
 #: src/pdf/stampdialog.zig:177
 msgid "Width (% of page)"
+msgstr ""
+
+#: src/settings/window.zig:2225
+msgid "Width of a new window in characters; 0 uses the default size"
 msgstr ""
 
 #: src/settings/window.zig:2224
@@ -4528,11 +5068,11 @@ msgstr ""
 msgid "Write or discard your changes first; a clone copies what is on the disk."
 msgstr ""
 
-#: src/pdf/main.zig:2707
+#: src/pdf/main.zig:2796
 msgid "Write the pages as numbers and ranges, for example 1-3, 5, within this document."
 msgstr ""
 
-#: src/pdf/main.zig:2731
+#: src/pdf/main.zig:2820
 msgid "Write the text to put on the pages."
 msgstr ""
 
@@ -4596,11 +5136,11 @@ msgstr ""
 msgid "You may not write there."
 msgstr ""
 
-#: src/pdf/main.zig:3320 src/pdf/main.zig:3485
+#: src/pdf/main.zig:3430 src/pdf/main.zig:3596
 msgid "Your annotations, bookmarks and form entries are not saved yet."
 msgstr ""
 
-#: src/pdf/main.zig:545
+#: src/pdf/main.zig:581
 msgid "Your annotations, bookmarks, form entries and recognised text are not saved. Reading the file again loses them, and Undo cannot bring them back."
 msgstr ""
 
@@ -4616,11 +5156,23 @@ msgstr ""
 msgid "Your other shortcuts (from rc.xml)"
 msgstr ""
 
-#: src/pdf/main.zig:3070
+#: src/edit/editor.zig:447
+msgid "Zoom O_ut"
+msgstr ""
+
+#: src/edit/editor.zig:446 src/pdf/main.zig:3111 src/term/window.zig:346
+msgid "Zoom _In"
+msgstr ""
+
+#: src/pdf/main.zig:3112 src/term/window.zig:347
+msgid "Zoom _Out"
+msgstr ""
+
+#: src/pdf/main.zig:3173
 msgid "Zoom in"
 msgstr ""
 
-#: src/pdf/main.zig:3068
+#: src/pdf/main.zig:3171
 msgid "Zoom out"
 msgstr ""
 
@@ -4628,8 +5180,416 @@ msgstr ""
 msgid "Z–A"
 msgstr ""
 
+#: src/pdf/main.zig:3113
+msgid "_Actual size"
+msgstr ""
+
+#: src/edit/editor.zig:455
+msgid "_Auto Indent"
+msgstr ""
+
+#: src/files/window.zig:891 src/hex/main.zig:162
+msgid "_Back"
+msgstr ""
+
+#: src/hex/main.zig:176
+msgid "_Big-endian values"
+msgstr ""
+
+#: src/hex/main.zig:165
+msgid "_Bookmarks…"
+msgstr ""
+
+#: src/hex/main.zig:150
+msgid "_Checksums…"
+msgstr ""
+
+#: src/hex/main.zig:195
+msgid "_Choose format…"
+msgstr ""
+
+#: src/snip/main.zig:147
+msgid "_Close"
+msgstr ""
+
+#: src/edit/editor.zig:394 src/files/window.zig:862 src/pdf/main.zig:3080 src/term/window.zig:329
+msgid "_Close Tab"
+msgstr ""
+
+#: src/hex/main.zig:192
+msgid "_Close disk or process"
+msgstr ""
+
+#: src/hex/main.zig:117
+msgid "_Close tab"
+msgstr ""
+
+#: src/edit/editor.zig:402 src/files/window.zig:867 src/pdf/main.zig:3086 src/term/window.zig:333
+msgid "_Copy"
+msgstr ""
+
+#: src/hex/main.zig:126
+msgid "_Copy hex   Ctrl+C"
+msgstr ""
+
+#: src/files/window.zig:872
+msgid "_Delete Permanently"
+msgstr ""
+
+#: src/term/window.zig:374
+msgid "_Detach Tab"
+msgstr ""
+
+#: src/files/window.zig:878
+msgid "_Details"
+msgstr ""
+
+#: src/hex/main.zig:158
+msgid "_Disassemble selection…"
+msgstr ""
+
+#: src/pdf/main.zig:3100
+msgid "_Draw"
+msgstr ""
+
+#: src/edit/editor.zig:406
+msgid "_Duplicate Line"
+msgstr ""
+
+#: src/files/window.zig:875
+msgid "_Empty Trash"
+msgstr ""
+
+#: src/hex/main.zig:185
+msgid "_Enable writing"
+msgstr ""
+
+#: src/hex/main.zig:151
+msgid "_Entropy and histogram…"
+msgstr ""
+
+#: src/term/window.zig:363
+msgid "_Equal Sizes"
+msgstr ""
+
+#: src/edit/editor.zig:433
+msgid "_File Panel"
+msgstr ""
+
+#: src/hex/main.zig:142
+msgid "_Fill selection…"
+msgstr ""
+
+#: src/edit/editor.zig:424 src/hex/main.zig:132 src/pdf/main.zig:3090 src/term/window.zig:338
+msgid "_Find…"
+msgstr ""
+
+#: src/pdf/main.zig:3133
+msgid "_First page"
+msgstr ""
+
+#: src/pdf/main.zig:3108
+msgid "_Flatten Form…"
+msgstr ""
+
+#: src/hex/main.zig:161
+msgid "_Follow value as offset"
+msgstr ""
+
+#: src/edit/editor.zig:459
+msgid "_Font…"
+msgstr ""
+
+#: src/files/window.zig:892
+msgid "_Forward"
+msgstr ""
+
+#: src/snip/main.zig:143 src/term/window.zig:350
+msgid "_Full Screen"
+msgstr ""
+
+#: src/hex/main.zig:203
+msgid "_Get Kaitai formats…"
+msgstr ""
+
+#: src/edit/editor.zig:429
+msgid "_Go to Line…"
+msgstr ""
+
+#: src/hex/main.zig:135
+msgid "_Go to…"
+msgstr ""
+
+#: src/term/window.zig:361
+msgid "_Grow Pane"
+msgstr ""
+
+#: src/edit/editor.zig:440
+msgid "_Highlight Current Line"
+msgstr ""
+
+#: src/pdf/main.zig:3095
+msgid "_Highlight selection"
+msgstr ""
+
+#: src/edit/editor.zig:411
+msgid "_Indent"
+msgstr ""
+
+#: src/hex/main.zig:173
+msgid "_Insert mode  Insert"
+msgstr ""
+
+#: src/edit/editor.zig:418
+msgid "_Join Lines"
+msgstr ""
+
+#: src/pdf/main.zig:3136
+msgid "_Last page"
+msgstr ""
+
+#: src/edit/editor.zig:439
+msgid "_Line Numbers"
+msgstr ""
+
+#: src/files/window.zig:879
+msgid "_List"
+msgstr ""
+
+#: src/hex/main.zig:196
+msgid "_Load definition…"
+msgstr ""
+
+#: src/files/window.zig:894
+msgid "_Location…"
+msgstr ""
+
+#: src/term/window.zig:360
+msgid "_Maximize Pane"
+msgstr ""
+
+#: src/files/window.zig:881
+msgid "_Medium Icons"
+msgstr ""
+
+#: src/edit/editor.zig:383
+msgid "_New Tab"
+msgstr ""
+
+#: src/hex/main.zig:112
+msgid "_New tab"
+msgstr ""
+
+#: src/pdf/main.zig:3129 src/term/window.zig:376
+msgid "_Next Tab"
+msgstr ""
+
+#: src/hex/main.zig:154
+msgid "_Next difference"
+msgstr ""
+
+#: src/pdf/main.zig:3135
+msgid "_Next page"
+msgstr ""
+
+#: src/hex/main.zig:183
+msgid "_Next window"
+msgstr ""
+
+#: src/pdf/main.zig:3124
+msgid "_Night Mode"
+msgstr ""
+
+#: src/edit/editor.zig:448 src/term/window.zig:348
+msgid "_Normal Size"
+msgstr ""
+
+#: src/files/window.zig:854
+msgid "_Open"
+msgstr ""
+
+#: src/hex/main.zig:179
+msgid "_Open disk or partition…"
+msgstr ""
+
+#: src/edit/editor.zig:384 src/hex/main.zig:113 src/pdf/main.zig:3070
+msgid "_Open…"
+msgstr ""
+
+#: src/edit/editor.zig:437
+msgid "_Overview Map"
+msgstr ""
+
+#: src/edit/editor.zig:403 src/files/window.zig:868 src/term/window.zig:335
+msgid "_Paste"
+msgstr ""
+
+#: src/hex/main.zig:128
+msgid "_Paste        Ctrl+V"
+msgstr ""
+
+#: src/pdf/main.zig:3126
+msgid "_Presentation"
+msgstr ""
+
+#: src/pdf/main.zig:3130 src/term/window.zig:377
+msgid "_Previous Tab"
+msgstr ""
+
+#: src/hex/main.zig:155
+msgid "_Previous difference"
+msgstr ""
+
+#: src/pdf/main.zig:3134
+msgid "_Previous page"
+msgstr ""
+
+#: src/hex/main.zig:182
+msgid "_Previous window"
+msgstr ""
+
+#: src/edit/editor.zig:392 src/pdf/main.zig:3076
+msgid "_Print…"
+msgstr ""
+
+#: src/files/window.zig:860
+msgid "_Properties"
+msgstr ""
+
+#: src/term/window.zig:330
+msgid "_Quit"
+msgstr ""
+
+#: src/hex/main.zig:197
+msgid "_Re-parse"
+msgstr ""
+
+#: src/term/window.zig:352
+msgid "_Read-Only"
+msgstr ""
+
+#: src/edit/editor.zig:399
+msgid "_Redo"
+msgstr ""
+
+#: src/hex/main.zig:123
+msgid "_Redo        Ctrl+Y"
+msgstr ""
+
+#: src/snip/main.zig:144
+msgid "_Region…"
+msgstr ""
+
+#: src/pdf/main.zig:3078
+msgid "_Reload"
+msgstr ""
+
+#: src/files/window.zig:870
+msgid "_Rename"
+msgstr ""
+
+#: src/term/window.zig:371
+msgid "_Rename Tab…"
+msgstr ""
+
+#: src/term/window.zig:341
+msgid "_Reset"
+msgstr ""
+
+#: src/pdf/main.zig:3107
+msgid "_Reset Form"
+msgstr ""
+
+#: src/edit/editor.zig:464
+msgid "_Restore Tabs at Start"
+msgstr ""
+
+#: src/files/window.zig:874
+msgid "_Restore from Trash"
+msgstr ""
+
+#: src/hex/main.zig:116
+msgid "_Revert"
+msgstr ""
+
+#: src/edit/editor.zig:441
+msgid "_Right Margin"
+msgstr ""
+
+#: src/edit/editor.zig:387 src/hex/main.zig:114 src/pdf/main.zig:3072
+msgid "_Save"
+msgstr ""
+
+#: src/term/window.zig:326
+msgid "_Save Output As…"
+msgstr ""
+
+#: src/snip/main.zig:145
+msgid "_Scrolling Region…"
+msgstr ""
+
+#: src/pdf/main.zig:3123
+msgid "_Sidebar"
+msgstr ""
+
+#: src/files/window.zig:880
+msgid "_Small Icons"
+msgstr ""
+
+#: src/edit/editor.zig:417
+msgid "_Sort Lines"
+msgstr ""
+
+#: src/edit/editor.zig:436
+msgid "_Split View"
+msgstr ""
+
+#: src/edit/editor.zig:434
+msgid "_Terminal"
+msgstr ""
+
+#: src/files/window.zig:887
+msgid "_Terminal Panel"
+msgstr ""
+
+#: src/pdf/main.zig:3120
+msgid "_Two Pages"
+msgstr ""
+
+#: src/pdf/main.zig:3096
+msgid "_Underline selection"
+msgstr ""
+
+#: src/edit/editor.zig:398 src/pdf/main.zig:3084
+msgid "_Undo"
+msgstr ""
+
+#: src/hex/main.zig:122
+msgid "_Undo        Ctrl+Z"
+msgstr ""
+
+#: src/files/window.zig:893
+msgid "_Up"
+msgstr ""
+
+#: src/hex/main.zig:172
+msgid "_Uppercase hex"
+msgstr ""
+
 #: src/edit/editor.zig:120 src/edit/panels.zig:245 src/term/window.zig:221
 msgid "_Whole Words"
+msgstr ""
+
+#: src/edit/editor.zig:463
+msgid "_Word Completion"
+msgstr ""
+
+#: src/edit/editor.zig:454
+msgid "_Word Wrap"
+msgstr ""
+
+#: src/hex/main.zig:186
+msgid "_Write changes…"
 msgstr ""
 
 #: src/pdf/signatures.zig:256

@@ -21,6 +21,7 @@ const std = @import("std");
 const glib = @import("glib2");
 const paths = @import("paths.zig");
 const fsio = @import("fsio.zig");
+const plural = @import("plural.zig");
 
 const log = std.log.scoped(.i18n);
 
@@ -36,6 +37,37 @@ pub fn translate(msg: [:0]const u8) [:0]const u8 {
     ensureLoaded();
     const cat = catalog orelse return msg;
     return cat.find(msg) orelse msg;
+}
+
+/// For a sentence with a number in it: `one` or `many` in English, and the
+/// language's own form for `n` when it is translated. The number is not put in;
+/// write `{n}` where it goes and use `fill`.
+pub fn trn(comptime one: [:0]const u8, comptime many: [:0]const u8, n: u64) [:0]const u8 {
+    ensureLoaded();
+    if (catalog) |cat| if (cat.findPlural(one ++ "\x00" ++ many, n)) |t| return t;
+    return if (n == 1) one else many;
+}
+
+/// `text` with every `{name}` replaced, in `buf`; cut short rather than failing.
+/// Translations cannot be Zig format strings, which are fixed when compiling.
+pub fn fill(buf: []u8, text: []const u8, name: []const u8, value: []const u8) [:0]const u8 {
+    std.debug.assert(buf.len > 0 and name.len > 0);
+    var out: usize = 0;
+    var i: usize = 0;
+    while (i < text.len) {
+        const hit = text[i] == '{' and std.mem.startsWith(u8, text[i + 1 ..], name) and
+            i + 1 + name.len < text.len and text[i + 1 + name.len] == '}';
+        const piece = if (hit) value else text[i .. i + 1];
+        const n = @min(piece.len, buf.len - 1 - out);
+        @memcpy(buf[out..][0..n], piece[0..n]);
+        out += n;
+        if (n < piece.len) break;
+        i += if (hit) name.len + 2 else 1;
+    }
+    // Not half a character at the end.
+    while (out > 0 and !std.unicode.utf8ValidateSlice(buf[0..out])) out -= 1;
+    buf[out] = 0;
+    return buf[0..out :0];
 }
 
 // ---- the catalog ---------------------------------------------------------------------------------
@@ -90,6 +122,21 @@ pub const Catalog = struct {
         if (end >= self.data.len) return null;
         if (self.data[@intCast(end)] != 0) return null;
         return self.data[offset..@intCast(end) :0];
+    }
+
+    /// The form for `n` of a plural entry, whose original is "one\0many" and
+    /// whose translation is every form, separated by zeros.
+    pub fn findPlural(self: Catalog, key: []const u8, n: u64) ?[:0]const u8 {
+        const forms = self.find(key) orelse return null;
+        const header = self.find("") orelse "";
+        var index = plural.formOf(header, n) orelse @intFromBool(n != 1);
+        var rest: [:0]const u8 = forms;
+        while (index > 0) : (index -= 1) {
+            const zero = std.mem.indexOfScalar(u8, rest, 0) orelse return null;
+            rest = rest[zero + 1 ..];
+        }
+        const form = std.mem.sliceTo(rest, 0);
+        return if (form.len == 0) null else rest[0..form.len :0];
     }
 
     /// The translation of `msg`; null when there is none or it is empty (untranslated).
@@ -263,6 +310,26 @@ test "a damaged catalog is refused, not trusted" {
     defer a.free(copy2);
     copy2[copy2.len - 1] = 'x';
     try std.testing.expect(Catalog.parse(copy2) == null);
+}
+
+test "plural forms and filling in" {
+    const a = std.testing.allocator;
+    const pairs = [_][2][]const u8{
+        .{ "", "Plural-Forms: nplurals=3; plural=n==1 ? 0 : n<5 ? 1 : 2;\n" },
+        .{ "{n} file\x00{n} files", "{n} soubor\x00{n} soubory\x00{n} souboru" },
+    };
+    const bytes = try buildCatalog(a, &pairs, false);
+    defer a.free(bytes);
+    const cat = Catalog.parse(bytes).?;
+    try std.testing.expectEqualStrings("{n} soubor", cat.findPlural("{n} file\x00{n} files", 1).?);
+    try std.testing.expectEqualStrings("{n} soubory", cat.findPlural("{n} file\x00{n} files", 3).?);
+    try std.testing.expectEqualStrings("{n} souboru", cat.findPlural("{n} file\x00{n} files", 9).?);
+    try std.testing.expect(cat.findPlural("{n} day\x00{n} days", 2) == null);
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("12 files of 12", fill(&buf, "{n} files of {n}", "n", "12"));
+    try std.testing.expectEqualStrings("{m} {n", fill(&buf, "{m} {n", "n", "1"));
+    var small: [4]u8 = undefined;
+    try std.testing.expectEqualStrings("ab", fill(&small, "ab\u{e9}", "n", ""));
 }
 
 test "which catalogs are tried" {

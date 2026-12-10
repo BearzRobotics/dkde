@@ -140,11 +140,11 @@ const Snip = struct {
         const mb = common.menubar;
         const menus = [_]mb.Menu{
             .{ .label = "_File", .entries = &.{
-                mb.item("_Full Screen", "full", "Print"),
-                mb.item("_Region…", "region", "<Shift>Print"),
-                mb.item("_Scrolling Region…", "scroll", null),
+                mb.item(common.tr("_Full Screen"), "full", "Print"),
+                mb.item(common.tr("_Region…"), "region", "<Shift>Print"),
+                mb.item(common.tr("_Scrolling Region…"), "scroll", null),
                 .separator,
-                mb.item("_Close", "close", "<Control>w"),
+                mb.item(common.tr("_Close"), "close", "<Control>w"),
             } },
         };
         const menu_bar = mb.build(app, window, &menus, Snip, onMenuAction, self);

@@ -308,7 +308,7 @@ pub const Page = struct {
         switch (self.backend) {
             // One command, one password: the verbose status, a separator, the numbered rules.
             // One command, one password: the status, the numbered rules and the rules as nftables has them.
-            .ufw => common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", ufw_read_script }, Page, onUfwRead, self),
+            .ufw => common.elevate.runCapture(self.window, t("Read the firewall's rules"), &.{ "sh", "-c", ufw_read_script }, Page, onUfwRead, self),
             // firewalld lets anyone read its settings, so no password is asked to look.
             .firewalld => {
                 common.proc.run(Page, self.guard, &.{ "firewall-cmd", "--list-all-zones" }, onZonesRead);
@@ -317,8 +317,8 @@ pub const Page = struct {
                 if (self.rawShown()) self.loadRaw();
             },
             // One command, one password: the rules as data, a separator, the same as text for the Raw tab.
-            .nft => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", "nft -j list ruleset; echo; echo ====; nft list ruleset" }, Page, onNetfilterRead, self),
-            .iptables => return common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "sh", "-c", iptables.list_script }, Page, onNetfilterRead, self),
+            .nft => return common.elevate.runCapture(self.window, t("Read the firewall's rules"), &.{ "sh", "-c", "nft -j list ruleset; echo; echo ====; nft list ruleset" }, Page, onNetfilterRead, self),
+            .iptables => return common.elevate.runCapture(self.window, t("Read the firewall's rules"), &.{ "sh", "-c", iptables.list_script }, Page, onNetfilterRead, self),
             .none => {},
         }
     }
@@ -329,7 +329,7 @@ pub const Page = struct {
     }
 
     fn loadRaw(self: *Page) void {
-        common.elevate.runCapture(self.window, "Read the firewall's rules", &.{ "nft", "list", "ruleset" }, Page, onRaw, self);
+        common.elevate.runCapture(self.window, t("Read the firewall's rules"), &.{ "nft", "list", "ruleset" }, Page, onRaw, self);
     }
 
     fn onTabShown(_: *gtk.Stack, _: *gobject.ParamSpec, self: *Page) callconv(.c) void {

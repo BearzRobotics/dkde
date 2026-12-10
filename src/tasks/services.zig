@@ -477,7 +477,7 @@ pub const Page = struct {
     }
 
     fn onReadStates(_: *gtk.Button, self: *Page) callconv(.c) void {
-        common.elevate.runCapture(self.window, "Read the state of the system's services", &.{ "dinitctl", "--system", "list" }, Page, onStatesRead, self);
+        common.elevate.runCapture(self.window, t("Read the state of the system's services"), &.{ "dinitctl", "--system", "list" }, Page, onStatesRead, self);
     }
 
     fn onStatesRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -730,7 +730,7 @@ pub const Page = struct {
         if (s.user) {
             common.proc.run(Page, self.guard, &.{ "dinitctl", "--user", verb, name }, onRead);
         } else {
-            common.elevate.runCapture(self.window, "Read a system service's state and log", &.{ "dinitctl", "--system", verb, name }, Page, onReadElevated, self);
+            common.elevate.runCapture(self.window, t("Read a system service's state and log"), &.{ "dinitctl", "--system", verb, name }, Page, onReadElevated, self);
         }
     }
 
@@ -749,7 +749,7 @@ pub const Page = struct {
             else => {},
         }
         if (self.reading.user) return self.showText("", false);
-        common.elevate.runCapture(self.window, "Read a system service's log", &.{ "sh", "-c", "[ -f \"$1\" ] || { echo 'not an ordinary file' >&2; exit 1; }; exec tail -c 262144 -- \"$1\"", "sh", path }, Page, onReadElevated, self);
+        common.elevate.runCapture(self.window, t("Read a system service's log"), &.{ "sh", "-c", "[ -f \"$1\" ] || { echo 'not an ordinary file' >&2; exit 1; }; exec tail -c 262144 -- \"$1\"", "sh", path }, Page, onReadElevated, self);
     }
 
     fn onRead(self: *Page, _: bool, out: []const u8) void {
@@ -855,7 +855,7 @@ pub const Page = struct {
         if (path.len == 0) return self.showText("No definition file for this service is in the folders dinit reads.", false);
         if (self.reading.user) {
             common.proc.run(Page, self.guard, &.{ "cat", path }, onRead);
-        } else common.elevate.runCapture(self.window, "Read a system service's definition", &.{ "cat", path }, Page, onReadElevated, self);
+        } else common.elevate.runCapture(self.window, t("Read a system service's definition"), &.{ "cat", path }, Page, onReadElevated, self);
     }
 
     fn setEditTarget(self: *Page, text_in: []const u8) void {
@@ -894,7 +894,7 @@ pub const Page = struct {
             return self.editDialog(unitedit.template);
         }
         self.read_pending = true;
-        common.elevate.runCapture(self.window, "Read a service's override", &.{ "sh", "-c", unitedit.read_system_script, "sh", name }, Page, onOverrideRead, self);
+        common.elevate.runCapture(self.window, t("Read a service's override"), &.{ "sh", "-c", unitedit.read_system_script, "sh", name }, Page, onOverrideRead, self);
     }
 
     fn onOverrideRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -915,7 +915,7 @@ pub const Page = struct {
         self.read_pending = true;
         if (self.edit_user) {
             common.proc.run(Page, self.guard, &.{ "cat", path }, onDinitFileRead);
-        } else common.elevate.runCapture(self.window, "Read a system service's definition", &.{ "cat", path }, Page, onDinitFileReadElevated, self);
+        } else common.elevate.runCapture(self.window, t("Read a system service's definition"), &.{ "cat", path }, Page, onDinitFileReadElevated, self);
     }
 
     fn onDinitFileRead(self: *Page, ok: bool, out: []const u8) void {
@@ -1086,7 +1086,7 @@ pub const Page = struct {
         self.reading_what = .log;
         var nb: [128]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{self.reading.nameSlice()}) catch return;
-        common.elevate.runCapture(self.window, "Read the system's log", &.{ "journalctl", "-u", name, "-n", "500", "--no-pager", "-o", "short-iso" }, Page, onReadElevated, self);
+        common.elevate.runCapture(self.window, t("Read the system's log"), &.{ "journalctl", "-u", name, "-n", "500", "--no-pager", "-o", "short-iso" }, Page, onReadElevated, self);
     }
 };
 

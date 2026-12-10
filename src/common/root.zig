@@ -57,6 +57,7 @@ pub const style = @import("style.zig");
 
 pub const Config = core.Config;
 pub const tr = core.tr;
+pub const trn = core.trn;
 
 test {
     @import("std").testing.refAllDecls(@This());

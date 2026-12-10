@@ -290,7 +290,7 @@ pub const Page = struct {
     fn load(self: *Page) void {
         if (glib.getenv("DKDE_DEBUG_SECURITY")) |dir| return self.loadDebug(std.mem.span(dir));
         // The profiles and the log in one command, so that one password is asked.
-        if (self.kind == .apparmor) return common.elevate.runCapture(self.window, "Read the AppArmor profiles and the log of refused actions", &.{ "sh", "-c", apparmor_read_script }, Page, onAppArmorRead, self);
+        if (self.kind == .apparmor) return common.elevate.runCapture(self.window, t("Read the AppArmor profiles and the log of refused actions"), &.{ "sh", "-c", apparmor_read_script }, Page, onAppArmorRead, self);
         self.readSelinux();
         self.loadDenials();
     }
@@ -307,7 +307,7 @@ pub const Page = struct {
 
     fn loadDenials(self: *Page) void {
         // The kernel's messages and the audit log, where both kinds of refusal are written.
-        common.elevate.runCapture(self.window, "Read the log of refused actions", &.{ "sh", "-c", journal_command }, Page, onLog, self);
+        common.elevate.runCapture(self.window, t("Read the log of refused actions"), &.{ "sh", "-c", journal_command }, Page, onLog, self);
     }
 
     fn onAaStatus(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -752,7 +752,7 @@ pub const Page = struct {
         const path = std.fmt.allocPrint(arena.allocator(), "/etc/apparmor.d/{s}", .{file}) catch return;
         if (!self.setEdit(file, "")) return;
         self.read_pending = true;
-        common.elevate.runCapture(self.window, "Read an AppArmor profile", &.{ "cat", path }, Page, onProfileRead, self);
+        common.elevate.runCapture(self.window, t("Read an AppArmor profile"), &.{ "cat", path }, Page, onProfileRead, self);
     }
 
     fn onProfileRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -804,7 +804,7 @@ pub const Page = struct {
     }
 
     fn applyAppArmorRule(self: *Page, _: []const u8) void {
-        common.elevate.runCapture(self.window, "Allow an action in an AppArmor profile", &.{ "sh", "-c", edit.add_rule_script, "sh", self.edit_file, self.edit_rule }, Page, onRuleAdded, self);
+        common.elevate.runCapture(self.window, t("Allow an action in an AppArmor profile"), &.{ "sh", "-c", edit.add_rule_script, "sh", self.edit_file, self.edit_rule }, Page, onRuleAdded, self);
     }
 
     fn onRuleAdded(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -1005,7 +1005,7 @@ pub const Page = struct {
     }
 
     fn onLoadModules(_: *gtk.Button, self: *Page) callconv(.c) void {
-        common.elevate.runCapture(self.window, "List the SELinux policy modules", &.{ "semodule", "-l" }, Page, onModulesRead, self);
+        common.elevate.runCapture(self.window, t("List the SELinux policy modules"), &.{ "semodule", "-l" }, Page, onModulesRead, self);
     }
 
     fn onModulesRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
@@ -1045,7 +1045,7 @@ pub const Page = struct {
 
     fn onLoadPorts(_: *gtk.Button, self: *Page) callconv(.c) void {
         // Only the ports changed on this machine: the built-in ones cannot be removed.
-        common.elevate.runCapture(self.window, "List the SELinux port labels set on this machine", &.{ "semanage", "port", "-l", "-C" }, Page, onPortsRead, self);
+        common.elevate.runCapture(self.window, t("List the SELinux port labels set on this machine"), &.{ "semanage", "port", "-l", "-C" }, Page, onPortsRead, self);
     }
 
     fn onPortsRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {

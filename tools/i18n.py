@@ -58,6 +58,10 @@ def quote(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
 
 
+# trn("one", "many", n)
+PLURAL = re.compile(r'(?<![A-Za-z0-9_])(?:[A-Za-z_][A-Za-z0-9_]*\.)*trn\(\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,')
+
+
 def extract():
     found = {}  # msgid -> list of "file:line"
     for path in sorted((ROOT / "src").rglob("*.zig")):
@@ -68,6 +72,10 @@ def extract():
                 msgid = unescape(match.group(1))
                 if msgid:
                     found.setdefault(msgid, []).append(f"{path.relative_to(ROOT)}:{number}")
+            for match in PLURAL.finditer(line):
+                # As the catalog stores it: both English forms, with a zero between.
+                msgid = unescape(match.group(1)) + "\0" + unescape(match.group(2))
+                found.setdefault(msgid, []).append(f"{path.relative_to(ROOT)}:{number}")
     PO.mkdir(exist_ok=True)
     with open(POT, "w", encoding="utf-8") as out:
         out.write('# Translation template for DKDE.\n# Copy to po/<language>.po and translate the msgstr lines.\n#\n')
@@ -76,44 +84,62 @@ def extract():
         for msgid in sorted(found):
             refs = found[msgid]
             out.write("#: " + " ".join(refs[:4]) + ("" if len(refs) <= 4 else " ...") + "\n")
-            out.write(f"msgid {quote(msgid)}\nmsgstr \"\"\n\n")
+            if "\0" in msgid:
+                one, many = msgid.split("\0")
+                out.write(f'msgid {quote(one)}\nmsgid_plural {quote(many)}\nmsgstr[0] ""\nmsgstr[1] ""\n\n')
+            else:
+                out.write(f"msgid {quote(msgid)}\nmsgstr \"\"\n\n")
     print(f"{POT.relative_to(ROOT)}: {len(found)} strings")
 
 
 def read_po(path):
-    """(msgid, msgstr) pairs of a .po file; fuzzy entries are left out. The header has msgid ''."""
+    """(msgid, msgstr) pairs of a .po file; fuzzy entries are left out. The header has msgid ''.
+    A plural entry's id is "one\\0many" and its string every form with zeros between, as in .mo."""
     entries = []
-    msgid = msgstr = None
+    entry = {}  # "id", "plural", or a form number -> text
     fuzzy = False
     target = None
+
+    def finish():
+        forms = sorted(k for k in entry if isinstance(k, int))
+        if "id" in entry and forms and not fuzzy:
+            msgid = entry["id"] + ("\0" + entry["plural"] if "plural" in entry else "")
+            strings = [entry[k] for k in forms]
+            # One missing form: the whole entry counts as untranslated.
+            entries.append((msgid, "\0".join(strings) if all(strings) else ""))
+        elif "id" in entry and not fuzzy and not forms and entry["id"] == "":
+            entries.append(("", ""))
+
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if line.startswith("#,") and "fuzzy" in line:
+            if "id" in entry and any(isinstance(k, int) for k in entry):
+                finish()
+                entry, target = {}, None
+                fuzzy = False
             fuzzy = True
-        elif line.startswith("#"):
             continue
-        elif line.startswith("msgid_plural") or line.startswith("msgstr["):
-            target = None  # plural forms are not used
-        elif line.startswith("msgctxt"):
+        if line.startswith("#"):
+            continue
+        if line.startswith("msgctxt"):
             target = None
-        elif line.startswith("msgid "):
-            if msgid is not None and msgstr is not None and not fuzzy:
-                entries.append((msgid, msgstr))
-            msgid, msgstr, fuzzy = unescape(line[6:].strip()[1:-1]), None, False
-            target = "id"
-        elif line.startswith("msgstr "):
-            msgstr = unescape(line[7:].strip()[1:-1])
-            target = "str"
-        elif line.startswith('"') and target:
-            piece = unescape(line[1:-1])
-            if target == "id":
-                msgid += piece
-            else:
-                msgstr += piece
-        elif not line:
             continue
-    if msgid is not None and msgstr is not None and not fuzzy:
-        entries.append((msgid, msgstr))
+        keyword = re.match(r'(msgid_plural|msgid|msgstr\[(\d+)\]|msgstr)\s+(".*")$', line)
+        if keyword:
+            word, number, text = keyword.groups()
+            if word == "msgid":
+                if any(isinstance(k, int) for k in entry):
+                    finish()
+                    entry, fuzzy = {}, False
+                target = "id"
+            elif word == "msgid_plural":
+                target = "plural"
+            else:
+                target = int(number or 0)
+            entry[target] = unescape(text[1:-1])
+        elif line.startswith('"') and target is not None:
+            entry[target] += unescape(line[1:-1])
+    finish()
     return entries
 
 

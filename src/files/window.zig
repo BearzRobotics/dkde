@@ -849,51 +849,51 @@ pub const FilesWindow = struct {
         const mb = common.menubar;
         const menus = [_]mb.Menu{
             .{ .label = "_File", .entries = &.{
-                mb.item("New _Tab", "new-tab", "<Control>t"),
-                mb.item("New _Folder", "new-folder", "<Control><Shift>n"),
-                mb.item("_Open", "open", null),
-                mb.item("Open _With…", "open-with-choose", null),
-                mb.item("Open in New _Window", "open-window", null),
-                mb.item("Open _Terminal Here", "terminal-here", null),
-                mb.item("Open Folder as _Administrator", "open-admin", null),
-                mb.item("Connect to _Server…", "connect-server", null),
-                mb.item("_Properties", "properties", "<Alt>Return"),
+                mb.item(common.tr("New _Tab"), "new-tab", "<Control>t"),
+                mb.item(common.tr("New _Folder"), "new-folder", "<Control><Shift>n"),
+                mb.item(common.tr("_Open"), "open", null),
+                mb.item(common.tr("Open _With…"), "open-with-choose", null),
+                mb.item(common.tr("Open in New _Window"), "open-window", null),
+                mb.item(common.tr("Open _Terminal Here"), "terminal-here", null),
+                mb.item(common.tr("Open Folder as _Administrator"), "open-admin", null),
+                mb.item(common.tr("Connect to _Server…"), "connect-server", null),
+                mb.item(common.tr("_Properties"), "properties", "<Alt>Return"),
                 .separator,
-                mb.item("_Close Tab", "close-tab", "<Control>w"),
-                mb.item("E_xit", "close", "<Control>q"),
+                mb.item(common.tr("_Close Tab"), "close-tab", "<Control>w"),
+                mb.item(common.tr("E_xit"), "close", "<Control>q"),
             } },
             .{ .label = "_Edit", .entries = &.{
-                mb.item("Cu_t", "cut", "<Control>x"),
-                mb.item("_Copy", "copy", "<Control>c"),
-                mb.item("_Paste", "paste", "<Control>v"),
+                mb.item(common.tr("Cu_t"), "cut", "<Control>x"),
+                mb.item(common.tr("_Copy"), "copy", "<Control>c"),
+                mb.item(common.tr("_Paste"), "paste", "<Control>v"),
                 .separator,
-                mb.item("_Rename", "rename", "F2"),
-                mb.item("Move to _Trash", "trash", "Delete"),
-                mb.item("_Delete Permanently", "delete-permanent", "<Shift>Delete"),
+                mb.item(common.tr("_Rename"), "rename", "F2"),
+                mb.item(common.tr("Move to _Trash"), "trash", "Delete"),
+                mb.item(common.tr("_Delete Permanently"), "delete-permanent", "<Shift>Delete"),
                 .separator,
-                mb.item("_Restore from Trash", "restore", null),
-                mb.item("_Empty Trash", "empty-trash", null),
+                mb.item(common.tr("_Restore from Trash"), "restore", null),
+                mb.item(common.tr("_Empty Trash"), "empty-trash", null),
             } },
             .{ .label = "_View", .entries = &.{
-                mb.check("_Details", "view-details", self.view_mode == .details),
-                mb.check("_List", "view-list", self.view_mode == .list),
-                mb.check("_Small Icons", "view-small", self.view_mode == .small),
-                mb.check("_Medium Icons", "view-medium", self.view_mode == .medium),
-                mb.check("Lar_ge Icons", "view-large", self.view_mode == .large),
+                mb.check(common.tr("_Details"), "view-details", self.view_mode == .details),
+                mb.check(common.tr("_List"), "view-list", self.view_mode == .list),
+                mb.check(common.tr("_Small Icons"), "view-small", self.view_mode == .small),
+                mb.check(common.tr("_Medium Icons"), "view-medium", self.view_mode == .medium),
+                mb.check(common.tr("Lar_ge Icons"), "view-large", self.view_mode == .large),
                 .separator,
-                mb.check("Show _Hidden Files", "toggle-hidden", self.show_hidden),
-                mb.item("Search Su_bfolders", "search-subfolders", "<Control><Shift>f"),
+                mb.check(common.tr("Show _Hidden Files"), "toggle-hidden", self.show_hidden),
+                mb.item(common.tr("Search Su_bfolders"), "search-subfolders", "<Control><Shift>f"),
                 .separator,
-                mb.item("_Terminal Panel", "toggle-terminal", "F4"),
-                mb.item("Terminal: _Go to This Folder", "terminal-cd", null),
+                mb.item(common.tr("_Terminal Panel"), "toggle-terminal", "F4"),
+                mb.item(common.tr("Terminal: _Go to This Folder"), "terminal-cd", null),
             } },
             .{ .label = "_Go", .entries = &.{
-                mb.item("_Back", "back", "<Alt>Left"),
-                mb.item("_Forward", "forward", "<Alt>Right"),
-                mb.item("_Up", "up", "<Alt>Up"),
-                mb.item("_Location…", "focus-path", "<Control>l"),
+                mb.item(common.tr("_Back"), "back", "<Alt>Left"),
+                mb.item(common.tr("_Forward"), "forward", "<Alt>Right"),
+                mb.item(common.tr("_Up"), "up", "<Alt>Up"),
+                mb.item(common.tr("_Location…"), "focus-path", "<Control>l"),
                 .separator,
-                mb.item("Add _Bookmark", "bookmark", "<Control>d"),
+                mb.item(common.tr("Add _Bookmark"), "bookmark", "<Control>d"),
             } },
         };
         const menu_bar = mb.build(app, window, &menus, FilesWindow, onMenubarAction, self);
@@ -984,7 +984,7 @@ pub const FilesWindow = struct {
 
     /// Registers the views already in the window's fields as the first tab.
     fn registerTab(self: *FilesWindow) void {
-        const label = gtk.Label.new("Files");
+        const label = gtk.Label.new(common.tr("Files"));
         const tab = self.allocator.create(Tab) catch @panic("OOM");
         tab.label = label;
         self.snapshotInto(tab);
@@ -1002,7 +1002,7 @@ pub const FilesWindow = struct {
         self.back = .empty;
         self.forward = .empty;
 
-        const label = gtk.Label.new("Files");
+        const label = gtk.Label.new(common.tr("Files"));
         const tab = self.allocator.create(Tab) catch return;
         tab.label = label;
         self.snapshotInto(tab);
