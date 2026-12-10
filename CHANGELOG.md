@@ -4,7 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **Help viewer: dkman 0.7.3** (was 0.5.1), with md-zig 0.8.0, gtroff-zig 0.7.1 and regex-zig 0.8.0. No change in what it shows.
+- **Help viewer: dkman 0.7.4** (was 0.5.1), with md-zig 0.8.0, gtroff-zig 0.7.1 and regex-zig 0.8.0. No change in what it shows.
 
 ## 0.3.9-rc7 (2026-12-09)
 

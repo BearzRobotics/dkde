@@ -14,8 +14,8 @@
             .hash = "toml-0.3.0-dDatLHHPAwDGJqTia2l02jhc2Hm6D0tZw1VtOAOWcm-E",
         },
         .dkman = .{
-            .url = "https://github.com/BearzRobotics/dkman/releases/download/v0.7.3/dkman-0.7.3.tar.gz",
-            .hash = "dkman-0.7.3-lbczzlNPBgCZvu5FyH3WiV_HQdU8KEsNI_jBo8L_G3Zi",
+            .url = "https://github.com/BearzRobotics/dkman/releases/download/v0.7.4/dkman-0.7.4.tar.gz",
+            .hash = "dkman-0.7.4-lbczzlNPBgCJjxWJHLi0jzGiS67MFsVZuzUcYUP68JYV",
             .lazy = true,
         },
         // yaml-zig, for the Kaitai Struct descriptions dkde-hex reads.
