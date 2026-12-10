@@ -346,12 +346,73 @@ pub fn runOnce(gpa: std.mem.Allocator) void {
     run(gpa);
 }
 
+// ---- input methods -----------------------------------------------------------
+
+/// An input method to run: for typing Chinese, Japanese, Korean and the like.
+pub const InputMethod = enum { fcitx5, ibus };
+
+/// Autostart entries that start an input method. dkde decides about these
+/// itself, so that no such process runs for someone who does not need one.
+pub fn isInputMethodEntry(id: []const u8) bool {
+    for ([_][]const u8{ "org.fcitx.", "fcitx", "ibus", "org.freedesktop.IBus", "im-launch" }) |start| {
+        if (std.mem.startsWith(u8, id, start)) return true;
+    }
+    return false;
+}
+
+/// Whether the locale's language is typed with an input method.
+pub fn needsInputMethod(locale: []const u8) bool {
+    for ([_][]const u8{ "zh", "ja", "ko" }) |lang| {
+        if (std.mem.startsWith(u8, locale, lang) and (locale.len == lang.len or locale[lang.len] == '_' or locale[lang.len] == '.')) return true;
+    }
+    return false;
+}
+
+/// Which one to run, for `[session] input-method`: "fcitx5" or "ibus" when
+/// chosen, "auto" (the default) only for a language that needs one, anything
+/// else none. Only what is installed.
+pub fn chooseInputMethod(setting: []const u8, locale: []const u8, have_fcitx5: bool, have_ibus: bool) ?InputMethod {
+    if (std.mem.eql(u8, setting, "fcitx5")) return if (have_fcitx5) .fcitx5 else null;
+    if (std.mem.eql(u8, setting, "ibus")) return if (have_ibus) .ibus else null;
+    if (!std.mem.eql(u8, setting, "auto") or !needsInputMethod(locale)) return null;
+    if (have_fcitx5) return .fcitx5;
+    return if (have_ibus) .ibus else null;
+}
+
+fn installed(name: [*:0]const u8) bool {
+    const found = glib.findProgramInPath(name) orelse return false;
+    glib.free(found);
+    return true;
+}
+
+fn currentLocale() []const u8 {
+    for ([_][*:0]const u8{ "LC_ALL", "LC_CTYPE", "LANG" }) |name| {
+        const value = std.mem.span(glib.getenv(name) orelse continue);
+        if (value.len > 0) return value;
+    }
+    return "";
+}
+
+/// Starts the input method the person needs, if any. Programs started from
+/// here on are told of it (X11 programs look at XMODIFIERS).
+pub fn startInputMethod(gpa: std.mem.Allocator, setting: []const u8) void {
+    const im = chooseInputMethod(setting, currentLocale(), installed("fcitx5"), installed("ibus-daemon")) orelse return;
+    std.log.info("input method: {s}", .{@tagName(im)});
+    _ = glib.setenv("XMODIFIERS", if (im == .fcitx5) "@im=fcitx" else "@im=ibus", 1);
+    switch (im) {
+        .fcitx5 => appinfo.spawn(gpa, &.{ "fcitx5", "-d", "--replace" }),
+        .ibus => appinfo.spawn(gpa, &.{ "ibus-daemon", "-drx" }),
+    }
+}
+
 /// Starts every enabled entry now (or after its delay).
 pub fn run(gpa: std.mem.Allocator) void {
     var entries = list(gpa);
     defer entries.deinit(gpa);
     for (entries.items) |*e| {
         if (!e.enabled) continue;
+        // See `startInputMethod`; one the person added stays theirs.
+        if (!e.added and isInputMethodEntry(Entry.get(&e.id))) continue;
         std.log.info("autostart: {s}", .{Entry.get(&e.id)});
         if (e.delay == 0) {
             launchPath(gpa, Entry.getZ(&e.path));
@@ -380,6 +441,18 @@ fn launchPath(gpa: std.mem.Allocator, path: [:0]const u8) void {
     };
     defer info.as(gobject.Object).unref();
     appinfo.launch(gpa, info.as(gio.AppInfo));
+}
+
+test "an input method only for those who need one" {
+    try std.testing.expect(needsInputMethod("ja_JP.UTF-8") and needsInputMethod("zh_CN") and needsInputMethod("ko"));
+    try std.testing.expect(!needsInputMethod("en_US.UTF-8") and !needsInputMethod("kok_IN") and !needsInputMethod(""));
+    try std.testing.expectEqual(null, chooseInputMethod("auto", "en_US.UTF-8", true, true));
+    try std.testing.expectEqual(InputMethod.fcitx5, chooseInputMethod("auto", "ja_JP.UTF-8", true, true).?);
+    try std.testing.expectEqual(InputMethod.ibus, chooseInputMethod("auto", "ko_KR.UTF-8", false, true).?);
+    try std.testing.expectEqual(InputMethod.ibus, chooseInputMethod("ibus", "en_US.UTF-8", true, true).?);
+    try std.testing.expectEqual(null, chooseInputMethod("off", "ja_JP.UTF-8", true, true));
+    try std.testing.expect(isInputMethodEntry("org.fcitx.Fcitx5.desktop") and isInputMethodEntry("im-launch.desktop"));
+    try std.testing.expect(!isInputMethodEntry("nm-applet.desktop"));
 }
 
 test "entries for this desktop" {

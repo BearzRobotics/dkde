@@ -17,7 +17,9 @@ const gtk = @import("gtk4");
 const common = @import("common");
 const proc = common.proc;
 const audio = common.audio;
-const NetWatch = @import("netwatch.zig").NetWatch;
+const linewatch = @import("linewatch.zig");
+const LineWatch = linewatch.LineWatch;
+const sysevents = @import("sysevents.zig");
 const Osd = @import("osd.zig").Osd;
 
 pub const Kind = enum { network, bluetooth, airplane, sound, brightness, battery };
@@ -225,8 +227,15 @@ pub const Quick = struct {
     enabled: [kinds.len]bool = @splat(true),
     bars: std.ArrayList(*BarIcons) = .empty,
     poll_source: c_uint = 0,
-    /// Wakes the network check the moment a link or address changes.
-    watch: ?*NetWatch = null,
+    /// Wake the network and sound checks the moment something changes.
+    watches: [3]?*LineWatch = @splat(null),
+    /// Power, radio switches and backlight, from the kernel; and clock jumps (waking from sleep).
+    kernel: sysevents.Watch = .{},
+    resumed: sysevents.Watch = .{},
+    /// A second look at the radios, for services that follow the kernel late.
+    radio_source: c_uint = 0,
+    /// The open flyout, redrawn when an answer arrives.
+    flyout: ?*Flyout = null,
 
     net: Net = .{},
     airplane: ?bool = null,
@@ -245,17 +254,30 @@ pub const Quick = struct {
         self.* = .{ .allocator = allocator, .config = config };
         self.guard = proc.Guard(Quick).create(self);
         self.reload();
-        // Each poll can start ip, rfkill and wpctl; once a minute (on a coarse
-        // timer the CPU can batch with other wake-ups) is plenty, and opening the
-        // flyout polls at once.
+        // Changes arrive as events (below). The poll, once a minute on a coarse timer
+        // the CPU can batch with other wake-ups, is only for systems where one of
+        // the sources of events is missing.
         self.poll_source = glib.timeoutAddSeconds(60, onPoll, self);
-        if (proc.hasProgram("ip")) self.watch = NetWatch.start(onNetChanged, self);
+        if (proc.hasProgram("ip")) self.watches[0] = LineWatch.start("ip monitor link address", linewatch.anyLine, onNetChanged, self);
+        if (proc.hasProgram("pactl")) {
+            self.watches[1] = LineWatch.start("pactl subscribe", linewatch.pactlLine, onSoundChanged, self);
+        } else if (proc.hasProgram("pw-mon")) {
+            self.watches[1] = LineWatch.start("pw-mon", linewatch.pwMonLine, onSoundChanged, self);
+            // Its output is held back in a pipe without stdbuf.
+            if (proc.hasProgram("pw-metadata") and proc.hasProgram("stdbuf"))
+                self.watches[2] = LineWatch.start("stdbuf -oL pw-metadata -m", linewatch.pwMetadataLine, onSoundChanged, self);
+        }
+        self.kernel.uevents(onKernel, self);
+        self.resumed.clockSet(onResumed, self);
         return self;
     }
 
     pub fn destroy(self: *Quick) void {
         if (self.poll_source != 0) _ = glib.Source.remove(self.poll_source);
-        if (self.watch) |w| w.stop();
+        for (self.watches) |watch| if (watch) |w| w.stop();
+        self.kernel.stop();
+        self.resumed.stop();
+        if (self.radio_source != 0) _ = glib.Source.remove(self.radio_source);
         self.guard.kill();
         for (self.bars.items) |bar| self.allocator.destroy(bar);
         self.bars.deinit(self.allocator);
@@ -295,6 +317,53 @@ pub const Quick = struct {
     fn onNetChanged(data: ?*anyopaque) void {
         const self: *Quick = @ptrCast(@alignCast(data.?));
         self.pollNet();
+    }
+
+    /// Volume, mute or the output in use changed, here or in another program.
+    fn onSoundChanged(data: ?*anyopaque) void {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        if (self.isEnabled(.sound)) self.fetchSound();
+    }
+
+    fn onKernel(data: ?*anyopaque, kind: ?sysevents.Kind) void {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        switch (kind orelse return) {
+            // The charger or the battery's level.
+            .power => {
+                self.battery = if (self.isEnabled(.battery)) readBattery(self.allocator) else null;
+                for (self.bars.items) |bar| self.updateBar(bar);
+                if (self.flyout) |f| f.showLevels();
+            },
+            // A radio switched on or off, by a key or by another program.
+            .radio => {
+                self.readRadios();
+                // bluetoothd and the network programs take a moment to catch up.
+                if (self.radio_source == 0) self.radio_source = glib.timeoutAdd(1500, onRadiosSettled, self);
+            },
+            .backlight => if (self.flyout) |f| f.showBrightness(),
+        }
+    }
+
+    fn readRadios(self: *Quick) void {
+        self.pollNet();
+        if (self.isEnabled(.airplane) and proc.hasProgram("rfkill")) {
+            proc.run(Quick, self.guard, &.{ "rfkill", "list" }, onRfkill);
+        }
+        if (self.flyout) |f| f.showRadios();
+    }
+
+    fn onRadiosSettled(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        self.radio_source = 0;
+        self.readRadios();
+        return 0;
+    }
+
+    /// Anything may have changed while the machine slept.
+    fn onResumed(data: ?*anyopaque, _: ?sysevents.Kind) void {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        self.poll();
+        if (self.flyout) |f| f.refresh();
     }
 
     fn pollNet(self: *Quick) void {
@@ -383,6 +452,7 @@ pub const Quick = struct {
         self.setSink(backend, cur.volume_percent, muted);
         self.volume = .{ .volume_percent = cur.volume_percent, .muted = muted };
         for (self.bars.items) |bar| self.updateBar(bar);
+        if (self.flyout) |f| f.showLevels();
         if (self.osd) |o| o.show(volumeIcon(self.volume.?), if (muted) 0 else @as(f64, @floatFromInt(cur.volume_percent)) / 100.0, if (muted) "Muted" else "On");
     }
 
@@ -414,6 +484,7 @@ pub const Quick = struct {
         if (ok) self.volume = volume;
         for (self.bars.items) |bar| self.updateBar(bar);
         self.takeNudge(volume != null);
+        if (self.flyout) |f| f.showLevels();
     }
 
     fn onPactlVolume(self: *Quick, ok: bool, out: []const u8) void {
@@ -427,6 +498,7 @@ pub const Quick = struct {
         if (self.pactl_volume) |v| self.volume = .{ .volume_percent = v, .muted = audio.parsePactlMute(out) orelse false };
         for (self.bars.items) |bar| self.updateBar(bar);
         self.takeNudge(self.pactl_volume != null);
+        if (self.flyout) |f| f.showLevels();
     }
 
     // ---- the bar -------------------------------------------------------------------------
@@ -610,6 +682,7 @@ const Flyout = struct {
         box.append(more.as(gtk.Widget));
 
         _ = gtk.Popover.signals.closed.connect(popover, *Flyout, &onClosed, self, .{});
+        quick.flyout = self;
         quick.poll();
         self.refresh();
         popover.popup();
@@ -632,6 +705,7 @@ const Flyout = struct {
 
     /// The popover is thrown away when it closes; its state goes with it.
     fn onClosed(_: *gtk.Popover, self: *Flyout) callconv(.c) void {
+        if (self.quick.flyout == self) self.quick.flyout = null;
         _ = glib.idleAdd(dispose, self);
     }
 
@@ -650,27 +724,51 @@ const Flyout = struct {
     // ---- state ------------------------------------------------------------------------------
 
     fn refresh(self: *Flyout) void {
-        self.syncing = true;
-        defer self.syncing = false;
-        const q = self.quick;
+        self.showRadios();
+        self.showLevels();
+        self.showBrightness();
+    }
+
+    /// Asks again for the toggles; the answers set them.
+    fn showRadios(self: *Flyout) void {
         if (self.wifi) |b| {
             proc.run(Flyout, self.guard, &.{ "rfkill", "list", "wifi" }, onWifiState);
             b.as(gtk.Widget).setSensitive(1);
         }
         if (self.bluetooth != null) proc.run(Flyout, self.guard, &.{ "bluetoothctl", "show" }, onBluetoothState);
         if (self.airplane != null) proc.run(Flyout, self.guard, &.{ "rfkill", "list" }, onAirplaneState);
-        if (self.volume) |scale| {
+    }
+
+    /// Volume, mute and battery as last read.
+    fn showLevels(self: *Flyout) void {
+        const was = self.syncing;
+        self.syncing = true;
+        defer self.syncing = was;
+        const q = self.quick;
+        // Not while a change of the user's own is waiting to be sent.
+        if (self.volume) |scale| if (self.volume_source == 0) {
             if (q.volume) |v| {
                 scale.as(gtk.Range).setValue(@floatFromInt(@min(v.volume_percent, 100)));
                 self.mute.?.setActive(@intFromBool(v.muted));
                 self.mute.?.as(gtk.Button).setIconName(@ptrCast(Quick.volumeIconZ(icon_storage[0..], v)));
             }
-        }
+        };
         if (q.battery) |b| {
             var buf: [96]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&buf, "Battery {d}%{s}", .{ b.percent, if (b.charging) " \u{2014} charging" else "" }, 0) catch "";
             self.battery.setText(text);
         }
+    }
+
+    fn showBrightness(self: *Flyout) void {
+        const scale = self.brightness orelse return;
+        if (self.brightness_source != 0) return;
+        const light = readBacklight(self.quick.allocator) orelse return;
+        defer self.quick.allocator.free(light.dir);
+        const was = self.syncing;
+        self.syncing = true;
+        defer self.syncing = was;
+        scale.as(gtk.Range).setValue(@floatFromInt(light.percent));
     }
 
     var icon_storage: [48]u8 = undefined;

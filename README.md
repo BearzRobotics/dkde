@@ -197,6 +197,7 @@ sudo apt install \
 | Taking ownership of a drive you cannot write to (Files) | `udisks2` 2.10 or newer, and a polkit agent | not offered |
 | Date and time | `chrony` (clock sync; use `ntpd`, `chronyd` or `systemd-timesyncd`, whichever your system has) | the clock is only as right as you set it |
 | Images, icons, fonts | `webp-pixbuf-loader`, `librsvg2-common`, `papirus-icon-theme`, `fonts-noto-*` | missing formats and glyphs |
+| Typing Chinese, Japanese, Korean | `fcitx5` or `ibus`, with its engine for the language | only keyboard layouts |
 | Elevated actions, user and group management | `sudo`, `passwd` (provides `useradd`, `usermod`, `userdel`, `chpasswd`, `groupadd`, `groupdel`, `gpasswd`; installed by default on Ubuntu) | the admin-password dialog and the User page cannot work |
 | Online calendars (https), Google calendars | `ca-certificates` (the system root certificates; without them every https request fails) | the update fails with a certificate message |
 | sftp:// in Files | `openssh-client` (with gvfs-backends) | Connect to Server says what to install |

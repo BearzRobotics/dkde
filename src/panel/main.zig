@@ -23,6 +23,7 @@ const PowerWatch = @import("powerwatch.zig").PowerWatch;
 const Tray = @import("tray.zig").Tray;
 const Quick = @import("quick.zig").Quick;
 const Osd = @import("osd.zig").Osd;
+const sysevents = @import("sysevents.zig");
 const wldesktop = @import("wldesktop");
 const x11desktop = @import("x11desktop");
 const gdkwayland = @import("gdkwayland4");
@@ -47,6 +48,9 @@ const App = struct {
     /// Colours the wallpaper windows; reloaded when the config changes.
     wallpaper_css: *gtk.CssProvider,
     clock_source: c_uint = 0,
+    /// The clock is redrawn at once when it is set, on waking, and on a new time zone.
+    clock_set: sysevents.Watch = .{},
+    zone_monitor: ?*gio.FileMonitor = null,
     notifications: ?*Notifications = null,
     reminders: ?*Reminders = null,
     power_watch: ?*PowerWatch = null,
@@ -96,6 +100,7 @@ const App = struct {
         if (glib.getenv("DKDE_DEBUG_QUICK") != null) _ = glib.timeoutAdd(4000, debugQuick, self);
         self.rebuildSurfaces();
         self.updateClock();
+        self.watchClock();
         self.notifications = Notifications.create(self.allocator);
         self.reminders = Reminders.create(self.allocator) catch |err| blk: {
             std.log.warn("no calendar reminders: {s}", .{@errorName(err)});
@@ -110,6 +115,13 @@ const App = struct {
         };
         // Pinned apps show even before the first window event.
         self.syncTaskbars();
+        // An input method, only for those who need one. A panel that was
+        // restarted replaces the one running (fcitx5) or finds it there (ibus).
+        if (glib.getenv("DKDE_NO_AUTOSTART") == null) {
+            const setting = self.config.getString(self.allocator, "session", "input-method", "auto") catch null;
+            defer if (setting) |s| self.allocator.free(s);
+            common.autostart.startInputMethod(self.allocator, setting orelse "auto");
+        }
         // Startup apps, once per session whatever the init system (the
         // panel is restarted if it exits; runOnce knows it was done).
         if (self.config.getBool("session", "startup-apps", true) and glib.getenv("DKDE_NO_AUTOSTART") == null) common.autostart.runOnce(self.allocator);
@@ -406,6 +418,25 @@ const App = struct {
         };
     }
 
+    fn watchClock(self: *App) void {
+        self.clock_set.clockSet(onClockSet, self);
+        const file = gio.File.newForPath("/etc/localtime");
+        defer file.as(gobject.Object).unref();
+        var err: ?*glib.Error = null;
+        self.zone_monitor = file.monitorFile(.{}, null, &err);
+        if (err) |e| e.free();
+        if (self.zone_monitor) |m| _ = gio.FileMonitor.signals.changed.connect(m, *App, &onZoneChanged, self, .{});
+    }
+
+    fn onClockSet(data: ?*anyopaque, _: ?sysevents.Kind) void {
+        const self: *App = @ptrCast(@alignCast(data.?));
+        self.updateClock();
+    }
+
+    fn onZoneChanged(_: *gio.FileMonitor, _: *gio.File, _: ?*gio.File, _: gio.FileMonitorEvent, self: *App) callconv(.c) void {
+        self.updateClock();
+    }
+
     /// Redraws the clock and re-arms the timer for the next minute boundary,
     /// so the panel wakes once a minute rather than polling.
     fn updateClock(self: *App) void {
@@ -491,6 +522,11 @@ const App = struct {
         if (self.ipc_server) |server| server.stop();
         for (self.bars.items) |bar| bar.destroy();
         if (self.clock_source != 0) _ = glib.Source.remove(self.clock_source);
+        self.clock_set.stop();
+        if (self.zone_monitor) |m| {
+            _ = m.cancel();
+            m.as(gobject.Object).unref();
+        }
         if (self.reminders) |r| r.destroy();
         if (self.power_watch) |w| w.destroy();
         if (self.notifications) |n| n.destroy();
@@ -694,7 +730,8 @@ test {
     _ = @import("notifications.zig");
     _ = @import("reminders.zig");
     _ = @import("powerwatch.zig");
-    _ = @import("netwatch.zig");
+    _ = @import("linewatch.zig");
+    _ = @import("sysevents.zig");
 }
 
 test {

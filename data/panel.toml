@@ -73,6 +73,10 @@ sleep-command = ""
 # ~/.config/autostart and /etc/xdg/autostart) when you sign in. The Task
 # Manager's Startup apps page turns each one on or off, and adds your own.
 startup-apps = true
+# For typing Chinese, Japanese, Korean and the like (needs fcitx5 or IBus):
+# "auto" starts one only when the system's language is one of those, "fcitx5"
+# or "ibus" always starts that one, "off" never. Takes effect at the next sign-in.
+input-method = "auto"
 
 [power]
 # Minutes of no keyboard or mouse use before each action; 0 never.
