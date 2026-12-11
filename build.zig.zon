@@ -51,8 +51,8 @@
         },
         // ebook-zig: reads EPUB and MOBI. The release pdfrender-zig is written against.
         .ebook = .{
-            .url = "https://github.com/BearzRobotics/ebook-zig/releases/download/v0.1.0-rc.7/ebook-0.1.0-rc.7.tar.gz",
-            .hash = "ebook-0.1.0-rc.7-aK2GCTO_NACl-r13pcgeI187R-Ha0H5AZWyJIdzPAXHP",
+            .url = "https://github.com/BearzRobotics/ebook-zig/releases/download/v0.1.0-rc.9/ebook-0.1.0-rc.9.tar.gz",
+            .hash = "ebook-0.1.0-rc.9-aK2GCXnBQAD_aYp0IqngDpIxLrNwL_t4gVx2AO3WNRLW",
         },
         .dkconsole = .{
             .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc3/dkconsole-0.7.0-rc3.tar.gz",
