@@ -58,6 +58,8 @@ pub fn build(b: *std.Build) void {
         .{ "staging/content-type/content-type-v1", "content-type-v1" },
         .{ "staging/tearing-control/tearing-control-v1", "tearing-control-v1" },
         .{ "stable/tablet/tablet-v2", "tablet-v2" },
+        // wlroots 0.19's header asks for this one; 0.20's does not.
+        .{ "staging/ext-image-copy-capture/ext-image-copy-capture-v1", "ext-image-copy-capture-v1" },
     };
     var more_headers: [more.len]std.Build.LazyPath = undefined;
     for (more, 0..) |entry, i| {
