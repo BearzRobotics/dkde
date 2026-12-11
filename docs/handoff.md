@@ -1,18 +1,58 @@
-# Handoff, 2026-12-06
+# Handoff, 2026-12-11
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
-whoever (person or AI) picks this up. The older `ai/HANDOFF.md` is history from
-November 12-13; this file supersedes it.
+whoever (person or AI) picks this up. The top section is current; the dated sections below
+it are history, newest first, and what they list as waiting may since have been done.
+The older `ai/HANDOFF.md` is superseded by this file.
 
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## 2026-12-11: v0.3.9-rc10 (UI restyle)
+## Start here (2026-12-11, after v0.3.9-rc10)
 
-- Look follows the owner's Google Stitch design: `~/dkde/design-prompt.txt` (the prompt), `/home/dakota/Downloads/dkde/` (tokens, screen notes, HTML mockups; renderings in `~/dkde/design/`). Tokens are in `data/style.css` and `src/common/style.zig` (light and dark).
-- Login screen themeable: `data/greeter.toml`, `/etc/dkde/greeter.toml`, `src/greeter/theme.zig`. Not tried under a real greetd yet (only the screen itself, headless).
-- Not done from the mockups: keyboard-layout and accessibility indicators on the login screen; install percentage in Software; a summary strip in Task Manager; PDF viewer sidebar toggle button in its toolbar; Colour picker's saturation square.
-- The compositor's seat-loss shutdown assertion fix is still untested (seen on the owner's laptop only).
+**Where it stands.** v0.3.9-rc10 is released as a pre-release (tag `v0.3.9-rc10`, source tarball
+sha256 `3d360064cf8844dbbda85759ef12760cbb615b62f0ac119103ac7a03fb2d76e2`). master is the release
+plus handoff commits, and is pushed. Before the tag: build, `zig build test` and
+`tests/cli-contract.sh` on wlroots 0.19 and 0.20, `tests/protocols.py`, and an offline build from
+the tarball. The dkbuild session was sent the link and packaging notes; no reply seen yet.
+
+**What rc10 changed.** The restyle (below) and: taskbar drag to reorder, Super+E (Files) and
+Super+I (Settings), Expo moved to Super+Shift+E, editor "Open Files in This Window", Qt window
+buttons, Kvantum widgets drawn black, debug lines listed as apps and remotes, other programs'
+output in dkde's logs, a compositor crash when the seat is lost, dkconsole 0.7.0-rc3, pdf-zig
+0.14.0, pdfrender 0.3.0-rc.7.
+
+**The restyle.**
+- It follows the owner's Google Stitch design. Prompt: `~/dkde/design-prompt.txt`. Export (tokens,
+  screen notes, HTML mockups): `/home/dakota/Downloads/dkde/`; renderings in `~/dkde/design/`.
+- Tokens are in `data/style.css` and `src/common/style.zig` (light and dark). Rules for
+  `window.dkde button` outrank single-class widget rules: a widget that needs its own border or
+  background wants a `window.dkde button.<class>` rule (calendar cells lost their grid this way).
+- Login screen themeable: `data/greeter.toml`, `/etc/dkde/greeter.toml`, `src/greeter/theme.zig`,
+  per-user wallpapers in `/etc/dkde/greeter-wallpapers/` (home folders are not read, on purpose).
+- Screenshots: `~/dkde/screenshots/new-look/` (dark in `dark/`).
+- Task Manager keeps its icons-only side panel (`[tasks] rail-collapsed`).
+
+**Not verified.**
+- The new login screen under a real greetd (seen headless only). Keep a text console to hand.
+- The restyle on real hardware and the owner's own wallpaper.
+- The Qt window-button and Kvantum fixes with real Qt programs (ask the owner or dkbuild).
+- Pressing Super+E and Super+I on a real session.
+- The seat-loss crash fix (seen on the owner's laptop only).
+
+**Left out of the mockups** (not asked for again; build only if the owner wants them): keyboard
+layout and accessibility indicators on the login screen; install percentage, size and Cancel in
+Software; category chips; a CPU/memory/disk strip in Task Manager; a sidebar toggle button in the
+PDF viewer's toolbar; the saturation square in the colour picker.
+
+**Waiting on the owner.** A verdict on the new look and login screen. Old
+`~/.local/state/dkde/*.log` files on the laptop may hold web addresses a browser wrote into them;
+deleting them is the owner's choice.
+
+**Still open from earlier.** Colour management is deliberately not offered; no translations ship
+(the owner wants no machine translations); tablet support is untried with a tablet; `dkde-run`
+is untried on a real console; dkconsole mode in dkde-term awaits the owner's testing. Against
+pdfrender, last seen open: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.
 
 ## 2026-12-11: v0.3.9-rc9 (dkde-run, Ctrl+Alt+Delete, rc8's exit crashes)
 
