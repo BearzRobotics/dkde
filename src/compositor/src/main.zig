@@ -3479,6 +3479,11 @@ fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_pointer_button_event = @ptrCast(@alignCast(data));
     noteActivity();
     if (heldBack(event.pointer)) return;
+    pointerButton(event);
+}
+
+/// A button of the pointer, or a pen standing in for one.
+fn pointerButton(event: *const c.wlr_pointer_button_event) void {
     if (server.locked) {
         // Only the lock screen is told of the click.
         _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
@@ -3561,6 +3566,171 @@ fn onCursorAxis(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onCursorFrame(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    c.wlr_seat_pointer_notify_frame(server.seat);
+}
+
+// ---- drawing tablets ------------------------------------------------------------------------
+//
+// A program that understands pens (wp-tablet-v2) gets pressure and tilt from them. Over anything
+// else, and over our own screens (lock, Scale, painting), the pen is a mouse.
+
+var tablet_manager: ?*c.wlr_tablet_manager_v2 = null;
+var pen_axis: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pen_proximity: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pen_tip: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var pen_button: c.wl_listener = std.mem.zeroes(c.wl_listener);
+/// The tip is down and is being treated as the left button.
+var pen_as_mouse = false;
+/// Where the surface under a pen that is down begins.
+var pen_origin: [2]f64 = .{ 0, 0 };
+
+fn addTablet(device: *c.wlr_input_device) void {
+    const tablet = c.wlr_tablet_from_input_device(device);
+    tablet.*.data = c.wlr_tablet_create(tablet_manager.?, server.seat, device);
+}
+
+const Pen = struct {
+    tool: *c.wlr_tablet_tool,
+    handle: *c.wlr_tablet_v2_tablet_tool = undefined,
+    set_cursor: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+
+    fn onSetCursor(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+        const event: *c.wlr_tablet_v2_event_cursor = @ptrCast(@alignCast(data));
+        c.wlr_cursor_set_surface(server.cursor, event.surface, event.hotspot_x, event.hotspot_y);
+    }
+
+    fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *Pen = @fieldParentPtr("destroy", listener.?);
+        unlisten(&self.set_cursor);
+        unlisten(&self.destroy);
+        self.tool.data = null;
+        gpa.destroy(self);
+    }
+};
+
+fn penOf(tool: *c.wlr_tablet_tool) ?*Pen {
+    if (tool.data) |p| return @ptrCast(@alignCast(p));
+    const pen = gpa.create(Pen) catch return null;
+    pen.* = .{ .tool = tool };
+    // Ours first: it lets go of the handle before wlroots frees it.
+    listen(&tool.events.destroy, &pen.destroy, Pen.onDestroy);
+    pen.handle = c.wlr_tablet_tool_create(tablet_manager.?, server.seat, tool) orelse {
+        unlisten(&pen.destroy);
+        gpa.destroy(pen);
+        return null;
+    };
+    listen(&pen.handle.events.set_cursor, &pen.set_cursor, Pen.onSetCursor);
+    tool.data = pen;
+    return pen;
+}
+
+fn penLeave(pen: *Pen) void {
+    if (pen.handle.focused_surface != null) c.wlr_tablet_v2_tablet_tool_notify_proximity_out(pen.handle);
+}
+
+/// The pen is now where the cursor is. True if a program took it as a pen.
+fn penMove(pen: *Pen, tablet: *c.wlr_tablet, time: u32) bool {
+    const cursor = server.cursor;
+    const handle = pen.handle;
+    // Held down, it stays with the surface it began on.
+    if (handle.is_down and handle.focused_surface != null) {
+        c.wlr_tablet_v2_tablet_tool_notify_motion(handle, cursor.*.x - pen_origin[0], cursor.*.y - pen_origin[1]);
+        return true;
+    }
+    const ours = pen_as_mouse or server.locked or server.overview != null or server.paint_on or server.gesture_on or server.cursor_mode != .passthrough or altHeld();
+    const v2: ?*c.wlr_tablet_v2_tablet = @ptrCast(@alignCast(tablet.data));
+    if (!ours) if (v2) |t| if (windowAt(cursor.*.x, cursor.*.y)) |hit| if (c.wlr_surface_accepts_tablet_v2(hit.surface, t)) {
+        pen_origin = .{ cursor.*.x - hit.sx, cursor.*.y - hit.sy };
+        if (handle.focused_surface != hit.surface) {
+            penLeave(pen);
+            c.wlr_seat_pointer_clear_focus(server.seat);
+            c.wlr_tablet_v2_tablet_tool_notify_proximity_in(handle, t, hit.surface);
+        }
+        c.wlr_tablet_v2_tablet_tool_notify_motion(handle, hit.sx, hit.sy);
+        return true;
+    };
+    penLeave(pen);
+    processCursorMotion(time);
+    c.wlr_seat_pointer_notify_frame(server.seat);
+    return false;
+}
+
+fn onPenAxis(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_tablet_tool_axis_event = @ptrCast(@alignCast(data));
+    const pen = penOf(event.tool) orelse return;
+    const axes = event.updated_axes;
+    const moved = axes & (c.WLR_TABLET_TOOL_AXIS_X | c.WLR_TABLET_TOOL_AXIS_Y) != 0;
+    if (moved) {
+        // An axis that did not change is NaN, which leaves the cursor where it is.
+        const x = if (axes & c.WLR_TABLET_TOOL_AXIS_X != 0) event.x else std.math.nan(f64);
+        const y = if (axes & c.WLR_TABLET_TOOL_AXIS_Y != 0) event.y else std.math.nan(f64);
+        c.wlr_cursor_warp_absolute(server.cursor, &event.tablet.*.base, x, y);
+        _ = penMove(pen, event.tablet, event.time_msec);
+    }
+    const handle = pen.handle;
+    if (handle.focused_surface == null) return;
+    if (axes & c.WLR_TABLET_TOOL_AXIS_PRESSURE != 0) c.wlr_tablet_v2_tablet_tool_notify_pressure(handle, event.pressure);
+    if (axes & c.WLR_TABLET_TOOL_AXIS_DISTANCE != 0) c.wlr_tablet_v2_tablet_tool_notify_distance(handle, event.distance);
+    if (axes & (c.WLR_TABLET_TOOL_AXIS_TILT_X | c.WLR_TABLET_TOOL_AXIS_TILT_Y) != 0) c.wlr_tablet_v2_tablet_tool_notify_tilt(handle, event.tilt_x, event.tilt_y);
+    if (axes & c.WLR_TABLET_TOOL_AXIS_ROTATION != 0) c.wlr_tablet_v2_tablet_tool_notify_rotation(handle, event.rotation);
+    if (axes & c.WLR_TABLET_TOOL_AXIS_SLIDER != 0) c.wlr_tablet_v2_tablet_tool_notify_slider(handle, event.slider);
+    if (axes & c.WLR_TABLET_TOOL_AXIS_WHEEL != 0) c.wlr_tablet_v2_tablet_tool_notify_wheel(handle, event.wheel_delta, 0);
+}
+
+fn onPenProximity(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_tablet_tool_proximity_event = @ptrCast(@alignCast(data));
+    const pen = penOf(event.tool) orelse return;
+    if (event.state == c.WLR_TABLET_TOOL_PROXIMITY_OUT) return penLeave(pen);
+    c.wlr_cursor_warp_absolute(server.cursor, &event.tablet.*.base, event.x, event.y);
+    _ = penMove(pen, event.tablet, event.time_msec);
+}
+
+fn onPenTip(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_tablet_tool_tip_event = @ptrCast(@alignCast(data));
+    const pen = penOf(event.tool) orelse return;
+    const down = event.state == c.WLR_TABLET_TOOL_TIP_DOWN;
+    if (down) {
+        if (penMove(pen, event.tablet, event.time_msec)) {
+            c.wlr_tablet_v2_tablet_tool_notify_down(pen.handle);
+            c.wlr_tablet_tool_v2_start_implicit_grab(pen.handle);
+            if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| {
+                if (hit.toplevel) |t| focus(t);
+                if (hit.layer) |ls| focusLayer(ls);
+            }
+            return;
+        }
+        pen_as_mouse = true;
+    } else if (!pen_as_mouse) {
+        c.wlr_tablet_v2_tablet_tool_notify_up(pen.handle);
+        return;
+    }
+    penAsButton(event.time_msec, 0x110, down);
+    if (!down) pen_as_mouse = false;
+}
+
+fn onPenButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_tablet_tool_button_event = @ptrCast(@alignCast(data));
+    const pen = penOf(event.tool) orelse return;
+    const down = event.state == c.WLR_BUTTON_PRESSED;
+    if (pen.handle.focused_surface != null) {
+        c.wlr_tablet_v2_tablet_tool_notify_button(pen.handle, event.button, @intCast(event.state));
+        return;
+    }
+    // BTN_STYLUS is the right button, BTN_STYLUS2 the middle one.
+    penAsButton(event.time_msec, if (event.button == 0x14c) 0x112 else 0x111, down);
+}
+
+fn penAsButton(time: u32, button: u32, down: bool) void {
+    var click = std.mem.zeroes(c.wlr_pointer_button_event);
+    click.time_msec = time;
+    click.button = button;
+    click.state = if (down) c.WL_POINTER_BUTTON_STATE_PRESSED else c.WL_POINTER_BUTTON_STATE_RELEASED;
+    pointerButton(&click);
     c.wlr_seat_pointer_notify_frame(server.seat);
 }
 
@@ -4082,6 +4252,10 @@ fn onNewInput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
             addPointer(device);
             configurePointer(device);
         },
+        c.WLR_INPUT_DEVICE_TABLET => {
+            c.wlr_cursor_attach_input_device(server.cursor, device);
+            addTablet(device);
+        },
         else => {},
     }
     var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
@@ -4483,7 +4657,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc7";
+const version = "0.3.9-rc8";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
@@ -4548,6 +4722,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.wlr_ext_output_image_capture_source_manager_v1_create(display, 1);
     // Virtual machines and remote desktops ask for the keys that are otherwise ours.
     shortcuts_inhibit = c.wlr_keyboard_shortcuts_inhibit_v1_create(display) orelse return error.NoProtocol;
+    tablet_manager = c.wlr_tablet_v2_create(display) orelse return error.NoProtocol;
 
     const output_layout = c.wlr_output_layout_create(display) orelse return error.NoLayout;
     _ = c.wlr_xdg_output_manager_v1_create(display, output_layout);
@@ -4617,6 +4792,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     listen(&cursor.*.events.motion, &server.cursor_motion, onCursorMotion);
     listen(&cursor.*.events.motion_absolute, &server.cursor_motion_absolute, onCursorMotionAbsolute);
     listen(&cursor.*.events.button, &server.cursor_button, onCursorButton);
+    listen(&cursor.*.events.tablet_tool_axis, &pen_axis, onPenAxis);
+    listen(&cursor.*.events.tablet_tool_proximity, &pen_proximity, onPenProximity);
+    listen(&cursor.*.events.tablet_tool_tip, &pen_tip, onPenTip);
+    listen(&cursor.*.events.tablet_tool_button, &pen_button, onPenButton);
     listen(&cursor.*.events.axis, &server.cursor_axis, onCursorAxis);
     listen(&cursor.*.events.frame, &server.cursor_frame, onCursorFrame);
     listen(&backend.*.events.new_input, &server.new_input, onNewInput);

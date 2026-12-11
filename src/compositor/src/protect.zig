@@ -70,6 +70,8 @@ const ordinary = [_][]const u8{
     // Virtual machines and remote desktops take the shortcut keys while they have the focus;
     // Super+Escape takes them back.
     "zwp_keyboard_shortcuts_inhibit_manager_v1",
+    // A drawing tablet's pen reaches only the program under it.
+    "zwp_tablet_manager_v2",
     // Touchpad gestures reach only the program under the pointer.
     "zwp_pointer_gestures_v1",
     // Hints and small helpers that give a program no reach beyond its own windows.

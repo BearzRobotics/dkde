@@ -57,6 +57,7 @@ pub fn build(b: *std.Build) void {
         .{ "staging/xdg-activation/xdg-activation-v1", "xdg-activation-v1" },
         .{ "staging/content-type/content-type-v1", "content-type-v1" },
         .{ "staging/tearing-control/tearing-control-v1", "tearing-control-v1" },
+        .{ "stable/tablet/tablet-v2", "tablet-v2" },
     };
     var more_headers: [more.len]std.Build.LazyPath = undefined;
     for (more, 0..) |entry, i| {
