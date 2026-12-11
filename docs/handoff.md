@@ -7,6 +7,13 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## 2026-12-11: v0.3.9-rc10 (UI restyle)
+
+- Look follows the owner's Google Stitch design: `~/dkde/design-prompt.txt` (the prompt), `/home/dakota/Downloads/dkde/` (tokens, screen notes, HTML mockups; renderings in `~/dkde/design/`). Tokens are in `data/style.css` and `src/common/style.zig` (light and dark).
+- Login screen themeable: `data/greeter.toml`, `/etc/dkde/greeter.toml`, `src/greeter/theme.zig`. Not tried under a real greetd yet (only the screen itself, headless).
+- Not done from the mockups: keyboard-layout and accessibility indicators on the login screen; install percentage in Software; a summary strip in Task Manager; PDF viewer sidebar toggle button in its toolbar; Colour picker's saturation square.
+- The compositor's seat-loss shutdown assertion fix is still untested (seen on the owner's laptop only).
+
 ## 2026-12-11: v0.3.9-rc9 (dkde-run, Ctrl+Alt+Delete, rc8's exit crashes)
 
 - rc8's compositor aborted at every exit: global listeners (tablet tool, shortcut inhibitor) were
