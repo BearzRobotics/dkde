@@ -4,7 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **Ebooks: ebook-zig 0.1.0-rc.9.** Fixes a model-made audit's findings: MOBI books with an unclosed `<head>` lost all their text, `white-space: pre-wrap` lost line breaks, and small damaged files could make the reader allocate gigabytes. The viewer does not open comic archives (CB7, CBT) yet.
+- **PDF viewer opens comics and FictionBook files.** CBZ, CB7 and CBT comic archives (one page picture per page) and FB2 books (bare or zipped) open like EPUB and MOBI; they are also offered in "Open with". CBR (RAR) files are recognised but cannot be read: the reader for them is C code that parses untrusted files, and dkde builds ebook-zig without it.
+- **Ebooks: ebook-zig 0.1.0-rc.9.** Fixes a model-made audit's findings: MOBI books with an unclosed `<head>` lost all their text, `white-space: pre-wrap` lost line breaks, and small damaged files could make the reader allocate gigabytes.
 
 ## 0.3.9-rc10 (2026-12-11)
 

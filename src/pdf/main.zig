@@ -645,9 +645,9 @@ const DocView = struct {
         return .opened;
     }
 
-    /// Whether the file starts as an EPUB or a Mobipocket book does.
+    /// Whether the file starts as an ebook or a comic archive does.
     fn isBook(path: []const u8) bool {
-        var head: [68]u8 = undefined;
+        var head: [1024]u8 = undefined;
         const io = common.fsio.io();
         const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
         defer file.close(io);
@@ -3009,6 +3009,14 @@ const recent_types = [_][]const u8{
     "application/vnd.amazon.mobi8-ebook",
     "application/x-mobi8-ebook",
     "application/vnd.amazon.ebook",
+    "application/x-fictionbook+xml",
+    "application/x-zip-compressed-fb2",
+    "application/vnd.comicbook+zip",
+    "application/x-cbz",
+    "application/vnd.comicbook-rar",
+    "application/x-cbr",
+    "application/x-cb7",
+    "application/x-cbt",
 };
 
 /// One window: the menu, the toolbar and a notebook with one tab per open PDF.

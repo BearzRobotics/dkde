@@ -59,8 +59,16 @@ pub fn options(width: f64, height: f64, zoom: f64, night: bool, pixel_scale: f64
 
 /// Whether a file that begins with `head` is a book this opens, not a PDF.
 pub fn looksLike(head: []const u8) bool {
+    // EPUB, DAISY, FictionBook in a ZIP, and CBZ comics.
     if (std.mem.startsWith(u8, head, "PK\x03\x04")) return true;
-    return head.len >= 68 and std.mem.eql(u8, head[60..68], "BOOKMOBI");
+    // MOBI, AZW3.
+    if (head.len >= 68 and std.mem.eql(u8, head[60..68], "BOOKMOBI")) return true;
+    // CB7 (7z), CBR (RAR 4 and 5) and CBT (tar) comics.
+    if (std.mem.startsWith(u8, head, "7z\xBC\xAF\x27\x1C")) return true;
+    if (std.mem.startsWith(u8, head, "Rar!\x1A\x07")) return true;
+    if (head.len >= 262 and std.mem.eql(u8, head[257..262], "ustar")) return true;
+    // A FictionBook 2 file by itself: XML whose root is FictionBook.
+    return std.mem.startsWith(u8, std.mem.trimStart(u8, head, "\xEF\xBB\xBF \t\r\n"), "<") and std.mem.indexOf(u8, head, "<FictionBook") != null;
 }
 
 var serials: u64 = 0;
@@ -250,11 +258,37 @@ pub const Book = struct {
     }
 };
 
+test "comics and a FictionBook open as books" {
+    const gpa = std.testing.allocator;
+    const comics = [_][]const u8{
+        @embedFile("testdata/comic.cbz"),
+        @embedFile("testdata/comic.cbt"),
+        @embedFile("testdata/comic.cb7"),
+    };
+    for (comics) |bytes| {
+        try std.testing.expect(looksLike(bytes[0..@min(bytes.len, 1024)]));
+        const book = try Book.open(gpa, bytes);
+        defer book.close();
+        try std.testing.expectEqual(@as(usize, 3), book.chapters.len);
+    }
+    const story = @embedFile("testdata/story.fb2");
+    try std.testing.expect(looksLike(story));
+    const book = try Book.open(gpa, story);
+    defer book.close();
+    try std.testing.expectEqual(@as(usize, 2), book.chapters.len);
+}
+
 test "chapters, contents, pages, notes and finding" {
     const gpa = std.testing.allocator;
     const bytes = @embedFile("testdata/book.epub");
     try std.testing.expect(looksLike(bytes));
     try std.testing.expect(!looksLike("%PDF-1.7\n"));
+    try std.testing.expect(looksLike("7z\xBC\xAF\x27\x1C\x00\x04"));
+    try std.testing.expect(looksLike("\xEF\xBB\xBF<?xml version=\"1.0\"?>\n<FictionBook xmlns=\"x\">"));
+    try std.testing.expect(!looksLike("<?xml version=\"1.0\"?>\n<svg/>"));
+    var tar_head: [512]u8 = @splat(0);
+    @memcpy(tar_head[257..262], "ustar");
+    try std.testing.expect(looksLike(&tar_head));
     const book = try Book.open(gpa, bytes);
     defer book.close();
     try std.testing.expectEqual(@as(usize, 2), book.chapters.len);

@@ -1,4 +1,5 @@
 `book.epub` is a two-chapter EPUB made for the ebook tests (a footnote, links, a picture).
+`comic.cbz`, `comic.cbt` and `comic.cb7` are the same three 120x170 pictures in a ZIP, a tar and a 7z archive; `story.fb2` is a two-section FictionBook 2 file.
 
 Signed test files, made with pdf-zig 0.9.0's `pdfsign` and a throwaway key and
 certificate (made for this, thrown away at once; the private key is not kept).

@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"><description><title-info><genre>prose</genre><author><first-name>A</first-name><last-name>Writer</last-name></author><book-title>Tiny story</book-title><lang>en</lang></title-info></description>
+<body><section><title><p>One</p></title><p>The quick brown fox jumps over the lazy dog.</p></section><section><title><p>Two</p></title><p>Another chapter.</p></section></body></FictionBook>
