@@ -7,6 +7,19 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## 2026-12-10: v0.3.9-rc8 (events, input methods, translations, protocols, tablets, right-to-left books)
+
+- Panel indicators follow events (`src/panel/linewatch.zig`, `sysevents.zig`).
+- **Colour management is deliberately not offered.** `wp-color-management` and output ICC
+  profiles need a renderer that converts colours; wlroots' OpenGL ES one does not (asked on the
+  test machine: `input_color_transform` and `output_color_transform` both 0), and the effects are
+  written for it. Calibration curves already work through `wlr-gamma-control`.
+- The page helper may not start threads (`RLIMIT_NPROC` 0), which rules out Pango there:
+  `src/pdf/shaper.zig` uses HarfBuzz and Fontconfig.
+- The test machine was reinstalled: it needs `-devel` packages and `-Dwlroots=0.20`. The package
+  repository is dkbuild's `tests/serve-repo.sh`; when it is not running, packages can be copied
+  over from `/stuff/git/dkbuild/repo`.
+
 ## 2026-12-08: v0.3.9-rc6, pdf-zig 0.12.0 and pdfrender 0.3.0-rc.4
 
 pdfrender-zig 0.3.0-rc.4 is published (rc.3 on, it comes with the Simple Library Usage exception like pdf-zig). Both require a prominent notice: `NOTICE` at the root, installed to `share/doc/dkde/`. rc.4 fixes the dropped "fi" ligature. Still reported against pdfrender and open: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.

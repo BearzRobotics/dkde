@@ -22,7 +22,7 @@ const gesture_mod = shared.gesture;
 const keys = shared.keys;
 const config = shared.config;
 
-const version = "0.3.9-rc7";
+const version = "0.3.9-rc8";
 const gpa = std.heap.c_allocator;
 
 // ---- atoms ----------------------------------------------------------------------------------------------------

@@ -4,13 +4,19 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc8 (2026-12-10)
+
+**Release candidate 8.** Indicators that follow events, input methods on demand, translation support, drawing tablets, right-to-left ebooks, newer screen capture and shortcut inhibit. Built and tested on FenrirOS with wlroots 0.20 in a headless session; not yet used on a real desktop, and no real tablet was available. Not included: colour management (our renderer cannot convert colours). No translations ship yet. No Windows programs are attached.
+
+- **Compositor: drawing tablets work.** They did nothing before. A program that understands pens (`wp-tablet-v2`) gets pressure, tilt and the other readings; over anything else the pen acts as a mouse, its first barrel button as the right button. Not tried with a real tablet. Buttons and rings on the tablet itself are not passed on.
+- **Ebooks in Hebrew, Arabic and other scripts that need shaping are readable.** Lines run right to left, and a font that has the letters is found and shaped with HarfBuzz (they showed as boxes). Selection and search follow. The PDF viewer now links HarfBuzz, which GTK already uses.
 - **Compositor: newer screen capture, and shortcut keys for virtual machines.** Offers `ext-image-copy-capture` (whole screens), kept from sandboxed programs as the older capture is, and `keyboard-shortcuts-inhibit`, so a virtual machine or remote desktop can receive Super and the other shortcuts while it has the keyboard; Super+Escape takes them back.
 - **Compositor: builds against wlroots 0.20 again.**
 - **Translations are possible for much more of the desktop,** with plural forms. No languages ship yet.
 - **Compositor: new windows open fully on the screen.** The cascade ignored the window's size, so a large one (Software, on a screen 768 pixels high) could start partly off the bottom or the side.
 - **Input methods start when they are needed, and only then.** dkde starts fcitx5 or IBus if the system's language is Chinese, Japanese or Korean and one is installed, or if you choose one under Settings, Keyboard. Otherwise none runs: their own autostart entries are left alone.
 - **Panel: the indicators follow changes at once, from events.** Volume, mute and the output in use (through `pactl subscribe`, or `pw-mon` without it); the charger and battery; radio switches and airplane keys; the clock after waking from sleep, being set, or a new time zone. The open quick settings pop-up redraws as answers arrive, so it no longer opens with old values. Before, these waited for the once-a-minute poll, which remains as a fallback.
-- **PDF viewer: pdf-zig 0.13.0, pdfrender-zig 0.3.0-rc.5 and ebook-zig 0.1.0-rc.7.** Calibrated and ICC colours are converted as they say; layers follow the document's rules for on-screen viewing; books follow much more of their own styling (hidden page numbers and running headers are left out); soft hyphens no longer show. pdf-zig's release notes say it has not been reviewed for security. A reading place saved in a book by rc5 to rc7 may come back a little off.
+- **PDF viewer: pdf-zig 0.13.0, pdfrender-zig 0.3.0-rc.6 and ebook-zig 0.1.0-rc.7.** Calibrated and ICC colours are converted as they say; layers follow the document's rules for on-screen viewing; books follow much more of their own styling (hidden page numbers and running headers are left out); soft hyphens no longer show. pdf-zig's release notes say it has not been reviewed for security. A reading place saved in a book by rc5 to rc7 may come back a little off.
 - **Help viewer: dkman 0.7.4** (was 0.5.1), with md-zig 0.8.0, gtroff-zig 0.7.1 and regex-zig 0.8.0. No change in what it shows.
 
 ## 0.3.9-rc7 (2026-12-09)
