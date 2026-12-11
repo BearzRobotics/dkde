@@ -173,7 +173,13 @@ pub const Desktop = struct {
         widget: *gtk.Box,
         start: [2]f64 = .{ 0, 0 },
         dragged: bool = false,
+        /// A picture, which can be made the wallpaper.
+        is_image: bool = false,
     };
+
+    fn isImageType(content_type: ?[*:0]const u8) bool {
+        return std.mem.startsWith(u8, std.mem.span(content_type orelse return false), "image/");
+    }
 
     fn rebuild(self: *Desktop) void {
         self.selected = null;
@@ -236,6 +242,7 @@ pub const Desktop = struct {
             .desktop = self,
             .name = self.allocator.dupeSentinel(u8, std.mem.span(info.getName()), 0) catch return,
             .is_dir = info.getFileType() == .directory,
+            .is_image = info.getFileType() == .regular and isImageType(info.getContentType()),
             .widget = box,
         };
         _ = gtk.Widget.signals.destroy.connect(box, *Item, &onItemDestroy, item, .{});
@@ -280,10 +287,13 @@ pub const Desktop = struct {
         if (button == 3) {
             // The icon's click, not also the wallpaper's behind it.
             _ = gesture.as(gtk.Gesture).setState(.claimed);
-            common.contextmenu.show(item.widget.as(gtk.Widget), x, y, &.{
-                .{ .label = common.tr("Open"), .id = open_item },
-                .{ .label = common.tr("Move to Trash"), .id = trash_item },
-            }, Item, onChosen, item);
+            const open_entry: common.contextmenu.Item = .{ .label = common.tr("Open"), .id = open_item };
+            const trash_entry: common.contextmenu.Item = .{ .label = common.tr("Move to Trash"), .id = trash_item };
+            if (item.is_image) {
+                common.contextmenu.show(item.widget.as(gtk.Widget), x, y, &.{ open_entry, .{ .label = common.tr("Set as Wallpaper"), .id = wallpaper_item }, trash_entry }, Item, onChosen, item);
+            } else {
+                common.contextmenu.show(item.widget.as(gtk.Widget), x, y, &.{ open_entry, trash_entry }, Item, onChosen, item);
+            }
         } else if (button == 1 and n_press == 2) {
             item.desktop.open(item);
         }
@@ -414,11 +424,24 @@ pub const Desktop = struct {
 
     const open_item = 0;
     const trash_item = 1;
+    const wallpaper_item = 2;
+
+    /// The panel watches its settings, so the picture shows at once.
+    fn setWallpaper(self: *Desktop, name: [:0]const u8) void {
+        const path = self.pathOf(name) orelse return;
+        defer self.allocator.free(path);
+        var cfg = common.Config.load(self.allocator, "panel.toml") catch return;
+        defer cfg.deinit();
+        // A slideshow folder would override the picture, so turn it off.
+        cfg.setString("wallpaper", "slideshow-dir", "") catch |err| return std.log.warn("cannot set the wallpaper: {s}", .{@errorName(err)});
+        cfg.setString("wallpaper", "image", path) catch |err| std.log.warn("cannot set the wallpaper: {s}", .{@errorName(err)});
+    }
 
     fn onChosen(item: *Item, id: usize) void {
         const self = item.desktop;
         switch (id) {
             open_item => self.open(item),
+            wallpaper_item => self.setWallpaper(item.name),
             trash_item => {
                 const path = self.pathOf(item.name) orelse return;
                 defer self.allocator.free(path);

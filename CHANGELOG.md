@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Desktop: right-click a picture and choose Set as Wallpaper.** Files and the image viewer already had it; the desktop's own icons did not.
+
 ## 0.3.9-rc8 (2026-12-10)
 
 **Release candidate 8.** Indicators that follow events, input methods on demand, translation support, drawing tablets, right-to-left ebooks, newer screen capture and shortcut inhibit. Built and tested on FenrirOS with wlroots 0.20 in a headless session; not yet used on a real desktop, and no real tablet was available. Not included: colour management (our renderer cannot convert colours). No translations ship yet. No Windows programs are attached.
