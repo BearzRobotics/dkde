@@ -7,7 +7,7 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## 2026-12-10: v0.3.9-rc9 (dkde-run, Ctrl+Alt+Delete, rc8's exit crashes)
+## 2026-12-11: v0.3.9-rc9 (dkde-run, Ctrl+Alt+Delete, rc8's exit crashes)
 
 - rc8's compositor aborted at every exit: global listeners (tablet tool, shortcut inhibitor) were
   not removed. After any headless run, search the compositor's log for `Assertion`.
