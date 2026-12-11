@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc10 (2026-12-11)
 
 - **A new, consistent look.** One window template across the apps (title bar, menus, tabs, toolbar, content, status bar), flat controls with 4px corners, and a matching dark mode.
 - **Login screen redesigned** after LightDM's Slick Greeter: a wallpaper, a bar along the top, a login box with arrows between accounts. Themeable with /etc/dkde/greeter.toml.
