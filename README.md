@@ -180,6 +180,7 @@ sudo apt install \
 | Desktop, session | `dkde-compositor` (or `dkde-wm` on X11; see below for building them), `xwayland` (X11 apps), `seatd` (device access without logind) | no desktop |
 | Backup compositor (being phased out) | `labwc` | used if `dkde-compositor` is missing or fails to start |
 | Login screen | `greetd` (then see `data/greetd/`, `data/pam/` and "Init systems" below) | log in on a tty and run `dkde-session` |
+| One program without a desktop | `dkde-compositor`, then `dkde-run PROGRAM` on a console | not available |
 | Notifications, system tray | `dbus` (provides `dbus-run-session`, which `dkde-session` uses) | both are off; the panel logs it |
 | Sound: volume, devices, test tone | `pipewire`, `pipewire-pulse`, `wireplumber` (`wpctl`), `pipewire-bin` (`pw-play`), or `pulseaudio-utils` (`pactl`, `paplay`) | the Sound page and quick-settings volume say what to install |
 | Network | `network-manager` (`nmcli`): full page with Wi-Fi, saved connections and a connection editor. Otherwise `wpasupplicant` (`wpa_cli`), `dhcpcd`, `iproute2` (`ip`), `rfkill` (Wi-Fi, plus a fixed IPv4 address written to `/etc/dhcpcd.conf`) | Network page and Wi-Fi tile hidden. The wpa_cli path needs `data/wpa_supplicant.conf` (wheel group control socket) |

@@ -7,6 +7,17 @@ November 12-13; this file supersedes it.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## 2026-12-10: v0.3.9-rc9 (dkde-run, Ctrl+Alt+Delete, rc8's exit crashes)
+
+- rc8's compositor aborted at every exit: global listeners (tablet tool, shortcut inhibitor) were
+  not removed. After any headless run, search the compositor's log for `Assertion`.
+- `scripts/dkde-run` runs `dkde-compositor --app`. The dkconsole session is building the other half:
+  it starts `dkde-run` on a free console. Not yet tried on a real console. A program that forks and
+  exits ends the session with it.
+- A later idea, not decided: dkconsole lends one monitor (DRM lease) to the compositor, which would
+  need to start on a handed-over descriptor and take input from dkconsole.
+- Compositor shortcuts do not work under `--kiosk`: test them in an ordinary headless session.
+
 ## 2026-12-10: v0.3.9-rc8 (events, input methods, translations, protocols, tablets, right-to-left books)
 
 - Panel indicators follow events (`src/panel/linewatch.zig`, `sysevents.zig`).
