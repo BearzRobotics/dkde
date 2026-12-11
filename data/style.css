@@ -3,12 +3,25 @@
  * variables below. */
 
 @define-color dkde_accent #3584e4;
+/* The surfaces (light here; dkde.toml's dark mode redefines them all, see common/style.zig).
+ * dkde_bg is the window chrome. */
 @define-color dkde_bg #f6f5f4;
 @define-color dkde_fg #1e1e1e;
+@define-color dkde_chrome_alt #ebeae8;
+@define-color dkde_surface #ffffff;
+@define-color dkde_surface_dim #eae9e7;
+@define-color dkde_container #f2f1f0;
+@define-color dkde_fg_dim #5e5c64;
+@define-color dkde_outline #deddda;
+@define-color dkde_outline_strong #c0bfbc;
+@define-color dkde_selection #e3effc;
+/* White text sits on this: filled buttons and the Start menu's column. */
+@define-color dkde_primary #1c71d8;
+@define-color dkde_success #26a269;
 /* Fixed, not themed: meanings that must look the same in light and dark. */
 @define-color dkde_warning #f5c211;
 @define-color dkde_caution #ff7800;
-@define-color dkde_danger #e01b24;
+@define-color dkde_danger #c01c28;
 @define-color dkde_osd #1e1e1e;
 
 window.dkde {
@@ -30,7 +43,7 @@ window.dkde-panel button.dkde-start {
   background-color: @dkde_accent;
   color: white;
   border: none;
-  border-radius: 6px;
+  border-radius: 4px;
   box-shadow: none;
   margin: 5px 6px 5px 6px;
   padding: 0 14px;
@@ -142,25 +155,27 @@ window.dkde-menu-backdrop {
 }
 
 box.dkde-menu {
-  background-color: @dkde_bg;
+  background-color: @dkde_surface;
   color: @dkde_fg;
-  border: 1px solid alpha(@dkde_fg, 0.3);
-  box-shadow: 0 4px 16px alpha(black, 0.4);
+  border: 1px solid @dkde_outline_strong;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px alpha(black, 0.3);
 }
 
 box.dkde-menu-left {
   padding: 6px;
+  background-color: @dkde_surface;
 }
 
 box.dkde-menu-right {
   padding: 6px;
-  background-color: @dkde_accent;
+  background-color: @dkde_primary;
   color: white;
 }
 
 box.dkde-menu button.dkde-menu-app,
 box.dkde-menu button.dkde-menu-link {
-  border-radius: 0;
+  border-radius: 4px;
   padding: 4px 8px;
 }
 
@@ -185,16 +200,17 @@ box.dkde-menu .dkde-menu-search {
   margin-top: 6px;
 }
 
-/* ---- Window headers: flat, Windows-style caption buttons ---- */
+/* ---- The window template: 32px title bar, 26px menu bar, 36px toolbar or tabs, content,
+ * 24px status bar. Flat, 1px hairlines, 4px corners on controls, 6px on cards and windows. ---- */
 
 window.dkde headerbar {
   background-color: @dkde_bg;
   background-image: none;
   color: @dkde_fg;
   border: none;
-  border-bottom: 1px solid alpha(@dkde_fg, 0.12);
+  border-bottom: 1px solid @dkde_outline;
   box-shadow: none;
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 0 0 8px;
 }
 
@@ -204,11 +220,12 @@ window.dkde headerbar .title {
 
 window.dkde headerbar windowcontrols {
   margin: 0;
+  border-spacing: 0;
 }
 
 window.dkde headerbar windowcontrols button {
-  min-width: 42px;
-  min-height: 30px;
+  min-width: 36px;
+  min-height: 32px;
   margin: 0;
   padding: 0;
   border: none;
@@ -218,17 +235,34 @@ window.dkde headerbar windowcontrols button {
   color: @dkde_fg;
 }
 
+window.dkde headerbar windowcontrols button > image {
+  background: none;
+  box-shadow: none;
+}
+
 window.dkde headerbar windowcontrols button:hover {
-  background-color: alpha(@dkde_fg, 0.1);
+  background-color: alpha(@dkde_fg, 0.09);
 }
 
 window.dkde headerbar windowcontrols button:active {
-  background-color: alpha(@dkde_fg, 0.18);
+  background-color: alpha(@dkde_fg, 0.16);
+}
+
+window.dkde headerbar windowcontrols button.close:hover {
+  background-color: @dkde_danger;
+  color: white;
 }
 
 window.dkde headerbar button {
   border-radius: 4px;
 }
+
+window.dkde headerbar button:not(.suggested-action) {
+  background-color: transparent;
+  border-color: transparent;
+}
+window.dkde headerbar button:not(.suggested-action):hover { background-color: alpha(@dkde_fg, 0.08); }
+window.dkde headerbar button:not(.suggested-action):checked { background-color: alpha(@dkde_fg, 0.12); }
 
 window.dkde.maximized headerbar,
 window.dkde.fullscreen headerbar {
@@ -246,9 +280,11 @@ headerbar .dkde-tabs button.dkde-tab {
 }
 
 headerbar .dkde-tabs button.dkde-tab:checked {
-  background: alpha(@dkde_accent, 0.25);
+  background: #141416;
+  color: #f3f3f5;
   border-bottom: 2px solid @dkde_accent;
 }
+headerbar .dkde-tabs button.dkde-tab:checked button { color: #f3f3f5; }
 
 headerbar .dkde-tabs button.dkde-tab button {
   min-width: 24px;
@@ -274,19 +310,24 @@ image.dkde-avatar {
 window.dkde menubar.dkde-menubar {
   background-color: @dkde_bg;
   color: @dkde_fg;
-  border-bottom: 1px solid alpha(@dkde_fg, 0.12);
+  border-bottom: 1px solid @dkde_outline;
   padding: 0 4px;
   min-height: 26px;
 }
 
 window.dkde menubar.dkde-menubar > item {
-  padding: 2px 10px;
-  border-radius: 3px;
+  padding: 2px 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+  box-shadow: none;
+  color: @dkde_fg;
+  transition: background-color 90ms ease-out;
 }
 
 window.dkde menubar.dkde-menubar > item:hover,
+window.dkde menubar.dkde-menubar > item:selected,
 window.dkde menubar.dkde-menubar > item:checked {
-  background-color: alpha(@dkde_accent, 0.2);
+  background-color: @dkde_selection;
 }
 
 window.dkde headerbar .dkde-header-icon {
@@ -294,8 +335,7 @@ window.dkde headerbar .dkde-header-icon {
 }
 
 window.dkde headerbar .dkde-header-title {
-  font-weight: 400;
-  font-size: 95%;
+  font-weight: 600;
 }
 
 /* Popovers opened from the start menu's blue column keep normal colours. */
@@ -518,21 +558,25 @@ window.dkde .dkde-settings-side .navigation-sidebar row:selected {
   box-shadow: inset 3px 0 0 @dkde_accent;
 }
 
+window.dkde .dkde-settings-side {
+  background-color: @dkde_bg;
+  border-right: 1px solid @dkde_outline;
+}
 window.dkde .dkde-settings-content {
-  background-color: alpha(@dkde_fg, 0.03);
+  background-color: @dkde_bg;
 }
 
 window.dkde label.dkde-page-title {
-  font-size: 26px;
+  font-size: 20px;
   font-weight: 600;
   margin-bottom: 8px;
 }
 
 box.dkde-setting-row {
-  border-radius: 8px;
-  padding: 14px 18px;
-  background-color: @dkde_bg;
-  border: 1px solid alpha(@dkde_fg, 0.1);
+  border-radius: 6px;
+  padding: 12px 16px;
+  background-color: @dkde_surface;
+  border: 1px solid @dkde_outline;
 }
 
 label.dkde-setting-desc {
@@ -666,7 +710,9 @@ window.dkde-panel button.dkde-quick-button {
   font-size: 40pt;
   font-weight: 200;
 }
-button.dkde-charmap-cell {
+window.dkde button.dkde-charmap-cell {
+  background-color: transparent;
+  border-color: transparent;
   font-size: 15pt;
   min-width: 38px;
   min-height: 38px;
@@ -675,7 +721,7 @@ button.dkde-charmap-cell {
 .dkde-charmap-preview {
   font-size: 36pt;
 }
-button.dkde-charmap-cell:hover {
+window.dkde button.dkde-charmap-cell:hover {
   background: alpha(@dkde_accent, 0.25);
 }
 progressbar.dkde-bar-full progress {
@@ -807,6 +853,171 @@ notebook > header.top > tabs > tab:checked {
   box-shadow: inset 0 -4px @dkde_accent;
 }
 
+/* ---- Controls and containers ---- */
+
+window.dkde button {
+  background-image: none;
+  background-color: @dkde_surface;
+  color: @dkde_fg;
+  border: 1px solid @dkde_outline_strong;
+  border-radius: 4px;
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color 90ms ease-out, color 90ms ease-out, opacity 90ms ease-out;
+}
+window.dkde button:hover { background-color: @dkde_container; }
+window.dkde button:active,
+window.dkde button:checked { background-color: @dkde_chrome_alt; }
+window.dkde button:disabled { opacity: 0.45; }
+window.dkde button.flat,
+window.dkde menubutton.flat > button {
+  background-color: transparent;
+  border-color: transparent;
+}
+window.dkde button.flat:hover,
+window.dkde menubutton.flat > button:hover { background-color: alpha(@dkde_fg, 0.08); }
+window.dkde button.flat:checked,
+window.dkde button.flat:active { background-color: alpha(@dkde_fg, 0.14); }
+window.dkde button.suggested-action {
+  background-color: @dkde_primary;
+  border-color: @dkde_primary;
+  color: white;
+}
+window.dkde button.suggested-action:hover { background-color: shade(@dkde_primary, 1.1); }
+window.dkde button.destructive-action {
+  background-color: @dkde_danger;
+  border-color: @dkde_danger;
+  color: white;
+}
+window.dkde button.destructive-action:hover { background-color: shade(@dkde_danger, 1.1); }
+window.dkde button.link { background-color: transparent; border-color: transparent; color: @dkde_primary; }
+
+window.dkde entry,
+window.dkde spinbutton {
+  background-color: @dkde_surface;
+  color: @dkde_fg;
+  border: 1px solid @dkde_outline_strong;
+  border-radius: 4px;
+  box-shadow: none;
+}
+window.dkde entry:focus-within,
+window.dkde spinbutton:focus-within { border-color: @dkde_accent; }
+window.dkde spinbutton button { border-width: 0 0 0 1px; border-radius: 0; }
+
+window.dkde check,
+window.dkde radio { border-color: @dkde_outline_strong; }
+window.dkde check { border-radius: 2px; }
+
+window.dkde columnview,
+window.dkde listview,
+window.dkde gridview,
+window.dkde textview,
+window.dkde textview > text,
+window.dkde list {
+  background-color: @dkde_surface;
+  color: @dkde_fg;
+}
+window.dkde list.boxed-list,
+window.dkde list.rich-list.frame { border: 1px solid @dkde_outline; border-radius: 6px; }
+window.dkde columnview > header > button {
+  border-width: 0 0 1px 0;
+  border-color: @dkde_outline;
+  border-radius: 0;
+  background-color: @dkde_surface;
+  color: @dkde_fg_dim;
+}
+window.dkde list > row:selected,
+window.dkde listview > row:selected,
+window.dkde gridview > child:selected,
+window.dkde columnview > listview > row:selected {
+  background-color: @dkde_selection;
+  color: @dkde_fg;
+}
+
+/* Tabs: the chosen one is the content's colour, with the accent along its top. */
+window.dkde notebook > header {
+  background-color: @dkde_chrome_alt;
+  border-color: @dkde_outline;
+  box-shadow: none;
+}
+window.dkde notebook > header > tabs > tab {
+  padding: 3px 10px;
+  margin: 0;
+  min-height: 22px;
+  border: none;
+  box-shadow: none;
+  color: @dkde_fg_dim;
+}
+window.dkde notebook > header.top > tabs > tab:checked {
+  background-color: @dkde_surface;
+  color: @dkde_fg;
+  box-shadow: inset 0 2px @dkde_accent;
+}
+window.dkde notebook > stack { background-color: @dkde_surface; }
+
+/* Parts every window is made of. */
+window.dkde .dkde-toolbar {
+  background-color: @dkde_bg;
+  border-bottom: 1px solid @dkde_outline;
+  padding: 3px 6px;
+  min-height: 29px;
+}
+window.dkde .dkde-toolbar button,
+window.dkde .dkde-toolbar entry { min-height: 26px; padding-top: 0; padding-bottom: 0; }
+window.dkde .dkde-statusbar {
+  background-color: @dkde_bg;
+  border-top: 1px solid @dkde_outline;
+  padding: 2px 8px;
+  min-height: 19px;
+  font-size: 92%;
+  font-feature-settings: "tnum";
+  color: @dkde_fg_dim;
+}
+window.dkde .dkde-sidebar {
+  background-color: @dkde_bg;
+  border-right: 1px solid @dkde_outline;
+}
+window.dkde .dkde-sidebar list,
+window.dkde .dkde-sidebar listview { background-color: transparent; }
+window.dkde .dkde-sidebar row {
+  border-radius: 4px;
+  margin: 1px 4px;
+}
+window.dkde .dkde-sidebar row:selected {
+  background-color: @dkde_container;
+  color: @dkde_fg;
+  box-shadow: inset 2px 0 0 @dkde_accent;
+}
+window.dkde .dkde-content { background-color: @dkde_surface; }
+window.dkde .dkde-canvas { background-color: @dkde_surface_dim; }
+window.dkde .dkde-numeric { font-feature-settings: "tnum"; }
+window.dkde .dkde-dim { color: @dkde_fg_dim; }
+
+window.dkde list.navigation-sidebar,
+window.dkde .navigation-sidebar {
+  background-color: @dkde_bg;
+  padding: 4px 0;
+}
+window.dkde .navigation-sidebar > row {
+  border-radius: 4px;
+  margin: 1px 4px;
+  min-height: 28px;
+}
+window.dkde .navigation-sidebar > row:hover { background-color: alpha(@dkde_fg, 0.05); }
+window.dkde .navigation-sidebar > row:selected {
+  background-color: @dkde_container;
+  color: @dkde_fg;
+  box-shadow: inset 2px 0 0 @dkde_accent;
+}
+window.dkde .dkde-statusbar button {
+  background-color: transparent;
+  border-color: transparent;
+  min-height: 18px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+window.dkde paned > separator { background-color: @dkde_outline; }
+
 /* Calendar: the month grid, and the liturgical colours (fixed, not themed). */
 .dkde-cal-cell {
   padding: 3px 4px;
@@ -926,23 +1137,25 @@ notebook > header.top > tabs > tab:checked {
 
 window.dkde-tasks .dkde-rail {
   padding: 4px 4px 6px 4px;
-  border-right: 1px solid alpha(currentColor, 0.12);
+  background-color: @dkde_bg;
+  border-right: 1px solid @dkde_outline;
 }
 window.dkde-tasks .dkde-rail list { background: transparent; }
 window.dkde-tasks .dkde-rail row {
-  border-radius: 6px;
+  border-radius: 4px;
   margin: 1px 0;
-  padding: 7px 10px;
+  padding: 6px 10px;
 }
 window.dkde-tasks .dkde-rail row:selected {
-  background-color: alpha(@dkde_accent, 0.16);
-  color: inherit;
-  box-shadow: inset 3px 0 0 @dkde_accent;
+  background-color: @dkde_container;
+  color: @dkde_fg;
+  box-shadow: inset 2px 0 0 @dkde_accent;
 }
 window.dkde-tasks .dkde-rail-toggle { margin: 2px 2px 6px 2px; }
 .dkde-command-bar {
-  padding: 8px 12px;
-  border-bottom: 1px solid alpha(currentColor, 0.10);
+  padding: 4px 8px;
+  background-color: @dkde_bg;
+  border-bottom: 1px solid @dkde_outline;
 }
 .dkde-page-title { font-size: 14pt; font-weight: 600; }
 columnview.dkde-process-table label.dkde-group-header { font-weight: 700; }
@@ -962,7 +1175,7 @@ columnview.dkde-process-table > header > button > box > label { font-size: 92%; 
   padding: 4px 6px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
-.dkde-snip-bar button {
+window .dkde-snip-bar button {
   color: #f2f2f2;
   background: transparent;
   border: none;
@@ -972,9 +1185,9 @@ columnview.dkde-process-table > header > button > box > label { font-size: 92%; 
   padding: 2px 6px;
   border-radius: 6px;
 }
-.dkde-snip-bar button:hover { background-color: rgba(255, 255, 255, 0.16); }
-.dkde-snip-bar button:checked { background-color: #4da3ff; color: #ffffff; }
-.dkde-snip-bar button:disabled { opacity: 0.35; }
+window .dkde-snip-bar button:hover { background-color: rgba(255, 255, 255, 0.16); }
+window .dkde-snip-bar button:checked { background-color: #4da3ff; color: #ffffff; }
+window .dkde-snip-bar button:disabled { opacity: 0.35; }
 .dkde-snip-bar separator { background-color: rgba(255, 255, 255, 0.2); min-width: 1px; margin: 4px 4px; }
 .dkde-snip-hint {
   background-color: rgba(0, 0, 0, 0.7);
@@ -995,6 +1208,27 @@ entry.dkde-snip-text { min-height: 28px; }
 .dkde-rosglyph.compact {
   font-size: 64px;
 }
+
+/* Cards and badges (Software). */
+window.dkde .dkde-card {
+  background-color: @dkde_bg;
+  border: 1px solid @dkde_outline;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+window.dkde button.dkde-card:hover { background-color: @dkde_container; }
+window.dkde .dkde-badge {
+  font-size: 85%;
+  color: @dkde_fg_dim;
+  border: 1px solid @dkde_outline;
+  border-radius: 2px;
+  padding: 0 4px;
+}
+window.dkde list.dkde-app-list > row { border-bottom: 1px solid @dkde_outline; }
+
+/* PDF viewer: the page lies on a dimmed backdrop. */
+.dkde-pdf-scroller,
+.dkde-pdf-scroller > viewport { background-color: @dkde_surface_dim; }
 
 /* PDF viewer presentation: pages on black. */
 .dkde-pdf-presentation,
@@ -1174,12 +1408,93 @@ window.dkde-power-backdrop {
 
 box.dkde-power {
   padding: 16px;
-  min-width: 240px;
-  border-radius: 8px;
-  background-color: @dkde_bg;
+  border-radius: 6px;
+  border: 1px solid @dkde_outline_strong;
+  background-color: alpha(@dkde_surface, 0.95);
   color: @dkde_fg;
 }
+box.dkde-power button {
+  background-image: none;
+  background-color: @dkde_bg;
+  color: @dkde_fg;
+  border: 1px solid @dkde_outline;
+  border-radius: 4px;
+  box-shadow: none;
+  min-width: 56px;
+  min-height: 48px;
+  padding: 8px;
+}
+box.dkde-power button:hover { background-color: @dkde_container; }
+box.dkde-power button:focus-visible { outline: 2px solid @dkde_accent; }
+box.dkde-power button.destructive-action {
+  background-color: @dkde_danger;
+  border-color: @dkde_danger;
+  color: white;
+}
+box.dkde-power button.destructive-action:hover { background-color: shade(@dkde_danger, 1.1); }
 
 .dkde-taskbar button.dragged {
   opacity: 0.6;
 }
+
+/* The login screen. The greeter_ colours come from greeter.toml (greeter/theme.zig). */
+window.dkde-greeter { background-color: @greeter_bg; color: @greeter_fg; }
+window.dkde-greeter .dkde-greeter-panel {
+  background-color: @greeter_panel;
+  color: @greeter_panel_fg;
+  padding: 0 12px;
+  min-height: 28px;
+}
+window.dkde-greeter .dkde-greeter-panel button,
+window.dkde-greeter .dkde-greeter-panel menubutton > button,
+window.dkde-greeter .dkde-greeter-panel dropdown > button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: inherit;
+  min-height: 24px;
+  padding: 0 6px;
+}
+window.dkde-greeter .dkde-greeter-place { margin: 48px; }
+window.dkde-greeter .dkde-greeter-card {
+  background-color: @greeter_card;
+  color: @greeter_fg;
+  border: 1px solid @greeter_card_border;
+  border-radius: 6px;
+  padding: 16px;
+}
+window.dkde-greeter .dkde-greeter-avatar {
+  background-color: @greeter_accent;
+  color: white;
+  border-radius: 999px;
+  min-width: 56px;
+  min-height: 56px;
+  font-size: 24px;
+  font-weight: 600;
+}
+window.dkde-greeter .dkde-greeter-name { font-weight: 600; font-size: 15px; }
+window.dkde-greeter .dkde-greeter-entry {
+  background-color: @greeter_input;
+  color: @greeter_fg;
+  border: 1px solid @greeter_card_border;
+  border-radius: 4px;
+}
+window.dkde-greeter .dkde-greeter-entry:focus-within { border-color: @greeter_accent; }
+window.dkde-greeter button.suggested-action {
+  background-image: none;
+  background-color: shade(@greeter_accent, 0.86);
+  border: none;
+  color: white;
+}
+window.dkde-greeter .dkde-greeter-arrow {
+  background-image: none;
+  background-color: @greeter_card;
+  color: @greeter_fg;
+  border: 1px solid @greeter_card_border;
+  border-radius: 999px;
+  box-shadow: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+window.dkde-greeter .dkde-greeter-logo { margin: 24px; }

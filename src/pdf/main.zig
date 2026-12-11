@@ -118,6 +118,9 @@ const DocView = struct {
     status: *gtk.Label,
     /// The start page (recent documents) of an empty tab, or the document.
     stack: *gtk.Stack,
+    /// The notebook's page: the window's one toolbar, while this tab shows, above `stack`. This keeps
+    /// the tabs above the toolbar that acts on them.
+    page: *gtk.Box,
     start_list: *gtk.ListBox,
     /// The page to scroll to once the view has its full height (a document
     /// opened where it was left, before the window is laid out).
@@ -221,6 +224,7 @@ const DocView = struct {
             .search = host.search,
             .status = host.status,
             .stack = gtk.Stack.new(),
+            .page = gtk.Box.new(.vertical, 0),
             .start_list = gtk.ListBox.new(),
             .paned = gtk.Paned.new(.horizontal),
             .sidebar = gtk.Box.new(.vertical, 0),
@@ -359,7 +363,7 @@ const DocView = struct {
 
     /// The widget the notebook shows for this tab.
     fn widget(self: *DocView) *gtk.Widget {
-        return self.stack.as(gtk.Widget);
+        return self.page.as(gtk.Widget);
     }
 
     /// A tab with neither a PDF nor a book.
@@ -3152,10 +3156,7 @@ const Window = struct {
 
         // Toolbar: page, zoom, search (they act on the tab that is showing).
         const toolbar = gtk.Box.new(.horizontal, 8);
-        toolbar.as(gtk.Widget).setMarginStart(8);
-        toolbar.as(gtk.Widget).setMarginEnd(8);
-        toolbar.as(gtk.Widget).setMarginTop(4);
-        toolbar.as(gtk.Widget).setMarginBottom(4);
+        toolbar.as(gtk.Widget).addCssClass("dkde-toolbar");
         _ = gtk.SpinButton.signals.value_changed.connect(self.page_spin, *Window, &onPageSpin, self, .{});
         toolbar.append(gtk.Label.new(common.tr("Page")).as(gtk.Widget));
         toolbar.append(self.page_spin.as(gtk.Widget));
@@ -3188,13 +3189,12 @@ const Window = struct {
         self.switch_handler = gtk.Notebook.signals.switch_page.connect(self.notebook, *Window, &onSwitchPage, self, .{ .after = true });
 
         self.status.setXalign(0);
-        self.status.as(gtk.Widget).setMarginStart(8);
-        self.status.as(gtk.Widget).setMarginTop(2);
-        self.status.as(gtk.Widget).setMarginBottom(2);
-        self.status.as(gtk.Widget).addCssClass("dkde-files-status");
+        self.status.as(gtk.Widget).addCssClass("dkde-statusbar");
 
         self.menu_bar = menu_bar.as(gtk.Widget);
         self.toolbar = toolbar.as(gtk.Widget);
+        // It moves between the tabs' pages, and one of those may be closed under it.
+        _ = self.toolbar.as(gobject.Object).refSink();
         // Keys for full screen and presentations, before the page sees them.
         const keys = gtk.EventControllerKey.new();
         keys.as(gtk.EventController).setPropagationPhase(.capture);
@@ -3203,7 +3203,6 @@ const Window = struct {
 
         const root = gtk.Box.new(.vertical, 0);
         root.append(menu_bar.as(gtk.Widget));
-        root.append(toolbar.as(gtk.Widget));
         root.append(self.notebook.as(gtk.Widget));
         root.append(self.status.as(gtk.Widget));
         window.setChild(root.as(gtk.Widget));
@@ -3364,6 +3363,7 @@ const Window = struct {
         // The notebook can outlive this: taking its pages away "switches" tabs.
         gobject.signalHandlerDisconnect(self.notebook.as(gobject.Object), self.switch_handler);
         self.notebook.as(gobject.Object).unref();
+        self.toolbar.as(gobject.Object).unref();
         // The recent-files list outlives the window.
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         for (self.recent.items) |p| self.allocator.free(p);
@@ -3410,6 +3410,7 @@ const Window = struct {
         try self.labels.append(self.allocator, label);
         errdefer _ = self.labels.pop();
         try self.closers.append(self.allocator, tc);
+        doc.page.append(doc.stack.as(gtk.Widget));
         const index = self.notebook.appendPage(doc.widget(), head.as(gtk.Widget));
         self.notebook.setTabReorderable(doc.widget(), 0);
         self.notebook.setCurrentPage(index);
@@ -3468,9 +3469,10 @@ const Window = struct {
     /// Takes tab `i` out of the notebook and the window's lists. It runs from the
     /// tab's close button, so its data is freed only after the page is gone.
     fn dropTab(self: *Window, i: usize) void {
-        _ = self.tabs.orderedRemove(i);
+        const doc = self.tabs.orderedRemove(i);
         _ = self.labels.orderedRemove(i);
         const tc = self.closers.orderedRemove(i);
+        if (self.toolbar.getParent() == doc.page.as(gtk.Widget)) doc.page.remove(self.toolbar);
         self.notebook.removePage(@intCast(i));
         self.allocator.destroy(tc);
     }
@@ -3539,11 +3541,21 @@ const Window = struct {
         // Connected "after", so that `isActive` is true of the new tab and its title is set.
         if (self.closing or number >= self.tabs.items.len) return;
         const doc = self.tabs.items[number];
+        self.placeToolbar(doc);
         doc.syncToolbar();
         if (doc.isEmpty()) {
             self.window.as(gtk.Window).setTitle(common.tr("PDF Viewer"));
             self.status.setText("");
         }
+    }
+
+    /// Moves the toolbar into `doc`'s page.
+    fn placeToolbar(self: *Window, doc: *DocView) void {
+        if (self.toolbar.getParent()) |parent| {
+            if (parent == doc.page.as(gtk.Widget)) return;
+            if (gobject.ext.cast(gtk.Box, parent)) |box| box.remove(self.toolbar);
+        }
+        doc.page.prepend(self.toolbar);
     }
 
     // ---- toolbar, close, menu -----------------------------------------------------------------------

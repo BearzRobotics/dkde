@@ -21,6 +21,27 @@ const user_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 10;
 
 pub const default_accent = "#3584e4";
 
+const light_surfaces =
+    \\@define-color dkde_chrome_alt #ebeae8;
+    \\@define-color dkde_surface #ffffff;
+    \\@define-color dkde_surface_dim #eae9e7;
+    \\@define-color dkde_container #f2f1f0;
+    \\@define-color dkde_fg_dim #5e5c64;
+    \\@define-color dkde_outline #deddda;
+    \\@define-color dkde_outline_strong #c0bfbc;
+    \\@define-color dkde_selection #e3effc;
+;
+const dark_surfaces =
+    \\@define-color dkde_chrome_alt #1e1e20;
+    \\@define-color dkde_surface #2c2c2e;
+    \\@define-color dkde_surface_dim #18181a;
+    \\@define-color dkde_container #343437;
+    \\@define-color dkde_fg_dim #a1a1a6;
+    \\@define-color dkde_outline #3d3d40;
+    \\@define-color dkde_outline_strong #555559;
+    \\@define-color dkde_selection #1e3a5f;
+;
+
 /// Loads both stylesheets onto the default display. Call once GTK is
 /// initialised (from the application's `activate` handler).
 pub fn load(allocator: std.mem.Allocator) !void {
@@ -112,6 +133,8 @@ pub const Appearance = struct {
             \\@define-color dkde_accent {[accent]s};
             \\@define-color dkde_bg {[bg]s};
             \\@define-color dkde_fg {[fg]s};
+            \\{[surfaces]s}
+            \\@define-color dkde_primary shade({[accent]s}, 0.86);
             \\/* GTK's own widgets (switches, suggested-action buttons, focus rings,
             \\   selections) take their accent from these names. */
             \\@define-color accent_bg_color {[accent]s};
@@ -123,8 +146,9 @@ pub const Appearance = struct {
             \\@define-color selected_fg_color #ffffff;
         , .{
             .accent = accent,
-            .bg = if (dark) "#242424" else "#f6f5f4",
-            .fg = if (dark) "#f0f0f0" else "#1e1e1e",
+            .bg = if (dark) "#242426" else "#f6f5f4",
+            .fg = if (dark) "#f3f3f5" else "#1e1e1e",
+            .surfaces = if (dark) dark_surfaces else light_surfaces,
         }, 0) catch return;
         defer self.allocator.free(css);
         self.provider.loadFromString(css);

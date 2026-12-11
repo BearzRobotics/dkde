@@ -4,6 +4,12 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **A new, consistent look.** One window template across the apps (title bar, menus, tabs, toolbar, content, status bar), flat controls with 4px corners, and a matching dark mode.
+- **Login screen redesigned** after LightDM's Slick Greeter: a wallpaper, a bar along the top, a login box with arrows between accounts. Themeable with /etc/dkde/greeter.toml.
+- **Terminal:** the menus are behind one button in the title bar.
+- **PDF viewer:** the tabs sit above the toolbar, and the page on a dimmed backdrop.
+- **Software:** featured apps, source badges, a page of facts for each app, and a strip that shows an install is running.
+- **Image viewer:** a toolbar. **Power window** (Ctrl+Alt+Delete): five buttons with icons; Escape or a click outside closes it.
 - **Super+E opens Files and Super+I opens Settings.** The Expo overview moves to Super+Shift+E.
 - **Fixed: Qt programs drew some widgets black** with Kvantum installed.
 - **Fixed: Qt programs had no window buttons.** The compositor did not answer a request about decorations made before a window's first picture.

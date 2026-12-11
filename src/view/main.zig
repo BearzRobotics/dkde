@@ -99,6 +99,7 @@ const Viewer = struct {
     config: common.Config,
 
     menu_bar: *gtk.Widget,
+    toolbar: *gtk.Widget = undefined,
     status: *gtk.Label,
     banner: *gtk.Revealer,
     banner_label: *gtk.Label,
@@ -224,13 +225,14 @@ const Viewer = struct {
 
         self.status.setXalign(0);
         self.status.setEllipsize(.middle);
-        self.status.as(gtk.Widget).setMarginStart(8);
-        self.status.as(gtk.Widget).setMarginTop(2);
-        self.status.as(gtk.Widget).setMarginBottom(2);
-        self.status.as(gtk.Widget).addCssClass("dim-label");
+        self.status.as(gtk.Widget).addCssClass("dkde-statusbar");
+
+        self.canvas.widget().addCssClass("dkde-canvas");
+        self.toolbar = buildToolbar();
 
         const root = gtk.Box.new(.vertical, 0);
         root.append(self.menu_bar);
+        root.append(self.toolbar);
         root.append(paned.as(gtk.Widget));
         root.append(self.gallery.widget());
         root.append(self.status.as(gtk.Widget));
@@ -286,6 +288,39 @@ const Viewer = struct {
         const n = @min(v.len, buf.len);
         @memcpy(buf[0..n], v[0..n]);
         return buf[0..n];
+    }
+
+    /// The most used of the menus' actions as buttons.
+    fn buildToolbar() *gtk.Widget {
+        const bar = gtk.Box.new(.horizontal, 4);
+        bar.as(gtk.Widget).addCssClass("dkde-toolbar");
+        const left = [_]struct { [:0]const u8, [:0]const u8, [:0]const u8 }{
+            .{ "go-previous-symbolic", "win.prev", t("Previous") },
+            .{ "go-next-symbolic", "win.next", t("Next") },
+            .{ "object-rotate-left-symbolic", "win.rotate-left", t("Rotate left") },
+            .{ "object-rotate-right-symbolic", "win.rotate-right", t("Rotate right") },
+        };
+        const right = [_]struct { [:0]const u8, [:0]const u8, [:0]const u8 }{
+            .{ "zoom-fit-best-symbolic", "win.fit", t("Best fit") },
+            .{ "zoom-out-symbolic", "win.zoom-out", t("Zoom out") },
+            .{ "zoom-in-symbolic", "win.zoom-in", t("Zoom in") },
+        };
+        const space = gtk.Box.new(.horizontal, 0);
+        space.as(gtk.Widget).setHexpand(1);
+        for (left) |b| bar.append(toolButton(b[0], b[1], b[2]));
+        bar.append(space.as(gtk.Widget));
+        for (right) |b| bar.append(toolButton(b[0], b[1], b[2]));
+        return bar.as(gtk.Widget);
+    }
+
+    fn toolButton(icon: [:0]const u8, action: [:0]const u8, tip: [:0]const u8) *gtk.Widget {
+        const button = gtk.Button.newFromIconName(icon);
+        button.as(gtk.Widget).addCssClass("flat");
+        button.as(gtk.Widget).setTooltipText(tip);
+        button.as(gtk.Actionable).setActionName(action);
+        // The keys stay with the picture.
+        button.as(gtk.Widget).setFocusOnClick(0);
+        return button.as(gtk.Widget);
     }
 
     fn buildMenus(self: *Viewer) *gtk.PopoverMenuBar {
@@ -1093,6 +1128,7 @@ const Viewer = struct {
         if (on) win.fullscreen() else win.unfullscreen();
         // Only the picture, on black.
         self.menu_bar.setVisible(@intFromBool(!on));
+        self.toolbar.setVisible(@intFromBool(!on));
         self.status.as(gtk.Widget).setVisible(@intFromBool(!on and self.config.getBool("view", "statusbar", true)));
         self.gallery.widget().setVisible(@intFromBool(!on and self.config.getBool("view", "gallery", false)));
         self.side.as(gtk.Widget).setVisible(@intFromBool(!on and self.config.getBool("view", "properties", false)));

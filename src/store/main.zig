@@ -53,6 +53,11 @@ const Store = struct {
     list: *gtk.ListBox,
     detail: *gtk.Box,
     status: *gtk.Label,
+    /// The strip along the bottom while something is being installed or removed.
+    activity: *gtk.Box,
+    activity_label: *gtk.Label,
+    activity_bar: *gtk.ProgressBar,
+    pulse: c_uint = 0,
     /// What the commands did: each command line, what it printed, why it failed. Shown by the Output button.
     log_view: *gtk.TextView,
     log_scroll: *gtk.ScrolledWindow,
@@ -87,6 +92,9 @@ const Store = struct {
             .list = gtk.ListBox.new(),
             .detail = gtk.Box.new(.vertical, 8),
             .status = gtk.Label.new(""),
+            .activity = gtk.Box.new(.horizontal, 10),
+            .activity_label = gtk.Label.new(""),
+            .activity_bar = gtk.ProgressBar.new(),
             .log_view = gtk.TextView.new(),
             .log_scroll = gtk.ScrolledWindow.new(),
         };
@@ -108,7 +116,8 @@ const Store = struct {
         const side_scroll = gtk.ScrolledWindow.new();
         side_scroll.setChild(self.sidebar.as(gtk.Widget));
         side_scroll.setPolicy(.never, .automatic);
-        side_scroll.as(gtk.Widget).setSizeRequest(190, -1);
+        side_scroll.as(gtk.Widget).setSizeRequest(172, -1);
+        side_scroll.as(gtk.Widget).addCssClass("dkde-sidebar");
 
         // The middle: search above the list.
         self.search.as(gtk.Widget).setMarginTop(8);
@@ -123,6 +132,8 @@ const Store = struct {
         list_scroll.as(gtk.Widget).setVexpand(1);
         _ = gtk.ListBox.signals.row_selected.connect(self.list, *Store, &onApp, self, .{});
         self.status.as(gtk.Widget).addCssClass("dim-label");
+        self.status.setEllipsize(.end);
+        self.list.as(gtk.Widget).addCssClass("dkde-app-list");
         const middle = gtk.Box.new(.vertical, 0);
         middle.append(self.search.as(gtk.Widget));
         middle.append(list_scroll.as(gtk.Widget));
@@ -138,7 +149,12 @@ const Store = struct {
 
         const inner = gtk.Paned.new(.horizontal);
         inner.setStartChild(middle.as(gtk.Widget));
-        inner.setEndChild(self.detail.as(gtk.Widget));
+        const detail_scroll = gtk.ScrolledWindow.new();
+        detail_scroll.setPolicy(.never, .automatic);
+        detail_scroll.setChild(self.detail.as(gtk.Widget));
+        detail_scroll.as(gtk.Widget).addCssClass("dkde-content");
+        detail_scroll.as(gtk.Widget).setHexpand(1);
+        inner.setEndChild(detail_scroll.as(gtk.Widget));
         inner.setResizeStartChild(0);
         const outer = gtk.Paned.new(.horizontal);
         outer.setStartChild(side_scroll.as(gtk.Widget));
@@ -155,6 +171,15 @@ const Store = struct {
         self.log_scroll.as(gtk.Widget).setVisible(0);
         const whole = gtk.Box.new(.vertical, 0);
         whole.append(outer.as(gtk.Widget));
+        self.activity.as(gtk.Widget).addCssClass("dkde-statusbar");
+        self.activity_label.setEllipsize(.end);
+        self.activity_label.setXalign(0);
+        self.activity_bar.as(gtk.Widget).setHexpand(1);
+        self.activity_bar.as(gtk.Widget).setValign(.center);
+        self.activity.append(self.activity_label.as(gtk.Widget));
+        self.activity.append(self.activity_bar.as(gtk.Widget));
+        self.activity.as(gtk.Widget).setVisible(0);
+        whole.append(self.activity.as(gtk.Widget));
         whole.append(self.log_scroll.as(gtk.Widget));
         window.setChild(whole.as(gtk.Widget));
 
@@ -187,6 +212,7 @@ const Store = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Store) callconv(.c) void {
+        self.showActivity(null);
         self.closed = true;
         self.guard.kill();
         // An install may still be running with its callback pointing here: free once none waits.
@@ -533,18 +559,25 @@ const Store = struct {
             row.as(gtk.Widget).setHexpand(1);
             outer.append(row.as(gtk.Widget));
             var nb: [160]u8 = undefined;
-            const title = backend.fitPrintZ(&nb, "{s}{s}", .{ a.name, if (a.installed) "   (installed)" else "" });
+            const title = backend.fitPrintZ(&nb, "{s}", .{a.name});
             const name = gtk.Label.new(title);
             name.setXalign(0);
+            name.setEllipsize(.end);
             name.as(gtk.Widget).addCssClass("heading");
             var sb: [200]u8 = undefined;
-            const sub = backend.fitPrintZ(&sb, "{s}  ·  {s}", .{ a.summary, a.source.label() });
+            const sub = backend.fitPrintZ(&sb, "{s}", .{a.summary});
             const summary = gtk.Label.new(sub);
             summary.setXalign(0);
             summary.setEllipsize(.end);
             summary.as(gtk.Widget).addCssClass("dim-label");
             row.append(name.as(gtk.Widget));
             row.append(summary.as(gtk.Widget));
+            var bb: [64]u8 = undefined;
+            const badge = gtk.Label.new(if (a.installed) common.tr("Installed") else backend.fitPrintZ(&bb, "{s}", .{a.source.label()}));
+            badge.as(gtk.Widget).addCssClass("dkde-badge");
+            badge.as(gtk.Widget).setValign(.start);
+            badge.as(gtk.Widget).setMarginEnd(6);
+            outer.append(badge.as(gtk.Widget));
             self.list.append(outer.as(gtk.Widget));
         }
         var buf: [512]u8 = undefined;
@@ -572,9 +605,6 @@ const Store = struct {
 
     fn showNothing(self: *Store) void {
         self.clearDetail();
-        const hint = gtk.Label.new(common.tr("Choose an app to see its details."));
-        hint.as(gtk.Widget).addCssClass("dim-label");
-        hint.as(gtk.Widget).setVexpand(1);
         const updates = backend.count(self.apps, .updates);
         if (self.filter.view == .updates and updates > 0) {
             var b: [96]u8 = undefined;
@@ -587,7 +617,70 @@ const Store = struct {
             _ = gtk.Button.signals.clicked.connect(button, *Store, &onUpdateAll, self, .{});
             self.detail.append(button.as(gtk.Widget));
         }
-        self.detail.append(hint.as(gtk.Widget));
+        self.showFeatured();
+    }
+
+    /// Well-known apps, offered when no app is chosen. Only those the sources have are shown.
+    const featured = [_][]const u8{ "firefox", "thunderbird", "libreoffice", "gimp", "inkscape", "vlc", "blender", "kdenlive", "obs studio" };
+
+    fn showFeatured(self: *Store) void {
+        const grid = gtk.FlowBox.new();
+        grid.setSelectionMode(.none);
+        grid.setHomogeneous(1);
+        grid.setMaxChildrenPerLine(3);
+        grid.setMinChildrenPerLine(1);
+        grid.setColumnSpacing(8);
+        grid.setRowSpacing(8);
+        var found: usize = 0;
+        for (featured) |want| {
+            const index = for (self.apps, 0..) |a, i| {
+                if (a.is_app and (std.ascii.eqlIgnoreCase(a.name, want) or std.ascii.eqlIgnoreCase(a.id, want) or
+                    (std.mem.eql(u8, want, "firefox") and std.ascii.eqlIgnoreCase(a.name, "Firefox Web Browser")))) break i;
+            } else continue;
+            const a = self.apps[index];
+            const card = gtk.Box.new(.horizontal, 8);
+            card.append(iconFor(a, 32).as(gtk.Widget));
+            const words = gtk.Box.new(.vertical, 2);
+            var nb: [160]u8 = undefined;
+            const name = gtk.Label.new(backend.fitPrintZ(&nb, "{s}", .{a.name}));
+            name.setXalign(0);
+            name.setEllipsize(.end);
+            name.as(gtk.Widget).addCssClass("heading");
+            var sb: [200]u8 = undefined;
+            const summary = gtk.Label.new(backend.fitPrintZ(&sb, "{s}", .{a.summary}));
+            summary.setXalign(0);
+            summary.setEllipsize(.end);
+            summary.setMaxWidthChars(18);
+            summary.as(gtk.Widget).addCssClass("dim-label");
+            words.append(name.as(gtk.Widget));
+            words.append(summary.as(gtk.Widget));
+            card.append(words.as(gtk.Widget));
+            const button = gtk.Button.new();
+            button.setChild(card.as(gtk.Widget));
+            button.as(gtk.Widget).addCssClass("dkde-card");
+            // The app's place in the list, kept as the button's name.
+            var ib: [24]u8 = undefined;
+            button.as(gtk.Widget).setName(backend.fitPrintZ(&ib, "{d}", .{index}));
+            _ = gtk.Button.signals.clicked.connect(button, *Store, &onFeatured, self, .{});
+            grid.insert(button.as(gtk.Widget), -1);
+            found += 1;
+        }
+        if (found == 0) {
+            const hint = self.addLine(common.tr("Choose an app to see its details."), "dim-label");
+            hint.as(gtk.Widget).setVexpand(1);
+            hint.setXalign(0.5);
+            return;
+        }
+        _ = self.addLine(common.tr("Featured apps"), "title-3");
+        self.detail.append(grid.as(gtk.Widget));
+    }
+
+    fn onFeatured(button: *gtk.Button, self: *Store) callconv(.c) void {
+        const index = std.fmt.parseInt(usize, std.mem.span(button.as(gtk.Widget).getName()), 10) catch return;
+        if (index >= self.apps.len) return;
+        self.list.unselectAll();
+        self.selected = index;
+        self.showApp(index);
     }
 
     fn addLine(self: *Store, text: [:0]const u8, class: ?[:0]const u8) *gtk.Label {
@@ -604,27 +697,57 @@ const Store = struct {
         self.clearDetail();
         const a = self.apps[index];
         var buf: [512]u8 = undefined;
-        const big = iconFor(a, 64);
-        big.as(gtk.Widget).setHalign(.start);
-        self.detail.append(big.as(gtk.Widget));
-        const title = backend.fitPrintZ(&buf, "{s}", .{a.name});
-        _ = self.addLine(title, "title-1");
-        const summary = backend.fitPrintZ(&buf, "{s}", .{a.summary});
-        _ = self.addLine(summary, null);
-        const src = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Source"), a.source.label() });
-        _ = self.addLine(src, "dim-label");
-        if (a.version.len > 0) {
-            const v = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Version"), a.version });
-            _ = self.addLine(v, "dim-label");
-        }
+
+        const head = gtk.Box.new(.horizontal, 12);
+        const big = iconFor(a, 48);
+        big.as(gtk.Widget).setValign(.start);
+        head.append(big.as(gtk.Widget));
+        const words = gtk.Box.new(.vertical, 2);
+        words.as(gtk.Widget).setHexpand(1);
+        const name = gtk.Label.new(backend.fitPrintZ(&buf, "{s}", .{a.name}));
+        name.setXalign(0);
+        name.setWrap(1);
+        name.as(gtk.Widget).addCssClass("title-2");
+        words.append(name.as(gtk.Widget));
+        const from = gtk.Label.new(if (a.version.len > 0)
+            backend.fitPrintZ(&buf, "{s} · {s} {s}", .{ a.source.label(), common.tr("Version"), a.version })
+        else
+            backend.fitPrintZ(&buf, "{s}", .{a.source.label()}));
+        from.setXalign(0);
+        from.setEllipsize(.end);
+        from.as(gtk.Widget).addCssClass("dim-label");
+        words.append(from.as(gtk.Widget));
+        head.append(words.as(gtk.Widget));
+        const button = gtk.Button.newWithLabel(if (a.installed) common.tr("Remove") else common.tr("Install"));
+        button.as(gtk.Widget).addCssClass(if (a.installed) "destructive-action" else "suggested-action");
+        button.as(gtk.Widget).setValign(.start);
+        button.as(gtk.Widget).setSensitive(@intFromBool(!self.busy));
+        _ = gtk.Button.signals.clicked.connect(button, *Store, &onAction, self, .{});
+        head.append(button.as(gtk.Widget));
+        self.detail.append(head.as(gtk.Widget));
+
+        const facts = gtk.Box.new(.horizontal, 8);
+        facts.setHomogeneous(1);
+        var count: usize = 0;
         if (a.license.len > 0) {
-            const l = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("License"), a.license });
-            _ = self.addLine(l, "dim-label");
+            addFact(facts, common.tr("License"), backend.fitPrintZ(&buf, "{s}", .{a.license}));
+            count += 1;
         }
         if (a.size_kb > 0) {
-            const s = backend.fitPrintZ(&buf, "{s}: {d} MB", .{ common.tr("Size"), a.size_kb / 1000 });
-            _ = self.addLine(s, "dim-label");
+            addFact(facts, common.tr("Size"), backend.fitPrintZ(&buf, "{d} MB", .{a.size_kb / 1000}));
+            count += 1;
         }
+        if (count > 0) {
+            addFact(facts, common.tr("Source"), backend.fitPrintZ(&buf, "{s}", .{a.source.label()}));
+            self.detail.append(facts.as(gtk.Widget));
+        }
+
+        _ = self.addLine(common.tr("About"), "heading");
+        _ = self.addLine(backend.fitPrintZ(&buf, "{s}", .{a.summary}), null);
+        var long: [4096]u8 = undefined;
+        if (a.description.len > 0 and !std.mem.eql(u8, a.description, a.summary))
+            _ = self.addLine(backend.fitPrintZ(&long, "{s}", .{a.description}), "dim-label");
+
         if (backend.alsoOn(self.apps, index)) |other| {
             const o = backend.fitPrintZ(&buf, "{s}: {s}", .{ common.tr("Also available from"), self.apps[other].source.label() });
             _ = self.addLine(o, "dim-label");
@@ -634,12 +757,39 @@ const Store = struct {
             _ = gtk.Button.signals.clicked.connect(go, *Store, &onShowOther, self, .{});
             self.detail.append(go.as(gtk.Widget));
         }
-        const button = gtk.Button.newWithLabel(if (a.installed) common.tr("Remove") else common.tr("Install"));
-        button.as(gtk.Widget).setHalign(.start);
-        button.as(gtk.Widget).setMarginTop(12);
-        button.as(gtk.Widget).setSensitive(@intFromBool(!self.busy));
-        _ = gtk.Button.signals.clicked.connect(button, *Store, &onAction, self, .{});
-        self.detail.append(button.as(gtk.Widget));
+    }
+
+    fn addFact(row: *gtk.Box, key: [:0]const u8, value: [:0]const u8) void {
+        const card = gtk.Box.new(.vertical, 2);
+        card.as(gtk.Widget).addCssClass("dkde-card");
+        const k = gtk.Label.new(key);
+        k.setXalign(0);
+        k.as(gtk.Widget).addCssClass("dim-label");
+        const v = gtk.Label.new(value);
+        v.setXalign(0);
+        v.setEllipsize(.end);
+        v.setMaxWidthChars(14);
+        v.as(gtk.Widget).setTooltipText(value);
+        card.append(k.as(gtk.Widget));
+        card.append(v.as(gtk.Widget));
+        row.append(card.as(gtk.Widget));
+    }
+
+    fn showActivity(self: *Store, text: ?[:0]const u8) void {
+        if (self.pulse != 0) _ = glib.Source.remove(self.pulse);
+        self.pulse = 0;
+        if (self.closed) return;
+        self.activity.as(gtk.Widget).setVisible(@intFromBool(text != null));
+        const t = text orelse return;
+        self.activity_label.setText(t);
+        // The package tools report no usable percentage: the bar only says that work goes on.
+        self.pulse = glib.timeoutAdd(120, onPulse, self);
+    }
+
+    fn onPulse(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Store = @ptrCast(@alignCast(data.?));
+        self.activity_bar.pulse();
+        return 1;
     }
 
     /// "Show in <other source>": selects the same app's entry from the other source (when the current view lists
@@ -711,7 +861,7 @@ const Store = struct {
             .remove => common.tr("Removing"),
             .upgrade_all => common.tr("Updating"),
         };
-        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ verb, name }, 0) catch "");
+        self.showActivity(std.fmt.bufPrintSentinel(&buf, "{s} {s}…", .{ verb, name }, 0) catch "");
         self.logCommand(change.argv);
         if (change.needs_root) {
             var reason_buf: [300]u8 = undefined;
@@ -753,6 +903,7 @@ const Store = struct {
         }
         if (self.closed) return;
         self.busy = false;
+        self.showActivity(null);
         switch (outcome) {
             .cancelled => self.upgrade_from = providers.len,
             .failed => {

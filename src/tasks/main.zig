@@ -439,6 +439,7 @@ pub const TaskManager = struct {
         _ = gtk.Button.signals.clicked.connect(run, *TaskManager, &onRunTask, self, .{});
         bar.append(run.as(gtk.Widget));
         const end = gtk.Button.newWithLabel(t("End task"));
+        end.as(gtk.Widget).addCssClass("destructive-action");
         _ = gtk.Button.signals.clicked.connect(end, *TaskManager, &onEndTask, self, .{});
         bar.append(end.as(gtk.Widget));
         self.process_buttons.append(self.gpa, end.as(gtk.Widget)) catch {};

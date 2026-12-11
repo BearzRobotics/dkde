@@ -9,9 +9,11 @@ const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
+const gdk = @import("gdk4");
 const common = @import("common");
 
 const greetd = @import("greetd.zig");
+const theme_mod = @import("theme.zig");
 
 /// One login-manager session entry (share/wayland-sessions or share/xsessions).
 const Session = struct {
@@ -38,6 +40,12 @@ const Greeter = struct {
     users: *gtk.DropDown,
     names: std.ArrayList([:0]u8) = .empty,
     sessions_box: *gtk.DropDown,
+    theme: theme_mod.Theme = undefined,
+    name_label: *gtk.Label = undefined,
+    initial: *gtk.Label = undefined,
+    wallpaper: *gtk.Picture = undefined,
+    clock: *gtk.Label = undefined,
+    clock_timer: c_uint = 0,
     sessions: std.ArrayList(Session) = .empty,
     password: *gtk.PasswordEntry,
     message: *gtk.Label,
@@ -54,6 +62,8 @@ const Greeter = struct {
     fn destroy(self: *Greeter) void {
         // The widgets are gone by now: only the connection is closed.
         self.hangUp();
+        if (self.clock_timer != 0) _ = glib.Source.remove(self.clock_timer);
+        self.theme.deinit(self.allocator);
         self.notes.deinit(self.allocator);
         for (self.names.items) |n| self.allocator.free(n);
         self.names.deinit(self.allocator);
@@ -93,23 +103,16 @@ const Greeter = struct {
         window.as(gtk.Widget).addCssClass("dkde-greeter");
         window.fullscreen();
 
-        const card = gtk.Box.new(.vertical, 12);
-        card.as(gtk.Widget).addCssClass("dkde-greeter-card");
-        card.as(gtk.Widget).setHalign(.center);
-        card.as(gtk.Widget).setValign(.center);
-        card.as(gtk.Widget).setSizeRequest(340, -1);
-
-        const avatar = gtk.Image.newFromIconName("avatar-default-symbolic");
-        avatar.setPixelSize(96);
-        card.append(avatar.as(gtk.Widget));
+        self.theme = theme_mod.Theme.load(allocator);
+        self.theme.apply(allocator);
 
         var names: std.ArrayList([]const u8) = .empty;
         defer names.deinit(allocator);
         for (self.names.items) |n| try names.append(allocator, n);
         const strings = gtk.StringList.new(null);
         for (names.items) |n| strings.append(@ptrCast(n.ptr));
+        // The chosen account. The arrows beside the card change it.
         self.users = gtk.DropDown.new(strings.as(gio.ListModel), null);
-        card.append(self.users.as(gtk.Widget));
         _ = gobject.Object.signals.notify.connect(self.users, *Greeter, &onUserChosen, self, .{ .detail = "selected" });
 
         // The desktop to start: every installed session entry (Wayland and X11).
@@ -118,25 +121,181 @@ const Greeter = struct {
         self.sessions_box = gtk.DropDown.new(session_names.as(gio.ListModel), null);
         self.sessions_box.as(gtk.Widget).setTooltipText(common.tr("Desktop session"));
         self.sessions_box.setSelected(self.preferredSession());
-        card.append(self.sessions_box.as(gtk.Widget));
 
-        self.password.setShowPeekIcon(1);
-        self.password.as(gtk.Widget).setHexpand(1);
-        _ = gtk.PasswordEntry.signals.activate.connect(self.password, *Greeter, &onActivateEntry, self, .{});
-        card.append(self.password.as(gtk.Widget));
-
-        self.button.as(gtk.Widget).addCssClass("suggested-action");
-        _ = gtk.Button.signals.clicked.connect(self.button, *Greeter, &onSignIn, self, .{});
-        card.append(self.button.as(gtk.Widget));
-
-        self.message.as(gtk.Widget).addCssClass("error");
-        self.message.setWrap(1);
-        card.append(self.message.as(gtk.Widget));
-
-        window.setChild(card.as(gtk.Widget));
+        const overlay = gtk.Overlay.new();
+        self.wallpaper = gtk.Picture.new();
+        self.wallpaper.setContentFit(.cover);
+        self.wallpaper.setCanShrink(1);
+        overlay.setChild(self.wallpaper.as(gtk.Widget));
+        overlay.addOverlay(self.buildTopPanel());
+        overlay.addOverlay(self.buildCard());
+        if (self.theme.logo.len > 0) {
+            const logo = gtk.Image.newFromFile(self.theme.logo);
+            logo.setPixelSize(64);
+            logo.as(gtk.Widget).setHalign(.start);
+            logo.as(gtk.Widget).setValign(.end);
+            logo.as(gtk.Widget).addCssClass("dkde-greeter-logo");
+            // Out of the way of a card in that corner.
+            if (self.theme.position == .@"bottom-left") logo.as(gtk.Widget).setHalign(.end);
+            overlay.addOverlay(logo.as(gtk.Widget));
+        }
+        window.setChild(overlay.as(gtk.Widget));
+        self.showUser();
         window.present();
         _ = self.password.as(gtk.Widget).grabFocus();
         return self;
+    }
+
+    /// The bar along the top: the computer's name; the session, the power menu and the clock.
+    fn buildTopPanel(self: *Greeter) *gtk.Widget {
+        const bar = gtk.Box.new(.horizontal, 10);
+        bar.as(gtk.Widget).addCssClass("dkde-greeter-panel");
+        bar.as(gtk.Widget).setValign(.start);
+        if (self.theme.show_hostname) bar.append(gtk.Label.new(glib.getHostName()).as(gtk.Widget));
+        const space = gtk.Box.new(.horizontal, 0);
+        space.as(gtk.Widget).setHexpand(1);
+        bar.append(space.as(gtk.Widget));
+        var placed_session = false;
+        for (self.theme.indicators) |item| switch (item) {
+            .session => if (!placed_session) {
+                placed_session = true;
+                bar.append(self.sessions_box.as(gtk.Widget));
+            },
+            .power => if (common.power.system_probe.has_logind(null)) bar.append(self.powerMenu()),
+            .clock => {
+                self.clock = gtk.Label.new("");
+                self.clock.as(gtk.Widget).addCssClass("dkde-numeric");
+                bar.append(self.clock.as(gtk.Widget));
+                self.tick();
+                if (self.clock_timer == 0) self.clock_timer = glib.timeoutAddSeconds(5, onTick, self);
+            },
+        };
+        return bar.as(gtk.Widget);
+    }
+
+    fn powerMenu(self: *Greeter) *gtk.Widget {
+        const button = gtk.MenuButton.new();
+        button.setIconName("system-shutdown-symbolic");
+        button.as(gtk.Widget).setTooltipText(common.tr("Power"));
+        const popover = gtk.Popover.new();
+        const list = gtk.Box.new(.vertical, 2);
+        const restart = gtk.Button.newWithLabel(common.tr("Restart"));
+        const shutdown = gtk.Button.newWithLabel(common.tr("Shut Down"));
+        _ = gtk.Button.signals.clicked.connect(restart, *Greeter, &onRestart, self, .{});
+        _ = gtk.Button.signals.clicked.connect(shutdown, *Greeter, &onShutdown, self, .{});
+        list.append(restart.as(gtk.Widget));
+        list.append(shutdown.as(gtk.Widget));
+        popover.setChild(list.as(gtk.Widget));
+        button.setPopover(popover);
+        return button.as(gtk.Widget);
+    }
+
+    fn onRestart(_: *gtk.Button, self: *Greeter) callconv(.c) void {
+        common.appinfo.spawn(self.allocator, &.{ "loginctl", "reboot" });
+    }
+
+    fn onShutdown(_: *gtk.Button, self: *Greeter) callconv(.c) void {
+        common.appinfo.spawn(self.allocator, &.{ "loginctl", "poweroff" });
+    }
+
+    fn onTick(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Greeter = @ptrCast(@alignCast(data.?));
+        self.tick();
+        return 1;
+    }
+
+    fn tick(self: *Greeter) void {
+        const now = glib.DateTime.newNowLocal() orelse return;
+        defer now.unref();
+        const text = now.format(self.theme.clock_format) orelse return;
+        defer glib.free(text);
+        self.clock.setText(text);
+    }
+
+    /// The login box between the arrows that go through the accounts.
+    fn buildCard(self: *Greeter) *gtk.Widget {
+        const card = gtk.Box.new(.vertical, 8);
+        card.as(gtk.Widget).addCssClass("dkde-greeter-card");
+        card.as(gtk.Widget).setSizeRequest(self.theme.width, -1);
+
+        self.initial = gtk.Label.new("");
+        self.initial.as(gtk.Widget).addCssClass("dkde-greeter-avatar");
+        self.initial.as(gtk.Widget).setHalign(.center);
+        if (self.theme.show_avatar) card.append(self.initial.as(gtk.Widget));
+        self.name_label = gtk.Label.new("");
+        self.name_label.as(gtk.Widget).addCssClass("dkde-greeter-name");
+        self.name_label.setEllipsize(.end);
+        card.append(self.name_label.as(gtk.Widget));
+
+        const entry = gtk.Box.new(.horizontal, 6);
+        self.password.setShowPeekIcon(1);
+        self.password.as(gtk.Widget).setHexpand(1);
+        self.password.as(gtk.Widget).addCssClass("dkde-greeter-entry");
+        _ = gtk.PasswordEntry.signals.activate.connect(self.password, *Greeter, &onActivateEntry, self, .{});
+        entry.append(self.password.as(gtk.Widget));
+        self.button.as(gtk.Widget).addCssClass("suggested-action");
+        _ = gtk.Button.signals.clicked.connect(self.button, *Greeter, &onSignIn, self, .{});
+        entry.append(self.button.as(gtk.Widget));
+        card.append(entry.as(gtk.Widget));
+
+        self.message.as(gtk.Widget).addCssClass("error");
+        self.message.setWrap(1);
+        self.message.setMaxWidthChars(36);
+        card.append(self.message.as(gtk.Widget));
+
+        const row = gtk.Box.new(.horizontal, 12);
+        row.as(gtk.Widget).addCssClass("dkde-greeter-place");
+        const horizontal: gtk.Align, const vertical: gtk.Align = switch (self.theme.position) {
+            .center => .{ .center, .center },
+            .@"bottom-left" => .{ .start, .end },
+            .@"bottom-right" => .{ .end, .end },
+            .@"top-left" => .{ .start, .start },
+        };
+        row.as(gtk.Widget).setHalign(horizontal);
+        row.as(gtk.Widget).setValign(vertical);
+        const several = self.names.items.len > 1;
+        if (several) row.append(self.arrow("go-previous-symbolic", common.tr("Previous account"), &onPreviousUser));
+        row.append(card.as(gtk.Widget));
+        if (several) row.append(self.arrow("go-next-symbolic", common.tr("Next account"), &onNextUser));
+        return row.as(gtk.Widget);
+    }
+
+    fn arrow(self: *Greeter, icon: [:0]const u8, tip: [:0]const u8, handler: *const fn (*gtk.Button, *Greeter) callconv(.c) void) *gtk.Widget {
+        const button = gtk.Button.newFromIconName(icon);
+        button.as(gtk.Widget).addCssClass("dkde-greeter-arrow");
+        button.as(gtk.Widget).setValign(.center);
+        button.as(gtk.Widget).setTooltipText(tip);
+        _ = gtk.Button.signals.clicked.connect(button, *Greeter, handler, self, .{});
+        return button.as(gtk.Widget);
+    }
+
+    fn onPreviousUser(_: *gtk.Button, self: *Greeter) callconv(.c) void {
+        self.stepUser(self.names.items.len - 1);
+    }
+
+    fn onNextUser(_: *gtk.Button, self: *Greeter) callconv(.c) void {
+        self.stepUser(1);
+    }
+
+    fn stepUser(self: *Greeter, step: usize) void {
+        // Not while a session is on its way up.
+        if (self.names.items.len == 0 or self.stage == .starting) return;
+        self.users.setSelected(@intCast((self.users.getSelected() + step) % self.names.items.len));
+        _ = self.password.as(gtk.Widget).grabFocus();
+    }
+
+    /// The chosen account's name, initial and wallpaper.
+    fn showUser(self: *Greeter) void {
+        const index = self.users.getSelected();
+        const name: [:0]const u8 = if (index < self.names.items.len) self.names.items[index] else "";
+        self.name_label.setText(name);
+        var initial: [8]u8 = @splat(0);
+        const n = if (name.len > 0) std.unicode.utf8ByteSequenceLength(name[0]) catch 1 else 0;
+        if (n > 0 and n <= name.len) @memcpy(initial[0..n], name[0..n]);
+        if (n == 1) initial[0] = std.ascii.toUpper(initial[0]);
+        self.initial.setText(@ptrCast(&initial));
+        var buf: [512]u8 = undefined;
+        if (self.theme.wallpaperFor(&buf, name)) |path| self.wallpaper.setFilename(path) else self.wallpaper.setFilename(null);
     }
 
     /// Local accounts: uid 1000 and up with a real shell.
@@ -288,6 +447,7 @@ const Greeter = struct {
     }
 
     fn onUserChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *Greeter) callconv(.c) void {
+        self.showUser();
         if (self.stage == .idle or self.stage == .starting) return;
         self.abandon();
         self.message.setText("");
@@ -516,4 +676,5 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("greetd.zig");
+    _ = @import("theme.zig");
 }

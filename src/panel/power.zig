@@ -82,7 +82,8 @@ fn onPowerDone(_: *PowerDone, outcome: common.elevate.Outcome, message: []const 
     if (outcome == .failed) log.warn("power command failed: {s}", .{message});
 }
 
-/// The window Ctrl+Alt+Delete opens: the five actions and Cancel, over a dimmed screen.
+/// The window Ctrl+Alt+Delete opens: the five actions over a dimmed screen. Escape, or a click on the
+/// dimmed part, closes it.
 pub const Dialog = struct {
     allocator: std.mem.Allocator,
     config: *const common.Config,
@@ -105,29 +106,36 @@ pub const Dialog = struct {
         window.as(gtk.Widget).addCssClass("dkde-power-backdrop");
         self.* = .{ .allocator = allocator, .config = config, .window = window, .on_closed = on_closed, .on_closed_data = on_closed_data };
 
-        const box = gtk.Box.new(.vertical, 8);
+        const box = gtk.Box.new(.horizontal, 8);
         box.as(gtk.Widget).addCssClass("dkde-power");
         box.as(gtk.Widget).setHalign(.center);
         box.as(gtk.Widget).setValign(.center);
 
-        const labels = [_]struct { Action, [:0]const u8 }{
-            .{ .lock, common.tr("Lock") },
-            .{ .sleep, common.tr("Sleep") },
-            .{ .logoff, common.tr("Log Off") },
-            .{ .restart, common.tr("Restart") },
-            .{ .shutdown, common.tr("Shut Down") },
+        const choices = [_]struct { Action, [:0]const u8, [:0]const u8 }{
+            .{ .lock, common.tr("Lock"), "system-lock-screen-symbolic" },
+            .{ .sleep, common.tr("Sleep"), "system-suspend-symbolic" },
+            .{ .logoff, common.tr("Log Off"), "system-log-out-symbolic" },
+            .{ .restart, common.tr("Restart"), "system-reboot-symbolic" },
+            .{ .shutdown, common.tr("Shut Down"), "system-shutdown-symbolic" },
         };
-        for (labels, 0..) |entry, i| {
+        for (choices, 0..) |entry, i| {
             if (!available(allocator, config, entry[0])) continue;
-            const button = gtk.Button.newWithLabel(entry[1]);
+            const content = gtk.Box.new(.vertical, 6);
+            const icon = gtk.Image.newFromIconName(entry[2]);
+            icon.setPixelSize(20);
+            content.append(icon.as(gtk.Widget));
+            content.append(gtk.Label.new(entry[1]).as(gtk.Widget));
+            const button = gtk.Button.new();
+            button.setChild(content.as(gtk.Widget));
+            if (entry[0] == .shutdown) button.as(gtk.Widget).addCssClass("destructive-action");
             self.buttons[i] = .{ .dialog = self, .action = entry[0] };
             _ = gtk.Button.signals.clicked.connect(button, *Button, &onAction, &self.buttons[i], .{});
             box.append(button.as(gtk.Widget));
         }
-        const cancel = gtk.Button.newWithLabel(common.tr("Cancel"));
-        _ = gtk.Button.signals.clicked.connect(cancel, *Dialog, &onCancel, self, .{});
-        box.append(cancel.as(gtk.Widget));
         window.setChild(box.as(gtk.Widget));
+        const outside = gtk.GestureClick.new();
+        _ = gtk.GestureClick.signals.pressed.connect(outside, *Dialog, &onOutside, self, .{});
+        window.as(gtk.Widget).addController(outside.as(gtk.EventController));
 
         const keys = gtk.EventControllerKey.new();
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Dialog, &onKey, self, .{});
@@ -142,8 +150,9 @@ pub const Dialog = struct {
             .keyboard_mode = .exclusive,
         });
         window.present();
-        // Enter pressed by reflex must not shut anything down.
-        _ = cancel.as(gtk.Widget).grabFocus();
+        // Enter pressed by reflex must not shut anything down: no button starts with the focus.
+        box.as(gtk.Widget).setFocusable(1);
+        _ = box.as(gtk.Widget).grabFocus();
         return self;
     }
 
@@ -163,8 +172,9 @@ pub const Dialog = struct {
         perform(a, config, action);
     }
 
-    fn onCancel(_: *gtk.Button, self: *Dialog) callconv(.c) void {
-        self.close();
+    fn onOutside(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Dialog) callconv(.c) void {
+        const window = self.window.as(gtk.Widget);
+        if (window.pick(x, y, .{})) |hit| if (hit == window) self.close();
     }
 
     fn onKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Dialog) callconv(.c) c_int {

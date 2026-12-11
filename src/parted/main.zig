@@ -190,10 +190,6 @@ const Parted = struct {
         bar.setMaxChildrenPerLine(15);
         bar.setColumnSpacing(4);
         bar.setRowSpacing(4);
-        bar.as(gtk.Widget).setMarginTop(8);
-        bar.as(gtk.Widget).setMarginBottom(4);
-        bar.as(gtk.Widget).setMarginStart(12);
-        bar.as(gtk.Widget).setMarginEnd(12);
         const labels = [_][:0]const u8{ "Rescan", "New image", "Open image", "New table", "New partition", "Delete", "Resize", "Format", "Mount", "Unmount", "Check", "Label", "Flag", "Erase", "Filesystems", "Log" };
         inline for (labels, 0..) |text, i| {
             const b = gtk.Button.newWithLabel(common.tr(text));
@@ -219,14 +215,12 @@ const Parted = struct {
             more_box.append(self.buttons[i].as(gtk.Widget));
         }
         more.as(gtk.Widget).setValign(.start);
-        more.as(gtk.Widget).setMarginTop(8);
         more.as(gtk.Widget).setMarginEnd(6);
         bar.append(self.probe);
         self.probe.setVisible(0);
 
         // The disk chooser sits at the top right, like GParted's.
         self.disk_drop.as(gtk.Widget).setValign(.start);
-        self.disk_drop.as(gtk.Widget).setMarginTop(8);
         self.disk_drop.as(gtk.Widget).setMarginEnd(12);
         self.disk_drop.as(gtk.Widget).setSizeRequest(260, -1);
         _ = gobject.Object.signals.notify.connect(self.disk_drop, *Parted, &onDiskSelected, self, .{ .detail = "selected" });
@@ -265,6 +259,7 @@ const Parted = struct {
         part_scroller.as(gtk.Widget).setMarginBottom(8);
         bar.as(gtk.Widget).setHexpand(1);
         const top = gtk.Box.new(.horizontal, 0);
+        top.as(gtk.Widget).addCssClass("dkde-toolbar");
         top.append(bar.as(gtk.Widget));
         top.append(more.as(gtk.Widget));
         top.append(self.disk_drop.as(gtk.Widget));
@@ -305,10 +300,7 @@ const Parted = struct {
         self.pending_box.as(gtk.Widget).setVisible(0);
 
         self.status.setXalign(0);
-        self.status.as(gtk.Widget).setMarginStart(12);
-        self.status.as(gtk.Widget).setMarginTop(4);
-        self.status.as(gtk.Widget).setMarginBottom(6);
-        self.status.as(gtk.Widget).addCssClass("dim-label");
+        self.status.as(gtk.Widget).addCssClass("dkde-statusbar");
 
         self.notice.setXalign(0);
         self.notice.setWrap(1);

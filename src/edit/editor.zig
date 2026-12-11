@@ -2242,8 +2242,7 @@ pub const Editor = struct {
     fn buildStatusBar(self: *Editor) *gtk.Box {
         const bar = gtk.Box.new(.horizontal, 2);
         bar.as(gtk.Widget).addCssClass("dkde-edit-status");
-        bar.as(gtk.Widget).setMarginStart(6);
-        bar.as(gtk.Widget).setMarginEnd(6);
+        bar.as(gtk.Widget).addCssClass("dkde-statusbar");
         const spacer = gtk.Box.new(.horizontal, 0);
         spacer.as(gtk.Widget).setHexpand(1);
 

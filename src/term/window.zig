@@ -256,10 +256,15 @@ pub const TermWindow = struct {
         header.packStart(group.as(gtk.Widget));
 
         self.buildSearchBar();
+        // The menus sit behind one button in the title bar: a second row of light chrome above the
+        // dark terminal looked bolted on. The bar still holds the model and its actions.
         const menu_bar = self.buildMenus(app);
-        self.menu_bar = menu_bar;
-        _ = gobject.Object.signals.notify.connect(window, *TermWindow, &onFullscreenChanged, self, .{ .detail = "fullscreened" });
-
+        menu_bar.as(gtk.Widget).setVisible(0);
+        const menu_button = gtk.MenuButton.new();
+        menu_button.setIconName("open-menu-symbolic");
+        menu_button.setMenuModel(menu_bar.getMenuModel());
+        menu_button.as(gtk.Widget).setTooltipText(common.tr("Menu"));
+        header.packEnd(menu_button.as(gtk.Widget));
         const body = gtk.Box.new(.vertical, 0);
         body.append(menu_bar.as(gtk.Widget));
         body.append(self.search_bar.as(gtk.Widget));
@@ -467,10 +472,9 @@ pub const TermWindow = struct {
         self.updateTransparency();
     }
 
-    /// Makes this the drop-down terminal: no menu bar, across the top.
+    /// Makes this the drop-down terminal: across the top of the screen.
     pub fn makeDropdown(self: *TermWindow, percent: u32) void {
         self.dropdown = true;
-        if (self.menu_bar) |bar| bar.as(gtk.Widget).setVisible(0);
         @import("dropdown.zig").setUp(self.window.as(gtk.Window), percent);
     }
 
@@ -1447,12 +1451,6 @@ pub const TermWindow = struct {
         const t = tab.custom_title orelse (tab.active.view.title() orelse "Terminal");
         const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{safety.cutUtf8(t, 250)}, 0) catch return;
         self.window.as(gtk.Window).setTitle(text);
-    }
-
-    /// Full screen means the terminal alone: the menu bar goes away with it.
-    fn onFullscreenChanged(_: *gtk.ApplicationWindow, _: *gobject.ParamSpec, self: *TermWindow) callconv(.c) void {
-        const bar = self.menu_bar orelse return;
-        bar.as(gtk.Widget).setVisible(@intFromBool(self.window.as(gtk.Window).isFullscreen() == 0 and !self.dropdown));
     }
 
     // ---- shortcuts and actions -------------------------------------------------

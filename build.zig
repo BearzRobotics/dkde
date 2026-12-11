@@ -53,7 +53,7 @@ const programs = .{
 const packages = [_][]const u8{ "compositor", "wm" };
 
 /// Data files (under data/) installed with every program in a per-app install.
-const shared_data = [_][]const u8{ "style.css", "dkde.toml" };
+const shared_data = [_][]const u8{ "style.css", "dkde.toml", "greeter.toml" };
 
 /// What a program's `build.zig` is given. A program's build file declares:
 ///

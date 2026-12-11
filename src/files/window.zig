@@ -799,7 +799,6 @@ pub const FilesWindow = struct {
 
         self.status.setXalign(0);
         self.status.as(gtk.Widget).addCssClass("dkde-files-status");
-        self.status.as(gtk.Widget).setMarginStart(8);
 
         // Sidebar of places and bookmarks.
         self.sidebar.as(gtk.Widget).addCssClass("navigation-sidebar");
@@ -818,6 +817,7 @@ pub const FilesWindow = struct {
         if (self.ownership_bar) |bar| right.append(bar.widget());
         right.append(self.notebook.as(gtk.Widget));
         const status_row = gtk.Box.new(.horizontal, 6);
+        status_row.as(gtk.Widget).addCssClass("dkde-statusbar");
         self.status.as(gtk.Widget).setHexpand(1);
         self.status.setEllipsize(.end);
         status_row.append(self.status.as(gtk.Widget));

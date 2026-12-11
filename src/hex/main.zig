@@ -453,10 +453,7 @@ const HexEditor = struct {
         self.panel.box.as(gtk.Widget).setVisible(0);
 
         self.status.setXalign(0);
-        self.status.as(gtk.Widget).setMarginStart(8);
-        self.status.as(gtk.Widget).setMarginTop(3);
-        self.status.as(gtk.Widget).setMarginBottom(3);
-        self.status.as(gtk.Widget).addCssClass("dkde-files-status");
+        self.status.as(gtk.Widget).addCssClass("dkde-statusbar");
 
         const page = gtk.Box.new(.vertical, 0);
         body.as(gtk.Widget).setVexpand(1);

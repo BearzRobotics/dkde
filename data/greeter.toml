@@ -1,0 +1,33 @@
+# The login screen (dkde-greeter). Do not edit this copy: put the lines you want to change in
+# /etc/dkde/greeter.toml.
+
+[theme]
+# A picture behind everything; empty shows the background colour.
+background = ""
+# A small picture in the bottom corner.
+logo = ""
+# <user>.png or <user>.jpg in this folder replaces the background for that account.
+user-wallpapers = "/etc/dkde/greeter-wallpapers"
+
+[colors]
+background = "#1d2638"
+panel = "rgba(20, 20, 22, 0.72)"
+panel-text = "#f3f3f5"
+card = "rgba(24, 24, 28, 0.78)"
+card-border = "rgba(255, 255, 255, 0.16)"
+text = "#f3f3f5"
+accent = "#3584e4"
+input = "rgba(255, 255, 255, 0.12)"
+
+[layout]
+# center, bottom-left, bottom-right or top-left
+position = "center"
+width = 320
+show-hostname = true
+show-avatar = true
+
+[indicators]
+# In the order shown, from the left: session, power, clock
+items = ["session", "power", "clock"]
+# As strftime: "%H:%M" or "%I:%M %p"
+clock-format = "%H:%M"

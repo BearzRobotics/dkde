@@ -37,7 +37,8 @@ MAP = {
  "open-menu": "Navigation", "emblem-ok": "Checkmark", "process-stop": "Stop",
  "dialog-warning": "Warning", "dialog-error": "Error Circle", "dialog-information": "Info",
  "pan-down": "Chevron Down", "pan-up": "Chevron Up", "pan-start": "Chevron Left", "pan-end": "Chevron Right",
- "object-select": "Checkmark", "document-new": "Document Add", "zoom-in": "Zoom In", "zoom-out": "Zoom Out",
+ "object-select": "Checkmark", "document-new": "Document Add", "zoom-in": "Zoom In",
+ "system-lock-screen": "Lock Closed", "system-suspend": "Weather Moon", "system-log-out": "Sign Out", "system-reboot": "Arrow Clockwise", "view-sidebar": "Panel Left", "object-rotate-left": "Arrow Rotate Counterclockwise", "object-rotate-right": "Arrow Rotate Clockwise", "zoom-fit-best": "Page Fit", "zoom-out": "Zoom Out",
 }
 SIZES = (16, 20, 24)
 
