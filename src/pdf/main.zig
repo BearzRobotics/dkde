@@ -3909,4 +3909,5 @@ test {
     _ = @import("fonts.zig");
     _ = @import("isolate.zig");
     _ = @import("book.zig");
+    _ = @import("shaper.zig");
 }

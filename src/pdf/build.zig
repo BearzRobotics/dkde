@@ -9,6 +9,7 @@ pub const menu_entry = true;
 pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);
     ctx.imports(mod, &.{ "cairo1", "glib2" });
+    mod.linkSystemLibrary("harfbuzz", .{}); // shapes Hebrew, Arabic and the like in books (shaper.zig)
     mod.linkSystemLibrary("fontconfig", .{}); // finds a font to embed (fonts.zig)
     mod.addImport("pdfrender", ctx.pdfrender);
     mod.addImport("ebook", ctx.ebook); // reads EPUB and MOBI

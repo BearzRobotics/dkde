@@ -24,6 +24,7 @@ const cairo = @import("cairo1");
 const render = @import("pdfrender");
 const imgcodec = @import("imgcodec");
 const book = @import("book.zig");
+const shaper = @import("shaper.zig");
 
 extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
 extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
@@ -485,6 +486,7 @@ pub fn runHelper() u8 {
         cr.setFontSize(8);
         cr.showText("A");
     }
+    shaper.warmUp();
     limits();
     // This process is already the one that can be lost, and may not make more.
     imgcodec.isolate_decoding = false;

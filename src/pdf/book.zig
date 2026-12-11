@@ -7,6 +7,7 @@
 const std = @import("std");
 const ebook = @import("ebook");
 const er = @import("ebookrender");
+const shaper = @import("shaper.zig");
 const cairo = @import("cairo1");
 
 const Allocator = std.mem.Allocator;
@@ -51,6 +52,8 @@ pub fn options(width: f64, height: f64, zoom: f64, night: bool, pixel_scale: f64
         .link = if (night) .{ 0.55, 0.72, 1 } else .{ 0.05, 0.27, 0.68 },
         .book_colors = !night,
         .pixel_scale = pixel_scale,
+        // Hebrew, Arabic and the other scripts that need a real text engine.
+        .shaper = &shaper.shaper,
     };
 }
 
