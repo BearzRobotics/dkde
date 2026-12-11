@@ -9,6 +9,9 @@ const std = @import("std");
 
 extern fn fork() c_int;
 extern fn setsid() c_int;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn dup2(old: c_int, new: c_int) c_int;
+const o_wronly = 1;
 extern fn execl(path: [*:0]const u8, arg0: [*:0]const u8, ...) c_int;
 extern fn waitpid(pid: c_int, status: ?*c_int, options: c_int) c_int;
 extern fn signal(sig: c_int, handler: ?*const anyopaque) ?*const anyopaque;
@@ -34,6 +37,15 @@ pub fn ordinarySignals() void {
 /// Runs `command` with /bin/sh in a session of its own, without waiting for it
 /// and without leaving a process to be collected.
 pub fn run(command: [*:0]const u8) void {
+    start(command, false);
+}
+
+/// For a shortcut's command: one that is not dkde's must not write into our log.
+pub fn runQuiet(command: [*:0]const u8) void {
+    start(command, true);
+}
+
+fn start(command: [*:0]const u8, quiet: bool) void {
     const child = fork();
     if (child < 0) return;
     if (child == 0) {
@@ -41,6 +53,13 @@ pub fn run(command: [*:0]const u8) void {
         if (fork() == 0) {
             _ = setsid();
             ordinarySignals();
+            if (quiet) {
+                const sink = open("/dev/null", o_wronly);
+                if (sink >= 0) {
+                    _ = dup2(sink, 1);
+                    _ = dup2(sink, 2);
+                }
+            }
             _ = execl("/bin/sh", "sh", "-c", command, @as(?[*:0]const u8, null));
             _exit(127);
         }

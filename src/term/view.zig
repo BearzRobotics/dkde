@@ -2546,7 +2546,10 @@ pub const TerminalView = struct {
 
     fn openUri(self: *TerminalView, uri: [:0]const u8) void {
         var err: ?*glib.Error = null;
-        if (gio.AppInfo.launchDefaultForUri(uri, null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = gio.AppInfo.launchDefaultForUri(uri, null, &err);
+        hush.end();
+        if (started == 0) {
             const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
             common.dialogs.showError(self.rootWindow(), common.tr("Cannot open this link"), std.mem.span(message));
             if (err) |e| e.free();

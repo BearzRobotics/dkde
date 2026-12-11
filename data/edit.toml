@@ -19,6 +19,9 @@ word-completion = true
 # Open the tabs of the last session when started without files. Unsaved
 # text always comes back after a crash.
 restore-session = true
+# Files opened while the editor is running become tabs of its window
+# instead of opening another window.
+open-in-tabs = false
 file-panel = false
 # The window's size, remembered when it closes.
 width = 900

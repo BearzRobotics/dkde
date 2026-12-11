@@ -2,6 +2,19 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Super+E opens Files and Super+I opens Settings.** The Expo overview moves to Super+Shift+E.
+- **Fixed: Qt programs drew some widgets black** with Kvantum installed.
+- **Fixed: Qt programs had no window buttons.** The compositor did not answer a request about decorations made before a window's first picture.
+- **Taskbar buttons can be dragged to another place.** The order of pinned apps is saved.
+- **Software and Software sources showed debug messages as apps and remotes** when "Show GTK and GLib debug messages" was on. That setting now affects dkde's own programs only.
+- **Terminal: dkconsole mode uses dkconsole 0.7.0-rc3.** Its `app` commands open the program as an ordinary window.
+- **Text editor: Tools > Open Files in This Window.** With it on, files opened while the editor is running become tabs there instead of opening another window.
+- **dkde's log files hold only dkde's messages.** Programs started from the panel, Files or a shortcut wrote into them, so a browser left the web addresses it visited in `dkde-panel.log`. Delete old logs in `~/.local/state/dkde` if that matters to you.
+- **Fixed: a compositor crash when the seat is lost** (seen at shutdown).
+- **Start menu search: a settings page says that it is one.** Searching "terminal" looked like it listed the Terminal twice.
+
 ## 0.3.9-rc9 (2026-12-11)
 
 - **Fixed: the compositor crashed every time it exited** (at log off and shutdown) in 0.3.9-rc8.

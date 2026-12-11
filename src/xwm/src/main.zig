@@ -1640,6 +1640,14 @@ fn buildBindings(user: []const keys.Entry) void {
     grabBindings();
 }
 
+/// A shortcut's command. Only dkde's own programs may write into our log.
+fn execCommand(cmd: []const u8) void {
+    if (std.mem.startsWith(u8, cmd, "dkde-")) return runCommand(cmd);
+    const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
+    defer gpa.free(line);
+    shared.detached.runQuiet(line);
+}
+
 fn runCommand(cmd: []const u8) void {
     const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
     defer gpa.free(line);
@@ -1745,7 +1753,7 @@ fn perform(action: keys.Action) void {
         .show_pointer => askCompositor(.show_pointer),
         .lens => askCompositor(.lens),
         .scale, .expo, .fire, .paint, .paint_clear, .shelf => needsCompositor(),
-        .exec => |cmd| runCommand(cmd),
+        .exec => |cmd| execCommand(cmd),
     }
 }
 

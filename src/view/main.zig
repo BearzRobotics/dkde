@@ -1656,7 +1656,10 @@ const Viewer = struct {
         defer f.as(gobject.Object).unref();
         var list = glib.List{ .f_data = f, .f_next = null, .f_prev = null };
         var err: ?*glib.Error = null;
-        if (app.as(gio.AppInfo).launch(&list, null, &err) == 0) self.showGError(t("Cannot open the program"), err);
+        const hush = common.appinfo.Hush.begin();
+        const started = app.as(gio.AppInfo).launch(&list, null, &err);
+        hush.end();
+        if (started == 0) self.showGError(t("Cannot open the program"), err);
     }
 
     fn print(self: *Viewer) void {

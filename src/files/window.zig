@@ -2152,7 +2152,10 @@ pub const FilesWindow = struct {
         const uri = file.getUri();
         defer glib.free(uri);
         var err: ?*glib.Error = null;
-        if (gio.AppInfo.launchDefaultForUri(uri, null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = gio.AppInfo.launchDefaultForUri(uri, null, &err);
+        hush.end();
+        if (started == 0) {
             const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this file"), std.mem.span(message));
             if (err) |e| e.free();
@@ -2164,7 +2167,9 @@ pub const FilesWindow = struct {
         var list = glib.List{ .f_data = file, .f_next = null, .f_prev = null };
         var err: ?*glib.Error = null;
         // launch() takes files, not URIs.
+        const hush = common.appinfo.Hush.begin();
         _ = app.launch(&list, null, &err);
+        hush.end();
         if (err) |e| e.free();
     }
 
@@ -3641,7 +3646,10 @@ pub const FilesWindow = struct {
         defer self.allocator.free(nodes);
         for (files, 0..) |f, i| nodes[i] = .{ .f_data = f, .f_next = if (i + 1 < files.len) &nodes[i + 1] else null, .f_prev = if (i > 0) &nodes[i - 1] else null };
         var err: ?*glib.Error = null;
-        if (app.launch(&nodes[0], null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = app.launch(&nodes[0], null, &err);
+        hush.end();
+        if (started == 0) {
             const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot start the program"), std.mem.span(message));
         }

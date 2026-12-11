@@ -185,6 +185,11 @@ pub fn kvantumSelect(a: std.mem.Allocator) std.mem.Allocator.Error![]u8 {
     return a.dupe(u8, "[General]\ntheme=dkde\n");
 }
 
+/// The Kvantum theme dkde's recolours.
+fn kvantumBase(dark: bool) []const u8 {
+    return if (dark) "KvFlat" else "KvFlatLight";
+}
+
 /// `Kvantum/dkde/dkde.kvconfig`: Kvantum's flat theme recoloured with dkde's palette.
 pub fn kvantumTheme(a: std.mem.Allocator, t: Theme) std.mem.Allocator.Error![]u8 {
     const p = paletteFor(t.dark);
@@ -216,7 +221,7 @@ pub fn kvantumTheme(a: std.mem.Allocator, t: Theme) std.mem.Allocator.Error![]u8
         \\link.visited.color=#a347ba
         \\
     , .{
-        .base = if (t.dark) "KvFlat" else "KvFlatLight",
+        .base = kvantumBase(t.dark),
         .window = p.window,
         .base_c = p.base,
         .alt = p.alt_base,
@@ -259,7 +264,7 @@ fn writeUnder(a: std.mem.Allocator, config_home: []const u8, rel: []const u8, da
         // Somebody keeps this file elsewhere (a dotfile manager, say).
         return log.info("{s} is a link and is left as it is", .{path});
     } else |_| {};
-    const old: ?[]u8 = fsio.readFile(a, path, 1 << 20) catch |e| {
+    const old: ?[]u8 = fsio.readFile(a, path, 4 << 20) catch |e| {
         // What cannot be read cannot be kept: leave it.
         return log.warn("{s} is left as it is: {s}", .{ path, @errorName(e) });
     };
@@ -399,6 +404,14 @@ pub fn writeAll(a: std.mem.Allocator, config_home: []const u8, t: Theme) void {
             defer a.free(s);
             writeUnder(a, config_home, "Kvantum/dkde/dkde.kvconfig", s, .own);
         } else |_| {}
+        // `inherits` does not bring the pictures the widgets are drawn from: without them Qt draws black ones.
+        const base = kvantumBase(t.dark);
+        var path_buf: [128]u8 = undefined;
+        const path = std.fmt.bufPrint(&path_buf, "/usr/share/Kvantum/{s}/{s}.svg", .{ base, base }) catch unreachable;
+        if (fsio.readFile(a, path, 4 << 20) catch null) |svg| {
+            defer a.free(svg);
+            writeUnder(a, config_home, "Kvantum/dkde/dkde.svg", svg, .own);
+        }
     }
 }
 

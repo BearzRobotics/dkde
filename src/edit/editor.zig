@@ -44,6 +44,8 @@ pub const Editor = struct {
     spell: bool = false,
     completion: bool = true,
     restore_session: bool = true,
+    /// Files opened later (from Files, say) become tabs of the window that is already open.
+    open_in_tabs: bool = false,
     scheme: [64]u8 = undefined,
     scheme_len: usize = 0,
     font_family: [128]u8 = undefined,
@@ -257,6 +259,7 @@ pub const Editor = struct {
         self.spell = c.getBool("edit", "spell-check", false);
         self.completion = c.getBool("edit", "word-completion", true);
         self.restore_session = c.getBool("edit", "restore-session", true);
+        self.open_in_tabs = c.getBool("edit", "open-in-tabs", false);
         self.opts = .{
             .line_numbers = c.getBool("edit", "line-numbers", true),
             .highlight_line = c.getBool("edit", "highlight-current-line", true),
@@ -462,6 +465,7 @@ pub const Editor = struct {
                 mb.check(tr("Check _Spelling"), "spell", self.spell and source.spellAvailable()),
                 mb.check(tr("_Word Completion"), "completion", self.completion),
                 mb.check(tr("_Restore Tabs at Start"), "restore-session", self.restore_session),
+                mb.check(tr("_Open Files in This Window"), "open-in-tabs", self.open_in_tabs),
             } },
         };
         const bar = mb.build(app, self.window, &menus, Editor, onMenuAction, self);
@@ -753,6 +757,11 @@ pub const Editor = struct {
         if (eql(u8, action, "restore-session")) {
             self.restore_session = self.checked("restore-session");
             self.saveBool("restore-session", self.restore_session);
+            return;
+        }
+        if (eql(u8, action, "open-in-tabs")) {
+            self.open_in_tabs = self.checked("open-in-tabs");
+            self.saveBool("open-in-tabs", self.open_in_tabs);
             return;
         }
     }
@@ -1259,7 +1268,7 @@ pub const Editor = struct {
         if (self.loadInto(doc, copy, encoding orelse doc.format.encoding)) |d| self.placeCursor(d, place);
     }
 
-    fn newDocument(self: *Editor) void {
+    pub fn newDocument(self: *Editor) void {
         _ = self.addDoc() catch {};
     }
 

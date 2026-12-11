@@ -525,6 +525,14 @@ pub const StartMenu = struct {
         label.setEllipsize(.end);
         content.append(icon.as(gtk.Widget));
         content.append(label.as(gtk.Widget));
+        // "Terminal" alone reads as the program, listed a second time. Task Manager's titles already say.
+        if (std.mem.eql(u8, entry.program, "dkde-settings")) {
+            const where = gtk.Label.new(common.tr("Settings"));
+            where.as(gtk.Widget).addCssClass("dim-label");
+            where.as(gtk.Widget).setHexpand(1);
+            where.setXalign(1);
+            content.append(where.as(gtk.Widget));
+        }
         const button = gtk.Button.new();
         button.setChild(content.as(gtk.Widget));
         button.setHasFrame(0);

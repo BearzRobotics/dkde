@@ -29,7 +29,7 @@
 //!   (dim windows that are not focused; 1 turns it off)
 //!
 //!   [effects]                # optional extras, all off by default: animations = true, animation-ms = 200,
-//!                            # scale = true (Super+W), expo = true (Super+E),
+//!                            # scale = true (Super+W), expo = true (Super+Shift+E),
 //!                            # filter = "negative" | "grayscale" | "sepia" | "high-contrast" | "protanopia" |
 //!                            # "deuteranopia" | "tritanopia", zoom = true (Super+= and Super+-), GLES renderer only
 //!                            # switcher = "strip" or "ring" (Alt+Tab shows window previews)
@@ -71,7 +71,7 @@ pub const Effects = struct {
     /// Windows fade and grow when they open and shrink away when minimized.
     animations: bool = false,
     animation_ms: u32 = 200,
-    /// Scale (Super+W): all windows of the workspace at once. Expo (Super+E): all workspaces, drag windows between them.
+    /// Scale (Super+W): all windows of the workspace at once. Expo (Super+Shift+E): all workspaces, drag windows between them.
     scale: bool = false,
     expo: bool = false,
     switcher: Switcher = .off,

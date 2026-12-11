@@ -166,6 +166,47 @@ pub fn spawn(allocator: std.mem.Allocator, argv: []const []const u8) void {
     spawnIn(allocator, argv, null);
 }
 
+/// Our stderr is a dkde log, and a program started from here would write into it: a browser's
+/// messages hold the addresses it visits. Around starting a program that is not dkde's,
+/// its output goes nowhere.
+pub const Hush = struct {
+    saved: [2]c_int,
+
+    pub fn begin() Hush {
+        var self: Hush = .{ .saved = .{ -1, -1 } };
+        const sink = std.c.open("/dev/null", .{ .ACCMODE = .WRONLY, .CLOEXEC = true });
+        if (sink < 0) return self;
+        defer _ = std.c.close(sink);
+        for (&self.saved, [_]c_int{ 1, 2 }) |*saved, fd| {
+            saved.* = fcntl(fd, f_dupfd_cloexec, @as(c_int, 10));
+            if (saved.* >= 0) _ = std.c.dup2(sink, fd);
+        }
+        return self;
+    }
+
+    pub fn end(self: Hush) void {
+        for (self.saved, [_]c_int{ 1, 2 }) |saved, fd| {
+            if (saved < 0) continue;
+            _ = std.c.dup2(saved, fd);
+            _ = std.c.close(saved);
+        }
+    }
+};
+
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
+const f_dupfd_cloexec = 1030;
+
+/// dkde's own programs write their own logs.
+pub fn isOurs(program: []const u8) bool {
+    return std.mem.startsWith(u8, std.fs.path.basename(program), "dkde-");
+}
+
+test "only dkde's programs keep our log" {
+    try std.testing.expect(isOurs("/usr/bin/dkde-files"));
+    try std.testing.expect(!isOurs("firefox"));
+    try std.testing.expect(!isOurs("/opt/x-dkde-y"));
+}
+
 /// Like `spawn`, with `cwd` as the working directory.
 pub fn spawnIn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) void {
     _ = trySpawn(allocator, argv, cwd);
@@ -191,7 +232,10 @@ pub fn trySpawn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]
     const cwd_z: ?[:0]u8 = if (cwd) |c| allocator.dupeSentinel(u8, c, 0) catch return false else null;
     defer if (cwd_z) |c| allocator.free(c);
     var err: ?*glib.Error = null;
-    if (glib.spawnAsync(if (cwd_z) |c| c.ptr else null, @ptrCast(z.ptr), null, .{ .search_path = true }, null, null, null, &err) == 0) {
+    const hush: ?Hush = if (isOurs(argv[0])) null else .begin();
+    const started = glib.spawnAsync(if (cwd_z) |c| c.ptr else null, @ptrCast(z.ptr), null, .{ .search_path = true }, null, null, null, &err);
+    if (hush) |h| h.end();
+    if (started == 0) {
         if (err) |e| {
             std.log.warn("cannot start {s}: {s}", .{ argv[0], e.f_message orelse "unknown error" });
             e.free();
@@ -209,7 +253,10 @@ pub fn launch(allocator: std.mem.Allocator, info: *gio.AppInfo) void {
         if (launchInTerminal(allocator, info)) return;
     }
     var err: ?*glib.Error = null;
-    if (info.launch(null, null, &err) == 0) {
+    const hush: ?Hush = if (isOurs(std.mem.span(info.getExecutable()))) null else .begin();
+    const started = info.launch(null, null, &err);
+    if (hush) |h| h.end();
+    if (started == 0) {
         if (err) |e| {
             std.log.warn("cannot launch {s}: {s}", .{ info.getName(), e.f_message orelse "unknown error" });
             e.free();

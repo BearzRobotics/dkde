@@ -50,6 +50,31 @@ pub fn toggled(allocator: std.mem.Allocator, current: []const []const u8, id: []
     return next.toOwnedSlice(allocator);
 }
 
+/// Saves the pinned apps in a new order. `shown` is the order on the bar; a pin it lacks (an app that
+/// has gone) is kept, at the end. Nothing is written when nothing moved.
+pub fn reorder(allocator: std.mem.Allocator, shown: []const []const u8) void {
+    const list = ids(allocator) catch return;
+    defer common.config.freeStringList(allocator, list);
+    var next: std.ArrayList([]const u8) = .empty;
+    defer next.deinit(allocator);
+    for (shown) |id| {
+        for (list) |p| if (std.mem.eql(u8, p, id)) next.append(allocator, id) catch return;
+    }
+    for (list) |p| {
+        const placed = for (next.items) |n| {
+            if (std.mem.eql(u8, n, p)) break true;
+        } else false;
+        if (!placed) next.append(allocator, p) catch return;
+    }
+    const same = next.items.len == list.len and for (next.items, list) |n, p| {
+        if (!std.mem.eql(u8, n, p)) break false;
+    } else true;
+    if (same) return;
+    var cfg = common.Config.load(allocator, "panel.toml") catch return;
+    defer cfg.deinit();
+    cfg.setStringList("panel", "taskbar-pinned", next.items) catch |err| log.warn("cannot save taskbar pins: {s}", .{@errorName(err)});
+}
+
 /// Pins `id` if it is not pinned, else unpins it. The panel's file monitor
 /// shows the change.
 pub fn toggle(allocator: std.mem.Allocator, id: []const u8) void {

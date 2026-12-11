@@ -10,6 +10,7 @@
 const std = @import("std");
 const cli = @import("cli");
 const gio = @import("gio2");
+const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
@@ -22,8 +23,14 @@ const App = struct {
     appearance: ?*common.style.Appearance = null,
     /// Files to open, one tab each, from the command line.
     files: []const [:0]const u8,
+    editor: ?*Editor = null,
 
     fn activate(app: *gtk.Application, self: *App) callconv(.c) void {
+        // A later launch with no file, handed to us: a new tab.
+        if (self.editor) |editor| {
+            editor.newDocument();
+            return show(editor);
+        }
         common.style.load(self.allocator) catch |err|
             std.log.warn("stylesheet not loaded: {s}", .{@errorName(err)});
         self.appearance = common.style.Appearance.create(self.allocator) catch null;
@@ -33,8 +40,25 @@ const App = struct {
         };
         editor.restoreSession(self.files.len > 0);
         for (self.files) |path| editor.openPath(path);
+        self.editor = editor;
+        _ = gtk.Widget.signals.destroy.connect(editor.window.as(gtk.Widget), *App, &onWindowDestroyed, self, .{});
+        show(editor);
+    }
+
+    /// A later launch's files, handed to us.
+    fn open(_: *gtk.Application, files: [*]*gio.File, count: c_int, _: [*:0]u8, self: *App) callconv(.c) void {
+        const editor = self.editor orelse return;
+        for (files[0..@intCast(count)]) |file| editor.openFile(file, null);
+        show(editor);
+    }
+
+    fn show(editor: *Editor) void {
         editor.window.as(gtk.Window).present();
         editor.focusTextSoon();
+    }
+
+    fn onWindowDestroyed(_: *gtk.Widget, self: *App) callconv(.c) void {
+        self.editor = null;
     }
 };
 
@@ -59,15 +83,41 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer app.config.deinit();
     defer if (app.appearance) |a| a.destroy();
 
-    const gtk_app = gtk.Application.new("org.dkde.edit", .{ .non_unique = true });
+    // The first editor takes the name; a later one hands its files over when
+    // the setting asks for that, and otherwise has a window of its own.
+    var gtk_app = gtk.Application.new("org.dkde.edit", .{ .handles_open = true });
+    var err: ?*glib.Error = null;
+    const registered = gio.Application.register(gtk_app.as(gio.Application), null, &err) != 0;
+    if (err) |e| e.free();
+    const remote = registered and gio.Application.getIsRemote(gtk_app.as(gio.Application)) != 0;
+    if (remote and app.config.getBool("edit", "open-in-tabs", false)) {
+        defer gtk_app.as(gobject.Object).unref();
+        return handOver(allocator, gtk_app.as(gio.Application), app.files);
+    }
+    if (!registered or remote) {
+        gtk_app.as(gobject.Object).unref();
+        gtk_app = gtk.Application.new("org.dkde.edit", .{ .non_unique = true });
+    }
     defer gtk_app.as(gobject.Object).unref();
     common.runapp.quitAfterEnv(gtk_app);
     _ = gio.Application.signals.activate.connect(gtk_app, *App, &App.activate, &app, .{});
+    _ = gio.Application.signals.open.connect(gtk_app, *App, &App.open, &app, .{});
 
     // GApplication only gets the program name; the file arguments are ours.
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };
     const status = gio.Application.run(gtk_app.as(gio.Application), 1, @ptrCast(&argv));
     if (status != 0) std.process.exit(@intCast(status));
+}
+
+/// Sends the files (or the wish for a new tab) to the editor already running.
+fn handOver(allocator: std.mem.Allocator, running: *gio.Application, args: []const [:0]const u8) !void {
+    if (args.len == 0) return running.activate();
+    const files = try allocator.alloc(*gio.File, args.len);
+    defer allocator.free(files);
+    // Made here, so a relative name means what it meant where it was typed.
+    for (files, args) |*file, arg| file.* = gio.File.newForCommandlineArg(arg);
+    defer for (files) |file| file.as(gobject.Object).unref();
+    running.open(files.ptr, @intCast(files.len), "");
 }
 
 test {

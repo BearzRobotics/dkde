@@ -24,6 +24,15 @@ pub const Options = struct {
     pinned: []const []const u8 = &.{},
 };
 
+/// The buttons' keys as they were last arranged, dragged ones where they were dropped. Shared by every
+/// bar and kept across a rebuild of the bars (a settings change makes new ones).
+var arranged: std.ArrayList([]u8) = .empty;
+
+fn arrangedIndex(key: []const u8) ?usize {
+    for (arranged.items, 0..) |k, i| if (std.mem.eql(u8, k, key)) return i;
+    return null;
+}
+
 pub const Taskbar = struct {
     allocator: std.mem.Allocator,
     box: *gtk.Box,
@@ -31,6 +40,12 @@ pub const Taskbar = struct {
     buttons: std.StringHashMapUnmanaged(*Entry) = .empty,
     /// On a left or right panel the buttons stack top to bottom.
     vertical: bool = false,
+    /// A button being dragged to another place: its key (owned), and the button it last changed
+    /// places with, so that buttons of different widths do not swap back and forth.
+    drag_key: ?[]u8 = null,
+    drag_over: ?*gtk.Widget = null,
+    dragging: bool = false,
+    drag_start: [2]f64 = .{ 0, 0 },
 
     const Entry = struct {
         taskbar: *Taskbar,
@@ -67,6 +82,14 @@ pub const Taskbar = struct {
         const box = gtk.Box.new(if (vertical) .vertical else .horizontal, 2);
         box.as(gtk.Widget).addCssClass("dkde-taskbar");
         self.* = .{ .allocator = allocator, .box = box, .vertical = vertical };
+        // On the bar rather than on a button: the button moves under the pointer. Seen before the
+        // button's own click, which a drag takes away.
+        const drag = gtk.GestureDrag.new();
+        drag.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.GestureDrag.signals.drag_begin.connect(drag, *Taskbar, &onDragBegin, self, .{});
+        _ = gtk.GestureDrag.signals.drag_update.connect(drag, *Taskbar, &onDragUpdate, self, .{});
+        _ = gtk.GestureDrag.signals.drag_end.connect(drag, *Taskbar, &onDragEnd, self, .{});
+        box.as(gtk.Widget).addController(drag.as(gtk.EventController));
         return self;
     }
 
@@ -75,7 +98,122 @@ pub const Taskbar = struct {
         var it = self.buttons.valueIterator();
         while (it.next()) |entry| self.freeEntry(entry.*);
         self.buttons.deinit(self.allocator);
+        if (self.drag_key) |k| self.allocator.free(k);
         self.allocator.destroy(self);
+    }
+
+    /// Puts `ordered` (pinned first) as the buttons were last arranged; new ones go at the end. The
+    /// pinned ones keep the saved order among themselves, except while one is being dragged.
+    fn arrange(a: std.mem.Allocator, ordered: []*Group, dragging: bool) void {
+        var pinned: std.ArrayList(*Group) = .empty;
+        defer pinned.deinit(a);
+        for (ordered) |g| if (std.mem.startsWith(u8, g.key, "pin:")) pinned.append(a, g) catch return;
+        std.mem.sort(*Group, ordered, {}, struct {
+            fn less(_: void, x: *Group, y: *Group) bool {
+                return (arrangedIndex(x.key) orelse std.math.maxInt(usize)) < (arrangedIndex(y.key) orelse std.math.maxInt(usize));
+            }
+        }.less);
+        if (!dragging) {
+            var next: usize = 0;
+            for (ordered) |*g| {
+                if (!std.mem.startsWith(u8, g.*.key, "pin:")) continue;
+                g.* = pinned.items[next];
+                next += 1;
+            }
+        }
+        remember(ordered);
+    }
+
+    fn remember(ordered: []const *Group) void {
+        const c = std.heap.c_allocator;
+        for (arranged.items) |k| c.free(k);
+        arranged.clearRetainingCapacity();
+        for (ordered) |g| {
+            const key = c.dupe(u8, g.key) catch return;
+            arranged.append(c, key) catch return c.free(key);
+        }
+    }
+
+    /// The bar's button that `widget` is or is inside.
+    fn entryAt(self: *Taskbar, x: f64, y: f64) ?*Entry {
+        var widget = self.box.as(gtk.Widget).pick(x, y, .{});
+        while (widget) |w| : (widget = w.getParent()) {
+            var it = self.buttons.valueIterator();
+            while (it.next()) |entry| if (entry.*.button.as(gtk.Widget) == w) return entry.*;
+        }
+        return null;
+    }
+
+    fn onDragBegin(_: *gtk.GestureDrag, x: f64, y: f64, self: *Taskbar) callconv(.c) void {
+        if (self.drag_key) |k| self.allocator.free(k);
+        self.drag_key = if (self.entryAt(x, y)) |entry| self.allocator.dupe(u8, entry.key) catch null else null;
+        self.drag_over = null;
+        self.dragging = false;
+        self.drag_start = .{ x, y };
+    }
+
+    fn onDragUpdate(gesture: *gtk.GestureDrag, dx: f64, dy: f64, self: *Taskbar) callconv(.c) void {
+        const key = self.drag_key orelse return;
+        const entry = self.buttons.get(key) orelse return;
+        if (!self.dragging) {
+            if (@abs(if (self.vertical) dy else dx) < 10) return;
+            self.dragging = true;
+            _ = gesture.as(gtk.Gesture).setState(.claimed);
+            cancelHover(entry);
+            entry.list_popover.popdown();
+            entry.button.as(gtk.Widget).addCssClass("dragged");
+        }
+        const over = self.entryAt(self.drag_start[0] + dx, self.drag_start[1] + dy) orelse {
+            self.drag_over = null;
+            return;
+        };
+        const mine = entry.button.as(gtk.Widget);
+        const theirs = over.button.as(gtk.Widget);
+        if (theirs == mine) {
+            self.drag_over = null;
+            return;
+        }
+        if (self.drag_over == theirs) return;
+        self.drag_over = theirs;
+        var after = false;
+        var next = mine.getNextSibling();
+        while (next) |w| : (next = w.getNextSibling()) if (w == theirs) {
+            after = true;
+        };
+        self.box.reorderChildAfter(mine, if (after) theirs else theirs.getPrevSibling());
+        self.rememberShown();
+    }
+
+    /// Takes the order the buttons are in now.
+    fn rememberShown(self: *Taskbar) void {
+        const c = std.heap.c_allocator;
+        for (arranged.items) |k| c.free(k);
+        arranged.clearRetainingCapacity();
+        var child = self.box.as(gtk.Widget).getFirstChild();
+        while (child) |w| : (child = w.getNextSibling()) {
+            var it = self.buttons.valueIterator();
+            while (it.next()) |entry| if (entry.*.button.as(gtk.Widget) == w) {
+                const key = c.dupe(u8, entry.*.key) catch return;
+                arranged.append(c, key) catch return c.free(key);
+            };
+        }
+    }
+
+    fn onDragEnd(_: *gtk.GestureDrag, _: f64, _: f64, self: *Taskbar) callconv(.c) void {
+        const key = self.drag_key orelse return;
+        defer {
+            self.allocator.free(key);
+            self.drag_key = null;
+        }
+        if (!self.dragging) return;
+        self.dragging = false;
+        if (self.buttons.get(key)) |entry| entry.button.as(gtk.Widget).removeCssClass("dragged");
+        var ids: std.ArrayList([]const u8) = .empty;
+        defer ids.deinit(self.allocator);
+        for (arranged.items) |k| {
+            if (std.mem.startsWith(u8, k, "pin:")) ids.append(self.allocator, k["pin:".len..]) catch return;
+        }
+        pins.reorder(self.allocator, ids.items);
     }
 
     fn freeEntry(self: *Taskbar, entry: *Entry) void {
@@ -166,6 +304,7 @@ pub const Taskbar = struct {
             for (groups.items) |*g| if (std.mem.eql(u8, g.key, key)) ordered.append(a, g) catch {};
         }
         for (groups.items) |*g| if (!std.mem.startsWith(u8, g.key, "pin:")) ordered.append(a, g) catch {};
+        arrange(a, ordered.items, self.dragging);
 
         // 2. Drop buttons nothing stands behind any more.
         var gone: std.ArrayList([]const u8) = .empty;

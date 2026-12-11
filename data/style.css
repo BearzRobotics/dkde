@@ -1179,3 +1179,7 @@ box.dkde-power {
   background-color: @dkde_bg;
   color: @dkde_fg;
 }
+
+.dkde-taskbar button.dragged {
+  opacity: 0.6;
+}

@@ -1642,7 +1642,10 @@ const DocView = struct {
         }
         if (index != 1) return;
         var err: ?*glib.Error = null;
-        if (gio.AppInfo.launchDefaultForUri(ask.uri, null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = gio.AppInfo.launchDefaultForUri(ask.uri, null, &err);
+        hush.end();
+        if (started == 0) {
             if (err) |e| e.free();
             common.dialogs.showError(ask.viewer_window, common.tr("Cannot open the link"), ask.uri);
         }

@@ -243,7 +243,11 @@ pub fn runInput(
     log.debug("run: {s}", .{line});
     // Its error output is read with the rest (see `lastError`); debug logging keeps all of it.
     var err: ?*glib.Error = null;
-    const proc = gio.Subprocess.newv(@ptrCast(z.ptr), .{ .stdout_pipe = true, .stderr_pipe = true, .stdin_pipe = input != null }, &err) orelse {
+    // What the program prints is read as data: GLib debug messages the user asked for must not be in it.
+    const launcher = gio.SubprocessLauncher.new(.{ .stdout_pipe = true, .stderr_pipe = true, .stdin_pipe = input != null });
+    defer launcher.as(gobject.Object).unref();
+    launcher.unsetenv("G_MESSAGES_DEBUG");
+    const proc = launcher.spawnv(@ptrCast(z.ptr), &err) orelse {
         log.warn("could not start: {s}: {s}", .{ line, if (err) |e| std.mem.span(e.f_message orelse "?") else "?" });
         if (err) |e| e.free();
         callback(guard.page, false, "");

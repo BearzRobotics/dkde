@@ -414,7 +414,10 @@ pub const Desktop = struct {
         const uri = file.getUri();
         defer glib.free(uri);
         var err: ?*glib.Error = null;
-        if (gio.AppInfo.launchDefaultForUri(uri, null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = gio.AppInfo.launchDefaultForUri(uri, null, &err);
+        hush.end();
+        if (started == 0) {
             if (err) |e| {
                 std.log.warn("cannot open {s}: {s}", .{ path, e.f_message orelse "unknown error" });
                 e.free();

@@ -177,6 +177,11 @@ const Console = struct {
         if (!self.help and !self.select.copy_mode) {
             if (self.settings.commands.match(k.code, k.unshifted, k.ctrl, k.shift, k.alt, k.super)) |command| {
                 if (command.kind == .type) return .{ .type_line = command.text };
+                // `app`: on a console it gets a screen of its own; here it is an ordinary window.
+                if (command.kind == .app) {
+                    common.appinfo.spawn(std.heap.c_allocator, &.{ "/bin/sh", "-c", command.text });
+                    return .done;
+                }
                 if (self.running.run(command.text, std.c.getuid(), "xterm-256color", @ptrCast(std.c.environ))) |why| {
                     self.popup = .make("Command not run", command.text, why, "");
                 }
@@ -217,8 +222,8 @@ const Console = struct {
             .scroll_down => return .{ .scroll = .down },
             .scroll_top => return .{ .scroll = .top },
             .scroll_bottom => return .{ .scroll = .bottom },
-            // Recording and screenshots belong to the console; there is no second monitor to type on here.
-            .screenshot, .blank, .record, .next_screen => return .pass,
+            // Recording, screenshots and the webcam belong to the console; there is no second monitor here.
+            .screenshot, .blank, .record, .webcam, .next_screen => return .pass,
         }
     }
 

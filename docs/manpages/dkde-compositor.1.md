@@ -13,7 +13,7 @@ A Wayland compositor on wlroots, for the DKDE desktop. It is a package of its ow
 
 It serves xdg-shell, layer-shell (the panel, wallpaper, launchers), foreign-toplevel management (the taskbar), ext-workspace, screencopy, output management (**wlr-randr**, Settings > Display), session lock (swaylock, gtklock), idle notification, virtual keyboard and pointer, and Xwayland (X11 programs, started on demand).
 
-Windows float by default; **Super+T** switches to tiling (one master window on the left, the others stacked on the right) and back. **Alt+left-drag** moves a window, **Alt+right-drag** resizes it from the nearest corner. **Super+1** to **Super+9** switch workspace, **Super+Shift+1** to **9** carry the focused window. The Super key alone opens the Start menu, and the snap and window shortcuts of **dkde-snap** work. The programs of the session (the panel, **dkde-idle**, **dkde-polkit**) are started by the compositor.
+Windows float by default; **Super+T** switches to tiling (one master window on the left, the others stacked on the right) and back. **Alt+left-drag** moves a window, **Alt+right-drag** resizes it from the nearest corner. **Super+1** to **Super+9** switch workspace, **Super+Shift+1** to **9** carry the focused window. The Super key alone opens the Start menu, **Super+E** opens the file manager, **Super+I** opens Settings, and the snap and window shortcuts of **dkde-snap** work. The programs of the session (the panel, **dkde-idle**, **dkde-polkit**) are started by the compositor.
 
 Beyond the basics it manages windows with per-program rules, smart placement and edge magnetism, **put** (corner, edge or centre), sticky, above and below, show-desktop, per-window opacity, tab groups, a shelf for small thumbnails, and mouse gestures. Optional desktop effects, all off until switched on (Settings > Effects or **[effects]**), include window animations, Scale and Expo overviews, an Alt+Tab switcher with previews (strip or ring), and, with wlroots' GLES2 renderer, colour filters, a screen magnifier and lens, wobbly windows, blur, a desktop cube, motion blur, snow, water, fire and drawing on the screen. See **EFFECTS** below.
 
@@ -104,7 +104,7 @@ Each is a key in **[effects]** (true or false unless noted) and a switch in Sett
 : Windows fade and grow when opened or restored, shrink when minimized, and fade when closed (GLES). 50 to 2000 ms.
 
 **scale**, **expo**
-: Super+W shows every window of the workspace at once (click one or press Return, Escape leaves); Super+E shows every workspace as a tile (click a tile, or drag a window onto another tile).
+: Super+W shows every window of the workspace at once (click one or press Return, Escape leaves); Super+Shift+E shows every workspace as a tile (click a tile, or drag a window onto another tile).
 
 **switcher** = "strip" or "ring"
 : Alt+Tab shows window previews; Tab steps, Shift+Tab goes back, letting go of Alt goes to the window in front, Escape cancels.

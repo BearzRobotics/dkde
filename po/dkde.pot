@@ -1513,7 +1513,7 @@ msgid "Expected a group named sudo, wheel or admin."
 msgstr ""
 
 #: src/settings/window.zig:1761
-msgid "Expo (Super+E)"
+msgid "Expo (Super+Shift+E)"
 msgstr ""
 
 #: src/calendar/main.zig:1480

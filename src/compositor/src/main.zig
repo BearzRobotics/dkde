@@ -1371,6 +1371,18 @@ fn toggleWindowFloating() void {
 }
 
 /// libseat can fail under us; wlroots then frees the session.
+var backend_destroy: c.wl_listener = std.mem.zeroes(c.wl_listener);
+/// wlroots destroyed the backend itself (the seat was lost, as at shutdown): let go of it and end.
+var backend_gone = false;
+
+fn onBackendDestroy(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    unlisten(&backend_destroy);
+    unlisten(&server.new_output);
+    unlisten(&server.new_input);
+    backend_gone = true;
+    c.wl_display_terminate(server.display);
+}
+
 fn onSessionDestroy(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     unlisten(&server.session_destroy);
     server.session = null;
@@ -4033,6 +4045,14 @@ fn isSuper(sym: c.xkb_keysym_t) bool {
 }
 
 /// Runs a shell command in the background, without waiting for it.
+/// A shortcut's command. Only dkde's own programs may write into our log.
+fn execCommand(cmd: []const u8) void {
+    if (std.mem.startsWith(u8, cmd, "dkde-")) return runCommand(cmd);
+    const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
+    defer gpa.free(line);
+    detached.runQuiet(line);
+}
+
 fn runCommand(cmd: []const u8) void {
     const line = gpa.dupeSentinel(u8, cmd, 0) catch return;
     defer gpa.free(line);
@@ -4109,7 +4129,7 @@ fn perform(action: keys.Action) void {
         .expo => openOverview(true),
         .opacity_up => if (topWindow()) |t| changeOpacity(t, 0.1),
         .opacity_down => if (topWindow()) |t| changeOpacity(t, -0.1),
-        .exec => |cmd| runCommand(cmd),
+        .exec => |cmd| execCommand(cmd),
     }
 }
 
@@ -4278,6 +4298,8 @@ const Decoration = struct {
     deco: *c.wlr_xdg_toplevel_decoration_v1,
     request_mode: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// Waits for the window's first commit, before which no mode can be sent.
+    commit: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
     fn apply(self: *Decoration) void {
         _ = c.wlr_xdg_toplevel_decoration_v1_set_mode(self.deco, c.WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
@@ -4288,8 +4310,17 @@ const Decoration = struct {
         if (self.deco.toplevel.*.base.*.initialized) self.apply();
     }
 
+    /// Without an answer a client takes it that we draw the title bar (Qt does, and had no buttons).
+    fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *Decoration = @fieldParentPtr("commit", listener.?);
+        if (!self.deco.toplevel.*.base.*.initialized) return;
+        unlisten(&self.commit);
+        self.apply();
+    }
+
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Decoration = @fieldParentPtr("destroy", listener.?);
+        unlisten(&self.commit);
         unlisten(&self.request_mode);
         unlisten(&self.destroy);
         gpa.destroy(self);
@@ -4302,7 +4333,7 @@ fn onNewDecoration(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     d.* = .{ .deco = deco };
     listen(&deco.events.request_mode, &d.request_mode, Decoration.onRequestMode);
     listen(&deco.events.destroy, &d.destroy, Decoration.onDestroy);
-    if (deco.toplevel.*.base.*.initialized) d.apply();
+    if (deco.toplevel.*.base.*.initialized) d.apply() else listen(&deco.toplevel.*.base.*.surface.*.events.commit, &d.commit, Decoration.onCommit);
 }
 
 /// Whether `client` is told of `global`, and may bind it. Asked each time, so
@@ -4632,9 +4663,9 @@ const default_autostart =
     // already runs it (the socket is there: systemd user units, a dinit user service); the other two wait for
     // the first one's socket, which they connect to.
     "if command -v pipewire >/dev/null 2>&1 && [ ! -S \"${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0\" ]; then\n" ++
-    "  (pipewire & n=0; while [ ! -S \"$XDG_RUNTIME_DIR/pipewire-0\" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done\n" ++
-    "   command -v wireplumber >/dev/null 2>&1 && wireplumber &\n" ++
-    "   command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse &) &\n" ++
+    "  (pipewire >/dev/null 2>&1 & n=0; while [ ! -S \"$XDG_RUNTIME_DIR/pipewire-0\" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done\n" ++
+    "   command -v wireplumber >/dev/null 2>&1 && wireplumber >/dev/null 2>&1 &\n" ++
+    "   command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse >/dev/null 2>&1 &) &\n" ++
     "fi\n";
 
 fn runAutostart() void {
@@ -4708,7 +4739,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     loadEnvironmentFile();
     // Settings > For developers: the log level (wlroots has error, info and debug) and a log file.
     const dev = developer.read_file();
-    developer.redirectStderr(dev, "dkde-compositor");
+    // Under dkde-run, what the program prints belongs to the terminal it was started from.
+    if (!app_mode) developer.redirectStderr(dev, "dkde-compositor");
     c.wlr_log_init(if (dev.debug()) c.WLR_DEBUG else if (dev.level == .err or dev.level == .warn) c.WLR_ERROR else c.WLR_INFO, null);
     c._wlr_log(c.WLR_INFO, "dkde-compositor %s starting (log level %s)", version.ptr, @tagName(dev.level).ptr);
 
@@ -4797,6 +4829,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     watchConfigFile(display);
     listen(&output_layout.*.events.change, &server.layout_change, onLayoutChange);
     listen(&backend.*.events.new_output, &server.new_output, onNewOutput);
+    listen(&backend.*.events.destroy, &backend_destroy, onBackendDestroy);
     if (session) |s| listen(&s.events.destroy, &server.session_destroy, onSessionDestroy);
     listen(&xdg_shell.*.events.new_toplevel, &server.new_xdg_toplevel, onNewToplevel);
     listen(&xdg_shell.*.events.new_popup, &server.new_xdg_popup, onNewPopup);
@@ -4895,6 +4928,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     c.wlr_cursor_destroy(cursor);
     c.wlr_allocator_destroy(allocator);
     c.wlr_renderer_destroy(renderer);
-    c.wlr_backend_destroy(backend);
+    if (!backend_gone) {
+        unlisten(&backend_destroy);
+        c.wlr_backend_destroy(backend);
+    }
     c.wl_display_destroy(display);
 }

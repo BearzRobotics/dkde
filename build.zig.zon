@@ -26,8 +26,8 @@
         // pdf-zig: reader, display lists, text layout, outlines, annotations, forms and the
         // incremental writer.
         .pdf = .{
-            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.13.0/pdf-0.13.0.tar.gz",
-            .hash = "pdf-0.13.0-H1tZ4llVTQBqbV0M7MyrMcW1AUsu6IXZ8RRQIrQBXLd6",
+            .url = "https://github.com/BearzRobotics/pdf-zig/releases/download/v0.14.0/pdf-0.14.0.tar.gz",
+            .hash = "pdf-0.14.0-H1tZ4myiUwBEvKnDuGqZzZ5wj1qbM7qYC8V-iPOVMgnj",
         },
         // DKTermCore: terminal state, key encoding, schemes, PTY, and libghostty-vt.
         .dkterm = .{
@@ -46,8 +46,8 @@
         },
         // pdfrender-zig: draws the PDF pages (cairo here, z2d on Windows).
         .pdfrender = .{
-            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.6/pdfrender-0.3.0-rc.6.tar.gz",
-            .hash = "pdfrender-0.3.0-rc.6-TqPhUwhvGQCx2UYLAYQaRagRZJbM2e2fnIh9X_e4tr1c",
+            .url = "https://github.com/BearzRobotics/pdfrender-zig/releases/download/v0.3.0-rc.7/pdfrender-0.3.0-rc.7.tar.gz",
+            .hash = "pdfrender-0.3.0-rc.7-TqPhU2lvGQD6STDaj4bU59edhZrQpCLLey2hWdz22zkE",
         },
         // ebook-zig: reads EPUB and MOBI. The release pdfrender-zig is written against.
         .ebook = .{
@@ -55,8 +55,8 @@
             .hash = "ebook-0.1.0-rc.7-aK2GCTO_NACl-r13pcgeI187R-Ha0H5AZWyJIdzPAXHP",
         },
         .dkconsole = .{
-            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc2/dkconsole-0.7.0-rc2.tar.gz",
-            .hash = "dkconsole-0.7.0-rc2-UMOgNpZ9IABNaAIhZmjT6lYS4JC0B0oBxBag_sOEZyfo",
+            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc3/dkconsole-0.7.0-rc3.tar.gz",
+            .hash = "dkconsole-0.7.0-rc3-UMOgNsoaIQDG82HrE43L-pf8foQMAy9y_VKWW2Ii-mjx",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "NOTICE", "README.md", "CHANGELOG.md" },

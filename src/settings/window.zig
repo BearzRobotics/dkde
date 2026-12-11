@@ -1758,7 +1758,7 @@ pub const SettingsWindow = struct {
         expo.setActive(@intFromBool(cfg.effects.expo));
         _ = gtk.Switch.signals.state_set.connect(expo, *SettingsWindow, &onEffectSwitch, self, .{});
         expo.as(gtk.Widget).setName("expo");
-        if (!x11) addRowDesc(page, common.tr("Expo (Super+E)"), common.tr("Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."), expo.as(gtk.Widget));
+        if (!x11) addRowDesc(page, common.tr("Expo (Super+Shift+E)"), common.tr("Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."), expo.as(gtk.Widget));
 
         const switchers = [_]?[*:0]const u8{ "Standard (no previews)", "Strip of window previews", "Ring of window previews", null };
         const switch_drop = gtk.DropDown.newFromStrings(@ptrCast(&switchers));

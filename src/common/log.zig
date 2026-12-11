@@ -30,7 +30,6 @@ extern fn close(fd: c_int) c_int;
 extern fn dup2(old: c_int, new: c_int) c_int;
 extern fn getpid() c_int;
 extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
-extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 extern fn time(t: ?*i64) i64;
 extern fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
@@ -115,6 +114,16 @@ fn readDeveloper() Developer {
     return parseDeveloper(text[0..@intCast(n)]);
 }
 
+/// This program's GTK and GLib debug messages only. The environment variable would be inherited by
+/// every program started from here, and GLib prints those messages on stdout: into the lists that
+/// dkde reads from `flatpak` and others. Weak, for a program that does not link GLib.
+fn showGlibDebug() void {
+    const Set = fn ([*]const ?[*:0]const u8) callconv(.c) void;
+    const set = @extern(?*const Set, .{ .name = "g_log_writer_default_set_debug_domains", .linkage = .weak }) orelse return;
+    const all = [_]?[*:0]const u8{ "all", null };
+    set(&all);
+}
+
 fn init() void {
     read_env = true;
     const dev = readDeveloper();
@@ -122,7 +131,7 @@ fn init() void {
     if (getenv("DKDE_LOG")) |v| {
         if (levelFromName(std.mem.span(v))) |l| settings.level = l;
     }
-    if (dev.glib_debug) _ = setenv("G_MESSAGES_DEBUG", "all", 0);
+    if (dev.glib_debug) showGlibDebug();
     if (getenv("DKDE_LOG_FILE")) |v| {
         settings.fd = openLogFile(std.mem.span(v));
     } else if (dev.files) {

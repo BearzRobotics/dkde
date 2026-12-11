@@ -147,7 +147,10 @@ pub const DeveloperPage = struct {
         var buf: [460]u8 = undefined;
         const uri = std.fmt.bufPrintSentinel(&buf, "file://{s}", .{logDir()}, 0) catch return;
         var err: ?*glib.Error = null;
-        if (gio.AppInfo.launchDefaultForUri(uri, null, &err) == 0) {
+        const hush = common.appinfo.Hush.begin();
+        const started = gio.AppInfo.launchDefaultForUri(uri, null, &err);
+        hush.end();
+        if (started == 0) {
             self.say("No program is set to open folders. Default apps in Settings chooses one.");
             if (err) |e| e.free();
         }
