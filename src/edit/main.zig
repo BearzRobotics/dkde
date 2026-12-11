@@ -91,7 +91,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (err) |e| e.free();
     const remote = registered and gio.Application.getIsRemote(gtk_app.as(gio.Application)) != 0;
     if (remote and app.config.getBool("edit", "open-in-tabs", false)) {
-        defer gtk_app.as(gobject.Object).unref();
+        // Not unreffed: dropping an application that registered and never ran draws a warning.
         return handOver(allocator, gtk_app.as(gio.Application), app.files);
     }
     if (!registered or remote) {
