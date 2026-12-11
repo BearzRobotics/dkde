@@ -4,6 +4,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Ctrl+Alt+Delete opens the power window:** Lock, Sleep, Log Off, Restart, Shut Down.
+- **Terminal: closing a window with an idle shell no longer warns, whatever the shell** (it did with dksh).
+
+- **`dkde-run PROGRAM`: one program full screen on a console, without a desktop.** Wayland and X11 programs; it returns the program's exit status when the program ends.
+
 - **Desktop: right-click a picture and choose Set as Wallpaper.** Files and the image viewer already had it; the desktop's own icons did not.
 
 ## 0.3.9-rc8 (2026-12-10)

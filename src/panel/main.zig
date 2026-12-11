@@ -17,6 +17,7 @@ const taskbar_mod = @import("taskbar.zig");
 const taskbar_pins = @import("taskbar_pins.zig");
 const Position = @import("position.zig").Position;
 const Wallpaper = @import("wallpaper.zig").Wallpaper;
+const PowerDialog = @import("power.zig").Dialog;
 const Notifications = @import("notifications.zig").Notifications;
 const Reminders = @import("reminders.zig").Reminders;
 const PowerWatch = @import("powerwatch.zig").PowerWatch;
@@ -60,6 +61,7 @@ const App = struct {
     /// Windows and workspaces, whichever display backend is running.
     desktop: common.desktop.Desktop = .{},
     menu: ?*StartMenu = null,
+    power_dialog: ?*PowerDialog = null,
     slide_files: std.ArrayList([:0]u8) = .empty,
     slide_index: usize = 0,
     slide_source: c_uint = 0,
@@ -134,6 +136,10 @@ const App = struct {
             self.toggleMenu();
             return "ok";
         }
+        if (std.mem.eql(u8, command, "power")) {
+            self.togglePower();
+            return "ok";
+        }
         // The keyboard's volume and brightness keys (see the labwc keybindings).
         if (self.quick) |q| {
             if (std.mem.eql(u8, command, "volume-up")) return reply(q.nudgeVolume(5));
@@ -178,6 +184,25 @@ const App = struct {
             std.log.err("cannot open start menu: {s}", .{@errorName(err)});
             return;
         };
+    }
+
+    /// Ctrl+Alt+Delete: opens the power window, or closes it.
+    fn togglePower(self: *App) void {
+        if (self.power_dialog) |dialog| return dialog.close();
+        if (self.menu) |menu| menu.close();
+        const display = gdk.Display.getDefault() orelse return;
+        const item = display.getMonitors().getItem(0) orelse return;
+        const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+        defer monitor.as(gobject.Object).unref();
+        self.power_dialog = PowerDialog.open(self.allocator, &self.config, monitor, onPowerClosed, self) catch |err| {
+            std.log.err("cannot open the power window: {s}", .{@errorName(err)});
+            return;
+        };
+    }
+
+    fn onPowerClosed(data: *anyopaque) void {
+        const self: *App = @ptrCast(@alignCast(data));
+        self.power_dialog = null;
     }
 
     fn onMenuClosed(data: *anyopaque) void {
@@ -703,7 +728,7 @@ fn syncAppImages() void {
 
 fn sendMessage(init: std.process.Init.Minimal) !void {
     if (init.args.vector.len != 3) {
-        std.log.err("usage: dkde-panel msg <toggle-menu|reload>", .{});
+        std.log.err("usage: dkde-panel msg <toggle-menu|power|reload>", .{});
         std.process.exit(2);
     }
     const reply = ipc.send(std.heap.c_allocator, std.mem.span(init.args.vector[2])) catch |err| {

@@ -314,6 +314,10 @@ pub const TerminalView = struct {
     syncing_scrollbar: bool = false,
     pty: *Pty,
     child_watch: c_uint = 0,
+    /// The name of the user's shell as /proc shows it, when the pane runs it: idle, it is not a
+    /// running program, whatever it is called.
+    shell_name: [15]u8 = undefined,
+    shell_name_len: usize = 0,
     /// The raw wait status of the child once it has ended.
     exit_status: c_int = 0,
 
@@ -532,6 +536,11 @@ pub const TerminalView = struct {
             default_command[0] = if (shell) |s| std.mem.span(s) else "/bin/sh";
             break :blk &default_command;
         };
+        if (command == null and profile.command.len == 0) {
+            const base = std.fs.path.basename(argv[0]);
+            self.shell_name_len = @min(base.len, self.shell_name.len);
+            @memcpy(self.shell_name[0..self.shell_name_len], base[0..self.shell_name_len]);
+        }
         // The user's own shell, taught to mark its prompts and report long
         // commands (bash: an rc file that reads ~/.bashrc first; zsh: a
         // ZDOTDIR whose .zshrc reads the user's).
@@ -663,7 +672,8 @@ pub const TerminalView = struct {
         // The pane's own program, when it is not a shell (a profile can run
         // htop or ssh directly).
         const own = processName(shell_pid, &name_buf) orelse return null;
-        const shells = [_][]const u8{ "bash", "zsh", "fish", "sh", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh" };
+        if (std.mem.eql(u8, own, self.shell_name[0..self.shell_name_len])) return null;
+        const shells = [_][]const u8{ "dksh", "bash", "zsh", "fish", "sh", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh" };
         for (shells) |sh| if (std.mem.eql(u8, own, sh)) return null;
         const n = @min(own.len, buf.len);
         @memcpy(buf[0..n], own[0..n]);

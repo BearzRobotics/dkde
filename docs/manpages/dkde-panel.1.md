@@ -13,7 +13,7 @@ dkde-panel is the DKDE shell. It draws the taskbar with the Start button, the ru
 
 No other DKDE program needs the panel to run (DKDE-020). Stopping or restarting it does not close open applications.
 
-With the operand msg the program does not start a panel. It sends COMMAND to the running panel over its control socket, prints the reply and exits.
+With the operand msg the program does not start a panel. It sends COMMAND to the running panel over its control socket, prints the reply and exits. The command **power** opens or closes the window with Lock, Sleep, Log Off, Restart and Shut Down (Ctrl+Alt+Delete).
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.

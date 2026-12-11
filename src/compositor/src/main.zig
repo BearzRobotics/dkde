@@ -192,6 +192,9 @@ var server: Server = undefined;
 /// may open a terminal or run a program), no X11 programs and no window dragging with Alt. Console
 /// switching still works. The command ends the compositor with `kill "$DKDE_SESSION_PID"`.
 var kiosk: ?[]const u8 = null;
+/// `--app COMMAND`, for dkde-run: a kiosk for one ordinary program. X11 programs work, its windows are
+/// full screen (dialogs are not), and Alt+Tab and Alt+F4 are the only shortcuts.
+var app_mode = false;
 
 fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_func_t) void {
     listener.notify = notify;
@@ -727,7 +730,7 @@ const Toplevel = struct {
         // A rule decides; otherwise what the window asked for before it was mapped, which could not be
         // done then (the login screen starts fullscreen this way).
         if (rule.maximized orelse self.wantsMaximized()) setMaximized(self, true);
-        if (rule.fullscreen orelse self.wantsFullscreen()) setFullscreen(self, true);
+        if (rule.fullscreen orelse (self.wantsFullscreen() or (app_mode and !self.floating))) setFullscreen(self, true);
         arrange();
     }
 
@@ -3981,7 +3984,14 @@ fn addBinding(key_text: []const u8, action_text: []const u8) void {
 /// The built-in shortcuts, then the user's from compositor.toml on top.
 fn buildBindings(user: []const keys.Entry) void {
     clearBindings();
-    if (kiosk != null) return;
+    if (kiosk != null) {
+        if (app_mode) for (keys.defaults) |d| {
+            for ([_][]const u8{ "next-window", "prev-window", "close" }) |wanted| {
+                if (std.mem.eql(u8, d.action, wanted)) addBinding(d.key, d.action);
+            }
+        };
+        return;
+    }
     for (keys.defaults) |d| addBinding(d.key, d.action);
     for (user) |e| addBinding(e.key, e.action);
 }
@@ -4661,8 +4671,9 @@ const version = "0.3.9-rc8";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
-    "Usage: dkde-compositor [--kiosk COMMAND]\n\n" ++
+    "Usage: dkde-compositor [--kiosk COMMAND | --app COMMAND]\n\n" ++
     "  --kiosk COMMAND  for a login screen: start only COMMAND, with no shortcuts and no X11\n" ++
+    "  --app COMMAND  for dkde-run: start only COMMAND, its windows full screen, X11 included\n" ++
     "  -h, --help     show this help and exit\n" ++
     "  -V, --version  show the version and exit\n\n" ++
     "Settings: ~/.config/dkde/compositor.toml (see dkde-compositor(1)).\n";
@@ -4673,7 +4684,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (args.len > 0) {
         const arg = std.mem.span(args[0]);
         args = args[1..];
-        if (std.mem.eql(u8, arg, "--kiosk") and args.len > 0) {
+        if ((std.mem.eql(u8, arg, "--kiosk") or std.mem.eql(u8, arg, "--app")) and args.len > 0) {
+            app_mode = std.mem.eql(u8, arg, "--app");
             kiosk = std.mem.span(args[0]);
             args = args[1..];
             continue;
@@ -4814,7 +4826,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     // X11 programs: Xwayland starts when the first one connects.
     var xwayland: ?*c.wlr_xwayland = null;
-    if (kiosk == null and std.c.getenv("DKDE_NO_XWAYLAND") == null) {
+    if ((kiosk == null or app_mode) and std.c.getenv("DKDE_NO_XWAYLAND") == null) {
         xwayland = c.wlr_xwayland_create(display, compositor, true);
         if (xwayland) |xw| {
             listen(&xw.events.new_surface, &server.new_x_surface, onNewXSurface);
@@ -4857,6 +4869,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.cursor_button);
     unlisten(&server.cursor_axis);
     unlisten(&server.cursor_frame);
+    unlisten(&pen_axis);
+    unlisten(&pen_proximity);
+    unlisten(&pen_tip);
+    unlisten(&pen_button);
+    if (shortcuts_inhibit != null) unlisten(&new_inhibitor);
     unlisten(&server.new_input);
     unlisten(&server.new_lock);
     unlisten(&server.output_apply);

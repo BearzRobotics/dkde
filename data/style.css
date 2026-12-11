@@ -1167,3 +1167,15 @@ window.dkde-calc-compact .dkde-calc-display {
   min-height: 40px;
   font-size: 18pt;
 }
+
+window.dkde-power-backdrop {
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+box.dkde-power {
+  padding: 16px;
+  min-width: 240px;
+  border-radius: 8px;
+  background-color: @dkde_bg;
+  color: @dkde_fg;
+}

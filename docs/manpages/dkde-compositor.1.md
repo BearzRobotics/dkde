@@ -6,7 +6,7 @@
 dkde-compositor - DKDE's own Wayland compositor
 
 # SYNOPSIS
-**dkde-compositor** [**--kiosk** *COMMAND*] [**-h** | **--help**] [**-V** | **--version**]
+**dkde-compositor** [**--kiosk** *COMMAND* | **--app** *COMMAND*] [**-h** | **--help**] [**-V** | **--version**]
 
 # DESCRIPTION
 A Wayland compositor on wlroots, for the DKDE desktop. It is a package of its own (**src/compositor**), built with the rest of DKDE or alone. It runs from a TTY on DRM/KMS through seatd, nested in another Wayland session, or headless (**WLR_BACKENDS=headless**). It is the compositor **dkde-session** and the login screen run by default; labwc is the backup, used when this is not installed, fails as it starts, or is chosen. Ctrl+Alt+F1 to F12 switch consoles.
@@ -26,6 +26,9 @@ A program connected through the security-context protocol (as a sandbox such as 
 While the screen is locked, only real keyboards and pointers reach it. What **wtype**, an on-screen keyboard or another virtual device sends is dropped, so an on-screen keyboard cannot be used to unlock.
 
 # OPTIONS
+**--app** *COMMAND*
+: Used by **dkde-run**(1): start only *COMMAND*, with its windows full screen and X11 programs supported.
+
 **--kiosk** *COMMAND*
 : For a login screen: start only *COMMAND*, with no shortcuts (the settings add none either), no X11 programs and no moving windows with Alt. Console switching still works. *COMMAND* ends the compositor with **kill "$DKDE_SESSION_PID"**.
 

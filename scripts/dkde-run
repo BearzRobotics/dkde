@@ -1,0 +1,86 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# dkde-run: one graphical program on this console, full screen, without a desktop.
+set -u
+
+usage() {
+    cat <<'USAGE'
+Usage: dkde-run [--] PROGRAM [ARGUMENT...]
+
+Runs one graphical program full screen on this console, without a desktop, and
+returns when it exits, with its exit status. Wayland and X11 programs both work.
+Alt+Tab changes window and Alt+F4 closes one; Ctrl+Alt+F1..F12 change console.
+
+  -h, --help     show this help and exit
+  -V, --version  show the version and exit
+USAGE
+}
+
+case "${1:-}" in
+    -h|--help) usage; exit 0 ;;
+    -V|--version) echo "dkde-run @VERSION@"; exit 0 ;;
+    --) shift ;;
+    -*) echo "dkde-run: unknown option '$1'" >&2; echo "Try 'dkde-run --help'." >&2; exit 2 ;;
+esac
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+command -v "$1" >/dev/null 2>&1 || { echo "dkde-run: $1: not found" >&2; exit 127; }
+
+compositor=$(command -v dkde-compositor) || compositor="$(dirname "$0")/dkde-compositor"
+[ -x "$compositor" ] || { echo "dkde-run: dkde-compositor is not installed" >&2; exit 127; }
+
+# The runtime folder holds the display's socket, so it must be this user's alone.
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    if [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -O "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
+        XDG_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dkde-run-$(id -u).XXXXXX") || exit 1
+        made_runtime=$XDG_RUNTIME_DIR
+    fi
+    export XDG_RUNTIME_DIR
+fi
+status_file=$(mktemp "$XDG_RUNTIME_DIR/dkde-run-status.XXXXXX") || exit 1
+audio=
+trap 'rm -f "$status_file"; [ -n "$audio" ] && kill $audio 2>/dev/null; [ -n "${made_runtime:-}" ] && rm -rf "$made_runtime"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=dkde
+export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-qt6ct}"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+
+# Sound, when nothing already provides it. Stopped again when the program ends.
+if command -v pipewire >/dev/null 2>&1 && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
+    pipewire >/dev/null 2>&1 &
+    audio=$!
+    n=0
+    while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
+    for server in wireplumber pipewire-pulse; do
+        command -v "$server" >/dev/null 2>&1 || continue
+        "$server" >/dev/null 2>&1 &
+        audio="$audio $!"
+    done
+fi
+
+# The compositor takes one command for a shell, so each word is quoted.
+quote() { printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "' "; }
+line=
+for word in "$@"; do line="$line$(quote "$word")"; done
+# Services the bus starts (the portals GTK programs wait for) need to know the display.
+if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    line="dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; $line"
+fi
+export DKDE_RUN_STATUS="$status_file"
+line="$line; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
+
+# A message bus of its own: a program already open on a desktop of this user's
+# would otherwise be handed the request, and this one would end at once.
+if command -v dbus-run-session >/dev/null 2>&1; then
+    dbus-run-session -- "$compositor" --app "$line"
+else
+    "$compositor" --app "$line"
+fi
+result=$?
+status=$(cat "$status_file")
+if [ -n "$status" ]; then exit "$status"; fi
+[ $result -ne 0 ] || result=1
+exit $result

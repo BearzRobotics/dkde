@@ -14,6 +14,7 @@ const gtk = @import("gtk4");
 const common = @import("common");
 
 const surface = @import("surface.zig");
+const power = @import("power.zig");
 const taskbar_pins = @import("taskbar_pins.zig");
 const Position = @import("position.zig").Position;
 
@@ -407,13 +408,13 @@ pub const StartMenu = struct {
         const items = gtk.Box.new(.vertical, 0);
         popover.setChild(items.as(gtk.Widget));
         // Lock and Sleep appear only when there is something to run for them.
-        if (self.powerCommand("lock-command", common.power.detectLock) != null) {
+        if (power.available(self.allocator, self.config, .lock)) {
             const lock = gtk.Button.newWithLabel(common.tr("Lock"));
             lock.setHasFrame(0);
             items.append(lock.as(gtk.Widget));
             _ = gtk.Button.signals.clicked.connect(lock, *StartMenu, &onLock, self, .{});
         }
-        if (self.powerCommand("sleep-command", common.power.detectSleep) != null) {
+        if (power.available(self.allocator, self.config, .sleep)) {
             const sleep = gtk.Button.newWithLabel(common.tr("Sleep"));
             sleep.setHasFrame(0);
             items.append(sleep.as(gtk.Widget));
@@ -742,78 +743,30 @@ pub const StartMenu = struct {
     }
 
     fn onShutdown(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        self.power("shutdown-command", common.power.detectPoweroff);
+        self.powerAction(.shutdown);
     }
 
     fn onRestart(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        self.power("restart-command", common.power.detectReboot);
+        self.powerAction(.restart);
     }
 
     fn onLock(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        _ = common.screenlock.lockNow(self.allocator, self.config);
-        self.close();
+        self.powerAction(.lock);
     }
 
     fn onSleep(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        if (!common.screenlock.sleep(self.allocator, self.config, .stay_awake)) log.warn("no sleep command found; set [menu] sleep-command", .{});
-        self.close();
-    }
-
-    fn powerCommand(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) ?[]u8 {
-        return common.power.resolve(self.allocator, self.config, key, detect);
+        self.powerAction(.sleep);
     }
 
     fn onLogoff(_: *gtk.Button, self: *StartMenu) callconv(.c) void {
-        const a = self.allocator;
-        if (common.power.chosen(a, self.config, "logoff-command")) |command| {
-            defer a.free(command);
-            return self.powerCommandLine("logoff-command", command);
-        }
-        self.powerCommandLine("logoff-command", common.session.defaultLogoff(common.session.kind()));
+        self.powerAction(.logoff);
     }
 
-    /// Runs the configured power command, else the one that fits (logind's when it runs).
-    fn power(self: *StartMenu, key: [:0]const u8, detect: common.power.Detect) void {
+    /// Closes the menu, then acts.
+    fn powerAction(self: *StartMenu, action: power.Action) void {
         const a = self.allocator;
-        const command = common.power.resolve(a, self.config, key, detect) orelse return;
-        defer a.free(command);
-        self.powerCommandLine(key, command);
-    }
-
-    fn powerCommandLine(self: *StartMenu, key: [:0]const u8, command: []const u8) void {
-        const a = self.allocator;
-        const commandz = a.dupeSentinel(u8, command, 0) catch return;
-        defer a.free(commandz);
-
-        var argc: c_int = 0;
-        var argv: [*:null]?[*:0]u8 = undefined;
-        if (glib.shellParseArgv(commandz, &argc, &argv, null) == 0) {
-            log.warn("panel.toml: cannot parse {s}='{s}'", .{ key, command });
-            return;
-        }
-        defer glib.strfreev(argv);
-
-        var list: std.ArrayList([]const u8) = .empty;
-        defer list.deinit(a);
-        for (argv[0..@intCast(argc)]) |arg| list.append(a, std.mem.span(arg.?)) catch return;
-        // Without logind (dinit, SysV) poweroff and reboot are root's: ask for the password
-        // (dkde's own dialog, then sudo) instead of failing silently as the user.
-        const first = std.fs.path.basename(list.items[0]);
-        const system_command = std.mem.eql(u8, first, "poweroff") or std.mem.eql(u8, first, "reboot") or std.mem.eql(u8, first, "halt");
-        if (system_command and std.c.geteuid() != 0 and !common.power.system_probe.has_logind(null)) {
-            self.close();
-            // The menu is gone: the password window's answer gets nothing of it.
-            common.elevate.run(null, if (std.mem.eql(u8, first, "reboot")) "Restart the computer" else "Shut down the computer", list.items, "", PowerDone, onPowerDone, &power_done);
-            return;
-        }
-        common.appinfo.spawn(a, list.items);
+        const config = self.config;
         self.close();
-    }
-
-    const PowerDone = struct {};
-    var power_done: PowerDone = .{};
-
-    fn onPowerDone(_: *PowerDone, outcome: common.elevate.Outcome, message: []const u8) void {
-        if (outcome == .failed) log.warn("power command failed: {s}", .{message});
+        power.perform(a, config, action);
     }
 };

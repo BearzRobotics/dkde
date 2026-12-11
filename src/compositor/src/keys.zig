@@ -195,6 +195,7 @@ pub const defaults = [_]Entry{
     .{ .key = "Super_L", .action = "exec dkde-panel msg toggle-menu" },
     .{ .key = "C-A-t", .action = "exec dkde-term" },
     .{ .key = "C-A-l", .action = "exec dkde-panel msg lock" },
+    .{ .key = "C-A-Delete", .action = "exec dkde-panel msg power" },
     .{ .key = "C-S-Escape", .action = "exec dkde-tasks" },
     .{ .key = "Print", .action = "exec dkde-snip" },
     .{ .key = "S-Print", .action = "exec dkde-snip --full" },
