@@ -46,6 +46,29 @@ The picture is sent as a whole for every change, at most 30 times a second (**dk
 the terminal copies and draws it in software, so a large terminal is slow; the picture is the size of the
 terminal's text area and does not follow a resize.
 
+# DEVICES AND GROUPS
+
+A program run here can use a webcam, sound and the GPU only if the user may open their device files. A
+desktop session on systemd gives that through logind; a console session without logind (dinit, SysV, or a
+service that is not a logind session) does not, so the user must be in the groups that own the devices:
+
+**video**
+:   Webcams (*/dev/video\**). Also the group of the seatd socket on FenrirOS (**seatd -g video**), which
+    **dkde-run** needs on a console without a desktop.
+
+**audio**
+:   Sound cards (*/dev/snd*).
+
+**render**
+:   The GPU's render nodes (*/dev/dri/renderD\**).
+
+**input**
+:   Only for programs that read game controllers or keyboards directly.
+
+Add them with **sudo usermod -aG video,audio,render** *USER* and sign in again. When a device file exists
+but cannot be opened, **dkde-run** says so before starting the program, and names the group that owns it.
+FenrirOS's installer already puts the first user in all of these.
+
 # PROFILES
 
 A profile says how to start a program, so a command line that needs a fixed environment, folder or

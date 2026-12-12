@@ -233,6 +233,21 @@ if [ -z "$inline" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] \
     fi
 fi
 
+# Devices the program may want but this user cannot open: a webcam, sound or the GPU. The
+# program starts anyway; it would only find nothing there, and say so far from the cause.
+warn_devices() {
+    for what in "/dev/video*:the webcam" "/dev/snd/controlC*:sound" "/dev/dri/renderD*:the GPU"; do
+        for dev in ${what%%:*}; do
+            [ -e "$dev" ] || continue
+            [ -r "$dev" ] && [ -w "$dev" ] && continue
+            grp=$(stat -c %G "$dev" 2>/dev/null) || grp=
+            echo "dkde-run: $(id -un) cannot open $dev (${what#*:})${grp:+; its group is $grp: sudo usermod -aG $grp $(id -un), then sign in again}." >&2
+            break
+        done
+    done
+}
+warn_devices
+
 # The runtime folder holds the display's socket, so it must be this user's alone.
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     XDG_RUNTIME_DIR="/run/user/$(id -u)"
