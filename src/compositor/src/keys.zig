@@ -190,6 +190,9 @@ pub fn parseAction(text: []const u8) ?Action {
 
 pub const Entry = struct { key: []const u8, action: []const u8 };
 
+/// Under `dkde-run --app`: opens Settings on the Audio page. Shift+F1 to F5 belong to dkconsole.
+pub const app_settings_key = "S-F8";
+
 /// The built-in shortcuts: dkde's set (the same keys Settings > Shortcuts shows for labwc) plus Super+digit workspaces (not Alt: programs keep Alt+digit and Alt+letter for their own menus and modes).
 pub const defaults = [_]Entry{
     .{ .key = "Super_L", .action = "exec dkde-panel msg toggle-menu" },

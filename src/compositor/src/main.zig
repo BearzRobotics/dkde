@@ -736,6 +736,8 @@ const Toplevel = struct {
         self.listed = true;
         // A window with a parent (a dialog) or a fixed size is not tiled.
         if (self.hasParent() or (self.xs != null and self.xs.?.override_redirect)) self.floating = true;
+        // The settings opened from the overlay key (Shift+F8) stay a window over the program, not full screen.
+        if (app_mode and std.mem.eql(u8, spanOrEmpty(self.appId()), "org.dkde.settings")) self.floating = true;
         self.workspace = server.ws.active;
         // The [[rules]] that match this window, then where it goes (a cascade spot unless asked otherwise, so
         // the place it goes back to when tiling is switched off is a good one).
@@ -4021,11 +4023,17 @@ fn addBinding(key_text: []const u8, action_text: []const u8) void {
 fn buildBindings(user: []const keys.Entry) void {
     clearBindings();
     if (kiosk != null) {
-        if (app_mode) for (keys.defaults) |d| {
-            for ([_][]const u8{ "next-window", "prev-window", "close" }) |wanted| {
-                if (std.mem.eql(u8, d.action, wanted)) addBinding(d.key, d.action);
+        if (app_mode) {
+            for (keys.defaults) |d| {
+                for ([_][]const u8{ "next-window", "prev-window", "close" }) |wanted| {
+                    if (std.mem.eql(u8, d.action, wanted)) addBinding(d.key, d.action);
+                }
             }
-        };
+            // Sound and the other settings, over the program (dkconsole keeps Shift+F1 to F5 for itself).
+            addBinding(keys.app_settings_key, "exec dkde-settings --page audio");
+            // The user's [keys] too, so that key can be moved or removed.
+            for (user) |e| addBinding(e.key, e.action);
+        }
         return;
     }
     for (keys.defaults) |d| addBinding(d.key, d.action);

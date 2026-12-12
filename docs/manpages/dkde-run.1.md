@@ -39,7 +39,7 @@ owns. **dkde-compositor** runs with no display of its own, **dkde-stream** copie
 shared memory and tells the terminal to show it, and the terminal's keys and mouse are sent back to the
 program. The terminal must report its size in pixels and draw kitty graphics from shared memory
 (dkconsole 0.7.0-rc5 or later, kitty); otherwise **dkde-run** says so and stops. No seat (seatd or logind) is
-needed. The keyboard layout is US for now. **Ctrl+Q** leaves whatever the program is doing (the program never sees that key). What
+needed. The keyboard layout is US for now. **Ctrl+Q** leaves whatever the program is doing (the program never sees that key). **Shift+F8** opens Settings on the Sound page in a window over the program (volume, output and input devices); it is the same key in **--inline** and on a console. dkconsole keeps Shift+F1 to Shift+F5 for itself. The key can be moved or removed with a **[keys]** table in *~/.config/dkde/compositor.toml* (see **dkde-compositor**(1)), for example **"S-F8" = "none"**. What
 the program and the compositor print goes to *~/.local/state/dkde-run-inline.log*.
 
 The picture is sent as a whole for every change, at most 30 times a second (**dkde-stream --fps**), and
