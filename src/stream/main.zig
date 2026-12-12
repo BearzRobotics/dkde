@@ -126,7 +126,9 @@ const Stream = struct {
     convert_us: u64 = 0,
     send_us: u64 = 0,
     last_mods: input.Mods = .{},
-    held: [32]u32 = @splat(0),
+    /// Keys sent down and not yet up, with when the terminal last mentioned them. A terminal that loses a key's
+    /// release (dkconsole did, for digits) would leave it down for good; see `releaseStale`.
+    down: [16]struct { code: u32 = 0, at: u64 = 0 } = @splat(.{}),
     quit: bool = false,
     parser: input.Parser = .{},
     pending_escape_since: u64 = 0,
@@ -391,6 +393,7 @@ const Stream = struct {
                     kb.modifiers(k.mods.depressed(), 0, k.mods.locked(), 0);
                     self.last_mods = k.mods;
                 }
+                self.noteKey(k.code, k.state);
                 kb.key(t, k.code, if (k.state == .release) 0 else 1);
             },
             .pointer => |p| {
@@ -421,6 +424,48 @@ const Stream = struct {
             },
             .focus => {},
         }
+    }
+
+    /// Modifier keys do not repeat, so the silence that means "let go" would be wrong for them.
+    fn isModifier(code: u32) bool {
+        return switch (code) {
+            29, 42, 54, 56, 97, 100, 125, 126, 58 => true,
+            else => false,
+        };
+    }
+
+    fn noteKey(self: *Stream, code: u32, state: input.KeyState) void {
+        if (isModifier(code)) return;
+        for (&self.down) |*d| {
+            if (d.code != code) continue;
+            if (state == .release) d.code = 0 else d.at = nowMs();
+            return;
+        }
+        if (state == .release) return;
+        for (&self.down) |*d| {
+            if (d.code == 0) {
+                d.* = .{ .code = code, .at = nowMs() };
+                return;
+            }
+        }
+    }
+
+    /// How long a key may go unmentioned before it counts as let go. A held key is repeated by the terminal
+    /// every few tens of milliseconds after its own delay (up to 2 seconds if the user set one that long).
+    const stale_ms: u64 = 2200;
+
+    /// Sends the release a terminal never did. Returns the time of the earliest key still down, or 0.
+    fn releaseStale(self: *Stream) u64 {
+        const now = nowMs();
+        var earliest: u64 = 0;
+        for (&self.down) |*d| {
+            if (d.code == 0) continue;
+            if (now - d.at >= stale_ms) {
+                if (self.keyboard) |kb| kb.key(@truncate(now), d.code, 0);
+                d.code = 0;
+            } else if (earliest == 0 or d.at < earliest) earliest = d.at;
+        }
+        return earliest;
     }
 
     fn sink(self: *Stream, event: input.Event) void {
@@ -463,6 +508,11 @@ const Stream = struct {
             var timeout: c_int = -1;
             if (self.wait_request and self.frame == null) timeout = @intCast(@max(1, self.next_request_at -| now));
             if (self.pending_escape_since != 0) timeout = if (timeout < 0) 30 else @min(timeout, 30);
+            const oldest = self.releaseStale();
+            if (oldest != 0) {
+                const wait: c_int = @intCast(@max(1, oldest + stale_ms -| nowMs()));
+                timeout = if (timeout < 0) wait else @min(timeout, wait);
+            }
             // Events the library already read are handled before sleeping.
             while (!self.display.prepareRead()) _ = self.display.dispatchPending();
             var fds = [2]Pollfd{
