@@ -4,6 +4,13 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc12 (2026-12-12)
+
+- **Icons: your icon theme wins.** The Microsoft Fluent UI place icons (folders, home, trash, drives) that dkde-ui carried now sit in a hidden `dkde-ui-places` theme behind the chosen icon theme, so the file manager sidebar follows your theme and the Microsoft ones only fill gaps.
+- **dkde-color has an eye dropper.** "Pick from screen" freezes the screen, shows a magnifier at the pointer, and a click takes that colour (Esc cancels).
+- **Terminal: the selected tab is readable** (light text on the dark tab whatever the theme gives buttons).
+- **The default terminal profile is `dksh`** (was Default). A configuration that names Default keeps working.
+
 ## 0.3.9-rc11 (2026-12-12)
 
 - **dkde-run --inline, found by testing on a real console.**
