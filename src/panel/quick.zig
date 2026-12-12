@@ -3,6 +3,9 @@
 //! battery and airplane mode, and a flyout with the controls: Wi-Fi,
 //! Bluetooth and Airplane mode toggles, volume and brightness sliders, and
 //! the battery level. `[panel] quick-settings` lists which are shown.
+//! `[panel] battery-percent` writes the battery level beside its icon, and
+//! `[panel] network-notifications` pops up a notification when the network
+//! connects or disconnects.
 //!
 //! Everything goes through small tools or sysfs and is optional: a control
 //! whose tool or hardware is missing (no battery, no `ip`, no backlight)
@@ -217,6 +220,7 @@ const BarIcons = struct {
     network: *gtk.Image,
     sound: *gtk.Image,
     battery: *gtk.Image,
+    battery_text: *gtk.Label,
     airplane: *gtk.Image,
 };
 
@@ -238,6 +242,10 @@ pub const Quick = struct {
     flyout: ?*Flyout = null,
 
     net: Net = .{},
+    /// Whether `net` has been read yet; the first reading is not news.
+    net_known: bool = false,
+    /// A disconnect is announced only if it lasts (a Wi-Fi roam or a DHCP renewal drops the address briefly).
+    offline_source: c_uint = 0,
     airplane: ?bool = null,
     volume: ?audio.State = null,
     battery: ?Battery = null,
@@ -274,6 +282,7 @@ pub const Quick = struct {
 
     pub fn destroy(self: *Quick) void {
         if (self.poll_source != 0) _ = glib.Source.remove(self.poll_source);
+        if (self.offline_source != 0) _ = glib.Source.remove(self.offline_source);
         for (self.watches) |watch| if (watch) |w| w.stop();
         self.kernel.stop();
         self.resumed.stop();
@@ -383,8 +392,42 @@ pub const Quick = struct {
     }
 
     fn onNet(self: *Quick, ok: bool, out: []const u8) void {
-        if (ok) self.net = parseNet(out);
+        if (ok) {
+            const before = self.net;
+            self.net = parseNet(out);
+            if (self.net_known) self.announceNet(before, self.net);
+            self.net_known = true;
+        }
         for (self.bars.items) |bar| self.updateBar(bar);
+    }
+
+    /// Notifies when the computer gets onto a network or loses all of them. Moving
+    /// from Wi-Fi to a cable (or back) is not news. Off with `[panel] network-notifications = false`.
+    fn announceNet(self: *Quick, before: Net, now: Net) void {
+        const was = before.wifi or before.wired;
+        const is = now.wifi or now.wired;
+        if (was == is) return;
+        if (is) {
+            // Back before the disconnect was announced: nothing happened.
+            if (self.offline_source != 0) {
+                _ = glib.Source.remove(self.offline_source);
+                self.offline_source = 0;
+                return;
+            }
+            if (!self.config.getBool("panel", "network-notifications", true)) return;
+            common.notify.send(common.tr("Network connected"), if (now.wired) common.tr("Wired connection") else common.tr("Wi-Fi"), if (now.wired) "network-wired" else "network-wireless");
+        } else if (self.offline_source == 0) {
+            self.offline_source = glib.timeoutAddSeconds(4, onOfflineConfirmed, self);
+        }
+    }
+
+    fn onOfflineConfirmed(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Quick = @ptrCast(@alignCast(data.?));
+        self.offline_source = 0;
+        if (self.net.wifi or self.net.wired) return 0;
+        if (self.config.getBool("panel", "network-notifications", true))
+            common.notify.send(common.tr("Network disconnected"), common.tr("No network connection"), "network-offline");
+        return 0;
     }
 
     fn onRfkill(self: *Quick, ok: bool, out: []const u8) void {
@@ -512,11 +555,18 @@ pub const Quick = struct {
             .network = gtk.Image.new(),
             .sound = gtk.Image.new(),
             .battery = gtk.Image.new(),
+            .battery_text = gtk.Label.new(""),
             .airplane = gtk.Image.new(),
         };
         for ([_]*gtk.Image{ icons.airplane, icons.network, icons.sound, icons.battery }) |image| {
             image.setPixelSize(16);
             holder.append(image.as(gtk.Widget));
+            // The battery level goes right beside its icon.
+            if (image == icons.battery) {
+                icons.battery_text.as(gtk.Widget).setVisible(0);
+                icons.battery_text.as(gtk.Widget).addCssClass("dkde-battery-percent");
+                holder.append(icons.battery_text.as(gtk.Widget));
+            }
         }
         const button = gtk.Button.new();
         button.as(gtk.Widget).addCssClass("dkde-quick-button");
@@ -556,6 +606,13 @@ pub const Quick = struct {
             const name = batteryIcon(buf[0..47], b);
             buf[name.len] = 0;
             bar.battery.setFromIconName(@ptrCast(buf[0..name.len :0]));
+        }
+        const percent_on = battery_on and self.config.getBool("panel", "battery-percent", false);
+        bar.battery_text.as(gtk.Widget).setVisible(@intFromBool(percent_on));
+        if (percent_on) {
+            var text: [8]u8 = undefined;
+            const shown = std.fmt.bufPrintSentinel(&text, "{d}%", .{self.battery.?.percent}, 0) catch "";
+            bar.battery_text.setText(shown);
         }
 
         // Airplane mode only shows while it is on.

@@ -36,6 +36,11 @@ taskbar-pinned = []
 # Which quick settings the flyout shows: network, bluetooth, airplane, sound,
 # brightness, battery.
 quick-settings = ["network", "bluetooth", "airplane", "sound", "brightness", "battery"]
+# Write the battery percentage beside the battery icon in the bar.
+battery-percent = false
+# A notification when the computer connects to a network or loses its
+# connection.
+network-notifications = true
 
 [desktop]
 # Show the files in ~/Desktop as icons on the wallpaper. Read when the panel

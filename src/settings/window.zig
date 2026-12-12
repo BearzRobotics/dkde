@@ -1936,6 +1936,8 @@ pub const SettingsWindow = struct {
         addRowDesc(page, common.tr("Align desktop icons to grid"), common.tr("Off lets icons rest anywhere you drop them"), self.toggle(&self.panel, "desktop", "snap-to-grid", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Combine windows of the same app"), common.tr("Group an app's windows into one button"), self.toggle(&self.panel, "panel", "group-windows", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Show window titles (off for icons only)"), common.tr("Turn off for a compact, icons-only taskbar"), self.toggle(&self.panel, "panel", "show-labels", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show battery percentage in the bar"), common.tr("Writes the charge level beside the battery icon. Laptops only."), self.toggle(&self.panel, "panel", "battery-percent", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Notify when the network connects or disconnects"), common.tr("A popup when the computer gets on a network or loses its connection."), self.toggle(&self.panel, "panel", "network-notifications", true).as(gtk.Widget));
         return page;
     }
 
