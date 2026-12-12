@@ -28,6 +28,31 @@ command -v "$1" >/dev/null 2>&1 || { echo "dkde-run: $1: not found" >&2; exit 12
 compositor=$(command -v dkde-compositor) || compositor="$(dirname "$0")/dkde-compositor"
 [ -x "$compositor" ] || { echo "dkde-run: dkde-compositor is not installed" >&2; exit 127; }
 
+# On a console the display and input devices come from logind or elogind (when
+# this login has a seat) or from seatd. Without either, libseat falls back to a
+# backend that cannot work and the compositor waits for ever, so say what to
+# start instead. Inside another desktop the compositor opens a window and needs
+# no seat.
+logind_seat() {
+    [ -n "${XDG_SESSION_ID:-}" ] && command -v loginctl >/dev/null 2>&1 || return 1
+    seat=$(loginctl show-session "$XDG_SESSION_ID" -p Seat 2>/dev/null) || return 1
+    [ -n "${seat#Seat=}" ]
+}
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] \
+        && { [ -z "${LIBSEAT_BACKEND:-}" ] || [ "$LIBSEAT_BACKEND" = seatd ]; } && ! logind_seat; then
+    sock="${SEATD_SOCK:-/run/seatd.sock}"
+    if [ ! -S "$sock" ]; then
+        echo "dkde-run: $sock does not exist, so seatd is not running." >&2
+        echo "dkde-run: start and enable seatd (dinit: dinitctl start seatd; systemd: systemctl enable --now seatd; SysV: the seatd script), then run this again." >&2
+        exit 1
+    fi
+    if [ ! -r "$sock" ] || [ ! -w "$sock" ]; then
+        echo "dkde-run: $sock exists but $(id -un) cannot use it." >&2
+        echo "dkde-run: add the user to the socket's group (usually video): sudo usermod -aG video $(id -un), then sign in again." >&2
+        exit 1
+    fi
+fi
+
 # The runtime folder holds the display's socket, so it must be this user's alone.
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -39,7 +64,18 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
 fi
 status_file=$(mktemp "$XDG_RUNTIME_DIR/dkde-run-status.XXXXXX") || exit 1
 audio=
-trap 'rm -f "$status_file"; [ -n "$audio" ] && kill $audio 2>/dev/null; [ -n "${made_runtime:-}" ] && rm -rf "$made_runtime"' EXIT
+# The portal and gvfs FUSE mounts inside the folder go away a moment after the
+# message bus ends; removing it too early fails and leaves it behind.
+clean_runtime() {
+    n=0
+    while [ $n -lt 10 ]; do
+        rm -rf "$made_runtime" 2>/dev/null && return 0
+        sleep 1
+        n=$((n + 1))
+    done
+    rm -rf "$made_runtime"
+}
+trap 'rm -f "$status_file"; [ -n "$audio" ] && kill $audio 2>/dev/null; [ -n "${made_runtime:-}" ] && clean_runtime' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
