@@ -44,7 +44,8 @@ dkde-run: dakota cannot open /dev/video0 (the webcam); its group is video: sudo 
 
 - **Ctrl+Q** leaves a `dkde-run --inline` session. The program never sees that key.
 - **Shift+F8** opens the sound panel (`--inline`): Up/Down choose a device, Left/Right change its volume,
-  M mutes, Return makes it the default, Tab switches outputs and inputs, Esc closes. dkconsole keeps
+  M mutes, Return makes it the default, Tab switches outputs and inputs, L shows a live level for the chosen
+  input (it listens only while the bar is on), Esc closes. The panel also lists the cameras. dkconsole keeps
   Shift+F1 to Shift+F5 for itself, so those keys do not reach the program.
 - The panel only lists what the sound server offers. With a dummy output only, fix step 2 first.
 

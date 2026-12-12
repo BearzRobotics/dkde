@@ -11,6 +11,17 @@ extern fn popen(cmd: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
 extern fn pclose(f: *anyopaque) c_int;
 extern fn fread(buf: [*]u8, size: usize, n: usize, f: *anyopaque) usize;
 extern fn system(cmd: [*:0]const u8) c_int;
+extern fn pipe(fds: *[2]c_int) c_int;
+extern fn fork() c_int;
+extern fn dup2(old: c_int, new: c_int) c_int;
+extern fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
+extern fn _exit(code: c_int) noreturn;
+extern fn close(fd: c_int) c_int;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
+extern fn kill(pid: c_int, sig: c_int) c_int;
+extern fn waitpid(pid: c_int, status: ?*c_int, options: c_int) c_int;
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 
 pub const max_nodes = 12;
 
@@ -85,12 +96,12 @@ pub fn parseStatus(text: []const u8) Model {
         var node: Node = .{ .id = id, .default = std.mem.indexOfScalar(u8, line[0..digit], '*') != null };
         if (std.mem.indexOf(u8, rest, " [vol:")) |v| {
             const tail = rest[v + 6 ..];
-            const close = std.mem.indexOfScalar(u8, tail, ']') orelse tail.len;
-            var words = std.mem.tokenizeAny(u8, tail[0..close], " ");
+            const bracket = std.mem.indexOfScalar(u8, tail, ']') orelse tail.len;
+            var words = std.mem.tokenizeAny(u8, tail[0..bracket], " ");
             if (words.next()) |number| {
                 if (std.fmt.parseFloat(f64, number)) |f| node.volume = @intFromFloat(@round(@max(0, f) * 100)) else |_| {}
             }
-            node.muted = std.mem.indexOf(u8, tail[0..close], "MUTED") != null;
+            node.muted = std.mem.indexOf(u8, tail[0..bracket], "MUTED") != null;
             rest = std.mem.trim(u8, rest[0..v], " ");
         }
         const n = @min(rest.len, node.name.len);
@@ -105,6 +116,56 @@ pub fn parseStatus(text: []const u8) Model {
     return model;
 }
 
+pub const max_cameras = 8;
+
+pub const Camera = struct {
+    /// The number in /dev/videoN.
+    number: u32 = 0,
+    name: [64]u8 = undefined,
+    name_len: u8 = 0,
+
+    pub fn nameSlice(self: *const Camera) []const u8 {
+        return self.name[0..self.name_len];
+    }
+};
+
+/// Lines "videoN|name", one per capture device (not the metadata nodes), as the shell snippet in
+/// `Overlay.readCameras` prints them.
+pub fn parseCameras(text: []const u8, out: *[max_cameras]Camera) usize {
+    var n: usize = 0;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (n >= max_cameras) break;
+        const bar = std.mem.indexOfScalar(u8, line, '|') orelse continue;
+        if (!std.mem.startsWith(u8, line, "video")) continue;
+        const number = std.fmt.parseInt(u32, line[5..bar], 10) catch continue;
+        const name = std.mem.trim(u8, line[bar + 1 ..], " \t\r");
+        var cam: Camera = .{ .number = number };
+        const len = @min(name.len, cam.name.len);
+        @memcpy(cam.name[0..len], name[0..len]);
+        cam.name_len = @intCast(len);
+        out[n] = cam;
+        n += 1;
+    }
+    return n;
+}
+
+/// 0 to 100 from the loudest sample of 16-bit little-endian audio, on a scale of decibels so that quiet speech
+/// still moves the bar: 0 at -60 dB, 100 at full scale.
+pub fn levelOf(bytes: []const u8) u32 {
+    var peak: u32 = 0;
+    var i: usize = 0;
+    while (i + 1 < bytes.len) : (i += 2) {
+        const v: i32 = @as(i16, @bitCast(@as(u16, bytes[i]) | (@as(u16, bytes[i + 1]) << 8)));
+        const a: u32 = @intCast(if (v < 0) -v else v);
+        if (a > peak) peak = a;
+    }
+    if (peak == 0) return 0;
+    const db = 20.0 * std.math.log10(@as(f32, @floatFromInt(peak)) / 32768.0);
+    const pct = (db + 60.0) / 60.0 * 100.0;
+    return @intFromFloat(@round(@min(100.0, @max(0.0, pct))));
+}
+
 pub const Focus = enum { output, input };
 
 /// What a key asks for besides redrawing; `Overlay.perform` carries it out.
@@ -114,12 +175,21 @@ pub const Action = union(enum) {
     volume: struct { id: u32, up: bool },
     mute: u32,
     make_default: u32,
+    /// L: start or stop showing the level of the chosen input.
+    listen,
 };
 
 pub const Overlay = struct {
     open: bool = false,
     model: Model = .{},
     focus: Focus = .output,
+    cameras: [max_cameras]Camera = undefined,
+    camera_count: usize = 0,
+    /// The level meter: the recorder's pid and the pipe it writes to, or -1; and the bar, 0 to 100.
+    meter_pid: c_int = -1,
+    meter_fd: c_int = -1,
+    meter_id: u32 = 0,
+    level: u32 = 0,
 
     fn list(self: *Overlay) *List {
         return if (self.focus == .output) &self.model.outputs else &self.model.inputs;
@@ -132,7 +202,9 @@ pub const Overlay = struct {
             1 => return .close,
             15 => {
                 self.focus = if (self.focus == .output) .input else .output;
+                self.stopMeter();
             },
+            38 => if (self.focus == .input) return .listen,
             103 => if (l.selected > 0) {
                 l.selected -= 1;
             },
@@ -149,13 +221,14 @@ pub const Overlay = struct {
 
     /// Reads the sound devices again, keeping the selected rows where they still are.
     pub fn refresh(self: *Overlay) void {
+        self.readCameras();
         var buf: [32768]u8 = undefined;
-        const pipe = popen("wpctl status 2>/dev/null", "r") orelse {
+        const status = popen("wpctl status 2>/dev/null", "r") orelse {
             self.model.ok = false;
             return;
         };
-        const n = fread(&buf, 1, buf.len, pipe);
-        _ = pclose(pipe);
+        const n = fread(&buf, 1, buf.len, status);
+        _ = pclose(status);
         if (n == 0) {
             self.model.ok = false;
             return;
@@ -167,10 +240,103 @@ pub const Overlay = struct {
         self.model.inputs.selected = @min(old_in, self.model.inputs.len -| 1);
     }
 
+    /// The cameras: every /dev/video that can capture (index 0), by the name the kernel gives it.
+    pub fn readCameras(self: *Overlay) void {
+        var buf: [2048]u8 = undefined;
+        const script = "for d in /sys/class/video4linux/video*; do [ \"$(cat $d/index 2>/dev/null)\" = 0 ] && echo \"${d##*/}|$(cat $d/name 2>/dev/null)\"; done 2>/dev/null";
+        const pipe_file = popen(script, "r") orelse {
+            self.camera_count = 0;
+            return;
+        };
+        const n = fread(&buf, 1, buf.len, pipe_file);
+        _ = pclose(pipe_file);
+        self.camera_count = parseCameras(buf[0..n], &self.cameras);
+    }
+
+    /// Starts recording the chosen input at 8 kHz, mono, only to read its loudness: nothing is kept.
+    pub fn startMeter(self: *Overlay, id: u32) void {
+        self.stopMeter();
+        var fds: [2]c_int = undefined;
+        if (pipe(&fds) != 0) return;
+        const pid = fork();
+        if (pid < 0) {
+            _ = close(fds[0]);
+            _ = close(fds[1]);
+            return;
+        }
+        if (pid == 0) {
+            _ = dup2(fds[1], 1);
+            _ = close(fds[0]);
+            _ = close(fds[1]);
+            const null_fd = open("/dev/null", 2);
+            if (null_fd >= 0) _ = dup2(null_fd, 2);
+            var target: [16:0]u8 = undefined;
+            const t = std.fmt.bufPrintSentinel(&target, "{d}", .{id}, 0) catch _exit(127);
+            const argv = [_:null]?[*:0]const u8{ "pw-cat", "-r", "-a", "--target", t.ptr, "--rate", "8000", "--channels", "1", "--format", "s16", "--latency", "100ms", "-" };
+            _ = execvp("pw-cat", &argv);
+            _exit(127);
+        }
+        _ = close(fds[1]);
+        _ = fcntl(fds[0], 4, @as(c_int, 0o4000)); // F_SETFL, O_NONBLOCK
+        self.meter_pid = pid;
+        self.meter_fd = fds[0];
+        self.meter_id = id;
+        self.level = 0;
+    }
+
+    pub fn stopMeter(self: *Overlay) void {
+        if (self.meter_pid > 0) {
+            _ = kill(self.meter_pid, 15);
+            _ = waitpid(self.meter_pid, null, 0);
+        }
+        if (self.meter_fd >= 0) _ = close(self.meter_fd);
+        self.meter_pid = -1;
+        self.meter_fd = -1;
+        self.level = 0;
+    }
+
+    /// Reads what the recorder has written and moves the bar (it falls back a little at a time). True when the
+    /// picture should be drawn again.
+    pub fn pumpMeter(self: *Overlay) bool {
+        if (self.meter_fd < 0) return false;
+        var buf: [4096]u8 = undefined;
+        var got: usize = 0;
+        while (got < buf.len) {
+            const n = read(self.meter_fd, buf[got..].ptr, buf.len - got);
+            if (n <= 0) break;
+            got += @intCast(n);
+        }
+        if (got == 0) return false;
+        const now = levelOf(buf[0..got]);
+        self.level = @max(now, self.level * 3 / 4);
+        return true;
+    }
+
+    /// After the choice moved: a running meter follows the newly chosen input.
+    pub fn syncMeter(self: *Overlay) void {
+        if (self.meter_pid < 0) return;
+        const cur = self.model.inputs.current() orelse return self.stopMeter();
+        if (self.focus != .input) return self.stopMeter();
+        if (cur.id != self.meter_id) self.startMeter(cur.id);
+    }
+
+    pub fn hide(self: *Overlay) void {
+        self.open = false;
+        self.stopMeter();
+    }
+
     pub fn perform(self: *Overlay, action: Action) void {
         var cmd: [96]u8 = undefined;
         const text = switch (action) {
             .none, .close => return,
+            .listen => {
+                if (self.meter_pid >= 0) {
+                    self.stopMeter();
+                } else if (self.model.inputs.current()) |n| {
+                    self.startMeter(n.id);
+                }
+                return;
+            },
             .volume => |v| std.fmt.bufPrintSentinel(&cmd, "wpctl set-volume {d} 5%{s} -l 1.5 >/dev/null 2>&1", .{ v.id, if (v.up) "+" else "-" }, 0),
             .mute => |id| std.fmt.bufPrintSentinel(&cmd, "wpctl set-mute {d} toggle >/dev/null 2>&1", .{id}, 0),
             .make_default => |id| std.fmt.bufPrintSentinel(&cmd, "wpctl set-default {d} >/dev/null 2>&1", .{id}, 0),
@@ -236,9 +402,10 @@ const Canvas = struct {
     }
 };
 
-fn rowCount(model: *const Model) usize {
-    // Title, blank, "Output", its rows, blank, "Input", its rows, blank, the hint.
-    return 7 + @max(1, model.outputs.len) + @max(1, model.inputs.len);
+fn rowCount(ov: *const Overlay) usize {
+    // Title, blank, "Output", its rows, blank, "Input", its rows, the meter line, blank, "Camera", its rows,
+    // blank, the keys, the reminder.
+    return 11 + @max(1, ov.model.outputs.len) + @max(1, ov.model.inputs.len) + @max(1, ov.camera_count);
 }
 
 /// Draws the overlay onto an RGBA picture of `w` x `h`.
@@ -246,7 +413,7 @@ pub fn draw(ov: *const Overlay, px: [*]u8, w: usize, h: usize) void {
     const scale: usize = if (h >= 1000) 2 else 1;
     const cell_w = font.width * scale;
     const cell_h = font.height * scale;
-    const rows = rowCount(&ov.model);
+    const rows = rowCount(ov);
     const pad = 12 * scale;
     const pw = cols * cell_w + 2 * pad;
     const ph = rows * cell_h + 2 * pad;
@@ -266,12 +433,50 @@ pub fn draw(ov: *const Overlay, px: [*]u8, w: usize, h: usize) void {
     var row: usize = 2;
     if (!ov.model.ok) {
         cv.text(ox, oy, scale, 0, row, "No sound server answered (is wpctl installed and PipeWire running?)", dim_color, cols);
-        row += 1;
+        row += 2;
     } else {
         row = drawList(cv, ox, oy, scale, row, "Output", &ov.model.outputs, ov.focus == .output);
         row = drawList(cv, ox, oy, scale, row + 1, "Input", &ov.model.inputs, ov.focus == .input);
+        row = drawMeter(cv, ox, oy, scale, row, ov);
     }
-    cv.text(ox, oy, scale, 0, rows - 1, "Up/Down choose  Left/Right volume  M mute  Enter default  Tab output/input  Esc close", dim_color, cols);
+    row += 1;
+    cv.text(ox, oy, scale, 0, row, "Camera", dim_color, cols);
+    row += 1;
+    if (ov.camera_count == 0) {
+        cv.text(ox, oy, scale, 2, row, "(none)", dim_color, cols);
+        row += 1;
+    } else {
+        for (ov.cameras[0..ov.camera_count]) |*cam| {
+            var line: [80]u8 = undefined;
+            var name_buf: [64]u8 = undefined;
+            const name = cam.nameSlice();
+            var j: usize = 0;
+            while (j < name.len and j < name_buf.len) : (j += 1) name_buf[j] = if (name[j] >= 32 and name[j] < 127) name[j] else '?';
+            const text = std.fmt.bufPrint(&line, "/dev/video{d}  {s}", .{ cam.number, name_buf[0..j] }) catch "";
+            cv.text(ox, oy, scale, 2, row, text, text_color, cols - 2);
+            row += 1;
+        }
+    }
+    cv.text(ox, oy, scale, 0, rows - 2, "Up/Down pick  Left/Right volume  M mute  Return default  Tab switch  L level  Esc close", dim_color, cols);
+    cv.text(ox, oy, scale, 0, rows - 1, "Ctrl+Q leaves the program   Shift+F8 closes this panel   Pick a camera in the program", dim_color, cols);
+}
+
+/// The line under the inputs: the level of the chosen input while listening, otherwise how to start.
+fn drawMeter(cv: Canvas, ox: usize, oy: usize, scale: usize, row: usize, ov: *const Overlay) usize {
+    const cell_h = font.height * scale;
+    const cell_w = font.width * scale;
+    if (ov.meter_pid >= 0) {
+        cv.text(ox, oy, scale, 2, row, "Level", text_color, 8);
+        const bar_x = ox + 9 * cell_w;
+        const bar_w = 40 * cell_w;
+        const bar_y = oy + row * cell_h + cell_h / 4;
+        cv.rect(bar_x, bar_y, bar_w, cell_h / 2, bar_back, 255);
+        cv.rect(bar_x, bar_y, bar_w * @min(ov.level, 100) / 100, cell_h / 2, bar_fill, 255);
+        cv.text(ox, oy, scale, 51, row, "LISTENING, nothing is saved", dim_color, 36);
+    } else if (ov.focus == .input and ov.model.inputs.len > 0) {
+        cv.text(ox, oy, scale, 2, row, "L shows the level of the chosen input (it listens while it is on)", dim_color, cols - 2);
+    }
+    return row + 1;
 }
 
 fn drawList(cv: Canvas, ox: usize, oy: usize, scale: usize, start: usize, title: []const u8, l: *const List, focused: bool) usize {
@@ -384,4 +589,43 @@ test "drawing puts pixels inside the panel and nothing outside it" {
     var lit = false;
     for (buf[(h / 2 * w + w / 2) * 4 ..][0..4]) |b| lit = lit or b != 0;
     try std.testing.expect(lit); // the middle is inside the panel
+}
+
+test "cameras come from the sysfs lines, and only the capture ones are listed" {
+    var cams: [max_cameras]Camera = undefined;
+    const n = parseCameras("video0|dkconsole-1\nvideo2|HD Pro Webcam C920\nnot a line\nvideoX|bad\n", &cams);
+    try std.testing.expectEqual(@as(usize, 2), n);
+    try std.testing.expectEqual(@as(u32, 2), cams[1].number);
+    try std.testing.expectEqualStrings("HD Pro Webcam C920", cams[1].nameSlice());
+}
+
+test "the level is silent at zero, full at full scale, and moves for quiet sound" {
+    try std.testing.expectEqual(@as(u32, 0), levelOf(&[_]u8{ 0, 0, 0, 0 }));
+    try std.testing.expectEqual(@as(u32, 100), levelOf(&[_]u8{ 0xff, 0x7f }));
+    const quiet = levelOf(&[_]u8{ 0x00, 0x04 }); // 1024, about -30 dB
+    try std.testing.expect(quiet > 40 and quiet < 60);
+    try std.testing.expectEqual(@as(u32, 100), levelOf(&[_]u8{ 0x00, 0x80 })); // -32768
+}
+
+test "L asks for the level only while an input is chosen" {
+    var ov: Overlay = .{ .open = true };
+    ov.model = parseStatus("Audio\n ├─ Sinks:\n │  *   85. A [vol: 1.00]\n ├─ Sources:\n │      90. Mic [vol: 0.75]\n");
+    try std.testing.expectEqual(Action.none, ov.key(38)); // the outputs have the choice
+    _ = ov.key(15);
+    try std.testing.expectEqual(Action.listen, ov.key(38));
+}
+
+test "drawing with cameras and the meter on stays inside the panel" {
+    var ov: Overlay = .{ .open = true, .focus = .input, .meter_pid = 1, .level = 60 };
+    ov.model = parseStatus("Audio\n ├─ Sinks:\n │  *   85. A [vol: 1.00]\n ├─ Sources:\n │  *   90. Mic [vol: 0.75]\n");
+    ov.camera_count = parseCameras("video0|HD Pro Webcam C920\nvideo2|dkconsole-1\n", &ov.cameras);
+    const w = 1360;
+    const h = 742;
+    const buf = try std.testing.allocator.alloc(u8, w * h * 4);
+    defer std.testing.allocator.free(buf);
+    @memset(buf, 0);
+    draw(&ov, buf.ptr, w, h);
+    try std.testing.expectEqual(@as(u8, 0), buf[0]);
+    try std.testing.expectEqual(@as(u8, 0), buf[(h * w - 1) * 4]);
+    ov.meter_pid = -1; // not a real process: nothing to stop
 }

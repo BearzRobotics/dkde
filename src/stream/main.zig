@@ -375,8 +375,10 @@ const Stream = struct {
                 // Shift+F8 opens and closes the sound overlay; while it is open it has every key.
                 if (k.code == 66 and k.mods.shift and !k.mods.ctrl and !k.mods.alt) {
                     if (k.state == .press) {
-                        self.overlay.open = !self.overlay.open;
-                        if (self.overlay.open) self.overlay.refresh();
+                        if (self.overlay.open) self.overlay.hide() else {
+                            self.overlay.open = true;
+                            self.overlay.refresh();
+                        }
                         self.show();
                     }
                     return;
@@ -384,7 +386,8 @@ const Stream = struct {
                 if (self.overlay.open) {
                     if (k.state != .release) {
                         const action = self.overlay.key(k.code);
-                        if (action == .close) self.overlay.open = false else self.overlay.perform(action);
+                        if (action == .close) self.overlay.hide() else self.overlay.perform(action);
+                        self.overlay.syncMeter();
                         self.show();
                     }
                     return;
@@ -515,11 +518,13 @@ const Stream = struct {
             }
             // Events the library already read are handled before sleeping.
             while (!self.display.prepareRead()) _ = self.display.dispatchPending();
-            var fds = [2]Pollfd{
+            var fds = [3]Pollfd{
                 .{ .fd = self.display.getFd(), .events = POLLIN, .revents = 0 },
                 .{ .fd = self.tty, .events = POLLIN, .revents = 0 },
+                // The level meter's pipe while it is on (a negative one is ignored).
+                .{ .fd = self.overlay.meter_fd, .events = POLLIN, .revents = 0 },
             };
-            const rc = poll(&fds, 2, timeout);
+            const rc = poll(&fds, 3, timeout);
             if (rc > 0 and fds[0].revents & POLLIN != 0) {
                 if (self.display.readEvents() != .SUCCESS) self.quit = true;
             } else {
@@ -528,6 +533,14 @@ const Stream = struct {
             if (self.display.dispatchPending() == .SUCCESS) {} else self.quit = true;
             if (rc > 0 and fds[0].revents & ~@as(c_short, POLLIN) != 0) self.quit = true; // the compositor hung up
             if (rc > 0 and fds[1].revents & POLLIN != 0) self.readTty();
+            if (rc > 0 and fds[2].revents != 0) {
+                if (fds[2].revents & POLLIN != 0 and self.overlay.pumpMeter()) self.show();
+                // The recorder ended (no such input, or the sound server went away): the bar just stops.
+                if (fds[2].revents & ~@as(c_short, POLLIN) != 0) {
+                    self.overlay.stopMeter();
+                    if (self.overlay.open) self.show();
+                }
+            }
             if (self.pending_escape_since != 0 and nowMs() - self.pending_escape_since >= 30) {
                 self.parser.flushEscape(self, sink);
                 self.pending_escape_since = 0;
@@ -607,6 +620,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
     self.emit(Stream.enter);
     self.run();
+    self.overlay.stopMeter();
     self.emit(Stream.leave);
     if (have_termios) _ = tcsetattr(tty, 2, &saved);
 }
