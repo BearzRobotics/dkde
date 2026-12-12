@@ -6,26 +6,199 @@ set -u
 usage() {
     cat <<'USAGE'
 Usage: dkde-run [--] PROGRAM [ARGUMENT...]
+       dkde-run -p PROFILE [ARGUMENT...]
+       dkde-run --list-profiles
 
 Runs one graphical program full screen on this console, without a desktop, and
 returns when it exits, with its exit status. Wayland and X11 programs both work.
 Alt+Tab changes window and Alt+F4 closes one; Ctrl+Alt+F1..F12 change console.
 
-  -h, --help     show this help and exit
-  -V, --version  show the version and exit
+A profile is a file PROFILE.toml that says how to start a program: its command,
+arguments, environment and folder. See dkde-run(1). Arguments after the
+profile's name are added after the profile's own.
+
+  -p, --profile PROFILE  start the program PROFILE describes
+      --list-profiles    list the profiles there are
+  -h, --help             show this help and exit
+  -V, --version          show the version and exit
 USAGE
 }
 
+# ---- launch profiles ----------------------------------------------------------------------
+# A profile is a small TOML file: command = "obs", args = ["--minimize-to-tray"],
+# cwd = "~/Videos", description = "...", and an [env] table of NAME = "value".
+# Strings are "double quoted" (with \" and \\) or 'single quoted' (as they are);
+# args may span lines. Folders searched, first match wins:
+profile_dirs() {
+    printf '%s\n' "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/dkde/run" /etc/dkde/run
+    [ -n "${DKDE_DATA_DIR:-}" ] && printf '%s\n' "$DKDE_DATA_DIR/run"
+    printf '%s\n' /usr/local/share/dkde/run /usr/share/dkde/run
+}
+
+profile_find() {
+    case "$1" in
+        ''|.*|*[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+    profile_dirs | while IFS= read -r dir; do
+        if [ -f "$dir/$1.toml" ]; then printf '%s\n' "$dir/$1.toml"; break; fi
+    done
+}
+
+# Prints one record per line: S description, C command, A argument, D folder,
+# E NAME value; or X message when the file is wrong.
+profile_parse() {
+    awk '
+    function skipws() {
+        while (substr(s, p, 1) == " " || substr(s, p, 1) == "\t") p++
+        if (substr(s, p, 1) == "#") p = length(s) + 1
+    }
+    function readstr(   q, c, out) {
+        q = substr(s, p, 1); p++; out = ""
+        while (p <= length(s)) {
+            c = substr(s, p, 1)
+            if (c == q) { p++; str = out; return 1 }
+            if (q == "\"" && c == "\\") {
+                p++; c = substr(s, p, 1)
+                if (c != "\"" && c != "\\") return 0
+            }
+            out = out c; p++
+        }
+        return 0
+    }
+    function bad(msg) { printf "X\tline %d: %s\n", NR, msg; failed = 1 }
+    function value(   c) {
+        skipws(); c = substr(s, p, 1)
+        if (c == "\"" || c == "'"'"'") {
+            if (!readstr()) { bad("a string is not closed, or has an escape other than \\\" and \\\\"); return 0 }
+            kind = "s"; skipws()
+            if (p <= length(s)) { bad("unexpected text after the string"); return 0 }
+            return 1
+        }
+        if (c == "[") {
+            kind = "a"; n = 0; p++
+            while (1) {
+                skipws()
+                if (p > length(s)) {
+                    if ((getline s) <= 0) { bad("an array is not closed"); return 0 }
+                    p = 1; continue
+                }
+                c = substr(s, p, 1)
+                if (c == "]") { p++; break }
+                if (c != "\"" && c != "'"'"'") { bad("arrays hold strings only"); return 0 }
+                if (!readstr()) { bad("a string is not closed, or has an unsupported escape"); return 0 }
+                items[++n] = str; skipws()
+                if (substr(s, p, 1) == ",") p++
+                else if (substr(s, p, 1) != "]" && p <= length(s)) { bad("expected , or ] in the array"); return 0 }
+            }
+            skipws()
+            if (p <= length(s)) { bad("unexpected text after the array"); return 0 }
+            return 1
+        }
+        bad("a value must be a \"string\" or an array of strings"); return 0
+    }
+    BEGIN { sect = "" }
+    {
+        s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s)
+        if (s == "" || substr(s, 1, 1) == "#") next
+        if (substr(s, 1, 1) == "[") {
+            if (s == "[env]") { sect = "env"; next }
+            bad("only an [env] table is known"); next
+        }
+        i = index(s, "=")
+        if (i == 0) { bad("expected key = value"); next }
+        key = substr(s, 1, i - 1); gsub(/[ \t]+$/, "", key)
+        s = substr(s, i + 1); p = 1
+        if (!value()) next
+        if (sect == "env") {
+            if (key !~ /^[A-Za-z_][A-Za-z0-9_]*$/) { bad("not a variable name: " key); next }
+            if (kind != "s") { bad(key " must be a string"); next }
+            printf "E %s %s\n", key, str
+        } else if (key == "command" || key == "description" || key == "cwd") {
+            if (kind != "s") { bad(key " must be a string"); next }
+            printf "%s %s\n", (key == "command" ? "C" : (key == "cwd" ? "D" : "S")), str
+        } else if (key == "args") {
+            if (kind != "a") { bad("args must be an array of strings"); next }
+            for (j = 1; j <= n; j++) printf "A %s\n", items[j]
+        } else bad("unknown key: " key)
+    }
+    END { exit failed }
+    ' "$1" 2>&1
+}
+
+list_profiles() {
+    profile_dirs | while IFS= read -r dir; do
+        for file in "$dir"/*.toml; do
+            [ -f "$file" ] || continue
+            name=$(basename "$file" .toml)
+            case "$name" in .*|*[!A-Za-z0-9._-]*) continue ;; esac
+            desc=$(profile_parse "$file" | sed -n 's/^S //p' | head -n 1)
+            printf '%s\t%s\n' "$name" "$desc"
+        done
+    done | awk -F'\t' '!seen[$1]++ { if ($2 != "") printf "%-20s %s\n", $1, $2; else print $1 }'
+}
+
+profile=
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     -V|--version) echo "dkde-run @VERSION@"; exit 0 ;;
+    --list-profiles) list_profiles; exit 0 ;;
+    -p|--profile)
+        [ $# -ge 2 ] || { echo "dkde-run: $1 needs a profile name" >&2; exit 2; }
+        profile=$2; shift 2 ;;
+    --profile=*) profile=${1#--profile=}; shift ;;
     --) shift ;;
     -*) echo "dkde-run: unknown option '$1'" >&2; echo "Try 'dkde-run --help'." >&2; exit 2 ;;
 esac
-[ $# -gt 0 ] || { usage >&2; exit 2; }
+profile_cwd=
+if [ -n "$profile" ]; then
+    # Rearranges the arguments to: the command, the profile's arguments, then
+    # what was typed after the profile's name. Sets the environment.
+    file=$(profile_find "$profile")
+    if [ -z "$file" ]; then
+        echo "dkde-run: no profile called '$profile'; looked for $profile.toml in:" >&2
+        profile_dirs | sed 's/^/dkde-run:   /' >&2
+        exit 2
+    fi
+    records=$(profile_parse "$file") || {
+        printf '%s\n' "$records" | sed -n "s|^X	|dkde-run: $file: |p" >&2
+        exit 2
+    }
+    typed=$#
+    command_word=
+    while IFS= read -r line; do
+        tag=${line%"${line#?}"}
+        text=${line#??}
+        case "$tag" in
+            C) command_word=$text ;;
+            D) case "$text" in
+                   "~/"*) profile_cwd="${HOME:-}/${text#\~/}" ;;
+                   "~") profile_cwd="${HOME:-/}" ;;
+                   *) profile_cwd=$text ;;
+               esac ;;
+            A) set -- "$@" "$text" ;;
+            E) export "${text%% *}=${text#* }" ;;
+        esac
+    done <<PROFILE
+$records
+PROFILE
+    if [ -z "$command_word" ]; then
+        echo "dkde-run: $file: no command = \"...\" line" >&2
+        exit 2
+    fi
+    # The list is now: typed words, then the profile's. Move the typed ones to the end.
+    i=0
+    while [ $i -lt $typed ]; do
+        first=$1; shift
+        set -- "$@" "$first"
+        i=$((i + 1))
+    done
+    set -- "$command_word" "$@"
+else
+    [ $# -gt 0 ] || { usage >&2; exit 2; }
+fi
 command -v "$1" >/dev/null 2>&1 || { echo "dkde-run: $1: not found" >&2; exit 127; }
 
-compositor=$(command -v dkde-compositor) || compositor="$(dirname "$0")/dkde-compositor"
+compositor=$(command -v dkde-compositor) || compositor="$(cd "$(dirname "$0")" && pwd)/dkde-compositor"
 [ -x "$compositor" ] || { echo "dkde-run: dkde-compositor is not installed" >&2; exit 127; }
 
 # On a console the display and input devices come from logind or elogind (when
@@ -110,6 +283,9 @@ line="$line; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
 
 # A message bus of its own: a program already open on a desktop of this user's
 # would otherwise be handed the request, and this one would end at once.
+if [ -n "$profile_cwd" ]; then
+    cd "$profile_cwd" || { echo "dkde-run: cannot enter $profile_cwd" >&2; exit 1; }
+fi
 if command -v dbus-run-session >/dev/null 2>&1; then
     dbus-run-session -- "$compositor" --app "$line"
 else
