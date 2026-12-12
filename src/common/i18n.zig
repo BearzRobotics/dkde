@@ -351,3 +351,7 @@ test "which catalogs are tried" {
     // A name that could leave the folder is dropped.
     try std.testing.expectEqual(@as(usize, 0), languages(&buf, "../../etc", "", "", "de").len);
 }
+
+test {
+    _ = plural;
+}

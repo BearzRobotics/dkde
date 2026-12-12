@@ -4,6 +4,19 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc11 (2026-12-12)
+
+- **dkde-run --inline, found by testing on a real console.**
+  - **Ctrl+Q leaves** (it was Ctrl+Alt+Q, which a console could mistake for a reboot request).
+  - **No more repeating key.** Under `--inline` the compositor no longer runs a key repeat of its own (the terminal repeats), and `dkde-stream` releases a key the terminal never released (a terminal that drops the release of a digit left it down).
+  - **Browsers keep their tab strip and address bar:** `--app` windows are maximized, not fullscreen (a program that asks for fullscreen, like a video, still gets it).
+  - **Shift+F8 sound panel** drawn over the picture: volume, mute and default for outputs and inputs, a live level bar for an input (L, listens only while shown), the cameras, and a reminder of the keys.
+  - **Your `[keys]` apply under `--app`** too, and the Settings page (Sound) opens as an ordinary window.
+  - **`dkde-run` says which device a user cannot open** (webcam, sound, GPU) and which group fixes it; `docs/dkde-run-ubuntu.md` has the steps for Ubuntu. It starts no sound server when no sound card can be opened (WirePlumber would spin on them).
+- **dkde-stream costs far less.** A still screen is no longer converted and sent 30 times a second (about 12 % of a core, now 1.5 %); a moving one takes half as long a frame. `docs/dkde-run-resources.md` has the numbers.
+- **Fixed: dkde-stream filled /dev/shm** when the terminal did not free the pictures (every picture is 4 MB at 1360x742; thousands piled up). It keeps the last 8 and deletes the rest, and all at exit.
+- **Fixed: a key held when the sound panel opened stayed down** in the program.
+- **Fixed: the level meter's recorder kept the terminal and the compositor's socket open.**
 - **PDF viewer opens comics and FictionBook files.** CBZ, CB7 and CBT comic archives (one picture per page, scaled to fill the window; the page box and the status line count pictures) and FB2 books (bare or zipped) open like EPUB and MOBI; they are also offered in "Open with". CBR (RAR) files are recognised but cannot be read: the reader for them is C code that parses untrusted files, and dkde builds ebook-zig without it.
 - **Ebooks: ebook-zig 0.1.0-rc.9.** Fixes a model-made audit's findings: MOBI books with an unclosed `<head>` lost all their text, `white-space: pre-wrap` lost line breaks, and small damaged files could make the reader allocate gigabytes.
 - **Panel: network notifications and a battery percentage.** A popup when the computer connects to a network or loses its connection (a disconnect is announced only if it lasts four seconds, so a Wi-Fi roam stays quiet), with a switch in Settings > Taskbar (`[panel] network-notifications`, on by default). A second switch (`[panel] battery-percent`, off by default) writes the charge beside the battery icon in the bar.

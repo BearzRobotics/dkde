@@ -248,6 +248,18 @@ warn_devices() {
 }
 warn_devices
 
+# Sound cards exist but none can be opened: WirePlumber then probes them again and again, about a fifth of a
+# core for as long as the program runs, and finds nothing. Better not to start it (the warning says why).
+sound_unusable() {
+    found=
+    for dev in /dev/snd/controlC*; do
+        [ -e "$dev" ] || continue
+        found=1
+        [ -r "$dev" ] && [ -w "$dev" ] && return 1
+    done
+    [ -n "$found" ]
+}
+
 # The runtime folder holds the display's socket, so it must be this user's alone.
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -280,7 +292,9 @@ export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-qt6ct}"
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
 
 # Sound, when nothing already provides it. Stopped again when the program ends.
-if command -v pipewire >/dev/null 2>&1 && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
+if sound_unusable; then
+    echo "dkde-run: no sound for this program (no sound card can be opened, see above)." >&2
+elif command -v pipewire >/dev/null 2>&1 && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
     pipewire >/dev/null 2>&1 &
     audio=$!
     n=0

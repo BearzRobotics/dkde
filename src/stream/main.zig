@@ -99,6 +99,7 @@ const Stream = struct {
     display: *wl.Display,
     shm: ?*wl.Shm = null,
     screencopy: ?*zwlr.ScreencopyManagerV1 = null,
+    screencopy_version: u32 = 1,
     pointers: ?*zwlr.VirtualPointerManagerV1 = null,
     keyboards: ?*zwp.VirtualKeyboardManagerV1 = null,
     seat: ?*wl.Seat = null,
@@ -121,7 +122,14 @@ const Stream = struct {
     wait_request: bool = false,
 
     shm_counter: u32 = 0,
+    /// Names of the last segments sent. A terminal that frees a segment as it reads it leaves nothing to do, but
+    /// one that ignores the picture (another console is shown, the screen is blanked) would let them pile up in
+    /// memory, so the oldest are deleted as new ones go out and all at the end. Deleting twice is harmless.
+    sent: [8][64:0]u8 = @splat(@splat(0)),
+    sent_next: usize = 0,
     frames: u64 = 0,
+    /// When a picture was last sent. A still screen sends none, so a slow refresh covers a terminal that dropped it.
+    last_shown_at: u64 = 0,
     started_at: u64 = 0,
     convert_us: u64 = 0,
     send_us: u64 = 0,
@@ -144,6 +152,7 @@ const Stream = struct {
                     self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
                 } else if (std.mem.eql(u8, name, std.mem.span(zwlr.ScreencopyManagerV1.interface.name))) {
                     self.screencopy = registry.bind(g.name, zwlr.ScreencopyManagerV1, @min(g.version, 3)) catch null;
+                    self.screencopy_version = @min(g.version, 3);
                 } else if (std.mem.eql(u8, name, std.mem.span(zwlr.VirtualPointerManagerV1.interface.name))) {
                     self.pointers = registry.bind(g.name, zwlr.VirtualPointerManagerV1, @min(g.version, 2)) catch null;
                 } else if (std.mem.eql(u8, name, std.mem.span(zwp.VirtualKeyboardManagerV1.interface.name))) {
@@ -275,7 +284,9 @@ const Stream = struct {
             defer pool.destroy();
             self.buffer = pool.createBuffer(0, @intCast(self.buf_w), @intCast(self.buf_h), @intCast(self.buf_stride), self.buf_format) catch fail("no wl_buffer", .{});
         }
-        frame.copy(self.buffer.?);
+        // Version 2 and later can wait until the picture has changed: a still screen then costs nothing,
+        // not a converted and sent copy 30 times a second. An older compositor gets the plain copy.
+        if (self.screencopy_version >= 2) frame.copyWithDamage(self.buffer.?) else frame.copy(self.buffer.?);
     }
 
     fn ready(self: *Stream, frame: *zwlr.ScreencopyFrameV1) void {
@@ -286,8 +297,25 @@ const Stream = struct {
         self.wait_request = true;
     }
 
+    fn forget(self: *Stream, name: [*:0]const u8) void {
+        const slot = &self.sent[self.sent_next];
+        if (slot[0] != 0) _ = shm_unlink(@ptrCast(slot));
+        const n = @min(std.mem.len(name), slot.len - 1);
+        @memcpy(slot[0..n], name[0..n]);
+        slot[n] = 0;
+        self.sent_next = (self.sent_next + 1) % self.sent.len;
+    }
+
+    fn forgetAll(self: *Stream) void {
+        for (&self.sent) |*slot| {
+            if (slot[0] != 0) _ = shm_unlink(@ptrCast(slot));
+            slot[0] = 0;
+        }
+    }
+
     /// Copies the captured frame into a fresh segment as RGBA and tells the terminal to show it.
     fn show(self: *Stream) void {
+        self.last_shown_at = nowMs();
         const src = self.map orelse return;
         const w = self.buf_w;
         const h = self.buf_h;
@@ -314,18 +342,17 @@ const Stream = struct {
             const sy = if (self.y_invert) h - 1 - y else y;
             const row_in = src[sy * self.buf_stride ..][0 .. w * 4];
             const row_out = dst[y * w * 4 ..][0 .. w * 4];
+            const px_in: [*]align(1) const u32 = @ptrCast(row_in.ptr);
+            const px_out: [*]align(1) u32 = @ptrCast(row_out.ptr);
+            // Whole pixels at a time (the compiler turns the loop into vector code): B G R X in memory
+            // becomes R G B and a full alpha; the other order only needs the alpha.
             if (swap) {
-                var x: usize = 0;
-                while (x < w * 4) : (x += 4) {
-                    row_out[x] = row_in[x + 2];
-                    row_out[x + 1] = row_in[x + 1];
-                    row_out[x + 2] = row_in[x];
-                    row_out[x + 3] = 255;
+                for (0..w) |x| {
+                    const v = std.mem.littleToNative(u32, px_in[x]);
+                    px_out[x] = std.mem.nativeToLittle(u32, 0xff000000 | (v & 0x0000ff00) | ((v & 0xff) << 16) | ((v >> 16) & 0xff));
                 }
             } else {
-                @memcpy(row_out, row_in);
-                var x: usize = 3;
-                while (x < w * 4) : (x += 4) row_out[x] = 255;
+                for (0..w) |x| px_out[x] = px_in[x] | std.mem.nativeToLittle(u32, 0xff000000);
             }
         }
         if (self.overlay.open) sound.draw(&self.overlay, dst, w, h);
@@ -336,6 +363,7 @@ const Stream = struct {
         var msg: [320]u8 = undefined;
         const text = std.fmt.bufPrint(&msg, "\x1b[1;1H\x1b_Ga=T,f=32,t=s,s={d},v={d},i=7,p=1,C=1,c={d},r={d},q=2;{s}\x1b\\", .{ w, h, self.cols, self.rows, encoded }) catch return;
         self.emit(text);
+        self.forget(name);
         const t2 = nowMs();
         self.frames += 1;
         self.convert_us += (t1 - t0) * 1000;
@@ -378,6 +406,7 @@ const Stream = struct {
                         if (self.overlay.open) self.overlay.hide() else {
                             self.overlay.open = true;
                             self.overlay.refresh();
+                            self.releaseAll(t); // the panel takes the keys, so their releases would not reach the program
                         }
                         self.show();
                     }
@@ -425,7 +454,8 @@ const Stream = struct {
                 pointer.axisDiscrete(t, axis, .fromInt(@intCast(s.steps * 15)), s.steps);
                 pointer.frame();
             },
-            .focus => {},
+            // The terminal may have lost the picture while this console was away (the program is still), so draw it again.
+            .focus => |inside| if (inside) self.show(),
         }
     }
 
@@ -435,6 +465,15 @@ const Stream = struct {
             29, 42, 54, 56, 97, 100, 125, 126, 58 => true,
             else => false,
         };
+    }
+
+    fn releaseAll(self: *Stream, t: u32) void {
+        const kb = self.keyboard orelse return;
+        for (&self.down) |*d| {
+            if (d.code == 0) continue;
+            kb.key(t, d.code, 0);
+            d.code = 0;
+        }
     }
 
     fn noteKey(self: *Stream, code: u32, state: input.KeyState) void {
@@ -456,6 +495,7 @@ const Stream = struct {
     /// How long a key may go unmentioned before it counts as let go. A held key is repeated by the terminal
     /// every few tens of milliseconds after its own delay (up to 2 seconds if the user set one that long).
     const stale_ms: u64 = 2200;
+    const keepalive_ms: u64 = 5000;
 
     /// Sends the release a terminal never did. Returns the time of the earliest key still down, or 0.
     fn releaseStale(self: *Stream) u64 {
@@ -509,7 +549,9 @@ const Stream = struct {
                 _ = self.display.flush();
             }
             var timeout: c_int = -1;
-            if (self.wait_request and self.frame == null) timeout = @intCast(@max(1, self.next_request_at -| now));
+            if (now -| self.last_shown_at >= keepalive_ms) self.show();
+            timeout = @intCast(@max(1, self.last_shown_at + keepalive_ms -| nowMs()));
+            if (self.wait_request and self.frame == null) timeout = @min(timeout, @as(c_int, @intCast(@max(1, self.next_request_at -| now))));
             if (self.pending_escape_since != 0) timeout = if (timeout < 0) 30 else @min(timeout, 30);
             const oldest = self.releaseStale();
             if (oldest != 0) {
@@ -621,6 +663,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     self.emit(Stream.enter);
     self.run();
     self.overlay.stopMeter();
+    self.forgetAll();
     self.emit(Stream.leave);
     if (have_termios) _ = tcsetattr(tty, 2, &saved);
 }

@@ -269,7 +269,13 @@ pub const Overlay = struct {
             _ = close(fds[0]);
             _ = close(fds[1]);
             const null_fd = open("/dev/null", 2);
-            if (null_fd >= 0) _ = dup2(null_fd, 2);
+            if (null_fd >= 0) {
+                _ = dup2(null_fd, 0);
+                _ = dup2(null_fd, 2);
+            }
+            // Nothing else of this process (the terminal, the compositor's socket) may stay open in the recorder.
+            var fd: c_int = 3;
+            while (fd < 256) : (fd += 1) _ = close(fd);
             var target: [16:0]u8 = undefined;
             const t = std.fmt.bufPrintSentinel(&target, "{d}", .{id}, 0) catch _exit(127);
             const argv = [_:null]?[*:0]const u8{ "pw-cat", "-r", "-a", "--target", t.ptr, "--rate", "8000", "--channels", "1", "--format", "s16", "--latency", "100ms", "-" };
