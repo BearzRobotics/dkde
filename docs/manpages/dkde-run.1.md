@@ -67,7 +67,7 @@ service that is not a logind session) does not, so the user must be in the group
 
 Add them with **sudo usermod -aG video,audio,render** *USER* and sign in again. When a device file exists
 but cannot be opened, **dkde-run** says so before starting the program, and names the group that owns it.
-FenrirOS's installer already puts the first user in all of these.
+FenrirOS's installer already puts the first user in all of these. On Ubuntu the sound server also keeps the old groups until the desktop login ends, so log out of the desktop (or reboot) after adding them; see *docs/dkde-run-ubuntu.md*.
 
 # PROFILES
 
