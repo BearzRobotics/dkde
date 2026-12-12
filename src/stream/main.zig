@@ -11,7 +11,8 @@
 //!     dkde-stream [--fps N] [--stats]       stream until the compositor goes
 //!     dkde-stream --measure                 print the terminal's picture area, WIDTHxHEIGHT
 //!
-//! Ctrl+Alt+Shift+Q leaves, whatever the program is doing.
+//! Ctrl+Alt+Q (with or without Shift) leaves, whatever the program is doing.
+//! DKDE_STREAM_KEYLOG=FILE appends what the terminal sent, in hex, for finding out why a key does nothing.
 
 const std = @import("std");
 const cli = @import("cli");
@@ -128,6 +129,7 @@ const Stream = struct {
     quit: bool = false,
     parser: input.Parser = .{},
     pending_escape_since: u64 = 0,
+    keylog: c_int = -1,
 
     fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Stream) void {
         switch (event) {
@@ -360,7 +362,7 @@ const Stream = struct {
             .key => |k| {
                 const kb = self.keyboard orelse return;
                 // The way out when the program has taken the keyboard.
-                if (k.state == .press and k.code == 16 and k.mods.ctrl and k.mods.alt and k.mods.shift) {
+                if (k.state == .press and k.code == 16 and k.mods.ctrl and k.mods.alt) {
                     self.quit = true;
                     return;
                 }
@@ -407,6 +409,16 @@ const Stream = struct {
         if (n <= 0) {
             self.quit = true;
             return;
+        }
+        if (self.keylog >= 0) {
+            var line: [600]u8 = undefined;
+            var at: usize = 0;
+            for (bytes[0..@intCast(n)]) |b| {
+                const hex = std.fmt.bufPrint(line[at..], "{x:0>2} ", .{b}) catch break;
+                at += hex.len;
+            }
+            line[@min(at, line.len - 1)] = '\n';
+            _ = write(self.keylog, &line, @min(at + 1, line.len));
         }
         self.parser.feed(bytes[0..@intCast(n)], self, sink);
         if (self.parser.pending()) self.pending_escape_since = nowMs() else self.pending_escape_since = 0;
@@ -487,6 +499,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (tty < 0) fail("no terminal to draw on (DKDE_TTY and /dev/tty cannot be opened)", .{});
     var self: Stream = .{ .tty = tty, .display = undefined, .min_interval_ms = 1000 / fps, .stats = stats };
     self.measure();
+    if (getenv("DKDE_STREAM_KEYLOG")) |path| self.keylog = open(path, O_RDWR | O_CREAT | 0o2000, @as(c_uint, 0o600));
     if (measure_only) {
         if (self.area_w == 0 or self.area_h == 0) fail("the terminal does not report its size in pixels", .{});
         var out: [32]u8 = undefined;

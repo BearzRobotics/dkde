@@ -1079,9 +1079,11 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
         // editor must open on the screen it pictured).
         const asked: ?*c.wlr_output = if (t.xdg) |x| x.requested.fullscreen_output else null;
         place(t, screenAreaOf(asked orelse outputOf(t)));
-        c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[4]);
+        // In --app a fullscreen window stays in the window layer: the layer above it would hide the program's
+        // own dialogs (they would be mapped and focused, but out of sight behind it).
+        if (!app_mode) c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[4]);
     } else {
-        c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[2]);
+        if (!app_mode) c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[2]);
         if (t.maximized) place(t, workAreaOf(outputOf(t))) else leaveBig(t);
     }
     arrange();

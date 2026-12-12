@@ -308,7 +308,7 @@ if [ -n "$inline" ]; then
     mkdir -p "$(dirname "$DKDE_RUN_LOG")" 2>/dev/null || DKDE_RUN_LOG=/dev/null
     : > "$DKDE_RUN_LOG" 2>/dev/null || DKDE_RUN_LOG=/dev/null
     rm -f "$DKDE_RUN_LOG.err"
-    echo "dkde-run: drawing in this terminal at $size; Ctrl+Alt+Shift+Q leaves; log: $DKDE_RUN_LOG" >&2
+    echo "dkde-run: drawing in this terminal at $size; Ctrl+Alt+Q leaves; log: $DKDE_RUN_LOG" >&2
 fi
 if [ -n "$profile_cwd" ]; then
     cd "$profile_cwd" || { echo "dkde-run: cannot enter $profile_cwd" >&2; exit 1; }
