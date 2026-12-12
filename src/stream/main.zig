@@ -120,6 +120,7 @@ const Stream = struct {
 
     shm_counter: u32 = 0,
     frames: u64 = 0,
+    started_at: u64 = 0,
     convert_us: u64 = 0,
     send_us: u64 = 0,
     last_mods: input.Mods = .{},
@@ -332,7 +333,9 @@ const Stream = struct {
         self.convert_us += (t1 - t0) * 1000;
         self.send_us += (t2 - t1) * 1000;
         if (self.stats and self.frames % 60 == 0) {
-            log.info("{d} frames: convert {d} ms, send {d} ms per frame ({d}x{d})", .{ self.frames, self.convert_us / self.frames / 1000, self.send_us / self.frames / 1000, w, h });
+            if (self.started_at == 0) self.started_at = t0;
+            const secs = @max(1, (t2 - self.started_at) / 1000);
+            std.debug.print("dkde-stream: {d} frames, {d} a second, copy {d} ms and send {d} ms a frame, {d}x{d}\n", .{ self.frames, self.frames / secs, self.convert_us / self.frames / 1000, self.send_us / self.frames / 1000, w, h });
         }
     }
 
@@ -472,6 +475,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
             measure_only = true;
         }
     }
+    // dkde-run starts this for the program, so the options it cannot pass come as variables.
+    if (getenv("DKDE_STREAM_STATS") != null) stats = true;
+    if (getenv("DKDE_STREAM_FPS")) |v| fps = std.fmt.parseInt(u64, std.mem.span(v), 10) catch fps;
     if (fps == 0 or fps > 120) fail("--fps must be 1 to 120", .{});
 
     // dkde-run names the terminal it was started on: the compositor's own session has none.
