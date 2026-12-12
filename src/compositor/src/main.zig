@@ -4382,6 +4382,10 @@ fn heldBack(pointer: *c.wlr_pointer) bool {
 fn onNewVirtualKeyboard(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const vk: *c.wlr_virtual_keyboard_v1 = @ptrCast(@alignCast(data));
     addKeyboard(&vk.keyboard.base, false);
+    // Under dkde-run --inline the keys come from a terminal, which repeats a held key itself (dkde-stream passes
+    // those repeats on). A program repeating on its own timer as well runs away whenever the terminal is slow to
+    // send the release: "eeeeeee" in a search box. So its timer is switched off.
+    if (c.getenv("DKDE_TTY") != null) c.wlr_keyboard_set_repeat_info(&vk.keyboard, 0, 0);
     c.wlr_seat_set_capabilities(server.seat, c.WL_SEAT_CAPABILITY_POINTER | c.WL_SEAT_CAPABILITY_KEYBOARD);
 }
 
