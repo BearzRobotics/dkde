@@ -27,7 +27,7 @@ While the screen is locked, only real keyboards and pointers reach it. What **wt
 
 # OPTIONS
 **--app** *COMMAND*
-: Used by **dkde-run**(1): start only *COMMAND*, with its windows full screen and X11 programs supported.
+: Used by **dkde-run**(1): start only *COMMAND*, with its windows filling the screen (maximized) and X11 programs supported.
 
 **--kiosk** *COMMAND*
 : For a login screen: start only *COMMAND*, with no shortcuts (the settings add none either), no X11 programs and no moving windows with Alt. Console switching still works. *COMMAND* ends the compositor with **kill "$DKDE_SESSION_PID"**.

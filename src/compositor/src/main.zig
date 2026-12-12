@@ -193,7 +193,7 @@ var server: Server = undefined;
 /// switching still works. The command ends the compositor with `kill "$DKDE_SESSION_PID"`.
 var kiosk: ?[]const u8 = null;
 /// `--app COMMAND`, for dkde-run: a kiosk for one ordinary program. X11 programs work, its windows are
-/// full screen (dialogs are not), and Alt+Tab and Alt+F4 are the only shortcuts.
+/// maximized (full screen only when the program asks, as a video does; dialogs are not), and Alt+Tab and Alt+F4 are the only shortcuts.
 var app_mode = false;
 
 fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_func_t) void {
@@ -753,8 +753,12 @@ const Toplevel = struct {
         if (onActiveWorkspace(self)) startAnimation(self, .open);
         // A rule decides; otherwise what the window asked for before it was mapped, which could not be
         // done then (the login screen starts fullscreen this way).
-        if (rule.maximized orelse self.wantsMaximized()) setMaximized(self, true);
-        if (rule.fullscreen orelse (self.wantsFullscreen() or (app_mode and !self.floating))) setFullscreen(self, true);
+        // Under dkde-run --app a program fills the screen by being maximized, not fullscreen: browsers built on
+        // Chromium hide their tab strip and address bar when they are told "fullscreen". A program that asks for
+        // fullscreen itself (a video, a game) still gets it.
+        const fills = app_mode and !self.floating;
+        if (rule.maximized orelse (self.wantsMaximized() or fills)) setMaximized(self, true);
+        if (rule.fullscreen orelse self.wantsFullscreen()) setFullscreen(self, true);
         arrange();
     }
 

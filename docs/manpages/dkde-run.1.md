@@ -21,7 +21,7 @@ dkde-run - run one graphical program on a console, without a desktop
 # DESCRIPTION
 
 **dkde-run** starts **dkde-compositor** on the console it is run from, with only *PROGRAM* in it. Its
-windows are full screen; dialogs are ordinary windows. Wayland and X11 programs both work. When
+windows fill the screen (maximized, so a browser keeps its tab strip and address bar; a program that asks for fullscreen, such as a video, gets it); dialogs are ordinary windows. Wayland and X11 programs both work. When
 *PROGRAM* exits, the console returns.
 
 Alt+Tab changes window, Alt+F4 closes one, and Ctrl+Alt+F1 to F12 change console.
