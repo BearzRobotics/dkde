@@ -323,6 +323,22 @@ fn closeLayersOn(output: *c.wlr_output) void {
     }
 }
 
+/// "1280x720" as {1280, 720}; null for anything else or a size outside 64 to 8192.
+fn parseSize(text: []const u8) ?[2]i32 {
+    const x = std.mem.indexOfScalar(u8, text, 'x') orelse return null;
+    const w = std.fmt.parseInt(i32, text[0..x], 10) catch return null;
+    const h = std.fmt.parseInt(i32, text[x + 1 ..], 10) catch return null;
+    if (w < 64 or h < 64 or w > 8192 or h > 8192) return null;
+    return .{ w, h };
+}
+
+test "output size from the environment" {
+    try std.testing.expectEqual([2]i32{ 1280, 720 }, parseSize("1280x720").?);
+    try std.testing.expect(parseSize("1280") == null);
+    try std.testing.expect(parseSize("10x10") == null);
+    try std.testing.expect(parseSize("axb") == null);
+}
+
 fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const output: *c.wlr_output = @ptrCast(@alignCast(data));
     _ = c.wlr_output_init_render(output, server.allocator, server.renderer);
@@ -341,7 +357,13 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         c.wlr_output_state_set_scale(&state, s.scale);
         c.wlr_output_state_set_transform(&state, s.transform);
     }
-    if (mode != null) c.wlr_output_state_set_mode(&state, mode);
+    if (mode != null) {
+        c.wlr_output_state_set_mode(&state, mode);
+    } else if (std.c.getenv("DKDE_OUTPUT_SIZE")) |size_text| {
+        // An output with no modes of its own (the headless backend's) is as large as dkde-run --inline
+        // measured the terminal: WIDTHxHEIGHT.
+        if (parseSize(std.mem.span(size_text))) |size| c.wlr_output_state_set_custom_mode(&state, size[0], size[1], 30000);
+    }
     var shown = c.wlr_output_commit_state(output, &state);
     if (!shown and mode != preferred) {
         c._wlr_log(c.WLR_ERROR, "output %s: the saved mode was refused; trying its preferred one", output.name);

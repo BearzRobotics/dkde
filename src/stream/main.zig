@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! dkde-stream: shows a Wayland output inside a terminal that draws kitty
+//! graphics, and turns the terminal's keys and mouse into input for it. It is
+//! the second half of `dkde-run --inline`: dkde-compositor runs headless with
+//! the program in it, and this program, a client of that compositor, copies
+//! each new frame (wlr-screencopy) into a shared-memory segment, tells the
+//! terminal to show it (`ESC _ G ... t=s`, which dkconsole 0.7.0-rc5 and kitty
+//! accept), and sends what is typed back through the virtual keyboard and
+//! pointer. It needs a US keyboard layout in the compositor for now.
+//!
+//!     dkde-stream [--fps N] [--stats]       stream until the compositor goes
+//!     dkde-stream --measure                 print the terminal's picture area, WIDTHxHEIGHT
+//!
+//! Ctrl+Alt+Shift+Q leaves, whatever the program is doing.
+
+const std = @import("std");
+const cli = @import("cli");
+const wayland = @import("wayland");
+const core = @import("core");
+const input = @import("input.zig");
+
+pub const std_options: std.Options = .{ .logFn = core.log.logFn, .log_level = .debug };
+
+const wl = wayland.client.wl;
+const zwlr = wayland.client.zwlr;
+const zwp = wayland.client.zwp;
+const log = std.log.scoped(.stream);
+
+const Pollfd = extern struct { fd: c_int, events: c_short, revents: c_short };
+const Winsize = extern struct { row: u16, col: u16, xpixel: u16, ypixel: u16 };
+const Timespec = extern struct { sec: i64, nsec: i64 };
+extern fn poll(fds: [*]Pollfd, n: c_ulong, timeout: c_int) c_int;
+extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
+extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn close(fd: c_int) c_int;
+extern fn ioctl(fd: c_int, request: c_ulong, ...) c_int;
+extern fn memfd_create(name: [*:0]const u8, flags: c_uint) c_int;
+extern fn shm_open(name: [*:0]const u8, flags: c_int, mode: c_uint) c_int;
+extern fn shm_unlink(name: [*:0]const u8) c_int;
+extern fn ftruncate(fd: c_int, length: c_long) c_int;
+extern fn mmap(addr: ?*anyopaque, length: usize, prot: c_int, flags: c_int, fd: c_int, offset: c_long) ?*anyopaque;
+extern fn munmap(addr: *anyopaque, length: usize) c_int;
+extern fn clock_gettime(clock: c_int, spec: *Timespec) c_int;
+extern fn getpid() c_int;
+extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+extern fn signal(sig: c_int, handler: *const fn (c_int) callconv(.c) void) ?*anyopaque;
+extern fn tcgetattr(fd: c_int, t: *Termios) c_int;
+extern fn tcsetattr(fd: c_int, action: c_int, t: *const Termios) c_int;
+extern fn cfmakeraw(t: *Termios) void;
+
+// glibc's and musl's struct termios differ in size; this is larger than both.
+const Termios = extern struct { bytes: [128]u8 align(8) = undefined };
+
+const TIOCGWINSZ = 0x5413;
+const O_RDWR = 2;
+const O_CREAT = 0o100;
+const O_EXCL = 0o200;
+const POLLIN = 1;
+const PROT_RW = 3;
+const MAP_SHARED = 1;
+
+var quit_signal: bool = false;
+fn onSignal(_: c_int) callconv(.c) void {
+    quit_signal = true;
+}
+
+fn nowMs() u64 {
+    var spec: Timespec = undefined;
+    _ = clock_gettime(1, &spec);
+    return @as(u64, @intCast(spec.sec)) * 1000 + @as(u64, @intCast(spec.nsec)) / 1_000_000;
+}
+
+fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    std.debug.print("dkde-stream: " ++ fmt ++ "\n", args);
+    std.process.exit(1);
+}
+
+const keymap_text =
+    "xkb_keymap {\n" ++
+    "  xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n" ++
+    "  xkb_types { include \"complete\" };\n" ++
+    "  xkb_compat { include \"complete\" };\n" ++
+    "  xkb_symbols { include \"pc+us+inet(evdev)\" };\n" ++
+    "};\n\x00";
+
+const Stream = struct {
+    tty: c_int,
+    cols: u32 = 80,
+    rows: u32 = 24,
+    /// The picture area in pixels, as the terminal reported it; 0 when it did not.
+    area_w: u32 = 0,
+    area_h: u32 = 0,
+    min_interval_ms: u64 = 33,
+    stats: bool = false,
+
+    display: *wl.Display,
+    shm: ?*wl.Shm = null,
+    screencopy: ?*zwlr.ScreencopyManagerV1 = null,
+    pointers: ?*zwlr.VirtualPointerManagerV1 = null,
+    keyboards: ?*zwp.VirtualKeyboardManagerV1 = null,
+    seat: ?*wl.Seat = null,
+    output: ?*wl.Output = null,
+    pointer: ?*zwlr.VirtualPointerV1 = null,
+    keyboard: ?*zwp.VirtualKeyboardV1 = null,
+
+    // The frame being captured and the buffer it goes into, kept between frames.
+    frame: ?*zwlr.ScreencopyFrameV1 = null,
+    buf_format: wl.Shm.Format = .argb8888,
+    buf_w: u32 = 0,
+    buf_h: u32 = 0,
+    buf_stride: u32 = 0,
+    y_invert: bool = false,
+    pool_fd: c_int = -1,
+    map: ?[*]u8 = null,
+    map_len: usize = 0,
+    buffer: ?*wl.Buffer = null,
+    next_request_at: u64 = 0,
+    wait_request: bool = false,
+
+    shm_counter: u32 = 0,
+    frames: u64 = 0,
+    convert_us: u64 = 0,
+    send_us: u64 = 0,
+    last_mods: input.Mods = .{},
+    held: [32]u32 = @splat(0),
+    quit: bool = false,
+    parser: input.Parser = .{},
+    pending_escape_since: u64 = 0,
+
+    fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Stream) void {
+        switch (event) {
+            .global => |g| {
+                const name = std.mem.span(g.interface);
+                if (std.mem.eql(u8, name, std.mem.span(wl.Shm.interface.name))) {
+                    self.shm = registry.bind(g.name, wl.Shm, 1) catch null;
+                } else if (std.mem.eql(u8, name, std.mem.span(zwlr.ScreencopyManagerV1.interface.name))) {
+                    self.screencopy = registry.bind(g.name, zwlr.ScreencopyManagerV1, @min(g.version, 3)) catch null;
+                } else if (std.mem.eql(u8, name, std.mem.span(zwlr.VirtualPointerManagerV1.interface.name))) {
+                    self.pointers = registry.bind(g.name, zwlr.VirtualPointerManagerV1, @min(g.version, 2)) catch null;
+                } else if (std.mem.eql(u8, name, std.mem.span(zwp.VirtualKeyboardManagerV1.interface.name))) {
+                    self.keyboards = registry.bind(g.name, zwp.VirtualKeyboardManagerV1, 1) catch null;
+                } else if (std.mem.eql(u8, name, std.mem.span(wl.Seat.interface.name))) {
+                    if (self.seat == null) self.seat = registry.bind(g.name, wl.Seat, 1) catch null;
+                } else if (std.mem.eql(u8, name, std.mem.span(wl.Output.interface.name))) {
+                    if (self.output == null) self.output = registry.bind(g.name, wl.Output, 1) catch null;
+                }
+            },
+            .global_remove => {},
+        }
+    }
+
+    // ---- the terminal -----------------------------------------------------------------------
+
+    fn emit(self: *Stream, bytes: []const u8) void {
+        var sent: usize = 0;
+        while (sent < bytes.len) {
+            const n = write(self.tty, bytes.ptr + sent, bytes.len - sent);
+            if (n <= 0) {
+                self.quit = true;
+                return;
+            }
+            sent += @intCast(n);
+        }
+    }
+
+    fn measure(self: *Stream) void {
+        var ws: Winsize = undefined;
+        if (ioctl(self.tty, TIOCGWINSZ, &ws) == 0 and ws.col > 0 and ws.row > 0) {
+            self.cols = ws.col;
+            self.rows = ws.row;
+            self.area_w = ws.xpixel;
+            self.area_h = ws.ypixel;
+        }
+    }
+
+    const enter = "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[>11u";
+    const leave = "\x1b[<u\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b_Ga=d,d=I,i=7,q=2\x1b\\\x1b[?25h\x1b[?1049l";
+
+    /// Asks whether the terminal takes a picture from shared memory, as
+    /// kitty does and dkconsole 0.7.0-rc5 does. Without that every frame would
+    /// pile up in /dev/shm.
+    fn probe(self: *Stream) bool {
+        var name_buf: [64]u8 = undefined;
+        const name = self.makeSegment(&name_buf, 1, 1) orelse return false;
+        var b64: [128]u8 = undefined;
+        const encoded = std.base64.standard.Encoder.encode(&b64, std.mem.span(name));
+        var msg: [256]u8 = undefined;
+        const text = std.fmt.bufPrint(&msg, "\x1b_Gi=31,s=1,v=1,a=q,t=s,f=32;{s}\x1b\\", .{encoded}) catch return false;
+        self.emit(text);
+        var reply: [128]u8 = undefined;
+        var got: usize = 0;
+        const deadline = nowMs() + 1500;
+        while (nowMs() < deadline and got < reply.len) {
+            var fds = [1]Pollfd{.{ .fd = self.tty, .events = POLLIN, .revents = 0 }};
+            if (poll(&fds, 1, 200) > 0) {
+                const n = read(self.tty, reply[got..].ptr, reply.len - got);
+                if (n <= 0) break;
+                got += @intCast(n);
+                if (std.mem.indexOf(u8, reply[0..got], "\x1b\\") != null) break;
+            }
+        }
+        _ = shm_unlink(name); // already gone when the terminal took it
+        return std.mem.indexOf(u8, reply[0..got], ";OK") != null;
+    }
+
+    /// A new shared-memory segment of w*h RGBA pixels, left zeroed. Returns its name.
+    fn makeSegment(self: *Stream, buf: []u8, w: u32, h: u32) ?[*:0]const u8 {
+        self.shm_counter += 1;
+        const name = std.fmt.bufPrintSentinel(buf, "/dkde-stream-{d}-{d}", .{ getpid(), self.shm_counter }, 0) catch return null;
+        const fd = shm_open(name.ptr, O_RDWR | O_CREAT | O_EXCL, 0o600);
+        if (fd < 0) return null;
+        defer _ = close(fd);
+        if (ftruncate(fd, @as(c_long, w) * h * 4) != 0) {
+            _ = shm_unlink(name.ptr);
+            return null;
+        }
+        return name.ptr;
+    }
+
+    // ---- frames ---------------------------------------------------------------------------
+
+    fn requestFrame(self: *Stream) void {
+        const output = self.output orelse return;
+        const manager = self.screencopy orelse return;
+        const frame = manager.captureOutput(0, output) catch return;
+        self.frame = frame;
+        frame.setListener(*Stream, frameEvent, self);
+    }
+
+    fn frameEvent(frame: *zwlr.ScreencopyFrameV1, event: zwlr.ScreencopyFrameV1.Event, self: *Stream) void {
+        switch (event) {
+            .buffer => |b| {
+                self.buf_format = b.format;
+                self.buf_w = b.width;
+                self.buf_h = b.height;
+                self.buf_stride = b.stride;
+            },
+            .flags => |f| self.y_invert = f.flags.y_invert,
+            .buffer_done => self.copy(frame),
+            .ready => self.ready(frame),
+            .failed => {
+                frame.destroy();
+                self.frame = null;
+                self.next_request_at = nowMs() + 100;
+                self.wait_request = true;
+            },
+            .damage, .linux_dmabuf => {},
+        }
+    }
+
+    fn copy(self: *Stream, frame: *zwlr.ScreencopyFrameV1) void {
+        const size = @as(usize, self.buf_stride) * self.buf_h;
+        if (self.buffer == null or size != self.map_len) {
+            if (self.buffer) |b| b.destroy();
+            if (self.map) |m| _ = munmap(@ptrCast(m), self.map_len);
+            if (self.pool_fd >= 0) _ = close(self.pool_fd);
+            self.buffer = null;
+            self.map = null;
+            self.pool_fd = memfd_create("dkde-stream", 0);
+            if (self.pool_fd < 0 or ftruncate(self.pool_fd, @intCast(size)) != 0) fail("no memory for a frame", .{});
+            const mapped = mmap(null, size, PROT_RW, MAP_SHARED, self.pool_fd, 0) orelse fail("no memory for a frame", .{});
+            if (@intFromPtr(mapped) == std.math.maxInt(usize)) fail("no memory for a frame", .{});
+            self.map = @ptrCast(mapped);
+            self.map_len = size;
+            const pool = self.shm.?.createPool(self.pool_fd, @intCast(size)) catch fail("no wl_shm pool", .{});
+            defer pool.destroy();
+            self.buffer = pool.createBuffer(0, @intCast(self.buf_w), @intCast(self.buf_h), @intCast(self.buf_stride), self.buf_format) catch fail("no wl_buffer", .{});
+        }
+        frame.copy(self.buffer.?);
+    }
+
+    fn ready(self: *Stream, frame: *zwlr.ScreencopyFrameV1) void {
+        frame.destroy();
+        self.frame = null;
+        self.show();
+        self.next_request_at = nowMs() + self.min_interval_ms;
+        self.wait_request = true;
+    }
+
+    /// Copies the captured frame into a fresh segment as RGBA and tells the terminal to show it.
+    fn show(self: *Stream) void {
+        const src = self.map orelse return;
+        const w = self.buf_w;
+        const h = self.buf_h;
+        const swap = switch (self.buf_format) {
+            .argb8888, .xrgb8888 => true, // memory order B G R A
+            .abgr8888, .xbgr8888 => false,
+            else => return,
+        };
+        const t0 = nowMs();
+        var name_buf: [64]u8 = undefined;
+        const name = self.makeSegment(&name_buf, w, h) orelse return;
+        const fd = shm_open(name, O_RDWR, 0);
+        if (fd < 0) return;
+        const total = @as(usize, w) * h * 4;
+        const mapped = mmap(null, total, PROT_RW, MAP_SHARED, fd, 0);
+        _ = close(fd);
+        if (mapped == null or @intFromPtr(mapped.?) == std.math.maxInt(usize)) {
+            _ = shm_unlink(name);
+            return;
+        }
+        const dst: [*]u8 = @ptrCast(mapped.?);
+        var y: usize = 0;
+        while (y < h) : (y += 1) {
+            const sy = if (self.y_invert) h - 1 - y else y;
+            const row_in = src[sy * self.buf_stride ..][0 .. w * 4];
+            const row_out = dst[y * w * 4 ..][0 .. w * 4];
+            if (swap) {
+                var x: usize = 0;
+                while (x < w * 4) : (x += 4) {
+                    row_out[x] = row_in[x + 2];
+                    row_out[x + 1] = row_in[x + 1];
+                    row_out[x + 2] = row_in[x];
+                    row_out[x + 3] = 255;
+                }
+            } else {
+                @memcpy(row_out, row_in);
+                var x: usize = 3;
+                while (x < w * 4) : (x += 4) row_out[x] = 255;
+            }
+        }
+        _ = munmap(mapped.?, total);
+        const t1 = nowMs();
+        var b64: [128]u8 = undefined;
+        const encoded = std.base64.standard.Encoder.encode(&b64, std.mem.span(name));
+        var msg: [320]u8 = undefined;
+        const text = std.fmt.bufPrint(&msg, "\x1b[1;1H\x1b_Ga=T,f=32,t=s,s={d},v={d},i=7,p=1,C=1,c={d},r={d},q=2;{s}\x1b\\", .{ w, h, self.cols, self.rows, encoded }) catch return;
+        self.emit(text);
+        const t2 = nowMs();
+        self.frames += 1;
+        self.convert_us += (t1 - t0) * 1000;
+        self.send_us += (t2 - t1) * 1000;
+        if (self.stats and self.frames % 60 == 0) {
+            log.info("{d} frames: convert {d} ms, send {d} ms per frame ({d}x{d})", .{ self.frames, self.convert_us / self.frames / 1000, self.send_us / self.frames / 1000, w, h });
+        }
+    }
+
+    // ---- input ------------------------------------------------------------------------------
+
+    fn setup(self: *Stream) void {
+        const seat = self.seat orelse fail("the compositor has no seat", .{});
+        const pm = self.pointers orelse fail("the compositor has no wlr-virtual-pointer", .{});
+        const km = self.keyboards orelse fail("the compositor has no virtual keyboard", .{});
+        self.pointer = pm.createVirtualPointer(seat) catch fail("no virtual pointer", .{});
+        const kb = km.createVirtualKeyboard(seat) catch fail("no virtual keyboard", .{});
+        const fd = memfd_create("dkde-stream-keymap", 0);
+        if (fd < 0 or write(fd, keymap_text.ptr, keymap_text.len) != @as(isize, @intCast(keymap_text.len))) fail("no keymap", .{});
+        kb.keymap(1, fd, @intCast(keymap_text.len));
+        _ = close(fd);
+        self.keyboard = kb;
+    }
+
+    fn onEvent(self: *Stream, event: input.Event) void {
+        const t: u32 = @truncate(nowMs());
+        switch (event) {
+            .key => |k| {
+                const kb = self.keyboard orelse return;
+                // The way out when the program has taken the keyboard.
+                if (k.state == .press and k.code == 16 and k.mods.ctrl and k.mods.alt and k.mods.shift) {
+                    self.quit = true;
+                    return;
+                }
+                if (k.mods.depressed() != self.last_mods.depressed() or k.mods.locked() != self.last_mods.locked()) {
+                    kb.modifiers(k.mods.depressed(), 0, k.mods.locked(), 0);
+                    self.last_mods = k.mods;
+                }
+                kb.key(t, k.code, if (k.state == .release) 0 else 1);
+            },
+            .pointer => |p| {
+                const pointer = self.pointer orelse return;
+                const w = if (self.buf_w > 0) self.buf_w else 1280;
+                const h = if (self.buf_h > 0) self.buf_h else 720;
+                // Cell centres, scaled from the terminal's grid onto the output.
+                const x = @min(w - 1, (p.col * 2 - 1) * w / (self.cols * 2));
+                const y = @min(h - 1, (p.row * 2 - 1) * h / (self.rows * 2));
+                pointer.motionAbsolute(t, x, y, w, h);
+                pointer.frame();
+            },
+            .button => |b| {
+                const pointer = self.pointer orelse return;
+                pointer.button(t, b.code, if (b.down) .pressed else .released);
+                pointer.frame();
+            },
+            .scroll => |s| {
+                const pointer = self.pointer orelse return;
+                const axis: wl.Pointer.Axis = if (s.horizontal) .horizontal_scroll else .vertical_scroll;
+                pointer.axisSource(.wheel);
+                pointer.axis(t, axis, .fromInt(@intCast(s.steps * 15)));
+                pointer.axisDiscrete(t, axis, .fromInt(@intCast(s.steps * 15)), s.steps);
+                pointer.frame();
+            },
+            .focus => {},
+        }
+    }
+
+    fn sink(self: *Stream, event: input.Event) void {
+        self.onEvent(event);
+    }
+
+    fn readTty(self: *Stream) void {
+        var bytes: [256]u8 = undefined;
+        const n = read(self.tty, &bytes, bytes.len);
+        if (n <= 0) {
+            self.quit = true;
+            return;
+        }
+        self.parser.feed(bytes[0..@intCast(n)], self, sink);
+        if (self.parser.pending()) self.pending_escape_since = nowMs() else self.pending_escape_since = 0;
+    }
+
+    // ---- the loop -----------------------------------------------------------------------------
+
+    fn run(self: *Stream) void {
+        self.requestFrame();
+        while (!self.quit and !quit_signal) {
+            _ = self.display.flush();
+            const now = nowMs();
+            if (self.wait_request and now >= self.next_request_at and self.frame == null) {
+                self.wait_request = false;
+                self.requestFrame();
+                _ = self.display.flush();
+            }
+            var timeout: c_int = -1;
+            if (self.wait_request and self.frame == null) timeout = @intCast(@max(1, self.next_request_at -| now));
+            if (self.pending_escape_since != 0) timeout = if (timeout < 0) 30 else @min(timeout, 30);
+            // Events the library already read are handled before sleeping.
+            while (!self.display.prepareRead()) _ = self.display.dispatchPending();
+            var fds = [2]Pollfd{
+                .{ .fd = self.display.getFd(), .events = POLLIN, .revents = 0 },
+                .{ .fd = self.tty, .events = POLLIN, .revents = 0 },
+            };
+            const rc = poll(&fds, 2, timeout);
+            if (rc > 0 and fds[0].revents & POLLIN != 0) {
+                if (self.display.readEvents() != .SUCCESS) self.quit = true;
+            } else {
+                self.display.cancelRead();
+            }
+            if (self.display.dispatchPending() == .SUCCESS) {} else self.quit = true;
+            if (rc > 0 and fds[0].revents & ~@as(c_short, POLLIN) != 0) self.quit = true; // the compositor hung up
+            if (rc > 0 and fds[1].revents & POLLIN != 0) self.readTty();
+            if (self.pending_escape_since != 0 and nowMs() - self.pending_escape_since >= 30) {
+                self.parser.flushEscape(self, sink);
+                self.pending_escape_since = 0;
+            }
+        }
+    }
+};
+
+pub fn main(init: std.process.Init.Minimal) !void {
+    cli.handle(init.args, .{
+        .name = "dkde-stream",
+        .summary = "Show a Wayland output inside a terminal that draws kitty graphics (part of dkde-run --inline)",
+        .usage = "[--fps N] [--stats] | --measure",
+        .options = "  --fps N     at most this many pictures a second (default 30)\n  --stats     log how long a frame takes to copy and send\n  --measure   print the terminal's picture area, WIDTHxHEIGHT, and exit\n",
+        .accepted = &.{ "--stats", "--measure" },
+        .value_options = &.{"--fps"},
+    });
+    var fps: u64 = 30;
+    var stats = false;
+    var measure_only = false;
+    const args = init.args.vector[1..];
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const word = std.mem.span(args[i]);
+        if (std.mem.eql(u8, word, "--fps") and i + 1 < args.len) {
+            i += 1;
+            fps = std.fmt.parseInt(u64, std.mem.span(args[i]), 10) catch fail("bad --fps", .{});
+        } else if (std.mem.eql(u8, word, "--stats")) {
+            stats = true;
+        } else if (std.mem.eql(u8, word, "--measure")) {
+            measure_only = true;
+        }
+    }
+    if (fps == 0 or fps > 120) fail("--fps must be 1 to 120", .{});
+
+    // dkde-run names the terminal it was started on: the compositor's own session has none.
+    var tty: c_int = -1;
+    if (getenv("DKDE_TTY")) |path| tty = open(path, O_RDWR);
+    if (tty < 0) tty = open("/dev/tty", O_RDWR);
+    if (tty < 0) fail("no terminal to draw on (DKDE_TTY and /dev/tty cannot be opened)", .{});
+    var self: Stream = .{ .tty = tty, .display = undefined, .min_interval_ms = 1000 / fps, .stats = stats };
+    self.measure();
+    if (measure_only) {
+        if (self.area_w == 0 or self.area_h == 0) fail("the terminal does not report its size in pixels", .{});
+        var out: [32]u8 = undefined;
+        const text = std.fmt.bufPrint(&out, "{d}x{d}\n", .{ self.area_w, self.area_h }) catch return;
+        _ = write(1, text.ptr, text.len);
+        return;
+    }
+
+    self.display = wl.Display.connect(null) catch fail("cannot connect to the compositor", .{});
+    const registry = try self.display.getRegistry();
+    registry.setListener(*Stream, Stream.registryEvent, &self);
+    if (self.display.roundtrip() != .SUCCESS) fail("no answer from the compositor", .{});
+    if (self.shm == null or self.screencopy == null or self.output == null) fail("the compositor cannot be captured (needs wl_shm, wlr-screencopy and an output)", .{});
+    self.setup();
+    if (self.display.roundtrip() != .SUCCESS) fail("no answer from the compositor", .{});
+
+    var saved: Termios = .{};
+    const have_termios = tcgetattr(tty, &saved) == 0;
+    var raw = saved;
+    if (have_termios) {
+        cfmakeraw(&raw);
+        _ = tcsetattr(tty, 2, &raw); // TCSAFLUSH
+    }
+    _ = signal(2, onSignal);
+    _ = signal(15, onSignal);
+    _ = signal(1, onSignal);
+
+    if (!self.probe()) {
+        if (have_termios) _ = tcsetattr(tty, 2, &saved);
+        fail("this terminal does not show pictures from shared memory (kitty graphics t=s); dkconsole 0.7.0-rc5 or kitty is needed", .{});
+    }
+    self.emit(Stream.enter);
+    self.run();
+    self.emit(Stream.leave);
+    if (have_termios) _ = tcsetattr(tty, 2, &saved);
+}
+
+test {
+    _ = input;
+}

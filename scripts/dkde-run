@@ -7,6 +7,7 @@ usage() {
     cat <<'USAGE'
 Usage: dkde-run [--] PROGRAM [ARGUMENT...]
        dkde-run -p PROFILE [ARGUMENT...]
+       dkde-run --inline (PROGRAM | -p PROFILE) [ARGUMENT...]
        dkde-run --list-profiles
 
 Runs one graphical program full screen on this console, without a desktop, and
@@ -18,6 +19,10 @@ arguments, environment and folder. See dkde-run(1). Arguments after the
 profile's name are added after the profile's own.
 
   -p, --profile PROFILE  start the program PROFILE describes
+      --inline           draw the program inside this terminal, as a picture,
+                         instead of taking over the display (needs a terminal
+                         that shows kitty graphics from shared memory, such
+                         as dkconsole, and dkde-stream)
       --list-profiles    list the profiles there are
   -h, --help             show this help and exit
   -V, --version          show the version and exit
@@ -138,6 +143,8 @@ list_profiles() {
 }
 
 profile=
+inline=
+if [ "${1:-}" = --inline ]; then inline=1; shift; fi
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
     -V|--version) echo "dkde-run @VERSION@"; exit 0 ;;
@@ -211,7 +218,7 @@ logind_seat() {
     seat=$(loginctl show-session "$XDG_SESSION_ID" -p Seat 2>/dev/null) || return 1
     [ -n "${seat#Seat=}" ]
 }
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] \
+if [ -z "$inline" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] \
         && { [ -z "${LIBSEAT_BACKEND:-}" ] || [ "$LIBSEAT_BACKEND" = seatd ]; } && ! logind_seat; then
     sock="${SEATD_SOCK:-/run/seatd.sock}"
     if [ ! -S "$sock" ]; then
@@ -279,19 +286,50 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     line="dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; $line"
 fi
 export DKDE_RUN_STATUS="$status_file"
-line="$line; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
+if [ -n "$inline" ]; then
+    # The program and the compositor have no screen of their own: their output goes to a
+    # log, and dkde-stream, the one program that draws on the terminal, is waited for so
+    # the terminal is whole again when this returns.
+    # If dkde-stream stops (it could not draw here, or was told to leave), so does the session.
+    line="{ dkde-stream 2>\"\$DKDE_RUN_LOG.err\"; kill \"\$DKDE_SESSION_PID\"; } & stream=\$!; { $line; } >> \"\$DKDE_RUN_LOG\" 2>&1 < /dev/null; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\"; wait \$stream"
+else
+    line="$line; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
+fi
 
 # A message bus of its own: a program already open on a desktop of this user's
 # would otherwise be handed the request, and this one would end at once.
+if [ -n "$inline" ]; then
+    command -v dkde-stream >/dev/null 2>&1 || { echo "dkde-run: dkde-stream is not installed" >&2; exit 127; }
+    DKDE_TTY=$(tty 2>/dev/null) || DKDE_TTY=/dev/tty
+    export DKDE_TTY
+    size=$(dkde-stream --measure) || { echo "dkde-run: this terminal does not report its picture area" >&2; exit 1; }
+    export DKDE_OUTPUT_SIZE=$size WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
+    export DKDE_RUN_LOG="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/dkde-run-inline.log"
+    mkdir -p "$(dirname "$DKDE_RUN_LOG")" 2>/dev/null || DKDE_RUN_LOG=/dev/null
+    : > "$DKDE_RUN_LOG" 2>/dev/null || DKDE_RUN_LOG=/dev/null
+    rm -f "$DKDE_RUN_LOG.err"
+    echo "dkde-run: drawing in this terminal at $size; Ctrl+Alt+Shift+Q leaves; log: $DKDE_RUN_LOG" >&2
+fi
 if [ -n "$profile_cwd" ]; then
     cd "$profile_cwd" || { echo "dkde-run: cannot enter $profile_cwd" >&2; exit 1; }
 fi
-if command -v dbus-run-session >/dev/null 2>&1; then
-    dbus-run-session -- "$compositor" --app "$line"
+if [ -n "$inline" ]; then
+    # Its log lines would land on the picture.
+    exec_to=$DKDE_RUN_LOG
 else
-    "$compositor" --app "$line"
+    exec_to=
 fi
+run_compositor() {
+    if command -v dbus-run-session >/dev/null 2>&1; then
+        dbus-run-session -- "$compositor" --app "$line"
+    else
+        "$compositor" --app "$line"
+    fi
+}
+if [ -n "$exec_to" ]; then run_compositor >> "$exec_to" 2>&1; else run_compositor; fi
 result=$?
+# What dkde-stream had to say, now that the terminal is ordinary again.
+if [ -n "$inline" ] && [ -s "$DKDE_RUN_LOG.err" ]; then cat "$DKDE_RUN_LOG.err" >&2; fi
 status=$(cat "$status_file")
 if [ -n "$status" ]; then exit "$status"; fi
 [ $result -ne 0 ] || result=1

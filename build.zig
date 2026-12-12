@@ -38,6 +38,7 @@ const programs = .{
     .{ "calendar", @import("src/calendar/build.zig") },
     .{ "color", @import("src/color/build.zig") },
     .{ "idle", @import("src/idle/build.zig") },
+    .{ "stream", @import("src/stream/build.zig") },
     .{ "pdf", @import("src/pdf/build.zig") },
     .{ "parted", @import("src/parted/build.zig") },
     .{ "hex", @import("src/hex/build.zig") },

@@ -12,6 +12,8 @@ dkde-run - run one graphical program on a console, without a desktop
 
 **dkde-run** **-p** *PROFILE* [*ARGUMENT*...]
 
+**dkde-run** **--inline** (*PROGRAM* | **-p** *PROFILE*) [*ARGUMENT*...]
+
 **dkde-run** **--list-profiles**
 
 **dkde-run** [**-h** | **--help**] [**-V** | **--version**]
@@ -28,6 +30,21 @@ It needs a login session on the console (logind or seatd), so it does not work f
 another program that is drawing on that console.
 
 A program that starts another process and exits at once ends the session with it.
+
+# INLINE
+
+**--inline** draws the program as a picture inside the terminal it was started from, instead of taking
+over the display, so it works from any console window, including one on a screen that another program
+owns. **dkde-compositor** runs with no display of its own, **dkde-stream** copies each new frame into
+shared memory and tells the terminal to show it, and the terminal's keys and mouse are sent back to the
+program. The terminal must report its size in pixels and draw kitty graphics from shared memory
+(dkconsole 0.7.0-rc5 or later, kitty); otherwise **dkde-run** says so and stops. No seat (seatd or logind) is
+needed. The keyboard layout is US for now. **Ctrl+Alt+Shift+Q** leaves whatever the program is doing. What
+the program and the compositor print goes to *~/.local/state/dkde-run-inline.log*.
+
+The picture is sent as a whole for every change, at most 30 times a second (**dkde-stream --fps**), and
+the terminal copies and draws it in software, so a large terminal is slow; the picture is the size of the
+terminal's text area and does not follow a resize.
 
 # PROFILES
 
