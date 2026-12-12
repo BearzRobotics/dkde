@@ -8,6 +8,46 @@ The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## dkde-run on dkconsole VTs (2026-12-12, newest; the section below it is still the release state)
+
+**Where it stands.** `dkde-run PROGRAM` works on a dkconsole VT of the dinit test machine
+(192.168.1.157, root and test users; the owner has the password and says breaking it is fine).
+Commit e4a99cb9 on master, pushed, not released. Tested with `dkde-run obs`.
+
+**What changed (`scripts/dkde-run`).**
+- Before starting the compositor it checks for a seat backend. Not nested (no `WAYLAND_DISPLAY` or
+  `DISPLAY`), `LIBSEAT_BACKEND` unset or `seatd`, and no logind/elogind seat: if `/run/seatd.sock`
+  (or `$SEATD_SOCK`) is missing it says to start and enable seatd and exits 1; if the socket is
+  unusable it says to join the socket's group. Before this, libseat fell back to its embedded
+  backend, got "Permission denied" on the tty and the compositor waited for ever.
+- logind counts only when `loginctl show-session $XDG_SESSION_ID -p Seat` names a seat. A login on
+  a dkconsole VT has an elogind session with an empty seat, and libseat's logind backend fails for it,
+  so `/run/systemd/seats` existing proves nothing.
+- Removing the private runtime folder (`/tmp/dkde-run-UID.*`) now retries for up to 10 s: the portal
+  and gvfs FUSE mounts inside it go away a moment after the message bus ends, and an early `rm -rf`
+  left the folder behind.
+
+**Open.**
+- Not seen on screen: both HDMI connectors read "disconnected" during the test and OBS logged
+  "no outputs - creating placeholder screen". The owner should look at the monitor.
+- `scripts/dkde-session` `seat_check` trusts `/run/systemd/seats` and likely has the same elogind
+  no-seat gap; not touched.
+- `org.a11y.Bus` fails with "Permission denied" when the portal starts it; probably the test image,
+  not looked into.
+- After SIGTERM, the inner shell prints "cannot create .../dkde-run-status...: Directory
+  nonexistent" because the trap removes the folder first. Harmless, not fixed.
+- The man page `docs/manpages/dkde-run.1.md` does not mention the seatd message.
+
+**Testing on the machine.** It has no keyboard path from ssh to a VT. Inject a command into the
+shell on a dkconsole VT with TIOCSTI (enabled there): `/root/inject.py /dev/pts/N 'cmd\n'`
+(python, `fcntl.ioctl(fd, termios.TIOCSTI, ch)` per character), after `chvt N`; find the pts with
+`ps -t pts/N`. Stop and start seatd with `dinitctl stop|start seatd`, and leave it started. Install a
+script with `sed 's/@VERSION@/<ver>/'` then scp to `/usr/bin`. The remote login shell is not POSIX:
+send commands through `sh -s`.
+
+**Uncommitted in the tree, not from this work:** NOTICE, build.zig, src/common/appinfo.zig,
+src/pdf/book.zig, src/pdf/testdata/README.md, src/pdf/testdata/comic.cbr (the PDF-viewer comic work).
+
 ## Start here (2026-12-11, after v0.3.9-rc10)
 
 **Where it stands.** v0.3.9-rc10 is released as a pre-release (tag `v0.3.9-rc10`, source tarball
