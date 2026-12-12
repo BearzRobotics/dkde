@@ -11,7 +11,7 @@
 //!     dkde-stream [--fps N] [--stats]       stream until the compositor goes
 //!     dkde-stream --measure                 print the terminal's picture area, WIDTHxHEIGHT
 //!
-//! Ctrl+Alt+Q (with or without Shift) leaves, whatever the program is doing.
+//! Ctrl+Q (with or without Shift or Alt) leaves, whatever the program is doing.
 //! DKDE_STREAM_KEYLOG=FILE appends what the terminal sent, in hex, for finding out why a key does nothing.
 
 const std = @import("std");
@@ -362,7 +362,7 @@ const Stream = struct {
             .key => |k| {
                 const kb = self.keyboard orelse return;
                 // The way out when the program has taken the keyboard.
-                if (k.state == .press and k.code == 16 and k.mods.ctrl and k.mods.alt) {
+                if (k.state == .press and k.code == 16 and k.mods.ctrl) {
                     self.quit = true;
                     return;
                 }

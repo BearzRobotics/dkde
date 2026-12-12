@@ -39,7 +39,7 @@ owns. **dkde-compositor** runs with no display of its own, **dkde-stream** copie
 shared memory and tells the terminal to show it, and the terminal's keys and mouse are sent back to the
 program. The terminal must report its size in pixels and draw kitty graphics from shared memory
 (dkconsole 0.7.0-rc5 or later, kitty); otherwise **dkde-run** says so and stops. No seat (seatd or logind) is
-needed. The keyboard layout is US for now. **Ctrl+Alt+Q** leaves whatever the program is doing. What
+needed. The keyboard layout is US for now. **Ctrl+Q** leaves whatever the program is doing (the program never sees that key). What
 the program and the compositor print goes to *~/.local/state/dkde-run-inline.log*.
 
 The picture is sent as a whole for every change, at most 30 times a second (**dkde-stream --fps**), and
