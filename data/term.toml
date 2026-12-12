@@ -1,7 +1,7 @@
 # The terminal. Profiles are tables named ["profile:<name>"]; see
-# `dkde-setup --write-config` for a complete ["profile:Default"] you can copy.
+# `dkde-setup --write-config` for a complete ["profile:dksh"] you can copy.
 [terminal]
-default-profile = "Default"
+default-profile = "dksh"
 # Lines kept for scrolling back.
 scrollback-lines = 10000
 # Open the tabs (with their splits and folders) of the last session when

@@ -946,12 +946,12 @@ fn mergeInto(dst: *toml.Document, src: *const toml.Document) !void {
 
 pub const Written = enum { created, merged, unchanged };
 
-/// A complete `[profile:Default]` for term.toml, which the system defaults do
+/// A complete `[profile:dksh]` for term.toml, which the system defaults do
 /// not carry (a system profile could not be deleted by the user).
 pub const term_profile_template =
     \\
     \\# A terminal profile. Add more tables named ["profile:<name>"].
-    \\["profile:Default"]
+    \\["profile:dksh"]
     \\# Empty runs your login shell.
     \\command = ""
     \\# Starting folder; empty is your home.

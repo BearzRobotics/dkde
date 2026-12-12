@@ -106,7 +106,7 @@ pub const Panel = struct {
     fn start(self: *Panel, directory: ?[]const u8) !void {
         if (self.config == null) self.config = try common.Config.load(self.allocator, "term.toml");
         const cfg = &self.config.?;
-        const name = try cfg.getString(self.allocator, "terminal", "default-profile", "Default");
+        const name = try cfg.getString(self.allocator, "terminal", "default-profile", "dksh");
         defer self.allocator.free(name);
         const prof = try profile_mod.load(self.allocator, cfg, name);
         const scrollback: usize = @intCast(@max(0, cfg.getInt("terminal", "scrollback-lines", 10_000)));

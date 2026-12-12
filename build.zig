@@ -393,6 +393,8 @@ pub fn build(b: *std.Build) void {
         b.installDirectory(.{ .source_dir = b.path("icons/Fluent"), .install_dir = .prefix, .install_subdir = "share/icons/Fluent" });
         // Microsoft's Fluent UI System Icons for dkde's own controls; it inherits Fluent.
         b.installDirectory(.{ .source_dir = b.path("icons/dkde-ui"), .install_dir = .prefix, .install_subdir = "share/icons/dkde-ui" });
+        // Its place icons (folders, home, trash), behind whatever icon theme is chosen.
+        b.installDirectory(.{ .source_dir = b.path("icons/dkde-ui-places"), .install_dir = .prefix, .install_subdir = "share/icons/dkde-ui-places" });
     }
 }
 

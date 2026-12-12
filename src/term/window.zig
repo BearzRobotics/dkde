@@ -622,7 +622,7 @@ pub const TermWindow = struct {
     // ---- profiles and containers -----------------------------------------------
 
     fn defaultProfileName(self: *TermWindow) ![]u8 {
-        return self.config.getString(self.allocator, "terminal", "default-profile", "Default");
+        return self.config.getString(self.allocator, "terminal", "default-profile", "dksh");
     }
 
     fn rebuildProfileMenu(self: *TermWindow) void {
@@ -630,7 +630,7 @@ pub const TermWindow = struct {
         const names = self.config.groupsWithPrefix(self.allocator, "profile:") catch return;
         defer common.config.freeStringList(self.allocator, names);
 
-        if (names.len == 0) self.addMenuItem(self.profile_menu, "Default", .{ .profile = "Default" });
+        if (names.len == 0) self.addMenuItem(self.profile_menu, "dksh", .{ .profile = "dksh" });
         for (names) |name| self.addMenuItem(self.profile_menu, name, .{ .profile = name });
     }
 

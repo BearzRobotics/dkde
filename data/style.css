@@ -279,12 +279,17 @@ headerbar .dkde-tabs button.dkde-tab {
   box-shadow: none;
 }
 
-headerbar .dkde-tabs button.dkde-tab:checked {
+window.dkde headerbar .dkde-tabs button.dkde-tab:checked,
+window.dkde headerbar .dkde-tabs button.dkde-tab:checked:hover {
   background: #141416;
+  background-image: none;
   color: #f3f3f5;
   border-bottom: 2px solid @dkde_accent;
 }
-headerbar .dkde-tabs button.dkde-tab:checked button { color: #f3f3f5; }
+/* The label and the close X take the tab's light-on-dark colours, whatever the theme gives buttons. */
+window.dkde headerbar .dkde-tabs button.dkde-tab:checked label,
+window.dkde headerbar .dkde-tabs button.dkde-tab:checked button,
+window.dkde headerbar .dkde-tabs button.dkde-tab:checked image { color: #f3f3f5; }
 
 headerbar .dkde-tabs button.dkde-tab button {
   min-width: 24px;

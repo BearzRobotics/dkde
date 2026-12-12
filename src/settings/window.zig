@@ -2134,7 +2134,7 @@ pub const SettingsWindow = struct {
     fn terminalPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Terminal"));
 
-        const default_entry = self.textEntry(&self.term, "terminal", "default-profile", "Default");
+        const default_entry = self.textEntry(&self.term, "terminal", "default-profile", "dksh");
         addRow(page, common.tr("Default profile"), default_entry.as(gtk.Widget));
         addRow(page, common.tr("Scrollback (lines)"), self.spin(&self.term, "terminal", "scrollback-lines", 0, 1000000, 10000).as(gtk.Widget));
 
