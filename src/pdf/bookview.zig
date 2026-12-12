@@ -185,10 +185,15 @@ pub const BookView = struct {
         return .{ .page = @intCast(@as(u64, self.chapter) << 32 | offset), .fit = .page, .zoom = self.zoom };
     }
 
+    /// A comic page already fills the window: it can only be made smaller.
+    fn maxZoom(self: *const BookView) f64 {
+        return if (self.book.isComic()) 1 else max_zoom;
+    }
+
     pub fn restore(self: *BookView, p: places.Place) void {
         const chapter: u64 = @as(u64, p.page) >> 32;
         if (chapter >= self.book.chapters.len) return;
-        self.zoom = std.math.clamp(p.zoom, min_zoom, max_zoom);
+        self.zoom = std.math.clamp(p.zoom, min_zoom, self.maxZoom());
         self.go(@intCast(chapter), .{ .offset = @truncate(p.page) });
     }
 
@@ -198,7 +203,7 @@ pub const BookView = struct {
         const h = area.getHeight();
         if (w <= 1 or h <= 1) return null;
         const dpr: f64 = @floatFromInt(@max(1, area.getScaleFactor()));
-        return book_mod.options(@floatFromInt(w), @floatFromInt(h), self.zoom, self.host.night.*, dpr);
+        return book_mod.options(@floatFromInt(w), @floatFromInt(h), self.zoom, self.host.night.*, dpr, self.book.isComic());
     }
 
     /// The pages of the chapter at the view's size, with `page` set to the one
@@ -279,13 +284,19 @@ pub const BookView = struct {
     /// The page box counts the pages of the chapter.
     pub fn gotoPageNumber(self: *BookView, number: c_int) void {
         if (self.host.syncing.* or number < 1) return;
+        // In a comic every picture is a chapter, and the box counts them.
+        if (self.book.isComic()) {
+            const chapter: u32 = @intCast(number - 1);
+            if (chapter < self.book.chapters.len and chapter != self.chapter) self.go(chapter, .{ .offset = 0 });
+            return;
+        }
         const pages = self.ensure() orelse return;
         const page: u32 = @intCast(number - 1);
         if (page < pages.pageCount() and page != self.page) self.turnTo(pages, page);
     }
 
     pub fn setZoom(self: *BookView, zoom: f64) void {
-        self.zoom = std.math.clamp(zoom, min_zoom, max_zoom);
+        self.zoom = std.math.clamp(zoom, min_zoom, self.maxZoom());
         self.refresh();
     }
 
@@ -302,10 +313,12 @@ pub const BookView = struct {
 
     /// Puts the page, size and chapter in the window's shared widgets.
     pub fn sync(self: *BookView) void {
-        const count: usize = if (self.book.pages) |p| p.pageCount() else 1;
+        const comic = self.book.isComic();
+        const count: usize = if (comic) self.book.chapters.len else if (self.book.pages) |p| p.pageCount() else 1;
+        const shown: u32 = if (comic) self.chapter else self.page;
         self.host.syncing.* = true;
         self.host.page_spin.setRange(1, @floatFromInt(count));
-        self.host.page_spin.setValue(@floatFromInt(self.page + 1));
+        self.host.page_spin.setValue(@floatFromInt(shown + 1));
         self.host.syncing.* = false;
         var buf: [400]u8 = undefined;
         self.host.page_total.setText(std.fmt.bufPrintSentinel(&buf, "/ {d}", .{count}, 0) catch "");
@@ -318,7 +331,9 @@ pub const BookView = struct {
         const title: []const u8 = if (row) |i| self.book.contents[i].label else "";
         var found: [64]u8 = undefined;
         const matches = if (self.matches.items.len > 0) std.fmt.bufPrint(&found, "   \u{00b7}   match {d} of {d}", .{ self.match_index + 1, self.matches.items.len }) catch "" else "";
-        const text = if (self.book.unreadable)
+        const text = if (comic and !self.book.unreadable)
+            std.fmt.bufPrintSentinel(&buf, "Page {d} of {d}{s}", .{ self.chapter + 1, self.book.chapters.len, matches }, 0) catch ""
+        else if (self.book.unreadable)
             common.tr("This part of the book cannot be read: it is damaged or protected.")
         else
             std.fmt.bufPrintSentinel(&buf, "Chapter {d} of {d}{s}{s}{s}", .{ self.chapter + 1, self.book.chapters.len, if (title.len > 0) ": " else "", title[0..validPrefix(title, 160)], matches }, 0) catch "";

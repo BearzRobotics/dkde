@@ -40,7 +40,18 @@ pub const Page = struct {
 
 /// The pages for a view `width` by `height` (logical pixels): a column no
 /// wider than reads well.
-pub fn options(width: f64, height: f64, zoom: f64, night: bool, pixel_scale: f64) Options {
+pub fn options(width: f64, height: f64, zoom: f64, night: bool, pixel_scale: f64, comic: bool) Options {
+    // A comic's page is its picture, as large as the window lets it be (less
+    // when zoomed out), with no margin and no column.
+    if (comic) return .{
+        .width = @floor(std.math.clamp(width * zoom, 160, 8000)),
+        .height = @floor(std.math.clamp(height * zoom, 160, 8000)),
+        .margin = 0,
+        .font_size = 16,
+        .book_colors = false,
+        .pixel_scale = pixel_scale,
+        .fill_pictures = true,
+    };
     const font = 17 * zoom;
     const w = std.math.clamp(width, 160, @max(160, font * 38));
     return .{
@@ -73,6 +84,14 @@ pub fn looksLike(head: []const u8) bool {
 
 var serials: u64 = 0;
 
+/// A comic: page pictures, one to a chapter.
+fn isComicFormat(format: ebook.Format) bool {
+    return switch (format) {
+        .cbz, .cbr, .cb7, .cbt => true,
+        else => false,
+    };
+}
+
 pub const Book = struct {
     gpa: Allocator,
     bytes: []u8,
@@ -91,6 +110,10 @@ pub const Book = struct {
     /// The chapter could not be read (damaged, or encrypted).
     unreadable: bool = false,
     pages: ?Layout = null,
+
+    pub fn isComic(self: *const Book) bool {
+        return isComicFormat(self.publication.format);
+    }
 
     pub fn open(gpa: Allocator, file_bytes: []const u8) !*Book {
         const self = try gpa.create(Book);
@@ -300,7 +323,7 @@ test "chapters, contents, pages, notes and finding" {
     defer surface.destroy();
     const cr = cairo.Context.create(surface);
     defer cr.destroy();
-    const o = options(600, 500, 1, false, 1);
+    const o = options(600, 500, 1, false, 1, false);
     const first = try book.show(0, o, cr);
     try std.testing.expect(first.pageCount() > 2);
     // The hidden footnote is on no page, but its link finds it.

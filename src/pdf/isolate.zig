@@ -87,6 +87,8 @@ const BookPage = extern struct {
     pixel_scale: f64,
     page: u32,
     night: u32,
+    /// Nonzero: a comic page (see `book.options`).
+    comic: u32,
 };
 
 const Reply = extern struct {
@@ -201,7 +203,7 @@ pub const Helper = struct {
         const h = cairo_image_surface_get_height(target);
         if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) return false;
         const req: Request = .{ .kind = @intFromEnum(Kind.render_book), .a = chapter, .b = @intCast(w), .c = @intCast(h) };
-        const bp: BookPage = .{ .width = o.width, .height = o.height, .margin = o.margin, .font_size = o.font_size, .pixel_scale = o.pixel_scale, .page = page, .night = @intFromBool(night) };
+        const bp: BookPage = .{ .width = o.width, .height = o.height, .margin = o.margin, .font_size = o.font_size, .pixel_scale = o.pixel_scale, .page = page, .night = @intFromBool(night), .comic = @intFromBool(b.isComic()) };
         for (0..2) |_| {
             if (!self.alive() and !self.start()) return false;
             if (self.giveBook(b) and self.sendAll(std.mem.asBytes(&req)) and self.sendAll(std.mem.asBytes(&bp))) {
@@ -589,7 +591,7 @@ pub fn runHelper() u8 {
                 cr.setSourceRgb(paper[0], paper[1], paper[2]);
                 cr.paint();
                 // The same options as the window made, so the same pages.
-                var o = book.options(bp.width, bp.height, bp.font_size / 17, night, bp.pixel_scale);
+                var o = book.options(bp.width, bp.height, bp.font_size / 17, night, bp.pixel_scale, bp.comic != 0);
                 o.width = bp.width;
                 o.height = bp.height;
                 o.margin = bp.margin;
