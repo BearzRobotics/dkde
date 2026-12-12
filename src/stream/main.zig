@@ -11,7 +11,7 @@
 //!     dkde-stream [--fps N] [--stats]       stream until the compositor goes
 //!     dkde-stream --measure                 print the terminal's picture area, WIDTHxHEIGHT
 //!
-//! Ctrl+Q (with or without Shift or Alt) leaves, whatever the program is doing.
+//! Ctrl+Q (with or without Shift or Alt) leaves, whatever the program is doing. Shift+F8 opens the sound overlay.
 //! DKDE_STREAM_KEYLOG=FILE appends what the terminal sent, in hex, for finding out why a key does nothing.
 
 const std = @import("std");
@@ -19,6 +19,7 @@ const cli = @import("cli");
 const wayland = @import("wayland");
 const core = @import("core");
 const input = @import("input.zig");
+const sound = @import("overlay.zig");
 
 pub const std_options: std.Options = .{ .logFn = core.log.logFn, .log_level = .debug };
 
@@ -130,6 +131,8 @@ const Stream = struct {
     parser: input.Parser = .{},
     pending_escape_since: u64 = 0,
     keylog: c_int = -1,
+    /// The sound overlay (Shift+F8), drawn onto the picture before it is sent.
+    overlay: sound.Overlay = .{},
 
     fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, self: *Stream) void {
         switch (event) {
@@ -323,6 +326,7 @@ const Stream = struct {
                 while (x < w * 4) : (x += 4) row_out[x] = 255;
             }
         }
+        if (self.overlay.open) sound.draw(&self.overlay, dst, w, h);
         _ = munmap(mapped.?, total);
         const t1 = nowMs();
         var b64: [128]u8 = undefined;
@@ -366,6 +370,23 @@ const Stream = struct {
                     self.quit = true;
                     return;
                 }
+                // Shift+F8 opens and closes the sound overlay; while it is open it has every key.
+                if (k.code == 66 and k.mods.shift and !k.mods.ctrl and !k.mods.alt) {
+                    if (k.state == .press) {
+                        self.overlay.open = !self.overlay.open;
+                        if (self.overlay.open) self.overlay.refresh();
+                        self.show();
+                    }
+                    return;
+                }
+                if (self.overlay.open) {
+                    if (k.state != .release) {
+                        const action = self.overlay.key(k.code);
+                        if (action == .close) self.overlay.open = false else self.overlay.perform(action);
+                        self.show();
+                    }
+                    return;
+                }
                 if (k.mods.depressed() != self.last_mods.depressed() or k.mods.locked() != self.last_mods.locked()) {
                     kb.modifiers(k.mods.depressed(), 0, k.mods.locked(), 0);
                     self.last_mods = k.mods;
@@ -373,6 +394,7 @@ const Stream = struct {
                 kb.key(t, k.code, if (k.state == .release) 0 else 1);
             },
             .pointer => |p| {
+                if (self.overlay.open) return;
                 const pointer = self.pointer orelse return;
                 const w = if (self.buf_w > 0) self.buf_w else 1280;
                 const h = if (self.buf_h > 0) self.buf_h else 720;
@@ -383,11 +405,13 @@ const Stream = struct {
                 pointer.frame();
             },
             .button => |b| {
+                if (self.overlay.open) return;
                 const pointer = self.pointer orelse return;
                 pointer.button(t, b.code, if (b.down) .pressed else .released);
                 pointer.frame();
             },
             .scroll => |s| {
+                if (self.overlay.open) return;
                 const pointer = self.pointer orelse return;
                 const axis: wl.Pointer.Axis = if (s.horizontal) .horizontal_scroll else .vertical_scroll;
                 pointer.axisSource(.wheel);
@@ -539,4 +563,5 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = input;
+    _ = sound;
 }
