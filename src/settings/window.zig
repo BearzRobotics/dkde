@@ -16,6 +16,7 @@ const common = @import("common");
 
 const labwc = common.labwc;
 const shared = @import("shared");
+const windowrulespage = @import("windowrulespage.zig");
 const sessionconf = @import("sessionconf.zig");
 const audio = common.audio;
 const users = @import("users.zig");
@@ -1652,7 +1653,7 @@ pub const SettingsWindow = struct {
         const place_drop = gtk.DropDown.newFromStrings(@ptrCast(&places));
         place_drop.setSelected(@intFromEnum(cfg.placement));
         _ = gobject.Object.signals.notify.connect(place_drop, *SettingsWindow, &onPlacementPicked, self, .{ .detail = "selected" });
-        addRowDesc(page, common.tr("Where new windows open"), common.tr("Rules for single programs can be written in compositor.toml ([[rules]])."), place_drop.as(gtk.Widget));
+        addRowDesc(page, common.tr("Where new windows open"), common.tr("A single program can have its own size and place: see \"Where each program opens\" below."), place_drop.as(gtk.Widget));
 
         const magnet = gtk.Switch.new();
         magnet.setActive(@intFromBool(cfg.snap_windows));
@@ -1667,6 +1668,7 @@ pub const SettingsWindow = struct {
             _ = gobject.Object.signals.notify.connect(focus_drop, *SettingsWindow, &onFocusPicked, self, .{ .detail = "selected" });
             addRowDesc(page, common.tr("Keyboard focus"), common.tr("Whether a window gets the keyboard by clicking it or by pointing at it."), focus_drop.as(gtk.Widget));
         }
+        if (self.ownSession()) windowrulespage.Panel.add(self, page);
         return page;
     }
 
