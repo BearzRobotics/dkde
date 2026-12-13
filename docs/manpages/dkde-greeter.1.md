@@ -38,9 +38,12 @@ The look comes from **/etc/dkde/greeter.toml**; anything it leaves out is taken 
 **[indicators]**
 : **items**, the top bar's right side in order (**session**, **power**, **clock**), and **clock-format**. The power menu shows only where logind runs.
 
+# SESSIONS
+The session drop-down offers the installed Wayland and X11 sessions. The greeter remembers the last choice of each account: after a login it writes the session to **/var/cache/dkde-greeter/last-session** (the last used by anyone) and to **/var/cache/dkde-greeter/users/USER.session**; choosing an account selects that account's session, else the last one used. The folder **/var/cache/dkde-greeter/users** must exist and be writable by the greeter's user (mode 1777 is fine). Without it the global choice is still kept.
+
 # ENVIRONMENT
 **DKDE_GREETER_THEME**
-: A theme file to read in place of **/etc/dkde/greeter.toml**, for trying one out.
+: A theme file to read in place of **/etc/dkde/greeter.toml**, for trying one out. dkde-settings(1), Login screen page, edits this file.
 
 # EXIT STATUS
 0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
@@ -48,6 +51,9 @@ The look comes from **/etc/dkde/greeter.toml**; anything it leaves out is taken 
 # FILES
 /etc/dkde/greeter.toml
 : The login screen's theme.
+
+/var/cache/dkde-greeter/
+: The remembered sessions (see SESSIONS).
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.

@@ -36,6 +36,9 @@ msg COMMAND
 # EXIT STATUS
 0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
 
+# BATTERY
+On a laptop the quick-settings area shows the battery icon (red at or below the warning level while not charging); **[panel] battery-percent = true** writes the charge beside it. The panel also watches the charge: a notification at **[power] low-battery** (15 %), a reminder halfway to **critical-battery** (5 %), and at the critical level a warning followed, 30 seconds later and if the charger is still out, by **critical-battery-action** (**poweroff**, **sleep** or **none**). A computer without a battery is never checked. These are set in Settings, Power & lock; see dkde-settings(1).
+
 # FILES
 ~/.config/dkde/calendar.toml
 : The calendar's events. The panel sends desktop notifications for their reminders, whether or not dkde-calendar is running. If online calendars were added in Settings (Online accounts), their last downloaded copies in ~/.cache/dkde/feeds/ are included. The panel never downloads them; dkde-calendar does, and tells the panel by changing sync.feeds-updated in this file.
