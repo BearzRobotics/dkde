@@ -169,7 +169,7 @@ pub const add_script =
 ;
 
 /// The groups a new standard account joins, when they exist here: devices a person at the desk uses.
-pub const default_groups = "video render audio input cdrom plugdev dialout lp lpadmin kvm netdev bluetooth";
+pub const default_groups = "video render audio input cdrom plugdev dialout lp lpadmin kvm network netdev bluetooth";
 
 /// `sh -c <script> sh $1=user $2=groups to join $3=groups to leave`, each
 /// a space-separated list of validated group names.
