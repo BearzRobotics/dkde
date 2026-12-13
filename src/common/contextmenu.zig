@@ -29,6 +29,8 @@ fn onWayland() bool {
 /// is destroyed, while open or not, is reported and may be used after it is
 /// freed. The connection ends by itself if the popover goes first.
 pub fn attach(popover: *gtk.Popover, parent: *gtk.Widget) void {
+    // Without a compositing manager the arrow's corner of an X11 popover is drawn black.
+    if (!onWayland()) popover.setHasArrow(0);
     popover.as(gtk.Widget).setParent(parent);
     _ = g_signal_connect_object(parent, "destroy", @ptrCast(&onParentGone), popover, 0);
 }
