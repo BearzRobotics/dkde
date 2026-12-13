@@ -84,6 +84,7 @@ pub const PrintersPage = struct {
     probe_index: usize = 0,
     probing: bool = false,
     probe_queue_out: ?[]u8 = null,
+    probe_direct_uri: ?[]u8 = null,
     found_out: ?[]u8 = null,
     jobs_out: ?[]u8 = null,
     share_switch: *gtk.Switch = undefined,
@@ -136,6 +137,7 @@ pub const PrintersPage = struct {
         if (self.jobs_out) |o| gpa.free(o);
         if (self.found_out) |o| gpa.free(o);
         if (self.probe_queue_out) |o| gpa.free(o);
+        if (self.probe_direct_uri) |o| gpa.free(o);
         var it = self.ink.iterator();
         while (it.next()) |e| {
             gpa.free(e.key_ptr.*);
@@ -282,10 +284,14 @@ pub const PrintersPage = struct {
             const found = pp.parseFound(a, self.found_out orelse "") catch &.{};
             const description = self.probe_descriptions.items[self.probe_index];
             for (found) |f| if (std.mem.eql(u8, f.name, description)) {
+                if (self.probe_direct_uri) |o| gpa.free(o);
+                self.probe_direct_uri = gpa.dupe(u8, f.uri) catch null;
                 hw.run(PrintersPage, self.guard, &.{ "ipptool", "-tv", f.uri, "get-printer-attributes.test" }, onProbeDirect);
                 return;
             };
         }
+        if (self.probe_direct_uri) |o| gpa.free(o);
+        self.probe_direct_uri = null;
         self.keepProbe("");
     }
 
@@ -297,7 +303,9 @@ pub const PrintersPage = struct {
     fn keepProbe(self: *PrintersPage, direct: []const u8) void {
         const name = self.probe_names.items[self.probe_index];
         const queue = self.probe_queue_out orelse "";
-        const joined = std.fmt.allocPrint(gpa, "{s}\n{s}", .{ queue, direct }) catch null;
+        // The printer's own address goes between the two answers, for what is asked of it directly.
+        const uri = if (direct.len > 0) (self.probe_direct_uri orelse "") else "";
+        const joined = std.fmt.allocPrint(gpa, "{s}\n#direct-uri={s}\n{s}", .{ queue, uri, direct }) catch null;
         if (joined) |text| {
             if (self.ink.fetchRemove(name)) |old| {
                 gpa.free(old.key);
@@ -550,6 +558,10 @@ const PrinterWindow = struct {
     share_switch: *gtk.Switch,
     share_updating: bool = false,
     share_note: *gtk.Label,
+    paper_box: *gtk.Box,
+    maint_box: *gtk.Box,
+    maint_key: ?[]u8 = null,
+    maint_status: *gtk.Label,
     options_box: *gtk.Box,
     jobs_box: *gtk.Box,
     jobs_status: *gtk.Label,
@@ -582,6 +594,9 @@ const PrinterWindow = struct {
             .driver = gtk.Label.new(""),
             .share_switch = gtk.Switch.new(),
             .share_note = gtk.Label.new(""),
+            .paper_box = gtk.Box.new(.vertical, 6),
+            .maint_box = gtk.Box.new(.vertical, 8),
+            .maint_status = gtk.Label.new(""),
             .options_box = gtk.Box.new(.vertical, 6),
             .jobs_box = gtk.Box.new(.vertical, 6),
             .jobs_status = gtk.Label.new(""),
@@ -593,6 +608,7 @@ const PrinterWindow = struct {
         _ = self.notebook.appendPage(scrolled(self.generalTab().as(gtk.Widget)).as(gtk.Widget), gtk.Label.new(common.tr("General")).as(gtk.Widget));
         _ = self.notebook.appendPage(self.optionsTab().as(gtk.Widget), gtk.Label.new(common.tr("Options")).as(gtk.Widget));
         _ = self.notebook.appendPage(self.queueTab().as(gtk.Widget), gtk.Label.new(common.tr("Queue")).as(gtk.Widget));
+        _ = self.notebook.appendPage(scrolled(self.maintenanceTab().as(gtk.Widget)).as(gtk.Widget), gtk.Label.new(common.tr("Maintenance")).as(gtk.Widget));
         self.notebook.setCurrentPage(tab);
         window.setChild(self.notebook.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(window, *PrinterWindow, &onDestroy, self, .{});
@@ -610,6 +626,7 @@ const PrinterWindow = struct {
         self.guard.kill();
         self.page.guard.release();
         if (self.long_out) |o| gpa.free(o);
+        if (self.maint_key) |k| gpa.free(k);
         self.arena.deinit();
         gpa.free(self.name);
         gpa.destroy(self);
@@ -645,6 +662,8 @@ const PrinterWindow = struct {
         self.share_updating = true;
         self.share_switch.setActive(@intFromBool(shared));
         self.share_updating = false;
+        self.fillPaper(a, about);
+        self.fillMaintenance(a, about, model);
         self.share_note.setText(if (!self.page.share_on)
             common.tr("Sharing is off for this whole computer. Turn it on at the top of the Printers page.")
         else if (shared)
@@ -671,6 +690,12 @@ const PrinterWindow = struct {
         box.append(ink_title.as(gtk.Widget));
         self.ink_box.as(gtk.Widget).addCssClass("dkde-setting-row");
         box.append(self.ink_box.as(gtk.Widget));
+        const paper_title = gtk.Label.new(common.tr("Paper"));
+        paper_title.setXalign(0);
+        paper_title.as(gtk.Widget).addCssClass("heading");
+        box.append(paper_title.as(gtk.Widget));
+        self.paper_box.as(gtk.Widget).addCssClass("dkde-setting-row");
+        box.append(self.paper_box.as(gtk.Widget));
         self.description.as(gtk.Widget).setHexpand(1);
         self.location.as(gtk.Widget).setHexpand(1);
         win.SettingsWindow.addRowDesc(box, common.tr("Name"), common.tr("Shown in print dialogs."), self.description.as(gtk.Widget));
@@ -806,6 +831,160 @@ const PrinterWindow = struct {
         if (outcome != .ok) return;
         if (!self.page.guard.dead) self.page.refresh();
         self.window.destroy();
+    }
+
+
+    // ---- Paper ----
+
+    /// The trays the printer reports, how full each is, and what paper is loaded.
+    fn fillPaper(self: *PrinterWindow, a: std.mem.Allocator, about: []const u8) void {
+        hwp.clear(self.paper_box);
+        const trays = pp.parseTrays(a, about) catch &.{};
+        const ready = pp.parseList(a, about, "media-ready") catch &.{};
+        for (trays) |t| {
+            const row = gtk.Box.new(.horizontal, 10);
+            const name = gtk.Label.new(dupeZ(a, if (t.name.len > 0) t.name else t.kind).ptr);
+            name.setXalign(0);
+            name.as(gtk.Widget).setHexpand(1);
+            row.append(name.as(gtk.Widget));
+            if (t.percent >= 0) {
+                const bar = gtk.LevelBar.new();
+                bar.setMinValue(0);
+                bar.setMaxValue(100);
+                bar.setValue(@floatFromInt(t.percent));
+                bar.as(gtk.Widget).setSizeRequest(140, 10);
+                bar.as(gtk.Widget).setValign(.center);
+                bar.as(gtk.Widget).addCssClass("dkde-ink");
+                bar.as(gtk.Widget).addCssClass("dkde-ink-other");
+                row.append(bar.as(gtk.Widget));
+                const pct = gtk.Label.new(std.fmt.allocPrintSentinel(a, "{d}%", .{t.percent}, 0) catch "");
+                pct.as(gtk.Widget).addCssClass("dkde-numeric");
+                if (t.percent <= 10) pct.as(gtk.Widget).addCssClass("error");
+                row.append(pct.as(gtk.Widget));
+            } else {
+                const unknown = gtk.Label.new(common.tr("Level not reported"));
+                unknown.as(gtk.Widget).addCssClass("dim-label");
+                row.append(unknown.as(gtk.Widget));
+            }
+            self.paper_box.append(row.as(gtk.Widget));
+        }
+        if (ready.len > 0) {
+            var line: std.ArrayList(u8) = .empty;
+            for (ready, 0..) |r, i| {
+                var buf: [96]u8 = undefined;
+                if (i > 0) line.appendSlice(a, ", ") catch {};
+                line.appendSlice(a, pp.mediaLabel(&buf, r)) catch {};
+            }
+            const loaded = gtk.Label.new(std.fmt.allocPrintSentinel(a, "Loaded: {s}", .{line.items}, 0) catch "");
+            loaded.setXalign(0);
+            loaded.setWrap(1);
+            loaded.as(gtk.Widget).addCssClass("dim-label");
+            self.paper_box.append(loaded.as(gtk.Widget));
+        }
+        if (trays.len == 0 and ready.len == 0) {
+            const none = gtk.Label.new(common.tr("This printer does not report its paper trays. Paper size and tray are chosen in the Options tab."));
+            none.setXalign(0);
+            none.setWrap(1);
+            none.as(gtk.Widget).addCssClass("dim-label");
+            self.paper_box.append(none.as(gtk.Widget));
+        }
+    }
+
+    // ---- Maintenance ----
+
+    fn maintenanceTab(self: *PrinterWindow) *gtk.Box {
+        const box = gtk.Box.new(.vertical, 8);
+        padded(box);
+        box.append(self.maint_box.as(gtk.Widget));
+        self.maint_status.setXalign(0);
+        self.maint_status.setWrap(1);
+        self.maint_status.as(gtk.Widget).addCssClass("dim-label");
+        box.append(self.maint_status.as(gtk.Widget));
+        return box;
+    }
+
+    /// Offers what this printer can do about itself: the standard ways (find it, CUPS' clean and
+    /// alignment commands) and HP's own tools for an HP printer. Rebuilt only when that set changes.
+    fn fillMaintenance(self: *PrinterWindow, a: std.mem.Allocator, about: []const u8, model: []const u8) void {
+        const m = pp.maintenance(a, about);
+        const hp = (pp.isHp(model, entryText(self.description)) or pp.isHp(entryText(self.description), "")) and hw.hasProgram("hp-clean");
+        const key = std.fmt.allocPrint(a, "{any}{any}{any}{any}{any}{any}", .{ m.identify, m.clean, m.alignment, m.self_test, hp, about.len > 0 }) catch return;
+        if (self.maint_key) |old| {
+            if (std.mem.eql(u8, old, key)) return;
+            gpa.free(old);
+        }
+        self.maint_key = gpa.dupe(u8, key) catch null;
+        hwp.clear(self.maint_box);
+        if (about.len == 0) return;
+        if (m.identify) win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Find this printer"), common.tr("Makes the printer flash or beep, to tell which one it is."), hwp.button(PrinterWindow, self, common.tr("Identify"), onIdentify, "", "").as(gtk.Widget));
+        if (m.clean) win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Clean the print head"), common.tr("Use this when lines or colours are missing. It uses a little ink."), hwp.button(PrinterWindow, self, common.tr("Clean"), onCommand, "Clean all", "").as(gtk.Widget));
+        if (m.alignment) win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Align the print head"), common.tr("Prints an alignment page."), hwp.button(PrinterWindow, self, common.tr("Print"), onCommand, "PrintAlignmentPage", "").as(gtk.Widget));
+        if (m.self_test) win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Self-test page"), common.tr("Prints the printer's own report."), hwp.button(PrinterWindow, self, common.tr("Print"), onCommand, "PrintSelfTestPage", "").as(gtk.Widget));
+        if (hp) {
+            win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Clean the print heads (HP)"), common.tr("HP's own tool: it walks through the cleaning levels."), hwp.button(PrinterWindow, self, common.tr("Open"), onHpTool, "hp-clean", "").as(gtk.Widget));
+            win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Align the print heads (HP)"), common.tr("HP's own tool: prints a page and asks which patterns look best."), hwp.button(PrinterWindow, self, common.tr("Open"), onHpTool, "hp-align", "").as(gtk.Widget));
+            if (hw.hasProgram("hp-colorcal")) win.SettingsWindow.addRowDesc(self.maint_box, common.tr("Calibrate the colours (HP)"), common.tr("HP's own tool, for printers that support it."), hwp.button(PrinterWindow, self, common.tr("Open"), onHpTool, "hp-colorcal", "").as(gtk.Widget));
+        }
+        if (self.maint_box.as(gtk.Widget).getFirstChild() == null) {
+            const none = gtk.Label.new(common.tr("This printer offers no maintenance functions through the standard interfaces. Use the buttons on the printer, or its maker's own tool."));
+            none.setXalign(0);
+            none.setWrap(1);
+            none.as(gtk.Widget).addCssClass("dim-label");
+            self.maint_box.append(none.as(gtk.Widget));
+        }
+    }
+
+    fn cacheFile(name: []const u8, data: []const u8) ?[:0]u8 {
+        const dir = std.fmt.allocPrintSentinel(gpa, "{s}/dkde", .{std.mem.span(glib.getUserCacheDir())}, 0) catch return null;
+        defer gpa.free(dir);
+        _ = glib.mkdirWithParents(dir, 0o755);
+        const path = std.fmt.allocPrintSentinel(gpa, "{s}/{s}", .{ dir, name }, 0) catch return null;
+        if (!common.fsio.tryWrite(path, data)) {
+            gpa.free(path);
+            return null;
+        }
+        return path;
+    }
+
+    /// Identify-Printer (RFC 8011 and PWG 5100.13), asked of the printer itself when its own address
+    /// is known, else through its queue.
+    fn onIdentify(self: *PrinterWindow, _: []const u8, _: []const u8) void {
+        const test_file =
+            \\{
+            \\  OPERATION Identify-Printer
+            \\  GROUP operation-attributes-tag
+            \\  ATTR charset attributes-charset utf-8
+            \\  ATTR language attributes-natural-language en
+            \\  ATTR uri printer-uri $uri
+            \\  ATTR keyword identify-actions flash,sound
+            \\  STATUS successful-ok
+            \\}
+            \\
+        ;
+        const path = cacheFile("identify-printer.test", test_file) orelse return;
+        defer gpa.free(path);
+        var uri_buf: [260]u8 = undefined;
+        const direct = pp.directUri(self.page.aboutPrinter(self.name));
+        const uri = direct orelse (std.fmt.bufPrint(&uri_buf, "ipp://localhost/printers/{s}", .{self.name}) catch return);
+        hw.run(PrinterWindow, self.guard, &.{ "ipptool", "-t", uri, path }, onMaintenanceDone);
+    }
+
+    /// A CUPS command file: the printer's driver turns the command into what the model needs.
+    fn onCommand(self: *PrinterWindow, command: []const u8, _: []const u8) void {
+        var buf: [80]u8 = undefined;
+        const body = std.fmt.bufPrint(&buf, "#CUPS-COMMAND\n{s}\n", .{command}) catch return;
+        const path = cacheFile("printer-command.txt", body) orelse return;
+        defer gpa.free(path);
+        hw.run(PrinterWindow, self.guard, &.{ "lp", "-d", self.name, "-o", "document-format=application/vnd.cups-command", path }, onMaintenanceDone);
+    }
+
+    fn onMaintenanceDone(self: *PrinterWindow, ok: bool, _: []const u8) void {
+        self.maint_status.setText(if (ok) common.tr("Sent to the printer.") else common.tr("The printer did not accept it. It may be asleep, busy or offline."));
+    }
+
+    fn onHpTool(self: *PrinterWindow, tool: []const u8, _: []const u8) void {
+        common.appinfo.spawn(gpa, &.{tool});
+        self.maint_status.setText(common.tr("HP's tool opens in its own window. Follow its steps."));
     }
 
     // ---- Options ----

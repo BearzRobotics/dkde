@@ -495,6 +495,166 @@ test "models, sharing and labels" {
     try std.testing.expectEqualStrings("HP [A6] (USB)", unescape(&out, "HP \\[A6] (USB)"));
 }
 
+// ---- paper trays and maintenance --------------------------------------------------------------
+
+pub const Tray = struct {
+    name: []const u8,
+    /// 0 to 100, or -1 when the printer does not say how full the tray is.
+    percent: i32,
+    /// The printer's own word for it: "sheetFeedAutoRemovableTray", "bin"...
+    kind: []const u8,
+};
+
+/// `printer-input-tray`: "type=sheetFeedAutoRemovableTray;maxcapacity=250;level=100;name=Tray 1,..."
+/// (RFC 3805). Levels -1, -2 and -3 mean "other", "unknown" and "some paper left".
+pub fn parseTrays(allocator: std.mem.Allocator, text: []const u8) ![]Tray {
+    const value = ippValue(text, "printer-input-tray") orelse return &.{};
+    var list: std.ArrayList(Tray) = .empty;
+    errdefer list.deinit(allocator);
+    var entries = std.mem.splitScalar(u8, value, ',');
+    while (entries.next()) |entry| {
+        var tray: Tray = .{ .name = "", .percent = -1, .kind = "" };
+        var level: i32 = -2;
+        var capacity: i32 = -2;
+        var parts = std.mem.splitScalar(u8, entry, ';');
+        while (parts.next()) |part| {
+            const eq = std.mem.indexOfScalar(u8, part, '=') orelse continue;
+            const key = std.mem.trim(u8, part[0..eq], " ");
+            const val = std.mem.trim(u8, part[eq + 1 ..], " ");
+            if (std.mem.eql(u8, key, "name")) tray.name = val;
+            if (std.mem.eql(u8, key, "type")) tray.kind = val;
+            if (std.mem.eql(u8, key, "level")) level = std.fmt.parseInt(i32, val, 10) catch -2;
+            if (std.mem.eql(u8, key, "maxcapacity")) capacity = std.fmt.parseInt(i32, val, 10) catch -2;
+        }
+        if (tray.name.len == 0 and tray.kind.len == 0) continue;
+        if (level >= 0 and capacity > 0) tray.percent = @intCast(@min(100, @divTrunc(@as(i64, level) * 100, capacity)));
+        try list.append(allocator, tray);
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// A comma-separated attribute as words: "media-ready" -> "na_letter_8.5x11in", "iso_a4_210x297mm".
+pub fn parseList(allocator: std.mem.Allocator, text: []const u8, name: []const u8) ![][]const u8 {
+    const value = ippValue(text, name) orelse return &.{};
+    var list: std.ArrayList([]const u8) = .empty;
+    errdefer list.deinit(allocator);
+    var words = std.mem.splitScalar(u8, value, ',');
+    while (words.next()) |w| {
+        const t = std.mem.trim(u8, w, " ");
+        if (t.len > 0 and !std.mem.eql(u8, t, "none")) try list.append(allocator, t);
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+pub fn listHas(list: []const []const u8, word: []const u8) bool {
+    for (list) |w| if (std.ascii.eqlIgnoreCase(w, word)) return true;
+    return false;
+}
+
+/// "na_letter_8.5x11in" -> "Letter (8.5 x 11 in)", "iso_a4_210x297mm" -> "A4 (210 x 297 mm)".
+pub fn mediaLabel(buf: []u8, name: []const u8) []const u8 {
+    var parts = std.mem.splitScalar(u8, name, '_');
+    const class = parts.next() orelse return copyInto(buf, name);
+    const middle = parts.next() orelse return copyInto(buf, name);
+    if (std.mem.eql(u8, class, "custom")) return copyInto(buf, name);
+    const size = parts.next() orelse return copyInto(buf, name);
+    if (parts.next() != null or std.mem.indexOfScalar(u8, size, 'x') == null) return copyInto(buf, name);
+    const in_mm = std.mem.endsWith(u8, size, "mm");
+    if (!in_mm and !std.mem.endsWith(u8, size, "in")) return copyInto(buf, name);
+    const digits = size[0 .. size.len - 2];
+    const x = std.mem.indexOfScalar(u8, digits, 'x').?;
+    var word: [48]u8 = undefined;
+    var w: []const u8 = copyInto(&word, middle);
+    // "a4" is "A4" and "letter" is "Letter"; "index-4x6" is an index card.
+    if (std.mem.eql(u8, class, "iso") or std.mem.eql(u8, class, "jis") or std.mem.eql(u8, class, "roc")) {
+        for (word[0..w.len]) |*c| c.* = std.ascii.toUpper(c.*);
+    } else if (w.len > 0) {
+        word[0] = std.ascii.toUpper(word[0]);
+        for (word[0..w.len]) |*c| if (c.* == '-') {
+            c.* = ' ';
+        };
+    }
+    w = word[0..w.len];
+    return std.fmt.bufPrint(buf, "{s} ({s} x {s} {s})", .{ w, digits[0..x], digits[x + 1 ..], if (in_mm) "mm" else "in" }) catch copyInto(buf, name);
+}
+
+/// What a printer can be asked to do about itself, from the words it reports.
+pub const Maintenance = struct {
+    /// "Identify-Printer" is supported: it can flash or beep so it can be found.
+    identify: bool = false,
+    /// CUPS command files (`printer-commands`): clean, alignment page, self-test page.
+    clean: bool = false,
+    alignment: bool = false,
+    self_test: bool = false,
+
+    pub fn any(self: Maintenance) bool {
+        return self.identify or self.clean or self.alignment or self.self_test;
+    }
+};
+
+pub fn maintenance(allocator: std.mem.Allocator, text: []const u8) Maintenance {
+    var m: Maintenance = .{};
+    const actions = parseList(allocator, text, "identify-actions-supported") catch &.{};
+    defer if (actions.len > 0) allocator.free(actions);
+    m.identify = actions.len > 0;
+    const commands = parseList(allocator, text, "printer-commands") catch &.{};
+    defer if (commands.len > 0) allocator.free(commands);
+    m.clean = listHas(commands, "Clean");
+    m.alignment = listHas(commands, "PrintAlignmentPage");
+    m.self_test = listHas(commands, "PrintSelfTestPage");
+    return m;
+}
+
+/// The printer's own address, which the page notes ahead of what the printer itself said:
+/// "#direct-uri=ipp://host:60000/ipp/print".
+pub fn directUri(text: []const u8) ?[]const u8 {
+    const key = "#direct-uri=";
+    const at = std.mem.indexOf(u8, text, key) orelse return null;
+    const rest = text[at + key.len ..];
+    const uri = std.mem.trim(u8, rest[0 .. std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len], " \r");
+    return if (uri.len == 0) null else uri;
+}
+
+/// HPLIP's tools take over the maintenance of an HP printer: the ones its own driver has no
+/// command file for.
+pub fn isHp(make_and_model: []const u8, device_name: []const u8) bool {
+    return std.ascii.startsWithIgnoreCase(make_and_model, "HP ") or std.ascii.startsWithIgnoreCase(device_name, "HP ") or
+        std.ascii.startsWithIgnoreCase(make_and_model, "Hewlett");
+}
+
+test "paper trays and media" {
+    const a = std.testing.allocator;
+    const text =
+        "        printer-input-tray (1setOf octetString) = type=sheetFeedAutoRemovableTray;mediafeed=0;maxcapacity=250;level=125;name=Tray 1,type=sheetFeedManual;maxcapacity=-2;level=-2;name=Manual feed\n" ++
+        "        media-ready (1setOf keyword|name) = na_letter_8.5x11in,iso_a4_210x297mm\n" ++
+        "        identify-actions-supported (1setOf keyword) = flash,sound\n" ++
+        "        printer-commands (1setOf keyword) = Clean,PrintAlignmentPage,ReportLevels\n";
+    const trays = try parseTrays(a, text);
+    defer a.free(trays);
+    try std.testing.expectEqual(@as(usize, 2), trays.len);
+    try std.testing.expectEqualStrings("Tray 1", trays[0].name);
+    try std.testing.expectEqual(@as(i32, 50), trays[0].percent);
+    try std.testing.expectEqual(@as(i32, -1), trays[1].percent);
+    const ready = try parseList(a, text, "media-ready");
+    defer a.free(ready);
+    try std.testing.expectEqual(@as(usize, 2), ready.len);
+    var buf: [96]u8 = undefined;
+    try std.testing.expectEqualStrings("Letter (8.5 x 11 in)", mediaLabel(&buf, ready[0]));
+    try std.testing.expectEqualStrings("A4 (210 x 297 mm)", mediaLabel(&buf, ready[1]));
+    try std.testing.expectEqualStrings("Index 4x6 (4 x 6 in)", mediaLabel(&buf, "na_index-4x6_4x6in"));
+    try std.testing.expectEqualStrings("custom_min_3x5in", mediaLabel(&buf, "custom_min_3x5in"));
+    const m = maintenance(a, text);
+    try std.testing.expect(m.identify and m.clean and m.alignment and !m.self_test and m.any());
+    try std.testing.expect(!maintenance(a, "printer-state (enum) = idle\n").any());
+    try std.testing.expectEqualStrings("ipp://h:60000/ipp/print", directUri("x\n#direct-uri=ipp://h:60000/ipp/print\ny").?);
+    try std.testing.expect(directUri("nothing") == null);
+    try std.testing.expect(isHp("HP Printer, driverless", "") and isHp("", "HP ENVY 5000 series") and !isHp("Canon TS", "Canon"));
+    // A tray with no name and no type is not one.
+    const none = try parseTrays(a, "printer-input-tray (1setOf octetString) = level=5\n");
+    defer a.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
 // ---- tests --------------------------------------------------------------------------------
 
 test "lpstat -l -p" {
