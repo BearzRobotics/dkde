@@ -2472,6 +2472,8 @@ fn reloadConfig() void {
     publishDesktops();
     arrange();
     focusTop();
+    // A setting that dims windows (inactive-opacity, trailfocus) may have just been turned off.
+    refreshOpacities();
 }
 
 /// ~/.config/dkde (or $XDG_CONFIG_HOME/dkde), where dkde.toml lives.
@@ -2508,7 +2510,7 @@ fn watchConfig() void {
     config_name = config_name_buf[0..base.len];
     const fd = c.inotify_init1(c.IN_NONBLOCK | c.IN_CLOEXEC);
     if (fd < 0) return;
-    if (c.inotify_add_watch(fd, dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO) < 0) {
+    if (c.inotify_add_watch(fd, dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO | c.IN_DELETE | c.IN_MOVED_FROM) < 0) {
         _ = c.close(fd);
         return;
     }
@@ -2516,7 +2518,7 @@ fn watchConfig() void {
     // dkde.toml (accent, dark mode, font) is watched too, in its own folder when that is not the same one.
     var look_dir_buf: [1024]u8 = undefined;
     if (userConfigDir(&look_dir_buf)) |look_dir| {
-        if (!std.mem.eql(u8, look_dir, dir)) _ = c.inotify_add_watch(fd, look_dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO);
+        if (!std.mem.eql(u8, look_dir, dir)) _ = c.inotify_add_watch(fd, look_dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO | c.IN_DELETE | c.IN_MOVED_FROM);
     }
 }
 

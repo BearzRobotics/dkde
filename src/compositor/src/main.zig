@@ -4590,7 +4590,7 @@ fn watchConfigFile(display: *c.wl_display) void {
     config_name = config_name_buf[0..base.len];
     const fd = c.inotify_init1(c.IN_NONBLOCK | c.IN_CLOEXEC);
     if (fd < 0) return;
-    if (c.inotify_add_watch(fd, dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO) < 0) {
+    if (c.inotify_add_watch(fd, dir.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO | c.IN_DELETE | c.IN_MOVED_FROM) < 0) {
         _ = c.close(fd);
         return;
     }
