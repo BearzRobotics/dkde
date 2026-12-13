@@ -17,6 +17,13 @@ pub const Item = struct {
 
 extern fn g_signal_connect_object(instance: *anyopaque, detailed_signal: [*:0]const u8, handler: *const anyopaque, gobject: *anyopaque, connect_flags: c_int) c_ulong;
 
+/// X11 without a compositing manager draws the margin a popover keeps for its shadow as a black box
+/// around the menu; there, menus are drawn without a shadow.
+fn onWayland() bool {
+    const display = gdk.Display.getDefault() orelse return true;
+    return std.mem.startsWith(u8, std.mem.span(display.getName()), "wayland");
+}
+
 /// Makes `popover` a child of `parent` that leaves when `parent` goes. A
 /// popover is not a child GTK takes down by itself: one left on a widget that
 /// is destroyed, while open or not, is reported and may be used after it is
@@ -51,6 +58,7 @@ pub fn show(
 ) void {
     const popover = gtk.Popover.new();
     popover.as(gtk.Widget).addCssClass("dkde-context-menu");
+    if (!onWayland()) popover.as(gtk.Widget).addCssClass("dkde-no-shadow");
     attach(popover, parent);
     popover.setHasArrow(0);
     const rect: gdk.Rectangle = .{ .f_x = @intFromFloat(x), .f_y = @intFromFloat(y), .f_width = 1, .f_height = 1 };

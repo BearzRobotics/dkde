@@ -494,6 +494,11 @@ const Greeter = struct {
     fn showUser(self: *Greeter) void {
         const index = self.users.getSelected();
         const name: [:0]const u8 = if (index < self.names.items.len) self.names.items[index] else "";
+        // Each account starts with the desktop it chose last time.
+        if (name.len > 0 and self.sessions.items.len > 1) {
+            self.sessions_box.setSelected(self.preferredSessionFor(name));
+            if (self.session_button) |b| self.updateSessionTip(b);
+        }
         if (self.theme.style == .list) {
             self.selectRow(index);
             var wall: [512]u8 = undefined;
@@ -602,18 +607,39 @@ const Greeter = struct {
         self.sessions.append(a, .{ .name = n, .exec = e, .x11 = x11, .file = f }) catch {};
     }
 
-    /// The index of the session chosen last time, or of the first (dkde's own).
-    fn preferredSession(self: *Greeter) u32 {
+    /// The file holding the session `user` chose last, beside the copies of the account's picture.
+    fn sessionFileOf(self: *Greeter, buf: []u8, user: []const u8) ?[:0]const u8 {
+        if (self.theme.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.session", .{ self.theme.user_cache, user }, 0) catch null;
+    }
+
+    fn indexOfSessionFile(self: *Greeter, path: []const u8) ?u32 {
         const a = self.allocator;
-        const text = (common.fsio.readFile(a, last_session_file, 512) catch return 0) orelse return 0;
+        const text = (common.fsio.readFile(a, path, 512) catch return null) orelse return null;
         defer a.free(text);
         const want = std.mem.trim(u8, text, " \n\r\t");
         for (self.sessions.items, 0..) |s, i| if (std.mem.eql(u8, s.file, want)) return @intCast(i);
-        return 0;
+        return null;
+    }
+
+    /// The session `user` chose last time; else the last one anybody chose; else the first (dkde's own).
+    fn preferredSessionFor(self: *Greeter, user: []const u8) u32 {
+        var buf: [600]u8 = undefined;
+        if (self.sessionFileOf(&buf, user)) |path| if (self.indexOfSessionFile(path)) |i| return i;
+        return self.indexOfSessionFile(last_session_file) orelse 0;
+    }
+
+    fn preferredSession(self: *Greeter) u32 {
+        return self.indexOfSessionFile(last_session_file) orelse 0;
     }
 
     fn rememberSession(self: *Greeter, index: usize) void {
-        common.fsio.writeFileAtomic(last_session_file, self.sessions.items[index].file) catch {};
+        const file = self.sessions.items[index].file;
+        common.fsio.writeFileAtomic(last_session_file, file) catch {};
+        const user = self.users.getSelected();
+        if (user >= self.names.items.len) return;
+        var buf: [600]u8 = undefined;
+        if (self.sessionFileOf(&buf, self.names.items[user])) |path| common.fsio.writeFileAtomic(path, file) catch |err| std.log.warn("cannot remember the session: {s}", .{@errorName(err)});
     }
 
     fn onActivateEntry(_: *gtk.PasswordEntry, self: *Greeter) callconv(.c) void {

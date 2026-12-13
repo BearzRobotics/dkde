@@ -510,6 +510,12 @@ window.dkde-panel popover label {
   color: inherit;
 }
 
+/* X11 has no shadow room around a popover without a compositing manager (a black box shows). */
+window.dkde popover.dkde-no-shadow contents,
+window.dkde-panel popover.dkde-no-shadow contents {
+  box-shadow: none;
+}
+
 /* The right-click menu is compact, like Windows 11's. */
 window.dkde popover.dkde-context-menu contents {
   padding: 3px;
