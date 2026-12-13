@@ -59,6 +59,15 @@ pub const SimpleList = struct {
 
     const ColCtx = struct { list: *SimpleList, col: usize };
 
+    /// An empty column that takes the room left over, so every real column can be dragged wider or narrower.
+    pub fn addFiller(view: *gtk.ColumnView) void {
+        const factory = gtk.SignalListItemFactory.new();
+        const filler = gtk.ColumnViewColumn.new("", factory.as(gtk.ListItemFactory));
+        filler.setExpand(1);
+        filler.setResizable(0);
+        view.appendColumn(filler);
+    }
+
     pub fn create(gpa: std.mem.Allocator, specs: []const ColumnSpec, source: Source) *SimpleList {
         const self = gpa.create(SimpleList) catch @panic("OOM");
         const model = gtk.StringList.new(null);
@@ -79,12 +88,14 @@ pub const SimpleList = struct {
             _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *ColCtx, &onTeardown, ctx, .{});
             const column = gtk.ColumnViewColumn.new(spec.title, factory.as(gtk.ListItemFactory));
             column.setResizable(1);
-            column.setExpand(@intFromBool(spec.expand));
-            if (spec.width > 0) column.setFixedWidth(spec.width);
+            // A column that stretches cannot be dragged to a width (GTK gives its share back to it): the
+            // stretching is done by an empty column after the last one.
+            column.setFixedWidth(if (spec.width > 0) spec.width else 360);
             column.setSorter(gtk.CustomSorter.new(null, null, null).as(gtk.Sorter));
             view.appendColumn(column);
             self.cols.append(gpa, column) catch {};
         }
+        addFiller(view);
         if (view.getSorter()) |sorter| _ = gtk.Sorter.signals.changed.connect(sorter, *SimpleList, &onSortChanged, self, .{});
         _ = gtk.ColumnView.signals.activate.connect(view, *SimpleList, &onActivate, self, .{});
         const click = gtk.GestureClick.new();

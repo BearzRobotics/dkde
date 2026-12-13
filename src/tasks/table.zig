@@ -18,6 +18,7 @@ const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
+const simplelist = @import("simplelist.zig");
 const common = @import("common");
 
 const sampler_mod = @import("sampler.zig");
@@ -155,14 +156,14 @@ pub const Table = struct {
             const column = gtk.ColumnViewColumn.new(c.title(), factory.as(gtk.ListItemFactory));
             column.setVisible(@intFromBool(self.visible[@intFromEnum(c)]));
             column.setResizable(1);
-            column.setExpand(@intFromBool(c == .name or c == .command));
             column.setSorter(gtk.CustomSorter.new(null, null, null).as(gtk.Sorter));
             column.setHeaderMenu(header_menu.as(gio.MenuModel));
             column.as(gobject.Object).setData("dkde-ctx", ctx);
-            if (self.savedWidth(c)) |w| column.setFixedWidth(w) else if (c == .name) column.setFixedWidth(260);
+            if (self.savedWidth(c)) |w| column.setFixedWidth(w) else if (c == .name) column.setFixedWidth(260) else if (c == .command) column.setFixedWidth(420);
             self.cols[@intFromEnum(c)] = column;
             view.appendColumn(column);
         }
+        simplelist.SimpleList.addFiller(view);
         header_menu.as(gobject.Object).unref();
         if (view.getSorter()) |sorter| _ = gtk.Sorter.signals.changed.connect(sorter, *Table, &onSortChanged, self, .{});
         if (self.cols[@intFromEnum(self.sort_by)]) |c| view.sortByColumn(c, if (self.sort_reverse == self.sort_by.bigFirst()) .ascending else .descending);

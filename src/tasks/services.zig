@@ -246,6 +246,8 @@ pub const Page = struct {
     user_init: Init,
     /// dinit's system states need root; read once with the password.
     sys_states: ?[]u8 = null,
+    /// A silent reading with the unlocked padlock is on its way.
+    states_reading: bool = false,
     states_button: *gtk.Button,
     search: *gtk.SearchEntry,
     query: [64]u8 = undefined,
@@ -334,8 +336,10 @@ pub const Page = struct {
             _ = gtk.Button.signals.clicked.connect(reset_b, *Page, &onResetAll, self, .{});
             bar.append(reset_b.as(gtk.Widget));
         }
-        self.states_button.as(gtk.Widget).setTooltipText(t("dinit tells the state of system services only to the administrator"));
+        self.states_button.as(gtk.Widget).setTooltipText(t("dinit tells the state of system services only to the administrator: unlock the padlock first"));
         self.states_button.as(gtk.Widget).setVisible(0);
+        common.elevate.gate(self.states_button.as(gtk.Widget));
+        common.elevate.onChange(onLockChanged, self);
         _ = gtk.Button.signals.clicked.connect(self.states_button, *Page, &onReadStates, self, .{});
         bar.append(self.states_button.as(gtk.Widget));
         const names = [_][:0]const u8{ "Start", "Stop", "Restart", "Enable", "Disable", "Logs" };
@@ -386,6 +390,7 @@ pub const Page = struct {
 
     pub fn destroy(self: *Page) void {
         self.guard.kill();
+        common.elevate.removeListener(onLockChanged, self);
         self.list.destroy();
         self.services.deinit(self.gpa);
         self.incoming.deinit(self.gpa);
@@ -472,8 +477,21 @@ pub const Page = struct {
         }
         std.mem.swap(std.ArrayList(Service), &self.services, &self.incoming);
         self.states_button.as(gtk.Widget).setVisible(@intFromBool(!sys_dinit_known));
+        // With the padlock open the password is already given: read the states without asking.
+        if (!sys_dinit_known and common.elevate.isUnlocked()) self.readStatesQuietly();
         self.loaded = true;
         self.refresh();
+    }
+
+    fn readStatesQuietly(self: *Page) void {
+        if (self.states_reading) return;
+        self.states_reading = true;
+        common.elevate.runCapture(self.window, t("Read the state of the system's services"), &.{ "dinitctl", "--system", "list" }, Page, onStatesRead, self);
+    }
+
+    fn onLockChanged(data: ?*anyopaque) void {
+        const self: *Page = @ptrCast(@alignCast(data.?));
+        if (common.elevate.isUnlocked() and self.states_button.as(gtk.Widget).getVisible() != 0) self.readStatesQuietly();
     }
 
     fn onReadStates(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -481,6 +499,7 @@ pub const Page = struct {
     }
 
     fn onStatesRead(self: *Page, outcome: common.elevate.Outcome, out: []const u8) void {
+        self.states_reading = false;
         if (outcome != .ok) return;
         if (self.sys_states) |x| self.gpa.free(x);
         self.sys_states = self.gpa.dupe(u8, out) catch null;
@@ -521,7 +540,7 @@ pub const Page = struct {
             .none => "no service manager",
         };
         const msg = if (unknown > 0)
-            std.fmt.bufPrintSentinel(&b, "{d} services ({s}). dinit tells the state of system services only to the administrator: Show states asks for the password.", .{ self.services.items.len, manager }, 0) catch ""
+            std.fmt.bufPrintSentinel(&b, "{d} services ({s}). dinit tells the state of system services only to the administrator: unlock the padlock at the top to show them.", .{ self.services.items.len, manager }, 0) catch ""
         else
             std.fmt.bufPrintSentinel(&b, "{d} services, {d} running ({s})", .{ self.services.items.len, running, manager }, 0) catch "";
         self.status_label.setText(msg);
