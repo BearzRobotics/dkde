@@ -24,6 +24,7 @@ const aboutpage = @import("aboutpage.zig");
 const developerpage = @import("developerpage.zig");
 const regionpage = @import("regionpage.zig");
 const onlinepage = @import("onlinepage.zig");
+const loginpage = @import("loginpage.zig");
 const sourcespage = @import("sourcespage.zig");
 const termpreview = @import("termpreview.zig");
 
@@ -66,6 +67,7 @@ const pages = [_]Page{
     .{ .id = "about", .title = "About", .icon = "help-about-symbolic", .category = 1, .desc = "This computer: name, system, processor, memory, storage" },
     .{ .id = "developer", .title = "For developers", .icon = "applications-development-symbolic", .category = 1, .desc = "Logging, the GTK inspector and diagnostics for DKDE programs" },
     .{ .id = "online", .title = "Online accounts", .icon = "preferences-system-network-symbolic", .category = 5, .desc = "Optional online calendars for the calendar and its reminders" },
+    .{ .id = "loginscreen", .title = "Login screen", .icon = "system-lock-screen-symbolic", .category = 5, .desc = "How the login screen looks: accounts, background, colours (administrator)" },
     .{ .id = "users", .title = "User", .icon = "avatar-default-symbolic", .category = 5, .desc = "Your account and the other accounts on this computer" },
 };
 
@@ -576,6 +578,8 @@ pub const SettingsWindow = struct {
                 regionpage.RegionPage.build(self)
             else if (std.mem.eql(u8, id, "online"))
                 onlinepage.OnlinePage.build(self)
+            else if (std.mem.eql(u8, id, "loginscreen"))
+                loginpage.LoginPage.build(self)
             else if (std.mem.eql(u8, id, "sources"))
                 sourcespage.SourcesPage.build(self)
             else if (std.mem.eql(u8, id, "power"))
