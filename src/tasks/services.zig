@@ -491,7 +491,12 @@ pub const Page = struct {
 
     fn onLockChanged(data: ?*anyopaque) void {
         const self: *Page = @ptrCast(@alignCast(data.?));
-        if (common.elevate.isUnlocked() and self.states_button.as(gtk.Widget).getVisible() != 0) self.readStatesQuietly();
+        // The buttons follow the lock, and the list is read again: with the padlock open dinit's
+        // system states (and everything else that needed the password) can be read.
+        onSelection(self);
+        if (common.elevate.isUnlocked()) {
+            if (self.states_button.as(gtk.Widget).getVisible() != 0) self.readStatesQuietly() else self.reload();
+        }
     }
 
     fn onReadStates(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -602,19 +607,25 @@ pub const Page = struct {
         const self: *Page = @ptrCast(@alignCast(owner));
         const s = self.selected();
         const known = s != null and !std.mem.eql(u8, Service.get(&s.?.active), "unknown");
+        // Changing a system service is the administrator's: the buttons wait for the padlock.
+        // A service of your own session needs none.
+        const admin = common.elevate.isUnlocked() or (s != null and s.?.user);
         const on = [_]bool{
-            s != null and (!known or !s.?.running()),
-            s != null and (!known or s.?.running()),
-            s != null and (!known or s.?.running()),
-            s != null and !std.mem.eql(u8, s.?.startup(), "Automatic"),
-            s != null and std.mem.eql(u8, s.?.startup(), "Automatic"),
+            admin and s != null and (!known or !s.?.running()),
+            admin and s != null and (!known or s.?.running()),
+            admin and s != null and (!known or s.?.running()),
+            admin and s != null and !std.mem.eql(u8, s.?.startup(), "Automatic"),
+            admin and s != null and std.mem.eql(u8, s.?.startup(), "Automatic"),
             s != null,
         };
         for (self.buttons, on) |b, v| b.as(gtk.Widget).setSensitive(@intFromBool(v));
         // Masking is systemd's; dinit has none.
         const masked = s != null and std.mem.startsWith(u8, Service.get(&s.?.file_state), "masked");
-        self.enableAction("mask", s != null and !s.?.dinit and !masked);
-        self.enableAction("unmask", s != null and !s.?.dinit and masked);
+        self.enableAction("start", on[0]);
+        self.enableAction("stop", on[1]);
+        self.enableAction("restart", on[2]);
+        self.enableAction("mask", admin and s != null and !s.?.dinit and !masked);
+        self.enableAction("unmask", admin and s != null and !s.?.dinit and masked);
         self.enableAction("enable", on[3] and !masked);
         self.enableAction("disable", on[4]);
         if (masked) self.buttons[3].as(gtk.Widget).setSensitive(0);
