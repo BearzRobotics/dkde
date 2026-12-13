@@ -1546,3 +1546,7 @@ levelbar.dkde-ink-magenta block.filled { background-color: #d6409f; }
 levelbar.dkde-ink-yellow block.filled { background-color: #f2c200; }
 levelbar.dkde-ink-multi block.filled { background-image: linear-gradient(to right, #00b4d8, #d6409f, #f2c200); }
 levelbar.dkde-ink-other block.filled { background-color: #6c757d; }
+
+/* Battery at or below the warning level, not charging. */
+.dkde-battery-low { color: #e5342b; }
+image.dkde-battery-low { -gtk-icon-style: symbolic; color: #e5342b; }

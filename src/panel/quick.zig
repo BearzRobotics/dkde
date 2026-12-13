@@ -607,6 +607,22 @@ pub const Quick = struct {
             buf[name.len] = 0;
             bar.battery.setFromIconName(@ptrCast(buf[0..name.len :0]));
         }
+        // Red when the charge runs low on the battery (the warning level).
+        {
+            const w = bar.battery.as(gtk.Widget);
+            const low_at: i64 = blk: {
+                const v = self.config.getInt("power", "low-battery", 15);
+                break :blk if (v > 0) v else 15;
+            };
+            const red = battery_on and if (self.battery) |b| (!b.charging and b.percent <= low_at) else false;
+            if (red) {
+                w.addCssClass("dkde-battery-low");
+                bar.battery_text.as(gtk.Widget).addCssClass("dkde-battery-low");
+            } else {
+                w.removeCssClass("dkde-battery-low");
+                bar.battery_text.as(gtk.Widget).removeCssClass("dkde-battery-low");
+            }
+        }
         const percent_on = battery_on and self.config.getBool("panel", "battery-percent", false);
         bar.battery_text.as(gtk.Widget).setVisible(@intFromBool(percent_on));
         if (percent_on) {

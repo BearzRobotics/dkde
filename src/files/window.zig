@@ -1866,8 +1866,11 @@ pub const FilesWindow = struct {
             },
             .modified => {
                 icon.as(gtk.Widget).setVisible(0);
-                if (info.getModificationDateTime()) |dt| {
-                    defer dt.unref();
+                if (info.getModificationDateTime()) |utc| {
+                    defer utc.unref();
+                    // GIO gives the time in UTC; people read their own clock.
+                    const dt = utc.toLocal() orelse utc;
+                    defer if (dt != utc) dt.unref();
                     if (dt.format("%x %H:%M")) |text| {
                         defer glib.free(text);
                         label.setText(text);

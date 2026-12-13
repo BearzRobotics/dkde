@@ -18,7 +18,7 @@ pub const Limits = struct {
     low: u32 = 15,
     /// Percent at or below which the second warning is shown and the action runs.
     critical: u32 = 5,
-    action: Action = .sleep,
+    action: Action = .poweroff,
 };
 
 pub const Action = enum {
@@ -30,7 +30,8 @@ pub const Action = enum {
     pub fn parse(text: []const u8) Action {
         if (std.ascii.eqlIgnoreCase(text, "none")) return .none;
         if (std.ascii.eqlIgnoreCase(text, "poweroff")) return .poweroff;
-        return .sleep;
+        if (std.ascii.eqlIgnoreCase(text, "sleep")) return .sleep;
+        return .poweroff;
     }
 };
 
@@ -169,7 +170,7 @@ pub const PowerWatch = struct {
 
     fn limits(self: *PowerWatch) Limits {
         const a = self.allocator;
-        const text = self.config.getString(a, "power", "critical-battery-action", "sleep") catch return .{};
+        const text = self.config.getString(a, "power", "critical-battery-action", "poweroff") catch return .{};
         defer a.free(text);
         return .{
             .low = @intCast(std.math.clamp(self.config.getInt("power", "low-battery", 15), 0, 100)),
@@ -330,5 +331,5 @@ test "poll faster near the limit" {
 test "Action.parse" {
     try std.testing.expectEqual(Action.none, Action.parse("none"));
     try std.testing.expectEqual(Action.poweroff, Action.parse("PowerOff"));
-    try std.testing.expectEqual(Action.sleep, Action.parse("anything else"));
+    try std.testing.expectEqual(Action.poweroff, Action.parse("anything else"));
 }

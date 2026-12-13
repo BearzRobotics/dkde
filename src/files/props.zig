@@ -206,8 +206,11 @@ fn addRow(grid: *gtk.Grid, row: *c_int, label: [:0]const u8, value: []const u8) 
 
 fn addTime(allocator: std.mem.Allocator, grid: *gtk.Grid, row: *c_int, label: [:0]const u8, time: ?*glib.DateTime) void {
     _ = allocator;
-    const dt = time orelse return;
-    defer dt.unref();
+    const utc = time orelse return;
+    defer utc.unref();
+    // GIO gives the time in UTC; people read their own clock.
+    const dt = utc.toLocal() orelse utc;
+    defer if (dt != utc) dt.unref();
     const text = dt.format("%c") orelse return;
     defer glib.free(text);
     addRow(grid, row, label, std.mem.span(text));

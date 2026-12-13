@@ -110,5 +110,5 @@ low-battery = 15
 # A second notification that stays until dismissed, and, after 30 seconds
 # without a charger, the action below.
 critical-battery = 5
-# sleep, poweroff or none (warn only). Sleep uses [menu] sleep-command.
-critical-battery-action = "sleep"
+# poweroff (default), sleep or none (warn only). Sleep uses [menu] sleep-command.
+critical-battery-action = "poweroff"
