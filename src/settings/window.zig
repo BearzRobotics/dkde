@@ -1099,7 +1099,7 @@ pub const SettingsWindow = struct {
             .{ .label = "Password", .kind = .password },
             .{ .label = "Confirm password", .kind = .password },
             .{ .label = "Administrator (sudo)", .kind = .check },
-            .{ .label = "Access to devices: graphics, sound, input, drives, serial ports, printers, virtual machines", .kind = .check, .initial = "yes" },
+            .{ .label = "Access to devices: graphics, sound, input, drives, serial ports, printers, virtual machines, network and Bluetooth", .kind = .check, .initial = "yes" },
         }, common.tr("Create"));
 
         const name = self.selectedName() orelse {
