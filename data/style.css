@@ -1517,7 +1517,7 @@ window.dkde-greeter .dkde-greeter-user.selected { border-color: @greeter_accent;
 window.dkde-greeter .dkde-greeter-pick { background: none; border: none; box-shadow: none; color: inherit; padding: 0 4px; }
 window.dkde-greeter .dkde-greeter-open { padding: 8px 8px 6px 8px; }
 window.dkde-greeter .dkde-greeter-small { min-width: 48px; min-height: 48px; font-size: 20px; }
-window.dkde-greeter .dkde-greeter-face { min-width: 48px; min-height: 48px; max-width: 48px; max-height: 48px; border-radius: 999px; }
+window.dkde-greeter .dkde-greeter-face { min-width: 48px; min-height: 48px; border-radius: 999px; }
 window.dkde-greeter .dkde-greeter-session,
 window.dkde-greeter .dkde-greeter-session > button {
   background-image: none;

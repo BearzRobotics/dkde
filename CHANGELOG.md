@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Login screen: a list of accounts.** Every account is a bubble in a column on the left; the chosen one opens for its password, with a round button on its right to pick the desktop when more than one is installed. Behind it is that account's own desktop background (the panel leaves a scaled copy, with the profile picture, in `/var/cache/dkde-greeter/users`; `[greeter] share-background` and `share-picture` in `dkde.toml` turn each off). `[layout] style = "card"` in `/etc/dkde/greeter.toml` brings back the old single box; `[theme] user-background = false` stops using the accounts' pictures. Packagers: that folder is mode 1777.
+- **Settings > Printers rebuilt.** A card for each printer (name, status, location, default, jobs waiting, and what it reports in words: toner low, out of paper, jam), a window for each with its name and location, default, pause and resume, test page and removal, the account's print options (paper, two-sided, colour, resolution) and its queue with cancel; and an Add window that finds printers on the network (`ippfind`) and on USB and adds them driverless.
+- **dkde-session says why an X11 start will fail** (no `xauth`, `/tmp/.X11-unix` not owned by root, a console the user cannot open) instead of leaving only the greeter back on screen.
+
 ## 0.3.9-rc12 (2026-12-12)
 
 - **Icons: your icon theme wins.** The Microsoft Fluent UI place icons (folders, home, trash, drives) that dkde-ui carried now sit in a hidden `dkde-ui-places` theme behind the chosen icon theme, so the file manager sidebar follows your theme and the Microsoft ones only fill gaps.
