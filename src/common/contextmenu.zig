@@ -118,6 +118,9 @@ fn unparentIdle(data: ?*anyopaque) callconv(.c) c_int {
 /// short parent then shows scroll bars (more than one, nested). Context menus here
 /// are short lists that should simply be as tall as they are, so switch them off.
 pub fn noScrollBars(popover: *gtk.PopoverMenu) void {
+    // Under X11 a menu with its scroll windows forced to full height closed the
+    // moment it opened (Task Manager's row menu never showed), so leave them.
+    if (!onWayland()) return;
     noScrollIn(popover.as(gtk.Widget));
 }
 

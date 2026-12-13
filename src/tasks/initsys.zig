@@ -133,6 +133,8 @@ pub fn parseDinitFile(text: []const u8) DinitFile {
         const line = std.mem.trim(u8, raw, " \t\r");
         if (line.len == 0) continue;
         if (line[0] == '#') {
+            // A shebang names the interpreter of a helper script, not a service.
+            if (line.len > 1 and line[1] == '!') continue;
             const c = std.mem.trim(u8, line[1..], " \t");
             if (!described and c.len > 0) {
                 described = true;
@@ -228,4 +230,9 @@ test "dinit service files" {
     try std.testing.expectEqualStrings("/var/log/sshd.log", std.mem.sliceTo(&f.logfile, 0));
     const g = parseDinitFile("type: scripted\n# late comment\n");
     try std.testing.expectEqual(@as(u8, 0), g.description[0]);
+}
+
+test "a script's shebang is not a description" {
+    const f = parseDinitFile("#!/bin/sh\nset -e\n");
+    try std.testing.expectEqual(@as(u8, 0), f.description[0]);
 }
