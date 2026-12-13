@@ -1503,3 +1503,30 @@ window.dkde-greeter .dkde-greeter-arrow {
   padding: 0;
 }
 window.dkde-greeter .dkde-greeter-logo { margin: 24px; }
+
+/* The list style: every account a bubble in a column; the chosen one opens for its password. */
+window.dkde-greeter .dkde-greeter-list { margin: 48px 64px; }
+window.dkde-greeter .dkde-greeter-user {
+  background-color: @greeter_card;
+  color: @greeter_fg;
+  border: 1px solid @greeter_card_border;
+  border-radius: 999px;
+  padding: 6px 8px;
+}
+window.dkde-greeter .dkde-greeter-user.selected { border-color: @greeter_accent; border-radius: 28px; }
+window.dkde-greeter .dkde-greeter-pick { background: none; border: none; box-shadow: none; color: inherit; padding: 0 4px; }
+window.dkde-greeter .dkde-greeter-open { padding: 8px 8px 6px 8px; }
+window.dkde-greeter .dkde-greeter-small { min-width: 48px; min-height: 48px; font-size: 20px; }
+window.dkde-greeter .dkde-greeter-face { min-width: 48px; min-height: 48px; max-width: 48px; max-height: 48px; border-radius: 999px; }
+window.dkde-greeter .dkde-greeter-session,
+window.dkde-greeter .dkde-greeter-session > button {
+  background-image: none;
+  background-color: @greeter_input;
+  color: @greeter_fg;
+  border: none;
+  box-shadow: none;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+}

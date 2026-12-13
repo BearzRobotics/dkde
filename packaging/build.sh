@@ -182,6 +182,10 @@ PAM
     # The greeter remembers the last session here (writable by the greeter's account).
     install -d -m 755 "$DESTDIR/var/cache/dkde-greeter"
     chown "$GREETD_USER" "$DESTDIR/var/cache/dkde-greeter" 2>/dev/null || true
+    # Each account's panel leaves a scaled copy of its wallpaper and picture here for the login screen
+    # (common/greetersync.zig). Anyone may add a file; sticky, so only its owner may remove or replace it.
+    install -d -m 1777 "$DESTDIR/var/cache/dkde-greeter/users"
+    chmod 1777 "$DESTDIR/var/cache/dkde-greeter/users" 2>/dev/null || true
     # The seatd service files name dkde-seatd where this build installs it.
     sed "s|/usr/bin/dkde-seatd|$PREFIX/bin/dkde-seatd|g" data/dinit.d/seatd > "$made/seatd.dinit"
     sed "s|/usr/bin/dkde-seatd|$PREFIX/bin/dkde-seatd|g" data/sysvinit/seatd > "$made/seatd.sysv"

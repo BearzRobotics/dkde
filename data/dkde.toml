@@ -40,6 +40,12 @@ renderer = "cairo"
 # A picture for your account card in Settings. Empty shows the default.
 picture = ""
 
+[greeter]
+# Let the login screen show your desktop background and profile picture (a scaled copy in
+# /var/cache/dkde-greeter/users, readable by every account). false removes the copy.
+share-background = true
+share-picture = true
+
 # Optional online calendars. Add and remove them in Settings, Accounts, Online
 # accounts; nothing is contacted unless you do. Each one is a group like this:
 #

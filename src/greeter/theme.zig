@@ -13,7 +13,8 @@ const log = std.log.scoped(.greeter);
 
 pub const system_file = "/etc/dkde/greeter.toml";
 
-pub const Position = enum { center, @"bottom-left", @"bottom-right", @"top-left" };
+pub const Position = enum { left, center, @"bottom-left", @"bottom-right", @"top-left" };
+pub const Style = enum { list, card };
 pub const Indicator = enum { session, power, clock };
 
 const Colour = struct { key: [:0]const u8, css: []const u8, default: [:0]const u8 };
@@ -36,6 +37,11 @@ pub const Theme = struct {
     logo: [:0]u8,
     /// Where `<user>.png` or `<user>.jpg` replace the background; empty turns that off.
     user_wallpapers: [:0]u8,
+    /// Where each account's panel leaves a copy of its wallpaper and picture (common/greetersync.zig).
+    user_cache: [:0]u8,
+    /// Use the account's own desktop background (from user_cache) behind the login screen.
+    use_user_background: bool,
+    style: Style,
     clock_format: [:0]u8,
     position: Position,
     width: i32,
@@ -75,12 +81,17 @@ pub const Theme = struct {
             for (list) |name| if (std.meta.stringToEnum(Indicator, name)) |i| indicators.append(a, i) catch {};
         } else indicators.appendSlice(a, &.{ .session, .power, .clock }) catch {};
 
-        const where = text(a, cfg, "layout", "position", "center");
+        const where = text(a, cfg, "layout", "position", "left");
         defer a.free(where);
+        const style_name = text(a, cfg, "layout", "style", "list");
+        defer a.free(style_name);
         return .{
             .background = text(a, cfg, "theme", "background", ""),
             .logo = text(a, cfg, "theme", "logo", ""),
             .user_wallpapers = text(a, cfg, "theme", "user-wallpapers", "/etc/dkde/greeter-wallpapers"),
+            .user_cache = text(a, cfg, "theme", "user-cache", common.greetersync.default_dir),
+            .use_user_background = if (cfg) |c| c.getBool("theme", "user-background", true) else true,
+            .style = std.meta.stringToEnum(Style, style_name) orelse .list,
             .clock_format = text(a, cfg, "indicators", "clock-format", "%H:%M"),
             .position = std.meta.stringToEnum(Position, where) orelse .center,
             .width = std.math.clamp(if (cfg) |c| c.getInt("layout", "width", 320) else 320, 240, 600),
@@ -101,6 +112,7 @@ pub const Theme = struct {
         a.free(self.background);
         a.free(self.logo);
         a.free(self.user_wallpapers);
+        a.free(self.user_cache);
         a.free(self.clock_format);
         a.free(self.indicators);
         a.free(self.css);
@@ -125,7 +137,22 @@ pub const Theme = struct {
                 if (std.c.access(path.ptr, std.c.R_OK) == 0) return path;
             }
         }
+        if (self.use_user_background) if (self.cached(buf, user, ".jpg")) |path| return path;
         if (self.background.len > 0 and std.c.access(self.background.ptr, std.c.R_OK) == 0) return self.background;
         return null;
+    }
+
+    /// The profile picture the account's panel left for the login screen, if any.
+    pub fn avatarFor(self: *const Theme, buf: []u8, user: []const u8) ?[:0]const u8 {
+        return self.cached(buf, user, ".face.png");
+    }
+
+    fn cached(self: *const Theme, buf: []u8, user: []const u8, suffix: []const u8) ?[:0]const u8 {
+        if (self.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
+        const path = std.fmt.bufPrintSentinel(buf, "{s}/{s}{s}", .{ self.user_cache, user, suffix }, 0) catch return null;
+        if (std.c.access(path.ptr, std.c.R_OK) != 0) return null;
+        // Only a plain file the account itself made: the folder is writable by everyone.
+        if (glib.fileTest(path.ptr, .{ .is_regular = true }) == 0) return null;
+        return path;
     }
 };

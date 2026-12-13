@@ -160,6 +160,17 @@ seat_check() {
 if [ "$XDG_SESSION_TYPE" = x11 ] && [ -z "$DISPLAY" ]; then
     self=$(command -v dkde-session || echo "$0")
     if command -v startx >/dev/null 2>&1; then
+        # Say what would stop the X server before it does: Xorg's own message names only the
+        # last step, and without logind nothing else explains a login that falls back to the greeter.
+        command -v xauth >/dev/null 2>&1 || echo "dkde-session: xauth is not installed; startx needs it (package xauth)"
+        if [ -d /tmp/.X11-unix ] && [ ! -O /tmp/.X11-unix ] && [ "$(id -u)" != 0 ]; then
+            echo "dkde-session: /tmp/.X11-unix is not owned by root ($(ls -ld /tmp/.X11-unix)); the X server refuses it. Boot should make it with tmpfiles.d: d /tmp/.X11-unix 1777 root root"
+        fi
+        vt=$(tty 2>/dev/null); vt=${vt#/dev/tty}
+        case "$vt" in
+            [0-9]*) [ -r "/dev/tty$vt" ] && [ -w "/dev/tty$vt" ] ||
+                echo "dkde-session: /dev/tty$vt cannot be opened by $(id -un), so a rootless X server fails with 'Cannot open virtual console'. Set needs_root_rights = yes and allowed_users = anybody in /etc/X11/Xwrapper.config" ;;
+        esac
         if [ "${began_log:-}" = 1 ]; then export DKDE_LOG_BEGUN=1 DKDE_SESSION_LOG=1; fi
         exec startx "$self" --x11
     fi

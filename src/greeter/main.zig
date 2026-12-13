@@ -34,6 +34,21 @@ const session_dirs = [_]struct { dir: []const u8, x11: bool }{
 /// Remembers the last session chosen, when the greeter's account may write it.
 const last_session_file = "/var/cache/dkde-greeter/last-session";
 
+/// One account in the list style: its name, picture, and (when chosen) the sign-in box.
+const Row = struct {
+    greeter: *Greeter,
+    index: u32,
+    box: *gtk.Box,
+    /// Holds the session menu button while this row is the chosen one.
+    head_slot: *gtk.Box,
+    /// Holds the password field and button while this row is the chosen one.
+    reveal: *gtk.Revealer,
+    slot: *gtk.Box,
+};
+
+/// One entry of the session menu.
+const Choice = struct { greeter: *Greeter, index: u32 };
+
 const Greeter = struct {
     allocator: std.mem.Allocator,
     window: *gtk.ApplicationWindow,
@@ -58,6 +73,13 @@ const Greeter = struct {
     /// What the sign-in system has said in this conversation.
     notes: std.ArrayList(u8) = .empty,
     starting_session: u32 = 0,
+    // The list style (the default): one row per account, the chosen one open for the password.
+    rows: std.ArrayList(*Row) = .empty,
+    choices: std.ArrayList(*Choice) = .empty,
+    login_box: *gtk.Box = undefined,
+    login_parent: ?*gtk.Box = null,
+    session_button: ?*gtk.MenuButton = null,
+    session_parent: ?*gtk.Box = null,
 
     fn destroy(self: *Greeter) void {
         // The widgets are gone by now: only the connection is closed.
@@ -73,6 +95,10 @@ const Greeter = struct {
             self.allocator.free(session.file);
         }
         self.sessions.deinit(self.allocator);
+        for (self.rows.items) |r| self.allocator.destroy(r);
+        self.rows.deinit(self.allocator);
+        for (self.choices.items) |c| self.allocator.destroy(c);
+        self.choices.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -128,7 +154,7 @@ const Greeter = struct {
         self.wallpaper.setCanShrink(1);
         overlay.setChild(self.wallpaper.as(gtk.Widget));
         overlay.addOverlay(self.buildTopPanel());
-        overlay.addOverlay(self.buildCard());
+        overlay.addOverlay(if (self.theme.style == .list) self.buildList() else self.buildCard());
         if (self.theme.logo.len > 0) {
             const logo = gtk.Image.newFromFile(self.theme.logo);
             logo.setPixelSize(64);
@@ -157,7 +183,7 @@ const Greeter = struct {
         bar.append(space.as(gtk.Widget));
         var placed_session = false;
         for (self.theme.indicators) |item| switch (item) {
-            .session => if (!placed_session) {
+            .session => if (!placed_session and self.theme.style == .card) {
                 placed_session = true;
                 bar.append(self.sessions_box.as(gtk.Widget));
             },
@@ -246,6 +272,7 @@ const Greeter = struct {
         const row = gtk.Box.new(.horizontal, 12);
         row.as(gtk.Widget).addCssClass("dkde-greeter-place");
         const horizontal: gtk.Align, const vertical: gtk.Align = switch (self.theme.position) {
+            .left => .{ .start, .center },
             .center => .{ .center, .center },
             .@"bottom-left" => .{ .start, .end },
             .@"bottom-right" => .{ .end, .end },
@@ -258,6 +285,185 @@ const Greeter = struct {
         row.append(card.as(gtk.Widget));
         if (several) row.append(self.arrow("go-next-symbolic", common.tr("Next account"), &onNextUser));
         return row.as(gtk.Widget);
+    }
+
+
+    /// The list style: every account in a column, the chosen one open for its password, and a
+    /// menu button on its right to pick the desktop when there is more than one.
+    fn buildList(self: *Greeter) *gtk.Widget {
+        const column = gtk.Box.new(.vertical, 10);
+        column.as(gtk.Widget).addCssClass("dkde-greeter-list");
+        column.as(gtk.Widget).setSizeRequest(self.theme.width, -1);
+        const horizontal: gtk.Align, const vertical: gtk.Align = switch (self.theme.position) {
+            .left => .{ .start, .center },
+            .center => .{ .center, .center },
+            .@"bottom-left" => .{ .start, .end },
+            .@"bottom-right" => .{ .end, .end },
+            .@"top-left" => .{ .start, .start },
+        };
+        column.as(gtk.Widget).setHalign(horizontal);
+        column.as(gtk.Widget).setValign(vertical);
+
+        // One sign-in box, moved into whichever row is chosen.
+        self.login_box = gtk.Box.new(.vertical, 6);
+        const entry = gtk.Box.new(.horizontal, 6);
+        self.password.setShowPeekIcon(1);
+        self.password.as(gtk.Widget).setHexpand(1);
+        self.password.as(gtk.Widget).addCssClass("dkde-greeter-entry");
+        _ = gtk.PasswordEntry.signals.activate.connect(self.password, *Greeter, &onActivateEntry, self, .{});
+        entry.append(self.password.as(gtk.Widget));
+        self.button.as(gtk.Widget).addCssClass("suggested-action");
+        _ = gtk.Button.signals.clicked.connect(self.button, *Greeter, &onSignIn, self, .{});
+        entry.append(self.button.as(gtk.Widget));
+        self.login_box.append(entry.as(gtk.Widget));
+        self.message.as(gtk.Widget).addCssClass("error");
+        self.message.as(gtk.Widget).setHalign(.start);
+        self.message.setWrap(1);
+        self.message.setMaxWidthChars(36);
+        self.login_box.append(self.message.as(gtk.Widget));
+
+        self.session_button = self.buildSessionMenu();
+
+        for (self.names.items, 0..) |name, i| {
+            const row = self.allocator.create(Row) catch continue;
+            const box = gtk.Box.new(.vertical, 0);
+            box.as(gtk.Widget).addCssClass("dkde-greeter-user");
+            const head = gtk.Box.new(.horizontal, 4);
+            const pick = gtk.Button.new();
+            pick.as(gtk.Widget).addCssClass("flat");
+            pick.as(gtk.Widget).addCssClass("dkde-greeter-pick");
+            pick.as(gtk.Widget).setHexpand(1);
+            const line = gtk.Box.new(.horizontal, 12);
+            line.append(self.avatarFor(name));
+            const label = gtk.Label.new(name.ptr);
+            label.as(gtk.Widget).addCssClass("dkde-greeter-name");
+            label.setEllipsize(.end);
+            label.as(gtk.Widget).setHalign(.start);
+            label.as(gtk.Widget).setHexpand(1);
+            line.append(label.as(gtk.Widget));
+            pick.setChild(line.as(gtk.Widget));
+            head.append(pick.as(gtk.Widget));
+            const head_slot = gtk.Box.new(.horizontal, 0);
+            head_slot.as(gtk.Widget).setValign(.center);
+            head.append(head_slot.as(gtk.Widget));
+            box.append(head.as(gtk.Widget));
+            const reveal = gtk.Revealer.new();
+            reveal.setTransitionType(.slide_down);
+            const slot = gtk.Box.new(.vertical, 0);
+            slot.as(gtk.Widget).addCssClass("dkde-greeter-open");
+            reveal.setChild(slot.as(gtk.Widget));
+            box.append(reveal.as(gtk.Widget));
+            row.* = .{ .greeter = self, .index = @intCast(i), .box = box, .head_slot = head_slot, .reveal = reveal, .slot = slot };
+            self.rows.append(self.allocator, row) catch {
+                self.allocator.destroy(row);
+                continue;
+            };
+            _ = gtk.Button.signals.clicked.connect(pick, *Row, &onRowPicked, row, .{});
+            column.append(box.as(gtk.Widget));
+        }
+        // No accounts: the box stands alone so the message can say so.
+        if (self.rows.items.len == 0) self.login_parent = blk: {
+            column.append(self.login_box.as(gtk.Widget));
+            break :blk null;
+        };
+        return column.as(gtk.Widget);
+    }
+
+    /// A picture button when the account's panel left a profile picture, else its initial.
+    fn avatarFor(self: *Greeter, name: [:0]const u8) *gtk.Widget {
+        var buf: [512]u8 = undefined;
+        if (self.theme.show_avatar) if (self.theme.avatarFor(&buf, name)) |path| {
+            const picture = gtk.Image.newFromFile(path);
+            picture.setPixelSize(48);
+            picture.as(gtk.Widget).setHalign(.center);
+            picture.as(gtk.Widget).setValign(.center);
+            picture.as(gtk.Widget).setOverflow(.hidden);
+            picture.as(gtk.Widget).addCssClass("dkde-greeter-face");
+            return picture.as(gtk.Widget);
+        };
+        var initial: [8]u8 = @splat(0);
+        const n = if (name.len > 0) std.unicode.utf8ByteSequenceLength(name[0]) catch 1 else 0;
+        if (n > 0 and n <= name.len) @memcpy(initial[0..n], name[0..n]);
+        if (n == 1) initial[0] = std.ascii.toUpper(initial[0]);
+        const label = gtk.Label.new(@ptrCast(&initial));
+        label.as(gtk.Widget).addCssClass("dkde-greeter-avatar");
+        label.as(gtk.Widget).addCssClass("dkde-greeter-small");
+        label.as(gtk.Widget).setHalign(.center);
+        if (!self.theme.show_avatar) label.as(gtk.Widget).setVisible(0);
+        return label.as(gtk.Widget);
+    }
+
+    /// The round button on the right of the chosen account: a menu of the installed desktops.
+    /// None when there is only one to choose.
+    fn buildSessionMenu(self: *Greeter) ?*gtk.MenuButton {
+        if (self.sessions.items.len < 2) return null;
+        const button = gtk.MenuButton.new();
+        button.setIconName("video-display-symbolic");
+        button.as(gtk.Widget).addCssClass("dkde-greeter-session");
+        button.as(gtk.Widget).addCssClass("circular");
+        const popover = gtk.Popover.new();
+        const list = gtk.Box.new(.vertical, 2);
+        for (self.sessions.items, 0..) |sess, i| {
+            const choice = self.allocator.create(Choice) catch continue;
+            choice.* = .{ .greeter = self, .index = @intCast(i) };
+            self.choices.append(self.allocator, choice) catch {
+                self.allocator.destroy(choice);
+                continue;
+            };
+            const item = gtk.Button.newWithLabel(sess.name.ptr);
+            item.as(gtk.Widget).addCssClass("flat");
+            _ = gtk.Button.signals.clicked.connect(item, *Choice, &onSessionChosen, choice, .{});
+            list.append(item.as(gtk.Widget));
+        }
+        popover.setChild(list.as(gtk.Widget));
+        button.setPopover(popover);
+        self.updateSessionTip(button);
+        return button;
+    }
+
+    fn updateSessionTip(self: *Greeter, button: *gtk.MenuButton) void {
+        const chosen = self.sessions_box.getSelected();
+        if (chosen < self.sessions.items.len) button.as(gtk.Widget).setTooltipText(self.sessions.items[chosen].name.ptr);
+    }
+
+    fn onSessionChosen(_: *gtk.Button, choice: *Choice) callconv(.c) void {
+        const self = choice.greeter;
+        self.sessions_box.setSelected(choice.index);
+        if (self.session_button) |b| {
+            if (b.getPopover()) |p| p.popdown();
+            self.updateSessionTip(b);
+        }
+        _ = self.password.as(gtk.Widget).grabFocus();
+    }
+
+    fn onRowPicked(_: *gtk.Button, row: *Row) callconv(.c) void {
+        const self = row.greeter;
+        if (self.stage == .starting) return;
+        if (self.users.getSelected() == row.index) {
+            _ = self.password.as(gtk.Widget).grabFocus();
+            return;
+        }
+        self.users.setSelected(row.index);
+        _ = self.password.as(gtk.Widget).grabFocus();
+    }
+
+    /// Opens `index`'s row: the sign-in box and the session button move into it.
+    fn selectRow(self: *Greeter, index: u32) void {
+        for (self.rows.items) |row| {
+            const chosen = row.index == index;
+            row.reveal.setRevealChild(@intFromBool(chosen));
+            if (chosen) {
+                row.box.as(gtk.Widget).addCssClass("selected");
+                if (self.login_parent) |old| old.remove(self.login_box.as(gtk.Widget));
+                row.slot.append(self.login_box.as(gtk.Widget));
+                self.login_parent = row.slot;
+                if (self.session_button) |b| {
+                    if (self.session_parent) |old| old.remove(b.as(gtk.Widget));
+                    row.head_slot.append(b.as(gtk.Widget));
+                    self.session_parent = row.head_slot;
+                }
+            } else row.box.as(gtk.Widget).removeCssClass("selected");
+        }
     }
 
     fn arrow(self: *Greeter, icon: [:0]const u8, tip: [:0]const u8, handler: *const fn (*gtk.Button, *Greeter) callconv(.c) void) *gtk.Widget {
@@ -288,6 +494,12 @@ const Greeter = struct {
     fn showUser(self: *Greeter) void {
         const index = self.users.getSelected();
         const name: [:0]const u8 = if (index < self.names.items.len) self.names.items[index] else "";
+        if (self.theme.style == .list) {
+            self.selectRow(index);
+            var wall: [512]u8 = undefined;
+            if (self.theme.wallpaperFor(&wall, name)) |path| self.wallpaper.setFilename(path) else self.wallpaper.setFilename(null);
+            return;
+        }
         self.name_label.setText(name);
         var initial: [8]u8 = @splat(0);
         const n = if (name.len > 0) std.unicode.utf8ByteSequenceLength(name[0]) catch 1 else 0;

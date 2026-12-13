@@ -67,6 +67,8 @@ const App = struct {
     slide_source: c_uint = 0,
     appearance: ?*common.style.Appearance = null,
     ipc_server: ?*ipc.Server = null,
+    /// What was last shared with the login screen (wallpaper and picture paths).
+    shared_key: ?[]u8 = null,
 
     fn activate(app: *gtk.Application, self: *App) callconv(.c) void {
         common.style.load(self.allocator) catch |err|
@@ -92,6 +94,7 @@ const App = struct {
         _ = gio.ListModel.signals.items_changed.connect(display.getMonitors(), *App, &onMonitorsChanged, self, .{});
         self.config.watch(App, onConfigChanged, self) catch |err|
             std.log.warn("config not watched: {s}", .{@errorName(err)});
+        self.shareWithLoginScreen();
 
         // The tray exists before the bars so they can show its icons at once.
         self.tray = Tray.create(self.allocator);
@@ -285,8 +288,34 @@ const App = struct {
         }
         self.loadSlideshow();
         self.applyWallpaperImage();
+        self.shareWithLoginScreen();
         self.updateClock();
         self.syncTaskbars();
+    }
+
+    /// Gives the login screen a scaled copy of this user's wallpaper and profile picture (see
+    /// common/greetersync.zig). Done again only when the file named changes. `[greeter]
+    /// share-background` and `share-picture` in dkde.toml turn each off and remove the copy.
+    fn shareWithLoginScreen(self: *App) void {
+        var cfg = common.Config.load(self.allocator, "dkde.toml") catch return;
+        defer cfg.deinit();
+        const dir = common.greetersync.default_dir;
+        const background: ?[]u8 = if (cfg.getBool("greeter", "share-background", true))
+            (self.config.getString(self.allocator, "wallpaper", "image", "") catch null)
+        else
+            null;
+        defer if (background) |b| self.allocator.free(b);
+        const picture: ?[]u8 = if (cfg.getBool("greeter", "share-picture", true)) common.user.picturePath(self.allocator, &cfg) else null;
+        defer if (picture) |p| self.allocator.free(p);
+        var key_buf: [std.fs.max_path_bytes * 2 + 2]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buf, "{s}\n{s}", .{ background orelse "", picture orelse "" }, ) catch return;
+        if (self.shared_key) |old| {
+            if (std.mem.eql(u8, old, key)) return;
+            self.allocator.free(old);
+        }
+        self.shared_key = self.allocator.dupe(u8, key) catch null;
+        common.greetersync.publishBackground(dir, background);
+        common.greetersync.publishPicture(dir, picture);
     }
 
     fn panelPosition(self: *const App) Position {
@@ -543,6 +572,7 @@ const App = struct {
         if (self.slide_source != 0) _ = glib.Source.remove(self.slide_source);
         for (self.slide_files.items) |f| self.allocator.free(f);
         self.slide_files.deinit(self.allocator);
+        if (self.shared_key) |k| self.allocator.free(k);
         if (self.menu) |menu| menu.close();
         if (self.ipc_server) |server| server.stop();
         for (self.bars.items) |bar| bar.destroy();

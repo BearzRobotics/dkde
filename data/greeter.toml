@@ -8,6 +8,11 @@ background = ""
 logo = ""
 # <user>.png or <user>.jpg in this folder replaces the background for that account.
 user-wallpapers = "/etc/dkde/greeter-wallpapers"
+# Show the chosen account's own desktop background (the panel leaves a copy in user-cache; the
+# account turns that off with share-background = false in its dkde.toml). The order is
+# user-wallpapers, then that copy, then `background` above.
+user-background = true
+user-cache = "/var/cache/dkde-greeter/users"
 
 [colors]
 background = "#1d2638"
@@ -20,8 +25,12 @@ accent = "#3584e4"
 input = "rgba(255, 255, 255, 0.12)"
 
 [layout]
-# center, bottom-left, bottom-right or top-left
-position = "center"
+# list: every account in a column on the left, the chosen one open for its password, and a
+# button on its right to choose the desktop when more than one is installed.
+# card: one login box with arrows between the accounts (the older look).
+style = "list"
+# left, center, bottom-left, bottom-right or top-left
+position = "left"
 width = 320
 show-hostname = true
 show-avatar = true
