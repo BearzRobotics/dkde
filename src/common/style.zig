@@ -54,6 +54,14 @@ pub fn load(allocator: std.mem.Allocator) !void {
         log.warn("style.css not found in the dkde data directories", .{});
     }
 
+    // On X11 without a compositing manager what a popover draws outside its square (shadow, rounded corners, arrow) is black.
+    if (!std.mem.startsWith(u8, std.mem.span(display.getName()), "wayland")) {
+        const flat = gtk.CssProvider.new();
+        defer flat.as(gobject.Object).unref();
+        flat.loadFromString("popover.background contents { box-shadow: none; border-radius: 0; } popover.background arrow { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; background: none; }");
+        gtk.StyleContext.addProviderForDisplay(display, flat.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+
     const user = try paths.userConfigFile(allocator, "style.css");
     defer allocator.free(user);
     if (glib.fileTest(user, .{ .exists = true }) != 0)

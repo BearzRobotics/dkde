@@ -203,6 +203,14 @@ fi
 # On X11 the window manager does not start the session's programs; this does (the same set as the
 # compositor's autostart). A ~/.config/dkde/autostart
 # script replaces it. The body runs under dbus-run-session when there is no session bus yet.
+# Where this session bus cannot start gvfs (a security policy can stop it: SELinux denies the bus the
+# home folder), GIO waits out each of gvfs's volume monitors in turn and programs that look at drives
+# (dkde-files) hang for a minute or more. Then they use the plain, kernel-based ones instead.
+gio_probe='
+if command -v dbus-send >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && ! timeout 5 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.gtk.vfs.Daemon uint32:0 >/dev/null 2>&1; then
+    export GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix
+fi
+'
 x11_body='
 dkde-wm &
 wm=$!
@@ -231,6 +239,7 @@ else
 fi
 wait "$wm"
 '
+x11_body="$gio_probe$x11_body"
 # Ends whatever the session started and left running (the panel, the idle watcher...). Nothing does
 # that without logind, and the next login would then show two panels. Everything greetd starts for
 # the session is in this session id.
@@ -246,7 +255,7 @@ end_leftovers() {
 }
 run_wayland() {
     if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
-        dbus-run-session -- "$compositor" "$@"
+        dbus-run-session -- sh -c "$gio_probe"'exec "$0" "$@"' "$compositor" "$@"
     else
         "$compositor" "$@"
     fi

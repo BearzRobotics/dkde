@@ -36,6 +36,8 @@ const AppEntry = struct {
 
 pub const StartMenu = struct {
     closing: bool = false,
+    /// The Shut Down arrow's menu; while it is open the menu's window is not the active one (X11), and must stay.
+    power_popover: ?*gtk.Popover = null,
     allocator: std.mem.Allocator,
     config: *const common.Config,
     window: *gtk.Window,
@@ -102,7 +104,9 @@ pub const StartMenu = struct {
     }
 
     fn onActiveChanged(window: *gtk.Window, _: *gobject.ParamSpec, self: *StartMenu) callconv(.c) void {
-        if (window.isActive() == 0 and !self.closing) self.close();
+        if (window.isActive() != 0 or self.closing) return;
+        if (self.power_popover) |p| if (p.as(gtk.Widget).getVisible() != 0) return;
+        self.close();
     }
 
     /// Destroys the menu, `self` included. A function that calls this must not
@@ -405,6 +409,8 @@ pub const StartMenu = struct {
         row.append(shutdown.as(gtk.Widget));
 
         const popover = gtk.Popover.new();
+        self.power_popover = popover;
+        popover.setHasArrow(0);
         const items = gtk.Box.new(.vertical, 0);
         popover.setChild(items.as(gtk.Widget));
         // Lock and Sleep appear only when there is something to run for them.

@@ -104,7 +104,15 @@ pub fn setup(window: *gtk.Window, opts: Options) void {
             if (horizontal) window.as(gtk.Widget).setSizeRequest(info.mon.f_width, -1) else window.as(gtk.Widget).setSizeRequest(-1, info.mon.f_height);
         },
         .desktop => window.setDefaultSize(info.mon.f_width, info.mon.f_height),
-        else => {},
+        else => {
+            // Anchored to opposite edges, the surface spans between them (a backdrop; menus size themselves).
+            const wide = has(info, .left) and has(info, .right);
+            const tall = has(info, .top) and has(info, .bottom);
+            if (info.kind == .popup and (wide or tall)) {
+                window.setDefaultSize(if (wide) info.mon.f_width else -1, if (tall) info.mon.f_height else -1);
+                window.as(gtk.Widget).setSizeRequest(if (wide) info.mon.f_width else -1, if (tall) info.mon.f_height else -1);
+            }
+        },
     }
     _ = gtk.Widget.signals.realize.connect(window, *Info, &onRealize, info, .{});
     _ = gtk.Widget.signals.map.connect(window, *Info, &onMap, info, .{});
@@ -286,10 +294,12 @@ fn place(info: *Info) void {
             const s = surfaceSize(info);
             var x = m.f_x + @divFloor(m.f_width - s.w, 2);
             var y = m.f_y + @divFloor(m.f_height - s.h, 2);
-            if (has(info, .left)) x = m.f_x;
-            if (has(info, .right)) x = m.f_x + m.f_width - s.w;
-            if (has(info, .top)) y = m.f_y;
-            if (has(info, .bottom)) y = m.f_y + m.f_height - s.h;
+            // Anchored to both opposite edges, a layer surface stretches between them (the power window's
+            // backdrop covers the screen): it is as big as the screen, and so starts at its corner.
+            if (has(info, .left) and !has(info, .right)) x = m.f_x;
+            if (has(info, .right) and !has(info, .left)) x = m.f_x + m.f_width - s.w;
+            if (has(info, .top) and !has(info, .bottom)) y = m.f_y;
+            if (has(info, .bottom) and !has(info, .top)) y = m.f_y + m.f_height - s.h;
             move(cn, info.xid, x, y, null);
         },
     }
