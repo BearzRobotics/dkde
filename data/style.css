@@ -1530,3 +1530,13 @@ window.dkde-greeter .dkde-greeter-session > button {
   padding: 0;
   border-radius: 999px;
 }
+
+/* Ink and toner levels (Settings > Printers): a bar coloured like the cartridge. */
+levelbar.dkde-ink trough { background-color: alpha(currentColor, 0.15); border-radius: 4px; min-height: 8px; }
+levelbar.dkde-ink block.filled { border-radius: 4px; min-height: 8px; }
+levelbar.dkde-ink-black block.filled { background-color: #3a3a3a; }
+levelbar.dkde-ink-cyan block.filled { background-color: #00b4d8; }
+levelbar.dkde-ink-magenta block.filled { background-color: #d6409f; }
+levelbar.dkde-ink-yellow block.filled { background-color: #f2c200; }
+levelbar.dkde-ink-multi block.filled { background-image: linear-gradient(to right, #00b4d8, #d6409f, #f2c200); }
+levelbar.dkde-ink-other block.filled { background-color: #6c757d; }

@@ -256,6 +256,245 @@ pub fn alertText(code: []const u8) []const u8 {
     return code;
 }
 
+// ---- ink, drivers, sharing ------------------------------------------------------------------
+
+/// The value of one attribute in `ipptool -tv` output: "    name (type) = value". Null when absent.
+pub fn ippValue(text: []const u8, name: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (!std.mem.startsWith(u8, line, name)) continue;
+        const rest = line[name.len..];
+        if (!std.mem.startsWith(u8, rest, " (")) continue;
+        const eq = std.mem.indexOf(u8, rest, ") = ") orelse continue;
+        return rest[eq + 4 ..];
+    }
+    return null;
+}
+
+/// ipptool writes a backslash before the characters that are special in its own format.
+pub fn unescape(buf: []u8, from: []const u8) []const u8 {
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < from.len and n < buf.len) : (i += 1) {
+        if (from[i] == '\\' and i + 1 < from.len) i += 1;
+        buf[n] = from[i];
+        n += 1;
+    }
+    return buf[0..n];
+}
+
+pub const Marker = struct {
+    name: []const u8,
+    /// "#RRGGBB" of the (first) colour, or "".
+    color: []const u8,
+    /// More than one colour in one cartridge (a tri-colour cartridge).
+    multi: bool,
+    /// 0 to 100, or -1 when the printer does not say (it reports -1, -2 or -3 for that).
+    level: i32,
+    low: i32,
+    /// "ink-cartridge", "toner", "waste-toner"...
+    kind: []const u8,
+};
+
+/// The ink or toner a printer reports (`marker-*`). Slices borrow from `text`.
+pub fn parseMarkers(allocator: std.mem.Allocator, text: []const u8) ![]Marker {
+    const levels_text = ippValue(text, "marker-levels") orelse return &.{};
+    var list: std.ArrayList(Marker) = .empty;
+    errdefer list.deinit(allocator);
+    var names = std.mem.splitScalar(u8, ippValue(text, "marker-names") orelse "", ',');
+    var colors = std.mem.splitScalar(u8, ippValue(text, "marker-colors") orelse "", ',');
+    var kinds = std.mem.splitScalar(u8, ippValue(text, "marker-types") orelse "", ',');
+    var lows = std.mem.splitScalar(u8, ippValue(text, "marker-low-levels") orelse "", ',');
+    var levels = std.mem.splitScalar(u8, levels_text, ',');
+    while (levels.next()) |lv| {
+        const name = names.next() orelse "";
+        const color = colors.next() orelse "";
+        const kind = kinds.next() orelse "";
+        const low = std.fmt.parseInt(i32, std.mem.trim(u8, lows.next() orelse "", " "), 10) catch -1;
+        var level = std.fmt.parseInt(i32, std.mem.trim(u8, lv, " "), 10) catch -1;
+        if (level < 0 or level > 100) level = -1;
+        // Waste containers fill up; a person wants ink and toner.
+        if (std.mem.startsWith(u8, kind, "waste")) continue;
+        try list.append(allocator, .{
+            .name = name,
+            .color = if (std.mem.indexOfScalar(u8, color, '#')) |h| color[h..@min(color.len, h + 7)] else "",
+            .multi = std.mem.count(u8, color, "#") > 1,
+            .level = level,
+            .low = low,
+            .kind = kind,
+        });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// The stylesheet class that colours a marker's bar (style.css: .dkde-ink-*).
+pub fn inkClass(m: Marker) []const u8 {
+    if (m.multi) return "dkde-ink-multi";
+    if (m.color.len != 7) return "dkde-ink-other";
+    const r = std.fmt.parseInt(u8, m.color[1..3], 16) catch return "dkde-ink-other";
+    const g = std.fmt.parseInt(u8, m.color[3..5], 16) catch return "dkde-ink-other";
+    const b = std.fmt.parseInt(u8, m.color[5..7], 16) catch return "dkde-ink-other";
+    const hi = @max(r, @max(g, b));
+    if (hi < 0x60) return "dkde-ink-black";
+    if (r > 0xc0 and g > 0xc0 and b > 0xc0) return "dkde-ink-other";
+    if (r < 0x60 and g > 0x90 and b > 0x90) return "dkde-ink-cyan";
+    if (r > 0x90 and g < 0x80 and b > 0x90) return "dkde-ink-magenta";
+    if (r > 0xc0 and g > 0xc0 and b < 0x90) return "dkde-ink-yellow";
+    return "dkde-ink-other";
+}
+
+pub fn isLow(m: Marker) bool {
+    return m.level >= 0 and m.level <= (if (m.low > 0) m.low else 10);
+}
+
+pub const Model = struct {
+    /// What `lpadmin -m` takes.
+    id: []const u8,
+    name: []const u8,
+};
+
+/// `lpinfo --make-and-model TEXT -m`: "ID  Make Model, driver". Capped at `max`.
+pub fn parseModels(allocator: std.mem.Allocator, text: []const u8, max: usize) ![]Model {
+    var list: std.ArrayList(Model) = .empty;
+    errdefer list.deinit(allocator);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        if (list.items.len >= max) break;
+        const line = std.mem.trim(u8, raw, " \r");
+        const space = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
+        const id = line[0..space];
+        // An id is a word with no dash in front: it never starts a line of something else.
+        if (id.len == 0 or id[0] == '-') continue;
+        try list.append(allocator, .{ .id = id, .name = std.mem.trim(u8, line[space + 1 ..], " ") });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// `cupsctl`: "_share_printers=1".
+pub fn sharingOn(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| if (std.mem.startsWith(u8, std.mem.trim(u8, line, " \r"), "_share_printers=1")) return true;
+    return false;
+}
+
+/// A readable label for a value from a print option: "DuplexNoTumble" -> "Long edge",
+/// "A4.Borderless" -> "A4, borderless". Written into `buf`.
+pub fn choiceLabel(buf: []u8, value: []const u8) []const u8 {
+    const table = [_]struct { []const u8, []const u8 }{
+        .{ "None", "Off" },
+        .{ "DuplexNoTumble", "Long edge" },
+        .{ "DuplexTumble", "Short edge" },
+        .{ "Gray", "Grey" },
+        .{ "AutoGray", "Automatic grey" },
+        .{ "ProcessGray", "Grey (process)" },
+        .{ "RGB", "Colour" },
+        .{ "CMYK", "Colour (CMYK)" },
+        .{ "auto", "Automatic" },
+        .{ "FaceUp", "Face up" },
+        .{ "FaceDown", "Face down" },
+    };
+    for (table) |t| if (std.mem.eql(u8, value, t[0])) return copyInto(buf, t[1]);
+    var n: usize = 0;
+    var prev: u8 = 0;
+    var after_dot = false;
+    for (value) |c| {
+        if (n + 3 >= buf.len) break;
+        if (c == '.') {
+            buf[n] = ',';
+            buf[n + 1] = ' ';
+            n += 2;
+            prev = ' ';
+            after_dot = true;
+            continue;
+        }
+        if (after_dot) {
+            // "A4.Borderless": what follows the dot is a remark on the first part.
+            after_dot = false;
+            buf[n] = std.ascii.toLower(c);
+            n += 1;
+            prev = c;
+            continue;
+        }
+        if (c == '-' or c == '_') {
+            buf[n] = ' ';
+            n += 1;
+            prev = ' ';
+            continue;
+        }
+        // A capital after a lower-case letter starts a new word (StationeryLightweight).
+        if (std.ascii.isUpper(c) and std.ascii.isLower(prev) and n > 0) {
+            buf[n] = ' ';
+            n += 1;
+            buf[n] = std.ascii.toLower(c);
+        } else buf[n] = c;
+        prev = c;
+        n += 1;
+    }
+    if (n > 0) buf[0] = std.ascii.toUpper(buf[0]);
+    return buf[0..n];
+}
+
+fn copyInto(buf: []u8, text: []const u8) []const u8 {
+    const n = @min(buf.len, text.len);
+    @memcpy(buf[0..n], text[0..n]);
+    return buf[0..n];
+}
+
+test "ink levels from a real printer" {
+    const a = std.testing.allocator;
+    const text =
+        "        marker-names (1setOf nameWithoutLanguage) = tri-color ink,black ink\n" ++
+        "        marker-colors (1setOf nameWithoutLanguage) = #00FFFF#FF00FF#FFFF00,#000000\n" ++
+        "        marker-types (1setOf keyword) = ink-cartridge,ink-cartridge\n" ++
+        "        marker-low-levels (1setOf integer) = 20,1\n" ++
+        "        marker-levels (1setOf integer) = 20,80\n" ++
+        "        printer-make-and-model (textWithoutLanguage) = HP Printer, driverless, 2.1.1\n" ++
+        "        printer-is-shared (boolean) = false\n";
+    const markers = try parseMarkers(a, text);
+    defer a.free(markers);
+    try std.testing.expectEqual(@as(usize, 2), markers.len);
+    try std.testing.expectEqualStrings("tri-color ink", markers[0].name);
+    try std.testing.expect(markers[0].multi);
+    try std.testing.expectEqualStrings("dkde-ink-multi", inkClass(markers[0]));
+    try std.testing.expectEqualStrings("dkde-ink-black", inkClass(markers[1]));
+    try std.testing.expectEqual(@as(i32, 80), markers[1].level);
+    try std.testing.expect(isLow(markers[0]));
+    try std.testing.expect(!isLow(markers[1]));
+    try std.testing.expectEqualStrings("HP Printer, driverless, 2.1.1", ippValue(text, "printer-make-and-model").?);
+    try std.testing.expectEqualStrings("false", ippValue(text, "printer-is-shared").?);
+    try std.testing.expect(ippValue(text, "printer-info") == null);
+    // Unknown levels (-1, -2, -3) and levels over 100 are "not said", and waste is left out.
+    const odd = try parseMarkers(a, "marker-names (1setOf nameWithoutLanguage) = K,W,C\nmarker-types (1setOf keyword) = toner,waste-toner,toner\nmarker-levels (1setOf integer) = -3,50,250\n");
+    defer a.free(odd);
+    try std.testing.expectEqual(@as(usize, 2), odd.len);
+    try std.testing.expectEqual(@as(i32, -1), odd[0].level);
+    try std.testing.expectEqual(@as(i32, -1), odd[1].level);
+    try std.testing.expect(!isLow(odd[0]));
+    const none = try parseMarkers(a, "printer-state (enum) = idle\n");
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "models, sharing and labels" {
+    const a = std.testing.allocator;
+    const models = try parseModels(a, "everywhere IPP Everywhere\nhplip:0/ppd/hplip/HP/hp-envy_5000_series.ppd HP Envy 5000 Series, hpcups 3.24.4\nlpinfo: junk\n", 10);
+    defer a.free(models);
+    try std.testing.expectEqual(@as(usize, 3), models.len);
+    try std.testing.expectEqualStrings("HP Envy 5000 Series, hpcups 3.24.4", models[1].name);
+    const capped = try parseModels(a, "a A\nb B\nc C\n", 2);
+    defer a.free(capped);
+    try std.testing.expectEqual(@as(usize, 2), capped.len);
+    try std.testing.expect(sharingOn("_debug_logging=0\n_share_printers=1\n"));
+    try std.testing.expect(!sharingOn("_share_printers=0\n"));
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Long edge", choiceLabel(&buf, "DuplexNoTumble"));
+    try std.testing.expectEqualStrings("A4, borderless", choiceLabel(&buf, "A4.Borderless"));
+    try std.testing.expectEqualStrings("Stationery lightweight", choiceLabel(&buf, "StationeryLightweight"));
+    try std.testing.expectEqualStrings("Text and graphics", choiceLabel(&buf, "text-and-graphics"));
+    var out: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("HP [A6] (USB)", unescape(&out, "HP \\[A6] (USB)"));
+}
+
 // ---- tests --------------------------------------------------------------------------------
 
 test "lpstat -l -p" {
