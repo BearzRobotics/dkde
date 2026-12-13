@@ -1099,6 +1099,7 @@ pub const SettingsWindow = struct {
             .{ .label = "Password", .kind = .password },
             .{ .label = "Confirm password", .kind = .password },
             .{ .label = "Administrator (sudo)", .kind = .check },
+            .{ .label = "Access to devices: graphics, sound, input, drives, serial ports, printers, virtual machines", .kind = .check, .initial = "yes" },
         }, common.tr("Create"));
 
         const name = self.selectedName() orelse {
@@ -1230,7 +1231,11 @@ pub const SettingsWindow = struct {
                     break :blk e.as(gtk.Widget);
                 },
                 .password => gtk.PasswordEntry.new().as(gtk.Widget),
-                .check => gtk.CheckButton.newWithLabel(f.label).as(gtk.Widget),
+                .check => blk: {
+                    const c = gtk.CheckButton.newWithLabel(f.label);
+                    c.setActive(@intFromBool(std.mem.eql(u8, f.initial, "yes")));
+                    break :blk c.as(gtk.Widget);
+                },
             };
             if (f.kind != .check) {
                 const l = gtk.Label.new(f.label);
@@ -1311,6 +1316,7 @@ pub const SettingsWindow = struct {
                 const pw = fieldText(ctx, 2);
                 const pw2 = fieldText(ctx, 3);
                 const admin = fieldText(ctx, 4);
+                const devices = std.mem.eql(u8, fieldText(ctx, 5), "yes");
                 if (!users.isValidUsername(name)) return fail(ctx, common.tr("Use lower-case letters, digits, _ and -, starting with a letter."));
                 if (!users.isValidFullName(full)) return fail(ctx, common.tr("The full name cannot contain : or , or control characters."));
                 if (pw.len == 0) return fail(ctx, common.tr("Enter a password."));
@@ -1331,7 +1337,7 @@ pub const SettingsWindow = struct {
                 const reason = std.fmt.bufPrint(&reason_buf, "Create the account {s}", .{name}) catch return;
                 const group = users.adminGroup(group_file) orelse "sudo";
                 ctx.dialog.as(gtk.Widget).setVisible(0);
-                self.elevated(reason, &.{ "sh", "-c", users.add_script, "dkde-adduser", name, full, admin, group }, stdin_data);
+                self.elevated(reason, &.{ "sh", "-c", users.add_script, "dkde-adduser", name, full, admin, group, if (devices) users.default_groups else "" }, stdin_data);
             },
             .set_password => {
                 const pw = fieldText(ctx, 0);

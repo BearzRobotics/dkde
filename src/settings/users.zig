@@ -147,8 +147,13 @@ pub const add_script =
     \\base=$(useradd -D | sed -n 's/^HOME=//p')
     \\made_home=no
     \\if [ -n "$base" ] && [ ! -e "$base/$1" ] && [ ! -L "$base/$1" ]; then made_home=yes; fi
-    \\if [ "$3" = yes ]; then
-    \\    useradd -m -s /bin/bash -c "$2" -G "$4" -- "$1"
+    \\groups=
+    \\for g in $5; do
+    \\    if getent group "$g" >/dev/null 2>&1; then groups="${groups:+$groups,}$g"; fi
+    \\done
+    \\if [ "$3" = yes ]; then groups="${groups:+$groups,}$4"; fi
+    \\if [ -n "$groups" ]; then
+    \\    useradd -m -s /bin/bash -c "$2" -G "$groups" -- "$1"
     \\else
     \\    useradd -m -s /bin/bash -c "$2" -- "$1"
     \\fi
@@ -162,6 +167,9 @@ pub const add_script =
     \\    exit 1
     \\fi
 ;
+
+/// The groups a new standard account joins, when they exist here: devices a person at the desk uses.
+pub const default_groups = "video render audio input cdrom plugdev dialout lp kvm";
 
 /// `sh -c <script> sh $1=user $2=groups to join $3=groups to leave`, each
 /// a space-separated list of validated group names.
