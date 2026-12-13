@@ -51,6 +51,7 @@ pub fn parseReading(capacity: []const u8, status: []const u8) ?Reading {
 pub const State = struct {
     warned_low: bool = false,
     warned_critical: bool = false,
+    warned_mid: bool = false,
     /// The action has run for this discharge; it does not run again until the
     /// machine has been on mains power.
     acted: bool = false,
@@ -60,6 +61,8 @@ pub const Event = enum {
     none,
     /// Show the low-battery warning.
     low,
+    /// Remind halfway between the low and critical levels (10% by default).
+    reminder,
     /// Show the critical warning and start the grace period.
     critical,
 };
@@ -76,14 +79,24 @@ pub fn decide(state: *State, r: ?Reading, limits: Limits) Event {
     if (reading.percent > limits.low + 3) {
         state.warned_low = false;
         state.warned_critical = false;
+        state.warned_mid = false;
     }
     if (limits.critical > 0 and reading.percent <= limits.critical) {
         if (!state.warned_critical) {
             state.warned_critical = true;
             state.warned_low = true;
+            state.warned_mid = true;
             return .critical;
         }
         return .none;
+    }
+    // Halfway down, once more, so there is time to find the charger.
+    const mid = (limits.low + limits.critical) / 2;
+    if (limits.low >= limits.critical + 4 and reading.percent <= mid and !state.warned_mid) {
+        state.warned_mid = true;
+        const first = !state.warned_low;
+        state.warned_low = true;
+        return if (first) .low else .reminder;
     }
     if (reading.percent <= limits.low and !state.warned_low) {
         state.warned_low = true;
@@ -205,6 +218,12 @@ pub const PowerWatch = struct {
                 log.info("battery low: {d}%", .{reading.?.percent});
                 common.notify.send("Battery low", body, "battery-caution");
             },
+            .reminder => {
+                var buf: [96]u8 = undefined;
+                const body = std.fmt.bufPrintSentinel(&buf, "Still on the battery: {d}% left. Plug in the charger soon.", .{reading.?.percent}, 0) catch "Plug in the charger.";
+                log.info("battery reminder: {d}%", .{reading.?.percent});
+                common.notify.send("Battery low", body, "battery-caution");
+            },
             .critical => {
                 var buf: [160]u8 = undefined;
                 const what = switch (l.action) {
@@ -280,6 +299,8 @@ test "warns once at low, once at critical" {
     try std.testing.expectEqual(Event.none, decide(&s, .{ .percent = 40, .discharging = true }, l));
     try std.testing.expectEqual(Event.low, decide(&s, .{ .percent = 15, .discharging = true }, l));
     try std.testing.expectEqual(Event.none, decide(&s, .{ .percent = 14, .discharging = true }, l));
+    try std.testing.expectEqual(Event.reminder, decide(&s, .{ .percent = 10, .discharging = true }, l));
+    try std.testing.expectEqual(Event.none, decide(&s, .{ .percent = 9, .discharging = true }, l));
     try std.testing.expectEqual(Event.critical, decide(&s, .{ .percent = 5, .discharging = true }, l));
     try std.testing.expectEqual(Event.none, decide(&s, .{ .percent = 4, .discharging = true }, l));
 }
