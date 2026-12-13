@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc13 (2026-12-13)
+
+- **Windows remember their size and place.** A floating window opens as big, and where, it was when its program last closed (dkde-wm; the Wayland compositor has the same code, not yet run on a real session). Settings > Windows has the switch (`[windows] remember-geometry`, on by default); a `[[rules]]` entry for the program wins; the places live in `~/.local/state/dkde/window-geometry`.
+- **X11 flyouts** (calendar, quick settings, desktops) no longer have a black strip along their edge.
 - **Login screen: a list of accounts.** Every account is a bubble in a column on the left; the chosen one opens for its password, with a round button on its right to pick the desktop when more than one is installed. Behind it is that account's own desktop background (the panel leaves a scaled copy, with the profile picture, in `/var/cache/dkde-greeter/users`; `[greeter] share-background` and `share-picture` in `dkde.toml` turn each off). `[layout] style = "card"` in `/etc/dkde/greeter.toml` brings back the old single box; `[theme] user-background = false` stops using the accounts' pictures. Packagers: that folder is mode 1777.
 - **Settings: administrator-only controls stay grey until the padlock is unlocked** (accounts, login screen, time zone and clock, network address, lid and power button, software sources, printer changes); the add-user, password, full-name and groups forms open inside the page instead of in pop-up windows.
 - **New accounts join the device groups** a person at the desk needs (video, render, audio, input, cdrom, plugdev, dialout, lp, lpadmin, kvm, network or netdev, bluetooth; those that exist), ticked by default in the add-user form; the administrator group is still added only for administrators.

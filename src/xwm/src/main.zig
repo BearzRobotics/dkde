@@ -18,11 +18,12 @@ const look_mod = @import("look.zig");
 const layout = shared.layout;
 const place_mod = shared.place;
 const rules_mod = shared.rules;
+const geometry_mod = shared.geometry;
 const gesture_mod = shared.gesture;
 const keys = shared.keys;
 const config = shared.config;
 
-const version = "0.3.9-rc12";
+const version = "0.3.9-rc13";
 const gpa = std.heap.c_allocator;
 
 // ---- atoms ----------------------------------------------------------------------------------------------------
@@ -124,6 +125,8 @@ const Client = struct {
     /// WM_CLASS: the instance and the class, for the [[rules]].
     instance: []u8 = &.{},
     class: []u8 = &.{},
+    /// Its size and place may be remembered for the next time the program opens (not a dialog).
+    remember: bool = false,
     mapped: bool = false,
     /// UnmapNotify events caused by our own unmap calls, which are not the client leaving.
     ignore_unmap: u8 = 0,
@@ -159,6 +162,9 @@ var stack: std.ArrayList(*Client) = .empty;
 var focused: ?*Client = null;
 
 var cfg: config.Config = .{};
+/// Last size and place of each program's floating window (remember-geometry).
+var remembered: geometry_mod.Memory = .{};
+var remembered_loaded = false;
 var ws_count: usize = 4;
 var ws_current: u8 = 0;
 var ws_policy: [9]layout.Policy = @splat(.floating);
@@ -1158,6 +1164,18 @@ fn manage(win: c.xcb_window_t) void {
             // A cascaded window that is wide or tall is pulled back inside the work area rather than hanging off it.
             cl.x = @max(area.x, @min(cl.x, area.x + area.w - cl.w));
             cl.y = @max(area.y, @min(cl.y, area.y + area.h - cl.h));
+            // Where this program's window last was, unless a rule below says otherwise.
+            cl.remember = transient == 0;
+            if (cfg.remember_geometry and cl.remember and (cl.floating or ws_policy[cl.ws] == .floating) and cl.instance.len > 0) {
+                if (rememberedFor(cl.instance)) |e| {
+                    const ins = insetsOf(cl);
+                    const spot = geometry_mod.fit(.{ .x = e.x, .y = e.y, .w = e.w + ins.l + ins.r, .h = e.h + ins.t + ins.b }, area.x, area.y, area.w, area.h);
+                    cl.x = spot.x;
+                    cl.y = spot.y;
+                    cl.w = spot.w;
+                    cl.h = spot.h;
+                }
+            }
             // The [[rules]] for this window: what to do with it, and where it goes.
             {
                 const rule = resolveRules(cl);
@@ -1211,6 +1229,49 @@ fn manage(win: c.xcb_window_t) void {
     if (cl.kind == .normal) focusClient(cl);
 }
 
+fn memoryPath(buf: []u8) ?[:0]const u8 {
+    if (std.c.getenv("XDG_STATE_HOME")) |d| return std.fmt.bufPrintSentinel(buf, "{s}/dkde/window-geometry", .{std.mem.span(d)}, 0) catch null;
+    const home = std.c.getenv("HOME") orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/.local/state/dkde/window-geometry", .{std.mem.span(home)}, 0) catch null;
+}
+
+fn rememberedFor(instance: []const u8) ?geometry_mod.Entry {
+    if (!remembered_loaded) {
+        remembered_loaded = true;
+        var buf: [1024]u8 = undefined;
+        if (memoryPath(&buf)) |path| if (readFile(path)) |text| {
+            defer gpa.free(text);
+            remembered = geometry_mod.parse(gpa, text) catch .{};
+        };
+    }
+    return remembered.get(instance);
+}
+
+/// Called as a window closes: keeps where a floating window was, for the next time its program opens.
+fn rememberGeometry(cl: *const Client) void {
+    if (!cfg.remember_geometry or !cl.remember or cl.kind != .normal) return;
+    if (!cl.floating and ws_policy[cl.ws] != .floating) return;
+    if (cl.maximized or cl.fullscreen or cl.instance.len == 0) return;
+    _ = rememberedFor(cl.instance); // loads the file first
+    const ins = insetsOf(cl);
+    const changed = remembered.put(gpa, cl.instance, .{ .x = cl.x, .y = cl.y, .w = cl.w - ins.l - ins.r, .h = cl.h - ins.t - ins.b }) catch false;
+    if (!changed) return;
+    var buf: [1024]u8 = undefined;
+    const path = memoryPath(&buf) orelse return;
+    const text = geometry_mod.format(gpa, &remembered) catch return;
+    defer gpa.free(text);
+    // The folder may not exist yet.
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| {
+        var dir: [1024]u8 = undefined;
+        @memcpy(dir[0..slash], path[0..slash]);
+        dir[slash] = 0;
+        _ = c.mkdir(@ptrCast(&dir), 0o755);
+    }
+    const f = c.fopen(path.ptr, "wb") orelse return;
+    defer _ = c.fclose(f);
+    _ = c.fwrite(text.ptr, 1, text.len, f);
+}
+
 fn unmanage(cl: *Client) void {
     if (drag) |d| if (d.client == cl) {
         // The pointer is let go and the outline taken down with the window.
@@ -1228,6 +1289,7 @@ fn unmanage(cl: *Client) void {
     };
     leaveGroup(cl);
     if (opacify_for == cl) opacify_for = null;
+    rememberGeometry(cl);
     gpa.free(cl.instance);
     gpa.free(cl.class);
     const was_focused = focused == cl;

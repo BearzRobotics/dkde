@@ -25,7 +25,7 @@
 //!   "W-Return" = "exec dkde-term"
 //!
 //!   [windows] also takes: placement = "cascade" | "center" | "smart" | "pointer" (where new windows go),
-//!   snap-windows = true (dragged windows meet the edges of other windows), inactive-opacity = 0.85
+//!   remember-geometry = true (a floating window reopens as big and where it was), snap-windows = true (dragged windows meet the edges of other windows), inactive-opacity = 0.85
 //!   (dim windows that are not focused; 1 turns it off)
 //!
 //!   [effects]                # optional extras, all off by default: animations = true, animation-ms = 200,
@@ -139,6 +139,8 @@ pub const Config = struct {
     placement: Placement = .cascade,
     /// Dragged windows meet the edges of other windows (and the screen).
     snap_windows: bool = true,
+    /// A floating window opens where and as big as it last was (per program), unless a rule says otherwise.
+    remember_geometry: bool = true,
     /// Opacity of windows that are not focused (1 = no dimming).
     inactive_opacity: f32 = 1.0,
     effects: Effects = .{},
@@ -339,6 +341,10 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] placement = \"{s}\": expected cascade, center, smart or pointer; using cascade", .{s}));
         },
         else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] placement: expected a string; using cascade")),
+    };
+    if (windows.get("remember-geometry")) |v| switch (v) {
+        .boolean => |b| config.remember_geometry = b,
+        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] remember-geometry: expected true or false; using true")),
     };
     if (windows.get("snap-windows")) |v| switch (v) {
         .boolean => |b| config.snap_windows = b,

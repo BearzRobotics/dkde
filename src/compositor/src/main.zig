@@ -24,6 +24,7 @@ const inputmethod = @import("inputmethod.zig");
 const keys = @import("keys.zig");
 const developer = @import("developer.zig");
 const place_mod = @import("place.zig");
+const geometry_mod = @import("geometry.zig");
 const rules = @import("rules.zig");
 const anim = @import("anim.zig");
 const render = @import("render.zig");
@@ -88,6 +89,7 @@ const Server = struct {
     /// [windows] placement, snap-windows, inactive-opacity and the [[rules]].
     placement: config.Placement = .cascade,
     snap_windows: bool = true,
+    remember_geometry: bool = true,
     inactive_opacity: f32 = 1.0,
     rules: []const rules.Rule = &.{},
     effects: config.Effects = .{},
@@ -766,6 +768,7 @@ const Toplevel = struct {
         const self: *Toplevel = @fieldParentPtr("unmap", listener.?);
         if (!self.listed) return;
         startGhost(self);
+        rememberGeometry(self);
         const had_keyboard = holdsKeyboard(self);
         self.unlist();
         if (had_keyboard) refocus();
@@ -2699,8 +2702,70 @@ fn otherWindows(except: *const Toplevel, out: []layout.Rect) usize {
     return n;
 }
 
+// ---- remembered window sizes and places (remember-geometry) -----------------------------------------------
+
+var remembered: geometry_mod.Memory = .{};
+var remembered_loaded = false;
+
+fn memoryPath(buf: []u8) ?[:0]const u8 {
+    if (std.c.getenv("XDG_STATE_HOME")) |d| return std.fmt.bufPrintSentinel(buf, "{s}/dkde/window-geometry", .{std.mem.span(d)}, 0) catch null;
+    const home = std.c.getenv("HOME") orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/.local/state/dkde/window-geometry", .{std.mem.span(home)}, 0) catch null;
+}
+
+fn rememberedFor(app_id: []const u8) ?geometry_mod.Entry {
+    if (!remembered_loaded) {
+        remembered_loaded = true;
+        var buf: [1024]u8 = undefined;
+        if (memoryPath(&buf)) |path| if (readFile(path)) |text| {
+            defer gpa.free(text);
+            remembered = geometry_mod.parse(gpa, text) catch .{};
+        };
+    }
+    return remembered.get(app_id);
+}
+
+/// As a floating window closes: keeps where it was, for the next time its program opens.
+fn rememberGeometry(t: *Toplevel) void {
+    if (!server.remember_geometry or t.hasParent() or t.minimized or t.maximized or t.fullscreen) return;
+    if (server.policy == .tiling and !t.floating) return;
+    const id = spanOrEmpty(t.appId());
+    if (id.len == 0) return;
+    _ = rememberedFor(id); // loads the file first
+    const g = geometryOf(t);
+    const changed = remembered.put(gpa, id, .{ .x = g.x, .y = g.y, .w = g.w, .h = g.h }) catch false;
+    if (!changed) return;
+    var buf: [1024]u8 = undefined;
+    const path = memoryPath(&buf) orelse return;
+    const text = geometry_mod.format(gpa, &remembered) catch return;
+    defer gpa.free(text);
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| {
+        var dir: [1024]u8 = undefined;
+        @memcpy(dir[0..slash], path[0..slash]);
+        dir[slash] = 0;
+        _ = c.mkdir(@ptrCast(&dir), 0o755);
+    }
+    const f = c.fopen(path.ptr, "wb") orelse return;
+    defer _ = c.fclose(f);
+    _ = c.fwrite(text.ptr, 1, text.len, f);
+}
+
 /// Puts a window that has just appeared where its rule or the `placement` setting says.
-fn placeNew(t: *Toplevel, r: rules.Rule) void {
+fn placeNew(t: *Toplevel, rule: rules.Rule) void {
+    var r = rule;
+    // A rule that says nothing about size or place leaves it to what the program had last time.
+    if (server.remember_geometry and !t.hasParent() and (server.policy == .floating or t.floating) and
+        r.width == null and r.height == null and r.x == null and r.y == null and r.position == null)
+    {
+        if (rememberedFor(spanOrEmpty(t.appId()))) |e| {
+            const a = workArea();
+            const fit = geometry_mod.fit(e, a.x, a.y, a.w, a.h);
+            r.x = fit.x;
+            r.y = fit.y;
+            r.width = fit.w;
+            r.height = fit.h;
+        }
+    }
     const area = workArea();
     const size = t.contentSize();
     const w = r.width orelse (if (size.w > 0) size.w else 640);
@@ -4494,6 +4559,7 @@ fn loadConfig() void {
     cfg.gestures = &.{};
     server.placement = cfg.placement;
     server.snap_windows = cfg.snap_windows;
+    server.remember_geometry = cfg.remember_geometry;
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
@@ -4738,7 +4804,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc12";
+const version = "0.3.9-rc13";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

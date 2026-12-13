@@ -1655,6 +1655,11 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(place_drop, *SettingsWindow, &onPlacementPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Where new windows open"), common.tr("A single program can have its own size and place: see \"Where each program opens\" below."), place_drop.as(gtk.Widget));
 
+        const remember = gtk.Switch.new();
+        remember.setActive(@intFromBool(cfg.remember_geometry));
+        _ = gtk.Switch.signals.state_set.connect(remember, *SettingsWindow, &onRememberGeometry, self, .{});
+        addRowDesc(page, common.tr("Remember each program's size and place"), common.tr("A floating window opens as big, and where, it was when you last closed that program. A rule below takes priority. Remembered places are kept in ~/.local/state/dkde/window-geometry (delete it to forget them)."), remember.as(gtk.Widget));
+
         const magnet = gtk.Switch.new();
         magnet.setActive(@intFromBool(cfg.snap_windows));
         _ = gtk.Switch.signals.state_set.connect(magnet, *SettingsWindow, &onSnapWindows, self, .{});
@@ -1719,6 +1724,11 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("windows", "placement", std.fmt.bufPrint(&buf, "placement = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onRememberGeometry(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
+        self.setCompositorValue("windows", "remember-geometry", if (state != 0) "remember-geometry = true" else "remember-geometry = false");
+        return 0;
     }
 
     fn onSnapWindows(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {

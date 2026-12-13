@@ -73,6 +73,7 @@ The effects marked GLES need **WLR_RENDERER=gles2** (the default on real hardwar
     pointer_speed = 0.0       # -1 to 1
 
     placement = "smart"       # in [windows]: cascade, center, smart or pointer
+    remember-geometry = true  # in [windows]: a floating window reopens as big and where it was
     snap-windows = true       # in [windows]: dragged windows meet other windows' edges
     inactive-opacity = 0.85   # in [windows]: dim windows without the focus (1 = off)
 

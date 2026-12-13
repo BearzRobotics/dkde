@@ -9,6 +9,7 @@ pub const config = @import("config.zig");
 pub const developer = @import("developer.zig");
 pub const place = @import("place.zig");
 pub const rules = @import("rules.zig");
+pub const geometry = @import("geometry.zig");
 pub const anim = @import("anim.zig");
 pub const filters = @import("filters.zig");
 pub const gesture = @import("gesture.zig");
