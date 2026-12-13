@@ -23,6 +23,8 @@ const shortcut_toml = @import("shortcut_toml.zig");
 const np = @import("netparse.zig");
 const netpage = @import("netpage.zig");
 const win = @import("window.zig");
+const dcanvas = @import("displaycanvas.zig");
+const dlayout = @import("displaylayout.zig");
 const powerextra = @import("powerextra.zig");
 const SettingsWindow = win.SettingsWindow;
 
@@ -278,146 +280,123 @@ pub const DisplayPage = struct {
 
     // ---- several screens: which is the main one, and where the others are --------------------
 
-    const arrangements = [_][]const u8{ "Right of the main display", "Left of the main display", "Above the main display", "Below the main display", "Same as the main display (mirror)" };
-
     const Layout = struct {
         page: *DisplayPage,
+        canvas: *dcanvas.Canvas,
         ids: []u64,
-        /// Size in layout units (pixels divided by scale).
-        w: []i32,
-        h: []i32,
-        main_drop: *gtk.DropDown,
-        drops: []?*gtk.DropDown,
+        names: [][:0]u8,
+        make_main: *gtk.Button,
+        apply: *gtk.Button,
+        hint: *gtk.Label,
     };
 
     fn onLayoutDestroy(_: *gtk.Box, l: *Layout) callconv(.c) void {
         gpa.free(l.ids);
-        gpa.free(l.w);
-        gpa.free(l.h);
-        gpa.free(l.drops);
+        for (l.names) |n| gpa.free(n);
+        gpa.free(l.names);
         gpa.destroy(l);
     }
 
-    /// With two or more screens on: the main display (at the origin) and where each other one is.
+    /// The name of the main display, as saved for the panel and the menus (`[display] primary`).
+    fn savedPrimary(self: *DisplayPage) ?[]u8 {
+        return self.window.shared.getString(gpa, "display", "primary", "") catch null;
+    }
+
+    /// With two or more screens on: a picture of them to drag into place, and which one is the main display.
     fn addLayoutCard(self: *DisplayPage) void {
         var count: usize = 0;
         for (self.desktop.outputs()) |o| if (o.enabled and o.width > 0) {
             count += 1;
         };
-        if (count < 2) return;
+        if (count < 2 or count > 16) return;
         const l = gpa.create(Layout) catch return;
         l.page = self;
         l.ids = gpa.alloc(u64, count) catch return;
-        l.w = gpa.alloc(i32, count) catch return;
-        l.h = gpa.alloc(i32, count) catch return;
-        l.drops = gpa.alloc(?*gtk.DropDown, count) catch return;
-        var names: std.ArrayList([]const u8) = .empty;
-        defer names.deinit(gpa);
+        l.names = gpa.alloc([:0]u8, count) catch return;
+        l.canvas = dcanvas.Canvas.create(onCanvasChange, l);
+        const saved = self.savedPrimary();
+        defer if (saved) |sv| gpa.free(sv);
         var i: usize = 0;
-        var main_index: usize = 0;
-        var xs: [16]i32 = undefined;
-        var ys: [16]i32 = undefined;
+        var main_index: ?usize = null;
+        var origin_index: usize = 0;
         for (self.desktop.outputs()) |o| {
-            if (!(o.enabled and o.width > 0) or i >= 16) continue;
+            if (!(o.enabled and o.width > 0) or i >= count) continue;
             l.ids[i] = o.id;
+            l.names[i] = gpa.dupeSentinel(u8, o.name, 0) catch return;
             const scale: f32 = if (o.scale > 0) o.scale else 1;
-            l.w[i] = @intFromFloat(@as(f32, @floatFromInt(o.width)) / scale);
-            l.h[i] = @intFromFloat(@as(f32, @floatFromInt(o.height)) / scale);
-            xs[i] = o.x;
-            ys[i] = o.y;
-            // The screen at the origin is the main one.
-            if (o.x == 0 and o.y == 0 and main_index == 0) main_index = i;
-            names.append(gpa, o.name) catch {};
+            l.canvas.add(o.id, o.name, .{
+                .x = o.x,
+                .y = o.y,
+                .w = @intFromFloat(@as(f32, @floatFromInt(o.width)) / scale),
+                .h = @intFromFloat(@as(f32, @floatFromInt(o.height)) / scale),
+            }, o.width, o.height);
+            if (saved) |sv| if (sv.len > 0 and std.mem.eql(u8, sv, o.name)) {
+                main_index = i;
+            };
+            if (o.x == 0 and o.y == 0) origin_index = i;
             i += 1;
         }
+        l.canvas.primary = main_index orelse origin_index;
+
         const card = gtk.Box.new(.vertical, 8);
         card.as(gtk.Widget).addCssClass("dkde-setting-row");
         const heading = gtk.Label.new(common.tr("Arrangement"));
         heading.setXalign(0);
         heading.as(gtk.Widget).addCssClass("heading");
         card.append(heading.as(gtk.Widget));
-        l.main_drop = dropdownOf(names.items);
-        l.main_drop.setSelected(@intCast(main_index));
-        win.SettingsWindow.addRowDesc(card, common.tr("Main display"), common.tr("The screen the others are placed around."), l.main_drop.as(gtk.Widget));
-        for (names.items, 0..) |name, n| {
-            var buf: [200]u8 = undefined;
-            const label = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch "Display";
-            var kind: c_uint = 0;
-            const mx = xs[main_index];
-            const my = ys[main_index];
-            if (xs[n] == mx and ys[n] == my) kind = 4 else if (xs[n] >= mx + l.w[main_index]) kind = 0 else if (xs[n] + l.w[n] <= mx) kind = 1 else if (ys[n] + l.h[n] <= my) kind = 2 else kind = 3;
-            const d = dropdownOf(&arrangements);
-            d.setSelected(kind);
-            l.drops[n] = d;
-            win.SettingsWindow.addRowDesc(card, label, common.tr("Where this screen is, compared with the main display. Ignored for the main display itself."), d.as(gtk.Widget));
-        }
-        const apply = gtk.Button.newWithLabel(common.tr("Apply arrangement"));
-        apply.as(gtk.Widget).addCssClass("suggested-action");
-        apply.as(gtk.Widget).setHalign(.end);
-        _ = gtk.Button.signals.clicked.connect(apply, *Layout, &onApplyLayout, l, .{});
-        card.append(apply.as(gtk.Widget));
+        l.hint = gtk.Label.new(common.tr("Drag a screen to where it stands on your desk. Click one to choose it."));
+        l.hint.setXalign(0);
+        l.hint.setWrap(1);
+        l.hint.as(gtk.Widget).addCssClass("dim-label");
+        card.append(l.hint.as(gtk.Widget));
+        card.append(l.canvas.area.as(gtk.Widget));
+
+        const bar = gtk.Box.new(.horizontal, 8);
+        l.make_main = gtk.Button.newWithLabel(common.tr("Make this the main display"));
+        l.make_main.as(gtk.Widget).setSensitive(0);
+        _ = gtk.Button.signals.clicked.connect(l.make_main, *Layout, &onMakeMain, l, .{});
+        const mirror = gtk.Button.newWithLabel(common.tr("Mirror all"));
+        _ = gtk.Button.signals.clicked.connect(mirror, *Layout, &onMirror, l, .{});
+        l.apply = gtk.Button.newWithLabel(common.tr("Apply arrangement"));
+        l.apply.as(gtk.Widget).addCssClass("suggested-action");
+        l.apply.as(gtk.Widget).setHexpand(1);
+        l.apply.as(gtk.Widget).setHalign(.end);
+        _ = gtk.Button.signals.clicked.connect(l.apply, *Layout, &onApplyLayout, l, .{});
+        bar.append(l.make_main.as(gtk.Widget));
+        bar.append(mirror.as(gtk.Widget));
+        bar.append(l.apply.as(gtk.Widget));
+        card.append(bar.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(card, *Layout, &onLayoutDestroy, l, .{});
         self.content.append(card.as(gtk.Widget));
+    }
+
+    fn onCanvasChange(data: *anyopaque) void {
+        const l: *Layout = @ptrCast(@alignCast(data));
+        const chosen = l.canvas.selected;
+        l.make_main.as(gtk.Widget).setSensitive(@intFromBool(chosen != null and chosen.? != l.canvas.primary));
+    }
+
+    fn onMakeMain(_: *gtk.Button, l: *Layout) callconv(.c) void {
+        const chosen = l.canvas.selected orelse return;
+        l.canvas.setPrimary(chosen);
+        l.hint.setText(common.tr("Apply to keep the new main display."));
+    }
+
+    fn onMirror(_: *gtk.Button, l: *Layout) callconv(.c) void {
+        l.canvas.mirror();
     }
 
     fn onApplyLayout(_: *gtk.Button, l: *Layout) callconv(.c) void {
         const self = l.page;
         const n = l.ids.len;
-        const main = l.main_drop.getSelected();
-        if (main >= n) return;
+        var points_buf: [32]dlayout.Point = undefined;
+        const points = l.canvas.finalPositions(&points_buf);
+        if (points.len != n) return;
         const edits = gpa.alloc(common.desktop.OutputEdit, n) catch return;
         defer gpa.free(edits);
-        const xs = gpa.alloc(i32, n) catch return;
-        defer gpa.free(xs);
-        const ys = gpa.alloc(i32, n) catch return;
-        defer gpa.free(ys);
-        // Screens on the same side stack one after another.
-        var right = l.w[main];
-        var left: i32 = 0;
-        var above: i32 = 0;
-        var below = l.h[main];
-        for (0..n) |i| {
-            if (i == main) {
-                xs[i] = 0;
-                ys[i] = 0;
-                continue;
-            }
-            const kind = if (l.drops[i]) |d| d.getSelected() else 0;
-            switch (kind) {
-                0 => {
-                    xs[i] = right;
-                    ys[i] = 0;
-                    right += l.w[i];
-                },
-                1 => {
-                    left -= l.w[i];
-                    xs[i] = left;
-                    ys[i] = 0;
-                },
-                2 => {
-                    above -= l.h[i];
-                    xs[i] = 0;
-                    ys[i] = above;
-                },
-                3 => {
-                    xs[i] = 0;
-                    ys[i] = below;
-                    below += l.h[i];
-                },
-                else => {
-                    xs[i] = 0;
-                    ys[i] = 0;
-                },
-            }
-        }
-        // Layout coordinates start at 0 (X11 has no negative ones).
-        var min_x: i32 = 0;
-        var min_y: i32 = 0;
-        for (0..n) |i| {
-            min_x = @min(min_x, xs[i]);
-            min_y = @min(min_y, ys[i]);
-        }
-        for (0..n) |i| edits[i] = .{ .id = l.ids[i], .change = .{ .x = xs[i] - min_x, .y = ys[i] - min_y } };
+        for (0..n) |i| edits[i] = .{ .id = l.ids[i], .change = .{ .x = points[i].x, .y = points[i].y } };
+        // The main display is remembered by name: the panel, the menus and X11 use it.
+        self.window.shared.setString("display", "primary", l.names[l.canvas.primary]) catch {};
         self.requestMany(edits, onLayoutApplied);
     }
 
@@ -660,6 +639,14 @@ pub const DisplayPage = struct {
             defer gpa.free(line);
             script.appendSlice(gpa, line) catch return;
         }
+        if (x11) if (self.savedPrimary()) |name| {
+            defer gpa.free(name);
+            if (name.len > 0) {
+                const line = std.fmt.allocPrint(gpa, "xrandr --output '{s}' --primary\n", .{name}) catch return;
+                defer gpa.free(line);
+                script.appendSlice(gpa, line) catch return;
+            }
+        };
         const dir = std.fmt.allocPrintSentinel(gpa, "{s}/dkde", .{std.mem.span(glib.getUserConfigDir())}, 0) catch return;
         defer gpa.free(dir);
         _ = glib.mkdirWithParents(dir, 0o755);

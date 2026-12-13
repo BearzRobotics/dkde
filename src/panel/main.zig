@@ -45,6 +45,7 @@ const App = struct {
     built_position: Position = .bottom,
     built_autohide: bool = false,
     built_other_monitors: bool = true,
+    built_main_monitor: c_uint = 0,
     wallpapers: std.ArrayList(Wallpaper) = .empty,
     /// Colours the wallpaper windows; reloaded when the config changes.
     wallpaper_css: *gtk.CssProvider,
@@ -172,6 +173,30 @@ const App = struct {
         return "ok";
     }
 
+    fn mainMonitorChanged(self: *App) bool {
+        const display = gdk.Display.getDefault() orelse return false;
+        return self.primaryIndex(display.getMonitors()) != self.built_main_monitor;
+    }
+
+    /// The monitor the user chose as the main display (Settings > Display), else the first one.
+    /// It carries the start menu, the power window, the desktop icons and the full panel.
+    fn primaryIndex(self: *App, monitors: *gio.ListModel) c_uint {
+        var cfg = common.Config.load(self.allocator, "dkde.toml") catch return 0;
+        defer cfg.deinit();
+        const name = cfg.getString(self.allocator, "display", "primary", "") catch return 0;
+        defer self.allocator.free(name);
+        if (name.len == 0) return 0;
+        var i: c_uint = 0;
+        while (i < monitors.getNItems()) : (i += 1) {
+            const item = monitors.getItem(i) orelse continue;
+            const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+            defer monitor.as(gobject.Object).unref();
+            const connector = monitor.getConnector() orelse continue;
+            if (std.mem.eql(u8, std.mem.span(connector), name)) return i;
+        }
+        return 0;
+    }
+
     fn toggleMenu(self: *App) void {
         if (self.menu) |menu| {
             menu.close();
@@ -179,7 +204,7 @@ const App = struct {
         }
         const display = gdk.Display.getDefault() orelse return;
         const monitors = display.getMonitors();
-        const item = monitors.getItem(0) orelse return;
+        const item = monitors.getItem(self.primaryIndex(monitors)) orelse return;
         const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
         defer monitor.as(gobject.Object).unref();
         for (self.bars.items) |bar| bar.keep_open = true;
@@ -194,7 +219,8 @@ const App = struct {
         if (self.power_dialog) |dialog| return dialog.close();
         if (self.menu) |menu| menu.close();
         const display = gdk.Display.getDefault() orelse return;
-        const item = display.getMonitors().getItem(0) orelse return;
+        const monitors = display.getMonitors();
+        const item = monitors.getItem(self.primaryIndex(monitors)) orelse return;
         const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
         defer monitor.as(gobject.Object).unref();
         self.power_dialog = PowerDialog.open(self.allocator, &self.config, monitor, onPowerClosed, self) catch |err| {
@@ -280,7 +306,7 @@ const App = struct {
     fn onConfigChanged(self: *App) void {
         if (self.quick) |q| q.reload();
         self.applyWallpaperStyle();
-        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.otherMonitors() != self.built_other_monitors) {
+        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
             self.rebuildSurfaces();
         } else {
             const height = self.barHeight();
@@ -438,14 +464,16 @@ const App = struct {
         const image = self.wallpaperImage();
         defer if (image) |i| self.allocator.free(i);
 
+        const main_monitor = self.primaryIndex(monitors);
+        self.built_main_monitor = main_monitor;
         var i: c_uint = 0;
         while (i < monitors.getNItems()) : (i += 1) {
             const item = monitors.getItem(i) orelse continue;
             const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
             defer monitor.as(gobject.Object).unref();
 
-            self.wallpapers.append(self.allocator, Wallpaper.create(monitor, image, self.wallpaperFit(), if (self.wallpapers.items.len == 0 and self.config.getBool("desktop", "icons", true)) &self.config else null)) catch return;
-            if (i > 0 and !self.built_other_monitors) continue;
+            self.wallpapers.append(self.allocator, Wallpaper.create(monitor, image, self.wallpaperFit(), if (i == main_monitor and self.config.getBool("desktop", "icons", true)) &self.config else null)) catch return;
+            if (i != main_monitor and !self.built_other_monitors) continue;
             const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), onStartClicked, self, self.tray, self.quick) catch |err| {
                 std.log.err("cannot create bar: {s}", .{@errorName(err)});
                 return;

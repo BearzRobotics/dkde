@@ -11,6 +11,8 @@ pub const data: []const []const u8 = &.{ "panel.toml", "term.toml", "files.toml"
 pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);
     ctx.desktopApi(mod);
+    // The Display page draws the screens with cairo.
+    ctx.imports(mod, &.{ "cairo1", "pangocairo1" });
     mod.addImport("shared", ctx.shared);
     // The Terminal page previews colour schemes with termcore's tables, and
     // offers the schemes dkde-term has.
