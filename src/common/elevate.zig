@@ -160,7 +160,28 @@ pub fn removeListener(callback: *const fn (?*anyopaque) void, data: ?*anyopaque)
     }
 }
 
+var gated: std.ArrayList(*gtk.Widget) = .empty;
+
+/// Greys `widget` out while the padlock is closed and enables it when it opens: for controls whose
+/// only job is an administrator action. It follows the lock until it is destroyed.
+pub fn gate(widget: *gtk.Widget) void {
+    widget.setSensitive(@intFromBool(isUnlocked()));
+    gated.append(gpa, widget) catch return;
+    _ = gtk.Widget.signals.destroy.connect(widget, ?*anyopaque, &onGatedGone, null, .{});
+}
+
+fn onGatedGone(widget: *gtk.Widget, _: ?*anyopaque) callconv(.c) void {
+    var i: usize = 0;
+    while (i < gated.items.len) : (i += 1) {
+        if (gated.items[i] == widget) {
+            _ = gated.swapRemove(i);
+            return;
+        }
+    }
+}
+
 fn changed() void {
+    for (gated.items) |w| w.setSensitive(@intFromBool(isUnlocked()));
     for (padlocks.items) |p| paintPadlock(p.button);
     for (listeners.items) |l| l.callback(l.data);
 }

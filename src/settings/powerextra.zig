@@ -121,6 +121,7 @@ pub const Panel = struct {
         const apply = gtk.Button.newWithLabel(t("Apply lid and power button settings"));
         _ = gtk.Button.signals.clicked.connect(apply, *Panel, &onApply, self, .{});
         apply.as(gtk.Widget).setHalign(.start);
+        common.elevate.gate(apply.as(gtk.Widget));
         page.append(apply.as(gtk.Widget));
         self.status.setXalign(0);
         self.status.setWrap(1);

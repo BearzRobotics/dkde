@@ -54,6 +54,8 @@ pub const LoginPage = struct {
         _ = gtk.Button.signals.clicked.connect(apply, *LoginPage, &onApply, self, .{});
         const reset = gtk.Button.newWithLabel(common.tr("Restore the defaults"));
         _ = gtk.Button.signals.clicked.connect(reset, *LoginPage, &onReset, self, .{});
+        common.elevate.gate(apply.as(gtk.Widget));
+        common.elevate.gate(reset.as(gtk.Widget));
         bar.append(apply.as(gtk.Widget));
         bar.append(reset.as(gtk.Widget));
         page.append(bar.as(gtk.Widget));

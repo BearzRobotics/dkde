@@ -119,6 +119,7 @@ pub const PrintersPage = struct {
         page.append(self.status.as(gtk.Widget));
         self.share_switch = gtk.Switch.new();
         self.share_switch.as(gtk.Widget).setValign(.center);
+        common.elevate.gate(self.share_switch.as(gtk.Widget));
         _ = gobject.Object.signals.notify.connect(self.share_switch, *PrintersPage, &onShareToggled, self, .{ .detail = "active" });
         win.SettingsWindow.addRowDesc(page, common.tr("Share printers on this network"), common.tr("Other computers can then print to the printers you choose to share. Your firewall must allow port 631."), self.share_switch.as(gtk.Widget));
         page.append(self.list.as(gtk.Widget));
@@ -701,6 +702,7 @@ const PrinterWindow = struct {
         win.SettingsWindow.addRowDesc(box, common.tr("Name"), common.tr("Shown in print dialogs."), self.description.as(gtk.Widget));
         win.SettingsWindow.addRowDesc(box, common.tr("Location"), common.tr("For example: Office, second floor."), self.location.as(gtk.Widget));
         const save = hwp.button(PrinterWindow, self, common.tr("Save name and location"), onSave, "", "");
+        common.elevate.gate(save.as(gtk.Widget));
         save.as(gtk.Widget).setHalign(.end);
         box.append(save.as(gtk.Widget));
 
@@ -710,9 +712,11 @@ const PrinterWindow = struct {
         self.driver.setSelectable(1);
         self.driver.as(gtk.Widget).addCssClass("dim-label");
         const change = hwp.button(PrinterWindow, self, common.tr("Change driver\u{2026}"), onChangeDriver, "", "");
+        common.elevate.gate(change.as(gtk.Widget));
         win.SettingsWindow.addRowDesc(box, common.tr("Driver"), common.tr("What turns documents into something this printer understands."), change.as(gtk.Widget));
         box.append(self.driver.as(gtk.Widget));
         self.share_switch.as(gtk.Widget).setValign(.center);
+        common.elevate.gate(self.share_switch.as(gtk.Widget));
         _ = gobject.Object.signals.notify.connect(self.share_switch, *PrinterWindow, &onShareToggled, self, .{ .detail = "active" });
         win.SettingsWindow.addRowDesc(box, common.tr("Share this printer"), null, self.share_switch.as(gtk.Widget));
         self.share_note.setXalign(0);
@@ -722,10 +726,12 @@ const PrinterWindow = struct {
         const default = hwp.button(PrinterWindow, self, common.tr("Use as default"), onDefault, "", "");
         const test_page = hwp.button(PrinterWindow, self, common.tr("Print a test page"), onTestPage, "", "");
         win.SettingsWindow.addRowDesc(box, common.tr("Printing"), common.tr("The default printer is the one chosen first in print dialogs."), hwp.buttonRow(&.{ default, test_page }).as(gtk.Widget));
+        common.elevate.gate(self.pause.as(gtk.Widget));
         _ = gtk.Button.signals.clicked.connect(self.pause, *PrinterWindow, &onPauseClicked, self, .{});
         win.SettingsWindow.addRowDesc(box, common.tr("Pause"), common.tr("A paused printer keeps the jobs sent to it and prints them when it is resumed."), self.pause.as(gtk.Widget));
         const remove = hwp.button(PrinterWindow, self, common.tr("Remove\u{2026}"), onRemove, "", "");
         remove.as(gtk.Widget).addCssClass("destructive-action");
+        common.elevate.gate(remove.as(gtk.Widget));
         win.SettingsWindow.addRowDesc(box, common.tr("Remove"), common.tr("Deletes the printer and its waiting jobs from this computer."), remove.as(gtk.Widget));
         return box;
     }
@@ -1171,7 +1177,9 @@ const AddWindow = struct {
         const address_row = gtk.Box.new(.horizontal, 8);
         self.address.as(gtk.Widget).setHexpand(1);
         address_row.append(self.address.as(gtk.Widget));
-        address_row.append(hwp.button(AddWindow, self, common.tr("Add"), onAddAddress, "", "").as(gtk.Widget));
+        const add_address = hwp.button(AddWindow, self, common.tr("Add"), onAddAddress, "", "");
+        common.elevate.gate(add_address.as(gtk.Widget));
+        address_row.append(add_address.as(gtk.Widget));
         box.append(address_row.as(gtk.Widget));
         window.setChild(box.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(window, *AddWindow, &onDestroy, self, .{});
@@ -1249,7 +1257,9 @@ const AddWindow = struct {
         texts.append(d.as(gtk.Widget));
         r.append(texts.as(gtk.Widget));
         r.append(hwp.button(AddWindow, self, common.tr("Driver\u{2026}"), onPickDriver, uri, title).as(gtk.Widget));
-        r.append(hwp.button(AddWindow, self, common.tr("Add"), onAddFound, uri, title).as(gtk.Widget));
+        const add_found = hwp.button(AddWindow, self, common.tr("Add"), onAddFound, uri, title);
+        common.elevate.gate(add_found.as(gtk.Widget));
+        r.append(add_found.as(gtk.Widget));
         self.found_box.append(r.as(gtk.Widget));
     }
 
@@ -1414,7 +1424,9 @@ const DriverWindow = struct {
             id.as(gtk.Widget).addCssClass("dim-label");
             texts.append(id.as(gtk.Widget));
             row.append(texts.as(gtk.Widget));
-            row.append(hwp.button(DriverWindow, self, common.tr("Use"), onUse, m.id, "").as(gtk.Widget));
+            const use = hwp.button(DriverWindow, self, common.tr("Use"), onUse, m.id, "");
+            common.elevate.gate(use.as(gtk.Widget));
+            row.append(use.as(gtk.Widget));
             self.results.append(row.as(gtk.Widget));
         }
     }

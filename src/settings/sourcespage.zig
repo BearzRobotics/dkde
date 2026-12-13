@@ -225,6 +225,7 @@ pub const SourcesPage = struct {
         apk_add.as(gtk.Widget).addCssClass("suggested-action");
         _ = gtk.Button.signals.clicked.connect(apk_add, *SourcesPage, &onApkAdd, self, .{});
         self.apk_entry.as(gtk.Widget).setHexpand(1);
+        common.elevate.gate(apk_add.as(gtk.Widget));
         const apk_bar = gtk.Box.new(.horizontal, 6);
         apk_bar.append(self.apk_entry.as(gtk.Widget));
         apk_bar.append(apk_add.as(gtk.Widget));
@@ -245,6 +246,7 @@ pub const SourcesPage = struct {
         const fp_add = gtk.Button.newWithLabel(t("Add remote"));
         fp_add.as(gtk.Widget).addCssClass("suggested-action");
         _ = gtk.Button.signals.clicked.connect(fp_add, *SourcesPage, &onFpAdd, self, .{});
+        common.elevate.gate(fp_add.as(gtk.Widget));
         const fp_bar = gtk.Box.new(.horizontal, 6);
         fp_bar.append(self.fp_name.as(gtk.Widget));
         fp_bar.append(self.fp_url.as(gtk.Widget));
@@ -252,6 +254,7 @@ pub const SourcesPage = struct {
         page.append(fp_bar.as(gtk.Widget));
         const flathub = gtk.Button.newWithLabel(t("Add Flathub"));
         flathub.as(gtk.Widget).setHalign(.start);
+        common.elevate.gate(flathub.as(gtk.Widget));
         _ = gtk.Button.signals.clicked.connect(flathub, *SourcesPage, &onAddFlathub, self, .{});
         page.append(flathub.as(gtk.Widget));
         statusLine(page, self.fp_status);

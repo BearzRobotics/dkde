@@ -107,6 +107,8 @@ pub const SettingsWindow = struct {
     /// The sound tool that answered, found when the Sound page is built.
     audio_backend: ?audio.Backend = null,
     accounts_list: ?*gtk.ListBox = null,
+    /// Where the add-user, password, name and groups forms open, under the account buttons.
+    account_form: ?*gtk.Box = null,
     /// The Sound page runs external tools, so it is built on first visit.
     audio_built: bool = false,
     sidebar: ?*gtk.ListBox = null,
@@ -966,9 +968,13 @@ pub const SettingsWindow = struct {
             _ = gtk.Widget.signals.destroy.connect(button, *AccountAction, &onAccountActionDestroy, action_ctx, .{});
             actions.append(button.as(gtk.Widget));
         }
+        common.elevate.gate(actions.as(gtk.Widget));
         page.append(actions.as(gtk.Widget));
+        const form_slot = gtk.Box.new(.vertical, 0);
+        self.account_form = form_slot;
+        page.append(form_slot.as(gtk.Widget));
 
-        const note = gtk.Label.new(common.tr("Changes ask for your password and need an administrator (sudo) account. The \"Administrator\" button grants or removes administrator rights for the selected account."));
+        const note = gtk.Label.new(common.tr("Changes need an administrator (sudo) account: unlock the padlock at the top of the window first. Changes ask for your password and need an administrator (sudo) account. The \"Administrator\" button grants or removes administrator rights for the selected account."));
         note.setXalign(0);
         note.setWrap(1);
         note.as(gtk.Widget).addCssClass("dim-label");
@@ -1196,7 +1202,7 @@ pub const SettingsWindow = struct {
         window: *SettingsWindow,
         tag: FormTag,
         target: ?[:0]u8,
-        dialog: *gtk.Window,
+        dialog: *gtk.Box,
         kinds: [8]FieldKind = undefined,
         widgets: [8]*gtk.Widget = undefined,
         count: usize = 0,
@@ -1204,20 +1210,8 @@ pub const SettingsWindow = struct {
     };
 
     fn openForm(self: *SettingsWindow, tag: FormTag, target: ?[:0]const u8, title: [:0]const u8, fields: []const Field, ok_label: [:0]const u8) void {
-        const dialog = gtk.Window.new();
-        dialog.setTitle(title);
-        dialog.setTransientFor(self.window.as(gtk.Window));
-        dialog.setModal(1);
-        common.dialogs.closeOnEscape(dialog);
-        dialog.setDefaultSize(380, -1);
-        dialog.as(gtk.Widget).addCssClass("dkde");
-
-        const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
-        dialog.setChild(box.as(gtk.Widget));
+        const dialog = self.openInline(title) orelse return;
+        const box = dialog;
 
         const ctx = std.heap.c_allocator.create(FormCtx) catch return;
         ctx.* = .{
@@ -1263,16 +1257,35 @@ pub const SettingsWindow = struct {
         _ = gtk.Button.signals.clicked.connect(cancel, *FormCtx, &onFormCancel, ctx, .{});
         _ = gtk.Button.signals.clicked.connect(ok, *FormCtx, &onFormOk, ctx, .{});
         _ = gtk.Widget.signals.destroy.connect(dialog, *FormCtx, &onFormDestroy, ctx, .{});
-        dialog.present();
     }
 
-    fn onFormDestroy(_: *gtk.Window, ctx: *FormCtx) callconv(.c) void {
+    /// A card under the account buttons, in place of a pop-up window. One form at a time.
+    fn openInline(self: *SettingsWindow, title: []const u8) ?*gtk.Box {
+        const slot = self.account_form orelse return null;
+        while (slot.as(gtk.Widget).getFirstChild()) |child| slot.remove(child);
+        const card = gtk.Box.new(.vertical, 8);
+        card.as(gtk.Widget).addCssClass("dkde-setting-row");
+        card.as(gtk.Widget).setMarginTop(8);
+        var buf: [160]u8 = undefined;
+        const heading = gtk.Label.new(std.fmt.bufPrintSentinel(&buf, "{s}", .{title}, 0) catch "");
+        heading.setXalign(0);
+        heading.as(gtk.Widget).addCssClass("heading");
+        card.append(heading.as(gtk.Widget));
+        slot.append(card.as(gtk.Widget));
+        return card;
+    }
+
+    fn closeInline(card: *gtk.Box) void {
+        if (card.as(gtk.Widget).getParent()) |parent| @as(*gtk.Box, @ptrCast(@alignCast(parent))).remove(card.as(gtk.Widget));
+    }
+
+    fn onFormDestroy(_: *gtk.Box, ctx: *FormCtx) callconv(.c) void {
         if (ctx.target) |t| std.heap.c_allocator.free(t);
         std.heap.c_allocator.destroy(ctx);
     }
 
     fn onFormCancel(_: *gtk.Button, ctx: *FormCtx) callconv(.c) void {
-        ctx.dialog.destroy();
+        closeInline(ctx.dialog);
     }
 
     fn fieldText(ctx: *FormCtx, i: usize) []const u8 {
@@ -1344,7 +1357,7 @@ pub const SettingsWindow = struct {
                 self.elevated(reason, &.{ "usermod", "-c", full, "--", target }, "");
             },
         }
-        ctx.dialog.destroy();
+        closeInline(ctx.dialog);
     }
 
     // ---- group membership --------------------------------------------------
@@ -1354,7 +1367,7 @@ pub const SettingsWindow = struct {
     const GroupsCtx = struct {
         window: *SettingsWindow,
         user: [:0]u8,
-        dialog: *gtk.Window,
+        dialog: *gtk.Box,
         rows: std.ArrayList(GroupRow) = .empty,
         existing: std.ArrayList([:0]u8) = .empty,
         error_label: *gtk.Label,
@@ -1368,14 +1381,8 @@ pub const SettingsWindow = struct {
         defer self.allocator.free(found);
 
         const c = std.heap.c_allocator;
-        const dialog = gtk.Window.new();
         var title_buf: [96]u8 = undefined;
-        dialog.setTitle(std.fmt.bufPrintSentinel(&title_buf, "Groups of {s}", .{user}, 0) catch "Groups");
-        dialog.setTransientFor(self.window.as(gtk.Window));
-        dialog.setModal(1);
-        common.dialogs.closeOnEscape(dialog);
-        dialog.setDefaultSize(420, 520);
-        dialog.as(gtk.Widget).addCssClass("dkde");
+        const dialog = self.openInline(std.fmt.bufPrintSentinel(&title_buf, "Groups of {s}", .{user}, 0) catch "Groups") orelse return;
 
         const ctx = c.create(GroupsCtx) catch return;
         ctx.* = .{
@@ -1386,12 +1393,7 @@ pub const SettingsWindow = struct {
             .new_entry = gtk.Entry.new(),
         };
 
-        const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
-        dialog.setChild(box.as(gtk.Widget));
+        const box = dialog;
 
         const hint = gtk.Label.new(common.tr("Tick the groups this account belongs to. Groups you created can be deleted."));
         hint.setXalign(0);
@@ -1401,7 +1403,8 @@ pub const SettingsWindow = struct {
         const list = gtk.Box.new(.vertical, 2);
         const scroller = gtk.ScrolledWindow.new();
         scroller.setChild(list.as(gtk.Widget));
-        scroller.as(gtk.Widget).setVexpand(1);
+        scroller.setMinContentHeight(240);
+        scroller.setMaxContentHeight(240);
         box.append(scroller.as(gtk.Widget));
 
         // People-made groups first, then the system's.
@@ -1456,10 +1459,9 @@ pub const SettingsWindow = struct {
         _ = gtk.Button.signals.clicked.connect(cancel, *GroupsCtx, &onGroupsCancel, ctx, .{});
         _ = gtk.Button.signals.clicked.connect(apply, *GroupsCtx, &onGroupsApply, ctx, .{});
         _ = gtk.Widget.signals.destroy.connect(dialog, *GroupsCtx, &onGroupsDestroy, ctx, .{});
-        dialog.present();
     }
 
-    fn onGroupsDestroy(_: *gtk.Window, ctx: *GroupsCtx) callconv(.c) void {
+    fn onGroupsDestroy(_: *gtk.Box, ctx: *GroupsCtx) callconv(.c) void {
         const c = std.heap.c_allocator;
         for (ctx.rows.items) |row| c.free(row.name);
         ctx.rows.deinit(c);
@@ -1469,7 +1471,7 @@ pub const SettingsWindow = struct {
     }
 
     fn onGroupsCancel(_: *gtk.Button, ctx: *GroupsCtx) callconv(.c) void {
-        ctx.dialog.destroy();
+        closeInline(ctx.dialog);
     }
 
     fn onGroupsApply(_: *gtk.Button, ctx: *GroupsCtx) callconv(.c) void {
@@ -1496,7 +1498,7 @@ pub const SettingsWindow = struct {
             if (list.items.len > 0) list.append(c, ' ') catch return;
             list.appendSlice(c, row.name) catch return;
         }
-        if (join.items.len == 0 and leave.items.len == 0) return ctx.dialog.destroy();
+        if (join.items.len == 0 and leave.items.len == 0) return closeInline(ctx.dialog);
 
         var reason_buf: [160]u8 = undefined;
         const reason = std.fmt.bufPrint(&reason_buf, "Change the groups of {s}", .{ctx.user}) catch return;
@@ -1505,7 +1507,7 @@ pub const SettingsWindow = struct {
         defer self.allocator.free(user);
         ctx.dialog.as(gtk.Widget).setVisible(0);
         self.elevated(reason, &.{ "sh", "-c", users.groups_script, "dkde-groups", user, join.items, leave.items }, "");
-        ctx.dialog.destroy();
+        closeInline(ctx.dialog);
     }
 
     fn onCreateGroup(_: *gtk.Button, ctx: *GroupsCtx) callconv(.c) void {
@@ -1523,7 +1525,7 @@ pub const SettingsWindow = struct {
         const reason = std.fmt.bufPrint(&reason_buf, "Create the group {s}", .{name}) catch return;
         ctx.dialog.as(gtk.Widget).setVisible(0);
         self.elevated(reason, &.{ "groupadd", "--", name }, "");
-        ctx.dialog.destroy();
+        closeInline(ctx.dialog);
     }
 
     const DeleteGroupCtx = struct { groups: *GroupsCtx, name: [:0]const u8 };
@@ -1540,7 +1542,7 @@ pub const SettingsWindow = struct {
         var buf: [128]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "Delete the group \"{s}\"?", .{ctx.name}, 0) catch return;
         common.dialogs.choose(
-            ctx.groups.dialog,
+            ctx.groups.window.window.as(gtk.Window),
             message,
             common.tr("Files owned by this group keep the group's number."),
             &.{ "Cancel", "Delete group" },

@@ -759,6 +759,7 @@ pub const NetworkPage = struct {
         page.append(self.gateway.as(gtk.Widget));
         page.append(self.dns.as(gtk.Widget));
         const apply = button(NetworkPage, self, common.tr("Apply"), onApplyStatic, "", "");
+        common.elevate.gate(apply.as(gtk.Widget));
         apply.as(gtk.Widget).setHalign(.start);
         apply.as(gtk.Widget).addCssClass("suggested-action");
         page.append(apply.as(gtk.Widget));
@@ -1496,11 +1497,13 @@ pub const DateTimePage = struct {
             defer if (now) |n| gpa.free(n);
             if (now) |n| for (st.zones, 0..) |z, i| if (std.mem.eql(u8, z, n)) zone_drop.setSelected(@intCast(i));
             _ = gobject.Object.signals.notify.connect(zone_drop, *State, &onZone, st, .{ .detail = "selected" });
+            common.elevate.gate(zone_drop.as(gtk.Widget));
             win.SettingsWindow.addRowDesc(page, common.tr("Time zone"), common.tr("Changing it asks for the administrator password."), zone_drop.as(gtk.Widget));
         }
 
         const set = gtk.Button.newWithLabel(common.tr("Change\u{2026}"));
         _ = gtk.Button.signals.clicked.connect(set, *State, &onSetTime, st, .{});
+        common.elevate.gate(set.as(gtk.Widget));
         win.SettingsWindow.addRowDesc(page, common.tr("Set date and time"), common.tr("Sets the system clock. Without a time service the clock is not corrected automatically."), set.as(gtk.Widget));
 
         st.status.setXalign(0);
