@@ -1,24 +1,119 @@
-# Handoff, 2026-12-12
+# Handoff, 2026-12-13
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. The first section is current. Older dated handoffs
-(rc4 to rc9) were folded into the sections below and removed; `git log -- docs/handoff.md`
+(rc4 to rc11) were folded into the sections below and removed; `git log -- docs/handoff.md`
 has them. The older `ai/HANDOFF.md` is superseded by this file.
 
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-12, after v0.3.9-rc11)
+## Start here (2026-12-13, after v0.3.9-rc13)
 
-**Where it stands.** v0.3.9-rc11 is released as a pre-release (tag `v0.3.9-rc11`, source tarball
-sha256 `275b1429e89881c735aaec9ca8acafd3971bffc230b392ac068d963b96f10c58`). master is the release
-plus this handoff, and is pushed. Before the tag: release build, `tests/all.sh --quick` (all
-passed; skipped: dkde-xcomp for lack of the xcb headers, the fresh-install contract check, lesson
-answers, `tests/build-isolation.sh`, `tests/runtime-independence.sh`), and the tarball made from a
-clean checkout of the commit. Not done this time: an offline build from the tarball, and
-`tests/cli-contract.sh` on wlroots 0.19 and 0.20. dkbuild has not been told about rc11 yet.
+**Where it stands.** v0.3.9-rc13 is released as a pre-release (tag `v0.3.9-rc13`, tarball sha256
+`d1b6bc39ae72f230f3cae237295751bd0c68edc742a80f9a7f4c01fe66931d98`,
+https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc13). master is that release, pushed.
+Checked before the tag: `zig build`, `zig build test` (exit 0), `tests/cli-contract.sh` (needs a full
+`zig build` first, or it sees stale versions), and an offline build from the tarball (made from a clean
+`git worktree` of HEAD, because the owner's tree is dirty). Not run: `tests/all.sh`, the fresh-install
+check, wlroots 0.19/0.20 contract runs, `dkde-xcomp` (this machine lacks `xcb/damage.h`; dkbuild's sandbox
+has it). `scripts/check-config-defaults.py` fails with `[session] missing: power` and already did before
+rc13: not looked into. dkbuild has the rc13 recipe queued (`0.3.9_rc13`, no `-` in its versions); its
+tmpfiles file creates `/var/cache/dkde-greeter/users` (mode 1777). The owner installs rc13 on the laptop
+when dkbuild says it is in the repository; Claude does not touch the laptop's packages.
 
-**What rc11 changed (all `dkde-run --inline`, found by the owner testing on a dkconsole VT).**
+**What changed in rc12 to rc13 (the X11 and polish batch).** All in `CHANGELOG.md`; the ones that teach something:
+- **X11 popovers.** With no compositing manager a GTK popover's shadow, rounded corners and arrow area are
+  drawn black. `common.contextmenu.attach` now removes the arrow on X11; `style.zig` adds a flat provider
+  on non-Wayland displays; `popover.dkde-no-shadow`. `contextmenu.noScrollBars` does nothing on X11: with the
+  scroll windows forced to full height the Task Manager row menu closed the instant it opened.
+- **dkde-session** probes the session bus for gvfs (`gio_probe`); when it cannot start, it exports
+  `GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix`, so dkde-files does not hang for minutes. Root cause on
+  the owner's laptop was SELinux (the session bus ran in `system_dbusd_t` because `/usr/bin/startx` was
+  labelled `initrc_exec_t`); dkbuild's `selinux-policy-targeted` r11 fixes it, then `restorecon -v
+  /usr/bin/startx` and a new login.
+- **Power window and start menu on X11** (`x11_surface.zig`: popups anchored to opposite edges stretch;
+  `startmenu.zig`: the Shut Down arrow popover has no arrow and focus loss is ignored while it is open).
+- **Config watchers.** dkde-wm, dkde-xcomp and the compositor now notice `compositor.toml` being deleted or
+  moved away (only saving was watched), and dkde-wm clears the `_NET_WM_WINDOW_OPACITY` it set when
+  inactive-opacity or trailfocus is turned off.
+- **Battery.** The icon and percentage turn red at or below `[power] low-battery` (15) while discharging; the
+  critical action now defaults to `poweroff` at 5 % (`critical-battery`, `critical-battery-action`), with a
+  second "plug in" reminder halfway (10 %); `[panel] battery-percent` shows the number. `powerwatch.zig`.
+- **Settings.** Login screen page (edits a working copy, "Apply" writes `/etc/dkde/greeter.toml`), Display
+  drag-and-drop arrangement with a main display (`displaycanvas.zig`, `displaylayout.zig`; `[display] primary`),
+  Printers rebuilt (ink, drivers, sharing, paper trays, maintenance), admin-only controls grey until the
+  padlock is unlocked (`common.elevate.gate`), account forms inline, new users get the device groups
+  (`users.default_groups`), Windows page "Where each program opens" (`windowrules.zig`, `windowrulespage.zig`:
+  adds and removes `[[rules]]` blocks of compositor.toml as text).
+- **Windows remember their size and place** (`src/compositor/src/geometry.zig`, shared; `[windows]
+  remember-geometry`, on by default; file `~/.local/state/dkde/window-geometry`, one program per line).
+  Recorded when a floating window closes (not dialogs, maximized, fullscreen or tiled), applied when a program
+  opens unless a rule sets its size or place. dkde-wm: size restore tested under Xvfb; position restore not
+  (xdotool cannot move a client the wm manages). The Wayland compositor path compiles and has NEVER been run.
+- **Task Manager.** Every column resizes (`SimpleList.addFiller`), dinit PIDs and states when the padlock is
+  open, service buttons grey until unlocked, shebang lines are not service descriptions, X11 row menu works.
+- **Greeter** remembers each account's last session (`<cache>/users/<user>.session`, plus the global
+  `last-session`). dkde-files shows times in local time (GIO gives UTC).
+
+**Testing under X11 (what worked).**
+- *Private X11 session, on this host:* `Xvfb :N`, then `dkde-wm`, then the app, all inside `dbus-run-session`
+  with a throwaway `HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, empty `XDG_CONFIG_DIRS`, `GIO_USE_VFS=local`,
+  `GDK_DEBUG=no-portals`, `GSK_RENDERER=cairo`, and `DKDE_SESSION_COMPOSITOR=dkde-wm` (Settings shows the
+  compositor.toml pages only then). Put `zig-out/bin` on PATH (the Ctrl+Alt+Delete key runs `dkde-panel msg
+  power`; without it the key does nothing). For the panel, add failing stand-ins for `loginctl`, `systemctl`,
+  `poweroff`, `reboot`, `sudo`... first on PATH and harmless shutdown/restart/sleep/lock/logoff commands in
+  panel.toml. Drive it with the host's `xdotool`, shoot with `import -window root`. Set `DKDE_COMPOSITOR_CONFIG`
+  to try rules without touching a real file. Do not `rm` inside an `sh -c` script (a safety check blocks it); use `mv`.
+- *The owner's laptop (FenrirOS, musl, dinit, elogind, seatd, SELinux enforcing, host name `holo`, X11 session via
+  greetd, `dkde-session --x11`, startx, xinit, dkde-wm and dkde-xcomp).* The owner gave Claude ssh access
+  (credentials are the owner's, not recorded; the shell there is dksh, so send commands with `sh -s` heredocs).
+  It has no xdotool, wmctrl, scrot, gcc or zig; it has python3, `import`, `xwd`, `xprop`, `xwininfo`, `xrandr`,
+  `xev`. Claude drove real clicks with a small Python ctypes XTEST script (libX11 and libXtst; set
+  `argtypes`, or it segfaults; type characters through their keysym, not their name) and took the session's
+  `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `/proc/<dkde-wm pid>/environ`. **ydotool is being
+  added to the new system:** it works through `/dev/uinput` (needs `ydotoold` and access to that device) and
+  covers X11 and Wayland alike, so prefer it over the XTEST script once installed; it cannot move a window by
+  name, so find positions from a screenshot. On that laptop: back up and restore any config you change, remove
+  your scratch files from `/tmp` afterwards, stop only processes you started, and never change its packages
+  or system files unless asked. The laptop runs rc12 until the owner installs rc13, so some bugs seen there are
+  already fixed in the repository.
+- Logs: `~/.local/state/dkde/session.log` and `session.previous.log` (kept across logins; asked for by dkbuild
+  when a login fails), `dkde-wm.log`, `dkde-xcomp.log`, one `dkde-<app>.log` per program. They helped with the
+  X11 login failure; popup failures (the closing menu) wrote nothing, so debugging them took temporary prints.
+  Nothing caps `dkde-wm.log` (over 1,800 lines after a day). The wm and xcomp logs from the stress test have
+  not been read for errors.
+
+**What the X11 stress test covered, and did not.** Done: terminal (type, select, right-click menu, tabs), files
+(rename, new folder, drag, cut and paste, properties, delete), settings navigation and search, Task Manager
+processes and services (column drag, menus), panel, start menu, power window, calendar and quick-settings
+flyouts, desktop menu, and dkde-xcomp's blur, translucency, fades and colour filters (a filter cycle
+`Super+Ctrl+F` has eight steps; leave it back on "none"). Not done: calculator and editor results were not
+looked at; zoom, lens, water, motion blur, snow, the cube (needs 3 or more desktops), Scale and Expo; most
+Settings pages beyond opening them; Task Manager actions on a real process; the quick-settings sound slider
+(no PipeWire in the test); tray icons; the Wayland compositor path of anything above.
+
+**Open.**
+- Quick-settings flyout overlaps the X11 taskbar by about 5 px.
+- Remembered geometry: Wayland untested; a snapped window is remembered at its snapped size; position
+  restore under X11 untested.
+- The greeter under real greetd with per-account sessions has not been seen on the laptop (the cache folder
+  is dkbuild's, arriving with rc13).
+- `-noreset` warning from startx/xinit, missing X font directories (misc, TTF, OTF, Type1, 75dpi, 100dpi),
+  no default audio sink for `wpctl` on the laptop: all reported to dkbuild, theirs to fix.
+- The XLibre discussion link given to dkbuild once was wrong; the right one is
+  `https://github.com/orgs/X11Libre/discussions/424` (not corrected to them).
+- Real-printer paper and maintenance output unchecked (the HP ENVY's ipp-usb link was down).
+- Ideas the owner liked but not built: a "make a rule from an open window" button on the Windows page.
+- **Uncommitted in the tree, not from this work:** NOTICE, build.zig, src/common/appinfo.zig,
+  src/pdf/book.zig, src/pdf/testdata/README.md, src/pdf/testdata/comic.cbr (the PDF viewer's comic work,
+  RAR support). Not in rc13.
+- Local only (safe on this disk, on no remote): branches `backup-r2a2` and `worktree-agent-*` (worktrees under
+  `.claude/worktrees/`; the owner has not decided to delete them), `docs/bugs/` (git-ignored), `dist/`.
+
+## dkde-run --inline (rc11, still current)
+
+**What rc11 changed (found by the owner testing on a dkconsole VT).**
 - Ctrl+Q leaves (Ctrl+Alt+Q was blamed for a reboot, see Open). Under `--inline` the compositor
   sets the virtual keyboard's repeat to 0,0 (`DKDE_TTY` set); the terminal repeats.
 - `--app` windows are maximized, not fullscreen: Chromium-based browsers hide their tab strip and
@@ -63,7 +158,33 @@ with mode 777 for logs.
 releasing keys when the panel opens), redraw on focus-in, the 5 s refresh, Brave with maximized
 windows, and the panel's meter against a real microphone (it worked for the owner on `dktest`).
 
-**Open.**
+**How to test dkde-run --inline without a console.** Run it under a pty whose window size is set in
+pixels (`TIOCSWINSZ`), answer the probe (`ESC_Gi=31,...,a=q...` with `ESC_Gi=31;OK ESC\`) and read
+the rest: that is a stand-in for dkconsole. Sample every process in the run's cgroup
+(`systemd-run --user --scope`): the compositor starts its program with a double fork, so the
+process tree misses it. `DKDE_STREAM_STATS=1` logs frame rates. A throwaway HOME and
+`XDG_RUNTIME_DIR` as the owner's rules say. Unlink `/dev/shm/dkde-stream-*` left by a killed run.
+
+**The test user.** `dktest` (uid 1001, shell dksh) exists for trying the tty run as another user;
+it is in `video audio render input plugdev`. `/stuff/tmp/claude/dktest-setup.sh` (run with sudo)
+recreates its groups and a `profile.dksh` that puts `/stuff/git/dkde/zig-out/bin` on PATH. Its
+password is the owner's, not recorded. It cannot write in `/stuff/tmp/claude`: give it a folder
+with mode 777 for logs.
+
+**Sound on a console, what was learned.**
+- Group membership is fixed when a process starts. A user's PipeWire and WirePlumber started at a
+  desktop login before `usermod` keep the old groups until every session of that user ends (or a
+  reboot); a new tty login is not enough. On Ubuntu a console session also gets no device ACL.
+- WirePlumber started before a USB webcam was plugged in did not pick up its microphone;
+  restarting it (`systemctl --user restart pipewire wireplumber`) did.
+- With some sound cards unopenable, WirePlumber re-probes them in a loop at 15 to 25 % of a core.
+- FenrirOS (dkbuild) already has the fixed-GID groups and seatd's group is `video`.
+
+**Not verified on a real console.** The key fixes (stuck key in a search box, the 2.2 s release,
+releasing keys when the panel opens), redraw on focus-in, the 5 s refresh, Brave with maximized
+windows, and the panel's meter against a real microphone (it worked for the owner on `dktest`).
+
+**Open (dkde-run).**
 - **Ctrl+Alt+Q rebooted the owner's machine** once. dkconsole (not dkde) sent the reboot
   (`Ctrl+Alt+Del: asking process 1 to reboot`); its keymap has Boot only on Delete and the keypad
   period, so the probable cause is one of those pressed while Ctrl+Alt were held. dkconsole added a
@@ -80,12 +201,6 @@ windows, and the panel's meter against a real microphone (it worked for the owne
   Testing there: no keyboard path from ssh, so inject commands with TIOCSTI into the shell on a VT
   (`/root/inject.py /dev/pts/N 'cmd\n'` after `chvt N`), `dinitctl stop|start seatd`, and send
   commands through `sh -s` (the login shell is not POSIX).
-- **Uncommitted in the tree, not from this work:** NOTICE, build.zig, src/common/appinfo.zig,
-  src/pdf/book.zig, src/pdf/testdata/README.md, src/pdf/testdata/comic.cbr (the PDF viewer's
-  comic work, RAR support). Not in rc11.
-- Local only (safe on this disk, on no remote): branches `backup-r2a2` and `worktree-agent-*`
-  (worktrees under `.claude/worktrees/`; the owner has not decided to delete them),
-  `docs/bugs/` (git-ignored), `dist/`.
 
 ## The restyle (v0.3.9-rc10)
 
@@ -190,9 +305,10 @@ of `src/store/main.zig`. Pointer input without a mouse: `dkde-pointer`.
 `src/{compositor,xwm,xcomp}/src/main.zig`; add a section to `CHANGELOG.md`; commit and push; run
 `scripts/make-source-tarball.sh` (it refuses a tree with uncommitted tracked changes: from a
 `git worktree add --detach` of HEAD in scratch if the owner's tree is dirty); check an offline build
-from the tarball (`unshare -rn env -i HOME=empty`); `git tag`, push the tag, `gh release create
+from the tarball (`unshare -rn`, an empty HOME and `ZIG_GLOBAL_CACHE_DIR`); run `zig build` and then
+`tests/cli-contract.sh` (stale binaries fail it); `git tag`, push the tag, `gh release create
 --prerelease` with the tarball, its `.sha256` and the changelog section; tell dkbuild (it forbids `-`
-in versions, so the recipe says `0.3.9_rc11`).
+in versions, so the recipe says `0.3.9_rc13`).
 
 ## How to work and test
 
