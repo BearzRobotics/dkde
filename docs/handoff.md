@@ -68,10 +68,12 @@ when dkbuild says it is in the repository; Claude does not touch the laptop's pa
 - *The owner's laptop (FenrirOS, musl, dinit, elogind, seatd, SELinux enforcing, host name `holo`, X11 session via
   greetd, `dkde-session --x11`, startx, xinit, dkde-wm and dkde-xcomp).* The owner gave Claude ssh access
   (credentials are the owner's, not recorded; the shell there is dksh, so send commands with `sh -s` heredocs).
-  It has no xdotool, wmctrl, scrot, gcc or zig; it has python3, `import`, `xwd`, `xprop`, `xwininfo`, `xrandr`,
+  (rc12 image) It has no xdotool, wmctrl, scrot, gcc or zig; it has python3, `import`, `xwd`, `xprop`, `xwininfo`, `xrandr`,
   `xev`. Claude drove real clicks with a small Python ctypes XTEST script (libX11 and libXtst; set
   `argtypes`, or it segfaults; type characters through their keysym, not their name) and took the session's
-  `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `/proc/<dkde-wm pid>/environ`. **ydotool is being
+  `DISPLAY`, `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` from `/proc/<dkde-wm pid>/environ`. **The new image will
+  also ship xdotool (X11: windows by class, move, resize, key, click) and ydotool:** use xdotool first on X11,
+  and ydotool (`/dev/uinput`, needs `ydotoold`) for Wayland or where xdotool cannot reach. **ydotool is being
   added to the new system:** it works through `/dev/uinput` (needs `ydotoold` and access to that device) and
   covers X11 and Wayland alike, so prefer it over the XTEST script once installed; it cannot move a window by
   name, so find positions from a screenshot. On that laptop: back up and restore any config you change, remove
