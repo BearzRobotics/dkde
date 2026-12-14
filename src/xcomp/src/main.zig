@@ -65,6 +65,10 @@ const Win = struct {
     opacity: f32 = 1,
     /// An open animation, while it runs.
     open: ?anim.Anim = null,
+    /// Its outline when the window is shaped (rectangles in the picture's own coordinates); asked again when
+    /// the server says the shape changed.
+    shape: ?[]c.xcb_rectangle_t = null,
+    shape_known: bool = false,
 };
 
 /// A window that closed, still drawn while it fades: it owns its last picture.
@@ -86,6 +90,8 @@ var root: c.xcb_window_t = 0;
 var overlay: c.xcb_window_t = 0;
 var owner_window: c.xcb_window_t = 0;
 var damage_event: u8 = 0;
+/// The first event number of the Shape extension (0: the server has none, windows are drawn as rectangles).
+var shape_event: u8 = 0;
 var screen_w: i32 = 0;
 var screen_h: i32 = 0;
 var renderer: *gl.Renderer = undefined;
@@ -118,6 +124,9 @@ var cube_turn: ?struct { from: usize, to: usize, start_ms: u32 } = null;
 /// Window animations made just before a workspace change (the window manager unmapping and mapping windows) are
 /// not shown when the cube turns instead.
 var quiet_until: u32 = 0;
+/// When compositing starts with windows already showing, their pictures are fetched once more after things settle
+/// (a program that does not redraw when asked would otherwise stay as it was first caught); 0 = nothing waiting.
+var reseed_at: u32 = 0;
 var zoom_now: f32 = 1;
 var zoom_target: f32 = 1;
 var zoom_ms: u32 = 0;
@@ -215,6 +224,7 @@ fn addWin(id: c.xcb_window_t) ?*Win {
         return null;
     };
     _ = c.xcb_change_window_attributes(conn, id, c.XCB_CW_EVENT_MASK, &[_]u32{c.XCB_EVENT_MASK_PROPERTY_CHANGE});
+    if (shape_event != 0) _ = c.xcb_shape_select_input(conn, id, 1);
     w.damage = c.xcb_generate_id(conn);
     _ = c.xcb_damage_create(conn, w.damage, id, c.XCB_DAMAGE_REPORT_LEVEL_RAW_RECTANGLES);
     readOpacity(w);
@@ -234,6 +244,7 @@ fn dropWin(w: *Win, animate: bool) void {
     // so with an error that does no harm.
     _ = c.xcb_damage_destroy(conn, w.damage);
     if (indexOf(w)) |i| _ = wins.orderedRemove(i);
+    if (w.shape) |sh| gpa.free(sh);
     gpa.destroy(w);
     need_paint = true;
 }
@@ -284,6 +295,10 @@ fn resyncStack() void {
     wins.appendSlice(gpa, ordered.items) catch {};
 }
 
+/// The last window and sibling the server was asked about, so the same disagreement is not asked again.
+var resolved_id: c.xcb_window_t = 0;
+var resolved_above: c.xcb_window_t = 0;
+
 /// What xcomp's own list says is directly below `w` (0: nothing).
 fn belowInList(w: *Win) c.xcb_window_t {
     const i = indexOf(w) orelse return 0;
@@ -308,6 +323,52 @@ fn repaintClients() void {
         defer std.c.free(tree);
         const kids = c.xcb_query_tree_children(tree)[0..@intCast(c.xcb_query_tree_children_length(tree))];
         for (kids) |k| _ = c.xcb_clear_area(conn, 1, k, 0, 0, 0, 0);
+    }
+}
+
+/// Asks the server whether the window is shaped, and for its outline.
+fn loadShape(w: *Win) void {
+    w.shape_known = true;
+    if (w.shape) |old| gpa.free(old);
+    w.shape = null;
+    const ext = c.xcb_shape_query_extents_reply(conn, c.xcb_shape_query_extents(conn, w.id), null) orelse return;
+    const shaped = ext.*.bounding_shaped != 0;
+    std.c.free(ext);
+    if (!shaped) return;
+    const reply = c.xcb_shape_get_rectangles_reply(conn, c.xcb_shape_get_rectangles(conn, w.id, c.XCB_SHAPE_SK_BOUNDING), null) orelse return;
+    defer std.c.free(reply);
+    const n: usize = std.math.cast(usize, c.xcb_shape_get_rectangles_rectangles_length(reply)) orelse return;
+    // A great many rectangles cost more than they are worth: the window is drawn whole then.
+    if (n == 0 or n > 4096) return;
+    const src = c.xcb_shape_get_rectangles_rectangles(reply)[0..n];
+    w.shape = gpa.dupe(c.xcb_rectangle_t, src) catch null;
+}
+
+/// Makes the pixels of `data` (the rectangle rx,ry,rw,rh of the window's picture) opaque inside the outline and
+/// empty outside it. The outline counts from the window's outer corner, the picture from inside its border.
+fn maskShape(rects: []const c.xcb_rectangle_t, border: i32, rx: i32, ry: i32, rw: i32, rh: i32, data: []u8, argb: bool) void {
+    const width: usize = @intCast(rw);
+    const row_in = gpa.alloc(bool, width) catch return;
+    defer gpa.free(row_in);
+    var y: i32 = 0;
+    while (y < rh) : (y += 1) {
+        @memset(row_in, false);
+        const py = ry + y + border;
+        for (rects) |r| {
+            if (py < r.y or py >= @as(i32, r.y) + r.height) continue;
+            const x0 = std.math.clamp(@as(i32, r.x) - border - rx, 0, rw);
+            const x1 = std.math.clamp(@as(i32, r.x) + r.width - border - rx, 0, rw);
+            if (x1 > x0) @memset(row_in[@intCast(x0)..@intCast(x1)], true);
+        }
+        const base: usize = @as(usize, @intCast(y)) * width * 4;
+        for (row_in, 0..) |inside, x| {
+            const px = data[base + x * 4 ..][0..4];
+            if (inside) {
+                if (!argb) px[3] = 255;
+            } else {
+                px.* = .{ 0, 0, 0, 0 };
+            }
+        }
     }
 }
 
@@ -363,6 +424,14 @@ fn refresh(w: *Win) void {
     const data = c.xcb_get_image_data(reply)[0..len];
     debugLog("fetched {x} {d}x{d} at {d},{d} full={} depth={d} px0={x}", .{ w.id, rw, rh, rx, ry, w.full, reply.*.depth, @as(*align(1) const u32, @ptrCast(data.ptr)).* });
     w.has_alpha = reply.*.depth == 32;
+    if (shape_event != 0) {
+        if (!w.shape_known) loadShape(w);
+        if (w.shape) |rects| {
+            // Outside the outline nothing is drawn: a round or odd-shaped window keeps its shape.
+            maskShape(rects, w.border, rx, ry, rw, rh, data, reply.*.depth == 32);
+            w.has_alpha = true;
+        }
+    }
     if (w.full) {
         renderer.setImage(gpa, w.tex, rw, rh, data);
         w.tw = rw;
@@ -394,6 +463,10 @@ fn loadBackground() void {
     const pm = pixmapProp(root, a_rootpmap) orelse pixmapProp(root, a_esetroot) orelse return;
     const geo = c.xcb_get_geometry_reply(conn, c.xcb_get_geometry(conn, pm), null) orelse return;
     defer std.c.free(geo);
+    // A picture the graphics card cannot hold (or that would take hundreds of megabytes to copy) is not drawn.
+    const side: u32 = @intCast(renderer.maxTextureSize());
+    if (geo.*.width == 0 or geo.*.height == 0 or geo.*.width > side or geo.*.height > side) return;
+    if (@as(u64, geo.*.width) * geo.*.height > most_copied_pixels) return;
     const reply = c.xcb_get_image_reply(conn, c.xcb_get_image(conn, c.XCB_IMAGE_FORMAT_Z_PIXMAP, pm, 0, 0, geo.*.width, geo.*.height, 0xffffffff), null) orelse return;
     defer std.c.free(reply);
     const len: usize = @intCast(c.xcb_get_image_data_length(reply));
@@ -697,6 +770,15 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         }
         return;
     }
+    if (shape_event != 0 and kind == shape_event + c.XCB_SHAPE_NOTIFY) {
+        const e: *c.xcb_shape_notify_event_t = @ptrCast(ev);
+        if (e.shape_kind == c.XCB_SHAPE_SK_BOUNDING) if (findWin(e.affected_window)) |w| {
+            w.shape_known = false;
+            w.full = true;
+            need_paint = true;
+        };
+        return;
+    }
     if (kind == damage_event + c.XCB_DAMAGE_NOTIFY) {
         onDamage(@ptrCast(ev));
         return;
@@ -737,7 +819,15 @@ fn handle(ev: *c.xcb_generic_event_t) void {
             w.border = e.border_width;
             // The usual move or resize leaves the order alone; only when the event disagrees with the list is
             // the server asked.
-            if (belowInList(w) != e.above_sibling) resyncStack();
+            if (belowInList(w) != e.above_sibling) {
+                // A window above an untracked helper disagrees at every move: asked once for that pairing, not
+                // at each step of a drag.
+                if (resolved_id != w.id or resolved_above != e.above_sibling or findWin(e.above_sibling) != null) {
+                    resyncStack();
+                    resolved_id = w.id;
+                    resolved_above = e.above_sibling;
+                }
+            }
             need_paint = true;
         },
         c.XCB_CIRCULATE_NOTIFY => {
@@ -934,6 +1024,7 @@ fn activate() void {
         return;
     }
     repaintClients();
+    reseed_at = (nowMs() +% 300) | 1;
     loadBackground();
     need_paint = true;
     _ = c.xcb_flush(conn);
@@ -944,9 +1035,11 @@ fn activate() void {
 fn deactivate() void {
     if (!active) return;
     active = false;
+    reseed_at = 0;
     for (wins.items) |w| {
         renderer.deleteTexture(w.tex);
         _ = c.xcb_damage_destroy(conn, w.damage);
+        if (w.shape) |sh| gpa.free(sh);
         gpa.destroy(w);
     }
     wins.clearRetainingCapacity();
@@ -1063,6 +1156,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.c.free(xf_v);
     const dmg_ext = c.xcb_get_extension_data(conn, &c.xcb_damage_id) orelse fail("no Damage extension data", .{});
     damage_event = dmg_ext.*.first_event;
+    if (c.xcb_shape_query_version_reply(conn, c.xcb_shape_query_version(conn, 1, 1), null)) |sv| {
+        std.c.free(sv);
+        if (c.xcb_get_extension_data(conn, &c.xcb_shape_id)) |ext| shape_event = ext.*.first_event;
+    }
 
     // One compositing manager per screen: the selection says who it is.
     var sel_buf: [32]u8 = undefined;
@@ -1131,6 +1228,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const frame_ms: u32 = 8;
         const since = now -% last_paint_ms;
         if (active and (need_paint or animating) and since >= frame_ms) paint();
+        if (active and reseed_at != 0 and (nowMs() -% reseed_at) < 0x80000000) {
+            reseed_at = 0;
+            for (wins.items) |w| if (w.mapped) {
+                w.full = true;
+            };
+            need_paint = true;
+        }
         if (active and !need_paint and !animating and !wanted()) deactivate();
         _ = c.xcb_flush(conn);
         // paint() makes synchronous requests, and libxcb queues the events it reads while waiting for a reply;
@@ -1144,6 +1248,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (active and (need_paint or animating)) {
             timeout = @intCast(frame_ms -| (nowMs() -% last_paint_ms));
         } else if (active and cfg.effects.water) timeout = 33;
+        if (active and reseed_at != 0) {
+            const left: c_int = @intCast(@min(reseed_at -% nowMs(), 400));
+            if (timeout < 0 or left < timeout) timeout = left;
+        }
         _ = c.poll(&fds, if (config_fd >= 0) 2 else 1, timeout);
         if (config_fd >= 0 and fds[1].revents & c.POLLIN != 0 and configChanged()) loadConfig();
     }

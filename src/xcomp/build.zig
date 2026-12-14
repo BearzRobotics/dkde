@@ -49,6 +49,7 @@ fn link(b: *std.Build, m: *std.Build.Module, xcb_prefix: ?[]const u8) void {
     m.linkSystemLibrary("xcb-composite", .{});
     m.linkSystemLibrary("xcb-damage", .{});
     m.linkSystemLibrary("xcb-xfixes", .{});
+    m.linkSystemLibrary("xcb-shape", .{});
     m.linkSystemLibrary("egl", .{});
     m.linkSystemLibrary("glesv2", .{});
 }
