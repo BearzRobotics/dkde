@@ -24,6 +24,7 @@
 const std = @import("std");
 
 extern fn getenv(name: [*:0]const u8) ?[*:0]const u8;
+extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
 extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
 extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 extern fn close(fd: c_int) c_int;
@@ -119,7 +120,10 @@ fn readDeveloper() Developer {
 /// dkde reads from `flatpak` and others. Weak, for a program that does not link GLib.
 fn showGlibDebug() void {
     const Set = fn ([*]const ?[*:0]const u8) callconv(.c) void;
-    const set = @extern(?*const Set, .{ .name = "g_log_writer_default_set_debug_domains", .linkage = .weak }) orelse return;
+    // dlsym, not a weak extern: on musl the weak symbol of a program that does not link glib was called
+    // through a null pointer (dkde-pointer crashed on its first log line).
+    const found = dlsym(null, "g_log_writer_default_set_debug_domains") orelse return;
+    const set: *const Set = @ptrCast(found);
     const all = [_]?[*:0]const u8{ "all", null };
     set(&all);
 }

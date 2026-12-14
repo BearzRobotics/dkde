@@ -136,6 +136,9 @@ say("${$(date)} user ${userName} (${uid}), groups: ${$(id -Gn)}")
 # Keep each program's warnings and errors in ~/.local/state/dkde/<program>.log
 # (set DKDE_LOG=debug for more, or DKDE_LOG_FILE to somewhere else).
 env.DKDE_LOG_FILE = blank("DKDE_LOG_FILE") ? "auto" : env.DKDE_LOG_FILE
+# A mark every program of this session inherits, for endLeftovers(): the compositor starts the
+# autostart entries in sessions of their own, which the session id no longer finds.
+env.DKDE_SESSION_MARK = "${sys.pid()}:dkde"
 env.XDG_CURRENT_DESKTOP = "dkde"
 env.XDG_SESSION_DESKTOP = "dkde"
 # Qt programs read their palette, fonts and icons from qt5ct/qt6ct, which the
@@ -245,7 +248,8 @@ if (sys.which("dkde-setup") != null) { dkde-setup --once >/dev/null 2>&1 || true
 # seatd, through /run/seatd.sock. Say what is wrong when that cannot work: a
 # compositor only reports that it found no seat.
 fn seatCheck() {
-	if (isDir("/run/systemd/seats")) { return true }          # logind or elogind
+	# DKDE_SEATS_DIR only exists so the tests can pretend there is no logind.
+	if (isDir(blank("DKDE_SEATS_DIR") ? "/run/systemd/seats" : env.DKDE_SEATS_DIR)) { return true }   # logind or elogind
 	if (!blank("LIBSEAT_BACKEND") && env.LIBSEAT_BACKEND != "seatd") { return true }
 	# No seatd installed: libseat is built to use its own backend (or this is a
 	# system that has no use for the check). Nothing to wait for or complain about.
@@ -396,7 +400,8 @@ wait "$wm"
 '
 # Ends whatever the session started and left running (the panel, the idle watcher...). Nothing does
 # that without logind, and the next login would then show two panels. Everything greetd starts for
-# the session is in this session id.
+# the session is in this session id; what the compositor started for the autostart is found by
+# DKDE_SESSION_MARK in its environment (polkit, pipewire and the like run detached).
 fn endLeftovers() {
 	if (!isDir("/proc/self")) { return }
 	const me = sys.pid()
@@ -408,6 +413,16 @@ fn endLeftovers() {
 		const pieces = text.split(stat, ") ")
 		const fields = text.split(pieces[len(pieces) - 1], " ")
 		if (len(fields) > 3 && int(fields[3]) == me) { kill -TERM $pid 2>/dev/null || true }
+	}
+	const mark = env.DKDE_SESSION_MARK orelse ""
+	if (mark == "") { return }
+	# Only this user's processes can be read, which is the right set.
+	const found = capture(sh -c "grep -laF \"DKDE_SESSION_MARK=\$0\" /proc/[0-9]*/environ 2>/dev/null" $mark)
+	for (line in text.split(found.out, "\n")) {
+		const digits = text.replace(text.replace(line, "/proc/", ""), "/environ", "")
+		if (!(digits =~ '^[0-9]+$')) { continue }
+		const pid = int(digits)
+		if (pid != me && pid != sys.pid()) { kill -TERM $pid 2>/dev/null || true }
 	}
 }
 fn runWayland() {

@@ -175,19 +175,37 @@ if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent
 fi
 
 # Without logind or elogind and with no seatd socket, the Wayland session stops and says why
-# (the check is skipped on a machine that has logind, which satisfies it).
-if [ ! -d /run/systemd/seats ]; then
+# (DKDE_SEATS_DIR points the check away from a logind this machine may have).
+if true; then
     mkdir -p "$T/seat/bin" "$T/seat/home" "$T/seat/run"
     chmod 700 "$T/seat/run"
     cp "$root/scripts/dkde-session" "$T/seat/bin/"
     printf '#!/bin/sh\ntouch "%s"\n' "$T/seat/compositor-ran" > "$T/seat/bin/dkde-compositor"
     printf '#!/bin/sh\n' > "$T/seat/bin/dkde-setup"
     chmod +x "$T/seat/bin/"*
-    env -i PATH="$T/seat/bin:$PATH" HOME="$T/seat/home" XDG_RUNTIME_DIR="$T/seat/run" SEATD_SOCK="$T/seat/none.sock" \
+    env -i PATH="$T/seat/bin:$PATH" HOME="$T/seat/home" XDG_RUNTIME_DIR="$T/seat/run" SEATD_SOCK="$T/seat/none.sock" DKDE_SEATS_DIR="$T/seat/no-seats" \
         DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent timeout 60 dksh "$T/seat/bin/dkde-session" > "$T/seat/out" 2>&1
     [ $? -eq 1 ] || fail "a session with no usable seat did not exit with status 1"
-    grep -q "does not exist, so seatd is not running" "$T/seat/out" || fail "the missing seatd was not explained"
+    # With no terminal the session's words go to its log file.
+    cat "$T/seat/out" "$T/seat/home/.local/state/dkde/session.log" 2>/dev/null | grep -q "does not exist, so seatd is not running" || fail "the missing seatd was not explained"
     [ ! -e "$T/seat/compositor-ran" ] || fail "the compositor was started without a seat"
+fi
+
+# What the compositor starts detached (polkit, pipewire, in sessions of their own) is ended with the session.
+mkdir -p "$T/left/bin" "$T/left/home" "$T/left/run"
+chmod 700 "$T/left/run"
+cp "$root/scripts/dkde-session" "$T/left/bin/"
+printf '#!/bin/sh\nsetsid sh -c '"'"'echo $$ > "%s/child.pid"; exec sleep 300'"'"' </dev/null >/dev/null 2>&1 &\nsleep 1\n' "$T/left" > "$T/left/bin/dkde-compositor"
+printf '#!/bin/sh\n' > "$T/left/bin/dkde-setup"
+chmod +x "$T/left/bin/"*
+env -i PATH="$T/left/bin:$PATH" HOME="$T/left/home" XDG_RUNTIME_DIR="$T/left/run" DKDE_SEATS_DIR="$T" \
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent timeout 60 dksh "$T/left/bin/dkde-session" > "$T/left/out" 2>&1
+sleep 1
+child=$(cat "$T/left/child.pid" 2>/dev/null)
+[ -n "$child" ] || fail "the stub compositor did not start its detached child"
+if kill -0 "$child" 2>/dev/null; then
+    kill "$child" 2>/dev/null
+    fail "a program the compositor started detached outlived the session"
 fi
 
 [ "$status" -eq 0 ] && echo "ok   session scripts"
