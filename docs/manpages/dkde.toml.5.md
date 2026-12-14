@@ -66,7 +66,7 @@ Details:
 - File size is limited to 4 MiB (*calendar.toml*: 64 MiB).
 
 ## Reload
-Programs that show settings (the panel, the Qt/GTK appearance, the window managers, the idle watcher and others) watch the user file with GIO's file monitor and reload it when it changes, so a hand edit takes effect without restarting. A few keys are read only at start-up; they are marked below. Changing the *system* file has no immediate effect on a running program.
+Programs that show settings (the panel, the Qt/GTK appearance, the window managers, the idle watcher and others) watch the user file with GIO's file monitor and reload it when it changes, so a hand edit takes effect without restarting. A few keys are read only at start-up; they are marked below. Changing the *system* file has no immediate effect on a running program. To ask the programs that can be asked to read their files again, run **dkde-reload**(1).
 
 ## Writing, atomicity and permissions
 Programs that save (**dkde-settings** and others) read the file again, change only their keys and write it back under an advisory lock (*NAME.lock* beside the file), landing with an atomic rename, so two programs saving different keys do not lose each other's change. *dkde.toml* and *calendar.toml* are written with mode 0600 (and an older readable file is tightened when loaded), because they hold secret calendar links and appointments. A symbolic link in place of the file is followed, not replaced. **dkde-setup --write-config** (see **dkde-setup**(1)) creates the user files with every default, or adds the keys that are missing to an existing one with their explanatory comments, without touching values you set.

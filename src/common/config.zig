@@ -396,6 +396,26 @@ pub const Config = struct {
         };
     }
 
+    /// A copy of an array of integers, or null when the key is missing or is not an array.
+    /// Entries that are not integers are left out. Free with `allocator.free`.
+    pub fn getIntList(self: *const Config, allocator: std.mem.Allocator, group: [:0]const u8, key: [:0]const u8) !?[]i64 {
+        const v = self.find(group, key) orelse return null;
+        const arr = switch (v) {
+            .array => |a| a,
+            else => {
+                self.wrongType(group, key, "an array", v);
+                return null;
+            },
+        };
+        var out: std.ArrayList(i64) = .empty;
+        errdefer out.deinit(allocator);
+        for (arr.items.items) |item| switch (item) {
+            .integer => |n| try out.append(allocator, n),
+            else => {},
+        };
+        return try out.toOwnedSlice(allocator);
+    }
+
     /// A copy of an array of strings, or null when the key is missing or is
     /// not an array of strings. Free with `freeStringList`.
     pub fn getStringList(self: *const Config, allocator: std.mem.Allocator, group: [:0]const u8, key: [:0]const u8) !?[][]u8 {

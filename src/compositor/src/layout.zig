@@ -193,6 +193,41 @@ pub const snap_layouts = [_][]const Region{
     &.{ .top_half, .bottom_half },
 };
 
+/// Which layouts the card offers, as bits (bit i is `snap_layouts[i]`). The default: halves, quarters, a half beside
+/// two quarters, and two quarters beside a half (layouts 1, 5, 6 and 7 of the list written 1 to 8 in the settings).
+pub const default_choices: u16 = 0b0111_0001;
+pub var choices: u16 = default_choices;
+
+pub fn isShown(i: usize) bool {
+    return i < snap_layouts.len and choices & (@as(u16, 1) << @intCast(i)) != 0;
+}
+
+pub fn shownCount() usize {
+    var n: usize = 0;
+    for (0..snap_layouts.len) |i| {
+        if (isShown(i)) n += 1;
+    }
+    return n;
+}
+
+/// Where layout `i` stands on the card: how many shown layouts come before it.
+fn slotOf(i: usize) usize {
+    var n: usize = 0;
+    for (0..i) |j| {
+        if (isShown(j)) n += 1;
+    }
+    return n;
+}
+
+/// The bits for a list of layout numbers (1 to `snap_layouts.len`); numbers outside that are skipped.
+pub fn choicesFrom(numbers: []const i64) u16 {
+    var mask: u16 = 0;
+    for (numbers) |n| {
+        if (n >= 1 and n <= snap_layouts.len) mask |= @as(u16, 1) << @intCast(n - 1);
+    }
+    return mask;
+}
+
 pub const overlay = struct {
     pub const cols: i32 = 4;
     // Small on purpose: the card is only there to be hit while a window is being dragged (it was 120x76
@@ -209,16 +244,19 @@ pub const overlay = struct {
 
 /// The card that holds the thumbnails, centred at the top of `box` (an output).
 pub fn overlayCard(box: Rect) Rect {
-    const rows: i32 = @intCast((snap_layouts.len + overlay.cols - 1) / overlay.cols);
-    const w = overlay.cols * overlay.cell_w + (overlay.cols - 1) * overlay.gap + 2 * overlay.pad;
+    const shown: i32 = @intCast(@max(shownCount(), 1));
+    const rows: i32 = @divFloor(shown + overlay.cols - 1, overlay.cols);
+    const cols: i32 = @min(shown, overlay.cols);
+    const w = cols * overlay.cell_w + (cols - 1) * overlay.gap + 2 * overlay.pad;
     const h = rows * overlay.cell_h + (rows - 1) * overlay.gap + 2 * overlay.pad;
     return .{ .x = box.x + @divFloor(box.w - w, 2), .y = box.y + overlay.top, .w = w, .h = h };
 }
 
 /// The thumbnail of layout `i` inside `card`.
 pub fn overlayCell(card: Rect, i: usize) Rect {
-    const col: i32 = @intCast(i % @as(usize, @intCast(overlay.cols)));
-    const row: i32 = @intCast(i / @as(usize, @intCast(overlay.cols)));
+    const slot = slotOf(i);
+    const col: i32 = @intCast(slot % @as(usize, @intCast(overlay.cols)));
+    const row: i32 = @intCast(slot / @as(usize, @intCast(overlay.cols)));
     return .{
         .x = card.x + overlay.pad + col * (overlay.cell_w + overlay.gap),
         .y = card.y + overlay.pad + row * (overlay.cell_h + overlay.gap),
@@ -244,6 +282,7 @@ pub const ZoneIndex = struct { i: usize, j: usize };
 pub fn overlayZoneAt(box: Rect, x: i32, y: i32) ?ZoneIndex {
     const card = overlayCard(box);
     for (snap_layouts, 0..) |l, i| {
+        if (!isShown(i)) continue;
         for (l, 0..) |_, j| {
             if (inside(overlayZone(card, i, j), x, y)) return .{ .i = i, .j = j };
         }
@@ -265,13 +304,42 @@ pub const Target = union(enum) { region: Region, maximize };
 pub fn dropTarget(box: Rect, x: i32, y: i32, overlay_was: bool, overlay_enabled: bool) struct { overlay: bool, target: ?Target } {
     const card = overlayCard(box);
     const held = Rect{ .x = card.x - 8, .y = box.y, .w = card.w + 16, .h = card.y + card.h + 8 - box.y };
-    const show = overlay_enabled and (y < box.y + overlay.reveal or (overlay_was and inside(held, x, y)));
+    const show = overlay_enabled and shownCount() > 0 and (y < box.y + overlay.reveal or (overlay_was and inside(held, x, y)));
     if (show) if (overlayHit(box, x, y)) |region| return .{ .overlay = true, .target = .{ .region = region } };
     const edge = edgeZone(box, x, y, 8, 80) orelse return .{ .overlay = show, .target = null };
     return .{ .overlay = show, .target = if (zoneRegion(edge)) |r| .{ .region = r } else .maximize };
 }
 
+test "the card shows only the chosen layouts, side by side" {
+    const saved = choices;
+    defer choices = saved;
+    choices = default_choices;
+    try std.testing.expectEqual(@as(usize, 4), shownCount());
+    try std.testing.expect(isShown(0) and !isShown(1) and !isShown(3) and isShown(4) and isShown(5) and isShown(6) and !isShown(7));
+    const box = Rect{ .x = 0, .y = 0, .w = 1280, .h = 720 };
+    const card = overlayCard(box);
+    // Four layouts make one row: the second shown layout (number 5) is in the second cell.
+    try std.testing.expectEqual(overlayCell(card, 4).x, card.x + overlay.pad + overlay.cell_w + overlay.gap);
+    try std.testing.expectEqual(overlayCell(card, 4).y, overlayCell(card, 0).y);
+    // A layout that is not shown is never hit.
+    const hidden_zone = regionRect(overlayCell(card, 1), .left_third);
+    _ = hidden_zone;
+    // Five shown: a second row. One shown: a card one cell wide.
+    choices = 0b0001_1111;
+    try std.testing.expect(overlayCard(box).h > card.h);
+    choices = 0b0000_0100;
+    try std.testing.expectEqual(overlay.cell_w + 2 * overlay.pad, overlayCard(box).w);
+    // None shown: no card at all, the top edge maximizes.
+    choices = 0;
+    try std.testing.expect(!dropTarget(box, 640, 20, false, true).overlay);
+    try std.testing.expect(dropTarget(box, 640, 2, false, true).target.? == .maximize);
+    // Numbers from the settings file.
+    try std.testing.expectEqual(@as(u16, 0b0111_0001), choicesFrom(&.{ 1, 5, 6, 7, 0, 9, -3 }));
+    try std.testing.expectEqual(@as(u16, 0), choicesFrom(&.{}));
+}
+
 test "overlay hit testing" {
+    choices = default_choices;
     const box = Rect{ .x = 0, .y = 0, .w = 1280, .h = 720 };
     const card = overlayCard(box);
     // The first layout's left zone.

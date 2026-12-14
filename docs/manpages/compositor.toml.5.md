@@ -71,6 +71,7 @@ Reading, watching and errors:
 | focus | string | "click" | **"click"** or **"follow"**. **"follow"** makes keyboard focus follow the mouse. Implemented in **dkde-wm** only; dkde-compositor always focuses on click and ignores the value (an invalid value is still reported by both). |
 | edge-snap | boolean | true | Dragging a window to a screen edge snaps it: left or right half, a corner quarter, the top edge maximizes. A preview shows where it will land. |
 | snap-layouts | boolean | true | While a window is dragged to the top of the screen, a card of more layouts (thirds, mixed) appears; dropping on it fills the zone and offers the other windows for the empty zones (snap assist). Needs **edge-snap**. When either is false the preview is hidden. |
+| snap-layout-choices | array of integers | [1, 5, 6, 7] | Which of the eight layouts the card offers, numbered 1 to 8 in reading order: 1 two halves, 2 two thirds and one third, 3 one third and two thirds, 4 three thirds, 5 four quarters, 6 a half and two quarters, 7 two quarters and a half, 8 top and bottom. **dkde-snap**(1) (Super+Z) shows the same ones. An empty list shows no card (the top edge then maximizes) and makes Super+Z show all eight; numbers outside 1 to 8 are skipped with a warning. Chosen in Settings, Personalization, Windows. |
 | snap-windows | boolean | true | Dragged windows meet (stick to) the edges of other windows and of the screen. |
 | placement | string | "cascade" | Where a new floating window opens: **"cascade"** (each one offset from the last), **"center"**, **"smart"** (where it covers the other windows least) or **"pointer"** (centred on the pointer). A matching rule with **position**, **x** or **y** wins; remembered geometry also wins. |
 | remember-geometry | boolean | true | A floating window opens as big and where it was when its program last closed it (per application id on Wayland, per WM_CLASS instance on X11). Skipped for dialogs, windows a rule sizes or places, and tiled windows. Stored in **$XDG_STATE_HOME/dkde/window-geometry** (see FILES). |
@@ -367,7 +368,7 @@ The same file is read by **dkde-compositor** (Wayland), **dkde-wm** and **dkde-x
 
 | Setting | dkde-compositor | dkde-wm | dkde-xcomp |
 |---|---|---|---|
-| [windows] layout, gap, master_ratio, placement, snap-windows, edge-snap, snap-layouts, remember-geometry | yes | yes | no |
+| [windows] layout, gap, master_ratio, placement, snap-windows, edge-snap, snap-layouts, snap-layout-choices, remember-geometry | yes | yes | no |
 | [windows] focus = "follow" | no (always click) | yes | no |
 | [windows] inactive-opacity, [[rules]] opacity, trailfocus, opacify | yes | sets _NET_WM_WINDOW_OPACITY | applies it |
 | [workspaces], [keys], [[rules]], [gestures] | yes | yes | no |

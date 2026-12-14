@@ -2612,6 +2612,13 @@ fn onSignal(_: c_int) callconv(.c) void {
     running = false;
 }
 
+/// Set by SIGHUP (`dkde-reload`): the loop reads the settings file again, as the compositor does.
+var reload_requested: bool = false;
+
+fn onHangup(_: c_int) callconv(.c) void {
+    reload_requested = true;
+}
+
 // ---- start up ----------------------------------------------------------------------------------------------
 
 fn internAtoms() void {
@@ -2705,6 +2712,7 @@ const wm_help =
     "    dkde-wm                 manage the windows of the X display $DISPLAY\n" ++
     "    dkde-wm --help | -h     show this help and exit (status 0)\n" ++
     "    dkde-wm --version | -V  show the version and exit (status 0)\n\n" ++
+    "SIGHUP re-reads the settings (dkde-reload); SIGTERM or SIGINT end the session.\n\n" ++
     "It takes no other options or operands (any other argument: status 2).\n" ++
     "Only one window manager can run per display (else: status 1).\n\n" ++
     "WHAT IT DOES:\n" ++
@@ -2787,6 +2795,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // SIGTERM ends the session (Settings' "Log Off"). No SA_RESTART, so the poll below wakes up.
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
+    // SIGHUP re-reads the settings (dkde-reload), also when the file cannot be watched.
+    _ = c.signal(c.SIGHUP, onHangup);
     // Programs started from here learn who runs the session.
     _ = c.setenv("DKDE_SESSION_COMPOSITOR", "dkde-wm", 1);
     var pid_buf: [24]u8 = undefined;
@@ -2839,6 +2849,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (c.xcb_connection_has_error(conn) != 0) break;
         _ = c.xcb_flush(conn);
         _ = c.poll(&fds, if (config_fd >= 0) 2 else 1, -1);
+        if (reload_requested) {
+            reload_requested = false;
+            reloadConfig();
+            loadLook();
+            paintBorders();
+            _ = c.xcb_flush(conn);
+        }
         if (config_fd >= 0 and fds[1].revents & c.POLLIN != 0) {
             const changed = configFileChanged();
             if (changed.config) reloadConfig();

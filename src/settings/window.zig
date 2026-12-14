@@ -142,6 +142,8 @@ pub const SettingsWindow = struct {
 
     bindings: std.ArrayList(*Binding) = .empty,
     font_rows: std.ArrayList(*FontRow) = .empty,
+    /// The eight "which snap layouts" check boxes, in the order of the card.
+    snap_checks: [8]?*gtk.CheckButton = @splat(null),
     /// Config group names that bindings point at; freed with the window.
     strings: std.ArrayList([:0]u8) = .empty,
     /// Installed apps, for the pickers.
@@ -1723,6 +1725,20 @@ pub const SettingsWindow = struct {
         _ = gtk.Switch.signals.state_set.connect(layouts_switch, *SettingsWindow, &onSnapLayouts, self, .{});
         addRowDesc(page, common.tr("Show snap layouts when dragging to the top"), common.tr("The small card of more layouts (thirds, mixed) that appears at the top of the screen while you drag a window, and the list of windows offered for the empty zones after you drop on it. Off: dragging to an edge or corner still snaps. Needs the setting above."), layouts_switch.as(gtk.Widget));
 
+        // Which layouts the card offers. Eight check boxes laid out as the layouts are in the list.
+        const choice_names = [8][:0]const u8{ "Two halves", "Two thirds, one third", "One third, two thirds", "Three thirds", "Four quarters", "Half, two quarters", "Two quarters, half", "Top and bottom" };
+        const choice_grid = gtk.Grid.new();
+        choice_grid.setColumnSpacing(18);
+        choice_grid.setRowSpacing(4);
+        inline for (choice_names, 0..) |label, i| {
+            const check = gtk.CheckButton.newWithLabel(common.tr(label));
+            check.setActive(@intFromBool(cfg.snap_layout_choices & (@as(u16, 1) << @intCast(i)) != 0));
+            _ = gtk.CheckButton.signals.toggled.connect(check, *SettingsWindow, &onSnapChoice, self, .{});
+            self.snap_checks[i] = check;
+            choice_grid.attach(check.as(gtk.Widget), @intCast(i % 4), @intCast(i / 4), 1, 1);
+        }
+        addRowDesc(page, common.tr("Layouts on the card"), common.tr("Choose which arrangements the card at the top of the screen, and Super+Z, offer. With none chosen the card is not shown and the top edge maximizes."), choice_grid.as(gtk.Widget));
+
         const places = [_]?[*:0]const u8{ "Cascade", "Centre", "Smart (cover the least)", "At the pointer", null };
         const place_drop = gtk.DropDown.newFromStrings(@ptrCast(&places));
         place_drop.setSelected(@intFromEnum(cfg.placement));
@@ -1780,6 +1796,21 @@ pub const SettingsWindow = struct {
     fn onSnapLayouts(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
         self.setCompositorValue("windows", "snap-layouts", if (state != 0) "snap-layouts = true" else "snap-layouts = false");
         return 0;
+    }
+
+    fn onSnapChoice(_: *gtk.CheckButton, self: *SettingsWindow) callconv(.c) void {
+        var line: [96]u8 = undefined;
+        var w = std.Io.Writer.fixed(&line);
+        w.writeAll("snap-layout-choices = [") catch return;
+        var first = true;
+        for (self.snap_checks, 0..) |check, i| {
+            const on = check orelse continue;
+            if (on.getActive() == 0) continue;
+            w.print("{s}{d}", .{ if (first) "" else ", ", i + 1 }) catch return;
+            first = false;
+        }
+        w.writeAll("]") catch return;
+        self.setCompositorValue("windows", "snap-layout-choices", w.buffered());
     }
 
     fn onGapChanged(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {

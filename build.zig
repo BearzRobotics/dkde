@@ -377,7 +377,7 @@ pub fn build(b: *std.Build) void {
 
     if (selection.all) {
         // Session scripts and the login-manager entry.
-        for ([_][]const u8{ "dkde-session", "dkde-greeter-session", "dkde-greeter-start", "dkde-seatd", "dkde-run" }) |script| {
+        for ([_][]const u8{ "dkde-session", "dkde-greeter-session", "dkde-greeter-start", "dkde-seatd", "dkde-run", "dkde-reload" }) |script| {
             // @VERSION@ in a script is replaced by the package version.
             const sed = b.addSystemCommand(&.{ "sh", "-c", "sed -e \"s/@VERSION@/$0/g\" \"$1\" > \"$2\" && chmod 755 \"$2\"", @import("build.zig.zon").version });
             sed.addFileArg(b.path(b.fmt("scripts/{s}", .{script})));

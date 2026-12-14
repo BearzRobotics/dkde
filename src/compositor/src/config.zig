@@ -9,6 +9,7 @@
 //!   gap = 6                  # pixels between tiled windows and the screen edge
 //!   master_ratio = 0.55      # the master window's share of the width when tiling
 //!   edge-snap = true         # dragging a window to a screen edge snaps it (halves, quarters, top = maximize)
+//!   snap-layout-choices = [1, 5, 6, 7]   # which of the eight layouts the card offers
 //!   snap-layouts = true      # the card of layouts shown at the top of the screen while dragging (needs edge-snap)
 //!   focus = "click"          # or "follow": focus follows the mouse (dkde-wm; the compositor always focuses on click)
 //!
@@ -136,6 +137,8 @@ pub const Config = struct {
     /// While a window is dragged to the top of the screen, a card of more layouts (thirds, mixed) appears, and
     /// dropping on it offers the other windows for the empty zones (snap assist). Off: edges only.
     snap_layouts: bool = true,
+    /// Which layouts that card offers (bit i is layout i + 1 of the eight; see `layout.default_choices`).
+    snap_layout_choices: u16 = layout.default_choices,
     placement: Placement = .cascade,
     /// Dragged windows meet the edges of other windows (and the screen).
     snap_windows: bool = true,
@@ -388,6 +391,26 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         .boolean => |b| config.snap_layouts = b,
         else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-layouts: expected true or false; using true")),
     };
+    if (windows.get("snap-layout-choices")) |v| switch (v) {
+        .array => |arr| {
+            var numbers: [32]i64 = undefined;
+            var count: usize = 0;
+            var bad = false;
+            for (arr.items.items) |item| switch (item) {
+                .integer => |n| {
+                    if (count < numbers.len) {
+                        numbers[count] = n;
+                        count += 1;
+                    }
+                    if (n < 1 or n > layout.snap_layouts.len) bad = true;
+                },
+                else => bad = true,
+            };
+            config.snap_layout_choices = layout.choicesFrom(numbers[0..count]);
+            if (bad) try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] snap-layout-choices: expected numbers from 1 to {d}; the others are skipped", .{layout.snap_layouts.len}));
+        },
+        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-layout-choices: expected a list of numbers such as [1, 5, 6, 7]; using the default")),
+    };
     if (windows.get("gap")) |v| switch (v) {
         .integer => |i| {
             if (i < 0 or i > 200) {
@@ -419,6 +442,31 @@ test "focus follows the mouse when asked, and bad values are reported" {
     const bad = try parse(std.testing.allocator, "[windows]\nfocus = \"sloppy\"\n", &warnings);
     defer free(std.testing.allocator, bad);
     try std.testing.expect(!bad.focus_follows_mouse);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+}
+
+test "the snap layouts the card offers" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    // Not given: layouts 1, 5, 6 and 7.
+    const none = try parse(std.testing.allocator, "[windows]\n", &warnings);
+    defer free(std.testing.allocator, none);
+    try std.testing.expectEqual(layout.default_choices, none.snap_layout_choices);
+    const some = try parse(std.testing.allocator, "[windows]\nsnap-layout-choices = [2, 4]\n", &warnings);
+    defer free(std.testing.allocator, some);
+    try std.testing.expectEqual(@as(u16, 0b0000_1010), some.snap_layout_choices);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    // An empty list: no layouts, so no card.
+    const empty = try parse(std.testing.allocator, "[windows]\nsnap-layout-choices = []\n", &warnings);
+    defer free(std.testing.allocator, empty);
+    try std.testing.expectEqual(@as(u16, 0), empty.snap_layout_choices);
+    // Numbers out of range are skipped and reported once.
+    const odd = try parse(std.testing.allocator, "[windows]\nsnap-layout-choices = [1, 9]\n", &warnings);
+    defer free(std.testing.allocator, odd);
+    try std.testing.expectEqual(@as(u16, 1), odd.snap_layout_choices);
     try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
 }
 

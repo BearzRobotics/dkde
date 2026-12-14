@@ -3220,6 +3220,7 @@ fn showOverlay(box: layout.Rect, hover: ?layout.ZoneIndex) void {
         const card = layout.overlayCard(box);
         _ = sceneRect(tree, card, .{ 0.09, 0.09, 0.11, 0.95 });
         for (layout.snap_layouts, 0..) |l, i| {
+            if (!layout.isShown(i)) continue;
             _ = sceneRect(tree, layout.overlayCell(card, i), .{ 0.16, 0.16, 0.19, 1 });
             for (l, 0..) |_, j| server.overlay_zones[i][j] = sceneRect(tree, layout.overlayZone(card, i, j), zone_idle);
         }
@@ -3230,6 +3231,7 @@ fn showOverlay(box: layout.Rect, hover: ?layout.ZoneIndex) void {
     c.wlr_scene_node_set_enabled(&tree.node, true);
     c.wlr_scene_node_raise_to_top(&tree.node);
     for (layout.snap_layouts, 0..) |l, i| {
+        if (!layout.isShown(i)) continue;
         for (l, 0..) |_, j| {
             const rect = server.overlay_zones[i][j] orelse continue;
             const hot = if (hover) |h| h.i == i and h.j == j else false;
@@ -4603,6 +4605,13 @@ fn loadConfig() void {
     server.layout_options = cfg.options;
     server.edge_snap = cfg.edge_snap;
     server.snap_layouts = cfg.snap_layouts;
+    layout.choices = cfg.snap_layout_choices;
+    // The card is built when first shown: a changed choice needs it built again.
+    if (server.overlay_tree) |t| {
+        c.wlr_scene_node_destroy(&t.node);
+        server.overlay_tree = null;
+        server.overlay_zones = std.mem.zeroes([layout.snap_layouts.len][4]?*c.wlr_scene_rect);
+    }
     if (!cfg.edge_snap or !cfg.snap_layouts) hideSnapPreview();
     // The policy changed: put windows where it says (or back where they were).
     if (was != cfg.policy) {

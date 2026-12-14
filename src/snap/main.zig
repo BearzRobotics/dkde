@@ -180,6 +180,22 @@ fn onBackdrop(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *App) 
     if (hit != null and hit.? == backdrop) self.app.as(gio.Application).quit();
 }
 
+/// Bits of the layouts to offer (bit i is `layouts[i]`): the ones written in compositor.toml, the default
+/// four when the key is missing, and all eight when the list is empty (the key picker was asked for by hand).
+fn chosenLayouts() u16 {
+    const all: u16 = (@as(u16, 1) << layouts.len) - 1;
+    const default: u16 = 0b0111_0001;
+    var cfg = common.Config.load(gpa, "compositor.toml") catch return default;
+    defer cfg.deinit();
+    const list = (cfg.getIntList(gpa, "windows", "snap-layout-choices") catch return default) orelse return default;
+    defer gpa.free(list);
+    var mask: u16 = 0;
+    for (list) |n| {
+        if (n >= 1 and n <= layouts.len) mask |= @as(u16, 1) << @intCast(n - 1);
+    }
+    return if (mask == 0) all else mask;
+}
+
 fn buildLayout(self: *App, index: usize) *gtk.Widget {
     const fixed = gtk.Fixed.new();
     const w = fixed.as(gtk.Widget);
@@ -531,7 +547,14 @@ fn activate(_: *gtk.Application, self: *App) callconv(.c) void {
     const grid = gtk.Grid.new();
     grid.setColumnSpacing(10);
     grid.setRowSpacing(10);
-    for (0..layouts.len) |i| grid.attach(buildLayout(self, i), @intCast(i % 4), @intCast(i / 4), 1, 1);
+    // The layouts chosen in Settings (compositor.toml `[windows] snap-layout-choices`); all of them when none is.
+    const chosen = chosenLayouts();
+    var slot: usize = 0;
+    for (0..layouts.len) |i| {
+        if (chosen & (@as(u16, 1) << @intCast(i)) == 0) continue;
+        grid.attach(buildLayout(self, i), @intCast(slot % 4), @intCast(slot / 4), 1, 1);
+        slot += 1;
+    }
     card.append(grid.as(gtk.Widget));
     const hint = gtk.Label.new(t("Click a zone to put the active window there. Esc closes."));
     hint.as(gtk.Widget).addCssClass("dkde-snap-hint");

@@ -1,0 +1,125 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+const helpText = """
+dkde-reload - make running DKDE programs read their settings files again
+
+Usage: dkde-reload [-n | --dry-run] [PROGRAM...]
+       dkde-reload -h | --help | -V | --version
+
+After you edit a settings file by hand, most programs notice by themselves.
+This asks them directly, for when they do not (a file kept in a dotfile
+repository as a link, a network home folder). PROGRAM is one of:
+  panel        dkde-panel     asked with "dkde-panel msg reload" (panel.toml)
+  compositor   dkde-compositor  sent SIGHUP (compositor.toml)
+  wm           dkde-wm        sent SIGHUP (compositor.toml)
+With no PROGRAM, each of these that is running for you is asked. Only your
+own processes are touched. Other programs (dkde-term, dkde-files, dkde-edit,
+and so on) have no way to be asked: dkde-reload lists the ones running and
+leaves them alone; open a new window or restart them.
+
+Options:
+  -n, --dry-run   say what would be done and do nothing
+  -h, --help      show this help and exit
+  -V, --version   show the version and exit
+
+Exit status: 0 done; 1 a PROGRAM named on the command line is not running or
+could not be asked; 2 unknown option or PROGRAM.
+Manual: man dkde-reload
+"""
+
+const known = ["panel", "compositor", "wm"]
+const others = ["dkde-term", "dkde-files", "dkde-edit", "dkde-hex", "dkde-view", "dkde-calc", "dkde-calendar", "dkde-idle", "dkde-xcomp"]
+
+fn usageError(message) {
+	printErr("dkde-reload: ${message}\n")
+	printErr("Try 'dkde-reload --help'.\n")
+	exit(2)
+}
+
+# The process ids of this user's processes with exactly this name.
+fn running(program, uid) {
+	var found = capture(pgrep -x -u $uid $program)
+	if (found.status != 0) { return [] }
+	return text.split(text.trim(found.out), "\n")
+}
+
+var dry = false
+var wanted = []
+for (arg in args) {
+	if (arg == "-h" || arg == "--help") {
+		print("${helpText}\n")
+		exit(0)
+	}
+	if (arg == "-V" || arg == "--version") {
+		print("dkde-reload @VERSION@\n")
+		exit(0)
+	}
+	if (arg == "-n" || arg == "--dry-run") {
+		dry = true
+	} else if (arg in known) {
+		list.push(wanted, arg)
+	} else if (text.startsWith(arg, "-")) {
+		usageError("unknown option '${arg}'")
+	} else {
+		usageError("unknown program '${arg}' (panel, compositor or wm)")
+	}
+}
+
+if (sys.which("pgrep") == null) {
+	printErr("dkde-reload: pgrep is needed to find the running programs (package procps or procps-ng)\n")
+	exit(1)
+}
+
+const uid = sys.uid()
+const explicit = len(wanted) > 0
+if (!explicit) { wanted = known }
+
+var failed = false
+for (name in wanted) {
+	const program = "dkde-${name}"
+	const pids = running(program, uid)
+	if (len(pids) == 0 || pids[0] == "") {
+		if (explicit) {
+			printErr("${program}: not running\n")
+			failed = true
+		}
+		continue
+	}
+	if (name == "panel") {
+		if (dry) {
+			print("${program}: would ask it to reload (dkde-panel msg reload)\n")
+			continue
+		}
+		const reply = capture(dkde-panel msg reload)
+		if (reply.status == 0) {
+			print("${program}: reloaded\n")
+		} else {
+			const why = text.trim(reply.err) == "" ? "" : ": ${text.trim(reply.err)}"
+			printErr("${program}: could not ask it${why} (run it from the desktop session, where XDG_RUNTIME_DIR is the session's)\n")
+			failed = true
+		}
+		continue
+	}
+	for (pid in pids) {
+		if (dry) {
+			print("${program} (process ${pid}): would send SIGHUP\n")
+		} else if (status(kill -HUP $pid) == 0) {
+			print("${program} (process ${pid}): asked to read compositor.toml again\n")
+		} else {
+			printErr("${program} (process ${pid}): could not signal it\n")
+			failed = true
+		}
+	}
+}
+
+# The rest cannot be asked.
+var skipped = []
+for (program in others) {
+	const pids = running(program, uid)
+	if (len(pids) > 0 && pids[0] != "") { list.push(skipped, program) }
+}
+if (len(skipped) > 0) {
+	print("not asked (no way to; a new window or a restart reads their settings): ${text.join(skipped, " ")}\n")
+}
+exit(failed ? 1 : 0)

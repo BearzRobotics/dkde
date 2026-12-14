@@ -1,0 +1,122 @@
+% DKDE-RELOAD(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
+# NAME
+dkde-reload - make running DKDE programs read their settings files again
+
+# SYNOPSIS
+dkde-reload [-h | --help] [-V | --version]
+
+dkde-reload [-n | --dry-run] [PROGRAM...]
+
+# DESCRIPTION
+After a settings file is edited by hand, most DKDE programs notice by themselves: they watch the file and read it again when it changes (see **dkde.toml**(5), section Reload). dkde-reload asks them directly instead. That helps when the change is not noticed: a file that is a symbolic link into a dotfile repository, a home folder on a network share, or a program whose watcher could not be set up.
+
+Three programs can be asked:
+
+```
+  dkde-reload
+      |
+      +--> panel       "dkde-panel msg reload"   reads panel.toml again
+      +--> compositor  SIGHUP to dkde-compositor reads compositor.toml again
+      +--> wm          SIGHUP to dkde-wm         reads compositor.toml again
+```
+
+Only processes that belong to the user who runs the command are touched. Without PROGRAM, each of the three that is running is asked and the others are skipped quietly.
+
+The other programs (**dkde-term**, **dkde-files**, **dkde-edit**, **dkde-hex**, **dkde-view**, **dkde-calc**, **dkde-calendar**, **dkde-idle** and **dkde-xcomp**) have no way to be asked. dkde-reload prints the names of those that are running so that you know to open a new window or restart them; it does nothing to them.
+
+# OPTIONS
+-h, --help
+: Print help to standard output and exit with status 0.
+
+-V, --version
+: Print the program name and version to standard output and exit with status 0.
+
+-n, --dry-run
+: Say what would be done for each program and do nothing.
+
+PROGRAM
+: One of **panel**, **compositor** or **wm**. Several may be given. Naming a program that is not running is an error (exit status 1); leaving PROGRAM out never is.
+
+# EXIT STATUS
+0
+: Every program that was asked took the request, or nothing was running.
+
+1
+: A PROGRAM named on the command line is not running, a request could not be delivered, or **pgrep** (needed to find the programs) is not installed.
+
+2
+: An unknown option or an unknown PROGRAM; a message on standard error says which.
+
+# ENVIRONMENT
+None is read by dkde-reload itself. **dkde-panel msg** finds the panel through the runtime folder of the session (see **dkde-panel**(1)).
+
+# FILES
+~/.config/dkde/panel.toml
+: Read again by the panel (see **panel.toml**(5)).
+
+~/.config/dkde/compositor.toml
+: Read again by **dkde-compositor** and **dkde-wm** (see **compositor.toml**(5)). Settings that are read only at start, such as the keyboard layout variables in the compositor's environment file, stay as they were.
+
+# EXAMPLES
+Ask the programs that are running to read their files again:
+
+```
+dkde-reload
+```
+
+See what would happen without doing it:
+
+```
+dkde-reload --dry-run
+```
+
+Ask only the compositor, for example after changing a shortcut or **snap-layout-choices**:
+
+```
+dkde-reload compositor
+```
+
+# DIAGNOSTICS
+**PROGRAM: not running**
+: A program named on the command line has no process of yours. Exit status 1.
+
+**PROGRAM: could not ask it: TEXT (run it from the desktop session ...)**
+: **dkde-panel msg reload** failed; TEXT is its reply, when it gave one. The usual cause is a shell that is not part of the desktop session (an ssh login, for instance): the panel is found through the session's XDG_RUNTIME_DIR, so set it to the session's value or run the command from a terminal in the session.
+
+**PROGRAM (process N): could not signal it**
+: The signal was refused, which means the process went away or belongs to someone else.
+
+**not asked (no way to; a new window or a restart reads their settings): NAMES**
+: Information, not an error: NAMES are running programs that cannot be asked.
+
+# SECURITY CONSIDERATIONS
+dkde-reload only signals and messages processes of the user who runs it. It reads no settings file and writes nothing.
+
+# CONCURRENCY AND ATOMICITY
+A program that is writing its file at the moment of the request may read a half-written file; it reads it again when the write finishes. Asking twice is harmless.
+
+# COMPATIBILITY
+SIGHUP is understood by dkde-compositor and dkde-wm only; sending it to other programs would end them, which is why dkde-reload does not. dkde-wm learned SIGHUP together with this command. A dkde-wm started before then ends on SIGHUP: use PROGRAM **panel** or **compositor** only, or restart it.
+
+# LIMITATIONS
+Which programs can be asked is a fixed list. A program that is asked has no way to say what it found wrong in the file: look in its log (see **dkde-help**(1)) or run it from a terminal.
+
+# SEE ALSO
+dkde-panel(1), dkde-compositor(1), dkde-wm(1), dkde.toml(5), panel.toml(5), compositor.toml(5)
+
+# AUTHOR
+DKDE project contributors.
+
+# COPYRIGHT
+Copyright the DKDE contributors. SPDX-License-Identifier: GPL-2.0-or-later.
+
+# AVAILABILITY
+Source code and releases: https://github.com/BearzRobotics/dkde
+
+Issue tracker: https://github.com/BearzRobotics/dkde/issues
+
+# VERSION
+This manual describes dkde-reload 0.3.9-rc13.
