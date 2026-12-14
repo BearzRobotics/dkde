@@ -157,15 +157,18 @@ fn cmdEval(args: []const []const u8) u8 {
             mode.solve_only = true;
         } else if (std.mem.eql(u8, arg, "--programmer")) {
             mode.programmer = true;
-        } else if (std.mem.eql(u8, arg, "--base") and i + 1 < args.len) {
+        } else if (std.mem.eql(u8, arg, "--base") or std.mem.eql(u8, arg, "--bits") or std.mem.eql(u8, arg, "--decimals")) {
+            // A value option is never an expression: `--base` alone would read as -(-base).
+            if (i + 1 >= args.len) {
+                err("{s} needs a number\n", .{arg});
+                return 2;
+            }
             i += 1;
-            mode.base = std.fmt.parseInt(u8, args[i], 10) catch 10;
-        } else if (std.mem.eql(u8, arg, "--bits") and i + 1 < args.len) {
-            i += 1;
-            mode.bits = std.fmt.parseInt(u8, args[i], 10) catch 64;
-        } else if (std.mem.eql(u8, arg, "--decimals") and i + 1 < args.len) {
-            i += 1;
-            decimals = std.fmt.parseInt(u8, args[i], 10) catch 10;
+            const n = std.fmt.parseInt(u8, args[i], 10) catch {
+                err("{s}: {s} is not a number from 0 to 255\n", .{ arg, args[i] });
+                return 2;
+            };
+            if (std.mem.eql(u8, arg, "--base")) mode.base = n else if (std.mem.eql(u8, arg, "--bits")) mode.bits = n else decimals = n;
         } else {
             any = true;
             var more = false;

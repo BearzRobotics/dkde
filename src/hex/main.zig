@@ -3331,9 +3331,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\Options:
         \\  --device DEVICE  open a disk or partition (/dev/sdb1) read-only in disk
-        \\                   mode, a window at a time. Give it first, as two words
-        \\                   (--device /dev/sdb1); needs administrator rights, the
-        \\                   program offers to reopen itself as administrator.
+        \\                   mode, a window at a time. Give it first
+        \\                   (--device /dev/sdb1 or --device=/dev/sdb1); needs
+        \\                   administrator rights, the program offers to reopen
+        \\                   itself as administrator.
         \\
         \\Examples:
         \\  dkde-hex firmware.bin
@@ -3355,8 +3356,19 @@ pub fn main(init: std.process.Init.Minimal) !void {
     defer if (app.appearance) |a| a.destroy();
     // One optional file name; GTK sees only the program name.
     const operands = cli.operands(init.args.vector);
-    if (!cli.hasTerminator(init.args.vector) and operands.len > 1 and std.mem.eql(u8, std.mem.span(operands[0]), "--device")) {
+    if (!cli.hasTerminator(init.args.vector) and operands.len > 0 and std.mem.eql(u8, std.mem.span(operands[0]), "--device")) {
+        if (operands.len < 2) {
+            std.debug.print("dkde-hex: --device needs a device, e.g. --device /dev/sdb1\n", .{});
+            std.process.exit(2);
+        }
         app.device = std.mem.span(operands[1]);
+    } else if (!cli.hasTerminator(init.args.vector) and operands.len > 0 and std.mem.startsWith(u8, std.mem.span(operands[0]), "--device=")) {
+        const path = std.mem.span(operands[0])["--device=".len..];
+        if (path.len == 0) {
+            std.debug.print("dkde-hex: --device needs a device, e.g. --device=/dev/sdb1\n", .{});
+            std.process.exit(2);
+        }
+        app.device = std.mem.span(operands[0] + "--device=".len);
     } else if (operands.len > 0) app.file = std.mem.span(operands[0]);
 
     const gtk_app = gtk.Application.new("org.dkde.hex", .{ .non_unique = true });

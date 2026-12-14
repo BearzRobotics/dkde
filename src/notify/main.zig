@@ -121,7 +121,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  --removed DEVICE    "Drive removed"
         \\
         \\Text is shown as given, never as markup or a command.
-        \\Exit status: 0 sent (also with no session bus: it only warns),
+        \\Exit status: 0 the daemon took it, 1 no session bus or daemon (it warns),
         \\2 wrong usage.
         \\Examples:
         \\  dkde-notify "Backup finished" "12 files copied"
@@ -145,7 +145,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const summary = try allocator.dupeSentinel(u8, parsed.summary, 0);
     const body = try allocator.dupeSentinel(u8, parsed.body, 0);
     const icon = try allocator.dupeSentinel(u8, parsed.icon, 0);
-    core.notify.sendTimed(summary, body, icon, parsed.timeout);
+    if (!core.notify.sendChecked(summary, body, icon, parsed.timeout)) std.process.exit(1);
 }
 
 /// The label of a device, from the by-label links udev keeps. Shown only.
@@ -208,7 +208,7 @@ fn sendDrive(allocator: std.mem.Allocator, drive: Drive, device: []const u8, tim
         .removed => summary = "Drive removed",
     }
     const z = try allocator.dupeSentinel(u8, body, 0);
-    core.notify.sendTimed(summary, z, "drive-removable-media", timeout);
+    if (!core.notify.sendChecked(summary, z, "drive-removable-media", timeout)) std.process.exit(1);
 }
 
 test "summary and body" {

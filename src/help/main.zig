@@ -502,7 +502,9 @@ const Help = struct {
 
     /// Operands: `NAME`, `SECTION NAME` or a file path, as man(1) takes them.
     fn openOperands(self: *Help) void {
-        const args = common.runapp.args;
+        var args = common.runapp.args;
+        // `--` ends the options; what follows is a name even if it starts with a dash.
+        if (args.len > 0 and std.mem.eql(u8, std.mem.span(args[0]), "--")) args = args[1..];
         if (args.len == 0) {
             if (self.entries.len > 0) self.selectRow(0);
             return;

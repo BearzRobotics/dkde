@@ -34,7 +34,7 @@ The icon of a drive notification is **drive-removable-media**. Control character
          |  dkde-notify [options] SUMMARY BODY
          v
    dkde-notify --D-Bus Notify, session bus--> org.freedesktop.Notifications
-   (exits at once; no reply is read)             (dkde-panel or another daemon)
+   (waits up to 2 s for the reply)               (dkde-panel or another daemon)
          |                                              |
          |                                              v
          +-- drive forms: read /dev/disk/by-label,   toast on the screen
@@ -72,7 +72,8 @@ Option values must be given as a separate word (**-t 0**); the form **-t=0** is 
 # EXIT STATUS
 | Status | Meaning |
 |---|---|
-| 0 | The notification was handed to the D-Bus, or **--help** or **--version** was printed. This does not mean it was shown: when there is no session bus the program logs **no session bus for a notification: REASON** and still exits with 0, and when no daemon owns the notification name the call is simply lost. |
+| 0 | The notification daemon accepted the notification, or **--help** or **--version** was printed. Accepted does not mean it was seen: a daemon may hold it back (do not disturb). |
+| 1 | Nothing was delivered: there is no session bus, or no daemon owns the notification name, or it did not answer within two seconds. The reason is logged. |
 | 2 | Wrong usage: unknown option, missing value, empty or missing summary, more than two texts, a drive form with text or with a bad device, or a bad **-t**. The usage text is written to standard error. |
 
 # ENVIRONMENT
@@ -97,7 +98,7 @@ Option values must be given as a separate word (**-t 0**); the form **-t=0** is 
 : A dash-word that is not an option. Put **--** before a summary that starts with a dash.
 
 **no session bus for a notification: ...**
-: There is no session D-Bus (a cron job, or **sudo** without your environment). Exit status is still 0. Run it inside your session, or export **DBUS_SESSION_BUS_ADDRESS**.
+: There is no session D-Bus (a cron job, or **sudo** without your environment). Exit status is 1. Run it inside your session, or export **DBUS_SESSION_BUS_ADDRESS**.
 
 # EXAMPLES
 A plain notification:

@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Fix: dkde-notify reports delivery.** It waits (up to two seconds) for the notification daemon and exits 1, with the reason in the log, when there is no session bus or no daemon; it used to exit 0 either way.
+- **Fix: dkde-hex accepts `--device=PATH` and says when `--device` has no device; `dkde-help -- NAME` opens the page NAME.**
+- **Fix: dkde-calc knows the Qalculate names the Functions pane listed (average, variations, psi, productlog), and `eval --base`, `--bits` or `--decimals` without a valid number is a usage error instead of an expression.**
+- **Fix: make-source-tarball fetches into a cache of its own,** since an old entry in the global Zig cache made it report hash mismatches.
 - **Fix: dkde-pointer and dkde-stream crashed on musl when a log setting asked for glib debug output.** The log set-up called a weak glib symbol that is null in programs not linked to glib; it is looked up with `dlsym` now.
 - **Fix: programs the compositor autostarts (polkit, pipewire) outlived the session.** `dkde-session` marks its environment (`DKDE_SESSION_MARK`) and ends every process that carries the mark when the session ends, since the detached ones are no longer in its session id. `DKDE_SEATS_DIR` lets the tests pretend there is no logind; the no-seat test now runs everywhere.
 - **Session: no usable seat stops the session.** `dkde-session` now exits with status 1 and says why when a Wayland session has neither logind/elogind nor a usable seatd socket (before, it went on and the compositor failed with "no seat"). An X11 session started from a tty runs the same check first when the X server (XLibre, or an Xorg built with libseat) is linked with libseat. Where seatd is not installed at all, libseat's own backend is still allowed.

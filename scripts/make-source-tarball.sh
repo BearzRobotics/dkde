@@ -34,6 +34,9 @@ git archive --format=tar --prefix="$name/" HEAD | tar -x -C "$stage"
 # takes the lazy dependencies too, which an offline build cannot get later.
 # src/xcomp is a build of its own; packaging/build.sh gives it the same folder.
 echo "fetching the Zig dependencies..."
+# A cache of its own: an old entry in the user's global Zig cache can make a fetch report a hash
+# mismatch for a package that is fine.
+export ZIG_GLOBAL_CACHE_DIR="$stage/zig-global-cache"
 (cd "$stage/$name" && "$zig" build --fetch=all)
 (cd "$stage/$name/src/xcomp" && "$zig" build --fetch=all)
 if [ -d "$stage/$name/src/xcomp/zig-pkg" ]; then

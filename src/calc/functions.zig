@@ -35,6 +35,7 @@ const aliases = [_][2][]const u8{
     .{ "binomial", "ncr" },    .{ "comb", "ncr" },       .{ "perm", "npr" },     .{ "factorial", "fact" },
     .{ "arcsec", "asec" },     .{ "arccsc", "acsc" },    .{ "arccot", "acot" },  .{ "arsech", "asech" },
     .{ "arcsch", "acsch" },    .{ "arcoth", "acoth" },   .{ "fib", "fibonacci" }, .{ "prime", "isprime" }, .{ "bitcount", "popcount" }, .{ "modinverse", "modinv" },
+    .{ "average", "avg" },     .{ "variations", "npr" }, .{ "psi", "digamma" },  .{ "productlog", "lambertw" },
 };
 
 pub fn canonical(name: []const u8) []const u8 {

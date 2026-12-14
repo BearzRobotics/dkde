@@ -14,13 +14,23 @@ pub fn send(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8) void 
 
 /// `timeout_ms`: -1 for the server's default, 0 to stay until dismissed.
 pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32) void {
+    _ = deliver(summary, body, icon, timeout_ms, false);
+}
+
+/// Like `sendTimed`, but waits for the notification daemon's answer (up to two seconds) and says
+/// whether it took the notification; for a command line tool whose caller wants to know.
+pub fn sendChecked(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32) bool {
+    return deliver(summary, body, icon, timeout_ms, true);
+}
+
+fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32, wait: bool) bool {
     var err: ?*glib.Error = null;
     const connection = gio.busGetSync(.session, null, &err) orelse {
         if (err) |e| {
             std.log.warn("no session bus for a notification: {s}", .{e.f_message orelse "unknown error"});
             e.free();
         }
-        return;
+        return false;
     };
     const no_actions = [_]?[*:0]const u8{};
     // Text from a calendar feed, a drive's label or the command line may not be
@@ -38,6 +48,29 @@ pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, 
         emptyHints(),
         glib.Variant.newInt32(timeout_ms),
     };
+    if (wait) {
+        var call_err: ?*glib.Error = null;
+        const reply = connection.callSync(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            glib.Variant.newTuple(&args, args.len),
+            null,
+            .{},
+            2000,
+            null,
+            &call_err,
+        ) orelse {
+            if (call_err) |e| {
+                std.log.warn("the notification was not delivered: {s}", .{e.f_message orelse "unknown error"});
+                e.free();
+            }
+            return false;
+        };
+        reply.unref();
+        return true;
+    }
     connection.call(
         "org.freedesktop.Notifications",
         "/org/freedesktop/Notifications",
@@ -51,6 +84,7 @@ pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, 
         null,
         null,
     );
+    return true;
 }
 
 /// An empty `a{sv}`.
