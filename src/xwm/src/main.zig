@@ -122,6 +122,8 @@ const Client = struct {
     opacity: f32 = 1.0,
     /// Minimized by Show Desktop, so it can bring it back.
     desk_hidden: bool = false,
+    /// WM_TRANSIENT_FOR: the window this one is a dialog of (0 = none), kept above it.
+    transient_for: u32 = 0,
     /// WM_CLASS: the instance and the class, for the [[rules]].
     instance: []u8 = &.{},
     class: []u8 = &.{},
@@ -193,6 +195,9 @@ const Drag = struct {
     /// -1, 0 or 1 per axis: which edge a resize pulls (0 moves the opposite one).
     sx: i32 = 1,
     sy: i32 = 1,
+    /// A press on the title or an edge: the window leaves the tiling only once the pointer really moves, so a
+    /// plain click (to focus it) leaves it where it is.
+    pending: bool = false,
 };
 var drag: ?Drag = null;
 
@@ -726,6 +731,28 @@ fn raiseInStack(cl: *Client) void {
         break;
     };
     stack.append(gpa, cl) catch {};
+    raiseDialogs(cl, 0);
+}
+
+/// The dialogs of a window stay above it: raising the window raises them too, in their old order.
+fn raiseDialogs(parent: *Client, depth: u8) void {
+    if (depth > 4) return;
+    var found: [16]*Client = undefined;
+    var count: usize = 0;
+    for (stack.items) |d| {
+        if (d == parent or d.transient_for == 0 or d.transient_for != parent.win) continue;
+        if (count == found.len) break;
+        found[count] = d;
+        count += 1;
+    }
+    for (found[0..count]) |d| {
+        for (stack.items, 0..) |s, i| if (s == d) {
+            _ = stack.orderedRemove(i);
+            break;
+        };
+        stack.append(gpa, d) catch {};
+        raiseDialogs(d, depth + 1);
+    }
 }
 
 fn focusClient(cl: ?*Client) void {
@@ -1099,6 +1126,7 @@ fn manage(win: c.xcb_window_t) void {
                 defer std.c.free(r);
                 if (propU32(r).len > 0) transient = propU32(r)[0];
             }
+            cl.transient_for = transient;
             // A window that cannot change size is placed, not tiled.
             cl.floating = info.float or transient != 0 or (cl.min_w > 0 and cl.min_w == cl.max_w and cl.min_h == cl.max_h);
             if (cl.w < 80 or cl.h < 40) {
@@ -2017,7 +2045,19 @@ fn beginDrag(ev: *const c.xcb_button_press_event_t) void {
 /// Begins moving (or resizing, pulling the edges `sx` and `sy` point to) a window.
 fn startDrag(cl: *Client, root_x: i32, root_y: i32, resize: bool, sx: i32, sy: i32) void {
     focusClient(cl);
-    // A window the user drags is the user's to place: it leaves the tiling.
+    untile(cl);
+    drag = .{ .client = cl, .resize = resize, .start_x = root_x, .start_y = root_y, .orig = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h }, .sx = sx, .sy = sy };
+}
+
+/// The same for a press on the frame: nothing changes until the pointer has moved a few pixels.
+fn startDragLazy(cl: *Client, root_x: i32, root_y: i32, resize: bool, sx: i32, sy: i32) void {
+    if (cl.floating and !cl.maximized) return startDrag(cl, root_x, root_y, resize, sx, sy);
+    focusClient(cl);
+    drag = .{ .client = cl, .resize = resize, .start_x = root_x, .start_y = root_y, .orig = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h }, .sx = sx, .sy = sy, .pending = true };
+}
+
+/// A window the user drags is the user's to place: it leaves the tiling.
+fn untile(cl: *Client) void {
     if (!cl.floating or cl.maximized) {
         var r: layout.Rect = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h };
         const geo = c.xcb_get_geometry_reply(conn, c.xcb_get_geometry(conn, outerWin(cl)), null);
@@ -2033,7 +2073,6 @@ fn startDrag(cl: *Client, root_x: i32, root_y: i32, resize: bool, sx: i32, sy: i
         cl.maximized = false;
         arrange();
     }
-    drag = .{ .client = cl, .resize = resize, .start_x = root_x, .start_y = root_y, .orig = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h }, .sx = sx, .sy = sy };
 }
 
 /// A click on a frame: the buttons act, the title bar moves (a double click maximizes), the edges resize.
@@ -2057,21 +2096,31 @@ fn onFramePress(cl: *Client, ev: *const c.xcb_button_press_event_t) void {
                 arrange();
             } else {
                 cl.last_click = ev.time;
-                if (!cl.maximized) startDrag(cl, ev.root_x, ev.root_y, false, 0, 0);
+                if (!cl.maximized) startDragLazy(cl, ev.root_x, ev.root_y, false, 0, 0);
             }
         },
-        .left => startDrag(cl, ev.root_x, ev.root_y, true, -1, 0),
-        .right => startDrag(cl, ev.root_x, ev.root_y, true, 1, 0),
-        .bottom => startDrag(cl, ev.root_x, ev.root_y, true, 0, 1),
-        .bottom_left => startDrag(cl, ev.root_x, ev.root_y, true, -1, 1),
-        .bottom_right => startDrag(cl, ev.root_x, ev.root_y, true, 1, 1),
+        .left => startDragLazy(cl, ev.root_x, ev.root_y, true, -1, 0),
+        .right => startDragLazy(cl, ev.root_x, ev.root_y, true, 1, 0),
+        .bottom => startDragLazy(cl, ev.root_x, ev.root_y, true, 0, 1),
+        .bottom_left => startDragLazy(cl, ev.root_x, ev.root_y, true, -1, 1),
+        .bottom_right => startDragLazy(cl, ev.root_x, ev.root_y, true, 1, 1),
         .none => {},
     }
 }
 
 fn dragMotion(root_x: i32, root_y: i32) void {
-    const d = drag orelse return;
+    var d = drag orelse return;
     const cl = d.client;
+    if (d.pending) {
+        if (@abs(root_x - d.start_x) < 4 and @abs(root_y - d.start_y) < 4) return;
+        untile(cl);
+        // The window now has its own place: the drag goes on from where the pointer is.
+        d.pending = false;
+        d.start_x = root_x;
+        d.start_y = root_y;
+        d.orig = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h };
+        drag = d;
+    }
     const dx = root_x - d.start_x;
     const dy = root_y - d.start_y;
     if (!d.resize) {
