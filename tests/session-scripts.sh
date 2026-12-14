@@ -208,5 +208,15 @@ if kill -0 "$child" 2>/dev/null; then
     fail "a program the compositor started detached outlived the session"
 fi
 
+# A greeter that is missing (status 127) must still end its compositor (labwc --exit here), or the login screen stays black.
+mkdir -p "$T/gs/bin"
+printf '#!/bin/sh\necho "$@" > "%s/gs/labwc-args"\n' "$T" > "$T/gs/bin/labwc"
+chmod +x "$T/gs/bin/labwc"
+# Only the stub labwc, dksh and timeout are on the path: no dkde-greeter, even where one is installed.
+ln -s "$(command -v dksh)" "$T/gs/bin/dksh"
+ln -s "$(command -v timeout)" "$T/gs/bin/timeout"
+env -i PATH="$T/gs/bin" HOME="$T/gs" timeout 30 dksh "$root/scripts/dkde-greeter-start" >"$T/gs/out" 2>&1
+[ "$(cat "$T/gs/labwc-args" 2>/dev/null)" = "--exit" ] || fail "a missing dkde-greeter did not end the compositor: $(cat "$T/gs/out")"
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"

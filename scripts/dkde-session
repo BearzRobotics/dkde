@@ -193,7 +193,12 @@ fn loadProfiles() {
 	# What the sh profile exports: its own output goes to the log, then the environment follows.
 	const script = '{ [ -f /etc/profile ] && . /etc/profile; [ -f "$HOME/.profile" ] && . "$HOME/.profile"; } >&2; exec env -0'
 	const result = capture(sh -c $script)
-	if (result.status != 0) { return }
+	# Its output (and any complaint) belongs in the log, as the comment above says.
+	if (text.trim(result.err) != "") { say("sh profile: ${text.trim(result.err)}") }
+	if (result.status != 0) {
+		say("the sh profile did not finish (status ${result.status}); its variables are not taken over")
+		return
+	}
 	for (entry in text.split(result.out, "\u{0}")) {
 		const eq = list.indexOf(entry, "=")
 		if (eq == null || eq == 0) { continue }
@@ -222,7 +227,8 @@ if (!hasDir(dataDirs, "/var/lib/snapd/desktop") && isDir("/var/lib/snapd/desktop
 env.XDG_DATA_DIRS = dataDirs
 # Snap's commands live in /snap/bin.
 if (!("/snap/bin" in text.split(env.PATH orelse "", ":")) && isDir("/snap/bin")) {
-	env.PATH = "${env.PATH orelse ""}:/snap/bin"
+	# (An empty PATH gets no leading colon: that would put the current folder on it.)
+	env.PATH = blank("PATH") ? "/snap/bin" : "${env.PATH}:/snap/bin"
 }
 
 # The language and formats chosen in Settings > Language & region: plain
@@ -441,11 +447,14 @@ if (x11Session) {
 } else {
 	exitStatus = runWayland()
 	# The backup: a dkde-compositor that fails as it starts would otherwise only bring the login
-	# screen back. One that has run for a while and then fails is not replaced.
-	if (compositor == "dkde-compositor" && exitStatus != 0 && time.now().unix - started < 10 && sys.which("labwc") != null) {
+	# screen back. One that has run for a while and then fails is not replaced. A crash counts as a failed start;
+	# being told to end (HUP, INT, TERM: the session is being closed) does not.
+	if (compositor == "dkde-compositor" && exitStatus != 0 && !(exitStatus in [129, 130, 143]) && time.now().unix - started < 10 && sys.which("labwc") != null) {
 		say("dkde-compositor failed with status ${exitStatus} as it started; using labwc")
 		endLeftovers()
 		compositor = "labwc"
+		# The options were meant for dkde-compositor; labwc would refuse them.
+		passArgs = []
 		started = time.now().unix
 		exitStatus = runWayland()
 	}

@@ -139,6 +139,11 @@ const Client = struct {
     min_h: i32 = 0,
     max_w: i32 = 0,
     max_h: i32 = 0,
+    /// Resize increments and base size (a terminal grows by whole cells); 0 = none.
+    inc_w: i32 = 0,
+    inc_h: i32 = 0,
+    base_w: i32 = 0,
+    base_h: i32 = 0,
     /// The window drawn around it (title bar, resize edges) when it has no frame of its own; 0 = none.
     frame: c.xcb_window_t = 0,
     /// Outer size last given to the frame, for hit tests.
@@ -431,6 +436,15 @@ fn fit(cl: *const Client, r: layout.Rect) layout.Rect {
     if (cl.min_h > 0) out.h = @max(out.h, cl.min_h);
     if (cl.max_w > 0) out.w = @min(out.w, cl.max_w);
     if (cl.max_h > 0) out.h = @min(out.h, cl.max_h);
+    // A window the user sizes freely grows by its own steps (whole terminal cells). Tiled and maximized windows
+    // fill their space instead: a gap at the edge is worse than a partial cell.
+    if (cl.floating and !cl.maximized and !cl.fullscreen) {
+        // The base size counts from the minimum size when not given (ICCCM 4.1.2.3).
+        const bw = if (cl.base_w > 0) cl.base_w else cl.min_w;
+        const bh = if (cl.base_h > 0) cl.base_h else cl.min_h;
+        if (cl.inc_w > 1 and out.w > bw) out.w = bw + @divTrunc(out.w - bw, cl.inc_w) * cl.inc_w;
+        if (cl.inc_h > 1 and out.h > bh) out.h = bh + @divTrunc(out.h - bh, cl.inc_h) * cl.inc_h;
+    }
     return out;
 }
 
@@ -929,6 +943,10 @@ fn readSizeHints(cl: *Client) void {
     cl.min_h = 0;
     cl.max_w = 0;
     cl.max_h = 0;
+    cl.inc_w = 0;
+    cl.inc_h = 0;
+    cl.base_w = 0;
+    cl.base_h = 0;
     const reply = getProp(cl.win, c.XCB_ATOM_WM_NORMAL_HINTS, c.XCB_ATOM_WM_SIZE_HINTS, 18) orelse return;
     defer std.c.free(reply);
     const v = propU32(reply);
@@ -942,6 +960,17 @@ fn readSizeHints(cl: *Client) void {
     if (v[0] & p_max_size != 0) {
         cl.max_w = sizeHint(v[7]);
         cl.max_h = sizeHint(v[8]);
+    }
+    // WM_SIZE_HINTS: flags, x, y, width, height, min w/h, max w/h, increment w/h, aspect (4), base w/h, gravity.
+    const p_resize_inc: u32 = 1 << 6;
+    const p_base_size: u32 = 1 << 8;
+    if (v.len >= 11 and v[0] & p_resize_inc != 0) {
+        cl.inc_w = sizeHint(v[9]);
+        cl.inc_h = sizeHint(v[10]);
+    }
+    if (v.len >= 17 and v[0] & p_base_size != 0) {
+        cl.base_w = sizeHint(v[15]);
+        cl.base_h = sizeHint(v[16]);
     }
 }
 
@@ -2199,6 +2228,14 @@ fn dragMotion(root_x: i32, root_y: i32) void {
             nh = @max(min, d.orig.h - dy);
             ny = d.orig.y + (d.orig.h - nh);
         } else if (d.sy > 0) nh = @max(min, d.orig.h + dy);
+        // The size the window will really get (limits, whole cells): a left or top edge that is pulled must keep
+        // the opposite edge still, which the unfitted size would not.
+        const ins = insetsOf(cl);
+        const fitted = fit(cl, .{ .x = 0, .y = 0, .w = nw - ins.l - ins.r, .h = nh - ins.t - ins.b });
+        nw = fitted.w + ins.l + ins.r;
+        nh = fitted.h + ins.t + ins.b;
+        if (d.sx < 0) nx = d.orig.x + (d.orig.w - nw);
+        if (d.sy < 0) ny = d.orig.y + (d.orig.h - nh);
         cl.x = nx;
         cl.y = ny;
         cl.w = nw;

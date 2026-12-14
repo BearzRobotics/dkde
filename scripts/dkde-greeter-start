@@ -37,7 +37,7 @@ if (len(args) > 0) {
 # A failing greeter must not skip the last step, so its status is not raised.
 var greeterStatus = status(dkde-greeter)
 if (env.DKDE_SESSION_COMPOSITOR == "dkde-compositor") {
-	kill -TERM ${env.DKDE_SESSION_PID}
+	if ((env.DKDE_SESSION_PID orelse "") != "") { kill -TERM ${env.DKDE_SESSION_PID} }
 } else {
 	labwc --exit
 }
