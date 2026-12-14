@@ -246,10 +246,10 @@ pub const Renderer = struct {
             warn("eglMakeCurrent failed", .{});
             return unwind(display, surface, context, null);
         }
-        // One swap per vertical blank. With 0 the X server tries asynchronous page flips of the overlay,
-        // which amdgpu rejects (EINVAL): the log fills with "queue async flip ... failed" and the picture
-        // flashes while windows overlap.
-        _ = c.eglSwapInterval(display, 1);
+        // Not 1: with a swap per vertical blank the picture never appeared on an AMD laptop under Xorg
+        // (the windows stayed invisible). The X server's asynchronous flips that amdgpu rejects are only
+        // logged ("queue async flip ... failed") and fall back to a copy.
+        _ = c.eglSwapInterval(display, 0);
         const ext_ptr = c.glGetString(c.GL_EXTENSIONS);
         const bgra = ext_ptr != null and std.mem.indexOf(u8, std.mem.span(@as([*:0]const u8, @ptrCast(ext_ptr))), "GL_EXT_texture_format_BGRA8888") != null;
         var made: [5]c.GLuint = @splat(0);
@@ -703,6 +703,38 @@ pub const Renderer = struct {
         draw(&q);
     }
 
+    /// Set to write the next finished frame to `dump_path` as a PPM picture (a test aid: SIGUSR1).
+    pub var dump_next: bool = false;
+    pub var dump_path: [:0]const u8 = "/tmp/dkde-xcomp-frame.ppm";
+
+    fn dumpFrame(self: *Renderer) void {
+        const a = std.heap.c_allocator;
+        const w: usize = @intCast(self.w);
+        const h: usize = @intCast(self.h);
+        const px = a.alloc(u8, w * h * 4) catch return;
+        defer a.free(px);
+        c.glPixelStorei(c.GL_PACK_ALIGNMENT, 1);
+        c.glReadPixels(0, 0, self.w, self.h, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
+        const file = fopen(dump_path.ptr, "wb") orelse return;
+        defer _ = fclose(file);
+        var head: [32]u8 = undefined;
+        const text = std.fmt.bufPrint(&head, "P6\n{d} {d}\n255\n", .{ w, h }) catch return;
+        _ = fwrite(text.ptr, 1, text.len, file);
+        const row = a.alloc(u8, w * 3) catch return;
+        defer a.free(row);
+        // GL's rows start at the bottom.
+        var y: usize = h;
+        while (y > 0) {
+            y -= 1;
+            for (0..w) |x| {
+                row[x * 3] = px[(y * w + x) * 4];
+                row[x * 3 + 1] = px[(y * w + x) * 4 + 1];
+                row[x * 3 + 2] = px[(y * w + x) * 4 + 2];
+            }
+            _ = fwrite(row.ptr, 1, row.len, file);
+        }
+    }
+
     /// Draws one frame: the layers (bottom to top), the cube if it is turning, the post effects, and shows it.
     /// With `keep`, the finished picture is kept for the cube's next turn.
     pub fn frame(self: *Renderer, layers: []const Layer, post: Post, cube: ?Cube, keep: bool) bool {
@@ -737,6 +769,14 @@ pub const Renderer = struct {
             c.glBindTexture(c.GL_TEXTURE_2D, self.old_tex);
             c.glCopyTexSubImage2D(c.GL_TEXTURE_2D, 0, 0, 0, 0, 0, self.w, self.h);
         }
+        if (dump_next) {
+            dump_next = false;
+            self.dumpFrame();
+        }
         return c.eglSwapBuffers(self.display, self.surface) != 0;
     }
 };
+
+extern fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
+extern fn fwrite(ptr: [*]const u8, size: usize, n: usize, file: *anyopaque) usize;
+extern fn fclose(file: *anyopaque) c_int;

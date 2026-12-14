@@ -287,6 +287,9 @@ fn scanTree() void {
 /// inside the window manager's frame): so every child is asked to paint again, with an Expose.
 fn repaintClients() void {
     for (wins.items) |w| {
+        // A window with no frame around it (a client the window manager leaves alone) is the one that
+        // has to repaint, not a child of it.
+        _ = c.xcb_clear_area(conn, 1, w.id, 0, 0, 0, 0);
         const tree = c.xcb_query_tree_reply(conn, c.xcb_query_tree(conn, w.id), null) orelse continue;
         defer std.c.free(tree);
         const kids = c.xcb_query_tree_children(tree)[0..@intCast(c.xcb_query_tree_children_length(tree))];
@@ -933,6 +936,13 @@ fn onSignal(_: c_int) callconv(.c) void {
     running = false;
 }
 
+/// SIGUSR1: write the next frame to a picture (a test aid; the path is $DKDE_XCOMP_DUMP, or
+/// /tmp/dkde-xcomp-frame.ppm).
+var dump_requested: bool = false;
+fn onDumpSignal(_: c_int) callconv(.c) void {
+    dump_requested = true;
+}
+
 // ---- start ------------------------------------------------------------------------------------------------
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
@@ -1041,6 +1051,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     screen_index = screen_num;
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
+    _ = c.signal(c.SIGUSR1, onDumpSignal);
+    if (std.c.getenv("DKDE_XCOMP_DUMP")) |path| gl.Renderer.dump_path = std.mem.span(path);
     watchConfig();
     // Watch the root for requests and desktop changes; compositing starts when a setting wants it.
     _ = c.xcb_change_window_attributes(conn, root, c.XCB_CW_EVENT_MASK, &[_]u32{c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | c.XCB_EVENT_MASK_STRUCTURE_NOTIFY | c.XCB_EVENT_MASK_PROPERTY_CHANGE});
@@ -1071,6 +1083,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 addRipple(now, ptr[0], ptr[1]);
                 need_paint = true;
             }
+        }
+        if (dump_requested) {
+            dump_requested = false;
+            gl.Renderer.dump_next = true;
+            need_paint = true;
         }
         const frame_ms: u32 = 8;
         const since = now -% last_paint_ms;

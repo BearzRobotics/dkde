@@ -4,7 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **Fix: dkde-xcomp flashed while windows overlapped on some GPUs.** It swapped buffers without waiting for the vertical blank, which made the X server try asynchronous page flips that amdgpu rejects (the Xorg log filled with "queue async flip ... failed"); it now swaps once per vertical blank.
+- **Fix: dkde-xcomp, started while windows were already open, left them blank.** Its request to repaint went to a window's children only; a window with no frame around it (the usual case under dkde-wm) now gets the request itself. `dkde-xcomp` writes the next finished frame to a PPM picture on SIGUSR1 (`DKDE_XCOMP_DUMP=path`), a test aid.
 - **Settings > Display, shorter.** The picture of the screens is lower, its labels stay inside their boxes, and only one display's settings show at a time (choose it in the picture or in "Settings for"), instead of one card per screen in a long column.
 - **Settings opens larger** (1120x800, never bigger than the first monitor), so the long pages fit without resizing the window.
 - **Fix: dkde-notify reports delivery.** It waits (up to two seconds) for the notification daemon and exits 1, with the reason in the log, when there is no session bus or no daemon; it used to exit 0 either way.
