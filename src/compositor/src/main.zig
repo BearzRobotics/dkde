@@ -184,6 +184,11 @@ const Server = struct {
     request_cursor: c.wl_listener = std.mem.zeroes(c.wl_listener),
     pointer_focus_change: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_set_selection: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    request_start_drag: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    start_drag: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    drag_icon_destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// What is drawn at the pointer while a drag and drop is under way (null when none).
+    drag_icon: ?*c.wlr_scene_tree = null,
 };
 
 var server: Server = undefined;
@@ -3534,6 +3539,7 @@ fn onActivationRequest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
 
 fn processCursorMotion(time: u32) void {
     const cursor = server.cursor;
+    moveDragIcon();
     if (server.zoom_now > 1.001) wakeOutputs();
     if (server.overview != null and !server.locked) {
         overviewMotion();
@@ -4592,6 +4598,37 @@ fn onRequestSetSelection(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) voi
 
 // ---- settings ------------------------------------------------------------------------------------------------
 
+/// A client asks to start a drag: only with the serial of a button press it really received.
+fn onRequestStartDrag(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const event: *c.wlr_seat_request_start_drag_event = @ptrCast(@alignCast(data));
+    if (!server.locked and c.wlr_seat_validate_pointer_grab_serial(server.seat, event.origin, event.serial)) {
+        c.wlr_seat_start_pointer_drag(server.seat, event.drag, event.serial);
+    } else if (event.drag.*.source) |source| {
+        c.wlr_data_source_destroy(source);
+    }
+}
+
+/// The drag began: its icon (if it has one) is drawn above everything, following the pointer.
+fn onStartDrag(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const drag: *c.wlr_drag = @ptrCast(@alignCast(data));
+    const icon = drag.icon orelse return;
+    const tree = c.wlr_scene_drag_icon_create(&server.scene.*.tree, icon) orelse return;
+    server.drag_icon = tree;
+    listen(&icon.*.events.destroy, &server.drag_icon_destroy, onDragIconDestroy);
+    moveDragIcon();
+}
+
+fn onDragIconDestroy(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    // wlroots takes the scene node away with the icon.
+    server.drag_icon = null;
+    unlisten(&server.drag_icon_destroy);
+}
+
+fn moveDragIcon() void {
+    const tree = server.drag_icon orelse return;
+    c.wlr_scene_node_set_position(&tree.node, @intFromFloat(server.cursor.*.x), @intFromFloat(server.cursor.*.y));
+}
+
 /// Where the settings file is: DKDE_COMPOSITOR_CONFIG, or ~/.config/dkde/compositor.toml.
 fn configPath(buf: []u8) ?[:0]const u8 {
     if (std.c.getenv("DKDE_COMPOSITOR_CONFIG")) |p| return std.fmt.bufPrintSentinel(buf, "{s}", .{std.mem.span(p)}, 0) catch null;
@@ -5096,6 +5133,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     listen(&seat.*.events.request_set_cursor, &server.request_cursor, onRequestCursor);
     listen(&seat.*.pointer_state.events.focus_change, &server.pointer_focus_change, onPointerFocusChange);
     listen(&seat.*.events.request_set_selection, &server.request_set_selection, onRequestSetSelection);
+    listen(&seat.*.events.request_start_drag, &server.request_start_drag, onRequestStartDrag);
+    listen(&seat.*.events.start_drag, &server.start_drag, onStartDrag);
 
     // X11 programs: Xwayland starts when the first one connects.
     var xwayland: ?*c.wlr_xwayland = null;
@@ -5159,6 +5198,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.request_cursor);
     unlisten(&server.pointer_focus_change);
     unlisten(&server.request_set_selection);
+    unlisten(&server.request_start_drag);
+    unlisten(&server.start_drag);
     extras.finish();
     inputmethod.finish();
     // Shut down in the order wlroots wants: clients, then the scene, then the rest.
