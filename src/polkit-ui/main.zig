@@ -479,7 +479,22 @@ fn activate(app: *gtk.Application, _: ?*anyopaque) callconv(.c) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH] --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" } });
+    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH] --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" }, .options =
+        \\Started by dkde-polkit for each request; not run by hand.
+        \\
+        \\  --message TEXT   what the user is asked to allow (shown as is,
+        \\                   cut at 512 bytes)
+        \\  --icon NAME      icon name for the request (cut at 128 bytes)
+        \\  --program TEXT   the program or command line that asked (cut at
+        \\                   400 bytes); optional
+        \\  --uid N          a user who may authenticate; repeat for each.
+        \\                   At least one valid uid is required.
+        \\
+        \\The polkit cookie is read from standard input, one line. Give each
+        \\option its value as a separate word (--uid=N is not understood).
+        \\Exit: 0 authenticated, 1 failed or bad input, 2 cancelled.
+        \\Manual: man dkde-polkit-ui
+    });
     common.perf.init();
     ui = .{ .app = undefined };
     ui.message = try gpa.dupeSentinel(u8, "", 0);

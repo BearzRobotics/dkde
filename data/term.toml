@@ -4,6 +4,9 @@
 default-profile = "dksh"
 # Lines kept for scrolling back.
 scrollback-lines = 10000
+# Alt+F, Alt+E, Alt+V, Alt+P and Alt+T open the menus (File, Edit, View, Panes, Tabs).
+# Off: those keys go to the program running in the terminal. Read when a window opens.
+menu-mnemonics = false
 # Open the tabs (with their splits and folders) of the last session when
 # started without a command.
 restore-session = true

@@ -2388,7 +2388,29 @@ const ResizeDialog = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-view", .summary = "Image viewer", .usage = "[FILE|FOLDER...]" });
+    cli.handle(init.args, .{
+        .name = "dkde-view",
+        .summary = "Image viewer",
+        .usage = "[FILE | FOLDER | URI]...",
+        .options =
+        \\One file: show it, and the other pictures of its folder follow. One
+        \\folder: show its pictures. Several operands: just those pictures.
+        \\No operand: an empty window (File > Open, or drop pictures on it).
+        \\There are no other options; settings are in ~/.config/dkde/view.toml.
+        \\Use ./-name for a file whose name starts with "-".
+        \\
+        \\Examples:
+        \\  dkde-view photo.jpg
+        \\  dkde-view ~/Pictures
+        \\  dkde-view a.png b.png
+        \\
+        \\Keys: Space/Left next/previous, +/- zoom, 0 fit, 1 actual size, F9
+        \\properties, Ctrl+F9 thumbnails, F5 slideshow, F11 full screen, R rotate.
+        \\Warning: Ctrl+S overwrites the original; Shift+Delete deletes for good.
+        \\Exit status: 0 normal, 2 unknown option.
+        \\Manual: man dkde-view, man view.toml
+        ,
+    });
     try common.runapp.run("org.dkde.view", Viewer, init);
 }
 

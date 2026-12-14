@@ -719,6 +719,27 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-help",
         .summary = "Help viewer for DKDE documents and manual pages",
         .usage = "[[SECTION] NAME | FILE]",
+        .options =
+        \\Operands:
+        \\  NAME          open the first manual page called NAME
+        \\  SECTION NAME  open NAME in that section (prefix: 3 finds 3p)
+        \\  FILE          open a file; it must contain a slash (./page.1)
+        \\  (none)        open the first page of the list
+        \\
+        \\Window: search box (names only), four ways to arrange the list,
+        \\tabs (Ctrl+T new, Ctrl+W close; double-click opens in a new tab).
+        \\Reads Markdown, man(7) and mdoc(7), also gzip-compressed.
+        \\
+        \\Environment:
+        \\  MANPATH         manual folders (default /usr/share/man ...)
+        \\  DKDE_HELP_DIR   folder with DKDE's own .md pages
+        \\
+        \\Examples:
+        \\  dkde-help dkde-calc        dkde-help 5 passwd
+        \\  dkde-help ./mytool.1.gz
+        \\
+        \\Exit: 0 ok, 2 unknown option. Manual: man dkde-help
+        ,
     });
     try common.runapp.run("org.dkde.help", Help, init);
 }

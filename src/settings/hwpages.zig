@@ -1424,6 +1424,8 @@ pub const DateTimePage = struct {
         .{ .label = "12-hour, time only", .format = "%-I:%M %p" },
         .{ .label = "24-hour, time and date", .format = "%H:%M\n%Y-%m-%d" },
         .{ .label = "24-hour, time only", .format = "%H:%M" },
+        .{ .label = "12-hour with seconds", .format = "%-I:%M:%S %p\n%-m/%-d/%Y" },
+        .{ .label = "24-hour with seconds", .format = "%H:%M:%S\n%Y-%m-%d" },
         .{ .label = "Weekday, 12-hour time", .format = "%a %-I:%M %p" },
         .{ .label = "Chosen calendar: weekday and date", .format = "%-I:%M %p\n@N, @n @d, @Y" },
         .{ .label = "Rosquin: day code and date", .format = "%-I:%M %p\n@D/@y  Yr @Y  @n @d" },
@@ -1635,16 +1637,18 @@ pub const DateTimePage = struct {
 
     fn onSetTime(_: *gtk.Button, st: *State) callconv(.c) void {
         openForm(State, st.window.window.as(gtk.Window), st, common.tr("Set date and time"), common.tr("Set"), &.{
-            .{ .label = common.tr("Date and time as YYYY-MM-DD HH:MM") },
+            .{ .label = common.tr("Date and time as YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS") },
         }, onTimeValue);
     }
 
+    /// "YYYY-MM-DD HH:MM", with ":SS" after it if the seconds are wanted. Only digits and
+    /// separators reach `date -s`; the ranges are date's to judge (it refuses 25:61).
     fn validStamp(text: []const u8) bool {
-        if (text.len != 16) return false;
+        if (text.len != 16 and text.len != 19) return false;
         for (text, 0..) |c, i| switch (i) {
             4, 7 => if (c != '-') return false,
             10 => if (c != ' ') return false,
-            13 => if (c != ':') return false,
+            13, 16 => if (c != ':') return false,
             else => if (!std.ascii.isDigit(c)) return false,
         };
         return true;
@@ -1652,7 +1656,7 @@ pub const DateTimePage = struct {
 
     fn onTimeValue(st: *State, values: []const []const u8) void {
         if (values.len < 1 or !validStamp(values[0])) {
-            showError(st.window.window.as(gtk.Window), common.tr("The time was not changed"), "Use the form 2026-10-31 14:30.");
+            showError(st.window.window.as(gtk.Window), common.tr("The time was not changed"), "Use the form 2026-10-31 14:30 or 2026-10-31 14:30:15.");
             return;
         }
         common.elevate.run(st.window.window.as(gtk.Window), common.tr("Set the system clock."), &.{
@@ -1663,6 +1667,9 @@ pub const DateTimePage = struct {
 
 test "date stamp check" {
     try std.testing.expect(DateTimePage.validStamp("2026-10-31 14:30"));
+    try std.testing.expect(DateTimePage.validStamp("2026-10-31 14:30:59"));
+    try std.testing.expect(!DateTimePage.validStamp("2026-10-31 14:30:5"));
+    try std.testing.expect(!DateTimePage.validStamp("2026-10-31 14:30-59"));
     try std.testing.expect(!DateTimePage.validStamp("2026-10-31T14:30"));
     try std.testing.expect(!DateTimePage.validStamp("2026-10-31 14:3x"));
     try std.testing.expect(!DateTimePage.validStamp("now"));

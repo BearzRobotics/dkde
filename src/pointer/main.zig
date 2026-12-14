@@ -199,7 +199,37 @@ fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-pointer", .summary = "Move and click the pointer on a Wayland compositor (a test tool)", .usage = "[--size WxH] [move X Y | click BUTTON | scroll N | tap KEY | sleep MS]...", .value_options = &.{"--size"} });
+    cli.handle(init.args, .{
+        .name = "dkde-pointer",
+        .summary = "Move and click the pointer, press keys, on a Wayland compositor",
+        .usage = "[--size WxH] COMMAND...",
+        .options =
+        \\A test tool: it acts through wlr-virtual-pointer and
+        \\zwp_virtual_keyboard (not the real devices). Commands run in order.
+        \\
+        \\  --size WxH         output size the coordinates refer to (default
+        \\                     1280x720); give it before the moves
+        \\  move X Y           pointer to X,Y (whole numbers, 0 or more)
+        \\  click [BUTTON]     press and release; BUTTON is left (default),
+        \\                     right or middle
+        \\  press [BUTTON]     hold a button down (for a drag)
+        \\  release [BUTTON]   let it go
+        \\  scroll N           wheel notches; N>0 down. A negative N cannot
+        \\                     be given (it looks like an option)
+        \\  chord KEYS         hold the modifiers, tap the last key, let go,
+        \\                     e.g. ctrl+shift+escape or super+z
+        \\  tap KEYS           same as chord
+        \\  sleep MS           wait MS milliseconds
+        \\
+        \\Keys: ctrl shift alt super escape tab return space left right up
+        \\down f1-f12 a-z 0-9, joined with +, lower case.
+        \\
+        \\Example: dkde-pointer --size 1920x1080 move 960 540 click right
+        \\Exit 0; 1 on a failed command or no compositor support; 2 for an
+        \\unknown option. See: man dkde-pointer
+        ,
+        .value_options = &.{"--size"},
+    });
     const display = wl.Display.connect(null) catch fail("cannot connect to the compositor", .{});
     const registry = try display.getRegistry();
     var globals: Globals = .{};

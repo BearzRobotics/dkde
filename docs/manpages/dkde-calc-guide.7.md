@@ -307,6 +307,15 @@ Areas, volumes and surface areas: **circle(r)** (area), **circumference(r)**, **
 
 **if(condition, a, b)** gives a when the condition holds (**if(x > 3, 1, 0)**); **xor(a, b)**; **shift(x, n)** (bits); **parallel(a, b, …)** (resistors in parallel); **multifactorial(n, k)** (7 ×× 2 is 105); **divisors(n)** and **primes(n)** (lists); **week(date)** and **yearday(date)**. Random numbers: **randuniform(a, b)**, **randbetween(a, b)**, **randnorm(mean, sd)**, **randexp(rate)**, **randrayleigh(σ)**, **randpoisson(λ)**.
 
+# LESS COMMON FUNCTIONS AND ALIASES
+Worked out in this version (each was tried): **hypot(a, b)**, **exp2(x)**, **exp10(x)**, **sqrtpi(x)**, **sgn(x)** (same as **sign**), **odd(n)**; the aliases **arcsin**, **arccos**, **arctan**, **arccot** (and **acot**), **arctan2**, **avg**, **comb** and **binomial** (same as **nCr**), **perm** (same as **nPr**), **modinverse**, **power_mod**; **modinv(a, m)** and **powmod(b, e, m)**; **stdevp** and **varp** (population standard deviation and variance); **heaviside**, **ramp**, **rectangular**, **kronecker**, **logit**, **probit**, **wblinv**, **gammainc** (lower incomplete gamma); bits: **popcount** (also **bitcount**), **bitlen**, **parity**, **nand**, **xnor**, **tobcd**, **frombcd**; matrices: **cofactor**, **hadamard** (element-wise product), **horzcat**, **elements**, **triple_product**; angle: **deftorad** and **radtodef** (default angle unit to and from radians); money: **compound**, **continuous**, **ispmt**, **zero_coupon**. The Functions pane (**Ctrl+Shift+Y**) is the full list, with the arguments of each; it follows Qalculate's names, and a few of them (for example **average**, **variations**, **psi**, **productlog**) are not recognised by the engine: use **avg**, **perm**, **digamma** and **lambertw**.
+
+# FROM THE COMMAND LINE
+**dkde-calc eval** works entries out without a window, with the same language as this guide: **dkde-calc eval 'x = 3' 'x^2 + 1'** prints 3 and 10. Entries share one session (**ans**, variables, functions), so each one is a separate argument and must be quoted for the shell. **dkde-calc steps** prints the Show Work lines of one entry. See dkde-calc(1) for the options (**--rad**, **--grad**, **--decimals**, **--programmer**, **--base**, **--bits**, **--solve**) and the exit status. Date entries work: **today** is the date on this machine. Currency entries use the rates cached by the window.
+
+# GEOMETRY AND LEARN
+The Geometry pane (**Ctrl+Shift+G**) draws points, segments, lines, circles, polygons and angles; dragging a point updates every length, angle and area that depends on it, and a click on a measurement puts its number in the entry. The Learn view (**Ctrl+Shift+L**) steps through lessons that draw on it; dkde-calc(1) describes both.
+
 # UNITS
 An amount may carry units anywhere in an entry, not only in a conversion. Units combine with exact dimensional arithmetic: **5 ft + 3 in** is **5.25 ft**; **5 kg × 2 m/s²** is **10 N**; **10 m / 2 s** is **5 m/s**; **60 km/h × 2 h** is **120 km**. Adding amounts of different kinds (**5 m + 3 s**) is an error: "These units do not match". About 120 units are known, with SI and binary prefixes (**km**, **mA**, **GiB**) and some physical constants. Amounts are kept between runs like any other value.
 
@@ -380,7 +389,7 @@ Each row of the Graph pane is a function of x: **x²/4 − 1**, **sin(x)**, **f*
 **Plot** (scientific keypad) draws the entry; a formula's **Graph** button draws it with the formula's letters on the axes. Either fits the view to the curve. **Scale…** sets the ranges by hand (x from, to; y from, to), fits the vertical range to all the curves, or puts both axes on the same scale so that circles look round.
 
 # SEE ALSO
-dkde-calc(1), dkde-help(1)
+dkde-calc(1), calc.toml(5), dkde-calendar(1), dkde-help(1)
 
 # VERSION
-This guide describes dkde-calc 0.3.1.
+This guide describes dkde-calc 0.3.9-rc13.

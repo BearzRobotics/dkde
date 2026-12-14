@@ -548,8 +548,14 @@ const App = struct {
             } else for (self.bars.items) |bar| bar.setClockText(std.mem.span(text));
         }
 
-        const into_minute_ms: c_uint = @intCast(now.getSecond() * 1000 + @divTrunc(now.getMicrosecond(), 1000));
-        self.clock_source = glib.timeoutAdd(60_000 - into_minute_ms + 1, onClockTick, self);
+        const into_second_ms: c_uint = @intCast(@divTrunc(now.getMicrosecond(), 1000));
+        if (formatShowsSeconds(format)) {
+            // Seconds in the clock: tick on each second, and only then (a minute clock wakes once a minute).
+            self.clock_source = glib.timeoutAdd(1000 - into_second_ms + 1, onClockTick, self);
+        } else {
+            const into_minute_ms: c_uint = @intCast(now.getSecond() * 1000) + into_second_ms;
+            self.clock_source = glib.timeoutAdd(60_000 - into_minute_ms + 1, onClockTick, self);
+        }
     }
 
     /// The clock text has the glyph mark where the format had `@g`: the day's Rosquin glyph,
@@ -586,6 +592,19 @@ const App = struct {
             site.offset_fn = &siteOffset;
         }
         return site;
+    }
+
+    /// Does this strftime format print seconds? (%S, %T, %s, %X, %r, %c; flags such as %-S count; %% does not.)
+    fn formatShowsSeconds(format: []const u8) bool {
+        var i: usize = 0;
+        while (i < format.len) : (i += 1) {
+            if (format[i] != '%') continue;
+            i += 1;
+            while (i < format.len and std.mem.indexOfScalar(u8, "-_0^#", format[i]) != null) i += 1;
+            if (i >= format.len) return false;
+            if (std.mem.indexOfScalar(u8, "STsXrc", format[i]) != null) return true;
+        }
+        return false;
     }
 
     fn onClockTick(data: ?*anyopaque) callconv(.c) c_int {
@@ -744,7 +763,29 @@ fn loadGlyphFont(allocator: std.mem.Allocator) void {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-panel", .summary = "Desktop panel: taskbar, Start menu, clock and tray", .usage = "[msg COMMAND]" });
+    cli.handle(init.args, .{ .name = "dkde-panel", .summary = "Desktop panel: taskbar, Start menu, clock, tray, wallpaper", .usage = "[msg COMMAND]", .options =
+        \\Without arguments it runs the panel (taskbar, Start menu, tray,
+        \\notifications, wallpaper, desktop icons). Only one is useful per
+        \\session; the compositor's autostart restarts it if it ends.
+        \\
+        \\msg COMMAND   Ask the running panel to do something and exit.
+        \\               Replies "ok" (status 0); an error text or no panel
+        \\               running gives status 1; a wrong usage gives status 2.
+        \\  toggle-menu                open or close the Start menu
+        \\  power                      open or close the Lock/Sleep/Log Off window
+        \\  lock | sleep               lock the screen | lock, then suspend
+        \\  volume-up | volume-down    change the volume by 5 points
+        \\  volume-mute                mute or unmute
+        \\  brightness-up | -down      change the backlight by 10 points
+        \\  reload                     read panel.toml again
+        \\
+        \\Settings: ~/.config/dkde/panel.toml (man panel.toml)
+        \\Environment: DKDE_NO_AUTOSTART=1 starts no startup apps or input method
+        \\Examples:
+        \\  dkde-panel msg toggle-menu
+        \\  dkde-panel msg volume-up
+        \\Documentation: man dkde-panel
+    });
     common.perf.init();
     loadGlyphFont(std.heap.c_allocator);
     // `dkde-panel msg <command>` talks to the running panel and exits.
@@ -824,4 +865,13 @@ test {
 test {
     _ = @import("quick.zig");
     _ = @import("taskbar_pins.zig");
+}
+
+test "clock formats with seconds are found" {
+    try std.testing.expect(App.formatShowsSeconds("%H:%M:%S"));
+    try std.testing.expect(App.formatShowsSeconds("%-I:%M:%-S %p"));
+    try std.testing.expect(App.formatShowsSeconds("%T"));
+    try std.testing.expect(!App.formatShowsSeconds("%H:%M\n%Y-%m-%d"));
+    try std.testing.expect(!App.formatShowsSeconds("100%% %M"));
+    try std.testing.expect(!App.formatShowsSeconds("%"));
 }

@@ -940,6 +940,34 @@ fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     std.process.exit(1);
 }
 
+const xcomp_help =
+    "dkde-xcomp - DKDE's X11 compositing manager (experimental)\n\n" ++
+    "USAGE:\n" ++
+    "    dkde-xcomp              composite the screen of the X display $DISPLAY\n" ++
+    "    dkde-xcomp --help | -h  show this help and exit (status 0)\n" ++
+    "    dkde-xcomp --version    show the version and exit (status 0)\n\n" ++
+    "It takes no other options or operands (any other argument: status 2).\n" ++
+    "Run it next to dkde-wm (or another EWMH window manager). It draws with\n" ++
+    "EGL and GLES2 and only while a setting needs it; otherwise it just waits.\n\n" ++
+    "EFFECTS (keys of compositor.toml; all off by default):\n" ++
+    "    [effects] animations animation-ms blur cube snow water motion-blur\n" ++
+    "              zoom lens filter trailfocus opacify\n" ++
+    "    [windows] inactive-opacity (below 1)     [[rules]] opacity\n" ++
+    "    Keys sent by dkde-wm: Super+= - 0 zoom, Super+Ctrl+F filter,\n" ++
+    "    Super+M lens, Super+P pointer finder. Opacity: _NET_WM_WINDOW_OPACITY.\n\n" ++
+    "FILES:\n" ++
+    "    ~/.config/dkde/compositor.toml  watched; a saved change applies at once\n\n" ++
+    "ENVIRONMENT:\n" ++
+    "    DISPLAY                      the X display\n" ++
+    "    DKDE_COMPOSITOR_CONFIG=FILE  settings file instead of compositor.toml\n" ++
+    "    DKDE_DEBUG=1                 debug log\n\n" ++
+    "EXIT STATUS:\n" ++
+    "    0 normal end or another compositing manager took over\n" ++
+    "    1 no X server, a needed extension is missing, or one is running already\n" ++
+    "    2 unknown argument\n\n" ++
+    "DOCUMENTATION:\n" ++
+    "    man dkde-xcomp     man compositor.toml\n";
+
 /// --version and --help answer on stdout, like every dkde program.
 fn say(text: []const u8) void {
     _ = std.c.write(1, text.ptr, text.len);
@@ -954,7 +982,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             return;
         }
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            say("Usage: dkde-xcomp [--help] [--version]\n\nDKDE's X11 compositing manager: run it next to dkde-wm for window opacity, fades,\nblur, the workspace cube, zoom, colour filters and the lens. Settings:\n~/.config/dkde/compositor.toml (shared with dkde-compositor and dkde-wm).\n");
+            say(xcomp_help);
             return;
         }
         std.debug.print("dkde-xcomp: unknown option {s}\n", .{arg});

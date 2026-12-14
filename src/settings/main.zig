@@ -33,7 +33,35 @@ const App = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-settings", .summary = "Desktop settings", .usage = "[--page PAGE]", .value_options = &.{"--page"} });
+    cli.handle(init.args, .{
+        .name = "dkde-settings",
+        .summary = "Desktop settings",
+        .usage = "[--page PAGE]",
+        .options =
+        \\  --page PAGE   open this page first (a separate argument:
+        \\                 --page network). An unknown PAGE is ignored.
+        \\
+        \\PAGE is one of:
+        \\  appearance taskbar windows effects startmenu   (Personalization)
+        \\  display audio power about developer            (System)
+        \\  network bluetooth printers mouse keyboard shortcuts  (Devices)
+        \\  defaults terminal sources                      (Apps)
+        \\  datetime region                                (Time & language)
+        \\  online loginscreen users                       (Accounts)
+        \\or a category: personalization system devices apps time accounts.
+        \\
+        \\Changes to dkde.toml, panel.toml and term.toml wait for the Apply bar;
+        \\other pages act at once. Pages that change the system (users, time,
+        \\sources, login screen, printer sharing) need the padlock in the title
+        \\bar (your password, kept in memory only, for sudo).
+        \\
+        \\Examples:
+        \\  dkde-settings --page display     dkde-settings --page users
+        \\
+        \\Exit: 0 ok, 2 unknown option. Manual: man dkde-settings
+        ,
+        .value_options = &.{"--page"},
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

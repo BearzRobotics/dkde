@@ -596,7 +596,27 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-stream",
         .summary = "Show a Wayland output inside a terminal that draws kitty graphics (part of dkde-run --inline)",
         .usage = "[--fps N] [--stats] | --measure",
-        .options = "  --fps N     at most this many pictures a second (default 30)\n  --stats     log how long a frame takes to copy and send\n  --measure   print the terminal's picture area, WIDTHxHEIGHT, and exit\n",
+        .options =
+        \\Started by dkde-run --inline. Needs WAYLAND_DISPLAY of a headless
+        \\dkde-compositor and a terminal that draws kitty graphics from shared
+        \\memory (kitty; dkconsole 0.7.0-rc5 or later).
+        \\
+        \\  --fps N     at most N pictures a second, 1 to 120 (default 30;
+        \\              write it as two words, --fps=N is ignored)
+        \\  --stats     print, every 60 frames, how long a frame takes
+        \\  --measure   print the terminal's picture area, WIDTHxHEIGHT in
+        \\              pixels, and exit; no compositor needed
+        \\
+        \\Keys: Ctrl+Q leaves (never reaches the program); Shift+F8 opens
+        \\the sound panel (Up/Down choose, Left/Right volume, M mute, Return
+        \\default, Tab outputs/inputs, L input level, Esc closes).
+        \\
+        \\Environment: DKDE_TTY (terminal to draw on, default /dev/tty),
+        \\DKDE_STREAM_FPS, DKDE_STREAM_STATS (any value), DKDE_STREAM_KEYLOG
+        \\(file; appends what the terminal sent, in hex).
+        \\Exit: 0 when it leaves; 1 on an error; 2 on an unknown option.
+        \\Manual: man dkde-stream
+        ,
         .accepted = &.{ "--stats", "--measure" },
         .value_options = &.{"--fps"},
     });

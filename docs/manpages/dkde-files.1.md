@@ -1,34 +1,76 @@
 # NAME
-dkde-files - file manager
+dkde-files - file manager (browse, copy, move, trash, rename, archives, drives, network locations)
 
 # SYNOPSIS
 dkde-files [-h | --help] [-V | --version]
 
-dkde-files [DIRECTORY]
+dkde-files [DIRECTORY | FILE | URI]
 
 # DESCRIPTION
 dkde-files is the DKDE file manager. It browses local directories, copies, moves, renames and deletes files, uses the trash, shows properties and mounts removable media. **F4** shows a terminal panel below the folder view (the same terminal as dkde-term), started in the current folder; the View menu can send it a **cd** to the folder being shown. The program starts in DIRECTORY, or in the home directory without an operand. Typing in the search box filters the folder by name, ignoring case in any script: plain text matches any part of a name, while text with **\*** (any characters) or **?** (any one character) is a pattern for the whole name, such as **\*.pdf** or **photo?.jpg**. With **Subfolders** pressed (**Ctrl+Shift+F**), the search covers the folders below too. Matches appear as they are found, with a **Location** column (a tooltip in the icon views); **Show in Its Folder** in a result's menu goes to it. **Stop** ends the search and keeps what was found, and **Escape** in the search box clears it. Links to folders are listed but not entered; hidden folders are searched only when hidden files are shown; **/proc**, **/sys**, **/dev** and **/run** are skipped unless the search starts inside one. At most 10 000 matches are listed, and the status line says so, as it does when folders could not be read. The results are not a folder: paste and **New Folder** are off, and files cannot be dropped on empty space there. Files deleted or renamed afterwards leave or change in the list (after a move, or a change by another program, only where the folder can be watched: up to 128 folders with matches), and new files appear only when you search again. Subfolder search is off in the Trash. The path bar shows the folder as crumbs (click one to go there, click the empty part or press **Ctrl+L** to type a path; **⋮** holds the folder's actions). The button beside the search box switches between list and icons, and its menu sets the view and the sort order. While files are being copied or moved, a round progress button appears in the header; it opens the list of operations, with the time left and a cancel button for each. With gvfs installed, **File > Connect to Server** (or **Ctrl+L**) opens **sftp://**, **ftp://** and **smb://** locations (typing **ftp:**, **smb:**, **samba:** or **ssh:** is enough), asking for a password when the server wants one; connected servers appear under Network in the sidebar. Without gvfs only local folders are available. Anything that needs administrator rights is run through the configured elevation helper after a confirmation.
+
+Search terms: file manager, explorer, Nautilus, Thunar, Dolphin, browse folders, copy, move, rename, delete, recycle bin, trash, unzip, extract, compress, zip, mount USB drive, network share, sftp, smb, ftp.
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
 -- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
-
-# OPERANDS
-# DIRECTORY
-: The directory to open first.
+Keys such as Ctrl+L are the defaults and are not configurable.
 
 # OPTIONS
--h, --help
-: Print help to standard output and exit.
+**-h**, **--help**
+: Print help to standard output and exit with status 0.
 
--V, --version
-: Print the version to standard output and exit.
+**-V**, **--version**
+: Print the version to standard output and exit with status 0.
+
+There are no other public options. **--archive-extract** and **--archive-pack** are internal helper modes (see ARCHIVES) and are not for typing. The string **--no-user-interaction** that appears in the source is an argument dkde-files passes to **udisksctl unmount**, not an option of dkde-files. Toolkit options of GLib and GTK (**--gtk-\***, **--gdk-\***, **--gapplication-\***, **--g-fatal-\***) are not rejected. Any other option that starts with **-** ends the run with status 2.
+
+# OPERANDS
+DIRECTORY
+: A folder to show first, as a path or a URI (a relative path is relative to the current directory); the home folder when omitted. Only the first operand is used and it must be the first argument. If it names an archive file (see ARCHIVES), the folder containing it is shown and the archive is opened. What happens for a path that does not exist is not verified. Only one location is opened per start; use tabs for more. To open a name that starts with **-**, give an absolute or **./** path.
+
+# KEYBOARD
+| Keys | Action |
+|---|---|
+| Ctrl+T, Ctrl+W | new tab, close tab |
+| Ctrl+Q | quit |
+| Ctrl+L | edit the location (path or server address) |
+| Alt+Left, Alt+Right | back, forward |
+| Alt+Up, Backspace | up one folder |
+| F2 | rename |
+| Ctrl+X, Ctrl+C, Ctrl+V | cut, copy, paste |
+| Delete | move to the Trash |
+| Shift+Delete | delete permanently (asks first) |
+| Ctrl+H | show or hide hidden files |
+| Ctrl+Shift+N | new folder |
+| Ctrl+Shift+F | search subfolders too |
+| Ctrl+D | add a bookmark |
+| Alt+Enter | properties |
+| F4 | terminal panel below the folder |
+| Menu, Shift+F10 | context menu |
+
+While a text field is being edited only the Ctrl shortcuts work.
+
+# DESTRUCTIVE OPERATIONS
+**WARNING.** Operations that remove or overwrite data:
+
+* **Delete** and the **Trash** button move files to the Trash (freedesktop trash, also on other drives) and can be undone with Restore, but a Trash on a drive that is full or read-only may refuse.
+* **Delete Permanently** (Shift+Delete, or in the Trash) and **Empty Trash** remove files for good. Each asks "Delete permanently?" or "Empty the Trash?" first and says it cannot be undone. Recovery needs a backup.
+* **Paste and drag and drop** that meet a file of the same name ask "already exists here": Skip, Keep Both, Replace, Replace All, Skip All or Cancel. **Replace** and **Replace All** overwrite the old file. A **cut** (move) removes the original after copying.
+* **Run as Administrator**, **Open Folder as Administrator**, mounting and unmounting drives without udisks use the elevation helper (sudo, with a password dialog of dkde's own). Everything done in a window opened this way runs as root: take care.
+* **Extract Here** and **Extract To** create files; they stop at 16 GB or a million entries and do not overwrite outside the destination (see ARCHIVES).
+* Custom commands (**[context-commands]** in files.toml(5)) run any shell command you configured on the selection.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+Status	Meaning
+0	Normal exit.
+1	In the helper modes only: the archive could not be unpacked or packed (a sentence is printed on standard output).
+2	An option was not recognised (message on standard error).
+other	Status of GApplication when it could not start (for example no display).
+
+A failure to create the window is logged ("cannot create the window: ...") and the process then ends without a window; the exit status is then not a failure code (the program ends normally; not verified).
 
 # ARCHIVES
 Archives (zip, tar and its gz, xz, bz2 and zst forms, 7z, rar, iso, cpio, deb, rpm) are read and written with libarchive; no other program is needed. Open an archive (double-click, **Open**, or type its path in the path bar) and it shows as a folder: the first crumb is the archive's name, **Up** at its top returns to the folder it is in. **Open in New Tab** and **Open in New Window** work on an archive too, and so does starting the program with an archive as the operand. **Extract Here** unpacks into a new folder next to the archive, named after it; **Extract To…** asks for the folder. **Compress to .zip, .tar.gz, .7z** (and .tar.xz, .tar.zst, which can be added to the menus) pack the selection into the folder being shown; folders and symbolic links are kept.
@@ -38,9 +80,34 @@ An archive is opened by unpacking a copy into ~/.cache/dkde/archives/ (once; ope
 # PHONES AND CAMERAS
 When gvfs has the MTP, gphoto2 or afc backend (Debian and Ubuntu: **gvfs-backends**, with **libmtp-common** or **mtp-tools** for the udev rules), the sidebar has a Phones and cameras section. It lists a plugged-in device even before it is mounted; click it to mount it and show its folders. An Android phone must be unlocked and set to File transfer (MTP) in its USB notification, or the mount fails with a message saying so. Right-click a mounted device in the sidebar to disconnect it. The section follows plugging and unplugging while the window is open. The files are read and written by gvfs, and programs that open a file by path need **gvfs-fuse** (the device is then under /run/user/UID/gvfs). Nothing is shown when the backend is not installed.
 
+# ENVIRONMENT
+XDG_CONFIG_HOME, XDG_DATA_DIRS, XDG_STATE_HOME, XDG_CACHE_HOME, HOME
+: Locations of the files below. The archive cache is under the cache folder.
+
+DKDE_DATA_DIR
+: Read the system defaults from this folder instead of the data directories.
+
+DKDE_LOG, DKDE_LOG_FILE
+: Log level (debug, info, warn, error; default warn) and an extra log file ("auto" is $XDG_STATE_HOME/dkde/PROGRAM.log). G_MESSAGES_DEBUG=all shows GLib's own debug messages.
+
+DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, XDG_RUNTIME_DIR
+: Passed on to programs started as administrator so they find the desktop.
+
+DKDE_DEBUG_OPEN_TAB, DKDE_DEBUG_OPEN_MENU
+: Developer switches that open a tab or the context menu one second after start. Not for normal use.
+
 # FILES
 ~/.config/dkde/files.toml
-: File manager settings.
+: Settings (see **files.toml**(5)); written when the view, the sort order, the hidden-files switch or the bookmarks change.
+
+$XDG_DATA_DIRS/dkde/files.toml
+: System defaults.
+
+~/.cache/dkde/archives/
+: Unpacked copies of opened archives; copies older than three days are removed at each start.
+
+~/.local/share/Trash, TOPDIR/.Trash-UID
+: The Trash folders used (freedesktop.org trash specification).
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -48,5 +115,48 @@ $XDG_DATA_DIRS/dkde/style.css
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
 
+~/.config/dkde/term.toml
+: Profile of the terminal panel (F4); see **term.toml**(5).
+
+# DIAGNOSTICS
+"cannot create the window: ERROR"
+: The main window could not be built; see the log (DKDE_LOG=debug).
+
+"Cannot move to Trash"
+: The Trash refused (read-only or full drive, no Trash on that mount). Use Delete Permanently only if you are sure.
+
+"Some items could not be deleted", "The Trash could not be emptied completely"
+: Permissions or a busy file; the first failure is shown with "and N more".
+
+"Nothing to restore"
+: Only what lies directly in the Trash can be restored; open the Trash and choose the item there.
+
+"Could not open as administrator"
+: The elevation helper failed or was cancelled; the message carries sudo's reason.
+
+"files.toml: [files] view: expected ..., using default" (log)
+: A key of the wrong type; see **files.toml**(5).
+
+# SECURITY
+* Operands and file names are never interpreted as shell text. Custom commands quote %f, %F and %d for the shell, but the command template itself is run through a shell: only put commands you trust there.
+* Archives are unpacked defensively (no .. or absolute names, links that lead out removed, setuid/setgid/sticky bits dropped).
+* The administrator password goes only to sudo's standard input; it is not stored.
+
+# LIMITATIONS
+* Not unique: each start makes a new window (no D-Bus service); tabs and Open in New Window are inside one process.
+* Network locations need gvfs; phones and cameras need the gvfs MTP, gphoto2 or afc backends.
+* Changes in an opened archive are not written back.
+* Not verified: behaviour when the DIRECTORY operand is a plain file that is not an archive.
+
+# TROUBLESHOOTING
+The Trash is missing on a USB drive
+: A Trash is created on the drive when needed as TOPDIR/.Trash-UID; a drive mounted without write permission cannot have one.
+
+Phone does not show files
+: Unlock it and choose File transfer (MTP); install gvfs-backends.
+
 # SEE ALSO
-dkde-settings(1), dkde-edit(1), dkde-help(1)
+**files.toml**(5), **term.toml**(5), dkde-settings(1), dkde-edit(1), dkde-help(1)
+
+# VERSION
+Describes dkde-files from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

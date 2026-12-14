@@ -860,7 +860,39 @@ const Picker = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-snip", .summary = "Screenshot tool", .usage = "[--full | --region | --window | --gui] [--area X,Y,W,H] [--scroll-region X,Y,W,H] [--delay SECONDS]", .accepted = &.{ "--full", "--region", "--window", "--gui", "gui" }, .value_options = &.{ "--area", "--delay", "--scroll-region" } });
+    cli.handle(init.args, .{
+        .name = "dkde-snip",
+        .summary = "Screenshot tool: capture, draw on it, copy or save",
+        .usage = "[MODE] [--area X,Y,W,H] [--delay SECONDS]",
+        .options =
+        \\With no option the editor opens on a frozen picture of the screen:
+        \\drag an area, draw on it, then Enter copies, Ctrl+S saves a PNG in
+        \\the Pictures folder's Screenshots (and copies), Esc cancels.
+        \\
+        \\Mode (the last one given wins):
+        \\  --gui, gui      the editor (the default; bound to Print)
+        \\  --full          whole screen now; save + copy (Shift+Print)
+        \\  --region        drag a rectangle on the frozen screen; save + copy
+        \\  --window        the small window with Full, Region and Scrolling
+        \\                  buttons (not a window capture)
+        \\  --scroll-region X,Y,W,H
+        \\                  scrolling capture of that region, no picker:
+        \\                  the wheel is turned for you; one tall picture
+        \\Modifiers (a value goes in the next argument, not --opt=value):
+        \\  --area X,Y,W,H  editor starts with this area (pixels) chosen
+        \\  --delay SECONDS wait before capturing, 0-30 (default 0)
+        \\
+        \\Bad coordinates or numbers are ignored without a message.
+        \\Needs wlr-screencopy (Wayland) or X11. Exit 0; 2 unknown option.
+        \\
+        \\Examples:
+        \\  dkde-snip --delay 5 --full
+        \\  dkde-snip --area 0,0,800,600
+        \\See: man dkde-snip
+        ,
+        .accepted = &.{ "--full", "--region", "--window", "--gui", "gui" },
+        .value_options = &.{ "--area", "--delay", "--scroll-region" },
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

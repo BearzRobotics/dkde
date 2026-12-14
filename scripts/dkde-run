@@ -5,27 +5,54 @@ set -u
 
 usage() {
     cat <<'USAGE'
+dkde-run - run one graphical program on this console, without a desktop
+
 Usage: dkde-run [--] PROGRAM [ARGUMENT...]
        dkde-run -p PROFILE [ARGUMENT...]
        dkde-run --inline (PROGRAM | -p PROFILE) [ARGUMENT...]
        dkde-run --list-profiles
+       dkde-run -h | --help | -V | --version
 
-Runs one graphical program full screen on this console, without a desktop, and
-returns when it exits, with its exit status. Wayland and X11 programs both work.
-Alt+Tab changes window and Alt+F4 closes one; Ctrl+Alt+F1..F12 change console.
+Runs PROGRAM full screen on this console in its own dkde-compositor, with no
+panel or desktop, and returns when it exits, with its exit status. Wayland and
+X11 programs both work. Alt+Tab changes window, Alt+F4 closes one and
+Ctrl+Alt+F1..F12 change console. Needs a seat (logind, elogind or seatd) and
+a console that no other program is drawing on; see --inline for the other
+case. A program that starts another process and exits at once ends the run.
 
-A profile is a file PROFILE.toml that says how to start a program: its command,
-arguments, environment and folder. See dkde-run(1). Arguments after the
-profile's name are added after the profile's own.
-
-  -p, --profile PROFILE  start the program PROFILE describes
-      --inline           draw the program inside this terminal, as a picture,
-                         instead of taking over the display (needs a terminal
-                         that shows kitty graphics from shared memory, such
-                         as dkconsole, and dkde-stream)
-      --list-profiles    list the profiles there are
+Options (they must come before PROGRAM; everything after it is PROGRAM's):
+  -p, --profile PROFILE  start the program that PROFILE.toml describes (also
+                         --profile=PROFILE). Words after the profile name are
+                         added after the profile's own arguments.
+      --inline           first argument only: draw the program as a picture
+                         inside this terminal (kitty graphics from shared
+                         memory: kitty, or dkconsole 0.7.0-rc5 or later; needs
+                         dkde-stream). No seat needed. Ctrl+Q leaves,
+                         Shift+F8 opens a sound panel. Log:
+                         ~/.local/state/dkde-run-inline.log
+      --list-profiles    list the profiles there are, with descriptions
+  --                     end of options (PROGRAM may start with a dash)
   -h, --help             show this help and exit
   -V, --version          show the version and exit
+
+A profile is PROFILE.toml (letters, digits, dot, dash, underscore) with
+command = "obs", args = ["--minimize-to-tray"], cwd = "~/Videos",
+description = "..." and an [env] table of NAME = "value". The first match
+wins in: ~/.config/dkde/run, /etc/dkde/run, $DKDE_DATA_DIR/run,
+/usr/local/share/dkde/run, /usr/share/dkde/run. Strings are "double quoted"
+(escapes \" and \\ only) or 'single quoted'.
+
+Exit status: PROGRAM's; 2 for bad usage or a bad profile; 127 when PROGRAM,
+dkde-compositor or (with --inline) dkde-stream is not found; 1 when no seat
+is available, the terminal cannot report its size, or the profile's folder
+cannot be entered; 130 and 143 when interrupted or terminated.
+
+Examples:
+  dkde-run firefox                 a browser on the bare console
+  dkde-run -p obs --verbose        profile obs, plus an argument
+  dkde-run --inline dkde-calc      inside this terminal window
+  dkde-run -- -odd-name            a program whose name starts with a dash
+Manual: man dkde-run
 USAGE
 }
 

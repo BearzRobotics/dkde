@@ -208,6 +208,9 @@ fn ensureSchemas() void {
 const Passwd = extern struct { name: ?[*:0]const u8, passwd: ?[*:0]const u8, uid: c_uint, gid: c_uint, gecos: ?[*:0]const u8, dir: ?[*:0]const u8, shell: ?[*:0]const u8 };
 extern fn getpwnam(name: [*:0]const u8) ?*const Passwd;
 
+/// The most bytes `--help` prints.
+pub const help_limit = 16 * 1024;
+
 /// Call first in `main`, before any toolkit or configuration is touched.
 /// Returns only when the program should go on to run.
 pub fn handle(args: std.process.Args, info: Info) void {
@@ -222,9 +225,15 @@ pub fn handle(args: std.process.Args, info: Info) void {
             return;
         },
         .help => {
-            var buf: [2048]u8 = undefined;
+            // Room for a full reference (options, examples, exit status): at 2 KiB a longer text was cut off
+            // in silence. tests/doc-coverage.py fails a program whose help does not fit.
+            var buf: [help_limit]u8 = undefined;
             var w: std.Io.Writer = .fixed(&buf);
-            helpText(&w, info) catch {};
+            helpText(&w, info) catch {
+                writeAll(1, w.buffered());
+                writeAll(2, "\n[help text cut off: it is longer than the program's help buffer]\n");
+                std.process.exit(0);
+            };
             writeAll(1, w.buffered());
             std.process.exit(0);
         },

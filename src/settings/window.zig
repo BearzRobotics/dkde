@@ -2161,6 +2161,7 @@ pub const SettingsWindow = struct {
         const default_entry = self.textEntry(&self.term, "terminal", "default-profile", "dksh");
         addRow(page, common.tr("Default profile"), default_entry.as(gtk.Widget));
         addRow(page, common.tr("Scrollback (lines)"), self.spin(&self.term, "terminal", "scrollback-lines", 0, 1000000, 10000).as(gtk.Widget));
+        addRowDesc(page, common.tr("Alt menu shortcuts"), common.tr("Alt+F, Alt+E, Alt+V, Alt+P and Alt+T open the terminal's menus. Off by default so these keys reach the program (vim, readline, emacs). Applies to new windows"), self.toggle(&self.term, "terminal", "menu-mnemonics", false).as(gtk.Widget));
 
         const heading = gtk.Label.new(common.tr("Profiles"));
         heading.setXalign(0);

@@ -3,106 +3,139 @@
 % 2026
 
 # NAME
-dkde-compositor - DKDE's own Wayland compositor
+dkde-compositor - DKDE's own Wayland compositor: window manager, display server and session host for the DKDE desktop
 
 # SYNOPSIS
-**dkde-compositor** [**--kiosk** *COMMAND* | **--app** *COMMAND*] [**-h** | **--help**] [**-V** | **--version**]
+**dkde-compositor** [**-h** | **--help**] [**-V** | **--version**]
+
+**dkde-compositor**
+
+**dkde-compositor** **--kiosk** *COMMAND*
+
+**dkde-compositor** **--app** *COMMAND*
 
 # DESCRIPTION
-A Wayland compositor on wlroots, for the DKDE desktop. It is a package of its own (**src/compositor**), built with the rest of DKDE or alone. It runs from a TTY on DRM/KMS through seatd, nested in another Wayland session, or headless (**WLR_BACKENDS=headless**). It is the compositor **dkde-session** and the login screen run by default; labwc is the backup, used when this is not installed, fails as it starts, or is chosen. Ctrl+Alt+F1 to F12 switch consoles.
+A Wayland compositor on wlroots, for the DKDE desktop. It draws the screen, arranges and decorates windows (client-side title bars: it never draws window frames), handles keyboard, mouse, touchpad and tablet input, and is the program every other graphical program of the session connects to. Search terms: window manager, display server, Wayland compositor, tiling, floating windows, snap to edge, virtual desktops, workspaces, screen lock host, Alt+Tab switcher, desktop effects, compiz.
 
-It serves xdg-shell, layer-shell (the panel, wallpaper, launchers), foreign-toplevel management (the taskbar), ext-workspace, screencopy, output management (**wlr-randr**, Settings > Display), session lock (swaylock, gtklock), idle notification, virtual keyboard and pointer, and Xwayland (X11 programs, started on demand).
+It is a package of its own (**src/compositor**), built with the rest of DKDE or alone. It runs from a text console on DRM/KMS through seatd (or logind), nested inside another Wayland (or X11) session, or headless (**WLR_BACKENDS=headless**). It is the compositor that **dkde-session**(1) and the login screen run by default; **labwc** is the backup, used when this is not installed, fails as it starts, or is chosen. Ctrl+Alt+F1 to F12 switch consoles.
 
-Windows float by default; **Super+T** switches to tiling (one master window on the left, the others stacked on the right) and back. **Alt+left-drag** moves a window, **Alt+right-drag** resizes it from the nearest corner. **Super+1** to **Super+9** switch workspace, **Super+Shift+1** to **9** carry the focused window. The Super key alone opens the Start menu, **Super+E** opens the file manager, **Super+I** opens Settings, and the snap and window shortcuts of **dkde-snap** work. The programs of the session (the panel, **dkde-idle**, **dkde-polkit**) are started by the compositor.
+It serves xdg-shell (windows), layer-shell (the panel, wallpaper, launchers), foreign-toplevel management (the taskbar), ext-workspace, screencopy and ext-image-copy-capture (screenshots and recording), output management (**wlr-randr**, Settings > Display), session lock (swaylock, gtklock), idle notification, virtual keyboard and pointer, shortcut inhibiting, pointer constraints, tablets, input methods, security context (sandboxes), fractional scale, cursor shape, primary selection, and Xwayland (X11 programs, started when the first one connects).
 
-Beyond the basics it manages windows with per-program rules, smart placement and edge magnetism, **put** (corner, edge or centre), sticky, above and below, show-desktop, per-window opacity, tab groups, a shelf for small thumbnails, and mouse gestures. Optional desktop effects, all off until switched on (Settings > Effects or **[effects]**), include window animations, Scale and Expo overviews, an Alt+Tab switcher with previews (strip or ring), and, with wlroots' GLES2 renderer, colour filters, a screen magnifier and lens, wobbly windows, blur, a desktop cube, motion blur, snow, water, fire and drawing on the screen. See **EFFECTS** below.
+```text
+   keyboard, mouse,          +--------------------+        screens
+   touchpad, tablet  ------> |  dkde-compositor   | ----> (DRM/KMS, nested
+   (libinput, seatd)         |  wlroots, scene    |        window, headless)
+                             +----+----------+----+
+        Wayland clients           |          |          Xwayland (on demand)
+   dkde-panel, apps, lock  <------+          +------>   X11 programs
+   screen, screenshot tools
+```
 
-dkde-compositor watches **~/.config/dkde/compositor.toml** and applies a change at once (SIGHUP reloads it too). SIGTERM ends the session. It sets **DKDE_SESSION_COMPOSITOR=dkde-compositor** and **DKDE_SESSION_PID** for the programs it starts, so **dkde-settings** edits this file (shortcuts, desktops, keyboard, touchpad) and Log Off can end the session.
+Windows float by default; **Super+T** switches to tiling (one master window on the left, the others stacked on the right) and back. **Alt+left-drag** moves a window, **Alt+right-drag** resizes it from the nearest corner. **Super+1** to **Super+9** switch workspace (virtual desktop), **Super+Shift+1** to **9** carry the focused window. The Super key alone opens the Start menu, **Super+E** opens the file manager, **Super+I** opens Settings, and the snap and window shortcuts of **dkde-snap**(1) work. Dragging a window to a screen edge snaps it. Settings and shortcuts are in **compositor.toml**(5), which lists every built-in shortcut.
+
+Beyond the basics it manages windows with per-program rules, smart placement and edge magnetism, **put** (corner, edge or centre), sticky, above and below, show-desktop, per-window opacity, tab groups, a shelf for small thumbnails, and mouse gestures. Optional desktop effects, all off until switched on (Settings > Effects or **[effects]**), include window animations, Scale and Expo overviews, an Alt+Tab switcher with previews (strip or ring), and, with wlroots' GLES2 renderer, colour filters, a screen magnifier and lens, wobbly windows, blur, a desktop cube, motion blur, snow, water, fire and drawing on the screen. See **EFFECTS** below and **compositor.toml**(5).
+
+# STARTUP AND THE SESSION PROGRAMS
+After it is listening (it prints **dkde-compositor running on WAYLAND_DISPLAY=...** to its log) the compositor sets **WAYLAND_DISPLAY**, **DISPLAY** (the Xwayland display, when offered), **DKDE_SESSION_COMPOSITOR=dkde-compositor** and **DKDE_SESSION_PID** for the programs it starts, so **dkde-settings**(1) edits this file (shortcuts, desktops, keyboard, touchpad) and Log Off can end the session by sending SIGTERM to that process.
+
+It then runs one shell script, either the built-in one or yours (see FILES), which starts the session programs:
+
+```text
+  dkde-compositor
+   +-- sh dkde-compositor-autostart.sh   (or ~/.config/dkde/autostart)
+        +-- loop: dkde-panel; sleep 1    restarts the panel while the session
+        |                                lives
+        +-- sh ~/.config/dkde/display.sh (if the file exists) display layout
+        +-- loop: dkde-idle              stops trying after 5 quick failures
+        |                                and sends a "Screen lock" warning
+        +-- dkde-polkit                  only if pkexec is installed
+        +-- pipewire, wireplumber,       only if pipewire is installed and no
+            pipewire-pulse               socket exists yet (sound)
+```
+**dkde-session**(1) starts the compositor; the panel starts input methods and the freedesktop autostart apps itself (see **dkde-panel**(1)).
+
+Output settings (resolution, scale, rotation, position) chosen with **wlr-randr** or Settings > Display are remembered by screen (connector, make, model, serial) for as long as the compositor runs, so a screen that comes back after a switch to another console is restored. They are not stored on disk by the compositor; **~/.config/dkde/display.sh**, when it exists (the display settings of dkde-settings use it), is run at sign-in by the built-in autostart script.
 
 # SANDBOXED PROGRAMS AND THE LOCK SCREEN
+A program connected through the security-context protocol (as a sandbox such as Flatpak does for its programs) is not offered screen capture (screencopy, ext-image-copy-capture), virtual keyboard or pointer, output management, window or workspace management, layer shell, session lock, data-control and gamma-control, input method, or the security-context protocol itself. Every other program is trusted with all of them: a program that runs unsandboxed under your account can record the screen and type into other windows.
 
-A program connected through the security-context protocol (as a sandbox such as Flatpak does for its programs) is not offered screen capture, virtual keyboard or pointer, output management, window or workspace management, layer shell, session lock, or the security-context protocol itself. Every other program is trusted with all of them: a program that runs unsandboxed under your account can record the screen and type into other windows.
-
-While the screen is locked, only real keyboards and pointers reach it. What **wtype**, an on-screen keyboard or another virtual device sends is dropped, so an on-screen keyboard cannot be used to unlock.
+While the screen is locked, only real keyboards and pointers reach it. What **wtype**, an on-screen keyboard or another virtual device sends is dropped, so an on-screen keyboard cannot be used to unlock. No shortcut action runs while locked, and a lock client that dies leaves the screen locked.
 
 # OPTIONS
 **--app** *COMMAND*
-: Used by **dkde-run**(1): start only *COMMAND*, with its windows filling the screen (maximized) and X11 programs supported.
+: Used by **dkde-run**(1): start only *COMMAND* (a shell command line), with its windows filling the screen (maximized; fullscreen only when the program itself asks) and X11 programs supported. The only shortcuts are Alt+Tab, Alt+Shift+Tab, Alt+F4, Shift+F8 (Settings on the Audio page) and the **[keys]** of **compositor.toml**. The compositor's own log is not redirected to the file the developer settings name, because what the program prints belongs to the terminal it was started from.
 
 **--kiosk** *COMMAND*
-: For a login screen: start only *COMMAND*, with no shortcuts (the settings add none either), no X11 programs and no moving windows with Alt. Console switching still works. *COMMAND* ends the compositor with **kill "$DKDE_SESSION_PID"**.
+: For a login screen: start only *COMMAND*, with no shortcuts (the settings add none either), no X11 programs and no moving windows with Alt. Console switching still works. *COMMAND* ends the compositor with **kill "$DKDE_SESSION_PID"**. **--kiosk** and **--app** with the same command differ only in that **--app** keeps X11 and a few shortcuts; the last one given wins.
 
 **-h**, **--help**
-: Print help to standard output and exit.
+: Print the help to standard output and exit with status 0.
 
 **-V**, **--version**
-: Print the version to standard output and exit.
+: Print **dkde-compositor VERSION** to standard output and exit with status 0.
+
+Options are read left to right; **--help** or **--version** end processing at once. **--kiosk** or **--app** need the following word as the command; given as the last word they are reported as an unknown option. Arguments that do not start with a dash are ignored. **--** is not special.
 
 # ENVIRONMENT
+**WAYLAND_DISPLAY**, **DISPLAY**, **DKDE_SESSION_COMPOSITOR**, **DKDE_SESSION_PID**
+: Set by the compositor for the programs it starts (not read).
+
 **DKDE_COMPOSITOR_CONFIG**
-: The settings file, instead of **~/.config/dkde/compositor.toml**.
+: The settings file, instead of **$XDG_CONFIG_HOME/dkde/compositor.toml** or **~/.config/dkde/compositor.toml**. Highest precedence; see **compositor.toml**(5).
 
 **DKDE_DEBUG**
-: Log at debug level.
+: Any value: log at debug level (the same as Settings > For developers).
 
 **DKDE_NO_AUTOSTART**
-: Start no session programs.
+: Any value: start no session programs (used by tests).
 
 **DKDE_NO_XWAYLAND**
-: Do not offer Xwayland.
+: Any value: do not offer Xwayland.
 
-The effects marked GLES need **WLR_RENDERER=gles2** (the default on real hardware); with **pixman** they switch themselves off and the log says so. The usual **WLR_BACKENDS**, **WLR_RENDERER** and **XKB_DEFAULT_*** variables apply. Variables in **~/.config/labwc/environment** are read too.
+**DKDE_OUTPUT_SIZE**
+: **WIDTHxHEIGHT**. The size of an output that has no modes of its own (the headless backend), as **dkde-run --inline** measures the terminal.
+
+**DKDE_TTY**
+: When set, key repeat of virtual keyboards is switched off (used by **dkde-run --inline**).
+
+**WLR_BACKENDS**, **WLR_RENDERER**, **WLR_*** , **XKB_DEFAULT_***, **XDG_RUNTIME_DIR**, **XDG_CONFIG_HOME**, **XDG_STATE_HOME**, **HOME**
+: Read as described in the wlroots, xkbcommon and XDG documentation. The effects marked GLES need **WLR_RENDERER=gles2** (the default on real hardware); with **pixman** they switch themselves off and the log says so. Variables in **~/.config/labwc/environment** (or under **XDG_CONFIG_HOME**) are read too, and fill in variables that are not already set. A wayland socket cannot be created without **XDG_RUNTIME_DIR**.
 
 # FILES
 **~/.config/dkde/compositor.toml**
-: Settings; every key is optional and a wrong value is reported and replaced by its default. **kill -HUP** reads it again.
+: Settings; every key is optional and a wrong value is reported and replaced by its default. Watched for changes; **kill -HUP** reads it again. Fully documented in **compositor.toml**(5). A short taste:
 
     [windows]
     layout = "floating"       # or "tiling"
-    gap = 6
-    master_ratio = 0.55
-
+    placement = "smart"
     [workspaces]
-    count = 4                 # 1 to 9
-
-    [input]
-    layout = "us"             # xkb layout, variant, options
-    repeat_rate = 25
-    natural_scrolling = false
-    tap_to_click = true
-    pointer_speed = 0.0       # -1 to 1
-
-    placement = "smart"       # in [windows]: cascade, center, smart or pointer
-    remember-geometry = true  # in [windows]: a floating window reopens as big and where it was
-    snap-windows = true       # in [windows]: dragged windows meet other windows' edges
-    inactive-opacity = 0.85   # in [windows]: dim windows without the focus (1 = off)
-
+    count = 4
     [keys]
     "W-Return" = "exec dkde-term"
-    "A-Tab" = "none"          # removes a built-in shortcut
-
-    [[rules]]                 # per-window rules, later ones override earlier ones
-    app_id = "mpv"            # globs (* ?), ignoring case; app_id and/or title
-    floating = true           # also workspace = 2, sticky, above, below, maximized, fullscreen,
-    position = "bottom-right" #   opacity = 0.9, position, x, y, width, height
-
-    [effects]                 # all off by default, see EFFECTS
-    animations = true
-    switcher = "ring"
-
-    [gestures]                # a stroke of one to six of L R U D, and an action
-    "DR" = "close"
-
-: Keys are modifiers (**S**, **C**, **A**, **W** for Super) joined with **-** and an xkb key name: **C-A-t**, **W-Left**, **Print**. A bare **Super_L** fires when tapped. Actions: **exec** COMMAND, **quit**, **close**, **next-window**, **prev-window**, **maximize**, **fullscreen**, **float**, **toggle-layout**, **workspace** N, **workspace-prev**, **workspace-next**, **move-to-workspace** N, **move-to-prev**, **move-to-next**, **snap** REGION, **put** POSITION (top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right), **sticky**, **above**, **below**, **show-desktop**, **opacity-up**, **opacity-down**, **group**, **next-tab**, **prev-tab**, **shelf**, **scale**, **expo**, **zoom-in**, **zoom-out**, **zoom-reset**, **next-filter**, **show-pointer**, **lens**, **fire**, **paint**, **paint-clear**, **none**.
+    [[rules]]
+    app_id = "mpv"
+    floating = true
 
 **~/.config/dkde/autostart**
-: A shell script that replaces the built-in session programs.
+: A shell script (run as **sh PATH**) that replaces the built-in session programs when it is readable. It is run once, with **DKDE_SESSION_PID** set; keep the panel and **dkde-idle** in it if you still want them. Not read under **--kiosk** (the kiosk command runs instead).
+
+**$XDG_RUNTIME_DIR/dkde-compositor-autostart.sh**
+: The built-in script, written at each start (falls back to **/tmp** when XDG_RUNTIME_DIR is unset). Do not edit; it is overwritten.
+
+**~/.config/dkde/developer.toml**
+: **[developer]** **log-level** (**error, warn, info, debug**) and **log-files**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (rotated at 4 MiB to **.1**). Written by Settings > For developers.
+
+**~/.local/state/dkde/window-geometry**
+: Remembered window sizes and places (see **[windows] remember-geometry**).
+
+**$XDG_RUNTIME_DIR/dkde-compositor-test.DISPLAY.sock**
+: Only in a build made with **-Dtest-ipc** (never a release): a socket for tests to ask what windows exist and to wait for animation to settle, readable only by the same user. A normal build creates no such socket, and the **DKDE_TEST_SOCKET** variable is not set.
 
 # EFFECTS
-Each is a key in **[effects]** (true or false unless noted) and a switch in Settings > Effects. GLES: needs the GLES2 renderer.
+Each is a key in **[effects]** (true or false unless noted) and a switch in Settings > Effects. GLES: needs the GLES2 renderer. Shortcut keys are in **compositor.toml**(5).
 
 **animations**, **animation-ms**
-: Windows fade and grow when opened or restored, shrink when minimized, and fade when closed (GLES). 50 to 2000 ms.
+: Windows fade and grow when opened or restored, shrink when minimized, and fade when closed (parts need GLES). 50 to 2000 ms.
 
 **scale**, **expo**
 : Super+W shows every window of the workspace at once (click one or press Return, Escape leaves); Super+Shift+E shows every workspace as a tile (click a tile, or drag a window onto another tile).
@@ -123,7 +156,72 @@ Each is a key in **[effects]** (true or false unless noted) and a switch in Sett
 : Snow over the desktop; ripples from the pointer; Super+Shift+F flames at the pointer; Super+Shift+P draws on the screen (Escape stops, Super+Shift+C wipes). Super+P draws a ring around the pointer to find it.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised. Other nonzero values mean the compositor could not start; the reason is on standard error.
+| Status | Meaning |
+|---|---|
+| 0 | Normal exit: the session ended (SIGTERM, SIGINT, the **quit** action, the backend going away), or **--help** or **--version** was printed. |
+| 2 | An option that starts with a dash is not recognised, or **--kiosk** or **--app** has no command after it. A short message is written to standard error. |
+| 1 | The compositor could not start (no backend such as no DRM device or seat, no renderer, no allocator, a protocol could not be created, no socket, or the backend failed to start). Zig prints the name of the failing step (for example **error: NoBackend**) with a stack trace to standard error, and the wlroots log says why. |
+
+# SIGNALS
+| Signal | Behavior |
+|---|---|
+| SIGHUP | Read **compositor.toml** again and apply it (the keyboard, shortcuts, rules, effects, desktops). |
+| SIGTERM, SIGINT | End the session cleanly: clients are disconnected, then the compositor exits with status 0. Settings' Log Off sends SIGTERM to **DKDE_SESSION_PID**. |
+
+# DIAGNOSTICS
+The log is wlroots-style text on standard error: **dkde-compositor VERSION starting (log level LEVEL)**, **output NAME added: WxH at MHz, scale S**, **dkde-compositor running on WAYLAND_DISPLAY=wayland-N**, settings messages as described in **compositor.toml**(5), and for developers **DKDE_DEBUG=1** adds debug lines. Messages worth knowing:
+
+**effects: not using the GLES renderer; zoom and colour filters are off**
+: The renderer is pixman. Start with **WLR_RENDERER=gles2** (needs working GL or GLES) if you want the GLES effects.
+
+**output NAME: the saved mode was refused; trying its preferred one**
+: The remembered mode did not work; the screen's preferred mode is used.
+
+**output NAME added: ..., COULD NOT BE TURNED ON**
+: The screen could not be enabled. Check cables, then **wlr-randr**.
+
+**error: NoBackend**, **NoSocket**, **BackendStart**
+: Printed on exit status 1. **NoBackend**: no DRM device, seat or parent display. Run from a console with seatd running, or nested inside another Wayland session. **NoSocket**: **XDG_RUNTIME_DIR** is missing or not writable. **BackendStart**: the backend (for DRM, usually seat access or a busy GPU) refused to start; see the lines above the error.
+
+# SECURITY CONSIDERATIONS
+The compositor trusts every client that is not marked as sandboxed (see above). Shortcuts and **autostart** run commands as the user; protect **~/.config/dkde/** accordingly. **exec** shortcuts whose command does not start with **dkde-** run with their output discarded so they cannot write into the compositor's log. The test socket exists only in test builds and is for the same user only.
+
+# RESOURCE USAGE
+Memory and CPU depend on the number and size of outputs and windows and on the effects enabled; the effects (blur, cube, motion blur, water, wobbly) cost GPU time. Not measured for this page. Window thumbnails for the switcher and Scale are made on demand.
+
+# CONCURRENCY AND ATOMICITY
+Single-threaded event loop. The settings file is re-read as a whole; windows already open keep the **[[rules]]** that applied when they opened. The remembered-geometry file is rewritten in place when a floating window closes and its geometry changed (not atomic; a crash during the write can leave it short, which only loses remembered sizes).
+
+# COMPATIBILITY
+Needs wlroots 0.19 or 0.20, libinput, xkbcommon, and for X11 programs Xwayland. Runs on Linux. Window decorations are always client-side (**xdg-decoration** is answered with client-side). The same **compositor.toml** also configures **dkde-wm**(1) for X11 sessions. Some effects are Wayland-only; see the table in **compositor.toml**(5).
+
+# LIMITATIONS
+Nothing is stored for outputs on disk. No window frames of its own: a program without client-side title bars has none. No per-workspace or per-output settings.
+
+# TROUBLESHOOTING
+**Black screen or nothing starts from a console**
+: Run it from a text console, not from inside another graphical session; make sure seatd (or logind) is running and you are in the right group; run **dkde-compositor** and read the first error line. Try **WLR_RENDERER=pixman** to rule out GL problems.
+
+**My settings are ignored**
+: Check the log for **[table] key** lines and see **compositor.toml**(5). A syntax error resets everything to default.
+
+**A shortcut does nothing**
+: The program in focus may have asked to inhibit shortcuts (a virtual machine or remote desktop window); no action runs while the screen is locked; **kill -HUP** the compositor to re-read the file.
+
+**An effect is off**
+: Check **WLR_RENDERER**, and the log line about the GLES renderer.
 
 # SEE ALSO
-dkde-session(1), dkde-panel(1), dkde-snap(1), dkde-settings(1)
+dkde-session(1), dkde-panel(1), dkde-snap(1), dkde-settings(1), dkde-run(1), dkde-wm(1), dkde-xcomp(1), compositor.toml(5)
+
+# AUTHOR
+DKDE contributors.
+
+# COPYRIGHT
+SPDX-License-Identifier: GPL-2.0-or-later
+
+# AVAILABILITY
+Source code and issue tracker: https://github.com/BearzRobotics/dkde (releases and issues are under it).
+
+# VERSION
+This manual describes dkde-compositor 0.3.9-rc13 and the unreleased work after it.

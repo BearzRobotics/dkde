@@ -1,5 +1,5 @@
 # NAME
-dkde-view - image viewer
+dkde-view - image viewer (pictures, slideshow, photos, rotate, crop, resize)
 
 # SYNOPSIS
 dkde-view [-h | --help] [-V | --version]
@@ -23,33 +23,87 @@ dkde-view shows pictures and moves through the others in the same folder. Pictur
 
 Given several files, the viewer moves through just those; given a folder, through its pictures.
 
+Search terms: image viewer, picture viewer, photo viewer, slideshow, zoom, rotate, crop, resize, EXIF, thumbnails, gallery, set wallpaper, WebP, SVG, GIF, HEIC, AVIF.
+
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
 -- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
-
-# OPERANDS
-# FILE
-: A picture to show; the others in its folder follow. Several files: just those. A folder: its pictures. URIs (sftp://, smb:// ...) work when GVfs can reach them.
+Keys such as Ctrl+R are the defaults and are not configurable.
 
 # OPTIONS
--h, --help
-: Print help to standard output and exit.
+**-h**, **--help**
+: Print help to standard output and exit with status 0.
 
--V, --version
-: Print the version to standard output and exit.
+**-V**, **--version**
+: Print the version to standard output and exit with status 0.
+
+There are no other options; the behaviour is set in **view.toml**(5) and from the menus. Toolkit options of GLib and GTK (**--gtk-\***, **--gdk-\***, **--gapplication-\***, **--g-fatal-\***) are not rejected. Any other option beginning with **-** ends the run with status 2.
+
+# OPERANDS
+FILE | FOLDER | URI
+: What to show, zero or more. One file: that picture, and the other pictures of its folder follow (in the order of the **Go** menu). One folder: its pictures. Several operands: just those pictures. Without operands an empty window opens (use File > Open or drop pictures on it). URIs such as sftp:// or smb:// work when GVfs can reach them. Operands are taken as file names, never as shell text. The viewer itself skips any operand that starts with **-**: for such a name write **./-name**.
+
+# KEYBOARD
+| Keys | Action |
+|---|---|
+| Right, Page Down, Space; Left, Page Up, BackSpace | next, previous picture (a zoomed picture moves with the arrow keys; Alt+arrows still change picture) |
+| Home, End | first, last picture |
+| + or =, -; Ctrl+wheel; pinch | zoom in, out |
+| 0 or F or Ctrl+0, W, 1 | fit, fit width, actual size |
+| F9 or Alt+Return, Ctrl+F9 | properties pane, thumbnail strip |
+| F11, F5 | full screen, slideshow (Space pauses, Esc ends) |
+| R or Ctrl+R, Shift+R or Ctrl+Shift+R | rotate right, left |
+| Shift+C | crop (drag, Enter) |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
+| Ctrl+S, Ctrl+Shift+S | save, save as |
+| Ctrl+C, Ctrl+Shift+C | copy picture, copy location |
+| F2 | rename |
+| Delete, Shift+Delete | move to Trash, delete permanently |
+| Ctrl+P, Ctrl+O, Ctrl+W or Ctrl+Q | print, open, close |
+
+# DESTRUCTIVE OPERATIONS
+**WARNING.**
+* **Save** (Ctrl+S) overwrites the original file in place with the edited picture. A JPEG that was only turned is saved by changing its orientation tag (lossless); a JPEG that was cropped or resized is compressed again at the **jpeg-quality** setting, which loses detail. Save As (Ctrl+Shift+S) writes a new file; the type follows the extension (.png, .jpg, .webp, .tif, .bmp, .ico). There is no backup; keep a copy of originals.
+* **Delete** moves the file to the Trash (an Undo button shows for a few seconds); **Shift+Delete** deletes it for good after "Delete permanently" confirmation.
+* **Rename** (F2) changes the file name on disk.
+* **Set as Wallpaper** writes the picture's path to **[wallpaper]** in panel.toml and turns off any wallpaper slideshow folder.
+* Leaving a picture with unsaved edits asks first; Discard loses the edits.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+Status	Meaning
+0	Normal exit, and **--help** and **--version**.
+2	An option was not recognised (message on standard error).
+other	Status of GApplication when it could not start, for example no display.
+
+A picture that cannot be read is reported over the window, not by the exit status. A failure to create the window is logged ("cannot create the window: ...") and the program then ends.
+
+# ENVIRONMENT
+XDG_CONFIG_HOME, XDG_DATA_DIRS, XDG_CACHE_HOME, HOME
+: Locations of the files below (the thumbnail cache is under the cache or home folder).
+
+DKDE_DATA_DIR
+: Read the system defaults from this folder instead of the data directories.
+
+DKDE_LOG, DKDE_LOG_FILE
+: Log level (debug, info, warn, error; default warn) and an extra log file ("auto" is $XDG_STATE_HOME/dkde/PROGRAM.log). G_MESSAGES_DEBUG=all shows GLib's own debug messages.
+
+DKDE_EXIT_AFTER_MS
+: Test aid: quit normally after that many milliseconds.
 
 # FILES
 ~/.config/dkde/view.toml
-: The viewer's settings (defaults in $XDG_DATA_DIRS/dkde/view.toml): how pictures fit, enlarging small ones, the backdrop behind transparent pictures, the order, going round, which panes show, the slideshow's speed, the JPEG quality for re-saved pictures, the zoom from which pixels are sharp, and the window's size.
+: Settings (see **view.toml**(5)); the menus write several of them.
+
+$XDG_DATA_DIRS/dkde/view.toml
+: System defaults.
 
 ~/.cache/thumbnails/normal
 : The thumbnail cache shared with file managers and other viewers.
+
+~/.config/dkde/panel.toml
+: Written by Set as Wallpaper.
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -57,5 +111,20 @@ $XDG_DATA_DIRS/dkde/style.css
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
 
+# DIAGNOSTICS
+"Choose a different file type: End the name with .png, .jpg, .webp, .tif, .bmp or .ico."
+: Save As needs one of those extensions.
+
+"Only pictures on this computer can be the wallpaper."
+: The wallpaper must be a local file.
+
+# LIMITATIONS
+* Formats beyond the built-in decoders (PNG, JPEG, GIF, BMP, TGA, QOI, TIFF, PCX, netpbm) depend on the installed gdk-pixbuf loaders.
+* Not unique: each start opens its own window.
+* Wallpaper only for local files.
+
 # SEE ALSO
-dkde-files(1), dkde-snip(1), dkde-help(1)
+**view.toml**(5), dkde-files(1), dkde-snip(1), dkde-help(1)
+
+# VERSION
+Describes dkde-view from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

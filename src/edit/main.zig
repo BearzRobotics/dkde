@@ -65,7 +65,28 @@ const App = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-edit", .summary = "Text editor", .usage = "[FILE...]" });
+    cli.handle(init.args, .{
+        .name = "dkde-edit",
+        .summary = "Text editor",
+        .usage = "[FILE...]",
+        .options =
+        \\Opens each FILE in a tab. Without FILE the tabs of the last session
+        \\(and any unsaved text, also after a crash) come back. Files keep their
+        \\encoding (UTF-8, UTF-16, Windows-1252, ISO-8859-1) and line endings.
+        \\There are no other options: settings are in ~/.config/dkde/edit.toml
+        \\and in the menus. Use ./-name for a file whose name starts with "-".
+        \\
+        \\Examples:
+        \\  dkde-edit notes.txt
+        \\  dkde-edit src/main.c src/util.c
+        \\
+        \\Keys: Ctrl+S save, Ctrl+F find, Ctrl+H replace, Ctrl+Shift+F find in
+        \\files, Ctrl+I go to line, F9 file panel, Ctrl+` terminal.
+        \\Environment: DKDE_EDIT_PLAIN=1 turns the syntax-colour library off.
+        \\Exit status: 0 normal, 2 unknown option.
+        \\Manual: man dkde-edit, man edit.toml
+        ,
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

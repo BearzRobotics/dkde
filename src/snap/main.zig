@@ -546,7 +546,31 @@ fn activate(_: *gtk.Application, self: *App) callconv(.c) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-snap", .summary = "Snap layouts: choose where the active window goes", .usage = "[--assist LAYOUT,ZONE,X,Y,W,H]", .value_options = &.{"--assist"} });
+    cli.handle(init.args, .{
+        .name = "dkde-snap",
+        .summary = "Snap layouts: choose where the active window goes",
+        .usage = "[--assist LAYOUT,ZONE,X,Y,W,H]",
+        .options =
+        \\Shows the usual window arrangements (halves, thirds, quarters...) over
+        \\the screen. Click a zone to put the active window there; the key
+        \\chord of that zone is then pressed for you through dkde-pointer.
+        \\Esc, a click outside the card, or running dkde-snap again closes it.
+        \\It is bound to Super+Z.
+        \\
+        \\Option (used by the compositor, not normally typed):
+        \\  --assist LAYOUT,ZONE,X,Y,W,H
+        \\      a window was just dropped on zone ZONE (0-based) of layout
+        \\      LAYOUT (0-7, in the order shown on the card). Offer the
+        \\      other windows for the empty zones. X,Y,W,H is the work area
+        \\      in pixels relative to the screen. The value goes in the next
+        \\      argument, not --assist=value. A bad value just exits.
+        \\
+        \\Needs dkde-pointer in PATH (Wayland virtual keyboard) and, with
+        \\labwc, the regions in rc.xml. Exit 0; 2 for an unknown option.
+        \\See: man dkde-snap
+        ,
+        .value_options = &.{"--assist"},
+    });
     var argv: [8]?[*:0]const u8 = @splat(null);
     var count: usize = 0;
     for (init.args.vector[0..@min(init.args.vector.len, 7)]) |a| {

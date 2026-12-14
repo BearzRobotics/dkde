@@ -72,7 +72,28 @@ fn fail(_: []u8, err: anyerror) u8 {
 
 pub fn main(init: std.process.Init.Minimal) !void {
     if (archiveHelper(init)) |status| std.process.exit(status);
-    cli.handle(init.args, .{ .name = "dkde-files", .summary = "File manager", .usage = "[DIRECTORY]" });
+    cli.handle(init.args, .{
+        .name = "dkde-files",
+        .summary = "File manager",
+        .usage = "[DIRECTORY | ARCHIVE | URI]",
+        .options =
+        \\Opens a window showing DIRECTORY (a path; the home folder when
+        \\omitted). If the operand is an archive (zip, tar.*, 7z, rar, iso, ...)
+        \\its folder is shown and the archive is opened like a folder.
+        \\Only the first argument is used and it must be the operand.
+        \\
+        \\Examples:
+        \\  dkde-files
+        \\  dkde-files ~/Downloads
+        \\  dkde-files ./backup.tar.gz
+        \\
+        \\Settings (view, sort, bookmarks, context menu): ~/.config/dkde/files.toml
+        \\Exit status: 0 normal, 2 unknown option.
+        \\Warning: Shift+Delete, Empty Trash and Replace on a name conflict
+        \\destroy data; the program asks first.
+        \\Manual: man dkde-files, man files.toml
+        ,
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

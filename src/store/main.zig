@@ -930,7 +930,28 @@ const Store = struct {
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-store", .summary = "Software: find, install and remove apps" });
+    cli.handle(init.args, .{
+        .name = "dkde-store",
+        .summary = "Software: find, install and remove apps",
+        .options =
+        \\Takes no operands. Sources (used when their tool is installed):
+        \\  apk       system packages; Install/Remove/Update ask for your
+        \\            password (sudo)
+        \\  flatpak   Flathub; changes are authorised through polkit
+        \\
+        \\In the window: categories, Installed and Updates in the sidebar,
+        \\search (every word must match name, summary or ID), "Show everything"
+        \\for libraries and tools, Output for the commands' messages.
+        \\
+        \\Files: ~/.config/dkde/store.toml (optional)
+        \\  [apk]     repositories = ["http://host/x86_64/Packages.adb"]
+        \\  [flatpak] repositories = ["flathub"]    (first entry only)
+        \\Environment: DKDE_STORE_SAMPLE=1 shows made-up apps (a look at the
+        \\window; do not press Install), DKDE_LOG=debug logs commands.
+        \\
+        \\Exit: 0 ok, 2 unknown option. Manual: man dkde-store
+        ,
+    });
     try common.runapp.run("org.dkde.store", Store, init);
 }
 

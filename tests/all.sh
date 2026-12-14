@@ -86,6 +86,7 @@ else
     trap 'rm -rf "$prefix"' EXIT
     check "install into an empty folder" zig build --prefix "$prefix"
     check "command-line contract" sh tests/cli-contract.sh "$prefix/bin"
+    check "documentation covers every program" python3 -I tests/doc-coverage.py "$prefix/bin"
     if python3 -c 'import sympy, mpmath' 2>/dev/null; then
         check "lesson answers" python3 tools/calc-compare/verify_lessons.py
     else

@@ -1,49 +1,163 @@
+% DKDE-POINTER(1)
+% dkde
+% 2026
+
 # NAME
-dkde-pointer - move and click the pointer on a Wayland compositor (a test tool)
+dkde-pointer - move and click a virtual pointer, press keys and chords through a virtual keyboard on a Wayland compositor (a test and automation tool)
 
 # SYNOPSIS
 dkde-pointer [-h | --help] [-V | --version]
 
-dkde-pointer [--size WxH] [move X Y | click BUTTON | scroll N | tap KEY | sleep MS]...
+dkde-pointer [--size WxH] COMMAND [ARGUMENT...] [COMMAND [ARGUMENT...]]...
 
 # DESCRIPTION
-dkde-pointer is a development aid. It drives the pointer through wlr-virtual-pointer, so that hover, click and scroll behaviour can be tested without hands. It is not part of the desktop. The actions run in order.
+dkde-pointer is a development aid and a building block. It creates a virtual pointer (the **wlr-virtual-pointer** protocol) and, when a key command is used, a virtual keyboard (**zwp_virtual_keyboard_v1**) on the running Wayland compositor and plays the commands given on the command line, in order. Use it to test hover, click, drag and scroll behaviour and keyboard shortcuts without hands, to script a demonstration, or to take screenshots of menus and tooltips. dkde-snap(1) uses it to press the key of a snap region.
+
+It is not part of the desktop proper and is installed only because the build installs every component. It works on Wayland compositors that offer the protocols (labwc, sway, dkde-compositor); it does not work on X11, GNOME or KDE Wayland sessions. Because it injects input, sandboxed programs are refused it by dkde-compositor. The pointer and keyboard it makes are separate devices: the user's real devices are not affected.
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
--- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
-
-# OPERANDS
-move X Y
-: Move the pointer to X, Y.
-
-click BUTTON
-: Click a pointer button.
-
-scroll N
-: Scroll by N steps.
-
-tap KEY
-: Press and release a key through zwp_virtual_keyboard.
-
-sleep MS
-: Wait MS milliseconds.
+-- ends option processing where supported (see **LIMITATIONS**).
+Key names are lower case.
 
 # OPTIONS
---size WxH
-: The size of the output the coordinates refer to.
-
 -h, --help
-: Print help to standard output and exit.
+: Print help to standard output and exit with status 0.
 
 -V, --version
-: Print the version to standard output and exit.
+: Print the program name and version to standard output and exit with status 0.
+
+--size WxH
+: The size in pixels of the output that the coordinates of **move** refer to, written **WIDTHxHEIGHT** with decimal integers (**1920x1080**). The value is given as the next argument. It applies to **move** commands that come **after** it and can be repeated to change it. The compositor scales the position to the real output, so the numbers need not be the true resolution; they only set the fraction of the screen. Default: 1280x720. An invalid value gives **dkde-pointer: bad --size**, exit status 1. **--size=WxH** is accepted by the option checker but not understood by the program (it reports **unknown command**).
+
+# COMMANDS
+Commands are the operands; they run left to right and each waits for the compositor to take the previous one. Arguments are never interpreted by a shell.
+
+move X Y
+: Move the pointer to the point X, Y of the output size given by **--size**. X and Y are unsigned decimal integers (a bad value gives **bad x** or **bad y**). The position is absolute, as a fraction of the output size given by **--size**; which output it lands on is the compositor's decision (not verified for several outputs).
+
+click [left | right | middle]
+: Press and release a button with 60 ms between. The button is optional (default **left**) and is taken only if the next word is exactly one of those names; any other next word is read as the next command.
+
+press [left | right | middle]
+: Press the button and keep it held. Use with **move** and **release** to drag.
+
+release [left | right | middle]
+: Release a held button.
+
+scroll N
+: Turn the vertical wheel by N notches (each 15 units). Positive N scrolls down. N is a decimal integer. A negative N cannot be given: an argument that begins with a dash is rejected as an unknown option (see **LIMITATIONS**).
+
+chord KEYS
+: Press keys on the virtual keyboard. KEYS is one or more key names joined by **+**. All but the last are held down (modifiers are reported to the compositor as pressed), the last is pressed for 50 ms and released, then the held keys are released in reverse order. A single key name taps that key. Example: **ctrl+shift+escape**, **super+z**, **f11**.
+
+tap KEYS
+: The same as **chord**.
+
+sleep MS
+: Wait MS milliseconds (a decimal integer) after the compositor has taken the earlier commands. Use it to let animations or program starts finish between commands.
+
+**Key names**: modifiers **ctrl**, **shift**, **alt**, **super**; **escape**, **tab**, **return**, **space**; **left**, **right**, **up**, **down**; **f1** to **f12**; letters **a** to **z**; digits **0** to **9**. Names are lower case and exact; others give **unknown key: NAME** and exit status 1. Only keys of a US layout are produced (the keymap is **pc+us+inet(evdev)**), so punctuation and other layouts cannot be typed. A key command with no virtual keyboard support gives **no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+| Status | Meaning |
+|---|---|
+| 0 | All commands ran |
+| 1 | A command failed or the compositor does not provide what is needed: **cannot connect to the compositor**, **no answer from the compositor**, **the compositor has no wlr-virtual-pointer**, **no seat**, **no virtual keyboard**, **unknown command**, **unknown key**, or a bad number. Commands before the failure have already acted. |
+| 2 | An option the program does not know, for example **--bogus** or a negative scroll such as **-3** |
+
+# ENVIRONMENT
+WAYLAND_DISPLAY, XDG_RUNTIME_DIR
+: Used to connect to the compositor in the usual way. No connection gives **cannot connect to the compositor**.
+
+DKDE_POINTER_TIMES
+: When set to any value, each **move** prints **pointer-move TIMESTAMP** (milliseconds on a monotonic clock) to standard error, for measuring latency in tests.
+
+DKDE_LOG, DKDE_LOG_FILE
+: Logging level and an extra log file.
+
+# FILES
+None are read or written. A key map is created in memory (an anonymous memory file) and given to the compositor.
+
+# EXAMPLES
+Right-click in the middle of a 1920 by 1080 screen (for example to open a context menu to photograph):
+```text
+dkde-pointer --size 1920x1080 move 960 540 click right
+```
+
+Drag from one point to another:
+```text
+dkde-pointer move 100 100 press move 400 300 release
+```
+
+Scroll down five notches after a pause of half a second:
+```text
+dkde-pointer sleep 500 scroll 5
+```
+
+Press Ctrl+Shift+Escape and then, after a second, tap the Super key alone:
+```text
+dkde-pointer chord ctrl+shift+escape sleep 1000 tap super
+```
+
+Press the snap chord for the right half of the screen on dkde's compositor (the active window moves):
+```text
+dkde-pointer sleep 300 chord super+ctrl+alt+shift+b
+```
+
+In a script, test whether the compositor supports it:
+```text
+if dkde-pointer sleep 0; then echo supported; else echo "no virtual pointer"; fi
+```
+
+# DIAGNOSTICS
+**dkde-pointer: cannot connect to the compositor**
+: No Wayland display. Run it inside a Wayland session, or set **WAYLAND_DISPLAY**.
+
+**dkde-pointer: the compositor has no wlr-virtual-pointer**
+: The compositor does not provide the protocol (GNOME, KDE, and sandboxed use under dkde-compositor).
+
+**dkde-pointer: no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**
+: Key commands need that protocol.
+
+**dkde-pointer: unknown command: WORD**
+: The word is not a command, a command is missing its argument, or an option was given in the **--size=WxH** form.
+
+**dkde-pointer: unknown key: NAME**
+: The key name is not in the list above.
+
+**dkde-pointer: bad x**, **bad y**, **bad scroll**, **bad sleep**, **bad --size**
+: A number is not a valid unsigned (or, for scroll, signed) decimal integer.
+
+# SECURITY CONSIDERATIONS
+dkde-pointer can click, drag and type into any window. The input it injects is treated like real input and can confirm dialogs or type commands into a terminal. Run it only for yourself, and never against a window you have not looked at. The DKDE compositor does not give virtual pointer and keyboard protocols to sandboxed programs. Commands are checked before they are used, there is no shell, and text typed by it is limited to the keys listed above.
+
+# CONCURRENCY AND ATOMICITY
+Its input is mixed with real input. Do not touch the keyboard or mouse while a script runs. Held buttons and keys are released at the end of a **chord**, but a **press** without a **release** is left to the compositor to clean up when the program exits (its virtual pointer is destroyed).
+
+# COMPATIBILITY
+Wayland compositors with wlr-virtual-pointer v1 or v2 and zwp-virtual-keyboard v1. Linux input codes are used for keys. US keyboard layout only.
+
+# LIMITATIONS
+- A negative scroll count and any word beginning with a dash cannot be given as a command argument, because the option checker rejects it before the program sees it. There is no way to scroll up. The arguments after **--** are not run as commands (**--** is treated as an unknown command).
+- No absolute coordinates beyond the **--size** ratio, no relative moves, no text typing beyond key names, no mouse buttons other than left, right and middle, no horizontal scroll.
+- On an error the commands already run are not undone.
 
 # SEE ALSO
-dkde-snip(1), dkde-help(1)
+dkde-snap(1), dkde-snip(1), dkde-compositor(1), dkde-help(1)
+
+# AUTHOR
+DKDE project contributors.
+
+# COPYRIGHT
+Copyright the DKDE contributors. SPDX-License-Identifier: GPL-2.0-or-later.
+
+# AVAILABILITY
+Source code and releases: https://github.com/BearzRobotics/dkde
+
+Issue tracker: https://github.com/BearzRobotics/dkde/issues
+
+# VERSION
+This manual describes dkde-pointer 0.3.9-rc13.

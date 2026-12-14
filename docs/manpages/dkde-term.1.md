@@ -1,5 +1,5 @@
 # NAME
-dkde-term - terminal emulator
+dkde-term - terminal emulator (shell, tabs, split panes, drop-down terminal)
 
 # SYNOPSIS
 dkde-term [-h | --help] [-V | --version]
@@ -10,6 +10,8 @@ dkde-term [--dropdown] [-e COMMAND [ARG...]]
 dkde-term is the DKDE terminal emulator. Terminal state is handled by libghostty-vt; text is drawn with Pango. It runs the user's shell, or the command given with **-e**. The terminal core is DKTermCore, an independent library.
 
 Panes work as in Konsole. **Ctrl+Shift+(** (or **Alt+Shift+Plus**) splits the active pane left/right, **Ctrl+Shift+)** (or **Alt+Shift+Minus**) top/bottom; the new pane runs the same profile in the same folder. A split tab shows a title bar on each pane; drag one onto another pane to swap the two. **Ctrl+Shift+E** maximizes the active pane in its tab and brings the others back; **Ctrl+Shift+]** and **Ctrl+Shift+[** grow and shrink it; Panes > Equal Sizes evens them out; **Alt+Shift+arrows** move to the pane on that side. **Ctrl+Shift+W** closes the active pane (the tab when it is the last). A pane whose program ends closes itself, unless the profile says to keep it open. Closing a pane, tab or window in which a program is still running asks first.
+
+Keys for the program: the menu titles (File, Edit, View, Panes, Tabs) have no Alt mnemonics by default, so **Alt+letter** is not taken by the window (Settings > Terminal > Alt menu shortcuts, or `menu-mnemonics = true` in term.toml(5), turns them on: Alt+F, E, V, P and T then open the menus); it is passed on to the program (vim's `<A-p>`-style mappings, readline's `M-f`, emacs). Only the shortcuts listed in term.toml(5) (Ctrl+Shift+letters, Alt+Shift+arrows and the few Ctrl+Alt keys) are the window's. To paste use **Ctrl+Shift+V** (or Edit > Paste, or the middle button); Ctrl+Alt+V is not bound, but `[shortcuts] paste` in term.toml(5) can move it.
 
 Tabs: **Ctrl+Shift+T** opens one in the current folder; the arrow next to it lists the profiles and any toolbox or distrobox containers. Double-click a tab (or **Ctrl+Alt+S**) to rename it; drag it to reorder, onto another dkde-term window, or out of the window into a window of its own (Tabs > Detach Tab). A tab whose bell rings while it is not showing is marked. When started without a command, the tabs, splits and folders of the last session come back.
 
@@ -31,38 +33,62 @@ Zoom moves a bitmap font one size at a time. Not in this mode: dkconsole's scree
 
 **--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen (bound to **F12** in dkde's labwc settings).
 
+Search terms: terminal, console, shell, command line, tty, tabs, split panes, Guake, Yakuake, Quake-style drop-down, tmux-like panes, colour scheme, Linux console colours.
+
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
 -- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
+Shortcut names such as Ctrl+Shift+T are the defaults; each can be changed in the [shortcuts] table of **term.toml**(5).
 
 # OPTIONS
---dropdown
-: Show the drop-down terminal, or hide it when it is showing.
+**--dropdown**
+: Show the drop-down terminal, or hide it when it is showing. The first use starts a dedicated process; later uses only signal it (see DROP-DOWN TERMINAL). The drop-down window does not restore the previous session. Everything on the command line before **-e** is examined for **--dropdown**.
 
--e COMMAND [ARG...]
-: Run COMMAND with its arguments instead of the shell. Everything after **-e** belongs to the command and is not examined as an option.
+**-e** COMMAND [ARG...]
+: Run COMMAND with its arguments in the first tab instead of the shell. Everything after **-e** belongs to the command and is not examined as an option, so **--help** after **-e** is passed to the command. The command is looked up in PATH. With **-e** the previous session is not restored. The window closes with the pane when the command ends unless the profile's **close-on-exit** says otherwise.
 
--h, --help
-: Print help to standard output and exit.
+**-h**, **--help**
+: Print help to standard output and exit with status 0.
 
--V, --version
-: Print the version to standard output and exit.
+**-V**, **--version**
+: Print the version to standard output and exit with status 0.
 
-# EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+**--**
+: Ends option processing.
+
+Toolkit options that GLib and GTK understand (**--gapplication-\***, **--gtk-\***, **--gdk-\***, **--g-fatal-\***) are tolerated by the option check. Any other option that starts with **-** ends the run with status 2.
+
+There is no option to choose a profile, a directory or a configuration file: those come from **term.toml**(5). The strings **--containers**, **--no-color** and **--rcfile** that appear in the source are arguments dkde-term itself passes to other programs (toolbox, distrobox, bash); they are not options of dkde-term.
+
+# DROP-DOWN TERMINAL
+```text
+  1st  dkde-term --dropdown          later  dkde-term --dropdown
+        |                                    |
+   restart with libgtk4-layer-shell     connect to
+   preloaded (if installed)             $XDG_RUNTIME_DIR/dkde-term-dropdown.sock
+        |                                    |  write "toggle\n"
+   window across top of screen  <------------+  (show / hide), then exit
+   listens on the socket
+```
+The first **--dropdown** starts itself again with **libgtk4-layer-shell.so.0** preloaded (searched in /usr/lib/x86_64-linux-gnu, /usr/lib64, /usr/lib, /usr/local/lib and /usr/lib/aarch64-linux-gnu). On Wayland compositors that support the layer-shell protocol it becomes an undecorated surface anchored to the top, left and right edges, as high as the **dropdown-height** percent of the first monitor, in the top layer, taking the keyboard on demand. Without the library or the protocol it is an ordinary undecorated window of that size. Pressing the shortcut when it is visible and active hides it; otherwise it is shown. The preload environment is removed again before shells are started. A stale socket file is deleted at start. Bind the command to a key in your compositor (F12 in DKDE's compositor and labwc settings).
 
 # FILES
 ~/.config/dkde/term.toml
-: Terminal settings, edited on the Terminal page of dkde-settings. Its [shortcuts] group gives any action another key.
+: Terminal settings, edited on the Terminal page of dkde-settings. Overlaid on the system copy. See **term.toml**(5). Re-read when it changes.
 
 ~/.local/state/dkde/term-session
-: The tabs of the last session.
+: The tabs, splits (with proportions) and folders of the last session, one line per tab or pane. Rewritten atomically; with **restore-session = false** it is written empty. Honours XDG_STATE_HOME.
+
+$XDG_RUNTIME_DIR/dkde-term-dropdown.sock
+: Control socket of the running drop-down terminal.
+
+$XDG_DATA_DIRS/dkde/term.toml
+: System defaults (see **term.toml**(5)).
 
 $XDG_DATA_DIRS/dkde/term-shell/
-: The shell integration for bash and zsh.
+: Shell integration for bash (bash.sh) and zsh (zsh/.zshrc).
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -70,5 +96,71 @@ $XDG_DATA_DIRS/dkde/style.css
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
 
+~/.config/dkconsole/config.toml, /etc/dkconsole/config.toml
+: Read only by profiles with **mode = "dkconsole"**.
+
+# ENVIRONMENT
+SHELL
+: The shell started when the profile has no **command** and no **-e** is given; /bin/sh when unset. bash and zsh get shell integration unless the profile turns it off.
+
+XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_DIRS, XDG_RUNTIME_DIR
+: Locations of the files above. XDG_RUNTIME_DIR holds the drop-down socket.
+
+DKDE_DATA_DIR
+: When set, the system defaults and shell integration are read from this directory instead of the data directories.
+
+ZDOTDIR
+: With zsh integration the program sets ZDOTDIR to dkde's data folder and passes your own value as DKDE_USER_ZDOTDIR so your .zshrc is still read.
+
+TERM, COLORTERM
+: The programs run in the terminal always get TERM=xterm-256color and COLORTERM=truecolor. The profile's **environment** key can change them.
+
+LD_PRELOAD, DKDE_TERM_DROPDOWN_CHILD, DKDE_TERM_OLD_LD_PRELOAD
+: Used internally by **--dropdown**; removed or restored before the shell starts.
+
+Every other variable of dkde-term's own environment is passed on to the shell.
+
+# EXIT STATUS
+Status	Meaning
+0	Normal exit, and **--help** and **--version**.
+1	No window could be created (the reason is logged: "cannot create the window: ...").
+2	An option was not recognised (message on standard error).
+other	The status GApplication returned when it could not start, for example no display.
+
+The status of the program run inside the terminal is shown in the pane (for the close-on-exit and notification features); it is not the exit status of dkde-term.
+
+# SECURITY
+* Pasting is checked: several lines without bracketed paste, a line break that would run the text at once, **sudo** and control characters ask for confirmation unless **paste-warning = false**.
+* A program can write to the clipboard with OSC 52 (**osc52**, on by default; at most 100 000 bytes) and read it only with **osc52-read = true**, only while its pane is in view, with a notice each time. The clipboard can hold passwords: leave reading off unless needed (tmux or neovim over ssh).
+* **allow-resize-requests** (off) lets a program resize the window.
+* Files dropped on the terminal are typed as shell-quoted paths; nothing is run.
+* A folder name with control characters is never written to the session file (it would otherwise add tabs with commands at the next start).
+* The profile's **command** and **environment** are run as you; do not copy a term.toml from an untrusted source.
+
+# LIMITATIONS
+* Not unique: every start creates a window (no D-Bus service).
+* Fonts and colour schemes apply to new tabs; opacity changes in open tabs at once.
+* Not verified: behaviour with more than one monitor for the drop-down (the first monitor is used).
+* The terminal emulation is provided by libghostty-vt; features it lacks are lacking here.
+
+# TROUBLESHOOTING
+The terminal closes at once
+: With **close-on-exit = "always"** a pane closes when its program ends, including a failing command. Set **"never"** or **"success"** to read the error.
+
+Nothing happens at --dropdown
+: Without gtk4-layer-shell a normal window appears. A warning "cannot restart with gtk4-layer-shell" means the re-execution failed.
+
+Colours look different from a text console
+: The default scheme **linux** matches the console. Another scheme or **color-N** overrides in the profile change it.
+
+A colour key has no effect
+: Values must be **#rrggbb** or **rgb(r, g, b)**; anything else is silently ignored and the scheme's colour stays.
+
+A shortcut does not work
+: "[shortcuts] ACTION = "..." is not a shortcut; using the default" is logged for an invalid GTK accelerator string (e.g. "<Control><Shift>d").
+
 # SEE ALSO
-dkde-settings(1), dkde-help(1)
+**term.toml**(5), dkde-settings(1), dkde-help(1), dkconsole(1)
+
+# VERSION
+Describes dkde-term from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -308,7 +308,42 @@ fn loadTrail(run: *Run, path: [:0]const u8) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-pdfcheck", .summary = "Draw PDFs without a display and report what was not drawn", .usage = "[options] PATH...", .accepted = &.{ "--resume", "-v" }, .value_options = &.{ "--pages", "--scale", "--out", "--report", "--trail", "--max-mb", "--shard" } });
+    cli.handle(init.args, .{
+        .name = "dkde-pdfcheck",
+        .summary = "Draw PDFs without a display and report what was not drawn",
+        .usage = "[OPTIONS] PATH...",
+        .options =
+        \\PATH...   PDF files, or folders searched (recursively, in sorted
+        \\          order; dot-names and symlinked sub-folders skipped) for
+        \\          *.pdf. A named file is tried whatever its name.
+        \\
+        \\What to draw:
+        \\  --pages N     pages per file to draw; 0 = all        (default 3)
+        \\  --scale S     points to pixels; 1.0 = 72 dpi         (default 1.0)
+        \\                (a page is capped at 3000 pixels a side)
+        \\  --max-mb N    skip files bigger than N MiB; 0 = none (default 0)
+        \\  --out DIR     also save each drawn page as a PNG in DIR (made if
+        \\                missing): DIR/<number>-<file name>-p<page>.png
+        \\
+        \\Reports (values go in the next argument; --opt=value does not work):
+        \\  --report FILE one JSON line per file, appended; default stdout
+        \\  --trail FILE  BEGIN/END progress log, appended, written before
+        \\                each file is drawn so a crash names the culprit
+        \\  --resume      with --trail: skip files that already have a BEGIN
+        \\                line (also the one that crashed)
+        \\  --shard I/N   take every Nth file starting at I (0-based)
+        \\  -v            log each event (also DKDE_PDF_LOG=1)
+        \\
+        \\The summary and the table of what was not drawn go to stderr.
+        \\Pages are drawn in this process, not in a sandbox: use it on
+        \\collections you control. Exit 0 even if files failed; 2 for an
+        \\unknown option. Example:
+        \\  dkde-pdfcheck --pages 0 --report r.jsonl ~/Documents
+        \\See: man dkde-pdfcheck
+        ,
+        .accepted = &.{ "--resume", "-v" },
+        .value_options = &.{ "--pages", "--scale", "--out", "--report", "--trail", "--max-mb", "--shard" },
+    });
     const a = std.heap.c_allocator;
     var opt: Options = .{};
     var paths: std.ArrayList([:0]const u8) = .empty;

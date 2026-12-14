@@ -563,7 +563,37 @@ fn writeConfig(allocator: std.mem.Allocator) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-setup", .summary = "Check and fix the desktop setup", .usage = "[--check] [--yes] [--once] [--write-config] [--migrate-config]", .accepted = &.{ "--check", "--yes", "-y", "--once", "--write-config", "--migrate-config" } });
+    cli.handle(init.args, .{
+        .name = "dkde-setup",
+        .summary = "Check and fix the desktop setup",
+        .usage = "[--check] [--yes] [--once] [--write-config] [--migrate-config]",
+        .options =
+        \\Check and fix (no option: report, then ask):
+        \\  --check          only report; exit 1 if something needs a fix
+        \\  -y, --yes        apply fixes to your own files without asking
+        \\                   (commands that need root are still asked, default no)
+        \\  --once           first-login run: apply the user fixes quietly, skip
+        \\                   root fixes, do nothing if it ran before
+        \\                   (marker: ~/.local/state/dkde/setup-done)
+        \\
+        \\Configuration files (~/.config/dkde):
+        \\  --write-config   write dkde, panel, term, files, edit and calendar
+        \\                   .toml with every default (existing keys are kept)
+        \\  --migrate-config convert old *.conf to .toml; the original is kept
+        \\                   as *.conf.migrated, an existing .toml is not touched
+        \\
+        \\Edited files get one backup: FILE.dkde-backup. Root commands are shown
+        \\with the reason and run only after you answer y.
+        \\
+        \\Examples:
+        \\  dkde-setup --check          dkde-setup --yes
+        \\  dkde-setup --write-config
+        \\
+        \\Exit: 0 ok, 1 --check found a fix (or a migration failed), 2 bad option.
+        \\Manual: man dkde-setup
+        ,
+        .accepted = &.{ "--check", "--yes", "-y", "--once", "--write-config", "--migrate-config" },
+    });
     var debug_allocator: core.perf.Gpa = .{};
     defer debug_allocator.deinit();
     const allocator = debug_allocator.allocator();

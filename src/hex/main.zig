@@ -3325,6 +3325,26 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .summary = "Hex editor",
         .usage = "[FILE | --device DEVICE]",
         .value_options = &.{"--device"},
+        .options =
+        \\Shows the bytes of FILE (up to 1 GiB, held in memory) as offsets, hex and
+        \\text with a data inspector; edits with undo; finds, compares, checksums.
+        \\
+        \\Options:
+        \\  --device DEVICE  open a disk or partition (/dev/sdb1) read-only in disk
+        \\                   mode, a window at a time. Give it first, as two words
+        \\                   (--device /dev/sdb1); needs administrator rights, the
+        \\                   program offers to reopen itself as administrator.
+        \\
+        \\Examples:
+        \\  dkde-hex firmware.bin
+        \\  dkde-hex --device /dev/sdb1
+        \\
+        \\WARNING: Disk > Enable writing and Write changes overwrite sectors of the
+        \\device; Clone overwrites a whole disk. Try an image file first.
+        \\Settings: ~/.config/dkde/hex.toml
+        \\Exit status: 0 normal, 2 unknown option.
+        \\Manual: man dkde-hex, man hex.toml
+        ,
     });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};

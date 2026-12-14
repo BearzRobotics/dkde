@@ -314,7 +314,27 @@ const Idle = struct {
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-idle", .summary = "Idle and screen-lock daemon" });
+    cli.handle(init.args, .{ .name = "dkde-idle", .summary = "Idle and screen-lock daemon", .options =
+        \\A background program, started by the session. It takes no operands.
+        \\After the keyboard and pointer have been quiet it can, in minutes:
+        \\  dim-after         dim the backlight (brightnessctl or light)
+        \\  lock-after        lock the screen
+        \\  screen-off-after  switch the screens off
+        \\  sleep-after       lock, then suspend
+        \\Any input undoes dimming and screen-off. 0 means never (the default).
+        \\
+        \\Settings: [power] and [menu] in ~/.config/dkde/panel.toml, read again
+        \\whenever the file is saved. Set them in Settings > Power & lock.
+        \\  lock-before-sleep  lock before any suspend (default true)
+        \\  battery-separate   use the *-after-battery times on battery power
+        \\  lock-command, sleep-command   [menu]; empty detects a tool
+        \\
+        \\Needs ext-idle-notify-v1 (Wayland) or MIT-SCREEN-SAVER (X11).
+        \\Environment: DKDE_IDLE_SECONDS=1 counts minutes as seconds (testing)
+        \\Exit status: 0 help or version; 1 no compositor or no idle protocol;
+        \\2 unknown option. Signals: none handled.
+        \\Documentation: man dkde-idle   man panel.toml
+    });
     core.perf.init();
     var debug_allocator: core.perf.Gpa = .{};
     defer debug_allocator.deinit();

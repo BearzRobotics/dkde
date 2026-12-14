@@ -1,0 +1,60 @@
+# NAME
+files.toml - configuration of the DKDE file manager (dkde-files)
+
+# SYNOPSIS
+~/.config/dkde/files.toml
+
+$XDG_DATA_DIRS/dkde/files.toml (system defaults)
+
+# DESCRIPTION
+files.toml holds the settings of **dkde-files**(1): how folders are shown and sorted, whether hidden files show, the sidebar bookmarks, the entries of the right-click menu and your own menu commands. It is TOML. dkde-files writes the **[files]** and **[bookmarks]** keys itself when you change the view, the sort order, Show Hidden Files or the bookmarks; the Files page of dkde-settings and a text editor can change all of it. Search terms: file manager settings, default view, list or icons, sort order, hidden files, bookmarks, custom context menu, open with, checksum command.
+
+# FILE LOCATION AND PRECEDENCE
+```text
+  system defaults  $DKDE_DATA_DIR/files.toml, <prefix>/share/dkde/files.toml
+                   or the first $XDG_DATA_DIRS/dkde/files.toml     (lowest)
+        |
+  user file        $XDG_CONFIG_HOME/dkde/files.toml  (~/.config/dkde/)  (highest)
+```
+Keys missing from your file take the system value, then the built-in default. A value of the wrong type is ignored with a warning in the log and the default is used. A file with a syntax error is reported (file, line, column), the defaults are used, and the file is not overwritten until it is fixed (changes made in the window are then not saved). Unknown keys are kept and ignored. Changes are saved with an atomic replace under a lock, and comments in the file survive.
+
+# [files]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| show-hidden | boolean | false | Show files whose names start with a dot. Ctrl+H toggles and saves it. |
+| view | string | "details" | One of details, list, small, medium, large (icon sizes). The older value "grid" means medium; any other text means details. |
+| sort | string | "name-asc" | One of name-asc, name-desc, modified-desc, modified-asc, size-desc, kind-asc; anything else means name-asc. |
+
+# [bookmarks]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| paths | array of strings | [] | Folders listed in the sidebar. Ctrl+D adds the current folder; the sidebar menu removes one. |
+
+# [context]
+The right-click menu is built from lists of ids separated by ";". "--" is a separator. Spaces around ids are ignored; an id that is not valid for the selection is left out. Entries of the form **cmd:LABEL** run the command of the same label in [context-commands].
+
+| Key | Default |
+|---|---|
+| quick | "cut;copy;paste;rename;trash" (the row of buttons at the top) |
+| item | "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties" |
+| folder | "new-folder;open-window;terminal-here;open-admin;toggle-hidden;bookmark;empty-trash;--;properties" (on empty space) |
+
+Ids: cut, copy, paste, rename, trash, delete-permanent (shown only in the Trash), restore, open, open-tab, open-window, open-with-choose, properties, new-folder, run, run-admin (needs administrator rights), exec, appimage-menu, wallpaper, terminal-here, bookmark, toggle-hidden, empty-trash, open-admin, extract, extract-to, compress-zip, compress-targz, compress-7z, compress-tarxz, compress-tarzst. The last two are available but not in the default list.
+
+# [context-commands]
+Each key is a label and each value a shell command. In the command, **%f** is the first selected file, **%F** all selected files (separated by spaces), **%d** the folder being shown and **%%** a percent sign. The paths are quoted for the shell. Add **cmd:LABEL** to a [context] list to show it. Example:
+
+```toml
+[context-commands]
+Checksum = "sha256sum %F | dkde-edit"
+
+[context]
+item = "open;open-tab;--;cmd:Checksum;--;properties"
+```
+The command runs through a shell as you, so it can do anything you can: do not paste commands you do not understand. Not verified: where its output goes if it does not open a program.
+
+# SECURITY
+Commands in [context-commands] run with your rights. Keep the file private to your account (it is in your home folder).
+
+# SEE ALSO
+dkde-files(1), dkde-settings(1)

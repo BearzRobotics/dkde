@@ -55,7 +55,29 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-term",
         .summary = "Terminal emulator",
         .usage = "[--dropdown] [-e COMMAND [ARG...]]",
-        .options = "  --dropdown  show or hide the drop-down terminal (bind it to a key, F12 in dkde)",
+        .options =
+        \\Start a terminal window. Without -e it runs your shell ($SHELL) in a
+        \\profile of term.toml and brings back the tabs of the last session.
+        \\
+        \\Options:
+        \\  -e COMMAND [ARG...]  run COMMAND instead of the shell; everything
+        \\                       after -e belongs to COMMAND (no session restore)
+        \\  --dropdown           show or hide the drop-down terminal that slides
+        \\                       down from the top of the screen (the first use
+        \\                       starts it; bind it to a key, F12 in dkde)
+        \\  --                   end of options
+        \\
+        \\Profiles, colour scheme (default: linux), custom colours and shortcuts
+        \\are set in ~/.config/dkde/term.toml or Settings > Terminal.
+        \\
+        \\Examples:
+        \\  dkde-term
+        \\  dkde-term -e htop
+        \\  dkde-term --dropdown
+        \\
+        \\Exit status: 0 normal, 1 no window could be made, 2 unknown option.
+        \\Manual: man dkde-term, man term.toml
+        ,
         .accepted = &.{"--dropdown"},
         .stop_at = &.{"-e"},
     });

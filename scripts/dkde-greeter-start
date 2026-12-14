@@ -3,10 +3,20 @@
 
 case "${1:-}" in
     -h|--help)
-        echo "dkde-greeter-start - run the greeter inside its kiosk compositor"
-        echo "Usage: dkde-greeter-start"
-        echo "  -h, --help     show this help and exit"
-        echo "  -V, --version  show the version and exit"
+        cat <<'HELP'
+dkde-greeter-start - run the login screen inside its kiosk compositor
+
+Usage: dkde-greeter-start
+       dkde-greeter-start -h | --help | -V | --version
+
+Started by the compositor that dkde-greeter-session runs. Runs dkde-greeter,
+and when it ends asks the compositor to exit (kill DKDE_SESSION_PID for
+dkde-compositor, "labwc --exit" otherwise). Not meant to be run by hand:
+without such a compositor the final step has nothing to end.
+
+Exit status: that of the last command run; 2 for an unknown option.
+Manual: man dkde-greeter-start
+HELP
         exit 0 ;;
     -V|--version) echo "dkde-greeter-start @VERSION@"; exit 0 ;;
     -*) echo "dkde-greeter-start: unknown option '$1'" >&2; echo "Try 'dkde-greeter-start --help'." >&2; exit 2 ;;

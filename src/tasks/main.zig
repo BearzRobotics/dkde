@@ -839,7 +839,34 @@ const instance = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-tasks", .summary = "Task manager", .usage = "[--page PAGE] [--resource NAME]", .value_options = &.{ "--page", "--tab", "--resource" } });
+    cli.handle(init.args, .{
+        .name = "dkde-tasks",
+        .summary = "Task manager",
+        .usage = "[--page PAGE] [--resource NAME]",
+        .options =
+        \\  --page PAGE      open on a page: processes performance startup
+        \\                    users details services security firewall
+        \\                    settings (--tab is an older name). A separate
+        \\                    argument: --page services. Unknown: ignored.
+        \\  --resource NAME open Performance on cpu, memory or a device
+        \\                    (sda, eth0, card0); always a new window
+        \\
+        \\Pages: Processes, Performance, Startup apps, Users, Details,
+        \\Services (systemd or dinit), Security (AppArmor or SELinux, only
+        \\where present), Firewall (firewalld, ufw, nftables, iptables).
+        \\Changes to other users' processes or the system ask for the
+        \\administrator password.
+        \\
+        \\Only one runs; starting again raises it (DKDE_TASKS_NEW=1 to
+        \\force a new one). Keys: F5 refresh, Delete end task, Ctrl+F search.
+        \\
+        \\Examples:
+        \\  dkde-tasks --page services     dkde-tasks --resource sda
+        \\
+        \\Exit: 0 ok, 2 unknown option. Manual: man dkde-tasks
+        ,
+        .value_options = &.{ "--page", "--tab", "--resource" },
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

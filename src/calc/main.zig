@@ -4575,7 +4575,56 @@ pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = 
 pub fn main(init: std.process.Init.Minimal) !void {
     // Subcommands run without a window (calccli.zig) and take their own options.
     if (calccli.dispatch(init.args)) |status| std.process.exit(status);
-    cli.handle(init.args, .{ .name = "dkde-calc", .summary = "Calculator", .usage = "[eval EXPR... | steps EXPR | render LESSON.toml -o FILE | check-lessons [DIR...]]" });
+    cli.handle(init.args, .{
+        .name = "dkde-calc",
+        .summary = "exact calculator: equations, units, currencies, dates, graphs",
+        .usage = "(window)\n       dkde-calc eval [OPTIONS] EXPR...\n       dkde-calc steps EXPR\n       dkde-calc render LESSON.toml [--step N | --each] [--size WxH] -o OUT\n       dkde-calc check-lessons [DIR...]",
+        .options =
+        \\Without a subcommand the calculator window opens. The subcommands below
+        \\run without a window and must be the first argument. They do not
+        \\understand --help; this text is their reference.
+        \\
+        \\SUBCOMMANDS:
+        \\  eval EXPR...        Work out each EXPR in one session (ans, variables and
+        \\                      functions carry over) and print the answers to stdout.
+        \\  steps EXPR          Print the written-out solution of one entry
+        \\                      (numbered note, then the working).
+        \\  render LESSON.toml  Draw a lesson's figure to a PNG or SVG file.
+        \\  check-lessons [DIR...]
+        \\                      Load every lesson (default: the installed and your
+        \\                      own lesson folders) and run each step.
+        \\
+        \\EVAL OPTIONS (take effect for the entries after them):
+        \\  -v                  Print "EXPR<TAB>= answer" instead of the answer.
+        \\  --decimals N        Digits after the point, at most (default 10; a value
+        \\                      that is not a number gives 10).
+        \\  --rad | --grad      Angles in radians or gradians (default degrees).
+        \\  --solve             Treat "A = ..." as an equation to solve, never as
+        \\                      a variable to store (as the Formulas pane does).
+        \\  --programmer        Whole numbers in a fixed-size word.
+        \\  --base N            Programmer base: 2, 8, 10 or 16 (default 10).
+        \\  --bits N            Programmer word: 8, 16, 32 or 64 (default 64).
+        \\
+        \\RENDER OPTIONS:
+        \\  -o FILE             Output, .png or .svg (required).
+        \\  --step N            Draw the figure as of step N (default: the last).
+        \\  --each              One file per step: OUT-1.png, OUT-2.png, ...
+        \\  --size WxH          Picture size in pixels (default 640x480).
+        \\
+        \\EXIT STATUS: 0 success; 1 an entry failed or a lesson has problems;
+        \\2 usage error. Errors go to stderr.
+        \\
+        \\EXAMPLES:
+        \\  dkde-calc eval '2+2' 'ans*3'
+        \\  dkde-calc eval -v --decimals 4 '5 km in mi' '255 to hex'
+        \\  dkde-calc eval --programmer --base 16 --bits 8 'FF+1'
+        \\  dkde-calc steps '2x+3=11'
+        \\  dkde-calc render lesson.toml --each --size 800x600 -o fig.png
+        \\
+        \\Settings: ~/.config/dkde/calc.toml     Manual: man dkde-calc,
+        \\man dkde-calc-guide, man calc.toml
+        ,
+    });
     try common.runapp.run("org.dkde.calc", Calc, init);
 }
 

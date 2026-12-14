@@ -4808,12 +4808,40 @@ const version = "0.3.9-rc13";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
-    "Usage: dkde-compositor [--kiosk COMMAND | --app COMMAND]\n\n" ++
-    "  --kiosk COMMAND  for a login screen: start only COMMAND, with no shortcuts and no X11\n" ++
-    "  --app COMMAND  for dkde-run: start only COMMAND, its windows full screen, X11 included\n" ++
-    "  -h, --help     show this help and exit\n" ++
-    "  -V, --version  show the version and exit\n\n" ++
-    "Settings: ~/.config/dkde/compositor.toml (see dkde-compositor(1)).\n";
+    "USAGE:\n" ++
+    "    dkde-compositor                     run the desktop session compositor\n" ++
+    "    dkde-compositor --kiosk COMMAND     login screen: only COMMAND\n" ++
+    "    dkde-compositor --app COMMAND       one program full screen (dkde-run)\n\n" ++
+    "MODES:\n" ++
+    "    --kiosk COMMAND  Start only COMMAND (a shell command line): no shortcuts,\n" ++
+    "                     no X11 programs, no Alt-drag. COMMAND ends the session\n" ++
+    "                     with: kill \"$DKDE_SESSION_PID\"\n" ++
+    "    --app COMMAND    Start only COMMAND with its windows maximized and X11\n" ++
+    "                     programs supported. Only Alt+Tab, Alt+F4, Shift+F8 and\n" ++
+    "                     your [keys] work. The last of --kiosk/--app given wins.\n\n" ++
+    "GENERAL OPTIONS:\n" ++
+    "    -h, --help       Show this help and exit (status 0).\n" ++
+    "    -V, --version    Show the version and exit (status 0).\n\n" ++
+    "ENVIRONMENT:\n" ++
+    "    DKDE_COMPOSITOR_CONFIG=FILE  settings file instead of\n" ++
+    "                                 ~/.config/dkde/compositor.toml\n" ++
+    "    DKDE_DEBUG=1                 log at debug level\n" ++
+    "    DKDE_NO_AUTOSTART=1          start no session programs\n" ++
+    "    DKDE_NO_XWAYLAND=1           do not offer Xwayland\n" ++
+    "    DKDE_OUTPUT_SIZE=WxH         size of a headless output\n" ++
+    "    WLR_BACKENDS, WLR_RENDERER   wlroots: drm, wayland, x11, headless;\n" ++
+    "                                 gles2 or pixman (effects need gles2)\n\n" ++
+    "SIGNALS:\n" ++
+    "    SIGHUP re-reads the settings; SIGTERM or SIGINT end the session.\n\n" ++
+    "EXIT STATUS:\n" ++
+    "    0 normal end   1 could not start (see the log)   2 bad option\n\n" ++
+    "EXAMPLES:\n" ++
+    "    Nested in another Wayland session:   dkde-compositor\n" ++
+    "    Try another settings file:           DKDE_COMPOSITOR_CONFIG=./c.toml \\\n" ++
+    "                                           dkde-compositor\n" ++
+    "    Reload settings of a running one:    kill -HUP $DKDE_SESSION_PID\n\n" ++
+    "DOCUMENTATION:\n" ++
+    "    man dkde-compositor     man compositor.toml\n";
 
 pub fn main(init: std.process.Init.Minimal) !void {
     // The command-line contract every dkde program follows: --help and --version exit 0; an unknown option exits 2.

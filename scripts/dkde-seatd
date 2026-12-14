@@ -4,10 +4,24 @@
 # Only the long options are ours; seatd's own -h and -v pass through to it.
 case "${1:-}" in
     --help)
-        echo "dkde-seatd - start seatd from wherever this system installed it"
-        echo "Usage: dkde-seatd [SEATD-OPTIONS...]"
-        echo "  --help     show this help and exit"
-        echo "  --version  show the version and exit"
+        cat <<'HELP'
+dkde-seatd - start seatd from wherever this system installed it
+
+Usage: dkde-seatd [SEATD-OPTIONS...]
+       dkde-seatd --help | --version
+
+Looks for seatd in /usr/sbin, /usr/bin, /sbin, /bin, /usr/local/sbin and
+/usr/local/bin (in that order) and replaces itself with the first one found,
+passing every argument on. seatd gives a session its display and input
+devices when there is no logind or elogind.
+
+Only a first argument of --help or --version is ours; seatd's own -h and -v
+reach seatd. Exit status: seatd's; 1 when seatd is not installed.
+Examples:  dkde-seatd -g video          (socket group video)
+           dkde-seatd -n 3 -g video     (as the dinit service does: readiness
+                                         on file descriptor 3)
+Manual: man dkde-seatd
+HELP
         exit 0 ;;
     --version) echo "dkde-seatd @VERSION@"; exit 0 ;;
 esac

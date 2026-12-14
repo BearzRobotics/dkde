@@ -651,7 +651,30 @@ fn loadRosquinFont(allocator: std.mem.Allocator) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-charmap", .summary = "Character map" });
+    cli.handle(init.args, .{
+        .name = "dkde-charmap",
+        .summary = "Character map: find, collect and copy Unicode characters",
+        .options =
+        \\Takes no operands or options. Shows every assigned Unicode character
+        \\by block (256 to a page). Hover for code point, name and UTF-8
+        \\bytes; click characters to collect them in the text field (and the
+        \\Recent row), then Copy or Enter copies the text to the clipboard.
+        \\
+        \\Search box, any of:
+        \\  greek alpha      words that all occur in the character's name
+        \\  e                one character itself (if assigned)
+        \\  U+00E9, 0xe9     a code point (1-6 hex digits also works bare)
+        \\  At most 1000 results; U+ and 0x give code points only.
+        \\
+        \\Font list: draws the characters in that font; the Private Use
+        \\blocks list what the chosen font defines (Rosquin Glyphs is built
+        \\in). The + button adds a .ttf or .otf file without installing it.
+        \\The font, block, Recent and added fonts are remembered in
+        \\$XDG_STATE_HOME/dkde/charmap-*.state (default ~/.local/state).
+        \\
+        \\Exit 0; 2 for an unknown option. See: man dkde-charmap
+        ,
+    });
     loadRosquinFont(std.heap.page_allocator);
     try common.runapp.run("org.dkde.charmap", Charmap, init);
 }

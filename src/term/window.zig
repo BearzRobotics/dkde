@@ -323,8 +323,12 @@ pub const TermWindow = struct {
 
     fn buildMenus(self: *TermWindow, app: *gtk.Application) *gtk.PopoverMenuBar {
         const mb = common.menubar;
+        // Alt mnemonics on the menu titles make Alt+F, Alt+E, Alt+V, Alt+P and Alt+T open a menu, and in a terminal
+        // those keys belong to the program (vim's <A-p>, readline's M-f, emacs). So they are off unless
+        // [terminal] menu-mnemonics is set; the items inside keep theirs, which act only while a menu is open.
+        const mn = self.config.getBool("terminal", "menu-mnemonics", false);
         const menus = [_]mb.Menu{
-            .{ .label = "_File", .entries = &.{
+            .{ .label = if (mn) "_File" else "File", .entries = &.{
                 mb.item(common.tr("New _Tab"), "new-tab", null),
                 mb.item(common.tr("New _Window"), "new-window", null),
                 .separator,
@@ -334,7 +338,7 @@ pub const TermWindow = struct {
                 mb.item(common.tr("_Close Tab"), "close-tab", null),
                 mb.item(common.tr("_Quit"), "quit", null),
             } },
-            .{ .label = "_Edit", .entries = &.{
+            .{ .label = if (mn) "_Edit" else "Edit", .entries = &.{
                 mb.item(common.tr("_Copy"), "copy", null),
                 mb.item(common.tr("Copy as _HTML"), "copy-html", null),
                 mb.item(common.tr("_Paste"), "paste", null),
@@ -347,7 +351,7 @@ pub const TermWindow = struct {
                 .separator,
                 mb.item(common.tr("Pr_eferences…"), "preferences", null),
             } },
-            .{ .label = "_View", .entries = &.{
+            .{ .label = if (mn) "_View" else "View", .entries = &.{
                 mb.item(common.tr("Zoom _In"), "zoom-in", null),
                 mb.item(common.tr("Zoom _Out"), "zoom-out", null),
                 mb.item(common.tr("_Normal Size"), "zoom-reset", null),
@@ -358,7 +362,7 @@ pub const TermWindow = struct {
                 mb.check(common.tr("Monitor for _Activity"), "monitor-activity", false),
                 mb.check(common.tr("Monitor for _Silence"), "monitor-silence", false),
             } },
-            .{ .label = "_Panes", .entries = &.{
+            .{ .label = if (mn) "_Panes" else "Panes", .entries = &.{
                 mb.item(common.tr("Split _Left/Right"), "split-right", null),
                 mb.item(common.tr("Split _Top/Bottom"), "split-down", null),
                 .separator,
@@ -372,7 +376,7 @@ pub const TermWindow = struct {
                 mb.item(common.tr("Focus Pane A_bove"), "focus-up", null),
                 mb.item(common.tr("Focus Pane Bel_ow"), "focus-down", null),
             } },
-            .{ .label = "_Tabs", .entries = &.{
+            .{ .label = if (mn) "_Tabs" else "Tabs", .entries = &.{
                 mb.item(common.tr("_Rename Tab…"), "rename-tab", null),
                 mb.item(common.tr("Move Tab _Left"), "move-tab-left", null),
                 mb.item(common.tr("Move Tab R_ight"), "move-tab-right", null),

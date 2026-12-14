@@ -454,7 +454,20 @@ fn noopFree(_: ?*anyopaque) callconv(.c) void {}
 // ---- the program -------------------------------------------------------------------------------------
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-polkit", .summary = "Polkit authentication agent", .usage = "[--process-subject]", .accepted = &.{"--process-subject"} });
+    cli.handle(init.args, .{ .name = "dkde-polkit", .summary = "Polkit authentication agent", .usage = "[--process-subject]", .accepted = &.{"--process-subject"}, .options =
+        \\Runs until the session ends: registers with polkitd as the
+        \\authentication agent of this login session and, for each request,
+        \\starts dkde-polkit-ui to ask for the password.
+        \\
+        \\  --process-subject  register for this process only, not the login
+        \\                     session; for testing with `pkcheck --process`
+        \\
+        \\The session is found through logind or elogind, else XDG_SESSION_ID.
+        \\Exit 1 when there is no system bus, no session to register for, or
+        \\the agent cannot be exported; 2 on an unknown option.
+        \\Autostart: command -v pkexec >/dev/null && dkde-polkit &
+        \\Manual: man dkde-polkit
+    });
     for (init.args.vector[1..]) |a| {
         const arg = std.mem.span(a);
         if (std.mem.eql(u8, arg, "--process-subject")) {

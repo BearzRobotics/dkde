@@ -1798,7 +1798,32 @@ fn zstr(text: []const u8) [:0]const u8 {
 pub fn main(init: std.process.Init.Minimal) !void {
     // Before GTK starts: Pango reads its font list once, when it is first used.
     loadGlyphFont(std.heap.page_allocator);
-    cli.handle(init.args, .{ .name = "dkde-calendar", .summary = "Calendar" });
+    cli.handle(init.args, .{
+        .name = "dkde-calendar",
+        .summary = "month calendar with events, notes, liturgical days, ten calendar systems",
+        .options =
+        \\Opens one window; there are no operands. The calendar system, the liturgical
+        \\calendars (Novus Ordo, Traditional 1962, Russian Orthodox), the 12-hour clock,
+        \\native scripts, the place for moon phases and the .ics sync file are chosen
+        \\in the window and kept in ~/.config/dkde/calendar.toml, which also holds
+        \\your events and day notes.
+        \\
+        \\Calendar systems: Julian, Gregorian, Fixed (13 months), Rosquin (28 weeks,
+        \\7 months or 4 months), Chinese, Hebrew, Coptic, Ethiopian.
+        \\
+        \\Events can be imported from and exported to .ics files (Options menu), kept
+        \\in step with one .ics file (Sync now), and shown beside read-only online
+        \\calendars added in dkde-settings. Reminders are sent by dkde-panel.
+        \\
+        \\EXIT STATUS: 0 normal; 2 unknown option (message on stderr).
+        \\
+        \\EXAMPLES:
+        \\  dkde-calendar
+        \\  DKDE_DATA_DIR=zig-out/share/dkde zig-out/bin/dkde-calendar
+        \\
+        \\Manual: man dkde-calendar, man calendar.toml
+        ,
+    });
     try common.runapp.run("org.dkde.calendar", CalendarApp, init);
 }
 

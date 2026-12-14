@@ -72,4 +72,4 @@ Today: `common/elevate.zig` asks for the password itself and runs `sudo` (first 
 
 ## Tests
 
-`zig build test` (unit), `tests/build-isolation.sh` (per-app build/install), `tests/cli-contract.sh`, `tests/runtime-independence.sh` (needs a Wayland display).
+`zig build test` (unit), `tests/build-isolation.sh` (per-app build/install), `tests/cli-contract.sh`, `tests/doc-coverage.py` (every program has a manual page with the standard sections, its `--help` options are in the page and it names the page), `tests/runtime-independence.sh` (needs a Wayland display).

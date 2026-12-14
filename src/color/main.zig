@@ -345,7 +345,27 @@ const Dropper = struct {
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-color", .summary = "Colour picker" });
+    cli.handle(init.args, .{
+        .name = "dkde-color",
+        .summary = "Colour picker and mixer: sliders, hex, eye dropper",
+        .options =
+        \\Takes no operands or options. Mix a colour with the Red, Green and
+        \\Blue sliders (0-255), type a hex code in the Hex box, or press
+        \\"Pick from screen" and click any pixel (Esc gives up). The colour
+        \\is shown as hex, rgb() and hsl(); each has a button that copies it
+        \\to the clipboard.
+        \\
+        \\Hex accepts #3584e4, 3584E4 and the short form #35e, with or
+        \\without the #; text that is not a colour is ignored. The RGB and
+        \\HSL boxes only show the result. No transparency; nothing is saved
+        \\between runs. The first colour is #3584e4.
+        \\
+        \\The eye dropper needs wlr-screencopy (Wayland) or X11 and uses the
+        \\first screen only.
+        \\
+        \\Exit 0; 2 for an unknown option. See: man dkde-color
+        ,
+    });
     try common.runapp.run("org.dkde.color", ColorTool, init);
 }
 

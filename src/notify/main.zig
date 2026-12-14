@@ -101,7 +101,36 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-notify", .summary = "Send a desktop notification", .usage = "[-i ICON] [-t MILLISECONDS] [--] SUMMARY [BODY]", .value_options = &.{ "-i", "-t", "--mounted", "--unmounted", "--removed" } });
+    cli.handle(init.args, .{
+        .name = "dkde-notify",
+        .summary = "Send a desktop notification (like notify-send)",
+        .usage = "[-i ICON] [-t MILLISECONDS] [--] SUMMARY [BODY]\n       dkde-notify [-t MILLISECONDS] --mounted|--unmounted|--removed DEVICE",
+        .options =
+        \\Sends one notification to the session's notification daemon and exits.
+        \\
+        \\  SUMMARY         title line (required, not empty)
+        \\  BODY            longer text (optional)
+        \\  -i ICON         icon name or file path (default dialog-information)
+        \\  -t MS           -1 daemon decides (default), 0 until dismissed,
+        \\                  or milliseconds
+        \\  --              end of options (for a summary starting with "-")
+        \\
+        \\For automounter hooks, given only a device node under /dev:
+        \\  --mounted DEVICE    "Drive mounted": label and mount point
+        \\  --unmounted DEVICE  "Drive unmounted": safe to remove
+        \\  --removed DEVICE    "Drive removed"
+        \\
+        \\Text is shown as given, never as markup or a command.
+        \\Exit status: 0 sent (also with no session bus: it only warns),
+        \\2 wrong usage.
+        \\Examples:
+        \\  dkde-notify "Backup finished" "12 files copied"
+        \\  dkde-notify -i dialog-warning -t 0 "Disk almost full"
+        \\  dkde-notify --mounted /dev/sdd1
+        \\Documentation: man dkde-notify
+        ,
+        .value_options = &.{ "-i", "-t", "--mounted", "--unmounted", "--removed" },
+    });
     const allocator = std.heap.c_allocator;
     var args: std.ArrayList([]const u8) = .empty;
     defer args.deinit(allocator);

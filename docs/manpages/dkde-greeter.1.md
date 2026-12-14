@@ -1,5 +1,5 @@
 # NAME
-dkde-greeter - graphical login screen
+dkde-greeter - graphical login screen (greetd greeter): choose an account and desktop session, sign in
 
 # SYNOPSIS
 dkde-greeter [-h | --help] [-V | --version]
@@ -7,59 +7,128 @@ dkde-greeter [-h | --help] [-V | --version]
 dkde-greeter
 
 # DESCRIPTION
-dkde-greeter is the login screen. greetd runs it as an unprivileged user under **dkde-compositor --kiosk** (or a kiosk labwc, the backup). It asks greetd to authenticate the chosen account and, on success, to start the DKDE session. The program does not check passwords itself; greetd and PAM do. It takes no operands and is not meant to be started by hand.
+**dkde-greeter** is the login screen. greetd runs it as an unprivileged user under **dkde-compositor --kiosk** (or a kiosk **labwc**, the backup), through **dkde-greeter-session**(8) and **dkde-greeter-start**(8). It shows the local accounts, a password field and a choice of desktop session, and asks greetd to authenticate the chosen account and, on success, to start the chosen session (normally **dkde-session**(1)). The program does not check passwords itself; greetd and PAM do, and the password is sent to greetd over its private Unix socket (**GREETD_SOCK**) and wiped from the field after use. It takes no operands and is not meant to be started by hand: without greetd's socket it can only report "Could not talk to the login service (greetd)."
+
+It has no option for X11. X11 sessions are chosen in the session list like any other (see SESSIONS); the greeter itself is always a Wayland program.
 
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
 -- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
 
 # OPTIONS
--h, --help
-: Print help to standard output and exit.
+**-h**, **--help**
+: Print help to standard output and exit 0.
 
--V, --version
-: Print the version to standard output and exit.
+**-V**, **--version**
+: Print the version to standard output and exit 0.
 
-# THEME
-The look comes from **/etc/dkde/greeter.toml**; anything it leaves out is taken from the shipped **greeter.toml**.
+The options of GTK and GLib applications (**--gtk-...**, **--gdk-...**, **--gapplication-...**, **--g-fatal-...**) are passed through. Any other option: "dkde-greeter: unknown option '*X*'" and "Try 'dkde-greeter --help'." on standard error, exit 2.
 
-**[theme]**
-: **background** (a picture file), **logo** (a picture in a bottom corner) and **user-wallpapers** (a folder; its **<user>.png** or **<user>.jpg** replaces the background for that account). Home folders are not read.
+# THE SIGN-IN
+```text
+ user picks account, session; types password
+   |
+   v
+ dkde-greeter --create_session(user)--> greetd --PAM--> prompts, messages
+   ^                                       |
+   |<--- prompt / info / error ------------+   password sent when asked;
+   |     (shown under the field)               further questions (a code, a
+   |                                           fingerprint) are shown, answered
+   v
+ PAM says yes --> start_session: /bin/sh -c "<Exec of the chosen entry>"
+                   env DKDE_SESSION_TYPE=wayland|x11, DKDE_SESSION_LOG=1
+   |
+   v
+ greetd: "success" --> greeter remembers the session, closes its window,
+                       the kiosk compositor ends, greetd starts the session
+```
 
-**[colors]**
-: **background**, **panel**, **panel-text**, **card**, **card-border**, **text**, **accent** and **input**.
+The sign-in works without blocking the window (PAM may wait for a fingerprint reader). What the sign-in system says (for example that an account is locked) is shown with the failure. A wrong password: "Incorrect user name or password." Other refusals: "Sign-in failed: *reason*". If greetd cannot start the session: "The session could not be started." and the conversation is released so another attempt can be made. If greetd cannot be reached or the account list is empty: "Could not talk to the login service (greetd)." or "No accounts to sign in to." The same facts are logged (see DIAGNOSTICS).
 
-**[layout]**
-: **position** (**center**, **bottom-left**, **bottom-right** or **top-left**), **width**, **show-hostname** and **show-avatar**.
-
-**[indicators]**
-: **items**, the top bar's right side in order (**session**, **power**, **clock**), and **clock-format**. The power menu shows only where logind runs.
+# ACCOUNTS
+The accounts shown are the local ones in */etc/passwd* with a user id from 1000 up to (not including) 60000 whose shell does not end in **nologin** or **false**. Accounts that come from LDAP or other sources are not listed. In **list** style (see **greeter.toml**(5)) every account is in a column and clicking one opens it for its password; in **card** style arrows move between accounts.
 
 # SESSIONS
-The session drop-down offers the installed Wayland and X11 sessions. The greeter remembers the last choice of each account: after a login it writes the session to **/var/cache/dkde-greeter/last-session** (the last used by anyone) and to **/var/cache/dkde-greeter/users/USER.session**; choosing an account selects that account's session, else the last one used. The folder **/var/cache/dkde-greeter/users** must exist and be writable by the greeter's user (mode 1777 is fine). Without it the global choice is still kept.
+The session drop-down (the button beside the chosen account in list style) offers the installed sessions, from the **.desktop** entries in */usr/share/wayland-sessions*, */usr/local/share/wayland-sessions*, */usr/share/xsessions* and */usr/local/share/xsessions*. An entry is listed when it has **Name** and **Exec**, is not **Hidden** or **NoDisplay**, its **TryExec** (when present) and the first word of its **Exec** (after any leading **env** and **NAME=value** words) are installed, and the same file name was not listed already. An X11 entry is listed only when its command starts its own X server: **dkde-session**, **startx** or **xinit** (the greeter starts none); otherwise the log says "*PATH* is not listed: it expects the login screen to start an X server". DKDE's own entries (file names beginning with **dkde**) come first, then the rest by name. When none is installed, the plain **dkde-session** is offered.
+
+The entries DKDE installs are *dkde.desktop* (**env DKDE_SESSION_TYPE=wayland dkde-session**), *dkde-x11.desktop* (**dkde-session --x11**) and *dkde-labwc.desktop* (the backup compositor). The **Exec** line is handed to greetd as one shell word to *sh -c*, together with **DKDE_SESSION_TYPE** (**x11** for an xsessions entry, else **wayland**) and **DKDE_SESSION_LOG=1**, so **dkde-session** keeps a log.
+
+The greeter remembers each account's last choice: after a successful login it writes the session's file name to */var/cache/dkde-greeter/last-session* (the last used by anyone) and to **USER.session** in the folder named by **[theme] user-cache** (default */var/cache/dkde-greeter/users*). Choosing an account selects that account's session, else the last one used, else the first. The folder must exist and be writable by the greeter's user (the package makes it mode 1777); without it the global choice is still kept. A failure to write is logged ("cannot remember the session: *error*") and ignored.
+
+# THEME
+The look comes from */etc/dkde/greeter.toml* over the shipped *greeter.toml*; the keys, defaults and precedence are in **greeter.toml**(5). In short: **[theme]** (background picture, logo, per-account wallpapers, sharing of the account's own background), **[colors]**, **[layout]** (list or card style, position, width, hostname, avatar) and **[indicators]** (session, power, clock; the power menu is shown only where logind runs). The account's own desktop background and profile picture appear only when that account has not turned off **[greeter] share-background** or **share-picture** in its **dkde.toml** (see **dkde.toml**(5)); home folders are never read.
 
 # ENVIRONMENT
+**GREETD_SOCK**
+: greetd's socket; set by greetd. Missing: sign-in cannot start.
+
 **DKDE_GREETER_THEME**
-: A theme file to read in place of **/etc/dkde/greeter.toml**, for trying one out. dkde-settings(1), Login screen page, edits this file.
+: A theme file to read in place of */etc/dkde/greeter.toml*, for trying one out. **dkde-settings**(1), Login screen page, edits the real file.
+
+**DKDE_LOG**, **DKDE_LOG_FILE**
+: Log level and file for this program; see **dkde-session**(1). The greeter's messages normally land in */tmp/dkde-greeter-UID.log* (see **dkde-greeter-session**(8)).
+
+**PATH**
+: Used to check that a session's command exists.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+Status	Meaning
+0	Normal exit: the window closed after greetd started the session, or was closed.
+2	An unrecognised option.
+other	The status of the GTK application when it cannot start (for example no display); the reason is on standard error and in the log.
 
 # FILES
-/etc/dkde/greeter.toml
-: The login screen's theme.
+*/etc/dkde/greeter.toml*
+: The login screen's theme (see **greeter.toml**(5)).
 
-/var/cache/dkde-greeter/
-: The remembered sessions (see SESSIONS).
+*/var/cache/dkde-greeter/last-session*, */var/cache/dkde-greeter/users/USER.session*, *USER.jpg*, *USER.face.png*
+: The remembered sessions and the copies of each account's wallpaper and picture.
 
-$XDG_DATA_DIRS/dkde/style.css
-: The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
+*/usr/share/wayland-sessions/\*.desktop*, */usr/share/xsessions/\*.desktop* (and under */usr/local/share*)
+: The sessions offered.
 
-~/.config/dkde/dkde.toml
-: Shared appearance (dark mode, accent colour, font).
+*/usr/share/dkde/style.css* (through **XDG_DATA_DIRS**)
+: The stylesheet shared by every DKDE program. Anything in it can be overridden in *~/.config/dkde/style.css* of the user the greeter runs as.
+
+# DIAGNOSTICS
+"login failed: *error*"
+: Could not talk to greetd (for example **NoSocket**: **GREETD_SOCK** is not set, so the program was not started by greetd).
+
+"sign-in refused: *reason*"
+: PAM rejected the account or password.
+
+"greetd did not start the session: *description*"
+: greetd accepted the login but could not run the session command. Check that **dkde-session** is on greetd's **PATH**.
+
+"the sign-in system asks a further question"
+: Informational: a second prompt (code, token) is shown.
+
+"cannot create the login screen: *error*"
+: Starting the window failed; usually the compositor is not running.
+
+"*PATH* is not listed: it expects the login screen to start an X server"
+: An X11 session entry that the greeter cannot start; use **dkde-session --x11** or **startx** as its **Exec**.
+
+# SECURITY CONSIDERATIONS
+The greeter runs as an unprivileged account (for example **_greetd** or **greeter**) in a compositor that offers no shortcuts or other programs. It never reads home folders: backgrounds come from the administrator's folder and from plain files in the shared cache, and account names containing **/** are never used as file names. Only colours from the theme reach the stylesheet. Passwords are held only for the time of the exchange with greetd, in a buffer wiped afterwards, and are never logged. The session list is read from system folders only.
+
+# LIMITATIONS
+Local accounts only (user ids 1000 to 59999). No "other user" entry for typing an arbitrary name. No on-screen keyboard. The theme is read at start; there is no reload.
+
+# TROUBLESHOOTING
+Black screen, then the greeter restarts
+: Read */tmp/dkde-greeter-UID.log* (see **dkde-greeter-session**(8)). Common causes: the greeter's account is not in the group of seatd's socket, or the compositor failed to start.
+
+The account does not appear
+: Its user id is outside 1000 to 59999, its shell ends in **nologin** or **false**, or it is not in */etc/passwd*.
+
+A session is missing from the list
+: The **.desktop** file is not in the four folders, is hidden, or its command is not installed; X11 entries must start their own server.
 
 # SEE ALSO
-dkde-panel(1), dkde-help(1)
+dkde-greeter-session(8), dkde-greeter-start(8), dkde-session(1), dkde-settings(1), greeter.toml(5), dkde.toml(5), greetd(1), greetd-ipc(7)
+
+# VERSION
+Describes dkde-greeter from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -2699,6 +2699,33 @@ fn loadConfig() void {
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
 }
 
+const wm_help =
+    "dkde-wm - DKDE's X11 window manager (experimental)\n\n" ++
+    "USAGE:\n" ++
+    "    dkde-wm                 manage the windows of the X display $DISPLAY\n" ++
+    "    dkde-wm --help | -h     show this help and exit (status 0)\n" ++
+    "    dkde-wm --version       show the version and exit (status 0)\n\n" ++
+    "It takes no other options or operands (any other argument: status 2).\n" ++
+    "Only one window manager can run per display (else: status 1).\n\n" ++
+    "WHAT IT DOES:\n" ++
+    "    Floating or tiling windows, snapping, virtual desktops, window rules,\n" ++
+    "    shortcuts, frames with title bars for windows that have none, and the\n" ++
+    "    EWMH information a taskbar needs. Effects come from dkde-xcomp.\n\n" ++
+    "FILES:\n" ++
+    "    ~/.config/dkde/compositor.toml  settings shared with dkde-compositor;\n" ++
+    "                                    watched, a saved change applies at once\n" ++
+    "    ~/.config/dkde/dkde.toml        accent colour, dark mode and font\n\n" ++
+    "ENVIRONMENT:\n" ++
+    "    DISPLAY                      the X display to manage\n" ++
+    "    DKDE_COMPOSITOR_CONFIG=FILE  settings file instead of compositor.toml\n" ++
+    "    DKDE_DEBUG=1                 log the events handled\n\n" ++
+    "SIGNALS:\n" ++
+    "    SIGTERM or SIGINT end the session (hidden windows are shown first).\n\n" ++
+    "EXAMPLE:\n" ++
+    "    Xvfb :77 & DISPLAY=:77 dkde-wm &      a scratch display\n\n" ++
+    "DOCUMENTATION:\n" ++
+    "    man dkde-wm     man compositor.toml\n";
+
 /// --version and --help answer on stdout, like every dkde program.
 fn say(text: []const u8) void {
     _ = std.c.write(1, text.ptr, text.len);
@@ -2713,7 +2740,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             return;
         }
         if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            say("Usage: dkde-wm [--help] [--version]\n\nDKDE's X11 window manager. Settings: ~/.config/dkde/compositor.toml (shared with dkde-compositor).\n");
+            say(wm_help);
             return;
         }
         std.debug.print("dkde-wm: unknown option {s}\n", .{arg});

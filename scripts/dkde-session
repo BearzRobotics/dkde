@@ -3,12 +3,45 @@
 
 case "${1:-}" in
     -h|--help)
-        echo "dkde-session - start the DKDE session (dkde-compositor, the panel and a session D-Bus when available)"
-        echo "Usage: dkde-session [--x11]"
-        echo "  --x11          an X11 session: dkde-wm, dkde-xcomp (when installed) and the panel (needs dkde-wm; started with startx"
-        echo "                 when there is no X server yet)"
-        echo "  -h, --help     show this help and exit"
-        echo "  -V, --version  show the version and exit"
+        cat <<'HELP'
+dkde-session - start the DKDE desktop session
+
+Usage: dkde-session [--x11] [COMPOSITOR-ARGUMENT...]
+       dkde-session -h | --help | -V | --version
+
+Prepares the environment, then runs the compositor (Wayland) or window
+manager (X11) under a private session D-Bus. The panel, idle watcher, polkit
+agent and sound server start with it. Run by greetd, another login manager
+or a text console; not meant to be run inside a running desktop.
+
+Options (only the first argument is read as an option):
+  --x11          X11 session: dkde-wm, dkde-xcomp (when installed), the
+                 panel, dkde-idle and dkde-polkit. With no X server yet
+                 (DISPLAY unset) it runs startx and starts again inside it.
+  -h, --help     show this help and exit
+  -V, --version  show the version and exit
+Other arguments go to the Wayland compositor and are ignored on X11.
+
+Environment:
+  DKDE_SESSION_TYPE=wayland|x11   session type (--x11 sets x11)
+  DKDE_COMPOSITOR=NAME            Wayland compositor; default dkde-compositor,
+                                  labwc is the backup
+  DKDE_SESSION_LOG=1              write the log file even on a terminal
+  DKDE_LOG_FILE, DKDE_LOG         per-program logs, default auto and warn
+
+Files:
+  ~/.config/dkde/session.conf     lines type=x11|wayland, compositor=NAME
+                                  (the environment wins)
+  ~/.config/dkde/autostart        script that replaces the default set
+  ~/.config/locale.conf           LANG and LC_* chosen in Settings
+  ~/.local/state/dkde/session.log (and session.previous.log) this session
+
+Exit status: that of the compositor or window manager; 1 when the session
+cannot start; 2 for an unknown option.
+Examples:  dkde-session              (from a text console)
+           DKDE_COMPOSITOR=labwc dkde-session
+Manual: man dkde-session
+HELP
         exit 0 ;;
     -V|--version) echo "dkde-session @VERSION@"; exit 0 ;;
     --x11) shift; DKDE_SESSION_TYPE=x11 ;;

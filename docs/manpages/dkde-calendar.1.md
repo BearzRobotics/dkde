@@ -1,6 +1,6 @@
-% DKDE-CALENDAR(1) Version 0.0.4 | DKDE Manual
+% DKDE-CALENDAR(1) Version 0.3.9-rc13 | DKDE Manual
 % DKDE contributors
-% 2026-11-06
+% 2026-12-13
 
 NAME
 dkde-calendar - month calendar with events, notes, liturgical calendars and ten calendar systems (Julian, Gregorian, Fixed, the Rosquin calendar in three layouts, Chinese, Hebrew, Coptic and Ethiopian)
@@ -11,11 +11,11 @@ dkde-calendar [-h | --help] [-V | --version]
 dkde-calendar
 
 DESCRIPTION
-dkde-calendar is the DKDE calendar. It shows one month at a time in a grid, with the selected day, its notes and its events beside it. The same day can be read in four calendar systems (Gregorian, Julian, Fixed and Rosquin), and three liturgical calendars can be laid over the grid. Events and notes are stored in the user's calendar.toml. The panel reads that file and sends the reminders; dkde-calendar itself only stores them, and reminders fire whether or not it is running.
+dkde-calendar is the DKDE calendar. It shows one month at a time in a grid, with the selected day, its notes and its events beside it. The same day can be read in ten calendar systems (Gregorian, Julian, Fixed, the Rosquin calendar in three layouts, Chinese, Hebrew, Coptic and Ethiopian), and three liturgical calendars can be laid over the grid. Events and notes are stored in the user's calendar.toml. The panel reads that file and sends the reminders; dkde-calendar itself only stores them, and reminders fire whether or not it is running.
 
-The toolbar has two rows. The first moves between months and copies dates (previous and next month, the month name, Today, Go to, Copy date). The second row starts at the calendar selector and holds Save as default, Liturgical and Options and the button that adds an event. The day panel on the right is narrow and wraps its text; in it each calendar's name (the other calendar systems and the liturgical calendars) is shown in bold in the accent colour above its date. In the Rosquin views the glyph of a day is drawn below the civil date line of its cell.
+The toolbar has two rows. The first moves between months and copies dates (previous and next month, the month name, Today, Go to, Copy date). The second row starts at the calendar selector and holds Save as default, Liturgical and Options and the button that adds an event. The day panel on the right is narrow and wraps its text; in it each calendar's name (the other calendar systems, and the liturgical calendars) is shown in bold in the accent colour above its date. In the Rosquin views the glyph of a day is drawn below the civil date line of its cell.
 
-The program is a single window. It takes no operands and no options other than help and version. Everything else is set in the window and remembered in the configuration file.
+The program is a single window; use it to find the date in another calendar, to write down appointments and notes, to keep them in step with an .ics file (see SYNC FILE), and to see online calendars with them (see ONLINE CALENDARS). It takes no operands and no options other than help and version. The Windows build of the same calendar, rosquin-calendar(1), has the same rules and settings file. Everything else is set in the window and remembered in the configuration file.
 
 Events, reminders and the liturgical overlays always use the civil (Gregorian) date. A calendar system only decides how a day is numbered and where its months begin, so changing the system never moves an event.
 
@@ -36,7 +36,7 @@ To use a copied glyph elsewhere:
 2. In the program where you paste (a word processor, a note, a message), select the pasted glyph and set its font to "Rosquin Glyphs". A glyph is several characters in the Unicode Private Use Area (U+E000 and up) followed by one EM SPACE (U+2003); the font gives the characters no width of their own, so they land on top of one another, and the EM SPACE gives the whole run the width of the glyph (one em, the font size). The glyph is as big as the font size you choose.
 3. A program that cannot choose a font for part of the text, or that replaces the font of pasted text, will not show the glyph. Copy the date as text instead (below), which needs no font.
 
-Copy menu (a right-click on any day, the Copy date button, and Edit, Copy in the Windows build; Ctrl+C copies the text form): Copy date as text ("18309/47  Yr 50  Gleaning 47  Harrow (2026-11-06)", in the layout that is on screen), Copy day code (18309), Copy glyph (needs the Rosquin font), Copy glyph and text, and Copy date as 2026-11-06. In the other calendar systems the first form is the day written out, and only it and the ISO date are offered.
+Copy menu (a right-click on any day and the Copy date button; in the Windows build also Edit, Copy and Ctrl+C, which copies the text form; the GTK calendar has no keyboard shortcut for it, not verified beyond the absence of one in the source): Copy date as text ("18309/47  Yr 50  Gleaning 47  Harrow (2026-11-06)", in the layout that is on screen), Copy day code (18309), Copy glyph (needs the Rosquin font), Copy glyph and text, and Copy date as 2026-11-06. In the other calendar systems the first form is the day written out, and only it and the ISO date are offered.
 
 OPTIONS
 Global options
@@ -48,6 +48,8 @@ Global options
 
 --
 : End option processing. The program has no operands, so nothing is read after it.
+
+The usage text lists the help and version options and the manual. There is no option to choose the calendar, the day or the file: use the window and calendar.toml(5).
 
 Toolkit options
 : Options that GLib and GTK handle themselves (for example --gapplication-*, --gtk-*, --gdk-*) are passed through and are not reported as unknown.
@@ -325,19 +327,22 @@ ics-file = "/home/user/calendar.ics"
 
 Configuration keys
 Key	Type	Default	Description
-view.system	String	gregorian	julian, gregorian, fixed, rosquin_weeks, rosquin_months or rosquin_quarters (rosquin reads as rosquin_months). Anything else reads as gregorian.
+view.system	String	gregorian	julian, gregorian, fixed, rosquin_weeks, rosquin_months, rosquin_quarters, chinese, hebrew, coptic or ethiopian (rosquin reads as rosquin_months). Anything else reads as gregorian.
 view.novus-ordo	Boolean	false	Show the Novus Ordo calendar.
 view.tlm-1962	Boolean	false	Show the 1962 Roman calendar.
 view.orthodox-ru	Boolean	false	Show the Russian Orthodox calendar.
 view.named-days-only	Boolean	true	Show only named days in the grid.
 view.twelve-hour	Boolean	true	12-hour clock.
+view.native-script	Boolean	false	In the Chinese, Hebrew, Coptic and Ethiopian calendars also write the month, day and year in their own script.
+view.native-font	String	(empty)	Family name of a font of your own for the native names; empty uses the fonts the program carries.
 location.latitude	Number	42.7889	Degrees north of the place the moon is seen from (Lake Odessa, Michigan).
 location.longitude	Number	-85.1417	Degrees east (west is negative).
 location.timezone	String	America/Detroit	IANA zone name of that place's clock, daylight saving included. Empty: local mean solar time from the longitude, rounded to a whole hour, with no daylight saving.
 sync.ics-file	String	(empty)	An .ics file kept in sync with the events (see SYNC FILE). Empty: none.
-event:ID, notes	Groups	-	Events and notes written by the calendar. Do not edit them while the program is running.
+sync.feeds-updated	String	(empty)	When the online calendars were last updated. Written by the program (and by dkde-settings); the panel watches it to re-read them. Leave it alone.
+event.ID, notes	Groups	-	Events and notes written by the calendar. Do not edit them while the program is running.
 
-Unknown keys are kept and ignored. Values of the wrong type are ignored with a warning.
+Unknown keys are kept and ignored. Values of the wrong type are ignored with a warning. calendar.toml(5) lists every key in the same detail, with the groups the program writes.
 
 EXAMPLES
 Basic use
@@ -356,14 +361,26 @@ Seeing the moon from another place
 Set location.latitude, location.longitude and location.timezone in calendar.toml. A phase can fall on a different day in another zone: the full moon of 2000-01-21 04:40 UTC is January 20 in Michigan and January 21 in Europe.
 
 DIAGNOSTICS
-dkde-calendar: unknown option: OPTION
-: An option the program does not take. Exit status 2.
+dkde-calendar: unknown option 'OPTION' / Try 'dkde-calendar --help'.
+: An option the program does not take, on standard error. Exit status 2.
 
 cannot write PATH; Rosquin days will show as boxes
 : The cache directory is not writable, so the glyph font could not be put where fontconfig can read it. Fix the permissions of ~/.cache/dkde. The calendar still works.
 
-user.toml: not saving; the file has a syntax error. Fix or remove it.
-: The user's calendar.toml does not parse. The defaults are used. Nothing is written until the file is fixed.
+PATH: using the defaults until the file is fixed; settings will not be saved
+: Logged when the user's calendar.toml does not parse (PATH is the file). The defaults are used. Nothing is written until the file is fixed (or removed).
+
+calendar.toml could not be read again: ERROR
+: The file changed while the program ran and could not be re-read; what is in memory stands.
+
+calendar sync with FILE stopped: ERROR
+: A sync was refused (see SYNC FILE for the cases); nothing was written to the file.
+
+a note could not be saved: ERROR
+: The day's note could not be written to calendar.toml.
+
+cannot load PATH
+: fontconfig refused the glyph font file; Rosquin days show as plain text.
 
 liturgical calendar not loaded: ERROR
 : A user-supplied liturgical table could not be read. That overlay is not shown.
@@ -425,13 +442,13 @@ The calendar app has no knowledge of other programs. The panel reads the same ca
 The Rosquin day code is the day count of the Rosquin workbook: day 1 is 1976-09-21.
 
 CAVEATS
-Switching the calendar system changes only how days are numbered and grouped. In Rosquin the first day of a page is not the first of any Gregorian month, and the page changes on its own schedule (month 1 begins on September 21). Do not edit the [event:...] groups of calendar.toml by hand while the calendar is open.
+Switching the calendar system changes only how days are numbered and grouped. In Rosquin the first day of a page is not the first of any Gregorian month, and the page changes on its own schedule (month 1 begins on September 21). Do not edit the [event....] groups of calendar.toml by hand while the calendar is open.
 
 HISTORY
 The calendar began with the Gregorian and Julian systems and the Roman and Orthodox liturgical overlays. The Fixed calendar and iCalendar import and export followed. Version 0.0.4 and the following work added the Rosquin calendar: the 13-day week in three layouts, the September year, the day code, the glyph font, the computed moon phases for Lake Odessa, Michigan, and the Rosquin date in the panel clock.
 
 SEE ALSO
-dkde-panel(1), dkde-settings(1), dkde(7), fc-scan(1), calendar.toml(5)
+dkde-panel(1), dkde-settings(1), dkde(7), fc-scan(1), calendar.toml(5), rosquin-calendar(1), dkde-calc(1)
 
 Source files: src/calendar/calsys.zig (the calendar systems), src/common/rosquin.zig (the Rosquin rules and names), src/calendar/lunar.zig (the moon), src/calendar/rosstamp.zig (the glyph), scripts/build-rosquin-font.py (builds the font), docs/architecture.md.
 
@@ -439,13 +456,13 @@ AUTHOR
 DKDE contributors.
 
 COPYRIGHT
-Copyright 2026 DKDE contributors. SPDX-License-Identifier: see LICENSE.
+Copyright 2026 DKDE contributors. SPDX-License-Identifier: GPL-2.0-or-later.
 
 LICENSE
-See the LICENSE file at the top of the source tree for the applicable license and its complete text.
+GPL-2.0-or-later. The version 2 text is in the LICENSE file at the top of the source tree.
 
 WINDOWS
-The whole calendar is also built for Windows as one executable, rosquin-calendar.exe, with `zig build wincal` (any host; zig-out/bin/rosquin-calendar.exe, under a megabyte). It is a 64-bit program with no GTK, no runtime and no installer; the glyph font, the branding picture, the liturgical tables and the default settings are built in. It draws with Win32 and GDI and shares the calendar rules with dkde-calendar (calsys.zig, lunar.zig, rosstamp.zig, liturgy.zig, orthodox.zig, fasting.zig, common/rosquin.zig, events.zig, ics.zig and config.zig).
+(The Windows program has its own page, rosquin-calendar(1).) The whole calendar is also built for Windows as one executable, rosquin-calendar.exe, with `zig build wincal` (any host; zig-out/bin/rosquin-calendar.exe, under a megabyte). It is a 64-bit program with no GTK, no runtime and no installer; the glyph font, the branding picture, the liturgical tables and the default settings are built in. It draws with Win32 and GDI and shares the calendar rules with dkde-calendar (calsys.zig, lunar.zig, rosstamp.zig, liturgy.zig, orthodox.zig, fasting.zig, common/rosquin.zig, events.zig, ics.zig and config.zig).
 
 *Settings.* On the first run it writes %APPDATA%\\dkde\\calendar.toml (for example C:\\Users\\NAME\\AppData\\Roaming\\dkde\\calendar.toml), the usual Windows place for a program's settings, from the same defaults and with the same keys and the same event and note groups as the Linux calendar's ~/.config/dkde/calendar.toml; a file can be copied from one to the other. Options, Where are my settings? shows the exact path. Changes are written as they are made (the calendar chosen, the liturgical calendars, named days only, the 12-hour clock, the sync file, every event and every note), by writing a temporary file and renaming it, so a crash cannot leave half a file. There is no file lock and no change watcher on Windows: edit the file while the program is closed.
 
@@ -464,7 +481,7 @@ Events: New event (the button, File, or Ctrl+N), or Edit and Del beside an event
 *Limits.* The liturgical tables cannot be replaced by files on Windows. Settings cannot be changed in another program while it is open. It was checked under Wine; it has not been run on a Windows machine. Under Wine the emoji and the ankh sign in the heading draw as boxes because Wine lacks those fonts.
 
 AVAILABILITY
-Source code: the DKDE source tree (this repository).
+Source code: https://github.com/BearzRobotics/dkde
 
 VERSION
-This manual describes dkde-calendar version 0.0.4.
+This manual describes dkde-calendar version 0.3.9-rc13.

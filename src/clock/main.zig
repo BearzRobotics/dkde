@@ -355,7 +355,27 @@ const Clock = struct {
 };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-clock", .summary = "Clock, stopwatch, timer and alarms" });
+    cli.handle(init.args, .{
+        .name = "dkde-clock",
+        .summary = "stopwatch, countdown timer and alarm",
+        .options =
+        \\Opens one window with three tabs; there are no operands.
+        \\
+        \\  Stopwatch   Start/Stop, Lap (while running), Reset. Shows mm:ss.cc.
+        \\  Timer       Minutes (0-999) and seconds (0-59); Start, then Cancel.
+        \\              Notifies and beeps at zero.
+        \\  Alarm       A time of day (hour 0-23, minute 0-59) and an optional
+        \\              label; Set alarm. One alarm at a time; setting again
+        \\              replaces it. A time already past today means tomorrow.
+        \\
+        \\The timer and the alarm work only while the window is open: closing it
+        \\cancels them. Nothing is saved between runs.
+        \\
+        \\EXIT STATUS: 0 normal; 2 unknown option (message on stderr).
+        \\
+        \\Manual: man dkde-clock
+        ,
+    });
     try common.runapp.run("org.dkde.clock", Clock, init);
 }
 

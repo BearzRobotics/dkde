@@ -3916,7 +3916,36 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (std.mem.eql(u8, arg, "--render-helper")) std.process.exit(isolate.runHelper());
         if (std.mem.eql(u8, arg, "--check-sandbox")) std.process.exit(isolate.checkSandbox());
     }
-    cli.handle(init.args, .{ .name = "dkde-pdf", .summary = "PDF and ebook viewer", .usage = "[FILE...]" });
+    cli.handle(init.args, .{
+        .name = "dkde-pdf",
+        .summary = "PDF viewer and annotator, and ebook and comic reader",
+        .usage = "[FILE | URI]...",
+        .options =
+        \\Operands:
+        \\  FILE, URI      PDF, EPUB, MOBI/AZW3, FictionBook, DAISY or comic
+        \\                 (CBZ, CBT, CB7) to open; a path or file:// URI. Each
+        \\                 one opens in its own tab. The type is decided by the
+        \\                 file's contents. With none, an empty tab opens.
+        \\  --             end of options; the rest are file names.
+        \\
+        \\Option:
+        \\  --check-sandbox  self-test of the page helper's confinement (only as
+        \\                 the sole argument); prints one line and exits.
+        \\                 Status 0 confined, 1 failed, 2 error, 77 no Landlock.
+        \\
+        \\Edits are appended to the PDF as incremental updates and kept in
+        \\memory until you save (Ctrl+S; Ctrl+Shift+S saves a copy); Ctrl+Z
+        \\undoes the last 50. The program does not redact, sign or optimise.
+        \\Pages are drawn by a confined helper process. OCR needs ocrmypdf.
+        \\
+        \\Examples:
+        \\  dkde-pdf report.pdf book.epub     open two tabs
+        \\  dkde-pdf -- -odd-name.pdf         a name that starts with a dash
+        \\  dkde-pdf --check-sandbox          is the page helper confined?
+        \\
+        \\Exit status: 0 normal; 2 unknown option. See: man dkde-pdf
+        ,
+    });
     try common.runapp.run("org.dkde.pdf", Window, init);
 }
 

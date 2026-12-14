@@ -1,5 +1,5 @@
 # NAME
-dkde-edit - text editor
+dkde-edit - text editor (notepad, source code, tabs, find and replace, encodings)
 
 # SYNOPSIS
 dkde-edit [-h | --help] [-V | --version]
@@ -21,40 +21,101 @@ Line commands: duplicate (**Ctrl+Shift+D**), delete (**Ctrl+Shift+K**), move up 
 
 Unsaved text is kept in a draft every few seconds, so after a crash it comes back on the next start. Several editors can run at once. Each keeps its own session, and a new one takes over only those of editors that have ended: all their unsaved text, and the files of the one that wrote last.
 
+Search terms: text editor, notepad, gedit, Kate, code editor, syntax highlighting, find and replace, regular expression, multiple cursors, split view, encoding, line endings, CRLF, recover unsaved text, draft.
+
 # CONVENTIONS
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
--- ends option processing: everything after it is an operand, never an option.
-Operands are file names or URIs and are never interpreted as shell text.
+-- ends option processing where supported (see OPERANDS).
+Keys such as Ctrl+F are the defaults and are not configurable.
+
+# OPTIONS
+**-h**, **--help**
+: Print help to standard output and exit with status 0.
+
+**-V**, **--version**
+: Print the version to standard output and exit with status 0.
+
+There are no other options; the appearance and behaviour are set in **edit.toml**(5), and many of them from the menus. The strings **--color=never** and **--exclude-dir=** that appear in the source are arguments the editor passes to **grep** for Find in Files, not options of dkde-edit. Any argument starting with **-** that is not a toolkit option of GLib or GTK (**--gtk-\***, **--gdk-\***, **--gapplication-\***, **--g-fatal-\***) ends the run with status 2.
 
 # OPERANDS
 FILE...
-: Files to open.
+: Files to open, one tab each, in the order given. A relative name is relative to the current directory of the command. Only files on this computer or on a mounted share can be opened ("Only files on this computer or on a mounted share can be opened."). What happens for a name that does not exist is not verified. Without operands the tabs of the last session return (see **restore-session** in **edit.toml**(5)); how restored tabs combine with FILE operands is not verified. To open a file whose name starts with **-**, write **./-name**. Note that **--** is not consumed: it would be treated as a file name (see the report of implementation defects).
 
-# OPTIONS
--h, --help
-: Print help to standard output and exit.
+# KEYBOARD
+| Keys | Action |
+|---|---|
+| Ctrl+N or Ctrl+T, Ctrl+O | new tab, open |
+| Ctrl+S, Ctrl+Shift+S, Ctrl+Alt+S | save, save as, save all |
+| Ctrl+P, Ctrl+W, Ctrl+Q | print, close tab, quit |
+| Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y | undo, redo |
+| Ctrl+F, Ctrl+H | find, find and replace |
+| F3 or Ctrl+G, Ctrl+Shift+G | next match, previous match |
+| Ctrl+Shift+F | find in files |
+| Ctrl+I or Ctrl+L | go to line ("120" or "120:8") |
+| Ctrl+Shift+D, Ctrl+Shift+K | duplicate line, delete line |
+| Alt+Up, Alt+Down | move line up, down |
+| Ctrl+/ | comment or uncomment |
+| Ctrl+], Ctrl+[ | indent, unindent |
+| Ctrl+J | join lines |
+| Ctrl+Alt+Up, Ctrl+Alt+Down, Alt+click | add a cursor; Escape ends |
+| F9 | file (folder) panel |
+| Ctrl+` | terminal panel |
+| Ctrl++ or Ctrl+=, Ctrl+-, Ctrl+0 | zoom in, out, normal |
+| Ctrl+PageDown, Ctrl+PageUp (also with Alt) | next, previous tab |
 
--V, --version
-: Print the version to standard output and exit.
+# DRAFTS, SESSIONS AND RECOVERY
+```text
+  edit text --(1.5 s after a change)--> edit-drafts/<id>   (unsaved text)
+                                        edit-sessions/<id>.session (tab list)
+  editor ends or crashes -> lock on <id>.lock is released by the kernel
+  next start: sessions with no lock holder are taken over (oldest first)
+```
+Unsaved text is written to a draft 1.5 seconds after a change, and the list of tabs with each cursor position is written with it. After a crash the next editor started takes over the sessions of editors that are no longer running; an editor that is still running is never touched. Saving the file or discarding the changes removes the draft. A draft or session larger than the read limits (512 MiB for drafts, 1 MiB for session files) is not restored.
+
+# DESTRUCTIVE OPERATIONS
+* **Save** replaces the file on disk with the text in the editor, in its original encoding and line endings, keeping its permissions and writing through a symbolic link to its target. There is no backup file; the previous contents are gone once it is saved (use undo before saving, or version control).
+* **Save as Administrator** writes the file with root rights through sudo (**cat >** to the target) after asking for your password. It overwrites a file you could not otherwise change.
+* **Replace All** in Find and Replace, and Sort and change-case commands, change the open text only; they are saved only when you save.
+* Closing with unsaved changes asks "Save your changes?" (Cancel, Discard, Save All). Discard drops the text and its draft.
 
 # EXIT STATUS
-0 on a normal exit. 2 when an option is not recognised (the message goes to standard error). Other nonzero values mean the program could not start; the reason is written to standard error.
+Status	Meaning
+0	Normal exit, and **--help** and **--version**.
+2	An option was not recognised (message on standard error).
+other	Status of GApplication when it could not start, for example no display.
 
-# FILES
-~/.config/dkde/edit.toml
-: Editor settings (every key and its default are in the system's copy of edit.toml).
-
-~/.local/state/dkde/edit-sessions/, ~/.local/state/dkde/edit-drafts/
-: Each editor's open tabs, and their unsaved text.
-
-~/.local/state/dkde/edit-places
-: Where the cursor was in each file.
+A failure to create the window is logged ("cannot create the window: ...") and the program ends without a window. Failing to open or save one file is reported in a dialog and does not end the program.
 
 # ENVIRONMENT
 DKDE_EDIT_PLAIN
-: When set, GtkSourceView is not used even if it is installed.
+: When set to anything, GtkSourceView is not used even if it is installed: a plain editor without syntax colours and line numbers.
+
+XDG_CONFIG_HOME, XDG_STATE_HOME, XDG_DATA_DIRS, HOME
+: Locations of the files below.
+
+DKDE_DATA_DIR
+: Read the system defaults from this folder instead of the data directories.
+
+DKDE_LOG, DKDE_LOG_FILE
+: Log level (debug, info, warn, error; default warn) and an extra log file ("auto" is $XDG_STATE_HOME/dkde/PROGRAM.log). G_MESSAGES_DEBUG=all shows GLib's own debug messages.
+
+DKDE_DEBUG_MINWIDTH
+: Developer switch for window layout tests; not for normal use.
+
+# FILES
+~/.config/dkde/edit.toml
+: Editor settings (see **edit.toml**(5)); the menus and the status bar write to it, and the window size is stored in it when the window closes.
+
+~/.local/state/dkde/edit-sessions/
+: Each running editor's open tabs (ID.session) and its lock (ID.lock).
+
+~/.local/state/dkde/edit-drafts/
+: Unsaved text of tabs, one file per draft.
+
+~/.local/state/dkde/edit-places
+: Where the cursor was in each file, newest first, at most 1000 files.
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -62,5 +123,35 @@ $XDG_DATA_DIRS/dkde/style.css
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
 
+~/.config/dkde/term.toml
+: Profile of the terminal panel; see **term.toml**(5).
+
+# FIND IN FILES
+**Ctrl+Shift+F** runs **grep -rnIZ --color=never** in the chosen folder with **-i** (unless Match Case), **-w** (whole words) and **-E** (regular expression) or **-F** (plain text). Binary files are skipped (**-I**) and the folders .git, .hg, .svn, node_modules, .zig-cache, zig-out, zig-pkg, __pycache__, target and .cache are excluded. grep must be installed; otherwise the panel says "grep could not be started."
+
+# DIAGNOSTICS
+"Cannot open the file: It is not a text file."
+: The file contains zero bytes and is not UTF-16. Open it in dkde-hex(1).
+
+"Cannot open the file: It could not be read as text in that encoding."
+: Conversion failed. Files over 512 MiB are refused.
+
+"Cannot save in this encoding"
+: The text holds characters the file's encoding cannot store; choose Save as UTF-8 or Cancel.
+
+"Cannot save the file"
+: Read-only file or folder: choose Save As or Save as Administrator.
+
+# SECURITY
+Files are never interpreted as shell text. Save as Administrator passes your password to sudo's standard input only. The terminal panel runs your shell as you.
+
+# LIMITATIONS
+* Local files only (or shares mounted into the filesystem).
+* Several editors may run; only with **open-in-tabs = true** and a session bus does a second start hand its files to the first. Without a session bus every start is its own window.
+* Syntax colours, line numbers, overview map and the other extras need GtkSourceView 5; spell checking needs libspelling.
+
 # SEE ALSO
-dkde-files(1), dkde-help(1)
+**edit.toml**(5), **term.toml**(5), dkde-files(1), dkde-hex(1), dkde-help(1)
+
+# VERSION
+Describes dkde-edit from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

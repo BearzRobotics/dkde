@@ -897,7 +897,30 @@ const App = struct {
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-greeter", .summary = "Graphical login screen (run by greetd)" });
+    cli.handle(init.args, .{
+        .name = "dkde-greeter",
+        .summary = "Graphical login screen (run by greetd)",
+        .options =
+        \\Run by greetd inside a kiosk compositor (see dkde-greeter-session); it
+        \\is not meant to be started by hand. No operands, no other options.
+        \\It asks greetd to sign the chosen account in and start its session.
+        \\
+        \\Environment:
+        \\  GREETD_SOCK              greetd's socket; set by greetd
+        \\  DKDE_GREETER_THEME=FILE  read this theme instead of
+        \\                           /etc/dkde/greeter.toml
+        \\
+        \\Files:
+        \\  /etc/dkde/greeter.toml           the look (see greeter.toml(5))
+        \\  /var/cache/dkde-greeter/         remembered sessions, shared
+        \\                                   backgrounds and pictures
+        \\  /usr/share/wayland-sessions, /usr/share/xsessions
+        \\                                   the sessions offered (*.desktop)
+        \\
+        \\Exit: 0 when the screen closes after a sign-in; 2 on an unknown option.
+        \\Manual: man dkde-greeter
+        ,
+    });
     common.perf.init();
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();

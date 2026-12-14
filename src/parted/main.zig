@@ -1591,7 +1591,38 @@ fn formatSize(buf: *[32]u8, bytes: u64) []const u8 {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-parted", .summary = "Partition manager", .usage = "[--selftest IMAGE]", .value_options = &.{"--selftest"} });
+    cli.handle(init.args, .{
+        .name = "dkde-parted",
+        .summary = "Partition manager",
+        .usage = "[IMAGE...] | --selftest IMAGE",
+        .options =
+        \\WARNING: applying changes can destroy all data on a disk. Practise on
+        \\an image file, and back up before using a real disk.
+        \\
+        \\Operands:
+        \\  IMAGE            disk image file(s) to list; absolute paths only
+        \\
+        \\Options:
+        \\  --selftest IMAGE  headless test of the commands the program makes.
+        \\                    Run as root (sudo); IMAGE must NOT exist: it is
+        \\                    created, used and deleted. Never touches a disk.
+        \\
+        \\In the window: changes (new table, partition, delete, format, resize,
+        \\label, flag, erase) are queued and run only after Apply and its
+        \\question; use "Show commands" first. They need your password (sudo).
+        \\Disks that are mounted, hold the running system or are in use by
+        \\LVM/RAID/encryption are refused. Log: ~/.local/state/dkde/parted.log
+        \\
+        \\Examples:
+        \\  truncate -s 2G /home/me/practice.img
+        \\  dkde-parted /home/me/practice.img
+        \\  sudo dkde-parted --selftest /var/tmp/selftest.img
+        \\
+        \\Exit: 0 ok, 1 self-test step failed, 2 bad option or self-test not run.
+        \\Manual: man dkde-parted
+        ,
+        .value_options = &.{"--selftest"},
+    });
     // `--selftest IMAGE` runs headless, with no window.
     if (init.args.vector.len > 2 and std.mem.eql(u8, std.mem.span(init.args.vector[1]), "--selftest")) {
         var debug_allocator: common.perf.Gpa = .{};
