@@ -4638,9 +4638,15 @@ fn configPath(buf: []u8) ?[:0]const u8 {
 }
 
 /// Reads the settings file (a missing one is fine) and applies it.
+/// Set once a settings file has been applied (or the defaults at start): later failures to read keep it.
+var config_loaded = false;
+
 fn loadConfig() void {
     var path_buf: [1024]u8 = undefined;
     var cfg: config.Config = .{};
+    // After the first load, a file that cannot be read (an editor saving by rename makes it vanish for a moment)
+    // or understood leaves what is in use alone: defaults would throw the shortcuts and rules away and move windows.
+    var kept = false;
     if (configPath(&path_buf)) |path| {
         if (readFile(path)) |text| {
             defer gpa.free(text);
@@ -4649,10 +4655,19 @@ fn loadConfig() void {
                 for (warnings.items) |w| gpa.free(w);
                 warnings.deinit(gpa);
             }
-            cfg = config.parse(gpa, text, &warnings) catch cfg;
+            if (config.parse(gpa, text, &warnings)) |parsed| {
+                cfg = parsed;
+            } else |_| {
+                if (config_loaded) kept = true;
+            }
             for (warnings.items) |w| c._wlr_log(c.WLR_ERROR, "%s: %.*s", path.ptr, @as(c_int, @intCast(w.len)), w.ptr);
-        }
+        } else if (config_loaded) kept = true;
     }
+    if (kept) {
+        c._wlr_log(c.WLR_INFO, "settings file unreadable; keeping the settings in use");
+        return;
+    }
+    config_loaded = true;
     buildBindings(cfg.keys);
     input_settings = cfg.input;
     replaceString(&xkb_layout, cfg.input.layout);

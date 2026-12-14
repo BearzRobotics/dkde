@@ -110,7 +110,7 @@ fn parseValue(raw) {
 
 fn check(dir) {
 	var tomlPath = path.join(dir, "theme.toml")
-	if (path.type(tomlPath) != "file") {
+	if (!isFile(tomlPath)) {
 		printErr("dkde-theme: ${tomlPath}: no theme.toml\n")
 		return 1
 	}
@@ -123,7 +123,8 @@ fn check(dir) {
 		var t = text.trim(line)
 		if (t == "" || text.startsWith(t, "#")) { continue }
 		if (text.startsWith(t, "[")) {
-			group = text.trim(text.slice(t, 1, text.width(t) - 2))
+			# A lone "[" has no name to cut out (a negative length is an error).
+			group = (text.endsWith(t, "]") && len(t) >= 2) ? text.trim(text.slice(t, 1, len(t) - 2)) : ""
 			if (!text.endsWith(t, "]") || !(group in groups)) {
 				printErr("${tomlPath}:${number}: unknown group ${t}\n")
 				problems = problems + 1
@@ -160,7 +161,7 @@ fn check(dir) {
 			printErr("${tomlPath}:${number}: [${group}] ${key}: '${value}' is not a colour\n")
 			problems = problems + 1
 		}
-		if ((key in pathKeys) && group != "colors" && value != "") {
+		if ((key in pathKeys) && !(group in colourGroups) && value != "") {
 			var full = value
 			if (!text.startsWith(value, "/") && !text.startsWith(value, "~/")) { full = path.join(dir, value) }
 			if (!text.startsWith(value, "~/") && path.type(full) == null) {
@@ -181,7 +182,7 @@ fn check(dir) {
 		printErr("dkde-theme: the folder name '${id}' is not a theme name (letters, digits, dot, dash, underscore)\n")
 		problems = problems + 1
 	}
-	if (path.type(path.join(dir, "style.css")) == "file") {
+	if (isFile(path.join(dir, "style.css"))) {
 		var css = file.read(path.join(dir, "style.css"))
 		if (text.startsWith(text.trim(css), "@import")) {
 			printErr("${dir}/style.css: GTK style sheets cannot @import other files here; put the rules in the file\n")
@@ -238,16 +239,22 @@ fn listThemes() {
 	var seen = []
 	var any = false
 	for (parent in searchDirs()) {
-		if (path.type(parent) != "dir") { continue }
+		if (!isDir(parent)) { continue }
 		var names = capture(ls -1 $parent)
 		if (names.status != 0) { continue }
 		for (id in text.split(text.trim(names.out), "\n")) {
 			var dir = path.join(parent, id)
-			if (id == "" || (id in seen) || path.type(path.join(dir, "theme.toml")) != "file") { continue }
+			if (id == "" || (id in seen) || !isFile(path.join(dir, "theme.toml"))) { continue }
 			list.push(seen, id)
-			var name = themeField(dir, "name")
+			# One unreadable theme must not end the whole list.
+			var name = ""
+			var description = ""
+			try {
+				name = themeField(dir, "name")
+				description = themeField(dir, "description")
+			} catch (e) {}
 			if (name == "") { name = id }
-			print("${id}\t${name}\t${dir}\t${themeField(dir, "description")}\n")
+			print("${id}\t${name}\t${dir}\t${description}\n")
 			any = true
 		}
 	}
@@ -469,7 +476,7 @@ fn newTheme(name, parent) {
 }
 
 fn tryTheme(dir, command) {
-	if (path.type(path.join(dir, "theme.toml")) != "file") {
+	if (!isFile(path.join(dir, "theme.toml"))) {
 		printErr("dkde-theme: ${dir}: no theme.toml\n")
 		return 1
 	}

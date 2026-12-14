@@ -122,6 +122,8 @@ const Client = struct {
     opacity: f32 = 1.0,
     /// Minimized by Show Desktop, so it can bring it back.
     desk_hidden: bool = false,
+    /// What publishClientState last wrote (all ones: nothing yet), so unchanged state is not written again at every arrange.
+    state_sig: u32 = 0xFFFFFFFF,
     /// WM_TRANSIENT_FOR: the window this one is a dialog of (0 = none), kept above it.
     transient_for: u32 = 0,
     /// WM_CLASS: the instance and the class, for the [[rules]].
@@ -471,8 +473,10 @@ fn place(cl: *Client, r0: layout.Rect) void {
     if (cl.frame != 0) {
         var fv = [_]u32{ @bitCast(outer.x), @bitCast(outer.y), clampSize(outer.w), clampSize(outer.h) };
         _ = c.xcb_configure_window(conn, cl.frame, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT, &fv);
-        var cv = [_]u32{ @bitCast(ins.l), @bitCast(ins.t), clampSize(inner.w), clampSize(inner.h) };
-        _ = c.xcb_configure_window(conn, cl.win, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT, &cv);
+        // No border of the client's own inside the frame (classic Xlib programs start with one): it would shift
+        // the picture and overflow the frame.
+        var cv = [_]u32{ @bitCast(ins.l), @bitCast(ins.t), clampSize(inner.w), clampSize(inner.h), 0 };
+        _ = c.xcb_configure_window(conn, cl.win, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT | c.XCB_CONFIG_WINDOW_BORDER_WIDTH, &cv);
         sendConfigureNotify(cl, .{ .x = outer.x + ins.l, .y = outer.y + ins.t, .w = inner.w, .h = inner.h });
         const changed = cl.fw != outer.w or cl.fh != outer.h;
         cl.fw = outer.w;
@@ -577,7 +581,19 @@ fn publishWorkArea() void {
     setCardinal(root, ._NET_WORKAREA, data[0 .. ws_count * 4]);
 }
 
-fn publishClientState(cl: *const Client) void {
+fn publishClientState(cl: *Client) void {
+    // Writing a property makes the server tell every interested program (panels re-read the whole list): only
+    // when something changed.
+    var sig: u32 = @as(u32, cl.ws) << 8;
+    if (cl.sticky) sig |= 1;
+    if (cl.below) sig |= 2;
+    if (cl.skip_taskbar) sig |= 4;
+    if (cl.above) sig |= 8;
+    if (cl.fullscreen) sig |= 16;
+    if (cl.maximized) sig |= 32;
+    if (cl.minimized) sig |= 64;
+    if (cl.state_sig == sig) return;
+    cl.state_sig = sig;
     var state: [8]u32 = undefined;
     var n: usize = 0;
     if (cl.sticky) {
@@ -670,7 +686,16 @@ fn arrange() void {
             }
         } else if (cl.mapped) {
             // Hiding a framed window unmaps the frame; its own unmap is announced for the frame, not the client.
-            cl.ignore_unmap +|= 1;
+            // A frameless client that has already unmapped itself produces no event for our unmap: counting one
+            // would swallow its real unmap later.
+            var will_unmap = true;
+            if (cl.frame == 0) {
+                if (c.xcb_get_window_attributes_reply(conn, c.xcb_get_window_attributes(conn, cl.win), null)) |a| {
+                    will_unmap = a.*.map_state != c.XCB_MAP_STATE_UNMAPPED;
+                    std.c.free(a);
+                }
+            }
+            if (will_unmap) cl.ignore_unmap +|= 1;
             _ = c.xcb_unmap_window(conn, outerWin(cl));
             cl.mapped = false;
         }
@@ -2231,7 +2256,15 @@ fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
                 if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = ev.width + ins.l + ins.r;
                 if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = ev.height + ins.t + ins.b;
             }
-            // What the client asked for may not be what it gets; arrange() tells it either way.
+            // What the client asked for may not be what it gets; the answer tells it either way. A window outside the
+            // tiling is answered alone: arranging every window for one request costs a repaint of all frames.
+            if (cl.mapped and visible(cl) and !tiledNow(cl)) {
+                const mon = monitors[monitorFor(cl)];
+                const r: layout.Rect = if (cl.fullscreen) mon.rect else if (cl.maximized) mon.work else .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h };
+                place(cl, r);
+                _ = c.xcb_flush(conn);
+                return;
+            }
             arrange();
             return;
         }
@@ -2290,7 +2323,7 @@ fn onUnmap(ev: *const c.xcb_unmap_notify_event_t) void {
     // only say so by sending the notice itself, to the root (ICCCM 4.1.4).
     if (ev.response_type & 0x80 != 0 and ev.event == root) {
         cl.mapped = false;
-        return unmanage(cl);
+        return withdraw(cl);
     }
     // The client's own unmap is reported to its frame (framed) or to the root; only one copy counts.
     const expected = if (cl.frame != 0) cl.frame else root;
@@ -2300,7 +2333,18 @@ fn onUnmap(ev: *const c.xcb_unmap_notify_event_t) void {
         return;
     }
     cl.mapped = false;
+    withdraw(cl);
+}
+
+/// The program took its window away but the window still exists: ICCCM wants the state properties gone, or a
+/// toolkit that looks at them when the window is shown again believes a stale state.
+fn withdraw(cl: *Client) void {
+    const win = cl.win;
     unmanage(cl);
+    _ = c.xcb_delete_property(conn, win, atom(.WM_STATE));
+    _ = c.xcb_delete_property(conn, win, atom(._NET_WM_STATE));
+    _ = c.xcb_delete_property(conn, win, atom(._NET_WM_DESKTOP));
+    _ = c.xcb_flush(conn);
 }
 
 fn onDestroy(ev: *const c.xcb_destroy_notify_event_t) void {
