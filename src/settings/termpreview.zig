@@ -52,13 +52,18 @@ pub const TermPreview = struct {
     pub fn refresh(self: *TermPreview) void {
         const font = self.config.getString(gpa, self.group, "font", "Monospace 11") catch return;
         defer gpa.free(font);
-        const scheme_name = self.config.getString(gpa, self.group, "color-scheme", "campbell") catch return;
+        const scheme_name = self.config.getString(gpa, self.group, "color-scheme", termschemes.default_scheme) catch return;
         defer gpa.free(scheme_name);
         const cursor = self.config.getString(gpa, self.group, "cursor-style", "block") catch return;
         defer gpa.free(cursor);
         const opacity = std.math.clamp(self.config.getInt(self.group, "opacity", 100), 20, 100);
         const padding = std.math.clamp(self.config.getInt(self.group, "padding", 4), 0, 40);
-        const s = termschemes.scheme(scheme_name);
+        var s = termschemes.scheme(scheme_name);
+        for (termschemes.override_keys, 0..) |key, i| {
+            const v = self.config.getString(gpa, self.group, key, "") catch continue;
+            defer gpa.free(v);
+            termschemes.applyOverride(&s, i, v);
+        }
 
         var css_buf: [256]u8 = undefined;
         const css = std.fmt.bufPrintSentinel(&css_buf, "box {{ background-color: rgba({d},{d},{d},{d:.2}); padding: {d}px; border-radius: 4px; border: 1px solid rgba(128,128,128,0.4); }}", .{

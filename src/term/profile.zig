@@ -18,7 +18,7 @@ pub const Startup = enum { windowed, maximized, fullscreen };
 pub const CloseOnExit = enum { always, never, success };
 
 pub const Scheme = termcore.schemes.Scheme;
-pub const default_scheme = termcore.schemes.default_scheme;
+pub const default_scheme = schemes.default_scheme;
 
 pub const scheme_names = schemes.names;
 pub const scheme = schemes.scheme;
@@ -37,6 +37,8 @@ pub const Profile = struct {
     directory: []u8,
     font: []u8,
     scheme_name: []u8,
+    /// The scheme with the profile's own `color-*` choices on top.
+    colors: Scheme,
     cursor: CursorStyle,
     osc52: bool,
     /// 0.2 to 1.0; below 1 the terminal background is see-through.
@@ -128,6 +130,12 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
     errdefer allocator.free(font);
     const scheme_name = try cfg.getString(allocator, group, "color-scheme", default_scheme);
     errdefer allocator.free(scheme_name);
+    var colors = scheme(scheme_name);
+    for (schemes.override_keys, 0..) |key, i| {
+        const v = try cfg.getString(allocator, group, key, "");
+        defer allocator.free(v);
+        schemes.applyOverride(&colors, i, v);
+    }
     const cursor_text = try cfg.getString(allocator, group, "cursor-style", "block");
     defer allocator.free(cursor_text);
     const title = try cfg.getString(allocator, group, "title", "");
@@ -151,6 +159,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .directory = directory,
         .font = font,
         .scheme_name = scheme_name,
+        .colors = colors,
         .cursor = parseCursor(cursor_text),
         .osc52 = cfg.getBool(group, "osc52", true),
         .opacity = opacityFromPercent(cfg.getInt(group, "opacity", 100)),
@@ -187,7 +196,8 @@ test "opacity is clamped" {
 
 test "scheme lookup is case-insensitive and falls back" {
     try std.testing.expectEqual(@as(u24, 0x002B36), scheme("Solarized-Dark").background);
-    try std.testing.expectEqual(@as(u24, 0x0C0C0C), scheme("no-such-scheme").background);
+    try std.testing.expectEqual(@as(u24, 0x000000), scheme("no-such-scheme").background);
+    try std.testing.expectEqual(@as(u24, 0xAA0000), scheme("no-such-scheme").ansi[1]);
 }
 
 test "cursor style parsing" {

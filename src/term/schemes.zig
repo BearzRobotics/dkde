@@ -55,23 +55,103 @@ const tango = [16]u24{
     0x555753, 0xEF2929, 0x8AE234, 0xFCE94F, 0x729FCF, 0xAD7FA8, 0x34E2E2, 0xEEEEEC,
 };
 
+/// The Linux console's own colours (the kernel's default VGA palette): pure black,
+/// red AA0000, brown AA5500, light grey AAAAAA, and bright variants at 55 and FF.
+/// What `ls --color`, `dmesg` and every ANSI program look like on a text console.
+const linux_console: Scheme = .{ .background = 0x000000, .foreground = 0xAAAAAA, .ansi = .{
+    0x000000, 0xAA0000, 0x00AA00, 0xAA5500, 0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA,
+    0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
+} };
+
+/// The scheme a profile uses when it names none (or an unknown one).
+pub const default_scheme = "linux";
+
 /// Every scheme's name, for menus and Settings.
 pub const names = blk: {
-    var list: [termcore.schemes.names.len + extra.len][:0]const u8 = undefined;
-    list[0] = "campbell";
-    list[1] = "one-half-dark";
-    list[2] = "solarized-dark";
-    list[3] = "solarized-light";
-    for (extra, 0..) |e, i| list[termcore.schemes.names.len + i] = e.name;
+    var list: [1 + termcore.schemes.names.len + extra.len][:0]const u8 = undefined;
+    list[0] = "linux";
+    list[1] = "campbell";
+    list[2] = "one-half-dark";
+    list[3] = "solarized-dark";
+    list[4] = "solarized-light";
+    for (extra, 0..) |e, i| list[1 + termcore.schemes.names.len + i] = e.name;
     break :blk list;
 };
 
-/// Looks a scheme up by name (any case); unknown names give the default.
+/// Looks a scheme up by name (any case); unknown names give the Linux console's.
 pub fn scheme(name: []const u8) Scheme {
     for (extra) |e| if (std.ascii.eqlIgnoreCase(e.name, name)) return e.scheme;
-    return termcore.schemes.scheme(name);
+    for (termcore.schemes.names) |n| if (std.ascii.eqlIgnoreCase(n, name)) return termcore.schemes.scheme(name);
+    return linux_console;
 }
 
+/// Profile keys that override one colour of the chosen scheme: `color-background`,
+/// `color-foreground` and `color-0` to `color-15` (the ANSI colours). Empty or missing keeps the scheme's.
+pub const override_keys = [18][:0]const u8{
+    "color-background", "color-foreground",
+    "color-0",          "color-1",
+    "color-2",          "color-3",
+    "color-4",          "color-5",
+    "color-6",          "color-7",
+    "color-8",          "color-9",
+    "color-10",         "color-11",
+    "color-12",         "color-13",
+    "color-14",         "color-15",
+};
+
+/// Reads "#rrggbb" or "rgb(r, g, b)" (what GTK writes); null for anything else.
+pub fn parseColor(text: []const u8) ?u24 {
+    const t = std.mem.trim(u8, text, " ");
+    if (t.len == 7 and t[0] == '#') return std.fmt.parseInt(u24, t[1..], 16) catch null;
+    if (std.mem.startsWith(u8, t, "rgb(") and t[t.len - 1] == ')') {
+        var parts = std.mem.splitScalar(u8, t[4 .. t.len - 1], ',');
+        var rgb: u24 = 0;
+        for (0..3) |_| {
+            const part = std.mem.trim(u8, parts.next() orelse return null, " ");
+            const v = std.fmt.parseInt(u8, part, 10) catch return null;
+            rgb = rgb << 8 | v;
+        }
+        if (parts.next() != null) return null;
+        return rgb;
+    }
+    return null;
+}
+
+/// Puts one override (index into `override_keys`) onto a scheme. A value that is not a colour changes nothing.
+pub fn applyOverride(s: *Scheme, index: usize, value: []const u8) void {
+    const c = parseColor(value) orelse return;
+    switch (index) {
+        0 => s.background = c,
+        1 => s.foreground = c,
+        else => if (index < override_keys.len) {
+            s.ansi[index - 2] = c;
+        },
+    }
+}
+
+test "the Linux console palette is the kernel's" {
+    const s = scheme("linux");
+    try std.testing.expectEqual(@as(u24, 0x000000), s.ansi[0]);
+    try std.testing.expectEqual(@as(u24, 0xAA0000), s.ansi[1]);
+    try std.testing.expectEqual(@as(u24, 0xAA5500), s.ansi[3]);
+    try std.testing.expectEqual(@as(u24, 0xAAAAAA), s.ansi[7]);
+    try std.testing.expectEqual(@as(u24, 0xFFFFFF), s.ansi[15]);
+    // Unknown names land on it, and campbell is still there by name.
+    try std.testing.expectEqual(@as(u24, 0xAA0000), scheme("no-such").ansi[1]);
+    try std.testing.expectEqual(@as(u24, 0xC50F1F), scheme("Campbell").ansi[1]);
+}
+
+test "overrides change one colour and ignore junk" {
+    var s = scheme("linux");
+    applyOverride(&s, 0, "#102030");
+    applyOverride(&s, 3, "rgb(255,0, 128)");
+    applyOverride(&s, 4, "banana");
+    applyOverride(&s, 99, "#ffffff");
+    try std.testing.expectEqual(@as(u24, 0x102030), s.background);
+    try std.testing.expectEqual(@as(u24, 0xFF0080), s.ansi[1]);
+    try std.testing.expectEqual(@as(u24, 0xAA5500), s.ansi[3]);
+    try std.testing.expectEqual(@as(u24, 0x00AA00), s.ansi[2]);
+}
 
 test "the extra schemes are found and listed" {
     try std.testing.expectEqual(@as(u24, 0x282A36), scheme("Dracula").background);

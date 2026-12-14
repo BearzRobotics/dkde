@@ -9,7 +9,7 @@ dkde-snip [--full | --region | --window | --gui] [--area X,Y,W,H] [--delay SECON
 dkde-snip --scroll-region X,Y,W,H
 
 # DESCRIPTION
-dkde-snip takes screenshots through the wlr-screencopy protocol, or by reading the root window on X11 (dkde-wm and other X11 desktops). The whole output is captured first; for a region the picture is shown frozen and you drag a rectangle on it. If the compositor does not offer the protocol, or refuses it, the program says so and exits. Capturing a single window is not offered, because the protocols used give no window geometry.
+dkde-snip takes screenshots through the wlr-screencopy protocol, or by reading the root window on X11 (dkde-wm and other X11 desktops). The whole output is captured first; for a region the picture is shown frozen and you drag a rectangle on it. The toolbar that appears by the area can be moved: drag the dotted grip at its left edge, and it stays there while the area changes (it is kept on the screen, so a full-screen area, Ctrl+A, does not hide what is under it). Button names appear beside the bar. If the compositor does not offer the protocol, or refuses it, the program says so and exits. Capturing a single window is not offered, because the protocols used give no window geometry.
 
 Without a mode option the program opens its own window to choose from.
 

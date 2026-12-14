@@ -1206,6 +1206,14 @@ window .dkde-snip-bar button:disabled { opacity: 0.35; }
   padding: 8px 14px;
   border-radius: 8px;
 }
+.dkde-snip-tip {
+  background-color: rgba(0, 0, 0, 0.82);
+  color: #ffffff;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 0.9em;
+}
+.dkde-snip-grip { color: rgba(255, 255, 255, 0.6); padding: 0 4px; font-size: 1.2em; }
 entry.dkde-snip-text { min-height: 28px; }
 
 /* The Rosquin day glyph: components of RosquinGlyphs.ttf printed over one another.

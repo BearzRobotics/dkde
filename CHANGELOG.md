@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Terminal: the Linux console's own colours by default** (new scheme `linux`: black `000000`, red `AA0000`, grey-white `AAAAAA`, bright variants at `55` and `FF`; the old default, Campbell, gave a near-black `0C0C0C`, pinkish red `C50F1F` and cream-ish white). A profile that names `campbell` or another scheme keeps it. **Your own colours:** Settings > Terminal > a profile > Custom colours sets the background, text and each of the 16 ANSI colours over the chosen scheme (`color-background`, `color-foreground`, `color-0` to `color-15` in the profile, as `#rrggbb`); "Back to the scheme's colours" removes them.
+- **Screenshot tool: the toolbar moves, and its button names stay on the screen.** Drag the grip at the toolbar's left edge; it stays where it is put (and on the screen) while the area changes. The names of the buttons are now drawn inside the editor, beside the bar, not in separate tooltip windows, which ended up off the screen when the bar sat at the bottom (Ctrl+A, the whole screen).
+- **Settings > Date & time: the time zone shows the real one.** A system zone that the zone list leaves out (`Etc/UTC`, `Etc/GMT+5`, anything renamed) was not found, so the box showed its first entry as if it were set. The current zone is now added to the list and selected.
+
 ## 0.3.9-rc13 (2026-12-13)
 
 - **Windows remember their size and place.** A floating window opens as big, and where, it was when its program last closed (dkde-wm; the Wayland compositor has the same code, not yet run on a real session). Settings > Windows has the switch (`[windows] remember-geometry`, on by default); a `[[rules]]` entry for the program wins; the places live in `~/.local/state/dkde/window-geometry`.

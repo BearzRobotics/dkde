@@ -957,7 +957,7 @@ pub const term_profile_template =
     \\# Starting folder; empty is your home.
     \\directory = ""
     \\font = "Monospace 11"
-    \\color-scheme = "campbell"
+    \\color-scheme = "linux"
     \\# block, bar or underline
     \\cursor-style = "block"
     \\# Window title and tab icon; empty uses the program's own.

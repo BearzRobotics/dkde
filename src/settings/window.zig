@@ -2262,7 +2262,8 @@ pub const SettingsWindow = struct {
             self.term_previews.append(self.allocator, preview) catch preview.destroy();
             inner.append(preview.widget());
             addRow(inner, common.tr("Font"), self.fontButton(&self.term, group, "font", "Monospace 11").as(gtk.Widget));
-            addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, "campbell").as(gtk.Widget));
+            addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, termschemes.default_scheme).as(gtk.Widget));
+            inner.append(self.customColours(group));
             addRowDesc(inner, common.tr("Mode"), "dkconsole looks and works like the console, from dkconsole's settings; new tabs use it", self.choice(&self.term, group, "mode", &.{ "normal", "dkconsole" }, "normal").as(gtk.Widget));
             addRow(inner, common.tr("Cursor"), self.choice(&self.term, group, "cursor-style", &.{ "block", "bar", "underline" }, "block").as(gtk.Widget));
             addRow(inner, common.tr("Background opacity (%)"), self.spin(&self.term, group, "opacity", 20, 100, 100).as(gtk.Widget));
@@ -2281,6 +2282,83 @@ pub const SettingsWindow = struct {
             inner.append(remove.as(gtk.Widget));
             box.append(frame.as(gtk.Widget));
         }
+    }
+
+    /// One colour button for a profile's `color-*` key; it shows the scheme's colour until the user picks one.
+    fn colourButton(self: *SettingsWindow, group: [:0]const u8, index: usize) *gtk.ColorDialogButton {
+        const key = termschemes.override_keys[index];
+        const button = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
+        const name = self.term.getString(self.allocator, group, "color-scheme", termschemes.default_scheme) catch null;
+        defer if (name) |n| self.allocator.free(n);
+        var shown = termschemes.scheme(name orelse termschemes.default_scheme);
+        const saved = self.term.getString(self.allocator, group, key, "") catch null;
+        defer if (saved) |v| self.allocator.free(v);
+        if (saved) |v| termschemes.applyOverride(&shown, index, v);
+        const c: u24 = switch (index) {
+            0 => shown.background,
+            1 => shown.foreground,
+            else => shown.ansi[index - 2],
+        };
+        var rgba: gdk.RGBA = .{ .f_red = @as(f32, @floatFromInt(c >> 16 & 255)) / 255.0, .f_green = @as(f32, @floatFromInt(c >> 8 & 255)) / 255.0, .f_blue = @as(f32, @floatFromInt(c & 255)) / 255.0, .f_alpha = 1.0 };
+        button.setRgba(&rgba);
+        _ = gobject.Object.signals.notify.connect(button, *Binding, &onTermColour, self.bind(&self.term, group, key), .{ .detail = "rgba" });
+        return button;
+    }
+
+    /// GTK writes "rgb(r,g,b)"; the profile file keeps "#rrggbb", which is easier to read and edit.
+    fn onTermColour(button: *gtk.ColorDialogButton, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
+        const rgba = button.getRgba();
+        var buf: [8]u8 = undefined;
+        const r: u8 = @intFromFloat(std.math.clamp(rgba.f_red, 0, 1) * 255 + 0.5);
+        const g: u8 = @intFromFloat(std.math.clamp(rgba.f_green, 0, 1) * 255 + 0.5);
+        const bl: u8 = @intFromFloat(std.math.clamp(rgba.f_blue, 0, 1) * 255 + 0.5);
+        const text = std.fmt.bufPrintSentinel(&buf, "#{x:0>2}{x:0>2}{x:0>2}", .{ r, g, bl }, 0) catch return;
+        b.config.setString(b.group, b.key, text) catch {};
+    }
+
+    const ResetColoursCtx = struct { window: *SettingsWindow, group: [:0]const u8 };
+
+    fn onResetColours(_: *gtk.Button, ctx: *ResetColoursCtx) callconv(.c) void {
+        for (termschemes.override_keys) |key| ctx.window.term.removeKey(ctx.group, key) catch {};
+        _ = glib.idleAdd(rebuildProfilesIdle, ctx.window);
+    }
+
+    fn onResetColoursDestroy(_: *gtk.Button, ctx: *ResetColoursCtx) callconv(.c) void {
+        ctx.window.allocator.destroy(ctx);
+    }
+
+    /// "Custom colours": background, text and the 16 ANSI colours, over the chosen scheme.
+    fn customColours(self: *SettingsWindow, group: [:0]const u8) *gtk.Widget {
+        const expander = gtk.Expander.new(common.tr("Custom colours"));
+        const box = gtk.Box.new(.vertical, 6);
+        box.as(gtk.Widget).setMarginTop(6);
+        const note = gtk.Label.new(common.tr("Change single colours of the scheme above. Red, green and the rest are the ANSI colours programs ask for; the second row is their bright form."));
+        note.setXalign(0);
+        note.setWrap(1);
+        note.as(gtk.Widget).addCssClass("dim-label");
+        box.append(note.as(gtk.Widget));
+        addRow(box, common.tr("Background"), self.colourButton(group, 0).as(gtk.Widget));
+        addRow(box, common.tr("Text"), self.colourButton(group, 1).as(gtk.Widget));
+        const labels = [_][:0]const u8{ "Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White" };
+        inline for (.{ 0, 8 }) |first| {
+            const row = gtk.Box.new(.horizontal, 4);
+            for (0..8) |i| {
+                const b = self.colourButton(group, 2 + first + i);
+                b.as(gtk.Widget).setTooltipText(labels[i]);
+                row.append(b.as(gtk.Widget));
+            }
+            box.append(row.as(gtk.Widget));
+        }
+        const reset = gtk.Button.newWithLabel(common.tr("Back to the scheme\u{2019}s colours"));
+        if (self.allocator.create(ResetColoursCtx)) |ctx| {
+            ctx.* = .{ .window = self, .group = group };
+            _ = gtk.Button.signals.clicked.connect(reset, *ResetColoursCtx, &onResetColours, ctx, .{});
+            _ = gtk.Widget.signals.destroy.connect(reset, *ResetColoursCtx, &onResetColoursDestroy, ctx, .{});
+        } else |_| {}
+        reset.as(gtk.Widget).setHalign(.start);
+        box.append(reset.as(gtk.Widget));
+        expander.setChild(box.as(gtk.Widget));
+        return expander.as(gtk.Widget);
     }
 
     const RemoveProfileCtx = struct { window: *SettingsWindow, group: [:0]u8 };

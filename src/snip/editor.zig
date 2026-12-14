@@ -102,6 +102,18 @@ pub const Editor = struct {
     compact: bool = false,
     colors: *gtk.DrawingArea,
     hint: *gtk.Label,
+    /// The name of the button under the pointer. GTK's own tooltips are separate windows, and
+    /// under a fullscreen window they can land off the screen (a bar at the bottom edge); this is drawn inside it.
+    tip: *gtk.Label,
+    overlay: *gtk.Overlay,
+    /// The grip that moves the bar, at its start.
+    grip: *gtk.Label,
+    /// Where the bar is, in window pixels; set by `placeBar` or by dragging the grip.
+    bar_pos: annot.Point = .{ .x = 0, .y = 0 },
+    bar_size: annot.Point = .{ .x = 0, .y = 0 },
+    /// The user moved the bar: it stays where they put it, whatever the selection does.
+    bar_moved: bool = false,
+    bar_drag_from: ?annot.Point = null,
     entry: *gtk.Entry,
     undo_button: *gtk.Button,
     redo_button: *gtk.Button,
@@ -143,6 +155,9 @@ pub const Editor = struct {
             .bar_seps = .{ gtk.Separator.new(.vertical), gtk.Separator.new(.vertical) },
             .colors = gtk.DrawingArea.new(),
             .hint = gtk.Label.new(common.tr("Drag to choose an area. Ctrl+A takes the whole screen, Esc cancels.\nAfter choosing, the \u{21F5} button captures a page that scrolls, joined into one tall picture.")),
+            .tip = gtk.Label.new(""),
+            .overlay = overlay,
+            .grip = gtk.Label.new("\u{283F}"),
             .entry = gtk.Entry.new(),
             .undo_button = undefined,
             .redo_button = undefined,
@@ -171,6 +186,23 @@ pub const Editor = struct {
         self.hint.as(gtk.Widget).setMarginTop(24);
         self.hint.as(gtk.Widget).setCanTarget(0);
         overlay.addOverlay(self.hint.as(gtk.Widget));
+
+        self.tip.as(gtk.Widget).addCssClass("dkde-snip-tip");
+        self.tip.as(gtk.Widget).setHalign(.start);
+        self.tip.as(gtk.Widget).setValign(.start);
+        self.tip.as(gtk.Widget).setCanTarget(0);
+        self.tip.as(gtk.Widget).setVisible(0);
+        overlay.addOverlay(self.tip.as(gtk.Widget));
+
+        // Moving the bar. The gesture sits on the overlay, which stays put; one on the grip itself would
+        // see the pointer stand still relative to it as it follows the pointer.
+        const move = gtk.GestureDrag.new();
+        move.as(gtk.GestureSingle).setButton(1);
+        move.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.GestureDrag.signals.drag_begin.connect(move, *Editor, &onBarGrab, self, .{});
+        _ = gtk.GestureDrag.signals.drag_update.connect(move, *Editor, &onBarMove, self, .{});
+        _ = gtk.GestureDrag.signals.drag_end.connect(move, *Editor, &onBarDrop, self, .{});
+        overlay.as(gtk.Widget).addController(move.as(gtk.EventController));
 
         self.entry.as(gtk.Widget).addCssClass("dkde-snip-text");
         self.entry.as(gtk.Widget).setHalign(.start);
@@ -254,6 +286,10 @@ pub const Editor = struct {
         const a = self.arena.allocator();
         self.bar.as(gtk.Widget).addCssClass("dkde-snip-bar");
 
+        self.grip.as(gtk.Widget).addCssClass("dkde-snip-grip");
+        self.grip.as(gtk.Widget).setCursorFromName("grab");
+        self.tipFor(self.grip.as(gtk.Widget), common.tr("Drag to move this bar"));
+        self.bar.append(self.grip.as(gtk.Widget));
         self.bar.append(self.row_tools.as(gtk.Widget));
         self.bar.append(self.bar_seps[0].as(gtk.Widget));
         self.bar.append(self.row_style.as(gtk.Widget));
@@ -264,7 +300,7 @@ pub const Editor = struct {
         for (tool_list) |t| {
             const b = gtk.ToggleButton.new();
             b.as(gtk.Button).setLabel(t.glyph);
-            b.as(gtk.Widget).setTooltipText(t.tip);
+            self.tipFor(b.as(gtk.Widget), t.tip);
             if (first) |f| b.setGroup(f) else first = b;
             if (t.tool == .select) b.setActive(1);
             const ctx = a.create(ToolCtx) catch continue;
@@ -279,7 +315,7 @@ pub const Editor = struct {
         const click = gtk.GestureClick.new();
         _ = gtk.GestureClick.signals.pressed.connect(click, *Editor, &onColorClick, self, .{});
         self.colors.as(gtk.Widget).addController(click.as(gtk.EventController));
-        self.colors.as(gtk.Widget).setTooltipText(common.tr("Colour. The mouse wheel changes the thickness."));
+        self.tipFor(self.colors.as(gtk.Widget), common.tr("Colour. The mouse wheel changes the thickness."));
         self.row_style.append(self.colors.as(gtk.Widget));
         self.row_style.append(gtk.Separator.new(.vertical).as(gtk.Widget));
 
@@ -302,7 +338,7 @@ pub const Editor = struct {
 
     fn actionButton(self: *Editor, row: *gtk.Box, icon: ?[:0]const u8, glyph: ?[:0]const u8, tip: [:0]const u8, action: Action) *gtk.Button {
         const b = if (icon) |i| gtk.Button.newFromIconName(i) else gtk.Button.newWithLabel(glyph.?);
-        b.as(gtk.Widget).setTooltipText(tip);
+        self.tipFor(b.as(gtk.Widget), tip);
         const ctx = self.arena.allocator().create(ActionCtx) catch return b;
         ctx.* = .{ .editor = self, .action = action };
         _ = gtk.Button.signals.clicked.connect(b, *ActionCtx, &onAction, ctx, .{});
@@ -330,6 +366,95 @@ pub const Editor = struct {
             .scroll => self.finish(.scroll),
             .close => self.finish(.cancel),
         }
+    }
+
+    const TipCtx = struct { editor: *Editor, widget: *gtk.Widget, text: [:0]const u8 };
+
+    /// Names `widget` when the pointer is over it, in the editor's own window.
+    fn tipFor(self: *Editor, widget: *gtk.Widget, text: [:0]const u8) void {
+        const ctx = self.arena.allocator().create(TipCtx) catch return;
+        ctx.* = .{ .editor = self, .widget = widget, .text = text };
+        const motion = gtk.EventControllerMotion.new();
+        _ = gtk.EventControllerMotion.signals.enter.connect(motion, *TipCtx, &onTipEnter, ctx, .{});
+        _ = gtk.EventControllerMotion.signals.leave.connect(motion, *TipCtx, &onTipLeave, ctx, .{});
+        widget.addController(motion.as(gtk.EventController));
+    }
+
+    fn onTipEnter(_: *gtk.EventControllerMotion, _: f64, _: f64, ctx: *TipCtx) callconv(.c) void {
+        const self = ctx.editor;
+        if (self.closed or self.drag != .none or self.bar_drag_from != null) return;
+        const label = self.tip;
+        const w = label.as(gtk.Widget);
+        label.setLabel(ctx.text);
+        w.setMarginStart(0);
+        w.setMarginTop(0);
+        w.setVisible(1);
+        var size: gtk.Requisition = undefined;
+        w.getPreferredSize(null, &size);
+        const area = self.area.as(gtk.Widget);
+        const ww: f64 = @floatFromInt(area.getWidth());
+        const wh: f64 = @floatFromInt(area.getHeight());
+        const tw: f64 = @floatFromInt(size.f_width);
+        const th: f64 = @floatFromInt(size.f_height);
+        // Centred on the button, below the bar, or above it when there is no room below.
+        var bx: f64 = 0;
+        var by: f64 = 0;
+        const bw: f64 = @floatFromInt(ctx.widget.getWidth());
+        if (ctx.widget.translateCoordinates(self.overlay.as(gtk.Widget), 0, 0, &bx, &by) == 0) {
+            bx = self.bar_pos.x;
+        }
+        const x = std.math.clamp(bx + bw / 2 - tw / 2, 0, @max(0, ww - tw));
+        const below = self.bar_pos.y + self.bar_size.y + 6;
+        const y = if (below + th <= wh) below else @max(0, self.bar_pos.y - th - 6);
+        w.setMarginStart(@intFromFloat(x));
+        w.setMarginTop(@intFromFloat(y));
+    }
+
+    fn onTipLeave(_: *gtk.EventControllerMotion, ctx: *TipCtx) callconv(.c) void {
+        ctx.editor.tip.as(gtk.Widget).setVisible(0);
+    }
+
+    fn setBarMargins(self: *Editor, pos: annot.Point) void {
+        const bar = self.bar.as(gtk.Widget);
+        bar.setMarginStart(@intFromFloat(pos.x));
+        bar.setMarginTop(@intFromFloat(pos.y));
+        self.bar_pos = pos;
+    }
+
+    fn onBarGrab(g: *gtk.GestureDrag, x: f64, y: f64, self: *Editor) callconv(.c) void {
+        const gesture = g.as(gtk.Gesture);
+        // Only a press on the grip is ours; anything else goes on to the buttons and the picture.
+        var gx: f64 = 0;
+        var gy: f64 = 0;
+        const grip = self.grip.as(gtk.Widget);
+        if (self.bar.as(gtk.Widget).isVisible() == 0 or
+            grip.translateCoordinates(self.overlay.as(gtk.Widget), 0, 0, &gx, &gy) == 0 or
+            x < gx or y < gy or x > gx + @as(f64, @floatFromInt(grip.getWidth())) or y > gy + @as(f64, @floatFromInt(grip.getHeight())))
+        {
+            _ = gesture.setState(.denied);
+            return;
+        }
+        _ = gesture.setState(.claimed);
+        self.tip.as(gtk.Widget).setVisible(0);
+        self.bar_drag_from = self.bar_pos;
+    }
+
+    fn onBarMove(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *Editor) callconv(.c) void {
+        const from = self.bar_drag_from orelse return;
+        const area = self.area.as(gtk.Widget);
+        const ww: f64 = @floatFromInt(area.getWidth());
+        const wh: f64 = @floatFromInt(area.getHeight());
+        // The bar stays whole on the screen, so it can always be grabbed again.
+        const pos: annot.Point = .{
+            .x = std.math.clamp(from.x + dx, 0, @max(0, ww - self.bar_size.x)),
+            .y = std.math.clamp(from.y + dy, 0, @max(0, wh - self.bar_size.y)),
+        };
+        self.bar_moved = true;
+        self.setBarMargins(pos);
+    }
+
+    fn onBarDrop(_: *gtk.GestureDrag, _: f64, _: f64, self: *Editor) callconv(.c) void {
+        self.bar_drag_from = null;
     }
 
     /// Puts the toolbar by the selection.
@@ -361,9 +486,22 @@ pub const Editor = struct {
             ww,
             wh,
         );
-        self.setCompact(layout.compact);
-        bar.setMarginStart(@intFromFloat(layout.pos.x));
-        bar.setMarginTop(@intFromFloat(layout.pos.y));
+        if (self.bar_moved) {
+            // Where the user put it, in the one-row shape, kept on the screen.
+            self.setCompact(false);
+            self.bar_size = .{ .x = @floatFromInt(wide_nat.f_width), .y = @floatFromInt(wide_nat.f_height) };
+            self.setBarMargins(.{
+                .x = std.math.clamp(self.bar_pos.x, 0, @max(0, ww - self.bar_size.x)),
+                .y = std.math.clamp(self.bar_pos.y, 0, @max(0, wh - self.bar_size.y)),
+            });
+        } else {
+            self.setCompact(layout.compact);
+            self.bar_size = if (layout.compact)
+                .{ .x = @floatFromInt(compact_nat.f_width), .y = @floatFromInt(compact_nat.f_height) }
+            else
+                .{ .x = @floatFromInt(wide_nat.f_width), .y = @floatFromInt(wide_nat.f_height) };
+            self.setBarMargins(layout.pos);
+        }
         bar.setVisible(1);
         self.hint.as(gtk.Widget).setVisible(0);
     }

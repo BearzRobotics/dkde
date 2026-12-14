@@ -40,10 +40,13 @@ height = 560
 ## colours and so on from dkconsole's settings (see dkde-term(1))
 #mode = "normal"
 #font = "Monospace 11"
-## campbell, one-half-dark, one-half-light, solarized-dark, solarized-light,
+## linux (the Linux console's own colours), campbell, one-half-dark, one-half-light, solarized-dark, solarized-light,
 ## tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord,
 ## monokai, tomorrow-night or catppuccin-mocha
-#color-scheme = "campbell"
+#color-scheme = "linux"
+## Your own colours on top of the scheme: color-background, color-foreground and
+## color-0 to color-15 (the ANSI colours, 8 to 15 bright), each as #rrggbb.
+#color-1 = "#aa0000"
 ## block, bar or underline
 #cursor-style = "block"
 ## Window title and tab icon; empty uses the program's own.

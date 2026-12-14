@@ -1478,10 +1478,13 @@ pub const DateTimePage = struct {
 
         // Time zone.
         loadZones(st);
+        const now = currentZone();
+        defer if (now) |n| gpa.free(n);
+        // The system's own zone may be one the index leaves out (Etc/UTC, Etc/GMT+5, a
+        // zone renamed since): list it, or the box would show the first row as if it were set.
+        if (now) |n| addZoneIfMissing(st, n);
         if (st.zones.len > 0) {
             const zone_drop = dropdownOf(@ptrCast(st.zones));
-            const now = currentZone();
-            defer if (now) |n| gpa.free(n);
             if (now) |n| for (st.zones, 0..) |z, i| if (std.mem.eql(u8, z, n)) zone_drop.setSelected(@intCast(i));
             _ = gobject.Object.signals.notify.connect(zone_drop, *State, &onZone, st, .{ .detail = "selected" });
             common.elevate.gate(zone_drop.as(gtk.Widget));
@@ -1582,6 +1585,22 @@ pub const DateTimePage = struct {
             }
         }.less);
         st.zones = list.toOwnedSlice(gpa) catch &.{};
+    }
+
+    fn addZoneIfMissing(st: *State, zone: []const u8) void {
+        for (st.zones) |z| if (std.mem.eql(u8, z, zone)) return;
+        const copy = gpa.dupe(u8, zone) catch return;
+        const grown = gpa.realloc(st.zones, st.zones.len + 1) catch {
+            gpa.free(copy);
+            return;
+        };
+        grown[grown.len - 1] = copy;
+        std.mem.sort([]u8, grown, {}, struct {
+            fn less(_: void, a: []u8, b: []u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.less);
+        st.zones = grown;
     }
 
     fn currentZone() ?[]u8 {
