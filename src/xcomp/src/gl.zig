@@ -715,7 +715,13 @@ pub const Renderer = struct {
         defer a.free(px);
         c.glPixelStorei(c.GL_PACK_ALIGNMENT, 1);
         c.glReadPixels(0, 0, self.w, self.h, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
-        const file = fopen(dump_path.ptr, "wb") orelse return;
+        // Never through a symbolic link someone left at the path, and readable by the owner only.
+        const fd = open(dump_path.ptr, @bitCast(std.c.O{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .NOFOLLOW = true, .CLOEXEC = true }), @as(c_uint, 0o600));
+        if (fd < 0) return;
+        const file = fdopen(fd, "wb") orelse {
+            _ = close(fd);
+            return;
+        };
         defer _ = fclose(file);
         var head: [32]u8 = undefined;
         const text = std.fmt.bufPrint(&head, "P6\n{d} {d}\n255\n", .{ w, h }) catch return;
@@ -777,6 +783,8 @@ pub const Renderer = struct {
     }
 };
 
-extern fn fopen(path: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn close(fd: c_int) c_int;
+extern fn fdopen(fd: c_int, mode: [*:0]const u8) ?*anyopaque;
 extern fn fwrite(ptr: [*]const u8, size: usize, n: usize, file: *anyopaque) usize;
 extern fn fclose(file: *anyopaque) c_int;

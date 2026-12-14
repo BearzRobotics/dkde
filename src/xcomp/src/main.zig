@@ -354,6 +354,10 @@ fn refresh(w: *Win) void {
     const need: usize = @as(usize, @intCast(rw)) * @as(usize, @intCast(rh)) * 4;
     if (len != need) {
         warn("window {x}: a {d}-bit picture is not handled", .{ w.id, reply.*.depth });
+        // Said once: tried again only when the window next changes, not at every frame.
+        w.full = false;
+        w.tw = w.w;
+        w.th = w.h;
         return;
     }
     const data = c.xcb_get_image_data(reply)[0..len];
@@ -512,7 +516,7 @@ fn currentPost(now: u32) gl.Post {
         }
     }
     if (cfg.effects.motion_blur) {
-        if (animating or cube_turn != null or zoomMoving()) motion_ms = now;
+        if (anyAnimation()) motion_ms = now;
         const since = now -% motion_ms;
         if (motion_ms != 0 and since < 180) p.motion = 0.5 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
     }
@@ -570,7 +574,12 @@ fn buildLayers(now: u32) void {
     const sh: f32 = @floatFromInt(screen_h);
     if (bg_tex != 0) layers.append(gpa, .{ .tex = bg_tex, .x = 0, .y = 0, .w = sw, .h = sh }) catch {};
     for (wins.items) |w| {
-        if (!w.mapped or w.tex == 0) continue;
+        if (!w.mapped) continue;
+        if (w.tex == 0) {
+            // Nothing to animate: a window that is not drawn must not keep the frames coming.
+            w.open = null;
+            continue;
+        }
         const x: f32 = @floatFromInt(w.x + w.border);
         const y: f32 = @floatFromInt(w.y + w.border);
         const lw: f32 = @floatFromInt(w.tw);
@@ -896,6 +905,14 @@ fn activate() void {
     _ = c.xcb_xfixes_create_region(conn, region, 0, null);
     _ = c.xcb_xfixes_set_window_shape_region(conn, overlay, c.XCB_SHAPE_SK_INPUT, 0, 0, region);
     _ = c.xcb_xfixes_destroy_region(conn, region);
+    // The screen may have changed size while compositing was off: those events are not followed then.
+    if (c.xcb_get_geometry_reply(conn, c.xcb_get_geometry(conn, root), null)) |g| {
+        if (g.*.width > 0 and g.*.height > 0) {
+            screen_w = g.*.width;
+            screen_h = g.*.height;
+        }
+        std.c.free(g);
+    }
     ws_count = std.math.clamp(cardinal(root, a_number_of_desktops) orelse cfg.workspaces, 1, 9);
     ws_current = @min(cardinal(root, a_current_desktop) orelse 0, 8);
     renderer = gl.Renderer.init(gpa, conn, screen_index, overlay, screen.root_visual, screen_w, screen_h) orelse {
@@ -909,7 +926,13 @@ fn activate() void {
     // Damage is watched before the windows are redirected: redirecting makes the clients paint again, and what
     // they paint in answer must not be missed.
     scanTree();
-    _ = c.xcb_composite_redirect_subwindows(conn, root, c.XCB_COMPOSITE_REDIRECT_MANUAL);
+    if (c.xcb_request_check(conn, c.xcb_composite_redirect_subwindows_checked(conn, root, c.XCB_COMPOSITE_REDIRECT_MANUAL))) |err| {
+        std.c.free(err);
+        warn("another program already redirects the windows: not compositing", .{});
+        gl_failed = true;
+        deactivate();
+        return;
+    }
     repaintClients();
     loadBackground();
     need_paint = true;
