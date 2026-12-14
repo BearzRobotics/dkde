@@ -46,6 +46,23 @@ done
 mkdir "$T/Empty"
 dksh "$S" check "$T/Empty" >/dev/null 2>&1; [ $? -eq 1 ] || fail "a folder without theme.toml checks"
 
+# A lone "[" is a mistake to report, not a crash (a negative length once ended check with a trace).
+mkdir "$T/Lone"
+printf '[theme]\nname = "Lone"\n[\n' > "$T/Lone/theme.toml"
+out=$(dksh "$S" check "$T/Lone" 2>&1); [ $? -eq 1 ] || fail "a lone [ is a problem, status 1"
+echo "$out" | grep -q "unknown group" || fail "a lone [ is reported as an unknown group: $out"
+
+# A colour in [greeter-colors] is not a file name.
+mkdir "$T/Greet"
+printf '[theme]\nname = "Greet"\n[greeter-colors]\nbackground = "#1d2638"\n' > "$T/Greet/theme.toml"
+dksh "$S" check "$T/Greet" >/dev/null 2>&1 || fail "[greeter-colors] background = a colour checks"
+
+# Themes kept as links (a dotfiles repository) are themes: the programs follow links, so check does.
+mkdir "$T/Real" "$T/Linked"
+printf '[theme]\nname = "Real"\n' > "$T/Real/theme.toml"
+ln -s ../Real/theme.toml "$T/Linked/theme.toml"
+dksh "$S" check "$T/Linked" >/dev/null 2>&1 || fail "a theme.toml that is a link checks"
+
 # list sees a theme on DKDE_THEME_PATH, once.
 list=$(DKDE_THEME_PATH="$T:$T" XDG_DATA_HOME="$T/none" XDG_DATA_DIRS="$T/none" dksh "$S" list 2>/dev/null)
 [ "$(echo "$list" | grep -c '^Fenrir	')" -eq 1 ] || fail "list does not show the theme exactly once: $list"

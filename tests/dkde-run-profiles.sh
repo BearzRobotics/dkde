@@ -57,5 +57,11 @@ for p in bad nocmd nope ../x; do
 done
 run -p bad 2>&1 | grep -q 'line 2' || fail "bad profile: the line is named"
 run showargs plain >/dev/null 2>&1; [ $? -eq 7 ] || fail "plain program still runs"
+# A line with no "=" is reported (it once ended the script with a trace and status 1).
+printf 'command = "showargs"\njust some words\n' > "$T/cfg/dkde/run/noeq.toml"
+out=$(run -p noeq 2>&1); rc=$?
+[ $rc -eq 2 ] || fail "profile without =: exit 2 (got $rc)"
+printf '%s' "$out" | grep -q 'expected key = value' || fail "profile without =: the message: $out"
+run --profile= >/dev/null 2>&1; [ $? -eq 2 ] || fail "--profile= needs a name: exit 2"
 [ $status -eq 0 ] && echo "dkde-run profiles: ok"
 exit $status

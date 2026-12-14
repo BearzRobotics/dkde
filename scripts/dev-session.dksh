@@ -47,6 +47,8 @@ if (!inNamespace && isDir("/tmp/.X11-unix") && status(test -k /tmp/.X11-unix) !=
 	terminal (not in this session):  sudo chmod +t /tmp/.X11-unix
 
 	""")
+	# exec replaces this shell, so the exit trap would not run: the folder goes now.
+	rm -rf $work
 	exec env DKDE_IN_NS=1 unshare -Urm ${sys.scriptDir()}/dev-session.dksh @args
 }
 if (inNamespace) {

@@ -112,7 +112,8 @@ fn check() {
 # The words of FLAGS, split at white space.
 fn flagWords() {
 	var words = []
-	for (word in text.split(text.trim(flags), " ")) {
+	# Tabs and new lines separate words as well as spaces (the sh script split $FLAGS the same way).
+	for (word in text.split(text.replace(text.replace(text.trim(flags), "\t", " "), "\n", " "), " ")) {
 		if (word != "") { list.push(words, word) }
 	}
 	return words
