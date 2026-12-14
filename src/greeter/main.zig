@@ -306,6 +306,9 @@ const Greeter = struct {
 
         // One sign-in box, moved into whichever row is chosen.
         self.login_box = gtk.Box.new(.vertical, 6);
+        // Moved from row to row: taking it out of a row drops the row's reference, which would
+        // free the box with the password entry and the button inside. This one keeps it alive.
+        _ = self.login_box.as(gobject.Object).ref();
         const entry = gtk.Box.new(.horizontal, 6);
         self.password.setShowPeekIcon(1);
         self.password.as(gtk.Widget).setHexpand(1);
@@ -323,6 +326,8 @@ const Greeter = struct {
         self.login_box.append(self.message.as(gtk.Widget));
 
         self.session_button = self.buildSessionMenu();
+        // Moved from row to row too: see login_box.
+        if (self.session_button) |b| _ = b.as(gobject.Object).ref();
 
         for (self.names.items, 0..) |name, i| {
             const row = self.allocator.create(Row) catch continue;
