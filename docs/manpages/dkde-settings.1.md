@@ -37,7 +37,7 @@ Paths such as ~/.config follow XDG: $XDG_CONFIG_HOME defaults to ~/.config.
 : Print "dkde-settings VERSION" to standard output and exit 0.
 
 --page PAGE
-: Open this page first (see PAGES for the identifiers), or a category: **personalization**, **system**, **devices**, **apps**, **time** or **accounts**. Give the value as a separate argument: `--page network`. An identifier that matches nothing is ignored and the window opens normally. The form `--page=network` is accepted without an error but is **not** read: the window opens on the first category (see LIMITATIONS).
+: Open this page first (see PAGES for the identifiers), or a category: **personalization**, **system**, **devices**, **apps**, **time** or **accounts**. Give the value as a separate argument: `--page network`. An identifier that matches nothing is ignored and the window opens normally. The form `--page=network` is refused ("unknown option '--page=network'", exit status 2).
 
 Any other option is rejected: `dkde-settings: unknown option 'X'` and `Try 'dkde-settings --help'.` on standard error, status 2. There are no operands.
 
@@ -130,7 +130,7 @@ Taskbar: **Position on screen** (panel.position: bottom, top, left, right; defau
 
 Start menu: the pinned apps list (add with **Pin** from the installed apps; panel.toml [menu] pinned), **Recent apps shown** (menu.recent-count, 0 to 15, default 5) and the **Shut Down command**, **Restart command** and **Log Off command** (menu.shutdown-command, restart-command, logoff-command; empty uses the detected command, shown beside the entry).
 
-Terminal: **Default profile** (terminal.default-profile, default dksh), **Scrollback (lines)** (terminal.scrollback-lines, 0 to 1000000, default 10000) and one card per profile (groups [profile:NAME] in term.toml, with live preview): command, starting directory, environment (NAME=value;NAME=value), when the program ends (close-on-exit: always, success, never), columns and rows (0 = default), open as (startup: windowed, maximized, fullscreen), title, icon, tab colour, font (default Monospace 11), colour scheme, mode (normal or dkconsole), cursor (block, bar, underline), background opacity (20 to 100, default 100), padding (0 to 40, default 4), copy on select (default on) and allow programs to set the clipboard (osc52, default on). See term.toml(5) and dkde-term(1).
+Terminal: **Default profile** (terminal.default-profile, default dksh), **Scrollback (lines)** (terminal.scrollback-lines, 0 to 1000000, default 10000), **Reopen last tabs** (terminal.restore-session, default off), **Alt menu shortcuts** (terminal.menu-mnemonics, default off) and one card per profile (groups [profile:NAME] in term.toml, with live preview): command, starting directory, environment (NAME=value;NAME=value), when the program ends (close-on-exit: always, success, never), columns and rows (0 = default), open as (startup: windowed, maximized, fullscreen), title, icon, tab colour, font (default Monospace 11), colour scheme, mode (normal or dkconsole), cursor (block, bar, underline), background opacity (20 to 100, default 100), padding (0 to 40, default 4), copy on select (default on) and allow programs to set the clipboard (osc52, default on). See term.toml(5) and dkde-term(1).
 
 
 ## Keyboard, Mouse, Sound, Bluetooth and Language
@@ -271,7 +271,7 @@ Writes to the TOML files are read-modify-write under an advisory lock and are co
 Linux with GTK 4, on Wayland or X11. Many pages need an external tool, and say which package to install when it is missing: NetworkManager (nmcli) or wpa_cli, bluetoothctl (BlueZ), wpctl or pactl, CUPS (lpadmin and friends), wlr-randr or xrandr, a lock program (swaylock, gtklock or waylock), brightnessctl for dimming, systemd-logind or elogind for lid and power button, sudo for the padlock. Users and groups come from /etc/passwd and /etc/group (not LDAP).
 
 # LIMITATIONS
-- `--page=ID` is not honoured (use `--page ID`).
+- `--page=ID` is refused with exit status 2 (use `--page ID`).
 - The Display page's description in the list mentions the night light, but the page has no night-light control.
 - Accounts from the network (LDAP) are not listed; VPN profiles, hidden Wi-Fi and creating wired profiles are not offered.
 - Settings under labwc are limited to labwc's own files; Effects are unavailable there.

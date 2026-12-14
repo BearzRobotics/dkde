@@ -1695,7 +1695,7 @@ pub const TermWindow = struct {
         const gpa = self.allocator;
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
-        if (self.config.getBool("terminal", "restore-session", true)) {
+        if (self.config.getBool("terminal", "restore-session", false)) {
             for (self.tabs.items) |tab| {
                 out.writer.print("T\t{s}\t{s}\n", .{ session.field(tab.profileName()), session.field(tab.custom_title orelse "") }) catch return;
                 self.writeTree(&out.writer, tab, tab.root.as(gtk.Widget).getFirstChild() orelse continue) catch return;
@@ -1730,7 +1730,7 @@ pub const TermWindow = struct {
     /// Opens the tabs of the last session in this (empty) window; false
     /// when there were none.
     pub fn restoreSession(self: *TermWindow) bool {
-        if (!self.config.getBool("terminal", "restore-session", true)) return false;
+        if (!self.config.getBool("terminal", "restore-session", false)) return false;
         const gpa = self.allocator;
         const file = common.paths.userStateFile(gpa, "term-session") catch return false;
         defer gpa.free(file);

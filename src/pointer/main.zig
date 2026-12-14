@@ -214,8 +214,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\                     right or middle
         \\  press [BUTTON]     hold a button down (for a drag)
         \\  release [BUTTON]   let it go
-        \\  scroll N           wheel notches; N>0 down. A negative N cannot
-        \\                     be given (it looks like an option)
+        \\  scroll N           wheel notches; N>0 down, N<0 up
+        \\                     (scroll -3)
         \\  chord KEYS         hold the modifiers, tap the last key, let go,
         \\                     e.g. ctrl+shift+escape or super+z
         \\  tap KEYS           same as chord

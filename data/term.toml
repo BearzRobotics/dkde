@@ -9,7 +9,7 @@ scrollback-lines = 10000
 menu-mnemonics = false
 # Open the tabs (with their splits and folders) of the last session when
 # started without a command.
-restore-session = true
+restore-session = false
 # Show a title bar on each pane of a split tab, as Konsole does.
 pane-headers = true
 # The drop-down terminal (dkde-term --dropdown, F12): percent of the screen.

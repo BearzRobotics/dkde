@@ -84,7 +84,7 @@ The modes are chosen by one option; if several are given the **last** one wins.
 --scroll-region X,Y,W,H
 : Scrolling capture of this rectangle, in pixels of the captured picture; W and H greater than zero.
 
-Every option that takes a value takes it from the next argument. The form **--delay=5** is accepted by the option checker but the value is then **ignored** (the delay stays 0): write **--delay 5**. The same holds for **--area** and **--scroll-region**.
+Every option that takes a value takes it from the next argument. The form **--delay=5** is refused with "unknown option '--delay=5'" and exit status 2: write **--delay 5**. The same holds for **--area** and **--scroll-region**.
 
 # THE EDITOR
 Drag on the frozen screen to choose an area (smaller than 6 pixels does not count; a click clears it). Drag the area's edge or corner handles to resize it and, with the pointer tool, drag inside it to move it. The toolbar floats beside the area. Choosing the whole screen: **Ctrl+A**.
@@ -227,7 +227,7 @@ Wayland with wlr-screencopy (and wlr-virtual-pointer for scrolling capture) or X
 # LIMITATIONS
 - No window capture and no capture of other monitors.
 - Invalid coordinates and delay values are ignored silently.
-- The **--option=value** form is accepted by the option checker but not honoured.
+- The **--option=value** form is refused ("unknown option", exit status 2); write the value as the next argument.
 - Scrolling capture needs a window that scrolls with a wheel step and content that does not animate.
 - Edits cannot be reopened after saving.
 

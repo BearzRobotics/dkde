@@ -39,7 +39,7 @@ Italic or uppercase placeholders represent values supplied by the user.
 **-V**, **--version**
 : Print the version to standard output and exit 0.
 
-An option given as the last word with no value is ignored.
+An option given as the last word with no value is ignored. The form **--opt=value** is refused ("unknown option", exit status 2); give the value as the next argument.
 
 # INPUT
 **Standard input**: the Polkit cookie, one line (up to 256 printable ASCII characters, no spaces), read before the dialog opens. Anything else: "no valid cookie on standard input" and exit 1. The cookie is never taken from the command line.

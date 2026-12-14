@@ -8,7 +8,7 @@ dkde-wm - DKDE's own X11 window manager (experimental)
 # SYNOPSIS
 **dkde-wm**
 
-**dkde-wm** [**-h** | **--help**] [**--version**]
+**dkde-wm** [**-h** | **--help**] [**-V** | **--version**]
 
 # DESCRIPTION
 A window manager for X11 (Xorg or XLibre), written against plain XCB. It arranges, moves, resizes, focuses and switches between the windows of X11 programs, publishes the desktop information that taskbars and pagers need, and runs the keyboard shortcuts of the DKDE desktop. It is the X11 counterpart of **dkde-compositor**(1), which does the same on Wayland. Search terms: X11 window manager, Xorg, XLibre, EWMH, tiling, snap, virtual desktops, workspaces, hotkeys, window frames, title bar.
@@ -49,7 +49,7 @@ Only the first argument is examined.
 : Print usage to standard output and exit with status 0.
 
 **--version**
-: Print **dkde-wm VERSION** to standard output and exit with status 0. (**-V** is not accepted by this program; see LIMITATIONS.)
+: Print **dkde-wm VERSION** to standard output and exit with status 0. (**-V** is accepted too.)
 
 Any other argument, whether or not it starts with a dash, is reported as **dkde-wm: unknown option ARG** on standard error and ends the program with status 2. dkde-wm takes no operands.
 
@@ -87,7 +87,7 @@ Any other argument, whether or not it starts with a dash, is reported as **dkde-
 |---|---|
 | 0 | Normal exit: SIGTERM or SIGINT, the X connection ended, or **--help** or **--version** was printed. |
 | 1 | Cannot connect to the X server (**cannot connect to the X server (is DISPLAY set?)**), or another window manager is already running (**another window manager is already running**). |
-| 2 | An argument was given that is not **--help**, **-h** or **--version**. |
+| 2 | An argument was given that is not **--help**, **-h**, **--version** or **-V**. |
 
 # SIGNALS
 | Signal | Behavior |
@@ -146,7 +146,7 @@ Single-threaded. The settings file is re-read as a whole; a syntax error makes t
 Linux with an X server that has the RandR extension (without it a single screen is used and logged **(no RandR)**). Needs libxcb, libxkbcommon, cairo and pango. The panel runs on X11 under dkde-wm through EWMH (bars are dock windows with struts, the wallpaper is a desktop window). Experimental: not tested on real hardware with several monitors (a unit test and a single screen only), no per-monitor workspaces.
 
 # LIMITATIONS
-**-V** is not accepted (only **--version**). **[input]** pointer settings are not applied. No effects without **dkde-xcomp**. Scale, Expo, the Alt+Tab previews, wobbly windows, the shelf, fire and paint do not exist on X11.
+**[input]** pointer settings are not applied. No effects without **dkde-xcomp**. Scale, Expo, the Alt+Tab previews, wobbly windows, the shelf, fire and paint do not exist on X11.
 
 # TROUBLESHOOTING
 **Shortcuts do nothing**

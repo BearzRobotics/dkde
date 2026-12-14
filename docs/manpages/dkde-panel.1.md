@@ -144,7 +144,7 @@ If a socket is left behind by a crashed panel it is removed at the next start; a
 |---|---|
 | 0 | The panel ended normally, **--help** or **--version** was printed, or (for **msg**) the panel replied **ok**. |
 | 1 | **msg**: the panel could not be reached (**cannot reach the panel: PanelNotRunning**, **WriteFailed** or **NoReply**), or it replied with an error (the reply text is written to standard error). Panel: a startup failure reported by GTK or the program. |
-| 2 | An option is not recognised, or **msg** was given none or more than one command (**usage: dkde-panel msg <toggle-menu\|power\|reload>**; the usage line lists only some of the commands: see COMMANDS). |
+| 2 | An option is not recognised, or **msg** was given none or more than one command (the usage line lists every command: **toggle-menu power lock sleep volume-up volume-down volume-mute brightness-up brightness-down reload**). |
 
 # SIGNALS
 No signals are handled specially: SIGTERM and SIGINT end the panel with GTK's default action. In a dkde-compositor session the autostart script starts it again after a second.

@@ -62,7 +62,8 @@ pub fn run(comptime app_id: [:0]const u8, comptime Window: type, init: std.proce
             self.appearance = style.Appearance.create(self.allocator) catch null;
             const window = Window.create(self.allocator, app) catch |err| {
                 std.log.err("cannot create the window: {s}", .{@errorName(err)});
-                return;
+                // Not a normal exit: a script that opens a file should know no window came up.
+                std.process.exit(1);
             };
             window.present();
         }

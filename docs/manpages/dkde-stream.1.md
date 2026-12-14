@@ -32,7 +32,7 @@ Italic or uppercase placeholders represent values supplied by the user.
 : Print "dkde-stream VERSION" to standard output and exit 0.
 
 **--fps** *N*
-: Send at most *N* pictures a second. Integer 1 to 120; default 30. The value must be a separate word: **--fps=30** is accepted by the option check but then ignored (the default stays; see LIMITATIONS). A non-numeric value: "dkde-stream: bad --fps" and exit 1; outside 1 to 120: "dkde-stream: --fps must be 1 to 120" and exit 1. A missing value at the end of the line is ignored.
+: Send at most *N* pictures a second. Integer 1 to 120; default 30. The value must be a separate word: **--fps=30** is refused ("unknown option '--fps=30'", exit status 2). A non-numeric value: "dkde-stream: bad --fps" and exit 1; outside 1 to 120: "dkde-stream: --fps must be 1 to 120" and exit 1. A missing value at the end of the line is ignored.
 
 **--stats**
 : Every 60 frames, write one line to standard error: "dkde-stream: *F* frames, *R* a second, copy *C* ms and send *S* ms a frame, *W*x*H*". For tuning.
@@ -180,7 +180,7 @@ SIGINT, SIGTERM, SIGHUP	Leave the loop, remove the image and segments, restore t
 Linux only. Needs a terminal with kitty graphics shared-memory transmission and pixel size reporting (**TIOCGWINSZ** pixel fields), and a compositor with wl_shm, wlr-screencopy-unstable-v1 (up to version 3), wlr-virtual-pointer and virtual-keyboard. Not verified with terminals other than kitty and dkconsole.
 
 # LIMITATIONS
-US keyboard layout only. **--fps=N** (with an equals sign) passes the option check but is not applied; the value must be its own word (a defect; **DKDE_STREAM_FPS** works). Resize is not followed. Non-ASCII text cannot be typed. Only one output (the first one the compositor offers) is shown.
+US keyboard layout only. **--fps=N** (with an equals sign) is refused; the value must be its own word (**DKDE_STREAM_FPS** also works). Resize is not followed. Non-ASCII text cannot be typed. Only one output (the first one the compositor offers) is shown.
 
 # TROUBLESHOOTING
 The picture does not appear

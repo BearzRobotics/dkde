@@ -263,9 +263,15 @@ const Viewer = struct {
             for (files.items) |f| f.as(gobject.Object).unref();
             files.deinit(self.gpa);
         }
+        // runapp.args is the command line without the program name; after `--` every word is a file.
+        var ended = false;
         for (common.runapp.args) |arg| {
             const a = std.mem.span(arg);
-            if (a.len > 0 and a[0] == '-') continue;
+            if (!ended and std.mem.eql(u8, a, "--")) {
+                ended = true;
+                continue;
+            }
+            if (!ended and a.len > 0 and a[0] == '-') continue;
             files.append(self.gpa, gio.File.newForCommandlineArg(arg)) catch {};
         }
         self.openFiles(files.items);

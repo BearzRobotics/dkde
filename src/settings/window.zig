@@ -28,6 +28,7 @@ const onlinepage = @import("onlinepage.zig");
 const loginpage = @import("loginpage.zig");
 const sourcespage = @import("sourcespage.zig");
 const termpreview = @import("termpreview.zig");
+const fontpicker = @import("fontpicker.zig");
 
 const log = std.log.scoped(.settings);
 
@@ -73,6 +74,55 @@ const pages = [_]Page{
 };
 
 /// Ties one control to one config key.
+/// One in-place font chooser (see `SettingsWindow.fontRow`).
+const FontRow = struct {
+    window: *SettingsWindow,
+    config: *common.Config,
+    group: [:0]const u8,
+    key: [:0]const u8,
+    names: [][:0]u8,
+    dropdown: *gtk.DropDown,
+    size: *gtk.SpinButton,
+    sample: *gtk.Label,
+
+    fn text(self: *const FontRow, buf: []u8) ?[]const u8 {
+        const i = self.dropdown.getSelected();
+        if (i >= self.names.len) return null;
+        return fontpicker.join(buf, self.names[i], @intCast(self.size.getValueAsInt()));
+    }
+
+    /// The sample line in the chosen font.
+    fn showSample(self: *FontRow) void {
+        var buf: [256]u8 = undefined;
+        const value = self.text(&buf) orelse return;
+        var z: [260]u8 = undefined;
+        const desc_text = std.fmt.bufPrintSentinel(&z, "{s}", .{value}, 0) catch return;
+        const desc = pango.FontDescription.fromString(desc_text);
+        defer desc.free();
+        const attrs = pango.AttrList.new();
+        defer attrs.unref();
+        attrs.insert(pango.AttrFontDesc.new(desc));
+        self.sample.setAttributes(attrs);
+    }
+
+    fn save(self: *FontRow) void {
+        var buf: [256]u8 = undefined;
+        const value = self.text(&buf) orelse return;
+        var z: [260]u8 = undefined;
+        const zvalue = std.fmt.bufPrintSentinel(&z, "{s}", .{value}, 0) catch return;
+        self.config.setString(self.group, self.key, zvalue) catch |err| log.warn("cannot save {s}: {s}", .{ self.key, @errorName(err) });
+        self.showSample();
+    }
+
+    fn onChanged(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *FontRow) callconv(.c) void {
+        self.save();
+    }
+
+    fn onSize(_: *gtk.SpinButton, self: *FontRow) callconv(.c) void {
+        self.save();
+    }
+};
+
 const Binding = struct {
     window: *SettingsWindow,
     config: *common.Config,
@@ -91,6 +141,7 @@ pub const SettingsWindow = struct {
     term: common.Config, // term.toml
 
     bindings: std.ArrayList(*Binding) = .empty,
+    font_rows: std.ArrayList(*FontRow) = .empty,
     /// Config group names that bindings point at; freed with the window.
     strings: std.ArrayList([:0]u8) = .empty,
     /// Installed apps, for the pickers.
@@ -431,6 +482,12 @@ pub const SettingsWindow = struct {
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *SettingsWindow) callconv(.c) void {
         if (self.debounce_source != 0) _ = glib.Source.remove(self.debounce_source);
+        for (self.font_rows.items) |r| {
+            for (r.names) |n| self.allocator.free(n);
+            self.allocator.free(r.names);
+            self.allocator.destroy(r);
+        }
+        self.font_rows.deinit(self.allocator);
         for (self.bindings.items) |b| self.allocator.destroy(b);
         self.bindings.deinit(self.allocator);
         for (self.term_previews.items) |p| p.destroy();
@@ -723,18 +780,55 @@ pub const SettingsWindow = struct {
         return dropdown;
     }
 
-    fn fontButton(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, default: []const u8) *gtk.FontDialogButton {
-        const button = gtk.FontDialogButton.new(gtk.FontDialog.new());
+    // ---- fonts ------------------------------------------------------------
+
+    /// A font setting ("Family 11") chosen in the row itself: a drop-down of the installed
+    /// families with a search box, the size, and a line of sample text. `mono_only` lists the
+    /// fixed-width families (terminal, editor). A family that is not installed stays selectable
+    /// as the first entry so an old setting is not lost.
+    pub fn fontRow(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, default: []const u8, mono_only: bool) *gtk.Widget {
+        const row = self.allocator.create(FontRow) catch @panic("OOM");
         const current = config.getString(self.allocator, group, key, default) catch null;
         defer if (current) |c| self.allocator.free(c);
-        if (self.allocator.dupeSentinel(u8, current orelse default, 0)) |z| {
-            defer self.allocator.free(z);
-            const desc = pango.FontDescription.fromString(z);
-            button.setFontDesc(desc);
-            desc.free();
-        } else |_| {}
-        _ = gobject.Object.signals.notify.connect(button, *Binding, &onFont, self.bind(config, group, key), .{ .detail = "font-desc" });
-        return button;
+        // An empty setting means "the system's font": show the default instead of the first family.
+        var parts = fontpicker.split(current orelse default);
+        if (parts.family.len == 0) parts = fontpicker.split(default);
+        const context = self.window.as(gtk.Widget).getPangoContext();
+        var names = fontpicker.families(self.allocator, context, mono_only) catch (self.allocator.alloc([:0]u8, 0) catch @panic("OOM"));
+        if (names.len > 0 and fontpicker.indexOf(names, parts.family) == null and parts.family.len > 0) {
+            // Not installed (or not fixed-width): keep it, first in the list.
+            if (self.allocator.alloc([:0]u8, names.len + 1)) |grown| {
+                grown[0] = self.allocator.dupeSentinel(u8, parts.family, 0) catch names[0];
+                @memcpy(grown[1..], names);
+                self.allocator.free(names);
+                names = grown;
+            } else |_| {}
+        }
+        const list = gtk.StringList.new(null);
+        for (names) |n| list.append(n.ptr);
+        const dropdown = gtk.DropDown.new(list.as(gio.ListModel), null);
+        dropdown.setEnableSearch(1);
+        dropdown.setExpression(@ptrCast(gtk.PropertyExpression.new(gtk.StringObject.getGObjectType(), null, "string")));
+        dropdown.as(gtk.Widget).setSizeRequest(220, -1);
+        if (fontpicker.indexOf(names, parts.family)) |i| dropdown.setSelected(@intCast(i));
+        const size = gtk.SpinButton.newWithRange(@floatFromInt(fontpicker.min_size), @floatFromInt(fontpicker.max_size), 1);
+        size.setValue(@floatFromInt(parts.size));
+        const sample = gtk.Label.new(common.tr("The quick brown fox jumps over the lazy dog 0123456789"));
+        sample.setXalign(0);
+        sample.setEllipsize(.end);
+        sample.as(gtk.Widget).addCssClass("dim-label");
+        row.* = .{ .window = self, .config = config, .group = group, .key = key, .names = names, .dropdown = dropdown, .size = size, .sample = sample };
+        self.font_rows.append(self.allocator, row) catch @panic("OOM");
+        row.showSample();
+        _ = gobject.Object.signals.notify.connect(dropdown, *FontRow, &FontRow.onChanged, row, .{ .detail = "selected" });
+        _ = gtk.SpinButton.signals.value_changed.connect(size, *FontRow, &FontRow.onSize, row, .{});
+        const top = gtk.Box.new(.horizontal, 6);
+        top.append(dropdown.as(gtk.Widget));
+        top.append(size.as(gtk.Widget));
+        const box = gtk.Box.new(.vertical, 4);
+        box.append(top.as(gtk.Widget));
+        box.append(sample.as(gtk.Widget));
+        return box.as(gtk.Widget);
     }
 
     // ---- appearance ------------------------------------------------------
@@ -757,21 +851,8 @@ pub const SettingsWindow = struct {
         addRowDesc(page, common.tr("Icon theme"), common.tr("Icons for apps, folders and file types"), self.iconThemePicker(false).as(gtk.Widget));
         addRowDesc(page, common.tr("Interface icons"), common.tr("The small glyphs on buttons, toolbars and window controls; they are looked up before the icon theme"), self.iconThemePicker(true).as(gtk.Widget));
 
-        const font = gtk.FontDialogButton.new(gtk.FontDialog.new());
-        font.setLevel(.family);
-        const font_name = self.shared.getString(self.allocator, "appearance", "font", "") catch null;
-        defer if (font_name) |f| self.allocator.free(f);
-        if (font_name != null and font_name.?.len > 0) {
-            const z = self.allocator.dupeSentinel(u8, font_name.?, 0) catch null;
-            defer if (z) |zz| self.allocator.free(zz);
-            if (z) |zz| {
-                const desc = pango.FontDescription.fromString(zz);
-                font.setFontDesc(desc);
-                desc.free();
-            }
-        }
-        _ = gobject.Object.signals.notify.connect(font, *Binding, &onFont, self.bind(&self.shared, "appearance", "font"), .{ .detail = "font-desc" });
-        addRowDesc(page, common.tr("Interface font"), common.tr("The font dkde apps use for their text"), font.as(gtk.Widget));
+        addRowDesc(page, common.tr("Interface font"), common.tr("The font dkde apps use for their text"), self.fontRow(&self.shared, "appearance", "font", "Sans 11", false));
+        addRowDesc(page, common.tr("Monospace font"), common.tr("What programs get when they ask for Monospace: the terminal, the editor, code. Takes effect as they start"), self.fontRow(&self.shared, "appearance", "monospace-font", "Monospace 11", true));
 
         const wallpaper = self.textEntry(&self.panel, "wallpaper", "image", "");
         const browse = gtk.Button.newWithLabel(common.tr("Browse…"));
@@ -847,13 +928,6 @@ pub const SettingsWindow = struct {
 
     fn onAccent(button: *gtk.ColorDialogButton, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
         const text = button.getRgba().toString();
-        defer glib.free(text);
-        b.config.setString(b.group, b.key, std.mem.span(text)) catch {};
-    }
-
-    fn onFont(button: *gtk.FontDialogButton, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
-        const desc = button.getFontDesc() orelse return;
-        const text = desc.toString();
         defer glib.free(text);
         b.config.setString(b.group, b.key, std.mem.span(text)) catch {};
     }
@@ -2161,6 +2235,7 @@ pub const SettingsWindow = struct {
         const default_entry = self.textEntry(&self.term, "terminal", "default-profile", "dksh");
         addRow(page, common.tr("Default profile"), default_entry.as(gtk.Widget));
         addRow(page, common.tr("Scrollback (lines)"), self.spin(&self.term, "terminal", "scrollback-lines", 0, 1000000, 10000).as(gtk.Widget));
+        addRowDesc(page, common.tr("Reopen last tabs"), common.tr("Start with the tabs, splits and folders of the last session. Each pane starts a new shell; its text is not kept"), self.toggle(&self.term, "terminal", "restore-session", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Alt menu shortcuts"), common.tr("Alt+F, Alt+E, Alt+V, Alt+P and Alt+T open the terminal's menus. Off by default so these keys reach the program (vim, readline, emacs). Applies to new windows"), self.toggle(&self.term, "terminal", "menu-mnemonics", false).as(gtk.Widget));
 
         const heading = gtk.Label.new(common.tr("Profiles"));
@@ -2262,7 +2337,7 @@ pub const SettingsWindow = struct {
             const preview = termpreview.TermPreview.create(&self.term, group);
             self.term_previews.append(self.allocator, preview) catch preview.destroy();
             inner.append(preview.widget());
-            addRow(inner, common.tr("Font"), self.fontButton(&self.term, group, "font", "Monospace 11").as(gtk.Widget));
+            addRow(inner, common.tr("Font"), self.fontRow(&self.term, group, "font", "Monospace 11", true));
             addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, termschemes.default_scheme).as(gtk.Widget));
             inner.append(self.customColours(group));
             addRowDesc(inner, common.tr("Mode"), "dkconsole looks and works like the console, from dkconsole's settings; new tabs use it", self.choice(&self.term, group, "mode", &.{ "normal", "dkconsole" }, "normal").as(gtk.Widget));

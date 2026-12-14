@@ -1796,8 +1796,6 @@ fn zstr(text: []const u8) [:0]const u8 {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    // Before GTK starts: Pango reads its font list once, when it is first used.
-    loadGlyphFont(std.heap.page_allocator);
     cli.handle(init.args, .{
         .name = "dkde-calendar",
         .summary = "month calendar with events, notes and ten calendar systems",
@@ -1824,6 +1822,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\Manual: man dkde-calendar, man calendar.toml
         ,
     });
+    // After the command line (--help and --version must write nothing) and before GTK starts: Pango
+    // reads its font list once, when it is first used.
+    loadGlyphFont(std.heap.page_allocator);
     try common.runapp.run("org.dkde.calendar", CalendarApp, init);
 }
 

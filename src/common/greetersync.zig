@@ -6,6 +6,7 @@
 //! `[greeter] share-background` and `share-picture` in dkde.toml turn each off (and remove the copy).
 
 const std = @import("std");
+const log = std.log.scoped(.greetersync);
 const glib = @import("glib2");
 const gdkpixbuf = @import("gdkpixbuf2");
 
@@ -36,12 +37,25 @@ fn publish(dir: []const u8, suffix: []const u8, kind: [:0]const u8, image: ?[]co
     }
     // Only a plain file the user can read: not a pipe or a device.
     if (glib.fileTest(source.?.ptr, .{ .is_regular = true }) == 0) return;
-    const pixbuf = gdkpixbuf.Pixbuf.newFromFileAtSize(source.?.ptr, w, h, null) orelse return;
+    // The login screen reads from this folder; without it there is nothing to show there.
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_z = std.fmt.bufPrintSentinel(&dir_buf, "{s}", .{dir}, 0) catch return;
+    if (glib.fileTest(dir_z.ptr, .{ .is_dir = true }) == 0) {
+        log.warn("the login screen's folder {s} does not exist; its background and picture are not shared", .{dir});
+        return;
+    }
+    const pixbuf = gdkpixbuf.Pixbuf.newFromFileAtSize(source.?.ptr, w, h, null) orelse {
+        log.warn("cannot read {s} to share it with the login screen", .{source.?});
+        return;
+    };
     defer pixbuf.as(@import("gobject2").Object).unref();
     // Written beside the target and renamed over it, so the greeter never reads half a picture.
     var temp_buf: [std.fs.max_path_bytes]u8 = undefined;
     const temp = std.fmt.bufPrintSentinel(&temp_buf, "{s}.tmp", .{target}, 0) catch return;
-    if (pixbuf.savev(temp.ptr, kind.ptr, null, null, null) == 0) return;
+    if (pixbuf.savev(temp.ptr, kind.ptr, null, null, null) == 0) {
+        log.warn("cannot write {s}: the login screen will not show your picture", .{temp});
+        return;
+    }
     _ = std.c.chmod(temp.ptr, 0o644);
     if (std.c.rename(temp.ptr, target.ptr) != 0) _ = std.c.unlink(temp.ptr);
 }

@@ -327,7 +327,11 @@ const App = struct {
         defer cfg.deinit();
         const dir = common.greetersync.default_dir;
         const background: ?[]u8 = if (cfg.getBool("greeter", "share-background", true))
-            (self.config.getString(self.allocator, "wallpaper", "image", "") catch null)
+            // What the desktop shows now: the slideshow's current picture or the single image.
+            (if (self.wallpaperImage()) |w| blk: {
+                defer self.allocator.free(w);
+                break :blk self.allocator.dupe(u8, w) catch null;
+            } else null)
         else
             null;
         defer if (background) |b| self.allocator.free(b);
@@ -419,6 +423,7 @@ const App = struct {
         if (self.slide_files.items.len == 0) return 0;
         self.slide_index = (self.slide_index + 1) % self.slide_files.items.len;
         self.applyWallpaperImage();
+        self.shareWithLoginScreen();
         return 1;
     }
 
@@ -827,7 +832,7 @@ fn syncAppImages() void {
 
 fn sendMessage(init: std.process.Init.Minimal) !void {
     if (init.args.vector.len != 3) {
-        std.log.err("usage: dkde-panel msg <toggle-menu|power|reload>", .{});
+        std.log.err("usage: dkde-panel msg <toggle-menu|power|lock|sleep|volume-up|volume-down|volume-mute|brightness-up|brightness-down|reload>", .{});
         std.process.exit(2);
     }
     const reply = ipc.send(std.heap.c_allocator, std.mem.span(init.args.vector[2])) catch |err| {

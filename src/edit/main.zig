@@ -94,7 +94,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var files: std.ArrayList([:0]const u8) = .empty;
     defer files.deinit(allocator);
-    for (init.args.vector[1..]) |arg| try files.append(allocator, std.mem.span(arg));
+    for (cli.operands(init.args.vector)) |arg| try files.append(allocator, std.mem.span(arg));
 
     var app: App = .{
         .allocator = allocator,

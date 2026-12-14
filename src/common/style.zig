@@ -174,7 +174,9 @@ pub const Appearance = struct {
             defer self.allocator.free(font_z);
             settings.as(gobject.Object).set("gtk-font-name", font_z.ptr, @as(?*anyopaque, null));
         }
-        if (export_toolkits and self.config.getBool("appearance", "export-toolkits", true)) self.exportToolkits(accent_z, dark, effective_icons, font);
+        const mono = self.config.getString(self.allocator, "appearance", "monospace-font", "") catch return;
+        defer self.allocator.free(mono);
+        if (export_toolkits and self.config.getBool("appearance", "export-toolkits", true)) self.exportToolkits(accent_z, dark, effective_icons, font, mono);
     }
 
     /// Sets GTK's icon theme from the two icon settings and returns the name
@@ -236,7 +238,7 @@ pub const Appearance = struct {
         return self.applied_icons orelse "";
     }
 
-    fn exportToolkits(self: *Appearance, accent: [:0]const u8, dark: bool, chosen_icons: []const u8, font: []const u8) void {
+    fn exportToolkits(self: *Appearance, accent: [:0]const u8, dark: bool, chosen_icons: []const u8, font: []const u8, mono: []const u8) void {
         var rgba: gdk.RGBA = undefined;
         if (rgba.parse(accent) == 0) return;
         var hex_buf: [8]u8 = undefined;
@@ -244,7 +246,7 @@ pub const Appearance = struct {
             channel(rgba.f_red), channel(rgba.f_green), channel(rgba.f_blue),
         }) catch return;
         const icon_name = chosen_icons;
-        toolkits.sync(self.allocator, .{ .dark = dark, .accent = hex, .font = font, .icon_theme = icon_name });
+        toolkits.sync(self.allocator, .{ .dark = dark, .accent = hex, .font = font, .mono_font = mono, .icon_theme = icon_name });
     }
 };
 

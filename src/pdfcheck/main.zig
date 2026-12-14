@@ -336,8 +336,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\The summary and the table of what was not drawn go to stderr.
         \\Pages are drawn in this process, not in a sandbox: use it on
-        \\collections you control. Exit 0 even if files failed; 2 for an
-        \\unknown option. Example:
+        \\collections you control. Exit 0 even if files failed; 1 if the report
+        \\file cannot be written; 2 for a bad command line. Example:
         \\  dkde-pdfcheck --pages 0 --report r.jsonl ~/Documents
         \\See: man dkde-pdfcheck
         ,
@@ -400,7 +400,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         run.report_fd = open(r, O_WRONLY | O_CREAT | O_APPEND, @as(c_uint, 0o644));
         if (run.report_fd < 0) {
             say("cannot write {s}\n", .{r});
-            return;
+            std.process.exit(1);
         }
     }
     if (opt.trail) |t| {
@@ -447,4 +447,6 @@ fn usage() void {
         \\  -v            log each event (or set DKDE_PDF_LOG=1)
         \\
     , .{});
+    // Only reached for a command line that cannot be run: say so in the exit status.
+    std.process.exit(2);
 }

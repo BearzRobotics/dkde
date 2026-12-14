@@ -2704,7 +2704,7 @@ const wm_help =
     "USAGE:\n" ++
     "    dkde-wm                 manage the windows of the X display $DISPLAY\n" ++
     "    dkde-wm --help | -h     show this help and exit (status 0)\n" ++
-    "    dkde-wm --version       show the version and exit (status 0)\n\n" ++
+    "    dkde-wm --version | -V  show the version and exit (status 0)\n\n" ++
     "It takes no other options or operands (any other argument: status 2).\n" ++
     "Only one window manager can run per display (else: status 1).\n\n" ++
     "WHAT IT DOES:\n" ++
@@ -2735,7 +2735,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var args = init.args.iterate();
     _ = args.next();
     if (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--version")) {
+        if (std.mem.eql(u8, arg, "--version") or std.mem.eql(u8, arg, "-V")) {
             say("dkde-wm " ++ version ++ "\n");
             return;
         }

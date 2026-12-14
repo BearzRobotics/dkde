@@ -34,7 +34,7 @@ Validation: a value of the wrong type is ignored with a warning in the log ("ter
 | default-profile | string | "dksh" | Profile of new tabs and windows. |
 | scrollback-lines | integer | 10000 | Lines of history per terminal; negative counts as 0. Settings allows 0 to 1 000 000. Also used by embedded terminal panels. |
 | menu-mnemonics | boolean | false | When true, the menu titles have Alt mnemonics (Alt+F File, Alt+E Edit, Alt+V View, Alt+P Panes, Alt+T Tabs) and those keys open the menus instead of reaching the program. Read when a window opens; Settings > Terminal > Alt menu shortcuts. |
-| restore-session | boolean | true | Reopen the tabs, splits and folders of the last session when started without a command; when false the saved session is emptied. |
+| restore-session | boolean | false | Reopen the tabs, splits and folders of the last session when started without a command; when false the saved session is emptied. |
 | pane-headers | boolean | true | Title bar on each pane of a split tab. |
 | dropdown-height | integer | 45 | Height of the drop-down terminal in percent of the screen, clamped to 10-95. |
 | width, height | integer | 900, 560 | Size of a new window in pixels (at least 300 by 200). Written back when a window closes. A profile's columns and rows override them. |

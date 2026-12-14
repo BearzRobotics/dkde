@@ -50,6 +50,11 @@ pub fn dispatch(args: std.process.Args) ?u8 {
     if (argv.len < 2) return null;
     const first = std.mem.span(argv[1]);
     for (subcommands) |name| if (std.mem.eql(u8, first, name)) {
+        // `eval --help` is a request for help, not an expression: the shared command line handler answers it.
+        for (argv[2..]) |a| {
+            const w = std.mem.span(a);
+            if (std.mem.eql(u8, w, "--help") or std.mem.eql(u8, w, "-h") or std.mem.eql(u8, w, "--version") or std.mem.eql(u8, w, "-V")) return null;
+        }
         var list: std.ArrayList([]const u8) = .empty;
         defer list.deinit(std.heap.c_allocator);
         for (argv[2..]) |a| list.append(std.heap.c_allocator, std.mem.span(a)) catch return 1;

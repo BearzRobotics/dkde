@@ -31,8 +31,8 @@
         },
         // DKTermCore: terminal state, key encoding, schemes, PTY, and libghostty-vt.
         .dkterm = .{
-            .url = "https://github.com/BearzRobotics/dkterm/releases/download/v0.2.1/dkterm-0.2.1.tar.gz",
-            .hash = "dkterm-0.2.1-yV77apfjAQB5mXtM-D9ySsF3sx0ZQLWZmY0uWVgPd2K_",
+            .url = "https://github.com/BearzRobotics/dkterm/releases/download/v0.4.0/dkterm-0.4.0.tar.gz",
+            .hash = "dkterm-0.4.0-yV77ajlVAgCpFeALm_jAMCAFcV1NyeUmmi6RvMpqgqvm",
         },
         .gobject = .{
             .url = "https://deps.files.ghostty.org/gobject-2026-10-02-38-1.tar.zst",

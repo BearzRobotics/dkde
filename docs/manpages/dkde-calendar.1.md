@@ -29,7 +29,7 @@ Paths follow the XDG Base Directory rules; defaults are documented under FILES.
 # ROSQUIN FONT
 **The Rosquin glyphs are characters of a font, RosquinGlyphs.ttf (family "Rosquin Glyphs"). A glyph can be shown in any other program only if that font is installed on the computer and the program is told to use it for the text.** Without it, a copied glyph appears as empty boxes or as nothing.
 
-The calendar itself needs no installation: the font is built into the program, which writes a copy to ~/.cache/dkde/RosquinGlyphs.ttf at every start (the Windows build to a file you choose, see below) and uses it for its own windows only.
+The calendar itself needs no installation: the font is built into the program, which writes a copy to ~/.cache/dkde/RosquinGlyphs.ttf each time the window starts (not for **--help** or **--version**) (the Windows build to a file you choose, see below) and uses it for its own windows only.
 
 To use a copied glyph elsewhere:
 1. Install the font. Linux: copy ~/.cache/dkde/RosquinGlyphs.ttf (or data/fonts/RosquinGlyphs.ttf in the source tree) to ~/.local/share/fonts/ and run `fc-cache -f`. Windows: File, Save the Rosquin font, then right-click the saved file and choose Install (or Install for all users).
@@ -499,7 +499,7 @@ Report defects on the project's issue tracker. Include dkde-calendar --version, 
 Run it from a terminal and read standard error. Check that a Wayland or X display is available and that the shared data directory is found (set DKDE_DATA_DIR when running from a build tree).
 
 ## Rosquin days show as numbers or boxes
-The glyph font could not be written or loaded. The program writes it to ~/.cache/dkde/RosquinGlyphs.ttf before GTK starts; check that the file exists and run fc-scan on it (the family name is "Rosquin Glyphs").
+The glyph font could not be written or loaded. The program writes it to ~/.cache/dkde/RosquinGlyphs.ttf before GTK starts, after the command line has been read (**--help** and **--version** write nothing); check that the file exists and run fc-scan on it (the family name is "Rosquin Glyphs").
 
 ## A moon phase is one day off
 The phase belongs to the local day at location.timezone. Check that latitude, longitude and timezone are those of the place you mean. With an empty timezone the clock is the longitude's mean solar time without daylight saving.

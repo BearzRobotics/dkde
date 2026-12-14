@@ -205,3 +205,34 @@ test "the self-test only takes a path where nothing exists yet" {
     try std.testing.expect(claimImage(fresh));
     try std.testing.expect(!claimImage(fresh));
 }
+
+test "a new image never replaces a file that has content" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(std.testing.io, &dir_buf)];
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // A file with content: refused, and left as it was.
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "kept.img", .data = "do not touch" });
+    const kept = try std.fmt.allocPrint(a, "{s}/kept.img", .{dir});
+    try std.testing.expect(!runCmd(a, .{ .argv = try fs.newImage(a, kept, 4, "none"), .root = false }));
+    var read: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("do not touch", try tmp.dir.readFile(std.testing.io, "kept.img", &read));
+
+    // A link, even to nothing: refused.
+    try tmp.dir.symLink(std.testing.io, "elsewhere", "link.img", .{});
+    const link = try std.fmt.allocPrint(a, "{s}/link.img", .{dir});
+    try std.testing.expect(!runCmd(a, .{ .argv = try fs.newImage(a, link, 4, "none"), .root = false }));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(std.testing.io, "elsewhere", .{}));
+
+    // A name nobody uses, and an empty placeholder: made, at the size asked.
+    const fresh = try std.fmt.allocPrint(a, "{s}/fresh.img", .{dir});
+    try std.testing.expect(runCmd(a, .{ .argv = try fs.newImage(a, fresh, 4, "none"), .root = false }));
+    try std.testing.expectEqual(@as(u64, 4 * 1024 * 1024), (try tmp.dir.statFile(std.testing.io, "fresh.img", .{})).size);
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "empty.img", .data = "" });
+    const empty = try std.fmt.allocPrint(a, "{s}/empty.img", .{dir});
+    try std.testing.expect(runCmd(a, .{ .argv = try fs.newImage(a, empty, 4, "none"), .root = false }));
+}

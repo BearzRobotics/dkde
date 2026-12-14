@@ -75,7 +75,7 @@ Options that take a value take it from the **next** argument.
 PATH...
 : One or more PDF files or folders. A **file** is checked whatever its name (it must be a regular file; a path that does not exist is ignored silently). A **folder** is searched recursively, in sorted order, so a run is repeatable and sharding splits the same way each time; only names ending in **.pdf** (any case) are checked; names beginning with a dot are skipped; symbolic links to folders found inside a folder are not followed (links to files are). A folder given as an operand is followed even if it is itself a link. Nesting deeper than 64 folders is not searched. At least one PATH is required.
 
-The format **--option=value** is accepted by the option checker but **not by the parser**: use **--pages 5**, not **--pages=5** (the latter prints **unknown option** and the usage, with status 0).
+The format **--option=value** is refused: **--pages=5** prints "unknown option '--pages=5'" and exits with status 2. Write **--pages 5**.
 
 # OUTPUT
 **Standard output** receives the report (unless **--report** is given): one JSON object per line, written after each file:
@@ -119,8 +119,9 @@ The event table is sorted by the number of files affected; the second table list
 # EXIT STATUS
 | Status | Meaning |
 |---|---|
-| 0 | The program ran to the end. This includes runs in which some or all files failed to draw, runs that found no files, and usage errors detected after option checking (a missing PATH, a bad number or **--shard** value, a missing value) which print the usage text to standard error. |
-| 2 | An option the program does not know at all (for example **--bogus**), caught before parsing; **-h**, **-V** exit 0. |
+| 0 | The program ran to the end. This includes runs in which some or all files failed to draw and runs that found no files. |
+| 2 | A bad command line: an unknown option (for example **--bogus** or **--pages=5**), a missing value, a missing PATH, or a bad number or **--shard** value. The usage text is printed to standard error. **-h**, **-V** exit 0. |
+| 1 | The **--report** file could not be written. |
 
 Because failures do not change the status, scripts must read the report (**error** not null) or the **errors:** table instead. A crash of the renderer ends the process with the signal's status (for example 139 from a shell for SIGSEGV); use the trail to find the file.
 
@@ -175,7 +176,7 @@ dkde-pdfcheck -- -weird.pdf
 
 # DIAGNOSTICS
 **unknown option --x** and the usage text
-: Printed for an option the parser does not accept; also when an option is given in **--opt=value** form.
+: Printed, with exit status 2, for an option that is not accepted, including an option given in **--opt=value** form.
 
 **usage: dkde-pdfcheck [options] PATH...**
 : Printed with status 0 for a missing PATH, a missing or non-numeric value, or an invalid **--shard**. Fix the command line.
@@ -202,7 +203,7 @@ Report and trail lines are appended with single write calls, so several processe
 Linux and other systems where the renderer's cairo backend is available. The JSON line format and the trail format are used by developer scripts and are stable in practice, not formally. Event names are the renderer's and change with it.
 
 # LIMITATIONS
-Only the first **--pages** pages are drawn by default. Only pages drawn without error count. Differences in appearance are not detected: only the renderer's own notes are counted. Usage errors exit with status 0 and a failing **--report** path does not set a failure status.
+Only the first **--pages** pages are drawn by default. Only pages drawn without error count. Differences in appearance are not detected: only the renderer's own notes are counted. Usage errors exit with status 2, a **--report** file that cannot be written exits with status 1, and a run in which some PDFs failed to draw still exits with status 0.
 
 # SEE ALSO
 dkde-pdf(1), dkde-view(1), dkde-help(1)

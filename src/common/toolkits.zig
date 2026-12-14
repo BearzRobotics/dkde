@@ -22,6 +22,9 @@ pub const Theme = struct {
     accent: []const u8,
     /// A Pango font description, or empty for the toolkit's default.
     font: []const u8 = "",
+    /// The fixed-width font ("Family 11"), or empty for the system's. It becomes fontconfig's
+    /// "monospace" and Qt's fixed font, so every program that asks for Monospace follows it.
+    mono_font: []const u8 = "",
     /// An icon theme name, or empty for none.
     icon_theme: []const u8 = "",
 };
@@ -176,7 +179,7 @@ pub fn qtConf(a: std.mem.Allocator, t: Theme, scheme: []const u8, kvantum: bool)
         scheme, if (kvantum) "kvantum" else "Fusion",
     });
     if (t.icon_theme.len > 0) try out.print(a, "icon_theme={s}\n", .{t.icon_theme});
-    if (t.font.len > 0) try out.print(a, "\n[Fonts]\ngeneral=\"{s}\"\nfixed=\"{s}\"\n", .{ t.font, t.font });
+    if (t.font.len > 0) try out.print(a, "\n[Fonts]\ngeneral=\"{s}\"\nfixed=\"{s}\"\n", .{ t.font, if (t.mono_font.len > 0) t.mono_font else t.font });
     return out.toOwnedSlice(a);
 }
 
@@ -370,7 +373,29 @@ fn kvantumInstalled() bool {
 
 /// Writes every toolkit file for `t` under `config_home`. Failures are ignored:
 /// a missing toolkit file only means that toolkit keeps its own look.
+/// The family of a Pango font description ("Fira Code 11" is "Fira Code"): a trailing size is dropped.
+fn familyOf(text: []const u8) []const u8 {
+    const trimmed = std.mem.trim(u8, text, " ");
+    const cut = std.mem.lastIndexOfScalar(u8, trimmed, ' ') orelse return trimmed;
+    _ = std.fmt.parseInt(u32, trimmed[cut + 1 ..], 10) catch return trimmed;
+    return std.mem.trim(u8, trimmed[0..cut], " ");
+}
+
+/// fontconfig's "monospace" alias, so programs that ask for Monospace get the chosen family.
+/// Empty (no alias) when none is chosen, which also undoes an earlier choice.
+fn fontconfigMono(a: std.mem.Allocator, t: Theme) ![]u8 {
+    const family = familyOf(t.mono_font);
+    // XML-sensitive characters never occur in a family name; refuse rather than escape.
+    if (family.len == 0 or std.mem.indexOfAny(u8, family, "<>&\"'") != null)
+        return a.dupe(u8, "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n<!-- Written by dkde: no monospace font chosen in Settings. -->\n</fontconfig>\n");
+    return std.fmt.allocPrint(a, "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n<!-- Written by dkde from Settings > Appearance > Monospace font. -->\n<alias binding=\"same\">\n  <family>monospace</family>\n  <prefer><family>{s}</family></prefer>\n</alias>\n</fontconfig>\n", .{family});
+}
+
 pub fn writeAll(a: std.mem.Allocator, config_home: []const u8, t: Theme) void {
+    if (fontconfigMono(a, t)) |s| {
+        defer a.free(s);
+        writeUnder(a, config_home, "fontconfig/conf.d/60-dkde-monospace.conf", s, .own);
+    } else |_| {}
     const kv = kvantumInstalled();
     inline for (.{ "gtk-3.0", "gtk-4.0" }) |dir| {
         if (gtkSettings(a, t)) |s| {
@@ -489,4 +514,20 @@ test "the person's toolkit settings are kept" {
     try tmp.dir.writeFile(io, .{ .sub_path = "gtk-4.0/gtk.css", .data = written_mark ++ " from ~/.config/dkde/dkde.toml; edits are overwritten. */\n@define-color x #000;\n" });
     writeAll(a, home, theme);
     try std.testing.expectEqualStrings(new_gtk_css, try tmp.dir.readFile(io, "gtk-4.0/gtk.css", &read));
+}
+
+test "the monospace font becomes fontconfig's monospace alias" {
+    const a = std.testing.allocator;
+    try std.testing.expectEqualStrings("Fira Code", familyOf("Fira Code 11"));
+    try std.testing.expectEqualStrings("Monospace", familyOf("Monospace"));
+    const chosen = try fontconfigMono(a, .{ .dark = false, .accent = "#3584e4", .mono_font = "Fira Code 12" });
+    defer a.free(chosen);
+    try std.testing.expect(std.mem.indexOf(u8, chosen, "<family>monospace</family>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, chosen, "<prefer><family>Fira Code</family></prefer>") != null);
+    const none = try fontconfigMono(a, .{ .dark = false, .accent = "#3584e4" });
+    defer a.free(none);
+    try std.testing.expect(std.mem.indexOf(u8, none, "<alias") == null);
+    const odd = try fontconfigMono(a, .{ .dark = false, .accent = "#3584e4", .mono_font = "A<b> 11" });
+    defer a.free(odd);
+    try std.testing.expect(std.mem.indexOf(u8, odd, "<alias") == null);
 }

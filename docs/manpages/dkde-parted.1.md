@@ -49,7 +49,7 @@ All except Rescan, Open image, New image and Filesystems apply to the selected d
 | Label | Change the filesystem label (only if a labelling tool is known for that filesystem). | `e2label`, `btrfs filesystem label`, `fatlabel`, `ntfslabel`, `xfs_admin -L`, ... |
 | Flag | Turn a flag on or off: boot, esp, bios_grub, msftdata, swap, lvm, raid, hidden. | `parted -s DEV set N FLAG on|off` |
 | Erase | Remove the filesystem, RAID, LVM and swap signatures from the partition (the partition stays). **Data becomes unreachable.** | `wipefs -a DEV` |
-| New image | Create a sparse disk image file (it uses disk space only as data is written): full path (default ~/disk.img), size 1 to 4194304 MiB (default 1024), table GPT, MBR or none. Run at once; no administrator rights. **If the file already exists it is resized and its partition table replaced, destroying its contents; give a new path.** | `truncate -s SIZE FILE && parted -s FILE mklabel KIND` |
+| New image | Create a sparse disk image file (it uses disk space only as data is written): full path (default ~/disk.img), size 1 to 4194304 MiB (default 1024), table GPT, MBR or none. Run at once; no administrator rights. A path that already has content, a device or a symlink is refused ("PATH already exists: choose a name that is not in use", shown as the failed operation); an existing empty regular file is filled. | `truncate -s SIZE FILE && parted -s FILE mklabel KIND` |
 | Open image | Choose an existing image file to add to the list (this session only). | `parted -m -s FILE unit B print` |
 | Mount | Mount the partition at a folder (default /mnt/LABEL or /mnt/NAME, created if missing). Needs a recognised filesystem; not available for images or when it is already mounted. Administrator rights. | `mkdir -p DIR && mount DEV DIR` |
 | Unmount | Unmount a mounted partition (not on the system disk). Administrator rights. | `umount DEV` |
@@ -180,7 +180,7 @@ Linux with GTK 4. Requires `lsblk` and `parted`; `losetup` for images and for fo
 - No cancel once Apply has started.
 - Mount and Check act on the disk at once and are not part of the queue.
 - Mount points are not saved to /etc/fstab.
-- New image on an existing path overwrites it (see Actions).
+- New image refuses a path that already has content, a device or a symlink; only an existing empty regular file is filled (see Actions).
 - Partition names (GPT names) are not set.
 
 # TROUBLESHOOTING

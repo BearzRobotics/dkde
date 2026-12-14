@@ -26,7 +26,7 @@ const App = struct {
         self.appearance = common.style.Appearance.create(self.allocator) catch null;
         const window = FilesWindow.create(self.allocator, app, &self.config, self.start) catch |err| {
             std.log.err("cannot create the window: {s}", .{@errorName(err)});
-            return;
+            std.process.exit(1);
         };
         self.window = window;
         window.present();
@@ -102,7 +102,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var app: App = .{
         .allocator = allocator,
         .config = try common.Config.load(allocator, "files.toml"),
-        .start = if (init.args.vector.len > 1) std.mem.span(init.args.vector[1]) else null,
+        .start = if (cli.operands(init.args.vector).len > 0) std.mem.span(cli.operands(init.args.vector)[0]) else null,
     };
     defer app.config.deinit();
     defer if (app.appearance) |a| a.destroy();

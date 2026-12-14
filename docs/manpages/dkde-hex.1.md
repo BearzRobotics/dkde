@@ -8,7 +8,7 @@ dkde-hex - hex editor and disk viewer (binary files, disks, partitions, process 
 # SYNOPSIS
 dkde-hex [-h | --help] [-V | --version]
 
-dkde-hex [FILE]
+dkde-hex [--] [FILE]
 
 dkde-hex --device DEVICE
 
@@ -31,7 +31,7 @@ Offsets are shown in hexadecimal unless a field says otherwise. Hex digits are a
 
 # OPTIONS
 **--device** DEVICE
-: Open DEVICE (for example /dev/sdb or /dev/sdb1, or any file) in disk mode, read-only, a window at a time. The separate-word form is required: **--device=DEVICE** is accepted by the option check but then treated as a file name (see the report of implementation defects). If the device cannot be opened for lack of rights, a dialog offers to reopen it in a second window as administrator (that window is started with this option). It must be the first argument.
+: Open DEVICE (for example /dev/sdb or /dev/sdb1, or any file) in disk mode, read-only, a window at a time. The separate-word form is required: **--device=DEVICE** is refused ("unknown option '--device=DEVICE'", exit status 2). If the device cannot be opened for lack of rights, a dialog offers to reopen it in a second window as administrator (that window is started with this option). It must be the first argument.
 
 **-h**, **--help**
 : Print help to standard output and exit with status 0.
@@ -43,7 +43,7 @@ The strings **--adjust-vma** and **--depth** that appear in the source are argum
 
 # OPERANDS
 FILE
-: The file to open. Only the first argument is used and it must be the first. Without it an empty tab opens. The whole file is held in memory: files over 1 GiB (less when the free memory is under twice the file's size) are refused with "The file is too large". A file that grows while it is being read is refused ("The file grew while it was being read").
+: The file to open. **--** ends the options, so a name that starts with a dash can follow it (**dkde-hex -- -dump.bin**); **--** itself is not opened. Only the first operand is used and it must be the first. Without it an empty tab opens. The whole file is held in memory: files over 1 GiB (less when the free memory is under twice the file's size) are refused with "The file is too large". A file that grows while it is being read is refused ("The file grew while it was being read").
 
 # KEYBOARD AND EDITING
 | Keys | Action |

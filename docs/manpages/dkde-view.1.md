@@ -8,7 +8,7 @@ dkde-view - image viewer (pictures, slideshow, photos, rotate, crop, resize)
 # SYNOPSIS
 dkde-view [-h | --help] [-V | --version]
 
-dkde-view [FILE | FOLDER | URI]...
+dkde-view [--] [FILE | FOLDER | URI]...
 
 # DESCRIPTION
 dkde-view shows pictures and moves through the others in the same folder. Pictures are decoded in Zig (PNG, JPEG, GIF, BMP, TGA, QOI, TIFF, PCX, netpbm); gdk-pixbuf reads the rest (WebP, SVG, ICO, HEIF, AVIF, JPEG XL), as far as the installed loaders go. Pictures are read in the background, and the next and previous ones are read ahead, so moving through a folder is immediate. Animated GIF and WebP pictures play, and SVG drawings stay sharp at every zoom.
@@ -81,7 +81,7 @@ Status	Meaning
 2	An option was not recognised (message on standard error).
 other	Status of GApplication when it could not start, for example no display.
 
-A picture that cannot be read is reported over the window, not by the exit status. A failure to create the window is logged ("cannot create the window: ...") and the program then ends.
+A picture that cannot be read is reported over the window, not by the exit status. A failure to create the window is logged ("cannot create the window: ...") and the program then exits with status 1.
 
 # ENVIRONMENT
 XDG_CONFIG_HOME, XDG_DATA_DIRS, XDG_CACHE_HOME, HOME
@@ -143,7 +143,7 @@ Open a picture over the network, when GVfs can reach it:
 dkde-view sftp://host/home/user/pic.png
 ```
 
-A name that starts with a dash is skipped like an option, and so is **--**; give such a file a path:
+A name that starts with a dash is taken as an option unless it follows **--**, which ends the options (**dkde-view -- -photo.png**; **--** itself is not opened). Or give such a file a path:
 
 ```sh
 dkde-view ./-scan.png

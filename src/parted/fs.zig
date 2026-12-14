@@ -270,7 +270,9 @@ pub fn setName(arena: Allocator, dev: []const u8, number: u32, name: []const u8)
 /// (`gpt`, `msdos`, or `none`). No administrator rights are needed.
 pub fn newImage(arena: Allocator, path: []const u8, size_mib: u64, table_kind: []const u8) Allocator.Error![]const []const u8 {
     return arena.dupe([]const u8, &.{
-        "sh", "-c",                                               "truncate -s \"$2\" \"$1\" && { [ \"$3\" = none ] || parted -s \"$1\" mklabel \"$3\"; }", "sh",
+        // An empty file (the self-test's placeholder) may be filled; anything with content, a device or a
+        // link is refused: truncate would resize it and mklabel would replace its partition table.
+        "sh", "-c", "if [ -L \"$1\" ] || { [ -e \"$1\" ] && { [ -s \"$1\" ] || [ ! -f \"$1\" ]; }; }; then echo \"$1 already exists: choose a name that is not in use\" >&2; exit 1; fi; truncate -s \"$2\" \"$1\" && { [ \"$3\" = none ] || parted -s \"$1\" mklabel \"$3\"; }", "sh",
         path, try std.fmt.allocPrint(arena, "{d}M", .{size_mib}), table_kind,
     });
 }

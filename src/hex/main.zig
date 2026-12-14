@@ -3354,9 +3354,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var app: App = .{ .allocator = allocator, .file = null };
     defer if (app.appearance) |a| a.destroy();
     // One optional file name; GTK sees only the program name.
-    if (init.args.vector.len > 2 and std.mem.eql(u8, std.mem.span(init.args.vector[1]), "--device")) {
-        app.device = std.mem.span(init.args.vector[2]);
-    } else if (init.args.vector.len > 1) app.file = std.mem.span(init.args.vector[1]);
+    const operands = cli.operands(init.args.vector);
+    if (!cli.hasTerminator(init.args.vector) and operands.len > 1 and std.mem.eql(u8, std.mem.span(operands[0]), "--device")) {
+        app.device = std.mem.span(operands[1]);
+    } else if (operands.len > 0) app.file = std.mem.span(operands[0]);
 
     const gtk_app = gtk.Application.new("org.dkde.hex", .{ .non_unique = true });
     defer gtk_app.as(gobject.Object).unref();

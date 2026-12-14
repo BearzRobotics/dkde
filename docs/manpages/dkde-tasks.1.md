@@ -47,7 +47,7 @@ Uppercase placeholders represent values supplied by the user.
 : Print the version to standard output and exit 0.
 
 --page PAGE
-: Open on this page: **processes**, **performance**, **startup**, **users**, **details**, **services**, **security**, **firewall** or **settings**. **--tab PAGE** is an older name for it. Give the value as a separate argument. An unknown name is ignored; naming **security** or **firewall** when the page does not exist on this machine leaves the current page. The form `--page=PAGE` is accepted without error but ignored (see LIMITATIONS).
+: Open on this page: **processes**, **performance**, **startup**, **users**, **details**, **services**, **security**, **firewall** or **settings**. **--tab PAGE** is an older name for it. Give the value as a separate argument. An unknown name is ignored; naming **security** or **firewall** when the page does not exist on this machine leaves the current page. The form `--page=PAGE` is refused ("unknown option", exit status 2).
 
 --resource NAME
 : Open the Performance page on this resource: **cpu**, **memory**, or a device name such as **sda**, **eth0** or **card0**. It always starts a new window (it does not hand over to an open one).
@@ -193,7 +193,7 @@ dinit tells the state of system services only to the administrator
 Reading is done as you. Anything that changes another user's process, a system service, the firewall or the security policy runs through the administrator dialog (sudo; the password is held in this program's memory only, never on a command line, with three attempts per request). The padlock-like dialog is per program. Names, ports, addresses, paths and policy types are validated and passed to tools as separate arguments or on standard input, never as shell text. Destructive acts ask first: ending process 1 or this program's own session, and Force quit. The firewall and the security module can lock you out of the network or of a program: **Policy: drop**, **Turn off**, **Disable** a profile and **Make enforcing** are immediate; remote sessions are at risk. Saving a rule set for restart overwrites /etc/nftables.conf or iptables' rule files (the old file is kept once as .dkde-backup).
 
 # LIMITATIONS
-- `--page=PAGE` and `--resource=NAME` (equals form) are not parsed; use a separate argument.
+- `--page=PAGE` and `--resource=NAME` (equals form) are refused with exit status 2; use a separate argument.
 - OpenRC and runit are not supported on the Services page.
 - A GPU whose driver reports no utilization shows a dash.
 - Per-process GPU figures need the kernel's fdinfo; NVIDIA's own driver reports through nvidia-smi only.

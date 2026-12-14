@@ -8,7 +8,7 @@ dkde-xcomp - DKDE's X11 compositing manager: window transparency, fades, blur, d
 # SYNOPSIS
 **dkde-xcomp**
 
-**dkde-xcomp** [**-h** | **--help**] [**--version**]
+**dkde-xcomp** [**-h** | **--help**] [**-V** | **--version**]
 
 # DESCRIPTION
 A compositing manager for X11, written against plain XCB with EGL and GLES2 for the drawing. It runs next to a window manager (**dkde-wm**(1), or any that sets _NET_WM_WINDOW_OPACITY and the EWMH desktop properties) and gives X11 the optional effects that **dkde-compositor**(1) has on Wayland. It is a separate package (**src/xcomp**) so the rest of DKDE builds without X11 development files. **dkde-session --x11** starts it after dkde-wm. Search terms: compositor for X11, transparency, translucent windows, opacity, fade, blur, drop shadow (not done), picom replacement, screen magnifier, colour filter, colour blindness simulation, desktop cube.
@@ -38,7 +38,7 @@ Only the first argument is examined. dkde-xcomp takes no operands.
 : Print usage to standard output and exit with status 0.
 
 **--version**
-: Print **dkde-xcomp VERSION** to standard output and exit with status 0. (**-V** is not accepted; see LIMITATIONS.)
+: Print **dkde-xcomp VERSION** to standard output and exit with status 0. (**-V** is accepted too.)
 
 Any other argument is reported as **dkde-xcomp: unknown option ARG** on standard error and the program exits with status 2.
 
@@ -69,7 +69,7 @@ The EGL and Mesa environment variables (for example **LIBGL_ALWAYS_SOFTWARE**, *
 |---|---|
 | 0 | Normal exit: SIGTERM or SIGINT, the X connection ended, **--help** or **--version**, or another compositing manager took over (**another compositing manager took over; ending**). |
 | 1 | Could not start: no X server (**cannot connect to the X server**), a missing extension (**the X server has no Composite extension**, **Composite is older than 0.2 (no overlay window)**, **the X server has no Damage extension**, **the X server has no XFixes extension**), or another compositing manager owns the screen (**another compositing manager is already running**, **another compositing manager took the screen**). |
-| 2 | An argument that is not **--help**, **-h** or **--version**. |
+| 2 | An argument that is not **--help**, **-h**, **--version** or **-V**. |
 
 When GL cannot be started later (for example **cannot start GLES2 drawing on the overlay window: not compositing**) the program does not exit: it stays running without compositing and tries again after the next settings change.
 
@@ -125,7 +125,7 @@ Single-threaded. Only one compositing manager can own **_NET_WM_CM_S0**; two sta
 Needs the Composite extension (0.2 or later), Damage, XFixes and an EGL with the XCB platform (Mesa has it). It works with any X server (Xvfb, software GL included), because window pictures are fetched with GetImage; on a real GPU a texture-from-pixmap path would be faster and is not written yet. Tested under Xvfb and on a real Xorg in a virtual machine (modesetting, software EGL); not tried on a real GPU, with several monitors, or with high-DPI scaling.
 
 # LIMITATIONS
-Does not handle changes of the screen size while composing. No drop shadows. **-V** is not accepted. The frames dkde-wm draws are part of the windows' pictures; its own fades are not shown during the cube's turn.
+Does not handle changes of the screen size while composing. No drop shadows. The frames dkde-wm draws are part of the windows' pictures; its own fades are not shown during the cube's turn.
 
 # TROUBLESHOOTING
 **Nothing happens when I turn on an effect**

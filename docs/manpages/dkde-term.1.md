@@ -83,7 +83,7 @@ The first **--dropdown** starts itself again with **libgtk4-layer-shell.so.0** p
 : Terminal settings, edited on the Terminal page of dkde-settings. Overlaid on the system copy. See **term.toml**(5). Re-read when it changes.
 
 ~/.local/state/dkde/term-session
-: The tabs, splits (with proportions) and folders of the last session, one line per tab or pane. Rewritten atomically; with **restore-session = false** it is written empty. Honours XDG_STATE_HOME.
+: The tabs, splits (with proportions) and folders of the last session, one line per tab or pane. Rewritten atomically; with **restore-session = false** (the default) it is written empty; it is read back only with **restore-session = true**. Honours XDG_STATE_HOME.
 
 $XDG_RUNTIME_DIR/dkde-term-dropdown.sock
 : Control socket of the running drop-down terminal.
@@ -134,7 +134,7 @@ other	The status GApplication returned when it could not start, for example no d
 The status of the program run inside the terminal is shown in the pane (for the close-on-exit and notification features); it is not the exit status of dkde-term.
 
 # EXAMPLES
-Open a terminal running your shell, with the tabs and splits of the last session:
+Open a terminal running your shell (with **restore-session = true** in **[terminal]**, the tabs and splits of the last session come back):
 
 ```sh
 dkde-term
@@ -203,7 +203,7 @@ command = "ssh myserver"
 directory = "/srv"
 ```
 
-**Warning:** *~/.local/state/dkde/term-session* is rewritten by dkde-term; do not edit it while a window is open. To start without the previous tabs, set **restore-session = false** in **[terminal]** instead (this also empties the saved file).
+**Warning:** *~/.local/state/dkde/term-session* is rewritten by dkde-term; do not edit it while a window is open. By default tabs do not come back; set **restore-session = true** in **[terminal]** (Settings > Terminal > Reopen last tabs) to have them reopened. With the default **false** the saved file is written empty.
 
 # SECURITY
 * Pasting is checked: several lines without bracketed paste, a line break that would run the text at once, **sudo** and control characters ask for confirmation unless **paste-warning = false**.

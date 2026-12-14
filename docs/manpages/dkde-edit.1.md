@@ -8,7 +8,7 @@ dkde-edit - text editor (notepad, source code, tabs, find and replace, encodings
 # SYNOPSIS
 dkde-edit [-h | --help] [-V | --version]
 
-dkde-edit [FILE...]
+dkde-edit [--] [FILE...]
 
 # DESCRIPTION
 dkde-edit is a text editor. It starts as simple as Notepad and offers what gedit, GNOME Text Editor and Kate do when it is wanted. Each FILE opens in a tab; without an operand the tabs of the last session come back (see **restore-session**).
@@ -31,7 +31,7 @@ Search terms: text editor, notepad, gedit, Kate, code editor, syntax highlightin
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
--- ends option processing where supported (see OPERANDS).
+-- ends option processing (see OPERANDS).
 Keys such as Ctrl+F are the defaults and are not configurable.
 
 # OPTIONS
@@ -45,7 +45,7 @@ There are no other options; the appearance and behaviour are set in **edit.toml*
 
 # OPERANDS
 FILE...
-: Files to open, one tab each, in the order given. A relative name is relative to the current directory of the command. Only files on this computer or on a mounted share can be opened ("Only files on this computer or on a mounted share can be opened."). What happens for a name that does not exist is not verified. Without operands the tabs of the last session return (see **restore-session** in **edit.toml**(5)); how restored tabs combine with FILE operands is not verified. To open a file whose name starts with **-**, write **./-name**. Note that **--** is not consumed: it would be treated as a file name (see the report of implementation defects).
+: Files to open, one tab each, in the order given. A relative name is relative to the current directory of the command. Only files on this computer or on a mounted share can be opened ("Only files on this computer or on a mounted share can be opened."). What happens for a name that does not exist is not verified. Without operands the tabs of the last session return (see **restore-session** in **edit.toml**(5)); how restored tabs combine with FILE operands is not verified. **--** ends the options: everything after it is a file name even if it starts with a dash (**dkde-edit -- -notes.txt**), and **--** itself is not opened as a file. **./-name** also works.
 
 # KEYBOARD
 | Keys | Action |
@@ -152,7 +152,13 @@ A name with spaces must be quoted for your shell; it reaches the editor as one o
 dkde-edit "$HOME/Documents/Meeting notes.txt"
 ```
 
-A file whose name starts with a dash would look like an option and end the run with status 2. Give it a path instead. Note that **--** is not consumed by dkde-edit, so it does not help here:
+A file whose name starts with a dash would look like an option and end the run with status 2. Put **--** before it, or give it a path instead:
+
+```sh
+dkde-edit -- -draft.txt
+```
+
+or
 
 ```sh
 dkde-edit ./-draft.txt

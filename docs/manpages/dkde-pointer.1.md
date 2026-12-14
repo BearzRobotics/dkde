@@ -30,7 +30,7 @@ Key names are lower case.
 : Print the program name and version to standard output and exit with status 0.
 
 --size WxH
-: The size in pixels of the output that the coordinates of **move** refer to, written **WIDTHxHEIGHT** with decimal integers (**1920x1080**). The value is given as the next argument. It applies to **move** commands that come **after** it and can be repeated to change it. The compositor scales the position to the real output, so the numbers need not be the true resolution; they only set the fraction of the screen. Default: 1280x720. An invalid value gives **dkde-pointer: bad --size**, exit status 1. **--size=WxH** is accepted by the option checker but not understood by the program (it reports **unknown command**).
+: The size in pixels of the output that the coordinates of **move** refer to, written **WIDTHxHEIGHT** with decimal integers (**1920x1080**). The value is given as the next argument. It applies to **move** commands that come **after** it and can be repeated to change it. The compositor scales the position to the real output, so the numbers need not be the true resolution; they only set the fraction of the screen. Default: 1280x720. An invalid value gives **dkde-pointer: bad --size**, exit status 1. **--size=WxH** is refused ("unknown option '--size=WxH'", exit status 2).
 
 # COMMANDS
 Commands are the operands; they run left to right and each waits for the compositor to take the previous one. Arguments are never interpreted by a shell.
@@ -48,7 +48,7 @@ release [left | right | middle]
 : Release a held button.
 
 scroll N
-: Turn the vertical wheel by N notches (each 15 units). Positive N scrolls down. N is a decimal integer. A negative N cannot be given: an argument that begins with a dash is rejected as an unknown option (see **LIMITATIONS**).
+: Turn the vertical wheel by N notches (each 15 units). Positive N scrolls down, negative N scrolls up (**scroll -3**). N is a decimal integer. A bare negative number is an operand, not an option.
 
 chord KEYS
 : Press keys on the virtual keyboard. KEYS is one or more key names joined by **+**. All but the last are held down (modifiers are reported to the compositor as pressed), the last is pressed for 50 ms and released, then the held keys are released in reverse order. A single key name taps that key. Example: **ctrl+shift+escape**, **super+z**, **f11**.
@@ -141,7 +141,7 @@ Its input is mixed with real input. Do not touch the keyboard or mouse while a s
 Wayland compositors with wlr-virtual-pointer v1 or v2 and zwp-virtual-keyboard v1. Linux input codes are used for keys. US keyboard layout only.
 
 # LIMITATIONS
-- A negative scroll count and any word beginning with a dash cannot be given as a command argument, because the option checker rejects it before the program sees it. There is no way to scroll up. The arguments after **--** are not run as commands (**--** is treated as an unknown command).
+- A word beginning with a dash that is not a bare negative number is rejected as an unknown option. The arguments after **--** are not run as commands (**--** is treated as an unknown command).
 - No absolute coordinates beyond the **--size** ratio, no relative moves, no text typing beyond key names, no mouse buttons other than left, right and middle, no horizontal scroll.
 - On an error the commands already run are not undone.
 

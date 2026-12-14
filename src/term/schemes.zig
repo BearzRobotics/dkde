@@ -55,34 +55,22 @@ const tango = [16]u24{
     0x555753, 0xEF2929, 0x8AE234, 0xFCE94F, 0x729FCF, 0xAD7FA8, 0x34E2E2, 0xEEEEEC,
 };
 
-/// The Linux console's own colours (the kernel's default VGA palette): pure black,
-/// red AA0000, brown AA5500, light grey AAAAAA, and bright variants at 55 and FF.
-/// What `ls --color`, `dmesg` and every ANSI program look like on a text console.
-const linux_console: Scheme = .{ .background = 0x000000, .foreground = 0xAAAAAA, .ansi = .{
-    0x000000, 0xAA0000, 0x00AA00, 0xAA5500, 0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA,
-    0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
-} };
+/// The scheme a profile uses when it names none (or an unknown one): the Linux console's own colours,
+/// which termcore (dkterm 0.4.0 and later) provides as "linux".
+pub const default_scheme = termcore.schemes.default_scheme;
 
-/// The scheme a profile uses when it names none (or an unknown one).
-pub const default_scheme = "linux";
-
-/// Every scheme's name, for menus and Settings.
+/// Every scheme's name, for menus and Settings: the shared engine's, then the extras below.
 pub const names = blk: {
-    var list: [1 + termcore.schemes.names.len + extra.len][:0]const u8 = undefined;
-    list[0] = "linux";
-    list[1] = "campbell";
-    list[2] = "one-half-dark";
-    list[3] = "solarized-dark";
-    list[4] = "solarized-light";
-    for (extra, 0..) |e, i| list[1 + termcore.schemes.names.len + i] = e.name;
+    var list: [termcore.schemes.names.len + extra.len][:0]const u8 = undefined;
+    for (termcore.schemes.names, 0..) |n, i| list[i] = n[0..n.len :0];
+    for (extra, 0..) |e, i| list[termcore.schemes.names.len + i] = e.name;
     break :blk list;
 };
 
-/// Looks a scheme up by name (any case); unknown names give the Linux console's.
+/// Looks a scheme up by name (any case); unknown names give the default.
 pub fn scheme(name: []const u8) Scheme {
     for (extra) |e| if (std.ascii.eqlIgnoreCase(e.name, name)) return e.scheme;
-    for (termcore.schemes.names) |n| if (std.ascii.eqlIgnoreCase(n, name)) return termcore.schemes.scheme(name);
-    return linux_console;
+    return termcore.schemes.scheme(name);
 }
 
 /// Profile keys that override one colour of the chosen scheme: `color-background`,

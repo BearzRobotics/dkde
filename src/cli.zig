@@ -48,12 +48,15 @@ pub fn classify(args: []const [*:0]const u8, info: Info) Outcome {
         const arg = std.mem.span(args[i]);
         if (std.mem.eql(u8, arg, "--")) return .run;
         if (arg.len < 2 or arg[0] != '-') continue; // an operand (or a lone "-")
+        if (isNegativeNumber(arg)) continue; // `scroll -3`: a value, not an option
         if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) return .help;
         if (std.mem.eql(u8, arg, "-V") or std.mem.eql(u8, arg, "--version")) return .version;
         if (isAccepted(arg, info.stop_at)) return .run;
         if (isAccepted(arg, info.accepted)) continue;
-        if (isAccepted(arg, info.value_options)) {
-            if (std.mem.indexOfScalar(u8, arg, '=') == null) i += 1; // skip the separate value
+        // The value is the next argument. `--page=net` is refused, not accepted and then ignored:
+        // the programs' own parsers read only the separate form, as their help says.
+        if (isExactly(arg, info.value_options)) {
+            i += 1; // skip the separate value
             continue;
         }
         if (startsWithAny(arg, &toolkit_prefixes)) continue;
@@ -62,12 +65,45 @@ pub fn classify(args: []const [*:0]const u8, info: Info) Outcome {
     return .run;
 }
 
+/// "-3", "-0.5", "-.5": a number with a minus sign, which no program here has as an option.
+fn isNegativeNumber(arg: []const u8) bool {
+    if (arg.len < 2 or arg[0] != '-') return false;
+    var digits: usize = 0;
+    var dots: usize = 0;
+    for (arg[1..]) |c| switch (c) {
+        '0'...'9' => digits += 1,
+        '.' => dots += 1,
+        else => return false,
+    };
+    return digits > 0 and dots <= 1;
+}
+
 fn startsWithAny(s: []const u8, prefixes: []const []const u8) bool {
     for (prefixes) |p| if (std.mem.startsWith(u8, s, p)) return true;
     return false;
 }
 
 /// `--name` or `--name=value` for any `name` in `accepted` (which lists the full option).
+/// What follows the program name, minus the `--` that ends the options: everything after the
+/// first `--` is an operand even if it starts with a dash (`dkde-edit -- -notes.txt`). With no
+/// `--` the arguments are returned as they are, options included, for the caller to filter.
+pub fn operands(args: []const [*:0]const u8) []const [*:0]const u8 {
+    const rest = if (args.len > 0) args[1..] else args;
+    for (rest, 0..) |a, i| if (std.mem.eql(u8, std.mem.span(a), "--")) return rest[i + 1 ..];
+    return rest;
+}
+
+/// True when `args` (as given to `operands`) has a `--`, so dash-named operands are real files.
+pub fn hasTerminator(args: []const [*:0]const u8) bool {
+    for (if (args.len > 0) args[1..] else args) |a| if (std.mem.eql(u8, std.mem.span(a), "--")) return true;
+    return false;
+}
+
+fn isExactly(arg: []const u8, names: []const []const u8) bool {
+    for (names) |n| if (std.mem.eql(u8, arg, n)) return true;
+    return false;
+}
+
 fn isAccepted(arg: []const u8, accepted: []const []const u8) bool {
     for (accepted) |a| {
         if (std.mem.eql(u8, arg, a)) return true;
@@ -281,7 +317,6 @@ test "classify: accepted options, toolkit options and the -- terminator" {
 test "classify: value options and stop_at" {
     const info: Info = .{ .name = "x", .summary = "", .value_options = &.{ "-t", "--page" }, .stop_at = &.{"-e"} };
     try std.testing.expectEqual(Outcome.run, classify(&.{ "x", "-t", "-1" }, info));
-    try std.testing.expectEqual(Outcome.run, classify(&.{ "x", "--page=net" }, info));
     try std.testing.expectEqual(Outcome.run, classify(&.{ "x", "-e", "ls", "-la", "--help" }, info));
     // The value is skipped, but a bad option after it is still caught.
     try std.testing.expectEqualStrings("--bad", classify(&.{ "x", "--page", "net", "--bad" }, info).unknown);
@@ -294,4 +329,36 @@ test "help text names the program and the standard options" {
     const text = w.buffered();
     try std.testing.expect(std.mem.indexOf(u8, text, "Usage: dkde-calc [EXPRESSION]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "--version") != null);
+}
+
+test "a negative number is an operand, not an unknown option" {
+    const info: Info = .{ .name = "t", .summary = "" };
+    const scroll = [_][*:0]const u8{ "t", "scroll", "-3" };
+    try std.testing.expect(classify(&scroll, info) == .run);
+    const decimal = [_][*:0]const u8{ "t", "-0.5" };
+    try std.testing.expect(classify(&decimal, info) == .run);
+    // Not numbers: still options.
+    for ([_][*:0]const u8{ "-3x", "-1.2.3", "-.", "--3" }) |bad| {
+        const argv = [_][*:0]const u8{ "t", bad };
+        try std.testing.expect(classify(&argv, info) == .unknown);
+    }
+}
+
+test "a value option takes its value as the next argument; --opt=value is refused" {
+    const info: Info = .{ .name = "t", .summary = "", .value_options = &.{"--page"} };
+    try std.testing.expect(classify(&.{ "t", "--page", "net" }, info) == .run);
+    try std.testing.expectEqualStrings("--page=net", classify(&.{ "t", "--page=net" }, info).unknown);
+    // The value is skipped, so a value that looks like an option is not judged.
+    try std.testing.expect(classify(&.{ "t", "--page", "--odd" }, info) == .run);
+}
+
+test "operands: after -- everything is an operand" {
+    const plain = operands(&.{ "x", "a", "-b" });
+    try std.testing.expectEqual(@as(usize, 2), plain.len);
+    const ended = operands(&.{ "x", "--", "-b", "--" });
+    try std.testing.expectEqual(@as(usize, 2), ended.len);
+    try std.testing.expectEqualStrings("-b", std.mem.span(ended[0]));
+    try std.testing.expect(hasTerminator(&.{ "x", "a", "--" }));
+    try std.testing.expect(!hasTerminator(&.{ "x", "a" }));
+    try std.testing.expectEqual(@as(usize, 0), operands(&.{}).len);
 }
