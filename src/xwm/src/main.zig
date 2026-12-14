@@ -148,6 +148,8 @@ const Client = struct {
     border: u8 = 0,
     takes_delete: bool = false,
     takes_focus: bool = false,
+    /// WM_HINTS says the window does not want the input focus set on it (it takes it itself, or never).
+    no_input: bool = false,
     title: []u8 = &.{},
     /// Struts of a dock: left, right, top, bottom.
     strut: [4]u32 = .{ 0, 0, 0, 0 },
@@ -771,7 +773,7 @@ fn focusClient(cl: ?*Client) void {
     if (target.group != 0) activateTab(target);
     focused = target;
     raiseInStack(target);
-    _ = c.xcb_set_input_focus(conn, c.XCB_INPUT_FOCUS_POINTER_ROOT, target.win, c.XCB_CURRENT_TIME);
+    if (!target.no_input) _ = c.xcb_set_input_focus(conn, c.XCB_INPUT_FOCUS_POINTER_ROOT, target.win, c.XCB_CURRENT_TIME);
     if (target.takes_focus) sendClientMessage(target.win, .WM_PROTOCOLS, atom(.WM_TAKE_FOCUS), c.XCB_CURRENT_TIME);
     restack();
     publishActive();
@@ -784,7 +786,7 @@ fn focusClient(cl: ?*Client) void {
 fn focusOnly(target: *Client) void {
     if (target.kind != .normal or focused == target) return;
     focused = target;
-    _ = c.xcb_set_input_focus(conn, c.XCB_INPUT_FOCUS_POINTER_ROOT, target.win, c.XCB_CURRENT_TIME);
+    if (!target.no_input) _ = c.xcb_set_input_focus(conn, c.XCB_INPUT_FOCUS_POINTER_ROOT, target.win, c.XCB_CURRENT_TIME);
     if (target.takes_focus) sendClientMessage(target.win, .WM_PROTOCOLS, atom(.WM_TAKE_FOCUS), c.XCB_CURRENT_TIME);
     publishActive();
     paintBorders();
@@ -880,6 +882,14 @@ fn readTitle(cl: *Client) void {
 fn readProtocols(cl: *Client) void {
     cl.takes_delete = false;
     cl.takes_focus = false;
+    cl.no_input = false;
+    // WM_HINTS: flags, then the input field (only valid when flag bit 0 is set). Input False means the window
+    // must not be handed the focus by SetInputFocus (ICCCM 4.1.7).
+    if (getProp(cl.win, c.XCB_ATOM_WM_HINTS, c.XCB_ATOM_WM_HINTS, 2)) |h| {
+        defer std.c.free(h);
+        const v = propU32(h);
+        if (v.len >= 2 and v[0] & 1 != 0 and v[1] == 0) cl.no_input = true;
+    }
     const reply = getProp(cl.win, atom(.WM_PROTOCOLS), c.XCB_ATOM_ATOM, 32) orelse return;
     defer std.c.free(reply);
     for (propU32(reply)) |p| {
@@ -1632,9 +1642,18 @@ fn keycodeFor(sym: u32) ?u8 {
     const k = keysyms orelse return null;
     const per: usize = k.*.keysyms_per_keycode;
     const table: [*]const u32 = c.xcb_get_keyboard_mapping_keysyms(k);
-    var code: usize = 0;
-    while (code <= max_keycode - min_keycode) : (code += 1) {
-        for (0..@min(per, 2)) |col| if (table[code * per + col] == sym) return @intCast(code + min_keycode);
+    // The first layout's symbols (columns 0 and 1) win; then the other layouts' (a shortcut named `t` still
+    // finds its key when the first layout is Cyrillic and the second is Latin). Shortcuts are grabbed by key,
+    // so any layout's symbol names the right key.
+    var first_col: usize = 0;
+    var last_col: usize = @min(per, 2);
+    for (0..2) |_| {
+        var code: usize = 0;
+        while (code <= max_keycode - min_keycode) : (code += 1) {
+            for (first_col..last_col) |col| if (table[code * per + col] == sym) return @intCast(code + min_keycode);
+        }
+        first_col = last_col;
+        last_col = per;
     }
     return null;
 }
@@ -2294,7 +2313,7 @@ fn onProperty(ev: *const c.xcb_property_notify_event_t) void {
         readTitle(cl);
         redrawFrame(cl);
     }
-    if (ev.atom == atom(.WM_PROTOCOLS)) readProtocols(cl);
+    if (ev.atom == atom(.WM_PROTOCOLS) or ev.atom == c.XCB_ATOM_WM_HINTS) readProtocols(cl);
     if (ev.atom == c.XCB_ATOM_WM_NORMAL_HINTS) {
         readSizeHints(cl);
         arrange();
@@ -2669,8 +2688,22 @@ fn configFileChanged() Changed {
     return changed;
 }
 
+/// A signal that arrives between the loop's checks and its poll() would otherwise be noticed only at the next X
+/// event: the handlers also write a byte here, which wakes the poll for sure.
+var wake_pipe: [2]c_int = .{ -1, -1 };
+extern fn pipe2(fds: *[2]c_int, flags: c_int) c_int;
+extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
+extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
+// O_NONBLOCK and O_CLOEXEC are the same numbers on every Linux architecture dkde runs on.
+const o_nonblock_cloexec: c_int = 0o4000 | 0o2000000;
+
+fn wakeLoop() void {
+    if (wake_pipe[1] >= 0) _ = write(wake_pipe[1], "x", 1);
+}
+
 fn onSignal(_: c_int) callconv(.c) void {
     running = false;
+    wakeLoop();
 }
 
 /// Set by SIGHUP (`dkde-reload`): the loop reads the settings file again, as the compositor does.
@@ -2678,6 +2711,7 @@ var reload_requested: bool = false;
 
 fn onHangup(_: c_int) callconv(.c) void {
     reload_requested = true;
+    wakeLoop();
 }
 
 // ---- start up ----------------------------------------------------------------------------------------------
@@ -2753,8 +2787,8 @@ fn readFile(path: [:0]const u8) ?[]u8 {
 
 fn loadConfig() void {
     var path_buf: [1024]u8 = undefined;
-    config.free(gpa, cfg);
-    cfg = .{};
+    // What is in use stays unless a new file was read and understood: an editor that saves by renaming makes
+    // the file vanish for a moment, and a broken file must not throw the shortcuts and rules away.
     const path = configPath(&path_buf) orelse return;
     const text = readFile(path) orelse return;
     defer gpa.free(text);
@@ -2763,7 +2797,12 @@ fn loadConfig() void {
         for (warnings.items) |w| gpa.free(w);
         warnings.deinit(gpa);
     }
-    cfg = config.parse(gpa, text, &warnings) catch cfg;
+    const fresh = config.parse(gpa, text, &warnings) catch {
+        warn("{s}: cannot be read; keeping the settings in use", .{path});
+        return;
+    };
+    config.free(gpa, cfg);
+    cfg = fresh;
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
 }
 
@@ -2853,6 +2892,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // SIG_IGN is (handler)1; musl's header form does not translate, so it is written out.
     const sig_ign: *align(1) const fn (c_int) callconv(.c) void = @ptrFromInt(1);
     _ = c.signal(c.SIGCHLD, sig_ign);
+    if (pipe2(&wake_pipe, o_nonblock_cloexec) != 0) wake_pipe = .{ -1, -1 };
     // SIGTERM ends the session (Settings' "Log Off"). No SA_RESTART, so the poll below wakes up.
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
@@ -2898,9 +2938,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 
     // Events from the X server, and the settings file changing, wake the loop; a signal ends it.
-    var fds = [2]c.struct_pollfd{
+    var fds = [3]c.struct_pollfd{
         .{ .fd = c.xcb_get_file_descriptor(conn), .events = c.POLLIN, .revents = 0 },
         .{ .fd = config_fd, .events = c.POLLIN, .revents = 0 },
+        .{ .fd = wake_pipe[0], .events = c.POLLIN, .revents = 0 },
     };
     while (running) {
         while (c.xcb_poll_for_event(conn)) |ev| {
@@ -2909,7 +2950,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         if (c.xcb_connection_has_error(conn) != 0) break;
         _ = c.xcb_flush(conn);
-        _ = c.poll(&fds, if (config_fd >= 0) 2 else 1, -1);
+        // A signal that came before this point has set its flag: do not sleep on it. (A negative descriptor in
+        // the list is ignored by poll.)
+        if (!running) break;
+        if (!reload_requested) _ = c.poll(&fds, 3, -1);
+        if (fds[2].revents & c.POLLIN != 0) {
+            var drain: [64]u8 = undefined;
+            while (read(wake_pipe[0], &drain, drain.len) > 0) {}
+        }
         if (reload_requested) {
             reload_requested = false;
             reloadConfig();
