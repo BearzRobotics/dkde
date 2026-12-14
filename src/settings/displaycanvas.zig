@@ -45,7 +45,7 @@ pub const Canvas = struct {
         const self = gpa.create(Canvas) catch @panic("OOM");
         self.* = .{ .area = gtk.DrawingArea.new(), .on_change = on_change, .context = context };
         const widget = self.area.as(gtk.Widget);
-        widget.setSizeRequest(320, 220);
+        widget.setSizeRequest(320, 150);
         widget.setHexpand(1);
         widget.addCssClass("dkde-display-canvas");
         self.area.setDrawFunc(onDraw, self, null);
@@ -135,6 +135,11 @@ pub const Canvas = struct {
                 cr.rectangle(x, y, rw, @min(8, rh / 4));
                 cr.fill();
             }
+            // Text stays inside its own screen, however small the picture is.
+            cr.save();
+            cr.rectangle(x + 3, y + 3, @max(rw - 6, 1), @max(rh - 6, 1));
+            cr.clip();
+            defer cr.restore();
             cr.setSourceRgb(0.1, 0.1, 0.12);
             var buf: [96]u8 = undefined;
             const label = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ it.name, if (i == self.primary) "  (main)" else "" }, 0) catch continue;

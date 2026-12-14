@@ -214,6 +214,14 @@ pub const DisplayPage = struct {
     revert_left: u32 = 0,
     revert_source: c_uint = 0,
     revert_label: ?*gtk.Label = null,
+    /// One card per output in a stack; only the chosen display's is shown (as GNOME's Settings does), so the
+    /// page stays short however many screens there are.
+    stack: ?*gtk.Stack = null,
+    selector: ?*gtk.DropDown = null,
+    /// The output whose card is showing, kept across a refresh.
+    shown: ?u64 = null,
+    /// Ids in the selector's order.
+    shown_ids: []u64 = &.{},
 
     const Token = struct { alive: bool = true, pending: u32 = 0, page: *DisplayPage };
 
@@ -238,6 +246,7 @@ pub const DisplayPage = struct {
     fn onDestroy(_: *gtk.Box, self: *DisplayPage) callconv(.c) void {
         if (self.revert_source != 0) _ = glib.Source.remove(self.revert_source);
         self.desktop.destroy();
+        if (self.shown_ids.len > 0) gpa.free(self.shown_ids);
         self.token.alive = false;
         if (self.token.pending == 0) gpa.destroy(self.token);
         gpa.destroy(self);
@@ -274,8 +283,62 @@ pub const DisplayPage = struct {
             _ = note(self.content, common.tr("Display settings need a session that can configure outputs: a Wayland compositor with wlr-output-management (labwc and dkde-compositor have it), or X11 with RandR."));
             return;
         }
+        const outs = self.desktop.outputs();
+        const stack = gtk.Stack.new();
+        stack.setHhomogeneous(0);
+        stack.setVhomogeneous(0);
+        self.stack = stack;
+        self.selector = null;
+        if (self.shown_ids.len > 0) gpa.free(self.shown_ids);
+        self.shown_ids = gpa.alloc(u64, outs.len) catch &.{};
+        if (self.shown_ids.len == outs.len) for (outs, 0..) |o, i| {
+            self.shown_ids[i] = o.id;
+        };
+        // Still there after a refresh? Otherwise the main display's card, or the first.
+        var keep = false;
+        if (self.shown) |id| for (outs) |o| if (o.id == id) {
+            keep = true;
+        };
+        if (!keep) self.shown = if (outs.len > 0) outs[0].id else null;
         self.addLayoutCard();
-        for (self.desktop.outputs()) |output| self.addOutput(output);
+        if (outs.len > 1) self.addSelector(outs);
+        for (outs) |output| self.addOutput(output);
+        self.content.append(stack.as(gtk.Widget));
+        self.showOutput(self.shown);
+    }
+
+    /// "Display: [name]" above the card, for choosing which screen the settings below are for.
+    fn addSelector(self: *DisplayPage, outs: []const common.desktop.Output) void {
+        const row = gtk.Box.new(.horizontal, 12);
+        const label = gtk.Label.new(common.tr("Settings for"));
+        label.as(gtk.Widget).addCssClass("heading");
+        row.append(label.as(gtk.Widget));
+        var names: std.ArrayList([]const u8) = .empty;
+        defer names.deinit(gpa);
+        for (outs) |o| names.append(gpa, o.name) catch return;
+        const drop = dropdownOf(names.items);
+        for (outs, 0..) |o, i| if (self.shown != null and o.id == self.shown.?) drop.setSelected(@intCast(i));
+        _ = gobject.Object.signals.notify.connect(drop, *DisplayPage, &onSelectorChanged, self, .{ .detail = "selected" });
+        self.selector = drop;
+        row.append(drop.as(gtk.Widget));
+        self.content.append(row.as(gtk.Widget));
+    }
+
+    fn onSelectorChanged(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *DisplayPage) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i < self.shown_ids.len) self.showOutput(self.shown_ids[i]);
+    }
+
+    /// Shows the card of output `id` and keeps the selector and the picture of the screens in step.
+    fn showOutput(self: *DisplayPage, id: ?u64) void {
+        const want = id orelse return;
+        self.shown = want;
+        var name_buf: [32]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&name_buf, "out{d}", .{want}, 0) catch return;
+        if (self.stack) |stack| if (stack.getChildByName(name) != null) stack.setVisibleChildName(name);
+        if (self.selector) |drop| for (self.shown_ids, 0..) |sid, i| if (sid == want and drop.getSelected() != i) {
+            drop.setSelected(@intCast(i));
+        };
     }
 
     // ---- several screens: which is the main one, and where the others are --------------------
@@ -374,6 +437,7 @@ pub const DisplayPage = struct {
         const l: *Layout = @ptrCast(@alignCast(data));
         const chosen = l.canvas.selected;
         l.make_main.as(gtk.Widget).setSensitive(@intFromBool(chosen != null and chosen.? != l.canvas.primary));
+        if (chosen) |c| if (c < l.ids.len) l.page.showOutput(l.ids[c]);
     }
 
     fn onMakeMain(_: *gtk.Button, l: *Layout) callconv(.c) void {
@@ -478,7 +542,9 @@ pub const DisplayPage = struct {
         _ = gtk.Button.signals.clicked.connect(apply, *Row, &onApply, row, .{});
         card.append(apply.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(card, *Row, &onRowDestroyAny, row, .{});
-        self.content.append(card.as(gtk.Widget));
+        var name_buf: [32]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&name_buf, "out{d}", .{output.id}, 0) catch return;
+        _ = self.stack.?.addNamed(card.as(gtk.Widget), name);
     }
 
     fn currentOf(self: *DisplayPage, id: u64) ?common.desktop.Output {
