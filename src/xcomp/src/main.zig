@@ -262,18 +262,32 @@ fn unmapWin(w: *Win) void {
     need_paint = true;
 }
 
-/// Puts `w` directly above `sibling` (0 = at the bottom).
-fn restack(w: *Win, sibling: c.xcb_window_t) void {
-    const from = indexOf(w) orelse return;
-    _ = wins.orderedRemove(from);
-    var at: usize = 0;
-    if (sibling != 0) {
-        for (wins.items, 0..) |o, i| if (o.id == sibling) {
-            at = i + 1;
-            break;
+/// Puts the windows in the order the X server stacks them (bottom to top). The events only say what
+/// a window sits above; one that names a window xcomp does not track (an input-only helper) cannot be
+/// placed from the list alone, and a wrong guess put the desktop window over the applications.
+fn resyncStack() void {
+    const tree = c.xcb_query_tree_reply(conn, c.xcb_query_tree(conn, root), null) orelse return;
+    defer std.c.free(tree);
+    const kids = c.xcb_query_tree_children(tree)[0..@intCast(c.xcb_query_tree_children_length(tree))];
+    var ordered: std.ArrayList(*Win) = .empty;
+    defer ordered.deinit(gpa);
+    for (kids) |id| if (findWin(id)) |w| ordered.append(gpa, w) catch return;
+    // Tracked windows the tree no longer lists keep their place, above the rest.
+    for (wins.items) |w| {
+        var listed = false;
+        for (ordered.items) |o| if (o == w) {
+            listed = true;
         };
+        if (!listed) ordered.append(gpa, w) catch return;
     }
-    wins.insert(gpa, at, w) catch wins.append(gpa, w) catch {};
+    wins.clearRetainingCapacity();
+    wins.appendSlice(gpa, ordered.items) catch {};
+}
+
+/// What xcomp's own list says is directly below `w` (0: nothing).
+fn belowInList(w: *Win) c.xcb_window_t {
+    const i = indexOf(w) orelse return 0;
+    return if (i == 0) 0 else wins.items[i - 1].id;
 }
 
 fn scanTree() void {
@@ -712,13 +726,15 @@ fn handle(ev: *c.xcb_generic_event_t) void {
             w.w = e.width;
             w.h = e.height;
             w.border = e.border_width;
-            restack(w, e.above_sibling);
+            // The usual move or resize leaves the order alone; only when the event disagrees with the list is
+            // the server asked.
+            if (belowInList(w) != e.above_sibling) resyncStack();
             need_paint = true;
         },
         c.XCB_CIRCULATE_NOTIFY => {
             const e: *c.xcb_circulate_notify_event_t = @ptrCast(ev);
-            const w = findWin(e.window) orelse return;
-            restack(w, if (e.place == c.XCB_PLACE_ON_TOP and wins.items.len > 0) wins.items[wins.items.len - 1].id else 0);
+            if (findWin(e.window) == null) return;
+            resyncStack();
             need_paint = true;
         },
         c.XCB_CLIENT_MESSAGE => {
