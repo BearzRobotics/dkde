@@ -550,7 +550,13 @@ fn applyOutputConfig(cfg: *c.wlr_output_configuration_v1, test_only: bool) bool 
             const head: *c.wlr_output_configuration_head_v1 = @fieldParentPtr("link", node);
             rememberOutput(&head.state);
             if (head.state.enabled) {
-                _ = c.wlr_output_layout_add(server.output_layout, head.state.output, head.state.x, head.state.y);
+                // An output that was out of the layout (switched off before) must rejoin the scene's layout too, or its
+                // picture stays unplaced.
+                const was_out = c.wlr_output_layout_get(server.output_layout, head.state.output) == null;
+                const layout_output = c.wlr_output_layout_add(server.output_layout, head.state.output, head.state.x, head.state.y);
+                if (was_out and layout_output != null) {
+                    if (c.wlr_scene_get_scene_output(server.scene, head.state.output)) |scene_output| c.wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
+                }
             } else {
                 c.wlr_output_layout_remove(server.output_layout, head.state.output);
             }
