@@ -203,7 +203,20 @@ pub const SettingsWindow = struct {
 
         const window = self.window;
         window.as(gtk.Window).setTitle(common.tr("Settings"));
-        window.as(gtk.Window).setDefaultSize(980, 680);
+        // Roomy enough for the longest pages (Appearance with the theme, fonts and wallpaper), but no
+        // bigger than the first monitor, so the window always fits.
+        var want_w: c_int = 1120;
+        var want_h: c_int = 800;
+        if (gdk.Display.getDefault()) |display| {
+            if (display.getMonitors().getItem(0)) |item| {
+                const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+                var geometry: gdk.Rectangle = undefined;
+                monitor.getGeometry(&geometry);
+                if (geometry.f_width > 0) want_w = @min(want_w, geometry.f_width - 40);
+                if (geometry.f_height > 0) want_h = @min(want_h, geometry.f_height - 80);
+            }
+        }
+        window.as(gtk.Window).setDefaultSize(want_w, want_h);
         window.as(gtk.Widget).addCssClass("dkde");
         const header = common.header.create(window.as(gtk.Window), "preferences-system", true);
         // The administrator padlock: unlock once for the pages that change the system (time zone, network

@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Settings opens larger** (1120x800, never bigger than the first monitor), so the long pages fit without resizing the window.
 - **Fix: dkde-notify reports delivery.** It waits (up to two seconds) for the notification daemon and exits 1, with the reason in the log, when there is no session bus or no daemon; it used to exit 0 either way.
 - **Fix: dkde-hex accepts `--device=PATH` and says when `--device` has no device; `dkde-help -- NAME` opens the page NAME.**
 - **Fix: dkde-calc knows the Qalculate names the Functions pane listed (average, variations, psi, productlog), and `eval --base`, `--bits` or `--decimals` without a valid number is a usage error instead of an expression.**
