@@ -1,3 +1,7 @@
+% DKDE-HEX(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-hex - hex editor and disk viewer (binary files, disks, partitions, process memory)
 
@@ -139,6 +143,61 @@ $XDG_DATA_DIRS/dkde/style.css
 
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
+
+# EXAMPLES
+Open an empty tab:
+
+```sh
+dkde-hex
+```
+
+Open a file. Only the first argument is used and it must be the first; a file larger than 1 GiB is refused. A name with spaces is quoted for your shell:
+
+```sh
+dkde-hex firmware.bin
+dkde-hex "$HOME/Downloads/Disk Image.img"
+```
+
+A file whose name starts with a dash would be read as an option and end the run with status 2; give it a path:
+
+```sh
+dkde-hex ./-odd.bin
+```
+
+Practise disk mode safely on an image file. Make a blank 8 MiB image, then open it as a "device"; it opens read-only, one window at a time, as a disk would:
+
+```sh
+dd if=/dev/zero of=practice.img bs=1M count=8
+dkde-hex --device practice.img
+```
+
+Then use **Disk > Enable writing**, change some bytes and **Disk > Write changes**: only the changed sectors of practice.img are written. The value must be a separate word (**--device=practice.img** is not understood) and **--device** must be the first argument.
+
+Look at a real disk (reading only; nothing is changed until you enable writing and confirm). If you lack the rights, a dialog offers to reopen it as administrator through sudo:
+
+```sh
+dkde-hex --device /dev/sdb
+dkde-hex --device /dev/sdb1
+```
+
+**Warning:** writing to a real disk or partition can destroy its file system and cannot be undone. Never write to a mounted disk, and check the device name (for example with **lsblk**) before enabling writing. **Clone to another disk** overwrites the target completely. **File > Save** overwrites the file with no backup, so keep a copy of anything important. See DESTRUCTIVE OPERATIONS.
+
+Use the version and the exit status in a script; an unknown option prints a message on standard error and ends with status 2:
+
+```sh
+dkde-hex --version
+dkde-hex --no-such-option; echo "status $?"
+```
+
+Settings go in *~/.config/dkde/hex.toml* (see **hex.toml**(5)). This keeps less of a disk in memory on a small computer, points the Structure menu at clones of the public format collections, and hides the data inspector:
+
+```toml
+[hex]
+disk-window-mib = 2
+formats-dir = "/home/me/src/kaitai_struct_formats"
+patterns-dir = "/home/me/src/ImHex-Patterns"
+inspector = false
+```
 
 # DIAGNOSTICS
 "Administrator rights needed"

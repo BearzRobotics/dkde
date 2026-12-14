@@ -1,3 +1,7 @@
+% DKDE-FILES(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-files - file manager (browse, copy, move, trash, rename, archives, drives, network locations)
 
@@ -117,6 +121,75 @@ $XDG_DATA_DIRS/dkde/style.css
 
 ~/.config/dkde/term.toml
 : Profile of the terminal panel (F4); see **term.toml**(5).
+
+# EXAMPLES
+Open the home folder:
+
+```sh
+dkde-files
+```
+
+Open a folder, given as a path (relative to the folder the command is run in), with a name that has spaces quoted for your shell, or as a URI:
+
+```sh
+dkde-files /usr/share/applications
+dkde-files "$HOME/Pictures/Holiday 2026"
+dkde-files file:///usr/share/doc
+```
+
+Open the folder you are in, for example from a terminal:
+
+```sh
+dkde-files .
+```
+
+Open a folder whose name begins with a dash. A bare name would be read as an option (status 2), so give a path:
+
+```sh
+dkde-files ./-old
+```
+
+Only the first operand is used and it must be the first argument; use tabs (**Ctrl+T**) for more folders. If the operand is an archive, the folder holding it is shown and the archive is opened:
+
+```sh
+dkde-files ~/Downloads/photos.zip
+```
+
+Network locations need gvfs. Start the program, press **Ctrl+L** and type one of these (typing only **smb:** or **sftp:** is enough to start):
+
+```text
+sftp://user@host/home/user
+smb://server/share
+ftp://ftp.example.org/pub
+```
+
+Search: type **\*.pdf** in the search box for every name ending in .pdf, **photo?.jpg** for photo1.jpg, photo2.jpg and so on, or plain **report** for any name containing it. Press **Ctrl+Shift+F** first to include subfolders; **Escape** in the search box clears it.
+
+Show hidden files, list view and a size sort from the start: set these in *~/.config/dkde/files.toml* (see **files.toml**(5)). dkde-files rewrites the file when you change the view, so edit it while the program is closed:
+
+```toml
+[files]
+show-hidden = true
+view = "details"
+sort = "size-desc"
+
+[bookmarks]
+paths = ["/home/me/Projects", "/srv/share"]
+```
+
+Add your own right-click entry that checksums the selected files and shows the result in the editor. The command is run by a shell on your files with your rights; **%F** is all selected files, quoted for you, and the label must also be listed (as **cmd:Checksum**) in a [context] list:
+
+```toml
+[context]
+quick = "cut;copy;paste;rename;trash;cmd:Checksum"
+
+[context-commands]
+Checksum = "sha256sum %F | dkde-edit"
+```
+
+Check the exit status in a script: 0 after a normal close, 2 for an unknown option such as `dkde-files --bogus`, with the message on standard error.
+
+**Warning:** **Shift+Delete** (and Empty Trash) removes files for good after one confirmation, and **Replace** in the "already exists here" dialog overwrites the old file. Anything started as administrator runs as root. See DESTRUCTIVE OPERATIONS.
 
 # DIAGNOSTICS
 "cannot create the window: ERROR"

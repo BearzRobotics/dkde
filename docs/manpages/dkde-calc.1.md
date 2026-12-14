@@ -1,3 +1,7 @@
+% DKDE-CALC(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-calc - calculator with exact arithmetic, equations, formulas, units, currencies, matrices, statistics, dates and graphs
 

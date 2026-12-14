@@ -1,3 +1,7 @@
+% GREETER.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 greeter.toml - theme and layout of the DKDE login screen (dkde-greeter): background, logo, colours, position, indicators
 

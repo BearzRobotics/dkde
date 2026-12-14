@@ -1,3 +1,7 @@
+% COMPOSITOR.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 compositor.toml - settings of the DKDE Wayland compositor (dkde-compositor) and the X11 window manager (dkde-wm): layout, window placement, keyboard shortcuts, input devices, virtual desktops, window rules, mouse gestures and desktop effects
 

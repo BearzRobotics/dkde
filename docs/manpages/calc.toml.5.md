@@ -1,3 +1,7 @@
+% CALC.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 calc.toml - settings of dkde-calc, the calculator
 

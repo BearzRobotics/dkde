@@ -168,6 +168,61 @@ Each is a key in **[effects]** (true or false unless noted) and a switch in Sett
 | SIGHUP | Read **compositor.toml** again and apply it (the keyboard, shortcuts, rules, effects, desktops). |
 | SIGTERM, SIGINT | End the session cleanly: clients are disconnected, then the compositor exits with status 0. Settings' Log Off sends SIGTERM to **DKDE_SESSION_PID**. |
 
+# EXAMPLES
+**A private headless test.** This is how the project's own tests run the compositor. It draws on no screen, reads no input device, starts none of the session programs and touches nothing of your desktop; every folder is private and disposable.
+
+    t=$(mktemp -d) && mkdir -m 700 "$t/run"
+    env XDG_RUNTIME_DIR="$t/run" HOME="$t" XDG_CONFIG_HOME="$t/config" \
+        XDG_STATE_HOME="$t/state" WLR_BACKENDS=headless \
+        WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBSEAT_BACKEND=noop \
+        DKDE_NO_AUTOSTART=1 DKDE_NO_XWAYLAND=1 DKDE_OUTPUT_SIZE=1280x720 \
+        dkde-compositor 2>"$t/compositor.log" &
+    pid=$!
+    sleep 1; ls "$t/run"; grep running "$t/compositor.log"
+
+The second command lists a **wayland-0** socket (and its **.lock** file), and the log contains **dkde-compositor running on WAYLAND_DISPLAY=wayland-0**. A Wayland program can now be pointed at it, still without touching the real session:
+
+    WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR="$t/run" dkde-term
+
+(this one opens its window inside the headless output, which nothing displays). Stop the test with **kill "$pid"** (SIGTERM, exit status 0) and remove it with **rm -r "$t"**. **WLR_RENDERER=pixman** is the safe choice for tests; the GLES effects then switch themselves off and the log says so.
+
+**Starting one program with nothing else.** On a text console (not inside a desktop), with seatd or logind running, only the command runs, filling the screen. When it ends the compositor ends:
+
+    dkde-compositor --app 'dkde-term'
+
+**--kiosk** is the same without shortcuts or X11 programs, as the login screen uses it (see **dkde-greeter-session**(8)):
+
+    dkde-compositor --kiosk 'dkde-greeter-start'
+
+Warning: from a text console these take over the display and the keyboard of that console. Ctrl+Alt+F1 to F12 still switch consoles, and **--app** also leaves with Alt+F4 when the program has the focus.
+
+**Nested for a trial.** Started from a terminal inside a running Wayland (or X11) desktop, the compositor opens as a window and needs no seat. Use a private settings file so your real one is untouched:
+
+    DKDE_COMPOSITOR_CONFIG=/tmp/trial.toml DKDE_NO_AUTOSTART=1 dkde-compositor
+
+where */tmp/trial.toml* holds, for example, **[windows]** **layout = "tiling"** (see **compositor.toml**(5)). Without **DKDE_NO_AUTOSTART** this would also start a second panel and the other session programs inside the window.
+
+**Applying a changed settings file** to the compositor of the current session, without signing out:
+
+    kill -HUP "$DKDE_SESSION_PID"
+
+(**DKDE_SESSION_PID** is set in programs the compositor started, such as a terminal opened from the panel.) Messages about wrong keys are written to the compositor's log. This changes the real session; it only re-reads the file.
+
+**A session autostart of your own** replaces the built-in one, so it must start the panel and the idle watcher too. Save it as *~/.config/dkde/autostart*:
+
+    #!/bin/sh
+    while true; do dkde-panel; sleep 1; done &
+    while true; do dkde-idle; sleep 2; done &
+    command -v pkexec >/dev/null && dkde-polkit &
+    dkde-term &
+
+Warning: this file is run at every sign-in; a mistake in it can leave a session with no panel. Remove or rename it from a text console to return to the built-in programs.
+
+**Asking what it is.**
+
+    dkde-compositor --version     # prints "dkde-compositor VERSION", exit 0
+    dkde-compositor --bogus       # message on standard error, exit 2
+
 # DIAGNOSTICS
 The log is wlroots-style text on standard error: **dkde-compositor VERSION starting (log level LEVEL)**, **output NAME added: WxH at MHz, scale S**, **dkde-compositor running on WAYLAND_DISPLAY=wayland-N**, settings messages as described in **compositor.toml**(5), and for developers **DKDE_DEBUG=1** adds debug lines. Messages worth knowing:
 

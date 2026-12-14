@@ -1,3 +1,7 @@
+% ROSQUIN-CALENDAR(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 rosquin-calendar - the DKDE calendar as one standalone Windows program: month grid in ten calendar systems, Rosquin calendar with glyphs, moon phases, events, notes and reminders
 
@@ -17,6 +21,9 @@ The Linux program dkde-calendar(1) is the reference for the calendar systems, th
 Bold represents literal menu items, keys and keywords.
 Dates are written year-month-day (**2026-11-06**), Gregorian, unless a calendar system is named. Times are 24-hour **09:00** in the event window.
 Paths use Windows syntax; **%APPDATA%** is the usual per-user application-data folder.
+
+# OPTIONS
+None. The program has no command line: every argument is ignored, **--help** and **--version** included (they do not print anything and the window opens as usual), and **--** has no meaning. Everything is set in the window (Calendar and View menus) or in **%APPDATA%\dkde\calendar.toml**, whose keys are in calendar.toml(5).
 
 # THE WINDOW
 ```text
@@ -88,6 +95,25 @@ There is no panel on Windows, so the program shows its own reminders: every 15 s
 
 # EXIT STATUS
 The program has no command line and sets no exit status of its own; it ends, with the status of a normal end of the program (0), when the window is closed (**File ▸ Exit**, the close button). Not verified on Windows.
+
+# EXAMPLES
+Start it: double-click **rosquin-calendar.exe**, or from a Command Prompt in its folder:
+
+```text
+rosquin-calendar.exe
+```
+
+The window opens on today's date in the calendar system last used. Closing the window ends the program.
+
+Pick the calendar from the Calendar menu (the same ten systems as dkde-calendar(1)). To start on a given system and day, the test hooks of ENVIRONMENT can be set for one run (they are for testing, and **ROSQUIN_SHOT** overwrites its file):
+
+```text
+set ROSQUIN_SYS=3
+set ROSQUIN_DATE=2026-09-21
+rosquin-calendar.exe
+```
+
+The day is written YYYY-MM-DD and the system is a number from 0 to 9. Building the program on Linux or macOS for Windows: **zig build wincal**, then copy **zig-out/bin/rosquin-calendar.exe**.
 
 # DIAGNOSTICS
 Messages are shown in message boxes.

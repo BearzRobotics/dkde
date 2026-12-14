@@ -1,3 +1,7 @@
+% DKDE-RUN(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-run - run one graphical program full screen on a console without a desktop, or inside a terminal window (kiosk, console app launcher)
 

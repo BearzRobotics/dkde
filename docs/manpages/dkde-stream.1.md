@@ -1,3 +1,7 @@
+% DKDE-STREAM(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-stream - show a Wayland output inside a terminal that draws kitty graphics, and send the terminal's keys and mouse back (the display half of dkde-run --inline)
 
@@ -91,11 +95,60 @@ Standard output carries only the **--measure** result. Diagnostics and **--stats
 **DKDE_STREAM_KEYLOG**
 : A file name. What the terminal sent is appended to it, in hex, one line per read of up to 256 bytes (file created with mode 0600). For finding out why a key does nothing. The log can contain everything typed, including passwords, so delete it afterwards.
 
+# FILES
+*/dev/shm/dkde-stream-PID-COUNTER*
+: The frame segments (POSIX shared memory, mode 0600, created exclusively). At most the last 8 exist at once; all are removed at exit.
+
+*$DKDE_TTY* or */dev/tty*
+: The terminal that is drawn on and read from.
+
+*$DKDE_STREAM_KEYLOG*
+: Only when the variable is set: the file named is created (mode 0600) if needed and appended to with what the terminal sends, in hex.
+
+The program writes no configuration or state files. Where the log of a **dkde-run --inline** session goes is described in **dkde-run**(1) (*~/.local/state/dkde-run-inline.log* and *.log.err*; written by **dkde-run**, not by this program).
+
 # EXIT STATUS
 Status	Meaning
 0	Left normally (Ctrl+Q, the compositor went away, the terminal closed or a termination signal), or **--measure** succeeded.
 1	An error, with "dkde-stream: *message*" on standard error (listed under DIAGNOSTICS).
 2	Unknown option.
+
+# EXAMPLES
+**The usual way.** **dkde-run --inline** starts a headless compositor, the program and **dkde-stream** for you, from a terminal that draws kitty graphics (kitty, or dkconsole 0.7.0-rc5 or later):
+
+    dkde-run --inline dkde-calc
+
+The calculator appears as a picture inside the terminal; the keyboard and mouse of the terminal work in it. **Ctrl+Q** leaves. No seat or display server is needed. See **dkde-run**(1).
+
+**Measure the terminal.** Needs only a terminal, no compositor; this is what **dkde-run --inline** does first:
+
+    dkde-stream --measure
+
+prints something like **1280x704** (the picture area in pixels) to standard output and exits 0. In a terminal that does not report its size: "dkde-stream: the terminal does not report its size in pixels", exit 1. Use it in a script, for example **size=$(dkde-stream --measure) || exit 1**.
+
+**Lower the load.** A slow terminal or a slow remote link does better with fewer pictures a second, and **--stats** shows what a frame costs. Inside a headless compositor that **dkde-run** has started (it sets **WAYLAND_DISPLAY** and **XDG_RUNTIME_DIR**), or by hand:
+
+    dkde-stream --fps 15 --stats
+
+Every 60 frames a line like "dkde-stream: 60 frames, 14 a second, copy 3 ms and send 9 ms a frame, 1280x704" is written to standard error. The same through the environment, which wins over **--fps**: **DKDE_STREAM_FPS=15 dkde-run --inline dkde-calc**. Use **--fps 15**, not **--fps=15**: the form with an equals sign is not applied (see LIMITATIONS). Started by hand outside such a compositor, it fails with "dkde-stream: cannot connect to the compositor".
+
+**Find out why a key does nothing.**
+
+    DKDE_STREAM_KEYLOG=/tmp/keys.log dkde-run --inline dkde-edit
+
+Press the key, press Ctrl+Q, then **cat /tmp/keys.log**: each line holds the bytes the terminal sent, in hex. Warning: the file contains everything typed, passwords included; delete it with **rm /tmp/keys.log** when done.
+
+**Draw on another terminal.** **DKDE_TTY** names the terminal device to use instead of the controlling terminal (for example when started from a script with no tty):
+
+    DKDE_TTY=/dev/pts/3 dkde-stream --measure
+
+measures the terminal on */dev/pts/3*. Changing the picture area of that terminal needs it to be a terminal that answers (a wrong device leaves "dkde-stream: no terminal to draw on" or the same size error). Write to a terminal only if it is yours.
+
+**Options and errors.**
+
+    dkde-stream --version        # prints "dkde-stream VERSION", exit 0
+    dkde-stream --fps 500        # "dkde-stream: --fps must be 1 to 120", exit 1 (reported once it starts)
+    dkde-stream --bogus          # "unknown option" message on standard error, exit 2
 
 # DIAGNOSTICS
 "dkde-stream: cannot connect to the compositor" / "no answer from the compositor"

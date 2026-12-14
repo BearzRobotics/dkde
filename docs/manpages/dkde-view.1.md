@@ -1,3 +1,7 @@
+% DKDE-VIEW(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-view - image viewer (pictures, slideshow, photos, rotate, crop, resize)
 
@@ -110,6 +114,63 @@ $XDG_DATA_DIRS/dkde/style.css
 
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
+
+# EXAMPLES
+Open an empty window (then use File > Open or drop pictures on it):
+
+```sh
+dkde-view
+```
+
+Show one picture; the other pictures of its folder follow in the order of the **Go** menu, so **Right** and **Left** walk through the folder:
+
+```sh
+dkde-view photo.jpg
+dkde-view "$HOME/Pictures/Holiday 2026/IMG 0042.jpg"
+```
+
+Show every picture of a folder, or only the pictures you name (the viewer then moves through just those):
+
+```sh
+dkde-view ~/Pictures/Holiday
+dkde-view a.png b.png "c d.png"
+dkde-view ~/Pictures/*.jpg
+```
+
+Open a picture over the network, when GVfs can reach it:
+
+```sh
+dkde-view sftp://host/home/user/pic.png
+```
+
+A name that starts with a dash is skipped like an option, and so is **--**; give such a file a path:
+
+```sh
+dkde-view ./-scan.png
+```
+
+Start a slideshow: open the folder, then press **F5** (**Space** pauses, **Esc** ends). The seconds per picture come from **slideshow-seconds**. Set it, a different order and the other defaults in *~/.config/dkde/view.toml* (see **view.toml**(5)); the viewer also writes keys that you change from its menus, so edit the file while the viewer is closed:
+
+```toml
+[view]
+fit = "width"
+upscale = true
+backdrop = "black"
+sort = "date"
+reverse = true
+loop = false
+slideshow-seconds = 8
+jpeg-quality = 95
+```
+
+Use the exit status in a script; an unknown option prints a message on standard error and ends with status 2, and a picture that cannot be read is shown as a message in the window, not as a status:
+
+```sh
+dkde-view --version
+dkde-view --no-such-option; echo "status $?"
+```
+
+**Warning:** **Ctrl+S** overwrites the original picture in place, and a cropped or resized JPEG is compressed again at **jpeg-quality**, which loses detail. **Shift+Delete** deletes the file for good after one confirmation. Work on a copy of originals, and use **Save As** (**Ctrl+Shift+S**) to keep them. See DESTRUCTIVE OPERATIONS.
 
 # DIAGNOSTICS
 "Choose a different file type: End the name with .png, .jpg, .webp, .tif, .bmp or .ico."

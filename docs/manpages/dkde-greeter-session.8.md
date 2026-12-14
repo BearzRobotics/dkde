@@ -1,3 +1,7 @@
+% DKDE-GREETER-SESSION(8) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-greeter-session - run the DKDE login screen for greetd
 
@@ -69,6 +73,41 @@ When **dkde-greeter** ends, **dkde-greeter-start** asks the compositor to exit (
 
 */etc/greetd/config.toml*
 : greetd's own configuration: **[default_session] command = "dkde-greeter-session"** and **user** (the shipped example is *data/greetd/config.toml*; **vt = 1** unless a getty already runs there).
+
+# EXAMPLES
+**The greetd configuration that runs it.** This is */etc/greetd/config.toml* as the project ships it (*data/greetd/config.toml*):
+
+    [terminal]
+    vt = 1
+
+    [default_session]
+    command = "dkde-greeter-session"
+    user = "_greetd"
+
+greetd runs the command as that unprivileged user on virtual terminal 1 (use another number when a getty already runs there) and starts the signed-in user's session when the login screen ends. Make greetd start after seatd on systems without logind or elogind: the shipped dinit service (*data/dinit.d/greetd*) has **depends-on = seatd**.
+
+**Use the backup compositor for the login screen.** Name it in greetd's command; the variable is read by the script:
+
+    [default_session]
+    command = "env DKDE_GREETER_COMPOSITOR=labwc dkde-greeter-session"
+    user = "_greetd"
+
+labwc is then started with the restricted configuration in */usr/share/dkde/labwc-greeter*. Any value other than **dkde-compositor** that is found on **PATH** starts labwc; one that is not found also falls back to labwc.
+
+**Read the log after a failure.** The login screen cannot be started by hand on a machine whose display is managed by greetd. From another console (Ctrl+Alt+F2) log in and read the log of the greeter account (*UID* is its numeric id):
+
+    id -u _greetd
+    cat /tmp/dkde-greeter-UID.log
+    cat /tmp/dkde-greeter-UID.previous.log
+
+Typical last lines are "dkde-greeter-session: dkde-compositor exited with status 0" (normal: a sign-in happened) or one of the seat messages described in step 3 above.
+
+**Check the options without starting anything.**
+
+    dkde-greeter-session --version       # prints "dkde-greeter-session VERSION"
+    dkde-greeter-session --bogus         # error on standard error, exit 2
+
+Warning: **dkde-greeter-session** with no option starts a compositor on the console you are on. From a text console with a seat this takes over that console's display until the login screen ends; do not run it from inside your own desktop session as a test, and do not run it while greetd is already showing the login screen.
 
 # EXIT STATUS
 Status	Meaning

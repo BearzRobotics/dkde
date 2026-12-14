@@ -1,3 +1,7 @@
+% EDIT.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 edit.toml - configuration of the DKDE text editor (dkde-edit)
 

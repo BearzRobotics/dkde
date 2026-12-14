@@ -69,8 +69,10 @@ with tempfile.TemporaryDirectory() as work:
     os.mkdir(run, 0o700)
     names = sorted(n for n in os.listdir(bindir)
                    if n.startswith(("dkde-", "rosquin-")) and n not in INTERNAL)
-    for name in names:
-        prog = os.path.join(bindir, name)
+    for exe in names:
+        # rosquin-calendar.exe is the Windows build, run (and documented) as rosquin-calendar.
+        name = exe[:-4] if exe.endswith(".exe") else exe
+        prog = os.path.join(bindir, exe)
         page = page_path(name)
         if not os.path.exists(page):
             fail("%s: no manual page (%s)" % (name, os.path.relpath(page, root)))
@@ -79,6 +81,8 @@ with tempfile.TemporaryDirectory() as work:
         for sec in REQUIRED_SECTIONS:
             if not re.search(r"^# %s\b" % re.escape(sec), text, re.M):
                 fail("%s: page lacks '# %s'" % (name, sec))
+        if exe.endswith(".exe"):
+            continue  # a Windows program: the page's presence is all that can be checked here
         # dkde-seatd forwards its options to seatd and cannot say much of its own.
         code, out = run_help(prog, home, run)
         if code != 0 or not out.strip():
@@ -93,7 +97,8 @@ with tempfile.TemporaryDirectory() as work:
         if "\x1b" in out:
             fail("%s: --help contains escape sequences" % name)
         # Every long option --help shows must be in the page.
-        for opt in sorted(set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]+)", out))):
+        # (Definition lines only: "  -x, --long VALUE  text". An option in an example is not one.)
+        for opt in sorted(set(re.findall(r"^[ \t]{1,8}(?:-\w,?[ \t]+)?(--[a-z][a-z0-9-]+)", out, re.M))):
             if opt not in text:
                 fail("%s: --help lists %s, the page does not" % (name, opt))
 

@@ -1,3 +1,7 @@
+% DKDE-POLKIT-UI(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-polkit-ui - password dialog of the DKDE Polkit agent (started by dkde-polkit, not run by hand)
 
@@ -67,6 +71,38 @@ The agent maps 0 to success, 2 to "cancelled" and anything else to "authenticati
 : See INPUT.
 
 Log lines go to the usual DKDE log (**DKDE_LOG**, **DKDE_LOG_FILE**; see **dkde-session**(1)).
+
+# FILES
+*/run/polkit/agent-helper.socket*
+: The socket of polkit's socket-activated authentication helper, tried first.
+
+*/usr/lib/polkit-1/polkit-agent-helper-1*, */usr/libexec/polkit-agent-helper-1*, */usr/lib/policykit-1/polkit-agent-helper-1*, */usr/libexec/polkit-1/polkit-agent-helper-1*
+: The setuid helper, tried in this order when the socket cannot be reached (it is polkit's, not DKDE's).
+
+*~/.local/state/dkde/dkde-polkit-ui.log*
+: Warnings and errors, only when **DKDE_LOG_FILE=auto** (as **dkde-session**(1) sets it); otherwise they go to standard error. Rotation is as described in **dkde-session**(1).
+
+The program reads and writes no other files; the cookie and the password are never written to disk.
+
+# EXAMPLES
+**How it is started.** By **dkde-polkit**(1) only, with the request's details as options and the cookie on standard input. The command it runs is of this shape (the cookie string here is made up and not a real one):
+
+    printf '%s\n' "$COOKIE" | dkde-polkit-ui --message "Authentication is required to run id as the super user" --icon dialog-password --program "/usr/bin/id" --uid 0
+
+**A visual test.** In a running desktop session, this opens the dialog for the made-up cookie, offering root (user id 0) as the account:
+
+    printf '%s\n' 'test-cookie-0' | dkde-polkit-ui --message 'Test of the dialog' --uid 0 --uid "$(id -u)"
+    echo $?
+
+The window shows "Authentication required", your user id preselected, and the buttons **Cancel** and **Authenticate**. Press **Cancel**: the exit status is 2. Typing a password asks polkit's helper, which does not know the cookie; the attempt fails (the dialog says "Sorry, that didn't work. Please try again.", and exit status 1 follows after three attempts that never produce a prompt). Nothing is authorized, because the cookie is not one **polkitd** issued. Warning: the password field is real; the helper checks the typed password against PAM, so do not type a password you do not want checked (a wrong one may be counted by faillock or similar).
+
+**Argument errors.**
+
+    dkde-polkit-ui --message x </dev/null      # no valid --uid: usage line is logged, exit 1
+    dkde-polkit-ui --version                   # prints the version, exit 0
+    dkde-polkit-ui --bogus                     # message on standard error, exit 2
+
+With an empty or missing cookie on standard input the program exits 1 with "no valid cookie on standard input" before any window opens.
 
 # SECURITY CONSIDERATIONS
 The cookie arrives on standard input so it never shows in the process list. User names and the cookie are validated before being written to the helper, so a newline cannot inject a second line. The password goes straight from the field to the helper's pipe or socket and is wiped afterwards; it is never logged or stored. Only the identities polkit allowed (passed as **--uid**) are offered. The helper is polkit's own and runs with the privileges it needs; this program has none.

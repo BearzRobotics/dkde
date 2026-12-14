@@ -1,3 +1,7 @@
+% DKDE-CLOCK(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-clock - stopwatch, countdown timer and alarm (time a task, count down, wake-up call, egg timer)
 
@@ -78,6 +82,40 @@ dkde-clock has no settings of its own and writes no files.
 ```
 
 The stopwatch and the timer measure elapsed time with the boot-time clock, which goes on while the computer sleeps and does not move when the system clock is set. A timer that ran out during suspend therefore ends when the computer wakes, and a stopwatch includes the sleep. The alarm uses the wall clock instead: the date and the time of day are stored when it is set and compared with the local time every 2 seconds, so it follows a change of time zone, summer time or a corrected clock. An alarm set for 07:00 rings at 07:00 on the wall, even if the computer slept through it, as soon as the program next checks after waking.
+
+# EXAMPLES
+Open the clock window (it takes no operands and has no settings file):
+
+```sh
+dkde-clock
+```
+
+Egg timer: open the **Timer** tab, enter **min** 4 and **sec** 30, and press **Start**. The display counts down from 04:30; when it reaches zero the program sends the notification **Timer finished**, beeps and brings the window to the front. **Cancel** abandons the countdown and restores the chosen length. The window must stay open: closing it cancels the timer.
+
+Wake-up call: open the **Alarm** tab, set **Alarm at** to 07:15 (24-hour), type a label such as *Take the bread out* and press **Set alarm**. The status line says **Alarm set for 07:15, in H h M min.** If 07:15 has already passed today, or is the current minute, the alarm is set for tomorrow. At 07:15 the notification **Alarm** shows the label. There is one alarm; pressing **Set alarm** again replaces it.
+
+Timing a task with laps: open the **Stopwatch** tab, press **Start**, press **Lap** at each stage (newest first, as **Lap N  lap time  (total time)**), then **Stop**. **Start** goes on from the paused time; **Reset** sets zero and clears the laps.
+
+Start the clock in the background from a shell or a script so the shell is free, and keep a running timer by leaving the window open:
+
+```sh
+dkde-clock &
+```
+
+Check the version, and use the exit status in a script. An unknown option prints **dkde-clock: unknown option '--no-such-option'** on standard error and returns 2; a normal close returns 0:
+
+```sh
+dkde-clock --version
+dkde-clock --no-such-option; echo "status $?"
+```
+
+Show the program's own log messages, for example when no notification appears because there is no session bus (see DIAGNOSTICS):
+
+```sh
+DKDE_LOG=debug dkde-clock
+```
+
+**Warning:** nothing is saved. Closing the window, even by accident, cancels a running timer and the alarm and clears the stopwatch and its laps.
 
 # DIAGNOSTICS
 no session bus for a notification: MESSAGE

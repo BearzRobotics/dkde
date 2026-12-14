@@ -1,3 +1,7 @@
+% TERM.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 term.toml - configuration of the DKDE terminal (dkde-term), its profiles and shortcuts
 

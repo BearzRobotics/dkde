@@ -553,7 +553,7 @@ const App = struct {
             // Seconds in the clock: tick on each second, and only then (a minute clock wakes once a minute).
             self.clock_source = glib.timeoutAdd(1000 - into_second_ms + 1, onClockTick, self);
         } else {
-            const into_minute_ms: c_uint = @intCast(now.getSecond() * 1000) + into_second_ms;
+            const into_minute_ms: c_uint = @as(c_uint, @intCast(now.getSecond())) * 1000 + into_second_ms;
             self.clock_source = glib.timeoutAdd(60_000 - into_minute_ms + 1, onClockTick, self);
         }
     }

@@ -1,3 +1,7 @@
+% DKDE-EDIT(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-edit - text editor (notepad, source code, tabs, find and replace, encodings)
 
@@ -128,6 +132,78 @@ $XDG_DATA_DIRS/dkde/style.css
 
 # FIND IN FILES
 **Ctrl+Shift+F** runs **grep -rnIZ --color=never** in the chosen folder with **-i** (unless Match Case), **-w** (whole words) and **-E** (regular expression) or **-F** (plain text). Binary files are skipped (**-I**) and the folders .git, .hg, .svn, node_modules, .zig-cache, zig-out, zig-pkg, __pycache__, target and .cache are excluded. grep must be installed; otherwise the panel says "grep could not be started."
+
+# EXAMPLES
+Start the editor with the tabs (and unsaved text) of the last session, or with one empty tab when there is none:
+
+```sh
+dkde-edit
+```
+
+Open files, one tab each, in the order given. Relative names are relative to the folder the command is run in:
+
+```sh
+dkde-edit notes.txt src/main.zig
+```
+
+A name with spaces must be quoted for your shell; it reaches the editor as one operand:
+
+```sh
+dkde-edit "$HOME/Documents/Meeting notes.txt"
+```
+
+A file whose name starts with a dash would look like an option and end the run with status 2. Give it a path instead. Note that **--** is not consumed by dkde-edit, so it does not help here:
+
+```sh
+dkde-edit ./-draft.txt
+```
+
+Check the version in a script, and use the exit status:
+
+```sh
+dkde-edit --version
+dkde-edit --no-such-option; echo "status $?"
+```
+
+The second command prints a message on standard error and the status is 2. A normal close of the window returns 0.
+
+Make the editor suit source code: set these keys in *~/.config/dkde/edit.toml* (see **edit.toml**(5)). Only the keys you list change; the menus and status bar write to the same file, so close or reload other editors before editing it by hand:
+
+```toml
+[edit]
+font = "Monospace 12"
+tab-width = 2
+insert-spaces = true
+right-margin = true
+right-margin-column = 100
+line-numbers = true
+overview-map = true
+file-panel = true
+```
+
+Open a file in an already running editor's window instead of a new window (needs a session bus, see LIMITATIONS):
+
+```toml
+[edit]
+open-in-tabs = true
+```
+
+Start with no restored tabs, only the files you name. With **restore-session = false** unsaved text still comes back after a crash:
+
+```toml
+[edit]
+restore-session = false
+```
+
+Run a plain editor without syntax colours, for example to compare behaviour or on a slow machine. **DKDE_EDIT_PLAIN** set to any value turns GtkSourceView off for that run:
+
+```sh
+DKDE_EDIT_PLAIN=1 dkde-edit notes.txt
+```
+
+Find a word in every file of a project: open any file of it, press **Ctrl+Shift+F**, choose the folder and type the text. The editor runs **grep** for you (see FIND IN FILES).
+
+**Warning:** Save replaces the file with no backup, and **Save as Administrator** overwrites a file you could not otherwise change, through sudo. Read DESTRUCTIVE OPERATIONS before using either on important files.
 
 # DIAGNOSTICS
 "Cannot open the file: It is not a text file."

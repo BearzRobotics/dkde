@@ -1,3 +1,7 @@
+% DKDE-TERM(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-term - terminal emulator (shell, tabs, split panes, drop-down terminal)
 
@@ -128,6 +132,78 @@ Status	Meaning
 other	The status GApplication returned when it could not start, for example no display.
 
 The status of the program run inside the terminal is shown in the pane (for the close-on-exit and notification features); it is not the exit status of dkde-term.
+
+# EXAMPLES
+Open a terminal running your shell, with the tabs and splits of the last session:
+
+```sh
+dkde-term
+```
+
+Run one program instead of the shell. Everything after **-e** belongs to the program, so its own options are not read by dkde-term. With the default **close-on-exit = "always"** the window closes when the program ends; set **"never"** or **"success"** in the profile to read an error message:
+
+```sh
+dkde-term -e htop
+dkde-term -e tail -f /var/log/syslog
+dkde-term -e ssh -p 2222 admin@example.org
+```
+
+A program name or argument with spaces is one argument when quoted for your own shell, and reaches the program unchanged:
+
+```sh
+dkde-term -e less "$HOME/Documents/My Notes.txt"
+```
+
+Ask the program for its own help or version by putting the option after **-e**; without **-e** the option is dkde-term's:
+
+```sh
+dkde-term -e ls --help
+dkde-term --version
+```
+
+Show or hide the drop-down terminal (the first call starts it; later calls only toggle it). Bind this command to a key in your compositor, F12 in DKDE's settings:
+
+```sh
+dkde-term --dropdown
+```
+
+Start the first window of the day from a script and check that it could start; status 1 means no window could be created and 2 an unknown option:
+
+```sh
+dkde-term -e true || echo "dkde-term failed with status $?" >&2
+```
+
+Profiles are not options: edit *~/.config/dkde/term.toml* (see **term.toml**(5)). This adds a profile with large text, a different colour scheme, one colour of its own, and a window that stays open when the program fails; it is chosen from the arrow next to the new-tab button, or made the default with **default-profile**:
+
+```toml
+[terminal]
+default-profile = "Big"
+dropdown-height = 60
+
+["profile:Big"]
+font = "Monospace 14"
+color-scheme = "dracula"
+color-1 = "#cc3333"
+close-on-exit = "success"
+```
+
+Change a key (here split-right moves to Ctrl+Shift+D, and new-tab is unbound):
+
+```toml
+[shortcuts]
+split-right = "<Control><Shift>d"
+new-tab = ""
+```
+
+A profile that always runs a command, here a remote shell, in a given folder:
+
+```toml
+["profile:server"]
+command = "ssh myserver"
+directory = "/srv"
+```
+
+**Warning:** *~/.local/state/dkde/term-session* is rewritten by dkde-term; do not edit it while a window is open. To start without the previous tabs, set **restore-session = false** in **[terminal]** instead (this also empties the saved file).
 
 # SECURITY
 * Pasting is checked: several lines without bracketed paste, a line break that would run the text at once, **sudo** and control characters ask for confirmation unless **paste-warning = false**.

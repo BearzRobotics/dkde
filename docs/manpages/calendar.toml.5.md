@@ -1,3 +1,7 @@
+% CALENDAR.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 calendar.toml - settings, events and day notes of dkde-calendar (and of the panel's reminders)
 

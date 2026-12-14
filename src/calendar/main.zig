@@ -1800,7 +1800,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     loadGlyphFont(std.heap.page_allocator);
     cli.handle(init.args, .{
         .name = "dkde-calendar",
-        .summary = "month calendar with events, notes, liturgical days, ten calendar systems",
+        .summary = "month calendar with events, notes and ten calendar systems",
         .options =
         \\Opens one window; there are no operands. The calendar system, the liturgical
         \\calendars (Novus Ordo, Traditional 1962, Russian Orthodox), the 12-hour clock,

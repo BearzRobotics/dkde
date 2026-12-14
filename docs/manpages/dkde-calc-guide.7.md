@@ -1,3 +1,7 @@
+% DKDE-CALC-GUIDE(7) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-calc-guide - how to use the DKDE calculator: numbers, the order of operations, functions, equations, formulas, calculus, complex numbers, matrices, statistics, units, currencies and the programmer mode
 

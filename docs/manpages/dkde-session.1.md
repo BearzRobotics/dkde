@@ -1,3 +1,7 @@
+% DKDE-SESSION(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-session - start the DKDE desktop session (Wayland or X11): environment, session D-Bus, compositor, panel
 
@@ -211,6 +215,70 @@ N	Any other status of the compositor or window manager (for labwc after the fall
 2	An unrecognised first argument beginning with a dash.
 
 A missing compositor program that is also not **labwc** ends in the shell's own "not found" failure (normally 127; not verified).
+
+# EXAMPLES
+**From a login manager.** The session entries the package installs say how a manager runs it (in */usr/share/wayland-sessions/dkde.desktop*):
+
+    [Desktop Entry]
+    Name=dkde
+    Comment=The dkde desktop on Wayland
+    Exec=env DKDE_SESSION_TYPE=wayland dkde-session
+    Type=Application
+    DesktopNames=dkde
+
+The X11 entry (*/usr/share/xsessions/dkde-x11.desktop*) has **Exec=dkde-session --x11**, and the backup entry has **Exec=env DKDE_SESSION_TYPE=wayland DKDE_COMPOSITOR=labwc dkde-session**. A manager that has no list of sessions, such as **greetd** run with a fixed command, can start the desktop directly in */etc/greetd/config.toml*:
+
+    [default_session]
+    command = "env DKDE_SESSION_TYPE=wayland DKDE_SESSION_LOG=1 dkde-session"
+    user = "_greetd"
+
+(on DKDE's own installs greetd runs **dkde-greeter-session**(8), which starts the login screen, and the screen starts **dkde-session**). Setting **DKDE_SESSION_LOG=1** keeps the log even if the manager leaves standard error on a terminal.
+
+**From a text console.** Log in on a tty (not inside another desktop) and run:
+
+    dkde-session
+
+The desktop takes over the console. The log is *~/.local/state/dkde/session.log* once standard error is not a terminal; to keep it from a terminal run **DKDE_SESSION_LOG=1 dkde-session**. When the compositor ends (Log Off in the Start menu) the script exits with its status and the console shows the shell prompt again.
+
+**Choose the session type or compositor permanently** with *~/.config/dkde/session.conf* (the environment variables win over it; each line is **KEY=VALUE** with no spaces and no comments):
+
+    type=x11
+
+or
+
+    compositor=labwc
+
+The first makes every start of **dkde-session** (for instance a manager entry without **--x11**) start the X11 session; the second makes it use the backup compositor. Delete the line to return to the default.
+
+**X11 from a console.**
+
+    dkde-session --x11
+
+With no X server running (**DISPLAY** unset) the script runs **startx** and starts itself again inside it; **xauth** and the other requirements are checked first and reported in the log (see DIAGNOSTICS).
+
+**Forwarding an option to the compositor.** Words after the program name are passed on unchanged to the Wayland compositor:
+
+    dkde-session --help
+    dkde-session --version
+
+are handled by the script itself and print only help or "dkde-session VERSION". Anything else after the options (for example a compositor flag) reaches **dkde-compositor**(1). **--kiosk** and **--app** also work, but start only one program and no panel, so they are meant for **dkde-run**(1) and the login screen, not for **dkde-session**.
+
+**More logging for a problem report.** Set the level before the session starts, for example in *~/.profile* (which the script sources) or in the manager entry:
+
+    DKDE_LOG=debug DKDE_SESSION_LOG=1 dkde-session
+
+Then read *~/.local/state/dkde/session.log* and the per-program logs in the same folder. *session.previous.log* is the session before.
+
+**Test it without a desktop.** The compositor's headless backend lets you start the whole script with no screen and no seat, in a private folder (the test environment of the project does the same for the compositor alone). Nothing real is touched, but the script runs the setup and starts the panel inside the headless compositor, so give it a throwaway home:
+
+    t=$(mktemp -d); mkdir -m 700 "$t/run"
+    env HOME="$t" XDG_RUNTIME_DIR="$t/run" WLR_BACKENDS=headless \
+        WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LIBSEAT_BACKEND=noop \
+        DKDE_SESSION_LOG=1 DKDE_NO_AUTOSTART=1 DKDE_NO_XWAYLAND=1 \
+        timeout 10 dkde-session; echo "status $?"
+    cat "$t/.local/state/dkde/session.log"; rm -r "$t"
+
+**timeout** ends it with SIGTERM after 10 seconds (status 124 or the compositor's status). Not run for this page; the log shows each step described under THE ORDER OF EVENTS.
 
 # DIAGNOSTICS
 All messages begin with "dkde-session:" and go to the log (or the terminal).

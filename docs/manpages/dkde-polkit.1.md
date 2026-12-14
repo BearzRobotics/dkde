@@ -1,3 +1,7 @@
+% DKDE-POLKIT(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-polkit - Polkit authentication agent: asks for the password when a program needs administrator rights
 
@@ -77,6 +81,46 @@ Status	Meaning
 2	An unrecognised option or operand.
 
 If polkit refuses the registration ("polkit refused the registration: *reason*") the error is logged and the agent keeps running without being registered.
+
+# EXAMPLES
+**As the session starts it.** The built-in autostart of **dkde-session**(1) runs the agent only when **pkexec** is installed:
+
+    command -v pkexec >/dev/null 2>&1 && dkde-polkit &
+
+The same line belongs in a personal *~/.config/dkde/autostart* script, because that file replaces the built-in one. Another desktop's session can start the agent the same way, or through an XDG autostart entry, for instance *~/.config/autostart/dkde-polkit.desktop*:
+
+    [Desktop Entry]
+    Type=Application
+    Name=DKDE Polkit agent
+    Exec=dkde-polkit
+
+Run only one authentication agent per login session: polkit accepts one, and a second registration is refused (logged as "polkit refused the registration"). Stop another agent before starting this one.
+
+**See that it works.** From a terminal in the desktop session, with the agent running:
+
+    pkexec id
+
+A dialog "Authentication required" opens; after the right password the command prints **uid=0(root)** and so on. Cancel, or a wrong password too many times, gives **Error executing command as another user: Not authorized** (**pkexec** exit status 127 or 126). This does ask polkit and runs **id** as root, so use it only on your own machine.
+
+**Watch what the agent logs.** Start it with a log level and file of your own, in a session where no other agent is running (the agent runs until killed):
+
+    DKDE_LOG=info DKDE_LOG_FILE=/tmp/polkit-agent.log dkde-polkit &
+    pkexec true
+    cat /tmp/polkit-agent.log
+
+At info level the file shows "registering for login session *ID*", "registered as an authentication agent", "authentication requested for *ACTION*" and "authentication ok" or "cancelled" or "failed". Stop it with **kill %1**.
+
+**Testing without a real request.** **--process-subject** registers for one process only, so the agent never sees a request from a real program:
+
+    DKDE_LOG=info dkde-polkit --process-subject &
+    pkcheck --action-id org.freedesktop.policykit.exec --process $! --allow-user-interaction
+
+The warning "registering for this process only (pid N)" is logged. Whether **pkcheck** is routed to this agent in this form was not verified for this page; **pkcheck**'s result is its exit status (0 allowed, 1 not authorized, 2 challenge needed, 3 dismissed). A dialog opens on your display when it works. Stop the agent with **kill %1**.
+
+**Usage errors.**
+
+    dkde-polkit --version        # prints the version, exit 0
+    dkde-polkit --bogus          # message on standard error, exit 2
 
 # DIAGNOSTICS
 "no login session found ..."

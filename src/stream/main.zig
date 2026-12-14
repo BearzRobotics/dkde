@@ -594,7 +594,7 @@ const Stream = struct {
 pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{
         .name = "dkde-stream",
-        .summary = "Show a Wayland output inside a terminal that draws kitty graphics (part of dkde-run --inline)",
+        .summary = "show a Wayland output in a kitty-graphics terminal",
         .usage = "[--fps N] [--stats] | --measure",
         .options =
         \\Started by dkde-run --inline. Needs WAYLAND_DISPLAY of a headless

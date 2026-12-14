@@ -1,3 +1,7 @@
+% DKDE-SEATD(8) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-seatd - start the seat daemon (seatd) from wherever this system installed it
 

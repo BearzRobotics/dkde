@@ -1,3 +1,7 @@
+% PANEL.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 panel.toml - configuration of the DKDE panel (taskbar, Start menu, clock, wallpaper, desktop icons) and of the idle, lock, sleep and battery behaviour
 

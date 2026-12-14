@@ -1,3 +1,7 @@
+% DKDE.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde.toml - shared settings for every DKDE program (appearance, default apps, renderer, user picture, login-screen sharing, accounts) and how all DKDE configuration files are found and merged
 

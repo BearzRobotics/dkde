@@ -1,3 +1,7 @@
+% DKDE-GREETER-START(8) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-greeter-start - run the login screen inside its kiosk compositor, then end the compositor
 
@@ -31,6 +35,28 @@ Everything else the greeter reads is described in **dkde-greeter**(1).
 
 # EXIT STATUS
 The status of the last command run: **kill** or **labwc --exit** (so normally 0). The greeter's own status is not passed on; it is only logged by **dkde-greeter** itself. 2 for an unrecognised option.
+
+# FILES
+None. The script reads and writes no files of its own: it runs **dkde-greeter**(1) (found through **PATH**) and then either sends a signal to **DKDE_SESSION_PID** or runs **labwc --exit**. The files the login screen uses are listed in **dkde-greeter**(1), and the log of this part of the start is the one **dkde-greeter-session**(8) opens.
+
+# EXAMPLES
+**How it is started.** Never directly. **dkde-greeter-session**(8) runs the kiosk compositor with this program as its only command:
+
+    dkde-compositor --kiosk dkde-greeter-start
+
+or, for the backup compositor:
+
+    labwc -C /usr/share/dkde/labwc-greeter -s dkde-greeter-start
+
+Inside that compositor the script runs **dkde-greeter**, waits for it, and then runs the equivalent of **kill "$DKDE_SESSION_PID"** (for **dkde-compositor**) or **labwc --exit** (for anything else). That is what lets greetd move on to the signed-in user's session.
+
+**Asking about it without side effects.**
+
+    dkde-greeter-start --version      # prints "dkde-greeter-start VERSION", exit 0
+    dkde-greeter-start --help         # prints the help, exit 0
+    dkde-greeter-start --bogus        # message on standard error, exit 2
+
+Warning: do not run **dkde-greeter-start** without an option in your own desktop session. It starts the login screen and, when that ends, runs **labwc --exit** (when **DKDE_SESSION_COMPOSITOR** is not **dkde-compositor**) or **kill "$DKDE_SESSION_PID"**. In a dkde-compositor session of yours, **DKDE_SESSION_PID** names your own compositor, so closing the login screen window would end your desktop session.
 
 # SEE ALSO
 dkde-greeter(1), dkde-greeter-session(8), dkde-compositor(1)

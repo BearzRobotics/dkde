@@ -1,3 +1,7 @@
+% DKDE-GREETER(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
 # NAME
 dkde-greeter - graphical login screen (greetd greeter): choose an account and desktop session, sign in
 
@@ -91,6 +95,47 @@ other	The status of the GTK application when it cannot start (for example no dis
 
 */usr/share/dkde/style.css* (through **XDG_DATA_DIRS**)
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in *~/.config/dkde/style.css* of the user the greeter runs as.
+
+# EXAMPLES
+**Run by greetd.** The login screen is never started by hand on a real machine; greetd's configuration names the helper, and the helper starts the kiosk compositor and the greeter. This is the shipped */etc/greetd/config.toml* (*data/greetd/config.toml* in the source):
+
+    [terminal]
+    vt = 1
+
+    [default_session]
+    command = "dkde-greeter-session"
+    user = "_greetd"
+
+Use another free terminal (for example **vt = 7**) when a getty already runs on tty1. The account (**_greetd** on Debian and Ubuntu, often **greeter** elsewhere) is created by the package and must be able to use the seat socket. Enable greetd with the init system's own tool, for example **dinitctl enable greetd**, or **systemctl enable greetd** after disabling the display manager used so far. Do not do this on a machine you are logged in to remotely without a way back.
+
+**Try a theme without changing the real one.** Copy the shipped theme, edit the copy, and point the greeter at it (see **greeter.toml**(5) for the keys):
+
+    cp /usr/share/dkde/greeter.toml /tmp/theme.toml
+    DKDE_GREETER_THEME=/tmp/theme.toml dkde-greeter
+
+Run from a terminal inside a running Wayland desktop this opens the login screen as a window. It shows the accounts, but without **GREETD_SOCK** signing in cannot work: the screen reports "Could not talk to the login service (greetd)." and nothing is started or changed. The path */usr/share/dkde/greeter.toml* is where the package puts the shipped theme; if your build installs it elsewhere, take the file from the source tree (*data/greeter.toml*).
+
+**What the greeter remembers.** After a successful sign-in the chosen session's file name is stored; to see it (read only):
+
+    cat /var/cache/dkde-greeter/last-session
+    ls /var/cache/dkde-greeter/users/
+
+The first line is something like **dkde.desktop**. Deleting these files only resets the preselected session.
+
+**Adding a session to the list.** Put a **.desktop** file in */usr/share/wayland-sessions/* (or */usr/local/share/wayland-sessions/*), for example */usr/local/share/wayland-sessions/mysession.desktop*:
+
+    [Desktop Entry]
+    Name=My session
+    Exec=env DKDE_SESSION_TYPE=wayland dkde-session
+    TryExec=dkde-session
+    Type=Application
+
+It appears the next time the greeter starts (the list is read at start). An X11 entry in */usr/share/xsessions/* is listed only when its **Exec** starts its own server, for example **Exec=dkde-session --x11** or **Exec=startx /usr/bin/MYWM**.
+
+**Finding out why the login screen does not come up.** Switch to another console (Ctrl+Alt+F2), log in, and read the greeter's log (*UID* is the numeric user id of the greeter account; **id -u _greetd** shows it):
+
+    id -u _greetd
+    less /tmp/dkde-greeter-UID.log
 
 # DIAGNOSTICS
 "login failed: *error*"

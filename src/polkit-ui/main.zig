@@ -479,7 +479,7 @@ fn activate(app: *gtk.Application, _: ?*anyopaque) callconv(.c) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH] --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" }, .options =
+    cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH]\n       --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" }, .options =
         \\Started by dkde-polkit for each request; not run by hand.
         \\
         \\  --message TEXT   what the user is asked to allow (shown as is,
