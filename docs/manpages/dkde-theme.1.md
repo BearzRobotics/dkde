@@ -1,0 +1,82 @@
+% DKDE-THEME(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE contributors
+% 2026-12-13
+
+# NAME
+dkde-theme - make, check, list and try DKDE themes
+
+# SYNOPSIS
+dkde-theme [-h | --help] [-V | --version]
+
+dkde-theme new NAME [DIR]
+
+dkde-theme check THEME-DIR
+
+dkde-theme list
+
+dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]
+
+# DESCRIPTION
+A DKDE theme is a folder that holds a **theme.toml**(5) and, if it needs them, a style.css, wallpapers and other pictures. It sets the colours, fonts and icon theme of the programs, the desktop wallpaper, the terminal colours and the look of the login screen, all at once. dkde-theme makes the empty folder to start from, checks a theme for mistakes, lists the installed ones and runs a program with a theme chosen without installing it. A person chooses a theme in Settings, under Appearance.
+
+# COMMANDS
+new NAME [DIR]
+: Makes the folder DIR/NAME (DIR is the current folder when left out) holding a commented **theme.toml** with every key, a style.css with the colour variables listed, folders for wallpapers, icons and fonts with a README in each, a README.md and a Makefile whose **install** target puts the theme where DKDE looks for it (**make install PREFIX=/usr DESTDIR=pkg**). It refuses to write into a folder that exists. NAME is letters, digits, dot, dash and underscore, and does not start with a dot: it is the name the theme is chosen by.
+
+check THEME-DIR
+: Reads THEME-DIR/theme.toml and reports each unknown group or key, each colour that is not a colour, each file it names that is missing and a folder name that is not a theme name. Exit status 0 means no problems.
+
+list
+: Prints one line for each installed theme: its name (the folder), its display name, its folder and its description, separated by tabs. A theme found in an earlier folder hides one of the same name in a later folder.
+
+try THEME-DIR [COMMAND [ARGUMENT...]]
+: Runs COMMAND with THEME-DIR chosen as the theme, by setting **DKDE_THEME_PATH** and **DKDE_THEME** for it. COMMAND is **dkde-settings** when left out. Nothing is written to any settings file, and programs started from COMMAND inherit the choice.
+
+# OPTIONS
+-h, --help
+: Print help to standard output and exit with status 0.
+
+-V, --version
+: Print the program name and version to standard output and exit with status 0.
+
+# EXIT STATUS
+0
+: Done, or the theme has no problems.
+
+1
+: **check** found problems, **new** found the folder already there, or **try** found no theme.toml.
+
+2
+: An unknown option or command, a missing argument, or a name that is not a theme name.
+
+# ENVIRONMENT
+DKDE_THEME_PATH
+: Colon-separated folders that hold themes, searched first. Set by **try**.
+
+DKDE_THEME
+: The name of the theme to use, over the one in dkde.toml. Set by **try**; empty means none.
+
+XDG_DATA_HOME, XDG_DATA_DIRS, DKDE_DATA_DIR
+: The other places **list** looks in; see FILES.
+
+# FILES
+~/.local/share/dkde/themes/NAME/
+: A theme installed for one user.
+
+PREFIX/share/dkde/themes/NAME/
+: A theme installed for everyone (also in each folder of **XDG_DATA_DIRS**, and in **DKDE_DATA_DIR**/themes).
+
+# EXAMPLES
+Start a theme, look at it, check it and package it:
+
+```
+dkde-theme new fenrir ~/themes
+cd ~/themes/fenrir
+$EDITOR theme.toml
+dkde-theme check .
+dkde-theme try .
+make install PREFIX=/usr DESTDIR=/tmp/pkg
+```
+
+# SEE ALSO
+**theme.toml**(5), **dkde.toml**(5), **dkde-settings**(1)

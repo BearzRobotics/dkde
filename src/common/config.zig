@@ -24,6 +24,7 @@
 
 const std = @import("std");
 const toml = @import("toml");
+const theme_mod = @import("theme.zig");
 const glib = @import("glib2");
 const gio = @import("gio2");
 const gobject = @import("gobject2");
@@ -87,6 +88,7 @@ pub const Config = struct {
         boolean: struct { group: [:0]u8, key: [:0]u8, value: bool },
         list: struct { group: [:0]u8, key: [:0]u8, values: [][:0]u8 },
         remove_group: [:0]u8,
+        remove_key: struct { group: [:0]u8, key: [:0]u8 },
     };
 
     pub fn load(allocator: std.mem.Allocator, name: []const u8) !Config {
@@ -144,6 +146,8 @@ pub const Config = struct {
             };
         }
 
+        self.overlayTheme(&fresh);
+
         const user_path = try self.userPath();
         defer self.allocator.free(user_path);
         // Taken before the reading: a change during it is seen next time.
@@ -160,6 +164,31 @@ pub const Config = struct {
         self.user_stamp = stamp;
         // Staged changes are not on disk yet: keep them on top.
         if (self.staged) for (self.ops.items) |op| applyOp(&self.doc, op);
+    }
+
+    /// Puts the chosen theme's values over the system defaults in `doc` (the user's file goes
+    /// on top afterwards, so what the user set still wins). Only the four files a theme speaks
+    /// for are touched, and only the keys a theme may set.
+    fn overlayTheme(self: *const Config, doc: *toml.Document) void {
+        const wanted = for ([_][]const u8{ "dkde.toml", "panel.toml", "greeter.toml", "term.toml" }) |n| {
+            if (std.mem.eql(u8, self.name, n)) break true;
+        } else false;
+        if (!wanted) return;
+        const id = chosenTheme(self.allocator) orelse return;
+        defer self.allocator.free(id);
+        var theme = theme_mod.load(self.allocator, id) orelse return;
+        defer theme.deinit();
+        if (std.mem.eql(u8, self.name, "dkde.toml")) {
+            overlayGroup(doc, &theme, "appearance", "appearance", &theme_mod.appearance_keys);
+        } else if (std.mem.eql(u8, self.name, "panel.toml")) {
+            overlayGroup(doc, &theme, "wallpaper", "wallpaper", &theme_mod.wallpaper_keys);
+        } else if (std.mem.eql(u8, self.name, "greeter.toml")) {
+            overlayGroup(doc, &theme, "greeter", "theme", &theme_mod.greeter_keys);
+            overlayGroup(doc, &theme, "greeter-colors", "colors", &theme_mod.greeter_color_keys);
+        } else {
+            // A terminal profile that does not set a key itself takes the theme's (profile.zig).
+            overlayGroup(doc, &theme, "terminal", theme_group_terminal, &theme_mod.terminal_keys);
+        }
     }
 
     /// Reads the files again if the user's has changed since they were read. On
@@ -212,6 +241,10 @@ pub const Config = struct {
                 a.free(o.values);
             },
             .remove_group => |g| a.free(g),
+            .remove_key => |o| {
+                a.free(o.group);
+                a.free(o.key);
+            },
         };
         self.ops.clearRetainingCapacity();
     }
@@ -225,6 +258,10 @@ pub const Config = struct {
             .boolean => |o| setValue(doc, o.group, o.key, .{ .boolean = o.value }) catch return,
             .list => |o| setList(doc, o.group, o.key, o.values) catch return,
             .remove_group => |g| _ = doc.root.remove(g),
+            .remove_key => |o| if (doc.root.getPtr(o.group)) |v| switch (v.*) {
+                .table => |table| _ = table.remove(o.key),
+                else => {},
+            },
         }
     }
 
@@ -550,8 +587,12 @@ pub const Config = struct {
         try self.finishWrite(&user);
     }
 
-    /// Removes one key from the user's file, then reloads. Not for staged use.
+    /// Removes one key from the user's file, then reloads. Staged, it is queued like a change.
     pub fn removeKey(self: *Config, group: [:0]const u8, key: [:0]const u8) !void {
+        if (self.staged) return self.queue(.{ .remove_key = .{
+            .group = try self.allocator.dupeSentinel(u8, group, 0),
+            .key = try self.allocator.dupeSentinel(u8, key, 0),
+        } });
         var user = try self.beginWrite();
         defer user.end();
         if (user.doc.root.entries.get(group)) |v| if (v == .table) {
@@ -858,6 +899,53 @@ fn readsBack(a: std.mem.Allocator, path: []const u8, text: []const u8) bool {
 
 /// Reads and parses `path`. A missing file gives null; unreadable or invalid
 /// ones are logged with file, line and column and give `error.MalformedConfig`.
+/// The group of term.toml that holds the theme's terminal colours.
+pub const theme_group_terminal = "theme-terminal";
+
+/// The id of the chosen theme: `$DKDE_THEME`, else `[appearance] theme` of the user's
+/// dkde.toml, else of the system's. Null for none. Free with `allocator.free`.
+pub fn chosenTheme(allocator: std.mem.Allocator) ?[]u8 {
+    if (glib.getenv("DKDE_THEME")) |id| {
+        const s = std.mem.span(id);
+        return if (s.len == 0) null else allocator.dupe(u8, s) catch null;
+    }
+    const user = paths.userConfigFile(allocator, "dkde.toml") catch return null;
+    defer allocator.free(user);
+    const system = (paths.systemDataFile(allocator, "dkde.toml") catch null);
+    defer if (system) |s| allocator.free(s);
+    const files = [_]?[:0]const u8{ user, system };
+    for (files) |maybe| {
+        const path = maybe orelse continue;
+        var doc = (readDocument(allocator, path) catch continue) orelse continue;
+        defer doc.deinit();
+        const table = doc.root.getTable("appearance") orelse continue;
+        const v = table.get("theme") orelse continue;
+        switch (v) {
+            .string => |s| return if (s.len == 0) null else allocator.dupe(u8, s) catch null,
+            else => {},
+        }
+    }
+    return null;
+}
+
+/// Copies the theme's `[from]` keys listed in `keys` into `[to]` of `doc`; paths in them are
+/// taken from the theme's folder.
+fn overlayGroup(doc: *toml.Document, theme: *const theme_mod.Theme, from: []const u8, to: []const u8, keys: []const []const u8) void {
+    const table = theme.doc.root.getTable(from) orelse return;
+    for (keys) |key| {
+        const v = table.get(key) orelse continue;
+        const value: toml.Value = switch (v) {
+            .string => |s| blk: {
+                const text = if (theme_mod.isPathKey(key)) theme.resolve(doc.allocator(), s) catch continue else s;
+                break :blk .{ .string = doc.dupe(text) catch continue };
+            },
+            .integer, .boolean => v,
+            else => continue,
+        };
+        setValue(doc, to, key, value) catch continue;
+    }
+}
+
 fn readDocument(allocator: std.mem.Allocator, path: [:0]const u8) !?toml.Document {
     var file = (fsio.openRead(path) catch |e| {
         log.warn("cannot read {s}: {s}", .{ path, @errorName(e) });
@@ -1480,4 +1568,75 @@ test "a save compares with the file as it is now, not as this program last saw i
     defer a.free(text);
     try std.testing.expectEqualStrings("[g]\nkeep = true\n", text);
     try std.testing.expectError(error.InvalidValue, first.setString("g", "s", "bad \xff"));
+}
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+
+test "a theme sits between the system defaults and the user's own file" {
+    const a = std.testing.allocator;
+    const made = glib.Dir.makeTmp("dkde-themecfg-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(made);
+    const root = std.mem.span(made);
+    const theme_file = try std.fmt.allocPrintSentinel(a, "{s}/night/theme.toml", .{root}, 0);
+    defer a.free(theme_file);
+    const theme_dir = try std.fmt.allocPrintSentinel(a, "{s}/night", .{root}, 0);
+    defer a.free(theme_dir);
+    _ = glib.mkdirWithParents(theme_dir, 0o755);
+    writeText(theme_file,
+        \\[appearance]
+        \\accent = "#c678dd"
+        \\dark = true
+        \\font = "Serif 12"
+        \\export-toolkits = false
+        \\[wallpaper]
+        \\image = "w/a.png"
+        \\color = "#101010"
+        \\[terminal]
+        \\color-scheme = "linux"
+    );
+    try std.testing.expectEqual(@as(c_int, 0), setenv("DKDE_THEME_PATH", made, 1));
+    defer _ = unsetenv("DKDE_THEME_PATH");
+    try std.testing.expectEqual(@as(c_int, 0), setenv("DKDE_THEME", "night", 1));
+    defer _ = unsetenv("DKDE_THEME");
+
+    // The user set the accent themselves: it wins. The theme's dark and font show through.
+    const user = try std.fmt.allocPrintSentinel(a, "{s}/dkde-user.toml", .{root}, 0);
+    defer a.free(user);
+    writeText(user, "[appearance]\naccent = \"#112233\"\n");
+    var cfg = try Config.load(a, "dkde.toml");
+    defer cfg.deinit();
+    cfg.user_path_override = user;
+    try cfg.reload();
+    const accent = try cfg.getString(a, "appearance", "accent", "");
+    defer a.free(accent);
+    try std.testing.expectEqualStrings("#112233", accent);
+    try std.testing.expect(cfg.getBool("appearance", "dark", false));
+    const font = try cfg.getString(a, "appearance", "font", "");
+    defer a.free(font);
+    try std.testing.expectEqualStrings("Serif 12", font);
+    // A key a theme may not set (it is about the machine) is not taken.
+    try std.testing.expect(cfg.getBool("appearance", "export-toolkits", true));
+
+    // panel.toml: the picture is found in the theme's folder.
+    var panel = try Config.load(a, "panel.toml");
+    defer panel.deinit();
+    panel.user_path_override = user;
+    try panel.reload();
+    const image = try panel.getString(a, "wallpaper", "image", "");
+    defer a.free(image);
+    const want = try std.fmt.allocPrint(a, "{s}/w/a.png", .{theme_dir});
+    defer a.free(want);
+    try std.testing.expectEqualStrings(want, image);
+    const terminal = try cfg.getString(a, theme_group_terminal, "color-scheme", "");
+    defer a.free(terminal);
+    try std.testing.expectEqualStrings("", terminal); // only term.toml takes the group
+
+    var term = try Config.load(a, "term.toml");
+    defer term.deinit();
+    term.user_path_override = user;
+    try term.reload();
+    const scheme = try term.getString(a, theme_group_terminal, "color-scheme", "");
+    defer a.free(scheme);
+    try std.testing.expectEqualStrings("linux", scheme);
 }

@@ -174,5 +174,21 @@ if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent
     fail "an unknown kind of PAM setup was guessed at"
 fi
 
+# Without logind or elogind and with no seatd socket, the Wayland session stops and says why
+# (the check is skipped on a machine that has logind, which satisfies it).
+if [ ! -d /run/systemd/seats ]; then
+    mkdir -p "$T/seat/bin" "$T/seat/home" "$T/seat/run"
+    chmod 700 "$T/seat/run"
+    cp "$root/scripts/dkde-session" "$T/seat/bin/"
+    printf '#!/bin/sh\ntouch "%s"\n' "$T/seat/compositor-ran" > "$T/seat/bin/dkde-compositor"
+    printf '#!/bin/sh\n' > "$T/seat/bin/dkde-setup"
+    chmod +x "$T/seat/bin/"*
+    env -i PATH="$T/seat/bin:$PATH" HOME="$T/seat/home" XDG_RUNTIME_DIR="$T/seat/run" SEATD_SOCK="$T/seat/none.sock" \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent timeout 60 dksh "$T/seat/bin/dkde-session" > "$T/seat/out" 2>&1
+    [ $? -eq 1 ] || fail "a session with no usable seat did not exit with status 1"
+    grep -q "does not exist, so seatd is not running" "$T/seat/out" || fail "the missing seatd was not explained"
+    [ ! -e "$T/seat/compositor-ran" ] || fail "the compositor was started without a seat"
+fi
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"

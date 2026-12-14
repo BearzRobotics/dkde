@@ -128,11 +128,16 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
     errdefer allocator.free(directory);
     const font = try cfg.getString(allocator, group, "font", "Monospace 11");
     errdefer allocator.free(font);
-    const scheme_name = try cfg.getString(allocator, group, "color-scheme", default_scheme);
+    // The chosen theme's terminal colours stand in for what the profile does not set.
+    const theme_scheme = try cfg.getString(allocator, common.config.theme_group_terminal, "color-scheme", default_scheme);
+    defer allocator.free(theme_scheme);
+    const scheme_name = try cfg.getString(allocator, group, "color-scheme", theme_scheme);
     errdefer allocator.free(scheme_name);
     var colors = scheme(scheme_name);
     for (schemes.override_keys, 0..) |key, i| {
-        const v = try cfg.getString(allocator, group, key, "");
+        const themed = try cfg.getString(allocator, common.config.theme_group_terminal, key, "");
+        defer allocator.free(themed);
+        const v = try cfg.getString(allocator, group, key, themed);
         defer allocator.free(v);
         schemes.applyOverride(&colors, i, v);
     }

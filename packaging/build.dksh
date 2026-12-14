@@ -1,0 +1,262 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Build and install dkde from the release tarball (or a checkout), for a
+# package or an image. Works offline: it uses the Zig dependencies in
+# ./zig-pkg, which the release tarball carries. The same as packaging/build.sh,
+# written in dksh (dksh 0.14.0 or newer); both stay for now.
+#
+#   packaging/build.dksh                         # build only (into zig-out/stage/)
+#   DESTDIR=/tmp/pkg packaging/build.dksh install
+#
+# Settings (environment variables):
+#   PREFIX     install prefix                      (default /usr)
+#   DESTDIR    staging root for packaging          (default empty)
+#   ZIG        the Zig 0.17.1 compiler             (default zig)
+#   MODE       safe | small | fast                 (default safe)
+#   CPU        Zig CPU target. "baseline" runs on any x86-64 and is right for
+#              an image that must boot on old machines. "native" tunes for the
+#              build machine and may not run elsewhere.        (default baseline)
+#   TARGET     Zig target triple, only for cross builds, e.g. x86_64-linux-musl
+#   FLAGS      extra zig build options, e.g. "-Doptimize=ReleaseSafe"
+#   PAM_FORM   system (Slackware, LFS, dkrescue-style system-auth) | debian | auto
+#              (default auto: by which of system-auth and common-auth /etc/pam.d has)
+#   INIT       dinit | systemd | sysvinit | none   which service files to install (default dinit)
+#   GREETD_USER  the account greetd runs the greeter as           (default _greetd)
+#   COMPOSITOR yes | no   build and install dkde-compositor (wlroots)   (default yes)
+#   WM         yes | no   build and install dkde-wm (X11, XCB)          (default yes)
+#   XCOMP      yes | no   build and install dkde-xcomp (X11 compositing manager, EGL/GLES2)  (default: same as WM)
+#   WLROOTS    wlroots version for the compositor: 0.19 or 0.20  (default: whichever pkg-config finds)
+#   XCB_RANDR_PREFIX  folder with include/ and lib/ of libxcb-randr, if not system-wide
+#   XCB_PREFIX        folder with include/ and lib/ of libxcb-composite, -damage and -xfixes, if not system-wide
+#
+# See packaging/PACKAGING.md for the dependencies and what is installed.
+
+const src = path.abs("${sys.scriptDir()}/..")
+cd $src
+
+# A setting: the variable when it is set and not empty, else the default.
+fn setting(name, fallback) {
+	return (env[name] == null || env[name] == "") ? fallback : env[name]
+}
+
+const prefix = setting("PREFIX", "/usr")
+var destdir = setting("DESTDIR", "")
+const zig = setting("ZIG", "zig")
+const mode = setting("MODE", "safe")
+const cpu = setting("CPU", "baseline")
+const target = setting("TARGET", "")
+const flags = setting("FLAGS", "")
+# auto: by which of system-auth and common-auth the system has.
+var pamForm = setting("PAM_FORM", "auto")
+const initSystem = setting("INIT", "dinit")
+const greetdUser = setting("GREETD_USER", "_greetd")
+const withCompositor = setting("COMPOSITOR", "yes")
+const withWm = setting("WM", "yes")
+const withXcomp = setting("XCOMP", withWm)
+var wlroots = setting("WLROOTS", "")
+const xcbRandrPrefix = setting("XCB_RANDR_PREFIX", "")
+const xcbPrefix = setting("XCB_PREFIX", "")
+
+# zig build install adds DESTDIR itself, so it must be in the environment.
+env.DESTDIR = destdir
+
+fn say(message) { print("dkde: ${message}\n") }
+fn die(message) {
+	printErr("dkde: ${message}\n")
+	exit(1)
+}
+
+# Does pkg-config know the module?
+fn hasModule(name) { return status(pkg-config --exists $name 2>/dev/null) == 0 }
+
+# The modules of the list that pkg-config does not know, as " a b".
+fn missingModules(names) {
+	var missing = ""
+	for (name in names) {
+		if (!hasModule(name)) { missing += " ${name}" }
+	}
+	return missing
+}
+
+fn check() {
+	if (sys.which(zig) == null) { die("Zig not found (set ZIG=/path/to/zig); dkde needs Zig 0.17.1 exactly.") }
+	const version = $($zig version)
+	if (version != "0.17.1") { die("Zig ${version} found, but dkde needs exactly 0.17.1.") }
+	if (sys.which("pkg-config") == null) { die("pkg-config is required.") }
+	var missing = missingModules(["gtk4", "gtk4-layer-shell-0", "wayland-client", "libarchive", "fontconfig"])
+	if (missing != "") { die("missing development files for:${missing} (see packaging/PACKAGING.md)") }
+	if (withCompositor == "yes") {
+		if (wlroots == "") {
+			for (candidate in ["0.19", "0.20"]) {
+				if (hasModule("wlroots-${candidate}")) { wlroots = candidate }
+			}
+		}
+		if (wlroots == "") { die("dkde-compositor needs wlroots 0.19 or 0.20 development files (or COMPOSITOR=no).") }
+		if (sys.which("wayland-scanner") == null) { die("dkde-compositor needs wayland-scanner (or COMPOSITOR=no).") }
+		missing = missingModules(["wlroots-${wlroots}", "wayland-server", "xkbcommon", "pixman-1", "libinput", "glesv2", "egl"])
+		if (missing != "") { die("dkde-compositor: missing development files for:${missing} (or COMPOSITOR=no)") }
+	}
+	if (withWm == "yes") {
+		missing = missingModules(["xcb", "xkbcommon", "pangocairo", "cairo"])
+		if (xcbRandrPrefix == "" && !hasModule("xcb-randr")) { missing += " xcb-randr" }
+		if (missing != "") { die("dkde-wm: missing development files for:${missing} (or WM=no; XCB_RANDR_PREFIX=DIR for a private libxcb-randr)") }
+	}
+	if (withXcomp == "yes") {
+		missing = missingModules(["xcb", "egl", "glesv2"])
+		if (xcbPrefix == "") { missing += missingModules(["xcb-composite", "xcb-damage", "xcb-xfixes"]) }
+		if (missing != "") { die("dkde-xcomp: missing development files for:${missing} (or XCOMP=no; XCB_PREFIX=DIR for private libxcb-composite, -damage and -xfixes)") }
+	}
+	if (!isDir("zig-pkg")) { die("no zig-pkg/ directory: use the release tarball, or run 'zig build --fetch' once with a network.") }
+}
+
+# The words of FLAGS, split at white space.
+fn flagWords() {
+	var words = []
+	for (word in text.split(text.trim(flags), " ")) {
+		if (word != "") { list.push(words, word) }
+	}
+	return words
+}
+
+fn build() {
+	check()
+	const tuning = (target == "" ? "" : ", target ${target}") + (wlroots == "" ? "" : ", wlroots ${wlroots}")
+	say("building (mode ${mode}, cpu ${cpu}${tuning})")
+	const compositor = withCompositor == "yes" ? "true" : "false"
+	const wm = withWm == "yes" ? "true" : "false"
+	# --system: never touch the network, read dependencies from zig-pkg/.
+	# This one build covers every program, with dkde-compositor and dkde-wm.
+	var words = ["build", "--release=${mode}", "-Dcpu=${cpu}"]
+	if (target != "") { list.push(words, "-Dtarget=${target}") }
+	list.push(words, "-Dcompositor=${compositor}")
+	list.push(words, "-Dwm=${wm}")
+	if (wlroots != "") { list.push(words, "-Dwlroots=${wlroots}") }
+	if (xcbRandrPrefix != "") { list.push(words, "-Dxcb-randr-prefix=${xcbRandrPrefix}") }
+	words = words + ["--system", "zig-pkg", "--prefix", prefix] + flagWords() + ["install"]
+	$zig @words
+	# The X11 compositing manager is a separate Zig package; it shares the same
+	# vendored dependencies and installs into the same prefix.
+	if (withXcomp == "yes") {
+		say("building dkde-xcomp")
+		var xwords = ["build", "--release=${mode}", "-Dcpu=${cpu}"]
+		if (target != "") { list.push(xwords, "-Dtarget=${target}") }
+		if (xcbPrefix != "") { list.push(xwords, "-Dxcb-prefix=${xcbPrefix}") }
+		xwords = xwords + ["--system", "${src}/zig-pkg", "--prefix", prefix] + flagWords() + ["install"]
+		cd src/xcomp
+		$zig @xwords
+		cd $src
+	}
+}
+
+# Puts the file `from` at `to` with mode `perm`. A file already there that differs is the
+# system's or the user's own and stays: ours goes beside it as `to`.dkde-new.
+fn installConfig(from, to, perm) {
+	if ((exists(to) || isLink(to)) && status(cmp -s $from $to) != 0) {
+		install -m $perm $from ${to}.dkde-new
+		say("kept your ${to}; the new version is ${to}.dkde-new")
+	} else {
+		install -m $perm $from $to
+	}
+}
+
+# Which of the two ways PAM files are written here, from the staged tree or the
+# system. A wrong guess leaves a login screen that cannot sign anyone in.
+fn choosePamForm() {
+	if (pamForm == "system" || pamForm == "debian") { return }
+	if (pamForm != "auto") { die("unknown PAM_FORM=${pamForm} (system or debian)") }
+	for (dir in ["${destdir}/etc/pam.d", setting("PAM_DIR", "/etc/pam.d")]) {
+		if (isFile("${dir}/common-auth")) {
+			pamForm = "debian"
+			return
+		}
+		if (isFile("${dir}/system-auth")) {
+			pamForm = "system"
+			return
+		}
+	}
+	die("found neither system-auth nor common-auth in /etc/pam.d: set PAM_FORM=system or PAM_FORM=debian")
+}
+
+const pamDebian = """
+auth     include  common-auth
+account  include  common-account
+password include  common-password
+session  include  common-session
+"""
+const pamSystem = """
+auth       include    system-auth
+account    include    system-account
+password   include    system-password
+session    include    system-session
+"""
+
+fn installExtras() {
+	choosePamForm()
+	say("installing session files into ${destdir == "" ? "/" : destdir}")
+	const etc = "${destdir}/etc"
+	const made = $(mktemp -d)
+	# greetd: the greeter session, and the PAM service it logs in through.
+	install -d ${etc}/greetd ${etc}/pam.d
+	sed "s|_greetd|${greetdUser}|" data/greetd/config.toml > ${made}/config.toml
+	installConfig("${made}/config.toml", "${etc}/greetd/config.toml", "644")
+	file.write("${made}/greetd.pam", (pamForm == "debian" ? pamDebian : pamSystem) + "\n")
+	installConfig("${made}/greetd.pam", "${etc}/pam.d/greetd", "644")
+	# The greeter remembers the last session here (writable by the greeter's account).
+	install -d -m 755 ${destdir}/var/cache/dkde-greeter
+	chown $greetdUser ${destdir}/var/cache/dkde-greeter 2>/dev/null || true
+	# Each account's panel leaves a scaled copy of its wallpaper and picture here for the login screen
+	# (common/greetersync.zig). Anyone may add a file; sticky, so only its owner may remove or replace it.
+	install -d -m 1777 ${destdir}/var/cache/dkde-greeter/users
+	chmod 1777 ${destdir}/var/cache/dkde-greeter/users 2>/dev/null || true
+	# The seatd service files name dkde-seatd where this build installs it.
+	sed "s|/usr/bin/dkde-seatd|${prefix}/bin/dkde-seatd|g" data/dinit.d/seatd > ${made}/seatd.dinit
+	sed "s|/usr/bin/dkde-seatd|${prefix}/bin/dkde-seatd|g" data/sysvinit/seatd > ${made}/seatd.sysv
+	if (initSystem == "dinit") {
+		install -d ${etc}/dinit.d
+		for (entry in glob("data/dinit.d/*")) {
+			const name = path.base(entry)
+			installConfig(name == "seatd" ? "${made}/seatd.dinit" : entry, "${etc}/dinit.d/${name}", "644")
+		}
+	} else if (initSystem == "systemd") {
+		# The distribution's own unit stays (the new one goes beside it), and ExecStart names the greetd that this
+		# system has: GREETD_BIN, else the one on PATH, else /usr/sbin/greetd.
+		var greetdBin = setting("GREETD_BIN", "")
+		if (greetdBin == "") { greetdBin = sys.which("greetd") orelse "/usr/sbin/greetd" }
+		sed "s|^ExecStart=.*|ExecStart=${greetdBin}|" data/systemd/greetd.service > ${made}/greetd.service
+		install -d ${destdir}/usr/lib/systemd/system
+		installConfig("${made}/greetd.service", "${destdir}/usr/lib/systemd/system/greetd.service", "644")
+	} else if (initSystem == "sysvinit") {
+		install -d ${etc}/rc.d
+		installConfig("data/sysvinit/greetd", "${etc}/rc.d/rc.greetd", "755")
+		installConfig("${made}/seatd.sysv", "${etc}/rc.d/rc.seatd", "755")
+	} else if (initSystem != "none") {
+		rm -rf $made
+		die("unknown INIT=${initSystem}")
+	}
+	rm -rf $made
+	# The user config template is written by dkde-setup on first login, not here.
+}
+
+fn main() {
+	const action = len(args) > 0 ? args[0] : "build"
+	if (action == "check") {
+		check()
+	} else if (action == "build") {
+		# "zig build" always installs what it builds, so building only means installing
+		# into a folder of our own: nothing outside the source tree is written, whatever
+		# DESTDIR and PREFIX are.
+		destdir = "${src}/zig-out/stage"
+		env.DESTDIR = destdir
+		build()
+		say("built into ${destdir} (nothing installed)")
+	} else if (action == "install") {
+		build()
+		installExtras()
+	} else {
+		die("usage: packaging/build.dksh [check|build|install]")
+	}
+	say("done")
+}
+
+# The tests load the functions above without running anything.
+if (env.DKDE_FUNCTIONS_ONLY == null || env.DKDE_FUNCTIONS_ONLY == "") { main() }

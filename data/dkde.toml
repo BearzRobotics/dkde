@@ -1,6 +1,10 @@
 # Settings shared by every dkde program. Only change what you want to differ;
 # every key is listed here with its default.
 [appearance]
+# The theme: the name (folder) of an installed theme (see dkde-theme and theme.toml(5)). It
+# sets the values below, and the wallpaper, terminal and login screen looks, for whatever you
+# have not set yourself in your own file. Empty is the built-in look.
+theme = ""
 # The accent colour: Start button, selections, highlights.
 accent = "#3584e4"
 # true for a dark colour scheme.

@@ -85,3 +85,29 @@ pub fn systemDataFile(allocator: std.mem.Allocator, file: []const u8) !?[:0]u8 {
     }
     return null;
 }
+
+/// Every folder dkde's data files are looked for in, best first (each owned; free with
+/// `freeDirs`): `$DKDE_DATA_DIR`, `<program folder>/../share/dkde`, then `dkde` in each of
+/// `$XDG_DATA_DIRS`. The same order as `systemDataFile`, for code that needs a whole folder
+/// (the themes) and not one file.
+pub fn systemDataDirs(allocator: std.mem.Allocator) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer freeDirs(allocator, out.items);
+    if (comptime is_windows) return out.toOwnedSlice(allocator);
+    if (glib.getenv(data_dir_env)) |dir| try out.append(allocator, try allocator.dupe(u8, std.mem.span(dir)));
+    if (comptime builtin.os.tag == .linux) {
+        var exe: [std.fs.max_path_bytes]u8 = undefined;
+        const n = readlink("/proc/self/exe", &exe, exe.len - 1);
+        if (n > 0) if (std.fs.path.dirname(exe[0..@intCast(n)])) |bin|
+            try out.append(allocator, try std.fmt.allocPrint(allocator, "{s}/../share/dkde", .{bin}));
+    }
+    const dirs: [*:null]const ?[*:0]const u8 = @ptrCast(glib.getSystemDataDirs());
+    var i: usize = 0;
+    while (dirs[i]) |dir| : (i += 1) try out.append(allocator, try std.fmt.allocPrint(allocator, "{s}/dkde", .{std.mem.span(dir)}));
+    return out.toOwnedSlice(allocator);
+}
+
+pub fn freeDirs(allocator: std.mem.Allocator, dirs: [][]u8) void {
+    for (dirs) |d| allocator.free(d);
+    allocator.free(dirs);
+}

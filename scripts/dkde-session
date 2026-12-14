@@ -278,10 +278,33 @@ fn seatCheck() {
 	say("seatd is at ${sock}")
 	return true
 }
+# Is the X server linked with libseat? Looked at in the server binary (Xorg, which XLibre also installs,
+# or Xlibre); when that cannot be told (no ldd, no server found) the answer is no, and X is left to say.
+fn xServerUsesSeat() {
+	if (sys.which("ldd") == null) { return false }
+	# Debian and others keep the real server beside a small wrapper on PATH.
+	var servers = ["/usr/lib/xorg/Xorg", "/usr/libexec/Xorg"]
+	for (name in ["Xorg", "Xlibre", "X"]) {
+		const found = sys.which(name)
+		if (found != null) { list.push(servers, found) }
+	}
+	for (server in servers) {
+		if (!isFile(server)) { continue }
+		const linked = capture(ldd $server)
+		if (linked.status == 0 && linked.out =~ 'libseat') { return true }
+	}
+	return false
+}
 # An X11 session needs an X server: from a tty, startx makes one and runs this script again inside it.
 if (x11Session && blank("DISPLAY")) {
 	const self = sys.which("dkde-session") orelse "${sys.scriptDir()}/dkde-session"
 	if (sys.which("startx") != null) {
+		# An X server built with libseat (XLibre, and Xorg builds with it) gets its display and
+		# input from logind, elogind or seatd, as a Wayland compositor does: the same check.
+		if (xServerUsesSeat() && !seatCheck()) {
+			say("no usable seat: the X server cannot start")
+			exit(1)
+		}
 		# Say what would stop the X server before it does: Xorg's own message names only the
 		# last step, and without logind nothing else explains a login that falls back to the greeter.
 		if (sys.which("xauth") == null) { say("xauth is not installed; startx needs it (package xauth)") }
@@ -304,8 +327,10 @@ if (x11Session && blank("DISPLAY")) {
 	exit(1)
 }
 if (!x11Session) {
+	# Stop here, with the reason, instead of letting the compositor fail with "no seat".
 	if (!seatCheck()) {
-		# Not fatal here: the compositor says what it found, as before.
+		say("no usable seat: the session cannot start")
+		exit(1)
 	}
 }
 

@@ -15,6 +15,9 @@ is the same everywhere and is changed in one place.
 4. Your own `~/.config/dkde/style.css`, if it exists: loaded last, so anything
    in it wins.
 
+A **theme** (below) sits in the same order: its colours go with the generated
+variables in step 3, and its own `style.css` loads between steps 3 and 4.
+
 Programs watch `dkde.toml`, so changing the accent or dark mode in Settings
 (or by editing the file) restyles running programs at once.
 
@@ -119,3 +122,45 @@ overwritten on every change; put your own tweaks in `~/.config/dkde/style.css`
 Text and list *selection* colours are left to GTK's theme. Terminal colour
 schemes are separate (per profile, in Settings > Terminal). Dark mode has been
 checked on the panel, start menu, Files, Settings, the Task Manager, not on every program.
+
+## Themes
+
+A theme is a folder that sets the whole look at once: the colours, fonts and icon
+theme of the programs, the wallpaper, the terminal colours and the login screen.
+One is chosen in Settings > Appearance (`[appearance] theme = "NAME"` in
+`dkde.toml`) and ships as `<prefix>/share/dkde/themes/NAME/`, or lives in
+`~/.local/share/dkde/themes/NAME/` for one user.
+
+```
+NAME/
+  theme.toml      what it sets (man theme.toml)
+  style.css       extra GTK rules, optional
+  wallpapers/     pictures theme.toml names, by relative path
+```
+
+Icon themes and fonts are not inside the theme folder: they install where every
+program looks for them (`share/icons/<name>`, `share/fonts/<name>`) and
+`theme.toml` names them (`icon-theme`, `font`). A theme can include a `Makefile`
+that installs all of it.
+
+The theme goes between the system defaults and the person's own files:
+
+    built-in  <  share/dkde/*.toml  <  the theme  <  ~/.config/dkde/*.toml
+
+A person's own setting still wins; choosing a theme in Settings removes their
+own values for the keys it sets, so it shows. A distribution makes a theme its
+default by putting `theme = "NAME"` in the shipped `share/dkde/dkde.toml`.
+The login screen uses the theme of the system `dkde.toml`.
+
+To make one:
+
+    dkde-theme new NAME [DIR]     # an empty, commented theme folder
+    dkde-theme check NAME         # find mistakes
+    dkde-theme try NAME           # open Settings with it, nothing installed
+    make install PREFIX=/usr DESTDIR=pkg
+
+The colour keys (`bg`, `fg`, `surface`, ... the names of the `@dkde_*` variables
+above without the prefix) go in `[colors]`, or in `[colors-light]` /
+`[colors-dark]` for one scheme only. See `theme.toml(5)` for every key. Programs
+read the theme when they start and when `dkde.toml` changes; editing a theme file
+while testing shows after the next change in Settings or a restart.

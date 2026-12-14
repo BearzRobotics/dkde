@@ -1,0 +1,520 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+const helpText = """
+dkde-theme - make, check, list and try DKDE themes
+
+Usage: dkde-theme new NAME [DIR]
+       dkde-theme check THEME-DIR
+       dkde-theme list
+       dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]
+       dkde-theme -h | --help | -V | --version
+
+A theme is a folder with a theme.toml (colours, fonts, icon theme, wallpaper,
+terminal colours, login screen) and, if it wants, a style.css, wallpapers and
+pictures. Install it as <prefix>/share/dkde/themes/NAME, or for one user as
+~/.local/share/dkde/themes/NAME, and choose it in Settings > Appearance.
+
+Commands:
+  new NAME [DIR]       Make an empty theme folder DIR/NAME (DIR is the
+                       current folder by default): a commented theme.toml
+                       with every key, a style.css, folders for wallpapers,
+                       icons and fonts, a README and a Makefile that installs
+                       it. NAME is letters, digits, dot, dash and underscore.
+  check THEME-DIR      Read theme.toml and say what is wrong with it: unknown
+                       groups and keys, colours that are not colours, files it
+                       names that are missing.
+  list                 Print each installed theme: name, folder, description.
+  try THEME-DIR [CMD]  Run CMD (dkde-settings by default) with THEME-DIR
+                       chosen as the theme, without installing it. Nothing
+                       is written to your settings.
+
+Exit status: 0 done; 1 the theme has errors (check), or the folder exists (new);
+2 unknown option or command, or a missing argument.
+Manual: man dkde-theme, man theme.toml
+"""
+
+# What theme.toml may hold. The same lists as src/common/theme.zig; tests/dkde-theme.sh
+# fails when they differ.
+const colorKeys = ["bg", "fg", "chrome-alt", "surface", "surface-dim", "container", "fg-dim", "outline", "outline-strong", "selection", "primary", "success", "warning", "caution", "danger", "osd"]
+const groups = {
+	"theme": ["name", "description", "author", "license", "version", "url"],
+	"appearance": ["accent", "dark", "font", "monospace-font", "icon-theme", "ui-icon-theme"],
+	"wallpaper": ["image", "color", "fit", "slideshow-dir", "slideshow-minutes"],
+	"greeter": ["background", "logo"],
+	"greeter-colors": ["background", "panel", "panel-text", "card", "card-border", "text", "accent", "input"],
+	"terminal": ["color-scheme", "color-background", "color-foreground", "color-0", "color-1", "color-2", "color-3", "color-4", "color-5", "color-6", "color-7", "color-8", "color-9", "color-10", "color-11", "color-12", "color-13", "color-14", "color-15"],
+	"colors": colorKeys,
+	"colors-light": colorKeys,
+	"colors-dark": colorKeys
+}
+const pathKeys = ["image", "slideshow-dir", "background", "logo"]
+const colourGroups = ["colors", "colors-light", "colors-dark", "greeter-colors"]
+
+fn usageError(message) {
+	printErr("dkde-theme: ${message}\n")
+	printErr("Try 'dkde-theme --help'.\n")
+	exit(2)
+}
+
+fn validId(id) {
+	if (id == "" || text.startsWith(id, ".")) { return false }
+	if (text.width(id) > 64) { return false }
+	for (c in text.chars(id)) {
+		var o = text.ord(c)
+		var ok = (o >= 48 && o <= 57) || (o >= 65 && o <= 90) || (o >= 97 && o <= 122) || c == "." || c == "-" || c == "_"
+		if (!ok) { return false }
+	}
+	return true
+}
+
+# True when `value` is a colour that is safe to put into a stylesheet: only colour
+# characters and balanced brackets. Whether GTK can read it is GTK's to say.
+fn safeColor(value) {
+	if (value == "" || text.width(value) > 120) { return false }
+	var depth = 0
+	for (c in text.chars(value)) {
+		var o = text.ord(c)
+		if (c == "(") {
+			depth = depth + 1
+		} else if (c == ")") {
+			depth = depth - 1
+			if (depth < 0) { return false }
+		} else {
+			var ok = (o >= 48 && o <= 57) || (o >= 65 && o <= 90) || (o >= 97 && o <= 122) || c == "#" || c == "," || c == "." || c == "%" || c == " " || c == "-" || c == "+"
+			if (!ok) { return false }
+		}
+	}
+	return depth == 0
+}
+
+# The value of `key = "value"` / `key = true` / `key = 5` as text, and whether it was quoted.
+fn parseValue(raw) {
+	var rest = text.trim(raw)
+	if (text.startsWith(rest, "\"")) {
+		var body = text.slice(rest, 1)
+		var out = ""
+		for (c in text.chars(body)) {
+			if (c == "\"") { return {value: out, quoted: true, ok: true} }
+			out = out + c
+		}
+		return {value: out, quoted: true, ok: false}
+	}
+	var out = ""
+	for (c in text.chars(rest)) {
+		if (c == "#" || c == " " || c == "\t") { break }
+		out = out + c
+	}
+	return {value: out, quoted: false, ok: true}
+}
+
+fn check(dir) {
+	var tomlPath = path.join(dir, "theme.toml")
+	if (path.type(tomlPath) != "file") {
+		printErr("dkde-theme: ${tomlPath}: no theme.toml\n")
+		return 1
+	}
+	var problems = 0
+	var group = ""
+	var number = 0
+	var sawName = false
+	for (line in file.lines(tomlPath)) {
+		number = number + 1
+		var t = text.trim(line)
+		if (t == "" || text.startsWith(t, "#")) { continue }
+		if (text.startsWith(t, "[")) {
+			group = text.trim(text.slice(t, 1, text.width(t) - 2))
+			if (!text.endsWith(t, "]") || !(group in groups)) {
+				printErr("${tomlPath}:${number}: unknown group ${t}\n")
+				problems = problems + 1
+				group = ""
+			}
+			continue
+		}
+		var eq = text.split(t, "=")
+		if (len(eq) < 2) {
+			printErr("${tomlPath}:${number}: expected key = value\n")
+			problems = problems + 1
+			continue
+		}
+		var key = text.trim(eq[0])
+		var parsed = parseValue(text.join(text.slice(eq, 1), "="))
+		if (group == "") {
+			printErr("${tomlPath}:${number}: ${key} is outside a known group\n")
+			problems = problems + 1
+			continue
+		}
+		if (!(key in groups[group])) {
+			printErr("${tomlPath}:${number}: [${group}] has no key ${key}\n")
+			problems = problems + 1
+			continue
+		}
+		if (!parsed.ok) {
+			printErr("${tomlPath}:${number}: the text is not closed with a quote\n")
+			problems = problems + 1
+			continue
+		}
+		var value = parsed.value
+		if (group == "theme" && key == "name" && value != "") { sawName = true }
+		if ((group in colourGroups) && value != "" && !safeColor(value)) {
+			printErr("${tomlPath}:${number}: [${group}] ${key}: '${value}' is not a colour\n")
+			problems = problems + 1
+		}
+		if ((key in pathKeys) && group != "colors" && value != "") {
+			var full = value
+			if (!text.startsWith(value, "/") && !text.startsWith(value, "~/")) { full = path.join(dir, value) }
+			if (!text.startsWith(value, "~/") && path.type(full) == null) {
+				printErr("${tomlPath}:${number}: [${group}] ${key}: ${value} does not exist (looked in ${full})\n")
+				problems = problems + 1
+			}
+		}
+		if (group == "appearance" && key == "dark" && value != "true" && value != "false") {
+			printErr("${tomlPath}:${number}: [appearance] dark is true or false\n")
+			problems = problems + 1
+		}
+	}
+	if (!sawName) {
+		printErr("${tomlPath}: [theme] name is empty; the Settings list shows the folder name instead\n")
+	}
+	var id = path.base(path.abs(dir))
+	if (!validId(id)) {
+		printErr("dkde-theme: the folder name '${id}' is not a theme name (letters, digits, dot, dash, underscore)\n")
+		problems = problems + 1
+	}
+	if (path.type(path.join(dir, "style.css")) == "file") {
+		var css = file.read(path.join(dir, "style.css"))
+		if (text.startsWith(text.trim(css), "@import")) {
+			printErr("${dir}/style.css: GTK style sheets cannot @import other files here; put the rules in the file\n")
+			problems = problems + 1
+		}
+	}
+	if (problems == 0) {
+		print("${dir}: ok\n")
+		return 0
+	}
+	printErr("dkde-theme: ${problems} problem(s) in ${dir}\n")
+	return 1
+}
+
+# Where installed themes are: the folders `dkde-theme list` and the programs look in.
+fn searchDirs() {
+	var found = []
+	if (env.DKDE_THEME_PATH != null) {
+		for (d in text.split(env.DKDE_THEME_PATH, ":")) {
+			if (d != "") { list.push(found, d) }
+		}
+	}
+	var dataHome = env.XDG_DATA_HOME
+	if (dataHome == null || dataHome == "") { dataHome = path.join(sys.user().home, ".local/share") }
+	list.push(found, path.join(dataHome, "dkde/themes"))
+	if (env.DKDE_DATA_DIR != null && env.DKDE_DATA_DIR != "") { list.push(found, path.join(env.DKDE_DATA_DIR, "themes")) }
+	list.push(found, path.join(path.dir(sys.scriptDir()), "share/dkde/themes"))
+	var dirs = env.XDG_DATA_DIRS
+	if (dirs == null || dirs == "") { dirs = "/usr/local/share:/usr/share" }
+	for (d in text.split(dirs, ":")) {
+		if (d != "") { list.push(found, path.join(d, "dkde/themes")) }
+	}
+	return found
+}
+
+# One value of theme.toml's [theme] group, or "".
+fn themeField(dir, wanted) {
+	var group = ""
+	for (line in file.lines(path.join(dir, "theme.toml"))) {
+		var t = text.trim(line)
+		if (text.startsWith(t, "[")) {
+			group = t
+			continue
+		}
+		if (group != "[theme]" || !text.startsWith(t, wanted)) { continue }
+		var eq = text.split(t, "=")
+		if (len(eq) < 2 || text.trim(eq[0]) != wanted) { continue }
+		return parseValue(text.join(text.slice(eq, 1), "=")).value
+	}
+	return ""
+}
+
+fn listThemes() {
+	var seen = []
+	var any = false
+	for (parent in searchDirs()) {
+		if (path.type(parent) != "dir") { continue }
+		var names = capture(ls -1 $parent)
+		if (names.status != 0) { continue }
+		for (id in text.split(text.trim(names.out), "\n")) {
+			var dir = path.join(parent, id)
+			if (id == "" || (id in seen) || path.type(path.join(dir, "theme.toml")) != "file") { continue }
+			list.push(seen, id)
+			var name = themeField(dir, "name")
+			if (name == "") { name = id }
+			print("${id}\t${name}\t${dir}\t${themeField(dir, "description")}\n")
+			any = true
+		}
+	}
+	if (!any) { printErr("dkde-theme: no themes are installed\n") }
+	return 0
+}
+
+const tomlTemplate = '# @NAME@: a DKDE theme.
+#
+# Everything is optional: leave out a key (or a whole group) and the built-in look stays for
+# it. A value the user has set in their own settings still wins over the theme, except that
+# choosing the theme in Settings clears the values the user set for the keys it sets.
+# Paths are taken from this folder; "wallpapers/sunrise.png" is this folder wallpapers
+# folder. Absolute paths and ~/ paths work too, but a shipped theme should keep its pictures
+# inside its folder. Check your work with: dkde-theme check .   Try it with: dkde-theme try .
+
+[theme]
+name = "@NAME@"
+description = ""
+author = ""
+license = ""
+version = "1.0"
+url = ""
+
+# The look of every dkde program. Same keys as [appearance] in dkde.toml.
+[appearance]
+# The accent colour: Start button, selections, highlights.
+# accent = "#3584e4"
+# true for the dark colour scheme, false for the light one.
+# dark = false
+# The interface font and the fixed-width font, like "Sans 11". Install the font files in
+# <prefix>/share/fonts/@NAME@ (see fonts/ here) and name the family.
+# font = ""
+# monospace-font = ""
+# Names of installed icon themes: for apps, folders and file types, and for the small
+# interface glyphs. Ship your own under <prefix>/share/icons/<name> (see icons/ here).
+# icon-theme = ""
+# ui-icon-theme = ""
+
+# The colours of the interface, over what light or dark gives. Any colour GTK reads:
+# "#1e1e2e", "rgb(30, 30, 46)", "rgba(30, 30, 46, 0.9)". [colors] holds the ones that suit
+# light and dark alike; [colors-light] and [colors-dark] are used only for that scheme and
+# win over [colors]. The name after dkde_ in style.css: fg-dim is @dkde_fg_dim.
+[colors]
+# bg = ""             # window background
+# fg = ""             # text
+# chrome-alt = ""     # panel, title bars, toolbars
+# surface = ""        # cards, lists, text fields
+# surface-dim = ""    # sunken areas
+# container = ""      # raised areas
+# fg-dim = ""         # secondary text
+# outline = ""        # borders
+# outline-strong = "" # borders that must be seen
+# selection = ""      # selected rows
+# primary = ""        # the main button colour (default: the accent, darker)
+# success = ""
+# warning = ""
+# caution = ""
+# danger = ""
+# osd = ""            # on-screen messages (volume, brightness)
+
+# [colors-light]
+# bg = ""
+
+# [colors-dark]
+# bg = ""
+
+# The desktop background. Same keys as [wallpaper] in panel.toml.
+[wallpaper]
+# image = "wallpapers/wallpaper.png"
+# color = "#3a6ea5"
+# cover, contain, fill or center
+# fit = "cover"
+# slideshow-dir = "wallpapers"
+# slideshow-minutes = 10
+
+# The terminal: what every profile that does not set it itself uses. A named scheme (linux,
+# and the others in term.toml(5)) and/or single colours.
+[terminal]
+# color-scheme = "linux"
+# color-background = "#1e1e2e"
+# color-foreground = "#cdd6f4"
+# color-0 = ""    # black ... color-7 white, color-8 to color-15 the bright ones
+
+# The login screen (greeter.toml(5)): pictures, then its colours.
+[greeter]
+# background = "wallpapers/login.png"
+# logo = "logo.png"
+
+[greeter-colors]
+# background = "#1d2638"
+# panel = "rgba(20, 20, 22, 0.72)"
+# panel-text = "#f3f3f5"
+# card = "rgba(24, 24, 28, 0.78)"
+# card-border = "rgba(255, 255, 255, 0.16)"
+# text = "#f3f3f5"
+# accent = "#3584e4"
+# input = "rgba(255, 255, 255, 0.12)"
+'
+
+const cssTemplate = '/* @NAME@: extra rules for every dkde program, loaded after the built-in style and the colours
+   of theme.toml, before the style.css the user wrote. Most themes need no rules, only theme.toml.
+
+   The colours are variables, so rules follow light and dark and the user accent:
+     @dkde_accent  @dkde_bg  @dkde_fg  @dkde_chrome_alt  @dkde_surface  @dkde_surface_dim
+     @dkde_container  @dkde_fg_dim  @dkde_outline  @dkde_outline_strong  @dkde_selection
+     @dkde_primary  @dkde_success  @dkde_warning  @dkde_caution  @dkde_danger  @dkde_osd
+   Find the names of widgets with the GTK inspector (Ctrl+Shift+I, or GTK_DEBUG=interactive).
+   Pictures, fonts and @import cannot be loaded from here; use theme.toml. */
+
+/* Example: rounder buttons.
+button { border-radius: 8px; }
+*/
+'
+
+const makeTemplate = '# Installs the theme @NAME@. DESTDIR is for packagers: make DESTDIR=pkg PREFIX=/usr install
+PREFIX ?= /usr
+DESTDIR ?=
+THEMES = $(DESTDIR)$(PREFIX)/share/dkde/themes/@NAME@
+
+install:
+	install -d $(THEMES)
+	install -m 644 theme.toml $(THEMES)/
+	if [ -f style.css ]; then install -m 644 style.css $(THEMES)/; fi
+	if [ -d wallpapers ]; then cp -r wallpapers $(THEMES)/; fi
+	for f in *.png *.svg *.jpg; do [ -f "$$f" ] && install -m 644 "$$f" $(THEMES)/; done; true
+	if [ -d icons ]; then for d in icons/*/; do [ -d "$$d" ] && install -d $(DESTDIR)$(PREFIX)/share/icons && cp -r "$$d" $(DESTDIR)$(PREFIX)/share/icons/; done; fi; true
+	if [ -d fonts ]; then for f in fonts/*.ttf fonts/*.otf; do [ -f "$$f" ] && install -D -m 644 "$$f" $(DESTDIR)$(PREFIX)/share/fonts/@NAME@/$$(basename "$$f"); done; fi; true
+
+check:
+	dkde-theme check .
+
+try:
+	dkde-theme try .
+
+.PHONY: install check try
+'
+
+const readmeTemplate = '# @NAME@
+
+A DKDE theme. Edit theme.toml; every key is commented out until you set it.
+
+    dkde-theme check .       look for mistakes
+    dkde-theme try .         open Settings with the theme chosen, nothing installed
+    make install             install into /usr (or PREFIX=~/.local, DESTDIR=pkg)
+
+## What goes where
+
+| File or folder  | Installed as                              | What                                   |
+|-----------------|-------------------------------------------|----------------------------------------|
+| theme.toml      | share/dkde/themes/@NAME@/theme.toml        | colours, fonts, icon theme, wallpaper, terminal, login screen |
+| style.css       | share/dkde/themes/@NAME@/style.css         | extra GTK rules (optional)              |
+| wallpapers/     | share/dkde/themes/@NAME@/wallpapers/      | pictures that theme.toml names          |
+| icons/NAME/     | share/icons/NAME/                         | an icon theme (index.theme + icons); name it in theme.toml |
+| fonts/          | share/fonts/@NAME@/                        | font files; name the family in theme.toml |
+
+To make it the default of a distribution, set `theme = "@NAME@"` under `[appearance]` in
+the shipped dkde.toml (share/dkde/dkde.toml). A user can still pick another in Settings >
+Appearance, or set their own values, which win over the theme.
+
+Manual: man theme.toml, man dkde-theme, and docs/theming.md in the dkde sources.
+'
+
+const wallpapersReadme = 'Put the wallpapers of the theme here, then name them in theme.toml:
+
+    [wallpaper]
+    image = "wallpapers/sunrise.png"
+
+A folder of pictures can be a slideshow: slideshow-dir = "wallpapers".
+For the login screen: [greeter] background = "wallpapers/login.png".
+'
+
+const iconsReadme = 'An icon theme for this theme goes in a folder here named like the theme you want
+to ship, with an index.theme and the usual size folders (see the freedesktop Icon Theme
+Specification), for example icons/@NAME@-icons/index.theme. make install copies it to
+share/icons. Then name it in theme.toml:
+
+    [appearance]
+    icon-theme = "@NAME@-icons"
+
+Icons a theme lacks come from the themes it Inherits in index.theme (hicolor at last).
+dkde ships Fluent (apps, folders) and dkde-ui (small interface glyphs).
+'
+
+const fontsReadme = 'Put font files (.ttf, .otf) here; make install copies them to share/fonts/@NAME@.
+Check the licence allows shipping them and keep it with the files. Then name the family
+in theme.toml:
+
+    [appearance]
+    font = "My Font 11"
+    monospace-font = "My Mono 11"
+'
+
+fn fill(template, name) {
+	return text.replace(template, "@NAME@", name)
+}
+
+fn newTheme(name, parent) {
+	if (!validId(name)) {
+		printErr("dkde-theme: '${name}' is not a theme name (letters, digits, dot, dash, underscore; not starting with a dot)\n")
+		return 2
+	}
+	var dir = path.join(parent, name)
+	if (path.type(dir) != null) {
+		printErr("dkde-theme: ${dir} already exists; nothing was written\n")
+		return 1
+	}
+	mkdir -p ${path.join(dir, "wallpapers")} ${path.join(dir, "icons")} ${path.join(dir, "fonts")}
+	file.write(path.join(dir, "theme.toml"), fill(tomlTemplate, name))
+	file.write(path.join(dir, "style.css"), fill(cssTemplate, name))
+	file.write(path.join(dir, "Makefile"), fill(makeTemplate, name))
+	file.write(path.join(dir, "README.md"), fill(readmeTemplate, name))
+	file.write(path.join(dir, "wallpapers/README"), fill(wallpapersReadme, name))
+	file.write(path.join(dir, "icons/README"), fill(iconsReadme, name))
+	file.write(path.join(dir, "fonts/README"), fill(fontsReadme, name))
+	print("Made ${dir}\n")
+	print("Edit ${path.join(dir, "theme.toml")}, then: dkde-theme check ${dir}  and  dkde-theme try ${dir}\n")
+	return 0
+}
+
+fn tryTheme(dir, command) {
+	if (path.type(path.join(dir, "theme.toml")) != "file") {
+		printErr("dkde-theme: ${dir}: no theme.toml\n")
+		return 1
+	}
+	var full = path.abs(dir)
+	env.DKDE_THEME_PATH = path.dir(full)
+	env.DKDE_THEME = path.base(full)
+	if (len(command) == 0) { command = ["dkde-settings"] }
+	exec @command
+}
+
+var rest = []
+var command = ""
+var index = 0
+for (arg in args) {
+	if (command == "") {
+		if (arg == "-h" || arg == "--help") {
+			print("${helpText}\n")
+			exit(0)
+		}
+		if (arg == "-V" || arg == "--version") {
+			print("dkde-theme @VERSION@\n")
+			exit(0)
+		}
+		if (text.startsWith(arg, "-")) { usageError("unknown option '${arg}'") }
+		if (!(arg in ["new", "check", "list", "try"])) { usageError("unknown command '${arg}' (new, check, list or try)") }
+		command = arg
+	} else {
+		list.push(rest, arg)
+	}
+}
+
+if (command == "") { usageError("a command is needed (new, check, list or try)") }
+if (command == "list") {
+	if (len(rest) > 0) { usageError("list takes no arguments") }
+	exit(listThemes())
+}
+if (command == "new") {
+	if (len(rest) < 1 || len(rest) > 2) { usageError("usage: dkde-theme new NAME [DIR]") }
+	var parent = "."
+	if (len(rest) == 2) { parent = rest[1] }
+	exit(newTheme(rest[0], parent))
+}
+if (command == "check") {
+	if (len(rest) != 1) { usageError("usage: dkde-theme check THEME-DIR") }
+	exit(check(rest[0]))
+}
+if (len(rest) < 1) { usageError("usage: dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]") }
+exit(tryTheme(rest[0], text.slice(rest, 1)))

@@ -86,6 +86,7 @@ monospace-font	string	""	Fixed-width font as a Pango description, for example "F
 icon-theme	string	""	Theme for apps, folders and file types: the name of an installed theme (a folder in */usr/share/icons*, *~/.local/share/icons*, or one DKDE ships such as **Fluent** or **Papirus**). Empty or not installed: **Fluent**, else **Papirus**, else the system's theme.
 ui-icon-theme	string	""	Theme for small interface glyphs (window buttons, arrows, toolbar and menu actions), looked up first, then **icon-theme**. Empty uses **dkde-ui** (Microsoft's Fluent UI System Icons); **same** uses only **icon-theme**; or any installed theme name.
 export-toolkits	boolean	true	Also write this look (dark mode, accent, font, icons) into the GTK 3, GTK 4 and Qt (qt5ct, qt6ct, Kvantum) settings files in *~/.config*, so programs of those toolkits match. Only DKDE's own keys are written in settings files, and *gtk.css* only imports *dkde.css*. A file you had is first copied to *FILE.dkde-orig*; a symbolic link is left alone. **false** to manage those files yourself.
+theme	string	""	The name of an installed theme (a folder under *share/dkde/themes* or *~/.local/share/dkde/themes*, see **theme.toml**(5) and **dkde-theme**(1)). The theme sets the keys above, the wallpaper, the terminal colours and the login screen for whatever you have not set in your own file. Empty is the built-in look; a theme that is not installed is ignored with a warning. **DKDE_THEME** in the environment overrides it.
 
 ### [default-apps]
 Key	Type	Default	Meaning

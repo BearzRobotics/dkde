@@ -1,0 +1,74 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Starts a compositor nested in a window of your current Wayland session,
+# running dkde-panel, so the shell can be tried without logging out (SPEC.md 8).
+# It runs dkde-compositor when that is built or installed,
+# and otherwise the backup, labwc. DKDE_DEV_LABWC=1 chooses labwc.
+# The same as dev-session.sh, written in dksh; both stay for now.
+# Usage: scripts/dev-session.dksh   (after `zig build`)
+
+const root = path.abs("${sys.scriptDir()}/..")
+const work = $(mktemp -d)
+trap("EXIT", fn(sig) { rm -rf $work })
+
+# Desktop entries so the pinned apps resolve without installing.
+mkdir -p ${work}/data/applications
+cp ${root}/data/*.desktop ${work}/data/applications/
+
+# DKDE_BIN_DIR tries another build (a release one, say) in the nested session.
+const binDir = (env.DKDE_BIN_DIR == null || env.DKDE_BIN_DIR == "") ? "${root}/zig-out/bin" : env.DKDE_BIN_DIR
+env.PATH = "${binDir}:${env.PATH}"
+env.XDG_DATA_HOME = "${work}/data"
+env.XDG_STATE_HOME = "${work}/state"
+env.DKDE_DATA_DIR = "${root}/data"
+env.GDK_BACKEND = "wayland"
+env.NO_AT_BRIDGE = "1"
+env.WLR_BACKENDS = "wayland"
+
+var compositor = "${root}/zig-out/bin/dkde-compositor"
+if (status(test -x $compositor) != 0) { compositor = sys.which("dkde-compositor") orelse "" }
+if (compositor != "" && env.DKDE_DEV_LABWC != "1") {
+	# Only the panel: the usual session programs include the idle watcher, which would lock.
+	# Its settings are a throwaway copy of nothing, so yours are not touched.
+	mkdir -p ${work}/config/dkde
+	file.write("${work}/config/dkde/autostart", "dkde-panel\n")
+	env.XDG_CONFIG_HOME = "${work}/config"
+	exit(status($compositor))
+}
+
+# WSLg's /tmp/.X11-unix has no sticky bit, which makes labwc's Xwayland setup
+# fatal. A private mount namespace gives labwc its own directory there.
+const inNamespace = env.DKDE_IN_NS != null && env.DKDE_IN_NS != ""
+if (!inNamespace && isDir("/tmp/.X11-unix") && status(test -k /tmp/.X11-unix) != 0) {
+	printErr("""
+	note: /tmp/.X11-unix has no sticky bit, which makes labwc exit (it prepares for
+	Xwayland, which dkde does not use). Using a private mount namespace instead.
+	sudo will NOT work inside this session. To avoid that, run once in a normal
+	terminal (not in this session):  sudo chmod +t /tmp/.X11-unix
+
+	""")
+	exec env DKDE_IN_NS=1 unshare -Urm ${sys.scriptDir()}/dev-session.dksh @args
+}
+if (inNamespace) {
+	mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix
+}
+
+# A throwaway labwc config: default bindings plus the Super key for the menu.
+mkdir -p ${work}/labwc
+file.write("${work}/labwc/rc.xml", """
+<?xml version="1.0"?>
+<labwc_config>
+  <keyboard>
+    <default />
+    <keybind key="Super_L" onRelease="yes">
+      <action name="Execute" command="dkde-panel msg toggle-menu"/>
+    </keybind>
+  </keyboard>
+</labwc_config>
+
+""")
+file.write("${work}/labwc/autostart", "dkde-panel\n")
+
+env.WLR_RENDERER = "pixman"
+
+exit(status(labwc -C ${work}/labwc))

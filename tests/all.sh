@@ -37,6 +37,8 @@ check "every test file is run" python3 -I tests/test-reach.py
 check "windows calendar (cross-compiled)" zig build wincal
 check "session scripts" sh tests/session-scripts.sh
 check "dkde-run profiles" sh tests/dkde-run-profiles.sh
+check "dkde-theme" sh tests/dkde-theme.sh
+check "build.dksh" sh tests/build-dksh.sh
 check "config defaults" python3 -I scripts/check-config-defaults.py
 check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 

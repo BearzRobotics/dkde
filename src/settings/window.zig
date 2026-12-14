@@ -152,6 +152,8 @@ pub const SettingsWindow = struct {
     /// Names of the icon themes in the Appearance drop-down, in order.
     icon_themes: std.ArrayList([:0]u8) = .empty,
     ui_icon_themes: std.ArrayList([:0]u8) = .empty,
+    /// Ids of the installed dkde themes, in the order the picker lists them after "Default".
+    themes: std.ArrayList([:0]u8) = .empty,
     pinned_box: ?*gtk.Box = null,
     profile_box: ?*gtk.Box = null,
     /// The previews in the profile cards; they follow the staged values.
@@ -496,6 +498,8 @@ pub const SettingsWindow = struct {
         self.term_previews.deinit(self.allocator);
         for (self.account_names.items) |n| self.allocator.free(n);
         self.account_names.deinit(self.allocator);
+        for (self.themes.items) |t| self.allocator.free(t);
+        self.themes.deinit(self.allocator);
         for (self.icon_themes.items) |t| self.allocator.free(t);
         self.icon_themes.deinit(self.allocator);
         for (self.ui_icon_themes.items) |t| self.allocator.free(t);
@@ -838,6 +842,7 @@ pub const SettingsWindow = struct {
     fn appearancePage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Appearance"));
 
+        addRowDesc(page, common.tr("Theme"), common.tr("A complete look: colours, icons, fonts and wallpaper. Choosing one replaces your own choices for the things it sets"), self.themePicker().as(gtk.Widget));
         addRowDesc(page, common.tr("Dark mode"), common.tr("Use a dark colour scheme for dkde apps"), self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
 
         const accent = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
@@ -881,6 +886,61 @@ pub const SettingsWindow = struct {
         hint.as(gtk.Widget).addCssClass("dim-label");
         page.append(hint.as(gtk.Widget));
         return page;
+    }
+
+    /// A drop-down of the installed dkde themes; the first entry is no theme (the built-in look).
+    fn themePicker(self: *SettingsWindow) *gtk.DropDown {
+        const infos = common.theme.list(self.allocator) catch &.{};
+        defer common.theme.freeList(self.allocator, @constCast(infos));
+        const model = gtk.StringList.new(null);
+        model.append(common.tr("Default"));
+        for (self.themes.items) |t| self.allocator.free(t);
+        self.themes.clearRetainingCapacity();
+        const current = self.shared.getString(self.allocator, "appearance", "theme", "") catch null;
+        defer if (current) |c| self.allocator.free(c);
+        var selected: c_uint = 0;
+        for (infos) |info| {
+            const id = self.allocator.dupeSentinel(u8, info.id, 0) catch continue;
+            self.themes.append(self.allocator, id) catch {
+                self.allocator.free(id);
+                continue;
+            };
+            const label = self.allocator.dupeSentinel(u8, info.name, 0) catch continue;
+            defer self.allocator.free(label);
+            model.append(label.ptr);
+            if (current != null and std.mem.eql(u8, current.?, info.id)) selected = @intCast(self.themes.items.len);
+        }
+        const dd = gtk.DropDown.new(model.as(gio.ListModel), null);
+        dd.setSelected(selected);
+        _ = gobject.Object.signals.notify.connect(dd, *Binding, &onTheme, self.bind(&self.shared, "appearance", "theme"), .{ .detail = "selected" });
+        return dd;
+    }
+
+    /// Picking a theme sets `theme` and drops the user's own values for what the theme sets,
+    /// so it shows; picking "Default" drops `theme` only.
+    fn onTheme(dd: *gtk.DropDown, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
+        const self = b.window;
+        const index = dd.getSelected();
+        if (index == 0 or index - 1 >= self.themes.items.len) {
+            self.shared.removeKey("appearance", "theme") catch {};
+            return;
+        }
+        const id = self.themes.items[index - 1];
+        self.shared.setString("appearance", "theme", id) catch {};
+        var theme = common.theme.load(self.allocator, id) orelse return;
+        defer theme.deinit();
+        for (common.theme.appearance_keys) |key| {
+            if (theme.string("appearance", key) == null and theme.boolean("appearance", key) == null) continue;
+            const z = self.allocator.dupeSentinel(u8, key, 0) catch continue;
+            defer self.allocator.free(z);
+            self.shared.removeKey("appearance", z) catch {};
+        }
+        for (common.theme.wallpaper_keys) |key| {
+            if (theme.string("wallpaper", key) == null) continue;
+            const z = self.allocator.dupeSentinel(u8, key, 0) catch continue;
+            defer self.allocator.free(z);
+            self.panel.removeKey("wallpaper", z) catch {};
+        }
     }
 
     /// A drop-down of the installed icon themes. The first entries are not themes:

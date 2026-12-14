@@ -32,6 +32,7 @@ pub const log = core.log;
 pub const migrate = core.migrate;
 pub const notify = core.notify;
 pub const paths = core.paths;
+pub const theme = core.theme;
 pub const perf = core.perf;
 pub const pixels = core.pixels;
 pub const power = core.power;

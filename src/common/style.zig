@@ -11,6 +11,7 @@ const config_mod = @import("core").config;
 
 const paths = @import("core").paths;
 const icons = @import("core").icons;
+const theme_mod = @import("core").theme;
 const toolkits = @import("core").toolkits;
 
 const log = std.log.scoped(.style);
@@ -18,6 +19,8 @@ const log = std.log.scoped(.style);
 /// Appearance sits above the system stylesheet and below the user's own.
 const appearance_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 const user_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 10;
+/// A theme's own style.css: above the generated colours, below the user's.
+const theme_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5;
 
 pub const default_accent = "#3584e4";
 
@@ -82,6 +85,8 @@ pub const Appearance = struct {
     allocator: std.mem.Allocator,
     config: config_mod.Config,
     provider: *gtk.CssProvider,
+    /// The chosen theme's style.css (empty when there is none).
+    theme_provider: *gtk.CssProvider,
     /// The icon theme before dkde chose one, to go back to when the choice is cleared.
     system_icon_theme: ?[:0]u8 = null,
     icon_paths_added: bool = false,
@@ -94,6 +99,7 @@ pub const Appearance = struct {
             .allocator = allocator,
             .config = try config_mod.Config.load(allocator, "dkde.toml"),
             .provider = gtk.CssProvider.new(),
+            .theme_provider = gtk.CssProvider.new(),
         };
         errdefer self.config.deinit();
         if (gtk.Settings.getDefault()) |settings| {
@@ -107,6 +113,7 @@ pub const Appearance = struct {
 
         const display = gdk.Display.getDefault() orelse return error.NoDisplay;
         gtk.StyleContext.addProviderForDisplay(display, self.provider.as(gtk.StyleProvider), appearance_priority);
+        gtk.StyleContext.addProviderForDisplay(display, self.theme_provider.as(gtk.StyleProvider), theme_priority);
         self.apply();
         self.config.watch(Appearance, onChanged, self) catch |err|
             log.warn("dkde.toml not watched: {s}", .{@errorName(err)});
@@ -117,6 +124,7 @@ pub const Appearance = struct {
         if (self.system_icon_theme) |t| self.allocator.free(t);
         if (self.applied_icons) |t| self.allocator.free(t);
         self.provider.as(gobject.Object).unref();
+        self.theme_provider.as(gobject.Object).unref();
         self.config.deinit();
         self.allocator.destroy(self);
     }
@@ -159,7 +167,7 @@ pub const Appearance = struct {
             .surfaces = if (dark) dark_surfaces else light_surfaces,
         }, 0) catch return;
         defer self.allocator.free(css);
-        self.provider.loadFromString(css);
+        self.applyTheme(css, dark);
 
         // Built-in widgets follow GTK's own dark preference and font.
         const settings = gtk.Settings.getDefault() orelse return;
@@ -177,6 +185,37 @@ pub const Appearance = struct {
         const mono = self.config.getString(self.allocator, "appearance", "monospace-font", "") catch return;
         defer self.allocator.free(mono);
         if (export_toolkits and self.config.getBool("appearance", "export-toolkits", true)) self.exportToolkits(accent_z, dark, effective_icons, font, mono);
+    }
+
+    /// Loads the generated colours with the chosen theme's `[colors]` after them (a later
+    /// definition wins), and the theme's own style.css.
+    fn applyTheme(self: *Appearance, generated: [:0]const u8, dark: bool) void {
+        const a = self.allocator;
+        var extra: std.ArrayList(u8) = .empty;
+        defer extra.deinit(a);
+        extra.appendSlice(a, generated) catch return;
+        var sheet: ?[:0]u8 = null;
+        defer if (sheet) |s| a.free(s);
+        if (config_mod.chosenTheme(a)) |id| {
+            defer a.free(id);
+            if (theme_mod.load(a, id)) |loaded| {
+                var theme = loaded;
+                defer theme.deinit();
+                var name_buf: [40]u8 = undefined;
+                for (theme_mod.color_keys) |key| {
+                    const value = theme.color(key, dark) orelse continue;
+                    const variable = theme_mod.variableName(&name_buf, key) orelse continue;
+                    const line = std.fmt.allocPrint(a, "\n@define-color {s} {s};", .{ variable, value }) catch continue;
+                    defer a.free(line);
+                    extra.appendSlice(a, line) catch {};
+                }
+                sheet = theme.stylesheet(a) catch null;
+            }
+        }
+        const css_z = a.dupeSentinel(u8, extra.items, 0) catch return;
+        defer a.free(css_z);
+        self.provider.loadFromString(css_z);
+        if (sheet) |path| self.theme_provider.loadFromPath(path) else self.theme_provider.loadFromString("");
     }
 
     /// Sets GTK's icon theme from the two icon settings and returns the name
