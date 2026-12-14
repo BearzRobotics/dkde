@@ -1,9 +1,7 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-case "${1:-}" in
-    -h|--help)
-        cat <<'HELP'
+const helpText = """
 dkde-greeter-session - run the login screen for greetd
 
 Usage: dkde-greeter-session
@@ -26,92 +24,143 @@ Files:
 Exit status: that of the compositor; 1 when no private runtime folder or no
 labwc configuration can be had; 2 for an unknown option.
 Manual: man dkde-greeter-session
-HELP
-        exit 0 ;;
-    -V|--version) echo "dkde-greeter-session @VERSION@"; exit 0 ;;
-    -*) echo "dkde-greeter-session: unknown option '$1'" >&2; echo "Try 'dkde-greeter-session --help'." >&2; exit 2 ;;
-esac
+"""
+
+if (len(args) > 0) {
+	const first = args[0]
+	if (first == "-h" || first == "--help") {
+		print("${helpText}\n")
+		exit(0)
+	}
+	if (first == "-V" || first == "--version") {
+		print("dkde-greeter-session @VERSION@\n")
+		exit(0)
+	}
+	if (text.startsWith(first, "-")) {
+		printErr("dkde-greeter-session: unknown option '${first}'\n")
+		printErr("Try 'dkde-greeter-session --help'.\n")
+		exit(2)
+	}
+}
+
 # What greetd runs for the login screen: a compositor that shows only
 # dkde-greeter and exits with it. That is dkde-compositor in its kiosk mode (no
 # shortcuts); labwc is the backup, used when dkde-compositor is not installed or
 # fails as it starts. DKDE_GREETER_COMPOSITOR=labwc chooses it.
-export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=dkde-greeter
+env.XDG_SESSION_TYPE = "wayland"
+env.XDG_CURRENT_DESKTOP = "dkde-greeter"
+
+const uid = sys.uid()
+const userName = $(id -un)
+
+# A name is written to only when it is free or is this user's own plain file.
+fn logIsOurs(name) {
+	if (status(test -L $name) == 0) { return false }
+	if (!exists(name)) { return true }
+	return status(test -f $name) == 0 && status(test -O $name) == 0
+}
 
 # The login screen runs as the greetd user, which has no home to log in. Its
 # messages go to /tmp/dkde-greeter-<uid>.log, and the start before is kept as
 # dkde-greeter-<uid>.previous.log: when the compositor cannot start, the screen
 # stays black with nothing to read. (Where /tmp is emptied at boot, neither
 # outlives a restart of the computer.)
-greeter_log="/tmp/dkde-greeter-$(id -u).log"
-previous_log="/tmp/dkde-greeter-$(id -u).previous.log"
-# greetd gives its greeter a terminal and GREETD_SOCK: log then too.
-# Written only when the name is free or is this user's own plain file.
-log_is_ours() { [ ! -L "$1" ] && { [ ! -e "$1" ] || { [ -f "$1" ] && [ -O "$1" ]; }; }; }
-if { [ -n "${GREETD_SOCK:-}" ] || [ ! -t 2 ]; } && log_is_ours "$greeter_log"; then
-    # Never moved onto a name somebody else made: a link to a folder would take the file into it.
-    if [ -s "$greeter_log" ] && log_is_ours "$previous_log"; then mv -f "$greeter_log" "$previous_log" 2>/dev/null; fi
-    if { : > "$greeter_log"; } 2>/dev/null; then exec >>"$greeter_log" 2>&1; fi
-fi
-echo "dkde-greeter-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
+const greeterLog = "/tmp/dkde-greeter-${uid}.log"
+const previousLog = "/tmp/dkde-greeter-${uid}.previous.log"
+
+# Makes the log ready to be written: the one before is kept as the previous log. False
+# when the name is not ours to write.
+fn rotateLog(current, previous) {
+	if (!logIsOurs(current)) { return false }
+	# Never moved onto a name somebody else made: a link to a folder would take the file into it.
+	if (status(test -s $current) == 0 && logIsOurs(previous)) {
+		mv -f $current $previous 2>/dev/null || true
+	}
+	try { file.write(current, "") } catch (e) { return false }
+	return true
+}
+
+# greetd gives its greeter a terminal and GREETD_SOCK: log then too. This script
+# starts itself again with its output going to the log; the marker stops a loop.
+if (env.DKDE_GREETER_LOGGED == null) {
+	const toLog = (env.GREETD_SOCK != null && env.GREETD_SOCK != "") || status(test -t 2) != 0
+	if (toLog && rotateLog(greeterLog, previousLog)) {
+		env.DKDE_GREETER_LOGGED = "1"
+		exec ${sys.exe()} ${sys.scriptDir()}/dkde-greeter-session @args >>$greeterLog 2>&1
+	}
+}
+
+print("dkde-greeter-session: ${$(date)} user ${userName} (${uid}), groups: ${$(id -Gn)}\n")
+
 # Without logind or elogind the seat comes from seatd, whose socket belongs to
 # a group (video): the greetd user must be in it.
-have_seatd=no
-for candidate in /usr/sbin/seatd /usr/bin/seatd /sbin/seatd /bin/seatd /usr/local/sbin/seatd /usr/local/bin/seatd; do
-    [ -x "$candidate" ] && have_seatd=yes
-done
+var haveSeatd = false
+for (dir in ["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"]) {
+	if (status(test -x ${dir}/seatd) == 0) { haveSeatd = true }
+}
 # No seatd installed (libseat built with its own backend): nothing to wait for.
-if [ ! -d /run/systemd/seats ] && [ -z "$LIBSEAT_BACKEND" ] && { [ "$have_seatd" = yes ] || [ -S /run/seatd.sock ]; }; then
-    sock="${SEATD_SOCK:-/run/seatd.sock}"
-    waited=0
-    while [ ! -S "$sock" ] && [ "$waited" -lt 10 ]; do sleep 1; waited=$((waited + 1)); done
-    if [ ! -S "$sock" ]; then
-        echo "dkde-greeter-session: $sock does not exist: seatd is not running (greetd should depend on it)"
-    elif [ ! -r "$sock" ] || [ ! -w "$sock" ]; then
-        echo "dkde-greeter-session: $(id -un) cannot use $sock:"; ls -l "$sock"
-        echo "dkde-greeter-session: add it to the socket's group: usermod -aG video $(id -un)"
-    fi
-fi
-export NO_AT_BRIDGE=1
+const noLibseatBackend = env.LIBSEAT_BACKEND == null || env.LIBSEAT_BACKEND == ""
+if (!isDir("/run/systemd/seats") && noLibseatBackend && (haveSeatd || status(test -S /run/seatd.sock) == 0)) {
+	const sock = (env.SEATD_SOCK == null || env.SEATD_SOCK == "") ? "/run/seatd.sock" : env.SEATD_SOCK
+	var waited = 0
+	while (status(test -S $sock) != 0 && waited < 10) {
+		sleep(1)
+		waited += 1
+	}
+	if (status(test -S $sock) != 0) {
+		print("dkde-greeter-session: ${sock} does not exist: seatd is not running (greetd should depend on it)\n")
+	} else if (status(test -r $sock) != 0 || status(test -w $sock) != 0) {
+		print("dkde-greeter-session: ${userName} cannot use ${sock}:\n")
+		ls -l $sock || true
+		print("dkde-greeter-session: add it to the socket's group: usermod -aG video ${userName}\n")
+	}
+}
+env.NO_AT_BRIDGE = "1"
+
 # A runtime folder holds the display's socket, so it must be this user's alone.
 # In /tmp, someone else may have made a folder of the same name first.
-private_dir() {
-    [ -e "$1" ] || [ -L "$1" ] || mkdir -m 700 "$1" 2>/dev/null
-    [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] || return 1
-    chmod 700 "$1" 2>/dev/null || return 1
-    case $(ls -ld "$1") in drwx------*) return 0 ;; esac
-    return 1
+fn privateDir(dir) {
+	if (!exists(dir) && status(test -L $dir) != 0) { mkdir -m 700 $dir 2>/dev/null || true }
+	if (status(test -L $dir) == 0 || status(test -d $dir) != 0 || status(test -O $dir) != 0) { return false }
+	if (status(chmod 700 $dir 2>/dev/null) != 0) { return false }
+	return text.startsWith(capture(ls -ld $dir).out, "drwx------")
 }
+
 # The password is typed into a window reached through this folder.
-if [ -z "$XDG_RUNTIME_DIR" ]; then
-    XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/dkde-greeter-$(id -u)"
-    private_dir "$XDG_RUNTIME_DIR" || XDG_RUNTIME_DIR=$(mktemp -d "$XDG_RUNTIME_DIR.XXXXXX") || {
-        echo "dkde-greeter-session: cannot make a private runtime folder in ${TMPDIR:-/tmp}"
-        exit 1
-    }
-    export XDG_RUNTIME_DIR
-fi
-compositor="${DKDE_GREETER_COMPOSITOR:-dkde-compositor}"
-command -v "$compositor" >/dev/null 2>&1 || compositor=labwc
-if [ "$compositor" = dkde-compositor ]; then
-    started=$(date +%s)
-    dkde-compositor --kiosk dkde-greeter-start
-    status=$?
-    if [ "$status" -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] && command -v labwc >/dev/null 2>&1; then
-        echo "dkde-greeter-session: dkde-compositor failed with status $status as it started; using labwc"
-        compositor=labwc
-    fi
-fi
-if [ "$compositor" != dkde-compositor ]; then
-    # Only with dkde's configuration for the login screen: labwc's own defaults give
-    # anyone at the keyboard a terminal (Super+Return, and a menu on the desktop).
-    labwc_config="${0%/*}/../share/dkde/labwc-greeter"
-    if [ ! -f "$labwc_config/rc.xml" ]; then
-        echo "dkde-greeter-session: $labwc_config/rc.xml is missing; not starting labwc without it"
-        exit 1
-    fi
-    labwc -C "$labwc_config" -s dkde-greeter-start
-    status=$?
-fi
-echo "dkde-greeter-session: $compositor exited with status $status"
-exit "$status"
+if (env.XDG_RUNTIME_DIR == null || env.XDG_RUNTIME_DIR == "") {
+	const tmp = (env.TMPDIR == null || env.TMPDIR == "") ? "/tmp" : env.TMPDIR
+	var runtime = "${tmp}/dkde-greeter-${uid}"
+	if (!privateDir(runtime)) {
+		const made = capture(mktemp -d ${runtime}.XXXXXX)
+		if (made.status != 0) {
+			print("dkde-greeter-session: cannot make a private runtime folder in ${tmp}\n")
+			exit(1)
+		}
+		runtime = made.out
+	}
+	env.XDG_RUNTIME_DIR = runtime
+}
+
+var compositor = (env.DKDE_GREETER_COMPOSITOR == null || env.DKDE_GREETER_COMPOSITOR == "") ? "dkde-compositor" : env.DKDE_GREETER_COMPOSITOR
+if (sys.which(compositor) == null) { compositor = "labwc" }
+var exitStatus = 0
+if (compositor == "dkde-compositor") {
+	const started = time.now().unix
+	exitStatus = status(dkde-compositor --kiosk dkde-greeter-start)
+	if (exitStatus != 0 && time.now().unix - started < 10 && sys.which("labwc") != null) {
+		print("dkde-greeter-session: dkde-compositor failed with status ${exitStatus} as it started; using labwc\n")
+		compositor = "labwc"
+	}
+}
+if (compositor != "dkde-compositor") {
+	# Only with dkde's configuration for the login screen: labwc's own defaults give
+	# anyone at the keyboard a terminal (Super+Return, and a menu on the desktop).
+	const labwcConfig = "${sys.scriptDir()}/../share/dkde/labwc-greeter"
+	if (!isFile("${labwcConfig}/rc.xml")) {
+		print("dkde-greeter-session: ${labwcConfig}/rc.xml is missing; not starting labwc without it\n")
+		exit(1)
+	}
+	exitStatus = status(labwc -C $labwcConfig -s dkde-greeter-start)
+}
+print("dkde-greeter-session: ${compositor} exited with status ${exitStatus}\n")
+exit(exitStatus)

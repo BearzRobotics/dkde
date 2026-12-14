@@ -91,7 +91,7 @@ Not all code meets this yet: see "Fixed only in part" in the [changelog](../CHAN
 - **New features target dkde-compositor and dkde-wm.** Keep what works under labwc working.
 - **Visual effects are off by default.**
 - **Assume no particular init system, libc or distribution.** An optional tool or service that is missing hides its feature. Don't start a daemon just to ask whether it is there. (`common/goa.zig`)
-- **Shell scripts are `#!/bin/sh`:** POSIX only. Check with `dash -n` and `shellcheck -s dash`. Some existing scripts still get a few ShellCheck notes; add no new ones.
+- **Scripts that dkde installs are dksh (`#!/usr/bin/dksh`):** check with `dksh -n`, and test them with stand-in programs, as `tests/session-scripts.sh` and `tests/dkde-run-profiles.sh` do. Names in dksh 0.14 are grouped (`text.split`, `list.push`, `file.read`); `dksh -c 'help text'` lists them. Text that is handed to `sh -c` (the compositor's `--app` line, the X11 session body) stays sh. The build, test and init scripts (`packaging/build.sh`, `tests/*.sh`, `data/sysvinit/*`) stay `#!/bin/sh`: POSIX only, checked with `dash -n`.
 - **Installers never overwrite a config file that exists.**
 - **Library bugs are fixed in the library's own project**, not by editing the fetched copy here.
 - **No new calculator function without a reference calculator** to check its answers against.

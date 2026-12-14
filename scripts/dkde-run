@@ -1,10 +1,8 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # dkde-run: one graphical program on this console, full screen, without a desktop.
-set -u
 
-usage() {
-    cat <<'USAGE'
+const usageText = """
 dkde-run - run one graphical program on this console, without a desktop
 
 Usage: dkde-run [--] PROGRAM [ARGUMENT...]
@@ -38,9 +36,9 @@ Options (they must come before PROGRAM; everything after it is PROGRAM's):
 A profile is PROFILE.toml (letters, digits, dot, dash, underscore) with
 command = "obs", args = ["--minimize-to-tray"], cwd = "~/Videos",
 description = "..." and an [env] table of NAME = "value". The first match
-wins in: ~/.config/dkde/run, /etc/dkde/run, $DKDE_DATA_DIR/run,
+wins in: ~/.config/dkde/run, /etc/dkde/run, \$DKDE_DATA_DIR/run,
 /usr/local/share/dkde/run, /usr/share/dkde/run. Strings are "double quoted"
-(escapes \" and \\ only) or 'single quoted'.
+(escapes \\" and \\\\ only) or 'single quoted'.
 
 Exit status: PROGRAM's; 2 for bad usage or a bad profile; 127 when PROGRAM,
 dkde-compositor or (with --inline) dkde-stream is not found; 1 when no seat
@@ -53,7 +51,15 @@ Examples:
   dkde-run --inline dkde-calc      inside this terminal window
   dkde-run -- -odd-name            a program whose name starts with a dash
 Manual: man dkde-run
-USAGE
+"""
+
+fn fail(code, message) {
+	printErr("dkde-run: ${message}\n")
+	exit(code)
+}
+
+fn blank(name) {
+	return env[name] == null || env[name] == ""
 }
 
 # ---- launch profiles ----------------------------------------------------------------------
@@ -61,332 +67,460 @@ USAGE
 # cwd = "~/Videos", description = "...", and an [env] table of NAME = "value".
 # Strings are "double quoted" (with \" and \\) or 'single quoted' (as they are);
 # args may span lines. Folders searched, first match wins:
-profile_dirs() {
-    printf '%s\n' "${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/dkde/run" /etc/dkde/run
-    [ -n "${DKDE_DATA_DIR:-}" ] && printf '%s\n' "$DKDE_DATA_DIR/run"
-    printf '%s\n' /usr/local/share/dkde/run /usr/share/dkde/run
+fn profileDirs() {
+	const config = blank("XDG_CONFIG_HOME") ? "${blank("HOME") ? "/nonexistent" : env.HOME}/.config" : env.XDG_CONFIG_HOME
+	var dirs = ["${config}/dkde/run", "/etc/dkde/run"]
+	if (!blank("DKDE_DATA_DIR")) { list.push(dirs, "${env.DKDE_DATA_DIR}/run") }
+	list.push(dirs, "/usr/local/share/dkde/run")
+	list.push(dirs, "/usr/share/dkde/run")
+	return dirs
 }
 
-profile_find() {
-    case "$1" in
-        ''|.*|*[!A-Za-z0-9._-]*) return 1 ;;
-    esac
-    profile_dirs | while IFS= read -r dir; do
-        if [ -f "$dir/$1.toml" ]; then printf '%s\n' "$dir/$1.toml"; break; fi
-    done
+# Letters, digits, dot, dash and underscore; not empty, not starting with a dot.
+fn validName(name) {
+	return name =~ '^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
 }
 
-# Prints one record per line: S description, C command, A argument, D folder,
-# E NAME value; or X message when the file is wrong.
-profile_parse() {
-    awk '
-    function skipws() {
-        while (substr(s, p, 1) == " " || substr(s, p, 1) == "\t") p++
-        if (substr(s, p, 1) == "#") p = length(s) + 1
-    }
-    function readstr(   q, c, out) {
-        q = substr(s, p, 1); p++; out = ""
-        while (p <= length(s)) {
-            c = substr(s, p, 1)
-            if (c == q) { p++; str = out; return 1 }
-            if (q == "\"" && c == "\\") {
-                p++; c = substr(s, p, 1)
-                if (c != "\"" && c != "\\") return 0
-            }
-            out = out c; p++
-        }
-        return 0
-    }
-    function bad(msg) { printf "X\tline %d: %s\n", NR, msg; failed = 1 }
-    function value(   c) {
-        skipws(); c = substr(s, p, 1)
-        if (c == "\"" || c == "'"'"'") {
-            if (!readstr()) { bad("a string is not closed, or has an escape other than \\\" and \\\\"); return 0 }
-            kind = "s"; skipws()
-            if (p <= length(s)) { bad("unexpected text after the string"); return 0 }
-            return 1
-        }
-        if (c == "[") {
-            kind = "a"; n = 0; p++
-            while (1) {
-                skipws()
-                if (p > length(s)) {
-                    if ((getline s) <= 0) { bad("an array is not closed"); return 0 }
-                    p = 1; continue
-                }
-                c = substr(s, p, 1)
-                if (c == "]") { p++; break }
-                if (c != "\"" && c != "'"'"'") { bad("arrays hold strings only"); return 0 }
-                if (!readstr()) { bad("a string is not closed, or has an unsupported escape"); return 0 }
-                items[++n] = str; skipws()
-                if (substr(s, p, 1) == ",") p++
-                else if (substr(s, p, 1) != "]" && p <= length(s)) { bad("expected , or ] in the array"); return 0 }
-            }
-            skipws()
-            if (p <= length(s)) { bad("unexpected text after the array"); return 0 }
-            return 1
-        }
-        bad("a value must be a \"string\" or an array of strings"); return 0
-    }
-    BEGIN { sect = "" }
-    {
-        s = $0; sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s)
-        if (s == "" || substr(s, 1, 1) == "#") next
-        if (substr(s, 1, 1) == "[") {
-            if (s == "[env]") { sect = "env"; next }
-            bad("only an [env] table is known"); next
-        }
-        i = index(s, "=")
-        if (i == 0) { bad("expected key = value"); next }
-        key = substr(s, 1, i - 1); gsub(/[ \t]+$/, "", key)
-        s = substr(s, i + 1); p = 1
-        if (!value()) next
-        if (sect == "env") {
-            if (key !~ /^[A-Za-z_][A-Za-z0-9_]*$/) { bad("not a variable name: " key); next }
-            if (kind != "s") { bad(key " must be a string"); next }
-            printf "E %s %s\n", key, str
-        } else if (key == "command" || key == "description" || key == "cwd") {
-            if (kind != "s") { bad(key " must be a string"); next }
-            printf "%s %s\n", (key == "command" ? "C" : (key == "cwd" ? "D" : "S")), str
-        } else if (key == "args") {
-            if (kind != "a") { bad("args must be an array of strings"); next }
-            for (j = 1; j <= n; j++) printf "A %s\n", items[j]
-        } else bad("unknown key: " key)
-    }
-    END { exit failed }
-    ' "$1" 2>&1
+fn profileFind(name) {
+	if (!validName(name)) { return null }
+	for (dir in profileDirs()) {
+		const found = "${dir}/${name}.toml"
+		if (isFile(found)) { return found }
+	}
+	return null
 }
 
-list_profiles() {
-    profile_dirs | while IFS= read -r dir; do
-        for file in "$dir"/*.toml; do
-            [ -f "$file" ] || continue
-            name=$(basename "$file" .toml)
-            case "$name" in .*|*[!A-Za-z0-9._-]*) continue ;; esac
-            desc=$(profile_parse "$file" | sed -n 's/^S //p' | head -n 1)
-            printf '%s\t%s\n' "$name" "$desc"
-        done
-    done | awk -F'\t' '!seen[$1]++ { if ($2 != "") printf "%-20s %s\n", $1, $2; else print $1 }'
+# Reads a profile. Gives {description, command, cwd, args, env, errors}: env is
+# a list of [NAME, value]; errors is a list of "line N: message".
+fn profileParse(source) {
+	const lines = text.split(file.read(source), "\n")
+	var result = {description: null, command: null, cwd: null, args: [], env: [], errors: []}
+	var lineNo = 0
+	var section = ""
+	var s = ""
+	var p = 0
+	var str = ""
+
+	fn complain(message) { list.push(result.errors, "line ${lineNo}: ${message}") }
+	fn skipSpace() {
+		while (p < len(s) && (s[p] == " " || s[p] == "\t")) { p += 1 }
+		if (p < len(s) && s[p] == "#") { p = len(s) }
+	}
+	# At a quote: reads the string, leaving it in str. False when it is wrong.
+	fn readString() {
+		const delim = s[p]
+		p += 1
+		var out = ""
+		while (p < len(s)) {
+			var c = s[p]
+			if (c == delim) {
+				p += 1
+				str = out
+				return true
+			}
+			if (delim == "\"" && c == "\\") {
+				p += 1
+				if (p >= len(s)) { return false }
+				c = s[p]
+				if (c != "\"" && c != "\\") { return false }
+			}
+			out += c
+			p += 1
+		}
+		return false
+	}
+	# Reads a value: gives {kind: "s", str} or {kind: "a", items}, or null after complaining.
+	fn readValue() {
+		skipSpace()
+		const c = p < len(s) ? s[p] : ""
+		if (c == "\"" || c == "'") {
+			if (!readString()) {
+				complain("a string is not closed, or has an escape other than \\\" and \\\\")
+				return null
+			}
+			skipSpace()
+			if (p < len(s)) {
+				complain("unexpected text after the string")
+				return null
+			}
+			return {kind: "s", str: str}
+		}
+		if (c == "[") {
+			var items = []
+			p += 1
+			while (true) {
+				skipSpace()
+				if (p >= len(s)) {
+					if (lineNo >= len(lines)) {
+						complain("an array is not closed")
+						return null
+					}
+					s = lines[lineNo]
+					lineNo += 1
+					p = 0
+					continue
+				}
+				const d = s[p]
+				if (d == "]") {
+					p += 1
+					break
+				}
+				if (d != "\"" && d != "'") {
+					complain("arrays hold strings only")
+					return null
+				}
+				if (!readString()) {
+					complain("a string is not closed, or has an unsupported escape")
+					return null
+				}
+				list.push(items, str)
+				skipSpace()
+				if (p < len(s) && s[p] == ",") {
+					p += 1
+				} else if (p < len(s) && s[p] != "]") {
+					complain("expected , or ] in the array")
+					return null
+				}
+			}
+			skipSpace()
+			if (p < len(s)) {
+				complain("unexpected text after the array")
+				return null
+			}
+			return {kind: "a", items: items}
+		}
+		complain("a value must be a \"string\" or an array of strings")
+		return null
+	}
+
+	while (lineNo < len(lines)) {
+		s = lines[lineNo]
+		lineNo += 1
+		s = text.trim(s)
+		if (s == "" || s[0] == "#") { continue }
+		if (s[0] == "[") {
+			if (s == "[env]") {
+				section = "env"
+			} else {
+				complain("only an [env] table is known")
+			}
+			continue
+		}
+		const eq = list.indexOf(s, "=")
+		if (eq < 0) {
+			complain("expected key = value")
+			continue
+		}
+		const key = text.trim(text.slice(s, 0, eq))
+		s = text.slice(s, eq + 1)
+		p = 0
+		const value = readValue()
+		if (value == null) { continue }
+		if (section == "env") {
+			if (!(key =~ '^[A-Za-z_][A-Za-z0-9_]*$')) {
+				complain("not a variable name: ${key}")
+			} else if (value.kind != "s") {
+				complain("${key} must be a string")
+			} else {
+				list.push(result.env, [key, value.str])
+			}
+		} else if (key == "command" || key == "description" || key == "cwd") {
+			if (value.kind != "s") {
+				complain("${key} must be a string")
+			} else {
+				result[key] = value.str
+			}
+		} else if (key == "args") {
+			if (value.kind != "a") {
+				complain("args must be an array of strings")
+			} else {
+				for (item in value.items) { list.push(result.args, item) }
+			}
+		} else {
+			complain("unknown key: ${key}")
+		}
+	}
+	return result
 }
 
-profile=
-inline=
-if [ "${1:-}" = --inline ]; then inline=1; shift; fi
-case "${1:-}" in
-    -h|--help) usage; exit 0 ;;
-    -V|--version) echo "dkde-run @VERSION@"; exit 0 ;;
-    --list-profiles) list_profiles; exit 0 ;;
-    -p|--profile)
-        [ $# -ge 2 ] || { echo "dkde-run: $1 needs a profile name" >&2; exit 2; }
-        profile=$2; shift 2 ;;
-    --profile=*) profile=${1#--profile=}; shift ;;
-    --) shift ;;
-    -*) echo "dkde-run: unknown option '$1'" >&2; echo "Try 'dkde-run --help'." >&2; exit 2 ;;
-esac
-profile_cwd=
-if [ -n "$profile" ]; then
-    # Rearranges the arguments to: the command, the profile's arguments, then
-    # what was typed after the profile's name. Sets the environment.
-    file=$(profile_find "$profile")
-    if [ -z "$file" ]; then
-        echo "dkde-run: no profile called '$profile'; looked for $profile.toml in:" >&2
-        profile_dirs | sed 's/^/dkde-run:   /' >&2
-        exit 2
-    fi
-    records=$(profile_parse "$file") || {
-        printf '%s\n' "$records" | sed -n "s|^X	|dkde-run: $file: |p" >&2
-        exit 2
-    }
-    typed=$#
-    command_word=
-    while IFS= read -r line; do
-        tag=${line%"${line#?}"}
-        text=${line#??}
-        case "$tag" in
-            C) command_word=$text ;;
-            D) case "$text" in
-                   "~/"*) profile_cwd="${HOME:-}/${text#\~/}" ;;
-                   "~") profile_cwd="${HOME:-/}" ;;
-                   *) profile_cwd=$text ;;
-               esac ;;
-            A) set -- "$@" "$text" ;;
-            E) export "${text%% *}=${text#* }" ;;
-        esac
-    done <<PROFILE
-$records
-PROFILE
-    if [ -z "$command_word" ]; then
-        echo "dkde-run: $file: no command = \"...\" line" >&2
-        exit 2
-    fi
-    # The list is now: typed words, then the profile's. Move the typed ones to the end.
-    i=0
-    while [ $i -lt $typed ]; do
-        first=$1; shift
-        set -- "$@" "$first"
-        i=$((i + 1))
-    done
-    set -- "$command_word" "$@"
-else
-    [ $# -gt 0 ] || { usage >&2; exit 2; }
-fi
-command -v "$1" >/dev/null 2>&1 || { echo "dkde-run: $1: not found" >&2; exit 127; }
+fn listProfiles() {
+	var seen = []
+	for (dir in profileDirs()) {
+		for (entry in glob("${dir}/*.toml")) {
+			if (!isFile(entry)) { continue }
+			const name = path.stem(entry)
+			if (!validName(name) || name in seen) { continue }
+			list.push(seen, name)
+			var description = ""
+			try { description = profileParse(entry).description orelse "" } catch (e) { description = "" }
+			if (description != "") {
+				print("${name}${text.repeat(" ", math.max(1, 21 - len(name)))}${description}\n")
+			} else {
+				print("${name}\n")
+			}
+		}
+	}
+}
 
-compositor=$(command -v dkde-compositor) || compositor="$(cd "$(dirname "$0")" && pwd)/dkde-compositor"
-[ -x "$compositor" ] || { echo "dkde-run: dkde-compositor is not installed" >&2; exit 127; }
+var rest = args
+var profile = ""
+var inline = false
+if (len(rest) > 0 && rest[0] == "--inline") {
+	inline = true
+	rest = text.slice(rest, 1)
+}
+if (len(rest) > 0) {
+	const first = rest[0]
+	if (first == "-h" || first == "--help") {
+		print("${usageText}\n")
+		exit(0)
+	} else if (first == "-V" || first == "--version") {
+		print("dkde-run @VERSION@\n")
+		exit(0)
+	} else if (first == "--list-profiles") {
+		listProfiles()
+		exit(0)
+	} else if (first == "-p" || first == "--profile") {
+		if (len(rest) < 2) { fail(2, "${first} needs a profile name") }
+		profile = rest[1]
+		rest = text.slice(rest, 2)
+	} else if (text.startsWith(first, "--profile=")) {
+		profile = text.slice(first, 10)
+		rest = text.slice(rest, 1)
+	} else if (first == "--") {
+		rest = text.slice(rest, 1)
+	} else if (text.startsWith(first, "-")) {
+		printErr("dkde-run: unknown option '${first}'\n")
+		printErr("Try 'dkde-run --help'.\n")
+		exit(2)
+	}
+}
+
+var profileCwd = ""
+if (profile != "") {
+	# Rearranges the arguments to: the command, the profile's arguments, then
+	# what was typed after the profile's name. Sets the environment.
+	const profileFile = profileFind(profile)
+	if (profileFile == null) {
+		printErr("dkde-run: no profile called '${profile}'; looked for ${profile}.toml in:\n")
+		for (dir in profileDirs()) { printErr("dkde-run:   ${dir}\n") }
+		exit(2)
+	}
+	const parsed = profileParse(profileFile)
+	if (len(parsed.errors) > 0) {
+		for (message in parsed.errors) { printErr("dkde-run: ${profileFile}: ${message}\n") }
+		exit(2)
+	}
+	if (parsed.command == null) { fail(2, "${profileFile}: no command = \"...\" line") }
+	for (pair in parsed.env) { env[pair[0]] = pair[1] }
+	const home = blank("HOME") ? "" : env.HOME
+	if (parsed.cwd != null) {
+		if (text.startsWith(parsed.cwd, "~/")) {
+			profileCwd = "${home}/${text.slice(parsed.cwd, 2)}"
+		} else if (parsed.cwd == "~") {
+			profileCwd = blank("HOME") ? "/" : env.HOME
+		} else {
+			profileCwd = parsed.cwd
+		}
+	}
+	rest = [parsed.command] + parsed.args + rest
+} else if (len(rest) == 0) {
+	printErr("${usageText}\n")
+	exit(2)
+}
+const program = rest[0]
+if (sys.which(program) == null) { fail(127, "${program}: not found") }
+
+var compositor = sys.which("dkde-compositor")
+if (compositor == null) { compositor = "${path.abs(sys.scriptDir())}/dkde-compositor" }
+if (status(test -x $compositor) != 0) { fail(127, "dkde-compositor is not installed") }
+
+const userName = $(id -un)
+const uid = sys.uid()
 
 # On a console the display and input devices come from logind or elogind (when
 # this login has a seat) or from seatd. Without either, libseat falls back to a
 # backend that cannot work and the compositor waits for ever, so say what to
 # start instead. Inside another desktop the compositor opens a window and needs
 # no seat.
-logind_seat() {
-    [ -n "${XDG_SESSION_ID:-}" ] && command -v loginctl >/dev/null 2>&1 || return 1
-    seat=$(loginctl show-session "$XDG_SESSION_ID" -p Seat 2>/dev/null) || return 1
-    [ -n "${seat#Seat=}" ]
+fn logindSeat() {
+	if (blank("XDG_SESSION_ID") || sys.which("loginctl") == null) { return false }
+	const shown = capture(loginctl show-session ${env.XDG_SESSION_ID} -p Seat)
+	if (shown.status != 0) { return false }
+	return text.trim(text.replace(shown.out, "Seat=", "")) != ""
 }
-if [ -z "$inline" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ] \
-        && { [ -z "${LIBSEAT_BACKEND:-}" ] || [ "$LIBSEAT_BACKEND" = seatd ]; } && ! logind_seat; then
-    sock="${SEATD_SOCK:-/run/seatd.sock}"
-    if [ ! -S "$sock" ]; then
-        echo "dkde-run: $sock does not exist, so seatd is not running." >&2
-        echo "dkde-run: start and enable seatd (dinit: dinitctl start seatd; systemd: systemctl enable --now seatd; SysV: the seatd script), then run this again." >&2
-        exit 1
-    fi
-    if [ ! -r "$sock" ] || [ ! -w "$sock" ]; then
-        echo "dkde-run: $sock exists but $(id -un) cannot use it." >&2
-        echo "dkde-run: add the user to the socket's group (usually video): sudo usermod -aG video $(id -un), then sign in again." >&2
-        exit 1
-    fi
-fi
+if (!inline && blank("WAYLAND_DISPLAY") && blank("DISPLAY") && (blank("LIBSEAT_BACKEND") || env.LIBSEAT_BACKEND == "seatd") && !logindSeat()) {
+	const sock = blank("SEATD_SOCK") ? "/run/seatd.sock" : env.SEATD_SOCK
+	if (status(test -S $sock) != 0) {
+		printErr("dkde-run: ${sock} does not exist, so seatd is not running.\n")
+		fail(1, "start and enable seatd (dinit: dinitctl start seatd; systemd: systemctl enable --now seatd; SysV: the seatd script), then run this again.")
+	}
+	if (status(test -r $sock) != 0 || status(test -w $sock) != 0) {
+		printErr("dkde-run: ${sock} exists but ${userName} cannot use it.\n")
+		fail(1, "add the user to the socket's group (usually video): sudo usermod -aG video ${userName}, then sign in again.")
+	}
+}
+
+fn canOpen(device) {
+	return status(test -r $device) == 0 && status(test -w $device) == 0
+}
 
 # Devices the program may want but this user cannot open: a webcam, sound or the GPU. The
 # program starts anyway; it would only find nothing there, and say so far from the cause.
-warn_devices() {
-    for what in "/dev/video*:the webcam" "/dev/snd/controlC*:sound" "/dev/dri/renderD*:the GPU"; do
-        for dev in ${what%%:*}; do
-            [ -e "$dev" ] || continue
-            [ -r "$dev" ] && [ -w "$dev" ] && continue
-            grp=$(stat -c %G "$dev" 2>/dev/null) || grp=
-            echo "dkde-run: $(id -un) cannot open $dev (${what#*:})${grp:+; its group is $grp: sudo usermod -aG $grp $(id -un), then sign in again}." >&2
-            break
-        done
-    done
+fn warnDevices() {
+	for (what in [["/dev/video*", "the webcam"], ["/dev/snd/controlC*", "sound"], ["/dev/dri/renderD*", "the GPU"]]) {
+		for (device in glob(what[0])) {
+			if (canOpen(device)) { continue }
+			const group = capture(stat -c %G $device)
+			const owner = group.status == 0 ? group.out : ""
+			const advice = owner == "" ? "" : "; its group is ${owner}: sudo usermod -aG ${owner} ${userName}, then sign in again"
+			printErr("dkde-run: ${userName} cannot open ${device} (${what[1]})${advice}.\n")
+			break
+		}
+	}
 }
-warn_devices
+warnDevices()
 
 # Sound cards exist but none can be opened: WirePlumber then probes them again and again, about a fifth of a
 # core for as long as the program runs, and finds nothing. Better not to start it (the warning says why).
-sound_unusable() {
-    found=
-    for dev in /dev/snd/controlC*; do
-        [ -e "$dev" ] || continue
-        found=1
-        [ -r "$dev" ] && [ -w "$dev" ] && return 1
-    done
-    [ -n "$found" ]
+fn soundUnusable() {
+	const cards = glob("/dev/snd/controlC*")
+	for (device in cards) {
+		if (canOpen(device)) { return false }
+	}
+	return len(cards) > 0
 }
 
 # The runtime folder holds the display's socket, so it must be this user's alone.
-if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
-    XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    if [ ! -d "$XDG_RUNTIME_DIR" ] || [ ! -O "$XDG_RUNTIME_DIR" ] || [ ! -w "$XDG_RUNTIME_DIR" ]; then
-        XDG_RUNTIME_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dkde-run-$(id -u).XXXXXX") || exit 1
-        made_runtime=$XDG_RUNTIME_DIR
-    fi
-    export XDG_RUNTIME_DIR
-fi
-status_file=$(mktemp "$XDG_RUNTIME_DIR/dkde-run-status.XXXXXX") || exit 1
-audio=
+var madeRuntime = ""
+if (blank("XDG_RUNTIME_DIR")) {
+	var runtime = "/run/user/${uid}"
+	if (!isDir(runtime) || status(test -O $runtime) != 0 || status(test -w $runtime) != 0) {
+		const tmp = blank("TMPDIR") ? "/tmp" : env.TMPDIR
+		const made = capture(mktemp -d ${tmp}/dkde-run-${uid}.XXXXXX)
+		if (made.status != 0) { exit(1) }
+		runtime = made.out
+		madeRuntime = runtime
+	}
+	env.XDG_RUNTIME_DIR = runtime
+}
+const made = capture(mktemp ${env.XDG_RUNTIME_DIR}/dkde-run-status.XXXXXX)
+if (made.status != 0) { exit(1) }
+const statusFile = made.out
+var audio = []
+
 # The portal and gvfs FUSE mounts inside the folder go away a moment after the
 # message bus ends; removing it too early fails and leaves it behind.
-clean_runtime() {
-    n=0
-    while [ $n -lt 10 ]; do
-        rm -rf "$made_runtime" 2>/dev/null && return 0
-        sleep 1
-        n=$((n + 1))
-    done
-    rm -rf "$made_runtime"
+fn cleanRuntime() {
+	for (n in 0..10) {
+		if (status(rm -rf $madeRuntime 2>/dev/null) == 0) { return }
+		sleep(1)
+	}
+	rm -rf $madeRuntime
 }
-trap 'rm -f "$status_file"; [ -n "$audio" ] && kill $audio 2>/dev/null; [ -n "${made_runtime:-}" ] && clean_runtime' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+trap("EXIT", fn(sig) {
+	rm -f $statusFile
+	for (pid in audio) { kill $pid 2>/dev/null || true }
+	if (madeRuntime != "") { cleanRuntime() }
+})
+trap("INT", fn(sig) { exit(130) })
+trap("TERM", fn(sig) { exit(143) })
+trap("HUP", fn(sig) { exit(143) })
 
-export XDG_SESSION_TYPE=wayland
-export XDG_CURRENT_DESKTOP=dkde
-export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-qt6ct}"
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+env.XDG_SESSION_TYPE = "wayland"
+env.XDG_CURRENT_DESKTOP = "dkde"
+if (blank("QT_QPA_PLATFORMTHEME")) { env.QT_QPA_PLATFORMTHEME = "qt6ct" }
+if (blank("QT_QPA_PLATFORM")) { env.QT_QPA_PLATFORM = "wayland;xcb" }
+
+fn waitForPipewire() {
+	for (n in 0..10) {
+		if (status(test -S ${env.XDG_RUNTIME_DIR}/pipewire-0) == 0) { return }
+		sleep(1)
+	}
+}
 
 # Sound, when nothing already provides it. Stopped again when the program ends.
-if sound_unusable; then
-    echo "dkde-run: no sound for this program (no sound card can be opened, see above)." >&2
-elif command -v pipewire >/dev/null 2>&1 && [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ]; then
-    pipewire >/dev/null 2>&1 &
-    audio=$!
-    n=0
-    while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ $n -lt 10 ]; do sleep 1; n=$((n + 1)); done
-    for server in wireplumber pipewire-pulse; do
-        command -v "$server" >/dev/null 2>&1 || continue
-        "$server" >/dev/null 2>&1 &
-        audio="$audio $!"
-    done
-fi
+if (soundUnusable()) {
+	printErr("dkde-run: no sound for this program (no sound card can be opened, see above).\n")
+} else if (sys.which("pipewire") != null && status(test -S ${env.XDG_RUNTIME_DIR}/pipewire-0) != 0) {
+	pipewire >/dev/null 2>&1 &
+	waitForPipewire()
+	for (server in ["wireplumber", "pipewire-pulse"]) {
+		if (sys.which(server) == null) { continue }
+		$server >/dev/null 2>&1 &
+	}
+	audio = @(jobs -p)
+}
 
 # The compositor takes one command for a shell, so each word is quoted.
-quote() { printf "'"; printf '%s' "$1" | sed "s/'/'\\\\''/g"; printf "' "; }
-line=
-for word in "$@"; do line="$line$(quote "$word")"; done
+fn quote(word) {
+	return "'" + text.replace(word, "'", "'\\''") + "' "
+}
+var line = ""
+for (word in rest) { line += quote(word) }
 # Services the bus starts (the portals GTK programs wait for) need to know the display.
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    line="dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; $line"
-fi
-export DKDE_RUN_STATUS="$status_file"
-if [ -n "$inline" ]; then
-    # The program and the compositor have no screen of their own: their output goes to a
-    # log, and dkde-stream, the one program that draws on the terminal, is waited for so
-    # the terminal is whole again when this returns.
-    # If dkde-stream stops (it could not draw here, or was told to leave), so does the session.
-    line="{ dkde-stream 2>\"\$DKDE_RUN_LOG.err\"; kill \"\$DKDE_SESSION_PID\"; } & stream=\$!; { $line; } >> \"\$DKDE_RUN_LOG\" 2>&1 < /dev/null; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\"; wait \$stream"
-else
-    line="$line; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
-fi
+if (sys.which("dbus-update-activation-environment") != null) {
+	line = "dbus-update-activation-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; ${line}"
+}
+env.DKDE_RUN_STATUS = statusFile
+if (inline) {
+	# The program and the compositor have no screen of their own: their output goes to a
+	# log, and dkde-stream, the one program that draws on the terminal, is waited for so
+	# the terminal is whole again when this returns.
+	# If dkde-stream stops (it could not draw here, or was told to leave), so does the session.
+	line = "{ dkde-stream 2>\"\$DKDE_RUN_LOG.err\"; kill \"\$DKDE_SESSION_PID\"; } & stream=\$!; { ${line}; } >> \"\$DKDE_RUN_LOG\" 2>&1 < /dev/null; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\"; wait \$stream"
+} else {
+	line = "${line}; echo \$? > \"\$DKDE_RUN_STATUS\"; kill \"\$DKDE_SESSION_PID\""
+}
 
 # A message bus of its own: a program already open on a desktop of this user's
 # would otherwise be handed the request, and this one would end at once.
-if [ -n "$inline" ]; then
-    command -v dkde-stream >/dev/null 2>&1 || { echo "dkde-run: dkde-stream is not installed" >&2; exit 127; }
-    DKDE_TTY=$(tty 2>/dev/null) || DKDE_TTY=/dev/tty
-    export DKDE_TTY
-    size=$(dkde-stream --measure) || { echo "dkde-run: this terminal does not report its picture area" >&2; exit 1; }
-    export DKDE_OUTPUT_SIZE=$size WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
-    export DKDE_RUN_LOG="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/dkde-run-inline.log"
-    mkdir -p "$(dirname "$DKDE_RUN_LOG")" 2>/dev/null || DKDE_RUN_LOG=/dev/null
-    : > "$DKDE_RUN_LOG" 2>/dev/null || DKDE_RUN_LOG=/dev/null
-    rm -f "$DKDE_RUN_LOG.err"
-    echo "dkde-run: drawing in this terminal at $size; Ctrl+Q leaves; log: $DKDE_RUN_LOG" >&2
-fi
-if [ -n "$profile_cwd" ]; then
-    cd "$profile_cwd" || { echo "dkde-run: cannot enter $profile_cwd" >&2; exit 1; }
-fi
-if [ -n "$inline" ]; then
-    # Its log lines would land on the picture.
-    exec_to=$DKDE_RUN_LOG
-else
-    exec_to=
-fi
-run_compositor() {
-    if command -v dbus-run-session >/dev/null 2>&1; then
-        dbus-run-session -- "$compositor" --app "$line"
-    else
-        "$compositor" --app "$line"
-    fi
+var logTo = ""
+if (inline) {
+	if (sys.which("dkde-stream") == null) { fail(127, "dkde-stream is not installed") }
+	const tty = capture(tty)
+	env.DKDE_TTY = tty.status == 0 ? tty.out : "/dev/tty"
+	const measured = capture(dkde-stream --measure)
+	if (measured.status != 0) { fail(1, "this terminal does not report its picture area") }
+	const size = measured.out
+	env.DKDE_OUTPUT_SIZE = size
+	env.WLR_BACKENDS = "headless"
+	env.WLR_LIBINPUT_NO_DEVICES = "1"
+	const state = blank("XDG_STATE_HOME") ? "${blank("HOME") ? "/tmp" : env.HOME}/.local/state" : env.XDG_STATE_HOME
+	var logFile = "${state}/dkde-run-inline.log"
+	if (status(mkdir -p ${path.dir(logFile)} 2>/dev/null) != 0) { logFile = "/dev/null" }
+	try { file.write(logFile, "") } catch (e) { logFile = "/dev/null" }
+	env.DKDE_RUN_LOG = logFile
+	rm -f ${logFile}.err
+	printErr("dkde-run: drawing in this terminal at ${size}; Ctrl+Q leaves; log: ${logFile}\n")
+	# Its log lines would land on the picture.
+	logTo = logFile
 }
-if [ -n "$exec_to" ]; then run_compositor >> "$exec_to" 2>&1; else run_compositor; fi
-result=$?
+if (profileCwd != "") {
+	try { cd $profileCwd } catch (e) { fail(1, "cannot enter ${profileCwd}") }
+}
+
+fn runCompositor() {
+	if (sys.which("dbus-run-session") != null) {
+		return status(dbus-run-session -- $compositor --app $line)
+	}
+	return status($compositor --app $line)
+}
+var result = 0
+if (logTo != "") {
+	# The redirection has to be on the command itself.
+	if (sys.which("dbus-run-session") != null) {
+		result = status(dbus-run-session -- $compositor --app $line >> $logTo 2>&1)
+	} else {
+		result = status($compositor --app $line >> $logTo 2>&1)
+	}
+} else {
+	result = runCompositor()
+}
 # What dkde-stream had to say, now that the terminal is ordinary again.
-if [ -n "$inline" ] && [ -s "$DKDE_RUN_LOG.err" ]; then cat "$DKDE_RUN_LOG.err" >&2; fi
-status=$(cat "$status_file")
-if [ -n "$status" ]; then exit "$status"; fi
-[ $result -ne 0 ] || result=1
-exit $result
+if (inline && isFile("${env.DKDE_RUN_LOG}.err") && status(test -s ${env.DKDE_RUN_LOG}.err) == 0) {
+	printErr(file.read("${env.DKDE_RUN_LOG}.err"))
+}
+const recorded = text.trim(file.read(statusFile))
+if (recorded != "") { exit(int(recorded)) }
+exit(result != 0 ? result : 1)

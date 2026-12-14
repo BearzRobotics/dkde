@@ -1,9 +1,12 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # SPDX-License-Identifier: GPL-2.0-or-later
+# The dkde Wayland session: greetd (or any login manager, or a tty) runs this.
+# It prepares the environment a systemd-less system does not provide, then
+# starts dkde-compositor (or the compositor named by DKDE_COMPOSITOR) under a private session
+# D-Bus when one can be had. dkde-compositor starts the panel itself. labwc is the backup,
+# and on its way out: its autostart file (see data/labwc/autostart) starts the panel.
 
-case "${1:-}" in
-    -h|--help)
-        cat <<'HELP'
+const helpText = """
 dkde-session - start the DKDE desktop session
 
 Usage: dkde-session [--x11] [COMPOSITOR-ARGUMENT...]
@@ -41,25 +44,59 @@ cannot start; 2 for an unknown option.
 Examples:  dkde-session              (from a text console)
            DKDE_COMPOSITOR=labwc dkde-session
 Manual: man dkde-session
-HELP
-        exit 0 ;;
-    -V|--version) echo "dkde-session @VERSION@"; exit 0 ;;
-    --x11) shift; DKDE_SESSION_TYPE=x11 ;;
-    -*) echo "dkde-session: unknown option '$1'" >&2; echo "Try 'dkde-session --help'." >&2; exit 2 ;;
-esac
-# The dkde Wayland session: greetd (or any login manager, or a tty) runs this.
-# It prepares the environment a systemd-less system does not provide, then
-# starts dkde-compositor (or the compositor named by DKDE_COMPOSITOR) under a private session
-# D-Bus when one can be had. dkde-compositor starts the panel itself. labwc is the backup,
-# and on its way out: its autostart file (see data/labwc/autostart) starts the panel.
+"""
+
+fn blank(name) {
+	return env[name] == null || env[name] == ""
+}
+
+fn say(message) {
+	print("dkde-session: ${message}\n")
+}
+
+var sessionType = blank("DKDE_SESSION_TYPE") ? "" : env.DKDE_SESSION_TYPE
+var passArgs = args
+if (len(args) > 0) {
+	const first = args[0]
+	if (first == "-h" || first == "--help") {
+		print("${helpText}\n")
+		exit(0)
+	} else if (first == "-V" || first == "--version") {
+		print("dkde-session @VERSION@\n")
+		exit(0)
+	} else if (first == "--x11") {
+		passArgs = text.slice(args, 1)
+		sessionType = "x11"
+	} else if (text.startsWith(first, "-")) {
+		printErr("dkde-session: unknown option '${first}'\n")
+		printErr("Try 'dkde-session --help'.\n")
+		exit(2)
+	}
+}
+
+const uid = sys.uid()
+const userName = $(id -un)
+const home = env.HOME orelse ""
+const configHome = blank("XDG_CONFIG_HOME") ? "${home}/.config" : env.XDG_CONFIG_HOME
+
+# KEY=value lines, read line by line and never run. The last line of a key wins.
+fn readSetting(source, wanted) {
+	var found = null
+	if (!isFile(source)) { return found }
+	for (line in file.lines(source)) {
+		const eq = list.indexOf(line, "=")
+		if (eq == null) { continue }
+		if (text.slice(line, 0, eq) == wanted) { found = text.slice(line, eq + 1) }
+	}
+	return found
+}
 
 # DKDE_SESSION_TYPE=x11 (or --x11, or `type=x11` in ~/.config/dkde/session.conf) starts the X11 session instead.
-if [ -z "$DKDE_SESSION_TYPE" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/dkde/session.conf" ]; then
-    while IFS='=' read -r key value; do
-        [ "$key" = type ] && DKDE_SESSION_TYPE="$value"
-    done < "${XDG_CONFIG_HOME:-$HOME/.config}/dkde/session.conf"
-fi
-case "$DKDE_SESSION_TYPE" in x11) export XDG_SESSION_TYPE=x11 ;; *) export XDG_SESSION_TYPE=wayland ;; esac
+if (sessionType == "") {
+	sessionType = readSetting("${configHome}/dkde/session.conf", "type") orelse ""
+}
+env.XDG_SESSION_TYPE = sessionType == "x11" ? "x11" : "wayland"
+const x11Session = sessionType == "x11"
 
 # This session's own messages go to ~/.local/state/dkde/session.log, and the
 # session before it is kept as session.previous.log: after a crash or a freeze,
@@ -68,183 +105,243 @@ case "$DKDE_SESSION_TYPE" in x11) export XDG_SESSION_TYPE=x11 ;; *) export XDG_S
 # the messages stay on the terminal. greetd also connects a session to a
 # terminal, so dkde's greeter sets DKDE_SESSION_LOG=1 (as can greetd's
 # initial_session command).
-state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/dkde"
-mkdir -p "$state_dir" 2>/dev/null
-session_log="$state_dir/session.log"
-if [ "${DKDE_SESSION_LOG:-}" = 1 ] || [ ! -t 2 ]; then
-    # DKDE_LOG_BEGUN: this is the second run, inside startx. It adds to the log
-    # the first one began.
-    if [ -z "${DKDE_LOG_BEGUN:-}" ]; then
-        [ -s "$session_log" ] && mv -f "$session_log" "$state_dir/session.previous.log" 2>/dev/null
-        { : > "$session_log"; } 2>/dev/null
-    fi
-    if { : >> "$session_log"; } 2>/dev/null; then
-        exec >>"$session_log" 2>&1
-        began_log=1
-    fi
-fi
+const stateDir = "${blank("XDG_STATE_HOME") ? "${home}/.local/state" : env.XDG_STATE_HOME}/dkde"
+mkdir -p $stateDir 2>/dev/null || true
+const sessionLog = "${stateDir}/session.log"
+var beganLog = false
+if (env.DKDE_SESSION_REEXEC == null) {
+	if (env.DKDE_SESSION_LOG == "1" || status(test -t 2) != 0) {
+		# DKDE_LOG_BEGUN: this is the second run, inside startx. It adds to the log
+		# the first one began.
+		if (blank("DKDE_LOG_BEGUN")) {
+			if (status(test -s $sessionLog) == 0) { mv -f $sessionLog ${stateDir}/session.previous.log 2>/dev/null || true }
+			try { file.write(sessionLog, "") } catch (e) { }
+		}
+		var logOpen = true
+		try { file.append(sessionLog, "") } catch (e) { logOpen = false }
+		if (logOpen) {
+			# Starts itself again with its output going to the log; the marker stops a loop.
+			env.DKDE_SESSION_REEXEC = "1"
+			exec ${sys.exe()} ${sys.scriptDir()}/dkde-session @args >>$sessionLog 2>&1
+		}
+	}
+} else {
+	beganLog = true
+}
+env.DKDE_SESSION_REEXEC = null
 # Not for what the session starts: dkde-session run in one of its terminals keeps to that terminal.
-unset DKDE_SESSION_LOG DKDE_LOG_BEGUN
-echo "dkde-session: $(date) user $(id -un) ($(id -u)), groups: $(id -Gn)"
+env.DKDE_SESSION_LOG = null
+env.DKDE_LOG_BEGUN = null
+say("${$(date)} user ${userName} (${uid}), groups: ${$(id -Gn)}")
 # Keep each program's warnings and errors in ~/.local/state/dkde/<program>.log
 # (set DKDE_LOG=debug for more, or DKDE_LOG_FILE to somewhere else).
-export DKDE_LOG_FILE="${DKDE_LOG_FILE:-auto}"
-export XDG_CURRENT_DESKTOP=dkde
-export XDG_SESSION_DESKTOP=dkde
+env.DKDE_LOG_FILE = blank("DKDE_LOG_FILE") ? "auto" : env.DKDE_LOG_FILE
+env.XDG_CURRENT_DESKTOP = "dkde"
+env.XDG_SESSION_DESKTOP = "dkde"
 # Qt programs read their palette, fonts and icons from qt5ct/qt6ct, which the
 # panel keeps in step with dkde.toml (see src/common/toolkits.zig).
-export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-qt6ct}"
-export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb}"
+if (blank("QT_QPA_PLATFORMTHEME")) { env.QT_QPA_PLATFORMTHEME = "qt6ct" }
+if (blank("QT_QPA_PLATFORM")) { env.QT_QPA_PLATFORM = "wayland;xcb" }
 
 # A runtime folder holds the display's socket, so it must be this user's alone.
 # In /tmp, someone else may have made a folder of the same name first.
-private_dir() {
-    [ -e "$1" ] || [ -L "$1" ] || mkdir -m 700 "$1" 2>/dev/null
-    [ ! -L "$1" ] && [ -d "$1" ] && [ -O "$1" ] || return 1
-    chmod 700 "$1" 2>/dev/null || return 1
-    case $(ls -ld "$1") in drwx------*) return 0 ;; esac
-    return 1
+fn privateDir(dir) {
+	if (!exists(dir) && status(test -L $dir) != 0) { mkdir -m 700 $dir 2>/dev/null || true }
+	if (status(test -L $dir) == 0 || status(test -d $dir) != 0 || status(test -O $dir) != 0) { return false }
+	if (status(chmod 700 $dir 2>/dev/null) != 0) { return false }
+	return text.startsWith(capture(ls -ld $dir).out, "drwx------")
 }
 # Without logind nobody creates /run/user/$UID. Use it if it exists and is
 # ours, otherwise make a private directory.
-if [ -z "$XDG_RUNTIME_DIR" ]; then
-    if [ -d "/run/user/$(id -u)" ] && [ -w "/run/user/$(id -u)" ] && [ -O "/run/user/$(id -u)" ]; then
-        XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    else
-        XDG_RUNTIME_DIR="${TMPDIR:-/tmp}/dkde-runtime-$(id -u)"
-        private_dir "$XDG_RUNTIME_DIR" || XDG_RUNTIME_DIR=$(mktemp -d "$XDG_RUNTIME_DIR.XXXXXX") || {
-            echo "dkde-session: cannot make a private runtime folder in ${TMPDIR:-/tmp}"
-            exit 1
-        }
-    fi
-    export XDG_RUNTIME_DIR
-fi
+if (blank("XDG_RUNTIME_DIR")) {
+	const system = "/run/user/${uid}"
+	if (isDir(system) && status(test -w $system) == 0 && status(test -O $system) == 0) {
+		env.XDG_RUNTIME_DIR = system
+	} else {
+		const tmp = blank("TMPDIR") ? "/tmp" : env.TMPDIR
+		var runtime = "${tmp}/dkde-runtime-${uid}"
+		if (!privateDir(runtime)) {
+			const made = capture(mktemp -d ${runtime}.XXXXXX)
+			if (made.status != 0) {
+				say("cannot make a private runtime folder in ${tmp}")
+				exit(1)
+			}
+			runtime = made.out
+		}
+		env.XDG_RUNTIME_DIR = runtime
+	}
+}
 
-# A login shell's profile (PATH and so on) is not read by greetd; do it here.
-[ -f /etc/profile ] && . /etc/profile
-[ -f "$HOME/.profile" ] && . "$HOME/.profile"
+# A login shell's profile (PATH and so on) is not read by greetd; do it here. The dksh
+# profiles come first (/etc/dksh/profile.dksh, then the user's); a system where none of them
+# loads gets its sh profile instead (/etc/profile, then ~/.profile), whose variables are taken over.
+fn loadProfiles() {
+	var found = false
+	for (profile in ["/etc/dksh/profile.dksh", "${configHome}/dksh/profile.dksh"]) {
+		if (!isFile(profile)) { continue }
+		try {
+			source $profile
+			found = true
+		} catch (e) {
+			say("${profile}: ${e.message}")
+		}
+	}
+	if (found) { return }
+	# What the sh profile exports: its own output goes to the log, then the environment follows.
+	const script = '{ [ -f /etc/profile ] && . /etc/profile; [ -f "$HOME/.profile" ] && . "$HOME/.profile"; } >&2; exec env -0'
+	const result = capture(sh -c $script)
+	if (result.status != 0) { return }
+	for (entry in text.split(result.out, "\u{0}")) {
+		const eq = list.indexOf(entry, "=")
+		if (eq == null || eq == 0) { continue }
+		const name = text.slice(entry, 0, eq)
+		if (!(name =~ '^[A-Za-z_][A-Za-z0-9_]*$') || name in ["_", "SHLVL", "PWD", "OLDPWD"]) { continue }
+		const value = text.slice(entry, eq + 1)
+		if (env[name] != value) { env[name] = value }
+	}
+}
+loadProfiles()
 
 # Apps installed with Flatpak or Snap, and their icons, are found through
 # XDG_DATA_DIRS. Their profile scripts add the folders, but not every
 # distribution's /etc/profile runs them: add what exists and is missing.
-data_dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-for d in "$HOME/.local/share/flatpak/exports/share" /var/lib/flatpak/exports/share; do
-    case ":$data_dirs:" in *":$d:"*|*":$d/:"*) ;; *) [ -d "$d" ] && data_dirs="$d:$data_dirs" ;; esac
-done
-case ":$data_dirs:" in *":/var/lib/snapd/desktop:"*) ;; *) [ -d /var/lib/snapd/desktop ] && data_dirs="$data_dirs:/var/lib/snapd/desktop" ;; esac
-export XDG_DATA_DIRS="$data_dirs"
+var dataDirs = blank("XDG_DATA_DIRS") ? "/usr/local/share:/usr/share" : env.XDG_DATA_DIRS
+fn hasDir(dirs, dir) {
+	const parts = text.split(dirs, ":")
+	return dir in parts || "${dir}/" in parts
+}
+for (dir in ["${home}/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share"]) {
+	if (!hasDir(dataDirs, dir) && isDir(dir)) { dataDirs = "${dir}:${dataDirs}" }
+}
+if (!hasDir(dataDirs, "/var/lib/snapd/desktop") && isDir("/var/lib/snapd/desktop")) {
+	dataDirs = "${dataDirs}:/var/lib/snapd/desktop"
+}
+env.XDG_DATA_DIRS = dataDirs
 # Snap's commands live in /snap/bin.
-case ":$PATH:" in *":/snap/bin:"*) ;; *) [ -d /snap/bin ] && PATH="$PATH:/snap/bin" ;; esac
-export PATH
+if (!("/snap/bin" in text.split(env.PATH orelse "", ":")) && isDir("/snap/bin")) {
+	env.PATH = "${env.PATH orelse ""}:/snap/bin"
+}
 
 # The language and formats chosen in Settings > Language & region: plain
 # KEY=value lines in ~/.config/locale.conf. Read line by line, not sourced, and
 # only for the locale variables, so the file cannot run anything.
-locale_conf="${XDG_CONFIG_HOME:-$HOME/.config}/locale.conf"
-if [ -f "$locale_conf" ]; then
-    while IFS='=' read -r key value; do
-        case "$key" in
-            LANG|LANGUAGE|LC_TIME|LC_NUMERIC|LC_MONETARY|LC_PAPER|LC_MEASUREMENT) export "$key=$value" ;;
-        esac
-    done < "$locale_conf"
-fi
+const localeConf = "${configHome}/locale.conf"
+if (isFile(localeConf)) {
+	for (line in file.lines(localeConf)) {
+		const eq = list.indexOf(line, "=")
+		if (eq == null) { continue }
+		const key = text.slice(line, 0, eq)
+		if (key in ["LANG", "LANGUAGE", "LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_PAPER", "LC_MEASUREMENT"]) {
+			env[key] = text.slice(line, eq + 1)
+		}
+	}
+}
 
 # The first login only: put dkde's labwc config, folders and keybindings in
 # place. It never runs again by itself; run `dkde-setup` by hand to re-check.
-command -v dkde-setup >/dev/null 2>&1 && dkde-setup --once >/dev/null 2>&1
+if (sys.which("dkde-setup") != null) { dkde-setup --once >/dev/null 2>&1 || true }
 
 # Without logind or elogind, the session's display and input devices come from
 # seatd, through /run/seatd.sock. Say what is wrong when that cannot work: a
 # compositor only reports that it found no seat.
-seat_check() {
-    [ -d /run/systemd/seats ] && return 0            # logind or elogind
-    [ -n "$LIBSEAT_BACKEND" ] && [ "$LIBSEAT_BACKEND" != seatd ] && return 0
-    # No seatd installed: libseat is built to use its own backend (or this is a
-    # system that has no use for the check). Nothing to wait for or complain about.
-    have_seatd=no
-    for candidate in /usr/sbin/seatd /usr/bin/seatd /sbin/seatd /bin/seatd /usr/local/sbin/seatd /usr/local/bin/seatd; do
-        [ -x "$candidate" ] && have_seatd=yes
-    done
-    if [ "$have_seatd" = no ] && [ -z "$SEATD_SOCK" ] && [ ! -S /run/seatd.sock ]; then
-        echo "dkde-session: seatd is not installed; libseat will use its own backend"
-        return 0
-    fi
-    sock="${SEATD_SOCK:-/run/seatd.sock}"
-    waited=0
-    while [ ! -S "$sock" ] && [ "$waited" -lt 10 ]; do
-        sleep 1
-        waited=$((waited + 1))
-    done
-    if [ ! -S "$sock" ]; then
-        echo "dkde-session: $sock does not exist, so seatd is not running."
-        echo "dkde-session: start it (dinit: dinitctl start seatd; SysV: the seatd script), and make"
-        echo "dkde-session: greetd depend on it so it is ready first. Debian and Ubuntu install seatd in /usr/sbin."
-        return 1
-    fi
-    if [ ! -r "$sock" ] || [ ! -w "$sock" ]; then
-        echo "dkde-session: $sock exists but $(id -un) cannot use it:"
-        ls -l "$sock"
-        echo "dkde-session: add the user to the socket's group (usually video): sudo usermod -aG video $(id -un), then sign in again."
-        return 1
-    fi
-    echo "dkde-session: seatd is at $sock"
+fn seatCheck() {
+	if (isDir("/run/systemd/seats")) { return true }          # logind or elogind
+	if (!blank("LIBSEAT_BACKEND") && env.LIBSEAT_BACKEND != "seatd") { return true }
+	# No seatd installed: libseat is built to use its own backend (or this is a
+	# system that has no use for the check). Nothing to wait for or complain about.
+	var haveSeatd = false
+	for (dir in ["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"]) {
+		if (status(test -x ${dir}/seatd) == 0) { haveSeatd = true }
+	}
+	if (!haveSeatd && blank("SEATD_SOCK") && status(test -S /run/seatd.sock) != 0) {
+		say("seatd is not installed; libseat will use its own backend")
+		return true
+	}
+	const sock = blank("SEATD_SOCK") ? "/run/seatd.sock" : env.SEATD_SOCK
+	var waited = 0
+	while (status(test -S $sock) != 0 && waited < 10) {
+		sleep(1)
+		waited += 1
+	}
+	if (status(test -S $sock) != 0) {
+		say("${sock} does not exist, so seatd is not running.")
+		say("start it (dinit: dinitctl start seatd; SysV: the seatd script), and make")
+		say("greetd depend on it so it is ready first. Debian and Ubuntu install seatd in /usr/sbin.")
+		return false
+	}
+	if (status(test -r $sock) != 0 || status(test -w $sock) != 0) {
+		say("${sock} exists but ${userName} cannot use it:")
+		ls -l $sock || true
+		say("add the user to the socket's group (usually video): sudo usermod -aG video ${userName}, then sign in again.")
+		return false
+	}
+	say("seatd is at ${sock}")
+	return true
 }
 # An X11 session needs an X server: from a tty, startx makes one and runs this script again inside it.
-if [ "$XDG_SESSION_TYPE" = x11 ] && [ -z "$DISPLAY" ]; then
-    self=$(command -v dkde-session || echo "$0")
-    if command -v startx >/dev/null 2>&1; then
-        # Say what would stop the X server before it does: Xorg's own message names only the
-        # last step, and without logind nothing else explains a login that falls back to the greeter.
-        command -v xauth >/dev/null 2>&1 || echo "dkde-session: xauth is not installed; startx needs it (package xauth)"
-        if [ -d /tmp/.X11-unix ] && [ ! -O /tmp/.X11-unix ] && [ "$(id -u)" != 0 ]; then
-            echo "dkde-session: /tmp/.X11-unix is not owned by root ($(ls -ld /tmp/.X11-unix)); the X server refuses it. Boot should make it with tmpfiles.d: d /tmp/.X11-unix 1777 root root"
-        fi
-        vt=$(tty 2>/dev/null); vt=${vt#/dev/tty}
-        case "$vt" in
-            [0-9]*) [ -r "/dev/tty$vt" ] && [ -w "/dev/tty$vt" ] ||
-                echo "dkde-session: /dev/tty$vt cannot be opened by $(id -un), so a rootless X server fails with 'Cannot open virtual console'. Set needs_root_rights = yes and allowed_users = anybody in /etc/X11/Xwrapper.config" ;;
-        esac
-        if [ "${began_log:-}" = 1 ]; then export DKDE_LOG_BEGUN=1 DKDE_SESSION_LOG=1; fi
-        exec startx "$self" --x11
-    fi
-    echo "dkde-session: no X server (DISPLAY is not set) and startx is not installed"
-    exit 1
-fi
-[ "$XDG_SESSION_TYPE" = x11 ] || seat_check
+if (x11Session && blank("DISPLAY")) {
+	const self = sys.which("dkde-session") orelse "${sys.scriptDir()}/dkde-session"
+	if (sys.which("startx") != null) {
+		# Say what would stop the X server before it does: Xorg's own message names only the
+		# last step, and without logind nothing else explains a login that falls back to the greeter.
+		if (sys.which("xauth") == null) { say("xauth is not installed; startx needs it (package xauth)") }
+		if (isDir("/tmp/.X11-unix") && status(test -O /tmp/.X11-unix) != 0 && uid != 0) {
+			say("/tmp/.X11-unix is not owned by root (${$(ls -ld /tmp/.X11-unix)}); the X server refuses it. Boot should make it with tmpfiles.d: d /tmp/.X11-unix 1777 root root")
+		}
+		const vt = text.replace(capture(tty).out, "/dev/tty", "")
+		if (vt =~ '^[0-9]') {
+			if (status(test -r /dev/tty${vt}) != 0 || status(test -w /dev/tty${vt}) != 0) {
+				say("/dev/tty${vt} cannot be opened by ${userName}, so a rootless X server fails with 'Cannot open virtual console'. Set needs_root_rights = yes and allowed_users = anybody in /etc/X11/Xwrapper.config")
+			}
+		}
+		if (beganLog) {
+			env.DKDE_LOG_BEGUN = "1"
+			env.DKDE_SESSION_LOG = "1"
+		}
+		exec startx $self --x11
+	}
+	say("no X server (DISPLAY is not set) and startx is not installed")
+	exit(1)
+}
+if (!x11Session) {
+	if (!seatCheck()) {
+		# Not fatal here: the compositor says what it found, as before.
+	}
+}
 
 # A session bus is optional (SPEC.md 2): notifications and the tray use it.
-started=$(date +%s)
+var started = time.now().unix
 # The Wayland compositor is dkde-compositor unless DKDE_COMPOSITOR names another. labwc is the backup:
 # it is used when dkde-compositor is not installed or fails as it starts, or when it is chosen.
 # ~/.config/dkde/session.conf may hold a line `compositor=labwc` (the environment wins).
-session_conf="${XDG_CONFIG_HOME:-$HOME/.config}/dkde/session.conf"
-if [ -z "$DKDE_COMPOSITOR" ] && [ -f "$session_conf" ]; then
-    while IFS='=' read -r key value; do
-        [ "$key" = compositor ] && DKDE_COMPOSITOR="$value"
-    done < "$session_conf"
-fi
-if [ "$XDG_SESSION_TYPE" = x11 ]; then
-    unset WAYLAND_DISPLAY
-    command -v dkde-wm >/dev/null 2>&1 || { echo "dkde-session: dkde-wm not found (it is built from src/xwm)"; exit 1; }
-    DKDE_COMPOSITOR=dkde-wm
-fi
-compositor="${DKDE_COMPOSITOR:-dkde-compositor}"
-if ! command -v "$compositor" >/dev/null 2>&1; then
-    echo "dkde-session: $compositor not found; using labwc"
-    compositor=labwc
-fi
+var chosen = blank("DKDE_COMPOSITOR") ? "" : env.DKDE_COMPOSITOR
+if (chosen == "") { chosen = readSetting("${configHome}/dkde/session.conf", "compositor") orelse "" }
+if (x11Session) {
+	env.WAYLAND_DISPLAY = null
+	if (sys.which("dkde-wm") == null) {
+		say("dkde-wm not found (it is built from src/xwm)")
+		exit(1)
+	}
+	chosen = "dkde-wm"
+}
+var compositor = chosen == "" ? "dkde-compositor" : chosen
+if (sys.which(compositor) == null) {
+	say("${compositor} not found; using labwc")
+	compositor = "labwc"
+}
 # On X11 the window manager does not start the session's programs; this does (the same set as the
 # compositor's autostart). A ~/.config/dkde/autostart
 # script replaces it. The body runs under dbus-run-session when there is no session bus yet.
 # Where this session bus cannot start gvfs (a security policy can stop it: SELinux denies the bus the
 # home folder), GIO waits out each of gvfs's volume monitors in turn and programs that look at drives
 # (dkde-files) hang for a minute or more. Then they use the plain, kernel-based ones instead.
-gio_probe='
+# (These two are sh, for dbus-run-session -- sh -c; they hold no apostrophes.)
+const gioProbe = '
 if command -v dbus-send >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && ! timeout 5 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.gtk.vfs.Daemon uint32:0 >/dev/null 2>&1; then
     export GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix
 fi
 '
-x11_body='
+const x11Body = gioProbe + '
 dkde-wm &
 wm=$!
 # Who the session is, for everything started below: the panel and its programs are
@@ -272,50 +369,48 @@ else
 fi
 wait "$wm"
 '
-x11_body="$gio_probe$x11_body"
 # Ends whatever the session started and left running (the panel, the idle watcher...). Nothing does
 # that without logind, and the next login would then show two panels. Everything greetd starts for
 # the session is in this session id.
-end_leftovers() {
-    [ -d /proc/self ] || return 0
-    me=$$
-    for p in /proc/[0-9]*; do
-        pid=${p#/proc/}
-        [ "$pid" = "$me" ] && continue
-        sid=$(awk '{ sub(/^.*\) /, ""); print $4 }' "$p/stat" 2>/dev/null)
-        [ "$sid" = "$me" ] && kill "$pid" 2>/dev/null
-    done
+fn endLeftovers() {
+	if (!isDir("/proc/self")) { return }
+	const me = sys.pid()
+	for (entry in glob("/proc/[0-9]*")) {
+		const pid = int(path.base(entry))
+		if (pid == me) { continue }
+		var stat = ""
+		try { stat = file.read("${entry}/stat") } catch (e) { continue }
+		const pieces = text.split(stat, ") ")
+		const fields = text.split(pieces[len(pieces) - 1], " ")
+		if (len(fields) > 3 && int(fields[3]) == me) { kill -TERM $pid 2>/dev/null || true }
+	}
 }
-run_wayland() {
-    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
-        dbus-run-session -- sh -c "$gio_probe"'exec "$0" "$@"' "$compositor" "$@"
-    else
-        "$compositor" "$@"
-    fi
+fn runWayland() {
+	if (blank("DBUS_SESSION_BUS_ADDRESS") && sys.which("dbus-run-session") != null) {
+		return status(dbus-run-session -- sh -c "${gioProbe}exec \"\$0\" \"\$@\"" $compositor @passArgs)
+	}
+	return status($compositor @passArgs)
 }
-if [ "$XDG_SESSION_TYPE" = x11 ]; then
-    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null 2>&1; then
-        dbus-run-session -- sh -c "$x11_body"
-    else
-        sh -c "$x11_body"
-    fi
-    status=$?
-else
-    run_wayland "$@"
-    status=$?
-    # The backup: a dkde-compositor that fails as it starts would otherwise only bring the login
-    # screen back. One that has run for a while and then fails is not replaced.
-    if [ "$compositor" = dkde-compositor ] && [ "$status" -ne 0 ] && [ $(( $(date +%s) - started )) -lt 10 ] &&
-        command -v labwc >/dev/null 2>&1; then
-        echo "dkde-session: dkde-compositor failed with status $status as it started; using labwc"
-        end_leftovers
-        compositor=labwc
-        started=$(date +%s)
-        run_wayland "$@"
-        status=$?
-    fi
-fi
+var exitStatus = 0
+if (x11Session) {
+	if (blank("DBUS_SESSION_BUS_ADDRESS") && sys.which("dbus-run-session") != null) {
+		exitStatus = status(dbus-run-session -- sh -c $x11Body)
+	} else {
+		exitStatus = status(sh -c $x11Body)
+	}
+} else {
+	exitStatus = runWayland()
+	# The backup: a dkde-compositor that fails as it starts would otherwise only bring the login
+	# screen back. One that has run for a while and then fails is not replaced.
+	if (compositor == "dkde-compositor" && exitStatus != 0 && time.now().unix - started < 10 && sys.which("labwc") != null) {
+		say("dkde-compositor failed with status ${exitStatus} as it started; using labwc")
+		endLeftovers()
+		compositor = "labwc"
+		started = time.now().unix
+		exitStatus = runWayland()
+	}
+}
 # Leaving the session.
-end_leftovers
-echo "dkde-session: $compositor exited with status $status after $(( $(date +%s) - started )) s"
-exit "$status"
+endLeftovers()
+say("${compositor} exited with status ${exitStatus} after ${time.now().unix - started} s")
+exit(exitStatus)

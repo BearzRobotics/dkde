@@ -46,7 +46,7 @@ The script runs these steps top to bottom. A step that fails stops the session o
 2. **Log.** If **DKDE_SESSION_LOG** is **1** or standard error is not a terminal, the previous *session.log* is renamed to *session.previous.log* (only when it is not empty), a new *session.log* is started, and everything the script and its children print goes there. Run from a terminal without **DKDE_SESSION_LOG**, messages stay on the terminal. A header line records the date, user, user id and groups.
 3. **Environment.** **DKDE_LOG_FILE** defaults to **auto** (each program keeps its warnings and errors in *~/.local/state/dkde/PROGRAM.log*); **XDG_CURRENT_DESKTOP** and **XDG_SESSION_DESKTOP** are set to **dkde**; **QT_QPA_PLATFORMTHEME** defaults to **qt6ct** and **QT_QPA_PLATFORM** to **wayland;xcb**.
 4. **Runtime folder.** If **XDG_RUNTIME_DIR** is unset: use */run/user/UID* when it exists, is writable and is owned by the user; otherwise make a private (mode 0700) folder *$TMPDIR/dkde-runtime-UID* (*/tmp* when **TMPDIR** is unset), or a **mktemp** folder beside it when that name is not safe (taken by someone else, a symbolic link, wrong permissions). If no private folder can be made: "dkde-session: cannot make a private runtime folder in *DIR*" and exit 1.
-5. **Profile.** */etc/profile* and *~/.profile* are sourced when they exist, since greetd does not run a login shell.
+5. **Profile.** greetd does not run a login shell, so the login environment is read here: */etc/dksh/profile.dksh* and then *~/.config/dksh/profile.dksh* are sourced (dksh code that sets **env**). Only when neither loads, */etc/profile* and *~/.profile* are run in a one-off **sh** and every variable they export is taken over.
 6. **Search paths.** The Flatpak export folders (*~/.local/share/flatpak/exports/share* and */var/lib/flatpak/exports/share*) and */var/lib/snapd/desktop* are added to **XDG_DATA_DIRS** when they exist and are missing; */snap/bin* is added to the end of **PATH** when it exists.
 7. **Locale.** Lines **KEY=value** of *~/.config/locale.conf* (the language and formats chosen in Settings) are exported, for **LANG**, **LANGUAGE**, **LC_TIME**, **LC_NUMERIC**, **LC_MONETARY**, **LC_PAPER** and **LC_MEASUREMENT** only. The file is read line by line, never sourced, so it cannot run anything.
 8. **First run.** **dkde-setup --once** is run (output discarded) when installed: it puts the default configuration in place on the first login only. Run **dkde-setup** by hand to check again; see **dkde-setup**(1).
@@ -94,7 +94,7 @@ Wayland, with the default autostart:
 
 ```text
 greetd (or a text console)
- `- dkde-session                 sh script; session leader; log: session.log
+ `- dkde-session                 dksh script; session leader; log: session.log
      |  (seat check, environment, dkde-setup --once)
      `- dbus-run-session -- sh -c '<gvfs probe>; exec dkde-compositor'
          |- dbus-daemon --session
@@ -198,8 +198,11 @@ A program that looks at drives, such as **dkde-files**(1), can hang for a minute
 *~/.local/state/dkde/PROGRAM.log*
 : Per-program warnings and errors (**DKDE_LOG_FILE=auto**); a file over 4 MiB is renamed to *PROGRAM.log.1*.
 
+*/etc/dksh/profile.dksh*, *~/.config/dksh/profile.dksh*
+: Sourced for **PATH**, **LANG** and other variables. A file that fails to load is reported in the log and skipped.
+
 */etc/profile*, *~/.profile*
-: Sourced for **PATH** and other variables.
+: Used instead, in a one-off **sh**, only when no dksh profile loaded; the variables they export are taken over.
 
 */run/seatd.sock*
 : seatd's socket (see SEATS).
@@ -263,7 +266,7 @@ With no X server running (**DISPLAY** unset) the script runs **startx** and star
 
 are handled by the script itself and print only help or "dkde-session VERSION". Anything else after the options (for example a compositor flag) reaches **dkde-compositor**(1). **--kiosk** and **--app** also work, but start only one program and no panel, so they are meant for **dkde-run**(1) and the login screen, not for **dkde-session**.
 
-**More logging for a problem report.** Set the level before the session starts, for example in *~/.profile* (which the script sources) or in the manager entry:
+**More logging for a problem report.** Set the level before the session starts, for example in *~/.config/dksh/profile.dksh* (or *~/.profile* where no dksh profile loads) or in the manager entry:
 
     DKDE_LOG=debug DKDE_SESSION_LOG=1 dkde-session
 
@@ -307,7 +310,7 @@ All messages begin with "dkde-session:" and go to the log (or the terminal).
 **Black screen then the login screen again.** Open *session.log* and *session.previous.log* (from a text console, or by switching to another VT): the last lines say how the session ended. *session.log* is replaced at the next login, so read it before signing in again; the one before it stays in *session.previous.log*.
 
 # SECURITY CONSIDERATIONS
-The runtime folder holds the display socket, so a folder in */tmp* is used only when it is a real directory (not a link), owned by the user and mode 0700; otherwise a fresh **mktemp** folder is made. *locale.conf* is parsed, not executed, and only locale variables are taken from it. */etc/profile*, *~/.profile*, *session.conf*'s compositor name and the autostart script are executed or looked up as the user and are the user's responsibility; **DKDE_COMPOSITOR** and **compositor=** pick which program in **PATH** runs as the session leader. The cleanup at the end sends SIGTERM to every process of the session; it does not affect other users.
+The runtime folder holds the display socket, so a folder in */tmp* is used only when it is a real directory (not a link), owned by the user and mode 0700; otherwise a fresh **mktemp** folder is made. *locale.conf* is parsed, not executed, and only locale variables are taken from it. The dksh profiles (or */etc/profile* and *~/.profile*), *session.conf*'s compositor name and the autostart script are executed or looked up as the user and are the user's responsibility; **DKDE_COMPOSITOR** and **compositor=** pick which program in **PATH** runs as the session leader. The cleanup at the end sends SIGTERM to every process of the session; it does not affect other users.
 
 # CONCURRENCY AND ATOMICITY
 Starting a second session for the same user while one runs is not prevented; both write *session.log* (the second replaces the first's). Leftover handling: the script treats every process whose session id equals its own process id as part of the session. Under greetd the script is the session leader, so that set is exactly the session's processes. Run from a shell instead, the script is not a session leader, and the cleanup then finds nothing to stop. Without logind nothing else ends the panel and the idle watcher, and the next login would show two panels; that is why the script does it.

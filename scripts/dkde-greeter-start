@@ -1,9 +1,7 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-case "${1:-}" in
-    -h|--help)
-        cat <<'HELP'
+const helpText = """
 dkde-greeter-start - run the login screen inside its kiosk compositor
 
 Usage: dkde-greeter-start
@@ -16,15 +14,30 @@ without such a compositor the final step has nothing to end.
 
 Exit status: that of the last command run; 2 for an unknown option.
 Manual: man dkde-greeter-start
-HELP
-        exit 0 ;;
-    -V|--version) echo "dkde-greeter-start @VERSION@"; exit 0 ;;
-    -*) echo "dkde-greeter-start: unknown option '$1'" >&2; echo "Try 'dkde-greeter-start --help'." >&2; exit 2 ;;
-esac
+"""
+
+if (len(args) > 0) {
+	const first = args[0]
+	if (first == "-h" || first == "--help") {
+		print("${helpText}\n")
+		exit(0)
+	}
+	if (first == "-V" || first == "--version") {
+		print("dkde-greeter-start @VERSION@\n")
+		exit(0)
+	}
+	if (text.startsWith(first, "-")) {
+		printErr("dkde-greeter-start: unknown option '${first}'\n")
+		printErr("Try 'dkde-greeter-start --help'.\n")
+		exit(2)
+	}
+}
+
 # Started by the greeter's compositor: run the greeter, then end that compositor.
-dkde-greeter
-if [ "$DKDE_SESSION_COMPOSITOR" = dkde-compositor ]; then
-    kill "$DKDE_SESSION_PID"
-else
-    labwc --exit
-fi
+# A failing greeter must not skip the last step, so its status is not raised.
+var greeterStatus = status(dkde-greeter)
+if (env.DKDE_SESSION_COMPOSITOR == "dkde-compositor") {
+	kill -TERM ${env.DKDE_SESSION_PID}
+} else {
+	labwc --exit
+}

@@ -105,6 +105,7 @@ sudo apt install shared-mime-info papirus-icon-theme labwc    # labwc: only for 
 | Package | Why |
 |---|---|
 | labwc (0.9.3 or newer, optional) | The backup compositor, being phased out; the default, dkde-compositor, is built with dkde. If used, it must offer `wlr-layer-shell`, `wlr-foreign-toplevel-management` and `wlr-screencopy`; `ext-workspace-v1` (virtual desktops) and `wlr-virtual-pointer` (scrolling screenshots; on X11 the XTEST extension does it) are used when present |
+| dksh (0.14.0 or newer) | Runs the scripts dkde installs: `dkde-session`, `dkde-run`, `dkde-reload`, `dkde-seatd` and the greeter scripts (`#!/usr/bin/dksh`). The login session reads `/etc/dksh/profile.dksh` for its `PATH` and locale, and falls back to `/etc/profile` where there is none |
 | shared-mime-info | Content types for the file manager and Open With |
 | papirus-icon-theme | Fallback icons (Fluent ships with dkde) |
 

@@ -40,7 +40,7 @@ F
 printf 'command = "showargs"\nbogus = "x"\n' > "$T/cfg/dkde/run/bad.toml"
 printf 'description = "none"\n' > "$T/cfg/dkde/run/nocmd.toml"
 
-run() { PATH="$T/bin:$PATH" XDG_CONFIG_HOME="$T/cfg" XDG_RUNTIME_DIR="$T" WAYLAND_DISPLAY=x DKDE_DATA_DIR= sh "$root/scripts/dkde-run" "$@"; }
+run() { PATH="$T/bin:$PATH" XDG_CONFIG_HOME="$T/cfg" XDG_RUNTIME_DIR="$T" WAYLAND_DISPLAY=x DKDE_DATA_DIR= dksh "$root/scripts/dkde-run" "$@"; }
 
 out=$(run -p demo typed1 "typed 2" 2>&1); rc=$?
 [ $rc -eq 7 ] || fail "profile: the program's exit status (got $rc)"

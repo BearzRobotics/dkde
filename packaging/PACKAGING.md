@@ -108,6 +108,7 @@ on first use; `dkde-setup --once` runs from `dkde-session` on first login.
 |---|---|---|
 | GTK 4 runtime libraries, gtk4-layer-shell, libwayland-client | every program | |
 | `labwc` 0.9.3 or newer (optional: the backup compositor, being phased out) | if used, must offer `wlr-layer-shell`, `wlr-foreign-toplevel-management`, `wlr-screencopy` (`ext-workspace-v1` and `wlr-virtual-pointer` are optional features) | `labwc` |
+| `dksh` 0.14.0 or newer | the interpreter of the installed scripts (`dkde-session`, `dkde-run`, `dkde-reload`, `dkde-seatd`, `dkde-greeter-session`, `dkde-greeter-start`: `#!/usr/bin/dksh`). `dkde-session` reads `/etc/dksh/profile.dksh` (then the user's) for the login environment and falls back to `/etc/profile` and `~/.profile` where neither loads | `/usr/bin/dksh` |
 | `shared-mime-info` | file types | |
 | an icon theme (Papirus is the default) and fonts (Noto) | icons and glyphs | |
 | `dbus` | the session bus for notifications, **calendar reminders** and the tray (`dkde-session` starts one with `dbus-run-session`) | `dbus-run-session` |

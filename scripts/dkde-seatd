@@ -1,10 +1,7 @@
-#!/bin/sh
+#!/usr/bin/dksh
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Only the long options are ours; seatd's own -h and -v pass through to it.
-case "${1:-}" in
-    --help)
-        cat <<'HELP'
+const helpText = """
 dkde-seatd - start seatd from wherever this system installed it
 
 Usage: dkde-seatd [SEATD-OPTIONS...]
@@ -21,16 +18,27 @@ Examples:  dkde-seatd -g video          (socket group video)
            dkde-seatd -n 3 -g video     (as the dinit service does: readiness
                                          on file descriptor 3)
 Manual: man dkde-seatd
-HELP
-        exit 0 ;;
-    --version) echo "dkde-seatd @VERSION@"; exit 0 ;;
-esac
+"""
+
+# Only the long options are ours; seatd's own -h and -v pass through to it.
+if (len(args) > 0 && args[0] == "--help") {
+	print("${helpText}\n")
+	exit(0)
+}
+if (len(args) > 0 && args[0] == "--version") {
+	print("dkde-seatd @VERSION@\n")
+	exit(0)
+}
+
 # Starts seatd, wherever this distribution put it (Debian and Ubuntu: /usr/sbin;
 # Arch, Void and Alpine: /usr/bin). Arguments go to seatd, for example
 #     dkde-seatd -n 3 -g video
 # The service files in data/ run it this way, so they do not hard-code a path.
-for seatd in /usr/sbin/seatd /usr/bin/seatd /sbin/seatd /bin/seatd /usr/local/sbin/seatd /usr/local/bin/seatd; do
-    [ -x "$seatd" ] && exec "$seatd" "$@"
-done
-echo "dkde-seatd: seatd is not installed (looked in /usr/sbin, /usr/bin, /sbin, /bin and /usr/local)" >&2
-exit 1
+for (dir in ["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"]) {
+	const seatd = "${dir}/seatd"
+	if (isFile(seatd) && status(test -x $seatd) == 0) {
+		exec $seatd @args
+	}
+}
+printErr("dkde-seatd: seatd is not installed (looked in /usr/sbin, /usr/bin, /sbin, /bin and /usr/local)\n")
+exit(1)

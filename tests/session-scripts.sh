@@ -12,34 +12,45 @@ status=0
 fail() { echo "FAIL $*" >&2; status=1; }
 
 for script in dkde-session dkde-greeter-session; do
-    sed -n '/^private_dir() {$/,/^}$/p' "$root/scripts/$script" > "$T/$script.func"
-    [ -s "$T/$script.func" ] || { fail "$script: no private_dir"; continue; }
-    (
-        . "$T/$script.func"
-        d="$T/$script"; mkdir "$d"
-        private_dir "$d/new" && [ -d "$d/new" ] || fail "$script: a free name is made and used"
-        mkdir -m 777 "$d/open"
-        private_dir "$d/open" || fail "$script: one's own folder is closed and used"
-        case $(ls -ld "$d/open") in drwx------*) ;; *) fail "$script: its own folder was left open" ;; esac
-        ln -s "$d/new" "$d/link"
-        private_dir "$d/link" && fail "$script: a link was accepted, even to a good folder"
-        ln -s "$d/nowhere" "$d/dangling"
-        private_dir "$d/dangling" && fail "$script: a dangling link was accepted"
-        [ -e "$d/nowhere" ] && fail "$script: something was made through a link"
-        : > "$d/file"
-        private_dir "$d/file" && fail "$script: a file was accepted"
-        # A folder of somebody else's (root's, for anyone but root).
-        [ "$(id -u)" = 0 ] || { private_dir /usr && fail "$script: another user's folder was accepted"; }
-        exit "$status"
-    ) || status=1
+    sed -n '/^fn privateDir(dir) {$/,/^}$/p' "$root/scripts/$script" > "$T/$script.func"
+    [ -s "$T/$script.func" ] || { fail "$script: no privateDir"; continue; }
+    d="$T/$script"; mkdir "$d"
+    {
+        cat "$T/$script.func"
+        cat <<'HARNESS'
+var failed = 0
+fn check(ok, message) {
+	if (!ok) {
+		printErr("FAIL ${env.SCRIPT}: ${message}\n")
+		failed += 1
+	}
+}
+const d = env.TESTDIR
+check(privateDir("${d}/new") && isDir("${d}/new"), "a free name is made and used")
+mkdir -m 777 ${d}/open
+check(privateDir("${d}/open"), "one's own folder is closed and used")
+check(text.startsWith(capture(ls -ld ${d}/open).out, "drwx------"), "its own folder was left open")
+ln -s ${d}/new ${d}/link
+check(!privateDir("${d}/link"), "a link was accepted, even to a good folder")
+ln -s ${d}/nowhere ${d}/dangling
+check(!privateDir("${d}/dangling"), "a dangling link was accepted")
+check(!exists("${d}/nowhere"), "something was made through a link")
+file.write("${d}/file", "")
+check(!privateDir("${d}/file"), "a file was accepted")
+# A folder of somebody else's (root's, for anyone but root).
+if (sys.uid() != 0) { check(!privateDir("/usr"), "another user's folder was accepted") }
+exit(failed == 0 ? 0 : 1)
+HARNESS
+    } > "$T/$script.harness.dksh"
+    SCRIPT="$script" TESTDIR="$d" dksh "$T/$script.harness.dksh" || status=1
 done
-cmp -s "$T/dkde-session.func" "$T/dkde-greeter-session.func" || fail "the two scripts' private_dir differ"
+cmp -s "$T/dkde-session.func" "$T/dkde-greeter-session.func" || fail "the two scripts' privateDir differ"
 grep -E '^[^#]*\blabwc -s ' "$root/scripts/dkde-greeter-session" && fail "the login screen starts labwc without its configuration"
 for f in rc.xml menu.xml; do [ -f "$root/data/labwc-greeter/$f" ] || fail "data/labwc-greeter/$f is missing"; done
 # The X11 session, run with stand-ins: every program the script starts must learn
 # who the session is (the panel is a sibling of the window manager, not its child).
 for script in dkde-session dkde-greeter-session dkde-greeter-start; do
-    sh -n "$root/scripts/$script" || fail "$script does not parse"
+    dksh -n "$root/scripts/$script" || fail "$script does not parse"
 done
 mkdir -p "$T/x11/bin" "$T/x11/home" "$T/x11/run"
 chmod 700 "$T/x11/run"
@@ -68,7 +79,7 @@ done
 chmod +x "$T/x11/bin/"*
 # A session of its own: on leaving, the script ends everything in its session.
 setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY=:99 timeout 60 sh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY=:99 timeout 60 dksh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
 seen=$(cat "$T/x11/seen" 2>/dev/null)
 [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
 for p in dkde-idle dkde-polkit dkde-xcomp; do
@@ -81,7 +92,7 @@ done
 run_session() {
     rm -f "$T/x11/seen"
     setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
-        DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DKDE_SESSION_LOG=1 "$@" timeout 60 sh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DKDE_SESSION_LOG=1 "$@" timeout 60 dksh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
 }
 logs="$T/x11/home/.local/state/dkde"
 rm -rf "$logs"; mkdir -p "$logs"
@@ -92,7 +103,7 @@ grep -q "what the crashed session said" "$logs/session.log" && fail "the new ses
 grep -q "^dkde-session: " "$logs/session.log" || fail "the new session did not log"
 # From a console, startx runs the script a second time: that must not push the
 # crashed session's log out.
-printf '#!/bin/sh\nDISPLAY=:99 exec sh "$@"\n' > "$T/x11/bin/startx"
+printf '#!/bin/sh\nDISPLAY=:99 exec dksh "$@"\n' > "$T/x11/bin/startx"
 chmod +x "$T/x11/bin/startx"
 echo "what the crashed session said" > "$logs/session.log"
 run_session
@@ -100,10 +111,15 @@ grep -q "what the crashed session said" "$logs/session.previous.log" 2>/dev/null
 [ "$(grep -c "^dkde-session: .*groups:" "$logs/session.log")" = 2 ] || fail "startx: the log does not hold both runs"
 
 # The greeter's: the same, in a /tmp where a name may be someone else's.
-sed -n '/^log_is_ours() /,/^fi$/p' "$root/scripts/dkde-greeter-session" > "$T/greeter-log.sh"
-[ -s "$T/greeter-log.sh" ] || fail "dkde-greeter-session: no logging part"
+{
+    sed -n '/^fn logIsOurs(name) {$/,/^}$/p;/^fn rotateLog(current, previous) {$/,/^}$/p' "$root/scripts/dkde-greeter-session"
+    cat <<'HARNESS'
+if (rotateLog(env.CURRENT, env.PREVIOUS)) { file.append(env.CURRENT, "new start\n") }
+HARNESS
+} > "$T/greeter-log.dksh"
+grep -q '^fn rotateLog' "$T/greeter-log.dksh" || fail "dkde-greeter-session: no logging part"
 keep_greeter_log() {
-    ( greeter_log="$T/g/now.log"; previous_log="$T/g/previous.log"; GREETD_SOCK=x; . "$T/greeter-log.sh"; echo "new start" )
+    CURRENT="$T/g/now.log" PREVIOUS="$T/g/previous.log" dksh "$T/greeter-log.dksh"
 }
 mkdir -p "$T/g"
 echo "old start" > "$T/g/now.log"

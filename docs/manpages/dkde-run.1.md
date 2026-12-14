@@ -36,7 +36,7 @@ What the script does, in order:
 
 ```text
 dkde-run firefox
- `- sh dkde-run
+ `- dksh dkde-run
      `- dbus-run-session
          |- dbus-daemon --session
          `- dkde-compositor --app "...; 'firefox'; echo $? > STATUS; kill PID"
