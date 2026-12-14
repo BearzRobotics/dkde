@@ -1455,8 +1455,32 @@ fn onLayoutChange(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     coverOutputs();
     fitLockSurfaces();
     arrangeLayers();
+    rescueStranded();
     arrange();
     publishOutputs();
+}
+
+/// A screen that went away (an undocked laptop, a switched-off monitor) takes its windows' places with it: a
+/// window whose middle is on no screen any more is brought onto the nearest one, whole if it fits.
+fn rescueStranded() void {
+    const center = c.wlr_output_layout_get_center_output(server.output_layout) orelse return;
+    for (server.managed.items) |t| {
+        if (t.cell != null or t.maximized or t.fullscreen) continue;
+        const g = geometryOf(t);
+        const mx: f64 = @floatFromInt(g.x + @divTrunc(g.w, 2));
+        const my: f64 = @floatFromInt(g.y + @divTrunc(g.h, 2));
+        if (c.wlr_output_layout_output_at(server.output_layout, mx, my) != null) continue;
+        const area = workAreaOf(center);
+        if (area.w <= 0 or area.h <= 0) continue;
+        const w = @min(g.w, area.w);
+        const h = @min(g.h, area.h);
+        place(t, .{
+            .x = std.math.clamp(g.x, area.x, area.x + area.w - w),
+            .y = std.math.clamp(g.y, area.y, area.y + area.h - h),
+            .w = w,
+            .h = h,
+        });
+    }
 }
 
 fn onNewToplevel(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
