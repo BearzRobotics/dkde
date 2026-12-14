@@ -40,6 +40,24 @@ pub fn matchesLoosely(desktop_id: []const u8, exec_name: ?[]const u8, app_id: []
     return false;
 }
 
+/// The length of the entry's name when `app_id` is that name and a suffix after a hyphen, else 0.
+/// Firefox names a window "firefox-default" (its name and the profile's), and the entry is
+/// "firefox.desktop". Only for when nothing else matches: "firefox-esr" has an entry of its own.
+pub fn prefixLength(desktop_id: []const u8, app_id: []const u8) usize {
+    const stem = if (std.mem.endsWith(u8, desktop_id, ".desktop")) desktop_id[0 .. desktop_id.len - ".desktop".len] else desktop_id;
+    if (stem.len < 3 or app_id.len <= stem.len + 1 or app_id[stem.len] != '-') return 0;
+    return if (std.ascii.eqlIgnoreCase(stem, app_id[0..stem.len])) stem.len else 0;
+}
+
+test "a window named after an entry and a profile matches that entry last" {
+    try std.testing.expectEqual(@as(usize, 7), prefixLength("firefox.desktop", "firefox-default"));
+    try std.testing.expectEqual(@as(usize, 7), prefixLength("firefox.desktop", "Firefox-default-release"));
+    try std.testing.expectEqual(@as(usize, 0), prefixLength("firefox.desktop", "firefox"));
+    try std.testing.expectEqual(@as(usize, 0), prefixLength("firefox.desktop", "firefox-"));
+    try std.testing.expectEqual(@as(usize, 0), prefixLength("firefox.desktop", "firefoxy-default"));
+    try std.testing.expectEqual(@as(usize, 0), prefixLength("a.desktop", "a-b-c"));
+}
+
 /// The command's file name from an Exec line: "/snap/bin/firefox %u" → "firefox".
 fn execName(commandline: []const u8) []const u8 {
     const t = std.mem.trimStart(u8, commandline, " ");
@@ -110,6 +128,8 @@ fn lookUp(app_id: []const u8) ?*gio.AppInfo {
     const all = gio.AppInfo.getAll();
     defer freeList(all);
     var loose: ?*gio.AppInfo = null;
+    var by_prefix: ?*gio.AppInfo = null;
+    var prefix_len: usize = 0;
     var node: ?*glib.List = all;
     while (node) |n| : (node = n.f_next) {
         const info: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
@@ -121,8 +141,14 @@ fn lookUp(app_id: []const u8) ?*gio.AppInfo {
             const exec = if (info.getCommandline()) |c| execName(std.mem.span(c)) else null;
             if (matchesLoosely(id, exec, app_id)) loose = info;
         }
+        const len = prefixLength(id, app_id);
+        if (len > prefix_len) {
+            prefix_len = len;
+            by_prefix = info;
+        }
     }
     if (loose) |info| return @ptrCast(info.as(gobject.Object).ref());
+    if (by_prefix) |info| return @ptrCast(info.as(gobject.Object).ref());
     return null;
 }
 

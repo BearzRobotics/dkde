@@ -287,6 +287,7 @@ test "comics and a FictionBook open as books" {
         @embedFile("testdata/comic.cbz"),
         @embedFile("testdata/comic.cbt"),
         @embedFile("testdata/comic.cb7"),
+        @embedFile("testdata/comic.cbr"),
     };
     for (comics) |bytes| {
         try std.testing.expect(looksLike(bytes[0..@min(bytes.len, 1024)]));

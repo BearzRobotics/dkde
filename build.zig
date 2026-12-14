@@ -259,8 +259,9 @@ pub fn build(b: *std.Build) void {
     const pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
     pdfrender.linkSystemLibrary("cairo", .{});
     // ebook-zig, the same release pdfrender-zig is written against.
-    // No CBR comics: that would compile libarchive in, and the viewer opens no comics.
-    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize, .cbr = false }).module("ebook");
+    // With CBR comics: ebook-zig compiles in the part of libarchive that reads RAR
+    // (C code; its notice is in NOTICE), and links libc, which the viewer does anyway.
+    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize, .cbr = true }).module("ebook");
     const ebookrender = b.createModule(.{ .root_source_file = render_dep.path("src/ebook.zig"), .target = target, .optimize = optimize });
     ebookrender.addImport("ebook", ebook_mod);
     ebookrender.addImport("canvas", gobject.module("cairo1"));
