@@ -737,6 +737,9 @@ fn focusClient(cl: ?*Client) void {
         return;
     };
     if (target.kind != .normal) return;
+    // A window that is not shown (another desktop, minimized) cannot take the focus: X refuses, and the
+    // bookkeeping would name a window nobody sees.
+    if (!visible(target)) return;
     // Focusing a tab that is behind another brings it forward.
     if (target.group != 0) activateTab(target);
     focused = target;
@@ -1344,13 +1347,15 @@ fn moveToWorkspace(cl: *Client, n: usize) void {
 
 fn setMinimized(cl: *Client, on: bool) void {
     cl.minimized = on;
+    // Done by hand now: show-desktop must not undo it.
+    cl.desk_hidden = false;
     arrange();
     if (on and focused == cl) focusTop();
     if (!on) focusClient(cl);
 }
 
 fn activate(cl: *Client) void {
-    if (cl.ws != ws_current) switchWorkspace(cl.ws);
+    if (cl.ws != ws_current and !cl.sticky) switchWorkspace(cl.ws);
     if (cl.minimized) {
         setMinimized(cl, false);
         return;
@@ -2165,7 +2170,11 @@ fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
     }
     // Windows we do not manage get what they ask for; a dock's request also moves its recorded rectangle.
     if (findClient(ev.window)) |cl| {
-        if (cl.kind == .dock) dockConfigured(cl, ev.value_mask, ev.x, ev.y, ev.width, ev.height);
+        if (cl.kind == .dock) {
+            dockConfigured(cl, ev.value_mask, ev.x, ev.y, ev.width, ev.height);
+            // The room left for windows follows the panel.
+            arrange();
+        }
     }
     var values: [7]u32 = undefined;
     var n: usize = 0;
@@ -2350,6 +2359,8 @@ fn onKeyRelease(ev: *const c.xcb_key_release_event_t) void {
 
 fn onButtonPress(ev: *const c.xcb_button_press_event_t) void {
     const state = ev.state & ~@as(u16, c.XCB_MOD_MASK_LOCK | c.XCB_MOD_MASK_2);
+    // Super held while a button is used (a gesture, a click) is not a bare Super press.
+    super_pending = false;
     if (ev.event == root and state == c.XCB_MOD_MASK_1) {
         beginDrag(ev);
         return;
@@ -2371,7 +2382,8 @@ fn onButtonPress(ev: *const c.xcb_button_press_event_t) void {
     }
     // A plain click on a window: focus it, then let the window have the click.
     if (findClient(ev.event)) |cl| {
-        if (cl.kind == .normal and focused != cl) focusClient(cl);
+        // The wheel (buttons 4 to 7) scrolls what is under it; it does not take the focus.
+        if (cl.kind == .normal and focused != cl and ev.detail <= 3) focusClient(cl);
     }
     _ = c.xcb_allow_events(conn, c.XCB_ALLOW_REPLAY_POINTER, ev.time);
     _ = c.xcb_flush(conn);

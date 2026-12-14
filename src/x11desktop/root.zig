@@ -161,7 +161,8 @@ pub const X11 = struct {
         var count: usize = 0;
         if (self.getProp(self.root, ._NET_NUMBER_OF_DESKTOPS, c.XCB_ATOM_CARDINAL, 1)) |r| {
             defer std.c.free(r);
-            if (u32s(r).len > 0) count = u32s(r)[0];
+            // Any program may write this property: a sane limit keeps a huge number from eating the memory.
+            if (u32s(r).len > 0) count = @min(u32s(r)[0], 64);
         }
         var current: usize = 0;
         if (self.getProp(self.root, ._NET_CURRENT_DESKTOP, c.XCB_ATOM_CARDINAL, 1)) |r| {
@@ -443,8 +444,16 @@ pub const X11 = struct {
             .window => return done(ctx, error.Unsupported),
             .primary, .output => {},
         }
-        const w = self.screen.width_in_pixels;
-        const h = self.screen.height_in_pixels;
+        // The size the connection began with is stale after a resolution change or a screen plugged in.
+        var w = self.screen.width_in_pixels;
+        var h = self.screen.height_in_pixels;
+        if (c.xcb_get_geometry_reply(self.conn, c.xcb_get_geometry(self.conn, self.root), null)) |g| {
+            if (g.*.width > 0 and g.*.height > 0) {
+                w = g.*.width;
+                h = g.*.height;
+            }
+            std.c.free(g);
+        }
         const reply = c.xcb_get_image_reply(self.conn, c.xcb_get_image(self.conn, c.XCB_IMAGE_FORMAT_Z_PIXMAP, self.root, 0, 0, w, h, 0xffffffff), null) orelse return done(ctx, error.CaptureFailed);
         defer std.c.free(reply);
         // 24-bit depth arrives as 32 bits per pixel, B G R X.
