@@ -95,8 +95,6 @@ const Server = struct {
     effects: config.Effects = .{},
     /// Windows with an animation running; while there are any, frames are composed by `render` instead of the scene output.
     animating: usize = 0,
-    /// Whether the last frame was composed by `render` (the scene's damage then has to start over).
-    custom_drawn: bool = false,
     /// Scale or Expo, while it is up.
     overview: ?*Overview = null,
     /// The GLES composer (null with another renderer: the effects that need shaders are then off).
@@ -231,6 +229,8 @@ fn setFaceFilter(ws: ?usize) void {
 
 const Output = struct {
     output: *c.wlr_output,
+    /// The last frame of this screen was drawn by the effects, not by the scene: the scene's damage is stale.
+    custom_drawn: bool = false,
     frame: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_state: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -254,22 +254,24 @@ const Output = struct {
         updateTabUi();
         // A locked screen is drawn from the scene alone, under its black cover:
         // the effects draw windows on top of the scene.
-        if (!server.locked and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
+        // The effects drawer assumes an upright screen: a turned one is drawn by the scene alone.
+        const upright = self.output.transform == c.WL_OUTPUT_TRANSFORM_NORMAL;
+        if (!server.locked and upright and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
             const drawn = if (server.gfx) |g|
                 g.compose(self.output, server.output_layout, &server.scene.*.tree, xfOf, post, cube, sprites, ghosts)
             else
                 render.compose(self.output, server.output_layout, &server.scene.*.tree, xfOf);
             if (drawn) {
-                server.custom_drawn = true;
+                self.custom_drawn = true;
             } else {
                 _ = c.wlr_scene_output_commit(scene_output, null);
             }
             if (server.animating > 0 or overviewMoving() or zoomMoving() or wobbling or cube != null or sprites.len > 0 or ghosts.len > 0 or post.ripple_count > 0 or post.motion > 0) c.wlr_output_schedule_frame(self.output);
         } else {
-            if (server.custom_drawn) {
+            if (self.custom_drawn) {
                 // The scene output does not know what was drawn behind its back.
                 c.wlr_damage_ring_add_whole(&scene_output.*.damage_ring);
-                server.custom_drawn = false;
+                self.custom_drawn = false;
             }
             _ = c.wlr_scene_output_commit(scene_output, null);
         }
