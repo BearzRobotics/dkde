@@ -3,9 +3,9 @@
 DKDE's X11 compositing manager. It runs next to a window manager (`dkde-wm`, or any other that sets `_NET_WM_WINDOW_OPACITY` and the EWMH desktop properties), takes over drawing the screen and gives X11 the effects of the Wayland compositor that need one. Pure Zig and XCB, EGL and GLES2 for the drawing; no picom, no scenefx. A separate package (like `src/compositor` and `src/xwm`) so the main build needs no X11 development files.
 
 ```
-zig build         # needs libxcb with composite, damage and xfixes, EGL and GLESv2 development files
+zig build         # needs libxcb with composite, damage, xfixes and shape, EGL and GLESv2 development files
 zig build test
-# without libxcb-composite0-dev, libxcb-damage0-dev and libxcb-xfixes0-dev installed: -Dxcb-prefix=DIR (DIR/include, DIR/lib)
+# without libxcb-composite0-dev, libxcb-damage0-dev and libxcb-xfixes0-dev and libxcb-shape0-dev installed: -Dxcb-prefix=DIR (DIR/include, DIR/lib)
 ```
 
 The session script (`dkde-session --x11`) starts it after dkde-wm. It reads `~/.config/dkde/compositor.toml` (the same file as the compositor and dkde-wm, reloaded when it changes) and the shaders and effect code are the compositor's own, shared through `../compositor/src/shared.zig` (`fx.zig`: shaders and the frame settings; `cube.zig`, `anim.zig`, `filters.zig`, `snow.zig`).

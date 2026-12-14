@@ -17,9 +17,8 @@ pub fn build(b: *std.Build) void {
     // Folder with include/ and lib/ of libxcb-composite, -damage and -xfixes, when they are not installed system-wide.
     const xcb_prefix = b.option([]const u8, "xcb-prefix", "Folder with include/ and lib/ of the xcb composite, damage and xfixes libraries (default: system)");
     const translate_c = b.addTranslateC(.{ .root_source_file = b.path("src/c.h"), .target = target, .optimize = optimize });
-    translate_c.linkSystemLibrary("xcb", .{});
-    translate_c.linkSystemLibrary("egl", .{});
-    translate_c.linkSystemLibrary("glesv2", .{});
+    // Only the headers are read here: the libraries are linked into the program below, and asking for them in this
+    // step fails where no library search path is given (cross builds against a libc file).
     if (xcb_prefix) |prefix| {
         translate_c.addIncludePath(.{ .cwd_relative = b.fmt("{s}/include", .{prefix}) });
         translate_c.addIncludePath(.{ .cwd_relative = "/usr/include/xcb" });

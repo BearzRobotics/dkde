@@ -12,7 +12,6 @@
 #include <xcb/composite.h>
 #include <xcb/damage.h>
 #include <xcb/xfixes.h>
-#include <xcb/shape.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>

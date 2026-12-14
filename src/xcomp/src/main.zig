@@ -1156,7 +1156,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     std.c.free(xf_v);
     const dmg_ext = c.xcb_get_extension_data(conn, &c.xcb_damage_id) orelse fail("no Damage extension data", .{});
     damage_event = dmg_ext.*.first_event;
-    if (c.xcb_shape_query_version_reply(conn, c.xcb_shape_query_version(conn, 1, 1), null)) |sv| {
+    if (c.xcb_shape_query_version_reply(conn, c.xcb_shape_query_version(conn), null)) |sv| {
         std.c.free(sv);
         if (c.xcb_get_extension_data(conn, &c.xcb_shape_id)) |ext| shape_event = ext.*.first_event;
     }
