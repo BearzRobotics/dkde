@@ -771,6 +771,14 @@ const Toplevel = struct {
         rememberGeometry(self);
         const had_keyboard = holdsKeyboard(self);
         self.unlist();
+        // A window that maps again starts afresh: the old flags would make the next maximize or fullscreen
+        // request look done already, and a minimized one would take the keyboard unseen.
+        if (self.fullscreen and !app_mode) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
+        self.fullscreen = false;
+        self.maximized = false;
+        self.minimized = false;
+        self.before = null;
+        self.cell = null;
         if (had_keyboard) refocus();
         arrange();
     }
@@ -1532,16 +1540,20 @@ fn onXRequestConfigure(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c
     const t: *Toplevel = @fieldParentPtr("x_request_configure", listener.?);
     const ev: *c.wlr_xwayland_surface_configure_event = @ptrCast(@alignCast(data));
     const xs = t.xs.?;
-    if (t.cell) |cell| {
-        c.wlr_xwayland_surface_configure(xs, @intCast(cell.x), @intCast(cell.y), @intCast(@max(cell.w, 1)), @intCast(@max(cell.h, 1)));
-        return;
-    }
+    // Fullscreen and maximized first: a window that was tiled and then asked for the whole screen must not be
+    // put back in its old cell.
     if (t.maximized or t.fullscreen) {
         c.wlr_xwayland_surface_configure(xs, xs.x, xs.y, xs.width, xs.height);
         return;
     }
+    if (t.cell) |cell| {
+        c.wlr_xwayland_surface_configure(xs, @intCast(cell.x), @intCast(cell.y), @intCast(@max(cell.w, 1)), @intCast(@max(cell.h, 1)));
+        return;
+    }
     c.wlr_xwayland_surface_configure(xs, ev.x, ev.y, ev.width, ev.height);
-    if (!t.unmanaged() and t.handle != null) c.wlr_scene_node_set_position(&t.tree.*.node, ev.x, ev.y);
+    // A menu or tooltip moves itself (a combo list, a popup placed again): it is not in any list, but it is
+    // drawn where it last asked.
+    if (t.unmanaged() or t.handle != null) c.wlr_scene_node_set_position(&t.tree.*.node, ev.x, ev.y);
 }
 
 const Popup = struct {
