@@ -17,7 +17,10 @@ pub const Idle = struct {
     pub fn open() ?Idle {
         var num: c_int = 0;
         const conn = c.xcb_connect(null, &num) orelse return null;
-        if (c.xcb_connection_has_error(conn) != 0) return null;
+        if (c.xcb_connection_has_error(conn) != 0) {
+            c.xcb_disconnect(conn);
+            return null;
+        }
         const data = c.xcb_get_extension_data(conn, &saver_ext);
         if (data == null or data.?.*.present == 0) {
             c.xcb_disconnect(conn);
@@ -66,10 +69,36 @@ pub const Idle = struct {
         _ = c.xcb_send_request(self.conn, 0, &parts[2], &proto);
     }
 
+    /// Whether DPMS is enabled on the server now (DPMS Info), or null when it will not say.
+    fn dpmsEnabled(self: Idle) ?bool {
+        const Request = extern struct { major: u8, minor: u8, length: u16 };
+        var req: Request = .{ .major = 0, .minor = 7, .length = 0 };
+        var parts: [4]c.struct_iovec = undefined;
+        parts[2] = .{ .iov_base = &req, .iov_len = @sizeOf(Request) };
+        parts[3] = .{ .iov_base = null, .iov_len = 0 };
+        var proto: c.xcb_protocol_request_t = .{ .count = 2, .ext = &dpms_ext, .opcode = 7, .isvoid = 0 };
+        const cookie = c.xcb_send_request(self.conn, 0, &parts[2], &proto);
+        var err: ?*c.xcb_generic_error_t = null;
+        const reply = c.xcb_wait_for_reply(self.conn, cookie, &err) orelse {
+            if (err) |e| std.c.free(e);
+            return null;
+        };
+        defer std.c.free(reply);
+        // response_type, pad, sequence, length, power level (u16), state (u8).
+        const bytes: [*]const u8 = @ptrCast(reply);
+        return bytes[10] != 0;
+    }
+
+    /// DPMS was switched on by `screenOff` and was off before: `screenOn` puts it back, so the server's own
+    /// timeouts do not start blanking the screen behind the user's back.
+    var enabled_by_us: bool = false;
+
     /// Turns the screen off (DPMS); any input wakes it. Returns false when the server has no DPMS.
     pub fn screenOff(self: Idle) bool {
         const data = c.xcb_get_extension_data(self.conn, &dpms_ext);
         if (data == null or data.?.*.present == 0) return false;
+        // Forcing a level needs DPMS enabled.
+        if (self.dpmsEnabled()) |on| enabled_by_us = !on;
         self.dpmsRequest(4, 1, 0); // Enable
         self.dpmsRequest(6, 2, 3); // ForceLevel: off
         _ = c.xcb_flush(self.conn);
@@ -80,6 +109,10 @@ pub const Idle = struct {
     /// Turns it on again.
     pub fn screenOn(self: Idle) void {
         self.dpmsRequest(6, 2, 0);
+        if (enabled_by_us) {
+            self.dpmsRequest(5, 1, 0); // Disable
+            enabled_by_us = false;
+        }
         _ = c.xcb_flush(self.conn);
         self.drain();
     }

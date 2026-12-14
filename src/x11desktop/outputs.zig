@@ -110,7 +110,7 @@ pub const Outputs = struct {
         }
     }
 
-    const Plan = struct { out: c.xcb_randr_output_t, crtc: c.xcb_randr_crtc_t, mode: c.xcb_randr_mode_t, x: i32, y: i32, w: u32, h: u32 };
+    const Plan = struct { out: c.xcb_randr_output_t, crtc: c.xcb_randr_crtc_t, mode: c.xcb_randr_mode_t, x: i32, y: i32, w: u32, h: u32, rotation: u16 = c.XCB_RANDR_ROTATION_ROTATE_0 };
 
     fn modeId(self: *Outputs, out: c.xcb_randr_output_t, ts: u32, want: desktop.Mode) ?struct { id: u32, w: u32, h: u32 } {
         const info = c.xcb_randr_get_output_info_reply(self.conn, c.xcb_randr_get_output_info(self.conn, out, ts), null) orelse return null;
@@ -241,7 +241,22 @@ pub const Outputs = struct {
             }
             if (edit.?.x) |ex| x = ex;
             const y = edit.?.y orelse o.y;
-            plans.append(self.allocator, .{ .out = @intCast(o.id), .crtc = use_crtc, .mode = found.id, .x = x, .y = y, .w = found.w, .h = found.h }) catch return false;
+            // RandR places a screen with 16 bits; refuse before anything is touched.
+            if (std.math.cast(i16, x) == null or std.math.cast(i16, y) == null) return false;
+            // A screen that is turned or mirrored keeps that when its mode changes; its width and height trade
+            // places for the size of the whole screen.
+            var rotation: u16 = c.XCB_RANDR_ROTATION_ROTATE_0;
+            var pw = found.w;
+            var ph = found.h;
+            if (crtc != 0) if (c.xcb_randr_get_crtc_info_reply(self.conn, c.xcb_randr_get_crtc_info(self.conn, crtc, ts), null)) |ci| {
+                defer std.c.free(ci);
+                if (ci.*.mode != 0) rotation = ci.*.rotation;
+            };
+            if (rotation & (c.XCB_RANDR_ROTATION_ROTATE_90 | c.XCB_RANDR_ROTATION_ROTATE_270) != 0) {
+                pw = found.h;
+                ph = found.w;
+            }
+            plans.append(self.allocator, .{ .out = @intCast(o.id), .crtc = use_crtc, .mode = found.id, .x = x, .y = y, .w = pw, .h = ph, .rotation = rotation }) catch return false;
         }
 
         // The screen must hold every enabled output.
@@ -271,7 +286,7 @@ pub const Outputs = struct {
         // 3. The CRTCs that carry a changed output.
         if (ok) for (plans.items) |p| if (p.mode != 0) {
             const out = [_]c.xcb_randr_output_t{p.out};
-            if (!self.setCrtc(p.crtc, now, ts, @intCast(p.x), @intCast(p.y), p.mode, c.XCB_RANDR_ROTATION_ROTATE_0, &out)) ok = false;
+            if (!self.setCrtc(p.crtc, now, ts, @intCast(p.x), @intCast(p.y), p.mode, p.rotation, &out)) ok = false;
         };
         // A change that failed part way must not leave screens dark: back to how they were.
         if (!ok) {

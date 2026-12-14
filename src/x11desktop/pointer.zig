@@ -89,7 +89,7 @@ pub const Pointer = struct {
 
     /// Puts the pointer at a screen position.
     pub fn moveTo(self: Pointer, x: i32, y: i32) void {
-        self.fake(motion_notify, 0, @intCast(x), @intCast(y));
+        self.fake(motion_notify, 0, std.math.cast(i16, x) orelse return, std.math.cast(i16, y) orelse return);
     }
 
     /// One wheel notch down (button 5).
