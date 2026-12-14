@@ -3298,10 +3298,16 @@ fn finishMove() void {
     }
 }
 
+/// The window a button is held down on (compared only, never used through): see `beginGrab`.
+var pressed_on: ?*Toplevel = null;
+
 fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
-    // Only the window that has the pointer may start a grab.
+    // Only the window that has the pointer may start a grab: the one under it, or the one the button was
+    // pressed on. A pointer thrown out of the window in one movement has left it by the time the client
+    // asks to be moved, and the drag still belongs to that window.
     const focused = server.seat.*.pointer_state.focused_surface;
-    if (focused == null or t.surf() == null or t.surf().? != c.wlr_surface_get_root_surface(focused)) return;
+    const has_pointer = focused != null and t.surf() != null and t.surf().? == c.wlr_surface_get_root_surface(focused);
+    if (!has_pointer and pressed_on != t) return;
     server.grabbed = t;
     server.cursor_mode = mode;
     const cursor = server.cursor;
@@ -3333,6 +3339,10 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
         server.grab_box.y = t.tree.*.node.y;
         server.resize_edges = edges;
     }
+    // The drag starts on the first motion after the press. A pointer thrown at the top of the screen in
+    // one movement has already arrived by then and no motion follows, so the edge is checked now: let go,
+    // and the window maximizes (or snaps) as it does when the pointer is moved in small steps.
+    if (mode == .move) updateSnapPreview();
 }
 
 // ---- pointer constraints, relative motion and activation (games, launchers) --------------------------------------
@@ -3540,6 +3550,13 @@ fn processCursorMotion(time: u32) void {
         .passthrough => {},
     }
 
+    // A button held on a window keeps the pointer with that window until it is let go (the implicit grab):
+    // a drag that leaves the window, a title bar thrown at the top of the screen in one movement, goes on
+    // reaching it, with positions outside its edges. Without this it is told the pointer left and drops the drag.
+    if (pressed_on != null and server.seat.*.pointer_state.focused_surface != null) {
+        c.wlr_seat_pointer_notify_motion(server.seat, time, cursor.*.x - focus_origin[0], cursor.*.y - focus_origin[1]);
+        return;
+    }
     if (server.effects.opacify) updateOpacify(if (windowAt(cursor.*.x, cursor.*.y)) |h| h.toplevel else null);
     if (windowAt(cursor.*.x, cursor.*.y)) |hit| {
         focus_origin = .{ cursor.*.x - hit.sx, cursor.*.y - hit.sy };
@@ -3660,9 +3677,11 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
     }
     _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
     if (event.state == c.WL_POINTER_BUTTON_STATE_RELEASED) {
+        pressed_on = null;
         finishMove();
         resetCursorMode();
     } else if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| {
+        pressed_on = hit.toplevel;
         if (hit.toplevel) |t| focus(t);
         if (hit.layer) |ls| focusLayer(ls);
     }
