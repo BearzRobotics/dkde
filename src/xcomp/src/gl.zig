@@ -246,7 +246,10 @@ pub const Renderer = struct {
             warn("eglMakeCurrent failed", .{});
             return unwind(display, surface, context, null);
         }
-        _ = c.eglSwapInterval(display, 0);
+        // One swap per vertical blank. With 0 the X server tries asynchronous page flips of the overlay,
+        // which amdgpu rejects (EINVAL): the log fills with "queue async flip ... failed" and the picture
+        // flashes while windows overlap.
+        _ = c.eglSwapInterval(display, 1);
         const ext_ptr = c.glGetString(c.GL_EXTENSIONS);
         const bgra = ext_ptr != null and std.mem.indexOf(u8, std.mem.span(@as([*:0]const u8, @ptrCast(ext_ptr))), "GL_EXT_texture_format_BGRA8888") != null;
         var made: [5]c.GLuint = @splat(0);
