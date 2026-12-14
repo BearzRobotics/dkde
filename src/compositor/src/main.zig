@@ -780,6 +780,7 @@ const Toplevel = struct {
         if (!self.listed) return;
         self.listed = false;
         if (server.grabbed == self) resetCursorMode();
+        if (pressed_on == self) pressed_on = null;
         overviewForget(self);
         freeWobble(self);
         if (server.opacify_for == self) server.opacify_for = null;
@@ -837,6 +838,9 @@ const Toplevel = struct {
 
     fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
         const self: *Toplevel = @fieldParentPtr("destroy", listener.?);
+        // A window that was never listed (or no longer is) can still have been grabbed or pressed on.
+        if (server.grabbed == self) resetCursorMode();
+        if (pressed_on == self) pressed_on = null;
         // Normally done at unmap; nothing may be left pointing at what is freed below.
         self.unlist();
         self.releaseSnap();
@@ -1347,7 +1351,8 @@ fn geometryOf(t: *Toplevel) layout.Rect {
 
 fn place(t: *Toplevel, r: layout.Rect) void {
     c.wlr_scene_node_set_position(&t.tree.*.node, r.x, r.y);
-    if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, r.w, r.h);
+    // A panel with a large exclusive zone can leave no room at all: a size below zero aborts wlroots.
+    if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, @max(r.w, 0), @max(r.h, 0));
     if (t.xs) |x| c.wlr_xwayland_surface_configure(x, @intCast(r.x), @intCast(r.y), @intCast(@max(r.w, 1)), @intCast(@max(r.h, 1)));
 }
 
@@ -3304,6 +3309,8 @@ fn finishMove() void {
 var pressed_on: ?*Toplevel = null;
 
 fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
+    // An unmapped window is in none of the lists that forget a grab on it.
+    if (!t.listed) return;
     // Only the window that has the pointer may start a grab: the one under it, or the one the button was
     // pressed on. A pointer thrown out of the window in one movement has left it by the time the client
     // asks to be moved, and the drag still belongs to that window.
@@ -3466,7 +3473,12 @@ fn constrainMotion(dx: *f64, dy: *f64) bool {
 /// only with a token that came from input (it names a seat), so a program cannot raise itself unasked.
 fn onActivationRequest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_xdg_activation_v1_request_activate_event = @ptrCast(@alignCast(data));
-    if (server.locked or event.token.*.seat == null) return;
+    const token = event.token;
+    if (server.locked or token.*.seat == null or token.*.surface == null) return;
+    // The serial must be one the token's maker really received from input: wlroots only stores it.
+    const maker = c.wl_resource_get_client(token.*.surface.*.resource);
+    const seat_client = c.wlr_seat_client_for_wl_client(token.*.seat, maker) orelse return;
+    if (!c.wlr_seat_client_validate_event_serial(seat_client, token.*.serial)) return;
     const root = c.wlr_surface_get_root_surface(event.surface);
     for (server.toplevels.items) |t| {
         if (t.surf() == @as(?*c.wlr_surface, root)) {
@@ -4584,6 +4596,22 @@ fn loadConfig() void {
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
+    // An effect switched off by the reload must not leave its mode on: paint mode swallows the pointer, and
+    // only the (now disabled) toggle could leave it; shelved windows are hidden and could not be brought back.
+    if (!cfg.effects.paint and server.paint_on) {
+        server.paint_on = false;
+        server.paint_down = false;
+        server.paint_pts.clearRetainingCapacity();
+    }
+    if (!cfg.effects.fire) server.fire_on = false;
+    if (!cfg.effects.lens) server.lens_on = false;
+    if (!cfg.effects.shelf) {
+        for (server.managed.items) |t| {
+            if (!t.shelved) continue;
+            t.shelved = false;
+            showIfVisible(t);
+        }
+    }
     server.filter = cfg.effects.filter;
     if (!cfg.effects.zoom) server.zoom_target = 1;
     if (server.overview != null and !(cfg.effects.scale or cfg.effects.expo or cfg.effects.switcher != .off)) closeOverview(null);
@@ -4599,7 +4627,13 @@ fn loadConfig() void {
         t.workspace = server.ws.count - 1;
         showIfVisible(t);
     }
-    if (server.ws.active >= server.ws.count) switchWorkspace(server.ws.count - 1);
+    if (server.ws.active >= server.ws.count) {
+        // While locked switchWorkspace does nothing, and the index would stay out of range for good.
+        if (server.locked) {
+            server.ws.active = server.ws.count - 1;
+            for (server.managed.items) |t| showIfVisible(t);
+        } else switchWorkspace(server.ws.count - 1);
+    }
     workspaces.refresh();
     server.policy = cfg.policy;
     server.layout_options = cfg.options;
