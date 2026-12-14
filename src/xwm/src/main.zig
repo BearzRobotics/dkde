@@ -1939,6 +1939,8 @@ var overlay_zones: [layout.snap_layouts.len][4]c.xcb_window_t = std.mem.zeroes([
 var overlay_hover: ?layout.ZoneIndex = null;
 var snap_hit: ?layout.ZoneIndex = null;
 var snap_hit_mon: usize = 0;
+/// The monitor the outline was drawn on: the drop lands there, not on the monitor the window's middle is on.
+var snap_target_mon: usize = 0;
 
 const color_card: u32 = 0x17171c;
 const color_cell: u32 = 0x292930;
@@ -2051,6 +2053,7 @@ fn updateSnapPreview(root_x: i32, root_y: i32) void {
     };
     if (snap_target == null or !std.meta.eql(snap_target.?, target)) {
         snap_target = target;
+        snap_target_mon = mon;
         const r = targetRect(target, mon);
         const t: i32 = 4;
         snapBar(0, .{ .x = r.x, .y = r.y, .w = r.w, .h = t });
@@ -2074,9 +2077,10 @@ fn finishDrag() void {
     const target = snap_target orelse return;
     if (d.resize) return;
     const cl = d.client;
+    cl.mon = @intCast(snap_target_mon);
     switch (target) {
         .region => {
-            const r = targetRect(target, monitorFor(cl));
+            const r = targetRect(target, snap_target_mon);
             cl.x = r.x;
             cl.y = r.y;
             cl.w = r.w;
@@ -2424,9 +2428,12 @@ fn buttonHeld() bool {
 }
 
 /// Takes the pointer for a drag or a gesture. The answer is not waited for.
-fn grabPointer() void {
+/// Takes the pointer for a drag or a gesture; false when the server refused (another program holds it).
+fn grabPointer() bool {
     const cookie = c.xcb_grab_pointer(conn, 0, root, c.XCB_EVENT_MASK_BUTTON_RELEASE | c.XCB_EVENT_MASK_POINTER_MOTION, c.XCB_GRAB_MODE_ASYNC, c.XCB_GRAB_MODE_ASYNC, c.XCB_NONE, c.XCB_NONE, c.XCB_CURRENT_TIME);
-    c.xcb_discard_reply(conn, cookie.sequence);
+    const reply = c.xcb_grab_pointer_reply(conn, cookie, null) orelse return false;
+    defer std.c.free(reply);
+    return reply.*.status == c.XCB_GRAB_STATUS_SUCCESS;
 }
 
 fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
@@ -2451,13 +2458,17 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
         const y = coordinate(d[1]);
         if (dir == 11) {
             finishDrag();
-        } else if ((dir == 8 or dir <= 7) and buttonHeld()) {
+        } else if ((dir == 8 or dir <= 7) and cl.kind == .normal and !cl.fullscreen and buttonHeld()) {
             // 0..7: top-left, top, top-right, right, bottom-right, bottom, bottom-left, left.
             const sxs = [_]i32{ -1, 0, 1, 1, 1, 0, -1, -1 };
             const sys = [_]i32{ -1, -1, -1, 0, 1, 1, 1, 0 };
             if (dir == 8) startDrag(cl, x, y, false, 1, 1) else startDrag(cl, x, y, true, sxs[dir], sys[dir]);
             // The program let go of its pointer grab before asking; the window manager holds the pointer for the drag.
-            grabPointer();
+            // Without the grab no motion or release would reach us: a drag nobody can end.
+            if (!grabPointer()) {
+                drag = null;
+                hideSnapPreview();
+            }
             _ = c.xcb_flush(conn);
         }
     } else if (ev.type == atom(.WM_CHANGE_STATE)) {
@@ -2471,8 +2482,16 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
                 applyStateAction(&cl.maximized, d[0]);
             } else if (prop == atom(._NET_WM_STATE_SKIP_TASKBAR)) {
                 applyStateAction(&cl.skip_taskbar, d[0]);
+            } else if (prop == atom(._NET_WM_STATE_STICKY)) {
+                applyStateAction(&cl.sticky, d[0]);
+                // Unstuck, it stays on the desktop that is showing.
+                if (!cl.sticky) cl.ws = @intCast(ws_current);
+            } else if (prop == atom(._NET_WM_STATE_BELOW)) {
+                applyStateAction(&cl.below, d[0]);
+                if (cl.below) cl.above = false;
             } else if (prop == atom(._NET_WM_STATE_ABOVE)) {
                 applyStateAction(&cl.above, d[0]);
+                if (cl.above) cl.below = false;
             } else if (prop == atom(._NET_WM_STATE_HIDDEN)) {
                 var m = cl.minimized;
                 applyStateAction(&m, d[0]);
@@ -2519,7 +2538,7 @@ fn onButtonPress(ev: *const c.xcb_button_press_event_t) void {
         gesture_on = true;
         gesture_pts.clearRetainingCapacity();
         gesture_pts.append(gpa, .{ @floatFromInt(ev.root_x), @floatFromInt(ev.root_y) }) catch {};
-        grabPointer();
+        if (!grabPointer()) gesture_on = false;
         _ = c.xcb_flush(conn);
         return;
     }
