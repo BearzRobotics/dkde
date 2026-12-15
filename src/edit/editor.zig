@@ -1619,6 +1619,11 @@ pub const Editor = struct {
         defer self.allocator.free(bytes);
         var real_buf: [4096]u8 = undefined;
         const target = Doc.saveTarget(path, &real_buf);
+        // A share that does not answer must not hold the window: asked first, with a time limit.
+        if (common.fsio.probe(std.fs.path.dirname(target) orelse ".", 4000) == .unknown) {
+            self.flash(tr("The place does not answer, so the file was not saved. Is the network share connected?"));
+            return .failed;
+        }
         // A read-only file is not replaced behind its owner's back, even
         // where the folder would allow it.
         if (std.c.access(target.ptr, std.c.F_OK) == 0 and std.c.access(target.ptr, std.c.W_OK) != 0) {
