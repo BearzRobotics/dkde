@@ -13,6 +13,7 @@ const surface = @import("surface.zig");
 const Position = @import("position.zig").Position;
 const Taskbar = @import("taskbar.zig").Taskbar;
 const Tray = @import("tray.zig").Tray;
+const Applets = @import("applets.zig").Applets;
 const Quick = @import("quick.zig").Quick;
 const Desktop = common.desktop.Desktop;
 
@@ -88,6 +89,8 @@ pub const Bar = struct {
     taskbar: *Taskbar,
     tray_box: *gtk.Box,
     tray: ?*Tray,
+    applets_box: *gtk.Box,
+    applets: ?*Applets,
     quick_box: *gtk.Box,
     quick: ?*Quick,
     desktops_box: *gtk.Box,
@@ -115,6 +118,7 @@ pub const Bar = struct {
         on_start_data: *anyopaque,
         tray: ?*Tray,
         quick: ?*Quick,
+        applets: ?*Applets,
     ) !*Bar {
         const autohide_on = autohide;
         const vertical = position.isVertical();
@@ -203,6 +207,11 @@ pub const Bar = struct {
         // The virtual desktop indicator sits with the other system icons.
         root.append(desktops_box.as(gtk.Widget));
 
+        // The user's own applets (see applets.zig), left of the tray.
+        const applets_box = gtk.Box.new(if (vertical) .vertical else .horizontal, 4);
+        applets_box.as(gtk.Widget).addCssClass("dkde-applets");
+        root.append(applets_box.as(gtk.Widget));
+
         // Status icons of apps (StatusNotifierItem), left of the clock.
         const tray_box = gtk.Box.new(if (vertical) .vertical else .horizontal, 4);
         tray_box.as(gtk.Widget).addCssClass("dkde-tray");
@@ -256,6 +265,8 @@ pub const Bar = struct {
             .taskbar = taskbar,
             .tray_box = tray_box,
             .tray = tray,
+            .applets_box = applets_box,
+            .applets = applets,
             .quick_box = quick_box,
             .quick = quick,
             .desktops_box = desktops_box,
@@ -282,6 +293,7 @@ pub const Bar = struct {
             window.as(gtk.Widget).addController(motion.as(gtk.EventController));
         }
         if (tray) |t| t.addBox(tray_box);
+        if (applets) |ap| ap.addBox(applets_box);
         if (quick) |q| q.addBox(quick_box);
         if (autohide_on) {
             _ = gtk.Widget.signals.map.connect(window, *Bar, &onMap, self, .{});
@@ -295,6 +307,7 @@ pub const Bar = struct {
     pub fn destroy(self: *Bar) void {
         if (self.hide_source != 0) _ = glib.Source.remove(self.hide_source);
         if (self.tray) |t| t.removeBox(self.tray_box);
+        if (self.applets) |ap| ap.removeBox(self.applets_box);
         if (self.quick) |q| q.removeBox(self.quick_box);
         // Widgets first: their destroy handlers still use the taskbar's entries.
         self.window.destroy();

@@ -78,6 +78,21 @@ window.dkde-panel label.dkde-clock-glyph.glyph-before { padding-left: 8px; }
 window.dkde-panel label.dkde-clock-glyph.glyph-after { padding-right: 8px; }
 window.dkde-panel.vertical label.dkde-clock-glyph { padding: 0; }
 
+/* The user's applets: flat buttons beside the clock. */
+window.dkde-panel button.dkde-applet {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  padding: 0 8px;
+  margin: 4px 1px;
+  font-size: 90%;
+}
+window.dkde-panel button.dkde-applet:hover {
+  background-color: alpha(@dkde_fg, 0.1);
+}
+
 /* Taskbar buttons: flat, rounded. An open app has an accent-coloured bar
    underneath (a pinned app that is not running has none); the active window's is longer. */
 window.dkde-panel button.dkde-task {

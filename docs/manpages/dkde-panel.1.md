@@ -13,7 +13,7 @@ dkde-panel - the DKDE panel: taskbar, Start menu, clock, system tray, notificati
 **dkde-panel** [**-h** | **--help**] [**-V** | **--version**]
 
 # DESCRIPTION
-dkde-panel is the DKDE shell: the bar with the Start button, the running windows, the system tray, the quick settings and the clock; the Start menu; the wallpaper and the desktop icons; the desktop-notification daemon; the power window; the on-screen display for volume and brightness; calendar reminders; battery warnings. Search terms: taskbar, start menu, system tray, notification area, status icons, panel, dock, clock, wallpaper, desktop background, volume key, brightness key, power menu, shutdown, log off, Ctrl+Alt+Delete.
+dkde-panel is the DKDE shell: the bar with the Start button, the running windows, the system tray, the quick settings and the clock; the Start menu; the wallpaper and the desktop icons; the desktop-notification daemon; the power window; the on-screen display for volume and brightness; calendar reminders; battery warnings. Search terms: applets, custom bar widgets, taskbar, start menu, system tray, notification area, status icons, panel, dock, clock, wallpaper, desktop background, volume key, brightness key, power menu, shutdown, log off, Ctrl+Alt+Delete.
 
 With no arguments it starts the panel and runs until it is stopped. With the operand **msg** it does not start a panel: it sends *COMMAND* to the running panel over its control socket, prints nothing on success and exits (see COMMANDS).
 
@@ -31,6 +31,8 @@ With no arguments it starts the panel and runs until it is stopped. With the ope
          (top right), volume/brightness popup, power window
    control:  $XDG_RUNTIME_DIR/dkde/panel.sock  <--  dkde-panel msg COMMAND
 ```
+
+Applets: programs of your own named in panel.toml (**["applet:NAME"]** tables, see **panel.toml**(5)) can show a line of text, a tooltip and an icon on the bar; the panel runs them every so many seconds, or keeps one running and shows each line it prints. The panel has no plugin interface for them.
 
 On Wayland it needs a compositor that offers **wlr-layer-shell** and **wlr-foreign-toplevel-management** (dkde-compositor and labwc do). Features that depend on an optional protocol or on a session D-Bus are switched off when it is missing; the panel itself still starts. It owns the D-Bus names **org.freedesktop.Notifications** (notification daemon: summary, body as plain text, icon, replacing, expiry and closing by click; actions are not supported) and **org.kde.StatusNotifierWatcher** (the system tray) on the session bus; if another program already owns them, that part is not available. Without a session bus there are no notifications or tray icons.
 

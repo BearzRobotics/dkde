@@ -112,3 +112,12 @@ low-battery = 15
 critical-battery = 5
 # poweroff (default), sleep or none (warn only). Sleep uses [menu] sleep-command.
 critical-battery-action = "poweroff"
+
+# Applets: programs of your own shown on the bar (see panel.toml(5)).
+# Each prints TEXT, a TAB, TOOLTIP, a TAB, ICON (only the text is needed).
+# ["applet:weather"]
+# command = "/home/me/bin/weather"
+# interval = 600                  # seconds between runs
+# on-click = "xdg-open https://example.org"
+# stream = false                  # true: keep it running, each line updates
+# max-chars = 24

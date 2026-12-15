@@ -22,6 +22,7 @@ const Notifications = @import("notifications.zig").Notifications;
 const Reminders = @import("reminders.zig").Reminders;
 const PowerWatch = @import("powerwatch.zig").PowerWatch;
 const Tray = @import("tray.zig").Tray;
+const Applets = @import("applets.zig").Applets;
 const Quick = @import("quick.zig").Quick;
 const Osd = @import("osd.zig").Osd;
 const sysevents = @import("sysevents.zig");
@@ -57,6 +58,7 @@ const App = struct {
     reminders: ?*Reminders = null,
     power_watch: ?*PowerWatch = null,
     tray: ?*Tray = null,
+    applets: ?*Applets = null,
     quick: ?*Quick = null,
     osd: ?*Osd = null,
     /// Windows and workspaces, whichever display backend is running.
@@ -100,6 +102,7 @@ const App = struct {
         // The tray exists before the bars so they can show its icons at once.
         self.tray = Tray.create(self.allocator);
         self.quick = Quick.create(self.allocator, &self.config);
+        self.applets = Applets.create(self.allocator, &self.config);
         self.osd = Osd.create(self.allocator);
         if (self.quick) |q| q.osd = self.osd;
         self.desktop = openDesktop(self);
@@ -305,6 +308,7 @@ const App = struct {
 
     fn onConfigChanged(self: *App) void {
         if (self.quick) |q| q.reload();
+        if (self.applets) |ap| ap.reload();
         self.applyWallpaperStyle();
         if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
             self.rebuildSurfaces();
@@ -479,7 +483,7 @@ const App = struct {
 
             self.wallpapers.append(self.allocator, Wallpaper.create(monitor, image, self.wallpaperFit(), if (i == main_monitor and self.config.getBool("desktop", "icons", true)) &self.config else null)) catch return;
             if (i != main_monitor and !self.built_other_monitors) continue;
-            const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), onStartClicked, self, self.tray, self.quick) catch |err| {
+            const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), onStartClicked, self, self.tray, self.quick, self.applets) catch |err| {
                 std.log.err("cannot create bar: {s}", .{@errorName(err)});
                 return;
             };
@@ -638,6 +642,7 @@ const App = struct {
         if (self.power_watch) |w| w.destroy();
         if (self.notifications) |n| n.destroy();
         if (self.tray) |tray| tray.destroy();
+        if (self.applets) |ap| ap.destroy();
         if (self.quick) |q| q.destroy();
         if (self.osd) |o| o.destroy();
         self.desktop.destroy();
@@ -865,6 +870,8 @@ test {
 
 test {
     _ = @import("tray.zig");
+    _ = @import("applet.zig");
+    _ = @import("applets.zig");
 }
 
 test {

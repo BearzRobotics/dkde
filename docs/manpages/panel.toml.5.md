@@ -113,7 +113,38 @@ Read by **dkde-idle** (idle actions), by the panel (battery warnings) and by the
 
 A computer without a battery is never checked. The changes apply the moment the file is saved.
 
+# ["applet:NAME"]
+Programs of your own shown on the bar, beside the tray (so a clock, a weather figure, a mail count). Each program has its own table; NAME is letters, digits, **-** and **_**, up to 32, and the applets are shown in the order they are written in the file. At most 12 are run. Nothing is installed or loaded into the panel: it starts the program as any other, with no shell, and reads what it prints. Dkde-settings does not edit these tables; edit the file, and the change applies when it is saved.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| command | string | none | The program and its arguments, split as a shell would split them (quotes and backslashes) but **with no shell**: no variables, **~**, pipes or globs. For those, write **sh -c '...'**. Required; a table without it is reported and left out. |
+| interval | integer | 60 | Seconds from the end of one run to the start of the next, 1 to 86400. A run that takes more than 10 seconds is stopped. A wrong value is reported and 60 is used. |
+| stream | boolean | false | Keep the program running instead: every line it prints replaces what is shown. When it stops it is started again after 5 seconds, then 10, doubling to 2 minutes, and back to 5 after a run of 30 seconds. **interval** is not used. The program is ended when the panel ends. |
+| on-click | string | "" | A command (split as above) run when the applet is left-clicked. An interval applet is run again a second later, to show what the click changed. |
+| on-right-click | string | "" | The same for a right click. |
+| max-chars | integer | 24 | The longest text shown, in characters, 1 to 80; more is cut with an ellipsis. |
+| enabled | boolean | true | **false** leaves the applet out without removing its table. |
+
+What a program prints: one line of **TEXT**, a TAB, **TOOLTIP**, a TAB and **ICON**; only the text is needed. An interval program's first line is used (the rest is ignored); a stream's every line. In the tooltip a **\n** is a new line. The icon is the name of a theme icon (**weather-clear-symbolic**) or the full path of a picture. Control characters are replaced by spaces, a line that is not valid UTF-8 or longer than 4096 bytes is dropped, and the program's error output is thrown away. An applet with neither text nor icon is not shown, so a program hides its applet by printing an empty line. The program runs with your rights and has no input.
+
 # EXAMPLES
+A battery-style figure from a script, and a stream that follows the keyboard layout, with a click to switch it:
+
+```toml
+["applet:weather"]
+command = "/home/me/bin/weather"
+interval = 600
+on-click = "xdg-open https://example.org/forecast"
+
+["applet:layout"]
+command = "/home/me/bin/watch-layout"
+stream = true
+max-chars = 4
+```
+
+where **weather** prints, for example, `printf '%s\t%s\t%s\n' "22°C" "Sunny\nWind 5 km/h" weather-clear-symbolic`.
+
 A 24-hour clock with the date, the bar at the top, and window titles on the buttons:
 
 ```toml
