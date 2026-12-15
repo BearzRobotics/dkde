@@ -63,6 +63,8 @@ pub const NmPage = struct {
     /// Settings are being read or written for `edit_uuid`.
     edit_pending: bool = false,
     edit_active: bool = false,
+    /// The profile being edited is a VPN: the form then offers to send all traffic through it.
+    edit_vpn: bool = false,
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = win.SettingsWindow.newPage(common.tr("Network"));
@@ -331,9 +333,10 @@ pub const NmPage = struct {
                     hp.button(NmPage, self, common.tr("Disconnect"), onDown, c.uuid, "")
                 else
                     hp.button(NmPage, self, common.tr("Connect"), onUpVpn, c.uuid, "");
+                const vedit = hp.button(NmPage, self, common.tr("Edit\u{2026}"), onEditVpn, c.uuid, if (c.device.len > 0) "active" else "");
                 const vforget = hp.button(NmPage, self, common.tr("Forget"), onForget, c.uuid, c.name);
                 vforget.as(gtk.Widget).addCssClass("destructive-action");
-                win.SettingsWindow.addRowDesc(self.vpn_box, vtitle, vdesc, hp.buttonRow(&.{ vtoggle, vforget }).as(gtk.Widget));
+                win.SettingsWindow.addRowDesc(self.vpn_box, vtitle, vdesc, hp.buttonRow(&.{ vedit, vtoggle, vforget }).as(gtk.Widget));
                 continue;
             }
             var title_buf: [200]u8 = undefined;
@@ -467,8 +470,17 @@ pub const NmPage = struct {
 
     // ---- the details form ------------------------------------------------------------------
 
+    fn onEditVpn(self: *NmPage, uuid: []const u8, active: []const u8) void {
+        self.editing(uuid, active, true);
+    }
+
     fn onEdit(self: *NmPage, uuid: []const u8, active: []const u8) void {
+        self.editing(uuid, active, false);
+    }
+
+    fn editing(self: *NmPage, uuid: []const u8, active: []const u8, vpn: bool) void {
         if (self.edit_pending) return;
+        self.edit_vpn = vpn;
         if (self.edit_uuid) |s| gpa.free(s);
         self.edit_uuid = gpa.dupe(u8, uuid) catch {
             self.edit_uuid = null;
@@ -476,7 +488,7 @@ pub const NmPage = struct {
         };
         self.edit_active = active.len > 0;
         self.edit_pending = true;
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns", "connection", "show", uuid }, onSettings);
+        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.never-default,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.never-default", "connection", "show", uuid }, onSettings);
     }
 
     fn onSettings(self: *NmPage, ok: bool, out: []const u8) void {
@@ -493,6 +505,8 @@ pub const NmPage = struct {
         guard: *hw.Guard(NmPage),
         dialog: *gtk.Window,
         autoconnect: *gtk.Switch,
+        /// A VPN only: all traffic goes through it (off: only the traffic for its own network).
+        all_traffic: ?*gtk.Switch = null,
         method: [2]*gtk.DropDown,
         address: [2]*gtk.Entry,
         gateway: [2]*gtk.Entry,
@@ -542,6 +556,23 @@ pub const NmPage = struct {
             ac_row.append(ac_label.as(gtk.Widget));
             ac_row.append(self.autoconnect.as(gtk.Widget));
             box.append(ac_row.as(gtk.Widget));
+            if (page.edit_vpn) {
+                const sw = gtk.Switch.new();
+                sw.setActive(@intFromBool(!s.never_default4));
+                self.all_traffic = sw;
+                const row = gtk.Box.new(.horizontal, 12);
+                const label = gtk.Label.new(common.tr("Send all traffic through this VPN"));
+                label.as(gtk.Widget).setHexpand(1);
+                label.setXalign(0);
+                row.append(label.as(gtk.Widget));
+                row.append(sw.as(gtk.Widget));
+                box.append(row.as(gtk.Widget));
+                const note = gtk.Label.new(common.tr("Off: only the traffic for the VPN's own network goes through it; the rest uses the normal connection."));
+                note.setXalign(0);
+                note.setWrap(1);
+                note.as(gtk.Widget).addCssClass("dim-label");
+                box.append(note.as(gtk.Widget));
+            }
 
             const fams = [2]struct { title: [:0]const u8, ip: np.Ip, example: [:0]const u8 }{
                 .{ .title = common.tr("IPv4"), .ip = s.v4, .example = "192.168.1.20/24" },
@@ -644,7 +675,15 @@ pub const NmPage = struct {
 
         fn onSave(_: *gtk.Button, self: *EditForm) callconv(.c) void {
             if (self.guard.dead) return self.dialog.destroy();
-            const new: np.Settings = .{ .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1) };
+            var new: np.Settings = .{ .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1), .never_default4 = self.original.never_default4, .never_default6 = self.original.never_default6 };
+            if (self.all_traffic) |sw| {
+                // Only when the switch was moved: a profile whose two families differ stays as it is otherwise.
+                const only_own = sw.getActive() == 0;
+                if (only_own != self.original.never_default4) {
+                    new.never_default4 = only_own;
+                    new.never_default6 = only_own;
+                }
+            }
             np.checkChanged(self.original.v4, new.v4, false) catch |e| return self.fail("IPv4: ", e);
             np.checkChanged(self.original.v6, new.v6, true) catch |e| return self.fail("IPv6: ", e);
             const page = self.page;

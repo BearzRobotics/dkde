@@ -161,7 +161,17 @@ pub const Ip = struct {
     dns: []const u8 = "",
 };
 
-pub const Settings = struct { name: []const u8 = "", autoconnect: bool = true, v4: Ip = .{}, v6: Ip = .{} };
+pub const Settings = struct {
+    name: []const u8 = "",
+    autoconnect: bool = true,
+    v4: Ip = .{},
+    v6: Ip = .{},
+    /// "Only for resources on this network" (`ipv4.never-default`, `ipv6.never-default`): the connection is not
+    /// given the default route, so only the traffic for its own network goes through it. For a VPN, no is
+    /// "send all traffic through it".
+    never_default4: bool = false,
+    never_default6: bool = false,
+};
 
 /// `nmcli -t -f connection.autoconnect,ipv4.method,... connection show <uuid>`: "key:value" lines.
 pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
@@ -174,6 +184,8 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
         const value = std.mem.trim(u8, f[1], " ");
         if (std.mem.eql(u8, key, "connection.id")) s.name = value;
         if (std.mem.eql(u8, key, "connection.autoconnect")) s.autoconnect = !std.mem.eql(u8, value, "no");
+        if (std.mem.eql(u8, key, "ipv4.never-default")) s.never_default4 = std.mem.eql(u8, value, "yes");
+        if (std.mem.eql(u8, key, "ipv6.never-default")) s.never_default6 = std.mem.eql(u8, value, "yes");
         const is4 = std.mem.startsWith(u8, key, "ipv4.");
         const is6 = std.mem.startsWith(u8, key, "ipv6.");
         if (!is4 and !is6) continue;
@@ -289,6 +301,8 @@ pub fn changes(a: std.mem.Allocator, old: Settings, new: Settings) ![]const []co
     const eql = std.mem.eql;
     var out: std.ArrayList([]const u8) = .empty;
     if (old.autoconnect != new.autoconnect) try out.appendSlice(a, &.{ "connection.autoconnect", if (new.autoconnect) "yes" else "no" });
+    if (old.never_default4 != new.never_default4) try out.appendSlice(a, &.{ "ipv4.never-default", if (new.never_default4) "yes" else "no" });
+    if (old.never_default6 != new.never_default6) try out.appendSlice(a, &.{ "ipv6.never-default", if (new.never_default6) "yes" else "no" });
     inline for (.{ "v4", "v6" }, .{ "ipv4", "ipv6" }) |field_name, key| {
         const was: Ip = @field(old, field_name);
         const now: Ip = @field(new, field_name);
@@ -502,4 +516,23 @@ test "signs and half addresses are refused" {
     try checkAddress("fe80::1/64", true);
     try checkDns("2001:4860:4860::8888", true);
     try checkGateway("10.0.0.1", false);
+}
+
+test "a VPN's route setting is read and only changed when it was" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "connection.id:wgtest\nconnection.autoconnect:yes\nipv4.method:manual\nipv4.never-default:no\nipv6.never-default:yes\nipv6.method:disabled\n";
+    const old = try parseSettings(a, text);
+    try testing.expect(!old.never_default4 and old.never_default6);
+    try testing.expectEqual(@as(usize, 0), (try changes(a, old, old)).len);
+    var new = old;
+    new.never_default4 = true;
+    new.never_default6 = false;
+    const diff = try changes(a, old, new);
+    try testing.expectEqual(@as(usize, 4), diff.len);
+    try testing.expectEqualStrings("ipv4.never-default", diff[0]);
+    try testing.expectEqualStrings("yes", diff[1]);
+    try testing.expectEqualStrings("ipv6.never-default", diff[2]);
+    try testing.expectEqualStrings("no", diff[3]);
 }
