@@ -43,7 +43,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\PAGE is one of:
         \\  appearance taskbar windows effects startmenu   (Personalization)
-        \\  display audio power about developer            (System)
+        \\  display audio power freeze about developer     (System)
         \\  network bluetooth printers mouse keyboard shortcuts  (Devices)
         \\  defaults terminal sources                      (Apps)
         \\  datetime region                                (Time & language)
@@ -97,6 +97,7 @@ test {
     _ = @import("sessionconf.zig");
     _ = @import("powerextra.zig");
     _ = @import("sourcespage.zig");
+    _ = @import("freezepage.zig");
 }
 
 // A test declared inside a struct is compiled only when the struct is referenced: name these two.

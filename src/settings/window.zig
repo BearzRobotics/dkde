@@ -27,6 +27,7 @@ const regionpage = @import("regionpage.zig");
 const onlinepage = @import("onlinepage.zig");
 const loginpage = @import("loginpage.zig");
 const sourcespage = @import("sourcespage.zig");
+const freezepage = @import("freezepage.zig");
 const termpreview = @import("termpreview.zig");
 const fontpicker = @import("fontpicker.zig");
 
@@ -66,6 +67,7 @@ const pages = [_]Page{
     .{ .id = "sources", .title = "Software sources", .icon = "system-software-install-symbolic", .category = 3, .desc = "Where Software gets apps: apk repositories and Flatpak remotes (administrator)" },
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
     .{ .id = "region", .title = "Language & region", .icon = "preferences-desktop-locale-symbolic", .category = 4, .desc = "Language, and how dates, numbers, currency and measurements are written" },
+    .{ .id = "freeze", .title = "Reset on reboot", .icon = "view-refresh-symbolic", .category = 1, .desc = "dkfreeze: undo everything at each reboot, for library and lab computers (administrator; where dkfreeze is installed)" },
     .{ .id = "about", .title = "About", .icon = "help-about-symbolic", .category = 1, .desc = "This computer: name, system, processor, memory, storage" },
     .{ .id = "developer", .title = "For developers", .icon = "applications-development-symbolic", .category = 1, .desc = "Logging, the GTK inspector and diagnostics for DKDE programs" },
     .{ .id = "online", .title = "Online accounts", .icon = "preferences-system-network-symbolic", .category = 5, .desc = "Optional online calendars for the calendar and its reminders" },
@@ -661,6 +663,8 @@ pub const SettingsWindow = struct {
                 loginpage.LoginPage.build(self)
             else if (std.mem.eql(u8, id, "sources"))
                 sourcespage.SourcesPage.build(self)
+            else if (std.mem.eql(u8, id, "freeze"))
+                freezepage.FreezePage.build(self)
             else if (std.mem.eql(u8, id, "power"))
                 hwpages.PowerPage.build(self)
             else if (std.mem.eql(u8, id, "datetime"))
