@@ -84,7 +84,9 @@ pub fn parseSize(text: []const u8) u64 {
     const n = std.fmt.parseFloat(f64, t[0..i]) catch return 0;
     const unit = std.mem.trim(u8, t[i..], " \u{a0}");
     const k: f64 = if (std.mem.startsWith(u8, unit, "GB")) 1e6 else if (std.mem.startsWith(u8, unit, "MB")) 1e3 else if (std.mem.startsWith(u8, unit, "kB") or std.mem.startsWith(u8, unit, "KB")) 1 else if (std.mem.startsWith(u8, unit, "bytes")) 0.001 else return 0;
-    return @intFromFloat(n * k);
+    const kb = n * k;
+    if (!(kb >= 0) or kb > 1e15) return 0; // not a size (or not a number: inf, a very long string of digits)
+    return @intFromFloat(kb);
 }
 
 fn field(it: *std.mem.SplitIterator(u8, .scalar)) []const u8 {

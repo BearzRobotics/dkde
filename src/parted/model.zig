@@ -175,7 +175,8 @@ pub fn parseLsblk(arena: Allocator, text: []const u8) !([]const Disk) {
                 try parts.append(arena, .{
                     .path = try arena.dupe(u8, str(ko.get("path"))),
                     .number = trailingNumber(name),
-                    .start = num(ko.get("start")),
+                    // lsblk reads the kernel's start, which counts 512-byte units whatever the disk's own sector size is.
+                    .start = num(ko.get("start")) * 512 / sector,
                     .size = num(ko.get("size")),
                     .fstype = try arena.dupe(u8, str(ko.get("fstype"))),
                     .label = try arena.dupe(u8, str(ko.get("label"))),

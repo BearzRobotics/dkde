@@ -249,6 +249,8 @@ const Assist = struct {
         var parts = std.mem.splitScalar(u8, spec, ',');
         var v: [6]i32 = undefined;
         for (&v) |*slot| slot.* = std.fmt.parseInt(i32, parts.next() orelse return null, 10) catch return null;
+        // Far beyond any screen; the sums made with these (a percentage of the width) cannot overflow.
+        for (v) |n| if (n > 1_000_000 or n < -1_000_000) return null;
         const layout_index: usize = @intCast(@max(v[0], 0));
         const taken: usize = @intCast(@max(v[1], 0));
         if (layout_index >= layouts.len or taken >= layouts[layout_index].len) return null;

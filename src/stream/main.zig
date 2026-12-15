@@ -434,8 +434,9 @@ const Stream = struct {
                 const w = if (self.buf_w > 0) self.buf_w else 1280;
                 const h = if (self.buf_h > 0) self.buf_h else 720;
                 // Cell centres, scaled from the terminal's grid onto the output.
-                const x = @min(w - 1, (p.col * 2 - 1) * w / (self.cols * 2));
-                const y = @min(h - 1, (p.row * 2 - 1) * h / (self.rows * 2));
+                // In 64 bits: a report with an absurd column must not overflow.
+                const x: u32 = @intCast(@min(@as(u64, w) - 1, (@as(u64, p.col) * 2 -| 1) * w / (@as(u64, self.cols) * 2)));
+                const y: u32 = @intCast(@min(@as(u64, h) - 1, (@as(u64, p.row) * 2 -| 1) * h / (@as(u64, self.rows) * 2)));
                 pointer.motionAbsolute(t, x, y, w, h);
                 pointer.frame();
             },

@@ -82,6 +82,8 @@ const Snip = struct {
     preview: *gtk.Picture,
     status: *gtk.Label,
     delay: *gtk.SpinButton,
+    close_hooked: bool = false,
+    lingering: bool = false,
 
     registry: ?*wl.Registry = null,
     /// Screenshots go through the shared desktop API.
@@ -361,6 +363,12 @@ const Snip = struct {
 
         // Always copy, so a screenshot can be pasted even if saving fails.
         gdk.Display.getDefault().?.getClipboard().setTexture(texture);
+        // Closing this window must not take the clipboard picture with it (on Wayland only the program that
+        // copied it can give it out): the program stays, without a window, as after the editor's Copy.
+        if (!self.close_hooked) {
+            self.close_hooked = true;
+            _ = gtk.Window.signals.close_request.connect(self.window.as(gtk.Window), *Snip, &onWindowClose, self, .{});
+        }
 
         const dir = self.screenshotDir() orelse return self.fail(common.tr("Cannot create the Screenshots folder."));
         defer self.allocator.free(dir);
@@ -372,6 +380,7 @@ const Snip = struct {
         defer self.allocator.free(path);
 
         if (texture.saveToPng(path) == 0) return self.fail(common.tr("Could not save the screenshot."));
+        _ = std.c.chmod(path.ptr, 0o600); // a screenshot may show a password: for this user only
         var buf: [768]u8 = undefined;
         self.status.setText(std.fmt.bufPrintSentinel(&buf, "Saved to {s} and copied to the clipboard.", .{path}, 0) catch "Saved.");
     }
@@ -433,6 +442,7 @@ const Snip = struct {
         if (texture.saveToPng(path) == 0) {
             common.notify.send(common.tr("Screenshot not saved"), common.tr("The file could not be written. The picture is on the clipboard."), "dialog-warning");
         } else {
+            _ = std.c.chmod(path.ptr, 0o600);
             var buf: [768]u8 = undefined;
             const body = std.fmt.bufPrintSentinel(&buf, "{s}\nAlso on the clipboard.", .{path}, 0) catch "Saved.";
             common.notify.send(common.tr("Screenshot saved"), body, "applets-screenshooter");
@@ -444,6 +454,7 @@ const Snip = struct {
     /// so after a copy it stays, with no window, until something else is
     /// copied (or half an hour has passed), then exits.
     fn lingerForClipboard(self: *Snip) void {
+        self.lingering = true;
         const app = self.window.as(gtk.Window).getApplication() orelse return;
         const clipboard = gdk.Display.getDefault().?.getClipboard();
         _ = gdk.Clipboard.signals.changed.connect(clipboard, *Snip, &onClipboardChanged, self, .{});
@@ -452,6 +463,13 @@ const Snip = struct {
         // The hold keeps the program alive. The window is only hidden: destroying
         // it would free `self`, which the caller and the handlers above still use.
         self.window.as(gtk.Widget).setVisible(0);
+    }
+
+    fn onWindowClose(_: *gtk.Window, self: *Snip) callconv(.c) c_int {
+        // Only when something was copied here; with the editor open this window is not the one closing.
+        if (self.lingering) return 0;
+        self.lingerForClipboard();
+        return 1;
     }
 
     fn onClipboardChanged(clipboard: *gdk.Clipboard, self: *Snip) callconv(.c) void {
@@ -472,7 +490,7 @@ const Snip = struct {
     fn screenshotDir(self: *Snip) ?[:0]u8 {
         const pictures = glib.getUserSpecialDir(.directory_pictures) orelse glib.getHomeDir();
         const dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/Screenshots", .{std.mem.span(pictures)}, 0) catch return null;
-        if (glib.mkdirWithParents(dir, 0o755) != 0) {
+        if (glib.mkdirWithParents(dir, 0o700) != 0) {
             self.allocator.free(dir);
             return null;
         }
@@ -916,6 +934,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 ok = false;
                 break :blk 0;
             };
+            // Far beyond any screen: also keeps the sums made with them from overflowing.
+            for (v) |n| if (n > 1_000_000 or n < -1_000_000) {
+                ok = false;
+            };
             if (ok and v[2] > 0 and v[3] > 0) {
                 preset = .{ .x = v[0], .y = v[1], .w = v[2], .h = v[3] };
                 immediate = .scroll;
@@ -930,6 +952,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
             for (&v) |*slot| slot.* = std.fmt.parseInt(i32, parts.next() orelse "x", 10) catch blk: {
                 ok = false;
                 break :blk 0;
+            };
+            // Far beyond any screen: also keeps the sums made with them from overflowing.
+            for (v) |n| if (n > 1_000_000 or n < -1_000_000) {
+                ok = false;
             };
             if (ok and v[2] > 0 and v[3] > 0) area = .{ .x = v[0], .y = v[1], .w = v[2], .h = v[3] };
             arg_index += 1;

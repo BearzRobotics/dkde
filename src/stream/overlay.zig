@@ -99,7 +99,7 @@ pub fn parseStatus(text: []const u8) Model {
             const bracket = std.mem.indexOfScalar(u8, tail, ']') orelse tail.len;
             var words = std.mem.tokenizeAny(u8, tail[0..bracket], " ");
             if (words.next()) |number| {
-                if (std.fmt.parseFloat(f64, number)) |f| node.volume = @intFromFloat(@round(@max(0, f) * 100)) else |_| {}
+                if (std.fmt.parseFloat(f64, number)) |f| node.volume = @intFromFloat(@round(std.math.clamp(f, 0, 100) * 100)) else |_| {}
             }
             node.muted = std.mem.indexOf(u8, tail[0..bracket], "MUTED") != null;
             rest = std.mem.trim(u8, rest[0..v], " ");

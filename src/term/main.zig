@@ -36,6 +36,12 @@ const App = struct {
             break :blk w;
         } else TermWindow.create(self.allocator, app, &self.config, self.command)) catch |err| {
             std.log.err("cannot create the window: {s}", .{@errorName(err)});
+            // Started from a launcher or a shortcut there is no terminal to read the log in: say it where it is seen.
+            var text: [256]u8 = undefined;
+            const what = if (self.command) |c| (if (c.len > 0) c[0] else "the shell") else "the shell";
+            if (std.fmt.bufPrintSentinel(&text, "cannot start {s} ({s})", .{ what, @errorName(err) }, 0)) |t| {
+                common.appinfo.spawn(self.allocator, &.{ "notify-send", "-u", "critical", "dkde-term", t });
+            } else |_| {}
             self.failed = true;
             return;
         };

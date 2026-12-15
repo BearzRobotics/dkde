@@ -111,7 +111,7 @@ Keyboard shortcuts, added on top of the built-in set. The table maps a key to an
 "W-C-A-S-F1" = "exec notify-send hello"
 ```
 
-**Key syntax.** Zero or more modifier letters, each followed by **-**, then an xkb key name: **S** Shift, **C** Ctrl, **A** Alt, **W** Super (the logo key). Examples: **C-A-t** (Ctrl+Alt+T), **A-S-Tab**, **W-Left**, **Print**, **XF86AudioMute**. The key name is looked up case-sensitively first and then without regard to case; **"W-minus"** and **"W-equal"** name the - and = keys. A bare **Super_L** (no modifier) fires when it is pressed and released with nothing in between. A key name that xkb does not know is logged (**unknown key name in a shortcut**) and the binding skipped.
+**Key syntax.** Zero or more modifier letters, each followed by **-**, then an xkb key name: **S** Shift, **C** Ctrl, **A** Alt, **W** Super (the logo key). Examples: **C-A-t** (Ctrl+Alt+T), **A-S-Tab**, **W-Left**, **Print**, **XF86AudioMute**. The key name is looked up case-sensitively first and then without regard to case; a single capital letter (**W-Q**) means the same key as the small one (**W-q**: Shift is written **S-**); **"W-minus"** and **"W-equal"** name the - and = keys. A bare **Super_L** (no modifier) fires when it is pressed and released with nothing in between. A key name that xkb does not know is logged (**unknown key name in a shortcut**) and the binding skipped.
 
 **Replacement rule.** A binding for a key replaces whatever that exact key and modifier set did before, including a built-in one. **"none"** only removes. Entries in **[keys]** are applied after the built-in set. Do not bind the same key twice in one file; which entry wins is not specified.
 

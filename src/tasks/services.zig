@@ -256,7 +256,7 @@ pub const Page = struct {
     buttons: [6]*gtk.Button = undefined,
     status_label: *gtk.Label,
     loaded: bool = false,
-    wanted: [128]u8 = undefined,
+    wanted: [256]u8 = undefined,
     wanted_len: usize = 0,
     action_group: *gio.SimpleActionGroup,
     menu: *gio.Menu,
@@ -688,7 +688,7 @@ pub const Page = struct {
     /// start, stop, restart, enable or disable the selected service.
     fn control(self: *Page, verb: []const u8) void {
         const s = self.selected() orelse return;
-        var nb: [128]u8 = undefined;
+        var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
         const tool: []const u8 = if (s.dinit) "dinitctl" else "systemctl";
         if (s.user) {
@@ -726,7 +726,7 @@ pub const Page = struct {
         self.read_pending = true;
         self.reading = s.*;
         self.reading_what = what;
-        var nb: [128]u8 = undefined;
+        var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
         if (!s.dinit) {
             switch (what) {
@@ -1067,7 +1067,7 @@ pub const Page = struct {
     fn revert(self: *Page) void {
         const s = self.selected() orelse return;
         if (s.dinit or !unitedit.validUnit(s.nameSlice())) return common.dialogs.showError(self.window, t("Only systemd units have a packaged definition to go back to"), null);
-        var nb: [128]u8 = undefined;
+        var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
         if (s.user) return common.proc.run(Page, self.guard, &.{ "systemctl", "--user", "revert", name }, onControlled);
         common.elevate.run(self.window, "Go back to the packaged definition", &.{ "systemctl", "revert", name }, "", Page, onElevated, self);
@@ -1076,7 +1076,7 @@ pub const Page = struct {
     fn resetFailed(self: *Page) void {
         const s = self.selected() orelse return;
         if (s.dinit) return;
-        var nb: [128]u8 = undefined;
+        var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
         if (s.user) return common.proc.run(Page, self.guard, &.{ "systemctl", "--user", "reset-failed", name }, onControlled);
         common.elevate.run(self.window, "Clear a failed state", &.{ "systemctl", "reset-failed", name }, "", Page, onElevated, self);
@@ -1114,7 +1114,7 @@ pub const Page = struct {
         self.read_pending = true;
         self.reading = request.service;
         self.reading_what = .log;
-        var nb: [128]u8 = undefined;
+        var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{self.reading.nameSlice()}) catch return;
         common.elevate.runCapture(self.window, t("Read the system's log"), &.{ "journalctl", "-u", name, "-n", "500", "--no-pager", "-o", "short-iso" }, Page, onReadElevated, self);
     }

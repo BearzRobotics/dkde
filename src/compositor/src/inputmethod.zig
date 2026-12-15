@@ -107,6 +107,9 @@ fn sameClient(input: *c.wlr_text_input_v3, surface: *c.wlr_surface) bool {
 
 fn onEnable(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *TextInput = @fieldParentPtr("enable", listener.?);
+    // Only the program that has the keyboard may bring up the input method: another one (hidden, or in a
+    // sandbox) could otherwise start it, feed it text and take the keyboard away through it.
+    if (t.input.focused_surface == null) return;
     const m = method orelse return;
     c.wlr_input_method_v2_send_activate(m);
     sendState(m, t.input);
@@ -114,13 +117,14 @@ fn onEnable(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
 
 fn onCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *TextInput = @fieldParentPtr("commit", listener.?);
-    if (!t.input.current_enabled) return;
+    if (!t.input.current_enabled or t.input.focused_surface == null) return;
     const m = method orelse return;
     sendState(m, t.input);
 }
 
 fn onDisable(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *TextInput = @fieldParentPtr("disable", listener.?);
+    if (t.input.focused_surface == null) return;
     disable(t);
 }
 

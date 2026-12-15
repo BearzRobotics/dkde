@@ -14,7 +14,8 @@ pub fn unescapeMount(field: []const u8, out: []u8) []const u8 {
     var i: usize = 0;
     while (i < field.len and n < out.len) : (i += 1) {
         if (field[i] == '\\' and i + 3 < field.len and isOctal(field[i + 1]) and isOctal(field[i + 2]) and isOctal(field[i + 3])) {
-            out[n] = (field[i + 1] - '0') * 64 + (field[i + 2] - '0') * 8 + (field[i + 3] - '0');
+            const value = @as(u16, field[i + 1] - '0') * 64 + @as(u16, field[i + 2] - '0') * 8 + (field[i + 3] - '0');
+            out[n] = @truncate(value);
             n += 1;
             i += 3;
         } else {

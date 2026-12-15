@@ -42,7 +42,7 @@ It then runs one shell script, either the built-in one or yours (see FILES), whi
 
 ```text
   dkde-compositor
-   +-- sh dkde-compositor-autostart.sh   (or ~/.config/dkde/autostart)
+   +-- sh dkde-autostart.XXXXXX   (or ~/.config/dkde/autostart)
         +-- loop: dkde-panel; sleep 1    restarts the panel while the session
         |                                lives
         +-- sh ~/.config/dkde/display.sh (if the file exists) display layout
@@ -119,8 +119,8 @@ Options are read left to right; **--help** or **--version** end processing at on
 **~/.config/dkde/autostart**
 : A shell script (run as **sh PATH**) that replaces the built-in session programs when it is readable. It is run once, with **DKDE_SESSION_PID** set; keep the panel and **dkde-idle** in it if you still want them. Not read under **--kiosk** (the kiosk command runs instead).
 
-**$XDG_RUNTIME_DIR/dkde-compositor-autostart.sh**
-: The built-in script, written at each start (falls back to **/tmp** when XDG_RUNTIME_DIR is unset). Do not edit; it is overwritten.
+**$XDG_RUNTIME_DIR/dkde-autostart.XXXXXX**
+: The built-in script, written under a new name at each start (the X's are made up by **mkstemp**; falls back to **/tmp** when XDG_RUNTIME_DIR is unset or has a quote in it) and removed when it has run. Nothing to edit: put your own script in *~/.config/dkde/autostart* to replace it.
 
 **~/.config/dkde/developer.toml**
 : **[developer]** **log-level** (**error, warn, info, debug**) and **log-files**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (rotated at 4 MiB to **.1**). Written by Settings > For developers.

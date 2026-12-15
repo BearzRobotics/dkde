@@ -86,6 +86,16 @@ pub fn simulate(arena: Allocator, d: model.Disk, op: Op) Allocator.Error!model.D
         },
         .delete => |o| if (partIndex(d, o.number)) |i| {
             _ = parts.orderedRemove(i);
+            // On an msdos table the kernel and parted number the logical partitions (5 and up) in order, so
+            // those after the deleted one move down by one: the next queued step must meet the numbers the
+            // disk will really have by then (Delete 5, then Format 6 would otherwise format the old 7).
+            if (o.number >= 5 and (std.mem.eql(u8, d.table, "msdos") or std.mem.eql(u8, d.table, "dos"))) {
+                for (parts.items) |*p| {
+                    if (p.number <= o.number) continue;
+                    p.number -= 1;
+                    p.path = if (d.image) try std.fmt.allocPrint(arena, "{s}#{d}", .{ d.path, p.number }) else try fs.partitionPath(arena, d.path, p.number);
+                }
+            }
         },
         .format => |o| if (partIndex(d, o.number)) |i| {
             parts.items[i].fstype = reportedId(o.fs);
@@ -468,4 +478,30 @@ test "the guard stops when the disk was swapped or is in use" {
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "CD 34", idle, plain) != 0);
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "AB 12", "\\n/mnt\\n", plain) != 0);
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "AB 12", idle, "disk\\npart\\ncrypt\\n") != 0);
+}
+
+test "deleting a logical partition on an msdos table renumbers the ones after it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sampleDisk();
+    d.table = "msdos";
+    d.path = "/dev/sdz";
+    const logicals = [_]model.Part{
+        .{ .path = "/dev/sdz5", .number = 5, .start = 2048, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+        .{ .path = "/dev/sdz6", .number = 6, .start = 4096, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+        .{ .path = "/dev/sdz7", .number = 7, .start = 8192, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+    };
+    d.parts = &logicals;
+    d = try simulate(a, d, .{ .delete = .{ .number = 5 } });
+    try std.testing.expectEqual(@as(usize, 2), d.parts.len);
+    try std.testing.expectEqual(@as(u32, 5), d.parts[0].number);
+    try std.testing.expectEqualStrings("/dev/sdz5", d.parts[0].path);
+    try std.testing.expectEqual(@as(u32, 6), d.parts[1].number);
+    // On a GPT table the numbers stay.
+    var g = sampleDisk();
+    g.table = "gpt";
+    g.parts = &logicals;
+    g = try simulate(a, g, .{ .delete = .{ .number = 5 } });
+    try std.testing.expectEqual(@as(u32, 6), g.parts[0].number);
 }

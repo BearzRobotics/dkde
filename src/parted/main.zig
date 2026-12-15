@@ -426,6 +426,13 @@ const Parted = struct {
     fn scanNextImage(self: *Parted) void {
         if (self.scan_image >= self.images.items.len) return self.finishScan();
         const path = self.images.items[self.scan_image];
+        // Only an ordinary file is an image. A device given here would be treated as a disk image, without the
+        // checks real disks get (mounted file systems, the running system's own disk), and written to.
+        if (!common.fsio.isPlainFileUnder(path, std.math.maxInt(u64))) {
+            std.log.warn("{s} is not an ordinary file, so it is not opened as a disk image (real disks are listed by themselves)", .{path});
+            self.scan_image += 1;
+            return self.scanNextImage();
+        }
         common.proc.run(Parted, self.proc_guard, &.{ "parted", "-m", "-s", path, "unit", "B", "print" }, onImage);
     }
 

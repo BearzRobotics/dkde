@@ -287,6 +287,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             _ = display.roundtrip();
         } else if (std.mem.eql(u8, word, "scroll") and i + 1 < args.len) {
             const steps = std.fmt.parseInt(i32, std.mem.span(args[i + 1]), 10) catch fail("bad scroll", .{});
+            if (steps > 10000 or steps < -10000) fail("bad scroll: at most 10000 steps", .{});
             i += 1;
             pointer.axisSource(.wheel);
             pointer.axis(now(), .vertical_scroll, .fromInt(@intCast(steps * 15)));
@@ -303,6 +304,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             pressChord(kb, display, spec);
         } else if (std.mem.eql(u8, word, "sleep") and i + 1 < args.len) {
             const ms = std.fmt.parseInt(u32, std.mem.span(args[i + 1]), 10) catch fail("bad sleep", .{});
+            if (ms > 3_600_000) fail("bad sleep: at most 3600000 ms (an hour)", .{});
             i += 1;
             _ = display.roundtrip();
             _ = usleep(ms * 1000);

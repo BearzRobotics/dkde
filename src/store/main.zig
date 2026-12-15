@@ -33,6 +33,8 @@ pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = 
 const Store = struct {
     allocator: std.mem.Allocator,
     window: *gtk.ApplicationWindow,
+    /// The app the Remove question is about.
+    remove_index: usize = 0,
     /// The list on show; it lives in `builder`.
     apps: []const backend.App = &.{},
     builder: backend.Builder,
@@ -821,8 +823,23 @@ const Store = struct {
     fn onActionIndex(self: *Store, index: usize) void {
         if (self.busy or index >= self.apps.len) return;
         const app = self.apps[index];
-        self.startChange(app.source, if (app.installed) .remove else .install, app.id, app.name);
+        if (app.installed) {
+            // Removing takes along what depends on it (a package manager removes the programs that need it): ask.
+            self.remove_index = index;
+            var buf: [256]u8 = undefined;
+            const title = std.fmt.bufPrintSentinel(&buf, "{s} {s}?", .{ common.tr("Remove"), app.name }, 0) catch common.tr("Remove this?");
+            common.dialogs.choose(self.window.as(gtk.Window), title, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."), &.{ common.tr("Cancel"), common.tr("Remove") }, 0, Store, onRemoveAnswer, self);
+            return;
+        }
+        self.startChange(app.source, .install, app.id, app.name);
         self.showApp(index);
+    }
+
+    fn onRemoveAnswer(self: *Store, answer: c_int) void {
+        if (answer != 1 or self.busy or self.remove_index >= self.apps.len) return;
+        const app = self.apps[self.remove_index];
+        self.startChange(app.source, .remove, app.id, app.name);
+        self.showApp(self.remove_index);
     }
 
     fn onUpdateAll(_: *gtk.Button, self: *Store) callconv(.c) void {

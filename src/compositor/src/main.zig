@@ -4380,6 +4380,9 @@ fn keysymNamed(name: []const u8) ?c.xkb_keysym_t {
     defer gpa.free(z);
     var sym = c.xkb_keysym_from_name(z.ptr, c.XKB_KEYSYM_NO_FLAGS);
     if (sym == c.XKB_KEY_NoSymbol) sym = c.xkb_keysym_from_name(z.ptr, c.XKB_KEYSYM_CASE_INSENSITIVE);
+    // "W-Q" means the Q key, whose level-0 symbol is the lower-case q (a capital would need Shift, which is S-):
+    // bindings are matched against level 0, so a capital letter would never fire.
+    if (sym >= 'A' and sym <= 'Z') sym += 'a' - 'A';
     return if (sym == c.XKB_KEY_NoSymbol) null else sym;
 }
 
@@ -5196,20 +5199,31 @@ fn runAutostart() void {
     };
     if (user_script) |path| {
         if (c.access(path.ptr, c.R_OK) == 0) {
-            runCommand(std.fmt.allocPrint(gpa, "command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DKDE_SESSION_PID 2>/dev/null; sh \"{s}\"", .{path}) catch return);
+            // In single quotes, with any quote of its own written as '\'' : the path comes from the environment.
+            var quoted: std.ArrayList(u8) = .empty;
+            defer quoted.deinit(gpa);
+            quoted.append(gpa, '\'') catch return;
+            for (std.mem.span(path.ptr)) |ch| {
+                if (ch == '\'') quoted.appendSlice(gpa, "'\\''") catch return else quoted.append(gpa, ch) catch return;
+            }
+            quoted.append(gpa, '\'') catch return;
+            const line = std.fmt.allocPrint(gpa, "command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DKDE_SESSION_PID 2>/dev/null; sh {s}", .{quoted.items}) catch return;
+            defer gpa.free(line);
+            runCommand(line);
             return;
         }
     }
     // Written to a file first: the script has quotes of its own. A name nobody can
     // guess, made new: a fixed name in /tmp could be a link someone else planted.
-    const dir: []const u8 = if (std.c.getenv("XDG_RUNTIME_DIR")) |r| std.mem.span(r) else "/tmp";
+    var dir: []const u8 = if (std.c.getenv("XDG_RUNTIME_DIR")) |r| std.mem.span(r) else "/tmp";
+    if (std.mem.indexOfScalar(u8, dir, '\'') != null) dir = "/tmp"; // it goes into the command line in single quotes
     const script_path = std.fmt.bufPrintSentinel(&path_buf, "{s}/dkde-autostart.XXXXXX", .{dir}, 0) catch return;
     const fd = c.mkstemp(script_path.ptr);
     if (fd < 0) return;
     _ = c.write(fd, default_autostart.ptr, default_autostart.len);
     _ = c.close(fd);
     var cmd_buf: [1100]u8 = undefined;
-    const cmd = std.fmt.bufPrint(&cmd_buf, "sh {s}; rm -f {s}", .{ script_path, script_path }) catch return;
+    const cmd = std.fmt.bufPrint(&cmd_buf, "sh '{s}'; rm -f '{s}'", .{ script_path, script_path }) catch return;
     runCommand(cmd);
 }
 

@@ -185,6 +185,7 @@ const Clock = struct {
         self.sw_accumulated = 0;
         self.sw_last_lap = 0;
         self.sw_laps_count = 0;
+        self.sw_label.setText("00:00.00");
         self.sw_start_button.setLabel(common.tr("Start"));
         while (self.sw_laps.as(gtk.Widget).getFirstChild()) |child| self.sw_laps.remove(child);
     }
@@ -309,7 +310,9 @@ const Clock = struct {
         const self: *Clock = @ptrCast(@alignCast(data.?));
         // Worked out afresh each time, so that it follows the time zone and
         // summer time.
-        const due = glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse return 1;
+        // A time the clocks skip (spring forward) does not exist: the alarm is for the minutes after the gap.
+        const due = glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse
+            (glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0] + 1, 0, 0) orelse return 1);
         defer due.unref();
         const now = glib.DateTime.newNowLocal() orelse return 1;
         defer now.unref();

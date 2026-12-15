@@ -17,6 +17,8 @@ pub fn parseHex(text: []const u8) ?Rgb {
         return .{ .r = @intCast(r * 17), .g = @intCast(g * 17), .b = @intCast(b * 17) };
     }
     if (t.len != 6) return null;
+    // parseInt would also take a sign or an underscore.
+    for (t) |c| if (!std.ascii.isHex(c)) return null;
     const v = std.fmt.parseInt(u24, t, 16) catch return null;
     return .{ .r = @intCast(v >> 16), .g = @intCast(v >> 8 & 0xff), .b = @intCast(v & 0xff) };
 }

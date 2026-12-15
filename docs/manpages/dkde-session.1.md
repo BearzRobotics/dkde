@@ -101,7 +101,7 @@ greetd (or a text console)
      `- dbus-run-session -- sh -c '<gvfs probe>; exec dkde-compositor'
          |- dbus-daemon --session
          `- dkde-compositor       DKDE_SESSION_PID points here
-             `- sh dkde-compositor-autostart.sh  (or ~/.config/dkde/autostart)
+             `- sh dkde-autostart.XXXXXX  (or ~/.config/dkde/autostart)
                  |- loop: dkde-panel           restarted after 1 s
                  |- sh ~/.config/dkde/display.sh        if the file exists
                  |- loop: dkde-idle            gives up after 5 quick exits

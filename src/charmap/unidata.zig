@@ -116,7 +116,9 @@ pub const Db = struct {
         var digits = q;
         const prefixed = std.ascii.startsWithIgnoreCase(q, "u+") or std.ascii.startsWithIgnoreCase(q, "0x");
         if (prefixed) digits = q[2..];
-        if (digits.len > 0 and digits.len <= 6) {
+        if (digits.len > 0 and digits.len <= 6 and for (digits) |c| {
+            if (!std.ascii.isHex(c)) break false;
+        } else true) {
             if (std.fmt.parseInt(u21, digits, 16)) |cp| {
                 if (self.isAssigned(cp) and !contains(out.items, cp)) try out.append(allocator, cp);
             } else |_| {}

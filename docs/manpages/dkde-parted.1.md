@@ -88,7 +88,7 @@ Operands: see below. Unknown options are rejected: `dkde-parted: unknown option 
 
 # OPERANDS
 IMAGE
-: An absolute path (beginning with `/`) of a disk image file to list at start-up. Several may be given. Operands that do not begin with `/` are ignored without a message. A path that is not a readable disk image shows as an image with no recognised table.
+: An absolute path (beginning with `/`) of a disk image file to list at start-up. Several may be given. Operands that do not begin with `/` are ignored without a message. A path that is not an ordinary file (a device such as */dev/sda*, a folder, a pipe) is refused with a line in the log: real disks are listed by themselves, with the checks real disks get (mounted file systems, the running system's own disk), which an image does not have. A path that is not a readable disk image shows as an image with no recognised table.
 
 # EXIT STATUS
 0
@@ -172,7 +172,7 @@ Changes run as root through sudo, asked for with the password dialog shared by t
 There is no transaction: an Apply is one shell script that stops at the first failure, and the steps already done stay done. Do not partition a disk with another tool at the same time; the guard re-checks the disk only once, just before the first change. Closing the window while a command runs stops the program's child process; the administrator script keeps its own life (not verified).
 
 # COMPATIBILITY
-Linux with GTK 4. Requires `lsblk` and `parted`; `losetup` for images and for formatting or resizing inside them; `sudo` for changes. Partition tables supported: GPT and MBR (msdos). New partitions are always created "primary": MBR disks are therefore limited to four, and no extended or logical partitions are made. Sector size is read from lsblk (LOG-SEC). Alignment is 1 MiB.
+Linux with GTK 4. Requires `lsblk` and `parted`; `losetup` for images and for formatting or resizing inside them; `sudo` for changes. Partition tables supported: GPT and MBR (msdos). On an MBR disk, deleting a logical partition renumbers the logical partitions after it (as the kernel does), and the queue follows: a later step on "partition 6" means the partition that has number 6 at that point of the queue. The start of a partition is read from **lsblk**, which counts 512-byte units whatever the disk's sector size, and is converted. New partitions are always created "primary": MBR disks are therefore limited to four, and no extended or logical partitions are made. Sector size is read from lsblk (LOG-SEC). Alignment is 1 MiB.
 
 # LIMITATIONS
 - No LVM, RAID, LUKS or ZFS management; such disks are refused.
