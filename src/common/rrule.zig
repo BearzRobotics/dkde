@@ -227,6 +227,11 @@ pub fn fallsOn(rule: Rule, first: Date, day: i64) bool {
     return out.items.len > 0;
 }
 
+/// How many more periods all rules together may be stepped through before expanding stops. A feed sets it
+/// before it reads its events, so rules that match nothing (every 30 February since 1900) cannot add up to
+/// minutes of work; the limit is far above what real calendars need. Per thread.
+pub threadlocal var budget: i64 = std.math.maxInt(i64);
+
 /// Appends to `out` the days (days since 1970-01-01) on which the rule falls,
 /// starting at `first`, that lie in [from, to]. COUNT counts from `first`, so
 /// occurrences before `from` are counted but not listed.
@@ -247,6 +252,8 @@ pub fn occurrences(
 
     var k: i64 = 0;
     while (k < 100_000) : (k += 1) {
+        budget -= 1;
+        if (budget < 0) return;
         var period: Period = .{};
         // The first day the period could hold: past `last`, the rule is done.
         var earliest: i64 = undefined;
@@ -437,4 +444,16 @@ test "the rules ordinary calendars send" {
     out.clearRetainingCapacity();
     try occurrences(testing.allocator, parse("FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30").?, .{ .year = 2026, .month = 1, .day = 1 }, 0, dn(9000, 1, 1), &out);
     try testing.expectEqual(@as(usize, 0), out.items.len);
+}
+
+test "the step budget stops rules that never match" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const rule = parse("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30").?;
+    var out: std.ArrayList(i64) = .empty;
+    budget = 1000;
+    defer budget = std.math.maxInt(i64);
+    try occurrences(arena.allocator(), rule, .{ .year = 1900, .month = 1, .day = 1 }, dn(2026, 1, 1), dn(2030, 1, 1), &out);
+    try testing.expectEqual(@as(usize, 0), out.items.len);
+    try testing.expect(budget < 0);
 }

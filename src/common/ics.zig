@@ -445,6 +445,9 @@ pub fn parse(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?UtcT
 }
 
 pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?UtcToLocal, opts: Options) !Parsed {
+    // See rrule.budget: 20 million steps is about a second of work at the very most.
+    rrule.budget = 20_000_000;
+    defer rrule.budget = std.math.maxInt(i64);
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
