@@ -150,7 +150,7 @@ fn fail(comptime fmt: []const u8, args: anytype) noreturn {
 }
 
 /// A keyboard with a keymap, ready to send keys.
-fn createKeyboard(globals: *Globals, seat: *wl.Seat) ?*zwp.VirtualKeyboardV1 {
+fn createKeyboard(globals: *Globals, seat: *wl.Seat, display: *wl.Display) ?*zwp.VirtualKeyboardV1 {
     const manager = globals.keyboards orelse return null;
     const kb = manager.createVirtualKeyboard(seat) catch return null;
     const fd = memfd_create("dkde-keymap", 0);
@@ -158,6 +158,10 @@ fn createKeyboard(globals: *Globals, seat: *wl.Seat) ?*zwp.VirtualKeyboardV1 {
     defer _ = close(fd);
     if (write(fd, keymap_text.ptr, keymap_text.len) != @as(isize, @intCast(keymap_text.len))) return null;
     kb.keymap(1, fd, @intCast(keymap_text.len)); // 1 is xkb_v1
+    // The compositor compiles the keymap and hands it to the program that has the keyboard; a key sent before
+    // that has happened is read with the old keymap, or not at all (the first key of a run was lost). So wait.
+    _ = display.roundtrip();
+    _ = usleep(250_000);
     return kb;
 }
 
@@ -186,6 +190,7 @@ fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8
             mods |= key.mod_bit;
             kb.modifiers(mods, 0, 0, 0);
             _ = display.roundtrip();
+            _ = usleep(30_000); // the modifier is in force before the key that it changes
         }
         pending = next;
     }
@@ -297,7 +302,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             i += 1;
             const spec = std.mem.span(args[i]);
             const kb = keyboard orelse blk: {
-                const created = createKeyboard(&globals, seat) orelse fail("no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1", .{});
+                const created = createKeyboard(&globals, seat, display) orelse fail("no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1", .{});
                 keyboard = created;
                 break :blk created;
             };
