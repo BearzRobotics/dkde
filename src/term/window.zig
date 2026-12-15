@@ -175,6 +175,8 @@ pub const TermWindow = struct {
     container_menu: *gtk.Box,
     profile_popover: *gtk.Popover,
     tabs: std.ArrayList(*Tab) = .empty,
+    /// The tab Save Output was asked for, while its dialog is open.
+    save_tab: ?*Tab = null,
     /// First button of the tab group, so new tabs can join it.
     group_leader: ?*gtk.ToggleButton = null,
     closing: bool = false,
@@ -1585,6 +1587,8 @@ pub const TermWindow = struct {
         const dialog = gtk.FileDialog.new();
         defer dialog.as(gobject.Object).unref();
         dialog.setInitialName("terminal-output.txt");
+        // The tab whose output was asked for, not whichever is current when the dialog is answered.
+        self.save_tab = self.currentTab();
         dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
     }
 
@@ -1596,7 +1600,14 @@ pub const TermWindow = struct {
         if (!windowAlive(self)) return;
         const path = file.getPath() orelse return;
         defer glib.free(path);
-        const tab = self.currentTab() orelse return;
+        const tab = self.save_tab orelse self.currentTab() orelse return;
+        self.save_tab = null;
+        // A tab closed while the dialog was open is not saved from.
+        var still_open = false;
+        for (self.tabs.items) |t| if (t == tab) {
+            still_open = true;
+        };
+        if (!still_open) return;
         // A name ending in .html or .htm keeps the colours.
         const p = std.mem.span(path);
         const html = std.ascii.endsWithIgnoreCase(p, ".html") or std.ascii.endsWithIgnoreCase(p, ".htm");

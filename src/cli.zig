@@ -112,6 +112,9 @@ fn isAccepted(arg: []const u8, accepted: []const []const u8) bool {
     return false;
 }
 
+/// The version of the whole desktop, for programs that report it (a terminal's XTVERSION answer).
+pub const version = build_options.version;
+
 pub fn versionLine(buf: []u8, info: Info) []const u8 {
     return std.fmt.bufPrint(buf, "{s} {s}\n", .{ info.name, build_options.version }) catch buf[0..0];
 }

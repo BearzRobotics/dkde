@@ -1079,7 +1079,7 @@ pub const TerminalView = struct {
     }
 
     fn onXtversion(_: *vt.TerminalStream.Handler) []const u8 {
-        return "dkde-term 0.1";
+        return "dkde-term " ++ @import("cli").version;
     }
 
     fn rgb(value: u24) vt.color.RGB {
@@ -2260,8 +2260,17 @@ pub const TerminalView = struct {
     }
 
     fn pasteNow(self: *TerminalView, text: []const u8) void {
-        const copy = self.allocator.dupe(u8, text) catch return;
-        defer self.allocator.free(copy);
+        const full = self.allocator.dupe(u8, text) catch return;
+        defer self.allocator.free(full);
+        // Windows line ends (a web page, a document) become plain ones: each line end is one Enter, not two.
+        var kept: usize = 0;
+        var i: usize = 0;
+        while (i < full.len) : (i += 1) {
+            if (full[i] == '\r' and i + 1 < full.len and full[i + 1] == '\n') continue;
+            full[kept] = full[i];
+            kept += 1;
+        }
+        const copy = full[0..kept];
         const opts = vt.input.PasteOptions.fromTerminal(&self.term);
         const parts = vt.input.encodePaste(copy, opts);
         var total: usize = 0;
@@ -2520,13 +2529,17 @@ pub const TerminalView = struct {
         if (ordinaryScheme(uri)) {
             if (self.urlAt(col, row)) |hit| {
                 defer self.allocator.free(hit.uri);
-                if (std.mem.eql(u8, hit.uri, uri)) return self.openUri(uri);
+                // An address that runs to the last column may go on in the next row (the screen wraps it, and
+                // only one row is read): it is not taken for the whole address without asking.
+                if (std.mem.eql(u8, hit.uri, uri) and hit.x1 + 1 < self.cols) return self.openUri(uri);
             }
         }
         if (self.pending_link != null) return;
         self.pending_link = self.allocator.dupeSentinel(u8, uri, 0) catch return;
         var buf: [700]u8 = undefined;
-        const shown = uri[0..@min(uri.len, 600)];
+        var shown_end = @min(uri.len, 600);
+        while (shown_end > 0 and shown_end < uri.len and uri[shown_end] & 0xc0 == 0x80) shown_end -= 1;
+        const shown = uri[0..shown_end];
         const detail = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (std.unicode.utf8ValidateSlice(shown)) shown else "(an address that is not text)", if (shown.len < uri.len) "\u{2026}" else "" }, 0) catch "";
         _ = self.area.as(gobject.Object).ref();
         common.dialogs.choose(self.rootWindow(), common.tr("Open this link?"), detail, &.{ "Cancel", "Open" }, 0, TerminalView, onLinkAnswer, self);

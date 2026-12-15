@@ -90,7 +90,7 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | opacity | integer | 100 | Percent, clamped to 20-100; below 100 the background is see-through. |
 | columns, rows | integer | 0 | Start size in character cells (clamped 0-500 and 0-300); both must be above 0 to apply. |
 | padding | integer | 4 | Pixels around the text, clamped to 0-40. |
-| copy-on-select | boolean | true | Selecting text copies it. |
+| copy-on-select | boolean | true | Selecting text copies it to the clipboard (replacing what was there), not only the primary selection. |
 | paste-warning | boolean | true | Ask before a paste that would run commands by itself (several lines, sudo, control characters). |
 | notify-after | integer | 10 | Seconds a command must run before a notice says it finished while you look elsewhere; 0 turns it off; clamped 0-86400. Needs a shell that marks commands (OSC 133). |
 | shell-integration | boolean | true | Teach bash and zsh to mark prompts and report long commands. Ignored when command is set or -e is used. |

@@ -218,6 +218,15 @@ directory = "/srv"
 * Fonts and colour schemes apply to new tabs; opacity changes in open tabs at once.
 * Not verified: behaviour with more than one monitor for the drop-down (the first monitor is used).
 * The terminal emulation is provided by libghostty-vt; features it lacks are lacking here.
+* A web address that runs to the last column of a row is not opened by Ctrl+click without asking, because the screen may have wrapped it and only the row is read; the question shows the address as read so it can be checked.
+* A bare **-e** with no command starts the shell as without it. A command that cannot be started makes the program exit with status 1 and writes the reason only to the log (and nothing at all is shown in the window); a tab or split that cannot start its shell is not opened, also with only a log line.
+* Windows line ends in pasted text (CR LF) are turned into plain line ends, so each line is one Enter. A paste of more than 4 MB is refused whole with a notice, and while the program's input is backed up (the child does not read), typed keys are dropped.
+* Selecting text copies it to the clipboard (not only the primary selection) while **copy-on-select** is true, replacing what was there; set it false to copy only with Ctrl+Shift+C. Only the first 32 addresses of a row are made links.
+* Save Output writes the output of the tab it was asked for, and nothing if that tab was closed while the dialog was open.
+* The terminal is a drawing area: screen readers do not receive its text. The default colour scheme uses the Linux console colours, whose dark blue, red and magenta have low contrast on black; choose another scheme in Settings for better contrast.
+* Colour values from the theme (**[theme.terminal]**) fill in any **color-scheme** and **color-** keys a profile leaves out, before the built-in defaults apply.
+* The terminal library's complaints about unusual input are logged only for the first twenty, so output of binary data does not fill the log.
+* Two **--dropdown** commands issued within the same instant, before the first process is listening, can start two drop-down windows.
 
 # TROUBLESHOOTING
 The terminal closes at once
