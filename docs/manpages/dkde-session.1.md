@@ -37,7 +37,7 @@ Only the first command-line argument is examined as an option; see OPTIONS.
 **--x11**
 : Start an X11 session instead of a Wayland one: **dkde-wm**, **dkde-xcomp** (when installed), the panel and the other session programs. Same as **DKDE_SESSION_TYPE=x11** or a line **type=x11** in *session.conf*. When no X server is running yet (**DISPLAY** unset) the script runs **startx** and starts itself again inside the X server. It is only recognised as the first argument.
 
-Any other first argument that begins with a dash is an error: "dkde-session: unknown option '*ARG*'" and "Try 'dkde-session --help'." are written to standard error and the exit status is 2. Words after **--x11**, or all words when there is no option, are passed unchanged to the Wayland compositor (**dkde-session --x11** therefore forwards nothing on X11, where they are not used). A dash-prefixed argument in the second position is not checked by **dkde-session**; the compositor decides.
+Any other first argument that begins with a dash (including a compositor flag such as **--kiosk**) is an error: "dkde-session: unknown option '*ARG*'" and "Try 'dkde-session --help'." are written to standard error and the exit status is 2. Words after **--x11**, or all words when there is no option, are passed unchanged to the Wayland compositor (**dkde-session --x11** therefore forwards nothing on X11, where they are not used). A dash-prefixed argument in the second position is not checked by **dkde-session**; the compositor decides.
 
 # THE ORDER OF EVENTS
 The script runs these steps top to bottom. A step that fails stops the session only where stated.
@@ -46,10 +46,10 @@ The script runs these steps top to bottom. A step that fails stops the session o
 2. **Log.** If **DKDE_SESSION_LOG** is **1** or standard error is not a terminal, the previous *session.log* is renamed to *session.previous.log* (only when it is not empty), a new *session.log* is started, and everything the script and its children print goes there. Run from a terminal without **DKDE_SESSION_LOG**, messages stay on the terminal. A header line records the date, user, user id and groups.
 3. **Environment.** **DKDE_LOG_FILE** defaults to **auto** (each program keeps its warnings and errors in *~/.local/state/dkde/PROGRAM.log*); **XDG_CURRENT_DESKTOP** and **XDG_SESSION_DESKTOP** are set to **dkde**; **QT_QPA_PLATFORMTHEME** defaults to **qt6ct** and **QT_QPA_PLATFORM** to **wayland;xcb**.
 4. **Runtime folder.** If **XDG_RUNTIME_DIR** is unset: use */run/user/UID* when it exists, is writable and is owned by the user; otherwise make a private (mode 0700) folder *$TMPDIR/dkde-runtime-UID* (*/tmp* when **TMPDIR** is unset), or a **mktemp** folder beside it when that name is not safe (taken by someone else, a symbolic link, wrong permissions). If no private folder can be made: "dkde-session: cannot make a private runtime folder in *DIR*" and exit 1.
-5. **Profile.** greetd does not run a login shell, so the login environment is read here: */etc/dksh/profile.dksh* and then *~/.config/dksh/profile.dksh* are sourced (dksh code that sets **env**). Only when neither loads, */etc/profile* and *~/.profile* are run in a one-off **sh** and every variable they export is taken over.
+5. **Profile.** greetd does not run a login shell, so the login environment is read here: */etc/dksh/profile.dksh* and then *~/.config/dksh/profile.dksh* are sourced (dksh code that sets **env**). Only when neither loads, */etc/profile* and *~/.profile* are run in a one-off **sh** (stopped after 20 seconds where **timeout** exists, so a profile that waits for input cannot hold the login at a black screen) and every variable they export is taken over.
 6. **Search paths.** The Flatpak export folders (*~/.local/share/flatpak/exports/share* and */var/lib/flatpak/exports/share*) and */var/lib/snapd/desktop* are added to **XDG_DATA_DIRS** when they exist and are missing; */snap/bin* is added to the end of **PATH** when it exists.
 7. **Locale.** Lines **KEY=value** of *~/.config/locale.conf* (the language and formats chosen in Settings) are exported, for **LANG**, **LANGUAGE**, **LC_TIME**, **LC_NUMERIC**, **LC_MONETARY**, **LC_PAPER** and **LC_MEASUREMENT** only. The file is read line by line, never sourced, so it cannot run anything.
-8. **First run.** **dkde-setup --once** is run (output discarded) when installed: it puts the default configuration in place on the first login only. Run **dkde-setup** by hand to check again; see **dkde-setup**(1).
+8. **First run.** **dkde-setup --once** is run (output discarded; stopped after 60 seconds where **timeout** exists) when installed: it puts the default configuration in place on the first login only. Run **dkde-setup** by hand to check again; see **dkde-setup**(1).
 9. **X server (X11 only).** With no **DISPLAY**: if **startx** exists, its likely problems are reported first (missing **xauth**, */tmp/.X11-unix* not owned by root, a console device the user cannot open), then **exec startx dkde-session --x11** replaces the script; the new run continues from step 1 with the log appended. Without **startx**: "dkde-session: no X server (DISPLAY is not set) and startx is not installed" and exit 1.
 10. **Seat check (Wayland only).** See SEATS.
 11. **Compositor choice.** **DKDE_COMPOSITOR** if set, else a line **compositor=NAME** in *session.conf*, else **dkde-compositor**. On X11 it is always **dkde-wm** (exit 1 with "dkde-session: dkde-wm not found (it is built from src/xwm)" if missing) and **WAYLAND_DISPLAY** is unset. If the chosen program is not on **PATH**: "dkde-session: *NAME* not found; using labwc".
@@ -58,7 +58,7 @@ The script runs these steps top to bottom. A step that fails stops the session o
 14. **Leaving.** Remaining session processes are sent SIGTERM (see CONCURRENCY AND ATOMICITY), "dkde-session: *COMPOSITOR* exited with status *N* after *S* s" is logged and the script exits with that status.
 
 # SEATS
-Without logind or elogind (detected by */run/systemd/seats*), a Wayland session gets its display and input devices from **seatd** through *$SEATD_SOCK* (default */run/seatd.sock*). The script checks this before starting the compositor, because a compositor only reports "no seat". The check is skipped when logind or elogind runs, or when **LIBSEAT_BACKEND** names something other than **seatd**, and it does nothing when **seatd** is not installed and no socket exists (libseat then uses its own backend; the message "dkde-session: seatd is not installed; libseat will use its own backend" is logged). Otherwise it waits up to 10 seconds for the socket, then logs one of the messages below. The check only reports: the session goes on and starts the compositor whatever the result (the function's failure status is not acted on), so the compositor will then fail, typically within 10 seconds, with its own "no seat" error, and the labwc fallback is tried.
+Without logind or elogind (detected by */run/systemd/seats*), a Wayland session gets its display and input devices from **seatd** through *$SEATD_SOCK* (default */run/seatd.sock*). The script checks this before starting the compositor, because a compositor only reports "no seat". The check is skipped when logind or elogind runs, or when **LIBSEAT_BACKEND** names something other than **seatd**, and it does nothing when **seatd** is not installed and no socket exists (libseat then uses its own backend; the message "dkde-session: seatd is not installed; libseat will use its own backend" is logged). Otherwise it waits up to 10 seconds for the socket, then logs one of the messages below. A failed check ends the session at once: "dkde-session: no usable seat: the session cannot start" is logged and the status is 1, which brings the login screen back with the reason in *session.log* (the compositor would only have said "no seat", and labwc, the fallback, needs the same seat).
 
 : "dkde-session: *SOCKET* does not exist, so seatd is not running." followed by advice to start it (dinit, SysV) and make greetd depend on it.
 
@@ -74,7 +74,9 @@ With no session bus already present (**DBUS_SESSION_BUS_ADDRESS** unset) and **d
 
 **dkde-compositor** then runs the session's autostart. If *~/.config/dkde/autostart* is readable the compositor runs that script with **sh** and starts nothing else; otherwise it runs this default set (the same set labwc's own autostart file starts):
 
-: **dkde-panel**, restarted after one second whenever it exits while the compositor lives;
+: **dbus-update-activation-environment** (when installed) first, giving **WAYLAND_DISPLAY**, **XDG_CURRENT_DESKTOP**, **XDG_SESSION_TYPE** and **DKDE_SESSION_PID** to the session bus, so portals and gvfs helpers that the bus starts later know which display this is (also done before a user's own autostart script);
+
+: **dkde-panel**, restarted after one second whenever it exits while the compositor lives; five exits within ten seconds each in a row slow that to one try every 30 seconds, and each end is written ("dkde-panel ended") to the session log;
 
 : *~/.config/dkde/display.sh* when it exists (the display layout Settings saved);
 
@@ -87,7 +89,7 @@ With no session bus already present (**DBUS_SESSION_BUS_ADDRESS** unset) and **d
 **DKDE_NO_AUTOSTART** set to any value starts none of this (used by tests). The panel itself reads *panel.toml* and starts the startup apps and an input method (**panel.toml**(5)).
 
 ## X11
-The script sets **DKDE_SESSION_TYPE** to **x11**, unsets **WAYLAND_DISPLAY**, and runs this under **dbus-run-session** when there is no bus: the gvfs probe, **dkde-wm**, then **dkde-xcomp** (when installed; it composes only while a setting asks for it), then *~/.config/dkde/autostart* (run with **sh**) if it is readable, else the same default set as above (panel loop, *display.sh*, **dkde-idle** loop, **dkde-polkit**, PipeWire). The session lasts as long as **dkde-wm**. **DKDE_SESSION_COMPOSITOR** (**dkde-wm**) and **DKDE_SESSION_PID** are exported for the programs started.
+The script sets **XDG_SESSION_TYPE** to **x11**, unsets **WAYLAND_DISPLAY**, and runs this under **dbus-run-session** when there is no bus: the gvfs probe, **dkde-wm**, then **dkde-xcomp** (when installed; it composes only while a setting asks for it), then *~/.config/dkde/autostart* (run with **sh**) if it is readable, else the same default set as above (panel loop, *display.sh*, **dkde-idle** loop, **dkde-polkit**, PipeWire). The session lasts as long as **dkde-wm**. **DKDE_SESSION_COMPOSITOR** (**dkde-wm**) and **DKDE_SESSION_PID** are exported for the programs started.
 
 ## Process tree
 Wayland, with the default autostart:
@@ -140,7 +142,7 @@ greetd starts, as the user:  /bin/sh -c "<the chosen session's Exec line>"
 ```
 
 # GVFS
-A program that looks at drives, such as **dkde-files**(1), can hang for a minute or more when the session bus cannot start gvfs (a security policy such as SELinux may deny the bus the home folder). To avoid that, the script asks the session bus to start **org.gtk.vfs.Daemon** (**dbus-send --session ... StartServiceByName**, limited to 5 seconds by **timeout**). If that fails, **GIO_USE_VFS=local** and **GIO_USE_VOLUME_MONITOR=unix** are exported so GIO uses its plain, kernel-based volume monitors instead; nothing is logged. The probe needs **dbus-send** and **timeout**; without either it does nothing. It runs on X11 always, and on Wayland only when the script itself starts the private session bus; when a session bus already exists the probe is not run.
+A program that looks at drives, such as **dkde-files**(1), can hang for a minute or more when the session bus cannot start gvfs (a security policy such as SELinux may deny the bus the home folder). To avoid that, the script asks the session bus to start **org.gtk.vfs.Daemon** (**dbus-send --session ... StartServiceByName**, limited to 15 seconds by **timeout**). If that fails, "dkde-session: gvfs did not start within 15 s; this session uses plain file access" is written to the log and **GIO_USE_VFS=local** and **GIO_USE_VOLUME_MONITOR=unix** are exported so GIO uses its plain, kernel-based volume monitors instead. The probe needs **dbus-send** and **timeout**; without either it does nothing. It runs on X11 always, and on Wayland only when the script itself starts the private session bus; when a session bus already exists the probe is not run.
 
 # ENVIRONMENT
 **DKDE_SESSION_TYPE**
@@ -214,7 +216,7 @@ A program that looks at drives, such as **dkde-files**(1), can hang for a minute
 Status	Meaning
 0	The compositor (or window manager) exited normally.
 N	Any other status of the compositor or window manager (for labwc after the fallback, labwc's). Shown in the log as "exited with status N after S s".
-1	The session could not start: no private runtime folder, **dkde-wm** missing (X11), or no X server and no **startx**.
+1	The session could not start: no private runtime folder, no usable seat (Wayland), **dkde-wm** missing (X11), or no X server and no **startx**.
 2	An unrecognised first argument beginning with a dash.
 
 A missing compositor program that is also not **labwc** ends in the shell's own "not found" failure (normally 127; not verified).
@@ -264,7 +266,7 @@ With no X server running (**DISPLAY** unset) the script runs **startx** and star
     dkde-session --help
     dkde-session --version
 
-are handled by the script itself and print only help or "dkde-session VERSION". Anything else after the options (for example a compositor flag) reaches **dkde-compositor**(1). **--kiosk** and **--app** also work, but start only one program and no panel, so they are meant for **dkde-run**(1) and the login screen, not for **dkde-session**.
+are handled by the script itself and print only help or "dkde-session VERSION". A first argument that begins with a dash and is not one of the options above is refused with status 2, so a compositor flag cannot be given first; words after the first argument reach **dkde-compositor**(1). **--kiosk** and **--app** are for **dkde-run**(1) and the login screen, which start **dkde-compositor** themselves.
 
 **More logging for a problem report.** Set the level before the session starts, for example in *~/.config/dksh/profile.dksh* (or *~/.profile* where no dksh profile loads) or in the manager entry:
 
@@ -315,11 +317,14 @@ The runtime folder holds the display socket, so a folder in */tmp* is used only 
 # CONCURRENCY AND ATOMICITY
 Starting a second session for the same user while one runs is not prevented; both write *session.log* (the second replaces the first's). Leftover handling: the script treats every process whose session id equals its own process id as part of the session. Under greetd the script is the session leader, so that set is exactly the session's processes. Run from a shell instead, the script is not a session leader, and the cleanup then finds nothing to stop. Without logind nothing else ends the panel and the idle watcher, and the next login would show two panels; that is why the script does it.
 
+# PRIVACY
+The state folder *~/.local/state/dkde* is made readable by the user only (mode 0700), and *session.log* is mode 0600, because they record what the session ran and with what.
+
 # SIGNALS
-The script installs no handlers. SIGTERM or SIGHUP to the script (for example from the login manager) ends it; the compositor is a child and is stopped by the session ending in the usual way, while children may stay unless the login manager kills the session. Not verified for every login manager.
+The script installs no handlers (a SIGTERM or SIGHUP to it skips the cleanup of leftover session programs; a panel left running is then found by the next login's cleanup only when it carries the same session mark). SIGTERM or SIGHUP to the script (for example from the login manager) ends it; the compositor is a child and is stopped by the session ending in the usual way, while children may stay unless the login manager kills the session. Not verified for every login manager.
 
 # COMPATIBILITY
-Wayland sessions need **dkde-compositor** (or **labwc**, deprecated and kept as backup). X11 sessions need **dkde-wm**, an X server and **startx** (**xinit**) when no X server runs. A session bus (**dbus-run-session**), **seatd** or logind/elogind, **pipewire**, **pkexec**, **dbus-send** and **timeout** are optional or situational and are detected at run time. The script uses only POSIX **sh** features plus **/proc** (cleanup) and **awk**, **date**, **id**, **mkdir**, **mktemp**, **ls**, **tty**, **sleep**.
+Wayland sessions need **dkde-compositor** (or **labwc**, deprecated and kept as backup). X11 sessions need **dkde-wm**, an X server and **startx** (**xinit**) when no X server runs. A session bus (**dbus-run-session**), **seatd** or logind/elogind, **pipewire**, **pkexec**, **dbus-send** and **timeout** are optional or situational and are detected at run time. The script is written in **dksh**(1) (*/usr/bin/dksh*) and runs a few lines of POSIX **sh** (the profile, the autostart, the gvfs probe); it also uses **/proc** (cleanup) and **date**, **id**, **mkdir**, **mktemp**, **ls**, **tty**, **sleep**, **chmod**, **timeout** and **pgrep** where present.
 
 # LIMITATIONS
 Only the first argument is an option. *session.conf* is not parsed as TOML and has no comments, sections or spaces around **=**. The fallback to labwc applies only to the default compositor, and only for an early failure. On X11, idle locking by **dkde-idle** is started but depends on what the X server provides; X11 lock and idle behaviour are not verified here. Startx from a text console and a login manager's xsession were reported as not verified in the project's survey.

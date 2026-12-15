@@ -5165,7 +5165,10 @@ fn onTerminate(_: c_int, data: ?*anyopaque) callconv(.c) c_int {
 /// What a session needs running beside the compositor: the same as dkde's labwc autostart. A user's own
 /// `~/.config/dkde/autostart` (a shell script) replaces it. Set DKDE_NO_AUTOSTART to start nothing (tests).
 const default_autostart =
-    "(while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null; do dkde-panel; sleep 1; done) &\n" ++
+    // Programs the bus starts for the session (portals, gvfs helpers) need to know which display this is.
+    "command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DKDE_SESSION_PID 2>/dev/null\n" ++
+    // The panel is started again when it ends; five quick ends in a row slow that to one try in 30 s.
+    "(n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null; do t=$(date +%s); dkde-panel; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; echo \"dkde-panel ended\" >&2; if [ $n -ge 5 ]; then sleep 30; else sleep 1; fi; done) &\n" ++
     "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" ] && sh \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" &\n" ++
     "(n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
     " [ $n -ge 5 ] && command -v notify-send >/dev/null 2>&1 && notify-send -u critical 'Screen lock' 'dkde-idle keeps ending: the screen will not lock by itself.') &\n" ++
@@ -5193,7 +5196,7 @@ fn runAutostart() void {
     };
     if (user_script) |path| {
         if (c.access(path.ptr, c.R_OK) == 0) {
-            runCommand(std.fmt.allocPrint(gpa, "sh \"{s}\"", .{path}) catch return);
+            runCommand(std.fmt.allocPrint(gpa, "command -v dbus-update-activation-environment >/dev/null 2>&1 && dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DKDE_SESSION_PID 2>/dev/null; sh \"{s}\"", .{path}) catch return);
             return;
         }
     }

@@ -34,13 +34,19 @@ const subcommands = [_][]const u8{ "eval", "steps", "render", "check-lessons" };
 
 fn out(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    // What does not fit is cut, not dropped: a long input in an error message still gets its message.
+    var w = std.Io.Writer.fixed(&buf);
+    w.print(fmt, args) catch {};
+    const text = w.buffered();
     _ = std.c.write(1, text.ptr, text.len);
 }
 
 fn err(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, fmt, args) catch return;
+    // What does not fit is cut, not dropped: a long input in an error message still gets its message.
+    var w = std.Io.Writer.fixed(&buf);
+    w.print(fmt, args) catch {};
+    const text = w.buffered();
     _ = std.c.write(2, text.ptr, text.len);
 }
 

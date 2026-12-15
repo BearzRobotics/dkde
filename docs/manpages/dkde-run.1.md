@@ -243,7 +243,7 @@ SIGINT	The script exits with 130 after removing its status file, stopping sound 
 SIGTERM, SIGHUP	The same, with 143.
 
 # COMPATIBILITY
-POSIX **sh**, **awk**, **sed**. Needs **dkde-compositor**, which in its **--app** mode also supports X11 programs. **--inline** needs **dkde-stream**. Optional: **seatd** or logind, **dbus-run-session**, **dbus-update-activation-environment**, **pipewire**.
+Written in **dksh**(1) (*/usr/bin/dksh*). Needs **dkde-compositor**, which in its **--app** mode also supports X11 programs. **--inline** needs **dkde-stream**. Optional: **seatd** or logind, **dbus-run-session**, **dbus-update-activation-environment**, **pipewire**.
 
 # LIMITATIONS
 One program per run. Inline mode: US keyboard layout only, no resize, software drawing. A launcher that forks and exits ends the run at once. Profiles have no variable expansion, no conditionals, and arrays hold strings only.

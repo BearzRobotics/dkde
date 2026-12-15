@@ -291,8 +291,9 @@ pub const Page = struct {
     fn onSignOutAnswer(self: *Page, index: c_int) void {
         if (index != 1) return;
         const u = self.find(self.pending_uid) orelse return;
+        // By number: a name is looked up when the command runs, and may by then be another account's.
         var nb: [32]u8 = undefined;
-        const name = std.fmt.bufPrint(&nb, "{s}", .{u.nameSlice()}) catch return;
+        const name = std.fmt.bufPrint(&nb, "{d}", .{u.uid}) catch return;
         if (u.uid == self.sampler.my_uid) {
             common.proc.run(Page, self.guard, &.{ "loginctl", "terminate-user", name }, onDone);
         } else {

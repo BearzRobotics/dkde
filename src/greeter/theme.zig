@@ -168,6 +168,11 @@ pub const Theme = struct {
         if (st.mode & 0o170000 != 0o100000) return null;
         if (st.uid != owner.uid or st.nlink != 1 or st.size > 16 << 20) return null;
         if (std.c.access(path.ptr, std.c.R_OK) != 0) return null;
+        // The picture is decoded here, by the greeter: a small file can hold a huge picture. The panel
+        // shares pictures scaled to the screen, so anything bigger than 40 million pixels is not one.
+        var w: c_int = 0;
+        var h: c_int = 0;
+        if (@import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or @as(i64, w) * h > 40_000_000) return null;
         return path;
     }
 };

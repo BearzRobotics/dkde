@@ -23,7 +23,8 @@ Options (only the first argument is read as an option):
                  (DISPLAY unset) it runs startx and starts again inside it.
   -h, --help     show this help and exit
   -V, --version  show the version and exit
-Other arguments go to the Wayland compositor and are ignored on X11.
+Words after the option go to the Wayland compositor and are ignored on X11.
+Any other first argument that begins with a dash is refused (status 2).
 
 Environment:
   DKDE_SESSION_TYPE=wayland|x11   session type (--x11 sets x11)
@@ -107,6 +108,8 @@ const x11Session = sessionType == "x11"
 # initial_session command).
 const stateDir = "${blank("XDG_STATE_HOME") ? "${home}/.local/state" : env.XDG_STATE_HOME}/dkde"
 mkdir -p $stateDir 2>/dev/null || true
+# The logs say what the session ran and with what: for this user only.
+chmod 700 $stateDir 2>/dev/null || true
 const sessionLog = "${stateDir}/session.log"
 var beganLog = false
 if (env.DKDE_SESSION_REEXEC == null) {
@@ -116,6 +119,7 @@ if (env.DKDE_SESSION_REEXEC == null) {
 		if (blank("DKDE_LOG_BEGUN")) {
 			if (status(test -s $sessionLog) == 0) { mv -f $sessionLog ${stateDir}/session.previous.log 2>/dev/null || true }
 			try { file.write(sessionLog, "") } catch (e) { }
+			chmod 600 $sessionLog 2>/dev/null || true
 		}
 		var logOpen = true
 		try { file.append(sessionLog, "") } catch (e) { logOpen = false }
@@ -172,6 +176,11 @@ if (blank("XDG_RUNTIME_DIR")) {
 			runtime = made.out
 		}
 		env.XDG_RUNTIME_DIR = runtime
+		# A session that ended badly leaves the audio server's socket behind, and the next one would take it
+		# for a running server and start none: sound would not work until it is removed by hand.
+		if (sys.which("pgrep") != null && status(pgrep -u $uid -x pipewire >/dev/null 2>&1) != 0) {
+			rm -f ${runtime}/pipewire-0 ${runtime}/pipewire-0.lock ${runtime}/pulse/native 2>/dev/null || true
+		}
 	}
 }
 
@@ -191,8 +200,9 @@ fn loadProfiles() {
 	}
 	if (found) { return }
 	# What the sh profile exports: its own output goes to the log, then the environment follows.
+	# A profile that waits for input or never ends must not keep the login at a black screen: 20 s.
 	const script = '{ [ -f /etc/profile ] && . /etc/profile; [ -f "$HOME/.profile" ] && . "$HOME/.profile"; } >&2; exec env -0'
-	const result = capture(sh -c $script)
+	const result = sys.which("timeout") != null ? capture(timeout 20 sh -c $script) : capture(sh -c $script)
 	# Its output (and any complaint) belongs in the log, as the comment above says.
 	if (text.trim(result.err) != "") { say("sh profile: ${text.trim(result.err)}") }
 	if (result.status != 0) {
@@ -248,7 +258,9 @@ if (isFile(localeConf)) {
 
 # The first login only: put dkde's labwc config, folders and keybindings in
 # place. It never runs again by itself; run `dkde-setup` by hand to re-check.
-if (sys.which("dkde-setup") != null) { dkde-setup --once >/dev/null 2>&1 || true }
+if (sys.which("dkde-setup") != null) {
+	if (sys.which("timeout") != null) { timeout 60 dkde-setup --once >/dev/null 2>&1 || true } else { dkde-setup --once >/dev/null 2>&1 || true }
+}
 
 # Without logind or elogind, the session's display and input devices come from
 # seatd, through /run/seatd.sock. Say what is wrong when that cannot work: a
@@ -372,7 +384,8 @@ if (sys.which(compositor) == null) {
 # (dkde-files) hang for a minute or more. Then they use the plain, kernel-based ones instead.
 # (These two are sh, for dbus-run-session -- sh -c; they hold no apostrophes.)
 const gioProbe = '
-if command -v dbus-send >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && ! timeout 5 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.gtk.vfs.Daemon uint32:0 >/dev/null 2>&1; then
+if command -v dbus-send >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && ! timeout 15 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.gtk.vfs.Daemon uint32:0 >/dev/null 2>&1; then
+    echo "dkde-session: gvfs did not start within 15 s; this session uses plain file access" >&2
     export GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix
 fi
 '
@@ -390,7 +403,7 @@ cfg="${XDG_CONFIG_HOME:-$HOME/.config}/dkde"
 if [ -r "$cfg/autostart" ]; then
     sh "$cfg/autostart" &
 else
-    (while kill -0 "$wm" 2>/dev/null; do dkde-panel; sleep 1; done) &
+    (n=0; while kill -0 "$wm" 2>/dev/null; do t=$(date +%s); dkde-panel; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; echo "dkde-panel ended" >&2; if [ $n -ge 5 ]; then sleep 30; else sleep 1; fi; done) &
     [ -f "$cfg/display.sh" ] && sh "$cfg/display.sh" &
     (n=0; while kill -0 "$wm" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done) &
     command -v pkexec >/dev/null 2>&1 && dkde-polkit &

@@ -82,6 +82,15 @@ pub const Wallpaper = struct {
             self.overlay.setChild(null);
             return;
         };
+        // Read on the interface's thread, so a huge or hostile file must not be tried: only an ordinary file up
+        // to 256 MiB whose header says it is at most 150 million pixels (a screen is 8 million at 4K).
+        var w: c_int = 0;
+        var h: c_int = 0;
+        if (!common.fsio.isPlainFileUnder(path, 256 << 20) or @import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or @as(i64, w) * h > 150_000_000) {
+            std.log.warn("the wallpaper {s} is not a picture of a usable size; the colour is shown", .{path});
+            self.overlay.setChild(null);
+            return;
+        }
         const picture = gtk.Picture.newForFilename(path);
         picture.setContentFit(fit);
         self.overlay.setChild(picture.as(gtk.Widget));

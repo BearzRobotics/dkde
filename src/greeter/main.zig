@@ -70,6 +70,8 @@ const Greeter = struct {
     // One sign-in conversation with greetd, answered as its replies arrive.
     connection: ?greetd.Connection = null,
     watch: c_uint = 0,
+    /// Says, after a while, that greetd has not answered and how to give up.
+    hint_timer: c_uint = 0,
     stage: enum { idle, waiting, asking, starting } = .idle,
     talk: greetd.Talk = .{},
     /// What the sign-in system has said in this conversation.
@@ -222,12 +224,25 @@ const Greeter = struct {
         return button.as(gtk.Widget);
     }
 
-    fn onRestart(_: *gtk.Button, self: *Greeter) callconv(.c) void {
-        common.appinfo.spawn(self.allocator, &.{ "loginctl", "reboot" });
+    fn onRestart(button: *gtk.Button, self: *Greeter) callconv(.c) void {
+        self.power(button, "reboot", common.tr("Restarting..."), common.tr("Cannot restart: loginctl did not start."));
     }
 
-    fn onShutdown(_: *gtk.Button, self: *Greeter) callconv(.c) void {
-        common.appinfo.spawn(self.allocator, &.{ "loginctl", "poweroff" });
+    fn onShutdown(button: *gtk.Button, self: *Greeter) callconv(.c) void {
+        self.power(button, "poweroff", common.tr("Shutting down..."), common.tr("Cannot shut down: loginctl did not start."));
+    }
+
+    /// Runs `loginctl <what>` and says so: the menu closes and the line under the password shows the outcome, so a
+    /// press that did nothing is not mistaken for one that worked.
+    fn power(self: *Greeter, button: *gtk.Button, what: [:0]const u8, doing: [:0]const u8, failure: [:0]const u8) void {
+        if (button.as(gtk.Widget).getAncestor(gtk.Popover.getGObjectType())) |p| @as(*gtk.Popover, @ptrCast(p)).popdown();
+        self.message.as(gtk.Widget).removeCssClass("error");
+        if (common.appinfo.trySpawn(self.allocator, &.{ "loginctl", what }, null)) {
+            self.message.setText(doing);
+        } else {
+            self.message.as(gtk.Widget).addCssClass("error");
+            self.message.setText(failure);
+        }
     }
 
     fn onTick(data: ?*anyopaque) callconv(.c) c_int {
@@ -719,6 +734,8 @@ const Greeter = struct {
     }
 
     fn hangUp(self: *Greeter) void {
+        if (self.hint_timer != 0) _ = glib.Source.remove(self.hint_timer);
+        self.hint_timer = 0;
         if (self.watch != 0) _ = glib.Source.remove(self.watch);
         self.watch = 0;
         if (self.connection) |connection| {
@@ -787,16 +804,30 @@ const Greeter = struct {
         self.button.as(gtk.Widget).setSensitive(0);
         // G_IO_IN, G_IO_ERR and G_IO_HUP.
         if (self.watch == 0) self.watch = g_unix_fd_add(self.connection.?.fd, 1 | 8 | 16, onReply, self);
+        // PAM may be waiting for a finger or a key, so there is no time limit, but a login service that has
+        // stopped answering must not look like a frozen screen.
+        if (self.hint_timer != 0) _ = glib.Source.remove(self.hint_timer);
+        self.hint_timer = glib.timeoutAddSeconds(20, onHint, self);
+    }
+
+    fn onHint(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Greeter = @ptrCast(@alignCast(data.?));
+        self.hint_timer = 0;
+        if (self.stage == .waiting) self.message.setText(common.tr("Still waiting for the login service. Press Escape to cancel."));
+        return 0;
     }
 
     fn onReply(_: c_int, _: c_uint, data: ?*anyopaque) callconv(.c) c_int {
         const self: *Greeter = @ptrCast(@alignCast(data.?));
+        if (self.hint_timer != 0) _ = glib.Source.remove(self.hint_timer);
+        self.hint_timer = 0;
         const more = self.reply() catch |err| {
             // The source ends by this return, not by removal.
             self.watch = 0;
             self.lost(err);
             return 0;
         };
+        if (more and self.hint_timer == 0) self.hint_timer = glib.timeoutAddSeconds(20, onHint, self);
         return @intFromBool(more);
     }
 

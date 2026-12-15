@@ -481,6 +481,9 @@ fn activate(app: *gtk.Application, _: ?*anyopaque) callconv(.c) void {
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
+    // The dialog belongs to the agent that started it: when that ends, so does the dialog (it would be answering a
+    // request polkit has already dropped).
+    _ = std.os.linux.prctl(1, 15, 0, 0, 0);
     cli.handle(init.args, .{ .name = "dkde-polkit-ui", .summary = "Authentication dialog for dkde-polkit (not run by hand)", .usage = "--message TEXT [--icon NAME] [--program PATH]\n       --uid N [--uid N ...]", .value_options = &.{ "--message", "--icon", "--program", "--uid" }, .options =
         \\Started by dkde-polkit for each request; not run by hand.
         \\

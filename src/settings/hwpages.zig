@@ -1701,7 +1701,7 @@ pub const DateTimePage = struct {
         if (i >= st.zones.len) return;
         // The zone is a positional parameter, never part of the script.
         common.elevate.run(st.window.window.as(gtk.Window), common.tr("Change the time zone."), &.{
-            "sh", "-c", "ln -sf \"/usr/share/zoneinfo/$1\" /etc/localtime && echo \"$1\" > /etc/timezone", "sh", st.zones[i],
+            "sh", "-c", "case \"$1\" in ''|*..*|/*) echo \"not a zone name\" >&2; exit 1;; esac; [ -f \"/usr/share/zoneinfo/$1\" ] || { echo \"no such zone: $1\" >&2; exit 1; }; ln -sf \"/usr/share/zoneinfo/$1\" /etc/localtime.dkde-new && mv -f /etc/localtime.dkde-new /etc/localtime && echo \"$1\" > /etc/timezone", "sh", st.zones[i],
         }, "", SettingsWindow, done, st.window);
     }
 

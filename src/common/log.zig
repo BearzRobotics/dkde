@@ -155,7 +155,7 @@ fn makeFolders(path: []const u8) void {
     while (end <= path.len) : (end += 1) {
         if (end < path.len and path[end] != '/') continue;
         const folder = std.fmt.bufPrintSentinel(&buf, "{s}", .{path[0..end]}, 0) catch return;
-        _ = mkdir(folder.ptr, 0o755);
+        _ = mkdir(folder.ptr, if (end >= path.len) 0o700 else 0o755);
     }
 }
 
@@ -173,7 +173,7 @@ fn openLogFile(spec: []const u8) c_int {
     } else std.fmt.bufPrintSentinel(&buf, "{s}", .{spec}, 0) catch return -1;
     rotate(path, rotate_bytes);
     // O_WRONLY | O_CREAT | O_APPEND
-    return open(path, 0o1 | 0o100 | 0o2000, @as(c_uint, 0o644));
+    return open(path, 0o1 | 0o100 | 0o2000, @as(c_uint, 0o600));
 }
 
 /// How large a log may grow before a new one is begun.
