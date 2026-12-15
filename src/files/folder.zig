@@ -48,6 +48,13 @@ pub const Folder = struct {
     infos: std.StringHashMapUnmanaged(*gio.FileInfo) = .empty,
     /// Names whose info must be fetched again (created or changed).
     stale: std.StringHashMapUnmanaged(void) = .empty,
+    /// Infos put under a name not seen before since the last sync: when nothing else changed, only these
+    /// are added, without comparing the whole list (a huge folder loading is not rebuilt every batch).
+    fresh: std.ArrayList(*gio.FileInfo) = .empty,
+    /// Something was replaced or removed since the last sync: the store is compared with the map.
+    needs_full: bool = false,
+    /// The last sync replaced items, so a selection may have been lost (the window restores it).
+    replaced: bool = false,
     query_timer: c_uint = 0,
     sync_timer: c_uint = 0,
 
@@ -72,6 +79,7 @@ pub const Folder = struct {
         self.stop();
         self.clearInfos();
         self.infos.deinit(allocator);
+        self.fresh.deinit(allocator);
         self.stale.deinit(allocator);
         self.dead = true;
         self.maybeFree();
@@ -142,6 +150,8 @@ pub const Folder = struct {
             entry.value_ptr.*.as(gobject.Object).unref();
         }
         self.infos.clearRetainingCapacity();
+        self.fresh.clearRetainingCapacity();
+        self.needs_full = false;
         var names = self.stale.keyIterator();
         while (names.next()) |name| allocator.free(name.*);
         self.stale.clearRetainingCapacity();
@@ -279,6 +289,7 @@ pub const Folder = struct {
         if (self.infos.fetchRemove(span)) |kv| {
             allocator.free(kv.key);
             kv.value.as(gobject.Object).unref();
+            self.needs_full = true;
             self.scheduleSync();
         }
     }
@@ -328,6 +339,8 @@ pub const Folder = struct {
         if (self.infos.getPtr(name)) |slot| {
             slot.*.as(gobject.Object).unref();
             slot.* = info;
+            self.needs_full = true;
+            self.replaced = true;
             return;
         }
         const owned = allocator.dupe(u8, name) catch {
@@ -337,6 +350,10 @@ pub const Folder = struct {
         self.infos.put(allocator, owned, info) catch {
             allocator.free(owned);
             info.as(gobject.Object).unref();
+            return;
+        };
+        self.fresh.append(allocator, info) catch {
+            self.needs_full = true;
         };
     }
 
@@ -357,6 +374,23 @@ pub const Folder = struct {
     fn sync(self: *Folder) void {
         if (self.observer) |o| if (o.changing) |f| f(o.data, self, false);
         defer if (self.observer) |o| if (o.changing) |f| f(o.data, self, true);
+        if (!self.needs_full) {
+            if (self.fresh.items.len > 0) {
+                var added: std.ArrayList(*gobject.Object) = .empty;
+                defer added.deinit(allocator);
+                for (self.fresh.items) |info| added.append(allocator, info.as(gobject.Object)) catch {
+                    self.needs_full = true;
+                    break;
+                };
+                if (!self.needs_full) {
+                    self.store.splice(self.store.as(gio.ListModel).getNItems(), 0, added.items.ptr, @intCast(added.items.len));
+                    self.fresh.clearRetainingCapacity();
+                    return;
+                }
+            } else return;
+        }
+        self.fresh.clearRetainingCapacity();
+        self.needs_full = false;
         var wanted: std.AutoHashMapUnmanaged(*gio.FileInfo, void) = .empty;
         defer wanted.deinit(allocator);
         wanted.ensureTotalCapacity(allocator, self.infos.count()) catch return;

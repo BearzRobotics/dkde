@@ -182,6 +182,8 @@ pub const FilesWindow = struct {
     volumes_source: c_uint = 0,
     /// A listing of the drives is running; a slow one is not started over.
     volumes_busy: bool = false,
+    /// Names selected just before the folder's list changed.
+    kept_names: std.ArrayList([]u8) = .empty,
     /// The name a server's top folder was last given, so it is not asked for at every step.
     root_cache_uri: [512]u8 = undefined,
     root_cache_uri_len: usize = 0,
@@ -2187,6 +2189,48 @@ pub const FilesWindow = struct {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         if (folder != self.folder or self.find.showing_results) return;
         self.keepAtTop(done);
+        self.keepSelection(folder, done);
+    }
+
+    /// A file that is written to is a new item in the list, which drops it from the selection: the names
+    /// selected before the change are selected again after it.
+    fn keepSelection(self: *FilesWindow, folder: *folder_model.Folder, done: bool) void {
+        const a = self.allocator;
+        if (!done) {
+            for (self.kept_names.items) |n| a.free(n);
+            self.kept_names.clearRetainingCapacity();
+            const bits = self.selection.as(gtk.SelectionModel).getSelection();
+            defer bits.unref();
+            const n = bits.getSize();
+            if (n == 0 or n > 2000) return;
+            const model = self.selection.as(gio.ListModel);
+            for (0..@intCast(n)) |i| {
+                const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(bits.getNth(@intCast(i))) orelse continue));
+                defer obj.unref();
+                const info: *gio.FileInfo = @ptrCast(obj);
+                const name = a.dupe(u8, std.mem.span(info.getName())) catch continue;
+                self.kept_names.append(a, name) catch a.free(name);
+            }
+            return;
+        }
+        defer {
+            for (self.kept_names.items) |n| a.free(n);
+            self.kept_names.clearRetainingCapacity();
+            folder.replaced = false;
+        }
+        if (!folder.replaced or self.kept_names.items.len == 0) return;
+        var wanted: std.StringHashMapUnmanaged(void) = .empty;
+        defer wanted.deinit(a);
+        for (self.kept_names.items) |n| wanted.put(a, n, {}) catch return;
+        const model = self.selection.as(gio.ListModel);
+        const total = model.getNItems();
+        var pos: c_uint = 0;
+        while (pos < total) : (pos += 1) {
+            const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(pos) orelse continue));
+            defer obj.unref();
+            const info: *gio.FileInfo = @ptrCast(obj);
+            if (wanted.contains(std.mem.span(info.getName()))) _ = self.selection.as(gtk.SelectionModel).selectItem(pos, 0);
+        }
     }
 
     fn keepAtTop(self: *FilesWindow, done: bool) void {
@@ -2231,10 +2275,28 @@ pub const FilesWindow = struct {
         for (files.items) |f| self.openFile(f);
     }
 
-    fn isDirectory(_: *FilesWindow, file: *gio.File) bool {
+    fn isDirectory(self: *FilesWindow, file: *gio.File) bool {
+        // The list knows the type of what is in it: a server is not asked again.
+        if (self.typeInList(file)) |t| return t == .directory;
         const info = file.queryInfo("standard::type", .{}, null, null) orelse return false;
         defer info.as(gobject.Object).unref();
         return info.getFileType() == .directory;
+    }
+
+    /// The type of `file` if it is one of the selected items of the list.
+    fn typeInList(self: *FilesWindow, file: *gio.File) ?gio.FileType {
+        const bits = self.selection.as(gtk.SelectionModel).getSelection();
+        defer bits.unref();
+        const model = self.selection.as(gio.ListModel);
+        const n: usize = @intCast(bits.getSize());
+        for (0..n) |i| {
+            const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(bits.getNth(@intCast(i))) orelse continue));
+            defer obj.unref();
+            const info: *gio.FileInfo = @ptrCast(obj);
+            const f = fileOf(info) orelse continue;
+            if (f.equal(file) != 0) return info.getFileType();
+        }
+        return null;
     }
 
     fn openFile(self: *FilesWindow, file: *gio.File) void {
@@ -3541,16 +3603,17 @@ pub const FilesWindow = struct {
     fn dropInto(self: *FilesWindow, files: []const *gio.File, dest: *gio.File, mode: ops.Mode) bool {
         // Into the Trash means trash them.
         if (self.isTrashFolder(dest)) {
+            // In the background, as the Delete key does: a slow drive or server must not stop the window.
+            const a = std.heap.c_allocator;
+            var job: removal.Removal = .{ .kind = .trash };
             for (files) |f| {
-                var err: ?*glib.Error = null;
-                if (f.trash(null, &err) == 0) {
-                    const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
-                    common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot move to Trash"), std.mem.span(message));
-                    if (err) |e| e.free();
+                job.files.append(a, f) catch {
+                    job.deinit(a);
                     return false;
-                }
-                self.forgetFile(f);
+                };
+                _ = f.as(gobject.Object).ref();
             }
+            self.startRemoval(job);
             return true;
         }
         // Dropping a folder into itself, or a move onto where the files already are, does nothing.

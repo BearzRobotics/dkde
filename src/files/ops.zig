@@ -53,6 +53,89 @@ pub const Failures = struct {
 /// `deleteTree` that keeps account of what stayed. A folder left only because
 /// something in it did is not counted again.
 pub fn deleteTreeNoting(file: *gio.File, failures: *Failures) void {
+    // A local path is removed relative to open folders, so a folder swapped for a link while the tree is
+    // being emptied is never followed (a name is not looked up twice).
+    if (file.getPath()) |path| {
+        defer glib.free(path);
+        if (removeLocal(std.mem.span(path), failures)) return;
+    }
+    deleteTreeGio(file, failures);
+}
+
+const dirent_name_offset = 19;
+extern fn openat(dirfd: c_int, path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn unlinkat(dirfd: c_int, path: [*:0]const u8, flags: c_int) c_int;
+extern fn fdopendir(fd: c_int) ?*anyopaque;
+extern fn readdir(dir: *anyopaque) ?[*]u8;
+extern fn closedir(dir: *anyopaque) c_int;
+extern fn close(fd: c_int) c_int;
+extern fn strerror(code: c_int) [*:0]const u8;
+
+const o_directory: c_int = 0o200000;
+const o_nofollow: c_int = 0o400000;
+const o_cloexec: c_int = 0o2000000;
+const at_removedir: c_int = 0x200;
+
+fn errnoText() []const u8 {
+    return std.mem.span(strerror(std.c._errno().*));
+}
+
+/// Removes `path` (a link itself, a folder with all it holds) through descriptors. False when the path
+/// cannot be split into a folder and a name, so the caller does it the other way.
+fn removeLocal(path: []const u8, failures: *Failures) bool {
+    var buf: [4097]u8 = undefined;
+    if (path.len == 0 or path.len >= buf.len or std.mem.eql(u8, path, "/")) return false;
+    @memcpy(buf[0..path.len], path);
+    buf[path.len] = 0;
+    const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return false;
+    const base = path[slash + 1 ..];
+    if (base.len == 0 or base.len >= 256) return false;
+    if (slash != 0) buf[slash] = 0;
+    const parent: [:0]const u8 = if (slash == 0) "/" else buf[0..slash :0];
+    const dirfd = openat(-100, parent.ptr, o_directory | o_cloexec | 0);
+    if (dirfd < 0) return false;
+    defer _ = close(dirfd);
+    var name_buf: [256]u8 = undefined;
+    @memcpy(name_buf[0..base.len], base);
+    name_buf[base.len] = 0;
+    removeAt(dirfd, @ptrCast(&name_buf), base, failures);
+    return true;
+}
+
+fn removeAt(dirfd: c_int, name: [*:0]const u8, shown: []const u8, failures: *Failures) void {
+    const before = failures.count;
+    if (unlinkat(dirfd, name, 0) == 0) return;
+    const first = std.c._errno().*;
+    const e = std.posix.E;
+    // A folder says EISDIR (Linux) or EPERM (other systems) to unlink; anything else is the answer.
+    if (first != @intFromEnum(e.ISDIR) and first != @intFromEnum(e.PERM)) {
+        if (first == @intFromEnum(e.NOENT)) return;
+        return failures.note(shown, errnoText());
+    }
+    const fd = openat(dirfd, name, 0 | o_directory | o_nofollow | o_cloexec);
+    if (fd < 0) return failures.note(shown, errnoText());
+    const dir = fdopendir(fd) orelse {
+        _ = close(fd);
+        return failures.note(shown, errnoText());
+    };
+    var names: std.ArrayList([:0]u8) = .empty;
+    const a = std.heap.c_allocator;
+    defer {
+        for (names.items) |n| a.free(n);
+        names.deinit(a);
+    }
+    while (readdir(dir)) |entry| {
+        const child = std.mem.span(@as([*:0]const u8, @ptrCast(entry + dirent_name_offset)));
+        if (std.mem.eql(u8, child, ".") or std.mem.eql(u8, child, "..")) continue;
+        const copy = a.dupeSentinel(u8, child, 0) catch continue;
+        names.append(a, copy) catch a.free(copy);
+    }
+    for (names.items) |child| removeAt(fd, child.ptr, child, failures);
+    _ = closedir(dir); // closes fd
+    if (unlinkat(dirfd, name, at_removedir) != 0 and failures.count == before) failures.note(shown, errnoText());
+}
+
+fn deleteTreeGio(file: *gio.File, failures: *Failures) void {
     const before = failures.count;
     if (file.queryFileType(.{ .nofollow_symlinks = true }, null) == .directory) {
         if (file.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null)) |children| {
@@ -61,7 +144,7 @@ pub fn deleteTreeNoting(file: *gio.File, failures: *Failures) void {
                 defer child.as(gobject.Object).unref();
                 const sub = file.getChild(child.getName());
                 defer sub.as(gobject.Object).unref();
-                deleteTreeNoting(sub, failures);
+                deleteTreeGio(sub, failures);
             }
         }
     }
@@ -1384,6 +1467,29 @@ test "deleting a tree deletes its links, never what they point to" {
     }
     try expectContent(base, "precious/keep.txt", "keep");
     try expectContent(base, "precious/inner/deep.txt", "deep");
+}
+
+test "a tree that cannot be emptied says what stayed" {
+    const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "tree/locked");
+    try writeFile(base, "tree/locked/stays.txt", "x");
+    try writeFile(base, "tree/goes.txt", "y");
+    var path_buf: [512]u8 = undefined;
+    const locked = try std.fmt.bufPrintSentinel(&path_buf, "{s}/tree/locked", .{base}, 0);
+    _ = std.c.chmod(locked, 0o500);
+    defer _ = std.c.chmod(locked, 0o700);
+    if (std.c.getuid() == 0) return error.SkipZigTest;
+    const file = try fileAt(base, "tree");
+    defer file.as(gobject.Object).unref();
+    var failures: Failures = .{};
+    deleteTreeNoting(file, &failures);
+    try std.testing.expectEqual(@as(usize, 1), failures.count);
+    try expectContent(base, "tree/locked/stays.txt", "x");
+    const goes = try fileAt(base, "tree/goes.txt");
+    defer goes.as(gobject.Object).unref();
+    try std.testing.expectEqual(gio.FileType.unknown, goes.queryFileType(.{ .nofollow_symlinks = true }, null));
 }
 
 test "moving onto the same files through a linked folder leaves them alone" {
