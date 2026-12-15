@@ -140,7 +140,7 @@ Terminal: **Default profile** (terminal.default-profile, default dksh), **Scroll
 ## Keyboard, Mouse, Sound, Bluetooth and Language
 Keyboard: **Common layouts** and **Layout (press Enter to apply)** (several layouts separated by commas, for example `us,de` or `us(dvorak)`; a bad name is refused with "That is not a keyboard layout"), written to compositor.toml [input] layout in a DKDE session, or to labwc's `environment` file (XKB_DEFAULT_LAYOUT) under labwc; **Input method** (panel.toml [session] input-method: auto, fcitx5, ibus, off; applies from the next sign-in).
 
-Mouse & touchpad: **Pointer speed** (-1 to 1; default 0.4), **Natural scrolling** (default off), **Tap to click** (default on): compositor.toml [input] pointer_speed, natural_scrolling, tap_to_click; under labwc, the libinput entries of ~/.config/labwc/rc.xml (a one-time backup is kept and labwc is asked to reload). Under dkde-wm (X11) the page says pointer settings belong to the X server.
+Mouse & touchpad: **Pointer speed** (-1 to 1; default 0.4), **Natural scrolling** (default off), **Tap to click** (default on), **Shake to find the pointer** (default on; compositor.toml only): compositor.toml [input] pointer_speed, natural_scrolling, tap_to_click; under labwc, the libinput entries of ~/.config/labwc/rc.xml (a one-time backup is kept and labwc is asked to reload). Under dkde-wm (X11) the page says pointer settings belong to the X server.
 
 Keyboard shortcuts: lists DKDE's shortcuts; **Change...** then press the new keys (a key already used by another entry is refused), **Reset** restores the default. In a DKDE session the changes go to compositor.toml [keys] and apply at once; under labwc to rc.xml, and a button takes over labwc's own shortcuts so they can be changed here.
 

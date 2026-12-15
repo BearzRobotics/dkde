@@ -1978,6 +1978,24 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(filter_drop, *SettingsWindow, &onFilterPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Screen colour filter"), common.tr("Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."), filter_drop.as(gtk.Widget));
 
+        const close_names = [_]?[*:0]const u8{ "Fade", "Burn up in flames", "Shatter like glass", "A different one each time", null };
+        const close_drop = gtk.DropDown.newFromStrings(@ptrCast(&close_names));
+        close_drop.setSelected(@intFromEnum(cfg.effects.close_effect));
+        _ = gobject.Object.signals.notify.connect(close_drop, *SettingsWindow, &onCloseEffectPicked, self, .{ .detail = "selected" });
+        if (!x11) addRowDesc(page, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
+
+        const trail_names = [_]?[*:0]const u8{ "None", "Sparkles", "Comet", "Rainbow", null };
+        const trail_drop = gtk.DropDown.newFromStrings(@ptrCast(&trail_names));
+        trail_drop.setSelected(@intFromEnum(cfg.effects.pointer_trail));
+        _ = gobject.Object.signals.notify.connect(trail_drop, *SettingsWindow, &onTrailPicked, self, .{ .detail = "selected" });
+        if (!x11) addRowDesc(page, common.tr("Pointer trail"), common.tr("Little lights that follow the pointer as it moves. Needs the GLES renderer."), trail_drop.as(gtk.Widget));
+
+        const click_names = [_]?[*:0]const u8{ "None", "Burst of sparks", "Stars", null };
+        const click_drop = gtk.DropDown.newFromStrings(@ptrCast(&click_names));
+        click_drop.setSelected(@intFromEnum(cfg.effects.click_effect));
+        _ = gobject.Object.signals.notify.connect(click_drop, *SettingsWindow, &onClickEffectPicked, self, .{ .detail = "selected" });
+        if (!x11) addRowDesc(page, common.tr("Click effect"), common.tr("What a mouse click leaves behind. Needs the GLES renderer."), click_drop.as(gtk.Widget));
+
         const zoom = gtk.Switch.new();
         zoom.setActive(@intFromBool(cfg.effects.zoom));
         _ = gtk.Switch.signals.state_set.connect(zoom, *SettingsWindow, &onEffectSwitch, self, .{});
@@ -2089,6 +2107,35 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onCloseEffectPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const names = [_][]const u8{ "fade", "burn", "shatter", "random" };
+        const i = drop.getSelected();
+        if (i >= names.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "close-effect", std.fmt.bufPrint(&buf, "close-effect = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onTrailPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const names = [_][]const u8{ "none", "sparkle", "comet", "rainbow" };
+        const i = drop.getSelected();
+        if (i >= names.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "pointer-trail", std.fmt.bufPrint(&buf, "pointer-trail = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onClickEffectPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const names = [_][]const u8{ "none", "burst", "stars" };
+        const i = drop.getSelected();
+        if (i >= names.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "click-effect", std.fmt.bufPrint(&buf, "click-effect = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onShake(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
+        self.setCompositorValue("input", "shake_to_find", if (state != 0) "shake_to_find = true" else "shake_to_find = false");
+        return 0;
     }
 
     fn onFilterPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
@@ -2897,6 +2944,13 @@ pub const SettingsWindow = struct {
         tap.setActive(@intFromBool(if (own_cfg) |c| (c.input.tap_to_click orelse true) else if (rc) |c| xmlValueBool(c, "tap") else true));
         _ = gtk.Switch.signals.state_set.connect(tap, *SettingsWindow, &onTap, self, .{});
         addRow(page, common.tr("Tap to click"), tap.as(gtk.Widget));
+
+        if (own_cfg != null or rc == null) {
+            const shake = gtk.Switch.new();
+            shake.setActive(@intFromBool(if (own_cfg) |c| c.input.shake_to_find else true));
+            _ = gtk.Switch.signals.state_set.connect(shake, *SettingsWindow, &onShake, self, .{});
+            addRowDesc(page, common.tr("Shake to find the pointer"), common.tr("Shake the mouse hard and the pointer grows so it is easy to see; it shrinks back when you stop."), shake.as(gtk.Widget));
+        }
         return page;
     }
 

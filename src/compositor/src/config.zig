@@ -21,6 +21,8 @@
 //!   natural_scrolling = false    # touchpads and mice (libinput), all optional
 //!   tap_to_click = true
 //!   pointer_speed = 0.0      # -1 to 1
+//!   shake_to_find = true     # shake the mouse and the pointer grows
+//!   shake_size = 6           # how many times its size, 2 to 12
 //!
 //!   [keys]                   # shortcuts, added to the built-in set (see keys.zig)
 //!   "W-Return" = "exec dkde-term"
@@ -50,6 +52,7 @@ const rules = @import("rules.zig");
 const place = @import("place.zig");
 const filters = @import("filters.zig");
 const gesture = @import("gesture.zig");
+const sparks = @import("sparks.zig");
 
 pub const Input = struct {
     /// xkb layout, variant and options (e.g. "us", "intl", "ctrl:nocaps"); null leaves them to XKB_DEFAULT_*.
@@ -62,6 +65,10 @@ pub const Input = struct {
     tap_to_click: ?bool = null,
     /// libinput pointer acceleration, -1 (slowest) to 1 (fastest).
     pointer_speed: ?f64 = null,
+    /// Shaking the mouse hard makes the pointer grow, so it is easy to find (on unless turned off).
+    shake_to_find: bool = true,
+    /// The most it grows, in times its own size.
+    shake_size: u32 = 6,
 };
 
 /// What Alt+Tab shows: nothing (the next window just comes to the front), a strip of window previews, or a ring of them.
@@ -108,7 +115,15 @@ pub const Effects = struct {
     shelf: bool = false,
     /// Super+G groups windows into tabs.
     groups: bool = false,
+    /// How a window goes when it closes (needs the animations setting and the GLES renderer): fade, burn away,
+    /// break like glass, or one of the three each time.
+    close_effect: CloseEffect = .fade,
+    /// Lights behind the pointer as it moves, and a burst where it clicks (need the GLES renderer).
+    pointer_trail: sparks.Trail = .none,
+    click_effect: sparks.Click = .none,
 };
+
+pub const CloseEffect = enum { fade, burn, shatter, random };
 
 /// A filter by its name in compositor.toml ("high-contrast" has a dash).
 pub fn parseFilter(name: []const u8) ?filters.Filter {
@@ -207,6 +222,15 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             .boolean => |b| inp.tap_to_click = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[input] tap_to_click: expected true or false; ignored")),
         };
+        if (t.get("shake_to_find")) |v| switch (v) {
+            .boolean => |b| inp.shake_to_find = b,
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] shake_to_find: expected true or false; using true")),
+        };
+        if (t.getInt("shake_size")) |v| {
+            if (v < 2 or v > 12) {
+                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] shake_size = {d}: expected 2 to 12; using 6", .{v}));
+            } else inp.shake_size = @intCast(v);
+        }
         if (t.getFloat("pointer_speed")) |v| {
             if (v < -1 or v > 1) {
                 try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] pointer_speed = {d}: expected -1 to 1; ignored", .{v}));
@@ -305,6 +329,16 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             if (t.get(pair[0])) |v| switch (v) {
                 .boolean => |b| @field(config.effects, pair[1]) = b,
                 else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
+            };
+        }
+        inline for (.{ .{ "close-effect", "close_effect", CloseEffect }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
+            if (t.get(trio[0])) |v| switch (v) {
+                .string => |name| {
+                    if (std.meta.stringToEnum(trio[2], name)) |e| {
+                        @field(config.effects, trio[1]) = e;
+                    } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": not one of {s}; using the default", .{ trio[0], name, @typeName(trio[2]) }));
+                },
+                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a string; using the default", .{trio[0]})),
             };
         }
         if (t.get("snow")) |v| switch (v) {
@@ -630,4 +664,26 @@ test "input settings" {
     try std.testing.expectEqual(@as(?bool, true), config.input.tap_to_click);
     try std.testing.expect(config.input.pointer_speed == null);
     try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+}
+
+test "closing, pointer trail and click effects" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nclose-effect = \"burn\"\npointer-trail = \"rainbow\"\nclick-effect = \"stars\"\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(CloseEffect.burn, on.effects.close_effect);
+    try std.testing.expectEqual(sparks.Trail.rainbow, on.effects.pointer_trail);
+    try std.testing.expectEqual(sparks.Click.stars, on.effects.click_effect);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nclose-effect = \"explode\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(CloseEffect.fade, bad.effects.close_effect);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+    const shaken = try parse(std.testing.allocator, "[input]\nshake_to_find = false\nshake_size = 8\n", &warnings);
+    defer free(std.testing.allocator, shaken);
+    try std.testing.expect(!shaken.input.shake_to_find);
+    try std.testing.expectEqual(@as(u32, 8), shaken.input.shake_size);
 }

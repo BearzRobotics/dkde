@@ -28,7 +28,8 @@ pub const Sprite = struct {
     kind: Kind = .dot,
     tint: [3]f32 = .{ 1, 1, 1 },
 
-    pub const Kind = enum { dot, ring, flame };
+    /// `glow` is a soft white dot added to what is behind (tinted, it is a spark of light).
+    pub const Kind = enum { dot, ring, flame, glow };
 };
 
 /// A window that has closed, still drawn while it fades: its last picture, where it was and how big.
@@ -40,6 +41,12 @@ pub const Ghost = struct {
     h: f32,
     scale: f32,
     alpha: f32,
+    /// How it goes: fading, burning away, or breaking into shards; `t` is how far along, 0 to 1.
+    style: Style = .fade,
+    t: f32 = 0,
+    seed: u32 = 0,
+
+    pub const Style = enum { fade, burn, shatter };
 };
 
 pub const Ripple = fx.Ripple;
@@ -64,6 +71,7 @@ const vertex_persp = fx.vertex_persp;
 const frag_solid = fx.frag_solid;
 const frag_post = fx.frag_post;
 const frag_blur = fx.frag_blur;
+const frag_burn = fx.frag_burn;
 
 const Program = struct {
     id: c.GLuint = 0,
@@ -84,6 +92,7 @@ const Program = struct {
     ripple: c.GLint = -1,
     prev: c.GLint = -1,
     motion: c.GLint = -1,
+    progress: c.GLint = -1,
 };
 
 fn compile(kind: c.GLenum, source: [*:0]const u8) c.GLuint {
@@ -146,7 +155,21 @@ fn link(vertex: [*:0]const u8, fragment: [*:0]const u8) ?Program {
         .ripple = c.glGetUniformLocation(id, "u_ripple"),
         .prev = c.glGetUniformLocation(id, "u_prev"),
         .motion = c.glGetUniformLocation(id, "u_motion"),
+        .progress = c.glGetUniformLocation(id, "u_progress"),
     };
+}
+
+/// Two repeatable pseudo-random numbers (0 to 1) for a seed and an index.
+fn hash2(seed: u32, index: u32) [2]f32 {
+    var h: u32 = seed *% 0x9E3779B1 +% index *% 0x85EBCA6B;
+    h ^= h >> 15;
+    h *%= 0x2C1B3C6D;
+    h ^= h >> 12;
+    h *%= 0x297A2D39;
+    h ^= h >> 15;
+    const a: f32 = @floatFromInt(h & 0xFFFF);
+    const b: f32 = @floatFromInt((h >> 16) & 0xFFFF);
+    return .{ a / 65535.0, b / 65535.0 };
 }
 
 const Vertex = extern struct { x: f32, y: f32, u: f32, v: f32 };
@@ -161,6 +184,8 @@ pub const Gfx = struct {
     post: Program,
     blur: Program,
     persp: Program,
+    /// Closing windows that burn (null where the shader does not build: they fade instead).
+    burn: ?Program = null,
     /// One texture and framebuffer per workspace, for the faces of the cube.
     face_tex: [9]c.GLuint = std.mem.zeroes([9]c.GLuint),
     face_fbo: [9]c.GLuint = std.mem.zeroes([9]c.GLuint),
@@ -210,7 +235,7 @@ pub const Gfx = struct {
         // The external-image variant exists only where the driver has the extension.
         const ext = if (c.wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external")) link(vertex_src, frag_ext) else null;
         const self = allocator.create(Gfx) catch return null;
-        self.* = .{ .renderer = renderer, .display = display, .context = context, .tex = tex, .ext = ext, .solid = solid, .post = post, .blur = blur, .persp = persp };
+        self.* = .{ .renderer = renderer, .display = display, .context = context, .tex = tex, .ext = ext, .solid = solid, .post = post, .blur = blur, .persp = persp, .burn = link(vertex_src, frag_burn) };
         return self;
     }
 
@@ -363,13 +388,13 @@ pub const Gfx = struct {
         var additive = false;
         c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
         for (sprites) |sp| {
-            const want_add = sp.kind == .flame;
+            const want_add = sp.kind == .flame or sp.kind == .glow;
             if (want_add != additive) {
                 additive = want_add;
                 c.glBlendFunc(c.GL_ONE, if (additive) c.GL_ONE else c.GL_ONE_MINUS_SRC_ALPHA);
             }
             c.glBindTexture(c.GL_TEXTURE_2D, switch (sp.kind) {
-                .dot => self.dot_tex,
+                .dot, .glow => self.dot_tex,
                 .ring => self.ring_tex,
                 .flame => self.flame_tex,
             });
@@ -396,6 +421,18 @@ pub const Gfx = struct {
             var attribs: c.wlr_gles2_texture_attribs = std.mem.zeroes(c.wlr_gles2_texture_attribs);
             c.wlr_gles2_texture_get_attribs(gh.texture, &attribs);
             const prog = if (attribs.target == c.GL_TEXTURE_EXTERNAL_OES) (self.ext orelse continue) else self.tex;
+            // The special endings need an ordinary texture; an external one just fades.
+            if (attribs.target == c.GL_TEXTURE_2D) switch (gh.style) {
+                .burn => if (self.burn) |b| {
+                    self.drawBurn(painter, gh, b, attribs);
+                    continue;
+                },
+                .shatter => {
+                    self.drawShatter(painter, gh, attribs);
+                    continue;
+                },
+                .fade => {},
+            };
             c.glEnable(c.GL_BLEND);
             c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
             c.glUseProgram(prog.id);
@@ -419,6 +456,121 @@ pub const Gfx = struct {
             c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].u);
             c.glDrawArrays(c.GL_TRIANGLES, 0, 6);
         }
+    }
+
+    /// A window burning away: the shader eats it from the bottom up, and flames lick along the edge of what is left.
+    fn drawBurn(self: *Gfx, painter: *const Painter, gh: Ghost, prog: Program, attribs: c.wlr_gles2_texture_attribs) void {
+        c.glEnable(c.GL_BLEND);
+        c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+        c.glUseProgram(prog.id);
+        c.glUniform2f(prog.size, painter.w, painter.h);
+        c.glUniform1f(prog.alpha, 1 - std.math.clamp((gh.t - 0.92) / 0.08, 0, 1));
+        c.glUniform1f(prog.has_alpha, if (attribs.has_alpha) 1 else 0);
+        c.glUniform1f(prog.progress, gh.t);
+        c.glUniform2f(prog.aspect, gh.w, gh.h);
+        c.glActiveTexture(c.GL_TEXTURE0);
+        c.glBindTexture(attribs.target, attribs.tex);
+        c.glUniform1i(prog.tex, 0);
+        const p0 = painter.dev(gh.x, gh.y, null);
+        const p1 = painter.dev(gh.x + gh.w, gh.y + gh.h, null);
+        const quad = [_]Vertex{
+            .{ .x = p0[0], .y = p0[1], .u = 0, .v = 0 }, .{ .x = p1[0], .y = p0[1], .u = 1, .v = 0 }, .{ .x = p0[0], .y = p1[1], .u = 0, .v = 1 },
+            .{ .x = p1[0], .y = p0[1], .u = 1, .v = 0 }, .{ .x = p1[0], .y = p1[1], .u = 1, .v = 1 }, .{ .x = p0[0], .y = p1[1], .u = 0, .v = 1 },
+        };
+        c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, 6);
+        // The flames: along the front, rising and thinning out.
+        const front_uv_y = 1 - (gh.t * 1.3 - 0.15 - 0.125) / 0.75;
+        if (front_uv_y < -0.1 or front_uv_y > 1.1) return;
+        var flames: [36]Sprite = undefined;
+        var n: usize = 0;
+        for (0..flames.len) |k| {
+            const r = hash2(gh.seed, @intCast(k));
+            const phase = @mod(r[1] + gh.t * 2.5, 1.0);
+            const fy = std.math.clamp(front_uv_y + (r[0] - 0.5) * 0.12, 0, 1);
+            const x = gh.x + r[0] * gh.w;
+            const y = gh.y + fy * gh.h - phase * 46;
+            const heat = 1 - phase;
+            flames[n] = .{ .x = x, .y = y, .radius = 10 + 24 * r[1] * heat + 6, .alpha = 0.85 * heat * (1 - std.math.clamp((gh.t - 0.85) / 0.15, 0, 1)), .kind = .flame };
+            n += 1;
+        }
+        self.drawSprites(painter, flames[0..n]);
+    }
+
+    /// A window that breaks: triangles of it fly apart, turn and fall, and fade.
+    fn drawShatter(self: *Gfx, painter: *const Painter, gh: Ghost, attribs: c.wlr_gles2_texture_attribs) void {
+        const cols = 9;
+        const rows = 6;
+        var verts: [cols * rows * 6]Vertex = undefined;
+        var n: usize = 0;
+        // A short moment whole (the blow), then the pieces go.
+        const tt = std.math.clamp((gh.t - 0.07) / 0.93, 0, 1);
+        const sec = tt * 1.0;
+        const cx = gh.x + gh.w / 2;
+        const cy = gh.y + gh.h / 2;
+        for (0..rows) |j| {
+            for (0..cols) |i| {
+                const fi: f32 = @floatFromInt(i);
+                const fj: f32 = @floatFromInt(j);
+                const ua = fi / cols;
+                const ub = (fi + 1) / cols;
+                const va = fj / rows;
+                const vb = (fj + 1) / rows;
+                // Two triangles a cell, the diagonal either way.
+                const flip = hash2(gh.seed, @intCast(j * cols + i))[0] > 0.5;
+                const tris = if (flip)
+                    [2][3][2]f32{ .{ .{ ua, va }, .{ ub, va }, .{ ua, vb } }, .{ .{ ub, va }, .{ ub, vb }, .{ ua, vb } } }
+                else
+                    [2][3][2]f32{ .{ .{ ua, va }, .{ ub, va }, .{ ub, vb } }, .{ .{ ua, va }, .{ ub, vb }, .{ ua, vb } } };
+                for (tris, 0..) |tri, s| {
+                    const id: u32 = @intCast((j * cols + i) * 2 + s);
+                    const r = hash2(gh.seed +% 7, id);
+                    const r2 = hash2(gh.seed +% 13, id);
+                    const mu = (tri[0][0] + tri[1][0] + tri[2][0]) / 3;
+                    const mv = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+                    const mx = gh.x + mu * gh.w;
+                    const my = gh.y + mv * gh.h;
+                    var dx = mx - cx;
+                    var dy = my - cy;
+                    const len = @max(@sqrt(dx * dx + dy * dy), 1);
+                    dx /= len;
+                    dy /= len;
+                    const speed = 140 + 420 * r[0];
+                    const ox = dx * speed * sec + (r[1] - 0.5) * 120 * sec;
+                    const oy = dy * speed * 0.6 * sec - 160 * r2[0] * sec + 1100 * sec * sec;
+                    const ang = (r2[1] - 0.5) * 9 * sec;
+                    const sc = 1 - 0.35 * tt;
+                    const cs = @cos(ang);
+                    const sn = @sin(ang);
+                    for (tri) |pt| {
+                        const lx = gh.x + pt[0] * gh.w - mx;
+                        const ly = gh.y + pt[1] * gh.h - my;
+                        const rx = (lx * cs - ly * sn) * sc;
+                        const ry = (lx * sn + ly * cs) * sc;
+                        const d = painter.dev(mx + rx + ox, my + ry + oy, null);
+                        verts[n] = .{ .x = d[0], .y = d[1], .u = pt[0], .v = pt[1] };
+                        n += 1;
+                    }
+                }
+            }
+        }
+        const prog = self.tex;
+        c.glEnable(c.GL_BLEND);
+        c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+        c.glUseProgram(prog.id);
+        c.glUniform2f(prog.size, painter.w, painter.h);
+        c.glUniform1f(prog.alpha, 1 - std.math.clamp((tt - 0.55) / 0.45, 0, 1));
+        c.glUniform1f(prog.has_alpha, if (attribs.has_alpha) 1 else 0);
+        // A cool glassy cast.
+        c.glUniform3f(prog.tint, 0.93, 1.0, 1.07);
+        c.glActiveTexture(c.GL_TEXTURE0);
+        c.glBindTexture(attribs.target, attribs.tex);
+        c.glUniform1i(prog.tex, 0);
+        c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(n));
+        c.glUniform3f(prog.tint, 1, 1, 1);
     }
 
     fn ensureFace(self: *Gfx, index: usize, w: i32, h: i32) bool {

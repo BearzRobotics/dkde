@@ -59,6 +59,7 @@
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/util/region.h>
 #include <wlr/types/wlr_xdg_output_v1.h>

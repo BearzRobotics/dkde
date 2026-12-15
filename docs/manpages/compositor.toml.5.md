@@ -94,6 +94,8 @@ Keyboard and pointer devices. These are applied to real devices (virtual keyboar
 | repeat_delay | integer | 600 | Milliseconds before a held key repeats, 100 to 3000. |
 | natural_scrolling | boolean | unset | Scroll direction like a phone, for touchpads and mice that libinput reports as supporting it. Unset leaves the device's own setting. A string is reported and ignored. |
 | tap_to_click | boolean | unset | Tapping a touchpad clicks. Unset leaves the device's own setting. |
+| shake_to_find | boolean | true | Shaking the mouse hard makes the pointer grow, up to **shake_size** times its size, and shrink back a moment after the shaking stops. |
+| shake_size | integer | 6 | The most the shaken pointer grows, 2 to 12 times. Other values are reported and 6 is used. |
 | pointer_speed | number | unset (acts as 0.4) | libinput pointer acceleration from -1 (slowest) to 1 (fastest). If the key is missing, the compositor uses **0.4** (a little faster than libinput's own 0) on every pointer with acceleration. Out of range values are ignored (reported), which also means the 0.4 stays. |
 
 If the layout in the file is not valid xkb, the log says **the keyboard layout in compositor.toml is not valid; keeping the current one**. When the environment variable **DKDE_TTY** is set (as **dkde-run --inline** does), the key repeat timer of virtual keyboards is switched off, because the terminal that feeds them repeats held keys itself.
@@ -261,6 +263,9 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 | groups | boolean | false | Enables tab groups: **group** (Super+G), **next-tab**, **prev-tab**. |
 | gestures | boolean | false | Enables the mouse gestures above. |
 | filter | string | "none" | Colour filter for the whole screen (GLES): **none, negative, grayscale, sepia, high-contrast, protanopia, deuteranopia, tritanopia**. The last three simulate how the screen looks with that colour-vision deficiency; they are not corrections. Super+Ctrl+F steps through them at run time. |
+| close-effect | string | "fade" | How a closing window goes (GLES): **fade**, **burn** (flames climb the window and burn it away), **shatter** (it breaks into pieces of glass that fall), or **random** (one of the three each time). Burn and shatter also work with **animations** off. |
+| pointer-trail | string | "none" | Little lights behind the pointer (GLES): **none, sparkle, comet, rainbow**. |
+| click-effect | string | "none" | What a click leaves (GLES): **none, burst** (sparks fly out), **stars**. |
 | zoom | boolean | false | Enables Super+= , Super+- , Super+0 magnification around the pointer (GLES). |
 | lens | boolean | false | Enables Super+M, a round magnifying lens that follows the pointer (GLES). |
 | wobbly | boolean | false | Windows swing like jelly when dragged, snapped or maximized (GLES). |

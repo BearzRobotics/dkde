@@ -82,6 +82,39 @@ pub const frag_ext =
     \\}
 ;
 
+/// A closing window that burns away: a ragged front climbs from the bottom, with a charred band and a glowing edge
+/// (the flames themselves are sprites drawn by the composer). `u_progress` is 0 (whole) to 1 (gone).
+pub const frag_burn =
+    \\precision mediump float;
+    \\varying vec2 v_uv;
+    \\uniform sampler2D u_tex;
+    \\uniform float u_alpha;
+    \\uniform float u_has_alpha;
+    \\uniform float u_progress;
+    \\uniform vec2 u_aspect;
+    \\float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    \\float noise(vec2 p) {
+    \\    vec2 i = floor(p);
+    \\    vec2 f = fract(p);
+    \\    f = f * f * (3.0 - 2.0 * f);
+    \\    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+    \\}
+    \\void main() {
+    \\    vec4 t = texture2D(u_tex, v_uv);
+    \\    if (u_has_alpha < 0.5) t.a = 1.0;
+    \\    float n = noise(v_uv * u_aspect / 22.0) * 0.6 + noise(v_uv * u_aspect / 7.0) * 0.4;
+    \\    float v = (1.0 - v_uv.y) * 0.75 + n * 0.25;
+    \\    float d = v - (u_progress * 1.3 - 0.15);
+    \\    if (d < 0.0) discard;
+    \\    float charred = smoothstep(0.11, 0.0, d);
+    \\    float glow = smoothstep(0.04, 0.0, d);
+    \\    vec3 fire = mix(vec3(1.0, 0.32, 0.0), vec3(1.0, 0.92, 0.45), smoothstep(0.014, 0.0, d));
+    \\    vec3 rgb = mix(t.rgb, vec3(0.06, 0.02, 0.0) * t.a, charred * 0.85);
+    \\    rgb = mix(rgb, fire * t.a, glow);
+    \\    gl_FragColor = vec4(rgb, t.a) * u_alpha;
+    \\}
+;
+
 pub const vertex_persp =
     \\attribute vec4 a_pos;
     \\attribute vec2 a_uv;

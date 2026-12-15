@@ -25,6 +25,8 @@ const keys = @import("keys.zig");
 const developer = @import("developer.zig");
 const place_mod = @import("place.zig");
 const geometry_mod = @import("geometry.zig");
+const shake_mod = @import("shake.zig");
+const sparks_mod = @import("sparks.zig");
 const rules = @import("rules.zig");
 const anim = @import("anim.zig");
 const render = @import("render.zig");
@@ -136,6 +138,16 @@ const Server = struct {
     paint_pts: std.ArrayList([2]f32) = .empty,
     ripples: [gfx.Post.max_ripples]RippleRec = std.mem.zeroes([gfx.Post.max_ripples]RippleRec),
     ripple_last: [2]f64 = .{ -1000, -1000 },
+    /// Shake to find the pointer: the detector, the enlarged picture of the pointer (a scene buffer) and its timer.
+    shake: shake_mod.Shake = .{},
+    shake_node: ?*c.wlr_scene_buffer = null,
+    shake_hidden: bool = false,
+    shake_timer: ?*c.wl_event_source = null,
+    shake_img: ?*CursorBuf = null,
+    /// Mouse effects: the lights, when they were last moved, and where the pointer was when a trail light was last put down.
+    sparks: ?sparks_mod.Sparks = null,
+    sparks_ms: u32 = 0,
+    trail_last: [2]f64 = .{ -1000, -1000 },
     filter: filters.Filter = .none,
     layout_options: layout.Options = .{},
     /// Edge snapping while a window is dragged: on or off (compositor.toml), the zone under the pointer and its preview.
@@ -219,7 +231,7 @@ fn unlisten(listener: *c.wl_listener) void {
 const CubeTurn = struct { from: usize, to: usize, start_ms: u32 };
 
 /// A closed window's last picture, held (locked) until it has faded.
-const GhostRec = struct { buf: *c.wlr_client_buffer, x: f32, y: f32, w: f32, h: f32, start_ms: u32 };
+const GhostRec = struct { buf: *c.wlr_client_buffer, x: f32, y: f32, w: f32, h: f32, start_ms: u32, style: gfx.Ghost.Style = .fade, seed: u32 = 0 };
 
 const GroupRec = struct { id: u32, active: *Toplevel };
 
@@ -2511,6 +2523,16 @@ fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
         server.fire = null;
         server.fire_on = false;
     }
+    if (server.sparks) |*sp| {
+        if (now != server.sparks_ms) {
+            sp.step(@as(f32, @floatFromInt(@min(now -% server.sparks_ms, 100))) / 1000.0);
+            server.sparks_ms = now;
+        }
+        for (sp.items[0..sp.count]) |spark| {
+            const pr = sparks_mod.Sparks.progress(spark);
+            list.append(gpa, .{ .x = spark.x, .y = spark.y, .radius = spark.size * (1 - 0.5 * pr), .alpha = (1 - pr) * 0.9, .kind = if (spark.glow) .glow else .dot, .tint = spark.tint }) catch break;
+        }
+    }
     if (server.gesture_on) {
         for (server.gesture_pts.items) |pt| {
             list.append(gpa, .{ .x = pt[0], .y = pt[1], .radius = 4, .alpha = 0.9, .tint = .{ 0.3, 0.65, 1.0 } }) catch break;
@@ -2527,12 +2549,25 @@ fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
 /// A window that closes leaves its last picture to fade (the animations setting).
 fn startGhost(t: *Toplevel) void {
     const buf = t.snap orelse return;
-    if (!server.effects.animations or server.gfx == null or t.minimized or !onActiveWorkspace(t) or t.snap_rect[2] <= 0) {
+    const wanted = server.effects.close_effect != .fade;
+    if (!(server.effects.animations or wanted) or server.gfx == null or t.minimized or !onActiveWorkspace(t) or t.snap_rect[2] <= 0) {
         t.releaseSnap();
         return;
     }
+    const now = currentMs();
+    // `random` takes one of the three each time.
+    const style: gfx.Ghost.Style = switch (server.effects.close_effect) {
+        .fade => .fade,
+        .burn => .burn,
+        .shatter => .shatter,
+        .random => switch (((now *% 2654435761) >> 7) % 3) {
+            0 => .fade,
+            1 => .burn,
+            else => .shatter,
+        },
+    };
     // The ghost takes over the lock.
-    server.ghosts.append(gpa, .{ .buf = buf, .x = t.snap_rect[0], .y = t.snap_rect[1], .w = t.snap_rect[2], .h = t.snap_rect[3], .start_ms = currentMs() }) catch {
+    server.ghosts.append(gpa, .{ .buf = buf, .x = t.snap_rect[0], .y = t.snap_rect[1], .w = t.snap_rect[2], .h = t.snap_rect[3], .start_ms = now, .style = style, .seed = now | 1 }) catch {
         t.releaseSnap();
         return;
     };
@@ -2546,7 +2581,12 @@ fn currentGhosts(now: u32) []const gfx.Ghost {
     var i: usize = 0;
     while (i < server.ghosts.items.len) {
         const gh = server.ghosts.items[i];
-        const f = anim.fraction(.{ .kind = .open, .start_ms = gh.start_ms, .duration_ms = server.effects.animation_ms }, now);
+        const duration: u32 = switch (gh.style) {
+            .fade => server.effects.animation_ms,
+            .burn => @max(900, server.effects.animation_ms * 4),
+            .shatter => @max(800, server.effects.animation_ms * 4),
+        };
+        const f = anim.fraction(.{ .kind = .open, .start_ms = gh.start_ms, .duration_ms = duration }, now);
         if (f >= 1 or server.gfx == null) {
             c.wlr_buffer_unlock(&gh.buf.*.base);
             _ = server.ghosts.orderedRemove(i);
@@ -2554,7 +2594,7 @@ fn currentGhosts(now: u32) []const gfx.Ghost {
         }
         if (gh.buf.*.texture) |tex| {
             const e = anim.easeOut(f);
-            server.ghost_out.append(gpa, .{ .texture = tex, .x = gh.x, .y = gh.y, .w = gh.w, .h = gh.h, .scale = 1 - 0.1 * e, .alpha = 1 - e }) catch {};
+            server.ghost_out.append(gpa, .{ .texture = tex, .x = gh.x, .y = gh.y, .w = gh.w, .h = gh.h, .scale = if (gh.style == .fade) 1 - 0.1 * e else 1, .alpha = if (gh.style == .fade) 1 - e else 1, .style = gh.style, .t = f, .seed = gh.seed }) catch {};
         }
         i += 1;
     }
@@ -3272,9 +3312,32 @@ fn arrangeLayers() void {
 
 // ---- pointer -------------------------------------------------------------------------------------------------
 
+/// The pointer's picture for a drag: the arrow of the edge or corner being pulled, or the closed hand for a move.
+fn grabCursorName(mode: CursorMode, edges: u32) [:0]const u8 {
+    if (mode != .resize) return "grabbing";
+    const top = edges & c.WLR_EDGE_TOP != 0;
+    const bottom = edges & c.WLR_EDGE_BOTTOM != 0;
+    const left = edges & c.WLR_EDGE_LEFT != 0;
+    const right = edges & c.WLR_EDGE_RIGHT != 0;
+    if (top and left) return "nw-resize";
+    if (top and right) return "ne-resize";
+    if (bottom and left) return "sw-resize";
+    if (bottom and right) return "se-resize";
+    if (top) return "n-resize";
+    if (bottom) return "s-resize";
+    if (left) return "w-resize";
+    if (right) return "e-resize";
+    return "default";
+}
+
 fn resetCursorMode() void {
     if (server.grabbed) |t| {
         if (t.wobble) |w| w.held = null;
+    }
+    if (server.cursor_mode != .passthrough and !server.shake_hidden) {
+        // The program under the pointer gives its own picture again when the pointer enters it anew.
+        c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+        c.wlr_seat_pointer_clear_focus(server.seat);
     }
     server.cursor_mode = .passthrough;
     server.grabbed = null;
@@ -3411,6 +3474,8 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     if (!has_pointer and pressed_on != t) return;
     server.grabbed = t;
     server.cursor_mode = mode;
+    // While it is dragged the pointer shows what is being done (the program that had the pointer is not asked).
+    if (!server.shake_hidden) c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, grabCursorName(mode, edges));
     const cursor = server.cursor;
     if (mode == .move) {
         server.grab_x = cursor.*.x - @as(f64, @floatFromInt(t.tree.*.node.x));
@@ -3580,9 +3645,122 @@ fn onActivationRequest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
     }
 }
 
+// ---- shake to find the pointer ----------------------------------------------------------------------------------
+
+/// The pointer's picture as a buffer the scene can draw at any size.
+const CursorBuf = struct {
+    base: c.wlr_buffer,
+    pixels: []u8,
+    stride: usize,
+    hot_x: f32,
+    hot_y: f32,
+};
+
+fn cursorBufDestroy(buffer: [*c]c.wlr_buffer) callconv(.c) void {
+    const self: *CursorBuf = @fieldParentPtr("base", @as(*c.wlr_buffer, @ptrCast(buffer)));
+    c.wlr_buffer_finish(&self.base);
+    gpa.free(self.pixels);
+    gpa.destroy(self);
+}
+
+fn cursorBufBegin(buffer: [*c]c.wlr_buffer, _: u32, data: [*c]?*anyopaque, format: [*c]u32, stride: [*c]usize) callconv(.c) bool {
+    const self: *CursorBuf = @fieldParentPtr("base", @as(*c.wlr_buffer, @ptrCast(buffer)));
+    data.* = self.pixels.ptr;
+    format.* = 0x34325241; // DRM_FORMAT_ARGB8888 ('AR24')
+    stride.* = self.stride;
+    return true;
+}
+
+fn cursorBufEnd(_: [*c]c.wlr_buffer) callconv(.c) void {}
+
+const cursor_buf_impl: c.wlr_buffer_impl = .{
+    .destroy = cursorBufDestroy,
+    .get_dmabuf = null,
+    .get_shm = null,
+    .begin_data_ptr_access = cursorBufBegin,
+    .end_data_ptr_access = cursorBufEnd,
+};
+
+/// How many times the theme is loaded larger for the enlarged pointer (it is then drawn at up to the biggest size).
+const shake_theme_scale = 4;
+
+fn shakeImage() ?*CursorBuf {
+    if (server.shake_img) |b| return b;
+    const xc = c.wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", shake_theme_scale) orelse return null;
+    if (xc.*.image_count == 0) return null;
+    const img = xc.*.images[0];
+    const w: usize = img.*.width;
+    const h: usize = img.*.height;
+    if (w == 0 or h == 0) return null;
+    const buf = gpa.create(CursorBuf) catch return null;
+    const pixels = gpa.dupe(u8, img.*.buffer[0 .. w * h * 4]) catch {
+        gpa.destroy(buf);
+        return null;
+    };
+    buf.* = .{ .base = undefined, .pixels = pixels, .stride = w * 4, .hot_x = @floatFromInt(img.*.hotspot_x), .hot_y = @floatFromInt(img.*.hotspot_y) };
+    c.wlr_buffer_init(&buf.base, &cursor_buf_impl, @intCast(w), @intCast(h));
+    server.shake_img = buf;
+    return buf;
+}
+
+fn neverAcceptsInput(_: [*c]c.wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
+    return false;
+}
+
+fn shakeTick(_: ?*anyopaque) callconv(.c) c_int {
+    shakeUpdate(currentMs());
+    return 0;
+}
+
+/// Draws the pointer at the size the shaking has made it; puts the real one back when it is down to its own.
+fn shakeUpdate(now: u32) void {
+    if (!input_settings.shake_to_find) return;
+    const s = server.shake.step(now);
+    if (s <= 1) {
+        if (server.shake_hidden) shakeEnd();
+        return;
+    }
+    const img = shakeImage() orelse return;
+    if (server.shake_node == null) {
+        const node = c.wlr_scene_buffer_create(&server.scene.*.tree, &img.base) orelse return;
+        // The enlarged picture is only a picture: clicks go to what is under it.
+        node.*.point_accepts_input = neverAcceptsInput;
+        server.shake_node = node;
+    }
+    const node = server.shake_node.?;
+    const k = s / shake_theme_scale;
+    const w: f32 = @as(f32, @floatFromInt(img.base.width)) * k;
+    const h: f32 = @as(f32, @floatFromInt(img.base.height)) * k;
+    c.wlr_scene_buffer_set_dest_size(node, @intFromFloat(@max(w, 1)), @intFromFloat(@max(h, 1)));
+    c.wlr_scene_node_set_position(&node.*.node, @intFromFloat(server.cursor.*.x - img.hot_x * k), @intFromFloat(server.cursor.*.y - img.hot_y * k));
+    c.wlr_scene_node_set_enabled(&node.*.node, true);
+    c.wlr_scene_node_raise_to_top(&node.*.node);
+    if (!server.shake_hidden) {
+        server.shake_hidden = true;
+        c.wlr_cursor_unset_image(server.cursor);
+    }
+    // Back again in a moment, to shrink it as time passes.
+    if (server.shake_timer == null) server.shake_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(server.display), shakeTick, null);
+    if (server.shake_timer) |tm| _ = c.wl_event_source_timer_update(tm, 16);
+}
+
+fn shakeEnd() void {
+    server.shake_hidden = false;
+    if (server.shake_node) |n| c.wlr_scene_node_set_enabled(&n.*.node, false);
+    c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+    // The program under the pointer gives its own picture again when the pointer enters it anew.
+    c.wlr_seat_pointer_clear_focus(server.seat);
+}
+
 fn processCursorMotion(time: u32) void {
     const cursor = server.cursor;
     moveDragIcon();
+    if (input_settings.shake_to_find and !server.locked) {
+        server.shake.max_scale = @floatFromInt(input_settings.shake_size);
+        const now = currentMs();
+        server.shake.motion(now, @floatCast(cursor.*.x), @floatCast(cursor.*.y));
+        shakeUpdate(now);
+    }
     if (server.zoom_now > 1.001) wakeOutputs();
     if (server.overview != null and !server.locked) {
         overviewMotion();
@@ -3598,6 +3776,15 @@ fn processCursorMotion(time: u32) void {
         if (server.paint_down) paintPoint();
         wakeOutputs();
         return;
+    }
+    if (server.gfx != null and (server.effects.pointer_trail != .none)) {
+        if (server.sparks == null) server.sparks = sparks_mod.Sparks.init(@as(u64, currentMs()) | 1);
+        const tx = cursor.*.x - server.trail_last[0];
+        const ty = cursor.*.y - server.trail_last[1];
+        // The first motion, or a jump from somewhere else, leaves no line across the screen.
+        if (@abs(tx) < 400 and @abs(ty) < 400) server.sparks.?.trail(server.effects.pointer_trail, @floatCast(cursor.*.x), @floatCast(cursor.*.y), @floatCast(tx), @floatCast(ty));
+        server.trail_last = .{ cursor.*.x, cursor.*.y };
+        wakeOutputs();
     }
     if (server.effects.water and server.gfx != null) {
         const dx = cursor.*.x - server.ripple_last[0];
@@ -3750,6 +3937,11 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
         if (server.paint_down) paintPoint();
         wakeOutputs();
         return;
+    }
+    if (event.state == c.WL_POINTER_BUTTON_STATE_PRESSED and server.gfx != null and server.effects.click_effect != .none) {
+        if (server.sparks == null) server.sparks = sparks_mod.Sparks.init(@as(u64, currentMs()) | 1);
+        server.sparks.?.burst(server.effects.click_effect, @floatCast(server.cursor.*.x), @floatCast(server.cursor.*.y));
+        wakeOutputs();
     }
     c._wlr_log(c.WLR_DEBUG, "button %u state %d alt=%d keyboards=%d", event.button, @as(c_int, @intCast(event.state)), @as(c_int, @intFromBool(altHeld())), @as(c_int, @intCast(server.keyboards.items.len)));
     // Alt + left button drags the window under the pointer, Alt + right button resizes it from the nearest corner;
@@ -4624,6 +4816,7 @@ fn onRequestSetPrimary(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
 fn onRequestSetShape(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_cursor_shape_manager_v1_request_set_shape_event = @ptrCast(@alignCast(data));
     if (server.seat.*.pointer_state.focused_client != event.seat_client) return;
+    if (server.shake_hidden) return;
     c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, c.wlr_cursor_shape_v1_name(event.shape));
 }
 
@@ -4635,7 +4828,7 @@ fn noteActivity() void {
 fn onRequestCursor(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_seat_pointer_request_set_cursor_event = @ptrCast(@alignCast(data));
     // Only the client with the pointer may set the cursor image.
-    if (server.seat.*.pointer_state.focused_client == event.seat_client) {
+    if (server.seat.*.pointer_state.focused_client == event.seat_client and !server.shake_hidden) {
         c.wlr_cursor_set_surface(server.cursor, event.surface, event.hotspot_x, event.hotspot_y);
     }
 }
