@@ -70,6 +70,11 @@ pub const Tab = struct {
     place: Place = .{},
     /// For a draft of a file: what its text was a change to.
     base: ?Base = null,
+    /// How the text is to be stored when saved (names of the editor's encoding and line ending), when the
+    /// person changed it before the draft was made: "utf8", "crlf" and so on. Empty: as the file was.
+    encoding: []const u8 = "",
+    bom: bool = false,
+    newline: []const u8 = "",
 };
 
 pub const Session = struct {
@@ -112,6 +117,15 @@ pub fn parseSession(gpa: std.mem.Allocator, text: []const u8) !Session {
                     t.base = base;
                 };
             },
+            'M' => {
+                // "M draft encoding bom newline": the format of that draft.
+                const f = fields(line[2..], 4) orelse continue;
+                for (tabs.items) |*t| if (std.mem.eql(u8, t.draft, f[0])) {
+                    t.encoding = f[1];
+                    t.bom = std.mem.eql(u8, f[2], "1");
+                    t.newline = f[3];
+                };
+            },
             else => {},
         }
     }
@@ -131,17 +145,54 @@ pub fn validDraftName(name: []const u8) bool {
     return true;
 }
 
+/// Writes the session. `session.active` counts the tabs given; it is written as the place among the tabs
+/// that are written, since a tab with nothing to restore is left out.
 pub fn writeSession(w: *std.Io.Writer, session: Session) !void {
-    for (session.tabs) |t| {
-        if (std.mem.indexOfScalar(u8, t.path, '\n') != null) continue;
+    var written: usize = 0;
+    var active_out: usize = 0;
+    for (session.tabs, 0..) |t, index| {
+        // A name with a line break cannot be a line of the file; unsaved text of such a file is kept as a
+        // draft of an untitled tab, so it is never lost.
+        const odd = std.mem.indexOfScalar(u8, t.path, '\n') != null;
+        if (t.draft.len == 0 and (odd or t.path.len == 0)) continue;
+        if (index == session.active) active_out = written;
+        written += 1;
         if (t.draft.len > 0) {
-            try w.print("D\t{d}\t{d}\t{s}\t{s}\n", .{ t.place.line, t.place.column, t.draft, t.path });
+            try w.print("D\t{d}\t{d}\t{s}\t{s}\n", .{ t.place.line, t.place.column, t.draft, if (odd) "" else t.path });
             // On a line of its own, which an older editor passes over.
-            if (t.base) |base| try w.print("B\t{s}\t{d}\t{d}\n", .{ t.draft, base.mtime, base.size });
-        } else if (t.path.len > 0)
-            try w.print("F\t{d}\t{d}\t{s}\n", .{ t.place.line, t.place.column, t.path });
+            if (t.base) |base| if (!odd) try w.print("B\t{s}\t{d}\t{d}\n", .{ t.draft, base.mtime, base.size });
+            if (t.encoding.len > 0) try w.print("M\t{s}\t{s}\t{d}\t{s}\n", .{ t.draft, t.encoding, @intFromBool(t.bom), t.newline });
+        } else try w.print("F\t{d}\t{d}\t{s}\n", .{ t.place.line, t.place.column, t.path });
     }
-    try w.print("A\t{d}\n", .{session.active});
+    try w.print("A\t{d}\n", .{active_out});
+}
+
+test "the active tab is counted among the tabs that are written" {
+    const gpa = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    // The first tab is untitled with no draft (nothing to restore); the second is the active one.
+    var tabs = [_]Tab{ .{ .path = "" }, .{ .path = "/a" }, .{ .path = "/b" } };
+    try writeSession(&out.writer, .{ .tabs = &tabs, .active = 1 });
+    var back = try parseSession(gpa, out.written());
+    defer back.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 2), back.tabs.len);
+    try std.testing.expectEqualStrings("/a", back.tabs[back.active].path);
+}
+
+test "unsaved text of a file with a line break in its name is kept as a draft" {
+    const gpa = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    var tabs = [_]Tab{.{ .path = "/odd\nname", .draft = "d-9", .encoding = "latin1", .bom = false, .newline = "crlf" }};
+    try writeSession(&out.writer, .{ .tabs = &tabs });
+    var back = try parseSession(gpa, out.written());
+    defer back.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 1), back.tabs.len);
+    try std.testing.expectEqualStrings("d-9", back.tabs[0].draft);
+    try std.testing.expectEqualStrings("", back.tabs[0].path);
+    try std.testing.expectEqualStrings("latin1", back.tabs[0].encoding);
+    try std.testing.expectEqualStrings("crlf", back.tabs[0].newline);
 }
 
 test "a draft remembers the file it was made from" {

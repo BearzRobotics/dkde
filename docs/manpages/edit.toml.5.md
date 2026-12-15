@@ -25,7 +25,7 @@ Keys missing from your file take the system value and then the default below. A 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | word-wrap | boolean | true | Wrap long lines. |
-| font | string | "Monospace 11" | Pango font description of the text. |
+| font | string | "Monospace 11" | Pango font description of the text, such as "Fira Code Bold Italic 10.5": family, size (in points; a size in px is converted), weight and style are used, and written back as given. |
 | color-scheme | string | "" | Id of a GtkSourceView colour scheme; empty follows the light or dark appearance. Needs GtkSourceView 5. |
 | syntax-highlighting | boolean | true | Colour source code by language. |
 | line-numbers | boolean | true | Show line numbers. |

@@ -21,6 +21,7 @@ const memory = @import("memory.zig");
 const sessions = @import("sessions.zig");
 const panels = @import("panels.zig");
 const Doc = @import("doc.zig").Doc;
+const DiskState = @import("doc.zig").DiskState;
 
 const tr = common.tr;
 
@@ -51,6 +52,11 @@ pub const Editor = struct {
     font_family: [128]u8 = undefined,
     font_family_len: usize = 0,
     font_size: f64 = 11,
+    /// The font as the person gave it (a Pango description, weight and style included), kept to write back.
+    font_text: [160]u8 = undefined,
+    font_text_len: usize = 0,
+    font_weight: c_int = 400,
+    font_italic: u8 = 0,
     zoom: f64 = 1.0,
     css: *gtk.CssProvider,
 
@@ -64,6 +70,10 @@ pub const Editor = struct {
     regex_check: *gtk.CheckButton,
     match_label: *gtk.Label,
     regex: ?*glib.Regex = null,
+    /// A many-step change (Replace All) is going on: the buffer's `changed` is answered once at its end.
+    bulk: bool = false,
+    /// The last draft could not be written (said once).
+    draft_failed: bool = false,
     matches: std.ArrayList(search.Match) = .empty,
     refind_source: c_uint = 0,
 
@@ -81,6 +91,8 @@ pub const Editor = struct {
     syncing_status: bool = false,
     spaces_check: *gtk.CheckButton,
     width_buttons: [4]*gtk.CheckButton = undefined,
+    /// Not shown: holds the radio group when the width is none of the four (6 in edit.toml).
+    width_other: *gtk.CheckButton = undefined,
 
     // Panels.
     term_panel: *termembed.Panel,
@@ -298,19 +310,33 @@ pub const Editor = struct {
         @memcpy(self.font_family[0..n], family[0..n]);
         self.font_family_len = n;
         const size = desc.getSize();
-        self.font_size = if (size > 0) @as(f64, @floatFromInt(size)) / pango.SCALE else 11;
+        var points = if (size > 0) @as(f64, @floatFromInt(size)) / pango.SCALE else 11;
+        // A size given in pixels ("Mono 14px") is converted: CSS below is in points.
+        if (size > 0 and desc.getSizeIsAbsolute() != 0) points *= 0.75;
+        self.font_size = std.math.clamp(points, 4, 96);
+        self.font_weight = @intFromEnum(desc.getWeight());
+        self.font_italic = @intCast(@intFromEnum(desc.getStyle()));
+        const kept = @min(name.len, self.font_text.len);
+        @memcpy(self.font_text[0..kept], name[0..kept]);
+        self.font_text_len = kept;
     }
 
     fn fontName(self: *const Editor, buf: []u8) [:0]const u8 {
+        // What the person wrote or chose, whole: size 10.5, weight and style are not rounded away.
+        if (self.font_text_len > 0) return std.fmt.bufPrintSentinel(buf, "{s}", .{self.font_text[0..self.font_text_len]}, 0) catch "Monospace 11";
         return std.fmt.bufPrintSentinel(buf, "{s} {d:.0}", .{ self.font_family[0..self.font_family_len], self.font_size }, 0) catch "Monospace 11";
     }
 
     fn applyFont(self: *Editor) void {
         var buf: [512]u8 = undefined;
         const css = std.fmt.bufPrintSentinel(&buf,
-            \\textview.dkde-edit-text {{ font-family: "{s}"; font-size: {d:.1}pt; }}
+            \\textview.dkde-edit-text {{ font-family: "{s}"; font-size: {d:.1}pt; font-weight: {d}; font-style: {s}; }}
             \\.dkde-edit-banner {{ padding: 6px 10px; background: alpha(@accent_bg_color, 0.18); border-bottom: 1px solid alpha(currentColor, 0.15); }}
-        , .{ self.font_family[0..self.font_family_len], self.font_size * self.zoom }, 0) catch return;
+        , .{ self.font_family[0..self.font_family_len], self.font_size * self.zoom, self.font_weight, switch (self.font_italic) {
+            1 => "oblique",
+            2 => "italic",
+            else => "normal",
+        } }, 0) catch return;
         self.css.loadFromString(css);
     }
 
@@ -858,6 +884,10 @@ pub const Editor = struct {
         var sel_a: gtk.TextIter = undefined;
         var sel_b: gtk.TextIter = undefined;
         _ = buffer.getSelectionBounds(&sel_a, &sel_b);
+        // Which end the cursor was at, so the selection keeps its direction.
+        var cursor_it: gtk.TextIter = undefined;
+        buffer.getIterAtMark(&cursor_it, buffer.getInsert());
+        const cursor_at_end = cursor_it.compare(&sel_b) >= 0 and sel_a.compare(&sel_b) != 0;
         const a_line = sel_a.getLine();
         const a_col = sel_a.getLineOffset();
         const b_line = sel_b.getLine();
@@ -903,7 +933,7 @@ pub const Editor = struct {
         var nb: gtk.TextIter = undefined;
         _ = buffer.getIterAtLineOffset(&na, a_line + d, a_col);
         _ = buffer.getIterAtLineOffset(&nb, b_line + d, b_col);
-        buffer.selectRange(&na, &nb);
+        if (cursor_at_end) buffer.selectRange(&nb, &na) else buffer.selectRange(&na, &nb);
         doc.focused.scrollToMark(buffer.getInsert(), 0.05, 0, 0, 0);
     }
 
@@ -982,7 +1012,8 @@ pub const Editor = struct {
         var start: gtk.TextIter = undefined;
         var end: gtk.TextIter = undefined;
         lineRange(doc, &start, &end);
-        _ = end.backwardChar();
+        // On the empty last line there is no line end to step back from.
+        if (end.compare(&start) > 0) _ = end.backwardChar();
         if (source.indent(doc.focused, &start, &end, more)) return;
         // Without GtkSourceView: a tab more or less at each line's start.
         const buffer = doc.buffer;
@@ -995,7 +1026,7 @@ pub const Editor = struct {
             var at: gtk.TextIter = undefined;
             _ = buffer.getIterAtLine(&at, line);
             if (more) {
-                const unit: []const u8 = if (self.opts.spaces) "        "[0..@min(8, self.opts.tab_width)] else "\t";
+                const unit: []const u8 = if (self.opts.spaces) "                "[0..@min(16, self.opts.tab_width)] else "\t";
                 buffer.insert(&at, @ptrCast(unit.ptr), @intCast(unit.len));
             } else {
                 var to = at;
@@ -1135,13 +1166,69 @@ pub const Editor = struct {
         };
         defer glib.free(path_c);
         const path = std.mem.span(path_c);
-        for (self.docs.items) |d| if (d.path) |p| if (std.mem.eql(u8, p, path)) {
+        // The tab that has this file, however its name was written (a link, "./a", a folder link).
+        if (self.docFor(path)) |d| {
             self.showDoc(d);
             if (place) |pl| self.placeCursor(d, pl);
             return;
-        };
+        }
+        // A big file takes a while and a lot of memory: asked before, not after the window has stopped.
+        if (std.Io.Dir.cwd().statFile(common.fsio.io(), path, .{})) |st| {
+            if (st.kind == .file and st.size > big_file) {
+                const ctx = std.heap.c_allocator.create(BigCtx) catch return;
+                ctx.* = .{ .editor = self, .path = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch {
+                    std.heap.c_allocator.destroy(ctx);
+                    return;
+                }, .place = place };
+                var buf: [300]u8 = undefined;
+                const msg = std.fmt.bufPrintSentinel(&buf, "{s} is {d} MB. Opening it can take a while and uses several times that much memory.", .{ std.fs.path.basename(path), st.size >> 20 }, 0) catch "";
+                common.dialogs.choose(self.window.as(gtk.Window), tr("Open a large file?"), msg, &.{ "Cancel", "Open Anyway" }, 0, BigCtx, onBigAnswer, ctx);
+                return;
+            }
+        } else |_| {}
+        self.openChecked(path, place);
+    }
+
+    /// Files larger than this are asked about before they are read.
+    const big_file: u64 = 64 << 20;
+
+    const BigCtx = struct { editor: *Editor, path: [:0]u8, place: ?memory.Place };
+
+    fn onBigAnswer(ctx: *BigCtx, index: c_int) void {
+        defer {
+            std.heap.c_allocator.free(ctx.path);
+            std.heap.c_allocator.destroy(ctx);
+        }
+        if (index == 1) ctx.editor.openChecked(ctx.path, ctx.place);
+    }
+
+    fn openChecked(self: *Editor, path: []const u8, place: ?memory.Place) void {
         const doc = self.loadInto(null, path, null) orelse return;
         self.placeCursor(doc, place orelse self.rememberedPlace(path) orelse .{});
+    }
+
+    /// The tab holding the file at `path`: the same name, or the same file under another name.
+    fn docFor(self: *Editor, path: []const u8) ?*Doc {
+        for (self.docs.items) |d| if (d.path) |p| if (std.mem.eql(u8, p, path)) return d;
+        const mine = fileIdentity(path) orelse return null;
+        for (self.docs.items) |d| if (d.path) |p| {
+            const theirs = fileIdentity(p) orelse continue;
+            if (theirs.dev == mine.dev and theirs.ino == mine.ino) return d;
+        };
+        return null;
+    }
+
+    const FileId = struct { dev: u64, ino: u64 };
+
+    fn fileIdentity(path: []const u8) ?FileId {
+        var z: [4097]u8 = undefined;
+        if (path.len >= 4096) return null;
+        @memcpy(z[0..path.len], path);
+        z[path.len] = 0;
+        var st: std.os.linux.Statx = undefined;
+        const rc = std.os.linux.statx(-100, @ptrCast(&z), 0, .{ .INO = true }, &st);
+        if (std.os.linux.errno(rc) != .SUCCESS) return null;
+        return .{ .dev = (@as(u64, st.dev_major) << 32) | st.dev_minor, .ino = st.ino };
     }
 
     /// Reads `path` into `target` (or the blank tab, or a new tab), decoding
@@ -1149,12 +1236,20 @@ pub const Editor = struct {
     fn loadInto(self: *Editor, target: ?*Doc, path: []const u8, encoding: ?textfile.Encoding) ?*Doc {
         const win = self.window.as(gtk.Window);
         const cannot = tr("Cannot open the file");
-        // Reading a pipe or a device could wait for ever, or never end.
+        // A place that does not answer (a network share that is down) must not hold the window.
+        if (common.fsio.probe(path, 4000) == .unknown) {
+            common.dialogs.showError(win, cannot, tr("The place does not answer. Is the network share connected?"));
+            return null;
+        }
+        // Reading a pipe or a device could wait for ever, or never end. The state of the file is taken
+        // before it is read: a change made while reading is then seen as a change, not lost.
+        var seen: ?DiskState = null;
         if (std.Io.Dir.cwd().statFile(common.fsio.io(), path, .{})) |st| {
             if (st.kind != .file) {
                 common.dialogs.showError(win, cannot, tr("It is not an ordinary file."));
                 return null;
             }
+            seen = .{ .mtime = st.mtime.nanoseconds, .size = st.size };
         } else |_| {}
         const bytes = (common.fsio.readFile(self.allocator, path, 512 << 20) catch |e| {
             var buf: [200]u8 = undefined;
@@ -1178,7 +1273,7 @@ pub const Editor = struct {
             return doc;
         };
         defer self.allocator.free(bytes);
-        const decoded = (if (encoding) |enc| decodeAs(self.allocator, bytes, enc) else textfile.decode(self.allocator, bytes)) catch |e| {
+        const decoded = (if (encoding) |enc| textfile.decodeAs(self.allocator, bytes, enc) else textfile.decode(self.allocator, bytes)) catch |e| {
             common.dialogs.showError(win, cannot, switch (e) {
                 error.Binary => tr("It is not a text file."),
                 else => tr("It could not be read as text in that encoding."),
@@ -1190,22 +1285,10 @@ pub const Editor = struct {
         doc.setPath(path);
         doc.format = decoded.format;
         doc.setText(decoded.text);
-        doc.disk = Doc.statDisk(path);
-        doc.guessLanguage(bytes[0..@min(bytes.len, 4096)]);
+        doc.disk = seen orelse Doc.statDisk(path);
+        if (!doc.language_chosen) doc.guessLanguage(bytes[0..@min(bytes.len, 4096)]);
         self.afterLoad(doc);
         return doc;
-    }
-
-    fn decodeAs(gpa: std.mem.Allocator, bytes: []const u8, enc: textfile.Encoding) !textfile.Decoded {
-        // Decoding in a chosen encoding: convert to UTF-8 first, then let
-        // the usual reading find the line ends.
-        if (enc == .utf8) return textfile.decode(gpa, bytes);
-        var written: usize = 0;
-        const out = glib.convert(@ptrCast(bytes.ptr), @intCast(bytes.len), "UTF-8", enc.codeset(), null, &written, null) orelse return error.Unrepresentable;
-        defer glib.free(out);
-        var d = try textfile.decode(gpa, out[0..written]);
-        d.format.encoding = enc;
-        return d;
     }
 
     fn afterLoad(self: *Editor, doc: *Doc) void {
@@ -1265,7 +1348,8 @@ pub const Editor = struct {
         const place = cursorPlace(doc);
         const copy = self.allocator.dupe(u8, path) catch return;
         defer self.allocator.free(copy);
-        if (self.loadInto(doc, copy, encoding orelse doc.format.encoding)) |d| self.placeCursor(d, place);
+        // Detected again unless an encoding was asked for: the file may have been rewritten in another one.
+        if (self.loadInto(doc, copy, encoding)) |d| self.placeCursor(d, place);
     }
 
     pub fn newDocument(self: *Editor) void {
@@ -1336,6 +1420,7 @@ pub const Editor = struct {
                     doc.disk = null;
                     doc.format = .{};
                     source.setLanguage(doc.buffer, null);
+                    doc.language_chosen = false;
                     doc.showBanner(.none);
                     self.dropDraft(doc);
                     self.refreshTab(doc);
@@ -1368,22 +1453,28 @@ pub const Editor = struct {
             common.dialogs.choose(self.window.as(gtk.Window), tr("The file was changed by another program"), tr("Saving replaces those changes with your text."), &.{ "Cancel", "Save Anyway" }, 0, SaveCtx, onOverwriteAnswer, ctx);
             return;
         }
-        _ = self.writeDoc(doc, path);
+        _ = self.writeDoc(doc, path, false);
     }
 
     fn changedOnDisk(doc: *const Doc) bool {
-        const known = doc.disk orelse return false;
-        const now = Doc.statDisk(doc.path orelse return false) orelse return false;
+        const path = doc.path orelse return false;
+        // Nothing known of the file (a new name, or "Keep Mine" after it vanished): if one is there now,
+        // it was made by someone else and is not to be replaced unasked.
+        const known = doc.disk orelse return Doc.statDisk(path) != null;
+        const now = Doc.statDisk(path) orelse return false;
         return now.mtime != known.mtime or now.size != known.size;
     }
 
-    const SaveCtx = struct { editor: *Editor, doc: *Doc };
+    /// `path`: where a Save As is going; the tab takes that name only once the file is written.
+    const SaveCtx = struct { editor: *Editor, doc: *Doc, path: ?[:0]u8 = null };
+
+    const SaveResult = enum { written, asked, failed };
 
     fn onOverwriteAnswer(ctx: *SaveCtx, index: c_int) void {
         defer std.heap.c_allocator.destroy(ctx);
         if (index != 1) return;
         if (std.mem.indexOfScalar(*Doc, ctx.editor.docs.items, ctx.doc) == null) return;
-        if (ctx.doc.path) |p| _ = ctx.editor.writeDoc(ctx.doc, p);
+        if (ctx.doc.path) |p| _ = ctx.editor.writeDoc(ctx.doc, p, false);
     }
 
     /// Saves every changed document that has a name. Each one another program has changed is asked about,
@@ -1400,7 +1491,7 @@ pub const Editor = struct {
             };
             if (changedOnDisk(d)) {
                 queue.docs.append(std.heap.c_allocator, d) catch return queue.destroy();
-            } else _ = self.writeDoc(d, path);
+            } else _ = self.writeDoc(d, path, false);
         }
         if (untitled) self.flash(tr("Untitled tabs need a name: save them one by one."));
         queue.next();
@@ -1444,7 +1535,7 @@ pub const Editor = struct {
             const doc = queue.docs.items[queue.asked];
             queue.asked += 1;
             if (index == 2 and std.mem.indexOfScalar(*Doc, queue.editor.docs.items, doc) != null) {
-                if (doc.path) |p| _ = queue.editor.writeDoc(doc, p);
+                if (doc.path) |p| _ = queue.editor.writeDoc(doc, p, false);
             }
             queue.next();
         }
@@ -1483,46 +1574,47 @@ pub const Editor = struct {
             return;
         };
         defer glib.free(path);
-        const old_path: ?[]u8 = if (doc.path) |p| (self.allocator.dupe(u8, p) catch return) else null;
-        defer if (old_path) |p| self.allocator.free(p);
-        const old_disk = doc.disk;
-        doc.setPath(std.mem.span(path));
-        doc.disk = null;
-        if (!self.writeDoc(doc, doc.path orelse return)) {
-            // Not written: it is still the file it was.
-            doc.setPath(old_path);
-            doc.disk = old_disk;
-            self.refreshTab(doc);
-            self.refresh();
-            return;
-        }
-        doc.guessLanguage("");
-        doc.watch();
-        self.noteRecent(doc.path.?);
+        // The tab keeps its name until the file is written: a refused or cancelled save leaves it as it was.
+        const path_z = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
+        defer self.allocator.free(path_z);
+        if (self.writeDoc(doc, path_z, true) != .written) return;
         if (waiting) |a| {
             if (a.doc == doc and !doc.modified()) self.proceed(a.pending);
         }
     }
 
+    /// The tab takes the name a Save As gave it.
+    fn renamed(self: *Editor, doc: *Doc, path: [:0]const u8) void {
+        doc.setPath(path);
+        if (!doc.language_chosen) {
+            // The first lines tell a script with no extension what it is.
+            const text = doc.text(self.allocator) catch null;
+            defer if (text) |t| self.allocator.free(t);
+            doc.guessLanguage(if (text) |t| t[0..@min(t.len, 4096)] else "");
+        }
+        doc.watch();
+        self.noteRecent(path);
+    }
+
     /// Encodes the text in the document's format and writes it to `path`
     /// (a link's target), keeping the file's permissions.
     ///
-    /// False when it failed for good; true when the file was written or the
-    /// person has been asked how to write it.
-    fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8) bool {
+    /// `.failed` when it failed for good; `.asked` when the person has been asked how to write it (the
+    /// answer finishes the job). With `rename` the tab takes `path` as its name once the file is written.
+    fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8, rename: bool) SaveResult {
         const win = self.window.as(gtk.Window);
-        const text = doc.text(self.allocator) catch return false;
+        const text = doc.text(self.allocator) catch return .failed;
         defer self.allocator.free(text);
         const bytes = textfile.encode(self.allocator, text, doc.format) catch |e| switch (e) {
             error.Unrepresentable => {
-                const ctx = std.heap.c_allocator.create(SaveCtx) catch return false;
-                ctx.* = .{ .editor = self, .doc = doc };
+                const ctx = std.heap.c_allocator.create(SaveCtx) catch return .failed;
+                ctx.* = .{ .editor = self, .doc = doc, .path = if (rename) std.heap.c_allocator.dupeSentinel(u8, path, 0) catch null else null };
                 var buf: [300]u8 = undefined;
                 const msg = std.fmt.bufPrintSentinel(&buf, "Some characters cannot be stored in {s}. Save the file as UTF-8 instead?", .{doc.format.encoding.label()}, 0) catch "";
                 common.dialogs.chooseWithDefault(win, tr("Cannot save in this encoding"), msg, &.{ "Cancel", "Save as UTF-8" }, 0, 1, SaveCtx, onUtf8Answer, ctx);
-                return true;
+                return .asked;
             },
-            else => return false,
+            else => return .failed,
         };
         defer self.allocator.free(bytes);
         var real_buf: [4096]u8 = undefined;
@@ -1530,22 +1622,48 @@ pub const Editor = struct {
         // A read-only file is not replaced behind its owner's back, even
         // where the folder would allow it.
         if (std.c.access(target.ptr, std.c.F_OK) == 0 and std.c.access(target.ptr, std.c.W_OK) != 0) {
-            self.offerAdminSave(doc, target, bytes);
-            return true;
+            self.offerAdminSave(doc, target, bytes, if (rename) path else null);
+            return .asked;
         }
         common.fsio.saveDocument(target, bytes) catch |e| switch (e) {
             error.AccessDenied, error.PermissionDenied, error.ReadOnlyFileSystem => {
-                self.offerAdminSave(doc, target, bytes);
-                return true;
+                self.offerAdminSave(doc, target, bytes, if (rename) path else null);
+                return .asked;
             },
             else => {
-                var buf: [200]u8 = undefined;
-                common.dialogs.showError(win, tr("Cannot save the file"), std.fmt.bufPrintSentinel(&buf, "{s}", .{@errorName(e)}, 0) catch "");
-                return false;
+                var buf: [400]u8 = undefined;
+                common.dialogs.showError(win, tr("Cannot save the file"), saveFailure(&buf, e, target));
+                return .failed;
             },
         };
+        if (rename) self.renamed(doc, path);
         self.saved(doc, target);
-        return true;
+        return .written;
+    }
+
+    /// What a failed save says. A copy the save left beside the file (`.dkde-saving`) is pointed out.
+    fn saveFailure(buf: []u8, e: anyerror, target: []const u8) [:0]const u8 {
+        var spare_buf: [4200]u8 = undefined;
+        const spare = std.fmt.bufPrint(&spare_buf, "{s}.dkde-saving", .{target}) catch "";
+        const kept = spare.len > 0 and common.fsio.exists(spare);
+        return std.fmt.bufPrintSentinel(buf, "{s}{s}{s}", .{
+            humanError(e),
+            if (kept) " A copy of your text was kept in " else "",
+            if (kept) spare else "",
+        }, 0) catch "";
+    }
+
+    fn humanError(e: anyerror) []const u8 {
+        return switch (e) {
+            error.NoSpaceLeft => "The disk is full.",
+            error.FileBusy, error.DeviceBusy => "The file is in use or is a mount point.",
+            error.FileTooBig => "The file is too big for this disk.",
+            error.InputOutput => "The disk reported an error.",
+            error.NameTooLong => "The file name is too long.",
+            error.IsDir => "That is a folder.",
+            error.FileNotFound => "The folder is not there.",
+            else => @errorName(e),
+        };
     }
 
     fn saved(self: *Editor, doc: *Doc, target: []const u8) void {
@@ -1561,23 +1679,26 @@ pub const Editor = struct {
     }
 
     fn onUtf8Answer(ctx: *SaveCtx, index: c_int) void {
-        defer std.heap.c_allocator.destroy(ctx);
+        defer {
+            if (ctx.path) |p| std.heap.c_allocator.free(p);
+            std.heap.c_allocator.destroy(ctx);
+        }
         if (index != 1) return;
         const self = ctx.editor;
         if (std.mem.indexOfScalar(*Doc, self.docs.items, ctx.doc) == null) return;
         ctx.doc.format.encoding = .utf8;
         ctx.doc.format.bom = false;
-        if (ctx.doc.path) |p| _ = self.writeDoc(ctx.doc, p);
+        if (ctx.path) |p| _ = self.writeDoc(ctx.doc, p, true) else if (ctx.doc.path) |p| _ = self.writeDoc(ctx.doc, p, false);
     }
 
-    const AdminCtx = struct { editor: *Editor, doc: *Doc, target: [:0]u8, bytes: []u8 };
+    const AdminCtx = struct { editor: *Editor, doc: *Doc, target: [:0]u8, bytes: []u8, path: ?[:0]u8 = null };
 
     /// The file is not ours to write: offer to save it as administrator
     /// (the way Kate does), through dkde's password dialog and sudo.
-    fn offerAdminSave(self: *Editor, doc: *Doc, target: []const u8, bytes: []const u8) void {
+    fn offerAdminSave(self: *Editor, doc: *Doc, target: []const u8, bytes: []const u8, rename_to: ?[:0]const u8) void {
         const a = std.heap.c_allocator;
         const ctx = a.create(AdminCtx) catch return;
-        ctx.* = .{ .editor = self, .doc = doc, .target = a.dupeSentinel(u8, target, 0) catch return, .bytes = a.dupe(u8, bytes) catch return };
+        ctx.* = .{ .editor = self, .doc = doc, .target = a.dupeSentinel(u8, target, 0) catch return, .bytes = a.dupe(u8, bytes) catch return, .path = if (rename_to) |r| a.dupeSentinel(u8, r, 0) catch null else null };
         var buf: [300]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "You do not have permission to change \u{201c}{s}\u{201d}.", .{std.fs.path.basename(target)}, 0) catch "";
         common.dialogs.chooseWithDefault(self.window.as(gtk.Window), tr("Cannot save the file"), msg, &.{ "Cancel", "Save As…", "Save as Administrator" }, 0, 1, AdminCtx, onAdminAnswer, ctx);
@@ -1586,6 +1707,7 @@ pub const Editor = struct {
     fn freeAdmin(ctx: *AdminCtx) void {
         const a = std.heap.c_allocator;
         a.free(ctx.target);
+        if (ctx.path) |p| a.free(p);
         std.crypto.secureZero(u8, ctx.bytes);
         a.free(ctx.bytes);
         a.destroy(ctx);
@@ -1598,10 +1720,13 @@ pub const Editor = struct {
             self.saveAsDialog(ctx.doc);
             return freeAdmin(ctx);
         }
-        // `cat > file` keeps the file's owner and permissions.
+        // The text is put beside the file first and copied over it only when it is all there, so a failure
+        // half way leaves the old file whole (or, at worst, the complete new text beside it). `cat >` keeps
+        // the file's owner, permissions and links.
         var reason: [300]u8 = undefined;
         const why = std.fmt.bufPrint(&reason, "Save {s}", .{ctx.target}) catch "Save a file";
-        common.elevate.run(self.window.as(gtk.Window), why, &.{ "sh", "-c", "cat > \"$1\"", "sh", ctx.target }, ctx.bytes, AdminCtx, onAdminDone, ctx);
+        const script = "t=$(mktemp \"$1.dkde-XXXXXX\") || exit 1; if cat > \"$t\" && cat \"$t\" > \"$1\"; then rm -f \"$t\"; else echo \"A complete copy of the text is in $t\" >&2; exit 1; fi";
+        common.elevate.run(self.window.as(gtk.Window), why, &.{ "sh", "-c", script, "sh", ctx.target }, ctx.bytes, AdminCtx, onAdminDone, ctx);
     }
 
     fn onAdminDone(ctx: *AdminCtx, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -1609,7 +1734,10 @@ pub const Editor = struct {
         const self = ctx.editor;
         if (std.mem.indexOfScalar(*Doc, self.docs.items, ctx.doc) == null) return;
         switch (outcome) {
-            .ok => self.saved(ctx.doc, ctx.target),
+            .ok => {
+                if (ctx.path) |p| self.renamed(ctx.doc, p);
+                self.saved(ctx.doc, ctx.target);
+            },
             .cancelled => {},
             .failed => {
                 var buf: [300]u8 = undefined;
@@ -1697,6 +1825,7 @@ pub const Editor = struct {
         }
         self.allocator.free(id);
         doc.draft = null;
+        doc.draft_written = false;
     }
 
     fn scheduleAutosave(self: *Editor) void {
@@ -1718,32 +1847,55 @@ pub const Editor = struct {
         const gpa = self.allocator;
         var tabs: std.ArrayList(memory.Tab) = .empty;
         defer tabs.deinit(gpa);
+        var active_index: usize = 0;
         for (self.docs.items) |d| {
             if (!last and d.modified()) {
                 if (d.draft == null) {
                     self.draft_counter += 1;
                     d.draft = std.fmt.allocPrint(gpa, "d-{d}-{d}", .{ std.c.getpid(), @as(u64, @intCast(glib.getRealTime())) + self.draft_counter }) catch null;
+                    d.draft_dirty = true;
                 }
-                if (d.draft) |id| if (self.draftPath(id)) |p| {
+                // Only text that changed is written again: a big file does not stutter every 1.5 seconds.
+                if (d.draft) |id| if ((d.draft_dirty or !d.draft_written) and self.draftPath(id) != null) {
+                    const p = self.draftPath(id).?;
                     defer gpa.free(p);
                     if (std.fs.path.dirname(p)) |dir| common.fsio.makePath(dir) catch {};
-                    const text = d.text(gpa) catch continue;
-                    defer gpa.free(text);
-                    // Drafts are private, like the files they come from may be: made so from the start.
-                    common.fsio.writePrivateFile(p, text) catch {};
+                    const written: bool = blk: {
+                        const text = d.text(gpa) catch break :blk false;
+                        defer gpa.free(text);
+                        // Drafts are private, like the files they come from may be: made so from the start.
+                        common.fsio.writePrivateFile(p, text) catch |e| {
+                            std.log.warn("the draft of a tab could not be written: {s}", .{@errorName(e)});
+                            break :blk false;
+                        };
+                        break :blk true;
+                    };
+                    d.draft_written = written;
+                    if (written) d.draft_dirty = false;
+                    // Said once, until it works again: the session must not claim text it does not hold.
+                    if (!written and !self.draft_failed) self.flash(tr("Unsaved text could not be kept for recovery. Is the disk full?"));
+                    self.draft_failed = !written;
                 };
             } else if (d.draft != null) self.dropDraft(d);
-            const keep_file = self.restore_session or (!last and d.draft != null);
-            if (d.draft == null and (!keep_file or d.path == null)) continue;
-            const base: ?memory.Base = if (d.draft == null) null else if (d.disk) |k| .{ .mtime = k.mtime, .size = k.size } else null;
-            tabs.append(gpa, .{ .path = d.path orelse "", .draft = d.draft orelse "", .place = cursorPlace(d), .base = base }) catch {};
+            const listed_draft = d.draft != null and d.draft_written;
+            const keep_file = self.restore_session or listed_draft;
+            if (!listed_draft and (!keep_file or d.path == null)) continue;
+            const base: ?memory.Base = if (!listed_draft) null else if (d.disk) |k| .{ .mtime = k.mtime, .size = k.size } else null;
+            if (d == self.cur) active_index = tabs.items.len;
+            tabs.append(gpa, .{
+                .path = d.path orelse "",
+                .draft = if (listed_draft) d.draft.? else "",
+                .place = cursorPlace(d),
+                .base = base,
+                .encoding = if (listed_draft) @tagName(d.format.encoding) else "",
+                .bom = d.format.bom,
+                .newline = if (listed_draft) @tagName(d.format.newline) else "",
+            }) catch {};
         }
-        const active = std.mem.indexOfScalar(*Doc, self.docs.items, self.cur) orelse 0;
-        const shown = tabs.items.len;
         tabs.appendSlice(gpa, self.unopened.items) catch return false;
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
-        memory.writeSession(&out.writer, .{ .tabs = tabs.items, .active = @min(active, shown -| 1) }) catch return false;
+        memory.writeSession(&out.writer, .{ .tabs = tabs.items, .active = active_index }) catch return false;
         const store = if (self.session) |*st| st else return false;
         store.write(out.written()) catch |err| {
             std.log.warn("the session could not be written: {s}", .{@errorName(err)});
@@ -1802,13 +1954,25 @@ pub const Editor = struct {
                     };
                 } else {
                     if (!open_files) continue;
-                    if (!common.fsio.exists(t.path)) continue;
+                    // A place that does not answer (a network share that is down) must not hold the
+                    // window back: the tab is skipped this time and kept for the next.
+                    switch (common.fsio.probe(t.path, 1500)) {
+                        .missing => continue,
+                        .unknown => {
+                            if (!self.holdTab(t)) complete = false;
+                            continue;
+                        },
+                        .exists => {},
+                    }
                     var z_buf: [4096]u8 = undefined;
                     const z = std.fmt.bufPrintSentinel(&z_buf, "{s}", .{t.path}, 0) catch continue;
                     const f = gio.File.newForPath(z);
                     defer f.as(gobject.Object).unref();
                     self.openFile(f, t.place);
-                    doc = self.cur;
+                    // The tab of that file, if it could be opened: not whichever was showing before.
+                    for (self.docs.items) |d| if (d.path) |dp| if (std.mem.eql(u8, dp, t.path)) {
+                        doc = d;
+                    };
                 }
                 if (doc) |d| {
                     self.placeCursor(d, t.place);
@@ -1829,10 +1993,23 @@ pub const Editor = struct {
         const draft = (try common.fsio.readFile(gpa, p, 512 << 20)) orelse return null;
         defer gpa.free(draft);
         if (!std.unicode.utf8ValidateSlice(draft)) return error.InvalidUtf8;
-        // The file's own format and state, then the unsaved text.
-        var doc = if (t.path.len > 0) self.loadInto(null, t.path, null) else null;
+        // The file's own format and state, then the unsaved text. A file that cannot be read now still
+        // gives the tab its name, so saving puts the text back where it belongs.
+        var doc = if (t.path.len > 0 and common.fsio.probe(t.path, 1500) == .exists) self.loadInto(null, t.path, null) else null;
+        const had_file = doc != null;
         if (doc == null) doc = self.blankOrNew();
         const d = doc orelse return error.NoTab;
+        if (!had_file and t.path.len > 0) {
+            d.setPath(t.path);
+            d.disk = null;
+            d.watch();
+        }
+        // The format the person had chosen, if they changed it.
+        if (std.meta.stringToEnum(textfile.Encoding, t.encoding)) |enc| {
+            d.format.encoding = enc;
+            d.format.bom = t.bom;
+        }
+        if (std.meta.stringToEnum(textfile.Newline, t.newline)) |nl| d.format.newline = nl;
         const id = try gpa.dupe(u8, t.draft);
         d.setText(draft);
         d.buffer.setModified(1);
@@ -1862,14 +2039,21 @@ pub const Editor = struct {
     }
 
     fn holdDraft(self: *Editor, t: memory.Tab) bool {
-        const gpa = self.allocator;
         std.log.warn("unsaved text in edit-drafts/{s} could not be opened; it is kept", .{t.draft});
+        // Said where it can be seen: the entry stays in the session, and the text in the drafts folder.
+        self.flash(tr("Unsaved text from an earlier session could not be opened. It is kept."));
+        return self.holdTab(t);
+    }
+
+    /// Keeps a tab that was not opened in the session, so it is offered again next time.
+    fn holdTab(self: *Editor, t: memory.Tab) bool {
+        const gpa = self.allocator;
         const path = gpa.dupe(u8, t.path) catch return false;
         const draft = gpa.dupe(u8, t.draft) catch {
             gpa.free(path);
             return false;
         };
-        self.unopened.append(gpa, .{ .path = path, .draft = draft, .place = t.place, .base = t.base }) catch {
+        self.unopened.append(gpa, .{ .path = path, .draft = draft, .place = t.place, .base = t.base, .encoding = if (std.meta.stringToEnum(textfile.Encoding, t.encoding)) |e| @tagName(e) else "", .bom = t.bom, .newline = if (std.meta.stringToEnum(textfile.Newline, t.newline)) |n| @tagName(n) else "" }) catch {
             gpa.free(path);
             gpa.free(draft);
             return false;
@@ -1900,7 +2084,9 @@ pub const Editor = struct {
             defer glib.free(path);
             if (!common.fsio.exists(std.mem.span(path))) continue;
             const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch continue;
-            found.append(self.allocator, .{ .path = owned, .when = info.getModified().toUnix() }) catch self.allocator.free(owned);
+            const modified = info.getModified();
+            defer modified.unref();
+            found.append(self.allocator, .{ .path = owned, .when = modified.toUnix() }) catch self.allocator.free(owned);
         }
         if (head) |h| h.free();
         std.mem.sort(Found, found.items, {}, struct {
@@ -1946,8 +2132,8 @@ pub const Editor = struct {
         const v = param orelse return;
         var len: usize = 0;
         const id = std.mem.span(v.getString(&len));
+        if (id.len >= 64) return;
         self.setSchemeName(id);
-        self.config.setString("edit", "color-scheme", @ptrCast(self.schemeName())) catch {};
         var buf: [80]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{id}, 0) catch return;
         self.config.setString("edit", "color-scheme", z) catch {};
@@ -2130,7 +2316,14 @@ pub const Editor = struct {
         if ((self.search_bar.getSearchMode() == 0)) {
             if (std.mem.span(self.find_entry.as(gtk.Editable).getText()).len == 0) return self.openFind(false);
             self.refind(false);
+            // The bar is closed: nothing keeps these highlights up to date, so they are not left behind.
+            defer search.highlight(self.cur.buffer, &.{});
+            return self.stepFrom(forward);
         }
+        self.stepFrom(forward);
+    }
+
+    fn stepFrom(self: *Editor, forward: bool) void {
         if (self.matches.items.len == 0) return;
         var a: gtk.TextIter = undefined;
         var b: gtk.TextIter = undefined;
@@ -2149,6 +2342,7 @@ pub const Editor = struct {
         self.cur.buffer.getIterAtOffset(&a, @intCast(m.start));
         self.cur.buffer.getIterAtOffset(&b, @intCast(m.end));
         const repl = std.mem.span(self.replace_entry.as(gtk.Editable).getText());
+        if (self.badReplacement(repl)) return;
         const new = search.replacementAt(self.allocator, self.cur.buffer, re, m, repl, self.options()) catch return;
         defer self.allocator.free(new);
         self.cur.buffer.beginUserAction();
@@ -2160,10 +2354,25 @@ pub const Editor = struct {
         self.step(true);
     }
 
+    /// Says so (and is true) when the replacement text is not valid for a regular expression.
+    fn badReplacement(self: *Editor, repl: []const u8) bool {
+        var why: [200]u8 = undefined;
+        const problem = search.replacementProblem(repl, self.options(), &why) orelse return false;
+        var buf: [260]u8 = undefined;
+        self.flash(std.fmt.bufPrintSentinel(&buf, "Invalid replacement: {s}", .{problem}, 0) catch tr("Invalid replacement"));
+        return true;
+    }
+
     fn replaceAll(self: *Editor) void {
         const re = self.regex orelse return;
         const repl = std.mem.span(self.replace_entry.as(gtk.Editable).getText());
-        const n = search.replaceAll(self.allocator, self.cur.buffer, re, repl, self.options()) catch return;
+        if (self.badReplacement(repl)) return;
+        self.bulk = true;
+        const result = search.replaceAll(self.allocator, self.cur.buffer, re, repl, self.options());
+        self.bulk = false;
+        // The many small changes were not followed one by one: the status and the draft catch up now.
+        onBufferChanged(self.cur.buffer, self.cur);
+        const n = result catch return self.flash(tr("Nothing was replaced"));
         self.refind(false);
         var buf: [64]u8 = undefined;
         self.flash(std.fmt.bufPrintSentinel(&buf, "{d} replaced", .{n}, 0) catch "");
@@ -2284,6 +2493,8 @@ pub const Editor = struct {
             _ = gtk.CheckButton.signals.toggled.connect(b, *Editor, &onWidthToggled, self, .{});
             ind_box.append(b.as(gtk.Widget));
         }
+        self.width_other = gtk.CheckButton.new();
+        self.width_other.setGroup(self.width_buttons[0]);
         statusButton(self.indent_button, tr("Indentation"), ind_box.as(gtk.Widget));
 
         // Line ends.
@@ -2302,7 +2513,7 @@ pub const Editor = struct {
 
         // Encoding.
         const enc_box = gtk.Box.new(.vertical, 2);
-        const enc_hint = gtk.Label.new(tr("An unchanged file is read again in the encoding you pick; otherwise it is saved in it."));
+        const enc_hint = gtk.Label.new(tr("Save as: the text stays and is written in that encoding."));
         enc_hint.setWrap(1);
         enc_hint.setMaxWidthChars(30);
         enc_hint.setXalign(0);
@@ -2313,7 +2524,24 @@ pub const Editor = struct {
             b.setHasFrame(0);
             _ = gtk.Button.signals.clicked.connect(b, *Editor, &struct {
                 fn pick(_: *gtk.Button, ed: *Editor) callconv(.c) void {
-                    ed.setEncoding(enc);
+                    ed.setEncoding(enc, false);
+                }
+            }.pick, self, .{});
+            enc_box.append(b.as(gtk.Widget));
+        }
+        const reread_hint = gtk.Label.new(tr("Read again as: the file is opened again in that encoding (for text that shows wrong letters)."));
+        reread_hint.setWrap(1);
+        reread_hint.setMaxWidthChars(30);
+        reread_hint.setXalign(0);
+        reread_hint.as(gtk.Widget).addCssClass("dim-label");
+        reread_hint.as(gtk.Widget).setMarginTop(8);
+        enc_box.append(reread_hint.as(gtk.Widget));
+        inline for (.{ textfile.Encoding.utf8, textfile.Encoding.utf16le, textfile.Encoding.utf16be, textfile.Encoding.windows1252, textfile.Encoding.latin1 }) |enc| {
+            const b = gtk.Button.newWithLabel(enc.label());
+            b.setHasFrame(0);
+            _ = gtk.Button.signals.clicked.connect(b, *Editor, &struct {
+                fn pick(_: *gtk.Button, ed: *Editor) callconv(.c) void {
+                    ed.setEncoding(enc, true);
                 }
             }.pick, self, .{});
             enc_box.append(b.as(gtk.Widget));
@@ -2378,6 +2606,7 @@ pub const Editor = struct {
         if (i >= self.lang_ids.items.len) return;
         const id = self.lang_ids.items[i];
         source.setLanguage(self.cur.buffer, if (id.len == 0) null else source.languageById(id));
+        self.cur.language_chosen = true;
         self.lang_button.popdown();
         self.syncStatus();
     }
@@ -2405,10 +2634,16 @@ pub const Editor = struct {
         self.syncStatus();
     }
 
-    fn setEncoding(self: *Editor, enc: textfile.Encoding) void {
+    /// `reread`: read the file again as that encoding (the text was taken for the wrong one); otherwise the
+    /// text stays and is saved in that encoding.
+    fn setEncoding(self: *Editor, enc: textfile.Encoding, reread: bool) void {
         self.enc_button.popdown();
         const doc = self.cur;
-        if (doc.path != null and !doc.modified()) return self.reloadDoc(doc, enc);
+        if (reread) {
+            if (doc.path == null) return self.flash(tr("This text is not from a file."));
+            if (doc.modified()) return self.flash(tr("Save or discard your changes first."));
+            return self.reloadDoc(doc, enc);
+        }
         if (doc.format.encoding == enc) return;
         doc.format.encoding = enc;
         doc.format.bom = enc == .utf16le or enc == .utf16be;
@@ -2427,11 +2662,36 @@ pub const Editor = struct {
     fn onGoto(entry: *gtk.Entry, self: *Editor) callconv(.c) void {
         const text = std.mem.trim(u8, std.mem.span(entry.as(gtk.Editable).getText()), " ");
         var parts = std.mem.splitScalar(u8, text, ':');
-        const line = std.fmt.parseInt(u32, parts.next() orelse "", 10) catch return;
-        const col = std.fmt.parseInt(u32, parts.next() orelse "1", 10) catch 1;
+        const bad = struct {
+            fn show(ed: *Editor) void {
+                ed.goto_entry.as(gtk.Widget).addCssClass("error");
+                ed.flash(tr("Type a line number, or line:column."));
+            }
+        };
+        const line = std.fmt.parseInt(u32, std.mem.trim(u8, parts.next() orelse "", " "), 10) catch return bad.show(self);
+        const col_text = std.mem.trim(u8, parts.next() orelse "1", " ");
+        const col = if (col_text.len == 0) 1 else std.fmt.parseInt(u32, col_text, 10) catch return bad.show(self);
+        if (parts.next() != null) return bad.show(self);
+        self.goto_entry.as(gtk.Widget).removeCssClass("error");
         self.pos_button.popdown();
-        self.placeCursor(self.cur, .{ .line = line -| 1, .column = col -| 1 });
+        // The column is the one the status bar shows: a tab counts as reaching the next tab stop.
+        self.placeCursor(self.cur, .{ .line = line -| 1, .column = self.columnToOffset(self.cur, line -| 1, col -| 1) });
         _ = self.cur.focused.as(gtk.Widget).grabFocus();
+    }
+
+    /// The character offset in `line` that is at screen column `column` (0-based), a tab counting as far as
+    /// the next tab stop; a column past the end gives the end.
+    fn columnToOffset(self: *Editor, doc: *Doc, line: u32, column: u32) u32 {
+        var it: gtk.TextIter = undefined;
+        const lines: u32 = @intCast(doc.buffer.getLineCount());
+        _ = doc.buffer.getIterAtLine(&it, @intCast(@min(line, lines -| 1)));
+        var col: u32 = 0;
+        var offset: u32 = 0;
+        while (it.endsLine() == 0 and col < column and offset < 100_000) : (_ = it.forwardChar()) {
+            col = if (it.getChar() == '\t') (col / self.opts.tab_width + 1) * self.opts.tab_width else col + 1;
+            offset += 1;
+        }
+        return offset;
     }
 
     fn onOverwrite(view: *gtk.TextView, _: *gobject.ParamSpec, self: *Editor) callconv(.c) void {
@@ -2448,7 +2708,11 @@ pub const Editor = struct {
         var col: u32 = 0;
         var walk = it;
         walk.setLineOffset(0);
-        while (walk.compare(&it) < 0) : (_ = walk.forwardChar()) {
+        // Walking a very long line (a minified file) at every key press would freeze the window: past this
+        // the column is the character count.
+        if (it.getLineOffset() > 4000) {
+            col = @intCast(it.getLineOffset());
+        } else while (walk.compare(&it) < 0) : (_ = walk.forwardChar()) {
             col = if (walk.getChar() == '\t') (col / self.opts.tab_width + 1) * self.opts.tab_width else col + 1;
         }
         var sel_a: gtk.TextIter = undefined;
@@ -2474,7 +2738,12 @@ pub const Editor = struct {
         defer self.syncing_status = false;
         self.spaces_check.setActive(@intFromBool(self.opts.spaces));
         const widths = [_]u32{ 2, 3, 4, 8 };
-        for (widths, 0..) |w, i| if (w == self.opts.tab_width) self.width_buttons[i].setActive(1);
+        var matched = false;
+        for (widths, 0..) |w, i| if (w == self.opts.tab_width) {
+            self.width_buttons[i].setActive(1);
+            matched = true;
+        };
+        if (!matched) self.width_other.setActive(1);
     }
 
     /// A short message in the status bar's place, for a few seconds.
@@ -2749,7 +3018,7 @@ pub const Editor = struct {
         const dir: []const u8 = if (doc.path) |p| blk: {
             const d = std.fs.path.dirname(p) orelse "/";
             const home = std.mem.span(glib.getHomeDir());
-            break :blk if (home.len > 1 and std.mem.startsWith(u8, d, home)) std.fmt.bufPrint(&dir_buf, " (~{s})", .{d[home.len..]}) catch "" else std.fmt.bufPrint(&dir_buf, " ({s})", .{d}) catch "";
+            break :blk if (textfile.underHome(d, home)) |rest| std.fmt.bufPrint(&dir_buf, " (~{s})", .{rest}) catch "" else std.fmt.bufPrint(&dir_buf, " ({s})", .{d}) catch "";
         } else "";
         const title = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}{s} - Editor", .{
             if (doc.modified()) "*" else "",
@@ -2764,6 +3033,8 @@ pub const Editor = struct {
 
     fn onBufferChanged(_: *gtk.TextBuffer, doc: *Doc) callconv(.c) void {
         const self = doc.editor;
+        doc.draft_dirty = true;
+        if (self.bulk) return;
         doc.cursorsMoved();
         if (doc == self.cur) {
             self.syncStatus();

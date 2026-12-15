@@ -36,6 +36,11 @@ pub const Doc = struct {
     banner_label: *gtk.Label,
     banner_reload: *gtk.Button,
     banner_kind: Banner = .none,
+    /// The person picked the language from the status bar: reloading or saving under another name keeps it.
+    language_chosen: bool = false,
+    /// The text changed since its draft was written, and whether a draft file of it exists at all.
+    draft_dirty: bool = true,
+    draft_written: bool = false,
     /// Holds the text (one view, or the split) and the overview map.
     views_box: *gtk.Box,
     overlay: *gtk.Overlay,
@@ -235,10 +240,39 @@ pub const Doc = struct {
         return .{ .mtime = st.mtime.nanoseconds, .size = st.size };
     }
 
-    /// The file that saving writes: a symbolic link's target, so the link stays.
+    /// The file that saving writes: a symbolic link's target, so the link stays. A link that leads
+    /// nowhere (yet) is followed too, so saving makes the file it names instead of replacing the link.
     pub fn saveTarget(path: [:0]const u8, buf: *[4096]u8) [:0]const u8 {
-        const real = std.c.realpath(path.ptr, buf) orelse return path;
-        return std.mem.span(real);
+        if (std.c.realpath(path.ptr, buf)) |real| return std.mem.span(real);
+        var link_buf: [4096]u8 = undefined;
+        var cur: []const u8 = path;
+        var hops: usize = 0;
+        while (hops < 16) : (hops += 1) {
+            var cur_z: [4097]u8 = undefined;
+            if (cur.len >= 4096) return path;
+            @memcpy(cur_z[0..cur.len], cur);
+            cur_z[cur.len] = 0;
+            const n = std.c.readlink(@ptrCast(&cur_z), &link_buf, link_buf.len - 1);
+            if (n <= 0) break;
+            const target = link_buf[0..@intCast(n)];
+            var joined: [4096]u8 = undefined;
+            const next = if (target[0] == '/')
+                std.fmt.bufPrint(&joined, "{s}", .{target}) catch return path
+            else
+                std.fmt.bufPrint(&joined, "{s}/{s}", .{ std.fs.path.dirname(cur) orelse ".", target }) catch return path;
+            // Written to `buf` as it goes, so the answer outlives this call.
+            @memcpy(buf[0..next.len], next);
+            buf[next.len] = 0;
+            cur = buf[0..next.len];
+            if (std.c.realpath(@ptrCast(buf), &link_buf)) |real| {
+                const r = std.mem.span(real);
+                @memcpy(buf[0..r.len], r);
+                buf[r.len] = 0;
+                return buf[0..r.len :0];
+            }
+        }
+        if (hops == 0) return path;
+        return buf[0..cur.len :0];
     }
 
     fn writable(path: [:0]const u8) bool {
@@ -298,8 +332,12 @@ pub const Doc = struct {
     /// shows the banner when they differ.
     pub fn checkDisk(doc: *Doc) void {
         const path = doc.path orelse return;
-        const known = doc.disk orelse return;
         const now = statDisk(path);
+        const known = doc.disk orelse {
+            // Nothing known of the file yet one has appeared: someone else made it.
+            if (now != null and doc.banner_kind == .none) doc.showBanner(.changed);
+            return;
+        };
         if (now == null) return doc.showBanner(.deleted);
         if (now.?.mtime != known.mtime or now.?.size != known.size) return doc.showBanner(.changed);
         if (doc.banner_kind != .none) doc.showBanner(.none);
@@ -536,7 +574,7 @@ pub const Doc = struct {
                 return 1;
             },
             gdk.KEY_Tab => {
-                doc.insertAtCursors(if (doc.editor.opts.spaces) "    "[0..@min(4, doc.editor.opts.tab_width)] else "\t");
+                doc.insertAtCursors(if (doc.editor.opts.spaces) "                "[0..@min(16, doc.editor.opts.tab_width)] else "\t");
                 return 1;
             },
             gdk.KEY_Left, gdk.KEY_Right, gdk.KEY_Home, gdk.KEY_End, gdk.KEY_Up, gdk.KEY_Down => {
@@ -618,3 +656,24 @@ pub const Doc = struct {
         }
     }
 };
+
+test "saving through a link that leads nowhere makes the file it names" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(common.fsio.io(), &dir_buf)];
+    try tmp.dir.symLink(common.fsio.io(), "later.txt", "link.txt", .{});
+    var path_buf: [4096]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "{s}/link.txt", .{dir}, 0);
+    var buf: [4096]u8 = undefined;
+    const target = Doc.saveTarget(path, &buf);
+    var want_buf: [4200]u8 = undefined;
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "{s}/later.txt", .{dir}), target);
+    // A link to something that exists still leads to it, and an ordinary path stays as it is.
+    try tmp.dir.writeFile(common.fsio.io(), .{ .sub_path = "real.txt", .data = "x" });
+    try tmp.dir.symLink(common.fsio.io(), "real.txt", "ok.txt", .{});
+    const ok = try std.fmt.bufPrintSentinel(&path_buf, "{s}/ok.txt", .{dir}, 0);
+    try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want_buf, "{s}/real.txt", .{dir}), Doc.saveTarget(ok, &buf));
+    const plain = try std.fmt.bufPrintSentinel(&path_buf, "{s}/none.txt", .{dir}, 0);
+    try std.testing.expectEqualStrings(plain, Doc.saveTarget(plain, &buf));
+}

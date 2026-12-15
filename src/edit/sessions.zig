@@ -36,7 +36,19 @@ pub const Store = struct {
 
         // One editor at a time creates or claims, so a lock that is being
         // made is never mistaken for one left behind.
-        const gate = try dir.createFile(io, ".gate", .{ .truncate = false, .lock = .exclusive });
+        // Waiting for ever for one that is stopped or slow would stop every editor from starting: after a
+        // few seconds this one starts without its tabs coming back.
+        const gate = blk: {
+            var tries: u32 = 0;
+            while (true) : (tries += 1) {
+                break :blk dir.createFile(io, ".gate", .{ .truncate = false, .lock = .exclusive, .lock_nonblocking = true }) catch |err| {
+                    if (err != error.WouldBlock or tries >= 40) return err;
+                    const ts: std.c.timespec = .{ .sec = 0, .nsec = 100 * std.time.ns_per_ms };
+                    _ = std.c.nanosleep(&ts, null);
+                    continue;
+                };
+            }
+        };
         defer gate.close(io);
 
         const own_id = try gpa.dupe(u8, id);
@@ -104,7 +116,10 @@ pub const Store = struct {
                 continue;
             };
             // One that cannot be read stays where it is.
-            const text = self.dir.readFileAlloc(self.io, session, gpa, .limited(1 << 20)) catch continue;
+            const text = self.dir.readFileAlloc(self.io, session, gpa, .limited(16 << 20)) catch |err| {
+                std.log.warn("the session {s} could not be read ({s}); it is left where it is", .{ session, @errorName(err) });
+                continue;
+            };
             errdefer gpa.free(text);
             const copy = try gpa.dupe(u8, id);
             errdefer gpa.free(copy);

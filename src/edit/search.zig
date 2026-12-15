@@ -34,8 +34,16 @@ pub fn compile(needle: []const u8, opts: Options, why: *[200]u8, why_len: *usize
     defer gpa.free(needle_z);
     const escaped: [*:0]u8 = if (opts.regex) needle_z.ptr else glib.Regex.escapeString(needle_z.ptr, @intCast(needle.len));
     defer if (!opts.regex) glib.free(escaped);
-    const pattern = if (opts.whole_word)
+    const pattern = if (opts.whole_word and opts.regex)
         try std.fmt.allocPrintSentinel(gpa, "\\b(?:{s})\\b", .{std.mem.span(escaped)}, 0)
+    else if (opts.whole_word)
+        // Plain text: a word edge is asked for only where the text itself ends in a word character, so
+        // "foo(" and "std::" can be found as whole words.
+        try std.fmt.allocPrintSentinel(gpa, "{s}(?:{s}){s}", .{
+            if (edgeIsWord(needle, true)) "(?<!\\w)" else "",
+            std.mem.span(escaped),
+            if (edgeIsWord(needle, false)) "(?!\\w)" else "",
+        }, 0)
     else
         try gpa.dupeSentinel(u8, std.mem.span(escaped), 0);
     defer gpa.free(pattern);
@@ -51,6 +59,19 @@ pub fn compile(needle: []const u8, opts: Options, why: *[200]u8, why_len: *usize
         return error.BadPattern;
     };
     return re;
+}
+
+/// Whether the first (`front`) or last character of `text` is one that makes up words.
+fn edgeIsWord(text: []const u8, front: bool) bool {
+    if (text.len == 0) return false;
+    var start: usize = if (front) 0 else text.len - 1;
+    if (!front) {
+        while (start > 0 and text[start] & 0xC0 == 0x80) start -= 1;
+    }
+    const len = std.unicode.utf8ByteSequenceLength(text[start]) catch return false;
+    if (start + len > text.len) return false;
+    const c = std.unicode.utf8Decode(text[start .. start + len]) catch return false;
+    return c == '_' or glib.unicharIsalnum(c) != 0;
 }
 
 /// The whole text of `buffer` (caller frees with glib.free).
@@ -91,7 +112,7 @@ pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex,
         var s: c_int = 0;
         var e: c_int = 0;
         if (info.fetchPos(0, &s, &e) == 0) break;
-        // An empty match (as from "^") is skipped: it cannot be shown.
+        // An empty match (as from "^") is not listed: there is nothing to select. Replace All still replaces it.
         if (e > s) {
             const cs = counter.at(@intCast(s));
             const ce = counter.at(@intCast(e));
@@ -133,11 +154,27 @@ pub fn pick(matches: []const Match, offset: u32, forward: bool) ?usize {
     return matches.len - 1;
 }
 
+/// Why `replacement` cannot be used (a regular expression's "\\" escapes must be valid), or null when it can.
+pub fn replacementProblem(replacement: []const u8, opts: Options, why: *[200]u8) ?[]const u8 {
+    if (!opts.regex) return null;
+    var buf: [1024]u8 = undefined;
+    if (replacement.len >= buf.len) return null;
+    @memcpy(buf[0..replacement.len], replacement);
+    buf[replacement.len] = 0;
+    var err: ?*glib.Error = null;
+    if (glib.Regex.checkReplacement(@ptrCast(&buf), null, &err) != 0) return null;
+    defer if (err) |e| e.free();
+    const msg = std.mem.span(if (err) |e| e.f_message orelse "invalid" else "invalid");
+    const n = @min(msg.len, why.len);
+    @memcpy(why[0..n], msg[0..n]);
+    return why[0..n];
+}
+
 /// The replacement for the match `info` is at, with "\1"-style references
 /// filled in for a regular expression.
 fn expanded(gpa: std.mem.Allocator, info: *glib.MatchInfo, replacement: [:0]const u8, opts: Options) ![]u8 {
     if (!opts.regex) return gpa.dupe(u8, replacement);
-    const text = info.expandReferences(replacement, null) orelse return gpa.dupe(u8, replacement);
+    const text = info.expandReferences(replacement, null) orelse return error.BadReplacement;
     defer glib.free(text);
     return gpa.dupe(u8, std.mem.span(text));
 }
@@ -188,7 +225,8 @@ pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Reg
             var s: c_int = 0;
             var e: c_int = 0;
             if (info.fetchPos(0, &s, &e) == 0) break;
-            if (e > s) {
+            // An empty match ("^", "$", "\\b") is replaced too: the text goes in at that place.
+            {
                 const at: Match = .{ .start = counter.at(@intCast(s)), .end = counter.at(@intCast(e)) };
                 const new = try expanded(gpa, info, repl_z, opts);
                 changes.append(gpa, .{ .at = at, .text = new }) catch |err| {
@@ -261,4 +299,66 @@ test "a replacement sees what is around its match" {
     const after = bufferText(buffer);
     defer glib.free(after);
     try std.testing.expectEqualStrings("été price=<12> EUR, count=7 pieces", std.mem.span(after));
+}
+
+fn replaced(text: [:0]const u8, pattern: []const u8, replacement: []const u8, opts: Options) ![]u8 {
+    const a = std.testing.allocator;
+    var why: [200]u8 = undefined;
+    var why_len: usize = 0;
+    const buffer = gtk.TextBuffer.new(null);
+    defer buffer.as(gobject.Object).unref();
+    buffer.setText(text.ptr, @intCast(text.len));
+    const re = (try compile(pattern, opts, &why, &why_len)).?;
+    defer re.unref();
+    _ = try replaceAll(a, buffer, re, replacement, opts);
+    const after = bufferText(buffer);
+    defer glib.free(after);
+    return a.dupe(u8, std.mem.span(after));
+}
+
+test "an empty match is replaced, so ^ and $ can add to every line" {
+    const a = std.testing.allocator;
+    const one = try replaced("one\ntwo\n\nthree", "^", "> ", .{ .regex = true });
+    defer a.free(one);
+    try std.testing.expectEqualStrings("> one\n> two\n> \n> three", one);
+    const two = try replaced("été\nb", "$", ";", .{ .regex = true });
+    defer a.free(two);
+    try std.testing.expectEqualStrings("été;\nb;", two);
+    // Mixed with real matches and multibyte text.
+    const three = try replaced("é-é", "x*", "|", .{ .regex = true });
+    defer a.free(three);
+    try std.testing.expectEqualStrings("|é|-|é|", three);
+}
+
+test "a replacement with a bad escape is refused, not inserted as it stands" {
+    var why: [200]u8 = undefined;
+    const regex: Options = .{ .regex = true };
+    try std.testing.expect(replacementProblem("C:\\dir", regex, &why) != null);
+    try std.testing.expect(replacementProblem("tail\\", regex, &why) != null);
+    try std.testing.expect(replacementProblem("<\\1>", regex, &why) == null);
+    try std.testing.expect(replacementProblem("C:\\dir", .{}, &why) == null);
+    const a = std.testing.allocator;
+    const buffer = gtk.TextBuffer.new(null);
+    defer buffer.as(gobject.Object).unref();
+    buffer.setText("abc", 3);
+    var w: usize = 0;
+    const re = (try compile("b", regex, &why, &w)).?;
+    defer re.unref();
+    try std.testing.expectError(error.BadReplacement, replaceAll(a, buffer, re, "\\q", regex));
+    const after = bufferText(buffer);
+    defer glib.free(after);
+    try std.testing.expectEqualStrings("abc", std.mem.span(after));
+}
+
+test "whole words work for text that ends in a symbol" {
+    const a = std.testing.allocator;
+    const r1 = try replaced("foo(x) afoo(y) foo(", "foo(", "F(", .{ .whole_word = true });
+    defer a.free(r1);
+    try std.testing.expectEqualStrings("F(x) afoo(y) F(", r1);
+    const r2 = try replaced("cat concat cat_ cat", "cat", "X", .{ .whole_word = true });
+    defer a.free(r2);
+    try std.testing.expectEqualStrings("X concat cat_ X", r2);
+    const r3 = try replaced("été étés", "été", "Z", .{ .whole_word = true });
+    defer a.free(r3);
+    try std.testing.expectEqualStrings("Z étés", r3);
 }

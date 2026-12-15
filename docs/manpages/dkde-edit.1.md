@@ -13,11 +13,11 @@ dkde-edit [--] [FILE...]
 # DESCRIPTION
 dkde-edit is a text editor. It starts as simple as Notepad and offers what gedit, GNOME Text Editor and Kate do when it is wanted. Each FILE opens in a tab; without an operand the tabs of the last session come back (see **restore-session**).
 
-Files keep their format: text in UTF-8, UTF-16 (with a byte-order mark), Windows-1252 or ISO-8859-1, with Unix, Windows or classic Mac line endings, is saved back the same way unless it is changed in the status bar. Saving keeps the file's permissions and writes through a symbolic link to its target. A file that is read-only, or that you may not change, is not replaced: dkde-edit offers Save As or **Save as Administrator** (your password, through sudo). When another program changes or deletes an open file, a bar above the text offers to reload it.
+Files keep their format: text in UTF-8, UTF-16 (with a byte-order mark), Windows-1252 or ISO-8859-1, with Unix, Windows or classic Mac line endings, is saved back the same way unless it is changed in the status bar. The status bar's encoding menu has two lists: **Save as** keeps the text and writes it in that encoding; **Read again as** opens the file again in that encoding (for text that shows the wrong letters; unsaved changes must be saved or discarded first, and UTF-8 is refused for a file that is not valid UTF-8). A file with mixed line endings is saved with the style of its first line end. Saving keeps the file's permissions, writes through a symbolic link to its target (also one that leads nowhere yet: the file it names is made), and puts the new text on disk before the old file is replaced. A file whose folder you may not write to, but that you may write, is rewritten in place, with a copy of the new text kept beside it as *name*.dkde-saving until that has worked; if a save fails, the message says where such a copy is. A tab takes the new name of a Save As only when the file has been written. A file that is read-only, or that you may not change, is not replaced: dkde-edit offers Save As or **Save as Administrator** (your password, through sudo). When another program changes an open file, a bar above the text offers to reload it (the file is then read again and its encoding detected again); when it deletes the file, the bar offers to keep your text (**Save** writes it again), and a file that appears meanwhile is not replaced without asking. A file larger than 64 MB is asked about before it is read; one on a network share that does not answer is reported after a few seconds instead of freezing the window, and a tab on such a share is kept for the next start.
 
 When GtkSourceView 5 is installed (the library gedit and GNOME Text Editor use) the editor also shows line numbers, syntax colours for some 180 languages, matching brackets, the current line, a right margin, spaces and tabs, and an overview map, and it indents automatically, completes words from the text and prints with colours. With libspelling it checks spelling as you type (Tools > Check Spelling). Without them it is a plain editor.
 
-Find (**Ctrl+F**) and Find and Replace (**Ctrl+H**) highlight every match and count them, optionally matching case, whole words or a regular expression (replacements may use \\1). **Ctrl+Shift+F** searches every file in a folder (with grep). **Ctrl+I** or **Ctrl+L** goes to a line ("120" or "120:8").
+Find (**Ctrl+F**) and Find and Replace (**Ctrl+H**) highlight every match and count them, optionally matching case, whole words or a regular expression (replacements may use \\1; **Replace All** also replaces empty matches, so a pattern **^** with the replacement **> ** quotes every line; a replacement with an invalid escape such as **C:\\dir** is refused; **Whole words** need a word edge only where the text itself ends in a letter, digit or underscore, so **foo(** can be found as a whole word). **Ctrl+Shift+F** searches every file in a folder (with grep: its **-E** pattern syntax is POSIX extended, not the Perl-style one of Find, so a pattern can mean something else in the two; the search text is passed whole even if it starts with **--**). **Ctrl+I** or **Ctrl+L** goes to a line ("120" or "120:8").
 
 Line commands: duplicate (**Ctrl+Shift+D**), delete (**Ctrl+Shift+K**), move up or down (**Alt+Up**, **Alt+Down**), comment or uncomment (**Ctrl+/**), indent (**Ctrl+]**, **Ctrl+[**), join (**Ctrl+J**), sort, and change case. **Ctrl+Alt+Up** and **Ctrl+Alt+Down** add cursors above and below, and **Alt+click** adds one anywhere; typing, deleting and pasting then happen at every cursor until **Escape**.
 
@@ -57,7 +57,7 @@ FILE...
 | Ctrl+F, Ctrl+H | find, find and replace |
 | F3 or Ctrl+G, Ctrl+Shift+G | next match, previous match |
 | Ctrl+Shift+F | find in files |
-| Ctrl+I or Ctrl+L | go to line ("120" or "120:8") |
+| Ctrl+I or Ctrl+L | go to line ("120" or "120:8"; the column is the one the status bar shows, a tab counting as far as the next tab stop) |
 | Ctrl+Shift+D, Ctrl+Shift+K | duplicate line, delete line |
 | Alt+Up, Alt+Down | move line up, down |
 | Ctrl+/ | comment or uncomment |
@@ -76,11 +76,11 @@ FILE...
   editor ends or crashes -> lock on <id>.lock is released by the kernel
   next start: sessions with no lock holder are taken over (oldest first)
 ```
-Unsaved text is written to a draft 1.5 seconds after a change, and the list of tabs with each cursor position is written with it. After a crash the next editor started takes over the sessions of editors that are no longer running; an editor that is still running is never touched. Saving the file or discarding the changes removes the draft. A draft or session larger than the read limits (512 MiB for drafts, 1 MiB for session files) is not restored.
+Unsaved text is written to a draft 1.5 seconds after a change, and the list of tabs with each cursor position is written with it. After a crash the next editor started takes over the sessions of editors that are no longer running; an editor that is still running is never touched. Saving the file or discarding the changes removes the draft. Only text that changed is written again. If a draft cannot be written (the disk is full) the editor says so, and the tab is not listed as having one. A tab keeps the encoding and line ending chosen in the status bar through a restart. A draft larger than 512 MiB, or a session file larger than 16 MiB, is not restored: it is left where it is and the log names it.
 
 # DESTRUCTIVE OPERATIONS
 * **Save** replaces the file on disk with the text in the editor, in its original encoding and line endings, keeping its permissions and writing through a symbolic link to its target. There is no backup file; the previous contents are gone once it is saved (use undo before saving, or version control).
-* **Save as Administrator** writes the file with root rights through sudo (**cat >** to the target) after asking for your password. It overwrites a file you could not otherwise change.
+* **Save as Administrator** writes the file with root rights through sudo (**cat >** to the target) after asking for your password. It overwrites a file you could not otherwise change. The text is first written beside the file as *name*.dkde-*XXXXXX* and copied over it only when it is all there; if the copy fails, the message says where the complete text is.
 * **Replace All** in Find and Replace, and Sort and change-case commands, change the open text only; they are saved only when you save.
 * Closing with unsaved changes asks "Save your changes?" (Cancel, Discard, Save All). Discard drops the text and its draft.
 
@@ -216,13 +216,19 @@ Find a word in every file of a project: open any file of it, press **Ctrl+Shift+
 : The file contains zero bytes and is not UTF-16. Open it in dkde-hex(1).
 
 "Cannot open the file: It could not be read as text in that encoding."
-: Conversion failed. Files over 512 MiB are refused.
+: Conversion failed (the file is not valid in the encoding chosen with Read again as).
+
+"Cannot open the file: It is larger than 512 MB."
+: Larger files are refused; up to that size, files over 64 MB are asked about first.
+
+"Cannot open the file: The place does not answer."
+: A network share did not answer within four seconds.
 
 "Cannot save in this encoding"
 : The text holds characters the file's encoding cannot store; choose Save as UTF-8 or Cancel.
 
 "Cannot save the file"
-: Read-only file or folder: choose Save As or Save as Administrator.
+: Read-only file or folder: choose Save As or Save as Administrator. Other reasons are named: the disk is full, the file is in use or a mount point.
 
 # SECURITY
 Files are never interpreted as shell text. Save as Administrator passes your password to sudo's standard input only. The terminal panel runs your shell as you.

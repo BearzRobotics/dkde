@@ -8,6 +8,62 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
+const textfile = @import("textfile.zig");
+
+/// The command line of one Find in Files search. Every piece it allocated is released by `deinit`.
+const GrepArgs = struct {
+    gpa: std.mem.Allocator,
+    strings: std.ArrayList([:0]u8) = .empty,
+    list: std.ArrayList(?[*:0]const u8) = .empty,
+    argv: []const ?[*:0]const u8 = &.{},
+
+    const Options = struct { ignore_case: bool, word: bool, regex: bool };
+    const skipped = [_][]const u8{ ".git", ".hg", ".svn", "node_modules", ".zig-cache", "zig-out", "zig-pkg", "__pycache__", "target", ".cache" };
+
+    fn build(gpa: std.mem.Allocator, needle: []const u8, folder: [:0]const u8, o: Options) !GrepArgs {
+        var self: GrepArgs = .{ .gpa = gpa };
+        errdefer self.deinit();
+        try self.list.appendSlice(gpa, &.{ "grep", "-rnIZ", "--color=never" });
+        if (o.ignore_case) try self.list.append(gpa, "-i");
+        if (o.word) try self.list.append(gpa, "-w");
+        try self.list.append(gpa, if (o.regex) "-E" else "-F");
+        for (skipped) |d| try self.add(try std.fmt.allocPrintSentinel(gpa, "--exclude-dir={s}", .{d}, 0));
+        try self.list.append(gpa, "-e");
+        try self.add(try gpa.dupeSentinel(u8, needle, 0));
+        try self.list.appendSlice(gpa, &.{ "--", folder.ptr, null });
+        self.argv = self.list.items;
+        return self;
+    }
+
+    fn add(self: *GrepArgs, owned: [:0]u8) !void {
+        self.strings.append(self.gpa, owned) catch |e| {
+            self.gpa.free(owned);
+            return e;
+        };
+        try self.list.append(self.gpa, owned.ptr);
+    }
+
+    fn deinit(self: *GrepArgs) void {
+        for (self.strings.items) |x| self.gpa.free(x);
+        self.strings.deinit(self.gpa);
+        self.list.deinit(self.gpa);
+    }
+};
+
+test "a search for text that looks like an option is passed whole" {
+    var args = try GrepArgs.build(std.testing.allocator, "--exclude-dir=x", "/tmp", .{ .ignore_case = true, .word = false, .regex = false });
+    defer args.deinit();
+    var found = false;
+    for (args.argv, 0..) |a, i| {
+        const arg = a orelse continue;
+        if (std.mem.eql(u8, std.mem.span(arg), "--exclude-dir=x")) {
+            found = true;
+            try std.testing.expectEqualStrings("-e", std.mem.span(args.argv[i - 1].?));
+        }
+    }
+    try std.testing.expect(found);
+    try std.testing.expect(args.argv[args.argv.len - 1] == null);
+}
 
 const Editor = @import("editor.zig").Editor;
 
@@ -100,8 +156,9 @@ pub const FilePanel = struct {
         sel.as(gobject.Object).unref();
         self.tree = tree;
         const base = std.fs.path.basename(path);
-        self.title.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{if (base.len > 0) base else path}, 0) catch "");
         self.title.as(gtk.Widget).setTooltipText(z);
+        var title_buf: [256]u8 = undefined;
+        self.title.setText(std.fmt.bufPrintSentinel(&title_buf, "{s}", .{if (base.len > 0) base else path}, 0) catch "");
     }
 
     pub fn rootPath(self: *FilePanel, buf: *[4096]u8) ?[]const u8 {
@@ -319,8 +376,8 @@ pub const GrepPanel = struct {
         self.folder = z;
         var buf: [300]u8 = undefined;
         const home = std.mem.span(glib.getHomeDir());
-        const shown = if (std.mem.startsWith(u8, folder, home) and home.len > 1)
-            std.fmt.bufPrintSentinel(&buf, "~{s}", .{folder[home.len..]}, 0) catch ""
+        const shown = if (textfile.underHome(folder, home)) |rest|
+            std.fmt.bufPrintSentinel(&buf, "~{s}", .{rest}, 0) catch ""
         else
             std.fmt.bufPrintSentinel(&buf, "{s}", .{folder}, 0) catch "";
         self.folder_label.setText(shown);
@@ -379,26 +436,17 @@ pub const GrepPanel = struct {
         const needle = std.mem.span(self.entry.as(gtk.Editable).getText());
         const folder = self.folder orelse return;
         if (needle.len == 0) return self.status.setText("");
-        var argv: std.ArrayList(?[*:0]const u8) = .empty;
-        defer argv.deinit(self.editor.allocator);
         const gpa = self.editor.allocator;
-        argv.appendSlice(gpa, &.{ "grep", "-rnIZ", "--color=never" }) catch return;
-        if (self.case_check.getActive() == 0) argv.append(gpa, "-i") catch return;
-        if (self.word_check.getActive() != 0) argv.append(gpa, "-w") catch return;
-        argv.append(gpa, if (self.regex_check.getActive() != 0) "-E" else "-F") catch return;
-        for ([_][*:0]const u8{ ".git", ".hg", ".svn", "node_modules", ".zig-cache", "zig-out", "zig-pkg", "__pycache__", "target", ".cache" }) |d| {
-            const opt = std.fmt.allocPrintSentinel(std.heap.c_allocator, "--exclude-dir={s}", .{d}, 0) catch return;
-            argv.append(gpa, opt) catch return;
-        }
-        const needle_z = gpa.dupeSentinel(u8, needle, 0) catch return;
-        defer gpa.free(needle_z);
-        argv.appendSlice(gpa, &.{ "-e", needle_z, "--", folder, null }) catch return;
-        defer for (argv.items[3..]) |a| {
-            if (a) |p| if (std.mem.startsWith(u8, std.mem.span(p), "--exclude-dir=")) std.heap.c_allocator.free(std.mem.span(p));
-        };
+        var args = GrepArgs.build(gpa, needle, folder, .{
+            .ignore_case = self.case_check.getActive() == 0,
+            .word = self.word_check.getActive() != 0,
+            .regex = self.regex_check.getActive() != 0,
+        }) catch return;
+        defer args.deinit();
+        const argv = args.argv;
 
         var err: ?*glib.Error = null;
-        const sub = gio.Subprocess.newv(@ptrCast(argv.items.ptr), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
+        const sub = gio.Subprocess.newv(@ptrCast(argv.ptr), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
             if (err) |e| e.free();
             self.status.setText(common.tr("grep could not be started."));
             return;
@@ -429,7 +477,9 @@ pub const GrepPanel = struct {
         defer glib.free(line);
         self.addHit(line.?[0..len]);
         if (self.results.items.len >= max_hits) {
+            // No read is pending now, so nothing else will release the job.
             self.stop();
+            finishJob(job);
             return self.showCount(true);
         }
         job.stream.readLineAsync(glib.PRIORITY_DEFAULT, job.cancellable, onLine, job);

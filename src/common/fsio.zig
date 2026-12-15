@@ -111,17 +111,35 @@ pub fn saveDocument(path: []const u8, data: []const u8) !void {
     const was = identity(old) orelse return writeFileAtomic(path, data);
     if (was.links <= 1 and was.uid == getuid()) replace: {
         const permissions = (old.stat(i) catch break :replace).permissions;
-        var atomic = try std.Io.Dir.cwd().createFileAtomic(i, path, .{ .replace = true, .permissions = permissions });
+        // A folder that takes no new file (or a file that is a mount point) is no reason to give up while the
+        // file itself can be written: it is rewritten in place. Nothing has been touched at this point.
+        var atomic = std.Io.Dir.cwd().createFileAtomic(i, path, .{ .replace = true, .permissions = permissions }) catch |e| {
+            if (inPlaceHelps(e)) return rewrite(path, data);
+            return e;
+        };
         defer atomic.deinit(i);
         try atomic.file.writeStreamingAll(i, data);
         // A group this account is not in cannot be given: rewrite instead.
         if (fchown(atomic.file.handle, std.math.maxInt(u32), was.gid) != 0) break :replace;
         if (!copyAttributes(old.handle, atomic.file.handle)) break :replace;
         atomic.file.setPermissions(i, permissions) catch {};
-        try atomic.replace(i);
+        // On the disk before the old file goes: a power cut then leaves the old text or the new, not nothing.
+        atomic.file.sync(i) catch {};
+        atomic.replace(i) catch |e| {
+            if (inPlaceHelps(e)) return rewrite(path, data);
+            return e;
+        };
         return;
     }
     try rewrite(path, data);
+}
+
+/// Whether writing the file where it lies could work when a new file in its place could not.
+fn inPlaceHelps(e: anyerror) bool {
+    return switch (e) {
+        error.AccessDenied, error.PermissionDenied, error.FileBusy, error.DeviceBusy => true,
+        else => false,
+    };
 }
 
 /// Writes over the file itself, keeping everything about it but its content.
@@ -131,14 +149,86 @@ fn rewrite(path: []const u8, data: []const u8) !void {
     var buf: [std.fs.max_path_bytes + 16]u8 = undefined;
     const spare = try std.fmt.bufPrint(&buf, "{s}.dkde-saving", .{path});
     // Where the folder takes no new file, the file itself may still be written.
-    const kept = if (writePrivateFile(spare, data)) true else |_| false;
+    var kept = true;
+    writePrivateFile(spare, data) catch |e| {
+        // A full disk or a failing one would fail the same way on the file itself, after it was emptied.
+        if (!inPlaceHelps(e) and e != error.ReadOnlyFileSystem) return e;
+        kept = false;
+    };
     {
         const file = try std.Io.Dir.cwd().openFile(i, path, .{ .mode = .write_only });
         defer file.close(i);
         try file.setLength(i, 0);
         try file.writeStreamingAll(i, data);
+        file.sync(i) catch {};
     }
     if (kept) std.Io.Dir.cwd().deleteFile(i, spare) catch {};
+}
+
+/// What asking about a path answered, within the time given.
+pub const Probe = enum { exists, missing, unknown };
+
+const ProbeShared = struct {
+    /// 0 asking, 1 there, 2 not there.
+    state: std.atomic.Value(u32) = .init(0),
+    /// The asker and the helper each hold one; the last to let go frees it.
+    refs: std.atomic.Value(u32) = .init(2),
+    path: [:0]u8,
+
+    fn release(self: *ProbeShared) void {
+        if (self.refs.fetchSub(1, .acq_rel) == 1) {
+            std.heap.c_allocator.free(self.path);
+            std.heap.c_allocator.destroy(self);
+        }
+    }
+};
+
+fn probeWork(shared: *ProbeShared) void {
+    defer shared.release();
+    const there = std.c.access(shared.path.ptr, std.c.F_OK) == 0;
+    shared.state.store(if (there) 1 else 2, .release);
+}
+
+/// Whether `path` exists, giving up after `timeout_ms`: a path on a network share that does not answer
+/// would otherwise hold the whole program, in a state it cannot be interrupted from. The question is asked
+/// in another thread, which is left to finish on its own when the answer does not come.
+pub fn probe(path: []const u8, timeout_ms: u32) Probe {
+    if (comptime @import("builtin").os.tag == .windows) return if (exists(path)) .exists else .missing;
+    const a = std.heap.c_allocator;
+    const shared = a.create(ProbeShared) catch return if (exists(path)) .exists else .missing;
+    shared.* = .{ .path = a.dupeSentinel(u8, path, 0) catch {
+        a.destroy(shared);
+        return if (exists(path)) .exists else .missing;
+    } };
+    const thread = std.Thread.spawn(.{}, probeWork, .{shared}) catch {
+        shared.release();
+        shared.release();
+        return if (exists(path)) .exists else .missing;
+    };
+    thread.detach();
+    var waited: u32 = 0;
+    while (waited <= timeout_ms) : (waited += 2) {
+        switch (shared.state.load(.acquire)) {
+            1 => {
+                shared.release();
+                return .exists;
+            },
+            2 => {
+                shared.release();
+                return .missing;
+            },
+            else => {},
+        }
+        const ts: std.c.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
+        _ = std.c.nanosleep(&ts, null);
+    }
+    shared.release();
+    return .unknown;
+}
+
+test "a path is probed within the time given" {
+    try std.testing.expectEqual(Probe.exists, probe("/", 1000));
+    try std.testing.expectEqual(Probe.missing, probe("/no/such/dkde/path", 1000));
 }
 
 /// What a file was like when it was read: to see, before it is written over,
@@ -210,6 +300,27 @@ test "saving a document keeps its links and its attributes" {
     defer gpa.free(linked);
     var target_buf: [std.fs.max_path_bytes]u8 = undefined;
     try std.testing.expect(std.mem.endsWith(u8, linkTarget(linked, &target_buf), "/real.toml"));
+}
+
+test "a file in a folder that takes no new file is still saved" {
+    if (!is_linux) return error.SkipZigTest;
+    if (getuid() == 0) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io(), &dir_buf)];
+    try tmp.dir.createDir(io(), "locked", .default_dir);
+    try tmp.dir.writeFile(io(), .{ .sub_path = "locked/doc", .data = "old text that is longer" });
+    const path = try std.fmt.allocPrint(gpa, "{s}/locked/doc", .{dir});
+    defer gpa.free(path);
+    const folder = try std.fmt.allocPrintSentinel(gpa, "{s}/locked", .{dir}, 0);
+    defer gpa.free(folder);
+    _ = std.c.chmod(folder, 0o500);
+    defer _ = std.c.chmod(folder, 0o700);
+    try saveDocument(path, "new");
+    var read_buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("new", try tmp.dir.readFile(io(), "locked/doc", &read_buf));
 }
 
 /// `writeFileAtomic` for a file only its owner may read, from the moment it

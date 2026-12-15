@@ -107,7 +107,10 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Decoded {
         if (std.unicode.utf8ValidateSlice(body)) {
             utf8 = try gpa.dupe(u8, body);
         } else {
-            // Not UTF-8: a legacy single-byte file.
+            // Not UTF-8: a legacy single-byte file. Its first bytes are text too, even if they look like a
+            // byte-order mark: saving writes them back as they were.
+            format.bom = false;
+            body = bytes;
             format.encoding = .windows1252;
             utf8 = convert(gpa, body, "UTF-8", Encoding.windows1252.codeset()) catch blk: {
                 format.encoding = .latin1;
@@ -121,8 +124,14 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Decoded {
             return error.Binary;
         }
     }
-    errdefer gpa.free(utf8);
+    return finish(gpa, utf8, format);
+}
 
+/// The last step of reading: the line endings, which become "\n" in the text.
+fn finish(gpa: std.mem.Allocator, utf8_in: []u8, format_in: Format) Error!Decoded {
+    const utf8 = utf8_in;
+    var format = format_in;
+    errdefer gpa.free(utf8);
     format.newline = firstNewline(utf8);
     const text = switch (format.newline) {
         .lf => utf8,
@@ -138,12 +147,45 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     return .{ .text = text, .format = format };
 }
 
+/// Reads a file's bytes as text in the encoding the person chose, whatever they look like. Unlike `decode`
+/// it does not fall back to another encoding: UTF-8 that is not UTF-8 is an error.
+pub fn decodeAs(gpa: std.mem.Allocator, bytes: []const u8, enc: Encoding) Error!Decoded {
+    var format: Format = .{ .encoding = enc };
+    var body = bytes;
+    const bom: []const u8 = switch (enc) {
+        .utf8 => bom_utf8,
+        .utf16le => bom_utf16le,
+        .utf16be => bom_utf16be,
+        else => "",
+    };
+    if (bom.len > 0 and std.mem.startsWith(u8, bytes, bom)) {
+        format.bom = true;
+        body = bytes[bom.len..];
+    }
+    if (enc == .utf8) {
+        if (std.mem.indexOfScalar(u8, body, 0) != null) return error.Binary;
+        if (!std.unicode.utf8ValidateSlice(body)) return error.Unrepresentable;
+    }
+    const utf8 = if (enc == .utf8)
+        try gpa.dupe(u8, body)
+    else
+        convert(gpa, body, "UTF-8", enc.codeset()) catch return error.Unrepresentable;
+    if (std.mem.indexOfScalar(u8, utf8, 0) != null) {
+        gpa.free(utf8);
+        return error.Binary;
+    }
+    return finish(gpa, utf8, format);
+}
+
 /// The bytes to write for `text` (UTF-8, "\n" line ends) in `format`.
 pub fn encode(gpa: std.mem.Allocator, text: []const u8, format: Format) Error![]u8 {
+    // A CR already before a line feed (pasted Windows text) is not doubled.
+    const plain = if (format.newline == .crlf) try std.mem.replaceOwned(u8, gpa, text, "\r\n", "\n") else try gpa.dupe(u8, text);
+    defer gpa.free(plain);
     const lines = if (format.newline == .lf)
-        try gpa.dupe(u8, text)
+        try gpa.dupe(u8, plain)
     else
-        try std.mem.replaceOwned(u8, gpa, text, "\n", format.newline.bytes());
+        try std.mem.replaceOwned(u8, gpa, plain, "\n", format.newline.bytes());
     defer gpa.free(lines);
 
     const body = if (format.encoding == .utf8)
@@ -215,4 +257,57 @@ test "binary files are refused, and unstorable text is reported" {
     const d = try decode(gpa, "a\nb\rc");
     defer gpa.free(d.text);
     try std.testing.expectEqualStrings("a\nb\rc", d.text);
+}
+
+/// What follows `home` in `path` when `path` is the home folder or inside it (at a folder boundary:
+/// /home/alice is not inside /home/al); null otherwise.
+pub fn underHome(path: []const u8, home: []const u8) ?[]const u8 {
+    if (home.len <= 1 or !std.mem.startsWith(u8, path, home)) return null;
+    const rest = path[home.len..];
+    if (rest.len != 0 and rest[0] != '/') return null;
+    return rest;
+}
+
+test "the home folder is matched at a folder boundary" {
+    try std.testing.expectEqualStrings("/docs", underHome("/home/al/docs", "/home/al").?);
+    try std.testing.expectEqualStrings("", underHome("/home/al", "/home/al").?);
+    try std.testing.expect(underHome("/home/alice/x", "/home/al") == null);
+    try std.testing.expect(underHome("/etc", "/") == null);
+}
+
+test "a byte-order mark in front of text that is not UTF-8 is kept" {
+    const gpa = std.testing.allocator;
+    const bytes = "\xEF\xBB\xBFcaf\xE9\n";
+    const d = try decode(gpa, bytes);
+    defer gpa.free(d.text);
+    try std.testing.expect(!d.format.bom);
+    const back = try encode(gpa, d.text, d.format);
+    defer gpa.free(back);
+    try std.testing.expectEqualSlices(u8, bytes, back);
+}
+
+test "saving CRLF text that already has CRLF does not double the CR" {
+    const gpa = std.testing.allocator;
+    const back = try encode(gpa, "a\r\nb\nc", .{ .newline = .crlf });
+    defer gpa.free(back);
+    try std.testing.expectEqualSlices(u8, "a\r\nb\r\nc", back);
+}
+
+test "a chosen encoding is used as chosen" {
+    const gpa = std.testing.allocator;
+    // Windows-1252 text is not UTF-8: asking for UTF-8 is refused, not guessed around.
+    try std.testing.expectError(error.Unrepresentable, decodeAs(gpa, "caf\xE9", .utf8));
+    const as1252 = try decodeAs(gpa, "caf\xE9\r\n", .windows1252);
+    defer gpa.free(as1252.text);
+    try std.testing.expectEqualStrings("caf\u{e9}\n", as1252.text);
+    try std.testing.expectEqual(Newline.crlf, as1252.format.newline);
+    // The same bytes as Latin-1 text and as UTF-16 differ.
+    const utf16 = try decodeAs(gpa, "\xFF\xFEa\x00", .utf16le);
+    defer gpa.free(utf16.text);
+    try std.testing.expectEqualStrings("a", utf16.text);
+    try std.testing.expect(utf16.format.bom);
+    const ok = try decodeAs(gpa, "\xEF\xBB\xBFhi", .utf8);
+    defer gpa.free(ok.text);
+    try std.testing.expect(ok.format.bom);
+    try std.testing.expectEqualStrings("hi", ok.text);
 }
