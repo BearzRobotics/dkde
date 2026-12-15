@@ -695,7 +695,11 @@ pub const FilesWindow = struct {
         location.setVisible(0);
         self.column_view.appendColumn(location);
         self.find.location_column = location;
-        if (sorter) |s| _ = gtk.Sorter.signals.changed.connect(s, *FilesWindow, &onSorterChanged, self, .{});
+        if (sorter) |s| {
+            _ = gtk.Sorter.signals.changed.connect(s, *FilesWindow, &onSorterChanged, self, .{});
+            _ = gtk.Sorter.signals.changed.connect(s, *gtk.ColumnView, &onViewSorterChanged, self.column_view, .{});
+            keepFoldersFirst(self.column_view);
+        }
         _ = gtk.ColumnView.signals.activate.connect(self.column_view, *FilesWindow, &onActivate, self, .{});
 
         // Icon view shares the same selection model.
@@ -1783,6 +1787,35 @@ pub const FilesWindow = struct {
             .modified => gtk.NumericSorter.new(expr(gobject.ext.types.uint64, &keyModified)).as(gtk.Sorter),
         });
         return sorter.as(gtk.Sorter);
+    }
+
+    /// The column view turns the whole column sorter round for a descending sort, so the folders-first
+    /// key must itself be turned the other way for the folders to stay first. Each column's first
+    /// sorter follows the direction its column is sorted in.
+    fn keepFoldersFirst(view: *gtk.ColumnView) void {
+        const sorter = view.getSorter() orelse return;
+        const view_sorter: *gtk.ColumnViewSorter = @ptrCast(@alignCast(sorter));
+        const primary = view_sorter.getPrimarySortColumn();
+        const descending = view_sorter.getPrimarySortOrder() == .descending;
+        const list = view.getColumns();
+        var i: u32 = 0;
+        while (i < list.getNItems()) : (i += 1) {
+            const item: *gobject.Object = @ptrCast(@alignCast(list.getItem(i) orelse continue));
+            defer item.unref();
+            const column: *gtk.ColumnViewColumn = @ptrCast(item);
+            const column_sorter = column.getSorter() orelse continue;
+            // Only the columns made by columnSorter: a multi sorter whose first one is the folders key.
+            if (gobject.typeCheckInstanceIsA(@ptrCast(column_sorter), gtk.MultiSorter.getGObjectType()) == 0) continue;
+            const first_item: *gobject.Object = @ptrCast(@alignCast(@as(*gio.ListModel, @ptrCast(column_sorter)).getItem(0) orelse continue));
+            defer first_item.unref();
+            const folders: *gtk.NumericSorter = @ptrCast(first_item);
+            const want: gtk.SortType = if (descending and primary != null and primary.? == column) .descending else .ascending;
+            if (folders.getSortOrder() != want) folders.setSortOrder(want);
+        }
+    }
+
+    fn onViewSorterChanged(_: *gtk.Sorter, _: gtk.SorterChange, view: *gtk.ColumnView) callconv(.c) void {
+        keepFoldersFirst(view);
     }
 
     /// An expression whose value is `func(file_info)`.
