@@ -3,14 +3,21 @@
 
 const std = @import("std");
 
-/// "1.5 MB" style size using powers of 1000, like Nautilus.
+/// "1.5 MB" style size using powers of 1000, like Nautilus. The unit is chosen after rounding, so
+/// 999 999 bytes is "1.0 MB", not "1000.0 kB".
 pub fn formatSize(buf: []u8, bytes: u64) []const u8 {
     const units = [_][]const u8{ "bytes", "kB", "MB", "GB", "TB", "PB" };
-    if (bytes < 1000) return std.fmt.bufPrint(buf, "{d} bytes", .{bytes}) catch "?";
-    var value: f64 = @floatFromInt(bytes);
-    var unit: usize = 0;
-    while (value >= 1000 and unit + 1 < units.len) : (unit += 1) value /= 1000;
-    return std.fmt.bufPrint(buf, "{d:.1} {s}", .{ value, units[unit] }) catch "?";
+    if (bytes < 1000) return std.fmt.bufPrint(buf, "{d} {s}", .{ bytes, if (bytes == 1) "byte" else "bytes" }) catch "?";
+    var unit: usize = 1;
+    var divisor: u128 = 1000;
+    // In tenths of the unit, rounded to the nearest.
+    var tenths: u128 = (@as(u128, bytes) * 10 + divisor / 2) / divisor;
+    while (tenths >= 10000 and unit + 1 < units.len) {
+        unit += 1;
+        divisor *= 1000;
+        tenths = (@as(u128, bytes) * 10 + divisor / 2) / divisor;
+    }
+    return std.fmt.bufPrint(buf, "{d}.{d} {s}", .{ tenths / 10, tenths % 10, units[unit] }) catch "?";
 }
 
 /// "40 seconds left", "3 minutes left", "2 hours left": rounded up, so the
@@ -20,7 +27,8 @@ pub fn formatTimeLeft(buf: []u8, seconds: u64) []const u8 {
         const n = @max(seconds, 1);
         return std.fmt.bufPrint(buf, "{d} {s} left", .{ n, if (n == 1) "second" else "seconds" }) catch "";
     }
-    if (seconds < 3600) {
+    // Rounded up first: 3599 seconds is 60 minutes, which is an hour.
+    if ((seconds + 59) / 60 < 60) {
         const n = (seconds + 59) / 60;
         return std.fmt.bufPrint(buf, "{d} {s} left", .{ n, if (n == 1) "minute" else "minutes" }) catch "";
     }
@@ -35,6 +43,10 @@ test "formatTimeLeft" {
     try std.testing.expectEqualStrings("1 minute left", formatTimeLeft(&buf, 60));
     try std.testing.expectEqualStrings("3 minutes left", formatTimeLeft(&buf, 121));
     try std.testing.expectEqualStrings("2 hours left", formatTimeLeft(&buf, 3601));
+    try std.testing.expectEqualStrings("59 minutes left", formatTimeLeft(&buf, 3540));
+    try std.testing.expectEqualStrings("1 hour left", formatTimeLeft(&buf, 3599));
+    try std.testing.expectEqualStrings("1 hour left", formatTimeLeft(&buf, 3600));
+    try std.testing.expect(formatTimeLeft(&buf, std.math.maxInt(u64) / 2).len > 0);
 }
 
 pub const Crumb = struct {
@@ -94,7 +106,8 @@ test "breadcrumbsHome starts inside the home folder at Home" {
 pub fn breadcrumbs(allocator: std.mem.Allocator, path: []const u8) ![]Crumb {
     var out: std.ArrayList(Crumb) = .empty;
     errdefer out.deinit(allocator);
-    try out.append(allocator, .{ .label = "/", .path = path[0..@min(1, path.len)] });
+    // A relative path has no root to start from.
+    if (path.len > 0 and path[0] == '/') try out.append(allocator, .{ .label = "/", .path = path[0..1] }) else if (path.len == 0) try out.append(allocator, .{ .label = "/", .path = path[0..0] });
 
     var end: usize = 0;
     while (end < path.len) {
@@ -357,6 +370,12 @@ fn isRealFs(fs_type: []const u8) bool {
     return false;
 }
 
+/// Every character is a digit of `base` (no sign, which `parseInt` would take).
+fn isDigits(s: []const u8, base: u8) bool {
+    for (s) |ch| if (std.fmt.charToDigit(ch, base) catch null == null) return false;
+    return true;
+}
+
 /// Decodes the octal escapes (`\040` for space) used in mountinfo paths.
 fn unescape(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -364,11 +383,12 @@ fn unescape(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
     var i: usize = 0;
     while (i < s.len) : (i += 1) {
         if (s[i] == '\\' and i + 4 <= s.len) {
-            if (std.fmt.parseInt(u8, s[i + 1 .. i + 4], 8)) |byte| {
+            if (isDigits(s[i + 1 .. i + 4], 8) and (std.fmt.parseInt(u8, s[i + 1 .. i + 4], 8) catch null) != null) {
+                const byte = try std.fmt.parseInt(u8, s[i + 1 .. i + 4], 8);
                 try out.append(allocator, byte);
                 i += 3;
                 continue;
-            } else |_| {}
+            }
         }
         try out.append(allocator, s[i]);
     }
@@ -483,11 +503,15 @@ pub fn trashOriginalPath(allocator: std.mem.Allocator, content: []const u8) !?[]
         var i: usize = 0;
         while (i < encoded.len) : (i += 1) {
             if (encoded[i] == '%' and i + 3 <= encoded.len) {
-                if (std.fmt.parseInt(u8, encoded[i + 1 .. i + 3], 16)) |byte| {
-                    try out.append(allocator, byte);
-                    i += 2;
-                    continue;
-                } else |_| {}
+                // Two hex digits, and not a NUL, which would cut the path short wherever it is used.
+                if (isDigits(encoded[i + 1 .. i + 3], 16)) {
+                    const byte = try std.fmt.parseInt(u8, encoded[i + 1 .. i + 3], 16);
+                    if (byte != 0) {
+                        try out.append(allocator, byte);
+                        i += 2;
+                        continue;
+                    }
+                }
             }
             try out.append(allocator, encoded[i]);
         }
@@ -496,17 +520,74 @@ pub fn trashOriginalPath(allocator: std.mem.Allocator, content: []const u8) !?[]
     return null;
 }
 
-/// "name (copy 2).ext": a free name next to a conflicting `name.ext`.
+/// The longest file name the file systems take, in bytes.
+const name_max = 255;
+
+/// "name (copy 2).ext": a free name next to a conflicting `name.ext`. A name that is a copy already
+/// ("name (copy 1).ext") is numbered again, not copied twice, and the result fits in a file name.
 pub fn copyName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
     var dot = std.mem.lastIndexOfScalar(u8, name, '.');
     // "archive.tar.gz" has one extension, ".tar.gz": the copy must stay an archive.
-    if (dot) |d| if (d > 4 and std.ascii.eqlIgnoreCase(name[d - 4 .. d], ".tar")) {
+    if (dot) |d| if (d > 4 and std.ascii.eqlIgnoreCase(name[d - 4 .. d], ".tar") and compressionSuffix(name[d + 1 ..])) {
         dot = d - 4;
     };
+    var stem: []const u8 = name;
+    var ext: []const u8 = "";
     if (dot) |d| if (d > 0) {
-        return std.fmt.allocPrint(allocator, "{s} (copy {d}){s}", .{ name[0..d], n, name[d..] });
+        stem = name[0..d];
+        ext = name[d..];
     };
-    return std.fmt.allocPrint(allocator, "{s} (copy {d})", .{ name, n });
+    stem = withoutCopyMark(stem);
+    var tag_buf: [24]u8 = undefined;
+    const tag = std.fmt.bufPrint(&tag_buf, " (copy {d})", .{n}) catch "";
+    // Too long: the stem gives way, on a character boundary.
+    var keep = stem.len;
+    while (keep + tag.len + ext.len > name_max and keep > 0) {
+        keep -= 1;
+        while (keep > 0 and (stem[keep] & 0xC0) == 0x80) keep -= 1;
+    }
+    return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ stem[0..keep], tag, ext });
+}
+
+fn compressionSuffix(s: []const u8) bool {
+    for ([_][]const u8{ "gz", "xz", "zst", "bz2", "lz", "lzma", "lz4", "z", "br" }) |c| if (std.ascii.eqlIgnoreCase(s, c)) return true;
+    return false;
+}
+
+/// "name (copy 3)" without its mark: "name".
+fn withoutCopyMark(stem: []const u8) []const u8 {
+    if (!std.mem.endsWith(u8, stem, ")")) return stem;
+    const open = std.mem.lastIndexOf(u8, stem, " (copy ") orelse return stem;
+    const digits = stem[open + " (copy ".len .. stem.len - 1];
+    if (digits.len == 0) return stem;
+    for (digits) |ch| if (!std.ascii.isDigit(ch)) return stem;
+    return if (open == 0) stem else stem[0..open];
+}
+
+test "copyName does not copy a copy twice, and fits a file name" {
+    const a = std.testing.allocator;
+    const again = try copyName(a, "foo (copy 1).txt", 2);
+    defer a.free(again);
+    try std.testing.expectEqualStrings("foo (copy 2).txt", again);
+    const bak = try copyName(a, "file.tar.bak", 1);
+    defer a.free(bak);
+    try std.testing.expectEqualStrings("file.tar (copy 1).bak", bak);
+    const long = try a.alloc(u8, 254);
+    defer a.free(long);
+    @memset(long, 'x');
+    const cut = try copyName(a, long, 1);
+    defer a.free(cut);
+    try std.testing.expect(cut.len <= 255 and std.mem.endsWith(u8, cut, " (copy 1)"));
+    // Never in the middle of a character.
+    const wide = try a.alloc(u8, 252);
+    defer a.free(wide);
+    for (0..84) |i| @memcpy(wide[i * 3 ..][0..3], "日");
+    const wide_cut = try copyName(a, wide, 1);
+    defer a.free(wide_cut);
+    try std.testing.expect(wide_cut.len <= 255 and std.unicode.utf8ValidateSlice(wide_cut));
+    const dot_ext = try copyName(a, "x.", 1);
+    defer a.free(dot_ext);
+    try std.testing.expectEqualStrings("x (copy 1).", dot_ext);
 }
 
 /// Turns what was typed into a server address, or null when it is not one.
@@ -577,7 +658,12 @@ pub fn revealBidi(allocator: std.mem.Allocator, name: []const u8) !?[:0]u8 {
     var i: usize = 0;
     while (i < name.len) {
         const len = std.unicode.utf8ByteSequenceLength(name[i]) catch 1;
-        const end = @min(i + len, name.len);
+        // A character cut short at the end of the name is kept as it is, for GTK to mark.
+        if (i + len > name.len) {
+            try out.appendSlice(allocator, name[i..]);
+            break;
+        }
+        const end = i + len;
         const cp = std.unicode.utf8Decode(name[i..end]) catch null;
         if (cp) |c| if (bidiName(c)) |label| {
             found = true;
@@ -593,6 +679,14 @@ pub fn revealBidi(allocator: std.mem.Allocator, name: []const u8) !?[:0]u8 {
         return null;
     }
     return try out.toOwnedSliceSentinel(allocator, 0);
+}
+
+test "revealBidi leaves a name cut in the middle of a character alone" {
+    const a = std.testing.allocator;
+    for ([_][]const u8{ "a\xE2\x80", "\xF0\x9F", "\xC3", "ab\xF0\x9F\x98" }) |name| try std.testing.expect((try revealBidi(a, name)) == null);
+    const mixed = (try revealBidi(a, "\u{202E}x\xE2\x80")).?;
+    defer a.free(mixed);
+    try std.testing.expectEqualStrings("[RLO]x\xE2\x80", mixed);
 }
 
 test "revealBidi names the hidden direction controls" {
@@ -612,6 +706,13 @@ test "formatSize" {
     try std.testing.expectEqualStrings("999 bytes", formatSize(&buf, 999));
     try std.testing.expectEqualStrings("1.5 kB", formatSize(&buf, 1500));
     try std.testing.expectEqualStrings("2.0 MB", formatSize(&buf, 2_000_000));
+    try std.testing.expectEqualStrings("0 bytes", formatSize(&buf, 0));
+    try std.testing.expectEqualStrings("1 byte", formatSize(&buf, 1));
+    try std.testing.expectEqualStrings("1.0 kB", formatSize(&buf, 1000));
+    try std.testing.expectEqualStrings("999.9 kB", formatSize(&buf, 999_900));
+    try std.testing.expectEqualStrings("1.0 MB", formatSize(&buf, 999_999));
+    try std.testing.expectEqualStrings("1.0 MB", formatSize(&buf, 999_950));
+    try std.testing.expect(std.mem.endsWith(u8, formatSize(&buf, std.math.maxInt(u64)), " PB"));
 }
 
 test "breadcrumbs" {
@@ -645,6 +746,38 @@ test "mountinfo keeps real, user-facing mounts" {
     try std.testing.expectEqualStrings("/", mounts[0].mount_point);
     try std.testing.expectEqualStrings("/media/dakota/USB STICK", mounts[1].mount_point);
     try std.testing.expectEqualStrings("/mnt/c", mounts[2].mount_point);
+}
+
+test "escapes with a sign or a NUL are not decoded" {
+    const a = std.testing.allocator;
+    const t = (try trashOriginalPath(a, "Path=/x/%+A\n")).?;
+    defer a.free(t);
+    try std.testing.expectEqualStrings("/x/%+A", t);
+    const nul = (try trashOriginalPath(a, "Path=/x/a%00b\n")).?;
+    defer a.free(nul);
+    try std.testing.expectEqualStrings("/x/a%00b", nul);
+    const octal = try unescape(a, "/a\\+12b\\040c");
+    defer a.free(octal);
+    try std.testing.expectEqualStrings("/a\\+12b c", octal);
+    const tail = try unescape(a, "/a\\");
+    defer a.free(tail);
+    try std.testing.expectEqualStrings("/a\\", tail);
+}
+
+test "breadcrumbs of odd paths" {
+    const a = std.testing.allocator;
+    const rel = try breadcrumbs(a, "a/b");
+    defer a.free(rel);
+    try std.testing.expectEqual(@as(usize, 2), rel.len);
+    try std.testing.expectEqualStrings("a", rel[0].path);
+    try std.testing.expectEqualStrings("a/b", rel[1].path);
+    const slashes = try breadcrumbs(a, "//x//y/");
+    defer a.free(slashes);
+    try std.testing.expectEqual(@as(usize, 3), slashes.len);
+    try std.testing.expectEqualStrings("//x//y", slashes[2].path);
+    const empty = try breadcrumbs(a, "");
+    defer a.free(empty);
+    try std.testing.expectEqual(@as(usize, 1), empty.len);
 }
 
 test "trashinfo path is percent-decoded" {
