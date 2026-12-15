@@ -167,6 +167,14 @@ pub fn restore(a: std.mem.Allocator, place: Place, item: *gio.File, why: ?*?*gli
 
     const dest = gio.File.newForPath(originalz);
     defer dest.as(gobject.Object).unref();
+    // The folder it came from may be gone: it is made again (below the drive, for a drive's trash:
+    // `volumeDestination` has seen to that).
+    if (dest.getParent()) |up| {
+        defer up.as(gobject.Object).unref();
+        var made: ?*glib.Error = null;
+        _ = up.makeDirectoryWithParents(null, &made);
+        if (made) |e| e.free();
+    }
     var err: ?*glib.Error = null;
     // A trashed link is moved as itself.
     if (item.move(dest, .{ .nofollow_symlinks = true }, null, null, null, &err) == 0) {
@@ -361,6 +369,16 @@ test "restoring puts an item back and overwrites nothing" {
     try t.expect("home/note", "trashed");
     try testing.expect(!try t.has("Trash/files/note"));
     try testing.expect(!try t.has("Trash/info/note.trashinfo"));
+}
+
+test "restoring makes the folder it came from again" {
+    const t = try Tree.init();
+    defer t.deinit();
+    try t.write("Trash/files/note", "trashed");
+    try t.record("note", "home/gone/deeper/note");
+    try t.restoreItem("note");
+    try t.expect("home/gone/deeper/note", "trashed");
+    try testing.expect(!try t.has("Trash/files/note"));
 }
 
 test "only what lies in the Trash itself is restored" {
