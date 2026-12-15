@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const gtk = @import("gtk4");
+const gobject = @import("gobject2");
 const common = @import("common");
 
 const win = @import("window.zig");
@@ -74,7 +75,34 @@ test "what may be typed" {
     try std.testing.expect(!validTime("03:60"));
 }
 
+/// The one-line command `dkfreeze update custom` takes: no quote, no backslash, one line, at most 512 bytes.
+pub fn validCommand(cmd: []const u8) bool {
+    if (cmd.len == 0 or cmd.len > 512) return false;
+    for (cmd) |c| if (c == '"' or c == '\\' or c == '\n' or c == '\r' or c == 0) return false;
+    return true;
+}
+
+pub const Change = struct { type: []const u8 = "?", path: []const u8 = "" };
+pub const Changes = struct { changes: []const Change = &.{}, count: usize = 0 };
+
+pub fn parseChanges(a: std.mem.Allocator, text: []const u8) !std.json.Parsed(Changes) {
+    return std.json.parseFromSlice(Changes, a, text, .{ .ignore_unknown_fields = true });
+}
+
+test "update command and changes" {
+    try std.testing.expect(validCommand("my-updater --all"));
+    try std.testing.expect(!validCommand(""));
+    try std.testing.expect(!validCommand("say \"hi\""));
+    try std.testing.expect(!validCommand("a\\b"));
+    try std.testing.expect(!validCommand("a\nb"));
+    var p = try parseChanges(std.testing.allocator, "{\"schema\":1,\"changes\":[{\"type\":\"A\",\"path\":\"/etc/x\"},{\"type\":\"D\",\"path\":\"/tmp/y\"}],\"count\":2}");
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 2), p.value.changes.len);
+    try std.testing.expectEqualStrings("/etc/x", p.value.changes[0].path);
+}
+
 const profiles = [_][:0]const u8{ "protect", "lab", "public" };
+const updaters = [_][:0]const u8{ "auto", "apk", "apt", "dnf", "pacman", "xbps", "zypper", "fenriros", "custom" };
 
 pub const FreezePage = struct {
     window: *SettingsWindow,
@@ -86,6 +114,15 @@ pub const FreezePage = struct {
     kept: *gtk.ListBox,
     folder: *gtk.Entry,
     at: *gtk.Entry,
+    mounts: *gtk.Switch,
+    /// The switch is being set from dkfreeze's answer, not by a click.
+    refreshing: bool = false,
+    updater: *gtk.DropDown,
+    update_cmd: *gtk.Entry,
+    update_line: *gtk.Label,
+    frozen: bool = false,
+    changes_button: *gtk.Button,
+    changes_view: *gtk.TextView,
 
     const RowCtx = struct { page: *FreezePage, path: [:0]u8 };
 
@@ -110,6 +147,9 @@ pub const FreezePage = struct {
         var names: [profiles.len:null]?[*:0]const u8 = undefined;
         for (profiles, 0..) |p, i| names[i] = p.ptr;
         names[profiles.len] = null;
+        var unames: [updaters.len:null]?[*:0]const u8 = undefined;
+        for (updaters, 0..) |u, i| unames[i] = u.ptr;
+        unames[updaters.len] = null;
         self.* = .{
             .window = window,
             .guard = undefined,
@@ -119,6 +159,12 @@ pub const FreezePage = struct {
             .kept = gtk.ListBox.new(),
             .folder = gtk.Entry.new(),
             .at = gtk.Entry.new(),
+            .mounts = gtk.Switch.new(),
+            .updater = gtk.DropDown.newFromStrings(@ptrCast(&unames)),
+            .update_cmd = gtk.Entry.new(),
+            .update_line = gtk.Label.new(""),
+            .changes_button = gtk.Button.newWithLabel(t("Show what has changed since boot")),
+            .changes_view = gtk.TextView.new(),
         };
         self.guard = common.proc.Guard(FreezePage).create(self);
         _ = gtk.Widget.signals.destroy.connect(page, *FreezePage, &onDestroy, self, .{});
@@ -142,6 +188,19 @@ pub const FreezePage = struct {
         common.elevate.gate(off.as(gtk.Widget));
         bar.append(off.as(gtk.Widget));
         page.append(bar.as(gtk.Widget));
+
+        const mounts_row = gtk.Box.new(.horizontal, 12);
+        mounts_row.as(gtk.Widget).setMarginTop(8);
+        const mounts_label = gtk.Label.new(t("Freeze the other disks and partitions in /etc/fstab too (off: only the system itself)"));
+        mounts_label.setXalign(0);
+        mounts_label.setWrap(1);
+        mounts_label.as(gtk.Widget).setHexpand(1);
+        mounts_row.append(mounts_label.as(gtk.Widget));
+        self.mounts.as(gtk.Widget).setValign(.center);
+        _ = gobject.Object.signals.notify.connect(self.mounts, *FreezePage, &onMounts, self, .{ .detail = "active" });
+        common.elevate.gate(self.mounts.as(gtk.Widget));
+        mounts_row.append(self.mounts.as(gtk.Widget));
+        page.append(mounts_row.as(gtk.Widget));
 
         // Folders that survive a reboot.
         const kept_head = heading(page, t("Folders kept across reboots"));
@@ -188,6 +247,41 @@ pub const FreezePage = struct {
         at_bar.append(no_at.as(gtk.Widget));
         page.append(at_bar.as(gtk.Widget));
 
+        // What "Update on the next boot" runs.
+        const upd = heading(page, t("Update command"));
+        upd.as(gtk.Widget).setMarginTop(18);
+        self.update_line.setXalign(0);
+        self.update_line.setWrap(1);
+        self.update_line.as(gtk.Widget).addCssClass("dim-label");
+        page.append(self.update_line.as(gtk.Widget));
+        self.update_cmd.setPlaceholderText(t("For custom: one command, no quotes or backslashes"));
+        self.update_cmd.as(gtk.Widget).setHexpand(1);
+        const set_upd = gtk.Button.newWithLabel(t("Use this update command"));
+        _ = gtk.Button.signals.clicked.connect(set_upd, *FreezePage, &onUpdater, self, .{});
+        common.elevate.gate(set_upd.as(gtk.Widget));
+        const upd_bar = gtk.Box.new(.horizontal, 6);
+        upd_bar.append(self.updater.as(gtk.Widget));
+        upd_bar.append(self.update_cmd.as(gtk.Widget));
+        upd_bar.append(set_upd.as(gtk.Widget));
+        page.append(upd_bar.as(gtk.Widget));
+
+        // What this boot has written to the temporary layer.
+        const chg = heading(page, t("Changes since boot"));
+        chg.as(gtk.Widget).setMarginTop(18);
+        _ = gtk.Button.signals.clicked.connect(self.changes_button, *FreezePage, &onChanges, self, .{});
+        self.changes_button.as(gtk.Widget).setHalign(.start);
+        self.changes_button.as(gtk.Widget).setSensitive(0);
+        page.append(self.changes_button.as(gtk.Widget));
+        self.changes_view.setEditable(0);
+        self.changes_view.setMonospace(1);
+        self.changes_view.setCursorVisible(0);
+        const scroller = gtk.ScrolledWindow.new();
+        scroller.setMinContentHeight(160);
+        scroller.setMaxContentHeight(320);
+        scroller.setPropagateNaturalHeight(1);
+        scroller.setChild(self.changes_view.as(gtk.Widget));
+        page.append(scroller.as(gtk.Widget));
+
         self.status.setXalign(0);
         self.status.setWrap(1);
         self.status.as(gtk.Widget).addCssClass("dim-label");
@@ -229,6 +323,19 @@ pub const FreezePage = struct {
 
     fn refresh(self: *FreezePage) void {
         common.proc.run(FreezePage, self.guard, &.{ "dkfreeze", "status", "--json" }, onStatus);
+        common.proc.run(FreezePage, self.guard, &.{ "dkfreeze", "update" }, onUpdateLine);
+    }
+
+    /// `dkfreeze update` says "update: NAME" and "runs: COMMAND".
+    fn onUpdateLine(self: *FreezePage, ok: bool, out: []const u8) void {
+        if (self.closed) return;
+        if (!ok) return;
+        var buf: [700]u8 = undefined;
+        var lines = std.mem.splitScalar(u8, out, '\n');
+        const first = lines.next() orelse return;
+        const second = lines.next() orelse "";
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}\n{s}", .{ first[0..@min(first.len, 120)], second[0..@min(second.len, 500)] }, 0) catch return;
+        self.update_line.setText(text);
     }
 
     fn onStatus(self: *FreezePage, ok: bool, out: []const u8) void {
@@ -243,6 +350,12 @@ pub const FreezePage = struct {
         };
         defer parsed.deinit();
         const s = parsed.value;
+        self.frozen = std.mem.eql(u8, s.boot, "frozen");
+        self.changes_button.as(gtk.Widget).setSensitive(@intFromBool(self.frozen));
+        self.refreshing = true;
+        self.mounts.setActive(@intFromBool(s.freeze_mounts));
+        self.refreshing = false;
+        for (updaters, 0..) |u, i| if (std.mem.eql(u8, u, s.update)) self.updater.setSelected(@intCast(i));
         var buf: [700]u8 = undefined;
         const this_boot: [:0]const u8 = if (std.mem.eql(u8, s.boot, "frozen")) t("This boot is frozen.") else if (std.mem.eql(u8, s.boot, "maintenance")) t("This boot is a maintenance boot (not frozen).") else if (std.mem.eql(u8, s.boot, "failed")) t("This boot tried to freeze and could not.") else t("This boot is not frozen.");
         const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}\n{s}: {s}. {s}: {s} ({s}).{s}{s}{s}", .{
@@ -307,12 +420,17 @@ pub const FreezePage = struct {
                 self.status.setText(t("Done. It applies from the next boot."));
                 self.refresh();
             },
-            .cancelled => self.status.setText(t("Not applied.")),
+            .cancelled => {
+                self.status.setText(t("Not applied."));
+                self.refresh();
+            },
             .failed => {
                 var buf: [400]u8 = undefined;
                 const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{message}, 0) catch "";
                 common.dialogs.showError(self.window.window.as(gtk.Window), t("dkfreeze could not do that"), text);
                 self.status.setText(t("Not applied."));
+                // The controls show what dkfreeze really has, not what was clicked.
+                self.refresh();
             },
         }
     }
@@ -372,5 +490,73 @@ pub const FreezePage = struct {
 
     fn onNoAt(_: *gtk.Button, self: *FreezePage) callconv(.c) void {
         self.go(t("Stop the daily maintenance."), &.{ "dkfreeze", "maintenance", "--at", "none" });
+    }
+
+    fn onMounts(_: *gtk.Switch, _: *gobject.ParamSpec, self: *FreezePage) callconv(.c) void {
+        if (self.refreshing) return;
+        const on = self.mounts.getActive() != 0;
+        self.go(t("Choose whether the other file systems are frozen."), &.{ "dkfreeze", "mounts", if (on) "on" else "off" });
+    }
+
+    fn onUpdater(_: *gtk.Button, self: *FreezePage) callconv(.c) void {
+        const i = self.updater.getSelected();
+        if (i >= updaters.len) return;
+        if (!std.mem.eql(u8, updaters[i], "custom")) {
+            self.go(t("Choose the update command."), &.{ "dkfreeze", "update", updaters[i] });
+            return;
+        }
+        const text = std.mem.trim(u8, std.mem.span(self.update_cmd.as(gtk.Editable).getText()), " ");
+        if (!validCommand(text)) {
+            self.status.setText(t("Give one command on one line, without quotes or backslashes, at most 512 characters."));
+            return;
+        }
+        var buf: [520]u8 = undefined;
+        const cmd = std.fmt.bufPrint(&buf, "{s}", .{text}) catch return;
+        self.go(t("Choose the update command."), &.{ "dkfreeze", "update", "custom", cmd });
+    }
+
+    // ---- changes since boot ----
+
+    fn onChanges(_: *gtk.Button, self: *FreezePage) callconv(.c) void {
+        self.status.setText(t("Reading the changes\u{2026}"));
+        // Read with the rights of the person, and as the administrator when the padlock is open: either may be allowed.
+        if (common.elevate.isUnlocked()) {
+            common.elevate.runCapture(self.window.window.as(gtk.Window), t("Read what has changed since boot."), &.{ "dkfreeze", "changes", "--json" }, FreezePage, onChangesElevated, self);
+        } else {
+            common.proc.run(FreezePage, self.guard, &.{ "dkfreeze", "changes", "--json" }, onChangesRead);
+        }
+    }
+
+    fn onChangesElevated(self: *FreezePage, outcome: common.elevate.Outcome, out: []const u8) void {
+        if (self.closed) return;
+        self.showChanges(outcome == .ok, out);
+    }
+
+    fn onChangesRead(self: *FreezePage, ok: bool, out: []const u8) void {
+        if (self.closed) return;
+        self.showChanges(ok, out);
+    }
+
+    fn showChanges(self: *FreezePage, ok: bool, out: []const u8) void {
+        const buffer = self.changes_view.getBuffer();
+        if (!ok) {
+            buffer.setText("", 0);
+            self.status.setText(t("The changes could not be read. Unlock the padlock and try again."));
+            return;
+        }
+        var parsed = parseChanges(gpa, out) catch {
+            self.status.setText(t("dkfreeze answered in a form this page does not know."));
+            return;
+        };
+        defer parsed.deinit();
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        // A long list is cut: the page is for a look, `dkfreeze changes` has all of it.
+        const shown = @min(parsed.value.changes.len, 2000);
+        for (parsed.value.changes[0..shown]) |c| text.print(gpa, "{s} {s}\n", .{ c.type, c.path }) catch break;
+        if (shown < parsed.value.changes.len) text.print(gpa, "\u{2026} and {d} more (dkfreeze changes lists them all)\n", .{parsed.value.changes.len - shown}) catch {};
+        buffer.setText(@ptrCast(text.items.ptr), @intCast(text.items.len));
+        var buf: [120]u8 = undefined;
+        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d} change(s) since boot (A added, M modified, D deleted).", .{parsed.value.count}, 0) catch "");
     }
 };
