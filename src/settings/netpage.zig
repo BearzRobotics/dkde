@@ -65,6 +65,13 @@ pub const NmPage = struct {
     edit_active: bool = false,
     /// The profile being edited is a VPN: the form then offers to send all traffic through it.
     edit_vpn: bool = false,
+    /// The page is on screen: while it is, a timer looks again, because another program (nmcli, a tray applet,
+    /// the other half of a VPN import) can add, remove or connect a profile.
+    mapped: bool = false,
+    timer: c_uint = 0,
+    /// What the list of connections said last: a look that finds the same leaves the rows alone, so a button
+    /// is not replaced while the pointer is on it.
+    last_saved: ?[]u8 = null,
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = win.SettingsWindow.newPage(common.tr("Network"));
@@ -118,6 +125,7 @@ pub const NmPage = struct {
         page.append(self.vpn_box.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *NmPage, &onDestroy, self, .{});
         _ = gtk.Widget.signals.map.connect(page, *NmPage, &onMap, self, .{});
+        _ = gtk.Widget.signals.unmap.connect(page, *NmPage, &onUnmap, self, .{});
         return page;
     }
 
@@ -131,6 +139,8 @@ pub const NmPage = struct {
 
     fn onDestroy(_: *gtk.Box, self: *NmPage) callconv(.c) void {
         self.guard.kill();
+        if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        if (self.last_saved) |t| gpa.free(t);
         self.wifi_arena.deinit();
         self.saved_arena.deinit();
         self.dev_arena.deinit();
@@ -141,7 +151,28 @@ pub const NmPage = struct {
     }
 
     fn onMap(_: *gtk.Box, self: *NmPage) callconv(.c) void {
+        self.mapped = true;
         self.refresh();
+        if (self.timer == 0) self.timer = glib.timeoutAddSeconds(5, onTimer, self);
+    }
+
+    fn onUnmap(_: *gtk.Box, self: *NmPage) callconv(.c) void {
+        self.mapped = false;
+        if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        self.timer = 0;
+    }
+
+    /// Looks again at the devices and the saved connections (not the Wi-Fi list, which reorders by signal
+    /// strength under the pointer, and which has its own button).
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *NmPage = @ptrCast(@alignCast(data.?));
+        if (!self.mapped) {
+            self.timer = 0;
+            return 0;
+        }
+        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }, onDevices);
+        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }, onSaved);
+        return 1;
     }
 
     fn say(self: *NmPage, text: []const u8) void {
@@ -309,6 +340,13 @@ pub const NmPage = struct {
     // ---- saved connections -----------------------------------------------------------------
 
     fn onSaved(self: *NmPage, ok: bool, out: []const u8) void {
+        if (ok) {
+            if (self.last_saved) |old| {
+                if (std.mem.eql(u8, old, out)) return;
+                gpa.free(old);
+            }
+            self.last_saved = gpa.dupe(u8, out) catch null;
+        }
         hp.clear(self.saved_box);
         hp.clear(self.vpn_box);
         _ = self.saved_arena.reset(.retain_capacity);
