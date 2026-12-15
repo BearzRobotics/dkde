@@ -171,7 +171,35 @@ pub const Settings = struct {
     /// "send all traffic through it".
     never_default4: bool = false,
     never_default6: bool = false,
+    /// `vpn.service-type` of a VPN profile ("org.freedesktop.NetworkManager.openvpn"), empty for the rest.
+    vpn_service: []const u8 = "",
+    /// The user name stored in an OpenVPN profile (`username` in `vpn.data`); null when the form does not
+    /// offer it (not an OpenVPN profile), empty when the profile has none.
+    vpn_user: ?[]const u8 = null,
 };
+
+/// Whether the profile is one the OpenVPN plug-in runs (its `username` key is the one the form edits).
+pub fn isOpenVpn(service: []const u8) bool {
+    return std.mem.endsWith(u8, service, ".openvpn");
+}
+
+/// The `username` in a `vpn.data` value ("connection-type = password, remote = a:1194, username = alice").
+pub fn vpnUsername(data: []const u8) []const u8 {
+    var it = std.mem.splitSequence(u8, data, ", ");
+    while (it.next()) |item| {
+        if (std.mem.startsWith(u8, item, "username = ")) return item["username = ".len..];
+    }
+    return "";
+}
+
+pub const UserError = error{ BadUserName };
+
+/// A user name nmcli can write into `vpn.data`: "," and "=" would start another key, and a control
+/// character or a very long name is not one.
+pub fn checkUserName(name: []const u8) UserError!void {
+    if (name.len > 128) return error.BadUserName;
+    for (name) |c| if (c == ',' or c == '=' or c < 0x20 or c == 0x7f) return error.BadUserName;
+}
 
 /// `nmcli -t -f connection.autoconnect,ipv4.method,... connection show <uuid>`: "key:value" lines.
 pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
@@ -184,6 +212,8 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
         const value = std.mem.trim(u8, f[1], " ");
         if (std.mem.eql(u8, key, "connection.id")) s.name = value;
         if (std.mem.eql(u8, key, "connection.autoconnect")) s.autoconnect = !std.mem.eql(u8, value, "no");
+        if (std.mem.eql(u8, key, "vpn.service-type")) s.vpn_service = value;
+        if (std.mem.eql(u8, key, "vpn.data") and isOpenVpn(s.vpn_service)) s.vpn_user = vpnUsername(value);
         if (std.mem.eql(u8, key, "ipv4.never-default")) s.never_default4 = std.mem.eql(u8, value, "yes");
         if (std.mem.eql(u8, key, "ipv6.never-default")) s.never_default6 = std.mem.eql(u8, value, "yes");
         const is4 = std.mem.startsWith(u8, key, "ipv4.");
@@ -301,6 +331,9 @@ pub fn changes(a: std.mem.Allocator, old: Settings, new: Settings) ![]const []co
     const eql = std.mem.eql;
     var out: std.ArrayList([]const u8) = .empty;
     if (old.autoconnect != new.autoconnect) try out.appendSlice(a, &.{ "connection.autoconnect", if (new.autoconnect) "yes" else "no" });
+    if (new.vpn_user) |user| if (!eql(u8, old.vpn_user orelse "", user)) {
+        if (user.len == 0) try out.appendSlice(a, &.{ "-vpn.data", "username" }) else try out.appendSlice(a, &.{ "+vpn.data", try std.fmt.allocPrint(a, "username={s}", .{user}) });
+    };
     if (old.never_default4 != new.never_default4) try out.appendSlice(a, &.{ "ipv4.never-default", if (new.never_default4) "yes" else "no" });
     if (old.never_default6 != new.never_default6) try out.appendSlice(a, &.{ "ipv6.never-default", if (new.never_default6) "yes" else "no" });
     inline for (.{ "v4", "v6" }, .{ "ipv4", "ipv6" }) |field_name, key| {
@@ -535,4 +568,32 @@ test "a VPN's route setting is read and only changed when it was" {
     try testing.expectEqualStrings("yes", diff[1]);
     try testing.expectEqualStrings("ipv6.never-default", diff[2]);
     try testing.expectEqualStrings("no", diff[3]);
+}
+
+test "the user name of an OpenVPN profile is read, checked and written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "vpn.service-type:org.freedesktop.NetworkManager.openvpn\nvpn.data:connection-type = password, remote = 192.0.2.9\\:1194, username = alice\n";
+    const old = try parseSettings(a, text);
+    try testing.expectEqualStrings("alice", old.vpn_user.?);
+    // nmcli does not always escape the colon of a value (the real output of NetworkManager 1.58).
+    const plain = try parseSettings(a, "vpn.service-type:org.freedesktop.NetworkManager.openvpn\nvpn.data:b = c, remote = 192.0.2.9:1194, username = carol smith\n");
+    try testing.expectEqualStrings("carol smith", plain.vpn_user.?);
+    // A profile of another plug-in offers no user name.
+    const other = try parseSettings(a, "vpn.service-type:org.freedesktop.NetworkManager.vpnc\nvpn.data:username = x\n");
+    try testing.expect(other.vpn_user == null);
+    try testing.expectEqual(@as(usize, 0), (try changes(a, old, old)).len);
+    var new = old;
+    new.vpn_user = "bob";
+    const set = try changes(a, old, new);
+    try testing.expectEqualStrings("+vpn.data", set[0]);
+    try testing.expectEqualStrings("username=bob", set[1]);
+    new.vpn_user = "";
+    const gone = try changes(a, old, new);
+    try testing.expectEqualStrings("-vpn.data", gone[0]);
+    try testing.expectEqualStrings("username", gone[1]);
+    try checkUserName("carol smith");
+    try testing.expectError(error.BadUserName, checkUserName("a,b=c"));
+    try testing.expectError(error.BadUserName, checkUserName("a\nb"));
 }

@@ -488,7 +488,7 @@ pub const NmPage = struct {
         };
         self.edit_active = active.len > 0;
         self.edit_pending = true;
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.never-default,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.never-default", "connection", "show", uuid }, onSettings);
+        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,vpn.service-type,vpn.data,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.never-default,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.never-default", "connection", "show", uuid }, onSettings);
     }
 
     fn onSettings(self: *NmPage, ok: bool, out: []const u8) void {
@@ -507,6 +507,8 @@ pub const NmPage = struct {
         autoconnect: *gtk.Switch,
         /// A VPN only: all traffic goes through it (off: only the traffic for its own network).
         all_traffic: ?*gtk.Switch = null,
+        /// An OpenVPN profile only: the user name kept in it.
+        user: ?*gtk.Entry = null,
         method: [2]*gtk.DropDown,
         address: [2]*gtk.Entry,
         gateway: [2]*gtk.Entry,
@@ -572,6 +574,12 @@ pub const NmPage = struct {
                 note.setWrap(1);
                 note.as(gtk.Widget).addCssClass("dim-label");
                 box.append(note.as(gtk.Widget));
+                if (s.vpn_user) |user| {
+                    const entry = gtk.Entry.new();
+                    setEntry(entry, user);
+                    self.user = entry;
+                    box.append(labelled(common.tr("User name (the password is asked for when connecting)"), entry.as(gtk.Widget)).as(gtk.Widget));
+                }
             }
 
             const fams = [2]struct { title: [:0]const u8, ip: np.Ip, example: [:0]const u8 }{
@@ -640,6 +648,8 @@ pub const NmPage = struct {
             inline for (.{ "v4", "v6" }) |family| {
                 inline for (.{ "method", "address", "gateway", "dns" }) |part| @field(@field(out, family), part) = try a.dupe(u8, @field(@field(s, family), part));
             }
+            out.vpn_service = try a.dupe(u8, s.vpn_service);
+            out.vpn_user = if (s.vpn_user) |u| try a.dupe(u8, u) else null;
             return out;
         }
 
@@ -675,7 +685,15 @@ pub const NmPage = struct {
 
         fn onSave(_: *gtk.Button, self: *EditForm) callconv(.c) void {
             if (self.guard.dead) return self.dialog.destroy();
-            var new: np.Settings = .{ .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1), .never_default4 = self.original.never_default4, .never_default6 = self.original.never_default6 };
+            var user_text: []const u8 = "";
+            if (self.user) |entry| {
+                user_text = std.mem.trim(u8, std.mem.span(entry.as(gtk.Editable).getText()), " ");
+                np.checkUserName(user_text) catch {
+                    self.message.setText(common.tr("The user name cannot contain a comma, an equals sign or control characters, or be longer than 128 characters."));
+                    return;
+                };
+            }
+            var new: np.Settings = .{ .vpn_user = if (self.user != null) user_text else null, .autoconnect = self.autoconnect.getActive() != 0, .v4 = self.ipOf(0), .v6 = self.ipOf(1), .never_default4 = self.original.never_default4, .never_default6 = self.original.never_default6 };
             if (self.all_traffic) |sw| {
                 // Only when the switch was moved: a profile whose two families differ stays as it is otherwise.
                 const only_own = sw.getActive() == 0;
