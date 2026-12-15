@@ -379,9 +379,14 @@ pub const Desktop = struct {
         const gpa = std.heap.c_allocator;
         const q = gpa.create(Question) catch return;
         q.* = .{ .path = gpa.dupeSentinel(u8, path, 0) catch return gpa.destroy(q) };
-        var buf: [1024]u8 = undefined;
+        var buf: [2400]u8 = undefined;
         const command: []const u8 = if (app.getCommandline()) |c| std.mem.span(c) else "(no command)";
-        const detail = std.fmt.bufPrintSentinel(&buf, "\"{s}\" is a program launcher that has not been marked as trusted. It would run:\n\n{s}\n\nRun it only if you know where it came from.", .{ name, command[0..@min(command.len, 600)] }, 0) catch "This launcher has not been marked as trusted. Run it only if you know where it came from.";
+        // The whole command is what the person approves, so a long one is never cut quietly: what is left out is
+        // said, and it is cut at a character, not in the middle of one.
+        var shown_len = @min(command.len, 1500);
+        while (shown_len > 0 and shown_len < command.len and command[shown_len] & 0xc0 == 0x80) shown_len -= 1;
+        const more: []const u8 = if (shown_len < command.len) " [... the command goes on; do not run it]" else "";
+        const detail = std.fmt.bufPrintSentinel(&buf, "\"{s}\" is a program launcher that has not been marked as trusted. It would run:\n\n{s}{s}\n\nRun it only if you know where it came from.", .{ name, command[0..shown_len], more }, 0) catch "This launcher has not been marked as trusted. Run it only if you know where it came from.";
         common.dialogs.choose(null, common.tr("Run this launcher?"), detail, &.{ common.tr("Cancel"), common.tr("Trust and Run") }, 0, Question, Question.answered, q);
     }
 

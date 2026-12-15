@@ -70,7 +70,7 @@ Reading rules:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | image | string | "" | Path to a picture; empty shows the solid colour. Also copied (scaled) for the login screen unless **[greeter] share-background** is false in dkde.toml. |
-| color | string | "#3a6ea5" | Solid background colour, as **#rrggbb**; shown behind or instead of the picture. |
+| color | string | "#3a6ea5" | Solid background colour: **#rrggbb**, or any colour GTK can read (a name such as **steelblue**, **rgb(58,110,165)**); anything else logs a warning and the default is used; shown behind or instead of the picture. |
 | fit | string | "cover" | How the picture fills the screen: **cover** (fill and crop), **contain** (fit inside), **fill** (stretch) or **center** (natural size, shrunk only if it is bigger). Any other word means cover. |
 | slideshow-dir | string | "" | A folder of pictures to cycle through; replaces **image** when it holds pictures. Not searched recursively; files ending .jpg, .jpeg, .png, .webp, .bmp, .gif or .svg (any case) are used, in case-insensitive name order. |
 | slideshow-minutes | integer | 10 | Minutes between pictures. 0 keeps the first one; with one picture it never changes; the longest interval is one week. |
@@ -86,7 +86,7 @@ Reading rules:
 | lock-command | string | "" | Command that locks the screen. Empty: the first of **swaylock, gtklock, waylock, swaylock-effects** on Wayland, or **xsecurelock, i3lock, slock, xlock** on X11, that is installed. |
 | sleep-command | string | "" | Command that suspends the computer. Empty: **loginctl suspend** with logind, else the first of **zzz, pm-suspend, systemctl suspend** that is installed. |
 
-The shutdown, restart and logoff commands are split into words as a shell would (quotes work) and run directly, not through a shell; if one cannot be parsed the log says **panel.toml: cannot parse KEY='COMMAND'**. The lock and sleep commands are started by the screen-lock helper, which runs them as shell command lines. Old files that still hold the values that once shipped (**poweroff**, **reboot**, **labwc --exit**) are treated as empty. If no command can be found, the button logs **no sleep command found; set [menu] sleep-command** (or the matching message) and nothing happens.
+The shutdown, restart and logoff commands are split into words as a shell would (quotes work) and run directly, not through a shell (the one exception: the shutdown command when the battery reaches its critical level (**[power] critical-battery-action**) is started through **sh -c**, so a command with shell syntax such as **a && b** works only there); if one cannot be parsed the log says **panel.toml: cannot parse KEY='COMMAND'**. The lock and sleep commands are started by the screen-lock helper, which runs them as shell command lines. Old files that still hold the values that once shipped (**poweroff**, **reboot**, **labwc --exit**) are treated as empty. If no command can be found, the button logs **no sleep command found; set [menu] sleep-command** (or the matching message) and nothing happens.
 
 # [session]
 | Key | Type | Default | Meaning |

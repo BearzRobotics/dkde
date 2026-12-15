@@ -475,7 +475,9 @@ pub const Quick = struct {
         if (delta == 0 or !read) return;
         const backend = self.backend orelse return;
         const cur = self.volume orelse return;
-        const next: u32 = @intCast(std.math.clamp(@as(i32, @intCast(@min(cur.volume_percent, 1000))) +| delta, 0, 100));
+        // Up to 100 %, or where it already is when it was set higher (boosted): the up key never lowers it.
+        const now: i32 = @intCast(@min(cur.volume_percent, 1000));
+        const next: u32 = @intCast(std.math.clamp(now +| delta, 0, @max(100, now)));
         // Raising the volume of a muted output unmutes it, as on other desktops.
         const unmute: ?bool = if (delta > 0 and cur.muted) false else null;
         self.setSink(backend, next, unmute);
@@ -492,7 +494,13 @@ pub const Quick = struct {
         self.backend = backend;
         const cur = self.volume orelse audio.State{ .volume_percent = 50, .muted = false };
         const muted = !cur.muted;
-        self.setSink(backend, cur.volume_percent, muted);
+        // Only the mute is toggled, by the sound server itself: the volume is not written back from a value
+        // that may be old (or, before the first reading, made up), and the toggle cannot go the wrong way
+        // when another program changed the mute meanwhile.
+        switch (backend) {
+            .wpctl => common.appinfo.spawn(self.allocator, &.{ "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle" }),
+            .pactl => common.appinfo.spawn(self.allocator, &.{ "pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle" }),
+        }
         self.volume = .{ .volume_percent = cur.volume_percent, .muted = muted };
         for (self.bars.items) |bar| self.updateBar(bar);
         if (self.flyout) |f| f.showLevels();

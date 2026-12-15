@@ -389,6 +389,10 @@ const App = struct {
     fn loadSlideshow(self: *App) void {
         if (self.slide_source != 0) _ = glib.Source.remove(self.slide_source);
         self.slide_source = 0;
+        // The picture shown now, so that the list read again (any change of panel.toml, a pinned app, causes
+        // it) carries on from it instead of going back to the first.
+        const shown_now: ?[:0]u8 = if (self.slide_index < self.slide_files.items.len) self.allocator.dupeSentinel(u8, self.slide_files.items[self.slide_index], 0) catch null else null;
+        defer if (shown_now) |n| self.allocator.free(n);
         for (self.slide_files.items) |f| self.allocator.free(f);
         self.slide_files.clearRetainingCapacity();
         self.slide_index = 0;
@@ -416,6 +420,10 @@ const App = struct {
             }
         }.less);
 
+        if (shown_now) |n| for (self.slide_files.items, 0..) |f, i| if (std.mem.eql(u8, f, n)) {
+            self.slide_index = i;
+            break;
+        };
         const minutes = self.config.getInt("wallpaper", "slideshow-minutes", 10);
         if (minutes > 0 and self.slide_files.items.len > 1)
             // A week at the most: a huge number overflowed and ended the panel.

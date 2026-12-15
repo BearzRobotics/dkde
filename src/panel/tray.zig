@@ -482,7 +482,10 @@ pub const Tray = struct {
             image.setPixelSize(20);
             if (item.icon_name) |name| {
                 if (name.len > 0) {
-                    if (name[0] == '/') image.setFromFile(name) else image.setFromIconName(name);
+                    // A path comes from the program (any program on the bus): only a plain file of sane size.
+                    if (name[0] == '/') {
+                        if (common.fsio.isPlainFileUnder(name, 4 * 1024 * 1024)) image.setFromFile(name) else image.setFromIconName("application-x-executable");
+                    } else image.setFromIconName(name);
                 }
             }
             if (item.texture) |t| image.setFromPaintable(@ptrCast(t));

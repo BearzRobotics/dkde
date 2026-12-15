@@ -22,7 +22,8 @@ pub fn parseWpctl(output: []const u8) ?State {
     var it = std.mem.tokenizeAny(u8, text[prefix.len..], " \t");
     const number = it.next() orelse return null;
     const volume = std.fmt.parseFloat(f64, number) catch return null;
-    if (volume < 0) return null;
+    // Not a number, or absurd (a broken or replaced wpctl): no reading, rather than a panic in the conversion.
+    if (!std.math.isFinite(volume) or volume < 0 or volume > 10) return null;
     return .{
         .volume_percent = @intFromFloat(@round(volume * 100)),
         .muted = std.mem.indexOf(u8, text, "[MUTED]") != null,
@@ -77,4 +78,11 @@ test "volume argument per tool" {
     var buf: [16]u8 = undefined;
     try std.testing.expectEqualStrings("0.45", volumeArg(&buf, .wpctl, 45));
     try std.testing.expectEqualStrings("45%", volumeArg(&buf, .pactl, 45));
+}
+
+test "a volume that is not a sane number is no reading, not a crash" {
+    try std.testing.expect(parseWpctl("Volume: inf") == null);
+    try std.testing.expect(parseWpctl("Volume: nan") == null);
+    try std.testing.expect(parseWpctl("Volume: 1e30") == null);
+    try std.testing.expectEqual(@as(u32, 130), parseWpctl("Volume: 1.30").?.volume_percent);
 }

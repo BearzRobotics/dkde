@@ -219,7 +219,9 @@ pub const Notifications = struct {
         // the whole panel, and showing it could cover the screen.
         const title = shortened(a, summary, summary_limit) catch return 0;
         defer a.free(title);
-        const text = plainText(a, body[0..@min(body.len, 4 * body_limit.bytes)]) catch return 0;
+        var body_end = @min(body.len, 4 * body_limit.bytes);
+        while (body_end > 0 and body_end < body.len and body[body_end] & 0xc0 == 0x80) body_end -= 1;
+        const text = plainText(a, body[0..body_end]) catch return 0;
         defer a.free(text);
         const plain = shortened(a, text, body_limit) catch return 0;
         defer a.free(plain);
@@ -271,7 +273,15 @@ pub const Notifications = struct {
 
     fn addToast(self: *Notifications) ?*Toast {
         // The oldest goes when the stack is full.
-        if (self.toasts.items.len >= max_visible) self.closeById(self.toasts.items[0].id, .expired);
+        // A notice that stays until it is dismissed (a critical one) outlives the ones that time out: the oldest of those goes.
+        if (self.toasts.items.len >= max_visible) {
+            var victim: usize = 0;
+            for (self.toasts.items, 0..) |t, i| if (t.timer != 0) {
+                victim = i;
+                break;
+            };
+            self.closeById(self.toasts.items[victim].id, .expired);
+        }
 
         const t = self.allocator.create(Toast) catch return null;
         const box = gtk.Box.new(.horizontal, 12);
@@ -317,6 +327,19 @@ pub const Notifications = struct {
         return t;
     }
 
+    /// A picture a program named by path: shown only if it is a plain file of a sane size. Any program on the
+    /// session bus can send a path, and a pipe, a device or a huge picture would stop the whole panel while
+    /// GTK opens or decodes it.
+    fn setFileIcon(image: *gtk.Image, path: []const u8) void {
+        const st = std.Io.Dir.cwd().statFile(common.fsio.io(), path, .{}) catch return image.setFromIconName("dialog-information");
+        if (st.kind != .file or st.size > 4 * 1024 * 1024) return image.setFromIconName("dialog-information");
+        var buf: [4096:0]u8 = undefined;
+        if (path.len >= buf.len) return image.setFromIconName("dialog-information");
+        @memcpy(buf[0..path.len], path);
+        buf[path.len] = 0;
+        image.setFromFile(&buf);
+    }
+
     fn setIcon(image: *gtk.Image, icon: []const u8) void {
         if (icon.len == 0) return image.setFromIconName("dialog-information");
         const z = std.heap.c_allocator.dupeSentinel(u8, icon, 0) catch return;
@@ -325,9 +348,9 @@ pub const Notifications = struct {
             // An address, with its escapes: "%20" is a space in the name.
             const path = glib.filenameFromUri(z, null, null) orelse return image.setFromIconName("dialog-information");
             defer glib.free(path);
-            return image.setFromFile(path);
+            return setFileIcon(image, std.mem.span(path));
         }
-        if (z.len > 0 and z[0] == '/') image.setFromFile(z) else image.setFromIconName(z);
+        if (z.len > 0 and z[0] == '/') setFileIcon(image, z) else image.setFromIconName(z);
     }
 
     fn onToastClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, t: *Toast) callconv(.c) void {

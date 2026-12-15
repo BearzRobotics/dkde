@@ -196,6 +196,13 @@ test "a lock is held until it is closed" {
     again.close(io());
 }
 
+/// Whether `path` is a plain file (not a pipe, a device or a folder; a link is followed) of at most `max`
+/// bytes. For a picture a program names: opening a pipe, or decoding a huge image, would stop the caller.
+pub fn isPlainFileUnder(path: []const u8, max: u64) bool {
+    const st = std.Io.Dir.cwd().statFile(io(), path, .{}) catch return false;
+    return st.kind == .file and st.size <= max;
+}
+
 /// What asking about a path answered, within the time given.
 pub const Probe = enum { exists, missing, unknown };
 
