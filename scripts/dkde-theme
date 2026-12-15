@@ -462,14 +462,38 @@ fn newTheme(name, parent) {
 		printErr("dkde-theme: ${dir} already exists; nothing was written\n")
 		return 1
 	}
-	mkdir -p ${path.join(dir, "wallpapers")} ${path.join(dir, "icons")} ${path.join(dir, "fonts")}
-	file.write(path.join(dir, "theme.toml"), fill(tomlTemplate, name))
-	file.write(path.join(dir, "style.css"), fill(cssTemplate, name))
-	file.write(path.join(dir, "Makefile"), fill(makeTemplate, name))
-	file.write(path.join(dir, "README.md"), fill(readmeTemplate, name))
-	file.write(path.join(dir, "wallpapers/README"), fill(wallpapersReadme, name))
-	file.write(path.join(dir, "icons/README"), fill(iconsReadme, name))
-	file.write(path.join(dir, "fonts/README"), fill(fontsReadme, name))
+	# Built beside the folder and renamed into place, so an interrupted run leaves
+	# no half-made theme behind that the next run would refuse.
+	if (status(mkdir -p $parent) != 0) {
+		printErr("dkde-theme: cannot make ${parent}\n")
+		return 1
+	}
+	const made = capture(mktemp -d ${path.join(parent, ".${name}.XXXXXX")})
+	if (made.status != 0) {
+		printErr("dkde-theme: cannot write in ${parent}\n")
+		return 1
+	}
+	const stage = made.out
+	try {
+		mkdir -p ${path.join(stage, "wallpapers")} ${path.join(stage, "icons")} ${path.join(stage, "fonts")}
+		file.write(path.join(stage, "theme.toml"), fill(tomlTemplate, name))
+		file.write(path.join(stage, "style.css"), fill(cssTemplate, name))
+		file.write(path.join(stage, "Makefile"), fill(makeTemplate, name))
+		file.write(path.join(stage, "README.md"), fill(readmeTemplate, name))
+		file.write(path.join(stage, "wallpapers/README"), fill(wallpapersReadme, name))
+		file.write(path.join(stage, "icons/README"), fill(iconsReadme, name))
+		file.write(path.join(stage, "fonts/README"), fill(fontsReadme, name))
+	} catch (e) {
+		rm -rf $stage
+		printErr("dkde-theme: could not write the theme: ${e}\n")
+		return 1
+	}
+	if (status(mv -T $stage $dir 2>/dev/null) != 0) {
+		rm -rf $stage
+		printErr("dkde-theme: ${dir} already exists; nothing was written\n")
+		return 1
+	}
+	chmod 755 $dir
 	print("Made ${dir}\n")
 	print("Edit ${path.join(dir, "theme.toml")}, then: dkde-theme check ${dir}  and  dkde-theme try ${dir}\n")
 	return 0
@@ -481,6 +505,10 @@ fn tryTheme(dir, command) {
 		return 1
 	}
 	var full = path.abs(dir)
+	if (!validId(path.base(full))) {
+		printErr("dkde-theme: ${path.base(full)} is not a theme name (letters, digits, dot, dash, underscore; not starting with a dot); rename the folder\n")
+		return 2
+	}
 	env.DKDE_THEME_PATH = path.dir(full)
 	env.DKDE_THEME = path.base(full)
 	if (len(command) == 0) { command = ["dkde-settings"] }

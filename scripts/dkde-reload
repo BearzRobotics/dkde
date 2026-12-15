@@ -91,11 +91,12 @@ for (name in wanted) {
 			print("${program}: would ask it to reload (dkde-panel msg reload)\n")
 			continue
 		}
-		const reply = capture(dkde-panel msg reload)
+		# A panel that does not answer must not hold this up for ever.
+		const reply = sys.which("timeout") != null ? capture(timeout 10 dkde-panel msg reload) : capture(dkde-panel msg reload)
 		if (reply.status == 0) {
 			print("${program}: reloaded\n")
 		} else {
-			const why = text.trim(reply.err) == "" ? "" : ": ${text.trim(reply.err)}"
+			const why = reply.status == 124 ? ": no answer within 10 seconds" : text.trim(reply.err) == "" ? "" : ": ${text.trim(reply.err)}"
 			printErr("${program}: could not ask it${why} (run it from the desktop session, where XDG_RUNTIME_DIR is the session's)\n")
 			failed = true
 		}

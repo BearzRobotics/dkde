@@ -74,9 +74,17 @@ fn rotateLog(current, previous) {
 	if (!logIsOurs(current)) { return false }
 	# Never moved onto a name somebody else made: a link to a folder would take the file into it.
 	if (status(test -s $current) == 0 && logIsOurs(previous)) {
-		mv -f $current $previous 2>/dev/null || true
+		mv -fT $current $previous 2>/dev/null || true
 	}
-	try { file.write(current, "") } catch (e) { return false }
+	# A new file under an unpredictable name, renamed over the log: a link planted
+	# in the gap is replaced, not followed (a write through the name would follow it).
+	const made = capture(mktemp ${current}.XXXXXX)
+	if (made.status != 0) { return false }
+	chmod 644 ${made.out}
+	if (status(mv -fT ${made.out} $current) != 0) {
+		rm -f ${made.out}
+		return false
+	}
 	return true
 }
 

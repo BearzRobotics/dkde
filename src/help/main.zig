@@ -85,6 +85,10 @@ const Help = struct {
         factory.as(gobject.Object).unref();
         self.list.as(gtk.Widget).addCssClass("navigation-sidebar");
         const list_scroller = gtk.ScrolledWindow.new();
+        // Never sideways: rows ellipsize, and a horizontal bar that comes and goes as
+        // rows are bound and recycled changes the height the list is laid out in,
+        // which made the scroll position keep moving.
+        list_scroller.setPolicy(.never, .automatic);
         list_scroller.setChild(self.list.as(gtk.Widget));
         list_scroller.as(gtk.Widget).setVexpand(1);
         const side = gtk.Box.new(.vertical, 0);
@@ -328,6 +332,7 @@ const Help = struct {
         const label = gtk.Label.new("");
         label.setXalign(0);
         label.setEllipsize(.end);
+        label.setSingleLineMode(1);
         expander.setChild(label.as(gtk.Widget));
         item.setChild(expander.as(gtk.Widget));
         // Right-click: open here or in a new tab.

@@ -332,6 +332,10 @@ if (profile != "") {
 }
 const program = rest[0]
 if (sys.which(program) == null) { fail(127, "${program}: not found") }
+# A program named by a relative path is found from where this was started, not from the profile's folder.
+if (profileCwd != "" && !text.startsWith(program, "/") && text.replace(program, "/", "") != program) {
+	rest[0] = path.abs(program)
+}
 
 var compositor = sys.which("dkde-compositor")
 if (compositor == null) { compositor = "${path.abs(sys.scriptDir())}/dkde-compositor" }
