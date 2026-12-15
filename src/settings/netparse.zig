@@ -105,8 +105,49 @@ pub fn parseConnections(a: std.mem.Allocator, text: []const u8) ![]Connection {
 pub fn kindName(kind: []const u8) []const u8 {
     if (std.mem.eql(u8, kind, "802-11-wireless")) return "Wi-Fi";
     if (std.mem.eql(u8, kind, "802-3-ethernet")) return "Wired";
-    if (std.mem.eql(u8, kind, "vpn") or std.mem.eql(u8, kind, "wireguard")) return "VPN";
+    if (std.mem.eql(u8, kind, "wireguard")) return "WireGuard";
+    if (std.mem.eql(u8, kind, "vpn")) return "VPN";
     return kind;
+}
+
+/// A VPN profile: a WireGuard one, or one a NetworkManager VPN plug-in (OpenVPN and the like) runs.
+pub fn isVpn(kind: []const u8) bool {
+    return std.mem.eql(u8, kind, "vpn") or std.mem.eql(u8, kind, "wireguard");
+}
+
+/// The `type` for `nmcli connection import` of a file, judged by its name and its first bytes, or null
+/// for a file that is neither: ".conf" with an [Interface] section is WireGuard, ".ovpn" (or a ".conf"
+/// with "remote" and "client"/"dev" lines) is OpenVPN.
+pub fn importType(path: []const u8, head: []const u8) ?[]const u8 {
+    if (std.ascii.endsWithIgnoreCase(path, ".ovpn")) return "openvpn";
+    if (!std.ascii.endsWithIgnoreCase(path, ".conf")) return null;
+    if (std.ascii.findIgnoreCase(head, "[Interface]") != null) return "wireguard";
+    var lines = std.mem.splitScalar(u8, head, '\n');
+    var remote = false;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (std.mem.startsWith(u8, line, "remote ") or std.mem.startsWith(u8, line, "client") or std.mem.startsWith(u8, line, "dev ")) remote = true;
+    }
+    return if (remote) "openvpn" else null;
+}
+
+/// Whether what `nmcli connection up` said means a secret (a password) is missing, so asking for it can help.
+pub fn needsSecrets(why: []const u8) bool {
+    for ([_][]const u8{ "secrets were required", "no secrets", "password", "authentication" }) |needle| {
+        if (std.ascii.findIgnoreCase(why, needle) != null) return true;
+    }
+    return false;
+}
+
+test "VPN files are told apart" {
+    try std.testing.expectEqualStrings("wireguard", importType("/x/wg0.conf", "[Interface]\nPrivateKey = a\n").?);
+    try std.testing.expectEqualStrings("openvpn", importType("/x/work.ovpn", "client\n").?);
+    try std.testing.expectEqualStrings("openvpn", importType("/x/work.conf", "client\ndev tun\nremote a.example 1194\n").?);
+    try std.testing.expect(importType("/x/notes.txt", "[Interface]") == null);
+    try std.testing.expect(importType("/x/a.conf", "hello\n") == null);
+    try std.testing.expect(isVpn("wireguard") and isVpn("vpn") and !isVpn("802-3-ethernet"));
+    try std.testing.expect(needsSecrets("Error: Connection activation failed: Secrets were required, but not provided"));
+    try std.testing.expect(!needsSecrets("Error: unknown connection"));
 }
 
 /// The IP settings of one profile, as the form shows them.

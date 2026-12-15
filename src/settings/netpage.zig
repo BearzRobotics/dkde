@@ -48,12 +48,16 @@ pub const NmPage = struct {
     syncing: bool = false,
     wifi_box: *gtk.Box,
     saved_box: *gtk.Box,
+    /// The VPN profiles (WireGuard, OpenVPN and the like), apart from the other saved connections.
+    vpn_box: *gtk.Box,
     wifi_arena: std.heap.ArenaAllocator,
     saved_arena: std.heap.ArenaAllocator,
     dev_arena: std.heap.ArenaAllocator,
     /// The Wi-Fi interface (for Disconnect), from the device list.
     wifi_device: ?[]const u8 = null,
     pending_ssid: ?[]u8 = null,
+    /// The VPN being connected, for the password it may ask for.
+    pending_vpn: ?[]u8 = null,
     /// The connection whose details are being fetched or saved.
     edit_uuid: ?[]u8 = null,
     /// Settings are being read or written for `edit_uuid`.
@@ -70,6 +74,7 @@ pub const NmPage = struct {
             .wifi_switch = gtk.Switch.new(),
             .wifi_box = gtk.Box.new(.vertical, 8),
             .saved_box = gtk.Box.new(.vertical, 8),
+            .vpn_box = gtk.Box.new(.vertical, 8),
             .wifi_arena = std.heap.ArenaAllocator.init(gpa),
             .saved_arena = std.heap.ArenaAllocator.init(gpa),
             .dev_arena = std.heap.ArenaAllocator.init(gpa),
@@ -99,6 +104,16 @@ pub const NmPage = struct {
         hint.as(gtk.Widget).addCssClass("dim-label");
         page.append(hint.as(gtk.Widget));
         page.append(self.saved_box.as(gtk.Widget));
+        page.append(heading(common.tr("VPN")).as(gtk.Widget));
+        const vpn_hint = gtk.Label.new(common.tr("Import a WireGuard (.conf) or OpenVPN (.ovpn) file; NetworkManager keeps the profile and its password. OpenVPN needs the NetworkManager OpenVPN plug-in installed."));
+        vpn_hint.setXalign(0);
+        vpn_hint.setWrap(1);
+        vpn_hint.as(gtk.Widget).addCssClass("dim-label");
+        page.append(vpn_hint.as(gtk.Widget));
+        const import_button = hp.button(NmPage, self, common.tr("Import from file\u{2026}"), onImportVpn, "", "");
+        import_button.as(gtk.Widget).setHalign(.start);
+        page.append(import_button.as(gtk.Widget));
+        page.append(self.vpn_box.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *NmPage, &onDestroy, self, .{});
         _ = gtk.Widget.signals.map.connect(page, *NmPage, &onMap, self, .{});
         return page;
@@ -118,6 +133,7 @@ pub const NmPage = struct {
         self.saved_arena.deinit();
         self.dev_arena.deinit();
         if (self.pending_ssid) |s| gpa.free(s);
+        if (self.pending_vpn) |s| gpa.free(s);
         if (self.edit_uuid) |s| gpa.free(s);
         gpa.destroy(self);
     }
@@ -292,11 +308,34 @@ pub const NmPage = struct {
 
     fn onSaved(self: *NmPage, ok: bool, out: []const u8) void {
         hp.clear(self.saved_box);
+        hp.clear(self.vpn_box);
         _ = self.saved_arena.reset(.retain_capacity);
         if (!ok) return;
         const conns = np.parseConnections(self.saved_arena.allocator(), out) catch return;
-        if (conns.len == 0) _ = hp.note(self.saved_box, common.tr("No saved connections."));
+        var others: usize = 0;
+        var vpns: usize = 0;
+        for (conns) |c| if (np.isVpn(c.kind)) {
+            vpns += 1;
+        } else {
+            others += 1;
+        };
+        if (others == 0) _ = hp.note(self.saved_box, common.tr("No saved connections."));
+        if (vpns == 0) _ = hp.note(self.vpn_box, common.tr("No VPN profiles."));
         for (conns) |c| {
+            if (np.isVpn(c.kind)) {
+                var vtitle_buf: [200]u8 = undefined;
+                const vtitle = std.fmt.bufPrintSentinel(&vtitle_buf, "{s}", .{c.name}, 0) catch continue;
+                var vdesc_buf: [96]u8 = undefined;
+                const vdesc = std.fmt.bufPrintSentinel(&vdesc_buf, "{s}{s}", .{ np.kindName(c.kind), if (c.device.len > 0) " \u{00b7} connected" else " \u{00b7} not connected" }, 0) catch continue;
+                const vtoggle = if (c.device.len > 0)
+                    hp.button(NmPage, self, common.tr("Disconnect"), onDown, c.uuid, "")
+                else
+                    hp.button(NmPage, self, common.tr("Connect"), onUpVpn, c.uuid, "");
+                const vforget = hp.button(NmPage, self, common.tr("Forget"), onForget, c.uuid, c.name);
+                vforget.as(gtk.Widget).addCssClass("destructive-action");
+                win.SettingsWindow.addRowDesc(self.vpn_box, vtitle, vdesc, hp.buttonRow(&.{ vtoggle, vforget }).as(gtk.Widget));
+                continue;
+            }
             var title_buf: [200]u8 = undefined;
             const title = std.fmt.bufPrintSentinel(&title_buf, "{s}", .{c.name}, 0) catch continue;
             var desc_buf: [96]u8 = undefined;
@@ -315,6 +354,83 @@ pub const NmPage = struct {
     fn onUp(self: *NmPage, uuid: []const u8, _: []const u8) void {
         self.tell(common.tr("Connecting\u{2026}"));
         hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", uuid }, onChanged);
+    }
+
+    // ---- VPN -------------------------------------------------------------------------------
+
+    /// Connecting a VPN: tried without a password first (NetworkManager may have it saved); when it says a
+    /// secret is missing, the password is asked for once and sent to nmcli on its standard input.
+    fn onUpVpn(self: *NmPage, uuid: []const u8, _: []const u8) void {
+        if (self.pending_vpn) |s| gpa.free(s);
+        self.pending_vpn = gpa.dupe(u8, uuid) catch null;
+        self.tell(common.tr("Connecting\u{2026}"));
+        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", uuid }, onVpnTried);
+    }
+
+    fn onVpnTried(self: *NmPage, ok: bool, _: []const u8) void {
+        if (ok) {
+            self.tell("");
+            return self.refresh();
+        }
+        const why = common.proc.lastError();
+        if (!isPermission(why) and np.needsSecrets(why) and self.pending_vpn != null) {
+            self.tell("");
+            return hp.openForm(NmPage, self.window.window.as(gtk.Window), self, common.tr("VPN password"), common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onVpnPassword);
+        }
+        self.failure(common.tr("Could not connect the VPN"));
+        self.refresh();
+    }
+
+    fn onVpnPassword(self: *NmPage, values: []const []const u8) void {
+        const uuid = self.pending_vpn orelse return;
+        self.tell(common.tr("Connecting\u{2026}"));
+        const line = gpa.alloc(u8, values[0].len + 1) catch return;
+        defer {
+            std.crypto.secureZero(u8, line);
+            gpa.free(line);
+        }
+        @memcpy(line[0..values[0].len], values[0]);
+        line[values[0].len] = '\n';
+        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "connection", "up", uuid }, line, onPasswordTried);
+    }
+
+    fn onImportVpn(self: *NmPage, _: []const u8, _: []const u8) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose a VPN file (.conf or .ovpn)"));
+        self.guard.hold();
+        dialog.open(self.window.window.as(gtk.Window), null, onVpnFileChosen, self);
+    }
+
+    fn onVpnFileChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const self: *NmPage = @ptrCast(@alignCast(data.?));
+        defer self.guard.release();
+        if (self.guard.dead) return;
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.openFinish(result, &err) orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        defer file.as(gobject.Object).unref();
+        const path_c = file.getPath() orelse return;
+        defer glib.free(path_c);
+        const path = std.mem.span(path_c);
+        // A configuration is a few kilobytes (with its certificates inside, a few tens): a big file is not one.
+        if (!common.fsio.isPlainFileUnder(path, 1 << 20)) return self.tell(common.tr("That is not a VPN configuration file."));
+        var contents: [*]u8 = undefined;
+        var len: usize = 0;
+        if (glib.fileGetContents(path_c, &contents, &len, null) == 0) return self.tell(common.tr("Cannot read that file."));
+        defer glib.free(contents);
+        const kind = np.importType(path, contents[0..@min(len, 8192)]) orelse
+            return self.tell(common.tr("That is neither a WireGuard (.conf with an [Interface] section) nor an OpenVPN (.ovpn) file."));
+        self.tell(common.tr("Importing\u{2026}"));
+        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "import", "type", kind, "file", path }, onImported);
+    }
+
+    fn onImported(self: *NmPage, ok: bool, _: []const u8) void {
+        if (ok) self.tell("") else self.failure(common.tr("Could not import that VPN file"));
+        self.refresh();
     }
 
     fn onDown(self: *NmPage, uuid: []const u8, _: []const u8) void {

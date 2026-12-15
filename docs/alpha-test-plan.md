@@ -107,7 +107,7 @@ Still to try (use copies or throwaway files):
 
 ## Known gaps (not bugs)
 
-- Network: no VPN profiles, hidden Wi-Fi networks, IPv6 on the dhcpcd path.
+- Network: VPN profiles are imported and connected (a VPN needing a user name or one-time code is not), no hidden Wi-Fi networks, IPv6 on the dhcpcd path.
 - Online accounts: Google calendars only; contacts, mail, files from GOA and
   other providers are not read. GOA is optional and absent from a minimal image.
 - Unverified on dkrescue: musl, dinit services, GTK 4 and gtk4-layer-shell
