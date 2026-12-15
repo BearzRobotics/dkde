@@ -87,10 +87,21 @@ fn onNetwork(file: *gio.File) bool {
 const Identity = struct { device: u32, inode: u64 };
 
 fn identity(file: *gio.File) ?Identity {
-    const info = file.queryInfo("unix::device,unix::inode", .{ .nofollow_symlinks = true }, null, null) orelse return null;
+    return identityOf(file, true);
+}
+
+/// The folder itself even where its name is a link to it.
+fn identityOf(file: *gio.File, nofollow: bool) ?Identity {
+    const info = file.queryInfo("unix::device,unix::inode", .{ .nofollow_symlinks = nofollow }, null, null) orelse return null;
     defer info.as(gobject.Object).unref();
     if (info.hasAttribute("unix::inode") == 0) return null;
     return .{ .device = info.getAttributeUint32("unix::device"), .inode = info.getAttributeUint64("unix::inode") };
+}
+
+/// Whether anything is at `f`, a link that points nowhere included (`queryExists` follows links, so a broken one
+/// would count as free and be replaced without a question).
+fn present(f: *gio.File) bool {
+    return f.queryFileType(.{ .nofollow_symlinks = true }, null) != .unknown;
 }
 
 /// Whether two paths are one file: the same text, or the same entry reached
@@ -99,7 +110,21 @@ fn sameFile(a: *gio.File, b: *gio.File) bool {
     if (a.equal(b) != 0) return true;
     const x = identity(a) orelse return false;
     const y = identity(b) orelse return false;
-    return x.device == y.device and x.inode == y.inode;
+    if (x.device != y.device or x.inode != y.inode) return false;
+    // Two names of one file (hard links) in different folders are two files to the user: the same
+    // entry is reached by the same name in a folder that is the same folder.
+    const name_a = a.getBasename() orelse return false;
+    defer glib.free(name_a);
+    const name_b = b.getBasename() orelse return false;
+    defer glib.free(name_b);
+    if (!std.mem.eql(u8, std.mem.span(name_a), std.mem.span(name_b))) return false;
+    const parent_a = a.getParent() orelse return false;
+    defer parent_a.as(gobject.Object).unref();
+    const parent_b = b.getParent() orelse return false;
+    defer parent_b.as(gobject.Object).unref();
+    const pa = identityOf(parent_a, false) orelse return false;
+    const pb = identityOf(parent_b, false) orelse return false;
+    return pa.device == pb.device and pa.inode == pb.inode;
 }
 
 extern fn realpath(path: [*:0]const u8, resolved: ?[*]u8) ?[*:0]u8;
@@ -258,6 +283,8 @@ pub const Job = struct {
     ended: ?bool = null,
 
     phase: Phase = .working,
+    /// The files were counted before the work began, so what a rename moves is counted as done.
+    counted: bool = false,
     /// Sources still to count (local jobs count files and bytes first, so
     /// progress can say how much is left).
     count_stack: std.ArrayList(*gio.File) = .empty,
@@ -312,7 +339,7 @@ pub const Job = struct {
             // A move within one disk is a rename: do it now, it is instant
             // and leaves nothing to count or copy.
             if (mode == .move and local and src.isNative() != 0 and src.equal(dst) == 0 and
-                dst.queryExists(null) == 0 and src.move(dst, .{ .no_fallback_for_move = true, .nofollow_symlinks = true }, null, null, null, null) != 0)
+                !present(dst) and src.move(dst, .{ .no_fallback_for_move = true, .nofollow_symlinks = true }, null, null, null, null) != 0)
             {
                 dst.as(gobject.Object).unref();
                 job.files_done += 1;
@@ -326,6 +353,7 @@ pub const Job = struct {
         // count as slow as the copy.
         if (all_local and job.stack.items.len > 0) {
             job.phase = .counting;
+            job.counted = true;
             for (job.stack.items) |item| try job.count_stack.append(allocator, @ptrCast(item.src.as(gobject.Object).ref()));
         } else job.started_us = glib.getMonotonicTime();
         job.schedule();
@@ -499,7 +527,11 @@ pub const Job = struct {
         self.current_is_file = info.getFileType() != .directory;
         self.current_size = @intCast(@max(info.getSize(), 0));
 
-        if (self.mode == .move and self.tryRename(item)) return self.advance();
+        if (self.mode == .move and self.tryRename(item)) {
+            // A folder moved whole: its files were counted at the start and now count as done.
+            if (!self.current_is_file and self.counted) self.countMoved(item.dst);
+            return self.advance();
+        }
 
         if (info.getFileType() == .directory) {
             // Copying a folder into itself would never end.
@@ -535,6 +567,30 @@ pub const Job = struct {
     fn tryRename(self: *Job, item: Item) bool {
         _ = self;
         return item.src.move(item.dst, .{ .no_fallback_for_move = true, .nofollow_symlinks = true }, null, null, null, null) != 0;
+    }
+
+    /// Adds the files below the folder `root` (moved in one rename) to what is done.
+    fn countMoved(self: *Job, root: *gio.File) void {
+        var pending: std.ArrayList(*gio.File) = .empty;
+        defer {
+            for (pending.items) |f| f.as(gobject.Object).unref();
+            pending.deinit(self.allocator);
+        }
+        pending.append(self.allocator, @ptrCast(root.as(gobject.Object).ref())) catch return;
+        while (pending.pop()) |dir| {
+            defer dir.as(gobject.Object).unref();
+            const children = dir.enumerateChildren("standard::name,standard::type,standard::size", .{ .nofollow_symlinks = true }, null, null) orelse continue;
+            defer children.as(gobject.Object).unref();
+            while (children.nextFile(null, null)) |child| {
+                defer child.as(gobject.Object).unref();
+                if (child.getFileType() == .directory) {
+                    pending.append(self.allocator, dir.getChild(child.getName())) catch {};
+                } else {
+                    self.files_done += 1;
+                    self.bytes_done += @intCast(@max(child.getSize(), 0));
+                }
+            }
+        }
     }
 
     fn expandDirectory(self: *Job, item: Item) !void {
@@ -578,7 +634,7 @@ pub const Job = struct {
     }
 
     fn copyFile(self: *Job, item: Item, overwrite: bool) void {
-        if (!overwrite and item.dst.queryExists(null) != 0) {
+        if (!overwrite and present(item.dst)) {
             switch (self.policy) {
                 .replace_all => return self.copyFile(item, true),
                 .skip_all => return self.skip(),
@@ -765,7 +821,7 @@ pub const Job = struct {
             const candidatez = self.allocator.dupeSentinel(u8, candidate, 0) catch return self.fail(item, "out of memory");
             defer self.allocator.free(candidatez);
             const dst = parent.getChild(candidatez);
-            if (dst.queryExists(null) == 0) {
+            if (!present(dst)) {
                 item.dst.as(gobject.Object).unref();
                 self.current = .{ .src = item.src, .dst = dst };
                 // Through process, so a folder is copied as a folder.
@@ -970,6 +1026,64 @@ test "an existing file is changed only as the answer says, copying or moving" {
             try expectContent(base, "from/b", "new b");
         }
     };
+}
+
+test "a broken link in the way is a name taken: it is asked about, not replaced" {
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try makeFolder(base, "from");
+        try makeFolder(base, "to");
+        try writeFile(base, "from/dang", "new");
+        try makeLink(base, "nowhere", "to/dang");
+        const r = try Answered.go(mode, base, &.{"from/dang"}, "to", .skip);
+        try std.testing.expectEqual(@as(u32, 1), r.asked);
+        const link = try fileAt(base, "to/dang");
+        defer link.as(gobject.Object).unref();
+        try std.testing.expectEqual(gio.FileType.symbolic_link, link.queryFileType(.{ .nofollow_symlinks = true }, null));
+        try expectContent(base, "from/dang", "new");
+    }
+}
+
+test "two names of one file in different folders are two files" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "a");
+    try makeFolder(base, "b");
+    try writeFile(base, "a/f", "shared");
+    const from = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/a/f", .{base}, 0);
+    defer std.testing.allocator.free(from);
+    const to = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/b/f", .{base}, 0);
+    defer std.testing.allocator.free(to);
+    if (hard(from, to) != 0) return error.LinkFailed;
+    const x = try fileAt(base, "a/f");
+    defer x.as(gobject.Object).unref();
+    const y = try fileAt(base, "b/f");
+    defer y.as(gobject.Object).unref();
+    try std.testing.expect(!sameFile(x, y));
+    try std.testing.expect(sameFile(x, x));
+}
+
+test "merging a move that renames whole subfolders ends with every file done" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "from/A/sub");
+    try makeFolder(base, "to/A");
+    try writeFile(base, "from/A/top.txt", "12");
+    try writeFile(base, "from/A/sub/one.txt", "123");
+    try writeFile(base, "from/A/sub/two.txt", "1234");
+    const src = try fileAt(base, "from/A");
+    defer src.as(gobject.Object).unref();
+    const dest = try fileAt(base, "to");
+    defer dest.as(gobject.Object).unref();
+    const done = try runJobStatus(.move, &.{src}, dest);
+    try std.testing.expectEqual(@as(u64, 3), done.files_total);
+    try std.testing.expectEqual(@as(u64, 3), done.files_done);
+    try std.testing.expectEqual(@as(u64, 9), done.bytes_done);
+    try expectContent(base, "to/A/sub/two.txt", "1234");
 }
 
 test "a move that skips a file keeps it, and the folder that holds it" {
@@ -1221,6 +1335,7 @@ test "a move within one disk renames at once" {
 }
 
 extern fn symlink(target: [*:0]const u8, path: [*:0]const u8) c_int;
+const hard = @extern(*const fn ([*:0]const u8, [*:0]const u8) callconv(.c) c_int, .{ .name = "link" });
 
 fn fileAt(base: []const u8, name: []const u8) !*gio.File {
     const path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/{s}", .{ base, name }, 0);
