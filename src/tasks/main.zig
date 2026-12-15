@@ -72,6 +72,8 @@ const base_rail = [_]PageId{ .processes, .performance, .startup, .users, .detail
 /// The pages in the rail: Security only where AppArmor or SELinux runs, Firewall where a firewall tool is installed.
 var rail_buf: [8]PageId = undefined;
 var rail_pages: []const PageId = &base_rail;
+/// Details is the Processes list as one flat list with the other columns; it can be left out of the rail.
+var show_details: bool = true;
 
 /// Update speed: how often everything is read again.
 pub const Speed = enum {
@@ -214,6 +216,7 @@ pub const TaskManager = struct {
 
     /// What the settings say about the backends, instead of what is detected.
     fn readOverrides(self: *TaskManager) void {
+        show_details = self.config.getBool("tasks", "details-page", true);
         firewall_mod.forced = std.meta.stringToEnum(firewall_mod.firewall.Backend, self.configString("firewall-backend", "auto"));
         security_mod.forced = std.meta.stringToEnum(security_mod.security.Kind, self.configString("security-module", "auto"));
     }
@@ -222,6 +225,7 @@ pub const TaskManager = struct {
     fn computeRail() void {
         var n: usize = 0;
         for (base_rail) |p| {
+            if (p == .details and !show_details) continue;
             rail_buf[n] = p;
             n += 1;
         }
@@ -519,7 +523,7 @@ pub const TaskManager = struct {
         shortcut.setXalign(0);
         shortcut.setWrap(1);
         shortcut.as(gtk.Widget).addCssClass("dim-label");
-        grid.attach(shortcut.as(gtk.Widget), 0, 4, 2, 1);
+        grid.attach(shortcut.as(gtk.Widget), 0, 5, 2, 1);
 
         const fw_names = [_:null]?[*:0]const u8{ t("Automatic"), t("firewalld"), t("ufw"), t("nftables"), t("iptables"), t("None (hide the page)") };
         const fw = gtk.DropDown.newFromStrings(@ptrCast(&fw_names));
@@ -532,8 +536,18 @@ pub const TaskManager = struct {
         sec.setSelected(optionIndex(&sec_values, self.configString("security-module", "auto")));
         _ = gobject.Object.signals.notify.connect(sec, *TaskManager, &onSecurityChosen, self, .{ .detail = "selected" });
         settingRow(grid, 3, t("Security module"), t("Which mandatory access control the Security page manages. Applies at once."), sec.as(gtk.Widget));
+        const details = gtk.Switch.new();
+        details.setActive(@intFromBool(show_details));
+        _ = gtk.Switch.signals.state_set.connect(details, *TaskManager, &onDetailsToggled, self, .{});
+        settingRow(grid, 4, t("Details page"), t("Details is the process list as one flat list. The Processes page can show the same: View, One flat list, and View, Columns for the extra columns. Turn this off to hide the Details page."), details.as(gtk.Widget));
         root.append(grid.as(gtk.Widget));
         return root.as(gtk.Widget);
+    }
+
+    fn onDetailsToggled(_: *gtk.Switch, state: c_int, self: *TaskManager) callconv(.c) c_int {
+        self.config.setBool("tasks", "details-page", state != 0) catch {};
+        self.applyBackends();
+        return 0;
     }
 
     fn settingRow(grid: *gtk.Grid, row: c_int, title: [:0]const u8, detail: [:0]const u8, control: *gtk.Widget) void {
