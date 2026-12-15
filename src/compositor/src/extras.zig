@@ -40,29 +40,57 @@ fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_fu
     c.wl_signal_add(signal, listener);
 }
 
+/// An idle inhibitor counts only while the window it belongs to is mapped: a window that was hidden or closed
+/// to the tray with a video paused must not keep the screen from locking.
 const Inhibitor = struct {
+    inhibitor: *c.wlr_idle_inhibitor_v1,
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    map: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    unmap: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    next: ?*Inhibitor = null,
 };
+
+var all_inhibitors: ?*Inhibitor = null;
 
 fn onNewInhibitor(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const inhibitor: *c.wlr_idle_inhibitor_v1 = @ptrCast(@alignCast(data));
     const item = gpa.create(Inhibitor) catch return;
-    item.* = .{};
+    item.* = .{ .inhibitor = inhibitor, .next = all_inhibitors };
+    all_inhibitors = item;
     listen(&inhibitor.events.destroy, &item.destroy, onInhibitorDestroy);
-    inhibitors += 1;
+    listen(&inhibitor.surface.*.events.map, &item.map, onInhibitorSurfaceChanged);
+    listen(&inhibitor.surface.*.events.unmap, &item.unmap, onInhibitorSurfaceChanged);
+    apply();
+}
+
+fn onInhibitorSurfaceChanged(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     apply();
 }
 
 fn onInhibitorDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const item: *Inhibitor = @fieldParentPtr("destroy", listener.?);
     c.wl_list_remove(&item.destroy.link);
+    c.wl_list_remove(&item.map.link);
+    c.wl_list_remove(&item.unmap.link);
+    var at = &all_inhibitors;
+    while (at.*) |it| : (at = &it.next) {
+        if (it == item) {
+            at.* = it.next;
+            break;
+        }
+    }
     gpa.destroy(item);
-    if (inhibitors > 0) inhibitors -= 1;
     apply();
 }
 
 fn apply() void {
-    if (idle_notifier) |n| c.wlr_idle_notifier_v1_set_inhibited(n, inhibitors > 0);
+    var count: u32 = 0;
+    var it = all_inhibitors;
+    while (it) |item| : (it = item.next) {
+        if (item.inhibitor.surface.*.mapped) count += 1;
+    }
+    inhibitors = count;
+    if (idle_notifier) |n| c.wlr_idle_notifier_v1_set_inhibited(n, count > 0);
 }
 
 // ---- touchpad gestures -------------------------------------------------------------------------
