@@ -20,7 +20,7 @@ const Editor = @import("editor.zig").Editor;
 /// What the file on disk looked like when it was last read or written.
 pub const DiskState = struct { mtime: i96, size: u64 };
 
-pub const Banner = enum { none, changed, deleted };
+pub const Banner = enum { none, changed, deleted, readonly };
 
 pub const Doc = struct {
     editor: *Editor,
@@ -35,6 +35,7 @@ pub const Doc = struct {
     banner: *gtk.Box,
     banner_label: *gtk.Label,
     banner_reload: *gtk.Button,
+    banner_keep: *gtk.Button,
     banner_kind: Banner = .none,
     /// The person picked the language from the status bar: reloading or saving under another name keeps it.
     language_chosen: bool = false,
@@ -90,6 +91,7 @@ pub const Doc = struct {
             .banner = gtk.Box.new(.horizontal, 8),
             .banner_label = gtk.Label.new(""),
             .banner_reload = gtk.Button.newWithLabel(common.tr("Reload")),
+            .banner_keep = gtk.Button.newWithLabel(common.tr("Keep Mine")),
             .views_box = gtk.Box.new(.horizontal, 0),
             .overlay = gtk.Overlay.new(),
             .scroller = gtk.ScrolledWindow.new(),
@@ -105,7 +107,7 @@ pub const Doc = struct {
         doc.banner_label.setWrap(1);
         doc.banner_label.setXalign(0);
         doc.banner_label.as(gtk.Widget).setHexpand(1);
-        const keep = gtk.Button.newWithLabel(common.tr("Keep Mine"));
+        const keep = doc.banner_keep;
         keep.as(gtk.Widget).setTooltipText(common.tr("Keep the text as it is here; saving will overwrite the file"));
         doc.banner.append(doc.banner_label.as(gtk.Widget));
         doc.banner.append(doc.banner_reload.as(gtk.Widget));
@@ -205,7 +207,7 @@ pub const Doc = struct {
         const owned: ?[:0]u8 = if (path) |p| gpa.dupeSentinel(u8, p, 0) catch null else null;
         if (doc.path) |old| gpa.free(old);
         doc.path = owned;
-        doc.readonly = if (owned) |p| !writable(p) else false;
+        doc.refreshWritable();
     }
 
     /// Replaces the text with `text_utf8` as one step that cannot be undone,
@@ -289,6 +291,7 @@ pub const Doc = struct {
 
     pub fn refreshWritable(doc: *Doc) void {
         doc.readonly = if (doc.path) |p| !writable(p) else false;
+        if (doc.banner_kind == .none or doc.banner_kind == .readonly) doc.showBanner(.none);
     }
 
     /// Watches the file for changes made by other programs.
@@ -344,10 +347,19 @@ pub const Doc = struct {
     }
 
     pub fn showBanner(doc: *Doc, kind: Banner) void {
-        doc.banner_kind = kind;
-        switch (kind) {
+        // With nothing else to say, a file that cannot be written says so: the title alone is easy to miss.
+        const shown: Banner = if (kind == .none and doc.readonly) .readonly else kind;
+        doc.banner_kind = shown;
+        switch (shown) {
             .none => doc.banner.as(gtk.Widget).setVisible(0),
+            .readonly => {
+                doc.banner_label.setText(common.tr("This file is read-only. Use Save As to keep changes, or Save as Administrator to write it."));
+                doc.banner_reload.as(gtk.Widget).setVisible(0);
+                doc.banner_keep.as(gtk.Widget).setVisible(0);
+                doc.banner.as(gtk.Widget).setVisible(1);
+            },
             .changed => {
+                doc.banner_keep.as(gtk.Widget).setVisible(1);
                 doc.banner_label.setText(if (doc.modified())
                     common.tr("The file was changed by another program. Reloading it loses your changes here.")
                 else
@@ -356,6 +368,7 @@ pub const Doc = struct {
                 doc.banner.as(gtk.Widget).setVisible(1);
             },
             .deleted => {
+                doc.banner_keep.as(gtk.Widget).setVisible(1);
                 doc.banner_label.setText(common.tr("The file was deleted or moved. Save to keep this text."));
                 doc.banner_reload.as(gtk.Widget).setVisible(0);
                 doc.banner.as(gtk.Widget).setVisible(1);

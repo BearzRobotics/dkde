@@ -165,6 +165,9 @@ if (command == "session") {
 	const home = a[2]
 	const type = blank("PAM_TYPE") ? "" : env.PAM_TYPE
 	if (type == "open_session") {
+		# Whatever the last guest left running goes first: a process that outlives its login could read the
+		# next guest's files, or follow a link it planted into the folder that is about to be filled.
+		pkill -KILL -U ${a[0]} 2>/dev/null || true
 		# A home left over from a login that ended badly goes first.
 		if (isMount(home)) { umount -l $home }
 		mkdir -p $home
@@ -174,11 +177,13 @@ if (command == "session") {
 		}
 		# What a new account gets, and nothing else.
 		if (isDir("/etc/skel")) {
-			cp -a /etc/skel/. $home/ 2>/dev/null || true
-			chown -R ${a[0]}:${a[1]} $home
+			cp -a --remove-destination /etc/skel/. $home/ 2>/dev/null || true
+			chown -R -h ${a[0]}:${a[1]} $home
 		}
 	} else if (type == "close_session") {
-		# Lazily: a process of the guest may still hold the folder; it ends with the folder's last user.
+		# The guest's processes end with the guest, so none is left to see the next one. The folder is let go
+		# lazily in case one is slow to die.
+		pkill -KILL -U ${a[0]} 2>/dev/null || true
 		if (isMount(home)) { umount -l $home }
 	}
 	exit(0)

@@ -165,6 +165,37 @@ fn rewrite(path: []const u8, data: []const u8) !void {
     if (kept) std.Io.Dir.cwd().deleteFile(i, spare) catch {};
 }
 
+/// Takes an exclusive lock on the file `path` (made if need be) and returns it; closing it lets go. Waits up
+/// to `timeout_ms` for another program to finish, then gives up with null: a read-modify-write of a shared
+/// file does not stop for ever behind a program that is stuck.
+pub fn lockFile(path: []const u8, timeout_ms: u32) ?std.Io.File {
+    const i = io();
+    var waited: u32 = 0;
+    while (true) {
+        if (std.Io.Dir.cwd().createFile(i, path, .{ .truncate = false, .lock = .exclusive, .lock_nonblocking = true })) |f| return f else |e| {
+            if (e != error.WouldBlock or waited >= timeout_ms) return null;
+        }
+        const ts: std.c.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        _ = std.c.nanosleep(&ts, null);
+        waited += 10;
+    }
+}
+
+test "a lock is held until it is closed" {
+    if (!is_linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io(), &dir_buf)];
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, "{s}/lock", .{dir});
+    const first = lockFile(path, 100) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(lockFile(path, 50) == null);
+    first.close(io());
+    const again = lockFile(path, 100) orelse return error.TestUnexpectedResult;
+    again.close(io());
+}
+
 /// What asking about a path answered, within the time given.
 pub const Probe = enum { exists, missing, unknown };
 

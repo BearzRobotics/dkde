@@ -184,6 +184,13 @@ test "the password answers only the first hidden prompt" {
     try std.testing.expect(!other.next(locked.value).refused.bad_password);
 }
 
+extern fn __errno_location() *c_int;
+
+/// The last call was cut short by a signal and should simply be repeated.
+fn interrupted() bool {
+    return __errno_location().* == 4; // EINTR
+}
+
 const SockaddrUn = extern struct { family: u16 = 1, path: [108]u8 = @splat(0) };
 
 pub const Connection = struct {
@@ -191,7 +198,7 @@ pub const Connection = struct {
 
     pub fn open(path: []const u8) !Connection {
         if (path.len >= 108) return error.PathTooLong;
-        const fd = socket(1, 1, 0); // AF_UNIX, SOCK_STREAM
+        const fd = socket(1, 1 | 0o2000000, 0); // AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC: programs the greeter starts must not inherit the connection
         if (fd < 0) return error.Socket;
         var addr: SockaddrUn = .{};
         @memcpy(addr.path[0..path.len], path);
@@ -210,6 +217,7 @@ pub const Connection = struct {
         var done: usize = 0;
         while (done < bytes.len) {
             const n = write(self.fd, bytes.ptr + done, bytes.len - done);
+            if (n < 0 and interrupted()) continue;
             if (n <= 0) return error.WriteFailed;
             done += @intCast(n);
         }
@@ -219,6 +227,7 @@ pub const Connection = struct {
         var done: usize = 0;
         while (done < buf.len) {
             const n = read(self.fd, buf.ptr + done, buf.len - done);
+            if (n < 0 and interrupted()) continue;
             if (n <= 0) return error.ReadFailed;
             done += @intCast(n);
         }

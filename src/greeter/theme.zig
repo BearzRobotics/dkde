@@ -156,9 +156,18 @@ pub const Theme = struct {
     fn cached(self: *const Theme, buf: []u8, user: []const u8, suffix: []const u8) ?[:0]const u8 {
         if (self.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
         const path = std.fmt.bufPrintSentinel(buf, "{s}/{s}{s}", .{ self.user_cache, user, suffix }, 0) catch return null;
+        // The folder is writable by everyone, so a file there is trusted only when it is a plain file (not a
+        // link: lstat does not follow one) that the account itself made, with one name, of a sane size. The
+        // greeter handles every password and must not decode a picture a stranger left for it.
+        var name_buf: [256]u8 = undefined;
+        const name = std.fmt.bufPrintSentinel(&name_buf, "{s}", .{user}, 0) catch return null;
+        const owner = std.c.getpwnam(name.ptr) orelse return null;
+        var st: std.os.linux.Statx = undefined;
+        const rc = std.os.linux.statx(-100, path.ptr, 0x100, .{ .TYPE = true, .MODE = true, .UID = true, .NLINK = true, .SIZE = true }, &st); // AT_SYMLINK_NOFOLLOW
+        if (std.os.linux.errno(rc) != .SUCCESS) return null;
+        if (st.mode & 0o170000 != 0o100000) return null;
+        if (st.uid != owner.uid or st.nlink != 1 or st.size > 16 << 20) return null;
         if (std.c.access(path.ptr, std.c.R_OK) != 0) return null;
-        // Only a plain file the account itself made: the folder is writable by everyone.
-        if (glib.fileTest(path.ptr, .{ .is_regular = true }) == 0) return null;
         return path;
     }
 };

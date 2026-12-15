@@ -105,8 +105,11 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     if (format.encoding == .utf8) {
         if (std.mem.indexOfScalar(u8, body, 0) != null) return error.Binary;
         if (std.unicode.utf8ValidateSlice(body)) {
+            if (looksBinary(body, false)) return error.Binary;
             utf8 = try gpa.dupe(u8, body);
         } else {
+            // Not UTF-8 and full of control characters: a program, a picture, an archive, not text.
+            if (looksBinary(bytes, true)) return error.Binary;
             // Not UTF-8: a legacy single-byte file. Its first bytes are text too, even if they look like a
             // byte-order mark: saving writes them back as they were.
             format.bom = false;
@@ -125,6 +128,21 @@ pub fn decode(gpa: std.mem.Allocator, bytes: []const u8) Error!Decoded {
         }
     }
     return finish(gpa, utf8, format);
+}
+
+/// Whether the start of `bytes` is made of control characters that text does not hold (the bytes 1 to 8,
+/// 14 to 26 and 28 to 31: tab, line feed, vertical tab, form feed, carriage return and escape are text, so a
+/// log with colour codes is). Zero bytes are checked by the callers. `strict` is for data that is not UTF-8,
+/// where a single-byte encoding would accept anything.
+fn looksBinary(bytes: []const u8, strict: bool) bool {
+    const sample = bytes[0..@min(bytes.len, 8192)];
+    var controls: usize = 0;
+    for (sample) |c| {
+        if ((c >= 1 and c <= 8) or (c >= 14 and c <= 26) or (c >= 28 and c <= 31)) controls += 1;
+    }
+    if (controls == 0) return false;
+    // One stray control character is a quirk of the file; a few percent is not text.
+    return controls * (if (strict) @as(usize, 200) else 50) > sample.len;
 }
 
 /// The last step of reading: the line endings, which become "\n" in the text.
@@ -310,4 +328,25 @@ test "a chosen encoding is used as chosen" {
     defer gpa.free(ok.text);
     try std.testing.expect(ok.format.bom);
     try std.testing.expectEqualStrings("hi", ok.text);
+}
+
+test "files full of control characters are not text, escape codes and quirks are" {
+    const gpa = std.testing.allocator;
+    // The start of an ELF program: control characters, no zero bytes in this piece.
+    const elf = "\x7fELF\x02\x01\x01\x03\x01\x01\x01\x01\x02\x03\x04\x05\x06\x07\x08\x0e\x0f\x10\x11\x12\x13\x14\xfe\xff";
+    try std.testing.expectError(error.Binary, decode(gpa, elf));
+    // A log with colour codes (ESC) and a form feed is text.
+    const log = try decode(gpa, "\x1b[31mred\x1b[0m\nnext\x0cpage\n");
+    defer gpa.free(log.text);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, log.text, "red"));
+    // One stray control character in a long text does not make it binary.
+    var long: [4000]u8 = undefined;
+    @memset(&long, 'a');
+    long[100] = 0x01;
+    const quirk = try decode(gpa, &long);
+    defer gpa.free(quirk.text);
+    // Latin-1 text with accents is still text.
+    const accents = try decode(gpa, "caf\xe9 cr\xe8me\n");
+    defer gpa.free(accents.text);
+    try std.testing.expectEqual(Encoding.windows1252, accents.format.encoding);
 }

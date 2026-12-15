@@ -1496,6 +1496,10 @@ pub const DateTimePage = struct {
         .{ .label = "Chosen calendar: weekday and date", .format = "%-I:%M %p\n@N, @n @d, @Y" },
         .{ .label = "Rosquin: day code and date", .format = "%-I:%M %p\n@D/@y  Yr @Y  @n @d" },
         .{ .label = "Rosquin: day code only", .format = "@D" },
+        // The day's glyph, drawn from the Rosquin Glyphs font, beside the time and date.
+        .{ .label = "Rosquin glyph: with time and date", .format = "@g %-I:%M %p\n@n @d" },
+        .{ .label = "Rosquin glyph: with day code", .format = "@g %-I:%M %p\n@D/@y" },
+        .{ .label = "Rosquin glyph only", .format = "@g" },
         .{ .label = "Custom", .format = "" },
     };
 

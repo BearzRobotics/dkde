@@ -1803,6 +1803,12 @@ pub const Editor = struct {
         const path = doc.path orelse return;
         const file = self.stateFile("edit-places") orelse return;
         defer self.allocator.free(file);
+        // Two editors closing together each read, change and write the list: one at a time, or the
+        // second would write over the first's entry.
+        if (std.fs.path.dirname(file)) |dir| common.fsio.makePath(dir) catch {};
+        var lock_path: [4200]u8 = undefined;
+        const lock = if (std.fmt.bufPrint(&lock_path, "{s}.lock", .{file})) |lp| common.fsio.lockFile(lp, 1500) else |_| null;
+        defer if (lock) |l| l.close(common.fsio.io());
         const old = (common.fsio.readFile(self.allocator, file, 1 << 20) catch null) orelse self.allocator.dupe(u8, "") catch return;
         defer self.allocator.free(old);
         const new = memory.putPlace(self.allocator, old, path, cursorPlace(doc)) catch return;

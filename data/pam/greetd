@@ -21,4 +21,4 @@ session    include    system-session
 # The guest session (dkde-guest(8)); the package adds these two lines itself, the first at the top and the
 # second at the bottom of this file, and they do nothing until /etc/dkde/greeter.toml turns it on:
 #   auth     [success=done default=ignore]  pam_exec.so quiet /usr/bin/dkde-guest auth
-#   session  optional  pam_exec.so quiet /usr/bin/dkde-guest session
+#   session  required  pam_exec.so quiet /usr/bin/dkde-guest session
