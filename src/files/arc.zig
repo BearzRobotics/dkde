@@ -77,6 +77,7 @@ extern fn archive_version_string() [*:0]const u8;
 const extract_flags: c_int = 0x0002 | 0x0004 | 0x0100 | 0x0200 | 0x10000;
 const ae_ifmt = 0o170000;
 const ae_ifreg = 0o100000;
+const ae_ifdir = 0o040000;
 
 /// What an unpack may come to at most.
 pub const Limits = struct {
@@ -216,7 +217,9 @@ pub fn extractWithin(gpa: std.mem.Allocator, archive_arg: []const u8, dest_arg: 
         const declared: u64 = if (size > 0) @intCast(size) else 0;
         total +|= declared;
         if (total > limits.bytes) return error.TooBig;
-        archive_entry_set_perm(e, archive_entry_perm(e) & 0o755);
+        // A folder the owner cannot enter could not be looked through for links, nor deleted after a failure.
+        const is_dir = (archive_entry_filetype(e) & ae_ifmt) == ae_ifdir;
+        archive_entry_set_perm(e, (archive_entry_perm(e) & 0o755) | (if (is_dir) @as(c_uint, 0o700) else 0));
         const name = if (archive_entry_pathname(e)) |text| std.mem.span(text) else "?";
 
         if (archive_write_header(writer, e) < warn) {
@@ -302,7 +305,8 @@ fn removeOutwardLinks(gpa: std.mem.Allocator, root: []const u8, below: []const u
     defer gpa.free(path);
     const folder = gio.File.newForPath(path);
     defer folder.as(gobject.Object).unref();
-    const children = folder.enumerateChildren("standard::name,standard::type", .{ .nofollow_symlinks = true }, null, null) orelse return;
+    // A folder that cannot be read cannot be searched, so what it holds is not known to be safe.
+    const children = folder.enumerateChildren("standard::name,standard::type", .{ .nofollow_symlinks = true }, null, null) orelse return error.WriteFailed;
     defer children.as(gobject.Object).unref();
     while (children.nextFile(null, null)) |child| {
         defer child.as(gobject.Object).unref();
@@ -351,8 +355,28 @@ fn publish(from: [*:0]const u8, to: [*:0]const u8) !void {
 
 /// Removes the work folder this process made. Links in it are removed, never
 /// followed.
+/// Gives the owner access to every folder below `path`, so that a folder the archive made unreadable can be deleted.
+fn openUp(gpa: std.mem.Allocator, path: []const u8, depth: u32) void {
+    if (depth > 64) return;
+    const z = gpa.dupeSentinel(u8, path, 0) catch return;
+    defer gpa.free(z);
+    _ = std.c.chmod(z, 0o700);
+    const folder = gio.File.newForPath(z);
+    defer folder.as(gobject.Object).unref();
+    const children = folder.enumerateChildren("standard::name,standard::type", .{ .nofollow_symlinks = true }, null, null) orelse return;
+    defer children.as(gobject.Object).unref();
+    while (children.nextFile(null, null)) |child| {
+        defer child.as(gobject.Object).unref();
+        if (child.getFileType() != .directory) continue;
+        const inner = std.fmt.allocPrint(gpa, "{s}/{s}", .{ path, std.mem.span(child.getName()) }) catch return;
+        defer gpa.free(inner);
+        openUp(gpa, inner, depth + 1);
+    }
+}
+
 fn removeWork(path: [*:0]const u8) void {
     _ = std.c.chdir("/");
+    openUp(std.heap.c_allocator, std.mem.span(path), 0);
     const folder = gio.File.newForPath(path);
     defer folder.as(gobject.Object).unref();
     ops.deleteTree(folder);
@@ -909,6 +933,23 @@ test "links that lead out are removed, by whatever route, and the others kept" {
     try std.testing.expectEqual(@as(u64, 5), report.skipped);
     var buffer: [1600]u8 = undefined;
     try std.testing.expect(std.mem.indexOf(u8, report.message(&buffer).?, "5 items were left out") != null);
+}
+
+test "a folder with no permissions does not hide a link that leads out" {
+    var h = try Hostile.init();
+    defer h.deinit();
+    const bad = try h.make("closed.tar", &.{
+        .{ .name = "d", .folder = true, .perm = 0 },
+        .{ .name = "d/l", .symlink = "../../../victim/secret" },
+        .{ .name = "d/f", .data = "inside" },
+    }, null);
+    const report = try extractAll(std.testing.allocator, bad, try h.path("dest"));
+    try std.testing.expectEqual(gio.FileType.unknown, try h.kind("dest/d/l"));
+    try std.testing.expectEqual(gio.FileType.regular, try h.kind("dest/d/f"));
+    try std.testing.expectEqual(@as(u64, 1), report.skipped);
+    // The owner can enter what the archive made.
+    const mode = try modeOf(try h.path("dest/d"));
+    try std.testing.expect(mode & 0o700 == 0o700);
 }
 
 fn modeOf(path: [*:0]const u8) !u32 {
