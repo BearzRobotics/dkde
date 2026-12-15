@@ -1179,7 +1179,12 @@ pub const FilesWindow = struct {
         self.go(parent, true);
     }
 
-    fn goPath(self: *FilesWindow, path: []const u8) void {
+    fn goPath(self: *FilesWindow, typed: []const u8) void {
+        // ~ is the home folder, and spaces round the address are not part of it.
+        const home = std.mem.span(glib.getHomeDir());
+        const expanded = pure.typedPath(self.allocator, typed, home) catch return;
+        defer self.allocator.free(expanded);
+        const path: []const u8 = expanded;
         // ftp:, samba:, ssh: and friends connect to the server.
         if (pure.normalizeRemote(self.allocator, path) catch return) |uri| {
             defer self.allocator.free(uri);
@@ -1190,7 +1195,15 @@ pub const FilesWindow = struct {
         const file = gio.File.newForCommandlineArg(pathz);
         defer file.as(gobject.Object).unref();
         if (isRemote(path)) return self.mountThenGo(file);
-        if (self.archiveName(file) != null and file.queryFileType(.{}, null) == .regular) return self.openArchive(file, .here);
+        const kind = file.queryFileType(.{}, null);
+        if (self.archiveName(file) != null and kind == .regular) return self.openArchive(file, .here);
+        // The path of a file is the folder that holds it: a folder is what is browsed.
+        if (kind != .directory and kind != .unknown) {
+            if (file.getParent()) |holder| {
+                defer holder.as(gobject.Object).unref();
+                return self.go(holder, true);
+            }
+        }
         self.go(file, true);
     }
 
@@ -1737,6 +1750,9 @@ pub const FilesWindow = struct {
         row.as(gtk.Widget).setTooltipText(label);
         row.append(text.as(gtk.Widget));
         self.sidebar.append(row.as(gtk.Widget));
+        // Only a place that is a folder can take a drop: not "Connect to Server" or a partition that is not mounted.
+        if (std.mem.eql(u8, path, connect_row) or std.mem.startsWith(u8, path, volume_prefix)) return;
+        if (path.len == 0 or (path[0] != '/' and std.mem.indexOf(u8, path, "://") == null)) return;
         if (self.allocator.dupeSentinel(u8, path, 0)) |p| self.attachDrop(row.as(gtk.Widget), .{ .path = p }) else |_| {}
     }
 
@@ -2465,20 +2481,29 @@ pub const FilesWindow = struct {
         const target = files.items[0];
         const base = target.getBasename() orelse return;
         defer glib.free(base);
+        // A name that is not valid text is shown the way GLib shows it; confirming it unchanged renames nothing.
+        const shown = glib.filenameDisplayName(base);
+        defer glib.free(shown);
 
         const ctx = self.allocator.create(RenameCtx) catch return;
-        ctx.* = .{ .window = self, .file = @ptrCast(target.as(gobject.Object).ref()) };
-        self.promptText(common.tr("Rename"), std.mem.span(base), RenameCtx, onRenameText, ctx);
+        const kept = self.allocator.dupe(u8, std.mem.span(shown)) catch {
+            self.allocator.destroy(ctx);
+            return;
+        };
+        ctx.* = .{ .window = self, .file = @ptrCast(target.as(gobject.Object).ref()), .shown = kept };
+        self.promptText(common.tr("Rename"), kept, RenameCtx, onRenameText, ctx);
     }
 
-    const RenameCtx = struct { window: *FilesWindow, file: *gio.File };
+    const RenameCtx = struct { window: *FilesWindow, file: *gio.File, shown: []u8 };
 
     fn onRenameText(ctx: *RenameCtx, text: ?[:0]const u8) void {
         defer {
             ctx.file.as(gobject.Object).unref();
+            ctx.window.allocator.free(ctx.shown);
             ctx.window.allocator.destroy(ctx);
         }
         const name = text orelse return;
+        if (std.mem.eql(u8, name, ctx.shown)) return;
         var err: ?*glib.Error = null;
         if (ctx.file.setDisplayName(name, null, &err)) |renamed| {
             for (ctx.window.tabs.items) |tab| tab.find.results.renamed(ctx.file, renamed);
@@ -2510,6 +2535,8 @@ pub const FilesWindow = struct {
     fn showProperties(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
+        // The menu offers it for one item; the key must not quietly pick the first of several.
+        if (files.items.len > 1) return;
         const file = if (files.items.len > 0) files.items[0] else self.current;
         props.show(self.allocator, self.window.as(gtk.Window), file);
     }
@@ -2609,9 +2636,13 @@ pub const FilesWindow = struct {
                 p.answered = true;
                 if (accept) {
                     const text = std.mem.span(p.entry.as(gtk.Editable).getText());
-                    if (text.len > 0 and std.mem.indexOfScalar(u8, text, '/') == null) {
-                        p.callback(p.data, text);
-                    } else p.callback(p.data, null);
+                    if (text.len == 0 or std.mem.indexOfScalar(u8, text, '/') != null) {
+                        // Said, and the box stays for a better name.
+                        p.answered = false;
+                        common.dialogs.showError(p.window, common.tr("Not a name"), if (text.len == 0) common.tr("A name cannot be empty.") else common.tr("A name cannot contain a slash (/)."));
+                        return;
+                    }
+                    p.callback(p.data, text);
                 } else p.callback(p.data, null);
                 p.window.destroy();
             }
@@ -2669,9 +2700,9 @@ pub const FilesWindow = struct {
 
         window.present();
         _ = entry.as(gtk.Widget).grabFocus();
-        // Select the name without its extension, like a rename should.
-        const dot = std.mem.lastIndexOfScalar(u8, initial, '.');
-        entry.as(gtk.Editable).selectRegion(0, if (dot) |d| @intCast(@max(d, 1)) else -1);
+        // Select the name without its extension, like a rename should. The region counts characters, not
+        // bytes, and a name that is only an extension (".bashrc") is selected whole.
+        entry.as(gtk.Editable).selectRegion(0, pure.stemChars(initial));
     }
 
     // ---- context menu ----------------------------------------------------
@@ -3405,7 +3436,8 @@ pub const FilesWindow = struct {
         switch (dest) {
             // Search results are not a folder: letting go over them must not move anything.
             .current => return if (self.find.showing_results) null else @ptrCast(self.current.as(gobject.Object).ref()),
-            .path => |p| return gio.File.newForPath(p),
+            // A server's place is an address, not a path on this computer.
+            .path => |p| return if (std.mem.indexOf(u8, p, "://") != null) gio.File.newForUri(p) else gio.File.newForPath(p),
             .item => |item| {
                 const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return null);
                 if (info.getFileType() != .directory) return null;
@@ -3495,7 +3527,15 @@ pub const FilesWindow = struct {
         defer self.allocator.free(trash);
         const path = dir.getPath() orelse return false;
         defer glib.free(path);
-        return std.mem.eql(u8, std.mem.span(path), trash);
+        if (std.mem.eql(u8, std.mem.span(path), trash)) return true;
+        // The Trash a drive has: its files folder itself, where dropped files are trashed (with their record) too.
+        for (self.trash_places.items) |place| {
+            if (place.top == null) continue;
+            const files = std.fmt.allocPrint(self.allocator, "{s}/files", .{place.dir}) catch continue;
+            defer self.allocator.free(files);
+            if (std.mem.eql(u8, std.mem.span(path), files)) return true;
+        }
+        return false;
     }
 
     // Dragging items out.
@@ -3999,6 +4039,9 @@ pub const FilesWindow = struct {
 
         // The terminal panel gets every key: Ctrl+C interrupts there, Delete and BackSpace edit the line.
         if (self.terminalFocused()) return 0;
+        // Keys that change or remove files are for the list: with focus on the sidebar, the path bar or a
+        // tab button the selected files are not what the user pointed at.
+        if (self.focusAwayFromFiles()) for (away_keys) |name| if (std.mem.eql(u8, shortcut.action, name)) return 0;
         // Typing in an entry must keep its own editing keys.
         if (self.isEditing() and !std.mem.startsWith(u8, shortcut.trigger, "<Control>")) return 0;
         // ...including copy, cut and paste of text.
@@ -4025,6 +4068,25 @@ pub const FilesWindow = struct {
         return false;
     }
 
+    /// Keys that cut, rename or remove the selected files.
+    const away_keys = [_][:0]const u8{ "cut", "rename", "trash", "delete-permanent" };
+
+    /// Does the keyboard focus sit in the sidebar, the path bar or the tab row, not in the file list?
+    fn focusAwayFromFiles(self: *FilesWindow) bool {
+        var w: ?*gtk.Widget = self.window.as(gtk.Window).getFocus();
+        const list = self.view_stack.as(gtk.Widget);
+        const side = self.sidebar.as(gtk.Widget);
+        const path = self.path_stack.as(gtk.Widget);
+        const tabs = self.notebook.as(gtk.Widget);
+        var in_tabs = false;
+        while (w) |x| : (w = x.getParent()) {
+            if (x == list) return false;
+            if (x == side or x == path) return true;
+            if (x == tabs) in_tabs = true;
+        }
+        return in_tabs;
+    }
+
     /// Menu actions whose keys act on files: a text field uses the same keys, and so does the terminal.
     const file_keys = [_][:0]const u8{ "cut", "copy", "paste", "rename", "trash", "delete-permanent" };
     /// And the others the terminal uses for itself (Ctrl+H, Ctrl+D, Ctrl+L, Ctrl+W, Ctrl+Q, Ctrl+T...).
@@ -4036,6 +4098,8 @@ pub const FilesWindow = struct {
         if (self.closing) return;
         const terminal = self.terminalFocused();
         self.enableActions(&file_keys, !terminal and !self.isEditing());
+        // The keys that remove files are only for the list: off while focus is elsewhere in the window.
+        if (self.focusAwayFromFiles()) self.enableActions(&away_keys, false);
         self.enableActions(&terminal_keys, !terminal);
     }
 

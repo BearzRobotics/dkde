@@ -523,6 +523,53 @@ pub fn trashOriginalPath(allocator: std.mem.Allocator, content: []const u8) !?[]
 /// The longest file name the file systems take, in bytes.
 const name_max = 255;
 
+/// How much of a name a rename selects, in characters (what GTK counts, not bytes): the name without its
+/// extension, or -1 (all of it) for a name with no extension or only one (".bashrc").
+pub fn stemChars(name: []const u8) c_int {
+    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return -1;
+    if (dot == 0) return -1;
+    return @intCast(std.unicode.utf8CountCodepoints(name[0..dot]) catch dot);
+}
+
+test "stemChars counts characters" {
+    try std.testing.expectEqual(@as(c_int, 6), stemChars("résumé.pdf"));
+    try std.testing.expectEqual(@as(c_int, -1), stemChars(".bashrc"));
+    try std.testing.expectEqual(@as(c_int, -1), stemChars("Makefile"));
+    try std.testing.expectEqual(@as(c_int, 7), stemChars("a.tar.gz.txt"[0..7] ++ ".x"));
+    try std.testing.expectEqual(@as(c_int, 1), stemChars("a.b"));
+    // Not valid text: bytes are the best that can be said.
+    try std.testing.expectEqual(@as(c_int, 2), stemChars("\xff\xfe.x"));
+}
+
+/// What was typed in the path bar, ready to be a location: spaces round it dropped and a leading `~` or
+/// `~/` taken for the home folder. `~user` and a `~` anywhere else stay as they are.
+pub fn typedPath(allocator: std.mem.Allocator, text: []const u8, home: []const u8) ![]u8 {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    if (std.mem.eql(u8, t, "~")) return allocator.dupe(u8, home);
+    if (std.mem.startsWith(u8, t, "~/")) return std.fmt.allocPrint(allocator, "{s}/{s}", .{ std.mem.trimEnd(u8, home, "/"), t[2..] });
+    return allocator.dupe(u8, t);
+}
+
+test "typedPath expands ~ and trims" {
+    const a = std.testing.allocator;
+    for ([_][2][]const u8{
+        .{ "~", "/home/me" },
+        .{ "  ~/Documents ", "/home/me/Documents" },
+        .{ "~other/x", "~other/x" },
+        .{ "/a/~/b", "/a/~/b" },
+        .{ "  /tmp/x\n", "/tmp/x" },
+        .{ "sftp://h/x", "sftp://h/x" },
+        .{ "", "" },
+    }) |c| {
+        const got = try typedPath(a, c[0], "/home/me");
+        defer a.free(got);
+        try std.testing.expectEqualStrings(c[1], got);
+    }
+    const slash = try typedPath(a, "~/x", "/");
+    defer a.free(slash);
+    try std.testing.expectEqualStrings("/x", slash);
+}
+
 /// "name (copy 2).ext": a free name next to a conflicting `name.ext`. A name that is a copy already
 /// ("name (copy 1).ext") is numbered again, not copied twice, and the result fits in a file name.
 pub fn copyName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
