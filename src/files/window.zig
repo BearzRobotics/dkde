@@ -28,7 +28,7 @@ const log = std.log.scoped(.files);
 
 const list_attributes = "standard::name,standard::display-name,standard::type,standard::icon," ++
     "standard::content-type,standard::size,standard::is-hidden,standard::is-backup," ++
-    "time::modified,access::can-rename,access::can-delete";
+    "time::modified,access::can-rename,access::can-delete,unix::mode";
 
 /// Sidebar target that opens the Connect to Server dialog instead of a folder.
 const connect_row = "dkde:connect-server";
@@ -146,6 +146,8 @@ const Tab = struct {
     label: *gtk.Label,
 };
 
+extern fn utimensat(dirfd: c_int, path: [*:0]const u8, times: ?*const anyopaque, flags: c_int) c_int;
+
 pub const FilesWindow = struct {
     allocator: std.mem.Allocator,
     config: *common.Config,
@@ -178,6 +180,12 @@ pub const FilesWindow = struct {
     /// Partitions of removable drives that are not mounted (read with lsblk; no gvfs or udisks needed to list them).
     volumes: std.ArrayList(Volume) = .empty,
     volumes_source: c_uint = 0,
+    /// A listing of the drives is running; a slow one is not started over.
+    volumes_busy: bool = false,
+    /// The name a server's top folder was last given, so it is not asked for at every step.
+    root_cache_uri: [512]u8 = undefined,
+    root_cache_uri_len: usize = 0,
+    root_cache_name: [256:0]u8 = undefined,
     mount_target: ?[:0]u8 = null,
     /// The folder being unmounted through udisks.
     unmount_pending: ?[:0]u8 = null,
@@ -281,10 +289,14 @@ pub const FilesWindow = struct {
         if (config.getString(allocator, "files", "view", "details")) |v| {
             defer allocator.free(v);
             self.view_mode = ViewMode.parse(v);
+            if (!std.mem.eql(u8, v, "grid") and std.meta.stringToEnum(ViewMode, v) == null) log.warn("files.toml: [files] view = \"{s}\": expected details, list, small, medium or large; using details", .{v});
         } else |_| {}
         if (config.getString(allocator, "files", "sort", "name-asc")) |v| {
             defer allocator.free(v);
-            self.sort_key = std.meta.stringToEnum(SortKey, v) orelse .@"name-asc";
+            self.sort_key = std.meta.stringToEnum(SortKey, v) orelse blk: {
+                log.warn("files.toml: [files] sort = \"{s}\": not a sort order (for example name-asc, name-desc, modified-desc, size-desc); using name-asc", .{v});
+                break :blk .@"name-asc";
+            };
         } else |_| {}
         if (self.view_mode != .details and self.view_mode != .list) self.last_icon_mode = self.view_mode;
         self.makeViews();
@@ -345,10 +357,13 @@ pub const FilesWindow = struct {
 
     fn refreshVolumes(self: *FilesWindow) void {
         if (!common.proc.hasProgram("lsblk")) return;
+        if (self.volumes_busy) return;
+        self.volumes_busy = true;
         common.proc.run(FilesWindow, self.proc_guard, &.{ "lsblk", "-J", "-p", "-o", "NAME,TYPE,FSTYPE,LABEL,MOUNTPOINT,HOTPLUG,RM" }, onVolumesRead);
     }
 
     fn onVolumesRead(self: *FilesWindow, ok: bool, out: []const u8) void {
+        self.volumes_busy = false;
         if (!ok) return;
         var found: std.ArrayList(Volume) = .empty;
         defer found.deinit(self.allocator);
@@ -1565,10 +1580,22 @@ pub const FilesWindow = struct {
             defer if (base) |b| glib.free(b);
             // The root of a server has no useful basename: use the name gvfs
             // gives it ("Windows Network", "sftp as me on host"), else the URI.
-            const info = if (i == chain.items.len - 1) f.queryInfo("standard::display-name", .{}, null, null) else null;
-            defer if (info) |x| x.as(gobject.Object).unref();
-            const name: [*:0]const u8 = if (info) |x| x.getDisplayName() else if (base == null or base.?[0] == '/') target else base.?;
+            // Asked once per server: a dead one must not stop the window at every step.
             const root = i == chain.items.len - 1;
+            const cached = root and std.mem.eql(u8, self.root_cache_uri[0..self.root_cache_uri_len], std.mem.span(target));
+            const info = if (root and !cached) f.queryInfo("standard::display-name", .{}, null, null) else null;
+            defer if (info) |x| x.as(gobject.Object).unref();
+            if (info) |x| {
+                const shown = std.mem.span(x.getDisplayName());
+                const uri = std.mem.span(target);
+                if (uri.len <= self.root_cache_uri.len and shown.len < self.root_cache_name.len) {
+                    @memcpy(self.root_cache_uri[0..uri.len], uri);
+                    self.root_cache_uri_len = uri.len;
+                    @memcpy(self.root_cache_name[0..shown.len], shown);
+                    self.root_cache_name[shown.len] = 0;
+                }
+            }
+            const name: [*:0]const u8 = if (cached) @ptrCast(&self.root_cache_name) else if (info) |x| x.getDisplayName() else if (base == null or base.?[0] == '/') target else base.?;
             _ = self.appendCrumb(std.mem.span(name), std.mem.span(target), if (root) "folder-remote-symbolic" else null, i == 0, root);
         }
     }
@@ -2088,6 +2115,17 @@ pub const FilesWindow = struct {
         return out;
     }
 
+    /// What the list already knows of the one selected item (the caller unrefs it): asking a server again
+    /// for it could freeze the window.
+    fn singleSelectedInfo(self: *FilesWindow) ?*gio.FileInfo {
+        const bits = self.selection.as(gtk.SelectionModel).getSelection();
+        defer bits.unref();
+        if (bits.getSize() != 1) return null;
+        const model = self.selection.as(gio.ListModel);
+        const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(bits.getNth(0)) orelse return null));
+        return @ptrCast(obj);
+    }
+
     fn freeFiles(allocator: std.mem.Allocator, list: *std.ArrayList(*gio.File)) void {
         for (list.items) |f| f.as(gobject.Object).unref();
         list.deinit(allocator);
@@ -2589,7 +2627,7 @@ pub const FilesWindow = struct {
         defer glib.free(path_c);
         const path = std.mem.span(path_c);
 
-        var existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse
+        const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse
             self.allocator.alloc([]u8, 0) catch return;
         defer common.config.freeStringList(self.allocator, existing);
         for (existing) |p| if (std.mem.eql(u8, p, path)) return;
@@ -2599,7 +2637,6 @@ pub const FilesWindow = struct {
         for (existing) |p| list.append(self.allocator, p) catch return;
         list.append(self.allocator, path) catch return;
         self.config.setStringList("bookmarks", "paths", list.items) catch return;
-        existing = &.{};
         self.rebuildSidebar();
     }
 
@@ -2820,7 +2857,8 @@ pub const FilesWindow = struct {
         if (files.items.len != 1) return facts;
         const file = files.items[0];
         facts.single = @ptrCast(file.as(gobject.Object).ref());
-        const info = file.queryInfo("standard::type,standard::name,standard::content-type,unix::mode", .{}, null, null) orelse return facts;
+        const listed = self.singleSelectedInfo();
+        const info = listed orelse file.queryInfo("standard::type,standard::name,standard::content-type,unix::mode", .{}, null, null) orelse return facts;
         defer info.as(gobject.Object).unref();
         facts.is_dir = info.getFileType() == .directory;
         facts.is_regular = info.getFileType() == .regular;
@@ -2991,11 +3029,13 @@ pub const FilesWindow = struct {
     fn openWithItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
         var files = self.selectedFiles() catch return 0;
         defer freeFiles(self.allocator, &files);
-        const info = files.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return 0;
+        const listed = self.singleSelectedInfo();
+        const info = listed orelse files.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return 0;
         defer info.as(gobject.Object).unref();
         const content_type = info.getContentType() orelse return 0;
         const apps = gio.AppInfo.getAllForType(content_type);
-        defer apps.free();
+        // The list owns a reference to each program.
+        defer apps.freeFull(@ptrCast(&gobject.Object.unref));
 
         var shown: usize = 0;
         var node: ?*glib.List = apps;
@@ -3139,7 +3179,14 @@ pub const FilesWindow = struct {
         var handed_over = false;
         defer if (!handed_over) self.allocator.free(contents);
 
-        if (glib.fileTest(contents, .{ .is_dir = true }) != 0) return self.showArchive(contents, mode);
+        if (glib.fileTest(contents, .{ .is_dir = true }) != 0) {
+            // In use again: its age starts over, so a start-up clean-up (here or in another window) leaves it.
+            if (self.allocator.dupeSentinel(u8, dir, 0)) |dir_touch| {
+                defer self.allocator.free(dir_touch);
+                _ = utimensat(-100, dir_touch, null, 0);
+            } else |_| {}
+            return self.showArchive(contents, mode);
+        }
 
         const dir_z = self.allocator.dupeSentinel(u8, dir, 0) catch return;
         defer self.allocator.free(dir_z);
@@ -3604,7 +3651,7 @@ pub const FilesWindow = struct {
             for (self.apps.items) |app| app.as(gobject.Object).unref();
             self.apps.clearRetainingCapacity();
             var apps: *glib.List = if (show_all) gio.AppInfo.getAll() else gio.AppInfo.getAllForType(self.content_type);
-            defer apps.free();
+            defer apps.freeFull(@ptrCast(&gobject.Object.unref));
             var node: ?*glib.List = apps;
             while (node) |n| : (node = n.f_next) {
                 const app: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
@@ -4053,7 +4100,9 @@ pub const FilesWindow = struct {
             self.path_stack.setVisibleChildName("entry");
             _ = self.path_entry.as(gtk.Widget).grabFocus();
         } else if (eql(u8, shortcut.action, "back")) self.goBack() else if (eql(u8, shortcut.action, "forward")) self.goForward() else if (eql(u8, shortcut.action, "up")) self.goUp() else if (eql(u8, shortcut.action, "close")) self.window.as(gtk.Window).close() else if (eql(u8, shortcut.action, "context-menu")) {
-            self.showContextMenu(self.view_stack.as(gtk.Widget), 24, 24, self.selection.as(gtk.SelectionModel).getSelection().getSize() > 0);
+            const picked = self.selection.as(gtk.SelectionModel).getSelection();
+            defer picked.unref();
+            self.showContextMenu(self.view_stack.as(gtk.Widget), 24, 24, picked.getSize() > 0);
         } else self.perform(shortcut.action, null);
         return 1;
     }

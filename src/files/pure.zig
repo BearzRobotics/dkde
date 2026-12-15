@@ -430,6 +430,54 @@ pub fn trashTops(allocator: std.mem.Allocator, content: []const u8) ![][]u8 {
     return out.toOwnedSlice(allocator);
 }
 
+/// The mount points of `/proc/self/mountinfo` whose contents are on another computer or made up by a
+/// program (network file systems, FUSE ones such as sshfs and the gvfs folder): walking them can take
+/// forever. A FUSE disk driver (ntfs-3g, "fuseblk") is a disk and is not among them. Free each and the slice.
+pub fn remoteMounts(allocator: std.mem.Allocator, content: []const u8) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |p| allocator.free(p);
+        out.deinit(allocator);
+    }
+    const network = [_][]const u8{ "nfs", "nfs4", "cifs", "smb3", "smbfs", "ceph", "afs", "9p", "davfs", "sshfs", "glusterfs", "lustre" };
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    next: while (lines.next()) |line| {
+        const dash = std.mem.indexOf(u8, line, " - ") orelse continue;
+        var pre = std.mem.tokenizeScalar(u8, line[0..dash], ' ');
+        for (0..4) |_| _ = pre.next() orelse continue :next;
+        const raw_point = pre.next() orelse continue;
+        var post = std.mem.tokenizeScalar(u8, line[dash + 3 ..], ' ');
+        const fs_type = post.next() orelse continue;
+        var remote = std.mem.startsWith(u8, fs_type, "fuse.");
+        for (network) |n| if (std.mem.eql(u8, fs_type, n)) {
+            remote = true;
+        };
+        if (!remote) continue;
+        try out.append(allocator, try unescape(allocator, raw_point));
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "remote mounts are the network and FUSE ones, not disks" {
+    const a = std.testing.allocator;
+    const mounts = try remoteMounts(a,
+        \\22 1 8:1 / / rw - ext4 /dev/sda1 rw
+        \\41 22 0:50 / /mnt/share rw - nfs4 host:/x rw
+        \\42 22 0:51 / /home/me/my\040remote rw - fuse.sshfs me@host: rw
+        \\43 22 8:33 / /mnt/win rw - fuseblk /dev/sdc1 rw
+        \\44 22 0:52 / /run/user/1000/gvfs rw - fuse.gvfsd-fuse gvfsd-fuse rw
+        \\45 22 0:53 / /proc rw - proc proc rw
+    );
+    defer {
+        for (mounts) |m| a.free(m);
+        a.free(mounts);
+    }
+    try std.testing.expectEqual(@as(usize, 3), mounts.len);
+    try std.testing.expectEqualStrings("/mnt/share", mounts[0]);
+    try std.testing.expectEqualStrings("/home/me/my remote", mounts[1]);
+    try std.testing.expectEqualStrings("/run/user/1000/gvfs", mounts[2]);
+}
+
 test "which mounts may have a trash" {
     const a = std.testing.allocator;
     const tops = try trashTops(a,

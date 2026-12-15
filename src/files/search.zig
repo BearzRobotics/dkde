@@ -12,6 +12,7 @@
 //! listed and never entered, and no folder is read twice, so loops end.
 
 const std = @import("std");
+const pure = @import("pure.zig");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
@@ -96,6 +97,8 @@ pub const Results = struct {
     limit: usize = 10_000,
 
     root: ?*gio.File = null,
+    /// Where network and FUSE file systems are mounted: not walked, unless the search starts inside one.
+    remote: [][]u8 = &.{},
     matcher: ?Matcher = null,
     hidden: bool = false,
 
@@ -214,6 +217,9 @@ pub const Results = struct {
         self.unreadable = 0;
         self.truncated = false;
         self.stopped = false;
+        for (self.remote) |m| allocator.free(m);
+        if (self.remote.len > 0) allocator.free(self.remote);
+        self.remote = &.{};
     }
 
     fn endWalk(self: *Results) void {
@@ -263,6 +269,14 @@ pub const Results = struct {
 
     fn begin(self: *Results) void {
         const root = self.root orelse return;
+        {
+            var contents: [*]u8 = undefined;
+            var length: usize = 0;
+            if (glib.fileGetContents("/proc/self/mountinfo", &contents, &length, null) != 0) {
+                defer glib.free(contents);
+                self.remote = pure.remoteMounts(allocator, contents[0..length]) catch &.{};
+            }
+        }
         // The folder searched counts as seen, so a bind mount of it is not read again.
         if (root.queryInfo("id::file", .{}, null, null)) |info| {
             defer info.as(gobject.Object).unref();
@@ -404,6 +418,8 @@ pub const Results = struct {
         const child = here.folder.getChild(info.getName());
         defer child.as(gobject.Object).unref();
 
+        // A folder deeper than the walk goes is a folder not looked into: said, like an unreadable one.
+        if (info.getFileType() == .directory and !isSet(info, "standard::is-symlink") and here.depth >= max_depth) self.unreadable += 1;
         if (info.getFileType() == .directory and !isSet(info, "standard::is-symlink") and
             here.depth < max_depth and !self.isSystemFolder(child) and self.remember(info))
         {
@@ -434,7 +450,10 @@ pub const Results = struct {
         defer glib.free(path);
         const root = self.root.?.getPath();
         defer if (root) |r| glib.free(r);
-        return skips(if (root) |r| std.mem.span(r) else "", std.mem.span(path));
+        const root_path = if (root) |r| std.mem.span(r) else "";
+        if (skips(root_path, std.mem.span(path))) return true;
+        for (self.remote) |m| if (std.mem.eql(u8, std.mem.span(path), m) and !within(root_path, m)) return true;
+        return false;
     }
 
     fn setLocation(self: *Results, info: *gio.FileInfo, folder: *gio.File) void {
