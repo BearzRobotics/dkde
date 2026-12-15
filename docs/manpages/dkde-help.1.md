@@ -13,7 +13,7 @@ dkde-help [[SECTION] NAME | FILE]
 # DESCRIPTION
 dkde-help is the DKDE help viewer. Use it to read the manual of a DKDE program, to look up a command, configuration file or library function without a terminal, or to open a manual page file you were given. It lists DKDE's own documents and every manual page it finds on the system in one searchable list, and shows the selected page in a tab. It works without a network connection and without dkde-panel running; nothing is sent anywhere.
 
-Three kinds of source are read: Markdown files (`.md`, with GitHub-flavoured tables, task lists and footnotes), man(7) pages and mdoc(7) pages. Pages may be gzip-compressed. A page that only redirects with `.so` is followed (once). Anything else is shown as plain text. The format is decided from the file name and the first macro line, not from the directory. A file that is not valid UTF-8 is shown with the U+FFFD replacement character in place of the bad bytes.
+Three kinds of source are read: Markdown files (`.md`, with GitHub-flavoured tables, task lists and footnotes), man(7) pages and mdoc(7) pages. Pages may be compressed with gzip, xz, zstd, bzip2 or lzma (read inside the program; a zstd stream whose window is over 128 MiB is refused as damaged). A page that only redirects with `.so` is followed (once). Anything else is shown as plain text. The format is decided from the file name and the first macro line, not from the directory. A file that is not valid UTF-8 is shown with the U+FFFD replacement character in place of the bad bytes.
 
 Finding, reading and parsing pages is done by the dkman library; Markdown is parsed by md-zig and roff by gtroff-zig. The same page therefore reads the same in dkde-help and in the dkman command. The viewer is read-only: it never writes a page or a setting.
 
@@ -48,13 +48,13 @@ Section numbers are those of man(1): 1 commands, 3 library functions, 5 file for
 : Print "dkde-help VERSION" to standard output and exit with status 0.
 
 --
-: Ends option processing. Note: in the current version the **--** itself is passed on as the first operand, so `dkde-help -- ls` does not find "ls" (see LIMITATIONS); leave it out.
+: Ends option processing: the words after it are operands even if they begin with a dash.
 
 Any other word that begins with a dash is rejected: `dkde-help: unknown option '--x'` and `Try 'dkde-help --help'.` are written to standard error and the exit status is 2. GTK's own `--gapplication-*`, `--gtk-*`, `--gdk-*` and `--g-fatal-*` options are tolerated.
 
 # OPERANDS
 NAME
-: Open the first page with this name, as man(1) would pick it. Matching is exact on the name (case sensitive), and the pages are searched in list order (DKDE's own first).
+: Open the first page with this name, as man(1) would pick it. Matching is exact on the name (case sensitive), and the pages are searched in list order: DKDE's own pages first, then the others by section text (so `1` before `3`), which is not man(1)'s section order.
 
 SECTION NAME
 : Open the page NAME in SECTION. SECTION matches by prefix, so `3` also finds a page in section 3p.
@@ -86,6 +86,9 @@ Right-click (on a page in the list)
 
 2
 : An unknown option (see OPTIONS).
+
+1
+: The window could not be created (for example there is no display).
 
 Other non-zero
 : The application framework failed to start the program (for example there is no display); GTK's message is on standard error.
@@ -150,7 +153,7 @@ No help found for that name.
 : Shown in the window. No page has exactly that name (or that name in that section). Search for part of the name in the box, or check MANPATH.
 
 Cannot show PATH: ERROR
-: Shown in the tab (and logged as a warning). The file could not be read: it is missing, unreadable, larger than 64 MiB (also after decompression), or damaged compression. Use `ls -l PATH` and `zcat PATH | head` to find out which.
+: Shown in the tab (and logged as a warning). The file could not be read: it is missing, unreadable, a file larger than 2 MB, a compressed page that expands to more than 8 MB, damaged compression, or not a regular file (a directory, a pipe, a link loop). The window says which in words ("it is too large", "the file is gone", and so on). Use `ls -l PATH` and `zcat PATH | head` to find out which.
 
 Reading the list of pages...
 : Shown while the list is being read; wait for it.
@@ -167,9 +170,12 @@ Platforms: Linux with Wayland or X11 (it is a GTK 4 program). Markdown: GitHub-f
 # LIMITATIONS
 - Links in Markdown documents are shown underlined but cannot be followed yet.
 - Only the page name is searched, not the page text.
-- Pages larger than 64 MiB (after decompression) are refused.
+- A page file larger than 2 MB, or a compressed page that expands to more than 8 MB, is refused: laying out a page takes about fifty times its size in memory. At most four pages are read at once; choosing another while four are busy shows "Still loading other pages".
+- Moving through the list with the arrow keys opens each page it passes and opens or closes each group heading it lands on; use the mouse or **Enter** for a deliberate choice.
+- A page that is not valid UTF-8 is shown with a replacement mark for each bad byte, and the styling of the rest of such a page can be a few characters off.
+- There is no history, back/forward or find-in-page.
+- Pages are read and laid out by libraries inside the program: a defect in one that crashes on a hostile page would end the program (the PDF viewer, by contrast, uses a separate process).
 - The list is not refreshed while the program runs.
-- `dkde-help -- NAME` does not work as intended: the `--` is treated as an operand (not verified beyond reading the source).
 - The window's size and layout are not saved.
 
 # TROUBLESHOOTING

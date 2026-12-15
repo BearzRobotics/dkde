@@ -74,15 +74,6 @@ const Builder = struct {
     }
 };
 
-fn depth(node: *const md.Node, kind: md.Kind) usize {
-    var n: usize = 0;
-    var p = node.parent;
-    while (p) |q| : (p = q.parent) {
-        if (q.kind == kind) n += 1;
-    }
-    return n;
-}
-
 /// The document as text and styled ranges. The caller frees the result.
 pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered {
     var b: Builder = .{ .gpa = gpa };
@@ -92,6 +83,10 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
     // Start offsets of the containers being walked, innermost last.
     var starts: std.ArrayList(u32) = .empty;
     defer starts.deinit(gpa);
+    // The number the next item of each list being walked gets, innermost last: counted as the walk goes, so a
+    // list of a million items is not a million-squared steps, and a list's depth is the length of this.
+    var lists: std.ArrayList(u32) = .empty;
+    defer lists.deinit(gpa);
 
     var walker = md.Walker.init(doc.root);
     while (walker.next()) |ev| {
@@ -99,23 +94,23 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
         if (ev.entering) {
             switch (node.kind) {
                 .heading, .emph, .strong, .strikethrough, .link, .block_quote, .deflist_term, .deflist_def => try starts.append(gpa, b.chars),
+                .list => try lists.append(gpa, node.list.start),
                 .item => {
                     try starts.append(gpa, b.chars);
                     try b.lineBreak();
-                    const indent = depth(node, .list) -| 1;
+                    const indent = lists.items.len -| 1;
                     for (0..indent) |_| try b.put("    ");
                     const list = node.parent.?;
                     if (node.task != .none) {
                         try b.put(if (node.task == .checked) "\u{2611} " else "\u{2610} ");
                     } else if (list.list.kind == .ordered) {
-                        var n: u32 = list.list.start;
-                        var p = node.prev;
-                        while (p) |q| : (p = q.prev) n += 1;
+                        const n: u32 = if (lists.items.len > 0) lists.items[lists.items.len - 1] else list.list.start;
                         var buf: [16]u8 = undefined;
                         try b.put(std.fmt.bufPrint(&buf, "{d}. ", .{n}) catch "");
                     } else {
                         try b.put("\u{2022} ");
                     }
+                    if (lists.items.len > 0) lists.items[lists.items.len - 1] +|= 1;
                 },
                 .text => try b.put(node.literal),
                 .softbreak => try b.put(" "),
@@ -177,7 +172,10 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
                     const tight = if (node.parent) |p| (p.kind == .item and p.parent.?.list.tight) else false;
                     if (tight) try b.lineBreak() else try b.blankLine();
                 },
-                .list => if (node.parent == null or node.parent.?.kind != .item) try b.blankLine(),
+                .list => {
+                    _ = lists.pop();
+                    if (node.parent == null or node.parent.?.kind != .item) try b.blankLine();
+                },
                 else => {},
             }
         }
@@ -361,4 +359,24 @@ test "tables are laid out in columns" {
     } else return error.TestUnexpectedResult;
     try t.expectEqual(@as(u32, 0), bold.start);
     try t.expectEqual(@as(u32, 15), bold.end);
+}
+
+test "a long numbered list is numbered right, and starts where it says" {
+    const t = std.testing;
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(t.allocator);
+    try src.appendSlice(t.allocator, "5. first\n");
+    for (6..3001) |i| try src.print(t.allocator, "{d}. item\n", .{i});
+    var doc = try parseForTest(t.allocator, src.items);
+    defer doc.deinit();
+    const r = try render(t.allocator, &doc);
+    defer r.deinit(t.allocator);
+    try t.expect(std.mem.indexOf(u8, r.text, "5. first\n") != null);
+    try t.expect(std.mem.indexOf(u8, r.text, "3000. item") != null);
+    // A second list counts from its own start, not on from the first.
+    var doc2 = try parseForTest(t.allocator, "1. a\n2. b\n\ntext\n\n1. c\n");
+    defer doc2.deinit();
+    const r2 = try render(t.allocator, &doc2);
+    defer r2.deinit(t.allocator);
+    try t.expect(std.mem.indexOf(u8, r2.text, "1. c") != null);
 }

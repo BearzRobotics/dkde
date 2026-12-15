@@ -565,9 +565,17 @@ const Help = struct {
         page.loading = null;
     }
 
+    /// Pages being read and laid out at the same time, at most: a key held down over big pages must not start
+    /// a job for each one passed.
+    const max_page_jobs = 4;
+
     fn show(self: *Help, path: []const u8) void {
         const view = self.currentView();
         self.forgetLoading(view);
+        if (self.page_jobs.items.len >= max_page_jobs) {
+            view.getBuffer().setText(common.tr("Still loading other pages. Choose this page again in a moment."), -1);
+            return;
+        }
         const job = work.PageJob.create(self, view, onPageLoaded, path, self.dirs) catch return;
         self.page_jobs.append(self.allocator, job) catch return job.destroy();
         _ = view.as(gobject.Object).ref();
@@ -600,8 +608,18 @@ const Help = struct {
         const buffer = view.getBuffer();
         const rendered = job.result catch |err| {
             std.log.warn("cannot show {s}: {s}", .{ job.path, @errorName(err) });
-            var buf: [256:0]u8 = undefined;
-            const text = std.fmt.bufPrintSentinel(&buf, "Cannot show {s}: {s}", .{ job.path, @errorName(err) }, 0) catch "Cannot show this page.";
+            const why: [:0]const u8 = switch (err) {
+                error.PageTooLarge => common.tr("it is too large (over 2 MB as a file or 8 MB expanded)"),
+                error.FileNotFound => common.tr("the file is gone"),
+                error.AccessDenied => common.tr("it cannot be read (no permission)"),
+                error.BadCompression => common.tr("it is damaged or compressed in a way that is not supported"),
+                error.OutOfMemory => common.tr("there is not enough memory"),
+                else => common.tr("it could not be read (not a regular file, or a read error)"),
+            };
+            var buf: [512:0]u8 = undefined;
+            const shown = displayable(self.allocator, job.path) catch return;
+            defer self.allocator.free(shown);
+            const text = std.fmt.bufPrintSentinel(&buf, "{s} {s}: {s}.", .{ common.tr("Cannot show"), shown[0..utf8Prefix(shown, 300)], why }, 0) catch common.tr("Cannot show this page.");
             return buffer.setText(text, @intCast(text.len));
         };
         const text = displayable(self.allocator, rendered.text) catch return;

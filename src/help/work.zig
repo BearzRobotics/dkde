@@ -41,6 +41,9 @@ pub const IndexJob = struct {
     }
 };
 
+/// Largest page file shown (a compressed one expands, and is limited again after that).
+const max_page_file: u64 = 2 * 1024 * 1024;
+
 pub const PageJob = struct {
     job: common.background.Job,
     path: []u8,
@@ -68,6 +71,13 @@ pub const PageJob = struct {
 
     fn work(job: *common.background.Job) void {
         const self: *PageJob = @fieldParentPtr("job", job);
+        // A page this large (as a file) takes seconds and hundreds of megabytes to read and lay out: not shown.
+        if (std.Io.Dir.cwd().statFile(common.fsio.io(), self.path, .{})) |st| {
+            if (st.size > max_page_file) {
+                self.result = error.PageTooLarge;
+                return;
+            }
+        } else |_| {}
         self.result = index.load(gpa, common.fsio.io(), self.path, self.dirs);
     }
 };
