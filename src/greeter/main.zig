@@ -157,7 +157,7 @@ const Greeter = struct {
         overlay.setChild(self.wallpaper.as(gtk.Widget));
         overlay.addOverlay(self.buildTopPanel());
         overlay.addOverlay(if (self.theme.style == .list) self.buildList() else self.buildCard());
-        if (self.theme.logo.len > 0) {
+        if (self.theme.logo.len > 0 and std.c.access(self.theme.logo.ptr, std.c.R_OK) == 0) {
             const logo = gtk.Image.newFromFile(self.theme.logo);
             logo.setPixelSize(64);
             logo.as(gtk.Widget).setHalign(.start);
@@ -168,6 +168,10 @@ const Greeter = struct {
             overlay.addOverlay(logo.as(gtk.Widget));
         }
         window.setChild(overlay.as(gtk.Widget));
+        // Escape ends a sign-in that is waiting (a slow or stuck sign-in module) and makes the window ready again.
+        const keys = gtk.EventControllerKey.new();
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Greeter, &onKey, self, .{});
+        window.as(gtk.Widget).addController(keys.as(gtk.EventController));
         self.showUser();
         window.present();
         _ = self.password.as(gtk.Widget).grabFocus();
@@ -303,8 +307,8 @@ const Greeter = struct {
             .@"bottom-right" => .{ .end, .end },
             .@"top-left" => .{ .start, .start },
         };
-        column.as(gtk.Widget).setHalign(horizontal);
-        column.as(gtk.Widget).setValign(vertical);
+        column.as(gtk.Widget).setHalign(.fill);
+        column.as(gtk.Widget).setValign(.start);
 
         // One sign-in box, moved into whichever row is chosen.
         self.login_box = gtk.Box.new(.vertical, 6);
@@ -373,7 +377,16 @@ const Greeter = struct {
             column.append(self.login_box.as(gtk.Widget));
             break :blk null;
         };
-        return column.as(gtk.Widget);
+        // Many accounts must not push the open row off the screen: the list scrolls.
+        const scroller = gtk.ScrolledWindow.new();
+        scroller.setChild(column.as(gtk.Widget));
+        scroller.setPolicy(.never, .automatic);
+        scroller.setPropagateNaturalHeight(1);
+        scroller.setMaxContentHeight(560);
+        scroller.as(gtk.Widget).setHalign(horizontal);
+        scroller.as(gtk.Widget).setValign(vertical);
+        scroller.as(gtk.Widget).setSizeRequest(self.theme.width, -1);
+        return scroller.as(gtk.Widget);
     }
 
     /// A picture button when the account's panel left a profile picture, else its initial.
@@ -560,13 +573,15 @@ const Greeter = struct {
             _ = f.next();
             const shell = f.next() orelse continue;
             if (uid < 1000 or uid >= 60000) continue;
+            if (!std.unicode.utf8ValidateSlice(name) or name.len == 0) continue;
             if (std.mem.endsWith(u8, shell, "nologin") or std.mem.endsWith(u8, shell, "false")) continue;
             // The guest account is not a person: it is offered last, as "Guest session", and only when turned on.
             if (self.theme.guest_enabled and std.mem.eql(u8, name, self.theme.guest_name)) {
                 guest_present = true;
                 continue;
             }
-            self.names.append(self.allocator, self.allocator.dupeSentinel(u8, name, 0) catch continue) catch {};
+            const owned = self.allocator.dupeSentinel(u8, name, 0) catch continue;
+            self.names.append(self.allocator, owned) catch self.allocator.free(owned);
         }
     }
 
@@ -685,9 +700,9 @@ const Greeter = struct {
 
     fn fail(self: *Greeter, text: [:0]const u8) void {
         // With whatever the sign-in system said about it (a locked account).
-        var buf: [600]u8 = undefined;
+        var buf: [1000]u8 = undefined;
         const shown: [:0]const u8 = if (self.notes.items.len > 0)
-            std.fmt.bufPrintSentinel(&buf, "{s}\n{s}", .{ self.notes.items[0..@min(self.notes.items.len, 400)], text }, 0) catch text
+            std.fmt.bufPrintSentinel(&buf, "{s}\n{s}", .{ cut(self.notes.items, 400), text }, 0) catch text
         else
             text;
         self.message.as(gtk.Widget).addCssClass("error");
@@ -717,7 +732,20 @@ const Greeter = struct {
         self.notes.clearRetainingCapacity();
     }
 
+    fn onKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Greeter) callconv(.c) c_int {
+        if (keyval != 0xff1b) return 0; // Escape
+        if (self.stage != .waiting and self.stage != .asking) return 0;
+        self.abandon();
+        self.message.as(gtk.Widget).removeCssClass("error");
+        self.message.setText(common.tr("Sign-in cancelled."));
+        self.password.as(gtk.Editable).setText("");
+        _ = self.password.as(gtk.Widget).grabFocus();
+        return 1;
+    }
+
     fn onUserChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *Greeter) callconv(.c) void {
+        // What was typed for one account is never sent to another.
+        self.password.as(gtk.Editable).setText("");
         self.showUser();
         if (self.stage == .idle or self.stage == .starting) return;
         self.abandon();
@@ -831,11 +859,28 @@ const Greeter = struct {
         return true;
     }
 
+    /// `text` at most `max` bytes long, cut at a character boundary and never inside a UTF-8 sequence (and with
+    /// anything that is not valid UTF-8 left out), because GTK refuses invalid text.
+    fn cut(text: []const u8, max: usize) []const u8 {
+        var end = @min(text.len, max);
+        while (end > 0 and end < text.len and text[end] & 0xc0 == 0x80) end -= 1;
+        const part = text[0..end];
+        if (std.unicode.utf8ValidateSlice(part)) return part;
+        // Invalid bytes: keep the valid start.
+        var i: usize = 0;
+        while (i < part.len) {
+            const n = std.unicode.utf8ByteSequenceLength(part[i]) catch break;
+            if (i + n > part.len or !std.unicode.utf8ValidateSlice(part[i .. i + n])) break;
+            i += n;
+        }
+        return part[0..i];
+    }
+
     /// What the sign-in system said, and its question, under the field.
     fn showPrompt(self: *Greeter, prompt: []const u8) void {
-        var buf: [600]u8 = undefined;
-        const notes = self.notes.items[0..@min(self.notes.items.len, 400)];
-        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ notes, if (notes.len > 0 and prompt.len > 0) "\n" else "", prompt[0..@min(prompt.len, 150)] }, 0) catch return;
+        var buf: [1000]u8 = undefined;
+        const notes = cut(self.notes.items, 400);
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ notes, if (notes.len > 0 and prompt.len > 0) "\n" else "", cut(prompt, 150) }, 0) catch return;
         self.message.as(gtk.Widget).removeCssClass("error");
         self.message.setText(text);
     }
@@ -972,4 +1017,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("greetd.zig");
     _ = @import("theme.zig");
+}
+
+test "text is cut at a character boundary" {
+    // "é" is two bytes: a cut in the middle of it must drop the whole character.
+    try std.testing.expectEqualStrings("ab", Greeter.cut("abé", 3));
+    try std.testing.expectEqualStrings("abé", Greeter.cut("abé", 4));
+    try std.testing.expectEqualStrings("abc", Greeter.cut("abc", 10));
+    try std.testing.expectEqualStrings("ab", Greeter.cut("ab\xff\xfe", 4));
 }
