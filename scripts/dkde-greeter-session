@@ -125,6 +125,33 @@ if (!isDir("/run/systemd/seats") && noLibseatBackend && (haveSeatd || status(tes
 }
 env.NO_AT_BRIDGE = "1"
 
+# The keyboard layout the machine is set up with, so a password that needs it can be typed: the compositor
+# reads XKB_DEFAULT_*, and nothing else tells it the layout of a login screen nobody has configured.
+# Taken from the system's keyboard file unless the service already sets one; only plain values are used.
+fn keyboardValue(conf, key) {
+	if (!isFile(conf)) { return "" }
+	for (raw in text.split(file.read(conf), "\n")) {
+		const line = text.trim(raw)
+		if (!text.startsWith(line, "${key}=")) { continue }
+		const value = text.trim(text.split(line, "=")[1])
+		const plain = text.replace(value, "\"", "")
+		if (plain != "" && status(printf %s $plain | grep -qxE "[A-Za-z0-9_,:()+-]+") == 0) { return plain }
+	}
+	return ""
+}
+if (env.XKB_DEFAULT_LAYOUT == null || env.XKB_DEFAULT_LAYOUT == "") {
+	for (conf in ["/etc/default/keyboard", "/etc/vconsole.conf"]) {
+		const layout = keyboardValue(conf, "XKBLAYOUT")
+		if (layout == "") { continue }
+		env.XKB_DEFAULT_LAYOUT = layout
+		const variant = keyboardValue(conf, "XKBVARIANT")
+		if (variant != "") { env.XKB_DEFAULT_VARIANT = variant }
+		const options = keyboardValue(conf, "XKBOPTIONS")
+		if (options != "") { env.XKB_DEFAULT_OPTIONS = options }
+		break
+	}
+}
+
 # A runtime folder holds the display's socket, so it must be this user's alone.
 # In /tmp, someone else may have made a folder of the same name first.
 fn privateDir(dir) {

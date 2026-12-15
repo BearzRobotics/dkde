@@ -64,9 +64,15 @@ When **dkde-greeter** ends, **dkde-greeter-start** asks the compositor to exit (
 **XDG_RUNTIME_DIR**, **TMPDIR**
 : See step 4.
 
+**XKB_DEFAULT_LAYOUT**, **XKB_DEFAULT_VARIANT**, **XKB_DEFAULT_OPTIONS**
+: The keyboard layout of the login screen, read by the compositor. When **XKB_DEFAULT_LAYOUT** is not set, the script takes **XKBLAYOUT**, **XKBVARIANT** and **XKBOPTIONS** from */etc/default/keyboard*, or else from */etc/vconsole.conf*, so a password that needs the machine's layout can be typed. Only plain values (letters, digits and **_ , : ( ) + -**) are used; anything else is ignored. There is no layout switch on the login screen itself.
+
 # FILES
 */tmp/dkde-greeter-UID.log*, */tmp/dkde-greeter-UID.previous.log*
 : Log of this start and the one before. *UID* is the numeric user id of the greeter account (for example the **_greetd** or **greeter** user).
+
+*/etc/default/keyboard*, */etc/vconsole.conf*
+: Where the keyboard layout is read from (see ENVIRONMENT).
 
 */usr/share/dkde/labwc-greeter/rc.xml*, *menu.xml*
 : labwc's restricted configuration for the backup login screen.
