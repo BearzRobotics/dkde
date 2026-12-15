@@ -172,8 +172,11 @@ The account does not appear
 A session is missing from the list
 : The **.desktop** file is not in the four folders, is hidden, or its command is not installed; X11 entries must start their own server.
 
+# ACKNOWLEDGEMENTS
+The login screen's look (a flat dark box with the account's name and password field, a thin bar along the top) follows the greeter of Linux Mint, slick-greeter (https://github.com/linuxmint/slick-greeter; Copyright 2011-2013 Canonical Ltd, 2017 Clement Lefebvre; GPL-3.0), which itself came from Canonical's Unity Greeter. Only the idea of the layout and appearance was taken; dkde-greeter is new code, and none of slick-greeter's source or artwork is in it.
+
 # SEE ALSO
-dkde-greeter-session(8), dkde-greeter-start(8), dkde-session(1), dkde-settings(1), greeter.toml(5), dkde.toml(5), greetd(1), greetd-ipc(7)
+dkde-greeter-session(8), dkde-greeter-start(8), dkde-guest(8), dkde-session(1), dkde-settings(1), greeter.toml(5), dkde.toml(5), greetd(1), greetd-ipc(7)
 
 # VERSION
 Describes dkde-greeter from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

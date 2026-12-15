@@ -448,6 +448,10 @@ session it starts. Run the panel under a session D-Bus (`dkde-session` does
 this when `dbus-run-session` is installed) to get notifications and the
 system tray.
 
+## Credits
+
+The login screen's look (a flat dark box with the account's name and password field, a thin bar along the top) follows the greeter of Linux Mint, slick-greeter (https://github.com/linuxmint/slick-greeter; Copyright 2011-2013 Canonical Ltd, 2017 Clement Lefebvre; GPL-3.0), which itself came from Canonical's Unity Greeter. Only the idea of the layout and appearance was taken; dkde-greeter is new code, and none of slick-greeter's source or artwork is in it.
+
 ## Changes
 
 See [CHANGELOG.md](CHANGELOG.md).

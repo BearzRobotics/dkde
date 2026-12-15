@@ -178,6 +178,11 @@ password   include    system-password
 session    include    system-session
 PAM
     fi
+    # The guest session (dkde-guest(8)): inert until greeter.toml turns it on.
+    { printf 'auth     [success=done default=ignore]  pam_exec.so quiet %s/bin/dkde-guest auth\n' "$PREFIX"
+      cat "$made/greetd.pam"
+      printf 'session  optional  pam_exec.so quiet %s/bin/dkde-guest session\n' "$PREFIX"; } > "$made/greetd.pam.new"
+    mv "$made/greetd.pam.new" "$made/greetd.pam"
     install_config "$made/greetd.pam" "$etc/pam.d/greetd" 644
     # The greeter remembers the last session here (writable by the greeter's account).
     install -d -m 755 "$DESTDIR/var/cache/dkde-greeter"

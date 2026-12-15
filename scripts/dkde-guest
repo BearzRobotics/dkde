@@ -1,0 +1,214 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+const helpText = """
+dkde-guest - the login screen's guest session
+
+Usage: dkde-guest setup | status
+       dkde-guest -h | --help | -V | --version
+
+A guest signs in from the login screen without a password, on an account
+with no sudo and no groups, whose home folder lives in memory and is gone at
+logout. Off until /etc/dkde/greeter.toml says:
+
+  [guest]
+  enabled = true
+
+Commands:
+  setup    make the guest account (as root); says what to do next
+  status   say whether the guest session is on and ready
+
+PAM runs "auth" and "session" itself (see dkde-guest(8)); they are not
+meant to be typed.
+
+Options:
+  -h, --help      show this help and exit
+  -V, --version   show the version and exit
+
+Exit status: 0 done; 1 not ready or failed; 2 unknown option or command.
+Manual: man dkde-guest
+"""
+
+const configFile = "/etc/dkde/greeter.toml"
+
+# True when the environment variable is unset or empty.
+fn blank(name) {
+	return env[name] == null || env[name] == ""
+}
+
+fn fail(code, message) {
+	printErr("dkde-guest: ${message}\n")
+	exit(code)
+}
+
+# The [guest] table of the administrator's greeter.toml: enabled, name, home-size, groups.
+# A test may name another file, but never a root-run helper (PAM's environment is not trusted).
+fn settings() {
+	var result = {enabled: false, name: "guest", size: "512M", groups: []}
+	var conf = configFile
+	if (sys.uid() != 0 && !blank("DKDE_GUEST_CONFIG")) { conf = env.DKDE_GUEST_CONFIG }
+	if (!isFile(conf)) { return result }
+	var inGuest = false
+	for (raw in text.split(file.read(conf), "\n")) {
+		var line = text.trim(raw)
+		if (line == "" || text.startsWith(line, "#")) { continue }
+		if (text.startsWith(line, "[")) {
+			inGuest = line == "[guest]"
+			continue
+		}
+		if (!inGuest) { continue }
+		const parts = text.split(line, "=")
+		if (len(parts) < 2) { continue }
+		const key = text.trim(parts[0])
+		# Everything after the first "=", without a trailing comment.
+		var value = text.trim(text.join(text.slice(parts, 1), "="))
+		if (!text.startsWith(value, "\"") && !text.startsWith(value, "[")) { value = text.trim(text.split(value, "#")[0]) }
+		if (key == "enabled") {
+			result.enabled = value == "true"
+		} else if (key == "name" || key == "home-size") {
+			const quoted = text.startsWith(value, "\"") ? text.split(value, "\"") : []
+			const word = len(quoted) >= 2 ? quoted[1] : ""
+			if (key == "name") { result.name = word } else { result.size = word }
+		} else if (key == "groups") {
+			var names = []
+			for (piece in text.split(text.replace(text.replace(value, "[", ""), "]", ""), ",")) {
+				const quoted = text.split(piece, "\"")
+				if (len(quoted) >= 2 && quoted[1] != "") { list.push(names, quoted[1]) }
+			}
+			result.groups = names
+		}
+	}
+	return result
+}
+
+# A name that can only be a plain account name, and a size that can only be a size.
+fn plainName(name) {
+	if (name == "" || text.startsWith(name, "-") || text.width(name) > 32) { return false }
+	for (c in text.chars(name)) {
+		const o = text.ord(c)
+		if (!((o >= 97 && o <= 122) || (o >= 48 && o <= 57) || c == "_" || c == "-")) { return false }
+	}
+	return true
+}
+fn plainSize(size) {
+	if (size == "") { return false }
+	for (c in text.chars(size)) {
+		const o = text.ord(c)
+		if (!((o >= 48 && o <= 57) || c == "k" || c == "K" || c == "m" || c == "M" || c == "g" || c == "G" || c == "%")) { return false }
+	}
+	return true
+}
+
+# The account's line in /etc/passwd as [uid, gid, home, shell], or null.
+fn account(name) {
+	const found = capture(getent passwd $name)
+	if (found.status != 0) { return null }
+	const f = text.split(text.trim(found.out), ":")
+	if (len(f) < 7) { return null }
+	return [int(f[2]), int(f[3]), f[5], f[6]]
+}
+
+# Why the guest account must not be used, or "" when it is as it should be: an ordinary
+# account that belongs to no group but its own and the ones greeter.toml names.
+fn problem(s) {
+	if (!plainName(s.name)) { return "the name is not a plain account name" }
+	if (!plainSize(s.size)) { return "home-size is not a size" }
+	const a = account(s.name)
+	if (a == null) { return "there is no account ${s.name} (run: dkde-guest setup)" }
+	if (a[0] < 1000 || a[0] >= 60000) { return "${s.name} is not an ordinary account (user id ${a[0]})" }
+	if (a[2] != "/home/${s.name}") { return "its home is ${a[2]}, not /home/${s.name}" }
+	const shown = capture(id -Gn $s.name)
+	if (shown.status != 0) { return "cannot read its groups" }
+	for (g in text.split(text.trim(shown.out), " ")) {
+		if (g != s.name && !(g in s.groups)) { return "${s.name} is in the group ${g}, which greeter.toml does not list" }
+	}
+	return ""
+}
+
+fn isMount(dir) {
+	return status(mountpoint -q $dir) == 0
+}
+
+const command = len(args) > 0 ? args[0] : ""
+if (command == "-h" || command == "--help") {
+	print("${helpText}\n")
+	exit(0)
+}
+if (command == "-V" || command == "--version") {
+	print("dkde-guest @VERSION@\n")
+	exit(0)
+}
+if (command == "") {
+	printErr("${helpText}\n")
+	exit(2)
+}
+if (text.startsWith(command, "-")) {
+	printErr("dkde-guest: unknown option '${command}'\n")
+	printErr("Try 'dkde-guest --help'.\n")
+	exit(2)
+}
+
+const s = settings()
+
+if (command == "auth") {
+	# Run by PAM for the login service only, for the guest account only, and only while it is turned on.
+	if (blank("PAM_SERVICE") || env.PAM_SERVICE != "greetd") { exit(1) }
+	if (!s.enabled || blank("PAM_USER") || env.PAM_USER != s.name) { exit(1) }
+	exit(problem(s) == "" ? 0 : 1)
+}
+
+if (command == "session") {
+	if (blank("PAM_SERVICE") || env.PAM_SERVICE != "greetd") { exit(0) }
+	if (!s.enabled || blank("PAM_USER") || env.PAM_USER != s.name) { exit(0) }
+	const a = account(s.name)
+	if (a == null || problem(s) != "") { exit(1) }
+	const home = a[2]
+	const type = blank("PAM_TYPE") ? "" : env.PAM_TYPE
+	if (type == "open_session") {
+		# A home left over from a login that ended badly goes first.
+		if (isMount(home)) { umount -l $home }
+		mkdir -p $home
+		if (status(mount -t tmpfs -o size=${s.size},mode=0700,uid=${a[0]},gid=${a[1]},nosuid,nodev tmpfs $home) != 0) {
+			printErr("dkde-guest: cannot mount the guest's home in memory\n")
+			exit(1)
+		}
+		# What a new account gets, and nothing else.
+		if (isDir("/etc/skel")) {
+			cp -a /etc/skel/. $home/ 2>/dev/null || true
+			chown -R ${a[0]}:${a[1]} $home
+		}
+	} else if (type == "close_session") {
+		# Lazily: a process of the guest may still hold the folder; it ends with the folder's last user.
+		if (isMount(home)) { umount -l $home }
+	}
+	exit(0)
+}
+
+if (command == "setup") {
+	if (sys.uid() != 0) { fail(1, "setup must run as root") }
+	if (!plainName(s.name)) { fail(1, "[guest] name is not a plain account name") }
+	if (!plainSize(s.size)) { fail(1, "[guest] home-size is not a size") }
+	if (account(s.name) == null) {
+		if (status(useradd -M -U -d /home/${s.name} -s /bin/sh -c "Guest" $s.name) != 0) { fail(1, "useradd failed") }
+		# No password at all: only the login screen's PAM rule lets the guest in.
+		passwd -l $s.name >/dev/null 2>&1 || true
+		print("made the account ${s.name}\n")
+	}
+	if (len(s.groups) > 0) { usermod -aG ${text.join(s.groups, ",")} $s.name }
+	mkdir -p /home/${s.name}
+	const why = problem(s)
+	if (why != "") { fail(1, why) }
+	print("The guest account is ready.\nTurn the guest session on in ${configFile}:\n\n  [guest]\n  enabled = true\n")
+	exit(0)
+}
+
+if (command == "status") {
+	const why = problem(s)
+	print("guest session: ${s.enabled ? "on" : "off"} (greeter.toml [guest] enabled)\n")
+	print("account ${s.name}: ${why == "" ? "ready" : why}\n")
+	exit(s.enabled && why == "" ? 0 : 1)
+}
+
+printErr("dkde-guest: unknown command '${command}'\n")
+printErr("Try 'dkde-guest --help'.\n")
+exit(2)

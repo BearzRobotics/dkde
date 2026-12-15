@@ -250,5 +250,31 @@ TESTDIR="$T/logt" dksh "$T/log.harness.dksh" || fail "the greeter's log rotation
 grep -q 'timeout 10 dkde-panel msg reload' "$root/scripts/dkde-reload" || fail "dkde-reload does not put a limit on the panel"
 grep -q 'reply.status == 124' "$root/scripts/dkde-reload" || fail "dkde-reload does not say that the panel did not answer"
 
+# dkde-guest: the guest session is off until greeter.toml turns it on, and the PAM check refuses anything but the
+# login service, the named account, and an ordinary account whose only groups are its own and the listed ones.
+G="$root/scripts/dkde-guest"
+mkdir "$T/gu"
+guest() { env DKDE_GUEST_CONFIG="$T/gu/$1.toml" PAM_SERVICE="$2" PAM_USER="$3" dksh "$G" auth >/dev/null 2>&1; }
+printf '[guest]\nenabled = false\nname = "root"\n' > "$T/gu/off.toml"
+printf '[guest]\nenabled = true\nname = "root"\n' > "$T/gu/root.toml"
+printf '[guest]\nenabled = true\nname = "nosuchguest"\n' > "$T/gu/none.toml"
+printf '[guest]\nenabled = true\nname = "../x"\n' > "$T/gu/bad.toml"
+guest off greetd root && fail "guest: auth accepted while turned off"
+guest root greetd root && fail "guest: auth accepted root"
+guest none greetd nosuchguest && fail "guest: auth accepted an account that does not exist"
+guest bad greetd ../x && fail "guest: auth accepted a name that is not a plain name"
+guest root login root && fail "guest: auth accepted another service"
+guest root greetd someone && fail "guest: auth accepted another account"
+env DKDE_GUEST_CONFIG="$T/gu/none.toml" dksh "$G" status >/dev/null 2>&1 && fail "guest: status ready with no account"
+me=$(id -un)
+if [ "$(id -u)" -ge 1000 ] && [ "$(id -u)" -lt 60000 ] && [ "$HOME" = "/home/$me" ]; then
+    printf '[guest]\nenabled = true\nname = "%s"\n' "$me" > "$T/gu/me.toml"
+    others=$(id -Gn | tr ' ' '\n' | grep -vx "$me" | sed 's/.*/"&"/' | paste -sd, -)
+    printf '[guest]\nenabled = true # on\nname = "%s"\ngroups = [%s]\n' "$me" "$others" > "$T/gu/mine.toml"
+    [ -n "$others" ] && guest me greetd "$me" && fail "guest: auth accepted an account in groups greeter.toml does not list"
+    guest mine greetd "$me" || fail "guest: auth refused an ordinary account whose groups are listed"
+fi
+dksh "$G" setup >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ] && fail "guest: setup ran without root"
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"

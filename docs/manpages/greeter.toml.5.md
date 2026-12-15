@@ -58,10 +58,10 @@ Every colour is checked with GTK's parser; an invalid one logs "greeter.toml: [c
 
 Key	Type	Default	Meaning
 background	colour	"#1d2638"	Screen colour when no picture is shown.
-panel	colour	"rgba(20, 20, 22, 0.72)"	The top bar.
+panel	colour	"rgba(0, 0, 0, 0.35)"	The top bar.
 panel-text	colour	"#f3f3f5"	Text in the top bar.
-card	colour	"rgba(24, 24, 28, 0.78)"	The login box and account list.
-card-border	colour	"rgba(255, 255, 255, 0.16)"	The box's outline.
+card	colour	"rgba(0, 0, 0, 0.62)"	The login box and account list.
+card-border	colour	"rgba(255, 255, 255, 0.22)"	The box's outline.
 text	colour	"#f3f3f5"	Text on the box.
 accent	colour	"#3584e4"	Buttons and highlights.
 input	colour	"rgba(255, 255, 255, 0.12)"	The password field's background.
@@ -72,12 +72,21 @@ style	string	"list"	**list**: every account in a column, the chosen one open for
 position	string	"left"	Where the box sits: **left** (left edge, vertically centred), **center**, **bottom-left**, **bottom-right** or **top-left**. Any other value falls back to **center**.
 width	integer	320	Width of the box in pixels, limited to 240 through 600 (values outside are moved to the nearest limit).
 show-hostname	boolean	true	The computer's name at the left of the top bar.
-show-avatar	boolean	true	The account picture (the account's **USER.face.png** copy, else the initial letter).
+show-avatar	boolean	false	The account picture (the account's **USER.face.png** copy, else the initial letter).
 
 ### [indicators]
 Key	Type	Default	Meaning
 items	array of strings	["session", "power", "clock"]	What the right side of the top bar shows, left to right, in the order written: **session** (the desktop drop-down; used only with **style = "card"**, in list style the session button sits beside the chosen account), **power** (shutdown and restart menu; shown only where logind runs, otherwise omitted), **clock**. Unknown names are skipped; **session** is placed once; repeating the other names is not supported. An empty list shows nothing. If the key is missing the default is used; a value that is not an array of strings is ignored with a warning.
 clock-format	string	"%H:%M"	The clock, as **strftime**/GLib date format: for example **%H:%M** or **%I:%M %p**. The clock updates every 5 seconds.
+
+### [guest]
+A "Guest session" row at the end of the account list: no password, an account in no group but its own, and a home folder kept in memory that is gone at logout. Off until **enabled = true**; the account is made once with **dkde-guest setup** (see **dkde-guest**(8)).
+
+Key	Type	Default	Meaning
+enabled	boolean	false	Offer the guest session. Without it the guest account, if it exists, is listed like any other and cannot sign in without a password.
+name	string	"guest"	The account's name. Letters, digits, **_** and **-** only. Its home must be */home/NAME*.
+home-size	string	"512M"	The most memory the guest's home folder may use: a number with **k**, **M** or **G**, or a percentage of memory.
+groups	array of strings	[]	The groups the account may be in besides its own. The guest session refuses to start if the account is in any other (so a guest that was given sudo by mistake is turned away). On a computer that gives seats through seatd rather than logind, add **"video"**.
 
 # FILES
 */etc/dkde/greeter.toml*

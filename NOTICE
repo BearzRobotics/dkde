@@ -1,6 +1,11 @@
 dkde uses these libraries. dkde-pdf and dkde-pdfcheck contain pdf-zig and pdfrender-zig in binary form;
 dkde-pdf also contains ebook-zig, and with it the part of libarchive that reads RAR.
 
+slick-greeter (Linux Mint's login screen; the look of dkde-greeter follows it)
+  Copyright (c) 2011-2013 Canonical Ltd; 2017 Clement Lefebvre. GPL-3.0.
+  https://github.com/linuxmint/slick-greeter
+  No source or artwork of it is in dkde: dkde-greeter is its own code. It also came from Unity Greeter.
+
 pdf-zig (reads PDF files)
   Copyright (c) 2026 Dakota James Owen Keeler.
   LGPL-2.1-or-later with the Simple Library Usage exception.

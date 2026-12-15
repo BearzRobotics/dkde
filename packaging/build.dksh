@@ -178,6 +178,9 @@ fn choosePamForm() {
 	die("found neither system-auth nor common-auth in /etc/pam.d: set PAM_FORM=system or PAM_FORM=debian")
 }
 
+# The guest session (dkde-guest(8)): inert until greeter.toml turns it on. @BIN@ is the install's bin folder.
+const pamGuestAuth = "auth     [success=done default=ignore]  pam_exec.so quiet @BIN@/dkde-guest auth\n"
+const pamGuestSession = "session  optional  pam_exec.so quiet @BIN@/dkde-guest session\n"
 const pamDebian = """
 auth     include  common-auth
 account  include  common-account
@@ -200,7 +203,11 @@ fn installExtras() {
 	install -d ${etc}/greetd ${etc}/pam.d
 	sed "s|_greetd|${greetdUser}|" data/greetd/config.toml > ${made}/config.toml
 	installConfig("${made}/config.toml", "${etc}/greetd/config.toml", "644")
-	file.write("${made}/greetd.pam", (pamForm == "debian" ? pamDebian : pamSystem) + "\n")
+	const pamBody = (pamForm == "debian" ? pamDebian : pamSystem)
+	# The guest's login rule comes first, so the guest is let in without a password; its home is made by the
+	# session rule, which runs before greetd starts the session.
+	const pamAll = text.replace(pamGuestAuth + text.trim(pamBody) + "\n" + pamGuestSession, "@BIN@", "${prefix}/bin")
+	file.write("${made}/greetd.pam", pamAll)
 	installConfig("${made}/greetd.pam", "${etc}/pam.d/greetd", "644")
 	# The greeter remembers the last session here (writable by the greeter's account).
 	install -d -m 755 ${destdir}/var/cache/dkde-greeter

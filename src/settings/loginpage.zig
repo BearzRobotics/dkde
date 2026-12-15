@@ -113,7 +113,7 @@ pub const LoginPage = struct {
         }, "left").as(gtk.Widget));
         SettingsWindow.addRowDesc(body, common.tr("Width"), common.tr("Of the list or the box, in pixels."), w.spin(&self.cfg, "layout", "width", 240, 600, 320).as(gtk.Widget));
         SettingsWindow.addRowDesc(body, common.tr("Computer name"), common.tr("Shown at the top left."), w.toggle(&self.cfg, "layout", "show-hostname", true).as(gtk.Widget));
-        SettingsWindow.addRowDesc(body, common.tr("Pictures"), common.tr("Each account's picture, or its initial."), w.toggle(&self.cfg, "layout", "show-avatar", true).as(gtk.Widget));
+        SettingsWindow.addRowDesc(body, common.tr("Pictures"), common.tr("Each account's picture, or its initial."), w.toggle(&self.cfg, "layout", "show-avatar", false).as(gtk.Widget));
 
         heading(body, common.tr("Background"));
         SettingsWindow.addRowDesc(body, common.tr("Each account's own background"), common.tr("Shows the desktop background of the account that is chosen. Each account can turn this off for itself below."), w.toggle(&self.cfg, "theme", "user-background", true).as(gtk.Widget));

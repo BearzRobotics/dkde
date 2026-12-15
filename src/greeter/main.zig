@@ -54,6 +54,8 @@ const Greeter = struct {
     window: *gtk.ApplicationWindow,
     users: *gtk.DropDown,
     names: std.ArrayList([:0]u8) = .empty,
+    /// Which of `names` is the guest account, when it is turned on.
+    guest_index: ?usize = null,
     sessions_box: *gtk.DropDown,
     theme: theme_mod.Theme = undefined,
     name_label: *gtk.Label = undefined,
@@ -121,6 +123,7 @@ const Greeter = struct {
             .message = gtk.Label.new(""),
             .button = gtk.Button.newWithLabel(common.tr("Sign in")),
         };
+        self.theme = theme_mod.Theme.load(allocator);
         self.loadUsers();
         self.loadSessions();
 
@@ -129,7 +132,6 @@ const Greeter = struct {
         window.as(gtk.Widget).addCssClass("dkde-greeter");
         window.fullscreen();
 
-        self.theme = theme_mod.Theme.load(allocator);
         self.theme.apply(allocator);
 
         var names: std.ArrayList([]const u8) = .empty;
@@ -340,7 +342,7 @@ const Greeter = struct {
             pick.as(gtk.Widget).setHexpand(1);
             const line = gtk.Box.new(.horizontal, 12);
             line.append(self.avatarFor(name));
-            const label = gtk.Label.new(name.ptr);
+            const label = gtk.Label.new(self.shownName(i).ptr);
             label.as(gtk.Widget).addCssClass("dkde-greeter-name");
             label.setEllipsize(.end);
             label.as(gtk.Widget).setHalign(.start);
@@ -495,10 +497,23 @@ const Greeter = struct {
         _ = self.password.as(gtk.Widget).grabFocus();
     }
 
+    /// What the list shows for an account: its name, or "Guest session".
+    fn shownName(self: *Greeter, index: usize) [:0]const u8 {
+        if (index >= self.names.items.len) return "";
+        if (self.guest_index != null and self.guest_index.? == index) return common.tr("Guest session");
+        return self.names.items[index];
+    }
+
+    fn isGuest(self: *Greeter, index: usize) bool {
+        return self.guest_index != null and self.guest_index.? == index;
+    }
+
     /// The chosen account's name, initial and wallpaper.
     fn showUser(self: *Greeter) void {
         const index = self.users.getSelected();
         const name: [:0]const u8 = if (index < self.names.items.len) self.names.items[index] else "";
+        // The guest has no password: the box shows only the button.
+        if (self.stage != .asking) self.password.as(gtk.Widget).setVisible(@intFromBool(!self.isGuest(index)));
         // Each account starts with the desktop it chose last time.
         if (name.len > 0 and self.sessions.items.len > 1) {
             self.sessions_box.setSelected(self.preferredSessionFor(name));
@@ -510,7 +525,7 @@ const Greeter = struct {
             if (self.theme.wallpaperFor(&wall, name)) |path| self.wallpaper.setFilename(path) else self.wallpaper.setFilename(null);
             return;
         }
-        self.name_label.setText(name);
+        self.name_label.setText(self.shownName(index));
         var initial: [8]u8 = @splat(0);
         const n = if (name.len > 0) std.unicode.utf8ByteSequenceLength(name[0]) catch 1 else 0;
         if (n > 0 and n <= name.len) @memcpy(initial[0..n], name[0..n]);
@@ -526,6 +541,14 @@ const Greeter = struct {
         var len: usize = 0;
         if (glib.fileGetContents("/etc/passwd", &contents, &len, null) == 0) return;
         defer glib.free(contents);
+        var guest_present = false;
+        defer if (guest_present) {
+            if (self.allocator.dupeSentinel(u8, self.theme.guest_name, 0)) |g| {
+                if (self.names.append(self.allocator, g)) |_| {
+                    self.guest_index = self.names.items.len - 1;
+                } else |_| self.allocator.free(g);
+            } else |_| {}
+        };
         var lines = std.mem.splitScalar(u8, contents[0..len], '\n');
         while (lines.next()) |line| {
             var f = std.mem.splitScalar(u8, line, ':');
@@ -538,6 +561,11 @@ const Greeter = struct {
             const shell = f.next() orelse continue;
             if (uid < 1000 or uid >= 60000) continue;
             if (std.mem.endsWith(u8, shell, "nologin") or std.mem.endsWith(u8, shell, "false")) continue;
+            // The guest account is not a person: it is offered last, as "Guest session", and only when turned on.
+            if (self.theme.guest_enabled and std.mem.eql(u8, name, self.theme.guest_name)) {
+                guest_present = true;
+                continue;
+            }
             self.names.append(self.allocator, self.allocator.dupeSentinel(u8, name, 0) catch continue) catch {};
         }
     }
@@ -779,6 +807,7 @@ const Greeter = struct {
                 std.log.info("the sign-in system asks a further question", .{});
                 self.showPrompt(question.prompt);
                 self.password.as(gtk.Editable).setText("");
+                self.password.as(gtk.Widget).setVisible(1);
                 self.button.as(gtk.Widget).setSensitive(1);
                 _ = self.password.as(gtk.Widget).grabFocus();
                 return false;

@@ -22,10 +22,10 @@ const Colour = struct { key: [:0]const u8, css: []const u8, default: [:0]const u
 /// Every colour the theme can set, with the name the stylesheet knows it by.
 const colours = [_]Colour{
     .{ .key = "background", .css = "greeter_bg", .default = "#1d2638" },
-    .{ .key = "panel", .css = "greeter_panel", .default = "rgba(20, 20, 22, 0.72)" },
+    .{ .key = "panel", .css = "greeter_panel", .default = "rgba(0, 0, 0, 0.35)" },
     .{ .key = "panel-text", .css = "greeter_panel_fg", .default = "#f3f3f5" },
-    .{ .key = "card", .css = "greeter_card", .default = "rgba(24, 24, 28, 0.78)" },
-    .{ .key = "card-border", .css = "greeter_card_border", .default = "rgba(255, 255, 255, 0.16)" },
+    .{ .key = "card", .css = "greeter_card", .default = "rgba(0, 0, 0, 0.62)" },
+    .{ .key = "card-border", .css = "greeter_card_border", .default = "rgba(255, 255, 255, 0.22)" },
     .{ .key = "text", .css = "greeter_fg", .default = "#f3f3f5" },
     .{ .key = "accent", .css = "greeter_accent", .default = "#3584e4" },
     .{ .key = "input", .css = "greeter_input", .default = "rgba(255, 255, 255, 0.12)" },
@@ -47,6 +47,9 @@ pub const Theme = struct {
     width: i32,
     show_hostname: bool,
     show_avatar: bool,
+    /// The guest account (off unless greeter.toml turns it on; see dkde-guest(8)).
+    guest_enabled: bool,
+    guest_name: [:0]u8,
     indicators: []Indicator,
     css: [:0]u8,
 
@@ -96,7 +99,9 @@ pub const Theme = struct {
             .position = std.meta.stringToEnum(Position, where) orelse .center,
             .width = std.math.clamp(if (cfg) |c| c.getInt("layout", "width", 320) else 320, 240, 600),
             .show_hostname = if (cfg) |c| c.getBool("layout", "show-hostname", true) else true,
-            .show_avatar = if (cfg) |c| c.getBool("layout", "show-avatar", true) else true,
+            .show_avatar = if (cfg) |c| c.getBool("layout", "show-avatar", false) else false,
+            .guest_enabled = if (cfg) |c| c.getBool("guest", "enabled", false) else false,
+            .guest_name = text(a, cfg, "guest", "name", "guest"),
             .indicators = indicators.toOwnedSlice(a) catch &.{},
             .css = css.toOwnedSliceSentinel(a, 0) catch a.dupeSentinel(u8, "", 0) catch @panic("out of memory"),
         };
@@ -114,6 +119,7 @@ pub const Theme = struct {
         a.free(self.user_wallpapers);
         a.free(self.user_cache);
         a.free(self.clock_format);
+        a.free(self.guest_name);
         a.free(self.indicators);
         a.free(self.css);
     }

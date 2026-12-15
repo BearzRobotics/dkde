@@ -1460,9 +1460,11 @@ box.dkde-power button.destructive-action:hover { background-color: shade(@dkde_d
 window.dkde-greeter { background-color: @greeter_bg; color: @greeter_fg; }
 window.dkde-greeter .dkde-greeter-panel {
   background-color: @greeter_panel;
+  background-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.1));
   color: @greeter_panel_fg;
-  padding: 0 12px;
-  min-height: 28px;
+  padding: 0 10px;
+  min-height: 24px;
+  font-size: 12px;
 }
 window.dkde-greeter .dkde-greeter-panel button,
 window.dkde-greeter .dkde-greeter-panel menubutton > button,
@@ -1518,32 +1520,46 @@ window.dkde-greeter .dkde-greeter-arrow {
 }
 window.dkde-greeter .dkde-greeter-logo { margin: 24px; }
 
-/* The list style: every account a bubble in a column; the chosen one opens for its password. */
+/* The list style: every account a flat dark box; the chosen one opens for its password.
+   The look follows Linux Mint's slick-greeter (credit in docs/credits.md). */
 window.dkde-greeter .dkde-greeter-list { margin: 48px 64px; }
 window.dkde-greeter .dkde-greeter-user {
   background-color: @greeter_card;
   color: @greeter_fg;
   border: 1px solid @greeter_card_border;
-  border-radius: 999px;
-  padding: 6px 8px;
+  border-radius: 2px;
+  padding: 4px 6px;
 }
-window.dkde-greeter .dkde-greeter-user.selected { border-color: @greeter_accent; border-radius: 28px; }
-window.dkde-greeter .dkde-greeter-pick { background: none; border: none; box-shadow: none; color: inherit; padding: 0 4px; }
-window.dkde-greeter .dkde-greeter-open { padding: 8px 8px 6px 8px; }
+window.dkde-greeter .dkde-greeter-user.selected { border-color: @greeter_card_border; }
+window.dkde-greeter .dkde-greeter-pick { background: none; border: none; box-shadow: none; color: inherit; padding: 2px 4px; }
+window.dkde-greeter .dkde-greeter-open { padding: 6px 4px 6px 4px; }
 window.dkde-greeter .dkde-greeter-small { min-width: 48px; min-height: 48px; font-size: 20px; }
 window.dkde-greeter .dkde-greeter-face { min-width: 48px; min-height: 48px; border-radius: 999px; }
 window.dkde-greeter .dkde-greeter-session,
 window.dkde-greeter .dkde-greeter-session > button {
   background-image: none;
-  background-color: @greeter_input;
+  background: none;
   color: @greeter_fg;
   border: none;
   box-shadow: none;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
-  border-radius: 999px;
 }
+window.dkde-greeter .dkde-greeter-list .dkde-greeter-entry {
+  background-color: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 1px;
+  min-height: 28px;
+}
+window.dkde-greeter .dkde-greeter-list .dkde-greeter-entry:focus-within { border-color: rgba(255, 255, 255, 0.9); }
+window.dkde-greeter .dkde-greeter-list button.suggested-action {
+  background: none;
+  color: @greeter_fg;
+  min-width: 0;
+  padding: 0 8px;
+}
+window.dkde-greeter .dkde-greeter-guest { opacity: 0.85; }
 
 /* Ink and toner levels (Settings > Printers): a bar coloured like the cartridge. */
 levelbar.dkde-ink trough { background-color: alpha(currentColor, 0.15); border-radius: 4px; min-height: 8px; }

@@ -16,10 +16,10 @@ user-cache = "/var/cache/dkde-greeter/users"
 
 [colors]
 background = "#1d2638"
-panel = "rgba(20, 20, 22, 0.72)"
+panel = "rgba(0, 0, 0, 0.35)"
 panel-text = "#f3f3f5"
-card = "rgba(24, 24, 28, 0.78)"
-card-border = "rgba(255, 255, 255, 0.16)"
+card = "rgba(0, 0, 0, 0.62)"
+card-border = "rgba(255, 255, 255, 0.22)"
 text = "#f3f3f5"
 accent = "#3584e4"
 input = "rgba(255, 255, 255, 0.12)"
@@ -33,10 +33,22 @@ style = "list"
 position = "left"
 width = 320
 show-hostname = true
-show-avatar = true
+show-avatar = false
 
 [indicators]
 # In the order shown, from the left: session, power, clock
 items = ["session", "power", "clock"]
 # As strftime: "%H:%M" or "%I:%M %p"
 clock-format = "%H:%M"
+
+[guest]
+# A "Guest session" row on the login screen: no password, an account with no groups, and a home folder
+# kept in memory that is gone at logout. Needs the account (run `dkde-guest setup` as root once). See dkde-guest(8).
+enabled = false
+# The account's name.
+name = "guest"
+# How much memory the guest's home folder may use (a number with k, M or G, or a percentage of memory).
+home-size = "512M"
+# The only groups the account may be in besides its own; none is the safe answer. (On a computer
+# that gives seats through seatd rather than logind, the guest needs "video".)
+groups = []

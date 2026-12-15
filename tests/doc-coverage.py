@@ -35,7 +35,7 @@ mandir = os.path.join(root, "docs", "manpages")
 # the unnamed hash files are build leftovers.
 INTERNAL = {"pdfpage-cairo", "pdfpage-z2d"}
 # Section 8 pages: administration helpers the login manager starts.
-SECTION8 = {"dkde-greeter-session", "dkde-greeter-start", "dkde-seatd"}
+SECTION8 = {"dkde-greeter-session", "dkde-greeter-start", "dkde-seatd", "dkde-guest"}
 REQUIRED_SECTIONS = ["NAME", "SYNOPSIS", "DESCRIPTION", "OPTIONS", "EXIT STATUS", "FILES",
                      "EXAMPLES", "SEE ALSO"]
 CONFIG_PAGES = ["dkde.toml", "panel.toml", "term.toml", "compositor.toml", "greeter.toml",
