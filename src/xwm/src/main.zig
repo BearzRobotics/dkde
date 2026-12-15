@@ -81,6 +81,7 @@ const Atom = enum {
     _NET_WM_STRUT_PARTIAL,
     _NET_CLOSE_WINDOW,
     _NET_FRAME_EXTENTS,
+    _NET_REQUEST_FRAME_EXTENTS,
     _GTK_FRAME_EXTENTS,
     _MOTIF_WM_HINTS,
 };
@@ -2444,6 +2445,14 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
         if (ev.type == atom(._DKDE_SNAP_REGION) and d[0] < std.enums.values(keys.Region).len) perform(.{ .snap = @enumFromInt(d[0]) });
         return;
     }
+    // Before it maps, a program asks how wide its frame will be, to size its window to fit.
+    if (ev.type == atom(._NET_REQUEST_FRAME_EXTENTS)) {
+        const ins = deco.insets(false, false);
+        const extents = [_]u32{ @intCast(ins.l), @intCast(ins.r), @intCast(ins.t), @intCast(ins.b) };
+        _ = c.xcb_change_property(conn, c.XCB_PROP_MODE_REPLACE, ev.window, atom(._NET_FRAME_EXTENTS), c.XCB_ATOM_CARDINAL, 32, 4, &extents);
+        _ = c.xcb_flush(conn);
+        return;
+    }
     const cl = findClient(ev.window) orelse return;
     if (ev.type == atom(._NET_ACTIVE_WINDOW)) {
         activate(cl);
@@ -2472,7 +2481,9 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
             _ = c.xcb_flush(conn);
         }
     } else if (ev.type == atom(.WM_CHANGE_STATE)) {
-        if (d[0] == 3) setMinimized(cl, true);
+        // Iconic asks to minimize; Normal, which ICCCM does not define as a request but
+        // programs send, brings the window back.
+        if (d[0] == 3) setMinimized(cl, true) else if (d[0] == 1 and cl.minimized) setMinimized(cl, false);
     } else if (ev.type == atom(._NET_WM_STATE)) {
         for ([_]u32{ d[1], d[2] }) |prop| {
             if (prop == 0) continue;
@@ -2848,6 +2859,7 @@ fn publishSupport() void {
         ._NET_WM_STATE_HIDDEN,            ._NET_WM_WINDOW_TYPE,          ._NET_WM_WINDOW_TYPE_DOCK,        ._NET_WM_WINDOW_TYPE_DESKTOP,
         ._NET_WM_WINDOW_TYPE_DIALOG,      ._NET_WM_STRUT,                ._NET_WM_STRUT_PARTIAL,           ._NET_CLOSE_WINDOW,
         ._NET_WM_NAME,                    ._NET_WM_STATE_SKIP_TASKBAR,   ._NET_WM_STATE_ABOVE,             ._NET_WM_MOVERESIZE,
+        ._NET_FRAME_EXTENTS,              ._NET_REQUEST_FRAME_EXTENTS,
     };
     var list: [supported.len]u32 = undefined;
     for (supported, 0..) |a, i| list[i] = atom(a);

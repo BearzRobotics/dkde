@@ -63,5 +63,12 @@ out=$(run -p noeq 2>&1); rc=$?
 [ $rc -eq 2 ] || fail "profile without =: exit 2 (got $rc)"
 printf '%s' "$out" | grep -q 'expected key = value' || fail "profile without =: the message: $out"
 run --profile= >/dev/null 2>&1; [ $? -eq 2 ] || fail "--profile= needs a name: exit 2"
+# A program named by a relative path is found from where dkde-run was started, not from the profile's folder.
+mkdir -p "$T/start/sub"
+cp "$T/bin/showargs" "$T/start/sub/prog"
+printf 'command = "sub/prog"\ncwd = "%s"\n' "$T/work" > "$T/cfg/dkde/run/rel.toml"
+out=$(cd "$T/start" && run -p rel 2>&1); rc=$?
+[ $rc -eq 7 ] || fail "relative program with a profile folder: exit 7 (got $rc: $out)"
+printf '%s' "$out" | grep -q "^cwd=$T/work " || fail "relative program: the profile's folder was not entered: $out"
 [ $status -eq 0 ] && echo "dkde-run profiles: ok"
 exit $status

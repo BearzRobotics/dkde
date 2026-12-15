@@ -1335,12 +1335,25 @@ fn switchWorkspace(index: usize) void {
     workspaces.refresh();
 }
 
+/// Sends a window to a workspace, and with it the rest of its tab group (a group lives on one
+/// workspace: its tabs left behind would be hidden there with no strip to reach them).
+fn setWorkspace(t: *Toplevel, index: usize) void {
+    t.workspace = index;
+    if (t.group != 0) for (server.managed.items) |o| {
+        if (o != t and o.group == t.group) {
+            o.workspace = index;
+            o.sticky = t.sticky;
+            showIfVisible(o);
+        }
+    };
+    showIfVisible(t);
+}
+
 /// Alt+Shift+number: sends the focused window to another workspace.
 fn moveWindowToWorkspace(index: usize) void {
     if (index >= server.ws.count) return;
     const t = topWindow() orelse return;
-    t.workspace = index;
-    showIfVisible(t);
+    setWorkspace(t, index);
     refocus();
     arrange();
 }
@@ -2272,11 +2285,13 @@ fn overviewButton(pressed: bool) bool {
             if (tile != null and tile.? != e.tile) {
                 // Dropped on another workspace: the window moves there and the overview stays up.
                 const t = e.t;
-                t.workspace = tile.?;
                 t.sticky = false;
+                setWorkspace(t, tile.?);
+                for (ov.entries.items) |*o| {
+                    if (o.t != t and t.group != 0 and o.t.group == t.group) o.tile = tile.?;
+                }
                 e.tile = tile.?;
                 e.target = ov.tiles.place(ov.screen, tile.?, e.x, e.y);
-                showIfVisible(t);
                 updateOverviewHover();
                 return true;
             }
@@ -2793,15 +2808,31 @@ fn rememberGeometry(t: *Toplevel) void {
     const path = memoryPath(&buf) orelse return;
     const text = geometry_mod.format(gpa, &remembered) catch return;
     defer gpa.free(text);
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| {
-        var dir: [1024]u8 = undefined;
-        @memcpy(dir[0..slash], path[0..slash]);
-        dir[slash] = 0;
-        _ = c.mkdir(@ptrCast(&dir), 0o755);
+    if (std.mem.lastIndexOfScalar(u8, path, '/')) |slash| mkdirAll(path[0..slash]);
+    // Written beside the file and renamed over it: a crash or a full disk mid-write
+    // must not leave a half file that the next start reads as the whole memory.
+    var tmp_buf: [1100]u8 = undefined;
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.new", .{path}, 0) catch return;
+    const f = c.fopen(tmp.ptr, "wb") orelse return;
+    const wrote = c.fwrite(text.ptr, 1, text.len, f) == text.len;
+    const closed = c.fclose(f) == 0;
+    if (!wrote or !closed or c.rename(tmp.ptr, path.ptr) != 0) _ = c.unlink(tmp.ptr);
+}
+
+/// `mkdir -p`: every missing folder on the way.
+fn mkdirAll(dir: []const u8) void {
+    var buf: [1024]u8 = undefined;
+    if (dir.len == 0 or dir.len >= buf.len) return;
+    @memcpy(buf[0..dir.len], dir);
+    buf[dir.len] = 0;
+    var i: usize = 1;
+    while (i <= dir.len) : (i += 1) {
+        if (i != dir.len and buf[i] != '/') continue;
+        const keep = buf[i];
+        buf[i] = 0;
+        _ = c.mkdir(@ptrCast(&buf), 0o755);
+        buf[i] = keep;
     }
-    const f = c.fopen(path.ptr, "wb") orelse return;
-    defer _ = c.fclose(f);
-    _ = c.fwrite(text.ptr, 1, text.len, f);
 }
 
 /// Puts a window that has just appeared where its rule or the `placement` setting says.
@@ -2956,6 +2987,13 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
 fn toggleSticky(t: *Toplevel) void {
     t.sticky = !t.sticky;
     if (!t.sticky) t.workspace = server.ws.active;
+    if (t.group != 0) for (server.managed.items) |o| {
+        if (o != t and o.group == t.group) {
+            o.sticky = t.sticky;
+            o.workspace = t.workspace;
+            showIfVisible(o);
+        }
+    };
     showIfVisible(t);
     arrange();
 }
@@ -3155,8 +3193,13 @@ fn onNewLayerSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const scene = c.wlr_scene_layer_surface_v1_create(parent, surface) orelse return;
     const self = gpa.create(LayerSurface) catch return;
     self.* = .{ .surface = surface, .scene = scene };
+    // Not in the list, the hit test would take its data for a window's: refuse it.
+    server.layer_surfaces.append(gpa, self) catch {
+        gpa.destroy(self);
+        c.wlr_layer_surface_v1_destroy(surface);
+        return;
+    };
     scene.*.tree.*.node.data = self;
-    server.layer_surfaces.append(gpa, self) catch {};
     listen(&surface.*.surface.*.events.map, &self.map, LayerSurface.onMap);
     listen(&surface.*.surface.*.events.unmap, &self.unmap, LayerSurface.onUnmap);
     listen(&surface.*.surface.*.events.commit, &self.commit, LayerSurface.onCommit);
@@ -3716,8 +3759,19 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
         const BTN_RIGHT = 0x111;
         if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| {
             if (hit.toplevel) |t| {
-                if (event.button == BTN_LEFT or event.button == BTN_RIGHT) {
+                // A fullscreen window has nowhere else to go: the click is the program's.
+                if ((event.button == BTN_LEFT or event.button == BTN_RIGHT) and !t.fullscreen) {
                     focus(t);
+                    // A maximized window is let out first, under the pointer.
+                    if (t.maximized) {
+                        setMaximized(t, false);
+                        const g = geometryOf(t);
+                        const cx: i32 = @intFromFloat(server.cursor.*.x);
+                        const cy: i32 = @intFromFloat(server.cursor.*.y);
+                        if (cx < g.x or cx >= g.x + g.w or cy < g.y or cy >= g.y + g.h) {
+                            place(t, .{ .x = cx - @divTrunc(g.w, 2), .y = cy - @divTrunc(g.h, 2), .w = g.w, .h = g.h });
+                        }
+                    }
                     // Moving or resizing a tiled window takes it out of the tiling.
                     if (server.policy == .tiling and !t.floating) {
                         t.floating = true;
@@ -4950,13 +5004,16 @@ fn runAutostart() void {
             return;
         }
     }
-    // Written to a file first: the script has quotes of its own.
-    const script_path = std.fmt.bufPrintSentinel(&path_buf, "{s}/dkde-compositor-autostart.sh", .{if (std.c.getenv("XDG_RUNTIME_DIR")) |r| std.mem.span(r) else "/tmp"}, 0) catch return;
-    const file = c.fopen(script_path.ptr, "wb") orelse return;
-    _ = c.fwrite(default_autostart.ptr, 1, default_autostart.len, file);
-    _ = c.fclose(file);
+    // Written to a file first: the script has quotes of its own. A name nobody can
+    // guess, made new: a fixed name in /tmp could be a link someone else planted.
+    const dir: []const u8 = if (std.c.getenv("XDG_RUNTIME_DIR")) |r| std.mem.span(r) else "/tmp";
+    const script_path = std.fmt.bufPrintSentinel(&path_buf, "{s}/dkde-autostart.XXXXXX", .{dir}, 0) catch return;
+    const fd = c.mkstemp(script_path.ptr);
+    if (fd < 0) return;
+    _ = c.write(fd, default_autostart.ptr, default_autostart.len);
+    _ = c.close(fd);
     var cmd_buf: [1100]u8 = undefined;
-    const cmd = std.fmt.bufPrint(&cmd_buf, "sh {s}", .{script_path}) catch return;
+    const cmd = std.fmt.bufPrint(&cmd_buf, "sh {s}; rm -f {s}", .{ script_path, script_path }) catch return;
     runCommand(cmd);
 }
 

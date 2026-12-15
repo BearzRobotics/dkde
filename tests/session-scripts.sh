@@ -218,5 +218,37 @@ ln -s "$(command -v timeout)" "$T/gs/bin/timeout"
 env -i PATH="$T/gs/bin" HOME="$T/gs" timeout 30 dksh "$root/scripts/dkde-greeter-start" >"$T/gs/out" 2>&1
 [ "$(cat "$T/gs/labwc-args" 2>/dev/null)" = "--exit" ] || fail "a missing dkde-greeter did not end the compositor: $(cat "$T/gs/out")"
 
+# The greeter's log: the one before is kept, the new one is made by renaming a fresh file over the name (a link
+# planted there is replaced, never written through), and nothing is left behind.
+{
+    sed -n '/^fn logIsOurs(name) {$/,/^}$/p;/^fn rotateLog(current, previous) {$/,/^}$/p' "$root/scripts/dkde-greeter-session"
+    cat <<'HARNESS'
+const d = env.TESTDIR
+var failed = 0
+fn check(ok, message) {
+	if (!ok) {
+		printErr("FAIL greeter log: ${message}\n")
+		failed += 1
+	}
+}
+file.write("${d}/log", "old messages\n")
+check(rotateLog("${d}/log", "${d}/previous"), "rotating a plain log failed")
+check(file.read("${d}/previous") == "old messages\n", "the log before was not kept")
+check(file.read("${d}/log") == "", "the new log is not empty")
+check(text.startsWith(capture(ls -l ${d}/log).out, "-rw-r--r--"), "the new log is not readable by others")
+check(len(glob("${d}/log.*")) == 0, "a temporary file was left behind")
+ln -s ${d}/target ${d}/linked
+check(!rotateLog("${d}/linked", "${d}/previous2"), "a link was taken as the log")
+check(!exists("${d}/target"), "something was made through a link")
+exit(failed == 0 ? 0 : 1)
+HARNESS
+} > "$T/log.harness.dksh"
+mkdir "$T/logt"
+TESTDIR="$T/logt" dksh "$T/log.harness.dksh" || fail "the greeter's log rotation"
+
+# dkde-reload gives the panel a limited time and says so when it does not answer.
+grep -q 'timeout 10 dkde-panel msg reload' "$root/scripts/dkde-reload" || fail "dkde-reload does not put a limit on the panel"
+grep -q 'reply.status == 124' "$root/scripts/dkde-reload" || fail "dkde-reload does not say that the panel did not answer"
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"
