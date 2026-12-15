@@ -77,6 +77,41 @@ fn onCalendarClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
     common.contextmenu.detachLater(popover);
 }
 
+/// The Start button's picture: the grid icon, or the picture `start-icon` names (an icon of the theme, or a
+/// file; a file that is not an ordinary picture of a usable size gives the grid again).
+fn startPicture(setting: [:0]const u8) *gtk.Widget {
+    const grid = struct {
+        fn make() *gtk.Widget {
+            const icon = gtk.Image.newFromIconName("view-app-grid-symbolic");
+            icon.setPixelSize(16);
+            return icon.as(gtk.Widget);
+        }
+    }.make;
+    if (setting.len == 0) return grid();
+    if (std.mem.indexOfScalar(u8, setting, '/') == null) {
+        const icon = gtk.Image.newFromIconName(setting);
+        icon.setPixelSize(24);
+        return icon.as(gtk.Widget);
+    }
+    // Read on the interface's thread: an ordinary file of at most 8 MiB whose header says at most 16 million pixels.
+    const pixbuf = @import("gdkpixbuf2");
+    var w: c_int = 0;
+    var h: c_int = 0;
+    if (!common.fsio.isPlainFileUnder(setting, 8 << 20) or pixbuf.Pixbuf.getFileInfo(setting.ptr, &w, &h) == null or @as(i64, w) * h > 16_000_000) {
+        std.log.warn("panel.toml start-icon {s} is not a picture of a usable size; the grid icon is shown", .{setting});
+        return grid();
+    }
+    var err: ?*glib.Error = null;
+    const scaled = pixbuf.Pixbuf.newFromFileAtScale(setting.ptr, 24, 24, 1, &err) orelse {
+        std.log.warn("panel.toml start-icon {s} cannot be read; the grid icon is shown", .{setting});
+        return grid();
+    };
+    const picture = gtk.Picture.newForPaintable(gdk.Texture.newForPixbuf(scaled).as(gdk.Paintable));
+    picture.as(gtk.Widget).setSizeRequest(24, 24);
+    picture.setCanShrink(0);
+    return picture.as(gtk.Widget);
+}
+
 pub const Bar = struct {
     allocator: std.mem.Allocator,
     window: *gtk.Window,
@@ -114,6 +149,7 @@ pub const Bar = struct {
         thickness: c_int,
         position: Position,
         autohide: bool,
+        start_image: [:0]const u8,
         on_start: *const fn (*anyopaque) void,
         on_start_data: *anyopaque,
         tray: ?*Tray,
@@ -177,9 +213,7 @@ pub const Bar = struct {
         // The Start button: a grid icon and the word, as one flat button.
         const start = gtk.Button.new();
         const start_content = gtk.Box.new(.horizontal, 8);
-        const start_icon = gtk.Image.newFromIconName("view-app-grid-symbolic");
-        start_icon.setPixelSize(16);
-        start_content.append(start_icon.as(gtk.Widget));
+        start_content.append(startPicture(start_image));
         if (!vertical) start_content.append(gtk.Label.new(common.tr("Start")).as(gtk.Widget));
         start.setChild(start_content.as(gtk.Widget));
         start.as(gtk.Widget).addCssClass("dkde-start");
