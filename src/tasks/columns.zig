@@ -72,8 +72,52 @@ pub const Column = enum {
     }
 };
 
-/// Shown in Details the first time; the View menu turns the others on.
-pub const details_default = [_]Column{ .name, .pid, .status, .user, .cpu, .memory, .disk, .gpu, .threads };
+/// The columns the Processes page starts with.
+pub const basic = [_]Column{ .name, .pid, .status, .cpu, .memory, .disk, .gpu };
+/// How much the Details menu shows: each level adds columns to the one before. "Everything" is every column.
+pub const standard = [_]Column{ .name, .pid, .status, .user, .cpu, .memory, .disk, .gpu, .threads };
+pub const detailed = standard ++ [_]Column{ .priority, .cpu_time, .started, .command };
+
+pub const Level = enum {
+    basic,
+    standard,
+    detailed,
+    everything,
+    /// The columns were picked one by one and match no level.
+    custom,
+
+    pub fn columns(self: Level) []const Column {
+        return switch (self) {
+            .basic => &basic,
+            .standard => &standard,
+            .detailed => &detailed,
+            .everything, .custom => std.enums.values(Column),
+        };
+    }
+
+    /// The level whose columns are exactly `visible`.
+    pub fn of(visible: []const bool) Level {
+        inline for (.{ Level.basic, Level.standard, Level.detailed, Level.everything }) |lv| {
+            var same = true;
+            for (std.enums.values(Column)) |c| {
+                const want = std.mem.indexOfScalar(Column, lv.columns(), c) != null;
+                if (visible[@intFromEnum(c)] != want) same = false;
+            }
+            if (same) return lv;
+        }
+        return .custom;
+    }
+};
+
+test "a column set is told back as its level" {
+    var vis: [std.enums.values(Column).len]bool = @splat(false);
+    for (basic) |c| vis[@intFromEnum(c)] = true;
+    try std.testing.expectEqual(Level.basic, Level.of(&vis));
+    vis[@intFromEnum(Column.swap)] = true;
+    try std.testing.expectEqual(Level.custom, Level.of(&vis));
+    for (std.enums.values(Column)) |c| vis[@intFromEnum(c)] = true;
+    try std.testing.expectEqual(Level.everything, Level.of(&vis));
+}
 
 /// The Windows names for nice values: root may go above Normal, anyone below.
 pub const priorities = [_]struct { label: [:0]const u8, nice: c_int }{

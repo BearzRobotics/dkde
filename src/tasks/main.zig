@@ -28,12 +28,17 @@ const Sampler = sampler_mod.Sampler;
 const Table = table_mod.Table;
 const t = common.tr;
 
+/// A page by name; the old Details page is the Processes page now.
+fn parsePage(name: []const u8) ?PageId {
+    if (std.mem.eql(u8, name, "details")) return .processes;
+    return std.meta.stringToEnum(PageId, name);
+}
+
 pub const PageId = enum {
     processes,
     performance,
     startup,
     users,
-    details,
     services,
     security,
     firewall,
@@ -45,7 +50,6 @@ pub const PageId = enum {
             .performance => "Performance",
             .startup => "Startup apps",
             .users => "Users",
-            .details => "Details",
             .services => "Services",
             .security => "Security",
             .firewall => "Firewall",
@@ -59,7 +63,6 @@ pub const PageId = enum {
             .performance => "utilities-system-monitor-symbolic",
             .startup => "system-run-symbolic",
             .users => "system-users-symbolic",
-            .details => "view-list-symbolic",
             .services => "preferences-system-symbolic",
             .security => "security-high-symbolic",
             .firewall => "security-medium-symbolic",
@@ -68,12 +71,10 @@ pub const PageId = enum {
     }
 };
 
-const base_rail = [_]PageId{ .processes, .performance, .startup, .users, .details, .services };
+const base_rail = [_]PageId{ .processes, .performance, .startup, .users, .services };
 /// The pages in the rail: Security only where AppArmor or SELinux runs, Firewall where a firewall tool is installed.
 var rail_buf: [8]PageId = undefined;
 var rail_pages: []const PageId = &base_rail;
-/// Details is the Processes list as one flat list with the other columns; it can be left out of the rail.
-var show_details: bool = true;
 
 /// Update speed: how often everything is read again.
 pub const Speed = enum {
@@ -131,7 +132,6 @@ pub const TaskManager = struct {
     stack: *gtk.Stack,
     search: *gtk.SearchEntry,
     processes: *Table = undefined,
-    details: *Table = undefined,
     perf: *perfview.Perf,
     users: *users_mod.Page = undefined,
     services: *services_mod.Page = undefined,
@@ -208,7 +208,7 @@ pub const TaskManager = struct {
 
         self.refresh();
         self.setSpeed(self.speed);
-        const start = std.meta.stringToEnum(PageId, self.configString("start-page", "processes")) orelse .processes;
+        const start = parsePage(self.configString("start-page", "processes")) orelse .processes;
         self.showPage(if (start == .settings) .processes else start);
         if (self.config.getBool("tasks", "rail-collapsed", false)) self.setRailCollapsed(true);
         return self;
@@ -216,7 +216,6 @@ pub const TaskManager = struct {
 
     /// What the settings say about the backends, instead of what is detected.
     fn readOverrides(self: *TaskManager) void {
-        show_details = self.config.getBool("tasks", "details-page", true);
         firewall_mod.forced = std.meta.stringToEnum(firewall_mod.firewall.Backend, self.configString("firewall-backend", "auto"));
         security_mod.forced = std.meta.stringToEnum(security_mod.security.Kind, self.configString("security-module", "auto"));
     }
@@ -225,7 +224,6 @@ pub const TaskManager = struct {
     fn computeRail() void {
         var n: usize = 0;
         for (base_rail) |p| {
-            if (p == .details and !show_details) continue;
             rail_buf[n] = p;
             n += 1;
         }
@@ -281,7 +279,7 @@ pub const TaskManager = struct {
             const names = gtk.StringList.new(null);
             for (rail_pages) |p| names.append(p.title());
             dd.setModel(names.as(gio.ListModel));
-            const current = std.meta.stringToEnum(PageId, self.configString("start-page", "processes")) orelse .processes;
+            const current = parsePage(self.configString("start-page", "processes")) orelse .processes;
             dd.setSelected(@intCast(std.mem.indexOfScalar(PageId, rail_pages, current) orelse 0));
         }
     }
@@ -381,13 +379,11 @@ pub const TaskManager = struct {
             const i = std.mem.indexOfScalar(PageId, rail_pages, page) orelse 0;
             if (self.rail.getRowAtIndex(@intCast(i))) |r| self.rail.selectRow(r);
         }
-        const searchable = page == .processes or page == .details;
+        const searchable = page == .processes;
         self.search.as(gtk.Widget).setSensitive(@intFromBool(searchable));
         self.processes.shown = page == .processes;
-        self.details.shown = page == .details;
         switch (page) {
             .processes => self.processes.rebuild(),
-            .details => self.details.rebuild(),
             .users => {
                 self.users.reload();
                 self.users.refresh();
@@ -406,9 +402,8 @@ pub const TaskManager = struct {
     fn buildPages(self: *TaskManager) void {
         const a = self.gpa;
         const all = std.enums.values(columns.Column);
-        self.processes = Table.create(a, &self.sampler, &self.actions, "processes", all, &.{ .name, .pid, .status, .cpu, .memory, .disk, .gpu }, .grouped, true);
-        self.details = Table.create(a, &self.sampler, &self.actions, "details", all, &columns.details_default, .flat, false);
-        for ([_]*Table{ self.processes, self.details }) |tb| {
+        self.processes = Table.create(a, &self.sampler, &self.actions, "processes", all, &columns.basic, .grouped, true);
+        for ([_]*Table{self.processes}) |tb| {
             tb.owner = self;
             tb.on_selection = onTableSelection;
             tb.on_goto = onGoto;
@@ -429,7 +424,6 @@ pub const TaskManager = struct {
         _ = self.stack.addNamed(perf_page.as(gtk.Widget), "performance");
         _ = self.stack.addNamed(self.startup.widget, "startup");
         _ = self.stack.addNamed(self.users.widget, "users");
-        _ = self.stack.addNamed(self.tablePage(self.details, .details), "details");
         _ = self.stack.addNamed(self.services.widget, "services");
         self.makeBackendPages();
         _ = self.stack.addNamed(self.settingsPage(), "settings");
@@ -482,10 +476,32 @@ pub const TaskManager = struct {
         view_button.setLabel(t("View"));
         view_button.setMenuModel(view_menu.as(gio.MenuModel));
         bar.append(view_button.as(gtk.Widget));
+        // Details: how much is shown, as a radio menu; each level turns on more columns.
+        const level_menu = gio.Menu.new();
+        defer level_menu.as(gobject.Object).unref();
+        level_menu.append(t("Basic"), "table.level::basic");
+        level_menu.append(t("Standard (adds user and threads)"), "table.level::standard");
+        level_menu.append(t("Detailed (adds priority, CPU time, start time, command line)"), "table.level::detailed");
+        level_menu.append(t("Everything"), "table.level::everything");
+        const level_action = gio.SimpleAction.newStateful("level", glib.VariantType.new("s"), glib.Variant.newString(@tagName(columns.Level.of(&tb.visible))));
+        _ = gio.SimpleAction.signals.change_state.connect(level_action, *Table, &onLevelChosen, tb, .{});
+        tb.action_group.as(gio.ActionMap).addAction(level_action.as(gio.Action));
+        level_action.as(gobject.Object).unref();
+        const level_button = gtk.MenuButton.new();
+        level_button.setLabel(t("Details"));
+        level_button.setMenuModel(level_menu.as(gio.MenuModel));
+        bar.append(level_button.as(gtk.Widget));
         root.as(gtk.Widget).insertActionGroup("table", tb.action_group.as(gio.ActionGroup));
         root.append(services_mod.scrolled(bar));
         root.append(tb.widget);
         return root.as(gtk.Widget);
+    }
+
+    fn onLevelChosen(action: *gio.SimpleAction, value: ?*glib.Variant, tb: *Table) callconv(.c) void {
+        const v = value orelse return;
+        const level = std.meta.stringToEnum(columns.Level, std.mem.span(v.getString(null))) orelse return;
+        action.setState(v);
+        tb.setLevel(level);
     }
 
     fn onModeChosen(action: *gio.SimpleAction, value: ?*glib.Variant, tb: *Table) callconv(.c) void {
@@ -513,7 +529,7 @@ pub const TaskManager = struct {
         var pages: [rail_buf.len + 1]?[*:0]const u8 = @splat(null);
         for (rail_pages, 0..) |p, i| pages[i] = p.title();
         const start = gtk.DropDown.newFromStrings(@ptrCast(&pages));
-        const current = std.meta.stringToEnum(PageId, self.configString("start-page", "processes")) orelse .processes;
+        const current = parsePage(self.configString("start-page", "processes")) orelse .processes;
         start.setSelected(@intCast(std.mem.indexOfScalar(PageId, rail_pages, current) orelse 0));
         _ = gobject.Object.signals.notify.connect(start, *TaskManager, &onStartChosen, self, .{ .detail = "selected" });
         self.start_dropdown = start;
@@ -523,7 +539,7 @@ pub const TaskManager = struct {
         shortcut.setXalign(0);
         shortcut.setWrap(1);
         shortcut.as(gtk.Widget).addCssClass("dim-label");
-        grid.attach(shortcut.as(gtk.Widget), 0, 5, 2, 1);
+        grid.attach(shortcut.as(gtk.Widget), 0, 4, 2, 1);
 
         const fw_names = [_:null]?[*:0]const u8{ t("Automatic"), t("firewalld"), t("ufw"), t("nftables"), t("iptables"), t("None (hide the page)") };
         const fw = gtk.DropDown.newFromStrings(@ptrCast(&fw_names));
@@ -536,18 +552,8 @@ pub const TaskManager = struct {
         sec.setSelected(optionIndex(&sec_values, self.configString("security-module", "auto")));
         _ = gobject.Object.signals.notify.connect(sec, *TaskManager, &onSecurityChosen, self, .{ .detail = "selected" });
         settingRow(grid, 3, t("Security module"), t("Which mandatory access control the Security page manages. Applies at once."), sec.as(gtk.Widget));
-        const details = gtk.Switch.new();
-        details.setActive(@intFromBool(show_details));
-        _ = gtk.Switch.signals.state_set.connect(details, *TaskManager, &onDetailsToggled, self, .{});
-        settingRow(grid, 4, t("Details page"), t("Details is the process list as one flat list. The Processes page can show the same: View, One flat list, and View, Columns for the extra columns. Turn this off to hide the Details page."), details.as(gtk.Widget));
         root.append(grid.as(gtk.Widget));
         return root.as(gtk.Widget);
-    }
-
-    fn onDetailsToggled(_: *gtk.Switch, state: c_int, self: *TaskManager) callconv(.c) c_int {
-        self.config.setBool("tasks", "details-page", state != 0) catch {};
-        self.applyBackends();
-        return 0;
     }
 
     fn settingRow(grid: *gtk.Grid, row: c_int, title: [:0]const u8, detail: [:0]const u8, control: *gtk.Widget) void {
@@ -632,7 +638,6 @@ pub const TaskManager = struct {
         if (self.minimized()) return;
         switch (self.page) {
             .processes => self.processes.rebuild(),
-            .details => self.details.rebuild(),
             .users => {
                 if (self.sampler.tick % 10 == 0) self.users.reload();
                 self.users.refresh();
@@ -651,7 +656,6 @@ pub const TaskManager = struct {
     fn currentTable(self: *TaskManager) ?*Table {
         return switch (self.page) {
             .processes => self.processes,
-            .details => self.details,
             else => null,
         };
     }
@@ -678,10 +682,6 @@ pub const TaskManager = struct {
     fn onGoto(owner: *anyopaque, where: table_mod.Goto, pid: u32) void {
         const self: *TaskManager = @ptrCast(@alignCast(owner));
         switch (where) {
-            .details => {
-                self.showPage(.details);
-                self.details.selectPid(pid);
-            },
             .service => {
                 const p = self.sampler.processes.getPtr(pid) orelse return;
                 self.services.select(p.unitSlice());
@@ -692,7 +692,7 @@ pub const TaskManager = struct {
 
     fn onShowUser(owner: *anyopaque, name: []const u8) void {
         const self: *TaskManager = @ptrCast(@alignCast(owner));
-        self.showPage(.details);
+        self.showPage(.processes);
         var zb: [40]u8 = undefined;
         self.search.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&zb, "{s}", .{name}, 0) catch return);
     }
@@ -705,7 +705,6 @@ pub const TaskManager = struct {
     fn onSearchChanged(entry: *gtk.SearchEntry, self: *TaskManager) callconv(.c) void {
         const text = std.mem.span(entry.as(gtk.Editable).getText());
         self.processes.setQuery(text);
-        self.details.setQuery(text);
     }
 
     // ---- commands ----------------------------------------------------------------------------
@@ -774,7 +773,6 @@ pub const TaskManager = struct {
     fn onDestroy(_: *gtk.ApplicationWindow, self: *TaskManager) callconv(.c) void {
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
         self.processes.destroy();
-        self.details.destroy();
         self.users.destroy();
         self.services.destroy();
         if (self.security) |sp| sp.destroy();
@@ -842,7 +840,7 @@ const instance = struct {
         if (n > 0) {
             const msg = std.mem.trim(u8, buf[0..@intCast(n)], " \n");
             if (std.mem.startsWith(u8, msg, "show ")) {
-                if (std.meta.stringToEnum(PageId, msg["show ".len..])) |p| manager.showPage(p);
+                if (parsePage(msg["show ".len..])) |p| manager.showPage(p);
             }
         }
         manager.window.as(gtk.Window).present();
@@ -859,7 +857,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .usage = "[--page PAGE] [--resource NAME]",
         .options =
         \\  --page PAGE      open on a page: processes performance startup
-        \\                    users details services security firewall
+        \\                    users services security firewall
         \\                    settings (--tab is an older name). A separate
         \\                    argument: --page services. Unknown: ignored.
         \\  --resource NAME open Performance on cpu, memory or a device
@@ -892,7 +890,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (i + 1 < args.len) : (i += 1) {
         const arg = std.mem.span(args[i]);
         if (std.mem.eql(u8, arg, "--tab") or std.mem.eql(u8, arg, "--page"))
-            app.page = std.meta.stringToEnum(PageId, std.mem.span(args[i + 1]));
+            app.page = parsePage(std.mem.span(args[i + 1]));
         if (std.mem.eql(u8, arg, "--resource")) {
             app.resource = std.mem.span(args[i + 1]);
             app.page = .performance;

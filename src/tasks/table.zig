@@ -37,7 +37,7 @@ const t = common.tr;
 const column_count = @typeInfo(Column).@"enum".field_names.len;
 
 pub const Mode = enum { grouped, tree, flat };
-pub const Goto = enum { details, service };
+pub const Goto = enum { service };
 
 const Row = struct {
     header: bool = false,
@@ -292,6 +292,34 @@ pub const Table = struct {
             const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
             simple.setState(glib.Variant.newBoolean(@intFromBool(on)));
         }
+        self.syncLevel();
+        self.saveState();
+        self.render();
+    }
+
+    /// The Details menu's radio button follows the columns.
+    pub fn syncLevel(self: *Table) void {
+        const found = self.action_group.as(gio.ActionMap).lookupAction("level") orelse return;
+        const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
+        simple.setState(glib.Variant.newString(@tagName(columns.Level.of(&self.visible))));
+    }
+
+    /// Shows the columns of a level of detail (the Details menu).
+    pub fn setLevel(self: *Table, level: columns.Level) void {
+        if (level == .custom) return;
+        for (self.offered) |c| {
+            if (c == .name) continue;
+            const on = std.mem.indexOfScalar(columns.Column, level.columns(), c) != null;
+            self.visible[@intFromEnum(c)] = on;
+            if (self.cols[@intFromEnum(c)]) |col| col.setVisible(@intFromBool(on));
+            var ab: [48]u8 = undefined;
+            const name = std.fmt.bufPrintSentinel(&ab, "col-{s}", .{@tagName(c)}, 0) catch continue;
+            if (self.action_group.as(gio.ActionMap).lookupAction(name)) |found| {
+                const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
+                simple.setState(glib.Variant.newBoolean(@intFromBool(on)));
+            }
+        }
+        self.syncLevel();
         self.saveState();
         self.render();
     }
@@ -785,7 +813,6 @@ pub const Table = struct {
         second.as(gobject.Object).unref();
         const third = gio.Menu.new();
         third.append(t("Open file location"), "table.open-location");
-        third.append(t("Go to details"), "table.goto-details");
         third.append(t("Go to service"), "table.goto-service");
         third.append(t("Properties"), "table.properties");
         const copy = gio.Menu.new();
@@ -798,7 +825,7 @@ pub const Table = struct {
         m.appendSection(null, third.as(gio.MenuModel));
         third.as(gobject.Object).unref();
 
-        const simple = [_][:0]const u8{ "end", "end-tree", "force", "suspend", "resume", "affinity", "open-location", "goto-details", "goto-service", "properties" };
+        const simple = [_][:0]const u8{ "end", "end-tree", "force", "suspend", "resume", "affinity", "open-location", "goto-service", "properties" };
         for (simple) |name| self.addAction(name, null);
         self.addAction("priority", glib.VariantType.new("i"));
         self.addAction("io-priority", glib.VariantType.new("s"));
@@ -839,7 +866,6 @@ pub const Table = struct {
         self.enable("resume", suspended);
         self.enable("open-location", p.path_len > 0);
         self.enable("goto-service", p.unit_len > 0);
-        self.enable("goto-details", std.mem.eql(u8, self.name, "processes"));
         if (self.action_group.as(gio.ActionMap).lookupAction("efficiency")) |found| {
             const simple: *gio.SimpleAction = @ptrCast(@alignCast(found));
             simple.setState(glib.Variant.newBoolean(@intFromBool(p.efficient())));
@@ -880,7 +906,6 @@ pub const Table = struct {
         if (eql(u8, name, "affinity")) return acts.affinity(pid);
         if (eql(u8, name, "open-location")) return acts.openLocation(pid);
         if (eql(u8, name, "properties")) return acts.properties(pid);
-        if (eql(u8, name, "goto-details")) return if (self.on_goto) |f| f(self.owner, .details, pid);
         if (eql(u8, name, "goto-service")) return if (self.on_goto) |f| f(self.owner, .service, pid);
         if (eql(u8, name, "priority")) return acts.setPriority(pid, param.?.getInt32());
         if (eql(u8, name, "io-priority")) {
