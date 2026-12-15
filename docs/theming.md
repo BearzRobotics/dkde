@@ -164,3 +164,17 @@ above without the prefix) go in `[colors]`, or in `[colors-light]` /
 `[colors-dark]` for one scheme only. See `theme.toml(5)` for every key. Programs
 read the theme when they start and when `dkde.toml` changes; editing a theme file
 while testing shows after the next change in Settings or a restart.
+
+## Having a theme made by an artist
+
+`dkde-theme new NAME` writes a README.md into the theme folder that explains every part of a theme and
+ends with a list to hand to an artist. In short, ask for: a palette (a hex value for each colour role,
+light and dark if both are wanted, plus an accent, with the contrast of text on background stated); a
+wallpaper (PNG or JPEG, 3840 x 2160, the important part in the middle third because the edges are cropped
+on other screens); a login background of the same size, softer than the wallpaper; a logo (transparent
+PNG 256 x 256 or an SVG, shown 64 pixels high on a dark background); a 16-colour terminal palette with a
+background and foreground; fonts only if they may be redistributed (family names and licence); and the
+licence of every file. Icon themes and CSS rules are optional extras and much more work.
+
+The built-in stylesheet, `data/style.css`, begins with a long comment that explains how it is loaded,
+how its rules are named, how GTK CSS differs from web CSS, and which sections it has.

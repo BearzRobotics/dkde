@@ -395,11 +395,17 @@ try:
 
 const readmeTemplate = '# @NAME@
 
-A DKDE theme. Edit theme.toml; every key is commented out until you set it.
+A DKDE theme: one folder that sets the whole look of the desktop at once, the colours, the
+fonts, the icons, the wallpaper, the terminal colours and the login screen. Edit theme.toml;
+every key in it is commented out until you set it, and a key you leave alone keeps the
+normal DKDE look. You never copy the DKDE style sheet: you only write what is different.
 
     dkde-theme check .       look for mistakes
     dkde-theme try .         open Settings with the theme chosen, nothing installed
     make install             install into /usr (or PREFIX=~/.local, DESTDIR=pkg)
+
+Start with theme.toml alone. Most good themes are a dozen lines: an accent, a dark or light
+choice, a wallpaper and a few colours. Add style.css, icons and fonts only if you need them.
 
 ## What goes where
 
@@ -411,9 +417,105 @@ A DKDE theme. Edit theme.toml; every key is commented out until you set it.
 | icons/NAME/     | share/icons/NAME/                         | an icon theme (index.theme + icons); name it in theme.toml |
 | fonts/          | share/fonts/@NAME@/                        | font files; name the family in theme.toml |
 
-To make it the default of a distribution, set `theme = "@NAME@"` under `[appearance]` in
-the shipped dkde.toml (share/dkde/dkde.toml). A user can still pick another in Settings >
-Appearance, or set their own values, which win over the theme.
+A theme lies between the system defaults and the settings a person made themselves: built-in < share/dkde/*.toml
+< the theme < ~/.config/dkde/*.toml. A person who set their own accent keeps it; choosing a theme in
+Settings > Appearance clears their own values for the keys the theme sets, so the theme shows at once.
+
+## What each part of theme.toml changes
+
+[theme]          name, description, author, licence, version, url. Shown in Settings and by
+                 dkde-theme list. Only for people; nothing changes on screen.
+[appearance]     accent (the colour of the start button, the bar under running apps, focus
+                 rings, switches that are on), dark (true or false: which of the two colour
+                 sets is used), font and monospace-font (a Pango name such as "Inter 11"),
+                 icon-theme (apps, folders, file types) and ui-icon-theme (small glyphs on
+                 buttons and toolbars).
+[colors]         the interface colours, below. [colors-light] and [colors-dark] set a colour for
+                 one scheme only and win over [colors]. Set both when the theme works in both.
+[wallpaper]      image, color, fit (cover, contain, fill, center), slideshow-dir and
+                 slideshow-minutes. This is the desktop background.
+[terminal]       color-scheme, color-background, color-foreground and color-0 to color-15: the
+                 terminal palette for every profile that does not set its own.
+[greeter]        the login screen pictures: background and logo.
+[greeter-colors] the login screen colours (it runs before anyone is logged in, so it cannot
+                 read the user settings and has its own set).
+
+Any colour GTK reads works: #rrggbb, rgb(), rgba(), a name, or shade(#3584e4, 1.2).
+
+## The colours, and what each one paints
+
+Names are the variables of data/style.css without the dkde_ prefix (fg-dim is @dkde_fg_dim).
+
+| Key            | Paints                                                      | Tip |
+|----------------|-------------------------------------------------------------|-----|
+| bg             | window background, the taskbar                              | the main colour of the theme |
+| fg             | text on bg                                                  | at least 4.5:1 contrast with bg |
+| chrome-alt     | title bars, toolbars, status bars                           | a step away from bg, not a new hue |
+| surface        | what content sits on: lists, text fields, cards, menus      | lightest in light mode, a step above bg in dark |
+| surface-dim    | sunken areas: table headers, wells                          | between bg and outline |
+| container      | raised areas: side panels, tool strips                      | close to bg |
+| fg-dim         | secondary text: hints, descriptions                         | still 4.5:1 with surface |
+| outline        | quiet 1 pixel borders                                       | barely visible |
+| outline-strong | borders that must be seen: text fields, menus               | visible on surface |
+| selection      | a selected row                                              | text on it must stay readable |
+| primary        | filled buttons and the Start menu column; WHITE text on it  | dark enough for white text |
+| success        | done, connected, healthy                                    | green |
+| warning, caution, danger | getting full, nearly full, failed or destructive  | yellow, orange, red; keep their meaning |
+| osd            | the dark pill behind the volume and brightness display      | dark in every theme |
+
+## When you need style.css
+
+Colours cannot change shapes. Use style.css for corner radius, spacing, font weight, a different
+look for one widget. Rules are plain GTK CSS and may use the colours as @dkde_accent, @dkde_bg and so
+on, so they follow light and dark and the accent. The file is loaded after the built-in style and
+the colours, before the style.css the user wrote, so you need no !important. Find the class name of a
+widget by starting a program with GTK_DEBUG=interactive (the GTK inspector). The built-in style,
+data/style.css in the DKDE sources, starts with a long comment that explains how it is built and
+how rules are named. Pictures, fonts and @import cannot be loaded from style.css: use theme.toml.
+
+## Test it
+
+1. dkde-theme check .  reports unknown keys, colours GTK cannot read, missing pictures.
+2. dkde-theme try .    opens Settings with the theme chosen, nothing installed.
+3. Look at the panel, the Start menu, Files, Settings, the Terminal and the login screen, in light
+   and in dark. Check that text is readable on every surface, that a selected row can be seen, and
+   that disabled buttons still look different from enabled ones.
+
+## Commissioning a theme: what to ask an artist for
+
+Hand an artist this list. Everything not on it is optional, and DKDE fills it in.
+
+1. A palette, as a table of hex values: for light and for dark if both are wanted, one value for each
+   colour in the table above (bg, fg, chrome-alt, surface, surface-dim, container, fg-dim, outline,
+   outline-strong, selection, primary) plus one accent. State the contrast of fg on bg and of white
+   on primary. success, warning, caution, danger and osd are normally left as they are.
+2. The mood in words, and whether it should be dark, light or both. Two or three reference
+   pictures help more than adjectives.
+3. A desktop wallpaper: PNG or JPEG, 3840 x 2160 (16:9). Ask for the important part in the middle
+   third, because "cover" crops the edges on other shapes of screen (16:10, ultrawide, a phone
+   sized panel). Add a 3840 x 2400 version if the picture cannot be cropped safely. A set of
+   pictures can be offered as a slideshow. Say who owns the picture and under what licence.
+4. A login screen background, the same format, usually softer or darker than the wallpaper,
+   because the login card lies over it and its text must stay readable. 3840 x 2160.
+5. A logo or mark for the login screen: a transparent PNG at 256 x 256 or better, or an SVG, that
+   reads well on a dark background. It is shown 64 pixels high, bottom left.
+6. A terminal palette: the 16 ANSI colours plus a background and a foreground, as hex values, with
+   the text readable on that background in every one of the 16.
+7. Fonts, if the look depends on them: the family names and the licence. Only fonts that may be
+   redistributed can be shipped in a theme folder (the SIL Open Font Licence is the usual one).
+   An interface font and a monospace font are two separate choices.
+8. Optional, and much more work: an icon theme (scalable SVG icons, with a symbolic set for the
+   small glyphs), or rules for corner radius, spacing and font weight (style.css).
+
+Deliverables: the pictures at full size, the palette as text, the licence of every file, and the name
+the theme should have. The theme folder is then made from these: nothing in it needs the artist
+to know how DKDE works.
+
+## Make it the default
+
+A distribution makes it the default by putting theme = "@NAME@" under [appearance] in the
+shipped dkde.toml (share/dkde/dkde.toml). The login screen uses the theme named there. A user can
+still pick another in Settings > Appearance.
 
 Manual: man theme.toml, man dkde-theme, and docs/theming.md in the dkde sources.
 '

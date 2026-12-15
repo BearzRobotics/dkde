@@ -1,34 +1,93 @@
-/* dkde stylesheet. Every component loads this file; no component hard-codes
- * a colour. The accent and the light/dark choice are applied through the
- * variables below. */
+/* ============================================================================================
+ * dkde stylesheet
+ *
+ * Every dkde program loads this one file, so the whole desktop looks the same and is restyled in one
+ * place. No program writes a colour into its code: colours are the variables defined just below, and
+ * the rules use them. That is what lets one theme, one accent colour and the light/dark switch change
+ * every window at once.
+ *
+ * HOW IT IS LOADED (lowest priority first; a later rule wins when two are equally specific)
+ *   1. GTK's own theme.
+ *   2. This file (share/dkde/style.css).
+ *   3. The variables, regenerated at run time from dkde.toml and the active theme's theme.toml. They
+ *      REPLACE the defaults written below: the values here are only what shows when nothing sets them.
+ *   4. The theme's own style.css.
+ *   5. The person's ~/.config/dkde/style.css.
+ *   So a theme or a user file only needs the rules it wants to change; it does not copy this file.
+ *
+ * HOW THE RULES ARE NAMED
+ *   window.dkde             every dkde window carries this class: rules that start with it apply to all
+ *                           of them, and beat the equivalent rule in GTK's theme (more specific).
+ *   window.dkde-panel       the taskbar window; window.dkde-greeter the login screen, and so on.
+ *   .dkde-<thing>           a part that dkde makes itself (dkde-task, dkde-menu, dkde-tray ...).
+ *                           Program-specific parts carry the program in the name (dkde-calc-key,
+ *                           dkde-cal-cell, dkde-perf-title).
+ *   .pos-top/-bottom/-left/-right, .vertical
+ *                           the panel's position; the rules for a vertical bar swap padding and borders.
+ *   :checked, :hover, .active, .running, .urgent
+ *                           states. GTK sets the pseudo-classes; dkde adds the plain classes.
+ *
+ * GTK CSS IS NOT WEB CSS
+ *   - Colours are named with @define-color and used as @name. There is no var(--x).
+ *   - shade(@c, 1.1) lightens (>1) or darkens (<1) a colour; alpha(@c, 0.3) makes it see-through.
+ *   - Only the properties GTK knows work (see the GTK CSS documentation). A mistake in one rule is
+ *     logged and the rule is skipped; the rest of the file still loads.
+ *   - To find a widget's class names, open a program with GTK_DEBUG=interactive (the GTK inspector).
+ *
+ * WHAT IS IN HERE, in order
+ *   1. The colour variables (below).
+ *   2. The shell: the base window, the taskbar and its buttons, the Start menu.
+ *   3. The window template: title bar, menu bar, tabs, path bar, popovers, Settings cards.
+ *   4. The desktop: icons, toasts, tray, quick settings, desktop switcher, on-screen display.
+ *   5. The accent on GTK's own widgets (switches, check boxes, progress bars, focus rings).
+ *   6. Controls and containers: buttons, entries, tabs, scrollbars and the like.
+ *   7. Programs: calendar, Task Manager, screenshot tool, software store, PDF and image viewers,
+ *      terminal panes, calculator, printers, battery.
+ *   8. The login screen (its colours come from greeter.toml instead).
+ *
+ * FOR PROGRAM AUTHORS: never write a colour in code or in a rule that is not a variable. A new kind of
+ * widget that shows GTK's own blue needs a rule in section 5. See docs/theming.md.
+ * ============================================================================================ */
 
+/* ---- 1. The colour variables ---------------------------------------------------------------
+ * Light values here. In dark mode the programs redefine every one of them (see common/style.zig), so
+ * a rule written with a variable is right in both. A theme sets them by name in [colors] of
+ * theme.toml (dkde_fg_dim is "fg-dim"). */
+
+/* The accent: the start button, running-app bars, focus rings, switches that are on, selection marks.
+ * The user's choice in Settings > Appearance replaces it. */
 @define-color dkde_accent #3584e4;
 /* The surfaces (light here; dkde.toml's dark mode redefines them all, see common/style.zig).
  * dkde_bg is the window chrome. */
-@define-color dkde_bg #f6f5f4;
-@define-color dkde_fg #1e1e1e;
-@define-color dkde_chrome_alt #ebeae8;
-@define-color dkde_surface #ffffff;
-@define-color dkde_surface_dim #eae9e7;
-@define-color dkde_container #f2f1f0;
-@define-color dkde_fg_dim #5e5c64;
-@define-color dkde_outline #deddda;
-@define-color dkde_outline_strong #c0bfbc;
-@define-color dkde_selection #e3effc;
+@define-color dkde_bg #f6f5f4;              /* window background and the panel */
+@define-color dkde_fg #1e1e1e;              /* text on it */
+@define-color dkde_chrome_alt #ebeae8;      /* a second chrome shade: title bars, toolbars, status bars */
+@define-color dkde_surface #ffffff;         /* what content sits on: lists, text fields, cards, menus */
+@define-color dkde_surface_dim #eae9e7;     /* a sunken area inside a surface: a table header, a well */
+@define-color dkde_container #f2f1f0;       /* a raised area: a side panel, a tool strip */
+@define-color dkde_fg_dim #5e5c64;          /* secondary text: hints, descriptions, timestamps */
+@define-color dkde_outline #deddda;         /* a quiet 1px border */
+@define-color dkde_outline_strong #c0bfbc;  /* a border that has to be seen: fields, menus */
+@define-color dkde_selection #e3effc;       /* a selected row or cell */
 /* White text sits on this: filled buttons and the Start menu's column. */
 @define-color dkde_primary #1c71d8;
-@define-color dkde_success #26a269;
+@define-color dkde_success #26a269;         /* done, connected, healthy */
 /* Fixed, not themed: meanings that must look the same in light and dark. */
-@define-color dkde_warning #f5c211;
-@define-color dkde_caution #ff7800;
-@define-color dkde_danger #c01c28;
-@define-color dkde_osd #1e1e1e;
+@define-color dkde_warning #f5c211;         /* yellow: getting full, take note */
+@define-color dkde_caution #ff7800;         /* orange: nearly full */
+@define-color dkde_danger #c01c28;          /* red: failed, destructive, full */
+@define-color dkde_osd #1e1e1e;             /* the dark pill behind the volume and brightness display */
 
+/* ---- 2. The shell: base window, taskbar, Start menu ----------------------------------------- */
+
+/* The base of every dkde window. */
 window.dkde {
   background-color: @dkde_bg;
   color: @dkde_fg;
 }
 
+/* The taskbar window itself is see-through; the painted bar is .dkde-panel-body inside it, so the bar
+ * can have rounded or floating looks without the window showing a box behind it. */
 window.dkde-panel {
   background-color: transparent;
   color: @dkde_fg;
@@ -165,6 +224,9 @@ window.dkde-panel label.dkde-task-badge {
   margin: -3px -5px 0 0;
 }
 
+/* ---- The Start menu ----
+ * The backdrop is an invisible full-screen window that catches a click outside the menu to close it.
+ * dkde-menu-left is the pinned column (white text on @dkde_primary), dkde-menu-right the lists. */
 window.dkde-menu-backdrop {
   background-color: transparent;
 }
@@ -215,8 +277,10 @@ box.dkde-menu .dkde-menu-search {
   margin-top: 6px;
 }
 
-/* ---- The window template: 32px title bar, 26px menu bar, 36px toolbar or tabs, content,
- * 24px status bar. Flat, 1px hairlines, 4px corners on controls, 6px on cards and windows. ---- */
+/* ---- 3. The window template: 32px title bar, 26px menu bar, 36px toolbar or tabs, content,
+ * 24px status bar. Flat, 1px hairlines, 4px corners on controls, 6px on cards and windows. ----
+ * These sizes are the look: a theme that changes one should change its neighbours with it, or the
+ * title bar, menu bar and toolbar stop lining up. Every program's window is built from these parts. */
 
 window.dkde headerbar {
   background-color: @dkde_bg;
@@ -610,6 +674,8 @@ label.dkde-setting-desc {
   opacity: 0.7;
 }
 
+/* ---- 4. The desktop: icons, toasts, tray, quick settings, desktop switcher, on-screen display ---- */
+
 /* Desktop icons sit on the wallpaper, so they need to read on any picture. */
 .dkde-desktop-item {
   border-radius: 6px;
@@ -817,7 +883,7 @@ label.dkde-keycap {
   padding: 0;
 }
 
-/* ---- The accent on GTK's own widgets ----
+/* ---- 5. The accent on GTK's own widgets ----
  * GTK's built-in theme bakes its blue into these rules instead of reading a
  * variable, so they are restated here with the accent. (Selection colours of
  * text and lists are left to the theme.) */
@@ -879,7 +945,10 @@ notebook > header.top > tabs > tab:checked {
   box-shadow: inset 0 -4px @dkde_accent;
 }
 
-/* ---- Controls and containers ---- */
+/* ---- 6. Controls and containers ----
+ * Buttons (flat, suggested, destructive, link), entries, notebooks, scrollbars, lists. The look every
+ * program shares; a theme that wants rounder or squarer controls changes them here (in its own
+ * style.css, with the same selectors). */
 
 window.dkde button {
   background-image: none;
@@ -1043,6 +1112,10 @@ window.dkde .dkde-statusbar button {
   padding-bottom: 0;
 }
 window.dkde paned > separator { background-color: @dkde_outline; }
+
+/* ---- 7. Programs ----
+ * From here on, each block belongs to one program (named in its heading). They only use the variables
+ * above, so a theme that sets the colours restyles them with no rules of its own. */
 
 /* Calendar: the month grid, and the liturgical colours (fixed, not themed). */
 .dkde-cal-cell {
@@ -1471,7 +1544,11 @@ box.dkde-power button.destructive-action:hover { background-color: shade(@dkde_d
   opacity: 0.6;
 }
 
-/* The login screen. The greeter_ colours come from greeter.toml (greeter/theme.zig). */
+/* ---- 8. The login screen ----
+ * It has no access to dkde.toml (it runs before anyone has logged in), so its colours are the
+ * @greeter_* variables, written from greeter.toml and the system's theme. The greeter's pictures
+ * (background, logo) are theme.toml's [greeter] keys, not CSS.
+ * The greeter_ colours come from greeter.toml (greeter/theme.zig). */
 window.dkde-greeter { background-color: @greeter_bg; color: @greeter_fg; }
 window.dkde-greeter .dkde-greeter-panel {
   background-color: @greeter_panel;
