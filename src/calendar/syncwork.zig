@@ -65,6 +65,8 @@ pub const Work = struct {
 /// Merges the events of an iCalendar file in. An event with a UID already here
 /// replaces that event; the rest are added. Returns how many were read.
 pub fn importFile(allocator: std.mem.Allocator, cfg: *common.Config, path: [:0]const u8, utc_to_local: common.ics.UtcToLocal) !usize {
+    // The Windows importer stops at 8 MB too.
+    if (!common.fsio.isPlainFileUnder(path, 8 << 20)) return error.ReadFailed;
     var contents: [*]u8 = undefined;
     var len: usize = 0;
     var err: ?*glib.Error = null;

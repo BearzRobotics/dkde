@@ -636,8 +636,12 @@ const HexEditor = struct {
         defer glib.free(path);
         const path_z = std.mem.span(path);
         var err: ?*glib.Error = null;
-        if (file.queryInfo("standard::size", .{}, null, &err)) |info| {
+        if (file.queryInfo("standard::size,standard::type", .{}, null, &err)) |info| {
             defer info.as(gobject.Object).unref();
+            // A pipe or a device has no size and no end: reading it would freeze the window for good.
+            if (info.getFileType() != .regular) {
+                return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open the file"), common.tr("Only ordinary files can be opened here, not pipes, devices or folders."));
+            }
             if (@as(u64, @intCast(info.getSize())) > fileLimit()) {
                 return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The file is too large"), common.tr("dkde-hex holds the whole file in memory and opens files up to 1 GiB, fewer when memory is short."));
             }

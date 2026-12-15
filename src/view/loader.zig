@@ -197,6 +197,12 @@ pub const LoadError = error{ Read, Unsupported, TooBig, OutOfMemory };
 pub fn load(uri: [:0]const u8) LoadError!*Picture {
     const file = gio.File.newForUri(uri);
     defer file.as(gobject.Object).unref();
+    // Asked first: an endless file or one of many gigabytes is not read (a picture of the largest size
+    // allowed is far smaller than this).
+    if (file.queryInfo("standard::size,standard::type", .{}, null, null)) |info| {
+        defer info.as(gobject.Object).unref();
+        if (info.getFileType() != .regular or @as(u64, @intCast(@max(info.getSize(), 0))) > max_file_bytes) return error.Read;
+    }
     var contents: [*]u8 = undefined;
     var len: usize = 0;
     if (file.loadContents(null, &contents, &len, null, null) == 0) return error.Read;
@@ -205,6 +211,9 @@ pub fn load(uri: [:0]const u8) LoadError!*Picture {
     errdefer c_alloc.free(bytes);
     return fromBytes(uri, bytes);
 }
+
+/// The largest picture file read: 512 MiB.
+const max_file_bytes: u64 = 512 << 20;
 
 /// Makes a picture of `bytes` (which it then owns).
 pub fn fromBytes(uri: [:0]const u8, bytes: []u8) LoadError!*Picture {

@@ -4420,6 +4420,9 @@ const Calc = struct {
             if (std.mem.eql(u8, kind, "h")) {
                 const e = f.next() orelse continue;
                 const r = f.next() orelse continue;
+                // The history is kept to 10000 entries elsewhere; a file with more is cut here, or it
+                // would build a row for every one.
+                if (self.history.items.len >= 10000) continue;
                 const ed = self.gpa.dupe(u8, e) catch continue;
                 const rd = self.gpa.dupe(u8, r) catch {
                     self.gpa.free(ed);

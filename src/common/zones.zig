@@ -18,6 +18,12 @@ fn open(name: []const u8) ?*glib.TimeZone {
         const before = std.mem.lastIndexOfScalar(u8, wanted[0..last], '/') orelse return null;
         wanted = wanted[before + 1 ..];
     }
+    // A zone name is letters, digits and a few signs; "..", or anything else, would make GLib read some
+    // other file as a zone.
+    if (wanted.len == 0 or std.mem.indexOf(u8, wanted, "..") != null) return null;
+    for (wanted) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '+' or c == '-' or c == '/' or c == ':' or c == ' ')) return null;
+    }
     var buf: [128]u8 = undefined;
     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{wanted}, 0) catch return null;
     return glib.TimeZone.newIdentifier(z);
