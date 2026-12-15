@@ -71,7 +71,13 @@ pub const DinitLine = struct {
 /// the braces mark the state wanted.
 pub fn parseDinitLine(line: []const u8) ?DinitLine {
     const open = std.mem.indexOfScalar(u8, line, '[') orelse return null;
-    const close = std.mem.indexOfScalarPos(u8, line, open, ']') orelse return null;
+    var close = std.mem.indexOfScalarPos(u8, line, open, ']') orelse return null;
+    // An internal service has a bracket inside the bracket: "[[+]     ] boot".
+    if (line[open + 1 ..].len > 0 and line[open + 1] == '[') {
+        var j = close + 1;
+        while (j < line.len and line[j] == ' ') j += 1;
+        if (j < line.len and line[j] == ']') close = j else return null;
+    }
     const marks = line[open + 1 .. close];
     var rest = std.mem.trim(u8, line[close + 1 ..], " ");
     const name_end = std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len;

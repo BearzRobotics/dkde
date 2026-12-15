@@ -1178,6 +1178,20 @@ test "dinit lists" {
     try std.testing.expectEqualStrings("Failed", list.items[2].status());
 }
 
+test "dinit lists as a real machine prints them (internal services, a failure)" {
+    const gpa = std.testing.allocator;
+    var list: std.ArrayList(Service) = .empty;
+    defer list.deinit(gpa);
+    parseDinitList(gpa, &list, "[[+]     ] boot\n[{+}     ] tty1 (pid: 444)\n[{+}     ] loginready (has console)\n[{+}     ] sshd-keys\n[     {X}] ttyS0 (exit status: 1)\n[{+}     ] dktty8 (pid: 441)\n", false);
+    try std.testing.expectEqual(@as(usize, 6), list.items.len);
+    try std.testing.expectEqualStrings("boot", list.items[0].nameSlice());
+    try std.testing.expectEqualStrings("Active", list.items[0].status());
+    try std.testing.expectEqual(@as(u32, 444), list.items[1].pid);
+    try std.testing.expectEqualStrings("loginready", list.items[2].nameSlice());
+    try std.testing.expectEqualStrings("Failed", list.items[4].status());
+    try std.testing.expectEqualStrings("dktty8", list.items[5].nameSlice());
+}
+
 test "systemctl lists" {
     const gpa = std.testing.allocator;
     var list: std.ArrayList(Service) = .empty;
