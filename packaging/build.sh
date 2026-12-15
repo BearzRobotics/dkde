@@ -126,6 +126,10 @@ build() {
             ${XCB_PREFIX:+-Dxcb-prefix="$XCB_PREFIX"} \
             --system "$src/zig-pkg" --prefix "$PREFIX" $FLAGS install)
     fi
+    # The files take their modes from the build folder: made owner-writable and not writable by group or
+    # others, whatever the umask of the build was (a package built under umask 002 would ship group-writable
+    # programs and init scripts).
+    chmod -R u+rwX,go+rX,go-w "$PREFIX"
 }
 
 # Puts the file $1 at $2 with mode $3. A file already there that differs is the
@@ -181,7 +185,7 @@ PAM
     # The guest session (dkde-guest(8)): inert until greeter.toml turns it on.
     { printf 'auth     [success=done default=ignore]  pam_exec.so quiet %s/bin/dkde-guest auth\n' "$PREFIX"
       cat "$made/greetd.pam"
-      printf 'session  optional  pam_exec.so quiet %s/bin/dkde-guest session\n' "$PREFIX"; } > "$made/greetd.pam.new"
+      printf 'session  required  pam_exec.so quiet %s/bin/dkde-guest session\n' "$PREFIX"; } > "$made/greetd.pam.new"
     mv "$made/greetd.pam.new" "$made/greetd.pam"
     install_config "$made/greetd.pam" "$etc/pam.d/greetd" 644
     # The greeter remembers the last session here (writable by the greeter's account).

@@ -51,7 +51,10 @@ fn publish(dir: []const u8, suffix: []const u8, kind: [:0]const u8, image: ?[]co
     defer pixbuf.as(@import("gobject2").Object).unref();
     // Written beside the target and renamed over it, so the greeter never reads half a picture.
     var temp_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp = std.fmt.bufPrintSentinel(&temp_buf, "{s}.tmp", .{target}, 0) catch return;
+    // The name cannot be guessed: the folder is writable by everyone, and another account could otherwise leave
+    // a link under the expected name and have this write go through it to a file of the user's.
+    const random = (@as(u64, glib.randomInt()) << 32) | glib.randomInt();
+    const temp = std.fmt.bufPrintSentinel(&temp_buf, "{s}.{x}.tmp", .{ target, random }, 0) catch return;
     if (pixbuf.savev(temp.ptr, kind.ptr, null, null, null) == 0) {
         log.warn("cannot write {s}: the login screen will not show your picture", .{temp});
         return;

@@ -326,6 +326,8 @@ fn onIdentity(dd: *gtk.DropDown, _: *gobject.ParamSpec, _: ?*anyopaque) callconv
     const i = dd.getSelected();
     if (i >= ui.identities.items.len or i == ui.chosen) return;
     ui.chosen = i;
+    // What was typed for one account is not sent to another.
+    if (ui.entry) |e| e.as(gtk.Editable).setText("");
     setStatus("", false);
     startSession();
 }

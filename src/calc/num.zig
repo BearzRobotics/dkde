@@ -310,6 +310,11 @@ fn snapToWhole(a: std.mem.Allocator, x: Number) Error!Number {
 pub fn mod(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
     if (y.isZero()) return error.DivisionByZero;
     const q = try floor(a, try div(a, x, y));
+    // An inexact operand carries about 77 digits: a quotient with more digits than that is mostly rounding,
+    // and the remainder worked out from it would be wrong (2^100000 mod 7 came out 0, not 2).
+    if (x == .big or y == .big) {
+        if (q == .exact and q.exact.num.bitCountAbs() > 200) return error.TooLarge;
+    }
     return sub(a, x, try mul(a, q, y));
 }
 
@@ -863,4 +868,14 @@ test "a power too large to work out exactly is a float" {
     const p = try pow(a, base, try fromInt(a, 10_000_000_000));
     try std.testing.expectApproxEqRel(@as(f64, 2.718281828459045), p.toFloat(), 1e-9);
     try std.testing.expectError(error.TooLarge, pow(a, try fromInt(a, 7), try fromInt(a, 10_000_000_000)));
+}
+
+test "a remainder of a huge inexact number is refused, not made up" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const big = try pow(a, try fromInt(a, 2), try fromInt(a, 100_000));
+    try std.testing.expectError(error.TooLarge, mod(a, big, try fromInt(a, 7)));
+    const small = try mod(a, try fromInt(a, -1), try fromInt(a, 3));
+    try std.testing.expectEqual(@as(f64, 2), small.toFloat());
 }

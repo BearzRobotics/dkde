@@ -245,7 +245,7 @@ fn parseStamp(text: []const u8, zone: ?[]const u8, convert: Converters) ?Stamp {
     const d = digits(u8, text[6..8]) orelse return null;
     if (y < 1 or mo < 1 or mo > 12 or d < 1 or d > civil.daysInMonth(y, mo)) return null;
     const date: Date = .{ .year = y, .month = mo, .day = d };
-    if (text.len < 15 or text[8] != 'T') return .{ .date = date, .minute = 0, .all_day = true, .written_date = date };
+    if (text.len < 13 or text[8] != 'T') return .{ .date = date, .minute = 0, .all_day = true, .written_date = date };
     const h = digits(u16, text[9..11]) orelse return null;
     const mi = digits(u16, text[11..13]) orelse return null;
     if (h > 23 or mi > 59) return null;
@@ -500,6 +500,7 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
         if (std.ascii.eqlIgnoreCase(name, "BEGIN")) {
             if (std.ascii.eqlIgnoreCase(value, "VEVENT")) {
                 in_event = true;
+                in_alarm = false; // an alarm left open does not swallow this event
                 draft = .{};
             } else if (std.ascii.eqlIgnoreCase(value, "VALARM")) in_alarm = true;
             continue;
@@ -1140,4 +1141,15 @@ test "a rule that cannot be worked out is not made up" {
     defer feed.deinit();
     try std.testing.expectEqual(@as(usize, 1), feed.events.len);
     try std.testing.expectEqual(events.Repeat.none, feed.events[0].repeat);
+}
+
+test "an alarm left open does not swallow the next event, and a time without seconds is a time" {
+    const a = std.testing.allocator;
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:one\r\nDTSTART:20261105T100000\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:b\r\nSUMMARY:two\r\nDTSTART:20261106T1415\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    var feed = try parse(a, text, null);
+    defer feed.deinit();
+    try std.testing.expectEqual(@as(usize, 2), feed.events.len);
+    try std.testing.expect(!feed.events[1].all_day);
+    try std.testing.expectEqual(@as(u16, 14 * 60 + 15), feed.events[1].start);
 }

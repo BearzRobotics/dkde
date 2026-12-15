@@ -150,6 +150,7 @@ pub const Ctx = struct {
     pub fn termEmbed(ctx: *const Ctx) *std.Build.Module {
         const m = ctx.b.createModule(.{ .root_source_file = ctx.b.path("src/term/embed.zig"), .target = ctx.target, .optimize = ctx.optimize, .link_libc = true });
         m.addImport("common", ctx.common);
+        m.addImport("cli", ctx.cli);
         const dep = ctx.dkterm();
         m.addImport("ghostty-vt", dep.module("ghostty-vt"));
         m.addImport("termcore", dep.module("termcore"));

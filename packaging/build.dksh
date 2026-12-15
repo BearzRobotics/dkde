@@ -147,6 +147,10 @@ fn build() {
 		$zig @xwords
 		cd $src
 	}
+	# The files take their modes from the build folder: made owner-writable and not writable by group or
+	# others, whatever the umask of the build was (a package built under umask 002 would ship group-writable
+	# programs and init scripts).
+	chmod -R u+rwX,go+rX,go-w $prefix
 }
 
 # Puts the file `from` at `to` with mode `perm`. A file already there that differs is the
@@ -180,7 +184,7 @@ fn choosePamForm() {
 
 # The guest session (dkde-guest(8)): inert until greeter.toml turns it on. @BIN@ is the install's bin folder.
 const pamGuestAuth = "auth     [success=done default=ignore]  pam_exec.so quiet @BIN@/dkde-guest auth\n"
-const pamGuestSession = "session  optional  pam_exec.so quiet @BIN@/dkde-guest session\n"
+const pamGuestSession = "session  required  pam_exec.so quiet @BIN@/dkde-guest session\n"
 const pamDebian = """
 auth     include  common-auth
 account  include  common-account

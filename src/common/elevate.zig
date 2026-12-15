@@ -581,8 +581,19 @@ fn submit(job: *Job) void {
 
 // ---- running sudo ---------------------------------------------------------
 
-/// The sudo to run; the tests name their stand-in by its full path.
-var sudo_program: []const u8 = "sudo";
+/// The sudo to run; the tests name their stand-in by its full path. Empty: the system's own (see `sudoProgram`).
+var sudo_program: []const u8 = "";
+
+/// The program that gets the administrator's password: a fixed system path, never a lookup through the user's
+/// PATH, where a program of the user's own named sudo (in ~/.local/bin, say) would be handed every password
+/// typed into the dialog.
+fn sudoProgram() []const u8 {
+    if (sudo_program.len > 0) return sudo_program;
+    for ([_][:0]const u8{ "/usr/bin/sudo", "/bin/sudo", "/usr/local/bin/sudo", "/usr/sbin/sudo", "/run/wrappers/bin/sudo" }) |path| {
+        if (std.c.access(path.ptr, std.c.X_OK) == 0) return path;
+    }
+    return "/usr/bin/sudo";
+}
 
 /// Between the password and a shell command's input: the shell discards
 /// everything up to it, so a password sudo did not read goes no further.
@@ -638,7 +649,7 @@ fn spawnSudo(job: *Job) void {
     var words: std.ArrayList([]const u8) = .empty;
     defer words.deinit(a);
     const options: []const []const u8 = if (job.probing) &.{ "-k", "-n", "--" } else if (job.verifying) &.{ "-S", "-k", "-p", "", "-v" } else &.{ "-S", "-k", "-p", "", "--" };
-    words.append(a, sudo_program) catch return finish(job, .failed, "out of memory");
+    words.append(a, sudoProgram()) catch return finish(job, .failed, "out of memory");
     words.appendSlice(a, options) catch return finish(job, .failed, "out of memory");
     if (marked) words.appendSlice(a, &.{ "sh", "-c", skip_to_marker, input_marker }) catch return finish(job, .failed, "out of memory");
     if (!job.verifying) for (job.argv) |arg| words.append(a, arg) catch return finish(job, .failed, "out of memory");
@@ -796,6 +807,9 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
 
     const wrong = job.verifying and (std.ascii.findIgnoreCase(stderr_text, "incorrect password") != null or
         std.ascii.findIgnoreCase(stderr_text, "sorry, try again") != null or
+        // sudo-rs words it differently.
+        std.ascii.findIgnoreCase(stderr_text, "authentication failed") != null or
+        std.ascii.findIgnoreCase(stderr_text, "incorrect authentication attempt") != null or
         std.ascii.findIgnoreCase(stderr_text, "authentication failure") != null);
     if (wrong and job.from_session) {
         // The kept password no longer works: close the lock and ask for it again.

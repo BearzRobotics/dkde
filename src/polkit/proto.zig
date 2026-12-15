@@ -163,14 +163,42 @@ pub fn startTimeFromStat(content: []const u8) ?u64 {
     return null;
 }
 
-/// Text from another program, made safe to show in a label: control characters
-/// become spaces. Labels show plain text, never markup.
+/// Text from another program, made safe to show in a label: control characters, line ends included, become
+/// spaces (a caller could otherwise add lines that look like the dialog's own message), the characters that
+/// reverse the direction of text are left out (they can make one command read as another), and anything that
+/// is not valid UTF-8 (or was cut in the middle of a character) is dropped or shown as ?. Labels show plain
+/// text, never markup.
 pub fn cleanText(text: []const u8, out: []u8) []const u8 {
     var n: usize = 0;
-    for (text) |c| {
-        if (n >= out.len) break;
-        out[n] = if ((c < 0x20 and c != '\n') or c == 0x7f) ' ' else c;
-        n += 1;
+    var i: usize = 0;
+    while (i < text.len) {
+        const len = std.unicode.utf8ByteSequenceLength(text[i]) catch {
+            if (n + 1 > out.len) break;
+            out[n] = '?';
+            n += 1;
+            i += 1;
+            continue;
+        };
+        if (i + len > text.len) break; // cut in the middle of a character
+        const cp = std.unicode.utf8Decode(text[i..][0..len]) catch {
+            if (n + 1 > out.len) break;
+            out[n] = '?';
+            n += 1;
+            i += 1;
+            continue;
+        };
+        i += len;
+        // Direction marks and overrides, isolates, and the Arabic letter mark.
+        if ((cp >= 0x202a and cp <= 0x202e) or (cp >= 0x2066 and cp <= 0x2069) or cp == 0x200e or cp == 0x200f or cp == 0x061c) continue;
+        if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) {
+            if (n + 1 > out.len) break;
+            out[n] = ' ';
+            n += 1;
+            continue;
+        }
+        if (n + len > out.len) break;
+        @memcpy(out[n..][0..len], text[i - len ..][0..len]);
+        n += len;
     }
     return out[0..n];
 }
@@ -247,5 +275,10 @@ test "start time from /proc stat" {
 
 test "text from another program is made safe to show" {
     var b: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("a b\nc", cleanText("a\x1bb\nc", &b));
+    try std.testing.expectEqualStrings("a b c", cleanText("a\x1bb\nc", &b));
+    // Direction overrides go, a character cut in half goes, invalid bytes show as ?.
+    try std.testing.expectEqualStrings("run jpg", cleanText("run \u{202e}jpg", &b));
+    try std.testing.expectEqualStrings("caf", cleanText("caf\xc3", &b));
+    try std.testing.expectEqualStrings("a?b", cleanText("a\xffb", &b));
+    try std.testing.expectEqualStrings("caf\u{e9}", cleanText("caf\u{e9}", &b));
 }

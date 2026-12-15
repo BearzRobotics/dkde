@@ -446,6 +446,12 @@ fn onAuthorityAppeared(conn: *gio.DBusConnection, _: [*:0]const u8, owner: [*:0]
 fn onAuthorityVanished(_: *gio.DBusConnection, _: [*:0]const u8, _: ?*anyopaque) callconv(.c) void {
     // Registered again when it comes back (D-Bus activation starts it on demand).
     agent.owner_len = 0;
+    // What was asked of the old polkitd is dead with it: a dialog left open would stay in front, and every
+    // request after it would wait behind it. The dialog is closed; its end answers (and frees) the request.
+    if (agent.active) |req| {
+        req.cancelled = true;
+        if (req.proc) |p| p.sendSignal(15);
+    }
     log.info("polkitd is not running; waiting for it", .{});
 }
 

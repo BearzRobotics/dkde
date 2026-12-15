@@ -23,7 +23,7 @@ const Sampler = @import("sampler.zig").Sampler;
 const t = common.tr;
 
 pub const Service = struct {
-    name: [128]u8 = @splat(0),
+    name: [256]u8 = @splat(0),
     description: [160]u8 = @splat(0),
     active: [16]u8 = @splat(0),
     sub: [16]u8 = @splat(0),
