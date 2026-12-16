@@ -745,26 +745,32 @@ const Greeter = struct {
         self.showLayout(keyboard);
     }
 
+    /// The text widget inside the password entry.
+    fn passwordText(self: *Greeter) ?*gtk.Text {
+        const delegate = self.password.as(gtk.Editable).getDelegate() orelse return null;
+        return gobject.ext.cast(gtk.Text, delegate);
+    }
+
     fn showLayout(self: *Greeter, keyboard: *gdk.Device) void {
-        const text = self.password.as(gtk.Editable).getDelegate() orelse return;
+        const text = self.passwordText() orelse return;
         const names = keyboard.getLayoutNames() orelse return;
         var count: usize = 0;
         while (count < 16 and @intFromPtr(names[count]) != 0) : (count += 1) {}
         const index = keyboard.getActiveLayoutIndex();
         if (count < 2 or index < 0 or index >= count) {
-            text.as(gtk.Text).setPlaceholderText(null);
+            text.setPlaceholderText(null);
             return;
         }
         var buf: [96]u8 = undefined;
         const shown = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.mem.span(names[@intCast(index)])}, 0) catch return;
-        text.as(gtk.Text).setPlaceholderText(shown.ptr);
+        text.setPlaceholderText(shown.ptr);
     }
 
     /// A password is hidden; the answer to a question the system marked visible (a user name, a one-time
     /// code it shows) is shown as typed, so it can be checked. The peek icon only makes sense for the first.
     fn maskAnswer(self: *Greeter, secret: bool) void {
-        const text = self.password.as(gtk.Editable).getDelegate() orelse return;
-        text.as(gtk.Text).setVisibility(@intFromBool(!secret));
+        const text = self.passwordText() orelse return;
+        text.setVisibility(@intFromBool(!secret));
         self.password.setShowPeekIcon(@intFromBool(secret));
     }
 

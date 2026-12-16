@@ -8,7 +8,7 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-15, v0.3.9-rc14)
+## Start here (2026-12-16, v0.3.9-rc15)
 
 rc14 follows rc13 with the effects work, the X11 port of it, VPN on the Network page, password
 hardening and the audit fixes; `CHANGELOG.md` has the list and `docs/roadmap/effects-and-hardening.md`

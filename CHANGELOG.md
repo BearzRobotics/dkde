@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc15 (2026-12-16)
 
 - **Touch screens work in dkde-compositor.** A touch focuses and raises the window it lands on and goes to that surface (up to ten fingers); before, touch devices were ignored.
 - **Login screen:** the password field names the keyboard layout in use and follows a switch (Alt+Shift is added when there are several layouts and no `grp:` option); the answer to a prompt the sign-in system marks visible is shown as typed, not masked.
