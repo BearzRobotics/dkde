@@ -127,11 +127,12 @@ system and real session were not touched.
 Hardening items fixed with tests: password scrubbing and `protectMemory`; settings files over
 1 MiB; wrong-typed `[input]` values; the sudo probe watchdog; atomic dinit service saves; the
 double drop-down terminal; calc `1_000` and `1 N to kg m/s^2`.
-Deferred, with the reason: panel IPC line cap (the socket is owner-only in the runtime folder;
-GDataInputStream has no cap to set); touch input (a feature, not a defect); greeter live
-layout switch, panel wallpaper decode on the UI thread, dkde-edit autosave on the UI thread,
-unlocked password kept in plain memory, huge images in viewer/hex, snip, parted loop-device
-cleanup, store catalog parser (recorded in `docs/bugs/AUDIT-2026-12-14.md`, for after the beta).
+Deferred after rc14 and then done (2026-12-16, in `CHANGELOG.md` under Unreleased): the panel IPC line
+cap, touch input, the greeter layout switch and visible prompts, the panel wallpaper on a thread,
+dkde-edit autosave on a thread, the unlocked password in a locked page, huge images in the viewer and
+hex, snip, parted's loop device, the store catalog. Still open (in `docs/bugs/AUDIT-2026-12-14.md`):
+desktop icons rebuild fully on each change, the tray serves one client at a time, start-menu work on the
+UI thread, PDF thumbnails on the UI thread, session SIGTERM teardown.
 
 ## The next release candidate
 

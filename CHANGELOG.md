@@ -2,6 +2,15 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Touch screens work in dkde-compositor.** A touch focuses and raises the window it lands on and goes to that surface (up to ten fingers); before, touch devices were ignored.
+- **Login screen:** the password field names the keyboard layout in use and follows a switch (Alt+Shift is added when there are several layouts and no `grp:` option); the answer to a prompt the sign-in system marks visible is shown as typed, not masked.
+- **The padlock's password sits in a locked page of its own** (never swapped to disk, not in dumps) while Settings or Task Manager is unlocked.
+- **Fewer freezes:** the wallpaper is decoded on a thread (dkde-panel); dkde-edit writes its recovery drafts on a thread; dkde-hex reads a file in the background; dkde-snip writes its PNG on a thread. A GIF or WebP is checked frame by frame against the memory limit, and the picture size limit follows the free memory (dkde-view).
+- **dkde-panel:** the control socket reads at most 4096 bytes of a command and gives a client 5 seconds to send it.
+- **dkde-snip:** a scrolling capture stops at 256 MiB. **dkde-parted:** a loop device attached for an image step is detached again when a later step fails. **dkde-store:** a large apk catalog is read in linear time, one byte that is not UTF-8 no longer loses a list, and package names are passed after `--`.
+
 ## 0.3.9-rc14 (2026-12-15)
 
 - **New: effects for the compositor, all optional and off by default** (Settings > Effects, in five tabs; every key is in `compositor.toml`(5)). Window open and close styles (zoom, fade, slide, tv, genie, dream, spin, flip, fall, accordion, random; burn and shatter on close); weather (snow, rain, leaves, petals, fireflies, bubbles, matrix); window shadows, rounded corners and a focus glow; dimming of the window a dialog belongs to (`dim-parent`); night light (`night-light*`); desktop-switch styles (`workspace-switch` = cube, slide, zoom, cover, fade, flip); window roll-up (Super+Shift+R, `[windows] rollup-height`); hot corners (`[corners]`); zoom onto the focused window (Super+Shift+Z); Alt+Tab as a strip, a ring or a cover-flow; detail options (`wobble-stiffness`, `wobble-friction`, `motion-blur-amount`, `blur-strength`, `zoom-step`, `switch-speed`).
