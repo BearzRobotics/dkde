@@ -1920,6 +1920,12 @@ pub const SettingsWindow = struct {
 
     // ---- Effects: the compositor's optional extras ([effects] in compositor.toml) -------------------
 
+    fn newGroup() *gtk.Box {
+        const box = gtk.Box.new(.vertical, 12);
+        box.as(gtk.Widget).setMarginTop(8);
+        return box;
+    }
+
     fn effectsPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Effects"));
         const session_kind = common.session.kind();
@@ -1943,153 +1949,173 @@ pub const SettingsWindow = struct {
         const cfg = self.compositorConfig();
         defer shared.config.free(self.allocator, cfg);
 
+        // Five groups, one tab each: a page of thirty switches in one list is hard to read.
+        const anim_box = newGroup();
+        const win_box = newGroup();
+        const nav_box = newGroup();
+        const scr_box = newGroup();
+        const fun_box = newGroup();
+        const group_stack = gtk.Stack.new();
+        group_stack.setHhomogeneous(0);
+        group_stack.setVhomogeneous(0);
+        _ = group_stack.addTitled(anim_box.as(gtk.Widget), "animations", common.tr("Animations"));
+        _ = group_stack.addTitled(win_box.as(gtk.Widget), "windows", common.tr("Windows"));
+        _ = group_stack.addTitled(nav_box.as(gtk.Widget), "switching", common.tr("Switching"));
+        _ = group_stack.addTitled(scr_box.as(gtk.Widget), "screen", common.tr("Screen"));
+        _ = group_stack.addTitled(fun_box.as(gtk.Widget), "fun", common.tr("Fun"));
+        const tabs = gtk.StackSwitcher.new();
+        tabs.setStack(group_stack);
+        tabs.as(gtk.Widget).setHalign(.start);
+        page.append(tabs.as(gtk.Widget));
+        page.append(group_stack.as(gtk.Widget));
+
         const anim = gtk.Switch.new();
         anim.setActive(@intFromBool(cfg.effects.animations));
         _ = gtk.Switch.signals.state_set.connect(anim, *SettingsWindow, &onEffectSwitch, self, .{});
         anim.as(gtk.Widget).setName("animations");
-        addRowDesc(page, common.tr("Window animations"), common.tr("Windows fade and grow when they open, and shrink away when minimized."), anim.as(gtk.Widget));
+        addRowDesc(anim_box, common.tr("Window animations"), common.tr("Windows fade and grow when they open, and shrink away when minimized."), anim.as(gtk.Widget));
 
         const ms = gtk.SpinButton.newWithRange(50, 2000, 50);
         ms.setValue(@floatFromInt(cfg.effects.animation_ms));
         _ = gtk.SpinButton.signals.value_changed.connect(ms, *SettingsWindow, &onAnimationMs, self, .{});
-        addRowDesc(page, common.tr("Animation length"), common.tr("In milliseconds."), ms.as(gtk.Widget));
+        addRowDesc(anim_box, common.tr("Animation length"), common.tr("In milliseconds."), ms.as(gtk.Widget));
 
         const scale = gtk.Switch.new();
         scale.setActive(@intFromBool(cfg.effects.scale));
         _ = gtk.Switch.signals.state_set.connect(scale, *SettingsWindow, &onEffectSwitch, self, .{});
         scale.as(gtk.Widget).setName("scale");
-        if (!x11) addRowDesc(page, common.tr("Scale (Super+W)"), common.tr("Shows every window of the desktop at once. Click one, or press Return, to go to it; Escape leaves."), scale.as(gtk.Widget));
+        if (!x11) addRowDesc(nav_box, common.tr("Scale (Super+W)"), common.tr("Shows every window of the desktop at once. Click one, or press Return, to go to it; Escape leaves."), scale.as(gtk.Widget));
 
         const expo = gtk.Switch.new();
         expo.setActive(@intFromBool(cfg.effects.expo));
         _ = gtk.Switch.signals.state_set.connect(expo, *SettingsWindow, &onEffectSwitch, self, .{});
         expo.as(gtk.Widget).setName("expo");
-        if (!x11) addRowDesc(page, common.tr("Expo (Super+Shift+E)"), common.tr("Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."), expo.as(gtk.Widget));
+        if (!x11) addRowDesc(nav_box, common.tr("Expo (Super+Shift+E)"), common.tr("Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."), expo.as(gtk.Widget));
 
         const switchers = [_]?[*:0]const u8{ "Standard (no previews)", "Strip of window previews", "Ring of window previews", null };
         const switch_drop = gtk.DropDown.newFromStrings(@ptrCast(&switchers));
         switch_drop.setSelected(@intFromEnum(cfg.effects.switcher));
         _ = gobject.Object.signals.notify.connect(switch_drop, *SettingsWindow, &onSwitcherPicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(page, common.tr("Window switcher (Alt+Tab)"), common.tr("Hold Alt and press Tab to step through the windows with previews; let go of Alt to go to the one shown in front. Escape cancels."), switch_drop.as(gtk.Widget));
+        if (!x11) addRowDesc(nav_box, common.tr("Window switcher (Alt+Tab)"), common.tr("Hold Alt and press Tab to step through the windows with previews; let go of Alt to go to the one shown in front. Escape cancels."), switch_drop.as(gtk.Widget));
 
         const filter_names = [_]?[*:0]const u8{ "None", "Negative (invert colours)", "Grayscale", "Sepia", "High contrast", "Simulate protanopia", "Simulate deuteranopia", "Simulate tritanopia", null };
         const filter_drop = gtk.DropDown.newFromStrings(@ptrCast(&filter_names));
         filter_drop.setSelected(@intFromEnum(cfg.effects.filter));
         _ = gobject.Object.signals.notify.connect(filter_drop, *SettingsWindow, &onFilterPicked, self, .{ .detail = "selected" });
-        addRowDesc(page, common.tr("Screen colour filter"), common.tr("Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."), filter_drop.as(gtk.Widget));
+        addRowDesc(scr_box, common.tr("Screen colour filter"), common.tr("Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."), filter_drop.as(gtk.Widget));
 
         const close_names = [_]?[*:0]const u8{ "Fade", "Burn up in flames", "Shatter like glass", "A different one each time", null };
         const close_drop = gtk.DropDown.newFromStrings(@ptrCast(&close_names));
         close_drop.setSelected(@intFromEnum(cfg.effects.close_effect));
         _ = gobject.Object.signals.notify.connect(close_drop, *SettingsWindow, &onCloseEffectPicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(page, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
+        if (!x11) addRowDesc(anim_box, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
 
         const trail_names = [_]?[*:0]const u8{ "None", "Sparkles", "Comet", "Rainbow", null };
         const trail_drop = gtk.DropDown.newFromStrings(@ptrCast(&trail_names));
         trail_drop.setSelected(@intFromEnum(cfg.effects.pointer_trail));
         _ = gobject.Object.signals.notify.connect(trail_drop, *SettingsWindow, &onTrailPicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(page, common.tr("Pointer trail"), common.tr("Little lights that follow the pointer as it moves. Needs the GLES renderer."), trail_drop.as(gtk.Widget));
+        if (!x11) addRowDesc(fun_box, common.tr("Pointer trail"), common.tr("Little lights that follow the pointer as it moves. Needs the GLES renderer."), trail_drop.as(gtk.Widget));
 
         const click_names = [_]?[*:0]const u8{ "None", "Burst of sparks", "Stars", null };
         const click_drop = gtk.DropDown.newFromStrings(@ptrCast(&click_names));
         click_drop.setSelected(@intFromEnum(cfg.effects.click_effect));
         _ = gobject.Object.signals.notify.connect(click_drop, *SettingsWindow, &onClickEffectPicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(page, common.tr("Click effect"), common.tr("What a mouse click leaves behind. Needs the GLES renderer."), click_drop.as(gtk.Widget));
+        if (!x11) addRowDesc(fun_box, common.tr("Click effect"), common.tr("What a mouse click leaves behind. Needs the GLES renderer."), click_drop.as(gtk.Widget));
 
         const zoom = gtk.Switch.new();
         zoom.setActive(@intFromBool(cfg.effects.zoom));
         _ = gtk.Switch.signals.state_set.connect(zoom, *SettingsWindow, &onEffectSwitch, self, .{});
         zoom.as(gtk.Widget).setName("zoom");
-        addRowDesc(page, common.tr("Screen magnifier (Super+= and Super+-)"), common.tr("Magnifies the screen around the pointer, up to eight times; Super+0 puts it back. Needs the GLES renderer."), zoom.as(gtk.Widget));
+        addRowDesc(scr_box, common.tr("Screen magnifier (Super+= and Super+-)"), common.tr("Magnifies the screen around the pointer, up to eight times; Super+0 puts it back. Needs the GLES renderer."), zoom.as(gtk.Widget));
 
         const wobbly = gtk.Switch.new();
         wobbly.setActive(@intFromBool(cfg.effects.wobbly));
         _ = gtk.Switch.signals.state_set.connect(wobbly, *SettingsWindow, &onEffectSwitch, self, .{});
         wobbly.as(gtk.Widget).setName("wobbly");
-        if (!x11) addRowDesc(page, common.tr("Wobbly windows"), common.tr("Windows stretch and swing like jelly when you drag them, snap them or maximize them. Needs the GLES renderer."), wobbly.as(gtk.Widget));
+        if (!x11) addRowDesc(anim_box, common.tr("Wobbly windows"), common.tr("Windows stretch and swing like jelly when you drag them, snap them or maximize them. Needs the GLES renderer."), wobbly.as(gtk.Widget));
 
         const blur = gtk.Switch.new();
         blur.setActive(@intFromBool(cfg.effects.blur));
         _ = gtk.Switch.signals.state_set.connect(blur, *SettingsWindow, &onEffectSwitch, self, .{});
         blur.as(gtk.Widget).setName("blur");
-        addRowDesc(page, common.tr("Blur behind see-through windows"), common.tr("A window that is made translucent (the opacity below, or a rule) shows a frosted copy of what is behind it. Needs the GLES renderer."), blur.as(gtk.Widget));
+        addRowDesc(win_box, common.tr("Blur behind see-through windows"), common.tr("A window that is made translucent (the opacity below, or a rule) shows a frosted copy of what is behind it. Needs the GLES renderer."), blur.as(gtk.Widget));
 
         const cube = gtk.Switch.new();
         cube.setActive(@intFromBool(cfg.effects.cube));
         _ = gtk.Switch.signals.state_set.connect(cube, *SettingsWindow, &onEffectSwitch, self, .{});
         cube.as(gtk.Widget).setName("cube");
-        addRowDesc(page, common.tr("Desktop cube"), common.tr("Switching to another desktop turns a cube, with each desktop on a face. Needs the GLES renderer and at least three desktops."), cube.as(gtk.Widget));
+        addRowDesc(nav_box, common.tr("Desktop cube"), common.tr("Switching to another desktop turns a cube, with each desktop on a face. Needs the GLES renderer and at least three desktops."), cube.as(gtk.Widget));
 
         const snow = gtk.Switch.new();
         snow.setActive(@intFromBool(cfg.effects.snow));
         _ = gtk.Switch.signals.state_set.connect(snow, *SettingsWindow, &onEffectSwitch, self, .{});
         snow.as(gtk.Widget).setName("snow");
-        addRowDesc(page, common.tr("Snow"), common.tr("Snow falls over the desktop. Super+P also shows a ring around the pointer for a moment, to find it. Needs the GLES renderer."), snow.as(gtk.Widget));
+        addRowDesc(fun_box, common.tr("Snow"), common.tr("Snow falls over the desktop. Super+P also shows a ring around the pointer for a moment, to find it. Needs the GLES renderer."), snow.as(gtk.Widget));
 
         const trailfocus = gtk.Switch.new();
         trailfocus.setActive(@intFromBool(cfg.effects.trailfocus));
         _ = gtk.Switch.signals.state_set.connect(trailfocus, *SettingsWindow, &onEffectSwitch, self, .{});
         trailfocus.as(gtk.Widget).setName("trailfocus");
-        addRowDesc(page, common.tr("Trailing focus"), common.tr("Windows further back in the order you used them are more see-through, instead of one dimming for every window without focus."), trailfocus.as(gtk.Widget));
+        addRowDesc(win_box, common.tr("Trailing focus"), common.tr("Windows further back in the order you used them are more see-through, instead of one dimming for every window without focus."), trailfocus.as(gtk.Widget));
 
         const lens = gtk.Switch.new();
         lens.setActive(@intFromBool(cfg.effects.lens));
         _ = gtk.Switch.signals.state_set.connect(lens, *SettingsWindow, &onEffectSwitch, self, .{});
         lens.as(gtk.Widget).setName("lens");
-        addRowDesc(page, common.tr("Magnifier lens (Super+M)"), common.tr("A round lens that magnifies what is under the pointer. Super+M turns it on and off. Needs the GLES renderer."), lens.as(gtk.Widget));
+        addRowDesc(scr_box, common.tr("Magnifier lens (Super+M)"), common.tr("A round lens that magnifies what is under the pointer. Super+M turns it on and off. Needs the GLES renderer."), lens.as(gtk.Widget));
 
         const water = gtk.Switch.new();
         water.setActive(@intFromBool(cfg.effects.water));
         _ = gtk.Switch.signals.state_set.connect(water, *SettingsWindow, &onEffectSwitch, self, .{});
         water.as(gtk.Widget).setName("water");
-        addRowDesc(page, common.tr("Water ripples"), common.tr("Ripples spread from the pointer as you move it. Needs the GLES renderer."), water.as(gtk.Widget));
+        addRowDesc(fun_box, common.tr("Water ripples"), common.tr("Ripples spread from the pointer as you move it. Needs the GLES renderer."), water.as(gtk.Widget));
 
         const fire = gtk.Switch.new();
         fire.setActive(@intFromBool(cfg.effects.fire));
         _ = gtk.Switch.signals.state_set.connect(fire, *SettingsWindow, &onEffectSwitch, self, .{});
         fire.as(gtk.Widget).setName("fire");
-        if (!x11) addRowDesc(page, common.tr("Fire (Super+Shift+F)"), common.tr("Flames follow the pointer; Super+Shift+F turns them on and off. Needs the GLES renderer."), fire.as(gtk.Widget));
+        if (!x11) addRowDesc(fun_box, common.tr("Fire (Super+Shift+F)"), common.tr("Flames follow the pointer; Super+Shift+F turns them on and off. Needs the GLES renderer."), fire.as(gtk.Widget));
 
         const paint = gtk.Switch.new();
         paint.setActive(@intFromBool(cfg.effects.paint));
         _ = gtk.Switch.signals.state_set.connect(paint, *SettingsWindow, &onEffectSwitch, self, .{});
         paint.as(gtk.Widget).setName("paint");
-        if (!x11) addRowDesc(page, common.tr("Draw on the screen (Super+Shift+P)"), common.tr("Super+Shift+P lets you draw on the screen with the pointer (Escape stops, Super+Shift+C wipes it). Needs the GLES renderer."), paint.as(gtk.Widget));
+        if (!x11) addRowDesc(fun_box, common.tr("Draw on the screen (Super+Shift+P)"), common.tr("Super+Shift+P lets you draw on the screen with the pointer (Escape stops, Super+Shift+C wipes it). Needs the GLES renderer."), paint.as(gtk.Widget));
 
         const opacify = gtk.Switch.new();
         opacify.setActive(@intFromBool(cfg.effects.opacify));
         _ = gtk.Switch.signals.state_set.connect(opacify, *SettingsWindow, &onEffectSwitch, self, .{});
         opacify.as(gtk.Widget).setName("opacify");
-        addRowDesc(page, common.tr("Opacify"), common.tr("Windows on top of the one you point at turn see-through, so you can see it without raising it."), opacify.as(gtk.Widget));
+        addRowDesc(win_box, common.tr("Opacify"), common.tr("Windows on top of the one you point at turn see-through, so you can see it without raising it."), opacify.as(gtk.Widget));
 
         const motion_blur = gtk.Switch.new();
         motion_blur.setActive(@intFromBool(cfg.effects.motion_blur));
         _ = gtk.Switch.signals.state_set.connect(motion_blur, *SettingsWindow, &onEffectSwitch, self, .{});
         motion_blur.as(gtk.Widget).setName("motion-blur");
-        addRowDesc(page, common.tr("Motion blur"), common.tr("A faint trail follows windows as they move (a drag, an animation, the cube). Needs the GLES renderer."), motion_blur.as(gtk.Widget));
+        addRowDesc(anim_box, common.tr("Motion blur"), common.tr("A faint trail follows windows as they move (a drag, an animation, the cube). Needs the GLES renderer."), motion_blur.as(gtk.Widget));
 
         const gestures = gtk.Switch.new();
         gestures.setActive(@intFromBool(cfg.effects.gestures));
         _ = gtk.Switch.signals.state_set.connect(gestures, *SettingsWindow, &onEffectSwitch, self, .{});
         gestures.as(gtk.Widget).setName("gestures");
-        addRowDesc(page, common.tr("Mouse gestures"), common.tr("Hold Super and drag with the right button; the direction you draw runs an action (left and right change desktop, up maximizes, down shows the desktop). More in compositor.toml under [gestures]."), gestures.as(gtk.Widget));
+        addRowDesc(nav_box, common.tr("Mouse gestures"), common.tr("Hold Super and drag with the right button; the direction you draw runs an action (left and right change desktop, up maximizes, down shows the desktop). More in compositor.toml under [gestures]."), gestures.as(gtk.Widget));
 
         const shelf = gtk.Switch.new();
         shelf.setActive(@intFromBool(cfg.effects.shelf));
         _ = gtk.Switch.signals.state_set.connect(shelf, *SettingsWindow, &onEffectSwitch, self, .{});
         shelf.as(gtk.Widget).setName("shelf");
-        if (!x11) addRowDesc(page, common.tr("Shelf (Super+Shift+S)"), common.tr("Shrinks the window to a thumbnail at the bottom right; click the thumbnail to bring it back."), shelf.as(gtk.Widget));
+        if (!x11) addRowDesc(nav_box, common.tr("Shelf (Super+Shift+S)"), common.tr("Shrinks the window to a thumbnail at the bottom right; click the thumbnail to bring it back."), shelf.as(gtk.Widget));
 
         const groups = gtk.Switch.new();
         groups.setActive(@intFromBool(cfg.effects.groups));
         _ = gtk.Switch.signals.state_set.connect(groups, *SettingsWindow, &onEffectSwitch, self, .{});
         groups.as(gtk.Widget).setName("groups");
-        addRowDesc(page, common.tr("Tab groups (Super+G)"), common.tr("Super+G groups the window with the one below it into tabs (a strip of coloured tabs shows above it); Super+] and Super+[ switch tabs, Super+G again takes the window out."), groups.as(gtk.Widget));
+        addRowDesc(nav_box, common.tr("Tab groups (Super+G)"), common.tr("Super+G groups the window with the one below it into tabs (a strip of coloured tabs shows above it); Super+] and Super+[ switch tabs, Super+G again takes the window out."), groups.as(gtk.Widget));
 
         const dim = gtk.SpinButton.newWithRange(10, 100, 5);
         dim.setValue(@round(@as(f64, cfg.inactive_opacity) * 100));
         _ = gtk.SpinButton.signals.value_changed.connect(dim, *SettingsWindow, &onInactiveOpacity, self, .{});
-        addRowDesc(page, common.tr("Opacity of windows without focus"), common.tr("Percent; 100 turns dimming off. Super+Ctrl+Up and Down change the opacity of one window."), dim.as(gtk.Widget));
+        addRowDesc(win_box, common.tr("Opacity of windows without focus"), common.tr("Percent; 100 turns dimming off. Super+Ctrl+Up and Down change the opacity of one window."), dim.as(gtk.Widget));
         return page;
     }
 
