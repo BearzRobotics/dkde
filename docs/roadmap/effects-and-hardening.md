@@ -116,6 +116,23 @@ Everything added since `0.3.9-rc13` is reviewed and documented to the standard i
   cli-contract, and the representative examples from the manuals run.
 * Report what was checked and what could not be.
 
+## Status at the release (2026-12-15)
+
+Steps 1 to 4 and 6 are done: cover-flow, zoom-to-window, the X11 port (checked under Xvfb on
+the test machine), the hardening items below, and the review of the new code against
+`ai/DOCUMENTATION.md` (man pages, CHANGELOG, handoff). Step 5 was done as the X11 checks: the
+xcomp/xwm sources were built and run in a private Xvfb on the test machine; its installed
+system and real session were not touched.
+
+Hardening items fixed with tests: password scrubbing and `protectMemory`; settings files over
+1 MiB; wrong-typed `[input]` values; the sudo probe watchdog; atomic dinit service saves; the
+double drop-down terminal; calc `1_000` and `1 N to kg m/s^2`.
+Deferred, with the reason: panel IPC line cap (the socket is owner-only in the runtime folder;
+GDataInputStream has no cap to set); touch input (a feature, not a defect); greeter live
+layout switch, panel wallpaper decode on the UI thread, dkde-edit autosave on the UI thread,
+unlocked password kept in plain memory, huge images in viewer/hex, snip, parted loop-device
+cleanup, store catalog parser (recorded in `docs/bugs/AUDIT-2026-12-14.md`, for after the beta).
+
 ## The next release candidate
 
 Version `0.3.9-rc14`, made after step 6 without asking again (owner, 2026-12-15). Steps:

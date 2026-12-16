@@ -26,7 +26,7 @@ const zoomfit = shared.zoomfit;
 const cube_mod = shared.cube;
 const fx = shared.fx;
 
-const version = "0.3.9-rc13";
+const version = "0.3.9-rc14";
 const gpa = std.heap.c_allocator;
 
 var debug_on = false;

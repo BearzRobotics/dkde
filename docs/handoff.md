@@ -8,7 +8,17 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-13, after v0.3.9-rc13)
+## Start here (2026-12-15, v0.3.9-rc14)
+
+rc14 follows rc13 with the effects work, the X11 port of it, VPN on the Network page, password
+hardening and the audit fixes; `CHANGELOG.md` has the list and `docs/roadmap/effects-and-hardening.md`
+the order it was done in and what is not verified. Checked before the tag: `zig build`,
+`zig build test`, `tests/doc-coverage.py`, `tests/cli-contract.sh`. `dkde-xcomp` cannot be built on the
+owner's machine (no `xcb/damage.h`); it was built and run under Xvfb on the test machine (192.168.1.157,
+private session only). Not verified: real monitors and multi-screen hot corners, touch, a real login
+session with the new effects. Headless compositor tests need `DKDE_NO_AUTOSTART=1`.
+
+## Earlier: 2026-12-13, after v0.3.9-rc13
 
 **Where it stands.** v0.3.9-rc13 is released as a pre-release (tag `v0.3.9-rc13`, tarball sha256
 `d1b6bc39ae72f230f3cae237295751bd0c68edc742a80f9a7f4c01fe66931d98`,
