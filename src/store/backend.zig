@@ -265,6 +265,37 @@ pub const Provider = struct {
 };
 
 /// The list a load builds. Its strings live in its arena; it is freed whole when a newer list replaces it.
+/// `text` with every byte that is not valid UTF-8 turned into "?", or null when it was valid already. A JSON
+/// parser refuses a whole list for one such byte (an old package's description in Latin-1), and the list is
+/// worth more than the one name.
+pub fn withoutBadUtf8(gpa: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!?[]u8 {
+    if (std.unicode.utf8ValidateSlice(text)) return null;
+    const out = try gpa.dupe(u8, text);
+    var i: usize = 0;
+    while (i < out.len) {
+        const n = std.unicode.utf8ByteSequenceLength(out[i]) catch {
+            out[i] = '?';
+            i += 1;
+            continue;
+        };
+        if (i + n <= out.len and std.unicode.utf8ValidateSlice(out[i .. i + n])) {
+            i += n;
+        } else {
+            out[i] = '?';
+            i += 1;
+        }
+    }
+    return out;
+}
+
+test "one bad byte does not spoil a whole list" {
+    const gpa = std.testing.allocator;
+    try std.testing.expect((try withoutBadUtf8(gpa, "caf\xc3\xa9")) == null);
+    const fixed = (try withoutBadUtf8(gpa, "caf\xe9 ok \xc3")).?;
+    defer gpa.free(fixed);
+    try std.testing.expectEqualStrings("caf? ok ?", fixed);
+}
+
 pub const Builder = struct {
     arena: std.heap.ArenaAllocator,
     apps: std.ArrayList(App) = .empty,

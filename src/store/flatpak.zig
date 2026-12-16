@@ -145,8 +145,8 @@ fn parseUpdates(b: *backend.Builder, text: []const u8) void {
 
 fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backend.Action, id: []const u8) std.mem.Allocator.Error!backend.Change {
     const argv: []const []const u8 = switch (action) {
-        .install => &.{ "flatpak", "install", "-y", remoteOf(repositories), id },
-        .remove => &.{ "flatpak", "uninstall", "-y", id },
+        .install => &.{ "flatpak", "install", "-y", "--", remoteOf(repositories), id },
+        .remove => &.{ "flatpak", "uninstall", "-y", "--", id },
         .upgrade_all => &.{ "flatpak", "update", "-y" },
     };
     return .{ .argv = try a.dupe([]const u8, argv), .needs_root = false };
@@ -178,7 +178,9 @@ test "commands" {
     const a = arena.allocator();
     const add = try change(a, &.{}, .install, "org.x.App");
     try std.testing.expect(!add.needs_root);
-    try std.testing.expectEqualStrings("flathub", add.argv[3]);
+    try std.testing.expectEqualStrings("--", add.argv[3]);
+    try std.testing.expectEqualStrings("flathub", add.argv[4]);
+    try std.testing.expectEqualStrings("org.x.App", add.argv[5]);
     const s = try steps(a, &.{"other"});
     try std.testing.expectEqualStrings("other", s[0].argv[s[0].argv.len - 1]);
     // The reads run in the C locale: sizes ("12.3 MB") are parsed by their English units and decimal point.

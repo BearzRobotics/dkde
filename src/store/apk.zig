@@ -134,7 +134,9 @@ const Package = struct {
 
 fn parseAvailable(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
-    const parsed = std.json.parseFromSlice([]const Package, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+    const clean = backend.withoutBadUtf8(gpa, text) catch null;
+    defer if (clean) |c| gpa.free(c);
+    const parsed = std.json.parseFromSlice([]const Package, gpa, clean orelse text, .{ .ignore_unknown_fields = true }) catch |err| {
         log.warn("the package list is not what was expected: {s}", .{@errorName(err)});
         return;
     };
@@ -160,7 +162,9 @@ fn parseAvailable(b: *backend.Builder, text: []const u8) void {
 fn parseInstalled(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
     const Entry = struct { name: []const u8, version: []const u8 = "" };
-    const parsed = std.json.parseFromSlice([]const Entry, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+    const clean = backend.withoutBadUtf8(gpa, text) catch null;
+    defer if (clean) |c| gpa.free(c);
+    const parsed = std.json.parseFromSlice([]const Entry, gpa, clean orelse text, .{ .ignore_unknown_fields = true }) catch |err| {
         log.warn("the installed list is not what was expected: {s}", .{@errorName(err)});
         return;
     };
@@ -202,7 +206,9 @@ const CatalogEntry = struct {
 
 fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
-    const parsed = std.json.parseFromSlice([]const CatalogEntry, gpa, text, .{ .ignore_unknown_fields = true }) catch |err| {
+    const clean = backend.withoutBadUtf8(gpa, text) catch null;
+    defer if (clean) |c| gpa.free(c);
+    const parsed = std.json.parseFromSlice([]const CatalogEntry, gpa, clean orelse text, .{ .ignore_unknown_fields = true }) catch |err| {
         log.warn("the catalog is not what was expected: {s}", .{@errorName(err)});
         return;
     };
@@ -210,31 +216,36 @@ fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     b.have_catalog = true;
     b.catalogs_read += 1;
     // A package with several desktop entries (a suite) has several rows: it is listed once, under the
-    // package's own name, with the entries' names as its summary.
-    for (parsed.value, 0..) |e, i| {
-        const app = b.find(.apk, e.package) orelse continue;
-        var first = true;
-        for (parsed.value[0..i]) |before| if (std.mem.eql(u8, before.package, e.package)) {
-            first = false;
-            break;
-        };
-        var rows: usize = 0;
-        for (parsed.value) |other| {
-            if (std.mem.eql(u8, other.package, e.package)) rows += 1;
+    // package's own name, with the entries' names as its summary. One pass counts the rows and gathers the
+    // names; each row then looks its package up (a list of thousands was compared with itself row by row).
+    const Group = struct { rows: usize = 0, seen: bool = false, names: std.ArrayList(u8) = .empty };
+    var groups: std.StringHashMapUnmanaged(Group) = .empty;
+    defer {
+        var it = groups.valueIterator();
+        while (it.next()) |g| g.names.deinit(gpa);
+        groups.deinit(gpa);
+    }
+    for (parsed.value) |e| {
+        const slot = groups.getOrPut(gpa, e.package) catch continue;
+        if (!slot.found_existing) slot.value_ptr.* = .{};
+        slot.value_ptr.rows += 1;
+        if (e.name.len > 0) {
+            if (slot.value_ptr.names.items.len > 0) slot.value_ptr.names.appendSlice(gpa, ", ") catch continue;
+            slot.value_ptr.names.appendSlice(gpa, e.name) catch continue;
         }
+    }
+    for (parsed.value) |e| {
+        const app = b.find(.apk, e.package) orelse continue;
+        const group = groups.getPtr(e.package) orelse continue;
+        const first = !group.seen;
+        group.seen = true;
+        const rows = group.rows;
         app.in_catalog = true;
         if (rows == 1) {
             if (e.name.len > 0) app.name = b.dupe(e.name);
             if (e.summary.len > 0) app.summary = b.dupe(e.summary);
         } else if (first) {
-            var list: std.ArrayList(u8) = .empty;
-            defer list.deinit(gpa);
-            for (parsed.value) |other| {
-                if (!std.mem.eql(u8, other.package, e.package) or other.name.len == 0) continue;
-                if (list.items.len > 0) list.appendSlice(gpa, ", ") catch break;
-                list.appendSlice(gpa, other.name) catch break;
-            }
-            if (list.items.len > 0) app.summary = b.dupe(list.items);
+            if (group.names.items.len > 0) app.summary = b.dupe(group.names.items);
         }
         if (e.icon.len > 0 and (rows == 1 or first)) app.icon = b.dupe(e.icon);
         if (first) {
@@ -325,10 +336,12 @@ fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backen
             try repositoryArgs(a, &argv, repositories);
             if (action == .install) {
                 try argv.append(a, "add");
+                // After "--", so a name that starts with a dash is a name and not an option.
+                try argv.append(a, "--");
                 try argv.append(a, id);
             } else try argv.append(a, "upgrade");
         },
-        .remove => try argv.appendSlice(a, &.{ "apk", "del", id }),
+        .remove => try argv.appendSlice(a, &.{ "apk", "del", "--", id }),
     }
     return .{ .argv = try argv.toOwnedSlice(a), .needs_root = true };
 }
@@ -461,7 +474,8 @@ test "the commands" {
     try std.testing.expect(add.needs_root);
     try std.testing.expectEqualStrings("apk", add.argv[0]);
     try std.testing.expectEqualStrings("add", add.argv[3]);
-    try std.testing.expectEqualStrings("mpv", add.argv[4]);
+    try std.testing.expectEqualStrings("--", add.argv[4]);
+    try std.testing.expectEqualStrings("mpv", add.argv[5]);
     const del = try change(a, &repos, .remove, "mpv");
     try std.testing.expectEqualStrings("del", del.argv[1]);
 }
@@ -469,4 +483,20 @@ test "the commands" {
 test "desktop entry categories" {
     try std.testing.expectEqual(@as(?backend.Category, .graphics), categoryOf(&.{ "GTK", "Graphics", "Photography" }));
     try std.testing.expectEqual(@as(?backend.Category, null), categoryOf(&.{"X-Unknown"}));
+}
+
+test "a suite is listed once with its entries' names, and a bad byte does not lose the list" {
+    var b = backend.Builder.init(std.testing.allocator);
+    defer b.deinit();
+    parseAvailable(&b, "[{\"name\": \"office\", \"description\": \"caf\xe9\"}, {\"name\": \"solo\", \"description\": \"x\"}]");
+    try std.testing.expectEqual(@as(usize, 2), b.apps.items.len);
+    parseCatalog(&b,
+        \\[{"package": "office", "name": "Writer", "categories": ["Office"]},
+        \\ {"package": "office", "name": "Calc"},
+        \\ {"package": "solo", "name": "Solo App", "summary": "alone"}]
+    );
+    const suite = b.find(.apk, "office").?;
+    try std.testing.expectEqualStrings("Writer, Calc", suite.summary);
+    try std.testing.expectEqual(backend.Category.office, suite.category);
+    try std.testing.expectEqualStrings("Solo App", b.find(.apk, "solo").?.name);
 }
