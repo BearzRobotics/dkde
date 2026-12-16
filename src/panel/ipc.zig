@@ -85,43 +85,61 @@ pub const Server = struct {
         };
         self.accept();
 
-        const input = gio.DataInputStream.new(conn.as(gio.IOStream).getInputStream());
         const pending = self.allocator.create(Pending) catch {
             conn.as(gobject.Object).unref();
-            input.as(gobject.Object).unref();
             return;
         };
-        pending.* = .{ .server = self, .conn = conn, .input = input };
-        input.readLineAsync(glib.PRIORITY_DEFAULT, null, onLine, pending);
+        pending.* = .{ .server = self, .conn = conn, .cancel = gio.Cancellable.new(), .timer = 0 };
+        // A command is a few words: read at most max_command bytes, and give a client that sends
+        // nothing a few seconds (it would otherwise hold this connection for as long as it lives).
+        pending.timer = glib.timeoutAddSeconds(command_seconds, onTimeout, pending);
+        conn.as(gio.IOStream).getInputStream().readBytesAsync(max_command, glib.PRIORITY_DEFAULT, pending.cancel, onLine, pending);
     }
+
+    const max_command = 4096;
+    const command_seconds = 5;
 
     const Pending = struct {
         server: *Server,
         conn: *gio.SocketConnection,
-        input: *gio.DataInputStream,
+        cancel: *gio.Cancellable,
+        /// The id of the timeout source, 0 once it has run.
+        timer: c_uint,
     };
+
+    fn onTimeout(data: ?*anyopaque) callconv(.c) c_int {
+        const pending: *Pending = @ptrCast(@alignCast(data.?));
+        pending.timer = 0;
+        pending.cancel.cancel();
+        return 0;
+    }
 
     fn onLine(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const pending: *Pending = @ptrCast(@alignCast(data.?));
         const server = pending.server;
         defer {
+            if (pending.timer != 0) _ = glib.Source.remove(pending.timer);
             _ = pending.conn.as(gio.IOStream).close(null, null);
-            pending.input.as(gobject.Object).unref();
+            pending.cancel.as(gobject.Object).unref();
             pending.conn.as(gobject.Object).unref();
             server.allocator.destroy(pending);
         }
 
-        var length: usize = 0;
         var err: ?*glib.Error = null;
-        const line = pending.input.readLineFinish(result, &length, &err) orelse {
+        const bytes = pending.conn.as(gio.IOStream).getInputStream().readBytesFinish(result, &err) orelse {
             if (err) |e| e.free();
             return;
         };
-        defer glib.free(line);
-        // Commands are a few words.
-        if (length > 4096) return;
+        defer bytes.unref();
+        var size: usize = 0;
+        const data_ptr = bytes.getData(&size) orelse return;
+        const got = data_ptr[0..size];
+        // Nothing, or a command that fills the whole limit without ending: refused.
+        const end = std.mem.indexOfScalar(u8, got, '\n') orelse got.len;
+        if (end == 0 and got.len == 0) return;
+        if (end == got.len and got.len >= max_command) return;
 
-        const command = std.mem.trim(u8, line[0..length], " \t\r");
+        const command = std.mem.trim(u8, got[0..end], " \t\r");
         const reply = server.handler(server.data, command);
 
         var buf: [128]u8 = undefined;
@@ -164,4 +182,55 @@ pub fn send(allocator: std.mem.Allocator, command: []const u8) ![]u8 {
     };
     defer glib.free(reply);
     return allocator.dupe(u8, reply[0..length]);
+}
+
+extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+fn echoHandler(_: *anyopaque, command: []const u8) []const u8 {
+    return if (std.mem.eql(u8, command, "ping")) "pong" else "other";
+}
+
+const Reply = struct {
+    text: ?[]u8 = null,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *Reply, command: []const u8) void {
+        self.text = send(std.testing.allocator, command) catch null;
+        self.done.store(true, .release);
+    }
+};
+
+fn ask(command: []const u8) !?[]u8 {
+    var reply: Reply = .{};
+    const thread = try std.Thread.spawn(.{}, Reply.run, .{ &reply, command });
+    const context = glib.MainContext.default();
+    while (!reply.done.load(.acquire)) _ = context.iteration(0);
+    thread.join();
+    return reply.text;
+}
+
+test "a command is answered; one that never ends, or is too long, is not" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    const dirz = try std.testing.allocator.dupeSentinel(u8, dir, 0);
+    defer std.testing.allocator.free(dirz);
+    _ = setenv("XDG_RUNTIME_DIR", dirz.ptr, 1);
+    var unused: u8 = 0;
+    const server = try Server.start(std.testing.allocator, echoHandler, &unused);
+    defer server.stop();
+
+    const ok = (try ask("ping")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(ok);
+    try std.testing.expectEqualStrings("pong", ok);
+
+    // 100 KB in one line: refused without an answer, and the server still serves the next client.
+    const long = try std.testing.allocator.alloc(u8, 100_000);
+    defer std.testing.allocator.free(long);
+    @memset(long, 'a');
+    try std.testing.expect((try ask(long)) == null);
+    const again = (try ask("ping")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(again);
+    try std.testing.expectEqualStrings("pong", again);
 }

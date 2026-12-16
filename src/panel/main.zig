@@ -882,6 +882,7 @@ test {
 
 test {
     _ = @import("position.zig");
+    _ = @import("ipc.zig");
 }
 
 test {
