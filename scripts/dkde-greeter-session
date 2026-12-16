@@ -148,6 +148,10 @@ if (env.XKB_DEFAULT_LAYOUT == null || env.XKB_DEFAULT_LAYOUT == "") {
 		if (variant != "") { env.XKB_DEFAULT_VARIANT = variant }
 		const options = keyboardValue(conf, "XKBOPTIONS")
 		if (options != "") { env.XKB_DEFAULT_OPTIONS = options }
+		# Several layouts and no key to change between them: Alt+Shift, so the one a password needs can be reached.
+		if (text.contains(layout, ",") && !text.contains(options, "grp:")) {
+			if (options == "") { env.XKB_DEFAULT_OPTIONS = "grp:alt_shift_toggle" } else { env.XKB_DEFAULT_OPTIONS = "${options},grp:alt_shift_toggle" }
+		}
 		break
 	}
 }

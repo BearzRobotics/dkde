@@ -178,6 +178,7 @@ const Greeter = struct {
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Greeter, &onKey, self, .{});
         window.as(gtk.Widget).addController(keys.as(gtk.EventController));
         self.showUser();
+        self.watchLayout();
         window.present();
         _ = self.password.as(gtk.Widget).grabFocus();
         return self;
@@ -730,8 +731,46 @@ const Greeter = struct {
         _ = self.password.as(gtk.Widget).grabFocus();
     }
 
+    /// With more than one keyboard layout, the field says which one is typing (the compositor switches them
+    /// with the keys the system's keyboard options name, for example Alt+Shift) and follows each switch.
+    fn watchLayout(self: *Greeter) void {
+        const display = gdk.Display.getDefault() orelse return;
+        const seat = display.getDefaultSeat() orelse return;
+        const keyboard = seat.getKeyboard() orelse return;
+        _ = gobject.Object.signals.notify.connect(keyboard, *Greeter, &onLayoutChanged, self, .{ .detail = "active-layout-index" });
+        self.showLayout(keyboard);
+    }
+
+    fn onLayoutChanged(keyboard: *gdk.Device, _: *gobject.ParamSpec, self: *Greeter) callconv(.c) void {
+        self.showLayout(keyboard);
+    }
+
+    fn showLayout(self: *Greeter, keyboard: *gdk.Device) void {
+        const text = self.password.as(gtk.Editable).getDelegate() orelse return;
+        const names = keyboard.getLayoutNames() orelse return;
+        var count: usize = 0;
+        while (count < 16 and @intFromPtr(names[count]) != 0) : (count += 1) {}
+        const index = keyboard.getActiveLayoutIndex();
+        if (count < 2 or index < 0 or index >= count) {
+            text.as(gtk.Text).setPlaceholderText(null);
+            return;
+        }
+        var buf: [96]u8 = undefined;
+        const shown = std.fmt.bufPrintSentinel(&buf, "{s}", .{std.mem.span(names[@intCast(index)])}, 0) catch return;
+        text.as(gtk.Text).setPlaceholderText(shown.ptr);
+    }
+
+    /// A password is hidden; the answer to a question the system marked visible (a user name, a one-time
+    /// code it shows) is shown as typed, so it can be checked. The peek icon only makes sense for the first.
+    fn maskAnswer(self: *Greeter, secret: bool) void {
+        const text = self.password.as(gtk.Editable).getDelegate() orelse return;
+        text.as(gtk.Text).setVisibility(@intFromBool(!secret));
+        self.password.setShowPeekIcon(@intFromBool(secret));
+    }
+
     /// Ends the conversation, if there is one, and makes the window ready again.
     fn abandon(self: *Greeter) void {
+        self.maskAnswer(true);
         self.hangUp();
         self.button.as(gtk.Widget).setSensitive(1);
     }
@@ -869,6 +908,7 @@ const Greeter = struct {
                 std.log.info("the sign-in system asks a further question", .{});
                 self.showPrompt(question.prompt);
                 self.password.as(gtk.Editable).setText("");
+                self.maskAnswer(question.secret);
                 self.password.as(gtk.Widget).setVisible(1);
                 self.button.as(gtk.Widget).setSensitive(1);
                 _ = self.password.as(gtk.Widget).grabFocus();
