@@ -73,6 +73,7 @@ pub const Action = union(enum) {
     zoom_in,
     zoom_out,
     zoom_reset,
+    zoom_window,
     /// The next colour filter (none, negative, ...).
     next_filter,
     /// A ring around the pointer for a moment, to find it.
@@ -156,6 +157,7 @@ pub fn parseAction(text: []const u8) ?Action {
     if (eql(u8, t, "zoom-in")) return .zoom_in;
     if (eql(u8, t, "zoom-out")) return .zoom_out;
     if (eql(u8, t, "zoom-reset")) return .zoom_reset;
+    if (eql(u8, t, "zoom-window")) return .zoom_window;
     if (eql(u8, t, "next-filter")) return .next_filter;
     if (eql(u8, t, "show-pointer")) return .show_pointer;
     if (eql(u8, t, "lens")) return .lens;
@@ -248,6 +250,7 @@ pub const defaults = [_]Entry{
     .{ .key = "W-equal", .action = "zoom-in" },
     .{ .key = "W-minus", .action = "zoom-out" },
     .{ .key = "W-0", .action = "zoom-reset" },
+    .{ .key = "W-S-z", .action = "zoom-window" },
     .{ .key = "W-C-f", .action = "next-filter" },
     .{ .key = "W-p", .action = "show-pointer" },
     .{ .key = "W-m", .action = "lens" },
@@ -328,6 +331,7 @@ test "window actions parse" {
     try std.testing.expectEqual(place.Position.top_right, parseAction("put top-right").?.put);
     try std.testing.expectEqual(Action.sticky, parseAction("sticky").?);
     try std.testing.expectEqual(Action.rollup, parseAction("rollup").?);
+    try std.testing.expectEqual(Action.zoom_window, parseAction("zoom-window").?);
     try std.testing.expectEqual(Action.show_desktop, parseAction("show-desktop").?);
     try std.testing.expect(parseAction("put nowhere") == null);
 }

@@ -143,6 +143,7 @@ Keyboard shortcuts, added on top of the built-in set. The table maps a key to an
 | scale | Show every window of the desktop to pick one (needs **[effects] scale**). |
 | expo | Show every desktop as a tile (needs **[effects] expo**). |
 | zoom-in, zoom-out, zoom-reset | Magnify the screen (needs **[effects] zoom** and the GLES renderer). |
+| zoom-window | Zooms the screen onto the focused window so that it fills most of the output (92 percent of the side that limits it, at most 8 times), keeping the window in the middle; the same action again, or **zoom-reset**, zooms back out. Does nothing when the window already fills the output, while the screen is locked, or without **[effects] zoom** and the GLES renderer. **zoom-in** and **zoom-out** leave it and follow the pointer again. |
 | next-filter | Step through the colour filters. |
 | show-pointer | Draw a ring around the pointer to find it. |
 | lens, fire, paint, paint-clear | Magnifying lens, flames at the pointer, draw on the screen, wipe the drawing (each needs its **[effects]** key). |
@@ -179,6 +180,7 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Super+E | exec dkde-files |
 | Super+I | exec dkde-settings |
 | Super+= , Super+- , Super+0 | zoom-in, zoom-out, zoom-reset |
+| Super+Shift+Z | zoom-window |
 | Super+Ctrl+F | next-filter |
 | Super+P | show-pointer |
 | Super+M | lens |

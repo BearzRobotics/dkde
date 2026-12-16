@@ -32,6 +32,7 @@ const anim = @import("anim.zig");
 const render = @import("render.zig");
 const overview = @import("overview.zig");
 const gfx = @import("gfx.zig");
+const zoomfit = @import("zoomfit.zig");
 const filters = @import("filters.zig");
 const wobble_mod = @import("wobble.zig");
 const cube_mod = @import("cube.zig");
@@ -105,6 +106,8 @@ const Server = struct {
     gfx: ?*gfx.Gfx = null,
     /// Screen magnification (1 = off): where it is going, and where it is now (it eases).
     zoom_target: f32 = 1,
+    /// The window the screen is zoomed onto (layout coordinates), or null while the zoom follows the pointer.
+    zoom_win: ?layout.Rect = null,
     zoom_now: f32 = 1,
     zoom_ms: u32 = 0,
     wobble_ms: u32 = 0,
@@ -2378,6 +2381,7 @@ fn zoomMoving() bool {
 fn tickZoom(now: u32) void {
     if (!zoomMoving()) {
         server.zoom_now = server.zoom_target;
+        if (server.zoom_target == 1) server.zoom_win = null;
         return;
     }
     const dt: f32 = @floatFromInt(@min(now -% server.zoom_ms, 100));
@@ -2399,6 +2403,15 @@ fn currentPost(output: *c.wlr_output) gfx.Post {
         const fy = (server.cursor.*.y - @as(f64, @floatFromInt(box.y))) / @as(f64, @floatFromInt(@max(box.height, 1)));
         p.fx = @floatCast(std.math.clamp(fx, 0, 1));
         p.fy = @floatCast(std.math.clamp(fy, 0, 1));
+        if (server.zoom_win) |w| {
+            // Zoomed onto a window: the focus keeps the window's centre in the middle of the screen at every step.
+            const bw: f32 = @floatFromInt(@max(box.width, 1));
+            const bh: f32 = @floatFromInt(@max(box.height, 1));
+            const cx = (@as(f32, @floatFromInt(w.x - box.x)) + @as(f32, @floatFromInt(w.w)) / 2) / bw;
+            const cy = (@as(f32, @floatFromInt(w.y - box.y)) + @as(f32, @floatFromInt(w.h)) / 2) / bh;
+            p.fx = zoomfit.focusFor(cx, server.zoom_now);
+            p.fy = zoomfit.focusFor(cy, server.zoom_now);
+        }
     }
     if (server.lens_on and server.effects.lens) {
         var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
@@ -2476,8 +2489,39 @@ fn nightUpdate() void {
 
 fn zoomBy(factor: f32) void {
     if (server.gfx == null or !server.effects.zoom) return;
+    server.zoom_win = null;
     server.zoom_target = std.math.clamp(server.zoom_target * factor, 1.0, 8.0);
     if (server.zoom_target < 1.05) server.zoom_target = 1.0;
+    server.zoom_ms = currentMs();
+    wakeOutputs();
+}
+
+/// Zooms the screen onto the focused window so that it fills most of it, or back out when it already is.
+fn zoomWindow() void {
+    if (server.gfx == null or !server.effects.zoom or server.locked) return;
+    if (server.zoom_win != null and server.zoom_target > 1) {
+        server.zoom_target = 1;
+        server.zoom_ms = currentMs();
+        wakeOutputs();
+        return;
+    }
+    const t = topWindow() orelse return;
+    const out = outputOf(t) orelse return;
+    var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+    c.wlr_output_layout_get_box(server.output_layout, out, &box);
+    if (box.width <= 0 or box.height <= 0) return;
+    const g = geometryOf(t);
+    const bw: f32 = @floatFromInt(box.width);
+    const bh: f32 = @floatFromInt(box.height);
+    const fit = zoomfit.fit(.{
+        .x = @as(f32, @floatFromInt(g.x - box.x)) / bw,
+        .y = @as(f32, @floatFromInt(g.y - box.y)) / bh,
+        .w = @as(f32, @floatFromInt(g.w)) / bw,
+        .h = @as(f32, @floatFromInt(g.h)) / bh,
+    }, 0.92);
+    if (fit.zoom <= 1.05) return;
+    server.zoom_win = g;
+    server.zoom_target = fit.zoom;
     server.zoom_ms = currentMs();
     wakeOutputs();
 }
@@ -4842,6 +4886,7 @@ fn perform(action: keys.Action) void {
         .zoom_in => zoomBy(1.0 + @as(f32, @floatFromInt(server.effects.zoom_step)) / 100.0),
         .zoom_out => zoomBy(1.0 / (1.0 + @as(f32, @floatFromInt(server.effects.zoom_step)) / 100.0)),
         .zoom_reset => zoomBy(0.01),
+        .zoom_window => zoomWindow(),
         .next_filter => nextFilter(),
         .show_pointer => showPointer(),
         .lens => toggleLens(),
