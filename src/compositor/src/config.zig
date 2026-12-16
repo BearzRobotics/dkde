@@ -53,6 +53,7 @@ const place = @import("place.zig");
 const filters = @import("filters.zig");
 const gesture = @import("gesture.zig");
 const corners = @import("corners.zig");
+const nightlight = @import("nightlight.zig");
 const sparks = @import("sparks.zig");
 const anim = @import("anim.zig");
 
@@ -127,6 +128,12 @@ pub const Effects = struct {
     /// (percent); needs the GLES renderer. `snow = true` is the same as `weather = "snow"`.
     /// A soft shadow under each window (for windows that draw none of their own), its size in pixels (0 = none) and
     /// darkness (percent); rounded corners (radius in pixels, 0 = square); a glow around the window with the focus.
+    /// Night light: the screen turns warmer between `night_start` and `night_end` (minutes after midnight), with
+    /// the colour temperature in kelvin (needs the GLES renderer).
+    night_light: bool = false,
+    night_temperature: u32 = 3500,
+    night_start: u32 = 21 * 60,
+    night_end: u32 = 7 * 60,
     shadow_size: u32 = 0,
     shadow_strength: u32 = 45,
     corner_radius: u32 = 0,
@@ -467,6 +474,26 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                     } else @field(config.effects, spec[1]) = @intCast(i);
                 },
                 else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
+            };
+        }
+        if (t.get("night-light")) |v| switch (v) {
+            .boolean => |b| config.effects.night_light = b,
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] night-light: expected true or false; using false")),
+        };
+        if (t.get("night-light-temperature")) |v| switch (v) {
+            .integer => |i| {
+                if (i < 1000 or i > 6500) {
+                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] night-light-temperature = {d}: expected 1000 to 6500; using {d}", .{ i, config.effects.night_temperature }));
+                } else config.effects.night_temperature = @intCast(i);
+            },
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] night-light-temperature: expected an integer; using the default")),
+        };
+        inline for (.{ .{ "night-light-start", "night_start" }, .{ "night-light-end", "night_end" } }) |spec| {
+            if (t.get(spec[0])) |v| switch (v) {
+                .string => |when| if (nightlight.parseTime(when)) |minutes| {
+                    @field(config.effects, spec[1]) = minutes;
+                } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": expected a time like \"21:00\"; using the default", .{ spec[0], when })),
+                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a time like \"21:00\"; using the default", .{spec[0]})),
             };
         }
         if (t.get("focus-glow")) |v| switch (v) {
@@ -917,5 +944,25 @@ test "hot corners" {
     const bad = try parse(std.testing.allocator, "[corners]\nmiddle = \"scale\"\ntop-left = \"explode\"\ndelay-ms = -1\n", &warnings);
     defer free(std.testing.allocator, bad);
     try std.testing.expectEqual(@as(usize, 0), bad.corners.len);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+}
+
+test "night light" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nnight-light = true\nnight-light-temperature = 3000\nnight-light-start = \"20:30\"\nnight-light-end = \"06:15\"\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expect(on.effects.night_light);
+    try std.testing.expectEqual(@as(u32, 3000), on.effects.night_temperature);
+    try std.testing.expectEqual(@as(u32, 20 * 60 + 30), on.effects.night_start);
+    try std.testing.expectEqual(@as(u32, 6 * 60 + 15), on.effects.night_end);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nnight-light-temperature = 100\nnight-light-start = \"9pm\"\nnight-light-end = 7\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(u32, 3500), bad.effects.night_temperature);
+    try std.testing.expectEqual(@as(u32, 21 * 60), bad.effects.night_start);
     try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
 }

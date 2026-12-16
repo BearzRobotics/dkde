@@ -36,6 +36,7 @@ const filters = @import("filters.zig");
 const wobble_mod = @import("wobble.zig");
 const cube_mod = @import("cube.zig");
 const corners_mod = @import("corners.zig");
+const nightlight = @import("nightlight.zig");
 const snow_mod = @import("snow.zig");
 const fire_mod = @import("fire.zig");
 const gesture_mod = @import("gesture.zig");
@@ -121,6 +122,9 @@ const Server = struct {
     corner_delay_ms: u32 = 250,
     corner_track: corners_mod.Tracker = .{},
     corner_timer: ?*c.wl_event_source = null,
+    /// Night light: how warm the screen is now, and the timer that looks at the clock.
+    night_amount: f32 = 0,
+    night_timer: ?*c.wl_event_source = null,
     gesture_on: bool = false,
     gesture_pts: std.ArrayList([2]f32) = .empty,
     /// Motion blur: when something last moved.
@@ -2412,12 +2416,45 @@ fn currentPost(output: *c.wlr_output) gfx.Post {
         const since = now_m -% server.motion_ms;
         if (server.motion_ms != 0 and since < 180) p.motion = 0.5 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
     }
-    if (server.filter != .none) {
-        const m = filters.matrixFor(server.filter);
+    if (server.filter != .none or server.night_amount > 0) {
+        var m = filters.matrixFor(server.filter);
+        if (server.night_amount > 0) m = nightlight.apply(m, server.effects.night_temperature, server.night_amount);
         p.m = gfx.fromRows(m.rows);
         p.off = m.off;
     }
     return p;
+}
+
+const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
+extern "c" fn localtime_r(t: *const i64, out: *Tm) ?*Tm;
+
+/// Minutes after midnight, local time.
+fn localMinutes() u32 {
+    var now: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.REALTIME, &now);
+    const secs: i64 = @intCast(now.sec);
+    var tm: Tm = undefined;
+    if (localtime_r(&secs, &tm) == null) return 0;
+    return @intCast(@as(i32, tm.hour) * 60 + @as(i32, tm.min));
+}
+
+fn nightTick(_: ?*anyopaque) callconv(.c) c_int {
+    nightUpdate();
+    return 0;
+}
+
+/// Looks at the clock (and the settings) and warms or cools the screen; looks again in half a minute while it is on.
+fn nightUpdate() void {
+    const e = server.effects;
+    var amount: f32 = 0;
+    if (e.night_light and server.gfx != null) amount = nightlight.strength(localMinutes(), e.night_start, e.night_end, 30);
+    if (amount != server.night_amount) {
+        server.night_amount = amount;
+        wakeOutputs();
+    }
+    if (!e.night_light) return;
+    if (server.night_timer == null) server.night_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(server.display), nightTick, null);
+    if (server.night_timer) |tm| _ = c.wl_event_source_timer_update(tm, 30000);
 }
 
 fn zoomBy(factor: f32) void {
@@ -5095,6 +5132,7 @@ fn loadConfig() void {
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
+    nightUpdate();
     // An effect switched off by the reload must not leave its mode on: paint mode swallows the pointer, and
     // only the (now disabled) toggle could leave it; shelved windows are hidden and could not be brought back.
     if (!cfg.effects.paint and server.paint_on) {

@@ -2038,6 +2038,30 @@ pub const SettingsWindow = struct {
         zoom.setActive(@intFromBool(cfg.effects.zoom));
         _ = gtk.Switch.signals.state_set.connect(zoom, *SettingsWindow, &onEffectSwitch, self, .{});
         zoom.as(gtk.Widget).setName("zoom");
+        const night = gtk.Switch.new();
+        night.setActive(@intFromBool(cfg.effects.night_light));
+        _ = gtk.Switch.signals.state_set.connect(night, *SettingsWindow, &onEffectSwitch, self, .{});
+        night.as(gtk.Widget).setName("night-light");
+        addRowDesc(scr_box, common.tr("Night light"), common.tr("The screen turns warmer in the evening and goes back in the morning, which is easier on the eyes. It changes gradually over half an hour. Needs the GLES renderer."), night.as(gtk.Widget));
+
+        const warmth = gtk.SpinButton.newWithRange(1000, 6500, 100);
+        warmth.setValue(@floatFromInt(cfg.effects.night_temperature));
+        warmth.as(gtk.Widget).setName("night-light-temperature");
+        _ = gtk.SpinButton.signals.value_changed.connect(warmth, *SettingsWindow, &onEffectNumber, self, .{});
+        addRowDesc(scr_box, common.tr("Night light warmth"), common.tr("The colour temperature in kelvin: lower is warmer, 6500 changes nothing."), warmth.as(gtk.Widget));
+
+        inline for (.{ .{ "night-light-start", "Night light starts", cfg.effects.night_start }, .{ "night-light-end", "Night light ends", cfg.effects.night_end } }) |when| {
+            const entry = gtk.Entry.new();
+            var text: [8]u8 = undefined;
+            const shown: [:0]const u8 = std.fmt.bufPrintSentinel(&text, "{d:0>2}:{d:0>2}", .{ when[2] / 60, when[2] % 60 }, 0) catch "21:00";
+            entry.as(gtk.Editable).setText(shown.ptr);
+            entry.as(gtk.Editable).setMaxWidthChars(5);
+            entry.as(gtk.Editable).setWidthChars(6);
+            entry.as(gtk.Widget).setName(when[0]);
+            _ = gtk.Editable.signals.changed.connect(entry, *SettingsWindow, &onNightTime, self, .{});
+            addRowDesc(scr_box, common.tr(when[1]), common.tr("A time of day as hours and minutes, like 21:00 (24-hour clock)."), entry.as(gtk.Widget));
+        }
+
         addRowDesc(scr_box, common.tr("Screen magnifier (Super+= and Super+-)"), common.tr("Magnifies the screen around the pointer, up to eight times; Super+0 puts it back. Needs the GLES renderer."), zoom.as(gtk.Widget));
 
         const wobbly = gtk.Switch.new();
@@ -2196,6 +2220,18 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    fn onNightTime(entry: *gtk.Entry, self: *SettingsWindow) callconv(.c) void {
+        const text = std.mem.span(entry.as(gtk.Editable).getText());
+        // Only a whole, valid time is written: HH:MM, hours 00 to 23, minutes 00 to 59.
+        if (text.len != 5 or text[2] != ':') return;
+        const h = std.fmt.parseInt(u8, text[0..2], 10) catch return;
+        const m = std.fmt.parseInt(u8, text[3..5], 10) catch return;
+        if (h > 23 or m > 59) return;
+        const key = std.mem.span(entry.as(gtk.Widget).getName());
+        var buf: [64]u8 = undefined;
+        self.setCompositorValue("effects", key, std.fmt.bufPrint(&buf, "{s} = \"{s}\"", .{ key, text }) catch return);
     }
 
     const corner_keys = [_][]const u8{ "none", "scale", "expo", "show-desktop", "workspace-prev", "workspace-next", "next-window", "lens" };
