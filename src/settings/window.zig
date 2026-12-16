@@ -1995,7 +1995,7 @@ pub const SettingsWindow = struct {
         expo.as(gtk.Widget).setName("expo");
         if (!x11) addRowDesc(nav_box, common.tr("Expo (Super+Shift+E)"), common.tr("Shows every desktop as a tile with its windows. Click a tile to go there, or drag a window onto another tile to move it."), expo.as(gtk.Widget));
 
-        const switchers = [_]?[*:0]const u8{ "Standard (no previews)", "Strip of window previews", "Ring of window previews", null };
+        const switchers = [_]?[*:0]const u8{ "Standard (no previews)", "Strip of window previews", "Ring of window previews", "Cover-flow of window previews", null };
         const switch_drop = gtk.DropDown.newFromStrings(@ptrCast(&switchers));
         switch_drop.setSelected(@intFromEnum(cfg.effects.switcher));
         _ = gobject.Object.signals.notify.connect(switch_drop, *SettingsWindow, &onSwitcherPicked, self, .{ .detail = "selected" });
@@ -2234,7 +2234,7 @@ pub const SettingsWindow = struct {
     }
 
     fn onSwitcherPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
-        const names = [_][]const u8{ "off", "strip", "ring" };
+        const names = [_][]const u8{ "off", "strip", "ring", "coverflow" };
         const i = drop.getSelected();
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;

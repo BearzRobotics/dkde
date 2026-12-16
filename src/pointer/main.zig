@@ -6,7 +6,7 @@
 //!
 //!     dkde-pointer [--size WxH] move X Y | click [left|right|middle] | press|release [button]
 //!                  | scroll N | sleep MS
-//!                  | chord ctrl+shift+escape | tap super ...
+//!                  | chord ctrl+shift+escape | tap super | hold alt+tab ... letgo
 //!
 //! `chord` holds the modifiers, taps the last key and lets go; `tap` presses and
 //! releases one key (a lone Super press, for instance). Keys: the modifiers
@@ -165,11 +165,16 @@ fn createKeyboard(globals: *Globals, seat: *wl.Seat, display: *wl.Display) ?*zwp
     return kb;
 }
 
-/// "ctrl+shift+escape": hold the modifiers, tap the last key, let go.
-fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8) void {
+/// The modifiers that `hold` keeps down until `letgo` (or the end of the run), for a switcher that shows while Alt is down.
+var kept: [8]Key = undefined;
+var kept_n: usize = 0;
+var kept_mods: u32 = 0;
+
+/// "ctrl+shift+escape": hold the modifiers, tap the last key, let go. With `keep` the modifiers stay down.
+fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8, keep: bool) void {
     var held: [8]Key = undefined;
     var n: usize = 0;
-    var mods: u32 = 0;
+    var mods: u32 = if (keep) kept_mods else 0;
     var parts = std.mem.splitScalar(u8, spec, '+');
     var pending: ?[]const u8 = parts.next();
     while (pending) |name| {
@@ -181,6 +186,8 @@ fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8
             _ = display.roundtrip();
             _ = usleep(50_000);
             kb.key(now(), key.code, 0);
+        } else if (keep and kept_mods & key.mod_bit != 0) {
+            // Already down from an earlier `hold`.
         } else {
             kb.key(now(), key.code, 1);
             if (n < held.len) {
@@ -194,11 +201,33 @@ fn pressChord(kb: *zwp.VirtualKeyboardV1, display: *wl.Display, spec: []const u8
         }
         pending = next;
     }
+    if (keep) {
+        for (held[0..n]) |k| {
+            if (kept_n < kept.len) {
+                kept[kept_n] = k;
+                kept_n += 1;
+            }
+        }
+        kept_mods = mods;
+        _ = display.roundtrip();
+        return;
+    }
     while (n > 0) {
         n -= 1;
         kb.key(now(), held[n].code, 0);
         mods &= ~held[n].mod_bit;
         kb.modifiers(mods, 0, 0, 0);
+    }
+    _ = display.roundtrip();
+}
+
+/// Lets go of what `hold` kept down.
+fn letGo(kb: *zwp.VirtualKeyboardV1, display: *wl.Display) void {
+    while (kept_n > 0) {
+        kept_n -= 1;
+        kb.key(now(), kept[kept_n].code, 0);
+        kept_mods &= ~kept[kept_n].mod_bit;
+        kb.modifiers(kept_mods, 0, 0, 0);
     }
     _ = display.roundtrip();
 }
@@ -224,6 +253,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  chord KEYS         hold the modifiers, tap the last key, let go,
         \\                     e.g. ctrl+shift+escape or super+z
         \\  tap KEYS           same as chord
+        \\  hold KEYS          like chord, but the modifiers stay down
+        \\                     (hold alt+tab, then hold alt+tab, then letgo)
+        \\  letgo              release what hold kept down
         \\  sleep MS           wait MS milliseconds
         \\
         \\Keys: ctrl shift alt super escape tab return space left right up
@@ -298,7 +330,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
             pointer.axis(now(), .vertical_scroll, .fromInt(@intCast(steps * 15)));
             pointer.axisDiscrete(now(), .vertical_scroll, .fromInt(@intCast(steps * 15)), steps);
             pointer.frame();
-        } else if ((std.mem.eql(u8, word, "chord") or std.mem.eql(u8, word, "tap")) and i + 1 < args.len) {
+        } else if ((std.mem.eql(u8, word, "chord") or std.mem.eql(u8, word, "tap") or std.mem.eql(u8, word, "hold")) and i + 1 < args.len) {
             i += 1;
             const spec = std.mem.span(args[i]);
             const kb = keyboard orelse blk: {
@@ -306,7 +338,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
                 keyboard = created;
                 break :blk created;
             };
-            pressChord(kb, display, spec);
+            pressChord(kb, display, spec, std.mem.eql(u8, word, "hold"));
+        } else if (std.mem.eql(u8, word, "letgo")) {
+            if (keyboard) |kb| letGo(kb, display);
         } else if (std.mem.eql(u8, word, "sleep") and i + 1 < args.len) {
             const ms = std.fmt.parseInt(u32, std.mem.span(args[i + 1]), 10) catch fail("bad sleep", .{});
             if (ms > 3_600_000) fail("bad sleep: at most 3600000 ms (an hour)", .{});

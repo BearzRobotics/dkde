@@ -35,7 +35,7 @@
 //!                            # scale = true (Super+W), expo = true (Super+Shift+E),
 //!                            # filter = "negative" | "grayscale" | "sepia" | "high-contrast" | "protanopia" |
 //!                            # "deuteranopia" | "tritanopia", zoom = true (Super+= and Super+-), GLES renderer only
-//!                            # switcher = "strip" or "ring" (Alt+Tab shows window previews)
+//!                            # switcher = "strip", "ring" or "coverflow" (Alt+Tab shows window previews)
 //!
 //!   [[rules]]                # per-window rules: see rules.zig
 //!   app_id = "mpv"
@@ -75,7 +75,7 @@ pub const Input = struct {
 };
 
 /// What Alt+Tab shows: nothing (the next window just comes to the front), a strip of window previews, or a ring of them.
-pub const Switcher = enum { off, strip, ring };
+pub const Switcher = enum { off, strip, ring, coverflow };
 
 /// The optional desktop effects (`[effects]`): every one is off until it is switched on.
 pub const Effects = struct {

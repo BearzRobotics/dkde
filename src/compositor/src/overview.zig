@@ -190,7 +190,8 @@ test "an odd number of workspaces" {
 }
 
 /// How the switcher draws one window: the centre of its thumbnail, a scale for its size, and its opacity.
-pub const Thumb = struct { cx: f32, cy: f32, scale: f32, alpha: f32 };
+/// `turn` is the turn about the vertical axis in radians, for cover-flow (0 = facing the viewer).
+pub const Thumb = struct { cx: f32, cy: f32, scale: f32, alpha: f32, turn: f32 = 0 };
 
 /// The strip: windows in a row, the one at `pos` (a position that animates between whole numbers) in the middle and larger.
 pub fn stripThumb(screen: Rect, size: Size, index: usize, pos: f32) Thumb {
@@ -204,6 +205,27 @@ pub fn stripThumb(screen: Rect, size: Size, index: usize, pos: f32) Thumb {
         .cy = @as(f32, @floatFromInt(screen.y)) + sh / 2,
         .scale = base * (0.7 + 0.45 * near),
         .alpha = std.math.clamp(1.25 - 0.3 * @abs(off), 0, 1),
+    };
+}
+
+/// Cover-flow: the window at `pos` faces the viewer, large, in the middle; the others stand on both sides, smaller,
+/// turned toward the middle and a little fainter, closer together the further they are.
+pub fn coverThumb(screen: Rect, size: Size, index: usize, pos: f32) Thumb {
+    const sw: f32 = @floatFromInt(screen.w);
+    const sh: f32 = @floatFromInt(screen.h);
+    const base = fit(size, sw * 0.42, sh * 0.5);
+    const off = @as(f32, @floatFromInt(index)) - pos;
+    const mag = @abs(off);
+    const sign: f32 = if (off < 0) -1 else 1;
+    const near = std.math.clamp(mag, 0, 1);
+    // Out to one place the spacing is wide, then it tightens.
+    const spread = if (mag <= 1) mag * 0.28 else 0.28 + (mag - 1) * 0.07;
+    return .{
+        .cx = @as(f32, @floatFromInt(screen.x)) + sw / 2 + sign * spread * sw,
+        .cy = @as(f32, @floatFromInt(screen.y)) + sh / 2,
+        .scale = base * (1 - 0.38 * near),
+        .alpha = std.math.clamp(1 - 0.1 * mag, 0.35, 1),
+        .turn = -sign * near * 1.0,
     };
 }
 
@@ -247,4 +269,25 @@ test "the ring puts the chosen window in front" {
     const back = ringThumb(screen, size, 3, 4, 1);
     try std.testing.expectApproxEqAbs(@as(f32, 800), front.cx, 0.5);
     try std.testing.expect(front.scale > back.scale and front.alpha > back.alpha and front.cy > back.cy);
+}
+
+test "cover-flow turns the side windows toward the middle" {
+    const screen = Rect{ .x = 0, .y = 0, .w = 1600, .h = 900 };
+    const size = Size{ .w = 800, .h = 600 };
+    const mid = coverThumb(screen, size, 2, 2);
+    try std.testing.expectApproxEqAbs(@as(f32, 800), mid.cx, 0.01);
+    try std.testing.expectEqual(@as(f32, 0), mid.turn);
+    const right = coverThumb(screen, size, 3, 2);
+    const left = coverThumb(screen, size, 1, 2);
+    try std.testing.expect(right.cx > mid.cx and left.cx < mid.cx);
+    try std.testing.expectApproxEqAbs(right.cx - mid.cx, mid.cx - left.cx, 0.01);
+    try std.testing.expect(right.scale < mid.scale and right.alpha < mid.alpha);
+    // The right-hand window is turned one way and the left-hand one the other.
+    try std.testing.expect(right.turn < 0 and left.turn > 0);
+    // Further out they stand closer together than the first step.
+    const far = coverThumb(screen, size, 5, 2);
+    try std.testing.expect(far.cx - right.cx < (right.cx - mid.cx));
+    // Between two windows it moves smoothly.
+    const between = coverThumb(screen, size, 2, 2.5);
+    try std.testing.expect(between.cx < mid.cx and between.turn > 0 and between.turn < left.turn);
 }

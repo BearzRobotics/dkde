@@ -259,7 +259,7 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 | animation-ms | integer | 200 | Duration of those animations in milliseconds, 50 to 2000. |
 | scale | boolean | false | Enables the **scale** action (Super+W): every window of the desktop at once; click one or press Return to choose, Escape leaves. |
 | expo | boolean | false | Enables **expo** (Super+Shift+E): every desktop as a tile; click one, or drag a window onto another tile. |
-| switcher | string | "off" | **"off"**, **"strip"** or **"ring"**. Alt+Tab shows window previews: Tab steps, Shift+Tab goes back, releasing Alt picks the window, Escape cancels. |
+| switcher | string | "off" | **"off"**, **"strip"**, **"ring"** or **"coverflow"** (the window in front faces you, large, with the others standing turned on both sides; the turn needs the GLES composer, without it they stand flat). Alt+Tab shows window previews: Tab steps, Shift+Tab goes back, releasing Alt picks the window, Escape cancels. |
 | trailfocus | boolean | false | Windows further back in the focus order are more see-through, instead of one dimming for all unfocused windows. |
 | opacify | boolean | false | Windows on top of the one the pointer is over turn see-through. |
 | shelf | boolean | false | Enables **shelf** (Super+Shift+S). |

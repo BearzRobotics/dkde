@@ -2026,16 +2026,17 @@ const Overview = struct {
         var alpha: f32 = 1;
         if (self.switcher != .off) {
             const pos = self.posNow();
-            const th = if (self.switcher == .ring)
-                overview.ringThumb(self.screen, e.size, i, self.entries.items.len, pos)
-            else
-                overview.stripThumb(self.screen, e.size, i, pos);
+            const th = switch (self.switcher) {
+                .ring => overview.ringThumb(self.screen, e.size, i, self.entries.items.len, pos),
+                .coverflow => overview.coverThumb(self.screen, e.size, i, pos),
+                else => overview.stripThumb(self.screen, e.size, i, pos),
+            };
             const w: f32 = @floatFromInt(e.size.w);
             const h: f32 = @floatFromInt(e.size.h);
             const left = th.cx - w * th.scale / 2;
             const top = th.cy - h * th.scale / 2;
             self.entries.items[i].shown = .{ .x = @intFromFloat(left), .y = @intFromFloat(top), .w = @intFromFloat(w * th.scale), .h = @intFromFloat(h * th.scale) };
-            return .{
+            var xf: anim.Xf = .{
                 .scale = 1 + (th.scale - 1) * p,
                 .ax = @floatFromInt(e.x),
                 .ay = @floatFromInt(e.y),
@@ -2044,6 +2045,12 @@ const Overview = struct {
                 .alpha = 1 + (th.alpha - 1) * p,
                 .force = true,
             };
+            // Cover-flow turns the windows; that needs the GLES composer (without it they stand flat).
+            if (th.turn != 0 and server.gfx != null) {
+                e.t.deform = .{ .x = @as(f32, @floatFromInt(e.x)), .y = @as(f32, @floatFromInt(e.y)), .w = w, .h = h, .tilt = th.turn * p };
+                xf.deform = &e.t.deform;
+            }
+            return xf;
         }
         if (self.closing and self.expo) {
             // Windows of the other workspaces stay on their tile and fade; the picked workspace's grow back.

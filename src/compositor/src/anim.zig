@@ -54,6 +54,9 @@ pub const Deform = struct {
     ty: f32 = 0,
     /// The height of the screen, for a window that falls off it.
     screen_h: f32 = 1080,
+    /// A window turned about its vertical axis, as in the cover-flow switcher: the angle in radians (0 = not turned).
+    /// The edge that is nearer the viewer is larger. It works with any `style` and replaces it while it is not 0.
+    tilt: f32 = 0,
 
     fn lerp(from: f32, to: f32, t: f32) f32 {
         return from + (to - from) * t;
@@ -71,6 +74,7 @@ pub const Deform = struct {
         const cy = self.y + self.h / 2;
         const u = (px - self.x) / @max(self.w, 1);
         const v = (py - self.y) / @max(self.h, 1);
+        if (self.tilt != 0) return .{ cx + (px - cx) * @cos(self.tilt), cy + (py - cy) * (1 + (u - 0.5) * 0.35 * @sin(self.tilt)) };
         switch (self.style) {
             .zoom, .fade, .slide => return .{ px, py },
             .tv => {
@@ -111,6 +115,7 @@ pub const Deform = struct {
 
     /// How see-through the window is at `a`.
     pub fn alpha(self: Deform) f32 {
+        if (self.tilt != 0) return 1;
         const a = std.math.clamp(self.a, 0, 1);
         return switch (self.style) {
             .zoom, .fade, .slide, .dream, .spin, .fall => 1 - a,
@@ -122,6 +127,7 @@ pub const Deform = struct {
 
     /// Whether the window is drawn through `map` (the others use a plain scale and shift).
     pub fn bends(self: Deform) bool {
+        if (self.tilt != 0) return true;
         return switch (self.style) {
             .zoom, .fade, .slide => false,
             else => true,
@@ -338,4 +344,19 @@ test "the speed of a desktop change" {
     try std.testing.expectEqual(@as(u32, 200), switchMs(200, 200));
     try std.testing.expectEqual(@as(u32, 150), switchMs(50, 300));
     try std.testing.expectEqual(@as(u32, 1000), switchMs(500, 100));
+}
+
+test "a turned window is narrower and its near edge taller" {
+    const d: Deform = .{ .x = 0, .y = 0, .w = 400, .h = 300, .tilt = 0.8 };
+    const left = d.map(0, 0);
+    const right = d.map(400, 0);
+    try std.testing.expect(right[0] - left[0] < 400);
+    // The right edge is the near one for a positive angle: it reaches higher and lower than the left.
+    try std.testing.expect(right[1] < left[1]);
+    try std.testing.expect(d.bends());
+    try std.testing.expectEqual(@as(f32, 1), d.alpha());
+    // Not turned: untouched by the tilt (the default style leaves a point where it is only for the plain styles).
+    const plain: Deform = .{ .style = .zoom, .x = 0, .y = 0, .w = 400, .h = 300 };
+    try std.testing.expectEqual([2]f32{ 123, 45 }, plain.map(123, 45));
+    try std.testing.expect(!plain.bends());
 }

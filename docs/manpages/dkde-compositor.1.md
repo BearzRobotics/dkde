@@ -140,7 +140,7 @@ Each is a key in **[effects]** (true or false unless noted) and a switch in Sett
 **scale**, **expo**
 : Super+W shows every window of the workspace at once (click one or press Return, Escape leaves); Super+Shift+E shows every workspace as a tile (click a tile, or drag a window onto another tile).
 
-**switcher** = "strip" or "ring"
+**switcher** = "strip", "ring" or "coverflow"
 : Alt+Tab shows window previews; Tab steps, Shift+Tab goes back, letting go of Alt goes to the window in front, Escape cancels.
 
 **trailfocus**, **opacify**

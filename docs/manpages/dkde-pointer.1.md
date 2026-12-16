@@ -56,6 +56,12 @@ chord KEYS
 tap KEYS
 : The same as **chord**.
 
+hold KEYS
+: Like **chord**, but the modifiers stay down after the last key is tapped, so a switcher that is shown while Alt is held can be driven: `hold alt+tab hold alt+tab letgo` opens the Alt+Tab switcher, steps once and lets go of Alt. A modifier that is already held is not pressed again. Held keys are released by **letgo**. End a script with **letgo**.
+
+letgo
+: Releases the modifiers that **hold** kept down. Does nothing when none are.
+
 sleep MS
 : Wait MS milliseconds (a decimal integer) after the compositor has taken the earlier commands. Use it to let animations or program starts finish between commands.
 
