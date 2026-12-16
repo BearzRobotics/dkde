@@ -313,6 +313,25 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] pointer_speed = {d}: expected -1 to 1; ignored", .{v}));
             } else inp.pointer_speed = v;
         }
+        // A value of the wrong kind (a number where text goes, text where a number goes) was passed over without a word.
+        const kinds = [_]struct { key: []const u8, want: enum { string, integer, number }, say: []const u8 }{
+            .{ .key = "layout", .want = .string, .say = "text" },
+            .{ .key = "variant", .want = .string, .say = "text" },
+            .{ .key = "options", .want = .string, .say = "text" },
+            .{ .key = "repeat_rate", .want = .integer, .say = "a whole number" },
+            .{ .key = "repeat_delay", .want = .integer, .say = "a whole number" },
+            .{ .key = "shake_size", .want = .integer, .say = "a whole number" },
+            .{ .key = "pointer_speed", .want = .number, .say = "a number" },
+        };
+        for (kinds) |k| {
+            const v = t.get(k.key) orelse continue;
+            const ok = switch (k.want) {
+                .string => v == .string,
+                .integer => v == .integer,
+                .number => v == .integer or v == .float,
+            };
+            if (!ok) try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] {s}: expected {s}; ignored", .{ k.key, k.say }));
+        }
     }
     if (doc.root.getTable("keys")) |table| {
         var list: std.ArrayList(keys.Entry) = .empty;
@@ -1038,4 +1057,17 @@ test "detail options" {
     try std.testing.expectEqual(@as(u32, 2), bad.effects.blur_strength);
     try std.testing.expectEqual(@as(u32, 25), bad.effects.zoom_step);
     try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+}
+
+test "an [input] value of the wrong kind is reported" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const c = try parse(std.testing.allocator, "[input]\nlayout = 5\nrepeat_rate = \"fast\"\npointer_speed = true\nrepeat_delay = 500\n", &warnings);
+    defer free(std.testing.allocator, c);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+    try std.testing.expect(std.mem.indexOf(u8, warnings.items[0], "layout") != null);
+    try std.testing.expectEqual(@as(@TypeOf(c.input.repeat_delay), 500), c.input.repeat_delay);
 }

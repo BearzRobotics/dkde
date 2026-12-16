@@ -96,7 +96,10 @@ pub const write_dinit_script =
     \\    if [ -f "$f.dkde-backup" ]; then mv "$f.dkde-backup" "$keep/$name" || exit 1; fi
     \\    [ -f "$keep/$name" ] || cp -p "$f" "$keep/$name" || { echo "Nothing was changed: the old file could not be kept." >&2; exit 1; }
     \\fi
-    \\cat > "$f"
+    \\tmp="$f.dkde-new"
+    \\cat > "$tmp" || { rm -f "$tmp"; exit 1; }
+    \\chmod 644 "$tmp" || { rm -f "$tmp"; exit 1; }
+    \\mv -f "$tmp" "$f" || { rm -f "$tmp"; exit 1; }
 ;
 
 test "unit and service names are checked" {
@@ -120,4 +123,23 @@ test "what a text box would damage is not offered for editing" {
     defer std.testing.allocator.free(long);
     @memset(long, 'a');
     try std.testing.expect(editRefusal(long) != null);
+}
+
+test "a service file is replaced whole, and a failure leaves no half-written file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    const file = try std.fmt.allocPrint(std.testing.allocator, "{s}/svc", .{dir});
+    defer std.testing.allocator.free(file);
+    // The body arrives on stdin, as the elevation dialog passes it.
+    const outer = "printf 'type = process\\ncommand = /bin/true\\n' | sh -c \"$1\" sh \"$2\"";
+    const ran = try std.process.run(std.testing.allocator, std.testing.io, .{ .argv = &.{ "sh", "-c", outer, "sh", write_dinit_script, file } });
+    defer std.testing.allocator.free(ran.stdout);
+    defer std.testing.allocator.free(ran.stderr);
+    var buf: [128]u8 = undefined;
+    const got = try tmp.dir.readFile(std.testing.io, "svc", &buf);
+    try std.testing.expectEqualStrings("type = process\ncommand = /bin/true\n", got);
+    // The temporary name is gone.
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(std.testing.io, "svc.dkde-new", .{}));
 }

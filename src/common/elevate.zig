@@ -72,7 +72,21 @@ const Job = struct {
     from_session: bool = false,
     /// Counted in `jobs_open`.
     counted: bool = false,
+    /// A timer that ends a password probe or check that has hung (0 = none); the command itself may run as long as it likes.
+    watchdog: c_uint = 0,
 };
+
+/// How long sudo may take to answer "does this need a password" or "is this password right".
+const check_timeout_seconds = 30;
+
+extern fn kill(pid: c_int, sig: c_int) c_int;
+
+fn onCheckStuck(data: ?*anyopaque) callconv(.c) c_int {
+    const job: *Job = @ptrCast(@alignCast(data.?));
+    job.watchdog = 0;
+    if (job.running and job.pid > 0) _ = kill(job.pid, 15); // the child watch then ends the attempt as a failure
+    return 0;
+}
 
 // ---- waiting for the answers ------------------------------------------------
 //
@@ -724,6 +738,7 @@ fn spawnSudo(job: *Job) void {
         return finish(job, .failed, text);
     }
     job.running = true;
+    if (job.probing or job.verifying) job.watchdog = glib.timeoutAddSeconds(check_timeout_seconds, onCheckStuck, job);
     // The question has been answered; do not leave it in front while the command runs.
     if (job.window) |w| w.as(gtk.Widget).setVisible(0);
     _ = glib.childWatchAdd(job.pid, onChildExit, job);
@@ -763,6 +778,10 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
     const job: *Job = @ptrCast(@alignCast(data.?));
     glib.spawnClosePid(pid);
     job.running = false;
+    if (job.watchdog != 0) {
+        _ = glib.Source.remove(job.watchdog);
+        job.watchdog = 0;
+    }
 
     var buf: [4096]u8 = undefined;
     const raw_tail = readTail(job.stderr_fd, &buf);

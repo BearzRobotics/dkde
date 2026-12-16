@@ -429,7 +429,7 @@ The same file is read by **dkde-compositor** (Wayland), **dkde-wm** and **dkde-x
 Keys may be added in later versions; unknown keys are ignored, so a newer file works with an older program. dkde-compositor replaced labwc as the default compositor; labwc has its own configuration (**~/.config/labwc/**) which this file does not affect.
 
 # LIMITATIONS
-There is no per-output or per-workspace configuration. **[[rules]]** cannot match on anything besides application id and title. A **[keys]** entry cannot pass modifiers other than Shift, Ctrl, Alt and Super.
+A file larger than 1 MiB is not read (the programs behave as if it were not there). A value of the wrong kind in **[input]** (a number where text goes, text where a number goes) is reported and ignored. There is no per-output or per-workspace configuration. **[[rules]]** cannot match on anything besides application id and title. A **[keys]** entry cannot pass modifiers other than Shift, Ctrl, Alt and Super.
 
 # SEE ALSO
 dkde-compositor(1), dkde-wm(1), dkde-xcomp(1), dkde-settings(1), dkde-snap(1), panel.toml(5)

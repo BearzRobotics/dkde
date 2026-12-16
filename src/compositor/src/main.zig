@@ -5352,6 +5352,9 @@ fn loadConfig() void {
     arrange();
 }
 
+/// The most that is read of a settings file (1 MiB).
+const max_settings_bytes = 1024 * 1024;
+
 fn readFile(path: [:0]const u8) ?[]u8 {
     const file = c.fopen(path.ptr, "rb") orelse return null;
     defer _ = c.fclose(file);
@@ -5360,6 +5363,11 @@ fn readFile(path: [:0]const u8) ?[]u8 {
     while (true) {
         const n = c.fread(&buf, 1, buf.len, file);
         if (n == 0) break;
+        // A settings file is a few kilobytes; a huge one is a mistake (or a hostile file) and is not read.
+        if (list.items.len + n > max_settings_bytes) {
+            list.deinit(gpa);
+            return null;
+        }
         list.appendSlice(gpa, buf[0..n]) catch {
             list.deinit(gpa);
             return null;

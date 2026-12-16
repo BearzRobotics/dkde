@@ -1109,6 +1109,9 @@ fn configPath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde/compositor.toml", .{std.mem.span(home)}, 0) catch null;
 }
 
+/// The most that is read of a settings file (1 MiB).
+const max_settings_bytes = 1024 * 1024;
+
 fn readFile(path: [:0]const u8) ?[]u8 {
     const f = c.fopen(path.ptr, "rb") orelse return null;
     defer _ = c.fclose(f);
@@ -1117,6 +1120,11 @@ fn readFile(path: [:0]const u8) ?[]u8 {
     while (true) {
         const n = c.fread(&buf, 1, buf.len, f);
         if (n == 0) break;
+        // A settings file is a few kilobytes; a huge one is a mistake (or a hostile file) and is not read.
+        if (out.items.len + n > max_settings_bytes) {
+            out.deinit(gpa);
+            return null;
+        }
         out.appendSlice(gpa, buf[0..n]) catch {
             out.deinit(gpa);
             return null;
