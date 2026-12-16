@@ -32,23 +32,35 @@ versions **after** all of them exist.
 
 ## Left, in order
 
-### 1. More effects (Wayland compositor)
+The owner's decision (2026-12-15): do these in order, finish with the audit of the new code
+and the documentation pass (`ai/DOCUMENTATION.md`), and then make the next release candidate
+without asking again. The test machine (192.168.1.157, FenrirOS, musl) may be used as needed;
+it may break; its real session is not disturbed (see "Rules").
 
-* **Cover-flow Alt+Tab.** Windows fanned out like cover-flow. Reuse the per-window
-  textures the switcher and the cube already render; the layout belongs in a pure,
-  tested module (like `cube.zig`).
-* **Zoom-to-window.** Zoom the screen onto one window (`Post.zoom` and its focus point
-  already exist for the magnifier).
-* **Gaps in what is done:** a window that is bending or wobbling is drawn without shadow
-  or rounding until it settles; video (external-image) windows are not rounded.
+| # | Step | Done when |
+|---|---|---|
+| 1 | Cover-flow Alt+Tab | pure layout module with tests; `switcher = "coverflow"`; Settings row; man page; headless check |
+| 2 | Zoom-to-window | action and key; zooms onto the focused window and back; tests; man page; headless check |
+| 3 | The X11 port of the effects | the effects of "Done" that can work on X11 do, in `dkde-xcomp`/`dkde-wm`, checked under Xvfb; the rest is listed as not on X11 in the man pages |
+| 4 | Hardening audit, open items | each item fixed with a test, or recorded as deferred with the reason |
+| 5 | Test machine | current build installed there (labels checked, see the test-machine notes), the new pages and effects run in a private session there |
+| 6 | Audit of the new code and the documentation pass | see below |
+| 7 | Release candidate `0.3.9-rc14` | see "The next release candidate" |
 
-Each new effect is: a pure module or function with tests, a config key in `config.zig` with
-range checks, a row on the right Effects tab, man page rows, and a headless GLES check.
+### 1. Cover-flow Alt+Tab
 
-### 2. The X11 port (last of the effects, by the owner's decision)
+Windows fanned out like cover-flow. Reuse the per-window textures the switcher and the cube
+already render; the layout belongs in a pure, tested module (like `cube.zig`).
 
-`dkde-xcomp` (compositing manager) and `dkde-wm` (window manager) get the effects of
-section "Done". What already helps:
+### 2. Zoom-to-window
+
+Zoom the screen onto one window (`Post.zoom` and its focus point already exist for the
+magnifier).
+
+### 3. The X11 port (last of the effects)
+
+`dkde-xcomp` (compositing manager) and `dkde-wm` (window manager) get the effects of "Done".
+What already helps:
 
 * The shaders are shared (`src/compositor/src/fx.zig`); the new shaders (`frag_round`,
   `frag_shadow`, `vertex_pos`) can be linked by `src/xcomp/src/gl.zig` like the others.
@@ -57,13 +69,16 @@ section "Done". What already helps:
 
 What needs real work, to be confirmed by reading `xcomp` when it starts:
 
-* Per-window textures in `xcomp` (the animation styles, the flat desktop changes, the
-  shadow and rounding passes) instead of the compositor's scene walk.
+* Per-window textures in `xcomp` (animation styles, flat desktop changes, shadow and rounding
+  passes) instead of the compositor's scene walk.
 * `dkde-wm` cooperation for roll-up (crop or resize), dimming (it knows transient-for) and
   hot corners (pointer position). `dkde-wm` ignores `rollup` today.
 * Night light and the colour filters are the cheapest: they only change the final matrix.
 
-### 3. Hardening audit, open items
+Gaps in what is done: a window that is bending or wobbling is drawn without shadow or
+rounding until it settles; video (external-image) windows are not rounded.
+
+### 4. Hardening audit, open items
 
 Compositor: wrong-typed `[input]` values are silent, touch is ignored, no cap on the config
 size, idle inhibit counts windows on other desktops. Greeter: no live layout switch, visible
@@ -76,16 +91,34 @@ service-editor writes, the unlocked password is kept in plain memory. Calc (`1 N
 tool (loop-device leak, no rollback), the store catalog parser. **Not yet audited:** calendar
 UI, the firewall pages of the task manager, seatd, `dkde-xcomp`.
 
-### 4. Smaller items
+Smaller items alongside: poll the Sound page's volume and mute slider (skip while dragging);
+wayvnc / xrdp on the test machine when dkbuild's recipes exist. Windows versions of the PDF
+viewer, calculator and hex editor stay in `windows-apps.md`.
 
-* Sound page: poll the volume and mute slider (skip while it is being dragged), or react to
-  events instead of polling.
-* Install wayvnc / xrdp on the test machine when dkbuild's recipes exist, and check them.
-* Windows versions of the PDF viewer, calculator and hex editor: see `windows-apps.md`.
+### 6. Audit of the new code and the documentation pass (final step)
+
+Everything added since `0.3.9-rc13` is reviewed and documented to the standard in
+`ai/DOCUMENTATION.md` (and `docs/manpages/template.md`):
+
+* **Code review of the new code**: compositor effects (`anim.zig`, `cube.zig`, `snow.zig`,
+  `corners.zig`, `nightlight.zig`, `wobble.zig`, `gfx.zig`, `fx.zig`, `render.zig`,
+  `config.zig`, `main.zig` changes), the settings page and polling, the VPN code, the start
+  icon, the password scrubbing and memory protection, and every new X11 piece. Look for:
+  unchecked sizes and integer conversions, leaks and ownership, shader and GL state left
+  behind, input from the config file, secrets in output.
+* **Interface inventory against help and manuals**: every key, action, option and
+  environment variable added is in the man page with type, default, range, validation,
+  interactions and an example; every program's `--help` still matches.
+* **Documentation files**: `compositor.toml.5.md`, `dkde-settings.1.md`, `dkde-compositor.1.md`,
+  `dkde-panel` (`start-icon`), the README, `docs/architecture.md`, `docs/handoff.md`,
+  `ai/HANDOFF.md`, the CHANGELOG.
+* **Checks**: `zig build`, `zig build test`, `python3 tests/doc-coverage.py`, the
+  cli-contract, and the representative examples from the manuals run.
+* Report what was checked and what could not be.
 
 ## The next release candidate
 
-Version `0.3.9-rc14`. Steps (the release itself only when the owner asks):
+Version `0.3.9-rc14`, made after step 6 without asking again (owner, 2026-12-15). Steps:
 write the CHANGELOG section from the table above; bump `build.zig.zon` and the `version`
 constant in the compositor, `xwm` and `xcomp`; run `zig build`, `zig build test`,
 `python3 tests/doc-coverage.py` and the cli-contract; make the source tarball and build it
@@ -100,6 +133,11 @@ from an empty home in a network-less namespace; tag, push, `gh release create`.
   directory and `pgrep -ax pipewire` shows only the user's own.
 * Keyboard shortcuts do not work under `--kiosk`; the test tool's Super chords are not
   delivered reliably, Ctrl+Alt chords are.
+* The test machine (192.168.1.157) may break and may be reinstalled, but other people use
+  it: run a private session, not its real one. Copying files into `/usr` must not carry
+  the source folder's SELinux label (`cp -a dir/. /usr/` once made `/usr` `user_home_t` and
+  locked every login out); check with `restorecon -n -v`, never change SELinux's mode, `/etc`,
+  PAM or passwords there.
 * Never touch a real disk (`dkde-parted`: image files only), never power off the machine,
   never stop a process by name: stop the ones that were started, by id or unit.
 
