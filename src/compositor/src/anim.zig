@@ -34,6 +34,101 @@ pub const Warp = struct {
     }
 };
 
+/// How a window appears, goes away or is put aside (the open-style, minimize-style and close-effect keys). `zoom`
+/// is the plain grow and shrink; `fade` only fades; the rest bend the window while it goes.
+pub const Style = enum { zoom, fade, slide, tv, genie, dream, spin, flip, fall, accordion };
+
+/// The styles that `random` takes one of.
+pub const random_styles = [_]Style{ .zoom, .fade, .slide, .tv, .genie, .dream, .spin, .flip, .fall, .accordion };
+
+/// A window drawn bent: every point of it is moved by `map`. `a` is how far it has gone, 0 (as it is) to 1 (gone).
+/// The rectangle is the window's, in layout coordinates; (tx, ty) is where a genie runs to (a taskbar button).
+pub const Deform = struct {
+    style: Style = .tv,
+    a: f32 = 0,
+    x: f32 = 0,
+    y: f32 = 0,
+    w: f32 = 1,
+    h: f32 = 1,
+    tx: f32 = 0,
+    ty: f32 = 0,
+    /// The height of the screen, for a window that falls off it.
+    screen_h: f32 = 1080,
+
+    fn lerp(from: f32, to: f32, t: f32) f32 {
+        return from + (to - from) * t;
+    }
+
+    fn smooth(t: f32) f32 {
+        const k = std.math.clamp(t, 0, 1);
+        return k * k * (3 - 2 * k);
+    }
+
+    /// Where the point (px, py) of the window is drawn.
+    pub fn map(self: Deform, px: f32, py: f32) [2]f32 {
+        const a = std.math.clamp(self.a, 0, 1);
+        const cx = self.x + self.w / 2;
+        const cy = self.y + self.h / 2;
+        const u = (px - self.x) / @max(self.w, 1);
+        const v = (py - self.y) / @max(self.h, 1);
+        switch (self.style) {
+            .zoom, .fade, .slide => return .{ px, py },
+            .tv => {
+                // Squashed to a bright line across the middle, then the line shrinks to a point.
+                const b = @min(a * 2, 1);
+                const c = @max(a * 2 - 1, 0);
+                return .{ cx + (px - cx) * (1 - c), cy + (py - cy) * (1 - 0.98 * b) };
+            },
+            .genie => {
+                // Rows nearest the target set off first and the rest follow, so the window stretches into a neck.
+                const near = if (self.ty >= cy) v else 1 - v;
+                const q = smooth(std.math.clamp(a * 1.7 - (1 - near) * 0.7, 0, 1));
+                return .{ lerp(px, self.tx, q), lerp(py, self.ty, q) };
+            },
+            .dream => return .{ px + @sin(v * 6 * std.math.pi + a * 8) * a * self.w * 0.06, cy + (py - cy) * (1 - 0.2 * a) },
+            .spin => {
+                const ang = a * std.math.pi * 1.5;
+                const k = 1 - 0.9 * a;
+                const dx = px - cx;
+                const dy = py - cy;
+                return .{ cx + (dx * @cos(ang) - dy * @sin(ang)) * k, cy + (dx * @sin(ang) + dy * @cos(ang)) * k };
+            },
+            .flip => {
+                // Turned about the vertical axis through its middle, the near side larger.
+                const turn = a * std.math.pi / 2;
+                return .{ cx + (px - cx) * @cos(turn), cy + (py - cy) * (1 + (u - 0.5) * 0.25 * @sin(turn)) };
+            },
+            .fall => {
+                // Tips over about its bottom left corner and drops off the bottom of the screen.
+                const ang = a * a * 0.5;
+                const dx = px - self.x;
+                const dy = py - (self.y + self.h);
+                return .{ self.x + dx * @cos(ang) - dy * @sin(ang), self.y + self.h + dx * @sin(ang) + dy * @cos(ang) + a * a * @max(self.screen_h - self.y, 0) };
+            },
+            .accordion => return .{ px + @sin(v * 8 * std.math.pi) * a * self.w * 0.05, cy + (py - cy) * (1 - 0.9 * a) },
+        }
+    }
+
+    /// How see-through the window is at `a`.
+    pub fn alpha(self: Deform) f32 {
+        const a = std.math.clamp(self.a, 0, 1);
+        return switch (self.style) {
+            .zoom, .fade, .slide, .dream, .spin, .fall => 1 - a,
+            .tv => 1 - std.math.clamp((a - 0.75) * 4, 0, 1),
+            .genie => 1 - std.math.clamp((a - 0.85) * 6, 0, 1),
+            .flip, .accordion => 1 - std.math.clamp(a * 2 - 1, 0, 1),
+        };
+    }
+
+    /// Whether the window is drawn through `map` (the others use a plain scale and shift).
+    pub fn bends(self: Deform) bool {
+        return switch (self.style) {
+            .zoom, .fade, .slide => false,
+            else => true,
+        };
+    }
+};
+
 /// What is drawn of a window: scaled about an anchor point (in layout coordinates), shifted, and
 /// made translucent. The identity leaves the window as it is.
 pub const Xf = struct {
@@ -48,6 +143,8 @@ pub const Xf = struct {
     force: bool = false,
     /// Wobbly windows: draw the window through this mesh (only the GLES composer does).
     warp: ?*const Warp = null,
+    /// An animation style that bends the window: draw it through this (only the GLES composer does).
+    deform: ?*const Deform = null,
     /// Blur what is behind the window (it is translucent).
     blur: bool = false,
     /// The part of the window to blur behind (its geometry: x, y, w, h in layout coordinates), so its shadow is left alone.
@@ -60,6 +157,10 @@ pub const Kind = enum { open, restore, minimize };
 
 pub const Anim = struct {
     kind: Kind,
+    style: Style = .zoom,
+    /// Where a genie runs to, in layout coordinates.
+    target_x: f32 = 0,
+    target_y: f32 = 0,
     start_ms: u32,
     duration_ms: u32,
     /// Where a minimized window shrinks to, relative to its centre.
@@ -103,6 +204,23 @@ pub fn at(a: Anim, now_ms: u32, cx: f32, cy: f32) Xf {
     return xf;
 }
 
+/// The transform of a window at `now_ms` in the animation's style, for a window at (x, y, w, h). A style that bends
+/// the window fills `deform` and points the result at it; the others are an ordinary scale, shift and fade.
+pub fn atStyled(a: Anim, now_ms: u32, x: f32, y: f32, w: f32, h: f32, screen_h: f32, deform: *Deform) Xf {
+    if (a.style == .zoom) return at(a, now_ms, x + w / 2, y + h / 2);
+    const p = easeOut(fraction(a, now_ms));
+    // 0 as the window is, 1 gone: coming in is the way out, backwards.
+    const gone = switch (a.kind) {
+        .open, .restore => 1 - p,
+        .minimize => p,
+    };
+    deform.* = .{ .style = a.style, .a = gone, .x = x, .y = y, .w = w, .h = h, .tx = a.target_x, .ty = a.target_y, .screen_h = screen_h };
+    var xf: Xf = .{ .ax = x + w / 2, .ay = y + h / 2, .alpha = deform.alpha() };
+    if (a.style == .slide) xf.ty = gone * h * 0.6;
+    if (deform.bends()) xf.deform = deform;
+    return xf;
+}
+
 test "easing runs from 0 to 1" {
     try std.testing.expectEqual(@as(f32, 0), easeOut(0));
     try std.testing.expectEqual(@as(f32, 1), easeOut(1));
@@ -143,4 +261,45 @@ test "a warp interpolates between its nodes" {
     try std.testing.expectApproxEqAbs(@as(f32, 3), w.at(300, 100)[0], 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 1.5), w.at(150, 40)[0], 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 3), w.at(900, 40)[0], 0.001); // outside: the edge's value
+}
+
+test "styles leave the window whole at the start of coming in and at the end of going out" {
+    const styles = [_]Style{ .tv, .genie, .dream, .spin, .flip, .fall, .accordion };
+    for (styles) |st| {
+        var d = Deform{ .style = st, .a = 0, .x = 100, .y = 100, .w = 400, .h = 300, .tx = 300, .ty = 1000 };
+        const m = d.map(250, 220);
+        try std.testing.expectApproxEqAbs(@as(f32, 250), m[0], 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 220), m[1], 0.01);
+        try std.testing.expectEqual(@as(f32, 1), d.alpha());
+        d.a = 1;
+        try std.testing.expect(d.alpha() <= 0.001 or st == .tv or st == .genie);
+    }
+}
+
+test "a genie runs every point to its target" {
+    const d = Deform{ .style = .genie, .a = 1, .x = 100, .y = 100, .w = 400, .h = 300, .tx = 300, .ty = 1000 };
+    for ([_][2]f32{ .{ 100, 100 }, .{ 500, 400 }, .{ 300, 250 } }) |pt| {
+        const m = d.map(pt[0], pt[1]);
+        try std.testing.expectApproxEqAbs(@as(f32, 300), m[0], 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 1000), m[1], 0.01);
+    }
+    // Halfway the window is narrower near the target than far from it.
+    const half = Deform{ .style = .genie, .a = 0.5, .x = 100, .y = 100, .w = 400, .h = 300, .tx = 300, .ty = 1000 };
+    const near_left = half.map(100, 400)[0];
+    const near_right = half.map(500, 400)[0];
+    const far_left = half.map(100, 100)[0];
+    const far_right = half.map(500, 100)[0];
+    try std.testing.expect(near_right - near_left < far_right - far_left);
+}
+
+test "a styled animation is the plain one for zoom and bends for the rest" {
+    var d: Deform = .{};
+    const zoom = atStyled(.{ .kind = .open, .start_ms = 0, .duration_ms = 100 }, 0, 0, 0, 100, 100, 1080, &d);
+    try std.testing.expect(zoom.deform == null);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.85), zoom.scale, 0.001);
+    const tv = atStyled(.{ .kind = .minimize, .style = .tv, .start_ms = 0, .duration_ms = 100 }, 50, 0, 0, 100, 100, 1080, &d);
+    try std.testing.expect(tv.deform != null);
+    const fade = atStyled(.{ .kind = .open, .style = .fade, .start_ms = 0, .duration_ms = 100 }, 0, 0, 0, 100, 100, 1080, &d);
+    try std.testing.expect(fade.deform == null);
+    try std.testing.expectEqual(@as(f32, 0), fade.alpha);
 }

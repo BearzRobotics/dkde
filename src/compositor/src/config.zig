@@ -53,6 +53,7 @@ const place = @import("place.zig");
 const filters = @import("filters.zig");
 const gesture = @import("gesture.zig");
 const sparks = @import("sparks.zig");
+const anim = @import("anim.zig");
 
 pub const Input = struct {
     /// xkb layout, variant and options (e.g. "us", "intl", "ctrl:nocaps"); null leaves them to XKB_DEFAULT_*.
@@ -118,12 +119,29 @@ pub const Effects = struct {
     /// How a window goes when it closes (needs the animations setting and the GLES renderer): fade, burn away,
     /// break like glass, or one of the three each time.
     close_effect: CloseEffect = .fade,
+    /// How a window opens and comes back from minimized, and how it is minimized (needs the animations setting;
+    /// the styles that bend a window need the GLES renderer and are a plain fade on the other).
+    open_style: StyleChoice = .zoom,
+    minimize_style: StyleChoice = .zoom,
     /// Lights behind the pointer as it moves, and a burst where it clicks (need the GLES renderer).
     pointer_trail: sparks.Trail = .none,
     click_effect: sparks.Click = .none,
 };
 
-pub const CloseEffect = enum { fade, burn, shatter, random };
+/// How a window goes when it closes: the first three and `random` are the original ones; the rest are the styles
+/// of `anim.Style` (a window that bends as it goes).
+pub const CloseEffect = enum { fade, burn, shatter, random, slide, tv, genie, dream, spin, flip, fall, accordion };
+
+/// How a window opens, is restored or is minimized: a style, or `random` (one of them each time).
+pub const StyleChoice = enum { zoom, fade, slide, tv, genie, dream, spin, flip, fall, accordion, random };
+
+/// The style to use for `choice`; `seed` decides which one `random` takes.
+pub fn styleOf(choice: StyleChoice, seed: u32) anim.Style {
+    return switch (choice) {
+        .random => anim.random_styles[((seed *% 2654435761) >> 7) % anim.random_styles.len],
+        inline else => |named| @field(anim.Style, @tagName(named)),
+    };
+}
 
 /// A filter by its name in compositor.toml ("high-contrast" has a dash).
 pub fn parseFilter(name: []const u8) ?filters.Filter {
@@ -331,7 +349,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
             };
         }
-        inline for (.{ .{ "close-effect", "close_effect", CloseEffect }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
+        inline for (.{ .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
             if (t.get(trio[0])) |v| switch (v) {
                 .string => |name| {
                     if (std.meta.stringToEnum(trio[2], name)) |e| {
@@ -686,4 +704,34 @@ test "closing, pointer trail and click effects" {
     defer free(std.testing.allocator, shaken);
     try std.testing.expect(!shaken.input.shake_to_find);
     try std.testing.expectEqual(@as(u32, 8), shaken.input.shake_size);
+}
+
+test "open and minimize styles" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nopen-style = \"genie\"\nminimize-style = \"random\"\nclose-effect = \"tv\"\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(StyleChoice.genie, on.effects.open_style);
+    try std.testing.expectEqual(StyleChoice.random, on.effects.minimize_style);
+    try std.testing.expectEqual(CloseEffect.tv, on.effects.close_effect);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nopen-style = \"sideways\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(StyleChoice.zoom, bad.effects.open_style);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+    try std.testing.expectEqual(anim.Style.tv, styleOf(.tv, 5));
+    // `random` takes some style of the list, and not always the same one.
+    var seen = std.mem.zeroes([anim.random_styles.len]bool);
+    for (0..200) |i| {
+        const st = styleOf(.random, @intCast(i * 7919));
+        for (anim.random_styles, 0..) |known, k| if (known == st) {
+            seen[k] = true;
+        };
+    }
+    var count: usize = 0;
+    for (seen) |b| count += @intFromBool(b);
+    try std.testing.expect(count > 4);
 }

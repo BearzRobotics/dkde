@@ -2004,11 +2004,23 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(filter_drop, *SettingsWindow, &onFilterPicked, self, .{ .detail = "selected" });
         addRowDesc(scr_box, common.tr("Screen colour filter"), common.tr("Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."), filter_drop.as(gtk.Widget));
 
-        const close_names = [_]?[*:0]const u8{ "Fade", "Burn up in flames", "Shatter like glass", "A different one each time", null };
+        const close_names = [_]?[*:0]const u8{ "Fade", "Burn up in flames", "Shatter like glass", "A different one each time", "Slide down", "Switch off like a TV", "Genie (into the taskbar)", "Dream (wavy)", "Spin away", "Flip over", "Fall off the screen", "Accordion", null };
         const close_drop = gtk.DropDown.newFromStrings(@ptrCast(&close_names));
         close_drop.setSelected(@intFromEnum(cfg.effects.close_effect));
         _ = gobject.Object.signals.notify.connect(close_drop, *SettingsWindow, &onCloseEffectPicked, self, .{ .detail = "selected" });
         if (!x11) addRowDesc(anim_box, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
+
+        const style_names = [_]?[*:0]const u8{ "Grow and fade", "Fade only", "Slide up", "Switch on like a TV", "Genie (out of the taskbar)", "Dream (wavy)", "Spin in", "Flip over", "Drop in", "Accordion", "A different one each time", null };
+        const open_drop = gtk.DropDown.newFromStrings(@ptrCast(&style_names));
+        open_drop.setSelected(@intFromEnum(cfg.effects.open_style));
+        _ = gobject.Object.signals.notify.connect(open_drop, *SettingsWindow, &onOpenStylePicked, self, .{ .detail = "selected" });
+        if (!x11) addRowDesc(anim_box, common.tr("When a window opens"), common.tr("How a window appears, and how it comes back from minimized. Needs Animations; the styles that bend the window need the GLES renderer."), open_drop.as(gtk.Widget));
+
+        const min_names = [_]?[*:0]const u8{ "Shrink and fade", "Fade only", "Slide down", "Switch off like a TV", "Genie (into the taskbar)", "Dream (wavy)", "Spin away", "Flip over", "Fall off the screen", "Accordion", "A different one each time", null };
+        const min_drop = gtk.DropDown.newFromStrings(@ptrCast(&min_names));
+        min_drop.setSelected(@intFromEnum(cfg.effects.minimize_style));
+        _ = gobject.Object.signals.notify.connect(min_drop, *SettingsWindow, &onMinimizeStylePicked, self, .{ .detail = "selected" });
+        if (!x11) addRowDesc(anim_box, common.tr("When a window is minimized"), common.tr("How a window goes away when you minimize it. Needs Animations; the styles that bend the window need the GLES renderer."), min_drop.as(gtk.Widget));
 
         const trail_names = [_]?[*:0]const u8{ "None", "Sparkles", "Comet", "Rainbow", null };
         const trail_drop = gtk.DropDown.newFromStrings(@ptrCast(&trail_names));
@@ -2135,8 +2147,24 @@ pub const SettingsWindow = struct {
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
     }
 
+    const style_keys = [_][]const u8{ "zoom", "fade", "slide", "tv", "genie", "dream", "spin", "flip", "fall", "accordion", "random" };
+
+    fn onOpenStylePicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i >= style_keys.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "open-style", std.fmt.bufPrint(&buf, "open-style = \"{s}\"", .{style_keys[i]}) catch return);
+    }
+
+    fn onMinimizeStylePicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i >= style_keys.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "minimize-style", std.fmt.bufPrint(&buf, "minimize-style = \"{s}\"", .{style_keys[i]}) catch return);
+    }
+
     fn onCloseEffectPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
-        const names = [_][]const u8{ "fade", "burn", "shatter", "random" };
+        const names = [_][]const u8{ "fade", "burn", "shatter", "random", "slide", "tv", "genie", "dream", "spin", "flip", "fall", "accordion" };
         const i = drop.getSelected();
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;

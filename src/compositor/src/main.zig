@@ -231,7 +231,7 @@ fn unlisten(listener: *c.wl_listener) void {
 const CubeTurn = struct { from: usize, to: usize, start_ms: u32 };
 
 /// A closed window's last picture, held (locked) until it has faded.
-const GhostRec = struct { buf: *c.wlr_client_buffer, x: f32, y: f32, w: f32, h: f32, start_ms: u32, style: gfx.Ghost.Style = .fade, seed: u32 = 0 };
+const GhostRec = struct { buf: *c.wlr_client_buffer, x: f32, y: f32, w: f32, h: f32, start_ms: u32, style: gfx.Ghost.Style = .fade, look: anim.Style = .fade, seed: u32 = 0 };
 
 const GroupRec = struct { id: u32, active: *Toplevel };
 
@@ -627,6 +627,8 @@ const Toplevel = struct {
     /// The window's own opacity (1 = opaque); dimming for focus comes on top of it.
     opacity: f32 = 1.0,
     anim: ?anim.Anim = null,
+    /// The bend of the style being played (`anim.atStyled` fills it; the frame points at it).
+    deform: anim.Deform = .{},
     /// Wobbly windows: the spring mesh while the window swings, and where the window was last frame.
     wobble: ?*wobble_mod.Wobble = null,
     /// The window's latest picture (locked), kept so a close animation has something to draw, and where it was.
@@ -2445,9 +2447,8 @@ fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
     if (result == null) {
         if (t.anim) |a| {
             const size = t.contentSize();
-            const cx: f32 = @floatFromInt(node.x + @divTrunc(size.w, 2));
-            const cy: f32 = @floatFromInt(node.y + @divTrunc(size.h, 2));
-            result = anim.at(a, currentMs(), cx, cy);
+            const screen = screenArea();
+            result = anim.atStyled(a, currentMs(), @floatFromInt(node.x), @floatFromInt(node.y), @floatFromInt(size.w), @floatFromInt(size.h), @floatFromInt(screen.y + screen.h), &t.deform);
         }
     }
     if (t.wobble) |w| {
@@ -2550,6 +2551,18 @@ fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
 fn startGhost(t: *Toplevel) void {
     const buf = t.snap orelse return;
     const wanted = server.effects.close_effect != .fade;
+    // A close that bends the window (genie, tv, ...) is a ghost of its own kind.
+    const bend: ?anim.Style = switch (server.effects.close_effect) {
+        .slide => anim.Style.slide,
+        .tv => .tv,
+        .genie => .genie,
+        .dream => .dream,
+        .spin => .spin,
+        .flip => .flip,
+        .fall => .fall,
+        .accordion => .accordion,
+        else => null,
+    };
     if (!(server.effects.animations or wanted) or server.gfx == null or t.minimized or !onActiveWorkspace(t) or t.snap_rect[2] <= 0) {
         t.releaseSnap();
         return;
@@ -2565,9 +2578,10 @@ fn startGhost(t: *Toplevel) void {
             1 => .burn,
             else => .shatter,
         },
+        else => .bent,
     };
     // The ghost takes over the lock.
-    server.ghosts.append(gpa, .{ .buf = buf, .x = t.snap_rect[0], .y = t.snap_rect[1], .w = t.snap_rect[2], .h = t.snap_rect[3], .start_ms = now, .style = style, .seed = now | 1 }) catch {
+    server.ghosts.append(gpa, .{ .buf = buf, .x = t.snap_rect[0], .y = t.snap_rect[1], .w = t.snap_rect[2], .h = t.snap_rect[3], .start_ms = now, .style = style, .look = bend orelse .fade, .seed = now | 1 }) catch {
         t.releaseSnap();
         return;
     };
@@ -2585,6 +2599,7 @@ fn currentGhosts(now: u32) []const gfx.Ghost {
             .fade => server.effects.animation_ms,
             .burn => @max(900, server.effects.animation_ms * 4),
             .shatter => @max(800, server.effects.animation_ms * 4),
+            .bent => @max(250, server.effects.animation_ms),
         };
         const f = anim.fraction(.{ .kind = .open, .start_ms = gh.start_ms, .duration_ms = duration }, now);
         if (f >= 1 or server.gfx == null) {
@@ -2594,7 +2609,15 @@ fn currentGhosts(now: u32) []const gfx.Ghost {
         }
         if (gh.buf.*.texture) |tex| {
             const e = anim.easeOut(f);
-            server.ghost_out.append(gpa, .{ .texture = tex, .x = gh.x, .y = gh.y, .w = gh.w, .h = gh.h, .scale = if (gh.style == .fade) 1 - 0.1 * e else 1, .alpha = if (gh.style == .fade) 1 - e else 1, .style = gh.style, .t = f, .seed = gh.seed }) catch {};
+            var ghost: gfx.Ghost = .{ .texture = tex, .x = gh.x, .y = gh.y, .w = gh.w, .h = gh.h, .scale = if (gh.style == .fade) 1 - 0.1 * e else 1, .alpha = if (gh.style == .fade) 1 - e else 1, .style = gh.style, .t = f, .seed = gh.seed };
+            if (gh.style == .bent) {
+                // A genie runs to the bottom middle of the screen, where the taskbar usually is.
+                const screen = screenArea();
+                ghost.deform = .{ .style = gh.look, .a = e, .x = gh.x, .y = gh.y, .w = gh.w, .h = gh.h, .tx = @floatFromInt(screen.x + @divTrunc(screen.w, 2)), .ty = @floatFromInt(screen.y + screen.h), .screen_h = @floatFromInt(screen.y + screen.h) };
+                ghost.alpha = ghost.deform.alpha();
+                if (gh.look == .slide) ghost.slide = e * gh.h * 0.6;
+            }
+            server.ghost_out.append(gpa, ghost) catch {};
         }
         i += 1;
     }
@@ -2744,12 +2767,23 @@ fn wakeOutputs() void {
 fn startAnimation(t: *Toplevel, kind: anim.Kind) void {
     if (!server.effects.animations) return;
     var a: anim.Anim = .{ .kind = kind, .start_ms = currentMs(), .duration_ms = server.effects.animation_ms };
+    // The styles that bend a window need the GLES composer; without it every style is a fade.
+    const choice = if (kind == .minimize) server.effects.minimize_style else server.effects.open_style;
+    a.style = config.styleOf(choice, a.start_ms);
+    if (server.gfx == null and a.style != .zoom) a.style = .fade;
     if (kind == .minimize) {
         // Shrink toward the bottom middle of the screen, where the taskbar usually is.
         const screen = screenArea();
         const size = t.contentSize();
         a.to_x = @as(f32, @floatFromInt(screen.x + @divTrunc(screen.w, 2))) - @as(f32, @floatFromInt(t.tree.*.node.x + @divTrunc(size.w, 2)));
         a.to_y = @as(f32, @floatFromInt(screen.y + screen.h)) - @as(f32, @floatFromInt(t.tree.*.node.y + @divTrunc(size.h, 2)));
+        a.target_x = @floatFromInt(t.tree.*.node.x + @divTrunc(size.w, 2) + @as(i32, @intFromFloat(a.to_x)));
+        a.target_y = @floatFromInt(screen.y + screen.h);
+    } else {
+        // Coming in, a genie grows out of the same place a minimized window goes to.
+        const screen = screenArea();
+        a.target_x = @floatFromInt(screen.x + @divTrunc(screen.w, 2));
+        a.target_y = @floatFromInt(screen.y + screen.h);
     }
     if (t.anim == null) server.animating += 1;
     t.anim = a;

@@ -45,8 +45,11 @@ pub const Ghost = struct {
     style: Style = .fade,
     t: f32 = 0,
     seed: u32 = 0,
+    /// For `bent`: how the window is bent, and how far it has slipped down (the slide style).
+    deform: anim.Deform = .{},
+    slide: f32 = 0,
 
-    pub const Style = enum { fade, burn, shatter };
+    pub const Style = enum { fade, burn, shatter, bent };
 };
 
 pub const Ripple = fx.Ripple;
@@ -431,7 +434,7 @@ pub const Gfx = struct {
                     self.drawShatter(painter, gh, attribs);
                     continue;
                 },
-                .fade => {},
+                .fade, .bent => {},
             };
             c.glEnable(c.GL_BLEND);
             c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
@@ -445,7 +448,11 @@ pub const Gfx = struct {
             c.glUniform1i(prog.tex, 0);
             const cx = gh.x + gh.w / 2;
             const cy = gh.y + gh.h / 2;
-            const xf: Xf = .{ .scale = gh.scale, .ax = cx, .ay = cy };
+            const xf: Xf = .{ .scale = gh.scale, .ax = cx, .ay = cy, .ty = gh.slide, .deform = if (gh.style == .bent and gh.deform.bends()) &gh.deform else null };
+            if (xf.deform != null) {
+                painter.drawWarped(xf, gh.x, gh.y, gh.w, gh.h, .{ 0, 0, 1, 1 });
+                continue;
+            }
             const p0 = painter.dev(gh.x, gh.y, xf);
             const p1 = painter.dev(gh.x + gh.w, gh.y + gh.h, xf);
             const quad = [_]Vertex{
@@ -916,8 +923,43 @@ const Painter = struct {
         return .{ (px - self.ox) * self.scale, (py - self.oy) * self.scale };
     }
 
+    /// A solid rectangle (a shadow, a border) of a window that is bent: it is bent with the window.
+    fn rectBent(self: *const Painter, x: f32, y: f32, w: f32, h: f32, color: [4]f32, xf: Xf) void {
+        const cells = 8;
+        var verts: [cells * cells * 6]Vertex = undefined;
+        var n: usize = 0;
+        const deform = xf.deform.?;
+        const k: f32 = @floatFromInt(cells);
+        for (0..cells) |j| {
+            for (0..cells) |i| {
+                const fi: f32 = @floatFromInt(i);
+                const fj: f32 = @floatFromInt(j);
+                const corners = [4][2]f32{ .{ fi / k, fj / k }, .{ (fi + 1) / k, fj / k }, .{ fi / k, (fj + 1) / k }, .{ (fi + 1) / k, (fj + 1) / k } };
+                var v: [4]Vertex = undefined;
+                for (corners, 0..) |cn, q| {
+                    const m = deform.map(x + cn[0] * w, y + cn[1] * h);
+                    const p = self.dev(m[0], m[1], xf);
+                    v[q] = .{ .x = p[0], .y = p[1], .u = 0, .v = 0 };
+                }
+                for ([6]usize{ 0, 1, 2, 1, 3, 2 }) |t| {
+                    verts[n] = v[t];
+                    n += 1;
+                }
+            }
+        }
+        const g = self.gfx;
+        const a = xf.alpha;
+        c.glUseProgram(g.solid.id);
+        c.glUniform2f(g.solid.size, self.w, self.h);
+        c.glUniform4f(g.solid.color, color[0] * a, color[1] * a, color[2] * a, color[3] * a);
+        c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(n));
+    }
+
     pub fn rect(self: *const Painter, x: f32, y: f32, w: f32, h: f32, color: [4]f32, xf: ?Xf) void {
         const a: f32 = if (xf) |t| t.alpha else 1;
+        if (xf != null and xf.?.deform != null) return self.rectBent(x, y, w, h, color, xf.?);
         const p0 = self.dev(x, y, xf);
         const p1 = self.dev(x + w, y + h, xf);
         const g = self.gfx;
@@ -935,10 +977,11 @@ const Painter = struct {
 
     /// A texture through a wobbly window's mesh: the quad becomes a grid, each corner displaced.
     fn drawWarped(self: *const Painter, xf: Xf, x: f32, y: f32, w: f32, h: f32, uv: [4]f32) void {
-        const cells = 8;
-        var verts: [cells * cells * 6]Vertex = undefined;
+        // A bent window (an animation style) needs a finer grid than a wobbling one.
+        const max_cells = 16;
+        const cells: usize = if (xf.deform != null) max_cells else 8;
+        var verts: [max_cells * max_cells * 6]Vertex = undefined;
         var n: usize = 0;
-        const warp = xf.warp.?;
         for (0..cells) |j| {
             for (0..cells) |i| {
                 const fi: f32 = @floatFromInt(i);
@@ -949,8 +992,13 @@ const Painter = struct {
                 for (corners, 0..) |cn, q| {
                     const lx = x + cn[0] * w;
                     const ly = y + cn[1] * h;
-                    const d = warp.at(lx, ly);
-                    const p = self.dev(lx + d[0], ly + d[1], xf);
+                    const p = if (xf.deform) |deform| blk: {
+                        const m = deform.map(lx, ly);
+                        break :blk self.dev(m[0], m[1], xf);
+                    } else blk: {
+                        const d = xf.warp.?.at(lx, ly);
+                        break :blk self.dev(lx + d[0], ly + d[1], xf);
+                    };
                     v[q] = .{ .x = p[0], .y = p[1], .u = uv[0] + (uv[2] - uv[0]) * cn[0], .v = uv[1] + (uv[3] - uv[1]) * cn[1] };
                 }
                 const tri = [6]usize{ 0, 1, 2, 1, 3, 2 };
@@ -1007,7 +1055,7 @@ const Painter = struct {
             tu1 = @floatCast((sb.src_box.x + sb.src_box.width) / tw);
             tv1 = @floatCast((sb.src_box.y + sb.src_box.height) / th);
         }
-        if (xf != null and xf.?.warp != null) {
+        if (xf != null and (xf.?.warp != null or xf.?.deform != null)) {
             self.drawWarped(xf.?, x, y, w, h, .{ tu0, tv0, tu1, tv1 });
             return;
         }
