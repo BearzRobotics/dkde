@@ -131,6 +131,8 @@ pub const Effects = struct {
     corner_radius: u32 = 0,
     focus_glow: bool = false,
     glow_color: [3]f32 = .{ 0.29, 0.56, 0.85 },
+    /// The change between workspaces; `cube = true` is the same as `workspace-switch = "cube"`.
+    workspace_switch: WorkspaceSwitch = .none,
     weather: Weather = .none,
     weather_amount: u32 = 100,
     weather_speed: u32 = 100,
@@ -152,6 +154,9 @@ pub fn parseHexColor(text: []const u8) ?[3]f32 {
     }
     return out;
 }
+
+/// How the desktop changes when another workspace is chosen.
+pub const WorkspaceSwitch = enum { none, cube, slide, zoom, cover, fade, flip };
 
 pub const Weather = enum { none, snow, rain, leaves, petals, fireflies, bubbles, matrix };
 
@@ -374,7 +379,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
             };
         }
-        inline for (.{ .{ "weather", "weather", Weather }, .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
+        inline for (.{ .{ "workspace-switch", "workspace_switch", WorkspaceSwitch }, .{ "weather", "weather", Weather }, .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
             if (t.get(trio[0])) |v| switch (v) {
                 .string => |name| {
                     if (std.meta.stringToEnum(trio[2], name)) |e| {
@@ -831,4 +836,19 @@ test "shadow, corners and glow" {
     try std.testing.expectEqual(@as(u32, 0), bad.effects.corner_radius);
     try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
     try std.testing.expect(parseHexColor("#12345") == null);
+}
+
+test "the workspace change style" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nworkspace-switch = \"flip\"\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(WorkspaceSwitch.flip, on.effects.workspace_switch);
+    const bad = try parse(std.testing.allocator, "[effects]\nworkspace-switch = \"spin\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(WorkspaceSwitch.none, bad.effects.workspace_switch);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
 }

@@ -2052,11 +2052,12 @@ pub const SettingsWindow = struct {
         blur.as(gtk.Widget).setName("blur");
         addRowDesc(win_box, common.tr("Blur behind see-through windows"), common.tr("A window that is made translucent (the opacity below, or a rule) shows a frosted copy of what is behind it. Needs the GLES renderer."), blur.as(gtk.Widget));
 
-        const cube = gtk.Switch.new();
-        cube.setActive(@intFromBool(cfg.effects.cube));
-        _ = gtk.Switch.signals.state_set.connect(cube, *SettingsWindow, &onEffectSwitch, self, .{});
-        cube.as(gtk.Widget).setName("cube");
-        addRowDesc(nav_box, common.tr("Desktop cube"), common.tr("Switching to another desktop turns a cube, with each desktop on a face. Needs the GLES renderer and at least three desktops."), cube.as(gtk.Widget));
+        const change_names = [_]?[*:0]const u8{ "Plain", "Turning cube", "Slide", "Zoom out and slide", "Cover", "Cross-fade", "Flip over", null };
+        const change_drop = gtk.DropDown.newFromStrings(@ptrCast(&change_names));
+        // The old `cube = true` is the same as the cube.
+        change_drop.setSelected(if (cfg.effects.workspace_switch == .none and cfg.effects.cube) 1 else @intFromEnum(cfg.effects.workspace_switch));
+        _ = gobject.Object.signals.notify.connect(change_drop, *SettingsWindow, &onWorkspaceChangePicked, self, .{ .detail = "selected" });
+        addRowDesc(nav_box, common.tr("Changing desktops"), common.tr("How the screen changes when you switch to another desktop. The cube needs at least three desktops. Needs the GLES renderer."), change_drop.as(gtk.Widget));
 
         const weather_names = [_]?[*:0]const u8{ "None", "Snow", "Rain", "Falling leaves", "Blossom petals", "Fireflies", "Bubbles", "Matrix rain", null };
         const weather_drop = gtk.DropDown.newFromStrings(@ptrCast(&weather_names));
@@ -2180,6 +2181,17 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    const change_keys = [_][]const u8{ "none", "cube", "slide", "zoom", "cover", "fade", "flip" };
+
+    fn onWorkspaceChangePicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i >= change_keys.len) return;
+        var buf: [64]u8 = undefined;
+        self.setCompositorValue("effects", "workspace-switch", std.fmt.bufPrint(&buf, "workspace-switch = \"{s}\"", .{change_keys[i]}) catch return);
+        // The old switch would bring the cube back under "Plain".
+        self.setCompositorValue("effects", "cube", "cube = false");
     }
 
     const weather_keys = [_][]const u8{ "none", "snow", "rain", "leaves", "petals", "fireflies", "bubbles", "matrix" };

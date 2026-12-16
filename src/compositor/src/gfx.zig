@@ -63,6 +63,12 @@ pub const Cube = struct {
     tilt: f32 = 0,
     /// Called with the workspace whose windows the scene should show next (null: back to normal).
     filter: *const fn (?usize) void,
+    /// A flat change between two workspaces instead of the turning cube: how, between which, and how far (0 to 1).
+    style: ?cube_mod.Switch = null,
+    from: usize = 0,
+    to: usize = 0,
+    forward: bool = true,
+    progress: f32 = 0,
 };
 
 pub const fromRows = fx.fromRows;
@@ -746,7 +752,55 @@ pub const Gfx = struct {
 };
 
 /// The cube: each visible face is the scene drawn with only that workspace's windows, put on a turning prism.
+/// A flat change between two workspaces: each is drawn to its own texture, and the two are shown as slid, scaled
+/// or turned rectangles.
+fn drawSwitchImpl(self: *Gfx, painter: *Painter, lookup: render.Lookup, root: *c.wlr_scene_tree, cb: Cube, target: c.GLuint, w: i32, h: i32) void {
+    var faces: [2]cube_mod.Face = undefined;
+    const shown = cube_mod.transition(cb.style.?, cb.from, cb.to, cb.forward, cb.progress, &faces);
+    for (faces[0..shown]) |f| {
+        if (f.index >= 9 or !self.ensureFace(f.index, w, h)) return;
+    }
+    for (faces[0..shown]) |f| {
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.face_fbo[f.index]);
+        c.glViewport(0, 0, w, h);
+        c.glClearColor(0, 0, 0, 1);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        c.glEnable(c.GL_BLEND);
+        painter.fbo = self.face_fbo[f.index];
+        cb.filter(f.index);
+        render.walk(painter, lookup, &root.node, 0, 0, null);
+        cb.filter(null);
+    }
+    painter.fbo = target;
+    c.glBindFramebuffer(c.GL_FRAMEBUFFER, target);
+    c.glViewport(0, 0, w, h);
+    c.glClearColor(0, 0, 0, 1);
+    c.glClear(c.GL_COLOR_BUFFER_BIT);
+    c.glEnable(c.GL_BLEND);
+    c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+    c.glUseProgram(self.persp.id);
+    c.glUniform3f(self.persp.tint, 1, 1, 1);
+    c.glActiveTexture(c.GL_TEXTURE0);
+    c.glUniform1i(self.persp.tex, 0);
+    c.glUniform1f(self.persp.has_alpha, 0);
+    for (faces[0..shown]) |f| {
+        c.glBindTexture(c.GL_TEXTURE_2D, self.face_tex[f.index]);
+        c.glUniform1f(self.persp.alpha, f.light);
+        const Pv = extern struct { x: f32, y: f32, z: f32, w: f32, u: f32, v: f32 };
+        var quad: [6]Pv = undefined;
+        const order = [6]usize{ 0, 1, 2, 1, 3, 2 };
+        for (order, 0..) |q, i| {
+            const cv = f.corners[q];
+            quad[i] = .{ .x = cv.x, .y = cv.y, .z = 0, .w = cv.w, .u = cv.u, .v = cv.v };
+        }
+        c.glVertexAttribPointer(0, 4, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Pv), &quad[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Pv), &quad[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, 6);
+    }
+}
+
 fn drawCubeImpl(self: *Gfx, painter: *Painter, lookup: render.Lookup, root: *c.wlr_scene_tree, cb: Cube, target: c.GLuint, w: i32, h: i32) void {
+    if (cb.style != null) return drawSwitchImpl(self, painter, lookup, root, cb, target, w, h);
     var faces: [9]cube_mod.Face = undefined;
     const count = @min(cb.count, 9);
     const shown = cube_mod.faces(count, cb.pos, @floatFromInt(w), @floatFromInt(h), cb.tilt, false, &faces);

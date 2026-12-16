@@ -1334,11 +1334,20 @@ fn topWindow() ?*Toplevel {
     return null;
 }
 
+/// How workspaces change: `workspace-switch`, or the cube when only the old `cube` key is set.
+fn switchStyle() config.WorkspaceSwitch {
+    if (server.effects.workspace_switch != .none) return server.effects.workspace_switch;
+    return if (server.effects.cube) .cube else .none;
+}
+
 fn switchWorkspace(index: usize) void {
     // A taskbar or workspace switcher asking while locked is not obeyed.
     if (server.locked) return;
     if (index >= server.ws.count or index == server.ws.active) return;
-    if (server.effects.cube and server.gfx != null and server.ws.count >= 3 and server.overview == null) {
+    const style = switchStyle();
+    if (style != .none and server.gfx != null and server.overview == null and
+        (style != .cube or server.ws.count >= 3) and (style == .cube or (server.ws.count <= 9)))
+    {
         server.cube = .{ .from = server.ws.active, .to = index, .start_ms = currentMs() };
         wakeOutputs();
     }
@@ -2505,11 +2514,21 @@ fn currentCube(now: u32) ?gfx.Cube {
         server.cube = null;
         return null;
     }
+    const flat: ?cube_mod.Switch = switch (switchStyle()) {
+        .none, .cube => null,
+        inline else => |named| @field(cube_mod.Switch, @tagName(named)),
+    };
+    // Switching the setting off during a change lets that change finish as the cube.
     return .{
         .pos = cube_mod.position(turn.from, turn.to, server.ws.count, anim.easeOut(f)),
-        .tilt = 0.28 * @sin(std.math.pi * f),
+        .tilt = if (flat == null) 0.28 * @sin(std.math.pi * f) else 0,
         .count = server.ws.count,
         .filter = setFaceFilter,
+        .style = flat,
+        .from = turn.from,
+        .to = turn.to,
+        .forward = turn.to > turn.from,
+        .progress = anim.easeOut(f),
     };
 }
 
