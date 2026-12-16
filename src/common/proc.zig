@@ -43,6 +43,48 @@ pub fn describeForLog(buf: []u8, argv: []const []const u8) []const u8 {
     return w.buffered();
 }
 
+/// The secrets of a command: its standard input when that is one short line (a password; a longer text is
+/// a file being written), and the words after a secret word or program. At most `max` are put in `out`.
+pub fn secretsOf(out: [][]const u8, argv: []const []const u8, input: ?[]const u8) usize {
+    var n: usize = 0;
+    if (input) |text| {
+        const line = std.mem.trimEnd(u8, text, "\r\n");
+        if (line.len > 0 and line.len <= 512 and std.mem.findScalar(u8, line, '\n') == null and n < out.len) {
+            out[n] = line;
+            n += 1;
+        }
+    }
+    if (argv.len > 0) {
+        const program = std.fs.path.basename(argv[0]);
+        for (secret_programs) |p| if (std.mem.eql(u8, program, p)) {
+            for (argv[@min(2, argv.len)..]) |word| if (word.len > 0 and n < out.len) {
+                out[n] = word;
+                n += 1;
+            };
+        };
+        for (argv[0 .. argv.len - 1], 0..) |word, i| {
+            for (secret_words) |sw| if (std.ascii.eqlIgnoreCase(word, sw) and argv[i + 1].len > 0 and n < out.len) {
+                out[n] = argv[i + 1];
+                n += 1;
+            };
+        }
+    }
+    return n;
+}
+
+/// Overwrites every occurrence of a secret in `text` with `*`, so that no message, log line or dialog can
+/// show a password a command was given and then repeated in an error. Same length, nothing allocated.
+pub fn scrubSecrets(text: []u8, secrets: []const []const u8) void {
+    for (secrets) |secret| {
+        if (secret.len == 0) continue;
+        var at: usize = 0;
+        while (std.mem.findPos(u8, text, at, secret)) |i| {
+            @memset(text[i .. i + secret.len], '*');
+            at = i + secret.len;
+        }
+    }
+}
+
 /// An address may carry a name and password (`smb://who:secret@host`); those
 /// are left out, wherever in the word it is.
 fn writeWord(w: *std.Io.Writer, word: []const u8) !void {
@@ -187,6 +229,8 @@ const Run = struct {
     release: *const fn (*anyopaque) void,
     /// The command as the log names it.
     line: []u8,
+    /// Copies of what must not be shown if the command repeats it; wiped after use.
+    secrets: [][]u8 = &.{},
 };
 
 /// Runs `argv` and calls `callback(guard.page, ok, stdout)` when it ends; `ok`
@@ -255,6 +299,16 @@ pub fn runInput(
     };
     const job = a.create(Run) catch return;
     job.* = .{ .callback = Thunk.call, .target = @ptrCast(callback), .data = guard, .alive = Thunk.dead(guard), .release = Thunk.release, .line = a.dupe(u8, line) catch &.{} };
+    var found: [8][]const u8 = undefined;
+    const count = secretsOf(&found, argv, input);
+    if (count > 0) if (a.alloc([]u8, count)) |copies| {
+        var kept: usize = 0;
+        for (found[0..count]) |word| {
+            copies[kept] = a.dupe(u8, word) catch continue;
+            kept += 1;
+        }
+        job.secrets = copies[0..kept];
+    } else |_| {};
     guard.pending += 1;
     var stdin_z: ?[]u8 = null;
     if (input) |text| {
@@ -286,11 +340,21 @@ fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque)
     const finished = proc.communicateUtf8Finish(result, &buf, @ptrCast(&err_text), &err) != 0;
     defer if (err_text) |e| glib.free(e);
     if (err) |e| e.free();
+    defer {
+        for (job.secrets) |word| {
+            std.crypto.secureZero(u8, word);
+            std.heap.c_allocator.free(word);
+        }
+        if (job.secrets.len > 0) std.heap.c_allocator.free(job.secrets);
+    }
+    // A command that was given a password may print it back in an error: nothing downstream sees it.
     const said: []const u8 = if (err_text) |e| std.mem.span(e) else "";
+    if (err_text) |e| scrubSecrets(std.mem.span(e), job.secrets);
     rememberError(said);
     if (said.len > 0) log.debug("stderr of {s}: {s}", .{ job.line, std.mem.trim(u8, said, " \r\n") });
     const out: ?[*:0]u8 = if (finished) buf else null;
     defer if (out) |o| glib.free(o);
+    if (out) |o| scrubSecrets(std.mem.span(o), job.secrets);
     const exited = finished and proc.getIfExited() != 0;
     const ok = exited and proc.getExitStatus() == 0;
     noteResult(job.line, ok, if (exited) proc.getExitStatus() else -1, lastError());
@@ -310,6 +374,21 @@ test "passwords are left out of the log" {
     try std.testing.expectEqualStrings("lsblk -J", describeForLog(&buf, &.{ "lsblk", "-J" }));
     try std.testing.expectEqualStrings("lpadmin -v smb://***@server/queue", describeForLog(&buf, &.{ "lpadmin", "-v", "smb://who:p@ss@server/queue" }));
     try std.testing.expectEqualStrings("open https://host/a@b", describeForLog(&buf, &.{ "open", "https://host/a@b" }));
+}
+
+test "a password a command repeats is never shown" {
+    var found: [8][]const u8 = undefined;
+    const n = secretsOf(&found, &.{ "nmcli", "device", "wifi", "connect", "Home", "password", "hunter2" }, "sw0rdfish\n");
+    try std.testing.expectEqual(@as(usize, 2), n);
+    var text = "Error: bad password sw0rdfish for hunter2 (hunter2)".*;
+    scrubSecrets(&text, found[0..n]);
+    try std.testing.expect(std.mem.find(u8, &text, "sw0rdfish") == null);
+    try std.testing.expect(std.mem.find(u8, &text, "hunter2") == null);
+    try std.testing.expectEqualStrings("Error: bad password ********* for ******* (*******)", &text);
+    // A file written through stdin is not a secret.
+    try std.testing.expectEqual(@as(usize, 0), secretsOf(&found, &.{"tee"}, "line one\nline two\n"));
+    try std.testing.expectEqual(@as(usize, 1), secretsOf(&found, &.{ "chpasswd", "-e", "x" }, null));
+    try std.testing.expectEqual(@as(usize, 0), secretsOf(&found, &.{}, null));
 }
 
 test "the reason a command failed is the last line it said, without Error:" {

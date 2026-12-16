@@ -763,7 +763,14 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
     job.running = false;
 
     var buf: [4096]u8 = undefined;
-    const stderr_text = std.mem.trim(u8, readTail(job.stderr_fd, &buf), " \t\r\n");
+    const raw_tail = readTail(job.stderr_fd, &buf);
+    // Whatever the command or sudo says, the password it was given (the one typed, or the account's new one) is not in it.
+    var secret_list: [9][]const u8 = undefined;
+    const secret_count = core.proc.secretsOf(secret_list[1..], job.argv, job.stdin_data);
+    secret_list[0] = job.secret orelse "";
+    const secrets = secret_list[0 .. secret_count + 1];
+    core.proc.scrubSecrets(buf[0..raw_tail.len], secrets);
+    const stderr_text = std.mem.trim(u8, raw_tail, " \t\r\n");
     _ = close(job.stderr_fd);
 
     if (job.probing and status != 0 and wantsPassword(stderr_text)) {
@@ -800,7 +807,10 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
             // JSON cannot be read.
             const out = a.alloc(u8, @intCast(std.math.clamp(size, 0, 32 << 20))) catch return finish(job, .failed, "out of memory");
             defer a.free(out);
-            return finish(job, .ok, readTail(job.out_fd, out));
+            const got = readTail(job.out_fd, out);
+            // Output that is a command's own text (a file read as the administrator) is left alone, except for the typed password.
+            core.proc.scrubSecrets(out[0..got.len], secrets[0..1]);
+            return finish(job, .ok, got);
         }
         return finish(job, .ok, "");
     }
