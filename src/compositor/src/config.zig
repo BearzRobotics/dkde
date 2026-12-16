@@ -134,6 +134,15 @@ pub const Effects = struct {
     night_temperature: u32 = 3500,
     night_start: u32 = 21 * 60,
     night_end: u32 = 7 * 60,
+    /// Detail options, in percent of the usual (100) unless said: how stiff wobbly windows are, how much friction they
+    /// have, how long a desktop change takes (speed), how far motion blur mixes the last frame, how much a magnifier
+    /// step zooms, and how strong the blur behind translucent windows is (1 to 4).
+    wobble_stiffness: u32 = 100,
+    wobble_friction: u32 = 100,
+    switch_speed: u32 = 100,
+    motion_blur_amount: u32 = 50,
+    zoom_step: u32 = 25,
+    blur_strength: u32 = 2,
     /// The window a dialog belongs to is drawn darker while the dialog has the focus: how much, in percent (0 = not).
     dim_parent: u32 = 0,
     shadow_size: u32 = 0,
@@ -470,7 +479,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             .boolean => |b| config.effects.expo = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
         };
-        inline for (.{ .{ "dim-parent", "dim_parent", 0, 80 }, .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
+        inline for (.{ .{ "wobble-stiffness", "wobble_stiffness", 25, 300 }, .{ "wobble-friction", "wobble_friction", 25, 300 }, .{ "switch-speed", "switch_speed", 25, 300 }, .{ "motion-blur-amount", "motion_blur_amount", 10, 90 }, .{ "zoom-step", "zoom_step", 10, 100 }, .{ "blur-strength", "blur_strength", 1, 4 }, .{ "dim-parent", "dim_parent", 0, 80 }, .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
                 .integer => |i| {
                     if (i < spec[2] or i > spec[3]) {
@@ -1007,4 +1016,26 @@ test "dimming behind dialogs" {
     defer free(std.testing.allocator, bad);
     try std.testing.expectEqual(@as(u32, 0), bad.effects.dim_parent);
     try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+}
+
+test "detail options" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nwobble-stiffness = 150\nwobble-friction = 60\nswitch-speed = 200\nmotion-blur-amount = 30\nzoom-step = 50\nblur-strength = 3\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(@as(u32, 150), on.effects.wobble_stiffness);
+    try std.testing.expectEqual(@as(u32, 60), on.effects.wobble_friction);
+    try std.testing.expectEqual(@as(u32, 200), on.effects.switch_speed);
+    try std.testing.expectEqual(@as(u32, 30), on.effects.motion_blur_amount);
+    try std.testing.expectEqual(@as(u32, 50), on.effects.zoom_step);
+    try std.testing.expectEqual(@as(u32, 3), on.effects.blur_strength);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nblur-strength = 9\nzoom-step = 0\nmotion-blur-amount = \"a\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(u32, 2), bad.effects.blur_strength);
+    try std.testing.expectEqual(@as(u32, 25), bad.effects.zoom_step);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
 }

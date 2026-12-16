@@ -2424,7 +2424,7 @@ fn currentPost(output: *c.wlr_output) gfx.Post {
         const now_m = currentMs();
         if (server.cursor_mode == .move or anyWobble() or server.animating > 0 or server.cube != null or overviewMoving()) server.motion_ms = now_m;
         const since = now_m -% server.motion_ms;
-        if (server.motion_ms != 0 and since < 180) p.motion = 0.5 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
+        if (server.motion_ms != 0 and since < 180) p.motion = @as(f32, @floatFromInt(server.effects.motion_blur_amount)) / 100.0 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
     }
     if (server.filter != .none or server.night_amount > 0) {
         var m = filters.matrixFor(server.filter);
@@ -2590,7 +2590,7 @@ fn lookOf(t: *Toplevel) anim.Look {
 /// The cube for this frame while it turns; null when it is done or not in use.
 fn currentCube(now: u32) ?gfx.Cube {
     const turn = server.cube orelse return null;
-    const ms = @max(400, server.effects.animation_ms * 2);
+    const ms = anim.switchMs(server.effects.animation_ms, server.effects.switch_speed);
     const f = anim.fraction(.{ .kind = .open, .start_ms = turn.start_ms, .duration_ms = ms }, now);
     if (f >= 1 or server.gfx == null or server.overview != null) {
         server.cube = null;
@@ -2894,6 +2894,7 @@ fn tickWobbles(now: u32) void {
                 const w = gpa.create(wobble_mod.Wobble) catch continue;
                 const o = rectF(old);
                 w.* = wobble_mod.Wobble.init(o[0], o[1], o[2], o[3]);
+                w.params = wobble_mod.paramsFor(server.effects.wobble_stiffness, server.effects.wobble_friction);
                 const r = rectF(g);
                 w.setRest(r[0], r[1], r[2], r[3]);
                 w.step(dt);
@@ -3727,6 +3728,7 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
                 if (gpa.create(wobble_mod.Wobble)) |w| {
                     const r = rectF(g);
                     w.* = wobble_mod.Wobble.init(r[0], r[1], r[2], r[3]);
+                    w.params = wobble_mod.paramsFor(server.effects.wobble_stiffness, server.effects.wobble_friction);
                     t.wobble = w;
                 } else |_| {}
             }
@@ -4830,8 +4832,8 @@ fn perform(action: keys.Action) void {
         .above => if (topWindow()) |t| toggleAbove(t),
         .below => if (topWindow()) |t| toggleBelow(t),
         .show_desktop => showDesktop(),
-        .zoom_in => zoomBy(1.25),
-        .zoom_out => zoomBy(0.8),
+        .zoom_in => zoomBy(1.0 + @as(f32, @floatFromInt(server.effects.zoom_step)) / 100.0),
+        .zoom_out => zoomBy(1.0 / (1.0 + @as(f32, @floatFromInt(server.effects.zoom_step)) / 100.0)),
         .zoom_reset => zoomBy(0.01),
         .next_filter => nextFilter(),
         .show_pointer => showPointer(),
@@ -5236,6 +5238,7 @@ fn loadConfig() void {
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
+    if (server.gfx) |g| g.blur_passes = cfg.effects.blur_strength;
     nightUpdate();
     // An effect switched off by the reload must not leave its mode on: paint mode swallows the pointer, and
     // only the (now disabled) toggle could leave it; shelved windows are hidden and could not be brought back.

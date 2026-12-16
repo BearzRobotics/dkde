@@ -2132,6 +2132,21 @@ pub const SettingsWindow = struct {
             _ = gtk.SpinButton.signals.value_changed.connect(field, *SettingsWindow, &onEffectNumber, self, .{});
             addRowDesc(win_box, common.tr(n.title), common.tr(n.desc), field.as(gtk.Widget));
         }
+        const details = .{
+            .{ .box = anim_box, .key = "wobble-stiffness", .title = "Wobble stiffness", .desc = "How hard a wobbly window snaps back, in percent of the usual. Higher is stiffer.", .min = 25, .max = 300, .step = 5, .value = cfg.effects.wobble_stiffness },
+            .{ .box = anim_box, .key = "wobble-friction", .title = "Wobble friction", .desc = "How quickly a wobbly window settles, in percent of the usual. Lower lets it swing for longer.", .min = 25, .max = 300, .step = 5, .value = cfg.effects.wobble_friction },
+            .{ .box = anim_box, .key = "motion-blur-amount", .title = "Motion blur amount", .desc = "How much of the last frame is mixed into the next while things move, in percent.", .min = 10, .max = 90, .step = 5, .value = cfg.effects.motion_blur_amount },
+            .{ .box = win_box, .key = "blur-strength", .title = "Blur strength", .desc = "How strongly the background behind see-through windows is blurred, 1 (light) to 4 (heavy). Stronger blur costs more.", .min = 1, .max = 4, .step = 1, .value = cfg.effects.blur_strength },
+            .{ .box = nav_box, .key = "switch-speed", .title = "Desktop change speed", .desc = "How fast the screen changes when you switch desktops, in percent of the usual. Higher is faster.", .min = 25, .max = 300, .step = 5, .value = cfg.effects.switch_speed },
+            .{ .box = scr_box, .key = "zoom-step", .title = "Magnifier step", .desc = "How much each press of the magnifier keys zooms, in percent.", .min = 10, .max = 100, .step = 5, .value = cfg.effects.zoom_step },
+        };
+        inline for (details) |d| {
+            const field = gtk.SpinButton.newWithRange(d.min, d.max, d.step);
+            field.setValue(@floatFromInt(d.value));
+            field.as(gtk.Widget).setName(d.key);
+            _ = gtk.SpinButton.signals.value_changed.connect(field, *SettingsWindow, &onEffectNumber, self, .{});
+            addRowDesc(d.box, common.tr(d.title), common.tr(d.desc), field.as(gtk.Widget));
+        }
         const glow = gtk.Switch.new();
         glow.setActive(@intFromBool(cfg.effects.focus_glow));
         _ = gtk.Switch.signals.state_set.connect(glow, *SettingsWindow, &onEffectSwitch, self, .{});

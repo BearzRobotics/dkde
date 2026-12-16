@@ -18,6 +18,18 @@ pub const Params = struct {
     max_stretch: f32 = 240,
 };
 
+/// The springs for a stiffness and a friction given in percent of the usual (100 = as it is): a stiffer window
+/// snaps back harder, and less friction lets it swing for longer.
+pub fn paramsFor(stiffness_percent: u32, friction_percent: u32) Params {
+    var p: Params = .{};
+    const k: f32 = @as(f32, @floatFromInt(stiffness_percent)) / 100.0;
+    const f: f32 = @as(f32, @floatFromInt(friction_percent)) / 100.0;
+    p.spring *= k;
+    p.neighbour *= k;
+    p.friction *= f;
+    return p;
+}
+
 pub const Wobble = struct {
     rx: f32,
     ry: f32,
@@ -179,4 +191,13 @@ test "a hard shove is limited" {
     w.setRest(5000, 0, 200, 200);
     w.step(0.05);
     for (w.warp.dx) |d| try std.testing.expect(d >= -w.params.max_stretch - 0.01);
+}
+
+test "the settings scale the springs" {
+    const usual = paramsFor(100, 100);
+    try std.testing.expectEqual((Params{}).spring, usual.spring);
+    const loose = paramsFor(50, 50);
+    try std.testing.expect(loose.spring < usual.spring and loose.friction < usual.friction);
+    const stiff = paramsFor(200, 200);
+    try std.testing.expect(stiff.neighbour > usual.neighbour);
 }

@@ -282,6 +282,12 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 | night-light | boolean | false | The screen turns warmer between **night-light-start** and **night-light-end**, over half an hour at each end, and joins any **filter** in use (GLES). |
 | night-light-temperature | integer | 3500 | The colour temperature in kelvin, 1000 to 6500; lower is warmer, 6500 changes nothing. |
 | night-light-start, night-light-end | string | "21:00", "07:00" | Times of day as **HH:MM**, 24-hour, local time. The schedule may run past midnight; the same start and end means all day. |
+| wobble-stiffness | integer | 100 | How hard a wobbly window snaps back, as a percent of the usual, 25 to 300. |
+| wobble-friction | integer | 100 | How quickly a wobbly window settles, as a percent of the usual, 25 to 300; lower swings for longer. |
+| motion-blur-amount | integer | 50 | How much of the last frame the **motion-blur** effect mixes in, as a percent, 10 to 90. |
+| blur-strength | integer | 2 | How strongly **blur** blurs the background, 1 (light) to 4 (heavy). |
+| switch-speed | integer | 100 | How fast **workspace-switch** changes desktops, as a percent of the usual, 25 to 300. |
+| zoom-step | integer | 25 | How much each magnifier step (Super+= and Super+-) zooms, as a percent, 10 to 100. |
 | dim-parent | integer | 0 | While a dialog has the focus, the window it belongs to (the dialog's parent window) is drawn darker by this many percent, 0 to 80; 0 is off. Needs the GLES renderer. |
 | shadow-size | integer | 0 | A soft shadow the compositor draws under each window, in pixels, 0 to 60; 0 is off. For windows that draw none of their own (GTK programs draw theirs). Needs the GLES renderer. |
 | shadow-strength | integer | 45 | How dark the shadow is, as a percent, 5 to 100. |

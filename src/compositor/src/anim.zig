@@ -188,6 +188,14 @@ pub const Anim = struct {
     to_y: f32 = 0,
 };
 
+/// How long a change between desktops takes, in milliseconds: twice the animation length (at least 400), shortened
+/// or lengthened by `speed_percent` (100 = as it is); never under 150.
+pub fn switchMs(animation_ms: u32, speed_percent: u32) u32 {
+    const base: u64 = @max(400, animation_ms * 2);
+    const ms = base * 100 / @max(speed_percent, 1);
+    return @intCast(@min(@max(ms, 150), 20000));
+}
+
 /// Slow at the end.
 pub fn easeOut(t: f32) f32 {
     const u = 1 - std.math.clamp(t, 0, 1);
@@ -322,4 +330,12 @@ test "a styled animation is the plain one for zoom and bends for the rest" {
     const fade = atStyled(.{ .kind = .open, .style = .fade, .start_ms = 0, .duration_ms = 100 }, 0, 0, 0, 100, 100, 1080, &d);
     try std.testing.expect(fade.deform == null);
     try std.testing.expectEqual(@as(f32, 0), fade.alpha);
+}
+
+test "the speed of a desktop change" {
+    try std.testing.expectEqual(@as(u32, 400), switchMs(200, 100));
+    try std.testing.expectEqual(@as(u32, 800), switchMs(200, 50));
+    try std.testing.expectEqual(@as(u32, 200), switchMs(200, 200));
+    try std.testing.expectEqual(@as(u32, 150), switchMs(50, 300));
+    try std.testing.expectEqual(@as(u32, 1000), switchMs(500, 100));
 }
