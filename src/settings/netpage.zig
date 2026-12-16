@@ -19,6 +19,7 @@ const common = @import("common");
 
 const hw = @import("hardware.zig");
 const hp = @import("hwpages.zig");
+const Poll = @import("poll.zig").Poll;
 const win = @import("window.zig");
 const np = @import("netparse.zig");
 const SettingsWindow = win.SettingsWindow;
@@ -67,8 +68,7 @@ pub const NmPage = struct {
     edit_vpn: bool = false,
     /// The page is on screen: while it is, a timer looks again, because another program (nmcli, a tray applet,
     /// the other half of a VPN import) can add, remove or connect a profile.
-    mapped: bool = false,
-    timer: c_uint = 0,
+    poll: Poll = undefined,
     /// What the list of connections said last: a look that finds the same leaves the rows alone, so a button
     /// is not replaced while the pointer is on it.
     last_saved: ?[]u8 = null,
@@ -89,6 +89,7 @@ pub const NmPage = struct {
             .dev_arena = std.heap.ArenaAllocator.init(gpa),
         };
         self.guard = hw.Guard(NmPage).create(self);
+        self.poll = .{ .seconds = 5, .tick = onTick, .data = self };
         self.status.setXalign(0);
         self.status.setWrap(1);
         self.status.as(gtk.Widget).addCssClass("dim-label");
@@ -139,7 +140,7 @@ pub const NmPage = struct {
 
     fn onDestroy(_: *gtk.Box, self: *NmPage) callconv(.c) void {
         self.guard.kill();
-        if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        self.poll.stop();
         if (self.last_saved) |t| gpa.free(t);
         self.wifi_arena.deinit();
         self.saved_arena.deinit();
@@ -151,28 +152,20 @@ pub const NmPage = struct {
     }
 
     fn onMap(_: *gtk.Box, self: *NmPage) callconv(.c) void {
-        self.mapped = true;
         self.refresh();
-        if (self.timer == 0) self.timer = glib.timeoutAddSeconds(5, onTimer, self);
+        self.poll.start();
     }
 
     fn onUnmap(_: *gtk.Box, self: *NmPage) callconv(.c) void {
-        self.mapped = false;
-        if (self.timer != 0) _ = glib.Source.remove(self.timer);
-        self.timer = 0;
+        self.poll.stop();
     }
 
     /// Looks again at the devices and the saved connections (not the Wi-Fi list, which reorders by signal
     /// strength under the pointer, and which has its own button).
-    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *NmPage = @ptrCast(@alignCast(data.?));
-        if (!self.mapped) {
-            self.timer = 0;
-            return 0;
-        }
+    fn onTick(data: *anyopaque) void {
+        const self: *NmPage = @ptrCast(@alignCast(data));
         hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }, onDevices);
         hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }, onSaved);
-        return 1;
     }
 
     fn say(self: *NmPage, text: []const u8) void {

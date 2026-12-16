@@ -19,6 +19,7 @@ const gdkwayland = @import("gdkwayland4");
 const wl = @import("wayland").client.wl;
 
 const hw = @import("hardware.zig");
+const Poll = @import("poll.zig").Poll;
 const shortcut_toml = @import("shortcut_toml.zig");
 const np = @import("netparse.zig");
 const netpage = @import("netpage.zig");
@@ -1128,6 +1129,9 @@ pub const BluetoothPage = struct {
     scanning: bool = false,
     /// The three listings arrive separately; the list is drawn when all are in.
     batch: hw.Batch = .{},
+    poll: Poll = undefined,
+    /// What the lists said when the rows were last drawn: the same answer leaves the rows alone.
+    drawn: ?[]u8 = null,
     outputs: [3]?[]u8 = .{ null, null, null },
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -1145,6 +1149,7 @@ pub const BluetoothPage = struct {
             .arena = std.heap.ArenaAllocator.init(gpa),
         };
         self.guard = hw.Guard(BluetoothPage).create(self);
+        self.poll = .{ .seconds = 4, .tick = onTick, .data = self };
         self.status.setXalign(0);
         self.status.setWrap(1);
         self.status.as(gtk.Widget).addCssClass("dim-label");
@@ -1157,10 +1162,13 @@ pub const BluetoothPage = struct {
         page.append(self.content.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *BluetoothPage, &onDestroy, self, .{});
         _ = gtk.Widget.signals.map.connect(page, *BluetoothPage, &onMap, self, .{});
+        _ = gtk.Widget.signals.unmap.connect(page, *BluetoothPage, &onUnmap, self, .{});
         return page;
     }
 
     fn onDestroy(_: *gtk.Box, self: *BluetoothPage) callconv(.c) void {
+        self.poll.stop();
+        if (self.drawn) |d| gpa.free(d);
         self.guard.kill();
         self.freeOutputs();
         self.arena.deinit();
@@ -1176,6 +1184,18 @@ pub const BluetoothPage = struct {
 
     fn onMap(_: *gtk.Box, self: *BluetoothPage) callconv(.c) void {
         self.refresh();
+        self.poll.start();
+    }
+
+    fn onUnmap(_: *gtk.Box, self: *BluetoothPage) callconv(.c) void {
+        self.poll.stop();
+    }
+
+    /// A device connects, a pairing ends, the adapter is switched off elsewhere: look again unless a look is
+    /// already under way.
+    fn onTick(data: *anyopaque) void {
+        const self: *BluetoothPage = @ptrCast(@alignCast(data));
+        if (self.batch.waiting == 0) self.refresh();
     }
 
     fn refresh(self: *BluetoothPage) void {
@@ -1224,6 +1244,17 @@ pub const BluetoothPage = struct {
     }
 
     fn draw(self: *BluetoothPage) void {
+        var key: std.ArrayList(u8) = .empty;
+        defer key.deinit(gpa);
+        for (self.outputs) |o| {
+            key.appendSlice(gpa, o orelse "") catch break;
+            key.append(gpa, 0) catch break;
+        }
+        if (self.drawn) |old| {
+            if (std.mem.eql(u8, old, key.items)) return;
+            gpa.free(old);
+        }
+        self.drawn = gpa.dupe(u8, key.items) catch null;
         clear(self.content);
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
@@ -1331,11 +1362,17 @@ pub const SoundDevices = struct {
     left_wav: ?[:0]u8 = null,
     right_wav: ?[:0]u8 = null,
     both_wav: ?[:0]u8 = null,
+    guard: *hw.Guard(SoundDevices) = undefined,
+    poll: Poll = undefined,
+    /// Set while the pickers are changed by the page itself, which must not set the default device.
+    syncing: bool = false,
 
     /// Adds the output and input pickers and the speaker test to `page`.
     pub fn add(window: *SettingsWindow, page: *gtk.Box, backend: common.audio.Backend) void {
         const self = gpa.create(SoundDevices) catch return;
         self.* = .{ .window = window, .backend = backend, .sinks = &.{}, .sources = &.{}, .text = &.{}, .sink_drop = undefined, .source_drop = undefined, .status = gtk.Label.new("") };
+        self.guard = hw.Guard(SoundDevices).create(self);
+        self.poll = .{ .seconds = 4, .tick = onTick, .data = self };
         self.load();
         self.sink_drop = self.picker(self.sinks);
         self.source_drop = self.picker(self.sources);
@@ -1355,9 +1392,107 @@ pub const SoundDevices = struct {
         self.status.as(gtk.Widget).addCssClass("dim-label");
         page.append(self.status.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *SoundDevices, &onDestroy, self, .{});
+        _ = gtk.Widget.signals.map.connect(page, *SoundDevices, &onMap, self, .{});
+        _ = gtk.Widget.signals.unmap.connect(page, *SoundDevices, &onUnmap, self, .{});
+    }
+
+    fn onMap(_: *gtk.Box, self: *SoundDevices) callconv(.c) void {
+        self.poll.start();
+    }
+
+    fn onUnmap(_: *gtk.Box, self: *SoundDevices) callconv(.c) void {
+        self.poll.stop();
+    }
+
+    /// A headset is plugged in, a default device is changed by the panel or a key: look again (off the
+    /// interface's thread, so a sound server that is slow to answer does not freeze the window).
+    fn onTick(data: *anyopaque) void {
+        const self: *SoundDevices = @ptrCast(@alignCast(data));
+        switch (self.backend) {
+            .wpctl => hw.run(SoundDevices, self.guard, &.{ "wpctl", "status" }, onAnswer),
+            .pactl => hw.run(SoundDevices, self.guard, &.{ "sh", "-c", "pactl list short sinks; echo '#--'; pactl list short sources; echo '#--'; pactl get-default-sink; echo '#--'; pactl get-default-source" }, onAnswer),
+        }
+    }
+
+    fn sameNodes(a: []const hw.Node, b: []const hw.Node) bool {
+        if (a.len != b.len) return false;
+        for (a, b) |x, y| if (x.default != y.default or !std.mem.eql(u8, x.name, y.name)) return false;
+        return true;
+    }
+
+    fn onAnswer(self: *SoundDevices, ok: bool, out: []const u8) void {
+        if (!ok or out.len == 0) return;
+        var text: []u8 = undefined;
+        var sinks: []hw.Node = undefined;
+        var sources: []hw.Node = undefined;
+        switch (self.backend) {
+            .wpctl => {
+                text = gpa.dupe(u8, out) catch return;
+                sinks = hw.parseWpctlNodes(gpa, text, "Sinks") catch &.{};
+                sources = hw.parseWpctlNodes(gpa, text, "Sources") catch &.{};
+            },
+            .pactl => {
+                var parts = std.mem.splitSequence(u8, out, "#--\n");
+                const psinks = parts.next() orelse return;
+                const psources = parts.next() orelse return;
+                const dsink = std.mem.trim(u8, parts.next() orelse "", "\n ");
+                const dsource = std.mem.trim(u8, parts.next() orelse "", "\n ");
+                var all: std.ArrayList(u8) = .empty;
+                all.appendSlice(gpa, psinks) catch return;
+                const split = all.items.len;
+                all.appendSlice(gpa, psources) catch return;
+                all.appendSlice(gpa, dsink) catch return;
+                all.append(gpa, '\n') catch return;
+                all.appendSlice(gpa, dsource) catch return;
+                text = all.toOwnedSlice(gpa) catch return;
+                const sink_name = text[split + psources.len ..][0..dsink.len];
+                const source_name = text[split + psources.len + dsink.len + 1 ..][0..dsource.len];
+                sinks = hw.parsePactlShort(gpa, text[0..split], sink_name) catch &.{};
+                sources = hw.parsePactlShort(gpa, text[split .. split + psources.len], source_name) catch &.{};
+            },
+        }
+        if (sameNodes(sinks, self.sinks) and sameNodes(sources, self.sources)) {
+            gpa.free(sinks);
+            gpa.free(sources);
+            gpa.free(text);
+            return;
+        }
+        // Not while a list is open: the choice being made would move under the pointer.
+        if (self.sink_drop.as(gtk.Widget).hasFocus() != 0 or self.source_drop.as(gtk.Widget).hasFocus() != 0) {
+            gpa.free(sinks);
+            gpa.free(sources);
+            gpa.free(text);
+            return;
+        }
+        gpa.free(self.sinks);
+        gpa.free(self.sources);
+        gpa.free(self.text);
+        self.sinks = sinks;
+        self.sources = sources;
+        self.text = text;
+        self.syncing = true;
+        defer self.syncing = false;
+        self.fill(self.sink_drop, self.sinks);
+        self.fill(self.source_drop, self.sources);
+    }
+
+    /// Replaces the entries of an existing picker and selects the default device.
+    fn fill(self: *SoundDevices, dropdown: *gtk.DropDown, nodes: []const hw.Node) void {
+        _ = self;
+        const strings = gtk.StringList.new(null);
+        for (nodes) |n| {
+            const z = gpa.dupeSentinel(u8, n.name, 0) catch continue;
+            defer gpa.free(z);
+            strings.append(z);
+        }
+        if (nodes.len == 0) strings.append(common.tr("(none found)"));
+        dropdown.setModel(strings.as(gio.ListModel));
+        for (nodes, 0..) |n, i| if (n.default) dropdown.setSelected(@intCast(i));
     }
 
     fn onDestroy(_: *gtk.Box, self: *SoundDevices) callconv(.c) void {
+        self.poll.stop();
+        self.guard.kill();
         gpa.free(self.sinks);
         gpa.free(self.sources);
         gpa.free(self.text);
@@ -1423,11 +1558,13 @@ pub const SoundDevices = struct {
     }
 
     fn onSinkPicked(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *SoundDevices) callconv(.c) void {
+        if (self.syncing) return;
         const i = dd.getSelected();
         if (i < self.sinks.len) self.setDefault(self.sinks[i], true);
     }
 
     fn onSourcePicked(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *SoundDevices) callconv(.c) void {
+        if (self.syncing) return;
         const i = dd.getSelected();
         if (i < self.sources.len) self.setDefault(self.sources[i], false);
     }
