@@ -103,8 +103,12 @@ pub const Editor = struct {
     recent_handler: c_ulong = 0,
     dark_handler: c_ulong = 0,
     autosave_source: c_uint = 0,
+    /// The drafts being written by another thread, if any (one batch at a time).
+    draft_job: ?*DraftJob = null,
     focus_source: c_uint = 0,
     draft_counter: u32 = 0,
+    /// True while the autosave timer's call is running (the only one that hands drafts to a thread).
+    autosaving: bool = false,
     /// This editor's own session, once restoreSession has started it.
     session: ?sessions.Store = null,
     /// Drafts taken over that could not be opened: they stay listed.
@@ -238,6 +242,7 @@ pub const Editor = struct {
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         if (self.dark_handler != 0) if (gtk.Settings.getDefault()) |s| gobject.signalHandlerDisconnect(s.as(gobject.Object), self.dark_handler);
         if (self.autosave_source != 0) _ = glib.Source.remove(self.autosave_source);
+        self.joinDrafts();
         if (self.refind_source != 0) _ = glib.Source.remove(self.refind_source);
         if (self.focus_source != 0) _ = glib.Source.remove(self.focus_source);
         if (self.flash_source != 0) _ = glib.Source.remove(self.flash_source);
@@ -1830,6 +1835,8 @@ pub const Editor = struct {
 
     fn dropDraft(self: *Editor, doc: *Doc) void {
         const id = doc.draft orelse return;
+        // A batch still being written could put the file back after it is deleted.
+        self.joinDrafts();
         if (self.draftPath(id)) |p| {
             defer self.allocator.free(p);
             std.Io.Dir.cwd().deleteFile(common.fsio.io(), p) catch {};
@@ -1847,8 +1854,114 @@ pub const Editor = struct {
     fn onAutosave(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Editor = @ptrCast(@alignCast(data.?));
         self.autosave_source = 0;
+        self.autosaving = true;
+        defer self.autosaving = false;
         _ = self.writeSession(false);
         return 0;
+    }
+
+    const DraftWrite = struct {
+        id: []u8,
+        path: []u8,
+        text: []u8,
+        ok: bool = false,
+
+        fn free(self: DraftWrite) void {
+            const c = std.heap.c_allocator;
+            c.free(self.id);
+            c.free(self.path);
+            c.free(self.text);
+        }
+    };
+
+    const DraftJob = struct {
+        editor: *Editor,
+        items: []DraftWrite,
+        thread: ?std.Thread = null,
+        /// The main loop's callback for the result, until it has run.
+        idle: c_uint = 0,
+    };
+
+    fn startDraftJob(self: *Editor, handover: *std.ArrayList(DraftWrite)) void {
+        const c = std.heap.c_allocator;
+        const job = c.create(DraftJob) catch return self.writeDraftsHere(handover);
+        job.* = .{ .editor = self, .items = handover.toOwnedSlice(c) catch {
+            c.destroy(job);
+            return self.writeDraftsHere(handover);
+        } };
+        job.thread = std.Thread.spawn(.{}, draftThread, .{job}) catch {
+            // No thread: write here, as before.
+            draftThread(job);
+            self.finishDrafts(job);
+            return;
+        };
+        self.draft_job = job;
+    }
+
+    /// Out of memory for a job: the text goes to disk on this thread.
+    fn writeDraftsHere(self: *Editor, handover: *std.ArrayList(DraftWrite)) void {
+        const job = DraftJob{ .editor = self, .items = handover.items };
+        draftThread(@constCast(&job));
+        for (handover.items) |item| item.free();
+        handover.clearRetainingCapacity();
+    }
+
+    fn draftThread(job: *DraftJob) void {
+        for (job.items) |*item| {
+            if (std.fs.path.dirname(item.path)) |dir| common.fsio.makePath(dir) catch {};
+            // Drafts are private, like the files they come from may be: made so from the start.
+            common.fsio.writePrivateFile(item.path, item.text) catch |e| {
+                std.log.warn("the draft of a tab could not be written: {s}", .{@errorName(e)});
+                continue;
+            };
+            item.ok = true;
+        }
+        if (job.thread != null) job.idle = glib.idleAdd(&onDraftsWritten, job);
+    }
+
+    fn onDraftsWritten(data: ?*anyopaque) callconv(.c) c_int {
+        const job: *DraftJob = @ptrCast(@alignCast(data.?));
+        const self = job.editor;
+        job.idle = 0;
+        self.joinDrafts();
+        // What changed meanwhile, and the list of tabs that can now name these drafts.
+        self.autosaving = true;
+        defer self.autosaving = false;
+        _ = self.writeSession(false);
+        return 0;
+    }
+
+    /// Waits for the batch of drafts being written and records what it did.
+    fn joinDrafts(self: *Editor) void {
+        const job = self.draft_job orelse return;
+        self.draft_job = null;
+        if (job.thread) |t| t.join();
+        job.thread = null;
+        if (job.idle != 0) _ = glib.Source.remove(job.idle);
+        job.idle = 0;
+        self.finishDrafts(job);
+    }
+
+    fn finishDrafts(self: *Editor, job: *DraftJob) void {
+        const c = std.heap.c_allocator;
+        var failed = false;
+        for (job.items) |item| {
+            for (self.docs.items) |d| {
+                const id = d.draft orelse continue;
+                if (!std.mem.eql(u8, id, item.id)) continue;
+                if (item.ok) d.draft_written = true else {
+                    d.draft_dirty = true;
+                    d.draft_written = false;
+                    failed = true;
+                }
+            }
+            item.free();
+        }
+        c.free(job.items);
+        c.destroy(job);
+        // Said once, until it works again: the session must not claim text it does not hold.
+        if (failed and !self.draft_failed) self.flash(tr("Unsaved text could not be kept for recovery. Is the disk full?"));
+        self.draft_failed = failed;
     }
 
     /// Keeps unsaved text in drafts and writes the list of tabs. At the end
@@ -1856,6 +1969,12 @@ pub const Editor = struct {
     /// False when the list could not be written.
     fn writeSession(self: *Editor, last: bool) bool {
         const gpa = self.allocator;
+        // The timer's writes of changed text go to another thread (a big file stalled the window every time);
+        // every other call writes here and now, after any batch in flight is finished.
+        const background = !last and !self.finished and self.autosaving;
+        if (!background) self.joinDrafts();
+        var handover: std.ArrayList(DraftWrite) = .empty;
+        defer handover.deinit(std.heap.c_allocator);
         var tabs: std.ArrayList(memory.Tab) = .empty;
         defer tabs.deinit(gpa);
         var active_index: usize = 0;
@@ -1867,7 +1986,23 @@ pub const Editor = struct {
                     d.draft_dirty = true;
                 }
                 // Only text that changed is written again: a big file does not stutter every 1.5 seconds.
-                if (d.draft) |id| if ((d.draft_dirty or !d.draft_written) and self.draftPath(id) != null) {
+                if (d.draft) |id| if (background and (d.draft_dirty or !d.draft_written) and self.draft_job == null and self.draftPath(id) != null) {
+                    // Copied here (the text belongs to the window's thread); written, then recorded, by the job.
+                    const c = std.heap.c_allocator;
+                    const p = self.draftPath(id).?;
+                    defer gpa.free(p);
+                    const text = d.text(gpa) catch null;
+                    defer if (text) |t| gpa.free(t);
+                    if (text) |t| {
+                        const item: DraftWrite = .{ .id = c.dupe(u8, id) catch "", .path = c.dupe(u8, p) catch "", .text = c.dupe(u8, t) catch "" };
+                        if (item.id.len == 0 or item.path.len == 0 or (item.text.len == 0 and t.len != 0)) {
+                            item.free();
+                        } else if (handover.append(c, item)) {
+                            // Handed over: edits from now on set it again.
+                            d.draft_dirty = false;
+                        } else |_| item.free();
+                    }
+                } else if (!background and (d.draft_dirty or !d.draft_written) and self.draftPath(id) != null) {
                     const p = self.draftPath(id).?;
                     defer gpa.free(p);
                     if (std.fs.path.dirname(p)) |dir| common.fsio.makePath(dir) catch {};
@@ -1904,6 +2039,7 @@ pub const Editor = struct {
             }) catch {};
         }
         tabs.appendSlice(gpa, self.unopened.items) catch return false;
+        if (handover.items.len > 0) self.startDraftJob(&handover);
         var out: std.Io.Writer.Allocating = .init(gpa);
         defer out.deinit();
         memory.writeSession(&out.writer, .{ .tabs = tabs.items, .active = active_index }) catch return false;
