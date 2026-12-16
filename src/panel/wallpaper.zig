@@ -4,6 +4,8 @@
 
 const std = @import("std");
 const gdk = @import("gdk4");
+const glib = @import("glib2");
+const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 const common = @import("common");
@@ -76,14 +78,17 @@ pub const Wallpaper = struct {
         self.window.destroy();
     }
 
-    /// Shows `image`, or just the colour from the stylesheet when null.
+    /// Shows `image`, or just the colour from the stylesheet when null. The picture is decoded on another
+    /// thread (a large one took long enough to freeze the bar and the desktop) and appears when it is ready;
+    /// asking for another meanwhile makes the late one be dropped.
     pub fn setImage(self: *Wallpaper, image: ?[:0]const u8, fit: gtk.ContentFit) void {
+        const generation = nextGeneration(self.overlay);
         const path = image orelse {
             self.overlay.setChild(null);
             return;
         };
-        // Read on the interface's thread, so a huge or hostile file must not be tried: only an ordinary file up
-        // to 256 MiB whose header says it is at most 150 million pixels (a screen is 8 million at 4K).
+        // Only an ordinary file up to 256 MiB whose header says it is at most 150 million pixels is tried
+        // (a screen is 8 million at 4K).
         var w: c_int = 0;
         var h: c_int = 0;
         if (!common.fsio.isPlainFileUnder(path, 256 << 20) or @import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or @as(i64, w) * h > 150_000_000) {
@@ -91,8 +96,74 @@ pub const Wallpaper = struct {
             self.overlay.setChild(null);
             return;
         }
-        const picture = gtk.Picture.newForFilename(path);
-        picture.setContentFit(fit);
-        self.overlay.setChild(picture.as(gtk.Widget));
+        const allocator = std.heap.c_allocator;
+        const job = allocator.create(Job) catch return;
+        job.* = .{
+            .overlay = self.overlay,
+            .path = allocator.dupeSentinel(u8, path, 0) catch {
+                allocator.destroy(job);
+                return;
+            },
+            .fit = fit,
+            .generation = generation,
+        };
+        _ = self.overlay.as(gobject.Object).ref();
+        const thread = std.Thread.spawn(.{}, decode, .{job}) catch {
+            // No thread: decode here, as before.
+            decode(job);
+            return;
+        };
+        thread.detach();
     }
 };
+
+const generation_key = "dkde-wallpaper-generation";
+
+var last_generation: usize = 0;
+
+/// A number for this request, kept on the overlay: an answer that does not carry the latest is stale.
+fn nextGeneration(overlay: *gtk.Overlay) usize {
+    last_generation += 1;
+    overlay.as(gobject.Object).setData(generation_key, @ptrFromInt(last_generation));
+    return last_generation;
+}
+
+const Job = struct {
+    overlay: *gtk.Overlay,
+    path: [:0]u8,
+    fit: gtk.ContentFit,
+    generation: usize,
+    texture: ?*gdk.Texture = null,
+};
+
+/// On a thread of its own (a texture is immutable and may be made anywhere); hands the result to the main loop.
+fn decode(job: *Job) void {
+    var err: ?*glib.Error = null;
+    job.texture = gdk.Texture.newFromFilename(job.path.ptr, &err);
+    if (err) |e| {
+        std.log.warn("the wallpaper {s} could not be read: {s}", .{ job.path, e.f_message orelse "unknown error" });
+        e.free();
+    }
+    _ = glib.idleAdd(&shown, job);
+}
+
+fn shown(data: ?*anyopaque) callconv(.c) c_int {
+    const job: *Job = @ptrCast(@alignCast(data.?));
+    const allocator = std.heap.c_allocator;
+    defer {
+        if (job.texture) |t| t.as(gobject.Object).unref();
+        job.overlay.as(gobject.Object).unref();
+        allocator.free(job.path);
+        allocator.destroy(job);
+    }
+    const latest: usize = @intFromPtr(job.overlay.as(gobject.Object).getData(generation_key));
+    if (latest != job.generation) return 0;
+    const texture = job.texture orelse {
+        job.overlay.setChild(null);
+        return 0;
+    };
+    const picture = gtk.Picture.newForPaintable(texture.as(gdk.Paintable));
+    picture.setContentFit(job.fit);
+    job.overlay.setChild(picture.as(gtk.Widget));
+    return 0;
+}
