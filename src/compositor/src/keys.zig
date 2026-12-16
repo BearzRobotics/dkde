@@ -60,6 +60,8 @@ pub const Action = union(enum) {
     /// Put the window at a corner, an edge or the centre, keeping its size.
     put: place.Position,
     sticky,
+    /// Roll the window up to its title bar, or back down.
+    rollup,
     above,
     below,
     /// Minimize every window of the workspace, or bring them back.
@@ -145,6 +147,7 @@ pub fn parseAction(text: []const u8) ?Action {
     if (eql(u8, t, "move-to-prev")) return .move_to_prev;
     if (eql(u8, t, "move-to-next")) return .move_to_next;
     if (eql(u8, t, "sticky")) return .sticky;
+    if (eql(u8, t, "rollup")) return .rollup;
     if (eql(u8, t, "above")) return .above;
     if (eql(u8, t, "below")) return .below;
     if (eql(u8, t, "show-desktop")) return .show_desktop;
@@ -255,6 +258,7 @@ pub const defaults = [_]Entry{
     .{ .key = "W-bracketright", .action = "next-tab" },
     .{ .key = "W-bracketleft", .action = "prev-tab" },
     .{ .key = "W-S-s", .action = "shelf" },
+    .{ .key = "W-S-r", .action = "rollup" },
     .{ .key = "W-C-Up", .action = "opacity-up" },
     .{ .key = "W-C-Down", .action = "opacity-down" },
     .{ .key = "W-S-space", .action = "float" },
@@ -323,6 +327,7 @@ test "actions parse" {
 test "window actions parse" {
     try std.testing.expectEqual(place.Position.top_right, parseAction("put top-right").?.put);
     try std.testing.expectEqual(Action.sticky, parseAction("sticky").?);
+    try std.testing.expectEqual(Action.rollup, parseAction("rollup").?);
     try std.testing.expectEqual(Action.show_desktop, parseAction("show-desktop").?);
     try std.testing.expect(parseAction("put nowhere") == null);
 }

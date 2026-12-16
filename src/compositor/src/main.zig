@@ -120,6 +120,7 @@ const Server = struct {
     /// Hot corners: their actions, the wait, and where the pointer is now.
     corner_actions: []const keys.Entry = &.{},
     corner_delay_ms: u32 = 250,
+    rollup_height: u32 = 36,
     corner_track: corners_mod.Tracker = .{},
     corner_timer: ?*c.wl_event_source = null,
     /// Night light: how warm the screen is now, and the timer that looks at the clock.
@@ -271,6 +272,8 @@ const Output = struct {
         var now: std.c.timespec = undefined;
         _ = std.c.clock_gettime(.MONOTONIC, &now);
         tickAnimations(nowMs(&now));
+        const rolling = tickRollups(nowMs(&now));
+        if (rolling) c.wlr_output_schedule_frame(self.output);
         tickZoom(nowMs(&now));
         tickWobbles(nowMs(&now));
         const post = currentPost(self.output);
@@ -653,6 +656,13 @@ const Toplevel = struct {
     hidden_by_desktop: bool = false,
     maximized: bool = false,
     fullscreen: bool = false,
+    /// Rolled up to its title bar: how tall it is shown now (it moves while rolling), and the roll in progress.
+    rolled: bool = false,
+    roll_h: f32 = 0,
+    roll_from: f32 = 0,
+    roll_to: f32 = 0,
+    roll_start: u32 = 0,
+    rolling: bool = false,
     /// Where it was before it was maximized or made fullscreen.
     before: ?layout.Rect = null,
     /// The workspace it is on.
@@ -2512,7 +2522,8 @@ fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
     if (server.effects.blur and server.gfx != null and effectiveOpacity(t) < 1.0) {
         var xf = result orelse anim.Xf{};
         xf.blur = true;
-        const g = geometryOf(t);
+        var g = geometryOf(t);
+        g.h = shownHeight(t, g.h);
         xf.blur_rect = rectF(g);
         result = xf;
     }
@@ -2534,7 +2545,7 @@ fn looksOn() bool {
 /// How the composer dresses this window; windows that fill the screen are left square and shadowless.
 fn lookOf(t: *Toplevel) anim.Look {
     const g = geometryOf(t);
-    var look: anim.Look = .{ .x = @floatFromInt(g.x), .y = @floatFromInt(g.y), .w = @floatFromInt(g.w), .h = @floatFromInt(g.h) };
+    var look: anim.Look = .{ .x = @floatFromInt(g.x), .y = @floatFromInt(g.y), .w = @floatFromInt(g.w), .h = @floatFromInt(shownHeight(t, g.h)) };
     if (t.fullscreen) return look;
     const e = server.effects;
     if (!t.maximized) look.radius = @floatFromInt(e.corner_radius);
@@ -3161,6 +3172,67 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
     const rect = place_mod.put(workAreaOf(outputOf(t)), size.w, size.h, pos);
     c.wlr_scene_node_set_position(&t.tree.*.node, rect.x, rect.y);
     arrange();
+}
+
+/// The part of a window that is shown now, in layout pixels tall: all of it, or what a roll has got to.
+fn shownHeight(t: *const Toplevel, full: i32) i32 {
+    if (!t.rolled and !t.rolling) return full;
+    return @min(full, @as(i32, @intFromFloat(@max(t.roll_h, 1))));
+}
+
+/// Crops the window to `h` pixels from the top of its content (null: whole again).
+fn applyRollClip(t: *Toplevel, h: ?f32) void {
+    const node = &t.tree.*.node;
+    const h_px = h orelse return c.wlr_scene_subsurface_tree_set_clip(node, null);
+    var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+    if (t.xdg) |x| {
+        box = .{ .x = x.base.*.geometry.x, .y = x.base.*.geometry.y, .width = x.base.*.geometry.width, .height = @intFromFloat(@max(h_px, 1)) };
+    } else {
+        box = .{ .x = 0, .y = 0, .width = t.contentSize().w, .height = @intFromFloat(@max(h_px, 1)) };
+    }
+    c.wlr_scene_subsurface_tree_set_clip(node, &box);
+}
+
+/// Rolls the window up to its title bar, or back down. A full-screen window is not rolled.
+fn toggleRollup(t: *Toplevel) void {
+    if (t.fullscreen or t.shelved) return;
+    const full: f32 = @floatFromInt(t.contentSize().h);
+    if (full <= 0) return;
+    const now = currentMs();
+    t.roll_from = if (t.rolling or t.rolled) t.roll_h else full;
+    t.rolled = !t.rolled;
+    t.roll_to = if (t.rolled) @min(full, @as(f32, @floatFromInt(server.rollup_height))) else full;
+    t.roll_start = now;
+    // Without animations the change is at once.
+    if (!server.effects.animations) {
+        t.roll_h = t.roll_to;
+        t.rolling = false;
+        applyRollClip(t, if (t.rolled) t.roll_h else null);
+        wakeOutputs();
+        return;
+    }
+    t.rolling = true;
+    t.roll_h = t.roll_from;
+    wakeOutputs();
+}
+
+/// Moves the rolls in progress along; true while any is still going.
+fn tickRollups(now: u32) bool {
+    var any = false;
+    for (server.toplevels.items) |t| {
+        if (!t.rolling) continue;
+        const f = anim.fraction(.{ .kind = .open, .start_ms = t.roll_start, .duration_ms = @max(120, server.effects.animation_ms) }, now);
+        t.roll_h = t.roll_from + (t.roll_to - t.roll_from) * anim.easeOut(f);
+        if (f >= 1) {
+            t.rolling = false;
+            t.roll_h = t.roll_to;
+            applyRollClip(t, if (t.rolled) t.roll_h else null);
+        } else {
+            applyRollClip(t, t.roll_h);
+            any = true;
+        }
+    }
+    return any;
 }
 
 fn toggleSticky(t: *Toplevel) void {
@@ -4724,6 +4796,7 @@ fn perform(action: keys.Action) void {
         .snap => |region| if (topWindow()) |t| snapTo(t, region),
         .put => |pos| if (topWindow()) |t| putWindow(t, pos),
         .sticky => if (topWindow()) |t| toggleSticky(t),
+        .rollup => if (topWindow()) |t| toggleRollup(t),
         .above => if (topWindow()) |t| toggleAbove(t),
         .below => if (topWindow()) |t| toggleBelow(t),
         .show_desktop => showDesktop(),
@@ -5126,6 +5199,7 @@ fn loadConfig() void {
     server.corner_actions = cfg.corners;
     cfg.corners = &.{};
     server.corner_delay_ms = cfg.corner_delay_ms;
+    server.rollup_height = cfg.rollup_height;
     server.placement = cfg.placement;
     server.snap_windows = cfg.snap_windows;
     server.remember_geometry = cfg.remember_geometry;

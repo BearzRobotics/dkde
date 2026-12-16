@@ -74,6 +74,7 @@ Reading, watching and errors:
 | snap-layout-choices | array of integers | [1, 5, 6, 7] | Which of the eight layouts the card offers, numbered 1 to 8 in reading order: 1 two halves, 2 two thirds and one third, 3 one third and two thirds, 4 three thirds, 5 four quarters, 6 a half and two quarters, 7 two quarters and a half, 8 top and bottom. **dkde-snap**(1) (Super+Z) shows the same ones. An empty list shows no card (the top edge then maximizes) and makes Super+Z show all eight; numbers outside 1 to 8 are skipped with a warning. Chosen in Settings, Personalization, Windows. |
 | snap-windows | boolean | true | Dragged windows meet (stick to) the edges of other windows and of the screen. |
 | placement | string | "cascade" | Where a new floating window opens: **"cascade"** (each one offset from the last), **"center"**, **"smart"** (where it covers the other windows least) or **"pointer"** (centred on the pointer). A matching rule with **position**, **x** or **y** wins; remembered geometry also wins. |
+| rollup-height | integer | 36 | How tall a window is left when rolled up (the **rollup** action), in pixels, 16 to 120: its title bar. |
 | remember-geometry | boolean | true | A floating window opens as big and where it was when its program last closed it (per application id on Wayland, per WM_CLASS instance on X11). Skipped for dialogs, windows a rule sizes or places, and tiled windows. Stored in **$XDG_STATE_HOME/dkde/window-geometry** (see FILES). |
 | inactive-opacity | number | 1 | Opacity of windows that do not have the focus, 0.1 to 1; **1** means no dimming. An integer is accepted too (**1**). A value outside the range is reported and 1 is used. |
 
@@ -135,6 +136,7 @@ Keyboard shortcuts, added on top of the built-in set. The table maps a key to an
 | snap REGION | Put the window in a region of the screen and keep it out of the tiling. REGION: **left-half, right-half, top-half, bottom-half, left-third, middle-third, right-third, left-two-thirds, right-two-thirds, top-left, top-right, bottom-left, bottom-right**. |
 | put POSITION | Move the window, keeping its size: **top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right**. |
 | sticky | On every desktop, or back to one. |
+| rollup | Roll the window up to its title bar, or back down (the Wayland compositor; **[windows] rollup-height** says how tall the bar is). |
 | above, below | Keep the window over or under the others (toggle). |
 | show-desktop | Minimize every window of the desktop, or bring them back. |
 | opacity-up, opacity-down | Change the focused window's opacity by 0.1 steps. |
@@ -184,6 +186,7 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Super+Shift+P, Super+Shift+C | paint, paint-clear |
 | Super+G, Super+], Super+[ | group, next-tab, prev-tab |
 | Super+Shift+S | shelf |
+| Super+Shift+R | rollup |
 | Super+Ctrl+Up, Super+Ctrl+Down | opacity-up, opacity-down |
 | Super+Shift+Space | float |
 | Super+Shift+Escape | quit |

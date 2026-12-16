@@ -1886,6 +1886,8 @@ fn perform(action: keys.Action) void {
             f.fullscreen = false;
             arrange();
         },
+        // Rolling up is done by the Wayland compositor (it crops the window); here it does nothing yet.
+        .rollup => {},
         .sticky => if (focused) |f| {
             f.sticky = !f.sticky;
             if (!f.sticky) f.ws = ws_current;

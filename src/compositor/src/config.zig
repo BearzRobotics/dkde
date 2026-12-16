@@ -213,6 +213,8 @@ pub const Config = struct {
     placement: Placement = .cascade,
     /// Dragged windows meet the edges of other windows (and the screen).
     snap_windows: bool = true,
+    /// How tall a rolled-up window is left, in pixels: its title bar.
+    rollup_height: u32 = 36,
     /// A floating window opens where and as big as it last was (per program), unless a rule says otherwise.
     remember_geometry: bool = true,
     /// Opacity of windows that are not focused (1 = no dimming).
@@ -533,6 +535,14 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] placement = \"{s}\": expected cascade, center, smart or pointer; using cascade", .{s}));
         },
         else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] placement: expected a string; using cascade")),
+    };
+    if (windows.get("rollup-height")) |v| switch (v) {
+        .integer => |i| {
+            if (i < 16 or i > 120) {
+                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] rollup-height = {d}: expected 16 to 120; using {d}", .{ i, config.rollup_height }));
+            } else config.rollup_height = @intCast(i);
+        },
+        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] rollup-height: expected an integer; using the default")),
     };
     if (windows.get("remember-geometry")) |v| switch (v) {
         .boolean => |b| config.remember_geometry = b,
@@ -965,4 +975,19 @@ test "night light" {
     try std.testing.expectEqual(@as(u32, 3500), bad.effects.night_temperature);
     try std.testing.expectEqual(@as(u32, 21 * 60), bad.effects.night_start);
     try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+}
+
+test "the height of a rolled-up window" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[windows]\nrollup-height = 48\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(@as(u32, 48), on.rollup_height);
+    const bad = try parse(std.testing.allocator, "[windows]\nrollup-height = 500\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(u32, 36), bad.rollup_height);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
 }
