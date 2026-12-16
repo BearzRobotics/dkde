@@ -85,6 +85,21 @@ pub fn scrubSecrets(text: []u8, secrets: []const []const u8) void {
     }
 }
 
+extern "c" fn prctl(option: c_int, ...) c_int;
+extern "c" fn setrlimit(resource: c_int, limit: *const extern struct { cur: c_ulong, max: c_ulong }) c_int;
+
+var memory_protected = false;
+
+/// Called when this process is about to hold a password (a sudo password, a new account's, a Wi-Fi key, a login):
+/// it may then not be dumped into a core file when it crashes, and another process of the same user may not
+/// read its memory with a debugger. Cannot be undone, which is the point. Safe to call again.
+pub fn protectMemory() void {
+    if (memory_protected) return;
+    memory_protected = true;
+    _ = prctl(4, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)); // PR_SET_DUMPABLE = 0
+    _ = setrlimit(4, &.{ .cur = 0, .max = 0 }); // RLIMIT_CORE
+}
+
 /// An address may carry a name and password (`smb://who:secret@host`); those
 /// are left out, wherever in the word it is.
 fn writeWord(w: *std.Io.Writer, word: []const u8) !void {
@@ -389,6 +404,12 @@ test "a password a command repeats is never shown" {
     try std.testing.expectEqual(@as(usize, 0), secretsOf(&found, &.{"tee"}, "line one\nline two\n"));
     try std.testing.expectEqual(@as(usize, 1), secretsOf(&found, &.{ "chpasswd", "-e", "x" }, null));
     try std.testing.expectEqual(@as(usize, 0), secretsOf(&found, &.{}, null));
+}
+
+test "a process that holds a password cannot be dumped" {
+    protectMemory();
+    protectMemory();
+    try std.testing.expectEqual(@as(c_int, 0), prctl(3, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0))); // PR_GET_DUMPABLE
 }
 
 test "the reason a command failed is the last line it said, without Error:" {

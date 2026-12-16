@@ -520,6 +520,7 @@ fn prompt(job: *Job, problem: ?[:0]const u8) void {
     reason.setWrap(1);
     box.append(reason.as(gtk.Widget));
 
+    core.proc.protectMemory();
     const entry = gtk.PasswordEntry.new();
     entry.setShowPeekIcon(1);
     entry.as(gtk.Widget).setHexpand(1);
@@ -603,6 +604,7 @@ const skip_to_marker = "while IFS= read -r line; do [ \"$line\" = \"$0\" ] && br
 /// Runs the job with `password`: first without it, in case sudo wants none.
 fn attempt(job: *Job, password: []const u8) void {
     if (job.running) return;
+    core.proc.protectMemory();
     forgetSecret(job);
     job.secret = gpa.dupe(u8, password) catch return finish(job, .failed, "out of memory");
     job.probing = true;

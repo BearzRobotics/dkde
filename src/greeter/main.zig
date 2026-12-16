@@ -121,7 +121,10 @@ const Greeter = struct {
             .window = gtk.ApplicationWindow.new(app),
             .users = undefined,
             .sessions_box = undefined,
-            .password = gtk.PasswordEntry.new(),
+            .password = blk: {
+                common.proc.protectMemory();
+                break :blk gtk.PasswordEntry.new();
+            },
             .message = gtk.Label.new(""),
             .button = gtk.Button.newWithLabel(common.tr("Sign in")),
         };

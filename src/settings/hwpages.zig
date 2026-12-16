@@ -161,6 +161,7 @@ pub fn openForm(
         label.setXalign(0);
         box.append(label.as(gtk.Widget));
         if (f.secret) {
+            common.proc.protectMemory();
             const e = gtk.PasswordEntry.new();
             e.setShowPeekIcon(1);
             box.append(e.as(gtk.Widget));

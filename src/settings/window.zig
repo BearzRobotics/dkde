@@ -1384,7 +1384,10 @@ pub const SettingsWindow = struct {
                     e.as(gtk.Editable).setText(f.initial);
                     break :blk e.as(gtk.Widget);
                 },
-                .password => gtk.PasswordEntry.new().as(gtk.Widget),
+                .password => blk: {
+                    common.proc.protectMemory();
+                    break :blk gtk.PasswordEntry.new().as(gtk.Widget);
+                },
                 .check => blk: {
                     const c = gtk.CheckButton.newWithLabel(f.label);
                     c.setActive(@intFromBool(std.mem.eql(u8, f.initial, "yes")));
