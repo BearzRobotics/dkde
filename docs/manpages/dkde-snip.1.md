@@ -228,7 +228,8 @@ Wayland with wlr-screencopy (and wlr-virtual-pointer for scrolling capture) or X
 - No window capture and no capture of other monitors.
 - Invalid coordinates and delay values are ignored silently.
 - The **--option=value** form is refused ("unknown option", exit status 2); write the value as the next argument.
-- Scrolling capture needs a window that scrolls with a wheel step and content that does not animate.
+- Scrolling capture needs a window that scrolls with a wheel step and content that does not animate. It ends at 16000 rows, at 150 wheel steps or when the stitched picture reaches 256 MiB, whichever comes first.
+- The PNG is written on a thread of its own, so a large picture does not freeze the window; the status line or the notification says so when it is done.
 - Edits cannot be reopened after saving.
 
 # TROUBLESHOOTING

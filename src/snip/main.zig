@@ -379,10 +379,82 @@ const Snip = struct {
         const path = freeName(self.allocator, dir, name) orelse return;
         defer self.allocator.free(path);
 
-        if (texture.saveToPng(path) == 0) return self.fail(common.tr("Could not save the screenshot."));
-        _ = std.c.chmod(path.ptr, 0o600); // a screenshot may show a password: for this user only
-        var buf: [768]u8 = undefined;
-        self.status.setText(std.fmt.bufPrintSentinel(&buf, "Saved to {s} and copied to the clipboard.", .{path}, 0) catch "Saved.");
+        self.savePng(texture, path, .window);
+    }
+
+    /// Writes the picture as a PNG on a thread of its own (a large or stitched one takes seconds to encode, and
+    /// the window must go on drawing); `pngSaved` reports what happened, on the window's thread.
+    fn savePng(self: *Snip, texture: *gdk.Texture, path: [:0]const u8, kind: PngJob.Kind) void {
+        const job = self.allocator.create(PngJob) catch return self.pngSavedHere(texture, path, kind);
+        job.* = .{
+            .snip = self,
+            .texture = texture,
+            .path = self.allocator.dupeSentinel(u8, path, 0) catch {
+                self.allocator.destroy(job);
+                return self.pngSavedHere(texture, path, kind);
+            },
+            .kind = kind,
+        };
+        _ = texture.as(gobject.Object).ref();
+        const thread = std.Thread.spawn(.{}, pngThread, .{job}) catch {
+            pngThread(job);
+            return;
+        };
+        thread.detach();
+    }
+
+    /// No memory or no thread for a job: the old way, on this thread.
+    fn pngSavedHere(self: *Snip, texture: *gdk.Texture, path: [:0]const u8, kind: PngJob.Kind) void {
+        const ok = texture.saveToPng(path) != 0;
+        if (ok) _ = std.c.chmod(path.ptr, 0o600);
+        self.pngSaved(path, kind, ok);
+    }
+
+    const PngJob = struct {
+        const Kind = enum { window, background };
+        snip: *Snip,
+        texture: *gdk.Texture,
+        path: [:0]u8,
+        kind: Kind,
+        ok: bool = false,
+    };
+
+    fn pngThread(job: *PngJob) void {
+        job.ok = job.texture.saveToPng(job.path) != 0;
+        if (job.ok) _ = std.c.chmod(job.path.ptr, 0o600); // a screenshot may show a password: for this user only
+        _ = glib.idleAdd(&pngDone, job);
+    }
+
+    fn pngDone(data: ?*anyopaque) callconv(.c) c_int {
+        const job: *PngJob = @ptrCast(@alignCast(data.?));
+        const snip = job.snip;
+        defer {
+            job.texture.as(gobject.Object).unref();
+            snip.allocator.free(job.path);
+            snip.allocator.destroy(job);
+        }
+        snip.pngSaved(job.path, job.kind, job.ok);
+        return 0;
+    }
+
+    fn pngSaved(self: *Snip, path: [:0]const u8, kind: PngJob.Kind, ok: bool) void {
+        switch (kind) {
+            .window => {
+                if (!ok) return self.fail(common.tr("Could not save the screenshot."));
+                var buf: [768]u8 = undefined;
+                self.status.setText(std.fmt.bufPrintSentinel(&buf, "Saved to {s} and copied to the clipboard.", .{path}, 0) catch "Saved.");
+            },
+            .background => {
+                if (!ok) {
+                    common.notify.send(common.tr("Screenshot not saved"), common.tr("The file could not be written. The picture is on the clipboard."), "dialog-warning");
+                } else {
+                    var buf: [768]u8 = undefined;
+                    const body = std.fmt.bufPrintSentinel(&buf, "{s}\nAlso on the clipboard.", .{path}, 0) catch "Saved.";
+                    common.notify.send(common.tr("Screenshot saved"), body, "applets-screenshooter");
+                }
+                self.lingerForClipboard();
+            },
+        }
     }
 
     // ---- what the editor asks for ---------------------------------------------------
@@ -439,15 +511,7 @@ const Snip = struct {
         const name = pure.fileName(&name_buf, now.getYear(), now.getMonth(), now.getDayOfMonth(), now.getHour(), now.getMinute(), now.getSecond());
         const path = freeName(self.allocator, dir, name) orelse return self.lingerForClipboard();
         defer self.allocator.free(path);
-        if (texture.saveToPng(path) == 0) {
-            common.notify.send(common.tr("Screenshot not saved"), common.tr("The file could not be written. The picture is on the clipboard."), "dialog-warning");
-        } else {
-            _ = std.c.chmod(path.ptr, 0o600);
-            var buf: [768]u8 = undefined;
-            const body = std.fmt.bufPrintSentinel(&buf, "{s}\nAlso on the clipboard.", .{path}, 0) catch "Saved.";
-            common.notify.send(common.tr("Screenshot saved"), body, "applets-screenshooter");
-        }
-        self.lingerForClipboard();
+        self.savePng(texture, path, .background);
     }
 
     /// On Wayland the clipboard holds a picture only while this program runs,
@@ -562,6 +626,8 @@ const ScrollJob = struct {
     const max_frames = 150;
     /// GTK's texture limit; a taller picture could not be saved.
     const max_rows: usize = 16000;
+    /// And what the stitched picture may take in all: a wide region at the row limit would be gigabytes.
+    const max_bytes: usize = 256 << 20;
     const settle_ms = 450;
 
     fn start(snip: *Snip, rect: pure.Rect, out_w: i32, out_h: i32) void {
@@ -685,7 +751,7 @@ const ScrollJob = struct {
             }
         }
 
-        if (self.frames >= max_frames or self.stitched.items.len / (w * 4) >= max_rows) return self.finish();
+        if (self.frames >= max_frames or self.stitched.items.len / (w * 4) >= max_rows or self.stitched.items.len >= max_bytes) return self.finish();
         self.scrollOnce();
         _ = glib.timeoutAdd(settle_ms, onCaptureTimer, self);
     }
