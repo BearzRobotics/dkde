@@ -100,6 +100,41 @@ pub fn protectMemory() void {
     _ = setrlimit(4, &.{ .cur = 0, .max = 0 }); // RLIMIT_CORE
 }
 
+extern fn mmap(addr: ?*anyopaque, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) ?*anyopaque;
+extern fn munmap(addr: *anyopaque, len: usize) c_int;
+extern fn mlock(addr: *const anyopaque, len: usize) c_int;
+extern fn madvise(addr: *anyopaque, len: usize, advice: c_int) c_int;
+
+/// Room for a password that is kept a while (an unlocked padlock): a page of its own that is locked into
+/// memory, so it is never written to swap, and left out of any dump. Not the general-purpose heap, where the
+/// bytes sit among other data and can be paged out. `lockedFree` wipes it. If the system refuses the lock
+/// (a low limit) the page is still private to the program, only swappable.
+pub fn lockedDupe(bytes: []const u8) ![]u8 {
+    if (bytes.len == 0 or bytes.len > 4096) return error.OutOfMemory;
+    const prot_read_write = 3;
+    const map_private_anonymous = 0x22;
+    const raw = mmap(null, 4096, prot_read_write, map_private_anonymous, -1, 0) orelse return error.OutOfMemory;
+    if (@intFromPtr(raw) == std.math.maxInt(usize)) return error.OutOfMemory; // MAP_FAILED
+    _ = mlock(raw, 4096);
+    _ = madvise(raw, 4096, 16); // MADV_DONTDUMP
+    const page: [*]u8 = @ptrCast(raw);
+    @memcpy(page[0..bytes.len], bytes);
+    return page[0..bytes.len];
+}
+
+/// Wipes and gives back what `lockedDupe` made.
+pub fn lockedFree(slice: []u8) void {
+    std.crypto.secureZero(u8, slice);
+    _ = munmap(@ptrCast(slice.ptr), 4096);
+}
+
+test "a kept password lives in a page of its own and is wiped" {
+    const kept = try lockedDupe("secret");
+    try std.testing.expectEqualStrings("secret", kept);
+    try std.testing.expectEqual(@as(usize, 0), @intFromPtr(kept.ptr) % 4096);
+    lockedFree(kept);
+}
+
 /// An address may carry a name and password (`smb://who:secret@host`); those
 /// are left out, wherever in the word it is.
 fn writeWord(w: *std.Io.Writer, word: []const u8) !void {

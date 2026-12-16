@@ -217,8 +217,7 @@ pub fn lock() void {
     if (idle_timer != 0) _ = glib.Source.remove(idle_timer);
     idle_timer = 0;
     if (session_password) |p| {
-        std.crypto.secureZero(u8, p);
-        gpa.free(p);
+        core.proc.lockedFree(p);
         session_password = null;
         changed();
     }
@@ -810,11 +809,17 @@ fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) voi
         // The unlock job: sudo took the password, so the session keeps it.
         if (job.remember) {
             if (job.secret) |s| {
-                if (session_password) |old| {
-                    std.crypto.secureZero(u8, old);
-                    gpa.free(old);
+                if (session_password) |old| core.proc.lockedFree(old);
+                // Kept in a locked page of its own; the copy the dialog made is wiped.
+                if (core.proc.lockedDupe(s)) |kept| {
+                    session_password = kept;
+                    std.crypto.secureZero(u8, s);
+                    gpa.free(s);
+                } else |_| {
+                    // No page to keep it in: the padlock stays shut rather than keep it in the ordinary heap.
+                    std.crypto.secureZero(u8, s);
+                    gpa.free(s);
                 }
-                session_password = s;
                 job.secret = null;
                 readIdleSeconds();
                 restartIdle();
@@ -1033,7 +1038,7 @@ test "a failing command reports its last error line" {
 }
 
 test "locking forgets the password" {
-    session_password = try gpa.dupe(u8, "secret");
+    session_password = try core.proc.lockedDupe("secret");
     try std.testing.expect(isUnlocked());
     lock();
     try std.testing.expect(!isUnlocked());
