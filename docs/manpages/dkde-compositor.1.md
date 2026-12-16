@@ -251,7 +251,7 @@ Single-threaded event loop. The settings file is re-read as a whole; windows alr
 Needs wlroots 0.19 or 0.20, libinput, xkbcommon, and for X11 programs Xwayland. Runs on Linux. Window decorations are always client-side (**xdg-decoration** is answered with client-side). The same **compositor.toml** also configures **dkde-wm**(1) for X11 sessions. Some effects are Wayland-only; see the table in **compositor.toml**(5).
 
 # LIMITATIONS
-Nothing is stored for outputs on disk. No window frames of its own: a program without client-side title bars has none. No per-workspace or per-output settings.
+A touch screen works as the program under the finger sees it: a touch focuses and raises the window it lands on, and the movement and the lift go to that same surface (up to ten fingers); the compositor's own pointer gestures (moving a window by Alt-drag, the overview, hot corners, the shelf) are not driven by touch, and the touch device is taken to cover the whole layout. Nothing is stored for outputs on disk. No window frames of its own: a program without client-side title bars has none. No per-workspace or per-output settings.
 
 # TROUBLESHOOTING
 **Black screen or nothing starts from a console**

@@ -4365,6 +4365,95 @@ fn addTablet(device: *c.wlr_input_device) void {
     tablet.*.data = c.wlr_tablet_create(tablet_manager.?, server.seat, device);
 }
 
+// ---- touch screens ----------------------------------------------------------------------------------------------
+//
+// A touch goes to the program under the finger, as the pointer does: the window it lands on is focused and
+// raised, and the later movement and the lift go to that same surface wherever the finger goes. The
+// compositor's own gestures (moving a window by its edge, the overview, the shelf) stay with the pointer.
+
+var touch_devices: usize = 0;
+var touch_destroy_listeners: [8]c.wl_listener = std.mem.zeroes([8]c.wl_listener);
+
+fn onTouchDeviceGone(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    if (touch_devices > 0) touch_devices -= 1;
+    var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
+    if (server.keyboards.items.len > 0) caps |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    if (touch_devices > 0) caps |= c.WL_SEAT_CAPABILITY_TOUCH;
+    c.wlr_seat_set_capabilities(server.seat, caps);
+}
+
+/// Where a finger that went down at (lx, ly) on a surface has its origin, so that movement is reported in the
+/// surface's own coordinates for as long as the finger is down.
+const touch_slots = 10;
+var touch_ids: [touch_slots]i32 = @splat(-1);
+var touch_origin: [touch_slots][2]f64 = @splat(.{ 0, 0 });
+
+fn touchSlot(id: i32) ?usize {
+    for (touch_ids, 0..) |t, i| if (t == id) return i;
+    return null;
+}
+
+fn onTouchDown(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_touch_down_event = @ptrCast(@alignCast(data));
+    var lx: f64 = 0;
+    var ly: f64 = 0;
+    c.wlr_cursor_absolute_to_layout_coords(server.cursor, &event.touch.*.base, event.x, event.y, &lx, &ly);
+    if (server.overview != null and !server.locked) return;
+    const hit = windowAt(lx, ly) orelse return;
+    const slot = touchSlot(-1) orelse return;
+    if (!server.locked) {
+        if (hit.toplevel) |t| if (!t.fullscreen) focus(t);
+        if (hit.layer) |ls| focusLayer(ls);
+    }
+    touch_ids[slot] = event.touch_id;
+    touch_origin[slot] = .{ lx - hit.sx, ly - hit.sy };
+    _ = c.wlr_seat_touch_notify_down(server.seat, hit.surface, event.time_msec, event.touch_id, hit.sx, hit.sy);
+}
+
+fn onTouchMotion(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_touch_motion_event = @ptrCast(@alignCast(data));
+    const slot = touchSlot(event.touch_id) orelse return;
+    var lx: f64 = 0;
+    var ly: f64 = 0;
+    c.wlr_cursor_absolute_to_layout_coords(server.cursor, &event.touch.*.base, event.x, event.y, &lx, &ly);
+    c.wlr_seat_touch_notify_motion(server.seat, event.time_msec, event.touch_id, lx - touch_origin[slot][0], ly - touch_origin[slot][1]);
+}
+
+fn onTouchUp(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    const event: *c.wlr_touch_up_event = @ptrCast(@alignCast(data));
+    const slot = touchSlot(event.touch_id) orelse return;
+    touch_ids[slot] = -1;
+    _ = c.wlr_seat_touch_notify_up(server.seat, event.time_msec, event.touch_id);
+}
+
+fn onTouchCancel(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    // The device gave up on what is down (a palm, a gesture of its own): every finger is let go.
+    var told: ?*c.wlr_seat_client = null;
+    for (touch_ids) |id| {
+        if (id < 0) continue;
+        const point = c.wlr_seat_touch_get_point(server.seat, id) orelse continue;
+        // One cancel per program: it ends all of its fingers.
+        if (point.*.client != told) {
+            told = point.*.client;
+            c.wlr_seat_touch_notify_cancel(server.seat, point.*.client);
+        }
+    }
+    touch_ids = @splat(-1);
+}
+
+fn onTouchFrame(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    c.wlr_seat_touch_notify_frame(server.seat);
+}
+
+var touch_down_l: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var touch_motion_l: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var touch_up_l: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var touch_cancel_l: c.wl_listener = std.mem.zeroes(c.wl_listener);
+var touch_frame_l: c.wl_listener = std.mem.zeroes(c.wl_listener);
+
 const Pen = struct {
     tool: *c.wlr_tablet_tool,
     handle: *c.wlr_tablet_v2_tablet_tool = undefined,
@@ -5058,10 +5147,17 @@ fn onNewInput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
             c.wlr_cursor_attach_input_device(server.cursor, device);
             addTablet(device);
         },
+        c.WLR_INPUT_DEVICE_TOUCH => {
+            // Mapped to the screen, as a touch screen is: a point on it is a point on the layout.
+            c.wlr_cursor_attach_input_device(server.cursor, device);
+            touch_devices += 1;
+            listen(&device.events.destroy, &touch_destroy_listeners[@min(touch_devices - 1, touch_destroy_listeners.len - 1)], onTouchDeviceGone);
+        },
         else => {},
     }
     var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
     if (server.keyboards.items.len > 0) caps |= c.WL_SEAT_CAPABILITY_KEYBOARD;
+    if (touch_devices > 0) caps |= c.WL_SEAT_CAPABILITY_TOUCH;
     c.wlr_seat_set_capabilities(server.seat, caps);
 }
 
@@ -5758,6 +5854,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     listen(&cursor.*.events.tablet_tool_proximity, &pen_proximity, onPenProximity);
     listen(&cursor.*.events.tablet_tool_tip, &pen_tip, onPenTip);
     listen(&cursor.*.events.tablet_tool_button, &pen_button, onPenButton);
+    listen(&cursor.*.events.touch_down, &touch_down_l, onTouchDown);
+    listen(&cursor.*.events.touch_motion, &touch_motion_l, onTouchMotion);
+    listen(&cursor.*.events.touch_up, &touch_up_l, onTouchUp);
+    listen(&cursor.*.events.touch_cancel, &touch_cancel_l, onTouchCancel);
+    listen(&cursor.*.events.touch_frame, &touch_frame_l, onTouchFrame);
     listen(&cursor.*.events.axis, &server.cursor_axis, onCursorAxis);
     listen(&cursor.*.events.frame, &server.cursor_frame, onCursorFrame);
     listen(&backend.*.events.new_input, &server.new_input, onNewInput);
@@ -5821,6 +5922,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.cursor_button);
     unlisten(&server.cursor_axis);
     unlisten(&server.cursor_frame);
+    unlisten(&touch_down_l);
+    unlisten(&touch_motion_l);
+    unlisten(&touch_up_l);
+    unlisten(&touch_cancel_l);
+    unlisten(&touch_frame_l);
     unlisten(&pen_axis);
     unlisten(&pen_proximity);
     unlisten(&pen_tip);
