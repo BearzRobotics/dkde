@@ -16,3 +16,6 @@ pub const gesture = @import("gesture.zig");
 pub const fx = @import("fx.zig");
 pub const cube = @import("cube.zig");
 pub const snow = @import("snow.zig");
+pub const nightlight = @import("nightlight.zig");
+pub const zoomfit = @import("zoomfit.zig");
+pub const corners = @import("corners.zig");

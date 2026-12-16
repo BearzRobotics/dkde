@@ -21,6 +21,8 @@ const anim = shared.anim;
 const config = shared.config;
 const filters = shared.filters;
 const snow_mod = shared.snow;
+const nightlight = shared.nightlight;
+const zoomfit = shared.zoomfit;
 const cube_mod = shared.cube;
 const fx = shared.fx;
 
@@ -82,6 +84,8 @@ const Ghost = struct {
     opacity: f32,
     start_ms: u32,
     duration_ms: u32,
+    /// How it goes: `zoom` is the plain shrink and fade; the others bend it.
+    style: anim.Style = .zoom,
 };
 
 var conn: *c.xcb_connection_t = undefined;
@@ -109,6 +113,8 @@ var cfg: config.Config = .{};
 
 var a_opacity: c.xcb_atom_t = 0;
 var a_current_desktop: c.xcb_atom_t = 0;
+var a_active_window: c.xcb_atom_t = 0;
+var a_transient_for: c.xcb_atom_t = 0;
 var a_number_of_desktops: c.xcb_atom_t = 0;
 var a_rootpmap: c.xcb_atom_t = 0;
 var a_esetroot: c.xcb_atom_t = 0;
@@ -136,6 +142,10 @@ var finder_ms: u32 = 0;
 var motion_ms: u32 = 0;
 var snow: ?snow_mod.Snow = null;
 var snow_ms: u32 = 0;
+var night_ms: u32 = 0;
+var night_cached: f32 = 0;
+/// The window the screen is zoomed onto (screen pixels), or null while the zoom follows the pointer.
+var zoom_win: ?[4]i32 = null;
 var ripples: [fx.Post.max_ripples]struct { x: f32 = 0, y: f32 = 0, start_ms: u32 = 0, live: bool = false } = @splat(.{});
 var ripple_last: [2]i32 = .{ -1000, -1000 };
 
@@ -166,6 +176,24 @@ fn cardinal(win: c.xcb_window_t, prop: c.xcb_atom_t) ?u32 {
     if (reply.*.format != 32 or reply.*.value_len < 1) return null;
     const data: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
     return data[0];
+}
+
+/// A WINDOW property (the active window, WM_TRANSIENT_FOR); the type is not checked, the format is.
+fn windowProp(win: c.xcb_window_t, prop: c.xcb_atom_t) ?c.xcb_window_t {
+    const reply = c.xcb_get_property_reply(conn, c.xcb_get_property(conn, 0, win, prop, c.XCB_GET_PROPERTY_TYPE_ANY, 0, 1), null) orelse return null;
+    defer std.c.free(reply);
+    if (reply.*.format != 32 or reply.*.value_len < 1) return null;
+    const data: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
+    return if (data[0] == 0) null else data[0];
+}
+
+/// Whether `child` is a direct child of the frame `frame` (a client inside the window manager's frame).
+fn frameHolds(frame: c.xcb_window_t, child: c.xcb_window_t) bool {
+    const tree = c.xcb_query_tree_reply(conn, c.xcb_query_tree(conn, frame), null) orelse return false;
+    defer std.c.free(tree);
+    const kids = c.xcb_query_tree_children(tree)[0..@intCast(c.xcb_query_tree_children_length(tree))];
+    for (kids) |k| if (k == child) return true;
+    return false;
 }
 
 /// A PIXMAP property (the root pixmap that wallpaper tools set); `cardinal` would get an empty reply for it.
@@ -231,11 +259,27 @@ fn addWin(id: c.xcb_window_t) ?*Win {
     return w;
 }
 
+/// How a window that goes away leaves: the close-effect key (burn and shatter are Wayland only and fade here).
+fn closeStyle(seed: u32) anim.Style {
+    return switch (cfg.effects.close_effect) {
+        .slide => .slide,
+        .tv => .tv,
+        .genie => .genie,
+        .dream => .dream,
+        .spin => .spin,
+        .flip => .flip,
+        .fall => .fall,
+        .accordion => .accordion,
+        .random => anim.random_styles[((seed *% 2654435761) >> 7) % anim.random_styles.len],
+        .fade, .burn, .shatter => .zoom,
+    };
+}
+
 /// Stops tracking a window. Its last picture becomes a ghost that fades, when animations are on and it was showing.
 fn dropWin(w: *Win, animate: bool) void {
     const was_showing = w.mapped and w.tex != 0;
     if (animate and was_showing and cfg.effects.animations and nowMs() >= quiet_until) {
-        ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms }) catch renderer.deleteTexture(w.tex);
+        ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms, .style = closeStyle(nowMs()) }) catch renderer.deleteTexture(w.tex);
     } else {
         renderer.deleteTexture(w.tex);
     }
@@ -243,6 +287,7 @@ fn dropWin(w: *Win, animate: bool) void {
     // For a window that is gone the server has dropped it already, and says
     // so with an error that does no harm.
     _ = c.xcb_damage_destroy(conn, w.damage);
+    focus_dirty = true;
     if (indexOf(w)) |i| _ = wins.orderedRemove(i);
     if (w.shape) |sh| gpa.free(sh);
     gpa.destroy(w);
@@ -252,9 +297,21 @@ fn dropWin(w: *Win, animate: bool) void {
 fn mapWin(w: *Win) void {
     if (w.mapped) return;
     w.mapped = true;
+    focus_dirty = true;
     w.full = true;
     w.dw = 0;
-    if (cfg.effects.animations and nowMs() >= quiet_until) w.open = .{ .kind = .open, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms };
+    if (cfg.effects.animations and nowMs() >= quiet_until) {
+        const now = nowMs();
+        w.open = .{
+            .kind = .open,
+            .style = config.styleOf(cfg.effects.open_style, now),
+            // A genie runs to the bottom middle of the screen, where the taskbar usually is.
+            .target_x = @as(f32, @floatFromInt(screen_w)) / 2,
+            .target_y = @floatFromInt(screen_h),
+            .start_ms = now,
+            .duration_ms = cfg.effects.animation_ms,
+        };
+    }
     need_paint = true;
 }
 
@@ -263,7 +320,7 @@ fn unmapWin(w: *Win) void {
     w.mapped = false;
     if (w.tex != 0) {
         if (cfg.effects.animations and nowMs() >= quiet_until) {
-            ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms }) catch renderer.deleteTexture(w.tex);
+            ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms, .style = closeStyle(nowMs()) }) catch renderer.deleteTexture(w.tex);
         } else {
             renderer.deleteTexture(w.tex);
         }
@@ -490,6 +547,7 @@ fn zoomMoving() bool {
 fn tickZoom(now: u32) void {
     if (!zoomMoving()) {
         zoom_now = zoom_target;
+        if (zoom_target == 1) zoom_win = null;
         return;
     }
     const dt: f32 = @floatFromInt(@min(now -% zoom_ms, 100));
@@ -500,8 +558,47 @@ fn tickZoom(now: u32) void {
 
 fn zoomBy(factor: f32) void {
     if (!cfg.effects.zoom) return;
+    zoom_win = null;
     zoom_target = std.math.clamp(zoom_target * factor, 1.0, 8.0);
     if (zoom_target < 1.05) zoom_target = 1.0;
+    zoom_ms = nowMs();
+    need_paint = true;
+}
+
+/// Zooms the screen onto the active window so that it fills most of it, or back out when it already is.
+fn zoomWindow() void {
+    if (!cfg.effects.zoom) return;
+    if (zoom_win != null and zoom_target > 1) {
+        zoom_target = 1;
+        zoom_ms = nowMs();
+        need_paint = true;
+        return;
+    }
+    const active_client = windowProp(root, a_active_window) orelse {
+        debugLog("zoom-window: no active window", .{});
+        return;
+    };
+    // The active window is a client inside the window manager's frame: find the frame that holds it.
+    var found: ?*Win = null;
+    for (wins.items) |w| {
+        if (!w.mapped) continue;
+        if (w.id == active_client or frameHolds(w.id, active_client)) found = w;
+    }
+    const w = found orelse {
+        debugLog("zoom-window: no window holds the active window {x}", .{active_client});
+        return;
+    };
+    const sw: f32 = @floatFromInt(screen_w);
+    const sh: f32 = @floatFromInt(screen_h);
+    const fit = zoomfit.fit(.{
+        .x = @as(f32, @floatFromInt(w.x)) / sw,
+        .y = @as(f32, @floatFromInt(w.y)) / sh,
+        .w = @as(f32, @floatFromInt(w.w + 2 * w.border)) / sw,
+        .h = @as(f32, @floatFromInt(w.h + 2 * w.border)) / sh,
+    }, 0.92);
+    if (fit.zoom <= 1.05) return;
+    zoom_win = .{ w.x, w.y, w.w + 2 * w.border, w.h + 2 * w.border };
+    zoom_target = fit.zoom;
     zoom_ms = nowMs();
     need_paint = true;
 }
@@ -530,9 +627,11 @@ fn ripplesLive() bool {
 
 fn perform(req: fx.Request) void {
     switch (req) {
-        .zoom_in => zoomBy(1.25),
-        .zoom_out => zoomBy(0.8),
+        .zoom_in => zoomBy(1.0 + @as(f32, @floatFromInt(cfg.effects.zoom_step)) / 100.0),
+        .zoom_out => zoomBy(1.0 / (1.0 + @as(f32, @floatFromInt(cfg.effects.zoom_step)) / 100.0)),
+        .zoom_window => zoomWindow(),
         .zoom_reset => {
+            zoom_win = null;
             zoom_target = 1;
             zoom_ms = nowMs();
             need_paint = true;
@@ -569,6 +668,13 @@ fn currentPost(now: u32) gl.Post {
         p.zoom = zoom_now;
         p.fx = std.math.clamp(@as(f32, @floatFromInt(ptr[0])) / sw, 0, 1);
         p.fy = std.math.clamp(1 - @as(f32, @floatFromInt(ptr[1])) / sh, 0, 1);
+        if (zoom_win) |zw| {
+            // Zoomed onto a window: the focus keeps its centre in the middle of the screen at every step.
+            const cx = (@as(f32, @floatFromInt(zw[0])) + @as(f32, @floatFromInt(zw[2])) / 2) / sw;
+            const cy = 1 - (@as(f32, @floatFromInt(zw[1])) + @as(f32, @floatFromInt(zw[3])) / 2) / sh;
+            p.fx = zoomfit.focusFor(cx, zoom_now);
+            p.fy = zoomfit.focusFor(cy, zoom_now);
+        }
     }
     if (lens_on and cfg.effects.lens and ptr_known) {
         p.lens_x = std.math.clamp(@as(f32, @floatFromInt(ptr[0])) / sw, 0, 1);
@@ -591,19 +697,31 @@ fn currentPost(now: u32) gl.Post {
     if (cfg.effects.motion_blur) {
         if (anyAnimation()) motion_ms = now;
         const since = now -% motion_ms;
-        if (motion_ms != 0 and since < 180) p.motion = 0.5 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
+        if (motion_ms != 0 and since < 180) p.motion = @as(f32, @floatFromInt(cfg.effects.motion_blur_amount)) / 100.0 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
     }
-    if (filter != .none) {
-        const m = filters.matrixFor(filter);
+    const night = nightAmount(now);
+    if (filter != .none or night > 0) {
+        var m = filters.matrixFor(filter);
+        if (night > 0) m = nightlight.apply(m, cfg.effects.night_temperature, night);
         p.m = fx.fromRows(m.rows);
         p.off = m.off;
     }
     return p;
 }
 
+/// How desktops are changed: `workspace-switch`, or the cube for the older `cube = true`.
+fn switchStyle() config.WorkspaceSwitch {
+    if (cfg.effects.workspace_switch != .none) return cfg.effects.workspace_switch;
+    return if (cfg.effects.cube) .cube else .none;
+}
+
 fn currentCube(now: u32) ?gl.Cube {
     const turn = cube_turn orelse return null;
-    const ms = @max(400, cfg.effects.animation_ms * 2);
+    const ms = anim.switchMs(cfg.effects.animation_ms, cfg.effects.switch_speed);
+    const flat: ?cube_mod.Switch = switch (switchStyle()) {
+        .none, .cube => null,
+        inline else => |named| @field(cube_mod.Switch, @tagName(named)),
+    };
     const f = anim.fraction(.{ .kind = .open, .start_ms = turn.start_ms, .duration_ms = ms }, now);
     if (f >= 1) {
         cube_turn = null;
@@ -611,10 +729,13 @@ fn currentCube(now: u32) ?gl.Cube {
     }
     return .{
         .pos = cube_mod.position(turn.from, turn.to, ws_count, anim.easeOut(f)),
-        .tilt = 0.28 * @sin(std.math.pi * f),
+        .tilt = if (flat == null) 0.28 * @sin(std.math.pi * f) else 0,
         .count = ws_count,
         .from = turn.from,
         .to = turn.to,
+        .style = flat,
+        .forward = turn.to > turn.from,
+        .progress = anim.easeOut(f),
     };
 }
 
@@ -623,7 +744,7 @@ fn onDesktopChanged() void {
     if (now_ws == ws_current) return;
     const from = ws_current;
     ws_current = now_ws;
-    if (!cfg.effects.cube or ws_count < 3 or from >= ws_count or now_ws >= ws_count) return;
+    if (switchStyle() == .none or (switchStyle() == .cube and ws_count < 3) or from >= ws_count or now_ws >= ws_count) return;
     const now = nowMs();
     // The window manager has unmapped and mapped windows for this change: they are not shown fading.
     quiet_until = now + 700;
@@ -641,7 +762,54 @@ fn onDesktopChanged() void {
 
 // ---- the frame --------------------------------------------------------------------------------------------
 
+/// The frame of the active window and of the window it is a dialog for (to dim), found again when either changed.
+var active_id: c.xcb_window_t = 0;
+var dim_id: c.xcb_window_t = 0;
+var focus_dirty = true;
+
+fn frameOf(client: c.xcb_window_t) c.xcb_window_t {
+    for (wins.items) |w| {
+        if (!w.mapped) continue;
+        if (w.id == client or frameHolds(w.id, client)) return w.id;
+    }
+    return 0;
+}
+
+fn refreshFocus() void {
+    focus_dirty = false;
+    active_id = 0;
+    dim_id = 0;
+    const client = windowProp(root, a_active_window) orelse return;
+    active_id = frameOf(client);
+    if (cfg.effects.dim_parent == 0) return;
+    // A dialog dims the window it belongs to (and that one's own parent, and so on, a few levels).
+    var up = windowProp(client, a_transient_for);
+    if (up == null and active_id != client and active_id != 0) up = windowProp(active_id, a_transient_for);
+    if (up) |parent| dim_id = frameOf(parent);
+}
+
+/// How this window is dressed: a soft shadow, rounded corners, a glow while it has the focus. A window that fills the
+/// screen (the desktop, a panel across it, a maximized window) stays square and has none.
+fn lookOf(w: *const Win, x: f32, y: f32, lw: f32, lh: f32) ?anim.Look {
+    const e = cfg.effects;
+    if (e.shadow_size == 0 and e.corner_radius == 0 and !e.focus_glow) return null;
+    const sw: f32 = @floatFromInt(screen_w);
+    const sh: f32 = @floatFromInt(screen_h);
+    if (lw >= sw - 1 or lh >= sh - 1) return null;
+    var look: anim.Look = .{ .x = x, .y = y, .w = lw, .h = lh };
+    look.radius = @floatFromInt(e.corner_radius);
+    look.shadow_size = @floatFromInt(e.shadow_size);
+    look.shadow_alpha = @as(f32, @floatFromInt(e.shadow_strength)) / 100.0;
+    look.shadow_dy = look.shadow_size * 0.25;
+    if (e.focus_glow and active_id == w.id) {
+        look.glow = .{ e.glow_color[0], e.glow_color[1], e.glow_color[2], 0.8 };
+        look.glow_size = 14;
+    }
+    return look;
+}
+
 fn buildLayers(now: u32) void {
+    if (focus_dirty) refreshFocus();
     layers.clearRetainingCapacity();
     const sw: f32 = @floatFromInt(screen_w);
     const sh: f32 = @floatFromInt(screen_h);
@@ -658,11 +826,29 @@ fn buildLayers(now: u32) void {
         const lw: f32 = @floatFromInt(w.tw);
         const lh: f32 = @floatFromInt(w.th);
         var xf: anim.Xf = .{ .ax = x + lw / 2, .ay = y + lh / 2 };
+        var bent: anim.Deform = .{};
+        var is_bent = false;
         if (w.open) |a| {
-            xf = anim.at(a, now, x + lw / 2, y + lh / 2);
+            xf = anim.atStyled(a, now, x, y, lw, lh, sh, &bent);
+            is_bent = xf.deform != null;
+            xf.deform = null; // the layer carries its own copy
             if (anim.done(a, now)) w.open = null;
         }
-        layers.append(gpa, .{ .tex = w.tex, .x = x, .y = y, .w = lw, .h = lh, .alpha = w.opacity, .has_alpha = w.has_alpha, .xf = xf, .blur = cfg.effects.blur and w.opacity < 0.995 }) catch {};
+        const tint = if (dim_id == w.id) 1 - @as(f32, @floatFromInt(cfg.effects.dim_parent)) / 100.0 else 1;
+        layers.append(gpa, .{
+            .tex = w.tex,
+            .x = x,
+            .y = y,
+            .w = lw,
+            .h = lh,
+            .alpha = w.opacity,
+            .has_alpha = w.has_alpha,
+            .tint = .{ tint, tint, tint },
+            .xf = xf,
+            .deform = if (is_bent) bent else null,
+            .look = lookOf(w, x, y, lw, lh),
+            .blur = cfg.effects.blur and w.opacity < 0.995,
+        }) catch {};
     }
     var i: usize = 0;
     while (i < ghosts.items.len) {
@@ -678,18 +864,34 @@ fn buildLayers(now: u32) void {
         const gy: f32 = @floatFromInt(g.y);
         const gw: f32 = @floatFromInt(g.w);
         const gh: f32 = @floatFromInt(g.h);
-        layers.append(gpa, .{ .tex = g.tex, .x = gx, .y = gy, .w = gw, .h = gh, .alpha = g.opacity, .has_alpha = g.has_alpha, .xf = .{ .scale = 1 - 0.12 * p, .alpha = 1 - p, .ax = gx + gw / 2, .ay = gy + gh / 2 } }) catch {};
+        if (g.style == .zoom) {
+            layers.append(gpa, .{ .tex = g.tex, .x = gx, .y = gy, .w = gw, .h = gh, .alpha = g.opacity, .has_alpha = g.has_alpha, .xf = .{ .scale = 1 - 0.12 * p, .alpha = 1 - p, .ax = gx + gw / 2, .ay = gy + gh / 2 } }) catch {};
+        } else {
+            var bent: anim.Deform = .{};
+            const a: anim.Anim = .{ .kind = .minimize, .style = g.style, .target_x = sw / 2, .target_y = sh, .start_ms = g.start_ms, .duration_ms = g.duration_ms };
+            var xf = anim.atStyled(a, now, gx, gy, gw, gh, sh, &bent);
+            const is_bent = xf.deform != null;
+            xf.deform = null;
+            layers.append(gpa, .{ .tex = g.tex, .x = gx, .y = gy, .w = gw, .h = gh, .alpha = g.opacity, .has_alpha = g.has_alpha, .xf = xf, .deform = if (is_bent) bent else null }) catch {};
+        }
         i += 1;
     }
     // Snow and the pointer finder, over everything.
-    if (cfg.effects.snow) {
-        if (snow == null) snow = snow_mod.Snow.init(sw, sh, 160, @as(u64, now) | 1);
+    if (weatherKind()) |kind| {
+        const count = @max(1, snow_mod.baseCount(kind) * cfg.effects.weather_amount / 100);
+        const speed: f32 = @as(f32, @floatFromInt(cfg.effects.weather_speed)) / 100.0;
+        // Another kind, amount or speed starts the weather again.
+        if (snow == null or snow.?.kind != kind or snow.?.count != @min(count, snow_mod.max_flakes) or snow.?.speed != speed)
+            snow = snow_mod.Snow.initKind(kind, sw, sh, count, speed, @as(u64, now) | 1);
         const dt: f32 = @as(f32, @floatFromInt(@min(now -% snow_ms, 100))) / 1000.0;
         snow_ms = now;
         snow.?.step(dt, sw, sh);
-        for (snow.?.flakes[0..snow.?.count]) |f| {
-            const r = f.r * 1.8;
-            layers.append(gpa, .{ .tex = renderer.dot_tex, .x = f.x - r, .y = f.y - r, .w = r * 2, .h = r * 2, .alpha = 0.5 + f.r * 0.1, .has_alpha = true }) catch break;
+        var dots: [snow_mod.max_dots]snow_mod.Dot = undefined;
+        const n = snow.?.dots(&dots);
+        for (dots[0..n]) |d| {
+            // Fireflies are drawn as soft dots here (the Wayland compositor adds their light to what is behind).
+            const tex = if (d.ring) renderer.ring_tex else renderer.dot_tex;
+            layers.append(gpa, .{ .tex = tex, .x = d.x - d.radius, .y = d.y - d.radius, .w = d.radius * 2, .h = d.radius * 2, .alpha = d.alpha, .has_alpha = true, .tint = d.tint }) catch break;
         }
     } else snow = null;
     if (finder_ms != 0) {
@@ -706,8 +908,38 @@ fn buildLayers(now: u32) void {
     }
 }
 
+fn weatherKind() ?snow_mod.Kind {
+    return switch (cfg.effects.weather) {
+        .none => if (cfg.effects.snow) snow_mod.Kind.snow else null,
+        inline else => |named| @field(snow_mod.Kind, @tagName(named)),
+    };
+}
+
+const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
+extern "c" fn localtime_r(t: *const i64, out: *Tm) ?*Tm;
+
+/// Minutes after midnight, local time.
+fn localMinutes() u32 {
+    var now: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.REALTIME, &now);
+    const secs: i64 = @intCast(now.sec);
+    var tm: Tm = undefined;
+    if (localtime_r(&secs, &tm) == null) return 0;
+    return @intCast(@as(i32, tm.hour) * 60 + @as(i32, tm.min));
+}
+
+/// How far into the evening warmth the screen is (0 to 1); asked at most every few seconds, it only changes by the minute.
+fn nightAmount(now: u32) f32 {
+    if (!cfg.effects.night_light) return 0;
+    if (night_ms == 0 or now -% night_ms >= 5000) {
+        night_ms = now | 1;
+        night_cached = nightlight.strength(localMinutes(), cfg.effects.night_start, cfg.effects.night_end, 30);
+    }
+    return night_cached;
+}
+
 fn anyAnimation() bool {
-    if (ghosts.items.len > 0 or cube_turn != null or zoomMoving() or ripplesLive() or finder_ms != 0 or cfg.effects.snow) return true;
+    if (ghosts.items.len > 0 or cube_turn != null or zoomMoving() or ripplesLive() or finder_ms != 0 or weatherKind() != null) return true;
     for (wins.items) |w| if (w.open != null) return true;
     return false;
 }
@@ -716,10 +948,11 @@ fn paint() void {
     const now = nowMs();
     for (wins.items) |w| refresh(w);
     tickZoom(now);
+    renderer.blur_passes = cfg.effects.blur_strength;
     buildLayers(now);
     const post = currentPost(now);
     const cube = currentCube(now);
-    const keep = cfg.effects.cube and cube == null;
+    const keep = switchStyle() != .none and cube == null;
     if (!renderer.frame(layers.items, post, cube, keep)) warn("a frame could not be drawn", .{});
     last_paint_ms = now;
     need_paint = false;
@@ -844,6 +1077,10 @@ fn handle(ev: *c.xcb_generic_event_t) void {
             const e: *c.xcb_property_notify_event_t = @ptrCast(ev);
             if (e.window == root) {
                 if (e.atom == a_current_desktop) onDesktopChanged();
+                if (e.atom == a_active_window) {
+                    focus_dirty = true;
+                    need_paint = true;
+                }
                 if (e.atom == a_rootpmap or e.atom == a_esetroot) {
                     loadBackground();
                     need_paint = true;
@@ -854,6 +1091,9 @@ fn handle(ev: *c.xcb_generic_event_t) void {
                     readOpacity(w);
                     need_paint = true;
                 }
+            } else if (e.atom == a_transient_for) {
+                focus_dirty = true;
+                need_paint = true;
             }
         },
         else => {},
@@ -954,6 +1194,7 @@ fn configChanged() bool {
 /// server itself, with no extra cost.
 fn configWants() bool {
     const e = cfg.effects;
+    if (e.weather != .none or e.night_light or e.workspace_switch != .none or e.shadow_size > 0 or e.corner_radius > 0 or e.focus_glow or e.dim_parent > 0) return true;
     if (e.animations or e.blur or e.cube or e.snow or e.zoom or e.lens or e.water or e.motion_blur or e.trailfocus or e.opacify) return true;
     if (cfg.inactive_opacity < 0.999 or filter != .none) return true;
     for (cfg.rules) |r| if (r.opacity != null) return true;
@@ -1092,10 +1333,13 @@ const xcomp_help =
     "Run it next to dkde-wm (or another EWMH window manager). It draws with\n" ++
     "EGL and GLES2 and only while a setting needs it; otherwise it just waits.\n\n" ++
     "EFFECTS (keys of compositor.toml; all off by default):\n" ++
-    "    [effects] animations animation-ms blur cube snow water motion-blur\n" ++
-    "              zoom lens filter trailfocus opacify\n" ++
+    "    [effects] animations animation-ms open-style close-effect blur blur-strength\n" ++
+    "              cube workspace-switch switch-speed snow weather water motion-blur\n" ++
+    "              zoom zoom-step lens filter night-light shadow-size corner-radius\n" ++
+    "              focus-glow dim-parent trailfocus opacify (and the detail keys)\n" ++
     "    [windows] inactive-opacity (below 1)     [[rules]] opacity\n" ++
-    "    Keys sent by dkde-wm: Super+= - 0 zoom, Super+Ctrl+F filter,\n" ++
+    "    Keys sent by dkde-wm: Super+= - 0 zoom, Super+Shift+Z zoom onto the\n" ++
+    "    active window, Super+Ctrl+F filter,\n" ++
     "    Super+M lens, Super+P pointer finder. Opacity: _NET_WM_WINDOW_OPACITY.\n\n" ++
     "FILES:\n" ++
     "    ~/.config/dkde/compositor.toml  watched; a saved change applies at once\n\n" ++
@@ -1179,6 +1423,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     a_opacity = intern("_NET_WM_WINDOW_OPACITY");
     a_current_desktop = intern("_NET_CURRENT_DESKTOP");
+    a_active_window = intern("_NET_ACTIVE_WINDOW");
+    a_transient_for = intern("WM_TRANSIENT_FOR");
     a_number_of_desktops = intern("_NET_NUMBER_OF_DESKTOPS");
     a_rootpmap = intern("_XROOTPMAP_ID");
     a_esetroot = intern("ESETROOT_PMAP_ID");

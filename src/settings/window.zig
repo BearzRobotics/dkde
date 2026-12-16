@@ -2011,13 +2011,13 @@ pub const SettingsWindow = struct {
         const close_drop = gtk.DropDown.newFromStrings(@ptrCast(&close_names));
         close_drop.setSelected(@intFromEnum(cfg.effects.close_effect));
         _ = gobject.Object.signals.notify.connect(close_drop, *SettingsWindow, &onCloseEffectPicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(anim_box, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
+        addRowDesc(anim_box, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
 
         const style_names = [_]?[*:0]const u8{ "Grow and fade", "Fade only", "Slide up", "Switch on like a TV", "Genie (out of the taskbar)", "Dream (wavy)", "Spin in", "Flip over", "Drop in", "Accordion", "A different one each time", null };
         const open_drop = gtk.DropDown.newFromStrings(@ptrCast(&style_names));
         open_drop.setSelected(@intFromEnum(cfg.effects.open_style));
         _ = gobject.Object.signals.notify.connect(open_drop, *SettingsWindow, &onOpenStylePicked, self, .{ .detail = "selected" });
-        if (!x11) addRowDesc(anim_box, common.tr("When a window opens"), common.tr("How a window appears, and how it comes back from minimized. Needs Animations; the styles that bend the window need the GLES renderer."), open_drop.as(gtk.Widget));
+        addRowDesc(anim_box, common.tr("When a window opens"), common.tr("How a window appears, and how it comes back from minimized. Needs Animations; the styles that bend the window need the GLES renderer."), open_drop.as(gtk.Widget));
 
         const min_names = [_]?[*:0]const u8{ "Shrink and fade", "Fade only", "Slide down", "Switch off like a TV", "Genie (into the taskbar)", "Dream (wavy)", "Spin away", "Flip over", "Fall off the screen", "Accordion", "A different one each time", null };
         const min_drop = gtk.DropDown.newFromStrings(@ptrCast(&min_names));
@@ -2144,11 +2144,15 @@ pub const SettingsWindow = struct {
             .{ .box = scr_box, .key = "zoom-step", .title = "Magnifier step", .desc = "How much each press of the magnifier keys zooms, in percent.", .min = 10, .max = 100, .step = 5, .value = cfg.effects.zoom_step },
         };
         inline for (details) |d| {
-            const field = gtk.SpinButton.newWithRange(d.min, d.max, d.step);
-            field.setValue(@floatFromInt(d.value));
-            field.as(gtk.Widget).setName(d.key);
-            _ = gtk.SpinButton.signals.value_changed.connect(field, *SettingsWindow, &onEffectNumber, self, .{});
-            addRowDesc(d.box, common.tr(d.title), common.tr(d.desc), field.as(gtk.Widget));
+            // Wobbly windows are only in the Wayland compositor.
+            const is_wobble = comptime std.mem.startsWith(u8, d.key, "wobble");
+            if (!(x11 and is_wobble)) {
+                const field = gtk.SpinButton.newWithRange(d.min, d.max, d.step);
+                field.setValue(@floatFromInt(d.value));
+                field.as(gtk.Widget).setName(d.key);
+                _ = gtk.SpinButton.signals.value_changed.connect(field, *SettingsWindow, &onEffectNumber, self, .{});
+                addRowDesc(d.box, common.tr(d.title), common.tr(d.desc), field.as(gtk.Widget));
+            }
         }
         const glow = gtk.Switch.new();
         glow.setActive(@intFromBool(cfg.effects.focus_glow));

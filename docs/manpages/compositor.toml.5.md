@@ -421,8 +421,9 @@ The same file is read by **dkde-compositor** (Wayland), **dkde-wm** and **dkde-x
 | [workspaces], [keys], [[rules]], [gestures] | yes | yes | no |
 | [input] keyboard | yes | via setxkbmap, xset | no |
 | [input] natural_scrolling, tap_to_click, pointer_speed | yes | no | no |
-| animations, blur, cube, snow, water, motion-blur, filter, zoom, lens | yes (GLES) | no | yes |
-| scale, expo, switcher, wobbly, fire, paint, shelf | yes | no (logged once) | no |
+| animations, open-style, close-effect, blur, blur-strength, cube, workspace-switch, switch-speed, snow, weather, water, motion-blur, motion-blur-amount, filter, zoom, zoom-step, zoom-window, lens, night-light, shadow-size, shadow-strength, corner-radius, focus-glow, dim-parent | yes (GLES) | no | yes |
+| rollup, rollup-height, [corners] | yes | yes | no |
+| scale, expo, switcher (strip, ring, coverflow), wobbly, wobble-stiffness, wobble-friction, fire, paint, shelf | yes | no (logged once) | no |
 | groups, gestures | yes | yes | no |
 
 Keys may be added in later versions; unknown keys are ignored, so a newer file works with an older program. dkde-compositor replaced labwc as the default compositor; labwc has its own configuration (**~/.config/labwc/**) which this file does not affect.

@@ -34,6 +34,10 @@ pub const Layer = struct {
     xf: anim.Xf = .{},
     /// Blur what is behind it first (a translucent window).
     blur: bool = false,
+    /// Drawn bent (an animation style): every point of the window goes through `deform.map`.
+    deform: ?anim.Deform = null,
+    /// A soft shadow, rounded corners and a glow while it has the focus (the window's own rectangle, in screen pixels).
+    look: ?anim.Look = null,
 };
 
 /// The desktop cube turning from one workspace to another.
@@ -44,6 +48,11 @@ pub const Cube = struct {
     /// The workspace being left (its last picture is kept) and the one entered (drawn live).
     from: usize,
     to: usize,
+    /// Null: the cube. Otherwise a flat change (slide, zoom, cover, fade, flip) at `progress` (0 to 1),
+    /// `forward` when the new desktop is to the right.
+    style: ?cube_mod.Switch = null,
+    forward: bool = true,
+    progress: f32 = 0,
 };
 
 const Program = struct {
@@ -65,6 +74,10 @@ const Program = struct {
     ripple: c.GLint = -1,
     prev: c.GLint = -1,
     motion: c.GLint = -1,
+    box: c.GLint = -1,
+    hole: c.GLint = -1,
+    radius: c.GLint = -1,
+    sigma: c.GLint = -1,
 };
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
@@ -131,6 +144,10 @@ fn link(vertex: [*:0]const u8, fragment: [*:0]const u8) ?Program {
         .ripple = c.glGetUniformLocation(id, "u_ripple"),
         .prev = c.glGetUniformLocation(id, "u_prev"),
         .motion = c.glGetUniformLocation(id, "u_motion"),
+        .box = c.glGetUniformLocation(id, "u_box"),
+        .hole = c.glGetUniformLocation(id, "u_hole"),
+        .radius = c.glGetUniformLocation(id, "u_radius"),
+        .sigma = c.glGetUniformLocation(id, "u_sigma"),
     };
 }
 
@@ -153,6 +170,9 @@ pub const Renderer = struct {
     post: Program,
     blur: Program,
     persp: Program,
+    /// Rounded corners and the soft shadow/glow: absent when they do not link (the window is then drawn plain).
+    round: ?Program = null,
+    shadow: ?Program = null,
     scene: Target = .{},
     mid: Target = .{},
     /// The last picture of the screen, kept for the cube, and for motion blur.
@@ -265,6 +285,8 @@ pub const Renderer = struct {
         made[4] = persp.id;
         const self = allocator.create(Renderer) catch return unwind(display, surface, context, &made);
         self.* = .{ .display = display, .surface = surface, .context = context, .w = w, .h = h, .bgra = bgra, .tex = tex, .solid = solid, .post = post, .blur = blur, .persp = persp };
+        self.round = link(fx.vertex_pos, fx.frag_round);
+        self.shadow = link(fx.vertex_pos, fx.frag_shadow);
         c.glEnableVertexAttribArray(0);
         c.glEnableVertexAttribArray(1);
         self.ring_tex = makeSprite(ringAlpha);
@@ -484,22 +506,109 @@ pub const Renderer = struct {
         return .{ .x0 = ax0, .x1 = ax1, .y0 = fh - ay1, .y1 = fh - ay0 };
     }
 
+    /// A point of the screen (top-left origin) after the layer's animation, in GL pixels (origin bottom left).
+    fn dev(self: *const Renderer, px: f32, py: f32, t: anim.Xf) [2]f32 {
+        const fh: f32 = @floatFromInt(self.h);
+        return .{ t.ax + (px - t.ax) * t.scale + t.tx, fh - (t.ay + (py - t.ay) * t.scale + t.ty) };
+    }
+
+    /// A soft rounded box of light or dark around a window (its shadow, its glow), GL pixels; `hole` stays clear.
+    fn softBox(self: *const Renderer, box: [4]f32, hole: [4]f32, radius: f32, sigma: f32, color: [4]f32) void {
+        const prog = self.shadow orelse return;
+        const pad = sigma * 1.2 + 2;
+        const x0 = box[0] - pad;
+        const y0 = box[1] - pad;
+        const x1 = box[2] + pad;
+        const y1 = box[3] + pad;
+        c.glUseProgram(prog.id);
+        c.glUniform2f(prog.size, @floatFromInt(self.w), @floatFromInt(self.h));
+        c.glUniform4f(prog.box, box[0], box[1], box[2], box[3]);
+        c.glUniform4f(prog.hole, hole[0], hole[1], hole[2], hole[3]);
+        c.glUniform1f(prog.radius, radius);
+        c.glUniform1f(prog.sigma, sigma);
+        c.glUniform4f(prog.color, color[0], color[1], color[2], color[3]);
+        const q = [6]Vertex{
+            .{ .x = x0, .y = y0, .u = 0, .v = 0 }, .{ .x = x1, .y = y0, .u = 0, .v = 0 }, .{ .x = x0, .y = y1, .u = 0, .v = 0 },
+            .{ .x = x1, .y = y0, .u = 0, .v = 0 }, .{ .x = x1, .y = y1, .u = 0, .v = 0 }, .{ .x = x0, .y = y1, .u = 0, .v = 0 },
+        };
+        draw(&q);
+    }
+
+    /// The shadow, then the glow, drawn before the window.
+    fn underLayer(self: *const Renderer, l: Layer) void {
+        const look = l.look orelse return;
+        if (l.deform != null) return;
+        const a = look.shadow_alpha * l.xf.alpha;
+        const p0 = self.dev(look.x, look.y + look.h, l.xf);
+        const p1 = self.dev(look.x + look.w, look.y, l.xf);
+        const hole = [4]f32{ p0[0], p0[1], p1[0], p1[1] };
+        const s = l.xf.scale;
+        c.glEnable(c.GL_BLEND);
+        c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+        if (look.shadow_alpha > 0 and look.shadow_size > 0) {
+            const dy = -look.shadow_dy * s; // GL's y runs up
+            self.softBox(.{ hole[0], hole[1] + dy, hole[2], hole[3] + dy }, hole, look.radius * s, look.shadow_size * s, .{ 0, 0, 0, a });
+        }
+        if (look.glow[3] > 0 and look.glow_size > 0) {
+            self.softBox(hole, hole, look.radius * s, look.glow_size * s, .{ look.glow[0], look.glow[1], look.glow[2], look.glow[3] * l.xf.alpha });
+        }
+    }
+
+    /// The window drawn through a grid whose points `deform` moves (a style such as the TV, the genie or the fall).
+    fn drawBent(self: *const Renderer, l: Layer) void {
+        const cells = 16;
+        var verts: [cells * cells * 6]Vertex = undefined;
+        var n: usize = 0;
+        const k: f32 = @floatFromInt(cells);
+        const d = l.deform.?;
+        for (0..cells) |j| {
+            for (0..cells) |i| {
+                const fi: f32 = @floatFromInt(i);
+                const fj: f32 = @floatFromInt(j);
+                const corner = [4][2]f32{ .{ fi / k, fj / k }, .{ (fi + 1) / k, fj / k }, .{ fi / k, (fj + 1) / k }, .{ (fi + 1) / k, (fj + 1) / k } };
+                var v: [4]Vertex = undefined;
+                for (corner, 0..) |cn, q| {
+                    const m = d.map(l.x + cn[0] * l.w, l.y + cn[1] * l.h);
+                    const p = self.dev(m[0], m[1], l.xf);
+                    v[q] = .{ .x = p[0], .y = p[1], .u = cn[0], .v = cn[1] };
+                }
+                for ([6]usize{ 0, 1, 2, 1, 3, 2 }) |t| {
+                    verts[n] = v[t];
+                    n += 1;
+                }
+            }
+        }
+        c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &verts[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, @intCast(n));
+    }
+
     fn drawLayer(self: *Renderer, l: Layer, fbo: c.GLuint) void {
         const a = l.alpha * l.xf.alpha;
         if (a <= 0.002 or l.tex == 0) return;
         const k = self.corners(l);
         if (l.blur and a < 0.995) self.blurBehind(k.x0, k.y0, k.x1, k.y1, fbo);
+        self.underLayer(l);
         c.glEnable(c.GL_BLEND);
         c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
-        const p = self.tex;
+        const rounded = if (l.look) |look| look.radius > 0 and l.deform == null and self.round != null else false;
+        const p = if (rounded) self.round.? else self.tex;
         c.glUseProgram(p.id);
         c.glUniform2f(p.size, @floatFromInt(self.w), @floatFromInt(self.h));
+        if (rounded) {
+            const look = l.look.?;
+            const q0 = self.dev(look.x, look.y + look.h, l.xf);
+            const q1 = self.dev(look.x + look.w, look.y, l.xf);
+            c.glUniform4f(p.box, q0[0], q0[1], q1[0], q1[1]);
+            c.glUniform1f(p.radius, look.radius * l.xf.scale);
+        }
         c.glUniform1f(p.alpha, a);
         c.glUniform1f(p.has_alpha, if (l.has_alpha) 1 else 0);
         c.glUniform3f(p.tint, l.tint[0], l.tint[1], l.tint[2]);
         c.glActiveTexture(c.GL_TEXTURE0);
         c.glBindTexture(c.GL_TEXTURE_2D, l.tex);
         c.glUniform1i(p.tex, 0);
+        if (l.deform != null) return self.drawBent(l);
         const q = quad(.{ k.x0, k.y0 }, .{ k.x1, k.y1 }, 0, 1);
         draw(&q);
     }
@@ -615,7 +724,32 @@ pub const Renderer = struct {
     }
 
     /// The cube: the old workspace's last picture and the live scene on faces, turned to `cb.pos`.
+    /// A flat change between desktops: two pictures of the screen moved, scaled, turned or faded into each other.
+    fn drawFlat(self: *Renderer, cb: Cube, target: c.GLuint) void {
+        var faces: [2]cube_mod.Face = undefined;
+        const shown = cube_mod.transition(cb.style.?, cb.from, cb.to, cb.forward, cb.progress, &faces);
+        c.glBindFramebuffer(c.GL_FRAMEBUFFER, target);
+        c.glViewport(0, 0, self.w, self.h);
+        c.glClearColor(0, 0, 0, 1);
+        c.glClear(c.GL_COLOR_BUFFER_BIT);
+        c.glEnable(c.GL_BLEND);
+        c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
+        const p = self.persp;
+        c.glUseProgram(p.id);
+        c.glUniform3f(p.tint, 1, 1, 1);
+        c.glActiveTexture(c.GL_TEXTURE0);
+        c.glUniform1i(p.tex, 0);
+        c.glUniform1f(p.has_alpha, 0);
+        for (faces[0..shown]) |f| {
+            c.glBindTexture(c.GL_TEXTURE_2D, self.faceTexture(f.index, cb));
+            c.glUniform1f(p.alpha, f.light);
+            const q = faceQuad(f);
+            drawPersp(&q);
+        }
+    }
+
     fn drawCube(self: *Renderer, cb: Cube, target: c.GLuint) void {
+        if (cb.style != null) return self.drawFlat(cb, target);
         const fw: f32 = @floatFromInt(self.w);
         const fh: f32 = @floatFromInt(self.h);
         var faces: [9]cube_mod.Face = undefined;

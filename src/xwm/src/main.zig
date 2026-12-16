@@ -123,6 +123,8 @@ const Client = struct {
     opacity: f32 = 1.0,
     /// Minimized by Show Desktop, so it can bring it back.
     desk_hidden: bool = false,
+    /// Rolled up (the rollup action): only its top shows, `[windows] rollup-height` pixels of it.
+    rolled: bool = false,
     /// What publishClientState last wrote (all ones: nothing yet), so unchanged state is not written again at every arrange.
     state_sig: u32 = 0xFFFFFFFF,
     /// WM_TRANSIENT_FOR: the window this one is a dialog of (0 = none), kept above it.
@@ -434,7 +436,8 @@ fn configure(win: c.xcb_window_t, r: layout.Rect) void {
 fn fit(cl: *const Client, r: layout.Rect) layout.Rect {
     var out = r;
     if (cl.min_w > 0) out.w = @max(out.w, cl.min_w);
-    if (cl.min_h > 0) out.h = @max(out.h, cl.min_h);
+    // A rolled up window is shorter than its program would let it be.
+    if (cl.min_h > 0 and !cl.rolled) out.h = @max(out.h, cl.min_h);
     if (cl.max_w > 0) out.w = @min(out.w, cl.max_w);
     if (cl.max_h > 0) out.h = @min(out.h, cl.max_h);
     // A window the user sizes freely grows by its own steps (whole terminal cells). Tiled and maximized windows
@@ -692,6 +695,7 @@ fn arrange() void {
                         r = cells[i];
                     };
                 }
+                if (cl.rolled and !cl.fullscreen) r.h = @min(r.h, @as(i32, @intCast(cfg.rollup_height)));
                 place(cl, r);
             }
             if (!cl.mapped) {
@@ -1886,9 +1890,14 @@ fn perform(action: keys.Action) void {
             f.fullscreen = false;
             arrange();
         },
-        // Rolling up is done by the Wayland compositor (it crops the window); here it does nothing yet.
-        .rollup => {},
-        .zoom_window => {},
+        // Rolled up: the window is made `rollup-height` pixels high (the Wayland compositor crops it instead).
+        .rollup => if (focused) |f| {
+            if (f.kind == .normal and !f.fullscreen) {
+                f.rolled = !f.rolled;
+                arrange();
+            }
+        },
+        .zoom_window => askCompositor(.zoom_window),
         .sticky => if (focused) |f| {
             f.sticky = !f.sticky;
             if (!f.sticky) f.ws = ws_current;
@@ -2636,6 +2645,51 @@ fn handle(ev: *c.xcb_generic_event_t) void {
     }
 }
 
+// ---- hot corners --------------------------------------------------------------------------------------------
+
+const corners_mod = shared.corners;
+const corner_poll_ms = 100;
+var corner_track: corners_mod.Tracker = .{};
+
+fn monotonicMs() u32 {
+    var now: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &now);
+    const ms: i64 = @as(i64, now.sec) * 1000 + @divTrunc(@as(i64, now.nsec), 1_000_000);
+    return @truncate(@as(u64, @bitCast(ms)));
+}
+
+/// Runs the action of the corner the pointer has stayed in for `[corners] delay-ms`.
+fn cornerPoll() void {
+    const q = c.xcb_query_pointer_reply(conn, c.xcb_query_pointer(conn, root), null) orelse return;
+    defer std.c.free(q);
+    const px: i32 = q.*.root_x;
+    const py: i32 = q.*.root_y;
+    var found: ?corners_mod.Corner = null;
+    for (monitors[0..monitor_count]) |m| {
+        const r = m.rect;
+        found = corners_mod.at(@floatFromInt(px), @floatFromInt(py), @floatFromInt(r.x), @floatFromInt(r.y), @floatFromInt(r.w), @floatFromInt(r.h));
+        if (found == null) continue;
+        // A corner that touches another screen is not the edge of the desktop.
+        const out_x: i32 = if (found.? == .top_right or found.? == .bottom_right) r.x + r.w + 1 else r.x - 2;
+        const out_y: i32 = if (found.? == .bottom_left or found.? == .bottom_right) r.y + r.h + 1 else r.y - 2;
+        for (monitors[0..monitor_count]) |o| {
+            if ((out_x >= o.rect.x and out_x < o.rect.x + o.rect.w and py >= o.rect.y and py < o.rect.y + o.rect.h) or
+                (out_y >= o.rect.y and out_y < o.rect.y + o.rect.h and px >= o.rect.x and px < o.rect.x + o.rect.w)) found = null;
+        }
+        break;
+    }
+    const now = monotonicMs();
+    corner_track.enter(now, found);
+    const due = corner_track.due(now, cfg.corner_delay_ms) orelse return;
+    for (cfg.corners) |e| {
+        if (!std.mem.eql(u8, e.key, due.key())) continue;
+        const action = keys.parseAction(e.action) orelse return;
+        perform(action);
+        if (action == .exec) gpa.free(action.exec);
+        return;
+    }
+}
+
 // ---- screen changes (XRandR) --------------------------------------------------------------------------------
 
 var randr_event_base: ?u8 = null;
@@ -3068,7 +3122,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         // A signal that came before this point has set its flag: do not sleep on it. (A negative descriptor in
         // the list is ignored by poll.)
         if (!running) break;
-        if (!reload_requested) _ = c.poll(&fds, 3, -1);
+        // With hot corners set the loop wakes a few times a second to look where the pointer is.
+        if (!reload_requested) _ = c.poll(&fds, 3, if (cfg.corners.len > 0) corner_poll_ms else -1);
+        if (cfg.corners.len > 0) cornerPoll();
         if (fds[2].revents & c.POLLIN != 0) {
             var drain: [64]u8 = undefined;
             while (read(wake_pipe[0], &drain, drain.len) > 0) {}

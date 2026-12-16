@@ -260,4 +260,4 @@ pub const frag_blur =
 /// `_DKDE_COMP_ACTION` ClientMessage (substructure-notify mask) whose first 32-bit word is one of these.
 pub const request_message = "_DKDE_COMP_ACTION";
 
-pub const Request = enum(u32) { zoom_in = 1, zoom_out, zoom_reset, next_filter, show_pointer, lens, _ };
+pub const Request = enum(u32) { zoom_in = 1, zoom_out, zoom_reset, next_filter, show_pointer, lens, zoom_window, _ };

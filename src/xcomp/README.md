@@ -20,7 +20,7 @@ It composes **only while a setting needs it**: any of `[effects]` `animations`, 
 - **Desktop cube** (`cube`, three or more desktops): switching workspace turns a cube, tilted, with a top and a floor reflection. The face of the desktop you leave is its last picture and the one you enter is live; a jump over other desktops shows them as dark faces. The window manager's own fades are not shown during the turn.
 - **Screen**: colour filter (`filter`, Super+Ctrl+F steps through them), zoom (`zoom`, Super+= / Super+- / Super+0), lens (`lens`, Super+M), water ripples (`water`), motion blur (`motion-blur`), snow (`snow`), the pointer finder (Super+P). Keys are dkde-wm's; it sends the action to dkde-xcomp as a ClientMessage `_DKDE_COMP_ACTION` on the root window (`fx.Request`).
 
-Not done on X11: Scale, Expo, the Alt+Tab previews, wobbly windows, shelf, fire and paint (they need pointer input and window geometry that only the window manager has), fractional scaling, full-screen unredirection, drop shadows, RandR changes of the screen size while compositing.
+Not done on X11: Scale, Expo, the Alt+Tab previews (strip, ring, cover-flow), wobbly windows, shelf, fire and paint (they need pointer input and window geometry that only the window manager has), fractional scaling, full-screen unredirection, RandR changes of the screen size while compositing. Done here with the Wayland compositor's own code and shaders: the open and close styles, shadows, rounded corners and the focus glow, dimming of a dialog's parent, the weather, night light, the flat desktop changes, zoom onto the active window. Hot corners and roll-up are dkde-wm's.
 
 ## How it works
 
