@@ -181,6 +181,7 @@ dkde-view --no-such-option; echo "status $?"
 
 # LIMITATIONS
 * Formats beyond the built-in decoders (PNG, JPEG, GIF, BMP, TGA, QOI, TIFF, PCX, netpbm) depend on the installed gdk-pixbuf loaders.
+* A picture of more than 200 million pixels is refused, and so is one that would need more than a third of the memory the computer has free (twelve bytes a pixel while it is shown): "The picture is too large to show." A GIF or WebP whose frames, together, would pass the same limit is refused before it is read; a file over 512 MiB is not read at all.
 * Not unique: each start opens its own window.
 * Wallpaper only for local files.
 

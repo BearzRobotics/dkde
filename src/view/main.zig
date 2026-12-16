@@ -2382,7 +2382,7 @@ const ResizeDialog = struct {
         const viewer = self.viewer;
         self.window.destroy();
         if (w == self.w0 and h == self.h0) return;
-        if (@as(u64, w) * h > imgcodec.max_pixels) return common.dialogs.showError(viewer.window.as(gtk.Window), t("That is too large"), null);
+        if (@as(u64, w) * h > imgcodec.pixelLimit()) return common.dialogs.showError(viewer.window.as(gtk.Window), t("That is too large"), null);
         viewer.edit(.{ .resize = .{ w, h } });
     }
 

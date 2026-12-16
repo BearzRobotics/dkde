@@ -66,6 +66,16 @@ pub const Buffer = struct {
         return self.data.items;
     }
 
+    /// Takes `mem` (made with this buffer's allocator, filled by something else) as the content, of which the
+    /// first `got` bytes are the file. Forgets the history, as `beginLoad` and `endLoad` do.
+    pub fn adopt(self: *Buffer, mem: []u8, got: usize) void {
+        self.clearHistory();
+        self.data.deinit(self.allocator);
+        self.data = .{ .items = mem[0..got], .capacity = mem.len, .pointer_stability = .{} };
+        self.saved_at = 0;
+        self.revision += 1;
+    }
+
     pub fn endLoad(self: *Buffer, got: usize) void {
         self.data.shrinkRetainingCapacity(got);
         self.saved_at = 0;
@@ -286,4 +296,14 @@ test "hex text" {
     try std.testing.expect((try parseHex(a, "abc")) == null);
     try std.testing.expect((try parseHex(a, "zz")) == null);
     try std.testing.expect((try parseHex(a, "")) == null);
+}
+
+test "adopted content is the buffer's and is freed with it" {
+    var b = Buffer.init(std.testing.allocator);
+    defer b.deinit();
+    const mem = try std.testing.allocator.alloc(u8, 8);
+    @memcpy(mem[0..5], "hello");
+    b.adopt(mem, 5);
+    try std.testing.expectEqualStrings("hello", b.slice());
+    try std.testing.expect(!b.isModified());
 }

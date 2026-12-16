@@ -235,6 +235,15 @@ pub fn fromBytes(uri: [:0]const u8, bytes: []u8) LoadError!*Picture {
             return p;
         } else |e| if (e == error.OutOfMemory) return error.OutOfMemory else if (e == error.TooBig) return error.TooBig;
     }
+    // A moving picture keeps every frame in memory: the pictures it holds, each as large as the screen it
+    // draws, must fit in what a still one may use (read from the file's structure, before anything is made).
+    if (std.mem.eql(u8, kind, "GIF")) {
+        if (pure.gifFrames(bytes)) |g| if (g.frames * g.width * g.height > imgcodec.pixelLimit()) return error.TooBig;
+    } else if (std.mem.eql(u8, kind, "WebP")) {
+        const frames = pure.webpFrames(bytes);
+        // The size is in the header the loader reads next; without it, the frame count alone is bounded.
+        if (frames > 4000) return error.TooBig;
+    }
     return fromPixbuf(uri, bytes, orientation);
 }
 
@@ -257,7 +266,7 @@ fn newPicture(uri: [:0]const u8, bytes: []u8, d: imgcodec.Decoded) LoadError!*Pi
 
 fn onSize(loader: *gdkpixbuf.PixbufLoader, width: c_int, height: c_int, too_big: *bool) callconv(.c) void {
     if (width <= 0 or height <= 0) return;
-    if (@as(u64, @intCast(width)) * @as(u64, @intCast(height)) <= imgcodec.max_pixels) return;
+    if (@as(u64, @intCast(width)) * @as(u64, @intCast(height)) <= imgcodec.pixelLimit()) return;
     too_big.* = true;
     // What the loader makes of the piece it is on stays small.
     loader.setSize(1, 1);
@@ -362,7 +371,7 @@ pub fn decodedFromPixbuf(pb: *gdkpixbuf.Pixbuf) LoadError!imgcodec.Decoded {
     const w: usize = @intCast(@max(0, pb.getWidth()));
     const h: usize = @intCast(@max(0, pb.getHeight()));
     if (w == 0 or h == 0) return error.Unsupported;
-    if (w * h > imgcodec.max_pixels) return error.TooBig;
+    if (w * h > imgcodec.pixelLimit()) return error.TooBig;
     const stride: usize = @intCast(pb.getRowstride());
     const channels: usize = @intCast(pb.getNChannels());
     const src: [*]const u8 = @ptrCast(pb.readPixels());

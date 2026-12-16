@@ -225,7 +225,7 @@ inspector = false
 Downloads of the Kaitai and ImHex collections use git, or curl/wget with tar, from the public repositories into the chosen folder, only when you ask; format and pattern files are code-like descriptions evaluated by the editor (not shell commands). Disk access runs as root only in the window you chose to open as administrator.
 
 # LIMITATIONS
-* The whole file is in memory (1 GiB at most).
+* The whole file is in memory (1 GiB at most). It is read in the background: the tab is greyed out, with "Reading the file…" in the status bar, until it is all there, and the old content stays until then.
 * Insert and delete are not possible in disk or process mode.
 * Not verified: behaviour with more than one tab in disk mode.
 * **--device** must come first and in the two-word form.

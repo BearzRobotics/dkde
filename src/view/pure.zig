@@ -282,6 +282,70 @@ pub fn formatName(bytes: []const u8) [:0]const u8 {
     return "Image";
 }
 
+/// The number of pictures a GIF holds and its screen size, read from its block structure without decoding
+/// anything. Null when the file is not a well-formed GIF (the decoder may still refuse or read it).
+pub fn gifFrames(bytes: []const u8) ?struct { frames: usize, width: usize, height: usize } {
+    if (bytes.len < 13 or !(std.mem.startsWith(u8, bytes, "GIF87a") or std.mem.startsWith(u8, bytes, "GIF89a"))) return null;
+    const width = std.mem.readInt(u16, bytes[6..8], .little);
+    const height = std.mem.readInt(u16, bytes[8..10], .little);
+    var at: usize = 13;
+    if (bytes[10] & 0x80 != 0) at += @as(usize, 3) << @intCast((bytes[10] & 7) + 1);
+    var frames: usize = 0;
+    while (at < bytes.len) {
+        switch (bytes[at]) {
+            0x3B => break,
+            0x21 => {
+                at += 2; // introducer and label
+                while (at < bytes.len and bytes[at] != 0) at += @as(usize, bytes[at]) + 1;
+                at += 1;
+            },
+            0x2C => {
+                if (at + 10 > bytes.len) break;
+                const flags = bytes[at + 9];
+                at += 10;
+                if (flags & 0x80 != 0) at += @as(usize, 3) << @intCast((flags & 7) + 1);
+                at += 1; // the code size
+                while (at < bytes.len and bytes[at] != 0) at += @as(usize, bytes[at]) + 1;
+                at += 1;
+                frames += 1;
+            },
+            else => return null,
+        }
+    }
+    return .{ .frames = frames, .width = width, .height = height };
+}
+
+/// The number of frames in an animated WebP (its ANMF chunks), or 0 for a still one or anything else.
+pub fn webpFrames(bytes: []const u8) usize {
+    if (bytes.len < 12 or !std.mem.eql(u8, bytes[0..4], "RIFF") or !std.mem.eql(u8, bytes[8..12], "WEBP")) return 0;
+    var at: usize = 12;
+    var frames: usize = 0;
+    while (at + 8 <= bytes.len) {
+        const size: usize = std.mem.readInt(u32, bytes[at + 4 ..][0..4], .little);
+        if (std.mem.eql(u8, bytes[at..][0..4], "ANMF")) frames += 1;
+        at += 8 + size + (size & 1);
+    }
+    return frames;
+}
+
+test "the pictures in a GIF and a WebP are counted from their structure" {
+    // A 2x2 GIF with a 2-colour table and two one-byte-data frames.
+    const gif = "GIF89a" ++ "\x02\x00\x02\x00" ++ "\x80\x00\x00" ++ "\x00\x00\x00\xff\xff\xff" ++
+        "\x21\xf9\x04\x00\x0a\x00\x00\x00" ++
+        "\x2c\x00\x00\x00\x00\x02\x00\x02\x00\x00" ++ "\x02\x02\x44\x01\x00" ++
+        "\x2c\x00\x00\x00\x00\x02\x00\x02\x00\x00" ++ "\x02\x02\x44\x01\x00" ++ "\x3b";
+    const g = gifFrames(gif).?;
+    try std.testing.expectEqual(@as(usize, 2), g.frames);
+    try std.testing.expectEqual(@as(usize, 2), g.width);
+    try std.testing.expect(gifFrames("not a gif at all") == null);
+    // The block structure is followed, not guessed at: a truncated file is not counted past its end.
+    try std.testing.expectEqual(@as(usize, 1), gifFrames(gif[0 .. gif.len - 14]).?.frames);
+
+    const webp = "RIFF\x00\x00\x00\x00WEBP" ++ "VP8X\x0a\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++ "ANMF\x02\x00\x00\x00ab" ++ "ANMF\x00\x00\x00\x00";
+    try std.testing.expectEqual(@as(usize, 2), webpFrames(webp));
+    try std.testing.expectEqual(@as(usize, 0), webpFrames("RIFF....WAVEfmt "));
+}
+
 test "image names" {
     try std.testing.expect(isImageName("a.PNG"));
     try std.testing.expect(isImageName("x.jpeg"));

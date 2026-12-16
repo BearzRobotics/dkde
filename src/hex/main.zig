@@ -359,6 +359,8 @@ const HexEditor = struct {
     /// The buffer revision the structure was parsed from.
     parsed_revision: u64 = 0,
     reparse_source: c_uint = 0,
+    /// The file being read in the background, if any.
+    loading: ?*LoadJob = null,
     /// The pattern run the window waits for, and every one still running.
     pattern_run: ?*patternrun.Run = null,
     pattern_runs: std.ArrayList(*patternrun.Run) = .empty,
@@ -492,6 +494,11 @@ const HexEditor = struct {
     }
 
     fn onDestroy(_: *gtk.Box, self: *HexEditor) callconv(.c) void {
+        if (self.loading) |job| {
+            job.editor = null;
+            job.cancel.cancel();
+            self.loading = null;
+        }
         self.closeToolWindows();
         if (self.reparse_source != 0) _ = glib.Source.remove(self.reparse_source);
         self.cancelScan();
@@ -649,7 +656,7 @@ const HexEditor = struct {
             defer e.free();
             return self.fail(common.tr("Cannot open the file"), e);
         }
-        // Read straight into the buffer: no second copy of a large file.
+        if (self.loading != null) return;
         const stream = file.read(null, &err) orelse {
             if (err) |e| {
                 defer e.free();
@@ -657,19 +664,71 @@ const HexEditor = struct {
             }
             return;
         };
-        defer stream.as(gobject.Object).unref();
-        const info = file.queryInfo("standard::size", .{}, null, null) orelse return;
+        const info = file.queryInfo("standard::size", .{}, null, null) orelse {
+            stream.as(gobject.Object).unref();
+            return;
+        };
         defer info.as(gobject.Object).unref();
         const size: usize = @intCast(info.getSize());
+        // Read where the window cannot be frozen: into a block of its own, which becomes the buffer when the
+        // read has finished (a gigabyte takes a while). The old content stays until then.
+        const mem = self.allocator.alloc(u8, size) catch {
+            stream.as(gobject.Object).unref();
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The file is too large"), common.tr("There is not enough memory to hold this file."));
+        };
+        const owned = self.allocator.dupeSentinel(u8, path_z, 0) catch {
+            self.allocator.free(mem);
+            stream.as(gobject.Object).unref();
+            return;
+        };
         // A file takes the tab over: the disk (its window, handle and what was
         // read from it) goes first. Callers have asked about unsaved changes.
         self.closeDisk();
-        const dest = self.buffer.beginLoad(size) catch {
-            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The file is too large"), common.tr("There is not enough memory to hold this file."));
+        const job = self.allocator.create(LoadJob) catch {
+            self.allocator.free(mem);
+            self.allocator.free(owned);
+            stream.as(gobject.Object).unref();
+            return;
         };
+        job.* = .{ .editor = self, .stream = stream, .mem = mem, .path = owned, .cancel = gio.Cancellable.new(), .allocator = self.allocator };
+        self.loading = job;
+        self.page.as(gtk.Widget).setSensitive(0);
+        self.status.setText(common.tr("Reading the file…"));
+        stream.as(gio.InputStream).readAllAsync(mem.ptr, mem.len, glib.PRIORITY_DEFAULT, job.cancel, onLoaded, job);
+    }
+
+    const LoadJob = struct {
+        /// Null once the tab is gone: the read then ends into a block nobody wants.
+        editor: ?*HexEditor,
+        stream: *gio.FileInputStream,
+        mem: []u8,
+        path: [:0]u8,
+        cancel: *gio.Cancellable,
+        allocator: std.mem.Allocator,
+    };
+
+    fn onLoaded(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const job: *LoadJob = @ptrCast(@alignCast(data.?));
+        var adopted = false;
+        var path_kept = false;
+        defer {
+            job.stream.as(gobject.Object).unref();
+            job.cancel.as(gobject.Object).unref();
+            if (!adopted) job.allocator.free(job.mem);
+            if (!path_kept) job.allocator.free(job.path);
+            job.allocator.destroy(job);
+        }
         var got: usize = 0;
-        if (stream.as(gio.InputStream).readAll(dest.ptr, dest.len, &got, null, &err) == 0) {
-            self.dropPartial();
+        var err: ?*glib.Error = null;
+        const ok = job.stream.as(gio.InputStream).readAllFinish(result, &got, &err) != 0;
+        const self = job.editor orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        self.loading = null;
+        self.page.as(gtk.Widget).setSensitive(1);
+        self.updateStatus();
+        if (!ok) {
             if (err) |e| {
                 defer e.free();
                 return self.fail(common.tr("Cannot open the file"), e);
@@ -680,20 +739,21 @@ const HexEditor = struct {
         // would then cut the file.
         var more: [1]u8 = undefined;
         var extra: usize = 0;
-        if (stream.as(gio.InputStream).readAll(&more, 1, &extra, null, null) != 0 and extra > 0) {
-            self.dropPartial();
+        if (job.stream.as(gio.InputStream).readAll(&more, 1, &extra, null, null) != 0 and extra > 0) {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open the file"), common.tr("The file grew while it was being read. Open it again when it has stopped changing."));
         }
-        self.buffer.endLoad(got);
-        const owned = self.allocator.dupeSentinel(u8, path_z, 0) catch return;
+        self.buffer.adopt(job.mem, got);
+        adopted = true;
         if (self.path) |old| self.allocator.free(old);
-        self.path = owned;
+        self.path = job.path;
+        path_kept = true;
         self.view.cursor = 0;
         self.view.adjustment.setValue(0);
         self.clearStructure();
         self.view.refresh();
         self.loadBookmarks();
         self.clearComparison();
+        self.updateAll();
     }
 
     /// After a read that did not finish: what was got is not the file. It is

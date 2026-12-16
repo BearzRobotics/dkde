@@ -25,6 +25,44 @@ pub const Decoded = struct {
 
 pub const max_pixels: usize = 200 * 1000 * 1000;
 
+/// What a picture needs while it is shown: the pixels, the surface drawn from them and a turned copy.
+pub const bytes_per_pixel: usize = 12;
+
+/// The most pixels worth trying now: `max_pixels`, or fewer when the computer has little memory to give
+/// (a third of what /proc/meminfo calls available, so the program is not the one the system kills).
+pub fn pixelLimit() usize {
+    var buf: [4096]u8 = undefined;
+    const fd = c_open("/proc/meminfo", 0);
+    if (fd < 0) return max_pixels;
+    defer _ = c_close(fd);
+    const n = c_read(fd, &buf, buf.len);
+    if (n <= 0) return max_pixels;
+    return limitFromMeminfo(buf[0..@intCast(n)]);
+}
+
+extern "c" fn read(fd: c_int, buf: [*]u8, len: usize) isize;
+extern "c" fn close(fd: c_int) c_int;
+const c_open = open;
+const c_read = read;
+const c_close = close;
+
+fn limitFromMeminfo(text: []const u8) usize {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, "MemAvailable:")) continue;
+        const digits = std.mem.trim(u8, line["MemAvailable:".len..], " kB");
+        const kb = std.fmt.parseInt(usize, digits, 10) catch return max_pixels;
+        return @min(max_pixels, kb * 1024 / 3 / bytes_per_pixel);
+    }
+    return max_pixels;
+}
+
+test "the pixel limit follows the memory that is free" {
+    try std.testing.expectEqual(max_pixels, limitFromMeminfo("MemTotal: 1 kB\nMemAvailable: 64000000 kB\n"));
+    try std.testing.expectEqual(@as(usize, 1024 * 1024 * 12 / 3 / 12), limitFromMeminfo("MemAvailable: 12288 kB\n"));
+    try std.testing.expectEqual(max_pixels, limitFromMeminfo("garbage"));
+}
+
 /// Whether zigimg's decoding runs in a child process (see `decodeIsolated`).
 /// A program that already runs the decoding in a process it can afford to lose,
 /// like the PDF page helper, may turn it off.
@@ -37,14 +75,14 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) Error!Decoded {
     // formats that stood up to mutation testing reach it; the viewer reads the
     // others with gdk-pixbuf.
     if (pcx.is(bytes)) {
-        const out = try pcx.decode(allocator, bytes, max_pixels);
+        const out = try pcx.decode(allocator, bytes, pixelLimit());
         return .{ .width = out.width, .height = out.height, .rgba = out.rgba };
     }
     if (!trusted(bytes)) return error.Unsupported;
     // zigimg takes its memory as the header asks, so the header is read first:
     // a file of a few bytes can claim a picture of gigabytes.
     const claimed = headerPixels(bytes) orelse return error.Unsupported;
-    if (claimed > max_pixels) return error.TooBig;
+    if (claimed > pixelLimit()) return error.TooBig;
     if (!isolate_decoding) return decodeInProcess(allocator, bytes, null);
     return decodeIsolated(allocator, bytes, claimed);
 }
@@ -61,7 +99,7 @@ fn decodeInProcess(allocator: std.mem.Allocator, bytes: []const u8, dest: ?[]u8)
         error.OutOfMemory => error.OutOfMemory,
         else => error.Unsupported,
     };
-    if (img.width * img.height > max_pixels) return error.TooBig;
+    if (img.width * img.height > pixelLimit()) return error.TooBig;
     img.convert(scratch, .rgba32) catch return error.Unsupported;
     const px = img.pixels.rgba32;
     const out = if (dest) |d| blk: {
