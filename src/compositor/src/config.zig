@@ -124,6 +124,13 @@ pub const Effects = struct {
     open_style: StyleChoice = .zoom,
     /// Things that fall or drift over the desktop, how many of them (percent of the usual number) and how fast
     /// (percent); needs the GLES renderer. `snow = true` is the same as `weather = "snow"`.
+    /// A soft shadow under each window (for windows that draw none of their own), its size in pixels (0 = none) and
+    /// darkness (percent); rounded corners (radius in pixels, 0 = square); a glow around the window with the focus.
+    shadow_size: u32 = 0,
+    shadow_strength: u32 = 45,
+    corner_radius: u32 = 0,
+    focus_glow: bool = false,
+    glow_color: [3]f32 = .{ 0.29, 0.56, 0.85 },
     weather: Weather = .none,
     weather_amount: u32 = 100,
     weather_speed: u32 = 100,
@@ -135,6 +142,17 @@ pub const Effects = struct {
 
 /// How a window goes when it closes: the first three and `random` are the original ones; the rest are the styles
 /// of `anim.Style` (a window that bends as it goes).
+/// "#rrggbb" as red, green and blue from 0 to 1.
+pub fn parseHexColor(text: []const u8) ?[3]f32 {
+    if (text.len != 7 or text[0] != '#') return null;
+    var out: [3]f32 = undefined;
+    for (0..3) |i| {
+        const v = std.fmt.parseInt(u8, text[1 + i * 2 .. 3 + i * 2], 16) catch return null;
+        out[i] = @as(f32, @floatFromInt(v)) / 255.0;
+    }
+    return out;
+}
+
 pub const Weather = enum { none, snow, rain, leaves, petals, fireflies, bubbles, matrix };
 
 pub const CloseEffect = enum { fade, burn, shatter, random, slide, tv, genie, dream, spin, flip, fall, accordion };
@@ -385,6 +403,26 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         if (t.get("expo")) |v| switch (v) {
             .boolean => |b| config.effects.expo = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
+        };
+        inline for (.{ .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
+            if (t.get(spec[0])) |v| switch (v) {
+                .integer => |i| {
+                    if (i < spec[2] or i > spec[3]) {
+                        try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
+                    } else @field(config.effects, spec[1]) = @intCast(i);
+                },
+                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
+            };
+        }
+        if (t.get("focus-glow")) |v| switch (v) {
+            .boolean => |b| config.effects.focus_glow = b,
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] focus-glow: expected true or false; using false")),
+        };
+        if (t.get("focus-glow-color")) |v| switch (v) {
+            .string => |hex| if (parseHexColor(hex)) |rgb| {
+                config.effects.glow_color = rgb;
+            } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] focus-glow-color = \"{s}\": expected a colour like #4a90d9; using the default", .{hex})),
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] focus-glow-color: expected a string like \"#4a90d9\"; using the default")),
         };
         inline for (.{ .{ "weather-amount", "weather_amount", 1, 100 }, .{ "weather-speed", "weather_speed", 25, 300 } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
@@ -771,4 +809,26 @@ test "weather, its amount and its speed" {
     try std.testing.expectEqual(@as(u32, 100), bad.effects.weather_amount);
     try std.testing.expectEqual(@as(u32, 100), bad.effects.weather_speed);
     try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+}
+
+test "shadow, corners and glow" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nshadow-size = 30\nshadow-strength = 60\ncorner-radius = 12\nfocus-glow = true\nfocus-glow-color = \"#ff0000\"\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(@as(u32, 30), on.effects.shadow_size);
+    try std.testing.expectEqual(@as(u32, 60), on.effects.shadow_strength);
+    try std.testing.expectEqual(@as(u32, 12), on.effects.corner_radius);
+    try std.testing.expect(on.effects.focus_glow);
+    try std.testing.expectEqual(@as(f32, 1.0), on.effects.glow_color[0]);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nshadow-size = 500\ncorner-radius = \"big\"\nfocus-glow-color = \"red\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(u32, 0), bad.effects.shadow_size);
+    try std.testing.expectEqual(@as(u32, 0), bad.effects.corner_radius);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
+    try std.testing.expect(parseHexColor("#12345") == null);
 }

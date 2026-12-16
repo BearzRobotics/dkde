@@ -27,6 +27,10 @@ pub fn walk(painter: anytype, lookup: Lookup, node: *c.wlr_scene_node, px: f32, 
     if (xf == null and node.type == c.WLR_SCENE_NODE_TREE) xf = lookup(node);
     if (xf != null and xf.?.hidden) return;
     if (!node.enabled and !(xf != null and xf.?.force)) return;
+    // A window's shadow and glow go under it, above the windows below.
+    if (inherited == null and node.type == c.WLR_SCENE_NODE_TREE) if (xf) |own| {
+        if (own.look != null and @hasDecl(@typeInfo(@TypeOf(painter)).pointer.child, "underWindow")) painter.underWindow(own);
+    };
     const x = px + @as(f32, @floatFromInt(node.x));
     const y = py + @as(f32, @floatFromInt(node.y));
     switch (node.type) {

@@ -131,6 +131,22 @@ pub const Deform = struct {
 
 /// What is drawn of a window: scaled about an anchor point (in layout coordinates), shifted, and
 /// made translucent. The identity leaves the window as it is.
+/// How a window is dressed by the composer: a soft shadow, rounded corners and a glow while it has the focus.
+/// Its geometry is x, y, w, h in layout coordinates; sizes are in layout pixels.
+pub const Look = struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32 = 0,
+    shadow_size: f32 = 0,
+    shadow_alpha: f32 = 0,
+    /// The shadow falls a little downward, as if the light were above.
+    shadow_dy: f32 = 0,
+    glow: [4]f32 = .{ 0, 0, 0, 0 },
+    glow_size: f32 = 0,
+};
+
 pub const Xf = struct {
     scale: f32 = 1,
     /// The point the scale is about (usually the window's centre).
@@ -151,6 +167,8 @@ pub const Xf = struct {
     blur_rect: ?[4]f32 = null,
     /// Do not draw (the cube draws one workspace's windows at a time).
     hidden: bool = false,
+    /// Shadow, rounded corners and glow (only the GLES composer does these).
+    look: ?Look = null,
 };
 
 pub const Kind = enum { open, restore, minimize };

@@ -51,6 +51,68 @@ pub const vertex_src =
     \\}
 ;
 
+/// Like `vertex_src`, and also the position in output pixels, for the shaders that shape a window.
+pub const vertex_pos =
+    \\attribute vec2 a_pos;
+    \\attribute vec2 a_uv;
+    \\uniform vec2 u_size;
+    \\varying vec2 v_uv;
+    \\varying vec2 v_pos;
+    \\void main() {
+    \\    v_uv = a_uv;
+    \\    v_pos = a_pos;
+    \\    gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0, a_pos.y / u_size.y * 2.0 - 1.0, 0.0, 1.0);
+    \\}
+;
+
+/// The distance to a rounded box (negative inside); shared by the window shaders below.
+const sdf =
+    \\float rbox(vec2 p, vec4 b, float r) {
+    \\    vec2 c = (b.xy + b.zw) * 0.5;
+    \\    vec2 q = abs(p - c) - (b.zw - b.xy) * 0.5 + vec2(r);
+    \\    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    \\}
+    \\
+;
+
+/// A window whose corners are cut round: inside the box's rectangle, what lies outside the rounded corner is clear.
+pub const frag_round = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" ++ sdf ++
+    \\varying vec2 v_uv;
+    \\varying vec2 v_pos;
+    \\uniform sampler2D u_tex;
+    \\uniform float u_alpha;
+    \\uniform float u_has_alpha;
+    \\uniform vec3 u_tint;
+    \\uniform vec4 u_box;
+    \\uniform float u_radius;
+    \\void main() {
+    \\    vec4 t = texture2D(u_tex, v_uv);
+    \\    if (u_has_alpha < 0.5) t.a = 1.0;
+    \\    t.rgb *= u_tint;
+    \\    float m = 1.0;
+    \\    if (v_pos.x > u_box.x && v_pos.y > u_box.y && v_pos.x < u_box.z && v_pos.y < u_box.w)
+    \\        m = 1.0 - smoothstep(-0.5, 0.5, rbox(v_pos, u_box, u_radius));
+    \\    gl_FragColor = t * (u_alpha * m);
+    \\}
+;
+
+/// A soft shadow (or glow) around a rounded box, left clear over the window itself (`u_hole`).
+pub const frag_shadow = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" ++ sdf ++
+    \\varying vec2 v_pos;
+    \\uniform vec4 u_box;
+    \\uniform vec4 u_hole;
+    \\uniform float u_radius;
+    \\uniform float u_sigma;
+    \\uniform vec4 u_color;
+    \\void main() {
+    \\    float a = 1.0 - smoothstep(-u_sigma * 0.5, u_sigma, rbox(v_pos, u_box, u_radius));
+    \\    a *= a;
+    \\    a *= smoothstep(-0.5, 0.5, rbox(v_pos, u_hole, u_radius));
+    \\    float k = a * u_color.a;
+    \\    gl_FragColor = vec4(u_color.rgb * k, k);
+    \\}
+;
+
 pub const frag_tex =
     \\precision mediump float;
     \\varying vec2 v_uv;

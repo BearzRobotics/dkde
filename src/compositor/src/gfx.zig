@@ -75,6 +75,9 @@ const frag_solid = fx.frag_solid;
 const frag_post = fx.frag_post;
 const frag_blur = fx.frag_blur;
 const frag_burn = fx.frag_burn;
+const vertex_pos = fx.vertex_pos;
+const frag_round = fx.frag_round;
+const frag_shadow = fx.frag_shadow;
 
 const Program = struct {
     id: c.GLuint = 0,
@@ -96,6 +99,10 @@ const Program = struct {
     prev: c.GLint = -1,
     motion: c.GLint = -1,
     progress: c.GLint = -1,
+    box: c.GLint = -1,
+    hole: c.GLint = -1,
+    radius: c.GLint = -1,
+    sigma: c.GLint = -1,
 };
 
 fn compile(kind: c.GLenum, source: [*:0]const u8) c.GLuint {
@@ -159,6 +166,10 @@ fn link(vertex: [*:0]const u8, fragment: [*:0]const u8) ?Program {
         .prev = c.glGetUniformLocation(id, "u_prev"),
         .motion = c.glGetUniformLocation(id, "u_motion"),
         .progress = c.glGetUniformLocation(id, "u_progress"),
+        .box = c.glGetUniformLocation(id, "u_box"),
+        .hole = c.glGetUniformLocation(id, "u_hole"),
+        .radius = c.glGetUniformLocation(id, "u_radius"),
+        .sigma = c.glGetUniformLocation(id, "u_sigma"),
     };
 }
 
@@ -189,6 +200,9 @@ pub const Gfx = struct {
     persp: Program,
     /// Closing windows that burn (null where the shader does not build: they fade instead).
     burn: ?Program = null,
+    /// Rounded corners and soft shadows (null where the shaders do not build: windows stay square, shadowless).
+    round: ?Program = null,
+    shadow: ?Program = null,
     /// One texture and framebuffer per workspace, for the faces of the cube.
     face_tex: [9]c.GLuint = std.mem.zeroes([9]c.GLuint),
     face_fbo: [9]c.GLuint = std.mem.zeroes([9]c.GLuint),
@@ -238,7 +252,7 @@ pub const Gfx = struct {
         // The external-image variant exists only where the driver has the extension.
         const ext = if (c.wlr_gles2_renderer_check_ext(renderer, "GL_OES_EGL_image_external")) link(vertex_src, frag_ext) else null;
         const self = allocator.create(Gfx) catch return null;
-        self.* = .{ .renderer = renderer, .display = display, .context = context, .tex = tex, .ext = ext, .solid = solid, .post = post, .blur = blur, .persp = persp, .burn = link(vertex_src, frag_burn) };
+        self.* = .{ .renderer = renderer, .display = display, .context = context, .tex = tex, .ext = ext, .solid = solid, .post = post, .blur = blur, .persp = persp, .burn = link(vertex_src, frag_burn), .round = link(vertex_pos, frag_round), .shadow = link(vertex_pos, frag_shadow) };
         return self;
     }
 
@@ -923,6 +937,47 @@ const Painter = struct {
         return .{ (px - self.ox) * self.scale, (py - self.oy) * self.scale };
     }
 
+    /// A soft rounded box of light or dark around a window (its shadow, its glow), device pixels; `hole` stays clear.
+    fn softBox(self: *const Painter, box: [4]f32, hole: [4]f32, radius: f32, sigma: f32, color: [4]f32) void {
+        const prog = self.gfx.shadow orelse return;
+        const pad = sigma * 1.2 + 2;
+        const x0 = box[0] - pad;
+        const y0 = box[1] - pad;
+        const x1 = box[2] + pad;
+        const y1 = box[3] + pad;
+        c.glUseProgram(prog.id);
+        c.glUniform2f(prog.size, self.w, self.h);
+        c.glUniform4f(prog.box, box[0], box[1], box[2], box[3]);
+        c.glUniform4f(prog.hole, hole[0], hole[1], hole[2], hole[3]);
+        c.glUniform1f(prog.radius, radius);
+        c.glUniform1f(prog.sigma, sigma);
+        c.glUniform4f(prog.color, color[0], color[1], color[2], color[3]);
+        const quad = [_]Vertex{
+            .{ .x = x0, .y = y0, .u = 0, .v = 0 }, .{ .x = x1, .y = y0, .u = 0, .v = 0 }, .{ .x = x0, .y = y1, .u = 0, .v = 0 },
+            .{ .x = x1, .y = y0, .u = 0, .v = 0 }, .{ .x = x1, .y = y1, .u = 0, .v = 0 }, .{ .x = x0, .y = y1, .u = 0, .v = 0 },
+        };
+        c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].x);
+        c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].u);
+        c.glDrawArrays(c.GL_TRIANGLES, 0, 6);
+    }
+
+    /// Drawn before a window: its shadow, then its glow.
+    pub fn underWindow(self: *const Painter, xf: Xf) void {
+        const look = xf.look orelse return;
+        if (xf.warp != null or xf.deform != null) return;
+        const p0 = self.dev(look.x, look.y, xf);
+        const p1 = self.dev(look.x + look.w, look.y + look.h, xf);
+        const s = self.scale * xf.scale;
+        const hole = [4]f32{ p0[0], p0[1], p1[0], p1[1] };
+        if (look.shadow_alpha > 0 and look.shadow_size > 0) {
+            const dy = look.shadow_dy * s;
+            self.softBox(.{ p0[0], p0[1] + dy, p1[0], p1[1] + dy }, hole, look.radius * s, look.shadow_size * s, .{ 0, 0, 0, look.shadow_alpha * xf.alpha });
+        }
+        if (look.glow[3] > 0 and look.glow_size > 0) {
+            self.softBox(hole, hole, look.radius * s, look.glow_size * s, .{ look.glow[0], look.glow[1], look.glow[2], look.glow[3] * xf.alpha });
+        }
+    }
+
     /// A solid rectangle (a shadow, a border) of a window that is bent: it is bent with the window.
     fn rectBent(self: *const Painter, x: f32, y: f32, w: f32, h: f32, color: [4]f32, xf: Xf) void {
         const cells = 8;
@@ -1030,9 +1085,20 @@ const Painter = struct {
         var attribs: c.wlr_gles2_texture_attribs = std.mem.zeroes(c.wlr_gles2_texture_attribs);
         c.wlr_gles2_texture_get_attribs(tex, &attribs);
         const g = self.gfx;
-        const prog = if (attribs.target == c.GL_TEXTURE_EXTERNAL_OES) (g.ext orelse return) else g.tex;
+        var prog = if (attribs.target == c.GL_TEXTURE_EXTERNAL_OES) (g.ext orelse return) else g.tex;
+        // Rounded corners: only for an ordinary texture of a window that is not bent.
+        const look: ?anim.Look = if (xf) |t| t.look else null;
+        const rounded = look != null and look.?.radius > 0 and xf.?.warp == null and xf.?.deform == null and attribs.target != c.GL_TEXTURE_EXTERNAL_OES and g.round != null;
+        if (rounded) prog = g.round.?;
         c.glUseProgram(prog.id);
         c.glUniform2f(prog.size, self.w, self.h);
+        if (rounded) {
+            const l = look.?;
+            const q0 = self.dev(l.x, l.y, xf);
+            const q1 = self.dev(l.x + l.w, l.y + l.h, xf);
+            c.glUniform4f(prog.box, q0[0], q0[1], q1[0], q1[1]);
+            c.glUniform1f(prog.radius, l.radius * self.scale * xf.?.scale);
+        }
         c.glUniform1f(prog.alpha, sb.opacity * (if (xf) |t| t.alpha else 1));
         c.glUniform1f(prog.has_alpha, if (attribs.has_alpha) 1 else 0);
         c.glUniform3f(prog.tint, 1, 1, 1);

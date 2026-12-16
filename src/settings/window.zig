@@ -2079,6 +2079,24 @@ pub const SettingsWindow = struct {
         trailfocus.setActive(@intFromBool(cfg.effects.trailfocus));
         _ = gtk.Switch.signals.state_set.connect(trailfocus, *SettingsWindow, &onEffectSwitch, self, .{});
         trailfocus.as(gtk.Widget).setName("trailfocus");
+        const numbers = .{
+            .{ .key = "shadow-size", .title = "Shadow size", .desc = "A soft shadow under each window, for windows that draw none of their own. 0 turns it off. In pixels.", .min = 0, .max = 60, .step = 2, .value = cfg.effects.shadow_size },
+            .{ .key = "shadow-strength", .title = "Shadow darkness", .desc = "How dark the shadow is, in percent.", .min = 5, .max = 100, .step = 5, .value = cfg.effects.shadow_strength },
+            .{ .key = "corner-radius", .title = "Rounded corners", .desc = "Cuts the corners of windows round, in pixels. 0 leaves them square. Maximized windows stay square.", .min = 0, .max = 30, .step = 1, .value = cfg.effects.corner_radius },
+        };
+        inline for (numbers) |n| {
+            const field = gtk.SpinButton.newWithRange(n.min, n.max, n.step);
+            field.setValue(@floatFromInt(n.value));
+            field.as(gtk.Widget).setName(n.key);
+            _ = gtk.SpinButton.signals.value_changed.connect(field, *SettingsWindow, &onEffectNumber, self, .{});
+            addRowDesc(win_box, common.tr(n.title), common.tr(n.desc), field.as(gtk.Widget));
+        }
+        const glow = gtk.Switch.new();
+        glow.setActive(@intFromBool(cfg.effects.focus_glow));
+        _ = gtk.Switch.signals.state_set.connect(glow, *SettingsWindow, &onEffectSwitch, self, .{});
+        glow.as(gtk.Widget).setName("focus-glow");
+        addRowDesc(win_box, common.tr("Focus glow"), common.tr("A soft glow around the window you are working in. Its colour is focus-glow-color in compositor.toml. Needs the GLES renderer."), glow.as(gtk.Widget));
+
         addRowDesc(win_box, common.tr("Trailing focus"), common.tr("Windows further back in the order you used them are more see-through, instead of one dimming for every window without focus."), trailfocus.as(gtk.Widget));
 
         const lens = gtk.Switch.new();
@@ -2148,6 +2166,12 @@ pub const SettingsWindow = struct {
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", key, std.fmt.bufPrint(&buf, "{s} = {s}", .{ key, if (state != 0) "true" else "false" }) catch return 0);
         return 0;
+    }
+
+    fn onEffectNumber(field: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {
+        const key = std.mem.span(field.as(gtk.Widget).getName());
+        var buf: [64]u8 = undefined;
+        self.setCompositorValue("effects", key, std.fmt.bufPrint(&buf, "{s} = {d}", .{ key, field.getValueAsInt() }) catch return);
     }
 
     fn onSwitcherPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {

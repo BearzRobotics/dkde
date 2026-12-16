@@ -273,7 +273,7 @@ const Output = struct {
         // the effects draw windows on top of the scene.
         // The effects drawer assumes an upright screen: a turned one is drawn by the scene alone.
         const upright = self.output.transform == c.WL_OUTPUT_TRANSFORM_NORMAL;
-        if (!server.locked and upright and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
+        if (!server.locked and upright and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or looksOn() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
             const drawn = if (server.gfx) |g|
                 g.compose(self.output, server.output_layout, &server.scene.*.tree, xfOf, post, cube, sprites, ghosts)
             else
@@ -2464,7 +2464,36 @@ fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
         xf.blur_rect = rectF(g);
         result = xf;
     }
+    if (looksOn()) {
+        var xf = result orelse anim.Xf{};
+        xf.look = lookOf(t);
+        result = xf;
+    }
     return result;
+}
+
+/// Whether any window is dressed by the composer: a shadow, rounded corners or a glow.
+fn looksOn() bool {
+    if (server.gfx == null) return false;
+    const e = server.effects;
+    return e.shadow_size > 0 or e.corner_radius > 0 or e.focus_glow;
+}
+
+/// How the composer dresses this window; windows that fill the screen are left square and shadowless.
+fn lookOf(t: *Toplevel) anim.Look {
+    const g = geometryOf(t);
+    var look: anim.Look = .{ .x = @floatFromInt(g.x), .y = @floatFromInt(g.y), .w = @floatFromInt(g.w), .h = @floatFromInt(g.h) };
+    if (t.fullscreen) return look;
+    const e = server.effects;
+    if (!t.maximized) look.radius = @floatFromInt(e.corner_radius);
+    look.shadow_size = @floatFromInt(e.shadow_size);
+    look.shadow_alpha = @as(f32, @floatFromInt(e.shadow_strength)) / 100.0;
+    look.shadow_dy = look.shadow_size * 0.25;
+    if (e.focus_glow and isFocused(t)) {
+        look.glow = .{ e.glow_color[0], e.glow_color[1], e.glow_color[2], 0.8 };
+        look.glow_size = 14;
+    }
+    return look;
 }
 
 /// The cube for this frame while it turns; null when it is done or not in use.

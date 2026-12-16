@@ -275,6 +275,11 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 | motion-blur | boolean | false | A faint trail behind moving things (GLES). |
 | cube | boolean | false | Switching desktops turns a cube (GLES; at least three desktops). |
 | snow | boolean | false | Snow falls over the desktop (GLES). |
+| shadow-size | integer | 0 | A soft shadow the compositor draws under each window, in pixels, 0 to 60; 0 is off. For windows that draw none of their own (GTK programs draw theirs). Needs the GLES renderer. |
+| shadow-strength | integer | 45 | How dark the shadow is, as a percent, 5 to 100. |
+| corner-radius | integer | 0 | Cuts window corners round, in pixels, 0 to 30; 0 leaves them square. Maximized and full-screen windows stay square. Needs the GLES renderer. |
+| focus-glow | boolean | false | A soft glow around the window that has the focus. Needs the GLES renderer. |
+| focus-glow-color | string | "#4a90d9" | The glow's colour as **#rrggbb**. |
 | weather | string | "none" | Things that fall or drift over the desktop (GLES): **none, snow, rain, leaves** (autumn leaves), **petals** (blossom), **fireflies** (blinking, wandering lights), **bubbles** (rising rings), **matrix** (columns of falling green light). **snow = true** is the same as **weather = "snow"**; a **weather** other than none wins. |
 | weather-amount | integer | 100 | How many of them, as a percent of the usual number, 1 to 100. |
 | weather-speed | integer | 100 | How fast they move, as a percent, 25 to 300. |
