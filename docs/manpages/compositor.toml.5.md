@@ -275,6 +275,9 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 | motion-blur | boolean | false | A faint trail behind moving things (GLES). |
 | cube | boolean | false | Switching desktops turns a cube (GLES; at least three desktops). |
 | snow | boolean | false | Snow falls over the desktop (GLES). |
+| weather | string | "none" | Things that fall or drift over the desktop (GLES): **none, snow, rain, leaves** (autumn leaves), **petals** (blossom), **fireflies** (blinking, wandering lights), **bubbles** (rising rings), **matrix** (columns of falling green light). **snow = true** is the same as **weather = "snow"**; a **weather** other than none wins. |
+| weather-amount | integer | 100 | How many of them, as a percent of the usual number, 1 to 100. |
+| weather-speed | integer | 100 | How fast they move, as a percent, 25 to 300. |
 | water | boolean | false | Ripples spread from the pointer as it moves (GLES). |
 | fire | boolean | false | Enables Super+Shift+F: flames follow the pointer (GLES). |
 | paint | boolean | false | Enables Super+Shift+P to draw on the screen with the pointer, Escape to stop, Super+Shift+C to wipe (GLES). |

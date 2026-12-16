@@ -2058,11 +2058,22 @@ pub const SettingsWindow = struct {
         cube.as(gtk.Widget).setName("cube");
         addRowDesc(nav_box, common.tr("Desktop cube"), common.tr("Switching to another desktop turns a cube, with each desktop on a face. Needs the GLES renderer and at least three desktops."), cube.as(gtk.Widget));
 
-        const snow = gtk.Switch.new();
-        snow.setActive(@intFromBool(cfg.effects.snow));
-        _ = gtk.Switch.signals.state_set.connect(snow, *SettingsWindow, &onEffectSwitch, self, .{});
-        snow.as(gtk.Widget).setName("snow");
-        addRowDesc(fun_box, common.tr("Snow"), common.tr("Snow falls over the desktop. Super+P also shows a ring around the pointer for a moment, to find it. Needs the GLES renderer."), snow.as(gtk.Widget));
+        const weather_names = [_]?[*:0]const u8{ "None", "Snow", "Rain", "Falling leaves", "Blossom petals", "Fireflies", "Bubbles", "Matrix rain", null };
+        const weather_drop = gtk.DropDown.newFromStrings(@ptrCast(&weather_names));
+        // The old `snow = true` is the same as snow.
+        weather_drop.setSelected(if (cfg.effects.weather == .none and cfg.effects.snow) 1 else @intFromEnum(cfg.effects.weather));
+        _ = gobject.Object.signals.notify.connect(weather_drop, *SettingsWindow, &onWeatherPicked, self, .{ .detail = "selected" });
+        addRowDesc(fun_box, common.tr("Weather"), common.tr("Things that fall or drift over the desktop. Needs the GLES renderer. (Super+P also shows a ring around the pointer for a moment, to find it.)"), weather_drop.as(gtk.Widget));
+
+        const amount = gtk.SpinButton.newWithRange(1, 100, 5);
+        amount.setValue(@floatFromInt(cfg.effects.weather_amount));
+        _ = gtk.SpinButton.signals.value_changed.connect(amount, *SettingsWindow, &onWeatherAmount, self, .{});
+        addRowDesc(fun_box, common.tr("How much"), common.tr("Percent of the usual number of snowflakes, drops and so on."), amount.as(gtk.Widget));
+
+        const pace = gtk.SpinButton.newWithRange(25, 300, 5);
+        pace.setValue(@floatFromInt(cfg.effects.weather_speed));
+        _ = gtk.SpinButton.signals.value_changed.connect(pace, *SettingsWindow, &onWeatherSpeed, self, .{});
+        addRowDesc(fun_box, common.tr("How fast"), common.tr("Percent of the usual speed."), pace.as(gtk.Widget));
 
         const trailfocus = gtk.Switch.new();
         trailfocus.setActive(@intFromBool(cfg.effects.trailfocus));
@@ -2145,6 +2156,27 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    const weather_keys = [_][]const u8{ "none", "snow", "rain", "leaves", "petals", "fireflies", "bubbles", "matrix" };
+
+    fn onWeatherPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i >= weather_keys.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "weather", std.fmt.bufPrint(&buf, "weather = \"{s}\"", .{weather_keys[i]}) catch return);
+        // The old switch would bring snow back under "None".
+        self.setCompositorValue("effects", "snow", "snow = false");
+    }
+
+    fn onWeatherAmount(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "weather-amount", std.fmt.bufPrint(&buf, "weather-amount = {d}", .{button.getValueAsInt()}) catch return);
+    }
+
+    fn onWeatherSpeed(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("effects", "weather-speed", std.fmt.bufPrint(&buf, "weather-speed = {d}", .{button.getValueAsInt()}) catch return);
     }
 
     const style_keys = [_][]const u8{ "zoom", "fade", "slide", "tv", "genie", "dream", "spin", "flip", "fall", "accordion", "random" };

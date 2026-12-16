@@ -122,6 +122,11 @@ pub const Effects = struct {
     /// How a window opens and comes back from minimized, and how it is minimized (needs the animations setting;
     /// the styles that bend a window need the GLES renderer and are a plain fade on the other).
     open_style: StyleChoice = .zoom,
+    /// Things that fall or drift over the desktop, how many of them (percent of the usual number) and how fast
+    /// (percent); needs the GLES renderer. `snow = true` is the same as `weather = "snow"`.
+    weather: Weather = .none,
+    weather_amount: u32 = 100,
+    weather_speed: u32 = 100,
     minimize_style: StyleChoice = .zoom,
     /// Lights behind the pointer as it moves, and a burst where it clicks (need the GLES renderer).
     pointer_trail: sparks.Trail = .none,
@@ -130,6 +135,8 @@ pub const Effects = struct {
 
 /// How a window goes when it closes: the first three and `random` are the original ones; the rest are the styles
 /// of `anim.Style` (a window that bends as it goes).
+pub const Weather = enum { none, snow, rain, leaves, petals, fireflies, bubbles, matrix };
+
 pub const CloseEffect = enum { fade, burn, shatter, random, slide, tv, genie, dream, spin, flip, fall, accordion };
 
 /// How a window opens, is restored or is minimized: a style, or `random` (one of them each time).
@@ -349,7 +356,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
             };
         }
-        inline for (.{ .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
+        inline for (.{ .{ "weather", "weather", Weather }, .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
             if (t.get(trio[0])) |v| switch (v) {
                 .string => |name| {
                     if (std.meta.stringToEnum(trio[2], name)) |e| {
@@ -379,6 +386,16 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             .boolean => |b| config.effects.expo = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
         };
+        inline for (.{ .{ "weather-amount", "weather_amount", 1, 100 }, .{ "weather-speed", "weather_speed", 25, 300 } }) |spec| {
+            if (t.get(spec[0])) |v| switch (v) {
+                .integer => |i| {
+                    if (i < spec[2] or i > spec[3]) {
+                        try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
+                    } else @field(config.effects, spec[1]) = @intCast(i);
+                },
+                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
+            };
+        }
         if (t.get("animation-ms")) |v| switch (v) {
             .integer => |i| {
                 if (i < 50 or i > 2000) {
@@ -734,4 +751,24 @@ test "open and minimize styles" {
     var count: usize = 0;
     for (seen) |b| count += @intFromBool(b);
     try std.testing.expect(count > 4);
+}
+
+test "weather, its amount and its speed" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\nweather = \"rain\"\nweather-amount = 40\nweather-speed = 150\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(Weather.rain, on.effects.weather);
+    try std.testing.expectEqual(@as(u32, 40), on.effects.weather_amount);
+    try std.testing.expectEqual(@as(u32, 150), on.effects.weather_speed);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[effects]\nweather = \"hail\"\nweather-amount = 0\nweather-speed = \"fast\"\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(Weather.none, bad.effects.weather);
+    try std.testing.expectEqual(@as(u32, 100), bad.effects.weather_amount);
+    try std.testing.expectEqual(@as(u32, 100), bad.effects.weather_speed);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
 }

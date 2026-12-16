@@ -2484,6 +2484,14 @@ fn currentCube(now: u32) ?gfx.Cube {
     };
 }
 
+/// What falls over the desktop: `weather`, or snow when only the old `snow` key is set.
+fn weatherKind() ?snow_mod.Kind {
+    return switch (server.effects.weather) {
+        .none => if (server.effects.snow) snow_mod.Kind.snow else null,
+        inline else => |named| @field(snow_mod.Kind, @tagName(named)),
+    };
+}
+
 /// Snow, the pointer finder, flames and the paint strokes, as the sprites to draw this frame.
 fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
     server.sprite_list.clearRetainingCapacity();
@@ -2493,13 +2501,19 @@ fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
     const w: f32 = @floatFromInt(@max(box.width, 1));
     const h: f32 = @floatFromInt(@max(box.height, 1));
     if (server.gfx == null) return list.items;
-    if (server.effects.snow) {
-        if (server.snow == null) server.snow = snow_mod.Snow.init(w, h, 160, @as(u64, now) | 1);
+    if (weatherKind()) |kind| {
+        const count = @max(1, snow_mod.baseCount(kind) * server.effects.weather_amount / 100);
+        const speed: f32 = @as(f32, @floatFromInt(server.effects.weather_speed)) / 100.0;
+        // Another kind, amount or speed starts the weather again.
+        if (server.snow == null or server.snow.?.kind != kind or server.snow.?.count != @min(count, snow_mod.max_flakes) or server.snow.?.speed != speed)
+            server.snow = snow_mod.Snow.initKind(kind, w, h, count, speed, @as(u64, now) | 1);
         const dt: f32 = @as(f32, @floatFromInt(@min(now -% server.snow_ms, 100))) / 1000.0;
         server.snow_ms = now;
         server.snow.?.step(dt, w, h);
-        for (server.snow.?.flakes[0..server.snow.?.count]) |f| {
-            list.append(gpa, .{ .x = f.x + @as(f32, @floatFromInt(box.x)), .y = f.y + @as(f32, @floatFromInt(box.y)), .radius = f.r * 1.8, .alpha = 0.5 + f.r * 0.1 }) catch break;
+        var dots: [snow_mod.max_dots]snow_mod.Dot = undefined;
+        const n = server.snow.?.dots(&dots);
+        for (dots[0..n]) |d| {
+            list.append(gpa, .{ .x = d.x + @as(f32, @floatFromInt(box.x)), .y = d.y + @as(f32, @floatFromInt(box.y)), .radius = d.radius, .alpha = d.alpha, .kind = if (d.ring) .ring else if (d.glow) .glow else .dot, .tint = d.tint }) catch break;
         }
     } else server.snow = null;
     if (server.finder_ms != 0) {
