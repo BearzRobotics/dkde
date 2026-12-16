@@ -198,8 +198,9 @@ pub fn resizeScript(arena: Allocator, image: ?[]const u8, disk_path: []const u8,
         try std.fmt.allocPrint(arena, "parted -s {s} resizepart {d} {d}MiB", .{ try quote(arena, disk_path), number, new_end_mib });
     // A loop device sees the table as it was when attached, so for an image the
     // filesystem step has its own attach.
-    const attach = if (image) |img| try std.fmt.allocPrint(arena, "L=$(losetup --show -fP {s}); i=0; while [ ! -b \"${{L}}p{d}\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; DEV=\"${{L}}p{d}\"", .{ try quote(arena, img), number, number }) else try std.fmt.allocPrint(arena, "DEV={s}", .{try quote(arena, dev)});
-    const detach = if (image != null) "; losetup -d \"$L\"" else "";
+    const attach = if (image) |img| try std.fmt.allocPrint(arena, "L=$(losetup --show -fP {s}); trap 'losetup -d \"$L\" 2>/dev/null' EXIT; i=0; while [ ! -b \"${{L}}p{d}\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; DEV=\"${{L}}p{d}\"", .{ try quote(arena, img), number, number }) else try std.fmt.allocPrint(arena, "DEV={s}", .{try quote(arena, dev)});
+    // The trap set when attaching detaches the device if a step in between fails (set -e ends the script there).
+    const detach = if (image != null) "; losetup -d \"$L\"; trap - EXIT" else "";
     var s: std.ArrayList(u8) = .empty;
     try s.appendSlice(arena, "set -e; ");
     if (shrink) {
@@ -372,6 +373,12 @@ test "resizing: the filesystem step goes on the right side of the partition chan
     try std.testing.expect(resizeRefusal("", true) != null);
     try std.testing.expect(resizeRefusal("", false) == null);
     try std.testing.expect(std.mem.indexOf(u8, img[2], "losetup") != null);
+    // A step that fails after the attach (set -e ends the script) must not leave the loop device attached.
+    const attach_at = std.mem.indexOf(u8, img[2], "losetup --show").?;
+    const trap_at = std.mem.indexOf(u8, img[2], "trap 'losetup -d").?;
+    const check_at = std.mem.indexOf(u8, img[2], "e2fsck").?;
+    try std.testing.expect(attach_at < trap_at and trap_at < check_at);
+    try std.testing.expect(std.mem.indexOf(u8, img[2], "trap - EXIT") != null);
 }
 
 test "numbers and paths of new partitions" {
