@@ -10,7 +10,7 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## Start here (2026-12-16, v0.3.9-rc15)
 
-rc14 follows rc13 with the effects work, the X11 port of it, VPN on the Network page, password
+rc15 follows rc14 with the hardening batch (touch, login screen layout, locked password page, background work for wallpaper, drafts, hex, snip, and more); rc14 had the effects work, the X11 port of it, VPN on the Network page, password
 hardening and the audit fixes; `CHANGELOG.md` has the list and `docs/roadmap/effects-and-hardening.md`
 the order it was done in and what is not verified. Checked before the tag: `zig build`,
 `zig build test`, `tests/doc-coverage.py`, `tests/cli-contract.sh`. `dkde-xcomp` cannot be built on the
