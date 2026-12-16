@@ -290,6 +290,22 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 
 Super+P (show-pointer) draws a ring around the pointer without any **[effects]** key.
 
+# [corners]
+
+Hot corners: an action that runs when the pointer rests in a corner of a screen.
+
+| Key | Type | Description |
+|---|---|---|
+| top-left, top-right, bottom-left, bottom-right | string | An action as in **[keys]** (for example **scale**, **expo**, **show-desktop**, **workspace-next**, **lens**). The pointer must be within three pixels of the very corner; it runs once, and the pointer has to leave and come back to run it again. A corner that touches another screen is not a corner. |
+| delay-ms | integer | How long the pointer waits in the corner first, 0 to 5000 (default 250). |
+
+```toml
+[corners]
+top-left = "scale"
+bottom-right = "show-desktop"
+delay-ms = 300
+```
+
 # EXAMPLES
 A tiling layout with wider gaps, a US keyboard with Caps Lock as Ctrl, and six desktops:
 

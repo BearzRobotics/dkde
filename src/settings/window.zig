@@ -2059,6 +2059,21 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(change_drop, *SettingsWindow, &onWorkspaceChangePicked, self, .{ .detail = "selected" });
         addRowDesc(nav_box, common.tr("Changing desktops"), common.tr("How the screen changes when you switch to another desktop. The cube needs at least three desktops. Needs the GLES renderer."), change_drop.as(gtk.Widget));
 
+        const corner_names = [_]?[*:0]const u8{ "Nothing", "Show all windows", "Show all desktops", "Show the desktop", "Previous desktop", "Next desktop", "Next window", "Magnifier lens", null };
+        inline for (.{ .{ "top-left", "Top left corner" }, .{ "top-right", "Top right corner" }, .{ "bottom-left", "Bottom left corner" }, .{ "bottom-right", "Bottom right corner" } }) |corner| {
+            const drop = gtk.DropDown.newFromStrings(@ptrCast(&corner_names));
+            var chosen: u32 = 0;
+            for (cfg.corners) |e| if (std.mem.eql(u8, e.key, corner[0])) {
+                for (corner_keys, 0..) |k, i| if (std.mem.eql(u8, k, e.action)) {
+                    chosen = @intCast(i);
+                };
+            };
+            drop.setSelected(chosen);
+            drop.as(gtk.Widget).setName(corner[0]);
+            _ = gobject.Object.signals.notify.connect(drop, *SettingsWindow, &onCornerPicked, self, .{ .detail = "selected" });
+            addRowDesc(nav_box, common.tr(corner[1]), common.tr("What happens when the pointer rests in this corner of the screen. Needs the dkde compositor."), drop.as(gtk.Widget));
+        }
+
         const weather_names = [_]?[*:0]const u8{ "None", "Snow", "Rain", "Falling leaves", "Blossom petals", "Fireflies", "Bubbles", "Matrix rain", null };
         const weather_drop = gtk.DropDown.newFromStrings(@ptrCast(&weather_names));
         // The old `snow = true` is the same as snow.
@@ -2181,6 +2196,16 @@ pub const SettingsWindow = struct {
         if (i >= names.len) return;
         var buf: [48]u8 = undefined;
         self.setCompositorValue("effects", "switcher", std.fmt.bufPrint(&buf, "switcher = \"{s}\"", .{names[i]}) catch return);
+    }
+
+    const corner_keys = [_][]const u8{ "none", "scale", "expo", "show-desktop", "workspace-prev", "workspace-next", "next-window", "lens" };
+
+    fn onCornerPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const i = drop.getSelected();
+        if (i >= corner_keys.len) return;
+        const key = std.mem.span(drop.as(gtk.Widget).getName());
+        var buf: [96]u8 = undefined;
+        self.setCompositorValue("corners", key, std.fmt.bufPrint(&buf, "{s} = \"{s}\"", .{ key, corner_keys[i] }) catch return);
     }
 
     const change_keys = [_][]const u8{ "none", "cube", "slide", "zoom", "cover", "fade", "flip" };

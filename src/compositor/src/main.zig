@@ -35,6 +35,7 @@ const gfx = @import("gfx.zig");
 const filters = @import("filters.zig");
 const wobble_mod = @import("wobble.zig");
 const cube_mod = @import("cube.zig");
+const corners_mod = @import("corners.zig");
 const snow_mod = @import("snow.zig");
 const fire_mod = @import("fire.zig");
 const gesture_mod = @import("gesture.zig");
@@ -115,6 +116,11 @@ const Server = struct {
     tab_sig: u64 = 0,
     /// Gestures: the `[gestures]` of the settings, and a stroke being drawn.
     gestures: []const keys.Entry = &.{},
+    /// Hot corners: their actions, the wait, and where the pointer is now.
+    corner_actions: []const keys.Entry = &.{},
+    corner_delay_ms: u32 = 250,
+    corner_track: corners_mod.Tracker = .{},
+    corner_timer: ?*c.wl_event_source = null,
     gesture_on: bool = false,
     gesture_pts: std.ArrayList([2]f32) = .empty,
     /// Motion blur: when something last moved.
@@ -3848,9 +3854,52 @@ fn shakeEnd() void {
     c.wlr_seat_pointer_clear_focus(server.seat);
 }
 
+/// The action for a hot corner, if one is set.
+fn cornerAction(corner: corners_mod.Corner) ?keys.Action {
+    for (server.corner_actions) |e| {
+        if (std.mem.eql(u8, e.key, corner.key())) return keys.parseAction(e.action);
+    }
+    return null;
+}
+
+fn cornerTick(_: ?*anyopaque) callconv(.c) c_int {
+    cornerCheck();
+    return 0;
+}
+
+/// Runs the action of the corner the pointer has waited in, and asks to be called again while it is still waiting.
+fn cornerCheck() void {
+    if (server.corner_actions.len == 0 or server.locked) return;
+    const now = currentMs();
+    if (server.corner_track.due(now, server.corner_delay_ms)) |corner| {
+        if (cornerAction(corner)) |action| perform(action);
+    }
+}
+
+/// The pointer moved: is it in a corner, and for how long?
+fn cornerMotion() void {
+    if (server.corner_actions.len == 0) return;
+    const cursor = server.cursor;
+    var found: ?corners_mod.Corner = null;
+    if (c.wlr_output_layout_output_at(server.output_layout, cursor.*.x, cursor.*.y)) |out| {
+        var box: c.wlr_box = std.mem.zeroes(c.wlr_box);
+        c.wlr_output_layout_get_box(server.output_layout, out, &box);
+        found = corners_mod.at(cursor.*.x, cursor.*.y, @floatFromInt(box.x), @floatFromInt(box.y), @floatFromInt(box.width), @floatFromInt(box.height));
+        // A corner that touches another screen is not the edge of the desktop.
+        if (found != null and c.wlr_output_layout_output_at(server.output_layout, cursor.*.x + (if (found.? == .top_right or found.? == .bottom_right) @as(f64, 4) else -4), cursor.*.y) != null) found = null;
+    }
+    const now = currentMs();
+    server.corner_track.enter(now, found);
+    if (found == null) return;
+    if (server.corner_delay_ms == 0) return cornerCheck();
+    if (server.corner_timer == null) server.corner_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(server.display), cornerTick, null);
+    if (server.corner_timer) |tm| _ = c.wl_event_source_timer_update(tm, @intCast(server.corner_delay_ms + 5));
+}
+
 fn processCursorMotion(time: u32) void {
     const cursor = server.cursor;
     moveDragIcon();
+    cornerMotion();
     if (input_settings.shake_to_find and !server.locked) {
         server.shake.max_scale = @floatFromInt(input_settings.shake_size);
         const now = currentMs();
@@ -5032,6 +5081,14 @@ fn loadConfig() void {
     gpa.free(server.gestures);
     server.gestures = cfg.gestures;
     cfg.gestures = &.{};
+    for (server.corner_actions) |e| {
+        gpa.free(e.key);
+        gpa.free(e.action);
+    }
+    gpa.free(server.corner_actions);
+    server.corner_actions = cfg.corners;
+    cfg.corners = &.{};
+    server.corner_delay_ms = cfg.corner_delay_ms;
     server.placement = cfg.placement;
     server.snap_windows = cfg.snap_windows;
     server.remember_geometry = cfg.remember_geometry;

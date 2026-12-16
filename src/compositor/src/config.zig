@@ -52,6 +52,7 @@ const rules = @import("rules.zig");
 const place = @import("place.zig");
 const filters = @import("filters.zig");
 const gesture = @import("gesture.zig");
+const corners = @import("corners.zig");
 const sparks = @import("sparks.zig");
 const anim = @import("anim.zig");
 
@@ -217,6 +218,9 @@ pub const Config = struct {
     input: Input = .{},
     /// The `[gestures]` entries: a gesture such as "L" or "DR" and its action (owned: see `free`).
     gestures: []const keys.Entry = &.{},
+    /// The `[corners]` entries: a corner such as "top-left" and its action, and how long the pointer waits there.
+    corners: []const keys.Entry = &.{},
+    corner_delay_ms: u32 = 250,
     /// The user's `[keys]` entries, on top of the built-in shortcuts (owned: see `free`).
     keys: []const keys.Entry = &.{},
 };
@@ -235,6 +239,11 @@ pub fn free(gpa: std.mem.Allocator, config: Config) void {
         gpa.free(e.action);
     }
     gpa.free(config.gestures);
+    for (config.corners) |e| {
+        gpa.free(e.key);
+        gpa.free(e.action);
+    }
+    gpa.free(config.corners);
     rules.freeAll(gpa, config.rules);
 }
 
@@ -332,6 +341,47 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             try list.append(gpa, .{ .key = try gpa.dupe(u8, entry.key_ptr.*), .action = try gpa.dupe(u8, action) });
         }
         config.gestures = try list.toOwnedSlice(gpa);
+    }
+    if (doc.root.getTable("corners")) |table| {
+        var list: std.ArrayList(keys.Entry) = .empty;
+        errdefer {
+            for (list.items) |e| {
+                gpa.free(e.key);
+                gpa.free(e.action);
+            }
+            list.deinit(gpa);
+        }
+        var it = table.entries.iterator();
+        while (it.next()) |entry| {
+            if (std.mem.eql(u8, entry.key_ptr.*, "delay-ms")) {
+                switch (entry.value_ptr.*) {
+                    .integer => |i| {
+                        if (i < 0 or i > 5000) {
+                            try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] delay-ms = {d}: expected 0 to 5000; using {d}", .{ i, config.corner_delay_ms }));
+                        } else config.corner_delay_ms = @intCast(i);
+                    },
+                    else => try warnings.append(gpa, try gpa.dupe(u8, "[corners] delay-ms: expected an integer; using the default")),
+                }
+                continue;
+            }
+            const action = switch (entry.value_ptr.*) {
+                .string => |a| a,
+                else => {
+                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
+                    continue;
+                },
+            };
+            if (corners.Corner.fromKey(entry.key_ptr.*) == null) {
+                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" is not a corner (top-left, top-right, bottom-left, bottom-right); ignored", .{entry.key_ptr.*}));
+                continue;
+            }
+            if (keys.parseAction(action) == null) {
+                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
+                continue;
+            }
+            try list.append(gpa, .{ .key = try gpa.dupe(u8, entry.key_ptr.*), .action = try gpa.dupe(u8, action) });
+        }
+        config.corners = try list.toOwnedSlice(gpa);
     }
     if (doc.root.getTable("workspaces")) |w| {
         if (w.get("count")) |v| switch (v) {
@@ -851,4 +901,21 @@ test "the workspace change style" {
     defer free(std.testing.allocator, bad);
     try std.testing.expectEqual(WorkspaceSwitch.none, bad.effects.workspace_switch);
     try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+}
+
+test "hot corners" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[corners]\ntop-left = \"scale\"\nbottom-right = \"show-desktop\"\ndelay-ms = 400\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(@as(usize, 2), on.corners.len);
+    try std.testing.expectEqual(@as(u32, 400), on.corner_delay_ms);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[corners]\nmiddle = \"scale\"\ntop-left = \"explode\"\ndelay-ms = -1\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(usize, 0), bad.corners.len);
+    try std.testing.expectEqual(@as(usize, 3), warnings.items.len);
 }
