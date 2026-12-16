@@ -134,6 +134,8 @@ pub const Effects = struct {
     night_temperature: u32 = 3500,
     night_start: u32 = 21 * 60,
     night_end: u32 = 7 * 60,
+    /// The window a dialog belongs to is drawn darker while the dialog has the focus: how much, in percent (0 = not).
+    dim_parent: u32 = 0,
     shadow_size: u32 = 0,
     shadow_strength: u32 = 45,
     corner_radius: u32 = 0,
@@ -468,7 +470,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             .boolean => |b| config.effects.expo = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
         };
-        inline for (.{ .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
+        inline for (.{ .{ "dim-parent", "dim_parent", 0, 80 }, .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
                 .integer => |i| {
                     if (i < spec[2] or i > spec[3]) {
@@ -989,5 +991,20 @@ test "the height of a rolled-up window" {
     const bad = try parse(std.testing.allocator, "[windows]\nrollup-height = 500\n", &warnings);
     defer free(std.testing.allocator, bad);
     try std.testing.expectEqual(@as(u32, 36), bad.rollup_height);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
+}
+
+test "dimming behind dialogs" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const on = try parse(std.testing.allocator, "[effects]\ndim-parent = 40\n", &warnings);
+    defer free(std.testing.allocator, on);
+    try std.testing.expectEqual(@as(u32, 40), on.effects.dim_parent);
+    const bad = try parse(std.testing.allocator, "[effects]\ndim-parent = 95\n", &warnings);
+    defer free(std.testing.allocator, bad);
+    try std.testing.expectEqual(@as(u32, 0), bad.effects.dim_parent);
     try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
 }

@@ -1155,7 +1155,8 @@ const Painter = struct {
         }
         c.glUniform1f(prog.alpha, sb.opacity * (if (xf) |t| t.alpha else 1));
         c.glUniform1f(prog.has_alpha, if (attribs.has_alpha) 1 else 0);
-        c.glUniform3f(prog.tint, 1, 1, 1);
+        const shade: f32 = 1 - (if (xf) |t| t.dim else 0);
+        c.glUniform3f(prog.tint, shade, shade, shade);
         c.glActiveTexture(c.GL_TEXTURE0);
         c.glBindTexture(attribs.target, attribs.tex);
         c.glTexParameteri(attribs.target, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR);

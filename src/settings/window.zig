@@ -2120,6 +2120,7 @@ pub const SettingsWindow = struct {
         _ = gtk.Switch.signals.state_set.connect(trailfocus, *SettingsWindow, &onEffectSwitch, self, .{});
         trailfocus.as(gtk.Widget).setName("trailfocus");
         const numbers = .{
+            .{ .key = "dim-parent", .title = "Dim behind dialogs", .desc = "The window a dialog belongs to is drawn darker while you are in the dialog, in percent. 0 turns it off. Needs the GLES renderer.", .min = 0, .max = 80, .step = 5, .value = cfg.effects.dim_parent },
             .{ .key = "shadow-size", .title = "Shadow size", .desc = "A soft shadow under each window, for windows that draw none of their own. 0 turns it off. In pixels.", .min = 0, .max = 60, .step = 2, .value = cfg.effects.shadow_size },
             .{ .key = "shadow-strength", .title = "Shadow darkness", .desc = "How dark the shadow is, in percent.", .min = 5, .max = 100, .step = 5, .value = cfg.effects.shadow_strength },
             .{ .key = "corner-radius", .title = "Rounded corners", .desc = "Cuts the corners of windows round, in pixels. 0 leaves them square. Maximized windows stay square.", .min = 0, .max = 30, .step = 1, .value = cfg.effects.corner_radius },

@@ -169,6 +169,8 @@ pub const Xf = struct {
     hidden: bool = false,
     /// Shadow, rounded corners and glow (only the GLES composer does these).
     look: ?Look = null,
+    /// How much darker to draw the window, 0 (not at all) to 1 (black): the window a dialog belongs to.
+    dim: f32 = 0,
 };
 
 pub const Kind = enum { open, restore, minimize };

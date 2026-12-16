@@ -286,7 +286,7 @@ const Output = struct {
         // the effects draw windows on top of the scene.
         // The effects drawer assumes an upright screen: a turned one is drawn by the scene alone.
         const upright = self.output.transform == c.WL_OUTPUT_TRANSFORM_NORMAL;
-        if (!server.locked and upright and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or looksOn() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
+        if (!server.locked and upright and (server.animating > 0 or server.overview != null or post.active() or wobbling or blurNeeded() or looksOn() or dimNeeded() or cube != null or sprites.len > 0 or ghosts.len > 0 or anyShelved())) {
             const drawn = if (server.gfx) |g|
                 g.compose(self.output, server.output_layout, &server.scene.*.tree, xfOf, post, cube, sprites, ghosts)
             else
@@ -2532,7 +2532,35 @@ fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
         xf.look = lookOf(t);
         result = xf;
     }
+    if (dimOf(t)) |amount| {
+        var xf = result orelse anim.Xf{};
+        xf.dim = amount;
+        result = xf;
+    }
     return result;
+}
+
+/// How much darker the window is drawn because a dialog that belongs to it has the focus, or null.
+fn dimOf(t: *const Toplevel) ?f32 {
+    if (server.effects.dim_parent == 0 or server.gfx == null) return null;
+    const me = t.xdg orelse return null;
+    const top = topWindow() orelse return null;
+    // The dialog's parent, its parent's parent and so on.
+    var p = (top.xdg orelse return null).*.parent;
+    var depth: usize = 0;
+    while (p != null and depth < 8) : (depth += 1) {
+        if (p.? == me) return @as(f32, @floatFromInt(server.effects.dim_parent)) / 100.0;
+        p = p.?.*.parent;
+    }
+    return null;
+}
+
+/// Whether the dialog the user is in dims the window it belongs to, so the composer has to draw the frame.
+fn dimNeeded() bool {
+    if (server.effects.dim_parent == 0 or server.gfx == null) return false;
+    const top = topWindow() orelse return false;
+    const x = top.xdg orelse return false;
+    return x.*.parent != null;
 }
 
 /// Whether any window is dressed by the composer: a shadow, rounded corners or a glow.
@@ -3304,6 +3332,8 @@ fn focus(t: *Toplevel) void {
     const surface = t.surf() orelse return;
     const previous = seat.*.keyboard_state.focused_surface;
     if (previous == surface) return;
+    // A dialog taking or giving up the focus dims or lights the window it belongs to.
+    if (server.effects.dim_parent > 0) wakeOutputs();
     if (previous) |prev| {
         for (server.toplevels.items) |other| {
             if (other.surf() == prev) other.activate(false);
