@@ -22,6 +22,10 @@ extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
 extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
 extern fn execv(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn close(fd: c_int) c_int;
+extern fn flock(fd: c_int, op: c_int) c_int;
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 extern fn unsetenv(name: [*:0]const u8) c_int;
 const RTLD_DEFAULT: ?*anyopaque = null;
 
@@ -51,11 +55,82 @@ pub fn toggleRunning() bool {
     return true;
 }
 
+const lock_env = "DKDE_TERM_DROPDOWN_LOCKFD";
+
+fn lockPath(buf: []u8) ?[:0]const u8 {
+    const dir = std.mem.span(glib.getUserRuntimeDir());
+    return std.fmt.bufPrintSentinel(buf, "{s}/dkde-term-dropdown.lock", .{dir}, 0) catch null;
+}
+
+/// Takes the lock on `path` (kept until this process ends), or says another process holds it. Returns the
+/// descriptor; the caller leaves it open on purpose.
+fn lockAt(path: [:0]const u8) ?c_int {
+    const o_rdwr = 2;
+    const o_creat = 0o100;
+    const fd = open(path.ptr, o_rdwr | o_creat, @as(c_uint, 0o600));
+    if (fd < 0) return null;
+    const lock_ex = 2;
+    const lock_nb = 4;
+    if (flock(fd, lock_ex | lock_nb) != 0) {
+        _ = close(fd);
+        return null;
+    }
+    return fd;
+}
+
+/// Two F12 presses in a row, before the first terminal listens, used to start two drop-down terminals. The first
+/// process to get here holds a lock for as long as it lives; the other waits a moment for the first one's socket,
+/// asks it to toggle, and ends. True when this process is the one to start the terminal.
+pub fn claimStart() bool {
+    // The restarted copy already has the lock (the descriptor is kept across the restart).
+    if (glib.getenv("DKDE_TERM_DROPDOWN_CHILD") != null) return true;
+    var buf: [512]u8 = undefined;
+    const path = lockPath(&buf) orelse return true; // no runtime folder: no protection, as before
+    if (lockAt(path)) |fd| {
+        var num: [16]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&num, "{d}", .{fd}, 0)) |text| _ = setenv(lock_env, text.ptr, 1) else |_| {}
+        return true;
+    }
+    // Another one is starting: it listens within a second or two.
+    var tries: usize = 0;
+    while (tries < 15) : (tries += 1) {
+        if (toggleRunning()) break;
+        std.Io.sleep(@import("common").fsio.io(), std.Io.Duration.fromMilliseconds(200), .awake) catch {};
+    }
+    return false;
+}
+
+/// The lock stays with this process only: what it starts (the shells) must not keep it.
+pub fn sealLock() void {
+    const text = glib.getenv(lock_env) orelse return;
+    const fd = std.fmt.parseInt(c_int, std.mem.span(text), 10) catch return;
+    const f_setfd = 2;
+    const fd_cloexec = 1;
+    _ = fcntl(fd, f_setfd, @as(c_int, fd_cloexec));
+    _ = unsetenv(lock_env);
+}
+
+test "a second claim of the same lock is refused while the first is held" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    const path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/dd.lock", .{dir}, 0);
+    defer std.testing.allocator.free(path);
+    const first = lockAt(path) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(lockAt(path) == null);
+    _ = close(first);
+    // Released: someone else may have it now.
+    const again = lockAt(path) orelse return error.TestUnexpectedResult;
+    _ = close(again);
+}
+
 const old_preload = "DKDE_TERM_OLD_LD_PRELOAD";
 
 /// Once restarted with the library loaded, puts the environment back as it
 /// was: the shells started here must not load it too.
 pub fn restoreEnvironment() void {
+    sealLock();
     const before = glib.getenv(old_preload) orelse return;
     if (std.mem.span(before).len > 0) {
         _ = setenv("LD_PRELOAD", before, 1);

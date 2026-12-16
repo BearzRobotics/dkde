@@ -108,6 +108,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (want_dropdown) {
         // A running drop-down terminal only shows or hides itself.
         if (dropdown.toggleRunning()) return;
+        if (!dropdown.claimStart()) return;
         dropdown.reexecWithLayerShell(@ptrCast(init.args.vector));
         // Only the restarted program, or one that could not restart, gets here.
         dropdown.restoreEnvironment();

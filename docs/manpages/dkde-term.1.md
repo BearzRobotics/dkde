@@ -88,6 +88,9 @@ The first **--dropdown** starts itself again with **libgtk4-layer-shell.so.0** p
 $XDG_RUNTIME_DIR/dkde-term-dropdown.sock
 : Control socket of the running drop-down terminal.
 
+$XDG_RUNTIME_DIR/dkde-term-dropdown.lock
+: Held (flock) by the drop-down terminal from the moment it starts until it ends. Two **--dropdown** runs in quick succession, before the first has a socket, used to start two terminals; the second now waits up to three seconds for the first one's socket, asks it to toggle and ends. The lock is released by the system when the process ends, so a crash leaves nothing to clean up.
+
 $XDG_DATA_DIRS/dkde/term.toml
 : System defaults (see **term.toml**(5)).
 
