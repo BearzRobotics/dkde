@@ -628,7 +628,9 @@ const Parser = struct {
         };
         if (!(std.ascii.isDigit(r[0]) or (r[0] == '.' and r.len > 1 and std.ascii.isDigit(r[1])))) return null;
         var end: usize = 0;
-        while (end < r.len and (std.ascii.isDigit(r[end]) or r[end] == '.')) end += 1;
+        // An underscore between two digits only groups them (1_000 is 1000, as in Qalculate).
+        while (end < r.len and (std.ascii.isDigit(r[end]) or r[end] == '.' or
+            (r[end] == '_' and end > 0 and std.ascii.isDigit(r[end - 1]) and end + 1 < r.len and std.ascii.isDigit(r[end + 1])))) end += 1;
         // An exponent only when digits follow, so "2e" is 2·e.
         if (end + 1 < r.len and (r[end] == 'e' or r[end] == 'E')) {
             var look = end + 1;
@@ -643,7 +645,17 @@ const Parser = struct {
             return self.fail(error.Syntax);
         }
         self.pos += end;
-        const n = num.parseDecimal(self.a, r[0..end]) catch |e| return self.fail(e);
+        const digits = if (std.mem.indexOfScalar(u8, r[0..end], '_') == null) r[0..end] else blk: {
+            const plain = try self.a.alloc(u8, end);
+            var kept: usize = 0;
+            for (r[0..end]) |ch| {
+                if (ch == '_') continue;
+                plain[kept] = ch;
+                kept += 1;
+            }
+            break :blk plain[0..kept];
+        };
+        const n = num.parseDecimal(self.a, digits) catch |e| return self.fail(e);
         if (self.mode.programmer and !n.isInteger()) return self.fail(error.NotInteger);
         return try self.node(.{ .number = n });
     }
@@ -3028,6 +3040,26 @@ test "a copy of the variables shares nothing, and a cancelled calculation ends" 
     }
     var cancel: std.atomic.Value(bool) = .init(true);
     try std.testing.expectError(error.TooLarge, run(a, &session, "sum(1/k, k, 1, 1000000)", .{ .cancel = &cancel }, &p));
+}
+
+test "an underscore between digits only groups them" {
+    var t = Tester.init();
+    defer t.deinit();
+    try t.expect("1000", "1_000");
+    try t.expect("1001", "1_000 + 1");
+    try t.expect("1234567.5", "1_234_567.5");
+    // Not between two digits: still a name, as before.
+    try t.expect("6", "x_1 = 2; 3 x_1");
+}
+
+test "a conversion to a product of units keeps the product" {
+    var t = Tester.init();
+    defer t.deinit();
+    try t.expect("1 kg·m/s²", "1 N to kg m/s^2");
+    try t.expect("5 kg·m²/s²", "5 J to kg m^2/s^2");
+    // Elsewhere a product of coherent units still takes the name it has.
+    try t.expect("5 N", "5 kg m/s^2");
+    try t.expect("1 N", "1 kg m/s^2 to N");
 }
 
 test "implicit multiplication" {

@@ -1081,7 +1081,14 @@ pub const Rich = struct {
         if (std.mem.eql(u8, lower, "multisolve")) return self.multisolve(arg_nodes, b);
         if (std.mem.eql(u8, lower, "eq")) return error.Domain;
         const args = try a.alloc(Value, arg_nodes.len);
-        for (arg_nodes, 0..) |an, i| args[i] = try self.value(an, b);
+        const converting = std.mem.eql(u8, lower, "to") and arg_nodes.len == 2;
+        for (arg_nodes, 0..) |an, i| {
+            // The units asked for stay as written ("to kg m/s^2" is not turned into N).
+            const before = quantity.keep_products;
+            quantity.keep_products = converting and i == 1;
+            defer quantity.keep_products = before;
+            args[i] = try self.value(an, b);
+        }
 
         if (std.mem.eql(u8, lower, "to")) {
             if (args.len != 2) return error.WrongArguments;

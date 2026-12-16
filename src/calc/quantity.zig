@@ -810,9 +810,13 @@ fn normalize(a: std.mem.Allocator, value_in: Number, list_in: []const UPow) Erro
 
 const derived_order = [_][]const u8{ "N", "J", "W", "Pa", "C", "V", "Ω", "F", "S", "Wb", "T", "H", "Hz" };
 
+/// Set while the target of a conversion is worked out: `1 N to kg m/s^2` asks for kg·m/s², and that product must
+/// stay as it was written instead of taking the name N. Per thread, since calculations run off the UI thread.
+pub threadlocal var keep_products: bool = false;
+
 /// A product of coherent SI units that is a named unit takes its name.
 fn derive(a: std.mem.Allocator, q: Quantity) Error!Quantity {
-    if (q.units.len == 0) return q;
+    if (q.units.len == 0 or keep_products) return q;
     for (q.units) |u| {
         if (u.unit.offset != null) return q;
         if (!num.isOneNumber(u.unit.factor)) return q;
