@@ -104,9 +104,8 @@ check() {
     [ -d zig-pkg ] || die "no zig-pkg/ directory: use the release tarball, or run 'zig build --fetch' once with a network."
 }
 
-build() {
-    check
-    say "building (mode $MODE, cpu $CPU${TARGET:+, target $TARGET}${WLROOTS:+, wlroots $WLROOTS})"
+# Builds, and installs into $DESTDIR$PREFIX.
+zig_install() {
     compositor=false wm=false
     [ "$COMPOSITOR" = yes ] && compositor=true
     [ "$WM" = yes ] && wm=true
@@ -126,10 +125,33 @@ build() {
             ${XCB_PREFIX:+-Dxcb-prefix="$XCB_PREFIX"} \
             --system "$src/zig-pkg" --prefix "$PREFIX" $FLAGS install)
     fi
-    # The files take their modes from the build folder: made owner-writable and not writable by group or
-    # others, whatever the umask of the build was (a package built under umask 002 would ship group-writable
-    # programs and init scripts).
-    chmod -R u+rwX,go+rX,go-w "$PREFIX"
+}
+
+build() {
+    check
+    say "building (mode $MODE, cpu $CPU${TARGET:+, target $TARGET}${WLROOTS:+, wlroots $WLROOTS})"
+    # New folders get mode 755 whatever the umask of the caller.
+    umask 022
+    zig_install
+    fix_modes
+}
+
+# The files take their modes from the build folder: they are made owner-writable and not writable by
+# group or others (a package built under umask 002 would ship group-writable programs and init scripts).
+# Only the files dkde installed: $PREFIX holds everyone else's too. A second install into an empty
+# folder gives the list of them.
+fix_modes() {
+    modes=$(mktemp -d)
+    trap 'rm -rf "$modes"' EXIT
+    (
+        DESTDIR=$modes
+        export DESTDIR
+        zig_install >/dev/null
+    )
+    installed=$(cd "$DESTDIR$PREFIX" && pwd)
+    (cd "$modes$PREFIX" && find . -type f -exec sh -c 'cd "$1" && shift && chmod u+rwX,go+rX,go-w "$@"' sh "$installed" {} +)
+    rm -rf "$modes"
+    trap - EXIT
 }
 
 # Puts the file $1 at $2 with mode $3. A file already there that differs is the

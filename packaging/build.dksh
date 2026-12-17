@@ -123,6 +123,14 @@ fn build() {
 	check()
 	const tuning = (target == "" ? "" : ", target ${target}") + (wlroots == "" ? "" : ", wlroots ${wlroots}")
 	say("building (mode ${mode}, cpu ${cpu}${tuning})")
+	# New folders get mode 755 whatever the umask of the caller.
+	umask 022
+	zigInstall()
+	fixModes()
+}
+
+# Builds, and installs into $DESTDIR$PREFIX.
+fn zigInstall() {
 	const compositor = withCompositor == "yes" ? "true" : "false"
 	const wm = withWm == "yes" ? "true" : "false"
 	# --system: never touch the network, read dependencies from zig-pkg/.
@@ -147,10 +155,26 @@ fn build() {
 		$zig @xwords
 		cd $src
 	}
-	# The files take their modes from the build folder: made owner-writable and not writable by group or
-	# others, whatever the umask of the build was (a package built under umask 002 would ship group-writable
-	# programs and init scripts).
-	chmod -R u+rwX,go+rX,go-w $prefix
+}
+
+# The files take their modes from the build folder: they are made owner-writable and not writable by
+# group or others (a package built under umask 002 would ship group-writable programs and init scripts).
+# Only the files dkde installed: the prefix holds everyone else's too. A second install into an empty
+# folder gives the list of them.
+fn fixModes() {
+	const modes = $(mktemp -d)
+	const real = env.DESTDIR
+	const installed = path.abs("${real}${prefix}")
+	try {
+		env.DESTDIR = modes
+		zigInstall()
+		cd ${modes}${prefix}
+		find . -type f -exec sh -c 'cd "$1" && shift && chmod u+rwX,go+rX,go-w "$@"' sh $installed '{}' '+'
+	} finally {
+		cd $src
+		env.DESTDIR = real
+		rm -rf $modes
+	}
 }
 
 # Puts the file `from` at `to` with mode `perm`. A file already there that differs is the

@@ -48,5 +48,30 @@ compare "another greeter account" GREETD_USER=greeter INIT=none
 compare "an unknown init" INIT=bogus
 compare "an unknown PAM form" PAM_FORM=bogus
 
+# Modes are changed on the files dkde installed and nothing else: the prefix (/usr) holds everyone's
+# files. Stand-ins for zig and pkg-config; the whole script runs, from a copy of packaging/.
+mkdir -p "$T/bin" "$T/src/packaging" "$T/src/zig-pkg" "$T/src/src/xcomp"
+cp "$root/packaging/build.sh" "$root/packaging/build.dksh" "$T/src/packaging/"
+cat > "$T/bin/zig" <<'ZIG'
+#!/bin/sh
+[ "$1" = version ] && { echo 0.17.1; exit 0; }
+while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix=$2; shift; done
+mkdir -p "$DESTDIR$prefix/bin"
+echo built > "$DESTDIR$prefix/bin/dkde-standin"
+chmod 775 "$DESTDIR$prefix/bin/dkde-standin"
+ZIG
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/pkg-config"
+cp "$T/bin/pkg-config" "$T/bin/wayland-scanner"
+chmod 755 "$T/bin"/*
+for impl in sh dksh; do
+    rm -rf "$T/usr" "$T/src/zig-out"
+    mkdir -p "$T/usr/bin"
+    echo secret > "$T/usr/bin/other"; chmod 660 "$T/usr/bin/other"
+    PATH="$T/bin:$PATH" PREFIX="$T/usr" $impl "$T/src/packaging/build.$([ $impl = sh ] && echo sh || echo dksh)" build \
+        > "$T/modes.log" 2>&1 || fail "$impl: build with stand-ins: $(tail -3 "$T/modes.log")"
+    [ "$(stat -c %a "$T/usr/bin/other")" = 660 ] || fail "$impl: a file dkde did not install had its mode changed"
+    [ "$(stat -c %a "$T/src/zig-out/stage$T/usr/bin/dkde-standin")" = 755 ] || fail "$impl: an installed file kept a group-writable mode"
+done
+
 [ "$status" -eq 0 ] && echo "ok   build.dksh stages what build.sh stages"
 exit "$status"

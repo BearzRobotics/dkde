@@ -5,6 +5,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 ## 0.3.9-rc16 (2026-12-17)
 
 - **`dkde-theme palette [FILE]`** writes a colour worksheet (SVG, or PNG with ImageMagick) for working out a theme with an artist: every colour a theme can set, its normal value, a box to fill and a box for the hex value.
+- **Fix: `packaging/build.sh` and `build.dksh` changed the permissions of everything under the install prefix** (`chmod -R` on `/usr`, not on the staged files; rc14 and rc15). Run as root, even with `DESTDIR` set, it made every file there readable by all and removed group and other write; run as an ordinary user, the build stopped with an error. Only the files dkde installs are changed now. If you ran either script as root from rc14 or rc15, restore the system's file modes (reinstall the packages, or your package manager's fix command).
 
 ## 0.3.9-rc15 (2026-12-16)
 
