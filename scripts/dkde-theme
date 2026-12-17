@@ -22,11 +22,11 @@ Commands:
                        with every key, a style.css, folders for wallpapers,
                        icons and fonts, a README and a Makefile that installs
                        it. NAME is letters, digits, dot, dash and underscore.
-  palette [FILE]       Write a colour worksheet for an artist: every part a theme
-                       can colour, with its normal colour, a box to fill and a
-                       box for the hex value. FILE is dkde-palette.svg by
-                       default; a name ending in .png gives a PNG (needs
-                       ImageMagick). An existing file is not overwritten.
+  palette [FILE]       Write a colour worksheet for an artist: every colour a
+                       theme can set, its normal value, a box to fill and a box
+                       for the hex value. FILE is dkde-palette.svg by default;
+                       a name ending in .png gives a PNG (needs ImageMagick).
+                       An existing file is not overwritten.
   check THEME-DIR      Read theme.toml and say what is wrong with it: unknown
                        groups and keys, colours that are not colours, files it
                        names that are missing.
