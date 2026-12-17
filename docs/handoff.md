@@ -10,13 +10,40 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## Start here (2026-12-16, v0.3.9-rc15)
 
-rc15 follows rc14 with the hardening batch (touch, login screen layout, locked password page, background work for wallpaper, drafts, hex, snip, and more); rc14 had the effects work, the X11 port of it, VPN on the Network page, password
-hardening and the audit fixes; `CHANGELOG.md` has the list and `docs/roadmap/effects-and-hardening.md`
-the order it was done in and what is not verified. Checked before the tag: `zig build`,
-`zig build test`, `tests/doc-coverage.py`, `tests/cli-contract.sh`. `dkde-xcomp` cannot be built on the
-owner's machine (no `xcb/damage.h`); it was built and run under Xvfb on the test machine (192.168.1.157,
-private session only). Not verified: real monitors and multi-screen hot corners, touch, a real login
-session with the new effects. Headless compositor tests need `DKDE_NO_AUTOSTART=1`.
+**Where it stands.** v0.3.9-rc15 is released as a pre-release (tag `v0.3.9-rc15`, tarball sha256
+`51c3499703c83babc3e2f476eb0e388a0cafb6a518ac60141daba0052985b562`,
+https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc15). master is that release plus this note.
+rc14 (2026-12-15) had the effects work, the X11 port of it, VPN on the Network page, password hardening
+and the audit fixes. rc15 is the hardening batch the owner asked to have fixed first: touch screens in
+the compositor, the login screen's layout name and visible prompts, the padlock password in a locked
+page, wallpaper / dkde-edit drafts / dkde-hex reads / dkde-snip PNGs off the UI thread, the panel socket
+cap, huge-image limits, parted loop-device cleanup, the apk catalog parser. `CHANGELOG.md` lists them;
+`docs/roadmap/effects-and-hardening.md` has the order and what is open.
+
+**Checked on the release commit:** `zig build` (plain and `-Dcompositor=true`), `zig build test`,
+`tests/doc-coverage.py`, `tests/cli-contract.sh`, `tests/session-scripts.sh`, `tests/greeter.py`, and an
+offline build from the tarball (clean `git worktree`, `unshare -rn`, empty `ZIG_GLOBAL_CACHE_DIR`: 38 programs).
+Lesson: the first rc15 build failed because the greeter's layout code did not compile (the entry's
+`getDelegate()` is an `Editable`; it needs `gobject.ext.cast(gtk.Text, ...)`). It had been committed that
+way and reported as passing; always read the build's exit, not only grep for `^error` after a partial run.
+
+**Not verified:** real touch hardware (only a temporary stand-in touch device tapping a calculator key
+under the headless compositor; touch does not drive Alt-drag, overview or hot corners), the login screen
+layout switch and visible prompts on real hardware, `dkde-xcomp` on the owner's machine (no
+`xcb/damage.h`; built and run under Xvfb on the test machine 192.168.1.157, private session only), a
+real multi-gigabyte hex file or huge GIF, `tests/all.sh`, the fresh-install check, wlroots 0.20 contract
+runs, real monitors and multi-screen hot corners.
+
+**Open (not requested yet):** desktop icons rebuild fully on each change, the tray serves one client at a
+time, start-menu work on the UI thread, PDF thumbnails on the UI thread, session teardown on SIGTERM; not
+yet audited: calendar UI, Task Manager firewall pages, seatd, xcomp. Details in the roadmap file.
+
+**dkbuild** (the packaging session) was told about rc15 on 2026-12-16 with the checksum and recipe version
+`0.3.9_rc15` (no `-`); no reply seen yet. Claude does not touch the laptop's or the test machine's packages.
+
+**Rules that bit before:** headless compositor tests need `DKDE_NO_AUTOSTART=1` and a check afterwards that
+only the owner's two pipewire processes run; GUI tests use a throwaway HOME and an isolated dbus; never run
+dkde-parted on a real disk; no script may ever print a sudo password; do not tag or release unless asked.
 
 ## Earlier: 2026-12-13, after v0.3.9-rc13
 
