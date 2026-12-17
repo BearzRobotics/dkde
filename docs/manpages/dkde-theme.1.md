@@ -10,6 +10,8 @@ dkde-theme [-h | --help] [-V | --version]
 
 dkde-theme new NAME [DIR]
 
+dkde-theme palette [FILE]
+
 dkde-theme check THEME-DIR
 
 dkde-theme list
@@ -22,6 +24,9 @@ A DKDE theme is a folder that holds a **theme.toml**(5) and, if it needs them, a
 # COMMANDS
 new NAME [DIR]
 : Makes the folder DIR/NAME (DIR is the current folder when left out) holding a commented **theme.toml** with every key, a style.css with the colour variables listed, folders for wallpapers, icons and fonts with a README in each, a README.md and a Makefile whose **install** target puts the theme where DKDE looks for it (**make install PREFIX=/usr DESTDIR=pkg**). It refuses to write into a folder that exists. NAME is letters, digits, dot, dash and underscore, and does not start with a dot: it is the name the theme is chosen by.
+
+palette [FILE]
+: Writes a colour worksheet, one picture to work out a palette on with an artist before any theme file is written. It lists every colour a theme can set (the interface for light and for dark, the desktop, the login screen, the terminal) with its normal value, a box to fill and a box for the hex value, and then the parts of a theme that are not colours. FILE is **dkde-palette.svg** by default. A name ending in **.svg** gives an SVG, to edit in a drawing program such as Inkscape; one ending in **.png** gives a picture for a paint program and needs ImageMagick. An existing file is not overwritten. The values are not read back: copy them into theme.toml.
 
 check THEME-DIR
 : Reads THEME-DIR/theme.toml and reports each unknown group or key, each colour that is not a colour, each file it names that is missing and a folder name that is not a theme name. Exit status 0 means no problems.
@@ -44,7 +49,7 @@ try THEME-DIR [COMMAND [ARGUMENT...]]
 : Done, or the theme has no problems.
 
 1
-: **check** found problems, **new** found the folder already there, or **try** found no theme.toml.
+: **check** found problems, **new** found the folder already there, **palette** found the file already there or could not write it, or **try** found no theme.toml.
 
 2
 : An unknown option or command, a missing argument, or a name that is not a theme name.

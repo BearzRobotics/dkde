@@ -87,4 +87,33 @@ for pair in appearance:appearance_keys wallpaper:wallpaper_keys greeter:greeter_
 done
 [ "$(grep '^const colorKeys' "$S" | grep -o '"[^"]*"' | tr -d '"' | sort)" = "$(zig_list color_keys)" ] || fail "colorKeys differ from color_keys"
 
+# The worksheet lists every colour a theme can set, with the colours the sources really use.
+dksh "$S" palette "$T/p.svg" >/dev/null || fail "palette"
+dksh "$S" palette "$T/p.svg" >/dev/null 2>&1; [ $? -eq 1 ] || fail "palette overwrote a file"
+dksh "$S" palette "$T/p.txt" >/dev/null 2>&1; [ $? -eq 2 ] || fail "palette took a .txt name"
+dksh "$S" palette "$T/no/such/p.svg" >/dev/null 2>&1; [ $? -eq 1 ] || fail "palette into a missing folder is status 1"
+(cd "$T" && dksh "$OLDPWD/$S" palette >/dev/null) && [ -s "$T/dkde-palette.svg" ] || fail "palette without a name"
+if command -v python3 >/dev/null 2>&1; then
+	python3 -I -c 'import sys, xml.dom.minidom; xml.dom.minidom.parse(sys.argv[1])' "$T/p.svg" || fail "the worksheet is not XML"
+fi
+has() { grep -q "id=\"$1\"" "$T/p.svg" || fail "the worksheet has no $1"; }
+has fill-colors-light-accent
+for k in $(zig_list color_keys); do has "fill-colors-light-$k"; has "hex-colors-light-$k"; has "fill-colors-dark-$k"; done
+for k in $(zig_list greeter_color_keys); do has "fill-greeter-colors-$k"; has "hex-greeter-colors-$k"; done
+for k in $(zig_list terminal_keys); do [ "$k" = color-scheme ] || has "fill-terminal-$k"; done
+has fill-wallpaper-color
+# Each dkde_ colour of the stylesheet is the light "Now" value (primary is one too).
+sed -n 's/^@define-color dkde_\([a-z_]*\) \(#[0-9a-f]*\);.*/\1 \2/p' data/style.css | while read -r name value; do
+	key=$(echo "$name" | tr _ -)
+	grep -q "id=\"now-colors-light-$key\".*fill=\"$value\"" "$T/p.svg" || fail "the light $key in the worksheet is not $value"
+done || exit 1
+sed -n '/^const dark_surfaces/,/^;/s/.*@define-color dkde_\([a-z_]*\) \(#[0-9a-f]*\);.*/\1 \2/p' src/common/style.zig | while read -r name value; do
+	key=$(echo "$name" | tr _ -)
+	grep -q "id=\"now-colors-dark-$key\".*fill=\"$value\"" "$T/p.svg" || fail "the dark $key in the worksheet is not $value"
+done || exit 1
+# The login screen's values, as written under each swatch.
+sed -n 's/.*\.key = "\([a-z-]*\)", \.css = .*\.default = "\([^"]*\)".*/\1|\2/p' src/greeter/theme.zig | while IFS='|' read -r key value; do
+	grep -qF "[\"$key\", " "$S" && grep -F "[\"$key\", " "$S" | grep -qF "\"$value\"]" || fail "the login $key in the worksheet is not $value"
+done || exit 1
+
 echo "ok   dkde-theme"

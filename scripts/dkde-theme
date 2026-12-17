@@ -5,6 +5,7 @@ const helpText = """
 dkde-theme - make, check, list and try DKDE themes
 
 Usage: dkde-theme new NAME [DIR]
+       dkde-theme palette [FILE]
        dkde-theme check THEME-DIR
        dkde-theme list
        dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]
@@ -21,6 +22,11 @@ Commands:
                        with every key, a style.css, folders for wallpapers,
                        icons and fonts, a README and a Makefile that installs
                        it. NAME is letters, digits, dot, dash and underscore.
+  palette [FILE]       Write a colour worksheet for an artist: every part a theme
+                       can colour, with its normal colour, a box to fill and a
+                       box for the hex value. FILE is dkde-palette.svg by
+                       default; a name ending in .png gives a PNG (needs
+                       ImageMagick). An existing file is not overwritten.
   check THEME-DIR      Read theme.toml and say what is wrong with it: unknown
                        groups and keys, colours that are not colours, files it
                        names that are missing.
@@ -29,7 +35,8 @@ Commands:
                        chosen as the theme, without installing it. Nothing
                        is written to your settings.
 
-Exit status: 0 done; 1 the theme has errors (check), or the folder exists (new);
+Exit status: 0 done; 1 the theme has errors (check), the folder or file exists
+(new, palette) or cannot be written;
 2 unknown option or command, or a missing argument.
 Manual: man dkde-theme, man theme.toml
 """
@@ -400,6 +407,7 @@ fonts, the icons, the wallpaper, the terminal colours and the login screen. Edit
 every key in it is commented out until you set it, and a key you leave alone keeps the
 normal DKDE look. You never copy the DKDE style sheet: you only write what is different.
 
+    dkde-theme palette       a colour worksheet (SVG) to agree the colours on first
     dkde-theme check .       look for mistakes
     dkde-theme try .         open Settings with the theme chosen, nothing installed
     make install             install into /usr (or PREFIX=~/.local, DESTDIR=pkg)
@@ -601,6 +609,206 @@ fn newTheme(name, parent) {
 	return 0
 }
 
+# The worksheet of `dkde-theme palette`. Each row: key, what it paints, normal colour
+# (light), normal colour (dark). The colours are those of data/style.css, common/style.zig,
+# greeter/theme.zig and the terminal's "linux" scheme; tests/dkde-theme.sh compares them.
+const sheetInterface = [
+	["accent", "Start button, selections, highlights", "#3584e4", "#3584e4"],
+	["bg", "Window background and taskbar", "#f6f5f4", "#242426"],
+	["fg", "Text on the background", "#1e1e1e", "#f3f3f5"],
+	["chrome-alt", "Title bars, toolbars, status bars", "#ebeae8", "#1e1e20"],
+	["surface", "Lists, text fields, cards, menus", "#ffffff", "#2c2c2e"],
+	["surface-dim", "Sunken areas: table headers, wells", "#eae9e7", "#18181a"],
+	["container", "Side panels, tool strips", "#f2f1f0", "#343437"],
+	["fg-dim", "Secondary text: hints, descriptions", "#5e5c64", "#a1a1a6"],
+	["outline", "Quiet 1 pixel borders", "#deddda", "#3d3d40"],
+	["outline-strong", "Borders that must be seen", "#c0bfbc", "#555559"],
+	["selection", "Selected row or cell", "#e3effc", "#1e3a5f"],
+	["primary", "Filled buttons (white text on it)", "#1c71d8", ""],
+	["success", "Done, connected, healthy", "#26a269", "#26a269"],
+	["warning", "Getting full", "#f5c211", "#f5c211"],
+	["caution", "Nearly full", "#ff7800", "#ff7800"],
+	["danger", "Failed, destructive", "#c01c28", "#c01c28"],
+	["osd", "Volume and brightness pill", "#1e1e1e", "#1e1e1e"]
+]
+const sheetDesktop = [["color", "Desktop colour behind the wallpaper", "#3a6ea5"]]
+const sheetGreeter = [
+	["background", "Behind the picture", "#1d2638"],
+	["panel", "Top and bottom bars", "rgba(0, 0, 0, 0.35)"],
+	["panel-text", "Text on those bars", "#f3f3f5"],
+	["card", "The sign-in card", "rgba(0, 0, 0, 0.62)"],
+	["card-border", "Border of the card", "rgba(255, 255, 255, 0.22)"],
+	["text", "Text on the card", "#f3f3f5"],
+	["accent", "Buttons and focus", "#3584e4"],
+	["input", "Password field", "rgba(255, 255, 255, 0.12)"]
+]
+const sheetTerminal = [
+	["color-background", "Terminal background", "#000000"],
+	["color-foreground", "Terminal text", "#aaaaaa"],
+	["color-0", "Black", "#000000"],
+	["color-1", "Red", "#aa0000"],
+	["color-2", "Green", "#00aa00"],
+	["color-3", "Yellow (brown)", "#aa5500"],
+	["color-4", "Blue", "#0000aa"],
+	["color-5", "Magenta", "#aa00aa"],
+	["color-6", "Cyan", "#00aaaa"],
+	["color-7", "White", "#aaaaaa"],
+	["color-8", "Bright black", "#555555"],
+	["color-9", "Bright red", "#ff5555"],
+	["color-10", "Bright green", "#55ff55"],
+	["color-11", "Bright yellow", "#ffff55"],
+	["color-12", "Bright blue", "#5555ff"],
+	["color-13", "Bright magenta", "#ff55ff"],
+	["color-14", "Bright cyan", "#55ffff"],
+	["color-15", "Bright white", "#ffffff"]
+]
+# Parts of a theme that are not colours.
+const sheetOther = [
+	["Desktop wallpaper", "PNG or JPEG, 3840 x 2160; keep the subject in the middle"],
+	["Login screen background", "Same size, softer than the wallpaper"],
+	["Login screen logo", "Transparent PNG (256 x 256 or more) or SVG"],
+	["Interface font", "Family and size, with its licence"],
+	["Monospace font", "Family and size, with its licence"],
+	["Icon theme (apps, folders)", "Name of an existing one, or new artwork"],
+	["Icon theme (small glyphs)", "Name of an existing one, or new artwork"],
+	["Shapes (style.css)", "Corner radius, spacing, font weight"],
+	["Light, dark or both", "Which scheme the theme is meant for"]
+]
+
+fn svgText(x, y, words, size = 15, weight = "normal", ink = "#1e1e1e") {
+	return "<text x=\"${x}\" y=\"${y}\" font-size=\"${size}\" font-weight=\"${weight}\" fill=\"${ink}\">${words}</text>\n"
+}
+
+fn svgBox(id, x, y, width, paint = "#ffffff") {
+	return "<rect id=\"${id}\" x=\"${x}\" y=\"${y}\" width=\"${width}\" height=\"28\" fill=\"${paint}\" stroke=\"#77767b\" stroke-width=\"1\"/>\n"
+}
+
+# The normal colour (small swatch and value), the box to fill and the box for the hex value.
+fn svgCell(id, x, y, normal) {
+	var out = ""
+	if (normal != "") {
+		if (text.startsWith(normal, "rgba(")) {
+			# A see-through colour, shown over the login background. Not every SVG
+			# reader knows rgba(), so the opacity is written on its own.
+			var parts = text.split(text.slice(normal, 5, len(normal) - 6), ",")
+			var solid = "rgb(${text.trim(parts[0])},${text.trim(parts[1])},${text.trim(parts[2])})"
+			out = out + svgBox("under-${id}", x, y, 28, "#1d2638")
+			out = out + "<rect x=\"${x}\" y=\"${y}\" width=\"28\" height=\"28\" fill=\"${solid}\" fill-opacity=\"${text.trim(parts[3])}\"/>\n"
+		} else {
+			out = out + svgBox("now-${id}", x, y, 28, normal)
+		}
+		out = out + svgText(x, y + 40, normal, 10, "normal", "#5e5c64")
+	}
+	out = out + svgBox("fill-${id}", x + 40, y, 110)
+	out = out + svgBox("hex-${id}", x + 160, y, 110)
+	return out + svgText(x + 166, y + 19, "#", 15, "normal", "#9a9996")
+}
+
+fn svgHead(x, y, title, columns) {
+	var out = svgText(x, y, title, 21, "bold")
+	for (column in columns) {
+		out = out + svgText(column + 40, y, "Colour", 13, "bold") + svgText(column + 160, y, "Hex", 13, "bold")
+		out = out + svgText(column, y, "Now", 13, "bold")
+	}
+	return out
+}
+
+# Rows with one colour each, under a heading; returns the drawing and the next free y.
+fn svgSection(group, title, rows, x, top) {
+	var out = svgHead(x, top, title, [x + 330])
+	var y = top + 14
+	for (row in rows) {
+		out = out + svgText(x, y + 14, row[0], 15, "bold") + svgText(x, y + 30, row[1], 12, "normal", "#5e5c64")
+		out = out + svgCell("${group}-${row[0]}", x + 330, y, row[2])
+		y = y + 46
+	}
+	return {svg: out, y: y}
+}
+
+fn paletteSvg() {
+	var body = svgText(40, 50, "DKDE theme colour worksheet", 30, "bold")
+	body = body + svgText(40, 80, "Fill each Colour box, then write its value in the Hex box (#rrggbb, plus the opacity if see-through). Leave a row empty to keep the colour under Now.")
+	body = body + svgText(40, 118, "Theme name: ______________________") + svgText(440, 118, "Artist: ______________________") + svgText(800, 118, "Date: ______________")
+
+	# Interface colours: a light and a dark set.
+	body = body + svgText(40, 160, "Desktop and programs", 21, "bold")
+	body = body + svgText(370, 160, "LIGHT", 17, "bold") + svgText(660, 160, "DARK", 17, "bold")
+	body = body + svgHead(40, 186, "", [370, 660])
+	var y = 200
+	for (row in sheetInterface) {
+		var key = row[0]
+		body = body + svgText(40, y + 14, key, 15, "bold") + svgText(40, y + 30, row[1], 12, "normal", "#5e5c64")
+		if (key == "accent") {
+			body = body + svgCell("colors-light-${key}", 370, y, row[2])
+			body = body + svgText(660, y + 19, "one value for light and dark", 12, "normal", "#5e5c64")
+		} else {
+			body = body + svgCell("colors-light-${key}", 370, y, row[2])
+			body = body + svgCell("colors-dark-${key}", 660, y, row[3])
+			if (key == "primary") { body = body + svgText(660, y + 40, "now: a darker accent", 10, "normal", "#5e5c64") }
+		}
+		y = y + 46
+	}
+	var desktop = svgSection("wallpaper", "Desktop", sheetDesktop, 40, y + 30)
+	body = body + desktop.svg
+	var leftEnd = desktop.y
+
+	var greeter = svgSection("greeter-colors", "Login screen", sheetGreeter, 980, 186)
+	var terminal = svgSection("terminal", "Terminal", sheetTerminal, 980, greeter.y + 40)
+	body = body + greeter.svg + terminal.svg
+
+	# Under the left column: what else a theme holds.
+	y = leftEnd + 40
+	body = body + svgText(40, y, "Not colours: also part of a theme", 21, "bold")
+	y = y + 14
+	for (item in sheetOther) {
+		body = body + svgText(40, y + 14, item[0], 15, "bold") + svgText(40, y + 30, item[1], 12, "normal", "#5e5c64")
+		body = body + svgBox("other-${y}", 370, y, 560)
+		y = y + 46
+	}
+
+	var height = math.max(y, terminal.y) + 30
+	return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1640\" height=\"${height}\" viewBox=\"0 0 1640 ${height}\" font-family=\"sans-serif\">\n<rect width=\"1640\" height=\"${height}\" fill=\"#ffffff\"/>\n${body}</svg>\n"
+}
+
+fn writePalette(target) {
+	var ext = text.lower(path.ext(target))
+	if (ext != ".svg" && ext != ".png") {
+		printErr("dkde-theme: ${target}: the name must end in .svg or .png\n")
+		return 2
+	}
+	if (path.type(target) != null) {
+		printErr("dkde-theme: ${target} already exists; nothing was written\n")
+		return 1
+	}
+	var drawing = paletteSvg()
+	if (ext == ".svg") {
+		try {
+			file.write(target, drawing)
+		} catch (e) {
+			printErr("dkde-theme: cannot write ${target}: ${e}\n")
+			return 1
+		}
+	} else {
+		var made = capture(mktemp -d)
+		if (made.status != 0) {
+			printErr("dkde-theme: cannot make a temporary folder\n")
+			return 1
+		}
+		var stage = made.out
+		var source = path.join(stage, "palette.svg")
+		file.write(source, drawing)
+		var full = path.abs(target)
+		var result = status(magick $source "png:${full}")
+		rm -rf $stage
+		if (result != 0) {
+			printErr("dkde-theme: could not make the PNG (is ImageMagick installed?); a name ending in .svg needs nothing\n")
+			return 1
+		}
+	}
+	print("Wrote ${target}\n")
+	return 0
+}
+
 fn tryTheme(dir, command) {
 	if (!isFile(path.join(dir, "theme.toml"))) {
 		printErr("dkde-theme: ${dir}: no theme.toml\n")
@@ -631,14 +839,14 @@ for (arg in args) {
 			exit(0)
 		}
 		if (text.startsWith(arg, "-")) { usageError("unknown option '${arg}'") }
-		if (!(arg in ["new", "check", "list", "try"])) { usageError("unknown command '${arg}' (new, check, list or try)") }
+		if (!(arg in ["new", "palette", "check", "list", "try"])) { usageError("unknown command '${arg}' (new, palette, check, list or try)") }
 		command = arg
 	} else {
 		list.push(rest, arg)
 	}
 }
 
-if (command == "") { usageError("a command is needed (new, check, list or try)") }
+if (command == "") { usageError("a command is needed (new, palette, check, list or try)") }
 if (command == "list") {
 	if (len(rest) > 0) { usageError("list takes no arguments") }
 	exit(listThemes())
@@ -648,6 +856,10 @@ if (command == "new") {
 	var parent = "."
 	if (len(rest) == 2) { parent = rest[1] }
 	exit(newTheme(rest[0], parent))
+}
+if (command == "palette") {
+	if (len(rest) > 1) { usageError("usage: dkde-theme palette [FILE]") }
+	exit(writePalette(len(rest) == 1 ? rest[0] : "dkde-palette.svg"))
 }
 if (command == "check") {
 	if (len(rest) != 1) { usageError("usage: dkde-theme check THEME-DIR") }

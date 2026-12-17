@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **`dkde-theme palette [FILE]`** writes a colour worksheet (SVG, or PNG with ImageMagick) for working out a theme with an artist: every colour a theme can set, its normal value, a box to fill and a box for the hex value.
+
 ## 0.3.9-rc15 (2026-12-16)
 
 - **Touch screens work in dkde-compositor.** A touch focuses and raises the window it lands on and goes to that surface (up to ten fingers); before, touch devices were ignored.
