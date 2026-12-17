@@ -8,7 +8,20 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-16, v0.3.9-rc15)
+## Start here (2026-12-17, v0.3.9-rc16)
+
+v0.3.9-rc16 is released as a pre-release (tag on `5773ccb8`, tarball sha256
+`2bfcc932afca7facd95d722f57bf85638f05d89a9172e9d08311d440eb17d2f0`). It adds `dkde-theme palette` and
+fixes `packaging/build.sh`/`build.dksh`, which in rc14 and rc15 ran `chmod -R` on all of `PREFIX`.
+Test machine 192.168.1.157 was probably built that way as root on 2026-12-15, so modes under its `/usr`
+may be changed: not checked. dkbuild was sent the rc16 recipe details and the warning.
+
+Checked: `zig build` (plain and `-Dcompositor=true`), `zig build test`, `tests/dkde-theme.sh`,
+`tests/session-scripts.sh`, `tests/build-dksh.sh`, `tests/cli-contract.sh`, `tests/doc-coverage.py`,
+and an offline build and install from the tarball (39 programs, with `dkde-xcomp`). Not run:
+`tests/all.sh`, `tests/greeter.py`.
+
+## Earlier: 2026-12-16, v0.3.9-rc15
 
 **Where it stands.** v0.3.9-rc15 is released as a pre-release (tag `v0.3.9-rc15`, tarball sha256
 `51c3499703c83babc3e2f476eb0e388a0cafb6a518ac60141daba0052985b562`,
