@@ -1,4 +1,4 @@
-# Handoff, 2026-12-13
+# Handoff, 2026-12-18
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. The first section is current. Older dated handoffs
@@ -8,7 +8,24 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-17, v0.3.9-rc17)
+## Start here (2026-12-18, v0.3.9-rc18)
+
+v0.3.9-rc18 is released as a pre-release (tag `v0.3.9-rc18`). It fixes the 146 findings of the third audit
+(two only in part; see the end of its `CHANGELOG.md` entry).
+
+Checked, on the test machine (musl, wlroots 0.20): `tests/all.sh`, with `dkde-xcomp` and the command-line
+contract rerun on their own, and an offline build from the tarball. Not run: `tests/greeter.py` (no `wtype`
+there), the lesson answers (no sympy), `build-isolation.sh`, `runtime-independence.sh`, and anything against
+wlroots 0.19 on the merged tree.
+
+Not verified: most GUI fixes (dialogs, windows) were built and unit-tested but never clicked; no touch screen
+or X program under Xwayland was tried.
+
+Open: in a static musl build `c_allocator` can mix Zig's `malloc` with mimalloc's `malloc_usable_size`, so
+resizing a block may crash. Only the image decoding child was changed. The PDF helper and dynamic builds are
+not checked.
+
+## Earlier: 2026-12-17, v0.3.9-rc17
 
 v0.3.9-rc17 is released as a pre-release (tag `v0.3.9-rc17`, tarball sha256
 `9f625b03b4110578e40bfa8f0a8d05506fbfdf45be381dbe9d4e52ce30b0b197`). Lock files left `~/.config/dkde`,

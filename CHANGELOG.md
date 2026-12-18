@@ -4,9 +4,20 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc18 (2026-12-18)
+
+A third audit: 146 findings, all fixed except two that are fixed in part (the last line). The commit log has each one by its `R3-` number.
+
+- **Data loss:** non-ASCII file names survive extracting, browsing and compressing zip and 7z (some were left out or stored damaged). The hex editor asks before dropping unwritten edits of a disk or process, and "Discard" then "Cancel" no longer loses a tab's edits. The image viewer no longer deletes a neighbouring picture after the shown one is renamed or removed elsewhere. dkde-parted leaves an image that is attached to a loop device alone. Store: "Remove" removes the app the question named. The calculator keeps variables named `a` or `m` and reads a large saved state again.
+- **Security:** the PDF helper's sandbox also refuses io_uring; a pipe in the greeter's session folder can no longer hang the login screen; a firewall rule with protocol "Either" keeps its port; Task Manager's "Allow" no longer widens a parent profile or replaces an earlier SELinux allow.
+- **dkde-compositor:** fixes for crashes (removing a touch screen, ending a one-shot pointer lock, a huge window size), for a lock screen that could not be unlocked after a monitor was unplugged, for fullscreen, X11 menus, rotated screens and dragging.
+- **X11:** a hot corner with `exec` no longer ends the session; tab groups and the taskbar behave; dkde-wm and dkde-xcomp keep the settings in use when the file is broken.
+- **Panel, calendar, settings, tasks, terminal, viewers, calculator and scripts:** many smaller fixes; a huge `DURATION` in a calendar feed no longer aborts, and the calculator's "holds over a stretch" answers are right.
+- **Images in a static musl build:** the decoder no longer crashes on good files.
 - **Fix: `packaging/build.sh install` with a relative `DESTDIR`** installed the programs into `$PREFIX` itself. It is now taken as a folder under where the script was run from.
 - **Fix: the standalone Windows calendar builds again** (broken since themes were added).
 - Checks: `tests/all.sh` passes again. Tests in 12 files that were never run now are, and `start-icon` is listed in the shipped `panel.toml`.
+- **Fixed in part:** the calculator's time limit does not cover printing a huge value such as `exp(2*10^6)`; `scripts/check-config-defaults.py` still pools key names by group across data files.
 
 ## 0.3.9-rc17 (2026-12-17)
 
