@@ -424,7 +424,8 @@ pub const Tray = struct {
         defer value.unref();
         const count = value.nChildren();
         if (count == 0) return null;
-        // The largest one up to 64 pixels; the bar scales it down.
+        // The largest one up to 64 pixels, else the smallest of the bigger ones;
+        // the bar scales it down.
         var best: ?*glib.Variant = null;
         var best_size: i32 = 0;
         var i: usize = 0;
@@ -433,7 +434,8 @@ pub const Tray = struct {
             const w = entry.getChildValue(0);
             const size = w.getInt32();
             w.unref();
-            if (size <= 64 and size > best_size) {
+            const better = if (size <= 64) size > best_size or best_size > 64 else best == null or (best_size > 64 and size < best_size);
+            if (better) {
                 if (best) |b| b.unref();
                 best = entry;
                 best_size = size;
@@ -489,7 +491,7 @@ pub const Tray = struct {
                 }
             }
             if (item.texture) |t| image.setFromPaintable(@ptrCast(t));
-            if (item.icon_name == null and item.texture == null) image.setFromIconName("application-x-executable");
+            if ((item.icon_name == null or item.icon_name.?.len == 0) and item.texture == null) image.setFromIconName("application-x-executable");
 
             const holder = gtk.Box.new(.horizontal, 0);
             holder.as(gtk.Widget).addCssClass(holder_class);
