@@ -176,7 +176,7 @@ The login screen's theme	/etc/dkde/greeter.toml	greeter.toml(5)
 : Your settings; only the keys you changed need to be present. Mode 0600.
 
 *$XDG_RUNTIME_DIR/dkde-NAME.toml-HASH.lock*
-: Lock file held while a config file is saved; nothing is kept beside the configs. HASH tells apart files of the same name. Without **XDG_RUNTIME_DIR** it is in **/tmp/dkde-UID/**, a folder that must be your own (if it is not, the save goes ahead without a lock and a warning is logged). Safe to delete when no program is saving. The calculator and the editor lock their saved state the same way.
+: Lock file held while a config file is saved; nothing is kept beside the configs. HASH tells apart files of the same name. Without **XDG_RUNTIME_DIR** it is in **/run/user/UID/** when that is your own private folder, and otherwise in **/tmp/dkde-UID/**, a folder that must be your own (if it is not, the save goes ahead without a lock and a warning is logged). Safe to delete when no program is saving. The calculator and the editor lock their saved state the same way.
 
 */usr/share/dkde/dkde.toml*
 : Shipped defaults with every key explained.

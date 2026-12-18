@@ -1154,8 +1154,22 @@ pub fn lockFile(path: []const u8) c_int {
 /// the lock itself; null where there is no safe place for it.
 pub fn lockPathFor(buf: []u8, path: []const u8) ?[:0]const u8 {
     if (comptime is_windows) return std.fmt.bufPrintSentinel(buf, "{s}.lock", .{path}, 0) catch null;
-    const runtime = if (std.c.getenv("XDG_RUNTIME_DIR")) |v| std.mem.span(v) else null;
-    return lockPath(buf, runtime, "/tmp", path);
+    const env = if (std.c.getenv("XDG_RUNTIME_DIR")) |v| std.mem.span(v) else null;
+    var run_buf: [64]u8 = undefined;
+    return lockPath(buf, runtimeDir(&run_buf, env, "/run/user", std.c.getuid()), "/tmp", path);
+}
+
+/// $XDG_RUNTIME_DIR; without it (a console login with no logind, cron) the
+/// usual place under `run_user` when it is there and this user's, so that the
+/// lock is the same one the session's programs take.
+fn runtimeDir(buf: []u8, env: ?[]const u8, run_user: []const u8, uid: u32) ?[]const u8 {
+    if (env) |dir| if (std.fs.path.isAbsolute(dir)) return dir;
+    const usual = std.fmt.bufPrintSentinel(buf, "{s}/{d}", .{ run_user, uid }, 0) catch return null;
+    var st: std.os.linux.Statx = undefined;
+    const rc = std.os.linux.statx(std.os.linux.AT.FDCWD, usual, std.os.linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .MODE = true, .UID = true }, &st);
+    if (std.os.linux.errno(rc) != .SUCCESS) return null;
+    if (st.uid != uid or st.mode & std.os.linux.S.IFMT != std.os.linux.S.IFDIR or st.mode & 0o077 != 0) return null;
+    return usual;
 }
 
 /// Where the lock for the file at `path` goes: in `runtime`
@@ -1522,6 +1536,24 @@ test "two configs saving different keys do not lose each other's change" {
     try std.testing.expectEqual(@as(i32, 1), first.getInt("a", "x", 0));
     try std.testing.expectEqual(@as(i32, 2), first.getInt("b", "y", 0));
     _ = std.c.unlink(path);
+}
+
+test "without XDG_RUNTIME_DIR the lock goes in this user's /run/user folder" {
+    if (comptime @import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = dir_buf[0..try tmp.dir.realPath(fsio.io(), &dir_buf)];
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const uid = std.c.getuid();
+    try std.testing.expectEqualStrings("/given", runtimeDir(&buf, "/given", root, uid).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), runtimeDir(&buf, null, root, uid));
+    var name_buf: [32]u8 = undefined;
+    const name = try std.fmt.bufPrint(&name_buf, "{d}", .{uid});
+    try tmp.dir.createDir(fsio.io(), name, .fromMode(0o700));
+    try std.testing.expect(std.mem.endsWith(u8, runtimeDir(&buf, null, root, uid).?, name));
+    // Another user's folder is not used.
+    try std.testing.expectEqual(@as(?[]const u8, null), runtimeDir(&buf, null, root, uid + 1));
 }
 
 test "a lock goes in the runtime folder, or a private one under /tmp" {
