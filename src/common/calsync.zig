@@ -144,6 +144,8 @@ pub const Error = error{
     MalformedConfig,
     /// The sync file is there but is not a complete calendar.
     NotACalendar,
+    /// The sync file holds more events than are read.
+    TooManyEvents,
     ReadFailed,
     BackupFailed,
     WriteFailed,
@@ -154,6 +156,7 @@ pub fn describe(e: anyerror) [:0]const u8 {
     return switch (e) {
         error.MalformedConfig => "Not synced: calendar.toml cannot be read. The sync file was left as it was.",
         error.NotACalendar => "Not synced: the sync file is damaged or not a calendar. It was left as it was.",
+        error.TooManyEvents => "Not synced: the sync file holds too many events to read them all. It was left as it was.",
         error.ReadFailed => "Not synced: the sync file could not be read. It was left as it was.",
         error.BackupFailed => "Not synced: no backup could be made. The sync file was left as it was.",
         error.WriteFailed => "The sync file could not be written.",
@@ -196,6 +199,8 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
         if (!blank) {
             if (!isWholeCalendar(text)) return error.NotACalendar;
             parsed = try ics.parse(gpa, text, utc_to_local);
+            // The events past the limit would count as removed, and be lost from both sides.
+            if (parsed.?.truncated) return error.TooManyEvents;
             try ics.assignIds(parsed.?.arena.allocator(), parsed.?.events);
             theirs = parsed.?.events;
         }
@@ -380,6 +385,21 @@ test "an unreadable sync file is left exactly as it was" {
         try testing.expectEqualStrings(bad, try f.fileText());
         try testing.expectEqualStrings("Alpha", try f.titles());
     }
+}
+
+test "a sync file with more events than are read is left alone" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.add("a1", "Alpha");
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(testing.allocator);
+    try text.appendSlice(testing.allocator, "BEGIN:VCALENDAR\r\n");
+    for (0..ics.max_events + 1) |_| try text.appendSlice(testing.allocator, "BEGIN:VEVENT\r\nDTSTART:20261103T100000\r\nSUMMARY:x\r\nEND:VEVENT\r\n");
+    try text.appendSlice(testing.allocator, "END:VCALENDAR\r\n");
+    try fsio.writeFileAtomic(f.sync, text.items);
+    try testing.expectError(error.TooManyEvents, f.sync_("20261102T000000Z"));
+    const after = try f.fileText();
+    try testing.expectEqual(text.items.len, after.len);
 }
 
 test "a damaged calendar.toml never empties the sync file" {
