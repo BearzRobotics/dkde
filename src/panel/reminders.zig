@@ -151,6 +151,9 @@ pub const Reminders = struct {
 
     fn fireDue(self: *Reminders) void {
         const now = nowMinutes().minute;
+        // A clock that ran far ahead and was set right would otherwise keep every
+        // reminder silent until real time caught up.
+        self.checked = startFrom(self.checked, now);
         // The clock going back (summer time, travel) does not send things again.
         if (now <= self.checked) return;
         const from = @max(self.checked, now - grace_minutes);
