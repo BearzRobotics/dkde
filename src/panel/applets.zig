@@ -315,6 +315,9 @@ pub const Applets = struct {
         run.limit_timer = 0;
         log.warn("applet: a program took more than {d} s and was stopped", .{run_limit_ms / 1000});
         run.sub.forceExit();
+        // A child of the program may still hold the pipe open: stop reading too,
+        // or the applet would count as running for good.
+        run.cancel.cancel();
         return 0;
     }
 
