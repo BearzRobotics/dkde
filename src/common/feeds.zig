@@ -235,14 +235,22 @@ fn isPrivateHost(host: []const u8) bool {
     if (std.mem.lastIndexOfScalar(u8, name, ':')) |i| name = name[0..i];
     name = std.mem.trimEnd(u8, name, ".");
     if (std.ascii.eqlIgnoreCase(name, "localhost") or std.ascii.endsWithIgnoreCase(name, ".localhost") or std.ascii.endsWithIgnoreCase(name, ".local")) return true;
-    // Anything but digits and dots is a name.
-    for (name) |c| if (!std.ascii.isDigit(c) and c != '.') return false;
+    // A name whose last label is a number, or hex, is an address to the resolver
+    // ("0x7f.1"). Only four plain decimal parts are taken as one here; the other
+    // spellings are refused.
+    const last = name[if (std.mem.lastIndexOfScalar(u8, name, '.')) |i| i + 1 else 0..];
+    const numeric = std.ascii.startsWithIgnoreCase(last, "0x") or for (last) |c| {
+        if (!std.ascii.isDigit(c)) break false;
+    } else true;
+    if (!numeric) return false;
     var parts = std.mem.splitScalar(u8, name, '.');
     var octets: [4]u8 = undefined;
     var n: usize = 0;
     while (parts.next()) |p| : (n += 1) {
         if (n == 4) return true;
-        // All digits and not an octet: one number for the whole address.
+        // A leading zero makes a part octal to the resolver.
+        if (p.len > 1 and p[0] == '0') return true;
+        // Not an octet: one number for the whole address, or another spelling.
         octets[n] = std.fmt.parseInt(u8, p, 10) catch return true;
     }
     // A bare number, or fewer than four parts, is another way to write an address.
@@ -250,6 +258,17 @@ fn isPrivateHost(host: []const u8) bool {
     return octets[0] == 0 or octets[0] == 10 or octets[0] == 127 or (octets[0] == 169 and octets[1] == 254) or
         (octets[0] == 172 and octets[1] >= 16 and octets[1] < 32) or (octets[0] == 192 and octets[1] == 168) or
         (octets[0] == 100 and octets[1] >= 64 and octets[1] < 128);
+}
+
+/// Whether the host the client would connect to for `url` is private: the one in
+/// the parsed URL with its percent escapes decoded, not the text as written.
+/// A URL that does not parse counts as private.
+fn privateUrl(url: []const u8) bool {
+    const uri = std.Uri.parse(url) catch return true;
+    const host = uri.host orelse return true;
+    var buf: [1024]u8 = undefined;
+    const name = host.toRaw(&buf) catch return true;
+    return isPrivateHost(name);
 }
 
 test "a redirect does not lead into the local network" {
@@ -261,6 +280,11 @@ test "a redirect does not lead into the local network" {
     }
     const a = std.testing.allocator;
     try std.testing.expectError(error.InsecureRedirect, redirectTarget(a, "https://example.org/a", "https://192.168.0.1/x"));
+    for ([_][]const u8{ "%6c%6fcalhost", "127%2e0%2e0%2e1", "0x7f.1", "0177.0.0.1", "0x7f000001", "user@127.0.0.1", "%31%32%37.1", "[::1]:8443" }) |h| {
+        var url_buf: [128]u8 = undefined;
+        const url = try std.fmt.bufPrint(&url_buf, "https://{s}/x", .{h});
+        try std.testing.expectError(error.InsecureRedirect, redirectTarget(a, "https://example.org/a", url));
+    }
     // A server on one's own network may redirect within itself.
     const same = try redirectTarget(a, "https://nas.local/a", "https://nas.local/b");
     a.free(same);
@@ -274,7 +298,7 @@ fn redirectTarget(allocator: std.mem.Allocator, current: []const u8, location: [
         // Another server may send the request on to the web, not into this
         // computer or the network it is on.
         const to = hostOf(location);
-        if (!std.ascii.eqlIgnoreCase(to, hostOf(current)) and isPrivateHost(to)) return error.InsecureRedirect;
+        if (!std.ascii.eqlIgnoreCase(to, hostOf(current)) and privateUrl(location)) return error.InsecureRedirect;
         return allocator.dupe(u8, location);
     }
     if (location.len > 0 and location[0] == '/' and !std.mem.startsWith(u8, location, "//")) {
