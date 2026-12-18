@@ -97,7 +97,7 @@ Whether the picture viewer, terminal, text editor, Task Manager and hex editor o
 **view**, **term**, **edit**, **tasks**, **hex**
 : Type boolean, default true. The same for one app.
 
-The compositor's **remember-geometry** (compositor.toml(5)) is a separate setting.
+False also turns off the compositor's and dkde-wm's **remember-geometry** (compositor.toml(5)), whatever it says, and their remembered places are removed.
 
 ### [default-apps]
 Key	Type	Default	Meaning

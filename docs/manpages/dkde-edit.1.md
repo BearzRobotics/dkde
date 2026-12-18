@@ -110,13 +110,16 @@ DKDE_DEBUG_MINWIDTH
 
 # FILES
 ~/.config/dkde/edit.toml
-: Editor settings (see **edit.toml**(5)); the menus and the status bar write to it, and the window size is stored in it when the window closes.
+: Editor settings (see **edit.toml**(5)); the menus and the status bar write to it. The window size is not stored in it (see **[window-memory]** in **dkde.toml**(5)).
 
 ~/.local/state/dkde/edit-sessions/
 : Each running editor's open tabs (ID.session) and its lock (ID.lock).
 
 ~/.local/state/dkde/edit-drafts/
 : Unsaved text of tabs, one file per draft.
+
+~/.local/state/dkde/window-edit
+: The size the window was last closed at.
 
 ~/.local/state/dkde/edit-places
 : Where the cursor was in each file, newest first, at most 1000 files.

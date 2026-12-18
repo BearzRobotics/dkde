@@ -268,6 +268,23 @@ pub fn free(gpa: std.mem.Allocator, config: Config) void {
 }
 
 /// Reads settings from TOML text. Problems are described in `warnings`.
+/// The main switch over remembering windows, [window-memory] enabled in dkde.toml
+/// (Settings, Windows). Off, nothing is remembered whatever remember-geometry says.
+pub fn windowMemory(gpa: std.mem.Allocator, dkde_toml: []const u8) bool {
+    var doc = toml.Document.parse(gpa, dkde_toml, .{}, null) catch return true;
+    defer doc.deinit();
+    const table = doc.root.getTable("window-memory") orelse return true;
+    const value = table.get("enabled") orelse return true;
+    return value != .boolean or value.boolean;
+}
+
+test "window memory is on unless dkde.toml says false" {
+    const gpa = std.testing.allocator;
+    try std.testing.expect(windowMemory(gpa, ""));
+    try std.testing.expect(windowMemory(gpa, "[window-memory]\nterm = false\n"));
+    try std.testing.expect(!windowMemory(gpa, "[window-memory]\nenabled = false\n"));
+}
+
 pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList([]const u8)) !Config {
     var config: Config = .{};
     var doc = toml.Document.parse(gpa, text, .{}, null) catch {

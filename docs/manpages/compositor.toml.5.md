@@ -75,7 +75,7 @@ Reading, watching and errors:
 | snap-windows | boolean | true | Dragged windows meet (stick to) the edges of other windows and of the screen. |
 | placement | string | "cascade" | Where a new floating window opens: **"cascade"** (each one offset from the last), **"center"**, **"smart"** (where it covers the other windows least) or **"pointer"** (centred on the pointer). A matching rule with **position**, **x** or **y** wins; remembered geometry also wins. |
 | rollup-height | integer | 36 | How tall a window is left when rolled up (the **rollup** action), in pixels, 16 to 120: its title bar. |
-| remember-geometry | boolean | true | A floating window opens as big and where it was when its program last closed it (per application id on Wayland, per WM_CLASS instance on X11). Skipped for dialogs, windows a rule sizes or places, and tiled windows. Stored in **$XDG_STATE_HOME/dkde/window-geometry** (see FILES). |
+| remember-geometry | boolean | true | A floating window opens as big and where it was when its program last closed it (per application id on Wayland, per WM_CLASS instance on X11). Skipped for dialogs, windows a rule sizes or places, and tiled windows. Does nothing while **[window-memory] enabled** is false in dkde.toml(5). Stored in **$XDG_STATE_HOME/dkde/window-geometry** (see FILES). |
 | inactive-opacity | number | 1 | Opacity of windows that do not have the focus, 0.1 to 1; **1** means no dimming. An integer is accepted too (**1**). A value outside the range is reported and 1 is used. |
 
 # [workspaces]

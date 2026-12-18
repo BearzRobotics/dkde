@@ -118,7 +118,7 @@ PATH
 
 # FILES
 ~/.config/dkde/hex.toml
-: Settings (see **hex.toml**(5)): formats-dir, patterns-dir, disk-window-mib, inspector, window size.
+: Settings (see **hex.toml**(5)): formats-dir, patterns-dir, disk-window-mib, inspector, and a starting window size if you set one.
 
 $XDG_DATA_DIRS/dkde/hex.toml
 : System defaults, with every key.

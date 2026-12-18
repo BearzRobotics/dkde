@@ -11,7 +11,7 @@ view.toml - configuration of the DKDE image viewer (dkde-view)
 $XDG_DATA_DIRS/dkde/view.toml (system defaults)
 
 # DESCRIPTION
-view.toml holds the settings of **dkde-view**(1). All keys are in one table, **[view]**. The viewer writes the ones you change from its menus (fit, enlarge, backdrop, order, going round, which panes show) and the window size when it closes; the file can also be edited by hand. Search terms: image viewer settings, fit to window, enlarge small pictures, transparent background, checkerboard, sort order, slideshow speed, JPEG quality, sharp pixels, thumbnail strip.
+view.toml holds the settings of **dkde-view**(1). All keys are in one table, **[view]**. The viewer writes the ones you change from its menus (fit, enlarge, backdrop, order, going round, which panes show). Search terms: image viewer settings, fit to window, enlarge small pictures, transparent background, checkerboard, sort order, slideshow speed, JPEG quality, sharp pixels, thumbnail strip.
 
 # FILE LOCATION AND PRECEDENCE
 ```text

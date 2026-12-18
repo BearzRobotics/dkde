@@ -5322,6 +5322,33 @@ fn configPath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde/compositor.toml", .{std.mem.span(home)}, 0) catch null;
 }
 
+/// compositor.toml's remember-geometry; dkde.toml's main switch can overrule it.
+var remember_wanted = true;
+
+/// ~/.config/dkde/dkde.toml, or under $XDG_CONFIG_HOME.
+fn dkdeTomlPath(buf: []u8) ?[:0]const u8 {
+    if (std.c.getenv("XDG_CONFIG_HOME")) |d| return std.fmt.bufPrintSentinel(buf, "{s}/dkde/dkde.toml", .{std.mem.span(d)}, 0) catch null;
+    const home = std.c.getenv("HOME") orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde/dkde.toml", .{std.mem.span(home)}, 0) catch null;
+}
+
+fn applyWindowMemory() void {
+    var buf: [1024]u8 = undefined;
+    var on = true;
+    if (dkdeTomlPath(&buf)) |path| if (readFile(path)) |text| {
+        defer gpa.free(text);
+        on = config.windowMemory(gpa, text);
+    };
+    server.remember_geometry = remember_wanted and on;
+    if (on) return;
+    // Switched off altogether: what was remembered goes too.
+    var mem_buf: [1024]u8 = undefined;
+    if (memoryPath(&mem_buf)) |path| _ = c.unlink(path.ptr);
+    remembered.deinit(gpa);
+    remembered = .{};
+    remembered_loaded = false;
+}
+
 /// Reads the settings file (a missing one is fine) and applies it.
 /// Set once a settings file has been applied (or the defaults at start): later failures to read keep it.
 var config_loaded = false;
@@ -5382,7 +5409,8 @@ fn loadConfig() void {
     server.rollup_height = cfg.rollup_height;
     server.placement = cfg.placement;
     server.snap_windows = cfg.snap_windows;
-    server.remember_geometry = cfg.remember_geometry;
+    remember_wanted = cfg.remember_geometry;
+    applyWindowMemory();
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
@@ -5487,6 +5515,7 @@ var config_name: []const u8 = "compositor.toml";
 fn onConfigFileChanged(fd: c_int, _: u32, _: ?*anyopaque) callconv(.c) c_int {
     var buf: [4096]u8 align(@alignOf(c.struct_inotify_event)) = undefined;
     var changed = false;
+    var switches = false;
     while (true) {
         const n = c.read(fd, &buf, buf.len);
         if (n <= 0) break;
@@ -5495,13 +5524,14 @@ fn onConfigFileChanged(fd: c_int, _: u32, _: ?*anyopaque) callconv(.c) c_int {
             const ev: *const c.struct_inotify_event = @ptrCast(@alignCast(&buf[off]));
             const name_ptr: [*]const u8 = @ptrCast(&buf[off + @sizeOf(c.struct_inotify_event)]);
             if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), config_name)) changed = true;
+            if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), "dkde.toml")) switches = true;
             off += @sizeOf(c.struct_inotify_event) + ev.len;
         }
     }
     if (changed) {
         c._wlr_log(c.WLR_INFO, "compositor.toml changed; reloading the settings");
         loadConfig();
-    }
+    } else if (switches) applyWindowMemory();
     return 0;
 }
 
@@ -5523,6 +5553,15 @@ fn watchConfigFile(display: *c.wl_display) void {
         return;
     }
     config_watch_fd = fd;
+    // dkde.toml is elsewhere when DKDE_COMPOSITOR_CONFIG points away.
+    var dkde_buf: [1024]u8 = undefined;
+    if (dkdeTomlPath(&dkde_buf)) |dkde_path| {
+        const end = std.mem.lastIndexOfScalar(u8, dkde_path, '/') orelse 0;
+        var other_buf: [1024]u8 = undefined;
+        if (std.fmt.bufPrintSentinel(&other_buf, "{s}", .{dkde_path[0..end]}, 0)) |other| {
+            if (!std.mem.eql(u8, other, dir)) _ = c.inotify_add_watch(fd, other.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO | c.IN_DELETE | c.IN_MOVED_FROM);
+        } else |_| {}
+    }
     _ = c.wl_event_loop_add_fd(c.wl_display_get_event_loop(display), fd, c.WL_EVENT_READABLE, onConfigFileChanged, null);
 }
 
@@ -5683,7 +5722,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc16";
+const version = "0.3.9-rc17";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

@@ -1755,9 +1755,9 @@ pub const SettingsWindow = struct {
     }
 
     /// Whether apps remember their window's size, in all and one by one.
-    fn windowMemoryRows(self: *SettingsWindow, page: *gtk.Box) void {
+    fn windowMemoryRows(self: *SettingsWindow, page: *gtk.Box) *gtk.Box {
         const all = self.toggle(&self.shared, "window-memory", "enabled", true);
-        addRowDesc(page, common.tr("Remember window sizes"), common.tr("Open each app's window at the size it was last closed at. A size you set in an app's own config always wins."), all.as(gtk.Widget));
+        addRowDesc(page, common.tr("Remember window sizes"), common.tr("Open each app's window at the size it was last closed at. A size you set in an app's own config always wins. Off, nothing is remembered."), all.as(gtk.Widget));
         const each = gtk.Box.new(.vertical, 0);
         const apps = [_]struct { key: [:0]const u8, title: [:0]const u8 }{
             .{ .key = "view", .title = common.tr("Picture viewer") },
@@ -1769,6 +1769,7 @@ pub const SettingsWindow = struct {
         for (apps) |app| addRow(each, app.title, self.toggle(&self.shared, "window-memory", app.key, true).as(gtk.Widget));
         _ = gobject.Object.bindProperty(all.as(gobject.Object), "active", each.as(gobject.Object), "sensitive", .{ .sync_create = true });
         page.append(each.as(gtk.Widget));
+        return each;
     }
 
     fn windowsPage(self: *SettingsWindow) *gtk.Box {
@@ -1785,7 +1786,7 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(picker, *SettingsWindow, &onSessionPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Window system at next sign-in"), common.tr("Takes effect the next time you sign in. labwc is used instead of the DKDE compositor when that is not installed or fails to start. New features come to the DKDE compositor and window manager only."), picker.as(gtk.Widget));
 
-        self.windowMemoryRows(page);
+        const memory = self.windowMemoryRows(page);
 
         if (!self.ownSession()) {
             const note = gtk.Label.new(common.tr("The options below are for DKDE's own compositor and window manager. This session runs labwc, which is set through its own files."));
@@ -1847,7 +1848,7 @@ pub const SettingsWindow = struct {
         const remember = gtk.Switch.new();
         remember.setActive(@intFromBool(cfg.remember_geometry));
         _ = gtk.Switch.signals.state_set.connect(remember, *SettingsWindow, &onRememberGeometry, self, .{});
-        addRowDesc(page, common.tr("Remember each program's size and place"), common.tr("A floating window opens as big, and where, it was when you last closed that program. A rule below takes priority. Remembered places are kept in ~/.local/state/dkde/window-geometry (delete it to forget them)."), remember.as(gtk.Widget));
+        addRowDesc(memory, common.tr("Remember each program's size and place"), common.tr("For DKDE's compositor and window manager: a floating window opens as big, and where, it was when you last closed that program. A rule below takes priority. Remembered places are kept in ~/.local/state/dkde/window-geometry (delete it to forget them)."), remember.as(gtk.Widget));
 
         const magnet = gtk.Switch.new();
         magnet.setActive(@intFromBool(cfg.snap_windows));

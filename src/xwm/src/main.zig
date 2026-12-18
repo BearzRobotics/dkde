@@ -23,7 +23,7 @@ const gesture_mod = shared.gesture;
 const keys = shared.keys;
 const config = shared.config;
 
-const version = "0.3.9-rc16";
+const version = "0.3.9-rc17";
 const gpa = std.heap.c_allocator;
 
 // ---- atoms ----------------------------------------------------------------------------------------------------
@@ -176,6 +176,8 @@ var stack: std.ArrayList(*Client) = .empty;
 var focused: ?*Client = null;
 
 var cfg: config.Config = .{};
+/// dkde.toml's main switch over remembering windows; off, remember-geometry does nothing.
+var window_memory = true;
 /// Last size and place of each program's floating window (remember-geometry).
 var remembered: geometry_mod.Memory = .{};
 var remembered_loaded = false;
@@ -1266,7 +1268,7 @@ fn manage(win: c.xcb_window_t) void {
             cl.y = @max(area.y, @min(cl.y, area.y + area.h - cl.h));
             // Where this program's window last was, unless a rule below says otherwise.
             cl.remember = transient == 0;
-            if (cfg.remember_geometry and cl.remember and (cl.floating or ws_policy[cl.ws] == .floating) and cl.instance.len > 0) {
+            if (cfg.remember_geometry and window_memory and cl.remember and (cl.floating or ws_policy[cl.ws] == .floating) and cl.instance.len > 0) {
                 if (rememberedFor(cl.instance)) |e| {
                     const ins = insetsOf(cl);
                     const spot = geometry_mod.fit(.{ .x = e.x, .y = e.y, .w = e.w + ins.l + ins.r, .h = e.h + ins.t + ins.b }, area.x, area.y, area.w, area.h);
@@ -1349,7 +1351,7 @@ fn rememberedFor(instance: []const u8) ?geometry_mod.Entry {
 
 /// Called as a window closes: keeps where a floating window was, for the next time its program opens.
 fn rememberGeometry(cl: *const Client) void {
-    if (!cfg.remember_geometry or !cl.remember or cl.kind != .normal) return;
+    if (!cfg.remember_geometry or !window_memory or !cl.remember or cl.kind != .normal) return;
     if (!cl.floating and ws_policy[cl.ws] != .floating) return;
     if (cl.maximized or cl.fullscreen or cl.instance.len == 0) return;
     _ = rememberedFor(cl.instance); // loads the file first
@@ -2800,10 +2802,19 @@ fn loadLook() void {
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/dkde.toml", .{dir}, 0) catch return;
     const text = readFile(path) orelse {
         look = .{};
+        window_memory = true;
         return;
     };
     defer gpa.free(text);
     look = look_mod.parse(gpa, text);
+    window_memory = config.windowMemory(gpa, text);
+    if (window_memory) return;
+    // Switched off altogether: what was remembered goes too.
+    var mem_buf: [1024]u8 = undefined;
+    if (memoryPath(&mem_buf)) |mem| _ = c.unlink(mem.ptr);
+    remembered.deinit(gpa);
+    remembered = .{};
+    remembered_loaded = false;
 }
 
 fn watchConfig() void {

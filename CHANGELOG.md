@@ -2,12 +2,12 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc17 (2026-12-17)
 
 - **Lock files are no longer beside the config files** (nor beside the calculator's and editor's saved state). They are in `$XDG_RUNTIME_DIR`, or in `/tmp/dkde-<uid>` when it is not set. The `*.toml.lock` files already in `~/.config/dkde` can be deleted once dkde has been restarted.
 - **An online-calendar refresh no longer rewrites `calendar.toml`.** The time of the refresh is now kept in `~/.local/state/dkde/feeds-updated`; an old `feeds-updated` line in your file is ignored and can be removed. Unchanged window-state files are no longer rewritten either.
 - **Apps no longer write window sizes to their configs.** The picture viewer, terminal, editor, Task Manager and hex editor keep the last size in `~/.local/state/dkde`. A `width`, `height` or `maximized` in your own config is now the size to start at and always wins. **If you want remembering back, delete those lines**: earlier versions (and `dkde-setup --write-config`) wrote them into your files, and they cannot be told from ones you typed.
-- **Settings, Windows: "Remember window sizes"**, with a switch for each of those apps.
+- **Settings, Windows: "Remember window sizes"**, with a switch for each of those apps, and the compositor's "Remember each program's size and place". The main switch off also stops the compositor and dkde-wm remembering places.
 
 ## 0.3.9-rc16 (2026-12-17)
 

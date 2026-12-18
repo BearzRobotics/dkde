@@ -6,7 +6,7 @@
 calc.toml - settings of dkde-calc, the calculator
 
 # DESCRIPTION
-**calc.toml** holds the settings of dkde-calc(1): the mode, the open pane, the angle unit, the number format and the window size. The format is TOML. Every key is optional and has a default, so a missing or empty file is valid. The calculator writes the settings that you change from its menus and keys back to your file; you can also edit it by hand. The history, variables, functions and exchange rates are not kept here (see dkde-calc(1), FILES).
+**calc.toml** holds the settings of dkde-calc(1): the mode, the open pane, the angle unit, and the number format. The format is TOML. Every key is optional and has a default, so a missing or empty file is valid. The calculator writes the settings that you change from its menus and keys back to your file; you can also edit it by hand. The history, variables, functions and exchange rates are not kept here (see dkde-calc(1), FILES).
 
 # FILES AND PRECEDENCE
 ```text
