@@ -228,7 +228,7 @@ pub fn master(arena: Allocator, cmds: []const Cmd) Allocator.Error![]const []con
 pub fn guard(arena: Allocator, d: model.Disk) Allocator.Error!Cmd {
     const q = try fs.quote(arena, d.path);
     const script = if (d.image)
-        try std.fmt.allocPrint(arena, "if command -v losetup >/dev/null && [ -n \"$(losetup -j {s})\" ]; then echo {s} >&2; exit 1; fi", .{ q, try fs.quote(arena, try std.fmt.allocPrint(arena, "{s} is attached to a loop device. Detach it first. Nothing was changed.", .{d.path})) })
+        try std.fmt.allocPrint(arena, "PATH=\"$PATH:/usr/sbin:/sbin\"; if command -v losetup >/dev/null && [ -n \"$(losetup -j {s})\" ]; then echo {s} >&2; exit 1; fi", .{ q, try fs.quote(arena, try std.fmt.allocPrint(arena, "{s} is attached to a loop device. Detach it first. Nothing was changed.", .{d.path})) })
     else
         try std.fmt.allocPrint(arena,
             \\if [ "$(lsblk -bdno SIZE {s} | tr -d ' ')" != {d} ] || [ "$(lsblk -dno PTUUID {s} | tr -d ' ')" != {s} ] || [ "$(lsblk -dno SERIAL {s} | sed 's/^ *//;s/ *$//')" != {s} ]; then echo {s} >&2; exit 1; fi
@@ -240,7 +240,8 @@ pub fn guard(arena: Allocator, d: model.Disk) Allocator.Error!Cmd {
             try fs.quote(arena, try std.fmt.allocPrint(arena, "{s} is not the disk that was read. Nothing was changed.", .{d.path})), q,
             q,                                                                                                                        try fs.quote(arena, try std.fmt.allocPrint(arena, "{s} is now in use. Nothing was changed.", .{d.path})),
         });
-    return .{ .argv = try arena.dupe([]const u8, &.{ "sh", "-c", script }), .root = true };
+    // `losetup -j` needs no rights, so an image the user may write stays so.
+    return .{ .argv = try arena.dupe([]const u8, &.{ "sh", "-c", script }), .root = !model.plainImage(d) };
 }
 
 /// What would run, for the preview: one command per line.
@@ -478,6 +479,21 @@ test "the guard stops when the disk was swapped or is in use" {
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "CD 34", idle, plain) != 0);
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "AB 12", "\\n/mnt\\n", plain) != 0);
     try std.testing.expect(try runGuard(a, g, size, "1111-22", "AB 12", idle, "disk\\npart\\ncrypt\\n") != 0);
+}
+
+test "an image the user may write is still checked for loop devices, without rights" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sampleDisk();
+    d.image = true;
+    d.path = "/dev/null"; // a path anyone may write
+    const g = try guard(a, d);
+    try std.testing.expect(!g.root);
+    for ([_]struct { []const u8, bool }{ .{ "losetup() { :; }", true }, .{ "losetup() { echo '/dev/loop0: []: (x)'; }", false } }) |c| {
+        const script = try std.fmt.allocPrintSentinel(a, "exec 2>/dev/null\n{s}\n{s}", .{ c[0], g.argv[2] }, 0);
+        try std.testing.expectEqual(c[1], system(script.ptr) == 0);
+    }
 }
 
 test "deleting a logical partition on an msdos table renumbers the ones after it" {

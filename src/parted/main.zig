@@ -1296,7 +1296,7 @@ const Parted = struct {
         for (self.pending.items, 0..) |p, i| {
             if (self.queuedBefore(p.disk_path, i)) continue;
             const d = self.realDisk(p.disk_path) orelse continue;
-            if (d.image and model.plainImage(d)) continue;
+            // Images too: one attached to a loop device may be mounted (R3-TRM-001).
             cmds.append(a, ops_mod.guard(a, d) catch return null) catch return null;
         }
         for (self.pending.items) |p| {
@@ -1405,7 +1405,7 @@ const Parted = struct {
     }
 
     fn onPlainStage(self: *Parted, ok: bool, _: []const u8) void {
-        self.applyFinished(ok, if (ok) "" else "A command failed while changing an image file.");
+        self.applyFinished(ok, if (ok) "" else common.proc.lastErrorOr("A command failed while changing an image file."));
     }
 
     fn onRootStage(self: *Parted, outcome: common.elevate.Outcome, message: []const u8) void {
