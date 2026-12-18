@@ -329,6 +329,7 @@ const Parted = struct {
         root.append(self.status.as(gtk.Widget));
         window.setChild(root.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(self.window, *Parted, &onDestroy, self, .{});
+        _ = gtk.Window.signals.close_request.connect(window, *Parted, &onCloseRequest, self, .{});
 
         self.updateButtons();
         // `dkde-parted disk.img ...` opens images straight away.
@@ -342,6 +343,14 @@ const Parted = struct {
 
     pub fn present(self: *Parted) void {
         self.window.as(gtk.Window).present();
+    }
+
+    /// A job in progress (or its password question) still reports to this
+    /// window, and would go on applying after it closed (R3-TRM-012).
+    fn onCloseRequest(_: *gtk.Window, self: *Parted) callconv(.c) c_int {
+        if (!self.busy) return 0;
+        self.status.setText(common.tr("Wait for the running operation to finish, or cancel it, before closing."));
+        return 1;
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Parted) callconv(.c) void {
