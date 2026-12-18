@@ -63,6 +63,8 @@
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/util/region.h>
+#include <wlr/util/box.h>
+#include <wlr/util/transform.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_text_input_v3.h>

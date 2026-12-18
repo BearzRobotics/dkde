@@ -262,6 +262,9 @@ fn setFaceFilter(ws: ?usize) void {
     face_filter = ws;
 }
 
+/// The start of wlr_output_event_present, which C interop cannot read whole (musl's timespec is opaque to it).
+const PresentEvent = extern struct { output: *c.wlr_output, commit_seq: u32, presented: bool };
+
 const Output = struct {
     output: *c.wlr_output,
     /// The last frame of this screen was drawn by the effects, not by the scene: the scene's damage is stale.
@@ -329,7 +332,7 @@ const Output = struct {
 
     fn onPresent(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         const self: *Output = @fieldParentPtr("present", listener.?);
-        const event: *const c.wlr_output_event_present = @ptrCast(@alignCast(data));
+        const event: *const PresentEvent = @ptrCast(@alignCast(data));
         const wanted = self.lock_wait orelse return;
         // The sequence number wraps: "not before the wanted one".
         if (!event.presented or event.commit_seq -% wanted >= 1 << 31) return;
