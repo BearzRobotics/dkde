@@ -517,11 +517,14 @@ const Parted = struct {
         for (self.disks) |d| {
             var buf: [200]u8 = undefined;
             var size_buf: [32]u8 = undefined;
-            const text = std.fmt.bufPrintSentinel(&buf, "{s}  ({s}{s})", .{
+            const parts = .{
                 if (d.image) d.name else d.path,
                 if (d.image) "image, " else "",
                 formatSize(&size_buf, d.size),
-            }, 0) catch continue;
+            };
+            // Every disk gets an entry: the dropdown's index is the disk's (R3-TRM-011).
+            const text = std.fmt.bufPrintSentinel(&buf, "{s}  ({s}{s})", parts, 0) catch
+                std.fmt.allocPrintSentinel(self.arena.allocator(), "{s}  ({s}{s})", parts, 0) catch "?";
             list.append(text);
         }
         self.disk_drop.setModel(list.as(gio.ListModel));
