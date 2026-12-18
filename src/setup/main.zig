@@ -165,18 +165,59 @@ const Setup = struct {
         .{ .key = "PUBLICSHARE", .name = "Public" },
     };
 
+    /// The folders an existing `user-dirs.dirs` names for the standard keys;
+    /// they are localised, or moved. One set to the home folder itself is
+    /// switched off, and a key that is not there names no folder.
+    fn namedUserDirs(arena: std.mem.Allocator, content: []const u8, home: []const u8) ![]const [:0]const u8 {
+        var found: std.ArrayList([:0]const u8) = .empty;
+        var lines = std.mem.splitScalar(u8, content, '\n');
+        while (lines.next()) |raw| {
+            const line = std.mem.trim(u8, raw, " \t\r");
+            const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+            const name = std.mem.trim(u8, line[0..eq], " \t");
+            const known = for (user_dirs) |d| {
+                if (name.len == d.key.len + "XDG__DIR".len and std.mem.startsWith(u8, name, "XDG_") and
+                    std.mem.endsWith(u8, name, "_DIR") and std.mem.eql(u8, name[4 .. name.len - 4], d.key)) break true;
+            } else false;
+            if (!known) continue;
+            const quoted = std.mem.trim(u8, line[eq + 1 ..], " \t");
+            if (quoted.len < 2 or quoted[0] != '"' or quoted[quoted.len - 1] != '"') continue;
+            var value: std.ArrayList(u8) = .empty;
+            var i: usize = 1;
+            while (i + 1 < quoted.len) : (i += 1) {
+                if (quoted[i] == '\\' and i + 2 < quoted.len) i += 1;
+                try value.append(arena, quoted[i]);
+            }
+            var path: []const u8 = value.items;
+            // The format allows "$HOME/..." and absolute paths, nothing else.
+            if (std.mem.startsWith(u8, path, "$HOME/") or std.mem.eql(u8, path, "$HOME")) {
+                path = try std.mem.concat(arena, u8, &.{ home, path["$HOME".len..] });
+            } else if (!std.fs.path.isAbsolute(path)) continue;
+            path = std.mem.trimEnd(u8, path, "/");
+            if (path.len == 0 or std.mem.eql(u8, path, std.mem.trimEnd(u8, home, "/"))) continue;
+            try found.append(arena, try arena.dupeSentinel(u8, path, 0));
+        }
+        return found.items;
+    }
+
     /// The standard home folders, and the `user-dirs.dirs` file that names
     /// them (GLib, the file manager and the start menu all read it).
     fn checkUserDirs(self: *Setup) void {
         const home = std.mem.span(glib.getHomeDir());
-        var missing: std.ArrayList([:0]const u8) = .empty;
-        for (user_dirs) |d| {
-            const path = self.fmtZ("{s}/{s}", .{ home, d.name });
-            if (!exists(path)) missing.append(self.arena.allocator(), path) catch {};
-        }
         const file = self.fmtZ("{s}/user-dirs.dirs", .{std.mem.span(glib.getUserConfigDir())});
         var content: std.ArrayList(u8) = .empty;
         const has_file = exists(file);
+        var wanted: []const [:0]const u8 = &.{};
+        if (has_file) {
+            // Unreadable: nothing is made up beside what it may name.
+            wanted = namedUserDirs(self.arena.allocator(), self.readFile(file) orelse "", home) catch &.{};
+        } else {
+            var english: std.ArrayList([:0]const u8) = .empty;
+            for (user_dirs) |d| english.append(self.arena.allocator(), self.fmtZ("{s}/{s}", .{ home, d.name })) catch {};
+            wanted = english.items;
+        }
+        var missing: std.ArrayList([:0]const u8) = .empty;
+        for (wanted) |path| if (!exists(path)) missing.append(self.arena.allocator(), path) catch {};
         if (!has_file) {
             content.appendSlice(self.arena.allocator(), "# Written by dkde-setup.\n") catch {};
             for (user_dirs) |d| {
@@ -486,6 +527,22 @@ const Setup = struct {
         }
     }
 };
+
+test "the home folders are those user-dirs.dirs names" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const dirs = try Setup.namedUserDirs(arena.allocator(),
+        \\# comment
+        \\XDG_DESKTOP_DIR="$HOME/Schreibtisch"
+        \\XDG_DOCUMENTS_DIR="/data/Dokumente"
+        \\XDG_MUSIC_DIR="$HOME/"
+        \\XDG_VIDEOS_DIR="relative"
+        \\XDG_OTHER_DIR="$HOME/Other"
+    , "/home/u");
+    try std.testing.expectEqual(@as(usize, 2), dirs.len);
+    try std.testing.expectEqualStrings("/home/u/Schreibtisch", dirs[0]);
+    try std.testing.expectEqualStrings("/data/Dokumente", dirs[1]);
+}
 
 test "group membership by gid or member list" {
     const groups = "netdev:x:108:alice,bob\nplugdev:x:46:\naudio:x:29:bob\n";

@@ -65,7 +65,7 @@ The report lists these checks in this order. "User" means a fix that can be appl
 
 | Check | Kind | What it looks at and does |
 |---|---|---|
-| standard home folders exist | user | Desktop, Documents, Downloads, Music, Pictures, Videos, Templates, Public under $HOME; creates missing ones (mode 0755) and, if ~/.config/user-dirs.dirs is absent, writes it naming them (XDG_*_DIR). An existing user-dirs.dirs is never changed. |
+| standard home folders exist | user | Desktop, Documents, Downloads, Music, Pictures, Videos, Templates, Public under $HOME; creates missing ones (mode 0755) and, if ~/.config/user-dirs.dirs is absent, writes it naming them (XDG_*_DIR). When user-dirs.dirs exists, the folders it names are the ones checked and created instead (localized or moved ones; an entry set to $HOME, or not there, is left alone), and the file is never changed. |
 | labwc autostart starts the panel | user | ~/.config/labwc/autostart must start dkde-panel (in a restart loop), the saved display layout script (~/.config/dkde/display.sh, if present) and dkde-idle; adds the lines that are missing. |
 | labwc keybindings | user | ~/.config/labwc/rc.xml: adds DKDE's shortcuts that are missing, removes labwc's `<default />` keyboard block so every shortcut lives in one place (Settings, Keyboard shortcuts), adds the snap regions, and, if rc.xml has no `pointerSpeed`, sets libinput pointerSpeed to 0.4. Your own bindings are kept. |
 | no accessibility-bus warnings | user | ~/.config/labwc/environment: adds `NO_AT_BRIDGE=1` unless a line for it exists. |
