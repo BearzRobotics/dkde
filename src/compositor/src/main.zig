@@ -615,6 +615,9 @@ fn onOutputTest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 
 // ---- windows -------------------------------------------------------------------------------------------------
 
+/// The widest and tallest a window is taken to be.
+const max_window_side = 32767;
+
 const Toplevel = struct {
     /// A window is either an xdg-shell toplevel or an X11 window (through Xwayland).
     xdg: ?*c.wlr_xdg_toplevel = null,
@@ -758,7 +761,9 @@ const Toplevel = struct {
 
     /// The window's content size.
     fn contentSize(self: *const Toplevel) struct { w: i32, h: i32 } {
-        if (self.xdg) |x| return .{ .w = x.base.*.geometry.width, .h = x.base.*.geometry.height };
+        // A program chooses its own size (wp_viewport takes any positive one), and positions are added to it:
+        // clamped here so that no later sum overflows.
+        if (self.xdg) |x| return .{ .w = std.math.clamp(x.base.*.geometry.width, 0, max_window_side), .h = std.math.clamp(x.base.*.geometry.height, 0, max_window_side) };
         if (self.xs) |x| return .{ .w = x.width, .h = x.height };
         return .{ .w = 0, .h = 0 };
     }

@@ -307,6 +307,22 @@ def lock_surface_gone(desktop):
     desktop.alive()
 
 
+@case("huge-window", config='[windows]\nplacement = "smart"\n')
+def huge_window(desktop):
+    """R3-CMP-004: a window 2147483647 wide (wp_viewport) must not overflow the arithmetic on windows."""
+    client = desktop.client()
+    viewporter = client.global_("wp_viewporter", 1)
+    huge = client.window("huge")
+    viewport = client.new_id()
+    client.request(viewporter, 1, u32(viewport, huge["surface"]))
+    client.request(viewport, 2, u32(2147483647, 100))
+    client.request(huge["surface"], 6)
+    client.sync()
+    client.window("next")
+    desktop.alive()
+    require(0 < desktop.windows()["huge"]["width"] <= 32767, f"not clamped: {desktop.windows()['huge']}")
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):
