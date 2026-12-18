@@ -26,6 +26,18 @@ sed -i -e 's/^# \(accent\|dark\|font\|monospace-font\|icon-theme\|ui-icon-theme\
 	-e 's/^# \(bg\|fg\|surface\) = ""[ ]*#.*/\1 = "#112233"/' "$T/On/theme.toml"
 dksh "$S" check "$T/On" >/dev/null 2>&1 || fail "keys switched on do not check"
 
+# A comment after a table's name is a comment; colours outside the colour tables are checked too.
+mkdir "$T/Comment"
+printf '[theme] # names\nname = "Comment"\n[appearance] # look\naccent = "#112233"\n' > "$T/Comment/theme.toml"
+dksh "$S" check "$T/Comment" >/dev/null 2>&1 || fail "a comment after a table name is refused"
+for bad in 'appearance accent' 'wallpaper color' 'terminal color-background' 'terminal color-3'; do
+	set -- $bad
+	printf '[theme]\nname = "Comment"\n[%s]\n%s = "red; }"\n' "$1" "$2" > "$T/Comment/theme.toml"
+	dksh "$S" check "$T/Comment" >/dev/null 2>&1 && fail "[$1] $2: a value that is not a colour was accepted"
+done
+printf '[theme]\nname = "Comment"\n[terminal]\ncolor-scheme = "Some_Scheme"\n' > "$T/Comment/theme.toml"
+dksh "$S" check "$T/Comment" >/dev/null 2>&1 || fail "a colour scheme name is taken for a colour"
+
 # check finds mistakes.
 mkdir "$T/Bad"
 cat > "$T/Bad/theme.toml" <<'TOML'

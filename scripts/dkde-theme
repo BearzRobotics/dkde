@@ -95,6 +95,21 @@ fn safeColor(value) {
 	return depth == 0
 }
 
+# A table line such as "[theme] # names" without the comment after it.
+fn tableLine(t) {
+	const pieces = text.split(t, "]")
+	if (len(pieces) < 2) { return t }
+	const after = text.trim(text.join(text.slice(pieces, 1), "]"))
+	return text.startsWith(after, "#") ? pieces[0] + "]" : t
+}
+
+# True for a key outside the colour tables whose value is a colour too.
+fn colourKey(group, key) {
+	if (group == "appearance") { return key == "accent" }
+	if (group == "wallpaper") { return key == "color" }
+	return group == "terminal" && key != "color-scheme"
+}
+
 # The value of `key = "value"` / `key = true` / `key = 5` as text, and whether it was quoted.
 fn parseValue(raw) {
 	var rest = text.trim(raw)
@@ -130,6 +145,7 @@ fn check(dir) {
 		var t = text.trim(line)
 		if (t == "" || text.startsWith(t, "#")) { continue }
 		if (text.startsWith(t, "[")) {
+			t = tableLine(t)
 			# A lone "[" has no name to cut out (a negative length is an error).
 			group = (text.endsWith(t, "]") && len(t) >= 2) ? text.trim(text.slice(t, 1, len(t) - 2)) : ""
 			if (!text.endsWith(t, "]") || !(group in groups)) {
@@ -164,7 +180,7 @@ fn check(dir) {
 		}
 		var value = parsed.value
 		if (group == "theme" && key == "name" && value != "") { sawName = true }
-		if ((group in colourGroups) && value != "" && !safeColor(value)) {
+		if ((group in colourGroups || colourKey(group, key)) && value != "" && !safeColor(value)) {
 			printErr("${tomlPath}:${number}: [${group}] ${key}: '${value}' is not a colour\n")
 			problems = problems + 1
 		}
@@ -231,7 +247,7 @@ fn themeField(dir, wanted) {
 	for (line in file.lines(path.join(dir, "theme.toml"))) {
 		var t = text.trim(line)
 		if (text.startsWith(t, "[")) {
-			group = t
+			group = tableLine(t)
 			continue
 		}
 		if (group != "[theme]" || !text.startsWith(t, wanted)) { continue }
