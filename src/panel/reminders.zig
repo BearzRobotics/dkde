@@ -131,10 +131,13 @@ pub const Reminders = struct {
             _ = glib.Source.remove(self.timer);
             self.timer = 0;
         }
-        const next = events.nextFire(self.list.items, self.checked, 400) orelse return;
-        const now = nowMinutes();
-        var wait = (next - now.minute) * 60 - now.second + 1;
-        wait = std.math.clamp(wait, 1, max_sleep_seconds);
+        // Nothing in the 400 days looked at: look again later, or a reminder further
+        // away than that is never set.
+        var wait: i64 = max_sleep_seconds;
+        if (events.nextFire(self.list.items, self.checked, 400)) |next| {
+            const now = nowMinutes();
+            wait = std.math.clamp((next - now.minute) * 60 - now.second + 1, 1, max_sleep_seconds);
+        }
         self.timer = glib.timeoutAddSeconds(@intCast(wait), onTimer, self);
     }
 
