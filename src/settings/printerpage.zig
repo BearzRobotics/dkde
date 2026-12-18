@@ -544,6 +544,10 @@ fn belongsTo(job_id: []const u8, printer: []const u8) bool {
 
 const PrinterWindow = struct {
     page: *PrintersPage,
+    /// The page's guard, asked before `page` is used: Settings' Revert frees the page while a window is open.
+    page_guard: *hw.Guard(PrintersPage) = undefined,
+    /// The window is gone; an administrator command that was running only frees what is left.
+    closed: bool = false,
     guard: *hw.Guard(PrinterWindow) = undefined,
     window: *gtk.Window,
     name: [:0]u8,
@@ -604,6 +608,7 @@ const PrinterWindow = struct {
             .arena = std.heap.ArenaAllocator.init(gpa),
         };
         self.guard = hw.Guard(PrinterWindow).create(self);
+        self.page_guard = page.guard;
         page.guard.hold();
 
         _ = self.notebook.appendPage(scrolled(self.generalTab().as(gtk.Widget)).as(gtk.Widget), gtk.Label.new(common.tr("General")).as(gtk.Widget));
@@ -624,8 +629,15 @@ const PrinterWindow = struct {
 
     fn onDestroy(_: *gtk.Window, self: *PrinterWindow) callconv(.c) void {
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        self.closed = true;
         self.guard.kill();
-        self.page.guard.release();
+        // An elevated command may still be running with its callback pointing here.
+        common.elevate.whenIdle(freeSelf, self);
+    }
+
+    fn freeSelf(data: *anyopaque) void {
+        const self: *PrinterWindow = @ptrCast(@alignCast(data));
+        self.page_guard.release();
         if (self.long_out) |o| gpa.free(o);
         if (self.maint_key) |k| gpa.free(k);
         self.arena.deinit();
@@ -643,7 +655,7 @@ const PrinterWindow = struct {
 
     /// The ink, driver and sharing the page last learned about this printer.
     fn showAbout(self: *PrinterWindow) void {
-        if (self.page.guard.dead) return;
+        if (self.page_guard.dead) return;
         const about = self.page.aboutPrinter(self.name);
         var arena = std.heap.ArenaAllocator.init(gpa);
         defer arena.deinit();
@@ -773,6 +785,7 @@ const PrinterWindow = struct {
         const named = entryText(self.description);
         const stop = std.mem.indexOfAny(u8, named, "[(") orelse named.len;
         const first = std.mem.trim(u8, named[0..stop], " ");
+        if (self.page_guard.dead) return;
         DriverWindow.open(self.page, self.name, null, first, self.page.window.window.as(gtk.Window));
     }
 
@@ -783,9 +796,13 @@ const PrinterWindow = struct {
     }
 
     fn onSharedDone(self: *PrinterWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) {
+            if (!self.page_guard.dead) self.page.startProbe();
+            return;
+        }
         if (outcome == .failed) hwp.showError(self.window, common.tr("Sharing could not be changed"), message);
         // The page asks the printer again; this window shows it within a few seconds.
-        if (!self.page.guard.dead) self.page.startProbe();
+        if (!self.page_guard.dead) self.page.startProbe();
     }
 
     fn onSave(self: *PrinterWindow, _: []const u8, _: []const u8) void {
@@ -793,9 +810,13 @@ const PrinterWindow = struct {
     }
 
     fn onElevated(self: *PrinterWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) {
+            if (!self.page_guard.dead) self.page.refresh();
+            return;
+        }
         if (outcome == .failed) hwp.showError(self.window, common.tr("The printer could not be changed"), message);
         self.loadDetails();
-        if (!self.page.guard.dead) self.page.refresh();
+        if (!self.page_guard.dead) self.page.refresh();
     }
 
     fn onDefault(self: *PrinterWindow, _: []const u8, _: []const u8) void {
@@ -804,7 +825,7 @@ const PrinterWindow = struct {
 
     fn onDefaultSet(self: *PrinterWindow, ok: bool, _: []const u8) void {
         self.state.setText(if (ok) common.tr("Now the default printer.") else common.tr("The default printer could not be set."));
-        if (!self.page.guard.dead) self.page.refresh();
+        if (!self.page_guard.dead) self.page.refresh();
     }
 
     const test_text = "dkde printer test page\n\nIf you can read this, the printer works.\n\nABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789\n";
@@ -833,9 +854,13 @@ const PrinterWindow = struct {
     }
 
     fn onRemoved(self: *PrinterWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) {
+            if (!self.page_guard.dead) self.page.refresh();
+            return;
+        }
         if (outcome == .failed) return hwp.showError(self.window, common.tr("The printer could not be removed"), message);
         if (outcome != .ok) return;
-        if (!self.page.guard.dead) self.page.refresh();
+        if (!self.page_guard.dead) self.page.refresh();
         self.window.destroy();
     }
 
@@ -970,7 +995,7 @@ const PrinterWindow = struct {
         const path = cacheFile("identify-printer.test", test_file) orelse return;
         defer gpa.free(path);
         var uri_buf: [260]u8 = undefined;
-        const direct = pp.directUri(self.page.aboutPrinter(self.name));
+        const direct = pp.directUri(if (self.page_guard.dead) "" else self.page.aboutPrinter(self.name));
         const uri = direct orelse (std.fmt.bufPrint(&uri_buf, "ipp://localhost/printers/{s}", .{self.name}) catch return);
         hw.run(PrinterWindow, self.guard, &.{ "ipptool", "-t", uri, path }, onMaintenanceDone);
     }
@@ -1094,7 +1119,7 @@ const PrinterWindow = struct {
     fn onCancelled(self: *PrinterWindow, ok: bool, _: []const u8) void {
         if (!ok) self.jobs_status.setText(common.tr("A job could not be cancelled. Jobs of other accounts need the administrator."));
         self.loadJobs();
-        if (!self.page.guard.dead) self.page.refresh();
+        if (!self.page_guard.dead) self.page.refresh();
     }
 };
 
@@ -1136,6 +1161,8 @@ const OptionChoice = struct {
 
 const AddWindow = struct {
     page: *PrintersPage,
+    page_guard: *hw.Guard(PrintersPage) = undefined,
+    closed: bool = false,
     guard: *hw.Guard(AddWindow) = undefined,
     window: *gtk.Window,
     found_box: *gtk.Box,
@@ -1156,6 +1183,7 @@ const AddWindow = struct {
             .arena = std.heap.ArenaAllocator.init(gpa),
         };
         self.guard = hw.Guard(AddWindow).create(self);
+        self.page_guard = page.guard;
         page.guard.hold();
 
         const box = gtk.Box.new(.vertical, 8);
@@ -1188,8 +1216,14 @@ const AddWindow = struct {
     }
 
     fn onDestroy(_: *gtk.Window, self: *AddWindow) callconv(.c) void {
+        self.closed = true;
         self.guard.kill();
-        self.page.guard.release();
+        common.elevate.whenIdle(freeSelf, self);
+    }
+
+    fn freeSelf(data: *anyopaque) void {
+        const self: *AddWindow = @ptrCast(@alignCast(data));
+        self.page_guard.release();
         self.arena.deinit();
         gpa.destroy(self);
     }
@@ -1224,7 +1258,7 @@ const AddWindow = struct {
     }
 
     fn onDevices(self: *AddWindow, outcome: common.elevate.Outcome, out: []const u8) void {
-        if (outcome != .ok) return;
+        if (self.closed or outcome != .ok) return;
         const a = self.arena.allocator();
         const devices = pp.parseDevices(a, out) catch &.{};
         self.status.setText(if (devices.len == 0) common.tr("No USB printers found.") else common.tr("Printers connected to this computer:"));
@@ -1264,6 +1298,7 @@ const AddWindow = struct {
     }
 
     fn onPickDriver(self: *AddWindow, uri: []const u8, title: []const u8) void {
+        if (self.page_guard.dead) return;
         DriverWindow.open(self.page, title, uri, title, self.window);
     }
 
@@ -1288,9 +1323,13 @@ const AddWindow = struct {
     }
 
     fn onAdded(self: *AddWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) {
+            if (!self.page_guard.dead) self.page.refresh();
+            return;
+        }
         if (outcome == .failed) return hwp.showError(self.window, common.tr("The printer was not added"), message);
         if (outcome != .ok) return;
-        if (!self.page.guard.dead) self.page.refresh();
+        if (!self.page_guard.dead) self.page.refresh();
         self.window.destroy();
     }
 };
@@ -1303,6 +1342,8 @@ const AddWindow = struct {
 /// is set up already, or one that is being added (`uri` is then its address).
 const DriverWindow = struct {
     page: *PrintersPage,
+    page_guard: *hw.Guard(PrintersPage) = undefined,
+    closed: bool = false,
     guard: *hw.Guard(DriverWindow) = undefined,
     window: *gtk.Window,
     /// The queue to change, or the name a new printer is given.
@@ -1331,6 +1372,7 @@ const DriverWindow = struct {
             .arena = std.heap.ArenaAllocator.init(gpa),
         };
         self.guard = hw.Guard(DriverWindow).create(self);
+        self.page_guard = page.guard;
         page.guard.hold();
 
         const box = gtk.Box.new(.vertical, 8);
@@ -1359,8 +1401,14 @@ const DriverWindow = struct {
     }
 
     fn onDestroy(_: *gtk.Window, self: *DriverWindow) callconv(.c) void {
+        self.closed = true;
         self.guard.kill();
-        self.page.guard.release();
+        common.elevate.whenIdle(freeSelf, self);
+    }
+
+    fn freeSelf(data: *anyopaque) void {
+        const self: *DriverWindow = @ptrCast(@alignCast(data));
+        self.page_guard.release();
         self.arena.deinit();
         gpa.free(self.name);
         if (self.uri) |u| gpa.free(u);
@@ -1396,6 +1444,7 @@ const DriverWindow = struct {
     }
 
     fn onModelsElevated(self: *DriverWindow, outcome: common.elevate.Outcome, out: []const u8) void {
+        if (self.closed) return;
         if (outcome != .ok) {
             self.status.setText(common.tr("The drivers could not be listed."));
             return;
@@ -1442,9 +1491,16 @@ const DriverWindow = struct {
     }
 
     fn onDone(self: *DriverWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) {
+            if (!self.page_guard.dead) {
+                self.page.refresh();
+                self.page.startProbe();
+            }
+            return;
+        }
         if (outcome == .failed) return hwp.showError(self.window, common.tr("The driver could not be set"), message);
         if (outcome != .ok) return;
-        if (!self.page.guard.dead) {
+        if (!self.page_guard.dead) {
             self.page.refresh();
             self.page.startProbe();
         }
