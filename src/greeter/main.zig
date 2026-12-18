@@ -681,9 +681,8 @@ const Greeter = struct {
     }
 
     fn indexOfSessionFile(self: *Greeter, path: []const u8) ?u32 {
-        const a = self.allocator;
-        const text = (common.fsio.readFile(a, path, 512) catch return null) orelse return null;
-        defer a.free(text);
+        var buf: [512]u8 = undefined;
+        const text = readOwnFile(&buf, path) orelse return null;
         const want = std.mem.trim(u8, text, " \n\r\t");
         for (self.sessions.items, 0..) |s, i| if (std.mem.eql(u8, s.file, want)) return @intCast(i);
         return null;
@@ -1097,6 +1096,44 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("greetd.zig");
     _ = @import("theme.zig");
+}
+
+/// What a file the greeter wrote itself holds. The account folder is writable by everyone, so anything
+/// else there is ignored: a link, a pipe (opening one would block until somebody writes) or a file another
+/// account made. Null when there is no such file, or it is larger than `buf`.
+fn readOwnFile(buf: []u8, path: []const u8) ?[]const u8 {
+    const linux = std.os.linux;
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{path}, 0) catch return null;
+    const rc = linux.open(z.ptr, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .NOFOLLOW = true, .CLOEXEC = true }, 0);
+    if (linux.errno(rc) != .SUCCESS) return null;
+    const fd: linux.fd_t = @intCast(rc);
+    defer _ = linux.close(fd);
+    var st: linux.Statx = undefined;
+    if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .TYPE = true, .UID = true, .NLINK = true, .SIZE = true }, &st)) != .SUCCESS) return null;
+    if (st.mode & 0o170000 != 0o100000 or st.uid != linux.getuid() or st.nlink != 1 or st.size >= buf.len) return null;
+    const n = linux.read(fd, buf.ptr, buf.len);
+    if (linux.errno(n) != .SUCCESS) return null;
+    return buf[0..n];
+}
+
+test "a remembered session is read only from a plain file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    try tmp.dir.writeFile(io, .{ .sub_path = "plain", .data = "dkde.desktop" });
+    try tmp.dir.symLink(io, "plain", "link", .{});
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const pipe = try std.fmt.bufPrintSentinel(&path_buf, "{s}/pipe", .{dir}, 0);
+    try std.testing.expectEqual(@as(usize, 0), std.os.linux.mknod(pipe.ptr, 0o010644, 0));
+    var buf: [64]u8 = undefined;
+    var name: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectEqualStrings("dkde.desktop", readOwnFile(&buf, try std.fmt.bufPrint(&name, "{s}/plain", .{dir})).?);
+    try std.testing.expectEqual(@as(?[]const u8, null), readOwnFile(&buf, pipe));
+    try std.testing.expectEqual(@as(?[]const u8, null), readOwnFile(&buf, try std.fmt.bufPrint(&name, "{s}/link", .{dir})));
+    try std.testing.expectEqual(@as(?[]const u8, null), readOwnFile(&buf, try std.fmt.bufPrint(&name, "{s}/none", .{dir})));
 }
 
 test "text is cut at a character boundary" {
