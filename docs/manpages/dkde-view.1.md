@@ -69,7 +69,7 @@ FILE | FOLDER | URI
 
 # DESTRUCTIVE OPERATIONS
 **WARNING.**
-* **Save** (Ctrl+S) overwrites the original file in place with the edited picture. A JPEG that was only turned is saved by changing its orientation tag (lossless); a JPEG that was cropped or resized is compressed again at the **jpeg-quality** setting, which loses detail. Save As (Ctrl+Shift+S) writes a new file; the type follows the extension (.png, .jpg, .webp, .tif, .bmp, .ico). There is no backup; keep a copy of originals.
+* **Save** (Ctrl+S) overwrites the original file in place with the edited picture. A JPEG that was only turned is saved by changing its orientation tag (lossless); a JPEG that was cropped or resized is compressed again at the **jpeg-quality** setting, which loses detail. Save As (Ctrl+Shift+S) writes a new file; the type follows the extension (.png, .jpg, .webp, .tif, .bmp, .ico). If another program changed the file since it was opened, Save asks before writing over it. There is no backup; keep a copy of originals.
 * **Delete** moves the file to the Trash (an Undo button shows for a few seconds); **Shift+Delete** deletes it for good after "Delete permanently" confirmation.
 * **Rename** (F2) changes the file name on disk.
 * **Set as Wallpaper** writes the picture's path to **[wallpaper]** in panel.toml and turns off any wallpaper slideshow folder.

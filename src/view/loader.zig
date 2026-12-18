@@ -40,6 +40,8 @@ pub const Picture = struct {
     /// SVG: drawn again, sharp, at the zoom it is shown at.
     vector: bool = false,
     has_alpha: bool = false,
+    /// The file as it was when read; null for bytes that came from no file.
+    stamp: ?Stamp = null,
 
     pub fn destroy(self: *Picture) void {
         c_alloc.free(self.uri);
@@ -71,6 +73,24 @@ pub const Picture = struct {
         self.height = @intCast(d.height);
     }
 };
+
+/// Enough to tell that a file is not the one that was read.
+pub const Stamp = struct { mtime_us: u64, size: i64 };
+
+pub fn stampOf(uri: [:0]const u8) ?Stamp {
+    const file = gio.File.newForUri(uri);
+    defer file.as(gobject.Object).unref();
+    const info = file.queryInfo("standard::size,time::modified,time::modified-usec", .{}, null, null) orelse return null;
+    defer info.as(gobject.Object).unref();
+    return .{ .mtime_us = info.getAttributeUint64("time::modified") *% 1_000_000 +% info.getAttributeUint32("time::modified-usec"), .size = info.getSize() };
+}
+
+/// True when the file of `p` is there and is no longer what was read.
+pub fn changedOnDisk(p: *const Picture) bool {
+    const was = p.stamp orelse return false;
+    const now = stampOf(p.uri) orelse return false;
+    return !std.meta.eql(was, now);
+}
 
 pub const Kind = enum { show, preload, thumb, quit };
 
@@ -203,13 +223,17 @@ pub fn load(uri: [:0]const u8) LoadError!*Picture {
         defer info.as(gobject.Object).unref();
         if (info.getFileType() != .regular or @as(u64, @intCast(@max(info.getSize(), 0))) > max_file_bytes) return error.Read;
     }
+    // Taken before reading: a change made meanwhile then shows.
+    const stamp = stampOf(uri);
     var contents: [*]u8 = undefined;
     var len: usize = 0;
     if (file.loadContents(null, &contents, &len, null, null) == 0) return error.Read;
     defer glib.free(contents);
     const bytes = try c_alloc.dupe(u8, contents[0..len]);
     errdefer c_alloc.free(bytes);
-    return fromBytes(uri, bytes);
+    const p = try fromBytes(uri, bytes);
+    p.stamp = stamp;
+    return p;
 }
 
 /// The largest picture file read: 512 MiB.
@@ -519,4 +543,21 @@ fn save(pb: *gdkpixbuf.Pixbuf, path: [:0]const u8, uri: [:0]const u8, mtime: [:0
     // Thumbnails are private (they show what is in private folders).
     _ = std.c.chmod(tmp.ptr, 0o600);
     _ = std.c.rename(tmp.ptr, path.ptr);
+}
+
+test "a file written again after it was read is seen to have changed" {
+    const root = glib.Dir.makeTmp("dkde-view-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    var buf: [512]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buf, "{s}/p", .{std.mem.span(root)}, 0);
+    try std.testing.expect(glib.fileSetContents(path, "one", 3, null) != 0);
+    var ubuf: [600]u8 = undefined;
+    const uri = try std.fmt.bufPrintSentinel(&ubuf, "file://{s}", .{path}, 0);
+    const before = stampOf(uri).?;
+    try std.testing.expect(std.meta.eql(before, stampOf(uri).?));
+    try std.testing.expect(glib.fileSetContents(path, "three", 5, null) != 0);
+    try std.testing.expect(!std.meta.eql(before, stampOf(uri).?));
+    _ = std.c.unlink(path);
+    try std.testing.expect(stampOf(uri) == null);
+    _ = std.c.rmdir(root);
 }

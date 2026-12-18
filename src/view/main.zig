@@ -805,6 +805,9 @@ const Viewer = struct {
                 self.index = i;
                 self.gallery.select(i);
                 self.updateStatus();
+                // Replaced by another program: read it again, unless there
+                // are edits (saving those asks first).
+                if (!self.modified() and loader_mod.changedOnDisk(self.picture.?)) self.request(i, true);
                 return;
             }
             return self.goTo(i);
@@ -924,6 +927,10 @@ const Viewer = struct {
         if (!fresh) {
             for (self.cache.items, 0..) |p, i| if (std.mem.eql(u8, p.uri, uri)) {
                 _ = self.cache.orderedRemove(i);
+                if (loader_mod.changedOnDisk(p)) {
+                    p.destroy();
+                    break;
+                }
                 self.display(p);
                 return;
             };
@@ -1498,6 +1505,11 @@ const Viewer = struct {
         }
         const was_jpeg = std.mem.eql(u8, p.formatName(), "JPEG");
 
+        if (same and loader_mod.changedOnDisk(p)) {
+            self.askOverwrite(p.uri);
+            return false;
+        }
+
         var out: ?[]u8 = null;
         defer if (out) |o| c_alloc.free(o);
         var lossless = false;
@@ -1544,6 +1556,7 @@ const Viewer = struct {
         self.saved_at = glib.getMonotonicTime();
         if (same) {
             // What is on disk now.
+            p.stamp = loader_mod.stampOf(p.uri);
             c_alloc.free(p.bytes);
             p.bytes = out.?;
             out = null;
@@ -1555,6 +1568,31 @@ const Viewer = struct {
         }
         self.flash(t("Saved"));
         return true;
+    }
+
+    const OverwriteAsk = struct { viewer: *Viewer, uri: [:0]u8 };
+
+    /// The file is not the one the picture was read from: say so before
+    /// writing over it (R3-VWR-005).
+    fn askOverwrite(self: *Viewer, uri: [:0]const u8) void {
+        const asked = c_alloc.create(OverwriteAsk) catch return;
+        asked.* = .{ .viewer = self, .uri = c_alloc.dupeSentinel(u8, uri, 0) catch return c_alloc.destroy(asked) };
+        self.asking += 1;
+        common.dialogs.choose(self.window.as(gtk.Window), t("The file has changed"), t("Another program changed it since it was opened here. Saving writes the old picture over those changes."), &.{ t("Cancel"), t("Overwrite") }, 0, OverwriteAsk, onOverwriteAnswer, asked);
+    }
+
+    fn onOverwriteAnswer(asked: *OverwriteAsk, answer: c_int) void {
+        const self = asked.viewer;
+        defer {
+            c_alloc.free(asked.uri);
+            c_alloc.destroy(asked);
+        }
+        self.asking -|= 1;
+        if (answer != 1) return;
+        const p = self.picture orelse return;
+        if (!std.mem.eql(u8, p.uri, asked.uri)) return;
+        p.stamp = loader_mod.stampOf(p.uri);
+        self.save();
     }
 
     /// JPEG has no transparency: the picture over white.
@@ -2435,4 +2473,5 @@ test {
     _ = @import("keep.zig");
     _ = @import("pure.zig");
     _ = @import("exif.zig");
+    _ = @import("loader.zig");
 }
