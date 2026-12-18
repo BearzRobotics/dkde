@@ -1108,7 +1108,7 @@ const Painter = struct {
                         const d = xf.warp.?.at(lx, ly);
                         break :blk self.dev(lx + d[0], ly + d[1], xf);
                     };
-                    v[q] = vertex(p[0], p[1], uv, turned, cn[0], cn[1]);
+                    v[q] = texturedVertex(p[0], p[1], uv, turned, cn[0], cn[1]);
                 }
                 const tri = [6]usize{ 0, 1, 2, 1, 3, 2 };
                 for (tri) |t| {
@@ -1183,10 +1183,10 @@ const Painter = struct {
         const p0 = self.dev(x, y, xf);
         const p1 = self.dev(x + w, y + h, xf);
         const uv = [4]f32{ tu0, tv0, tu1, tv1 };
-        const a = vertex(p0[0], p0[1], uv, sb.transform, 0, 0);
-        const b = vertex(p1[0], p0[1], uv, sb.transform, 1, 0);
-        const d = vertex(p0[0], p1[1], uv, sb.transform, 0, 1);
-        const e = vertex(p1[0], p1[1], uv, sb.transform, 1, 1);
+        const a = texturedVertex(p0[0], p0[1], uv, sb.transform, 0, 0);
+        const b = texturedVertex(p1[0], p0[1], uv, sb.transform, 1, 0);
+        const d = texturedVertex(p0[0], p1[1], uv, sb.transform, 0, 1);
+        const e = texturedVertex(p1[0], p1[1], uv, sb.transform, 1, 1);
         const quad = [_]Vertex{ a, b, d, b, e, d };
         c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].x);
         c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].u);
@@ -1211,7 +1211,7 @@ fn bufferPoint(transform: c.enum_wl_output_transform, p: f32, q: f32) [2]f32 {
 
 /// The corner of a textured shape at screen position (x, y) that shows the surface's point (p, q); `uv` is
 /// the part of the buffer in use, as left, top, right, bottom.
-fn vertex(x: f32, y: f32, uv: [4]f32, transform: c.enum_wl_output_transform, p: f32, q: f32) Vertex {
+fn texturedVertex(x: f32, y: f32, uv: [4]f32, transform: c.enum_wl_output_transform, p: f32, q: f32) Vertex {
     const at = bufferPoint(transform, p, q);
     return .{ .x = x, .y = y, .u = uv[0] + (uv[2] - uv[0]) * at[0], .v = uv[1] + (uv[3] - uv[1]) * at[1] };
 }
