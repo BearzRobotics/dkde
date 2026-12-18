@@ -3276,6 +3276,15 @@ fn mkdirAll(dir: []const u8) void {
 }
 
 /// Puts a window that has just appeared where its rule or the `placement` setting says.
+/// Moves a window without resizing it. An X11 program is told: it places its menus and tooltips by where it
+/// believes its window is.
+fn moveWindow(t: *Toplevel, x: i32, y: i32) void {
+    c.wlr_scene_node_set_position(&t.tree.*.node, x, y);
+    const xs = t.xs orelse return;
+    if (t.unmanaged()) return;
+    c.wlr_xwayland_surface_configure(xs, std.math.lossyCast(i16, x), std.math.lossyCast(i16, y), xs.width, xs.height);
+}
+
 fn placeNew(t: *Toplevel, rule: rules.Rule) void {
     var r = rule;
     // A rule that says nothing about size or place leaves it to what the program had last time.
@@ -3321,7 +3330,7 @@ fn placeNew(t: *Toplevel, rule: rules.Rule) void {
             rect.y = std.math.clamp(@as(i32, @intFromFloat(server.cursor.*.y)) - @divTrunc(h, 2), area.y, @max(area.y, area.y + area.h - h));
         },
     }
-    c.wlr_scene_node_set_position(&t.tree.*.node, rect.x, rect.y);
+    moveWindow(t, rect.x, rect.y);
     if (r.width != null or r.height != null) place(t, rect);
 }
 
@@ -3420,7 +3429,7 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
     t.setTiledEdges(0);
     const size = t.contentSize();
     const rect = place_mod.put(workAreaOf(outputOf(t)), size.w, size.h, pos);
-    c.wlr_scene_node_set_position(&t.tree.*.node, rect.x, rect.y);
+    moveWindow(t, rect.x, rect.y);
     restackFullscreen();
     arrange();
 }
@@ -3911,8 +3920,10 @@ fn updateSnapPreview() void {
 /// The button was let go after a drag: a window dropped on a screen edge snaps there.
 fn finishMove() void {
     if (server.cursor_mode != .move) return;
-    const target = server.snap_target orelse return;
     const t = server.grabbed orelse return;
+    // Where the drag left it: once, at the end, is enough for an X11 program.
+    moveWindow(t, t.tree.*.node.x, t.tree.*.node.y);
+    const target = server.snap_target orelse return;
     switch (target) {
         .region => |region| snapTo(t, region),
         .maximize => setMaximized(t, true),
