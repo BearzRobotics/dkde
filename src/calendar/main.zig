@@ -786,6 +786,11 @@ pub const CalendarApp = struct {
         };
     }
 
+    fn freeCopyJob(data: ?*anyopaque) callconv(.c) void {
+        const job: *CopyJob = @ptrCast(@alignCast(data.?));
+        job.app.allocator.destroy(job);
+    }
+
     fn onCopyPick(_: *gtk.Button, job: *CopyJob) callconv(.c) void {
         var buf: [512]u8 = undefined;
         const text = job.app.copyString(job.kind, job.date, &buf);
@@ -816,6 +821,8 @@ pub const CalendarApp = struct {
             job.* = .{ .app = self, .date = date, .kind = item.kind, .popover = popover };
             const b = gtk.Button.newWithLabel(common.tr(item.label));
             b.as(gtk.Widget).addCssClass("flat");
+            // Freed with its button, when the menu closes.
+            b.as(gobject.Object).setDataFull("dkde-copy-job", job, &freeCopyJob);
             _ = gtk.Button.signals.clicked.connect(b, *CopyJob, &onCopyPick, job, .{});
             box.append(b.as(gtk.Widget));
             }
