@@ -139,6 +139,8 @@ fn matchText(a: std.mem.Allocator, m: std.json.Value) std.mem.Allocator.Error!?[
         const proto = if (objGet(p, "protocol")) |x| str(x) orelse "" else "";
         const field = if (objGet(p, "field")) |x| str(x) orelse "" else "";
         const upper_proto = try upper(a, proto);
+        // "th": the port of whatever transport protocol the rule's other condition names.
+        if (std.mem.eql(u8, proto, "th") and std.mem.eql(u8, field, "dport")) return try std.fmt.allocPrint(a, "destination port {s} {s}", .{ verb, value });
         if (std.mem.eql(u8, field, "dport")) return try std.fmt.allocPrint(a, "{s} destination port {s} {s}", .{ upper_proto, verb, value });
         if (std.mem.eql(u8, field, "sport")) return try std.fmt.allocPrint(a, "{s} source port {s} {s}", .{ upper_proto, verb, value });
         if (std.mem.eql(u8, field, "saddr")) return try std.fmt.allocPrint(a, "source address {s} {s}", .{ verb, value });
@@ -350,8 +352,15 @@ pub fn addRuleArgs(a: std.mem.Allocator, spec: RuleSpec, argv: *[24][]const u8) 
         argv[n + 2] = spec.saddr;
         n += 3;
     }
-    if (spec.proto != .any) {
-        argv[n] = @tagName(spec.proto);
+    // A port with no protocol chosen means both: without this the port would be left out of the rule.
+    if (spec.proto == .any and spec.port.len > 0) {
+        for ([_][]const u8{ "meta", "l4proto", "{", "tcp,", "udp", "}" }) |s| {
+            argv[n] = s;
+            n += 1;
+        }
+    }
+    if (spec.port.len > 0) {
+        argv[n] = if (spec.proto == .any) "th" else @tagName(spec.proto);
         argv[n + 1] = "dport";
         n += 2;
         if (std.mem.indexOfScalar(u8, spec.port, ',') != null) {
@@ -494,6 +503,16 @@ test "bad input is an error, not a crash" {
     try std.testing.expectError(error.BadFormat, parse(arena_state.allocator(), "{\"other\": 1}"));
     const none = try parse(arena_state.allocator(), "{\"nftables\": []}");
     try std.testing.expectEqual(@as(usize, 0), none.len);
+}
+
+test "a port with the protocol left at Either stays in the rule" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var argv: [24][]const u8 = undefined;
+    const n = try addRuleArgs(arena.allocator(), .{ .family = "inet", .table = "filter", .chain = "input", .proto = .any, .port = "23", .verdict = .drop }, &argv);
+    const want = [_][]const u8{ "nft", "add", "rule", "inet", "filter", "input", "meta", "l4proto", "{", "tcp,", "udp", "}", "th", "dport", "23", "counter", "drop" };
+    try std.testing.expectEqual(want.len, n);
+    for (want, argv[0..n]) |w, g| try std.testing.expectEqualStrings(w, g);
 }
 
 test "names, ports and addresses are checked" {

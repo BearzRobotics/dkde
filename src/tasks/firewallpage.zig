@@ -896,7 +896,8 @@ pub const Page = struct {
                 self.runArgs("Add a firewall rule", argv[0..n]);
             } else {
                 var argv: [20][]const u8 = undefined;
-                var n = iptables.addRuleArgs(.{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source, .ipv6_chain = std.mem.eql(u8, chain.family, "ip6") }, &argv) catch |err| break :blk specMessage(err);
+                const spec: iptables.RuleSpec = .{ .chain = chain.chain, .verdict = verdict, .proto = proto, .port = port, .saddr = source, .ipv6_chain = std.mem.eql(u8, chain.family, "ip6") };
+                var n = iptables.addRuleArgs(spec, &argv) catch |err| break :blk specMessage(err);
                 // The position is in the chain of the family the rule is for.
                 var target = chain;
                 target.family = if (std.mem.eql(u8, argv[0], "ip6tables")) "ip6" else "ip";
@@ -905,7 +906,12 @@ pub const Page = struct {
                     n = iptables.insertAt(&argv, n, place);
                 }
                 d.window.destroy();
-                self.runArgs("Add a firewall rule", argv[0..n]);
+                if (iptables.needsBoth(spec)) {
+                    var both: [4 + argv.len][]const u8 = undefined;
+                    both[0..4].* = .{ "sh", "-c", iptables.both_protocols_script, "sh" };
+                    @memcpy(both[4..][0..n], argv[0..n]);
+                    self.runArgs("Add a firewall rule", both[0 .. 4 + n]);
+                } else self.runArgs("Add a firewall rule", argv[0..n]);
             }
             break :blk null;
         };

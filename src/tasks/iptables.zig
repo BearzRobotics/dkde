@@ -194,6 +194,27 @@ pub fn insertAt(argv: *[20][]const u8, n: usize, position: []const u8) usize {
     return n + 1;
 }
 
+/// Adds a rule for a port with the protocol left at "Either": iptables matches
+/// a port only with a protocol, so the command (given as the arguments, made for
+/// TCP) is run once for TCP and once for UDP.
+pub const both_protocols_script =
+    \\for p in tcp udp; do
+    \\    n=$#
+    \\    last=
+    \\    for w in "$@"; do
+    \\        if [ "$last" = -p ]; then set -- "$@" "$p"; else set -- "$@" "$w"; fi
+    \\        last=$w
+    \\    done
+    \\    shift "$n"
+    \\    "$@" || exit 1
+    \\done
+;
+
+/// Whether the command `addRuleArgs` made has to go through `both_protocols_script`.
+pub fn needsBoth(spec: RuleSpec) bool {
+    return spec.proto == .any and spec.port.len > 0;
+}
+
 /// What reads the rules of both families; `parse` takes the output. The IPv6
 /// listing follows a line "#ip6", or "#ip6-failed" when it could not be read.
 pub const list_script =
@@ -317,9 +338,10 @@ pub fn addRuleArgs(spec: RuleSpec, argv: *[20][]const u8) SpecError!usize {
         argv[n + 1] = spec.saddr;
         n += 2;
     }
-    if (spec.proto != .any) {
+    if (spec.port.len > 0) {
+        // "Either" is made up for TCP and run once for each (needsBoth).
         argv[n] = "-p";
-        argv[n + 1] = @tagName(spec.proto);
+        argv[n + 1] = if (spec.proto == .any) "tcp" else @tagName(spec.proto);
         n += 2;
         if (std.mem.indexOfScalar(u8, spec.port, ',') != null) {
             argv[n] = "-m";
@@ -498,6 +520,17 @@ test "delete and policy" {
     var argv: [5][]const u8 = undefined;
     const p = try policyArgs(rows[0], true, &argv);
     try std.testing.expectEqualStrings("ACCEPT", argv[p - 1]);
+}
+
+test "a port with the protocol left at Either stays in the rule, for TCP and UDP" {
+    var argv: [20][]const u8 = undefined;
+    const spec: RuleSpec = .{ .chain = "INPUT", .proto = .any, .port = "23", .verdict = .drop };
+    const n = try addRuleArgs(spec, &argv);
+    try std.testing.expect(needsBoth(spec));
+    const want = [_][]const u8{ "iptables", "-A", "INPUT", "-p", "tcp", "--dport", "23", "-j", "DROP" };
+    try std.testing.expectEqual(want.len, n);
+    for (want, argv[0..n]) |w, g| try std.testing.expectEqualStrings(w, g);
+    try std.testing.expect(!needsBoth(.{ .chain = "INPUT", .saddr = "1.2.3.4" }));
 }
 
 test "a quoted word of a rule stays one argument when the rule is removed" {
