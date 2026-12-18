@@ -65,6 +65,8 @@ pub const Doc = struct {
     scroll_source: c_uint = 0,
     /// Extra cursors (Ctrl+Alt+Up/Down, Alt+click); typing goes to all.
     extra: std.ArrayList(*gtk.TextMark) = .empty,
+    /// Ends the clipboard reads that would answer to this tab.
+    pasting: ?*gio.Cancellable = null,
 
     pub fn create(editor: *Editor) !*Doc {
         const gpa = editor.allocator;
@@ -152,6 +154,10 @@ pub const Doc = struct {
         if (doc.scroll_source != 0) _ = glib.Source.remove(doc.scroll_source);
         // The widgets are already gone when the window is destroyed: only free the marks.
         doc.extra.deinit(gpa);
+        if (doc.pasting) |c| {
+            c.cancel();
+            c.as(gobject.Object).unref();
+        }
         if (doc.path) |p| gpa.free(p);
         if (doc.draft) |d| gpa.free(d);
         doc.buffer.as(gobject.Object).unref();
@@ -616,14 +622,16 @@ pub const Doc = struct {
     }
 
     pub fn pasteAtCursors(doc: *Doc) void {
-        doc.view.as(gtk.Widget).getClipboard().readTextAsync(null, onPasteText, doc);
+        if (doc.pasting == null) doc.pasting = gio.Cancellable.new();
+        doc.view.as(gtk.Widget).getClipboard().readTextAsync(doc.pasting, onPasteText, doc);
     }
 
     fn onPasteText(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const doc: *Doc = @ptrCast(@alignCast(data.?));
         const clip: *gdk.Clipboard = @ptrCast(@alignCast(source_obj.?));
+        // Fails when the tab has been closed meanwhile: `doc` is not looked at before (R3-FIL-006).
         const t = clip.readTextFinish(result, null) orelse return;
         defer glib.free(t);
+        const doc: *Doc = @ptrCast(@alignCast(data.?));
         doc.insertAtCursors(std.mem.span(t));
     }
 
