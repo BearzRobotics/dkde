@@ -221,6 +221,15 @@ pub fn alsoOn(apps: []const App, index: usize) ?usize {
     return null;
 }
 
+/// Where the installed app `id` of `source` is in `apps` now, or null. A list is read again at any time,
+/// so an app is kept by this identity, not by its place.
+pub fn installedIndex(apps: []const App, source: Source, id: []const u8) ?usize {
+    for (apps, 0..) |a, i| {
+        if (a.installed and a.source == source and std.mem.eql(u8, a.id, id)) return i;
+    }
+    return null;
+}
+
 /// How many apps `view` holds (the sidebar's counts).
 pub fn count(apps: []const App, view: View) usize {
     var n: usize = 0;
@@ -439,4 +448,15 @@ test "sorted by name, ignoring case" {
     defer std.testing.allocator.free(got);
     try std.testing.expectEqualStrings("Firefox", sample[got[0]].name);
     try std.testing.expectEqualStrings("mpv", sample[got[2]].name);
+}
+
+test "the app to remove is found by identity after the list changed" {
+    const before = [_]App{
+        .{ .id = "a", .name = "A", .summary = "", .source = .apk, .category = .graphics, .installed = true },
+        .{ .id = "b", .name = "B", .summary = "", .source = .apk, .category = .graphics, .installed = true },
+    };
+    try std.testing.expectEqual(@as(?usize, 1), installedIndex(&before, .apk, "b"));
+    try std.testing.expectEqual(@as(?usize, 0), installedIndex(before[1..], .apk, "b"));
+    try std.testing.expectEqual(@as(?usize, null), installedIndex(before[0..1], .apk, "b"));
+    try std.testing.expectEqual(@as(?usize, null), installedIndex(&before, .flatpak, "b"));
 }

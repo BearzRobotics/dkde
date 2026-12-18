@@ -33,8 +33,9 @@ pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = 
 const Store = struct {
     allocator: std.mem.Allocator,
     window: *gtk.ApplicationWindow,
-    /// The app the Remove question is about.
-    remove_index: usize = 0,
+    /// The app the Remove question is about: its source and its id (owned).
+    remove_source: backend.Source = undefined,
+    remove_id: []u8 = &.{},
     /// The list on show; it lives in `builder`.
     apps: []const backend.App = &.{},
     builder: backend.Builder,
@@ -229,6 +230,7 @@ const Store = struct {
             self.allocator.destroy(c);
         }
         self.log_scratch.deinit(self.allocator);
+        self.allocator.free(self.remove_id);
         self.builder.deinit();
         self.allocator.free(self.shown);
         self.allocator.destroy(self);
@@ -825,7 +827,10 @@ const Store = struct {
         const app = self.apps[index];
         if (app.installed) {
             // Removing takes along what depends on it (a package manager removes the programs that need it): ask.
-            self.remove_index = index;
+            const id = self.allocator.dupe(u8, app.id) catch return;
+            self.allocator.free(self.remove_id);
+            self.remove_id = id;
+            self.remove_source = app.source;
             var buf: [256]u8 = undefined;
             const title = std.fmt.bufPrintSentinel(&buf, "{s} {s}?", .{ common.tr("Remove"), app.name }, 0) catch common.tr("Remove this?");
             common.dialogs.choose(self.window.as(gtk.Window), title, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."), &.{ common.tr("Cancel"), common.tr("Remove") }, 0, Store, onRemoveAnswer, self);
@@ -836,10 +841,12 @@ const Store = struct {
     }
 
     fn onRemoveAnswer(self: *Store, answer: c_int) void {
-        if (answer != 1 or self.busy or self.remove_index >= self.apps.len) return;
-        const app = self.apps[self.remove_index];
+        if (answer != 1 or self.busy) return;
+        // The list may have been read again while the question was up: only the app it named is removed.
+        const index = backend.installedIndex(self.apps, self.remove_source, self.remove_id) orelse return;
+        const app = self.apps[index];
         self.startChange(app.source, .remove, app.id, app.name);
-        self.showApp(self.remove_index);
+        self.showApp(index);
     }
 
     fn onUpdateAll(_: *gtk.Button, self: *Store) callconv(.c) void {
