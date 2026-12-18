@@ -1395,7 +1395,7 @@ fn unmanage(cl: *Client) void {
         _ = stack.orderedRemove(i);
         break;
     };
-    leaveGroup(cl);
+    leaveGroup(cl, true);
     if (opacify_for == cl) opacify_for = null;
     rememberGeometry(cl);
     gpa.free(cl.instance);
@@ -1520,25 +1520,42 @@ fn activateTab(cl: *Client) void {
     const g = groupRec(cl.group) orelse return;
     const old = g.active;
     if (old == cl) return;
-    cl.x = old.x;
-    cl.y = old.y;
-    cl.w = old.w;
-    cl.h = old.h;
+    takePlace(cl, old);
     cl.floating = true;
-    cl.maximized = old.maximized;
-    cl.fullscreen = old.fullscreen;
     g.active = cl;
     arrange();
 }
 
+/// Puts `to` where `from` is, as big and in the same state: tabs of a group share one place.
+fn takePlace(to: *Client, from: *const Client) void {
+    to.x = from.x;
+    to.y = from.y;
+    to.w = from.w;
+    to.h = from.h;
+    to.floating = from.floating;
+    to.maximized = from.maximized;
+    to.fullscreen = from.fullscreen;
+}
+
+test "the next tab takes the place of the one that goes" {
+    var shown: Client = .{ .win = 1, .x = 10, .y = 20, .w = 300, .h = 200, .floating = true, .maximized = true };
+    var next: Client = .{ .win = 2, .x = 500, .fullscreen = true };
+    takePlace(&next, &shown);
+    try std.testing.expectEqual(@as(i32, 10), next.x);
+    try std.testing.expectEqual(@as(i32, 300), next.w);
+    try std.testing.expect(next.maximized and !next.fullscreen and next.floating);
+}
+
 /// Takes `cl` out of its group; a group of one is dissolved.
-fn leaveGroup(cl: *Client) void {
+fn leaveGroup(cl: *Client, gone: bool) void {
     if (cl.group == 0) return;
     const id = cl.group;
     cl.group = 0;
     var rest: [32]*Client = undefined;
     const n = groupMembers(id, &rest);
     if (groupRec(id)) |rec| {
+        // A shown tab that is closed leaves its place to the next. (Ungrouped by hand, both stay as they look.)
+        if (gone and rec.active == cl and n > 0) takePlace(rest[0], cl);
         if (n <= 1) {
             for (rest[0..n]) |o| o.group = 0;
             for (groups.items, 0..) |g, i| {
@@ -1557,7 +1574,7 @@ fn toggleGroup() void {
     if (!cfg.effects.groups) return;
     const f = focused orelse return;
     if (f.group != 0) {
-        leaveGroup(f);
+        leaveGroup(f, false);
         return;
     }
     var partner: ?*Client = null;
