@@ -249,7 +249,7 @@ pub const X11 = struct {
             defer std.c.free(t);
             // The old name property is Latin-1, and a long title can be cut
             // inside a character: GTK takes only UTF-8.
-            if (readableText(self.allocator, bytes(t))) |text| {
+            if (readableText(self.allocator, bytes(t), t.*.bytes_after != 0)) |text| {
                 self.allocator.free(it.title_buf);
                 it.title_buf = text;
             } else |_| {}
@@ -482,12 +482,12 @@ pub const X11 = struct {
     }
 };
 
-/// `raw` as UTF-8: kept when it is, cut back to whole characters when only the
-/// end is broken, else read as Latin-1.
-fn readableText(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
+/// `raw` as UTF-8: kept when it is, cut back to whole characters when the read
+/// stopped at its limit (`capped`) inside one, else read as Latin-1.
+fn readableText(allocator: std.mem.Allocator, raw: []const u8, capped: bool) ![]u8 {
     if (std.unicode.utf8ValidateSlice(raw)) return allocator.dupe(u8, raw);
     var cut: usize = 1;
-    while (cut <= 3 and cut < raw.len) : (cut += 1) {
+    while (capped and cut <= 3 and cut < raw.len) : (cut += 1) {
         const shorter = raw[0 .. raw.len - cut];
         if (std.unicode.utf8ValidateSlice(shorter) and raw[raw.len - cut] >= 0xc0) return allocator.dupe(u8, shorter);
     }
@@ -503,9 +503,15 @@ fn readableText(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
 
 test "a window title is always text GTK takes" {
     const a = std.testing.allocator;
-    const cases = [_][2][]const u8{ .{ "plain é", "plain é" }, .{ "cut \xc3", "cut " }, .{ "caf\xe9 bar", "café bar" } };
+    const cases = [_]struct { []const u8, []const u8, bool }{
+        .{ "plain é", "plain é", false },
+        .{ "cut \xc3", "cut ", true },
+        .{ "caf\xe9 bar", "café bar", false },
+        // A whole Latin-1 title that ends in an accented letter keeps it.
+        .{ "caf\xe9", "café", false },
+    };
     for (cases) |case| {
-        const got = try readableText(a, case[0]);
+        const got = try readableText(a, case[0], case[2]);
         defer a.free(got);
         try std.testing.expectEqualStrings(case[1], got);
     }
