@@ -106,6 +106,9 @@ const Parted = struct {
     scan_image: usize = 0,
     scan_disks: std.ArrayList(model.Disk) = .empty,
     arena: std.heap.ArenaAllocator,
+    /// What a rescan in progress reads into. `disks`, `real` and `gaps` stay
+    /// in `arena`, and in use, until the whole scan is in (R3-TRM-005).
+    scan_arena: std.heap.ArenaAllocator,
     disks: []const model.Disk = &.{},
     gaps: []const model.Gap = &.{},
     rows: std.ArrayList(Row) = .empty,
@@ -164,6 +167,7 @@ const Parted = struct {
             .notice = gtk.Label.new(""),
             .probe = undefined,
             .arena = std.heap.ArenaAllocator.init(allocator),
+            .scan_arena = std.heap.ArenaAllocator.init(allocator),
             .pending_arena = std.heap.ArenaAllocator.init(allocator),
             .sim_arena = std.heap.ArenaAllocator.init(allocator),
         };
@@ -353,6 +357,7 @@ const Parted = struct {
         self.images.deinit(self.allocator);
         self.scan_disks.deinit(self.allocator);
         self.arena.deinit();
+        self.scan_arena.deinit();
         self.allocator.destroy(self);
     }
 
@@ -403,21 +408,18 @@ const Parted = struct {
     }
 
     fn onLsblk(self: *Parted, ok: bool, out: []const u8) void {
-        var fresh = std.heap.ArenaAllocator.init(self.allocator);
+        _ = self.scan_arena.reset(.free_all);
+        const fresh = &self.scan_arena;
         self.scan_disks.clearRetainingCapacity();
         if (ok) {
             var disks = model.parseLsblk(fresh.allocator(), out) catch &.{};
             disks = model.markPooled(fresh.allocator(), disks, btrfsIds(fresh.allocator()), pathExists) catch disks;
             self.scan_disks.appendSlice(self.allocator, disks) catch {};
         } else if (self.images.items.len == 0) {
-            fresh.deinit();
             self.status.setText(common.tr("lsblk is missing or failed, so the disks cannot be listed."));
             self.endScan();
             return;
         }
-        // Keep the new arena for the whole rescan; images are read into it too.
-        self.arena.deinit();
-        self.arena = fresh;
         self.scan_image = 0;
         self.scanNextImage();
     }
@@ -440,14 +442,14 @@ const Parted = struct {
         if (self.scan_image >= self.images.items.len) return self.finishScan();
         const path = self.images.items[self.scan_image];
         var size: u64 = 0;
-        const file = gio.File.newForPath(self.arenaZ(path));
+        const file = gio.File.newForPath((self.scan_arena.allocator().dupeSentinel(u8, path, 0) catch ""));
         defer file.as(gobject.Object).unref();
         if (file.queryInfo("standard::size", .{}, null, null)) |info| {
             defer info.as(gobject.Object).unref();
             size = @intCast(info.getSize());
         }
         const text = if (ok) out else "";
-        const disk = model.parsePartedMachine(self.arena.allocator(), path, text, size) catch {
+        const disk = model.parsePartedMachine(self.scan_arena.allocator(), path, text, size) catch {
             self.scan_image += 1;
             return self.scanNextImage();
         };
@@ -472,6 +474,12 @@ const Parted = struct {
     fn finishScan(self: *Parted) void {
         defer self.endScan();
         const keep = self.selected_disk;
+        // The new data takes over; the old goes once nothing points into it.
+        std.mem.swap(std.heap.ArenaAllocator, &self.arena, &self.scan_arena);
+        defer _ = self.scan_arena.reset(.free_all);
+        self.gaps = &.{};
+        self.rows.clearRetainingCapacity();
+        self.part_list.removeAll();
         const disks = self.arena.allocator().dupe(model.Disk, self.scan_disks.items) catch &.{};
         // What is on the disks now replaces any prediction.
         self.real = disks;
