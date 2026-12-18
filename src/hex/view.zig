@@ -545,7 +545,8 @@ pub const View = struct {
         const len = self.buffer.len();
 
         if (ctrl) {
-            switch (keyval) {
+            // With Shift or Caps Lock the capital arrives (R3-VWR-010).
+            switch (gdk.keyvalToLower(keyval)) {
                 gdk.KEY_a => self.selectAll(),
                 gdk.KEY_c => self.copy(shift),
                 gdk.KEY_x => self.cutSelection(),
