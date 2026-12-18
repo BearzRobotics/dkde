@@ -72,6 +72,19 @@ extern fn archive_read_disk_set_standard_lookup(*Archive) c_int;
 extern fn archive_read_disk_open(*Archive, [*:0]const u8) c_int;
 extern fn archive_read_disk_descend(*Archive) c_int;
 extern fn archive_version_string() [*:0]const u8;
+extern fn setlocale(category: c_int, locale: ?[*:0]const u8) ?[*:0]u8;
+extern fn nl_langinfo(item: c_int) [*:0]const u8;
+
+/// Gives this process the user's character set, or C.UTF-8 when that is not
+/// UTF-8. In the "C" locale libarchive cannot convert non-ASCII names: they
+/// are lost when unpacking and destroyed in a 7z (R3-FIL-001..003). Only for
+/// the helper process (and tests): it changes process-wide state.
+pub fn useUtf8Names() void {
+    const lc_ctype = 0; // locale.h on glibc and musl
+    const codeset = 14; // langinfo.h, likewise
+    if (setlocale(lc_ctype, "") != null and std.mem.eql(u8, std.mem.span(nl_langinfo(codeset)), "UTF-8")) return;
+    _ = setlocale(lc_ctype, "C.UTF-8");
+}
 
 // archive.h: ARCHIVE_EXTRACT_PERM, _TIME, _SECURE_SYMLINKS, _SECURE_NODOTDOT, _SECURE_NOABSOLUTEPATHS.
 const extract_flags: c_int = 0x0002 | 0x0004 | 0x0100 | 0x0200 | 0x10000;
@@ -482,6 +495,12 @@ pub fn packAll(gpa: std.mem.Allocator, format: Format, out_arg: []const u8, dir_
                 _ = archive_entry_clear(entry);
                 continue;
             }
+            // 7z holds names as UTF-16: other bytes would be replaced, and the name lost.
+            if (format == .sevenz and !std.unicode.utf8ValidateSlice(std.mem.span(path))) {
+                report.add(std.mem.span(path), "its name is not UTF-8, which 7z cannot store");
+                _ = archive_entry_clear(entry);
+                continue;
+            }
             const header = archive_write_header(w, entry);
             if (header < warn) {
                 // Failed (not fatal) means only this entry was refused: the archive is still usable.
@@ -608,6 +627,46 @@ test "every format packs and unpacks again, keeping folders and file contents" {
         const b = try readTestFile(sub, "b.txt");
         defer std.testing.allocator.free(b);
         try std.testing.expectEqualStrings("deep", b);
+    }
+}
+
+test "names that are not ASCII survive every format, and a zip says they are UTF-8" {
+    useUtf8Names();
+    const alloc = std.testing.allocator;
+    const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    const base = std.mem.span(root);
+    const src = try std.fmt.allocPrint(alloc, "{s}/src", .{base});
+    defer alloc.free(src);
+    const nested = try std.fmt.allocPrintSentinel(alloc, "{s}/src/dossi\u{e9}r", .{base}, 0);
+    defer alloc.free(nested);
+    _ = glib.mkdirWithParents(nested, 0o755);
+    try writeTestFile(src, "caf\u{e9}.txt", "hello");
+    try writeTestFile(nested, "\u{65e5}.txt", "deep");
+
+    for ([_]Format{ .zip, .tar_gz, .tar_xz, .tar_zst, .sevenz }) |format| {
+        const out = try std.fmt.allocPrint(alloc, "{s}/out{s}", .{ base, extension(format) });
+        defer alloc.free(out);
+        const dest = try std.fmt.allocPrint(alloc, "{s}/x{s}", .{ base, extension(format) });
+        defer alloc.free(dest);
+        const packed_report = try packAll(alloc, format, out, src, &.{ "caf\u{e9}.txt", "dossi\u{e9}r" });
+        try std.testing.expectEqual(@as(u64, 0), packed_report.skipped);
+        const unpacked = try extractAll(alloc, out, dest);
+        try std.testing.expectEqual(@as(u64, 0), unpacked.skipped);
+        const a = try readTestFile(dest, "caf\u{e9}.txt");
+        defer alloc.free(a);
+        try std.testing.expectEqualStrings("hello", a);
+        const sub = try std.fmt.allocPrint(alloc, "{s}/dossi\u{e9}r", .{dest});
+        defer alloc.free(sub);
+        const b = try readTestFile(sub, "\u{65e5}.txt");
+        defer alloc.free(b);
+        try std.testing.expectEqualStrings("deep", b);
+        if (format == .zip) {
+            const bytes = try readTestFile(base, "out.zip");
+            defer alloc.free(bytes);
+            // General-purpose flag bit 11 of the first local header.
+            try std.testing.expect(std.mem.readInt(u16, bytes[6..8], .little) & 0x800 != 0);
+        }
     }
 }
 
