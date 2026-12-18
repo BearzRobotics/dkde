@@ -241,6 +241,10 @@ pub const Page = struct {
     outputs: [4]?[]u8 = @splat(null),
     job_count: usize = 0,
     pending: u8 = 0,
+    /// A reload was asked for while one was running: it runs after it.
+    again: bool = false,
+    /// The unit type the running reload asked for.
+    listed_type: usize = 0,
     guard: *common.proc.Guard(Page),
     sys_init: Init,
     user_init: Init,
@@ -412,7 +416,11 @@ pub const Page = struct {
 
     /// Reads the services again (when the page is shown, and after a change).
     pub fn reload(self: *Page) void {
-        if (self.pending > 0) return;
+        if (self.pending > 0) {
+            self.again = true;
+            return;
+        }
+        self.listed_type = self.unit_type;
         self.job_count = 0;
         switch (self.sys_init) {
             .systemd => {
@@ -453,7 +461,12 @@ pub const Page = struct {
         self.outputs[i] = if (ok) self.gpa.dupe(u8, out) catch null else null;
         self.pending -= 1;
         if (self.pending > 0) return;
-        self.merge();
+        // Another type was picked meanwhile: this output does not list it.
+        if (self.listed_type == self.unit_type) self.merge();
+        if (self.again) {
+            self.again = false;
+            self.reload();
+        }
     }
 
     fn merge(self: *Page) void {
