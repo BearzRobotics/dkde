@@ -23,6 +23,11 @@ const log = std.log.scoped(.applets);
 /// How long a run is allowed to take, in milliseconds.
 const run_limit_ms = 10_000;
 
+/// The shell a stream program runs under. It ends the program when its own input
+/// closes, which is when the panel is done with it or gone. Its output is the
+/// program's alone, so the pipe ends when the program does.
+const stream_wrapper = "\"$@\" & p=$!; exec >/dev/null; cat; kill $p";
+
 const Applet = struct {
     name: []u8,
     argv: [][:0]u8,
@@ -51,6 +56,7 @@ const Run = struct {
     cancel: *gio.Cancellable,
     splitter: applet.LineSplitter = .{},
     started_us: i64,
+    stream: bool,
     limit_timer: c_uint = 0,
     /// An interval program's first line is the answer; the rest is read and thrown away.
     answered: bool = false,
@@ -216,10 +222,17 @@ pub const Applets = struct {
         // Each run ends by itself and frees itself when its read comes back cancelled.
         for (self.runs.items) |r| {
             r.cancel.cancel();
-            r.sub.forceExit();
+            end(r);
         }
         for (self.items.items) |it| freeApplet(self.allocator, it);
         self.items.clearRetainingCapacity();
+    }
+
+    /// Ends a run's program. A stream's shell is told by closing its input;
+    /// killing the shell would leave the program running.
+    fn end(run: *Run) void {
+        if (!run.stream) return run.sub.forceExit();
+        if (run.sub.getStdinPipe()) |input| _ = input.close(null, null);
     }
 
     fn start(self: *Applets, index: usize) void {
@@ -233,7 +246,7 @@ pub const Applets = struct {
         var args: std.ArrayList(?[*:0]const u8) = .empty;
         defer args.deinit(a);
         if (it.stream) {
-            args.appendSlice(a, &.{ "sh", "-c", "\"$@\" & p=$!; cat >/dev/null; kill $p", "dkde-applet" }) catch return;
+            args.appendSlice(a, &.{ "sh", "-c", stream_wrapper, "dkde-applet" }) catch return;
         }
         for (it.argv) |arg| args.append(a, arg.ptr) catch return;
         args.append(a, null) catch return;
@@ -259,7 +272,7 @@ pub const Applets = struct {
             sub.as(gobject.Object).unref();
             return;
         };
-        run.* = .{ .host = self, .index = index, .generation = self.generation, .sub = sub, .out = out, .cancel = gio.Cancellable.new(), .started_us = glib.getMonotonicTime() };
+        run.* = .{ .host = self, .index = index, .generation = self.generation, .sub = sub, .out = out, .cancel = gio.Cancellable.new(), .started_us = glib.getMonotonicTime(), .stream = it.stream };
         self.runs.append(a, run) catch {
             sub.forceExit();
             sub.as(gobject.Object).unref();
@@ -360,8 +373,7 @@ pub const Applets = struct {
         };
         const current = run.generation == self.generation and run.index < self.items.items.len;
         const lived: u32 = @intCast(@max(0, @divTrunc(glib.getMonotonicTime() - run.started_us, 1_000_000)));
-        // Letting go of the subprocess closes a stream's input, which ends its shell and the program.
-        run.sub.forceExit();
+        end(run);
         run.sub.as(gobject.Object).unref();
         run.cancel.as(gobject.Object).unref();
         a.destroy(run);
@@ -505,6 +517,36 @@ fn freeApplet(a: std.mem.Allocator, it: *Applet) void {
     a.free(it.tooltip);
     a.free(it.icon);
     a.destroy(it);
+}
+
+test "a stream's shell ends its program, and ends its output with it" {
+    const start = struct {
+        fn f(program: [*:0]const u8) !*gio.Subprocess {
+            var args = [_]?[*:0]const u8{ "sh", "-c", stream_wrapper, "dkde-applet", "sh", "-c", program, null };
+            const launcher = gio.SubprocessLauncher.new(.{ .stdout_pipe = true, .stdin_pipe = true });
+            defer launcher.as(gobject.Object).unref();
+            return launcher.spawnv(@ptrCast(&args), null) orelse error.NoSpawn;
+        }
+        /// Reads to the end of the output; hangs (and the test times out) if there is none.
+        fn drain(sub: *gio.Subprocess) void {
+            const out = sub.getStdoutPipe().?;
+            while (true) {
+                const bytes = out.readBytes(256, null, null) orelse return;
+                defer bytes.unref();
+                if (bytes.getSize() == 0) return;
+            }
+        }
+    };
+    // A program that ends by itself: the output ends though the input is still open.
+    const short = try start.f("echo x");
+    defer short.as(gobject.Object).unref();
+    start.drain(short);
+    _ = short.getStdinPipe().?.close(null, null);
+    // One that does not: closing the input ends it.
+    const long = try start.f("exec sleep 600");
+    defer long.as(gobject.Object).unref();
+    _ = long.getStdinPipe().?.close(null, null);
+    start.drain(long);
 }
 
 test "a command is split like a shell would, with no shell" {
