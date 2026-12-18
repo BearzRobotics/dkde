@@ -673,6 +673,10 @@ const Parser = struct {
         const start = self.pos;
         self.pos += nameLength(self.rest());
         const ident = self.text[start..self.pos];
+        // sin (30) and max (1, 2) are calls too: a space does not make a function a variable.
+        const spaced = self.pos;
+        if (spacedFunction(ident)) self.skipSpace();
+        if (self.pos >= self.text.len or self.text[self.pos] != '(') self.pos = spaced;
         if (self.pos < self.text.len and self.text[self.pos] == '(') {
             self.pos += 1;
             var args: std.ArrayList(*Node) = .empty;
@@ -702,6 +706,13 @@ const Parser = struct {
             if (operand and !is_word) {
                 const args = try self.a.alloc(*Node, 1);
                 args[0] = try self.unary();
+                // sin 30°: the degree sign belongs to the angle, not to the sine.
+                const after = self.rest();
+                if (std.mem.startsWith(u8, after, "°") and (after.len == 2 or !std.ascii.isAlphabetic(after[2]))) {
+                    const degree = try self.node(.{ .name = .{ .text = after[0..2], .pos = self.pos } });
+                    self.pos += 2;
+                    args[0] = try self.binary(.mul, args[0], degree);
+                }
                 return self.node(.{ .call = .{ .name = ident, .args = args, .pos = start } });
             }
             self.pos = mark;
@@ -709,6 +720,13 @@ const Parser = struct {
         return self.node(.{ .name = .{ .text = ident, .pos = start } });
     }
 };
+
+/// The functions recognized with a space before the bracket. Not every one there
+/// is: "total (2)" may well be a variable of the user's times two.
+fn spacedFunction(ident: []const u8) bool {
+    inline for (.{ "max", "min", "gcd", "lcm", "round" }) |w| if (std.mem.eql(u8, ident, w)) return true;
+    return bareFunction(ident);
+}
 
 /// The one-argument functions that may be written without brackets (sin pi).
 fn bareFunction(ident: []const u8) bool {

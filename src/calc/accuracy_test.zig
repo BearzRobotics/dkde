@@ -586,6 +586,11 @@ test "a function name with no brackets takes the next term" {
     var s: eval.Session = .{ .gpa = std.testing.allocator };
     defer s.deinit();
     try runShows(&s, "0.5", "sin 30");
+    try runShows(&s, "0.5", "sin 30°");
+    try runShows(&s, "0.5", "cos 60°");
+    try runShows(&s, "0.5", "sin (30)");
+    try runShows(&s, "3", "sqrt (4) + 1");
+    try runShows(&s, "2", "max (1, 2)");
     try runShows(&s, "1", "ln e");
     try runShows(&s, "2", "ln e^2");
     try runShows(&s, "2", "sqrt 4");
