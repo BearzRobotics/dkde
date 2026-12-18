@@ -32,6 +32,7 @@
 # See packaging/PACKAGING.md for the dependencies and what is installed.
 
 const src = path.abs("${sys.scriptDir()}/..")
+const caller = path.abs(".")
 cd $src
 
 # A setting: the variable when it is set and not empty, else the default.
@@ -41,6 +42,9 @@ fn setting(name, fallback) {
 
 const prefix = setting("PREFIX", "/usr")
 var destdir = setting("DESTDIR", "")
+# A relative DESTDIR means a folder under where the script was run from: the
+# folder has changed, and the build takes only an absolute one.
+if (destdir != "" && !text.startsWith(destdir, "/")) { destdir = "${caller}/${destdir}" }
 const zig = setting("ZIG", "zig")
 const mode = setting("MODE", "safe")
 const cpu = setting("CPU", "baseline")

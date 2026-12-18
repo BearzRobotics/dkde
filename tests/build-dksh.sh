@@ -73,5 +73,16 @@ for impl in sh dksh; do
     [ "$(stat -c %a "$T/src/zig-out/stage$T/usr/bin/dkde-standin")" = 755 ] || fail "$impl: an installed file kept a group-writable mode"
 done
 
+# A relative DESTDIR is a folder under the caller's, for the main build and for dkde-xcomp.
+cp -R "$root/data" "$T/src/data"
+for impl in sh dksh; do
+    rm -rf "$T/caller" "$T/src/pkg" "$T/src/src/xcomp/pkg"
+    mkdir -p "$T/caller"
+    (cd "$T/caller" && PATH="$T/bin:$PATH" DESTDIR=pkg PREFIX=/usr INIT=none PAM_FORM=system XCOMP=yes \
+        $impl "$T/src/packaging/build.$impl" install) > "$T/rel.log" 2>&1 || fail "$impl: install into a relative DESTDIR: $(tail -3 "$T/rel.log")"
+    [ -f "$T/caller/pkg/usr/bin/dkde-standin" ] || fail "$impl: a relative DESTDIR is not under the caller's folder"
+    [ ! -e "$T/src/pkg" ] && [ ! -e "$T/src/src/xcomp/pkg" ] || fail "$impl: a relative DESTDIR made a folder in the sources"
+done
+
 [ "$status" -eq 0 ] && echo "ok   build.dksh stages what build.sh stages"
 exit "$status"
