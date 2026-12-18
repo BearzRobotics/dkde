@@ -14,6 +14,7 @@ import array
 import glob
 import json
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -530,6 +531,53 @@ def pointer_for_one_screen(desktop):
         client.sync()
         entered = struct.unpack_from("=II", client.seen(pointer, 0)[-1])[1]
         require(entered == surface, "the pointer made for one screen went to another")
+    desktop.alive()
+
+
+def shot(desktop, box):
+    """The pixels of a part of the screen, as grim sees it."""
+    env = dict(desktop.env, WAYLAND_DISPLAY=os.path.basename(desktop.display))
+    ppm = subprocess.run(["grim", "-t", "ppm", "-g", "{},{} {}x{}".format(*box), "-"], env=env,
+                         capture_output=True, timeout=20, check=True).stdout
+    return ppm.split(b"\n", 3)[3]
+
+
+@case("turned-buffer", config='[effects]\nanimations = true\nanimation-ms = 2000\n'
+                             '[[rules]]\napp_id = "other"\nx = 900\ny = 600\n')
+def turned_buffer(desktop):
+    """R3-CMP-012: the composer draws a turned or flipped buffer as the scene does (needs grim)."""
+    if not shutil.which("grim"):
+        print("     turned-buffer: grim is not installed, nothing compared")
+        return
+    client = desktop.client()
+    width, height = 120, 80
+    colours = [bytes((0, 0, 255, 0)), bytes((0, 255, 0, 0)), bytes((255, 0, 0, 0)), bytes((255, 255, 255, 0))]
+    pixels = b"".join(colours[(x >= width // 2) + 2 * (y >= height // 2)]
+                      for y in range(height) for x in range(width))
+    wrong = []
+    for transform in range(1, 8):
+        name = f"turned{transform}"
+        window = client.window(name, width, height, pixels)
+        client.request(window["surface"], 7, u32(transform))
+        client.attach(window["surface"], client.buffer(width, height, pixels))
+        client.sync()
+        require(desktop.wait_settled(), "the window never settled")
+        at = desktop.windows()[name]
+        box = (at["x"], at["y"], at["width"], at["height"])
+        plain = shot(desktop, box)
+        # Another window growing into view has the whole frame drawn by the composer. It is far away.
+        other = client.window("other", 10, 10)
+        composed = shot(desktop, box)
+        if composed != plain:
+            wrong.append(transform)
+        client.request(other["top"], 0)
+        client.request(other["xdg"], 0)
+        client.request(other["surface"], 0)
+        client.request(window["top"], 0)
+        client.request(window["xdg"], 0)
+        client.request(window["surface"], 0)
+        client.sync()
+    require(not wrong, f"composed differently from the scene for the transforms {wrong}")
     desktop.alive()
 
 
