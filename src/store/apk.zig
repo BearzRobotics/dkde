@@ -331,15 +331,14 @@ pub fn categoryOf(categories: []const []const u8) ?backend.Category {
 fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backend.Action, id: []const u8) std.mem.Allocator.Error!backend.Change {
     var argv: std.ArrayList([]const u8) = .empty;
     switch (action) {
-        .install, .upgrade_all => {
-            try argv.append(a, "apk");
+        .install, .upgrade, .upgrade_all => {
+            // -U: the list was read fresh from the repositories, so apk's own index must be too, or an
+            // update it offered is not found and nothing happens.
+            try argv.appendSlice(a, &.{ "apk", "-U" });
             try repositoryArgs(a, &argv, repositories);
-            if (action == .install) {
-                try argv.append(a, "add");
-                // After "--", so a name that starts with a dash is a name and not an option.
-                try argv.append(a, "--");
-                try argv.append(a, id);
-            } else try argv.append(a, "upgrade");
+            try argv.append(a, if (action == .install) "add" else "upgrade");
+            // After "--", so a name that starts with a dash is a name and not an option.
+            if (action != .upgrade_all) try argv.appendSlice(a, &.{ "--", id });
         },
         .remove => try argv.appendSlice(a, &.{ "apk", "del", "--", id }),
     }
@@ -473,9 +472,13 @@ test "the commands" {
     const add = try change(a, &repos, .install, "mpv");
     try std.testing.expect(add.needs_root);
     try std.testing.expectEqualStrings("apk", add.argv[0]);
-    try std.testing.expectEqualStrings("add", add.argv[3]);
-    try std.testing.expectEqualStrings("--", add.argv[4]);
-    try std.testing.expectEqualStrings("mpv", add.argv[5]);
+    try std.testing.expectEqualStrings("-U", add.argv[1]);
+    try std.testing.expectEqualStrings("add", add.argv[4]);
+    try std.testing.expectEqualStrings("--", add.argv[5]);
+    try std.testing.expectEqualStrings("mpv", add.argv[6]);
+    const one = try change(a, &repos, .upgrade, "mpv");
+    try std.testing.expectEqualStrings("upgrade", one.argv[4]);
+    try std.testing.expectEqualStrings("mpv", one.argv[6]);
     const del = try change(a, &repos, .remove, "mpv");
     try std.testing.expectEqualStrings("del", del.argv[1]);
 }

@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Software has a new design.** A Home page (updates, featured apps, categories), a sidebar with icons and counts, app pages with a screenshot, developer, license and website, a System/Flathub switch, and **Open** and **Update** buttons. Search puts what you typed first and no longer rebuilds thousands of rows on each key. Installs without root can be cancelled.
+- **Software: closing the window during an install no longer stops it.** The window hides, and you are told when it ends.
+- **Software: Update all for system packages** refreshes the package index first; with an old index it did nothing.
+- **Software now uses the desktop's stylesheet;** its window never had it.
 - **Settings, Date & Time: a switch for network time.** It turns the time service (chronyd, or systemd's) on or off; with it off the computer runs from its hardware clock. Setting the date and time by hand switches it off, so it is not undone.
 - **Software no longer crashes when Install is clicked** for a Flatpak app. It rebuilt the page under the button still being clicked.
 - **Software stays on the app after installing or removing it,** and says how it ended. Before, it went back to Featured apps with no word. Its right-hand side now has a scroll bar that stays in view.

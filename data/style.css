@@ -1344,6 +1344,32 @@ window.dkde .dkde-badge {
   padding: 0 4px;
 }
 window.dkde list.dkde-app-list > row { border-bottom: 1px solid @dkde_outline; }
+/* Software */
+window.dkde .dkde-store-nav { padding: 6px 4px; }
+window.dkde .dkde-store-row { padding: 8px 10px; }
+window.dkde .dkde-store-foot { padding: 2px 8px 6px 10px; }
+window.dkde .dkde-store-activity { padding: 4px 10px; border-top: 1px solid @dkde_outline; }
+window.dkde .dkde-store-heading { font-weight: 600; font-size: 1.15em; margin-top: 8px; }
+window.dkde .dkde-store-hero {
+    padding: 20px;
+    border-radius: 12px;
+    border: 1px solid alpha(@dkde_accent, 0.35);
+    background-image: linear-gradient(135deg, alpha(@dkde_accent, 0.20), alpha(@dkde_accent, 0.05));
+}
+window.dkde .dkde-store-banner {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background-color: @dkde_selection;
+}
+window.dkde button.dkde-chip { border-radius: 999px; padding: 4px 12px; }
+window.dkde .dkde-store-shot {
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid @dkde_outline;
+    background-color: @dkde_surface_dim;
+}
+window.dkde .dkde-badge-installed { color: @dkde_success; }
+window.dkde .dkde-badge-update { background-color: @dkde_accent; color: white; }
 
 /* PDF viewer: the page lies on a dimmed backdrop. */
 .dkde-pdf-scroller,

@@ -79,7 +79,7 @@ offers "Choose a repository…" (a folder or a mounted disc), rather than showin
 3. Done: Update all (Updates view; one command per source, stops at a failure), icons (catalog `icon` or
    the app ID, a generic one when the theme has none).
 4. Done: Flatpak provider (CLI). Checked with fakes only; not with a real install.
-   Next: progress while a command runs, Flathub appstream (descriptions, screenshots), "Also on Flathub" view.
+   Done 2026-12-18: Flathub appstream (descriptions, screenshots), the System/Flathub switch, Home page. Next: progress percentage.
 5. Packaging: desktop entry, icon, man page (`docs/manpages/dkde-store.1.md`), CLI contract test, Start menu
    entry, `desktop-dkde` dependency; dkbuild recipe and catalog generation (dkbuild session).
 

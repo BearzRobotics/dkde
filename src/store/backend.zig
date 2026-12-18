@@ -60,6 +60,9 @@ pub const App = struct {
     version: []const u8 = "",
     license: []const u8 = "",
     homepage: []const u8 = "",
+    /// Who makes it, and the address of a picture of it (Flatpak's appstream data).
+    developer: []const u8 = "",
+    screenshot: []const u8 = "",
     size_kb: u64 = 0,
     installed: bool = false,
     update_available: bool = false,
@@ -109,8 +112,42 @@ pub fn select(gpa: std.mem.Allocator, apps: []const App, f: Filter) std.mem.Allo
     var out: std.ArrayList(usize) = .empty;
     errdefer out.deinit(gpa);
     for (apps, 0..) |a, i| if (matches(a, f)) try out.append(gpa, i);
-    std.mem.sort(usize, out.items, apps, lessThan);
+    std.mem.sort(usize, out.items, Order{ .apps = apps, .query = std.mem.trim(u8, f.query, " \t") }, Order.before);
     return out.toOwnedSlice(gpa);
+}
+
+/// With search words, what they name comes first: the app called that, then names that start with it,
+/// then names that hold it, then the rest.
+fn rank(app: App, query: []const u8) u8 {
+    if (query.len == 0) return 0;
+    if (std.ascii.eqlIgnoreCase(app.name, query)) return 0;
+    if (std.ascii.startsWithIgnoreCase(app.name, query)) return 1;
+    if (containsIgnoreCase(app.name, query)) return 2;
+    return 3;
+}
+
+const Order = struct {
+    apps: []const App,
+    query: []const u8,
+
+    fn before(self: Order, a: usize, b: usize) bool {
+        const x = rank(self.apps[a], self.query);
+        const y = rank(self.apps[b], self.query);
+        if (x != y) return x < y;
+        return lessThan(self.apps, a, b);
+    }
+};
+
+test "what was typed comes first" {
+    const apps = [_]App{
+        .{ .id = "protontricks", .name = "Protontricks", .summary = "Tricks for Steam games", .source = .flatpak, .category = .games },
+        .{ .id = "x", .name = "Boilr for Steam", .summary = "", .source = .flatpak, .category = .games },
+        .{ .id = "steamtinker", .name = "Steam Tinker", .summary = "", .source = .flatpak, .category = .games },
+        .{ .id = "steam", .name = "Steam", .summary = "", .source = .flatpak, .category = .games },
+    };
+    const got = try select(std.testing.allocator, &apps, .{ .query = "steam" });
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqualSlices(usize, &.{ 3, 2, 1, 0 }, got);
 }
 
 fn lessThan(apps: []const App, a: usize, b: usize) bool {
@@ -241,7 +278,7 @@ pub fn count(apps: []const App, view: View) usize {
 
 // ---- providers ---------------------------------------------------------------------------------------------
 
-pub const Action = enum { install, remove, upgrade_all };
+pub const Action = enum { install, remove, upgrade, upgrade_all };
 
 /// A command that changes the system, and whether it needs root (apk does; a per-user Flatpak does not).
 pub const Change = struct {

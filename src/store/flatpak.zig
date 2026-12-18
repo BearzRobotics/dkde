@@ -52,6 +52,13 @@ pub fn hasAppstream() bool {
     return glib.fileTest(@ptrCast(&buf), .{ .is_dir = true }) != 0;
 }
 
+/// The remote's appstream.xml, once the remote has been read.
+pub fn appstreamXml(buf: []u8) ?[]const u8 {
+    var dir_buf: [200]u8 = undefined;
+    const dir = appstreamDir(&dir_buf) orelse return null;
+    return std.fmt.bufPrint(buf, "{s}/appstream.xml", .{dir}) catch null;
+}
+
 /// The path of the icon the remote's appstream data has for application `id`, when it has one.
 pub fn iconFile(buf: []u8, id: []const u8, size: c_int) ?[:0]const u8 {
     var dir_buf: [200]u8 = undefined;
@@ -147,6 +154,7 @@ fn change(a: std.mem.Allocator, repositories: []const []const u8, action: backen
     const argv: []const []const u8 = switch (action) {
         .install => &.{ "flatpak", "install", "-y", "--", remoteOf(repositories), id },
         .remove => &.{ "flatpak", "uninstall", "-y", "--", id },
+        .upgrade => &.{ "flatpak", "update", "-y", "--", id },
         .upgrade_all => &.{ "flatpak", "update", "-y" },
     };
     return .{ .argv = try a.dupe([]const u8, argv), .needs_root = false };

@@ -1,6 +1,6 @@
 % dkde-store(1) Version 0.3.9-rc13 | DKDE Manual
 % DKDE contributors
-% 2026-12-13
+% 2026-12-18
 
 # NAME
 dkde-store - Software: find, install, update and remove apps (app store, package manager front end for apk and Flatpak)
@@ -20,15 +20,19 @@ It does not install anything itself. Each source of apps is a *provider* that na
 
 A provider whose tool is not installed is skipped. If neither is installed the window says "No package manager found. Software needs apk (or another source added to it)." and the list is empty. An app that exists in both sources shows "Also available from: ..." with a **Show in ...** button; when a name is shared, apk is listed before Flatpak.
 
-The window has three parts: on the left the **sidebar** (All apps, Internet, Office, Graphics, Audio and video, Games, Development, System, Utilities, Other, then Installed and Updates, each view of the list); in the middle a **search box** above the **app list** (each row shows icon, name, one-line summary and a badge, "Installed" or the source); and on the right the **details** of the chosen app. With nothing chosen the details show "Featured apps" (those of Firefox, Thunderbird, LibreOffice, GIMP, Inkscape, VLC, Blender, Kdenlive and OBS Studio that a source has) and, in the Updates view, an **Update all (N)** button. The status line under the search box says how many apps are listed and, if reading failed in part, "Could not read the whole list: REASON".
+The window has three parts: on the left the **sidebar** (Home, All apps, the categories, then Installed and Updates, the last two with a count); in the middle a **search box** above the **app list** (icon, name, one-line summary and a badge: "Installed", "Update" or the source); and on the right a page. **Home** shows how many updates wait (with **Show** and **Update all**), a highlighted app, "Featured apps" (those of Firefox, Thunderbird, LibreOffice, GIMP, Inkscape, VLC, Blender, Kdenlive and OBS Studio that a source has) and a button for each category. While the lists are first read it shows a spinner. The list is filled 150 rows at a time, more as you scroll to the end. The status line under it says how many apps are listed and, if reading failed in part, "Could not read the whole list: REASON".
 
-Searching: type words; every word must occur (any case) in the app's name, summary or ID. The list is sorted by name, ignoring case.
+Searching: type words; every word must occur (any case) in the app's name, summary or ID. The list is sorted by name, ignoring case; during a search, what you typed comes first (the exact name, then names that start with it, then names that contain it).
 
 **Show everything (libraries and tools too)** (check box at the bottom): by default only things people start (apps) are listed; with the box ticked libraries, command-line tools and add-on packages are listed too. How "app" is decided is described under APK; for Flatpak every application is an app.
 
 The **Output** button at the bottom shows what the package commands printed: each command line ("$ apk ...") and its output, including why it failed. Long output keeps its first and last 12000 bytes.
 
-An app's page has the name, the source and version, an **Install** or **Remove** button, the license and size (when known), "About" with the summary and description, and the "Also available from" line. **Install** and **Update all** start the change at once; **Remove** first asks "Remove NAME?" (a package manager removes what depends on a package, so one click must not do it), and the change starts only on **Remove**; the administrator password is asked for next; the bar at the bottom says "Installing NAME...", "Removing NAME..." or "Updating all updates..." and the buttons are off until it ends. Only one change runs at a time. When it ends the lists are read again. A failure opens an error dialog ("Could not install NAME" and so on) with the tool's own last message.
+An app's page has its icon, name, developer (when known) and summary; then the buttons: **Install**, or **Open**, **Update** (when one waits) and **Remove** for an installed app. **Open** starts the app's desktop entry and is there only when one is found. When both sources offer the app, a pair of buttons (**System**, **Flathub**) switches between them. Below are a screenshot (Flathub apps), version, size, license and source, "About" with the description, and **Website**.
+
+**Install**, **Update** and **Update all** start at once; **Remove** first asks "Remove NAME?" (a package manager removes what depends on a package, so one click must not do it), and the administrator password is asked for next where needed. A bar at the bottom says what is being done until it ends. Only one change runs at a time. A change that runs without root (Flatpak, or apk when already root) has a **Cancel** button, which interrupts the tool; a change run through sudo cannot be cancelled. When it ends the lists are read again and the app stays shown with the result. A failure opens an error dialog ("Could not install NAME" and so on) with the tool's own last message.
+
+Closing the window during a change hides it and sends a notification; the program stays until the change has ended, says how it ended, and exits.
 
 Administrator rights: **apk changes need root**, so Install, Remove and Update all for apk ask for your password in a dialog of their own (shared with the other DKDE tools) and run the command through sudo. If sudo's rules want no password for the command, none is asked. The password goes only to sudo; three wrong tries stop it. Cancelling the dialog is not an error ("(cancelled)" appears in Output). **Flatpak changes run without sudo**: flatpak itself asks polkit, which DKDE's polkit agent answers (see dkde-polkit(1)).
 
@@ -59,7 +63,7 @@ apk --no-cache [--repository R]... list --upgradable        (optional)
 curl -fsSL --max-time 20 URL/catalog.json                   (optional; or: cat PATH/catalog.json)
 ```
 
-Changes: `apk [--repository R]... add ID`, `apk del ID`, `apk [--repository R]... upgrade`, run as root.
+Changes: `apk -U [--repository R]... add -- ID` (install), `apk del -- ID`, `apk -U [--repository R]... upgrade [-- ID]` (update), run as root. `-U` refreshes the package index first, so that an update is not judged against an old one.
 
 Repositories: with none named in store.toml, apk's own list (/etc/apk/repositories) is used, and the catalogs are looked for beside each repository (lines with `#` comments and an `@tag` prefix are handled; only an address ending in `Packages.adb` can have a catalog).
 
@@ -76,9 +80,11 @@ flatpak list --app --columns=application,name,version
 flatpak remote-ls --updates --app --columns=application REMOTE   (optional)
 ```
 
-Changes: `flatpak install -y REMOTE ID`, `flatpak uninstall -y ID`, `flatpak update -y`. REMOTE is the first entry of `[flatpak] repositories` in store.toml, default `flathub`. Only one remote is read.
+Changes: `flatpak install -y -- REMOTE ID`, `flatpak uninstall -y -- ID`, `flatpak update -y [-- ID]`. REMOTE is the first entry of `[flatpak] repositories` in store.toml, default `flathub`. Only one remote is read.
 
-Descriptions and icons of apps that are not installed come from Flatpak's appstream data (/var/lib/flatpak/appstream/REMOTE/ARCH/active). On the first load, if that folder is missing, the store runs `flatpak update --appstream` once (polkit may ask for authorisation) with the status "Fetching app descriptions and icons from Flathub...", then reads the lists again. Until then the description is empty and the category is a guess. Flathub is contacted by the flatpak program, not by dkde-store; apk repositories are contacted by apk (and by curl for the catalog).
+Descriptions, developers, licenses, websites, categories, screenshot addresses and icons of Flathub apps come from Flatpak's appstream data (/var/lib/flatpak/appstream/REMOTE/ARCH/active), read in the background after the list appears. On the first load, if that folder is missing, the store runs `flatpak update --appstream` once (polkit may ask for authorisation), then reads the lists again.
+
+**Screenshots.** Showing the page of a Flathub app that has one fetches it with curl from https://dl.flathub.org/ (no other address is accepted, at most 5 MB) and keeps it in ~/.cache/dkde/store/shots/. This tells Flathub's server which apps you look at. Nothing else is contacted by dkde-store itself except the apk catalog.
 
 # DATA FLOW
 ```text
@@ -91,7 +97,7 @@ Descriptions and icons of apps that are not installed come from Flatpak's appstr
                                                     --> Output pane --> lists read again
 ```
 
-The lists are read once when the window opens and again after every change; a change or request made while a read is running causes one more read afterwards. There is no refresh button, and the store does not refresh apk's package index (it reads with `--no-cache`); run `sudo apk update` yourself if the index is old. Flatpak's own commands update their metadata when flatpak chooses.
+The lists are read once when the window opens and again after every change; a change or request made while a read is running causes one more read afterwards. There is no refresh button. The lists are read with `--no-cache`, which does not write apk's stored index; installing and updating refresh it (`-U`). Flatpak's own commands update their metadata when flatpak chooses.
 
 # EXIT STATUS
 0
@@ -123,7 +129,7 @@ DKDE_LOG, DKDE_LOG_FILE
 : Logging as for every DKDE program; DKDE_LOG=debug shows each command and its error text (see dkde-help(1)).
 
 PATH
-: `apk`, `flatpak`, `curl`, `cat`, `sudo` and `env` are looked up in PATH.
+: `sh`, `mv`, `rm`, `apk`, `flatpak`, `curl`, `cat`, `sudo` and `env` are looked up in PATH.
 
 # FILES
 ~/.config/dkde/store.toml
@@ -136,7 +142,10 @@ PATH
 : apk's own repository list, read for the catalog locations when store.toml names none.
 
 /var/lib/flatpak/appstream/
-: Flatpak's appstream data (descriptions, icons).
+: Flatpak's appstream data (descriptions, icons, screenshot addresses).
+
+~/.cache/dkde/store/shots/
+: Fetched screenshots. Safe to delete.
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -194,17 +203,16 @@ the apk catalog is not what was expected / the package list is not what was expe
 Only the apk package-changing commands run as root, through sudo, and only when you press a button; the package name comes from the repository's list and is passed as one argument (never through a shell). A catalog from a repository is only used for names, summaries, categories and icons. store.toml is a per-user file: it chooses the repository that a root `apk add` is told to use, so keep it writable only by you (apk still checks package signatures with its own keys). Flatpak changes are authorised by polkit, not by this program. Descriptions and names displayed come from repositories and are untrusted text.
 
 # CONCURRENCY AND ATOMICITY
-One change at a time; the install buttons are disabled during it. Closing the window while a read is running stops the commands it started; closing during a change leaves the package tool to finish or fail by itself (the program frees its data when none is waiting). Running two stores at once, or a store beside `apk` in a terminal, is allowed, but apk's own database lock may make one of them fail with a message in Output.
+One change at a time; the install buttons are disabled during it. Closing the window while a read is running stops the commands it started; closing during a change hides the window until the change has ended (see DESCRIPTION). Running two stores at once, or a store beside `apk` in a terminal, is allowed, but apk's own database lock may make one of them fail with a message in Output.
 
 # COMPATIBILITY
 Linux with GTK 4 on Wayland or X11. apk 3 (the JSON query format) is required for the apk provider; the interface was developed with apk-tools 3.0.11 (per docs/appstore.md). Flatpak: any version with `remote-ls --columns`. Other package systems (apt, pacman) are not supported: a provider for them would need adding to the program.
 
 # LIMITATIONS
-- No screenshots, ratings, reviews or per-app permissions; no Snap or AppImage support.
+- No ratings, reviews or per-app permissions; no Snap or AppImage support. One screenshot, for Flathub apps only.
 - Flatpak: only one remote is read; no long descriptions until appstream data is downloaded; categories are guessed.
 - apk: no catalog means a guessed, possibly noisy list; no changing of repository keys.
-- No "Open" button to start an installed app.
-- Update all appears only in the Updates view with no app selected. If one source fails or is cancelled, the later sources are not updated.
+- No progress percentage. If one source fails or is cancelled, the later sources are not updated.
 - The lists are not refreshed while idle.
 
 # TROUBLESHOOTING
