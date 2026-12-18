@@ -100,10 +100,13 @@ fn check() {
 		missing = missingModules(["wlroots-${wlroots}", "wayland-server", "xkbcommon", "pixman-1", "libinput", "glesv2", "egl"])
 		if (missing != "") { die("dkde-compositor: missing development files for:${missing} (or COMPOSITOR=no)") }
 	}
+	# The panel, idle, snip, color, snap and settings use these on X11, with or without dkde-wm.
+	missing = missingModules(["xcb"])
+	if (xcbRandrPrefix == "" && !hasModule("xcb-randr")) { missing += " xcb-randr" }
+	if (missing != "") { die("missing development files for:${missing} (XCB_RANDR_PREFIX=DIR for a private libxcb-randr)") }
 	if (withWm == "yes") {
-		missing = missingModules(["xcb", "xkbcommon", "pangocairo", "cairo"])
-		if (xcbRandrPrefix == "" && !hasModule("xcb-randr")) { missing += " xcb-randr" }
-		if (missing != "") { die("dkde-wm: missing development files for:${missing} (or WM=no; XCB_RANDR_PREFIX=DIR for a private libxcb-randr)") }
+		missing = missingModules(["xkbcommon", "pangocairo", "cairo"])
+		if (missing != "") { die("dkde-wm: missing development files for:${missing} (or WM=no)") }
 	}
 	if (withXcomp == "yes") {
 		missing = missingModules(["xcb", "egl", "glesv2"])

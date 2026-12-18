@@ -87,13 +87,17 @@ check() {
         done
         [ -z "$missing" ] || die "dkde-compositor: missing development files for:$missing (or COMPOSITOR=no)"
     fi
+    # The panel, idle, snip, color, snap and settings use these on X11, with or without dkde-wm.
+    missing=""
+    pkg-config --exists xcb 2>/dev/null || missing="$missing xcb"
+    [ -n "$XCB_RANDR_PREFIX" ] || pkg-config --exists xcb-randr 2>/dev/null || missing="$missing xcb-randr"
+    [ -z "$missing" ] || die "missing development files for:$missing (XCB_RANDR_PREFIX=DIR for a private libxcb-randr)"
     if [ "$WM" = yes ]; then
         missing=""
-        for m in xcb xkbcommon pangocairo cairo; do
+        for m in xkbcommon pangocairo cairo; do
             pkg-config --exists "$m" 2>/dev/null || missing="$missing $m"
         done
-        [ -n "$XCB_RANDR_PREFIX" ] || pkg-config --exists xcb-randr 2>/dev/null || missing="$missing xcb-randr"
-        [ -z "$missing" ] || die "dkde-wm: missing development files for:$missing (or WM=no; XCB_RANDR_PREFIX=DIR for a private libxcb-randr)"
+        [ -z "$missing" ] || die "dkde-wm: missing development files for:$missing (or WM=no)"
     fi
     if [ "$XCOMP" = yes ]; then
         missing=""

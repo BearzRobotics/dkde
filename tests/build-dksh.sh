@@ -85,5 +85,13 @@ for impl in sh dksh; do
     [ ! -e "$T/src/pkg" ] && [ ! -e "$T/src/src/xcomp/pkg" ] || fail "$impl: a relative DESTDIR made a folder in the sources"
 done
 
+# libxcb-randr is needed without dkde-wm too: the check says so instead of the build failing later.
+printf '#!/bin/sh\ncase $2 in xcb-randr) exit 1 ;; esac\n' > "$T/bin/pkg-config"
+for impl in sh dksh; do
+    PATH="$T/bin:$PATH" WM=no $impl "$T/src/packaging/build.$impl" check > "$T/check.log" 2>&1 &&
+        fail "$impl: check passed with WM=no and no xcb-randr"
+    grep -q xcb-randr "$T/check.log" || fail "$impl: check did not name xcb-randr: $(tail -2 "$T/check.log")"
+done
+
 [ "$status" -eq 0 ] && echo "ok   build.dksh stages what build.sh stages"
 exit "$status"
