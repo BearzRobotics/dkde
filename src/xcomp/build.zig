@@ -13,6 +13,8 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    // As in the main build: only Debug builds keep their debug information.
+    const strip = b.option(bool, "strip", "Drop debug information from the program (default: all builds but Debug)") orelse (optimize != .debug);
 
     // Folder with include/ and lib/ of libxcb-composite, -damage and -xfixes, when they are not installed system-wide.
     const xcb_prefix = b.option([]const u8, "xcb-prefix", "Folder with include/ and lib/ of the xcb composite, damage and xfixes libraries (default: system)");
@@ -28,7 +30,7 @@ pub fn build(b: *std.Build) void {
     const shared = b.createModule(.{ .root_source_file = b.path("../compositor/src/shared.zig"), .target = target, .optimize = optimize });
     shared.addImport("toml", toml);
 
-    const root = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const root = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize, .link_libc = true, .strip = strip });
     root.addImport("c", translate_c.createModule());
     root.addImport("shared", shared);
     link(b, root, xcb_prefix);
