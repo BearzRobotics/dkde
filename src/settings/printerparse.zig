@@ -236,6 +236,23 @@ pub fn queueName(buf: []u8, from: []const u8) []const u8 {
     return if (n == 0) "Printer" else buf[0..n];
 }
 
+/// `queueName`, with a number added when a queue of that name exists: `lpadmin -p` on an existing name
+/// rewrites that queue. CUPS does not tell names apart by case.
+pub fn freeQueueName(buf: []u8, from: []const u8, taken: []const []const u8) []const u8 {
+    const base = queueName(buf[0 .. buf.len - 4], from);
+    if (base.ptr != buf.ptr) @memcpy(buf[0..base.len], base);
+    var name: []const u8 = buf[0..base.len];
+    var n: u32 = 2;
+    while (n < 1000) : (n += 1) {
+        for (taken) |t| {
+            if (std.ascii.eqlIgnoreCase(t, name)) break;
+        } else return name;
+        const suffix = std.fmt.bufPrint(buf[base.len..], "_{d}", .{n}) catch return name;
+        name = buf[0 .. base.len + suffix.len];
+    }
+    return name;
+}
+
 /// A short reason in words for the codes printers report (`toner-low`, `media-empty`...).
 pub fn alertText(code: []const u8) []const u8 {
     const names = [_]struct { []const u8, []const u8 }{
@@ -713,6 +730,16 @@ test "discovery" {
     const devices = try parseDevices(a, "network socket\ndirect usb://Brother/HL?serial=1\ndirect cups-brf:/\n");
     defer a.free(devices);
     try std.testing.expectEqual(@as(usize, 1), devices.len);
+}
+
+test "a new queue does not take an existing queue's name" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("server", freeQueueName(&buf, "server", &.{"other"}));
+    try std.testing.expectEqualStrings("server_2", freeQueueName(&buf, "server", &.{"Server"}));
+    try std.testing.expectEqualStrings("server_3", freeQueueName(&buf, "server", &.{ "server", "server_2" }));
+    try std.testing.expectEqualStrings("Printer_2", freeQueueName(&buf, "---", &.{"Printer"}));
+    const long: [80]u8 = @splat('a');
+    try std.testing.expectEqual(@as(usize, 62), freeQueueName(&buf, &long, &.{long[0..60]}).len);
 }
 
 test "queue names" {

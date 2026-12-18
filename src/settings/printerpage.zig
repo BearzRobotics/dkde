@@ -1335,7 +1335,7 @@ const AddWindow = struct {
     /// "everywhere" is driverless IPP, which most printers made in the last decade speak.
     fn add(self: *AddWindow, uri: []const u8, title: []const u8) void {
         var name_buf: [64]u8 = undefined;
-        const name = pp.queueName(&name_buf, title);
+        const name = pp.freeQueueName(&name_buf, title, if (self.page_guard.dead) &.{} else self.page.probe_names.items);
         common.elevate.run(self.window, common.tr("Add a printer."), &.{ "lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere", "-D", title }, "", AddWindow, onAdded, self);
     }
 
@@ -1500,7 +1500,7 @@ const DriverWindow = struct {
     fn onUse(self: *DriverWindow, id: []const u8, _: []const u8) void {
         if (self.uri) |uri| {
             var buf: [64]u8 = undefined;
-            const queue = pp.queueName(&buf, self.name);
+            const queue = pp.freeQueueName(&buf, self.name, if (self.page_guard.dead) &.{} else self.page.probe_names.items);
             common.elevate.run(self.window, common.tr("Add a printer."), &.{ "lpadmin", "-p", queue, "-E", "-v", uri, "-m", id, "-D", self.name }, "", DriverWindow, onDone, self);
         } else {
             common.elevate.run(self.window, common.tr("Change this printer's driver."), &.{ "lpadmin", "-p", self.name, "-m", id }, "", DriverWindow, onDone, self);
