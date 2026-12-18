@@ -5499,6 +5499,8 @@ fn onNewVirtualPointer(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
     const event: *c.wlr_virtual_pointer_v1_new_pointer_event = @ptrCast(@alignCast(data));
     event.new_pointer.*.pointer.base.data = &tool_pointer;
     c.wlr_cursor_attach_input_device(server.cursor, &event.new_pointer.*.pointer.base);
+    // Made for one screen: its positions are that screen's, not the whole layout's.
+    if (event.suggested_output) |output| c.wlr_cursor_map_input_to_output(server.cursor, &event.new_pointer.*.pointer.base, output);
     // A machine with no real pointer (a tablet, a test) still gets a wl_pointer once a tool brings a virtual one.
     // Programs see the new wl_pointer only after the focus is dropped, so the next motion enters them again.
     if (server.seat.*.capabilities & c.WL_SEAT_CAPABILITY_POINTER == 0) c.wlr_seat_pointer_clear_focus(server.seat);

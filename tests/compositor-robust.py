@@ -441,12 +441,12 @@ def drag_maximized(desktop):
     desktop.alive()
 
 
-def layer(client, exclusive=False, width=400, height=100):
+def layer(client, exclusive=False, width=400, height=100, output=0):
     """A surface in the layer above the windows, centred; with `exclusive` it has the keyboard to itself."""
     shell = client.global_("zwlr_layer_shell_v1", 3)
     surface = client.make(client.compositor, 0)
     role = client.new_id()
-    client.request(shell, 0, u32(role, surface, 0, 2) + string("test"))  # the top layer
+    client.request(shell, 0, u32(role, surface, output, 2) + string("test"))  # the top layer
     client.request(role, 0, u32(width, height))
     client.request(role, 4, u32(1 if exclusive else 0))
     client.request(surface, 6)
@@ -510,6 +510,26 @@ def hidden_inhibitor(desktop):
     client.request(window["top"], 13)  # set_minimized
     client.sync(0.6)
     require(client.seen(idle, 0), "the minimized window still keeps the screen from going idle")
+    desktop.alive()
+
+
+@case("pointer-for-one-screen", env={"WLR_HEADLESS_OUTPUTS": "2"})
+def pointer_for_one_screen(desktop):
+    """R3-CMP-016: a virtual pointer made for one output moves on that output only."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    outputs = bind_all(client, "wl_output", 2)
+    manager = client.global_("zwlr_virtual_pointer_manager_v1", 2)
+    surfaces = [layer(client, width=1280, height=720, output=output) for output in outputs]
+    pointer = client.make(seat, 0)
+    for output, surface in zip(outputs, surfaces):
+        hand = client.new_id()
+        client.request(manager, 2, u32(seat, output, hand))  # create_virtual_pointer_with_output
+        client.request(hand, 1, u32(1, 75, 50, 100, 100))
+        client.request(hand, 4)
+        client.sync()
+        entered = struct.unpack_from("=II", client.seen(pointer, 0)[-1])[1]
+        require(entered == surface, "the pointer made for one screen went to another")
     desktop.alive()
 
 
