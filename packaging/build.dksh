@@ -133,6 +133,20 @@ fn build() {
 	fixModes()
 }
 
+# The words of FLAGS that dkde-xcomp's build takes: it is a package of its own
+# and stops at an option of the main build (-Dapp, -Dtest-ipc, ...).
+fn xcompFlags() {
+	var words = []
+	for (word in flagWords()) {
+		var taken = !text.startsWith(word, "-D")
+		for (option in ["-Doptimize=", "-Dstrip=", "-Dcpu=", "-Dtarget="]) {
+			if (text.startsWith(word, option)) { taken = true }
+		}
+		if (taken) { list.push(words, word) }
+	}
+	return words
+}
+
 # Builds, and installs into $DESTDIR$PREFIX.
 fn zigInstall() {
 	const compositor = withCompositor == "yes" ? "true" : "false"
@@ -154,7 +168,7 @@ fn zigInstall() {
 		var xwords = ["build", "--release=${mode}", "-Dcpu=${cpu}"]
 		if (target != "") { list.push(xwords, "-Dtarget=${target}") }
 		if (xcbPrefix != "") { list.push(xwords, "-Dxcb-prefix=${xcbPrefix}") }
-		xwords = xwords + ["--system", "${src}/zig-pkg", "--prefix", prefix] + flagWords() + ["install"]
+		xwords = xwords + ["--system", "${src}/zig-pkg", "--prefix", prefix] + xcompFlags() + ["install"]
 		cd src/xcomp
 		$zig @xwords
 		cd $src

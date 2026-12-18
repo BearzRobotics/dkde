@@ -55,6 +55,7 @@ cp "$root/packaging/build.sh" "$root/packaging/build.dksh" "$T/src/packaging/"
 cat > "$T/bin/zig" <<'ZIG'
 #!/bin/sh
 [ "$1" = version ] && { echo 0.17.1; exit 0; }
+case $PWD in */src/xcomp) for a; do case $a in -Dapp=*) echo "invalid option -Dapp" >&2; exit 1 ;; esac; done ;; esac
 while [ $# -gt 0 ]; do [ "$1" = --prefix ] && prefix=$2; shift; done
 mkdir -p "$DESTDIR$prefix/bin"
 echo built > "$DESTDIR$prefix/bin/dkde-standin"
@@ -78,7 +79,7 @@ cp -R "$root/data" "$T/src/data"
 for impl in sh dksh; do
     rm -rf "$T/caller" "$T/src/pkg" "$T/src/src/xcomp/pkg"
     mkdir -p "$T/caller"
-    (cd "$T/caller" && PATH="$T/bin:$PATH" DESTDIR=pkg PREFIX=/usr INIT=none PAM_FORM=system XCOMP=yes \
+    (cd "$T/caller" && PATH="$T/bin:$PATH" FLAGS="-Dapp=calc -Dstrip=false" DESTDIR=pkg PREFIX=/usr INIT=none PAM_FORM=system XCOMP=yes \
         $impl "$T/src/packaging/build.$impl" install) > "$T/rel.log" 2>&1 || fail "$impl: install into a relative DESTDIR: $(tail -3 "$T/rel.log")"
     [ -f "$T/caller/pkg/usr/bin/dkde-standin" ] || fail "$impl: a relative DESTDIR is not under the caller's folder"
     [ ! -e "$T/src/pkg" ] && [ ! -e "$T/src/src/xcomp/pkg" ] || fail "$impl: a relative DESTDIR made a folder in the sources"

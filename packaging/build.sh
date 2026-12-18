@@ -110,6 +110,18 @@ check() {
     [ -d zig-pkg ] || die "no zig-pkg/ directory: use the release tarball, or run 'zig build --fetch' once with a network."
 }
 
+# The words of FLAGS that dkde-xcomp's build takes: it is a package of its own
+# and stops at an option of the main build (-Dapp, -Dtest-ipc, ...).
+xcomp_flags() {
+    for word in $FLAGS; do
+        case $word in
+        -Doptimize=* | -Dstrip=* | -Dcpu=* | -Dtarget=*) printf '%s\n' "$word" ;;
+        -D*) ;;
+        *) printf '%s\n' "$word" ;;
+        esac
+    done
+}
+
 # Builds, and installs into $DESTDIR$PREFIX.
 zig_install() {
     compositor=false wm=false
@@ -129,7 +141,7 @@ zig_install() {
         # shellcheck disable=SC2086
         (cd src/xcomp && "$ZIG" build --release="$MODE" -Dcpu="$CPU" ${TARGET:+-Dtarget="$TARGET"} \
             ${XCB_PREFIX:+-Dxcb-prefix="$XCB_PREFIX"} \
-            --system "$src/zig-pkg" --prefix "$PREFIX" $FLAGS install)
+            --system "$src/zig-pkg" --prefix "$PREFIX" $(xcomp_flags) install)
     fi
 }
 
