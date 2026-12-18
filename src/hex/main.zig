@@ -405,7 +405,7 @@ const HexEditor = struct {
     folder_kind: structure.Kind = .ksy,
     proc_guard: *common.proc.Guard(HexEditor) = undefined,
 
-    const Pending = enum { open, close, quit, revert, new };
+    const Pending = enum { open, close, quit, revert, new, disk_close };
 
     fn create(allocator: std.mem.Allocator, host: *Host) !*HexEditor {
         const self = try allocator.create(HexEditor);
@@ -919,6 +919,12 @@ const HexEditor = struct {
                 defer self.allocator.free(copy);
                 self.openPath(copy);
                 self.autoDetect();
+            },
+            .disk_close => {
+                self.closeDisk();
+                self.buffer.load("") catch return;
+                self.view.refresh();
+                self.updateAll();
             },
             .new => {
                 self.buffer.load("") catch return;
@@ -3336,10 +3342,9 @@ const HexEditor = struct {
             return self.status.setText(common.tr("Copy cancelled. What was already written stays; a half-cloned disk is not usable."));
         }
         if (eql(u8, action, "disk-close")) {
-            self.closeDisk();
-            self.buffer.load("") catch return;
-            self.view.refresh();
-            return self.updateAll();
+            // Without a disk this would empty the file the tab is editing.
+            if (self.disk == null) return;
+            return self.confirmDiscard(.disk_close);
         }
         if (eql(u8, action, "strings")) return self.showStrings();
         if (eql(u8, action, "copy-c")) return self.copyAsKind(.c_array);
