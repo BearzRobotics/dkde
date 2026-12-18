@@ -778,7 +778,9 @@ pub const Page = struct {
         } else {
             var arg: [400]u8 = undefined;
             const flag = firewall.removeFlag(&arg, self.zone.items[row]) catch return self.fail("This entry is too long to remove here.");
-            self.zoneChange(flag);
+            var zone: [200]u8 = undefined;
+            const zone_flag = std.fmt.bufPrint(&zone, "--zone={s}", .{self.zone.name}) catch return self.fail("This entry is too long to remove here.");
+            self.askToRemove(flag, &.{ "sh", "-c", firewall.zone_change_script, "sh", zone_flag, flag });
         }
     }
 
