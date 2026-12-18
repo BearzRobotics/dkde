@@ -470,7 +470,7 @@ pub const Gfx = struct {
             const cy = gh.y + gh.h / 2;
             const xf: Xf = .{ .scale = gh.scale, .ax = cx, .ay = cy, .ty = gh.slide, .deform = if (gh.style == .bent and gh.deform.bends()) &gh.deform else null };
             if (xf.deform != null) {
-                painter.drawWarped(xf, gh.x, gh.y, gh.w, gh.h, .{ 0, 0, 1, 1 });
+                painter.drawWarped(xf, gh.x, gh.y, gh.w, gh.h, .{ 0, 0, 1, 1 }, c.WL_OUTPUT_TRANSFORM_NORMAL);
                 continue;
             }
             const p0 = painter.dev(gh.x, gh.y, xf);
@@ -1085,7 +1085,7 @@ const Painter = struct {
     }
 
     /// A texture through a wobbly window's mesh: the quad becomes a grid, each corner displaced.
-    fn drawWarped(self: *const Painter, xf: Xf, x: f32, y: f32, w: f32, h: f32, uv: [4]f32) void {
+    fn drawWarped(self: *const Painter, xf: Xf, x: f32, y: f32, w: f32, h: f32, uv: [4]f32, turned: c.enum_wl_output_transform) void {
         // A bent window (an animation style) needs a finer grid than a wobbling one.
         const max_cells = 16;
         const cells: usize = if (xf.deform != null) max_cells else 8;
@@ -1108,7 +1108,7 @@ const Painter = struct {
                         const d = xf.warp.?.at(lx, ly);
                         break :blk self.dev(lx + d[0], ly + d[1], xf);
                     };
-                    v[q] = .{ .x = p[0], .y = p[1], .u = uv[0] + (uv[2] - uv[0]) * cn[0], .v = uv[1] + (uv[3] - uv[1]) * cn[1] };
+                    v[q] = vertex(p[0], p[1], uv, turned, cn[0], cn[1]);
                 }
                 const tri = [6]usize{ 0, 1, 2, 1, 3, 2 };
                 for (tri) |t| {
@@ -1177,20 +1177,58 @@ const Painter = struct {
             tv1 = @floatCast((sb.src_box.y + sb.src_box.height) / th);
         }
         if (xf != null and (xf.?.warp != null or xf.?.deform != null)) {
-            self.drawWarped(xf.?, x, y, w, h, .{ tu0, tv0, tu1, tv1 });
+            self.drawWarped(xf.?, x, y, w, h, .{ tu0, tv0, tu1, tv1 }, sb.transform);
             return;
         }
         const p0 = self.dev(x, y, xf);
         const p1 = self.dev(x + w, y + h, xf);
-        const quad = [_]Vertex{
-            .{ .x = p0[0], .y = p0[1], .u = tu0, .v = tv0 }, .{ .x = p1[0], .y = p0[1], .u = tu1, .v = tv0 }, .{ .x = p0[0], .y = p1[1], .u = tu0, .v = tv1 },
-            .{ .x = p1[0], .y = p0[1], .u = tu1, .v = tv0 }, .{ .x = p1[0], .y = p1[1], .u = tu1, .v = tv1 }, .{ .x = p0[0], .y = p1[1], .u = tu0, .v = tv1 },
-        };
+        const uv = [4]f32{ tu0, tv0, tu1, tv1 };
+        const a = vertex(p0[0], p0[1], uv, sb.transform, 0, 0);
+        const b = vertex(p1[0], p0[1], uv, sb.transform, 1, 0);
+        const d = vertex(p0[0], p1[1], uv, sb.transform, 0, 1);
+        const e = vertex(p1[0], p1[1], uv, sb.transform, 1, 1);
+        const quad = [_]Vertex{ a, b, d, b, e, d };
         c.glVertexAttribPointer(0, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].x);
         c.glVertexAttribPointer(1, 2, c.GL_FLOAT, c.GL_FALSE, @sizeOf(Vertex), &quad[0].u);
         c.glDrawArrays(c.GL_TRIANGLES, 0, 6);
     }
 };
+
+/// Where in a buffer the point (p, q) of the surface is (both 0..1) when the program turned or flipped what it
+/// drew (`wl_surface.set_buffer_transform`). The same mapping as wlr_fbox_transform, which the scene uses.
+fn bufferPoint(transform: c.enum_wl_output_transform, p: f32, q: f32) [2]f32 {
+    return switch (transform) {
+        c.WL_OUTPUT_TRANSFORM_90 => .{ 1 - q, p },
+        c.WL_OUTPUT_TRANSFORM_180 => .{ 1 - p, 1 - q },
+        c.WL_OUTPUT_TRANSFORM_270 => .{ q, 1 - p },
+        c.WL_OUTPUT_TRANSFORM_FLIPPED => .{ 1 - p, q },
+        c.WL_OUTPUT_TRANSFORM_FLIPPED_90 => .{ q, p },
+        c.WL_OUTPUT_TRANSFORM_FLIPPED_180 => .{ p, 1 - q },
+        c.WL_OUTPUT_TRANSFORM_FLIPPED_270 => .{ 1 - q, 1 - p },
+        else => .{ p, q },
+    };
+}
+
+/// The corner of a textured shape at screen position (x, y) that shows the surface's point (p, q); `uv` is
+/// the part of the buffer in use, as left, top, right, bottom.
+fn vertex(x: f32, y: f32, uv: [4]f32, transform: c.enum_wl_output_transform, p: f32, q: f32) Vertex {
+    const at = bufferPoint(transform, p, q);
+    return .{ .x = x, .y = y, .u = uv[0] + (uv[2] - uv[0]) * at[0], .v = uv[1] + (uv[3] - uv[1]) * at[1] };
+}
+
+test "buffer points agree with wlroots for every transform" {
+    var transform: c.enum_wl_output_transform = c.WL_OUTPUT_TRANSFORM_NORMAL;
+    while (transform <= c.WL_OUTPUT_TRANSFORM_FLIPPED_270) : (transform += 1) {
+        for ([_][2]f32{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 0.25, 0.75 } }) |point| {
+            const box: c.wlr_fbox = .{ .x = point[0], .y = point[1], .width = 0, .height = 0 };
+            var turned: c.wlr_fbox = undefined;
+            c.wlr_fbox_transform(&turned, &box, transform, 1, 1);
+            const got = bufferPoint(transform, point[0], point[1]);
+            try std.testing.expectApproxEqAbs(@as(f32, @floatCast(turned.x)), got[0], 1e-6);
+            try std.testing.expectApproxEqAbs(@as(f32, @floatCast(turned.y)), got[1], 1e-6);
+        }
+    }
+}
 
 test "an unchanged frame needs no post pass" {
     const p: Post = .{};

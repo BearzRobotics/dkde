@@ -111,7 +111,8 @@ const PassPainter = struct {
         opts.src_box = sb.src_box;
         opts.dst_box = box;
         opts.alpha = &alpha;
-        opts.transform = sb.transform;
+        // As the scene does: the program's own turn of its buffer is undone.
+        opts.transform = c.wlr_output_transform_invert(sb.transform);
         opts.filter_mode = sb.filter_mode;
         c.wlr_render_pass_add_texture(self.pass, &opts);
     }
