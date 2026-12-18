@@ -10,20 +10,34 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## Start here (2026-12-18, v0.3.9-rc18)
 
-v0.3.9-rc18 is released as a pre-release (tag `v0.3.9-rc18`). It fixes the 146 findings of the third audit
-(two only in part; see the end of its `CHANGELOG.md` entry).
+v0.3.9-rc18 is released as a pre-release (tag `v0.3.9-rc18`, tarball sha256
+`9b293f057d396bbf061562722f2d7896d3ea3fa5a58d3d2bc234b3002a16e98b`). It fixes the 146 findings of the third
+audit (`docs/bugs/R3-*.md`, git-ignored; `R3-PROGRESS-A.md` to `-D.md` say what was done for each) and a
+decoder crash found while testing.
 
 Checked, on the test machine (musl, wlroots 0.20): `tests/all.sh`, with `dkde-xcomp` and the command-line
-contract rerun on their own, and an offline build from the tarball. Not run: `tests/greeter.py` (no `wtype`
-there), the lesson answers (no sympy), `build-isolation.sh`, `runtime-independence.sh`, and anything against
-wlroots 0.19 on the merged tree.
+contract rerun on their own, and an offline build from the tarball (39 programs). Not run:
+`tests/greeter.py` (no `wtype` there), the lesson answers (no sympy), `build-isolation.sh`,
+`runtime-independence.sh`, and anything against wlroots 0.19 on the merged tree.
 
-Not verified: most GUI fixes (dialogs, windows) were built and unit-tested but never clicked; no touch screen
-or X program under Xwayland was tried.
+Open:
 
-Open: in a static musl build `c_allocator` can mix Zig's `malloc` with mimalloc's `malloc_usable_size`, so
-resizing a block may crash. Only the image decoding child was changed. The PDF helper and dynamic builds are
-not checked.
+- Fixed in part: the calculator's time limit does not cover printing a huge value such as `exp(2*10^6)`
+  (R3-CALC-005); `scripts/check-config-defaults.py` still pools key names by group across data files
+  (R3-TST-008).
+- In a static musl build `c_allocator` can mix Zig's `malloc` with mimalloc's `malloc_usable_size`, so
+  resizing a block may crash. Only the image decoding child was changed. The PDF helper and dynamic builds
+  are not checked.
+- Most GUI fixes (dialogs, windows) were built and unit-tested but never clicked. No touch screen and no X
+  program under Xwayland was tried. ufw column parsing was not tried against a live ufw.
+- R3-PRV-002: another user's file in the session folder still stops that account being remembered.
+  R3-SET-002: the window manager closing a printer window while the Remove question is up is not covered.
+
+Build and test on the test machine while this machine is busy with dkbuild (the owner's wish, 2026-12-18).
+`docs/bugs/remote/` (git-ignored, holds the login) has `rtest.sh WORKTREE '$Z test'`, which syncs a tree and
+runs one build at a time with a shared cache; `zigwrap`, to put on `PATH` there as `zig` for `tests/all.sh`;
+and `patch-translate-c.py`, needed because translate-c ignores the system search paths on that box (never
+apply it to the repository).
 
 ## Earlier: 2026-12-17, v0.3.9-rc17
 
@@ -343,7 +357,7 @@ files on the laptop may hold web addresses a browser wrote into them; deleting t
 - Rediwm: items 1 to 3, the rules file and the JSON socket were approved and are done; implement nothing
   more from that repository without the owner's say.
 - Closed audits: the first (`docs/bugs/`, git-ignored, 328 findings) and the second (110) are handled;
-  `docs/bugs/PROGRESS.md` and `R2-README.md` list what was fixed where.
+  `docs/bugs/PROGRESS.md` and `R2-README.md` list what was fixed where. The third is the one above.
 
 ## The test machine
 
