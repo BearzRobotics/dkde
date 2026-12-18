@@ -744,6 +744,8 @@ pub const NetworkPage = struct {
     /// The network a password was asked for.
     pending_ssid: ?[]u8 = null,
     pending_secured: bool = false,
+    /// An attempt has not answered yet; another Connect waits, so a password goes to the network it was typed for.
+    connecting: bool = false,
     /// The fixed-address form (dhcpcd.conf): one interface at a time.
     iface_model: *gtk.StringList,
     iface_dd: *gtk.DropDown,
@@ -1065,6 +1067,7 @@ pub const NetworkPage = struct {
     /// Tries a saved profile (or an open network) first; asks for a password
     /// only when that fails on a secured network.
     fn onConnect(self: *NetworkPage, ssid: []const u8, secured: []const u8) void {
+        if (self.connecting) return;
         if (self.pending_ssid) |s| gpa.free(s);
         self.pending_ssid = gpa.dupe(u8, ssid) catch return;
         self.pending_secured = secured.len > 0;
@@ -1073,12 +1076,15 @@ pub const NetworkPage = struct {
     }
 
     fn onConnectTried(self: *NetworkPage, ok: bool, _: []const u8) void {
+        self.connecting = false;
         if (ok) return self.refresh();
         if (!self.pending_secured) {
             self.status.setText(common.tr("Could not connect to that network."));
             return;
         }
-        openForm(NetworkPage, self.window.window.as(gtk.Window), self, common.tr("Wi-Fi password"), common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
+        var title_buf: [200]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}: {s}", .{ common.tr("Wi-Fi password"), self.pending_ssid orelse "" }, 0) catch common.tr("Wi-Fi password");
+        openForm(NetworkPage, self.window.window.as(gtk.Window), self, title, common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
     }
 
     fn onPassword(self: *NetworkPage, values: []const []const u8) void {
@@ -1101,10 +1107,12 @@ pub const NetworkPage = struct {
             std.crypto.secureZero(u8, line);
             gpa.free(line);
         }
+        self.connecting = true;
         hw.runInput(NetworkPage, self.guard, &.{ "sh", "-c", hw.wifi_connect_script, "sh", ssid, hex, if (secured) "secured" else "" }, line, done);
     }
 
     fn onPasswordTried(self: *NetworkPage, ok: bool, _: []const u8) void {
+        self.connecting = false;
         if (!ok) {
             var buf: [500]u8 = undefined;
             self.status.setText(common.proc.explain(&buf, common.tr("Could not connect (check the password)")));

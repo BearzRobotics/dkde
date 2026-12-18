@@ -57,6 +57,10 @@ pub const NmPage = struct {
     /// The Wi-Fi interface (for Disconnect), from the device list.
     wifi_device: ?[]const u8 = null,
     pending_ssid: ?[]u8 = null,
+    /// An attempt has not answered yet. Another Connect is ignored until it does, so that a password
+    /// asked for afterwards belongs to the network it is typed for.
+    wifi_connecting: bool = false,
+    vpn_connecting: bool = false,
     /// The VPN being connected, for the password it may ask for.
     pending_vpn: ?[]u8 = null,
     /// The connection whose details are being fetched or saved.
@@ -284,18 +288,25 @@ pub const NmPage = struct {
     /// A saved profile (or an open network) is tried first; the password is asked for only when
     /// that fails on a secured network.
     fn onConnect(self: *NmPage, ssid: []const u8, secured: []const u8) void {
+        if (self.wifi_connecting) return;
+        self.wifi_connecting = true;
         if (self.pending_ssid) |s| gpa.free(s);
-        self.pending_ssid = gpa.dupe(u8, ssid) catch return;
+        self.pending_ssid = gpa.dupe(u8, ssid) catch {
+            self.wifi_connecting = false;
+            return;
+        };
         self.tell(common.tr("Connecting\u{2026}"));
         hw.run(NmPage, self.guard, &.{ "nmcli", "device", "wifi", "connect", ssid }, if (secured.len > 0) onTriedSecured else onTriedOpen);
     }
 
     fn onTriedOpen(self: *NmPage, ok: bool, _: []const u8) void {
+        self.wifi_connecting = false;
         if (ok) self.tell("") else self.failure(common.tr("Could not connect to that network"));
         self.refresh();
     }
 
     fn onTriedSecured(self: *NmPage, ok: bool, _: []const u8) void {
+        self.wifi_connecting = false;
         if (ok) {
             self.tell("");
             return self.refresh();
@@ -306,7 +317,9 @@ pub const NmPage = struct {
             return self.refresh();
         }
         self.tell("");
-        hp.openForm(NmPage, self.window.window.as(gtk.Window), self, common.tr("Wi-Fi password"), common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
+        var title_buf: [200]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&title_buf, "{s}: {s}", .{ common.tr("Wi-Fi password"), self.pending_ssid orelse "" }, 0) catch common.tr("Wi-Fi password");
+        hp.openForm(NmPage, self.window.window.as(gtk.Window), self, title, common.tr("Connect"), &.{.{ .label = common.tr("Password"), .secret = true }}, onPassword);
     }
 
     /// The password goes to nmcli on its standard input (--ask), never on the command line where
@@ -322,10 +335,21 @@ pub const NmPage = struct {
         }
         @memcpy(line[0..values[0].len], values[0]);
         line[values[0].len] = '\n';
+        self.wifi_connecting = true;
         hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "device", "wifi", "connect", ssid }, line, onPasswordTried);
     }
 
-    fn onPasswordTried(self: *NmPage, ok: bool, _: []const u8) void {
+    fn onPasswordTried(self: *NmPage, ok: bool, out: []const u8) void {
+        self.wifi_connecting = false;
+        self.tellTried(ok, out);
+    }
+
+    fn onVpnPasswordTried(self: *NmPage, ok: bool, out: []const u8) void {
+        self.vpn_connecting = false;
+        self.tellTried(ok, out);
+    }
+
+    fn tellTried(self: *NmPage, ok: bool, _: []const u8) void {
         if (ok) self.tell("") else self.failure(common.tr("Could not connect"));
         self.refresh();
     }
@@ -395,6 +419,8 @@ pub const NmPage = struct {
     /// Connecting a VPN: tried without a password first (NetworkManager may have it saved); when it says a
     /// secret is missing, the password is asked for once and sent to nmcli on its standard input.
     fn onUpVpn(self: *NmPage, uuid: []const u8, _: []const u8) void {
+        if (self.vpn_connecting) return;
+        self.vpn_connecting = true;
         if (self.pending_vpn) |s| gpa.free(s);
         self.pending_vpn = gpa.dupe(u8, uuid) catch null;
         self.tell(common.tr("Connecting\u{2026}"));
@@ -402,6 +428,7 @@ pub const NmPage = struct {
     }
 
     fn onVpnTried(self: *NmPage, ok: bool, _: []const u8) void {
+        self.vpn_connecting = false;
         if (ok) {
             self.tell("");
             return self.refresh();
@@ -425,7 +452,8 @@ pub const NmPage = struct {
         }
         @memcpy(line[0..values[0].len], values[0]);
         line[values[0].len] = '\n';
-        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "connection", "up", uuid }, line, onPasswordTried);
+        self.vpn_connecting = true;
+        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "connection", "up", uuid }, line, onVpnPasswordTried);
     }
 
     fn onImportVpn(self: *NmPage, _: []const u8, _: []const u8) void {
