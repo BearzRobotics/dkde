@@ -382,8 +382,9 @@ const audit_arch: u32 = switch (@import("builtin").cpu.arch) {
 
 /// Syscalls that make or use a socket. The helper talks over the pipes it was
 /// started with and needs no other; Landlock does not cover UDP or AF_UNIX
-/// (R2-PDF-002), so these are refused for good.
-const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg };
+/// (R2-PDF-002), so these are refused for good. io_uring goes with them: a ring
+/// makes and connects sockets without any of those calls (R3-VWR-001).
+const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg, .io_uring_setup, .io_uring_enter, .io_uring_register };
 
 /// Installs a seccomp filter that fails every socket syscall with EPERM (and
 /// kills the helper on a foreign ABI). False when it could not be installed.
@@ -633,6 +634,13 @@ fn socketsRefused() bool {
             _ = close(fd);
             return false;
         }
+    }
+    // Nor a ring, which would do the same things behind the filter's back.
+    var params = std.mem.zeroes(std.os.linux.io_uring_params);
+    const ring = std.os.linux.io_uring_setup(1, &params);
+    if (std.os.linux.errno(ring) == .SUCCESS) {
+        _ = close(@intCast(ring));
+        return false;
     }
     return true;
 }
