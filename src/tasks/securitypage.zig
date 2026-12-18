@@ -795,6 +795,7 @@ pub const Page = struct {
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
         const a = arena.allocator();
+        if (!edit.localRuleReaches(d.confinement)) return self.fail("This was refused to a child profile or hat, and a rule added here would widen its parent instead. Add the rule inside its block with Edit profile….");
         const rule = (edit.appArmorRule(a, d) catch return self.fail("This refusal names something that cannot be turned into a rule safely.")) orelse return self.fail("There is no simple rule for this kind of refusal. Edit the profile instead.");
         const file = self.profileFileOf(a, d.confinement) orelse return;
         if (!self.setEdit(file, rule)) return;

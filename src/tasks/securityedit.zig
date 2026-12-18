@@ -167,6 +167,18 @@ pub fn appArmorRule(a: std.mem.Allocator, d: security.Denial) Error!?[]u8 {
     return try std.fmt.allocPrint(a, "{s} {s},", .{ d.target, letters });
 }
 
+/// Whether a rule in the profile file's local/ include applies to `profile`. It is included in the outer
+/// profile's block, so for a child profile or hat ("a//b") it would widen the parent and change nothing
+/// for the child.
+pub fn localRuleReaches(profile: []const u8) bool {
+    return std.mem.indexOf(u8, profile, "//") == null;
+}
+
+test "a child profile takes no local rule" {
+    try std.testing.expect(localRuleReaches("firefox") and localRuleReaches("/usr/bin/evince"));
+    try std.testing.expect(!localRuleReaches("firefox//browser"));
+}
+
 /// The script that adds one rule to a profile's local override and reloads the profile. Arguments:
 /// $1 = file name (usr.bin.evince), $2 = the rule. Nothing is written for a profile that does not read
 /// its local file. When the profile no longer parses or loads with the rule, the file is as it was: a bad
