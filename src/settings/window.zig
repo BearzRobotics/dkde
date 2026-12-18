@@ -2864,9 +2864,9 @@ pub const SettingsWindow = struct {
     fn keyboardPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Keyboard"));
 
-        const layouts = [_]?[*:0]const u8{ "us", "gb", "de", "fr", "es", "it", "pt", "se", "no", "dk", "fi", "pl", "cz", "ru", "us(dvorak)", "us(colemak)", null };
+        // The first entry stands for a layout that is not in the list, so that choosing any other is a change.
+        const layouts = [_]?[*:0]const u8{ no_choice, "us", "gb", "de", "fr", "es", "it", "pt", "se", "no", "dk", "fi", "pl", "cz", "ru", "us(dvorak)", "us(colemak)", null };
         const picker = gtk.DropDown.newFromStrings(@ptrCast(&layouts));
-        _ = gobject.Object.signals.notify.connect(picker, *DropDownCtx, &onLayoutPicked, self.dropdownCtx(picker), .{ .detail = "selected" });
         addRow(page, common.tr("Common layouts"), picker.as(gtk.Widget));
 
         const entry = gtk.Entry.new();
@@ -2886,6 +2886,11 @@ pub const SettingsWindow = struct {
                 entry.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{value}, 0) catch "");
             };
         }
+        const configured = std.mem.span(entry.as(gtk.Editable).getText());
+        for (layouts[1 .. layouts.len - 1], 1..) |layout, i| {
+            if (std.mem.eql(u8, std.mem.span(layout.?), configured)) picker.setSelected(@intCast(i));
+        }
+        _ = gobject.Object.signals.notify.connect(picker, *DropDownCtx, &onLayoutPicked, self.dropdownCtx(picker), .{ .detail = "selected" });
         _ = gtk.Entry.signals.activate.connect(entry, *SettingsWindow, &onLayoutEntry, self, .{});
         addRow(page, common.tr("Layout (press Enter to apply)"), entry.as(gtk.Widget));
 
@@ -2913,7 +2918,8 @@ pub const SettingsWindow = struct {
         const item = list.getItem(picker.getSelected()) orelse return;
         const string: *gtk.StringObject = @ptrCast(@alignCast(item));
         defer string.as(gobject.Object).unref();
-        ctx.window.applyLayout(std.mem.span(string.getString()));
+        const chosen = std.mem.span(string.getString());
+        if (!std.mem.eql(u8, chosen, no_choice)) ctx.window.applyLayout(chosen);
     }
 
     fn onLayoutEntry(entry: *gtk.Entry, self: *SettingsWindow) callconv(.c) void {
@@ -3280,11 +3286,13 @@ pub const SettingsWindow = struct {
         const page = newPage(common.tr("Default apps"));
         inline for (roles, 0..) |role, i| {
             const picker = self.appPicker(role.category);
-            // Show the current default when there is one.
+            // Show the current default when there is one, else a dash: showing the first app as the current
+            // one would make choosing it do nothing.
+            var shown = false;
             if (role.mime.len > 0) {
                 if (gio.AppInfo.getDefaultForType(role.mime[0], 0)) |current| {
                     defer current.as(gobject.Object).unref();
-                    self.selectApp(picker, role.category, current);
+                    shown = self.selectApp(picker, role.category, current);
                 }
             } else {
                 // The terminal is dkde's own setting; empty means dkde-term.
@@ -3295,10 +3303,17 @@ pub const SettingsWindow = struct {
                 while (self.appAt(role.category, index)) |candidate| : (index += 1) {
                     if (std.mem.eql(u8, std.mem.span(candidate.getId() orelse ""), wanted)) {
                         picker.setSelected(index);
+                        shown = true;
                         break;
                     }
                 }
             }
+            if (!shown) if (picker.getModel()) |model| {
+                // Past the apps, so `appAt` knows no app for it.
+                const list: *gtk.StringList = @ptrCast(@alignCast(model));
+                list.append(no_choice);
+                picker.setSelected(model.getNItems() - 1);
+            };
             const ctx = self.allocator.create(RoleCtx) catch @panic("OOM");
             ctx.* = .{ .window = self, .dropdown = picker, .role = i };
             _ = gobject.Object.signals.notify.connect(picker, *RoleCtx, &onRolePicked, ctx, .{ .detail = "selected" });
@@ -3314,15 +3329,17 @@ pub const SettingsWindow = struct {
         ctx.window.allocator.destroy(ctx);
     }
 
-    fn selectApp(self: *SettingsWindow, picker: *gtk.DropDown, category: ?[]const u8, app: *gio.AppInfo) void {
-        const wanted = std.mem.span(app.getId() orelse return);
+    /// Whether `app` is in the picker and is now selected.
+    fn selectApp(self: *SettingsWindow, picker: *gtk.DropDown, category: ?[]const u8, app: *gio.AppInfo) bool {
+        const wanted = std.mem.span(app.getId() orelse return false);
         var index: u32 = 0;
         while (self.appAt(category, index)) |candidate| : (index += 1) {
             if (std.mem.eql(u8, std.mem.span(candidate.getId() orelse ""), wanted)) {
                 picker.setSelected(index);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     fn onRolePicked(picker: *gtk.DropDown, _: *gobject.ParamSpec, ctx: *RoleCtx) callconv(.c) void {
@@ -3346,6 +3363,9 @@ pub const SettingsWindow = struct {
         }
     }
 };
+
+/// What a list shows when none of its entries is the current value.
+const no_choice = "\u{2014}";
 
 /// How long a question that holds up the window may take, in seconds.
 const brief_seconds = "3";
