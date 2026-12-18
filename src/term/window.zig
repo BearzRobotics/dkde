@@ -105,6 +105,9 @@ var dragged_pane: ?*Pane = null;
 /// Every open window, so a dragged tab can join another and the session is
 /// written when the last one closes.
 var all_windows: std.ArrayList(*TermWindow) = .empty;
+/// An instance run for a command (`-e`) restores no session, so it must not
+/// write over the saved one either (R3-TRM-004).
+pub var started_with_command = false;
 
 /// Every window action with its default shortcut; term.toml's [shortcuts]
 /// group can give any of them another (or none, with "").
@@ -622,7 +625,7 @@ pub const TermWindow = struct {
         if (!self.dropdown and self.window.as(gtk.Window).isMaximized() == 0 and self.window.as(gtk.Window).isFullscreen() == 0 and w.getWidth() > 0) {
             common.winmemory.save(self.config.allocator, .term, w.getWidth(), w.getHeight(), null);
         }
-        if (all_windows.items.len <= 1 and !self.dropdown) self.saveSession();
+        if (all_windows.items.len <= 1 and !self.dropdown and !started_with_command) self.saveSession();
     }
 
     // ---- profiles and containers -----------------------------------------------

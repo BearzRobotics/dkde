@@ -8,7 +8,8 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
 
-const TermWindow = @import("window.zig").TermWindow;
+const window_mod = @import("window.zig");
+const TermWindow = window_mod.TermWindow;
 const dropdown = @import("dropdown.zig");
 const look = @import("look.zig");
 const consolelook = @import("consolelook.zig");
@@ -30,6 +31,7 @@ const App = struct {
         self.appearance = common.style.Appearance.create(self.allocator) catch null;
 
         // Without a command, the tabs of the last session come back.
+        if (self.command != null) window_mod.started_with_command = true;
         const window = (if (self.command == null and !self.dropdown) blk: {
             const w = TermWindow.createEmpty(self.allocator, app, &self.config) catch |err| break :blk err;
             if (!w.restoreSession()) w.newDefaultTab();
