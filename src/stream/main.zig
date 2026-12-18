@@ -62,6 +62,11 @@ const POLLIN = 1;
 const PROT_RW = 3;
 const MAP_SHARED = 1;
 
+var resized: bool = false;
+fn onResize(_: c_int) callconv(.c) void {
+    resized = true;
+}
+
 var quit_signal: bool = false;
 fn onSignal(_: c_int) callconv(.c) void {
     quit_signal = true;
@@ -542,6 +547,13 @@ const Stream = struct {
     fn run(self: *Stream) void {
         self.requestFrame();
         while (!self.quit and !quit_signal) {
+            // Pictures and pointer positions go by the terminal's size (R3-TRM-008).
+            if (resized) {
+                resized = false;
+                self.measure();
+                self.emit("\x1b[2J");
+                self.show();
+            }
             _ = self.display.flush();
             const now = nowMs();
             if (self.wait_request and now >= self.next_request_at and self.frame == null) {
@@ -676,6 +688,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = signal(2, onSignal);
     _ = signal(15, onSignal);
     _ = signal(1, onSignal);
+    _ = signal(28, onResize); // SIGWINCH
 
     if (!self.probe()) {
         if (have_termios) _ = tcsetattr(tty, 2, &saved);
