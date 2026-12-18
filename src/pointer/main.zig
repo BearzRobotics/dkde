@@ -118,8 +118,14 @@ const keys = [_]Key{
 };
 
 fn findKey(name: []const u8) ?Key {
-    for (keys) |k| if (std.mem.eql(u8, k.name, name)) return k;
+    // Keysym names from rc.xml are capitalised ("Left") (R3-TRM-014).
+    for (keys) |k| if (std.ascii.eqlIgnoreCase(k.name, name)) return k;
     return null;
+}
+
+test "a capitalised keysym names the same key" {
+    try std.testing.expectEqual(findKey("left").?.code, findKey("Left").?.code);
+    try std.testing.expect(findKey("nonsense") == null);
 }
 
 fn registryEvent(registry: *wl.Registry, event: wl.Registry.Event, globals: *Globals) void {
