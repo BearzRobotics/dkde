@@ -257,6 +257,8 @@ const Dropper = struct {
         const keys = gtk.EventControllerKey.new();
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Dropper, &onKey, self, .{});
         self.window.as(gtk.Widget).addController(keys.as(gtk.EventController));
+        // Closed by the keyboard shortcut or the window manager: the same as giving up.
+        _ = gtk.Window.signals.close_request.connect(self.window, *Dropper, &onCloseRequest, self, .{});
 
         if (gdk.Display.getDefault()) |display| {
             if (display.getMonitors().getItem(0)) |item| {
@@ -289,6 +291,11 @@ const Dropper = struct {
         tool.allocator.destroy(self);
         tool.window.as(gtk.Widget).setVisible(1);
         tool.window.as(gtk.Window).present();
+    }
+
+    fn onCloseRequest(_: *gtk.Window, self: *Dropper) callconv(.c) c_int {
+        self.close(null);
+        return 1;
     }
 
     fn onDraw(_: *gtk.DrawingArea, cr: *cairo.Context, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void {
