@@ -18,7 +18,7 @@ unset __dkde_ours __dkde_theirs
 # pointing here: compinit would keep its cache in this folder. Where that file
 # offers to leave it out, it is left out, and .zshrc does it once ZDOTDIR is the
 # user's again (unless their own files have).
-if [[ -o interactive && -z $skip_global_compinit ]] && grep -qs skip_global_compinit /etc/zsh/zshrc; then
+if [[ -o interactive && -z ${skip_global_compinit-} ]] && grep -qs skip_global_compinit /etc/zsh/zshrc; then
     skip_global_compinit=1
     __dkde_compinit=1
 fi

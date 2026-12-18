@@ -17,7 +17,7 @@ fi
 [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
 
 # Only once, and only in an interactive shell.
-if [[ $- == *i* && -z $__dkde_integrated ]]; then
+if [[ $- == *i* && -z ${__dkde_integrated-} ]]; then
     __dkde_integrated=1
 
     __dkde_urlencode() {
@@ -41,7 +41,7 @@ if [[ $- == *i* && -z $__dkde_integrated ]]; then
 
     __dkde_prompt() {
         local status=$?
-        if [[ -n $__dkde_t0 ]]; then
+        if [[ -n ${__dkde_t0-} ]]; then
             printf '\e]133;D;%s\a' "$status"
             local took=$((SECONDS - __dkde_t0))
             if ((took >= 10)); then
@@ -70,7 +70,7 @@ if [[ $- == *i* && -z $__dkde_integrated ]]; then
     # start time in this shell (a command substitution would run elsewhere).
     # bash works out the offset only for a variable that is set.
     __dkde_unused=
-    PS0='${__dkde_unused:$((__dkde_t0 = SECONDS)):0}\e]133;C\a'"$PS0"
+    PS0='${__dkde_unused:$((__dkde_t0 = SECONDS)):0}\e]133;C\a'"${PS0-}"
     if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
         PROMPT_COMMAND=(__dkde_prompt "${PROMPT_COMMAND[@]}")
     else

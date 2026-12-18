@@ -7,7 +7,7 @@
 #    notification (OSC 777), shown only if you are looking elsewhere.
 # Turn it off with shell-integration = false in the profile (term.toml).
 
-if [[ -n $DKDE_USER_ZDOTDIR ]]; then
+if [[ -n ${DKDE_USER_ZDOTDIR-} ]]; then
     ZDOTDIR=$DKDE_USER_ZDOTDIR
 else
     unset ZDOTDIR
@@ -15,14 +15,14 @@ fi
 unset DKDE_USER_ZDOTDIR
 [[ -f ${ZDOTDIR:-$HOME}/.zshrc ]] && source ${ZDOTDIR:-$HOME}/.zshrc
 # The completion the system would have set up (see .zshenv).
-if [[ -n $__dkde_compinit ]]; then
+if [[ -n ${__dkde_compinit-} ]]; then
     if (( ! $+functions[compdef] )); then
         autoload -Uz compinit && compinit
     fi
     unset __dkde_compinit skip_global_compinit
 fi
 
-if [[ -o interactive && -z $__dkde_integrated ]]; then
+if [[ -o interactive && -z ${__dkde_integrated-} ]]; then
     __dkde_integrated=1
     autoload -Uz add-zsh-hook
 
@@ -51,7 +51,7 @@ if [[ -o interactive && -z $__dkde_integrated ]]; then
 
     __dkde_precmd() {
         local st=$?
-        if [[ -n $__dkde_t0 ]]; then
+        if [[ -n ${__dkde_t0-} ]]; then
             printf '\e]133;D;%s\a' $st
             local took=$(( SECONDS - __dkde_t0 ))
             (( took >= 10 )) && printf '\e]777;notify;Command finished;%s (%ss, exit %s)\a' "$__dkde_cmd" $took $st
