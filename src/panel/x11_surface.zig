@@ -26,6 +26,8 @@ const Info = struct {
     mon: gdk.Rectangle,
     kind: Kind,
     xid: u32 = 0,
+    /// The pending request for a menu's window state (0 when none).
+    menu_timer: c_uint = 0,
 };
 
 var infos: std.ArrayList(*Info) = .empty;
@@ -116,6 +118,20 @@ pub fn setup(window: *gtk.Window, opts: Options) void {
     }
     _ = gtk.Widget.signals.realize.connect(window, *Info, &onRealize, info, .{});
     _ = gtk.Widget.signals.map.connect(window, *Info, &onMap, info, .{});
+    _ = gtk.Widget.signals.destroy.connect(window, *Info, &onDestroyed, info, .{});
+}
+
+/// Forgets a window that is gone: menus and bars are made again and again, and
+/// a new one may come at the same address.
+fn onDestroyed(_: *gtk.Window, info: *Info) callconv(.c) void {
+    if (info.menu_timer != 0) _ = glib.Source.remove(info.menu_timer);
+    const native: *gtk.Native = @ptrCast(info.window);
+    if (native.getSurface()) |surf| _ = gobject.signalHandlersDisconnectMatched(surf.as(gobject.Object), .{ .data = true }, 0, 0, null, null, info);
+    for (infos.items, 0..) |x, i| if (x == info) {
+        _ = infos.orderedRemove(i);
+        break;
+    };
+    std.heap.c_allocator.destroy(info);
 }
 
 /// A bar spans the width when it is anchored left, right and to one of top or bottom.
@@ -168,11 +184,12 @@ fn onMap(_: *gtk.Window, info: *Info) callconv(.c) void {
     place(info);
     // GTK writes its own _NET_WM_STATE when it maps the window, so a menu's
     // "not a task, stay on top" is asked of the window manager afterwards.
-    if (info.kind == .menu) _ = glib.timeoutAdd(150, onMenuState, info);
+    if (info.kind == .menu and info.menu_timer == 0) info.menu_timer = glib.timeoutAdd(150, onMenuState, info);
 }
 
 fn onMenuState(data: ?*anyopaque) callconv(.c) c_int {
     const info: *Info = @ptrCast(@alignCast(data.?));
+    info.menu_timer = 0;
     const cn = connection() orelse return 0;
     const scr = screen orelse return 0;
     if (info.xid == 0) return 0;
