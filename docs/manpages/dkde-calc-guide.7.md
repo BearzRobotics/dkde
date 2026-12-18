@@ -164,6 +164,8 @@ Solutions are found numerically, then checked: a solution that is a simple fract
 
 An equation without real solutions says so. When it is a polynomial in the unknown, its complex solutions are given instead (i is √−1): **x² = −1** gives x = i; x = −i, and **9² = a² + 6²×8** (where a² would be −207) gives a = ±14.3874945699i.
 
+When the two sides are equal over a whole stretch, the stretches are given (**abs(x) = x** gives x ≥ 0, **floor(x) = 3** gives 3 ≤ x < 4), with the single solutions outside them; at most four, those nearest 0, then **(and there are more)**. The search looks closely between −200 and 200 and more coarsely out to a thousand million, so a narrow stretch far out can be missed.
+
 When an equation has more than one unknown, it is simplified as far as it goes instead: **E = 4·v²/2** gives **E = 2v²**.
 
 # SIMPLIFYING

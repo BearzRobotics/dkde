@@ -597,6 +597,18 @@ test "an equation that holds on a stretch, or everywhere but a point, says so" {
     try std.testing.expectEqualStrings("3 ≤ x < 4", try f.out("floor(x) = 3", .radians));
     try std.testing.expectEqualStrings("x can be any number except 0 (both sides are equal wherever they are defined)", try f.out("x/x = 1", .radians));
     try std.testing.expectEqualStrings("x can be any number except 1 (both sides are equal wherever they are defined)", try f.out("(x^2-1)/(x-1) = x+1", .radians));
+    // Past what is looked at closely, and seen only well away from zero.
+    try std.testing.expectEqualStrings("0 ≤ x < 100", try f.out("floor(x/100) = 0", .radians));
+    try std.testing.expectEqualStrings("0 < x ≤ 200", try f.out("ceil(x/200) = 1", .radians));
+    try std.testing.expectEqualStrings("0 ≤ x < 1000", try f.out("floor(x/1000)*x = 0", .radians));
+    try std.testing.expectEqualStrings("x < 60", try f.out("sign(x-60) = -1", .radians));
+    try std.testing.expectEqualStrings("x ≤ 70", try f.out("abs(x-70) + x = 70", .radians));
+    try std.testing.expectEqualStrings("x ≤ 0 or x = 20", try f.out("max(x,0)*(x-20) = 0", .radians));
+    try std.testing.expectEqualStrings("x = -3 or x ≥ 0", try f.out("(abs(x)-x)*(x+3) = 0", .radians));
+    try std.testing.expectEqualStrings("x ≤ 100", try f.out("if(x>100, 1, 0) = 0", .radians));
+    const periodic = try f.out("floor(sin(x)) = 0", .degrees);
+    try std.testing.expect(std.mem.indexOf(u8, periodic, "0 ≤ x < 90 or 90 < x ≤ 180") != null);
+    try std.testing.expect(std.mem.endsWith(u8, periodic, "(and there are more)"));
     // Still no solution where there is none.
     try std.testing.expectError(error.NoSolution, f.out("exp(-x) = 0", .radians));
 }

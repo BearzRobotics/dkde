@@ -2521,49 +2521,135 @@ fn boundary(ev: *Eval, l: *const Node, r: *const Node, x: []const u8, yes: f64, 
     return .{ .at = at, .closed = sidesAgree(ev, l, r, x, at) orelse false };
 }
 
+/// Whether an identity seen near zero still holds well away from it (sign(x - 60)
+/// = -1 and abs(x - 70) + x = 70 are true at every point near zero).
+fn holdsFarOut(ev: *Eval, l: *const Node, r: *const Node, x: []const u8) bool {
+    for ([_]f64{ -50000.3, -1234.5, -97.3, 97.3, 1234.5, 50000.3 }) |point| {
+        const lv = ev.float(l, x, point);
+        const rv = ev.float(r, x, point);
+        if (!std.math.isFinite(lv) or !std.math.isFinite(rv)) continue;
+        // Looser than near zero: large terms that cancel leave their rounding.
+        if (@abs(lv - rv) > 1e-6 * @max(1, @max(@abs(lv), @abs(rv)))) return false;
+    }
+    return true;
+}
+
+/// Whether the sides really differ just outside a stretch where they agree. Where
+/// they only die away towards each other (exp(-x^2) = 0 is "true" past x = 27,
+/// where both come to 0 as floats; sqrt(x^2 + 1) = x far out) they do not, and
+/// the stretch is the number format's and not the equation's.
+fn realEdge(ev: *Eval, l: *const Node, r: *const Node, x: []const u8, at: f64, outside: f64) bool {
+    const scale = @max(1, @abs(at));
+    const delta = @min(1e-6 * scale, @abs(outside - at));
+    const q = if (delta < 1e-12 * scale) outside else at + std.math.copysign(delta, outside - at);
+    const lv = ev.float(l, x, q);
+    const rv = ev.float(r, x, q);
+    if (!std.math.isFinite(lv) or !std.math.isFinite(rv)) return true;
+    const size = @max(@abs(lv), @abs(rv));
+    return size > 1e-250 and @abs(lv - rv) > 1e-9 * size;
+}
+
+/// The most stretches and points an answer lists.
+const max_stretches = 4;
+
 /// Where the two sides agree over a whole stretch (abs(x) = x for x ≥ 0, floor(x) = 3
-/// for 3 ≤ x < 4), written as the stretches, or null when they do not. A search for
-/// crossings finds nothing, or one point of it, in those cases.
-fn agreeingStretches(a: std.mem.Allocator, ev: *Eval, l: *const Node, r: *const Node, x: []const u8) Error!?[]const u8 {
-    const lo_x: f64 = -50;
-    const step: f64 = 0.25;
-    const n: usize = 401;
-    var out: std.ArrayList(u8) = .empty;
+/// for 3 ≤ x < 4), written as the stretches and the single solutions outside them, or
+/// null when there is no stretch. A search for crossings finds nothing, or one point of
+/// it, in those cases. Looked at closely to 200 either side of zero and in steps of a
+/// hundredth of the distance to a thousand million.
+fn agreeingStretches(a: std.mem.Allocator, outer: *Eval, l: *const Node, r: *const Node, diff: *const Node, x: []const u8) Error!?[]const u8 {
+    var points: std.ArrayList(f64) = .empty;
+    var far: std.ArrayList(f64) = .empty;
+    var d: f64 = 200;
+    while (d < 1e9) {
+        d += d / 100;
+        try far.append(a, d);
+    }
+    var k = far.items.len;
+    while (k > 0) : (k -= 1) try points.append(a, -far.items[k - 1]);
+    var q: i32 = -800;
+    while (q <= 800) : (q += 1) try points.append(a, @as(f64, @floatFromInt(q)) / 4);
+    try points.appendSlice(a, far.items);
+    const xs = points.items;
+
+    var sampler: Sampler = undefined;
+    sampler.init(outer);
+    defer sampler.deinit();
+    const ev = &sampler.ev;
+    const agree = try a.alloc(bool, xs.len);
+    for (xs, agree) |p, *yes| {
+        sampler.trim();
+        yes.* = sidesAgree(ev, l, r, x, p) orelse false;
+    }
+
+    const Part = struct { from: f64, to: f64, text: []const u8 };
+    var parts: std.ArrayList(Part) = .empty;
     var i: usize = 0;
-    while (i < n) {
-        const p = lo_x + step * @as(f64, @floatFromInt(i));
-        if (!(sidesAgree(ev, l, r, x, p) orelse false)) {
+    while (i < xs.len) {
+        if (!agree[i]) {
             i += 1;
             continue;
         }
         var j = i;
-        while (j + 1 < n and (sidesAgree(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(j + 1))) orelse false)) j += 1;
-        // A single point is a crossing, not a stretch. And where the sides only die away
-        // (exp(-x^2) = 0 is "true" past x = 27 because both come to 0 as floats), the points
-        // next to the stretch are as close to agreeing as the stretch is: not one.
-        const left_ok = i == 0 or sidesApart(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(i - 1))) > 1e-6;
-        const right_ok = j == n - 1 or sidesApart(ev, l, r, x, lo_x + step * @as(f64, @floatFromInt(j + 1))) > 1e-6;
-        if (j - i >= 2 and left_ok and right_ok) {
-            const pj = lo_x + step * @as(f64, @floatFromInt(j));
-            if (out.items.len > 0) try out.appendSlice(a, " or ");
-            const from_start = i == 0;
-            const to_end = j == n - 1;
-            if (from_start and to_end) return null;
-            if (from_start) {
-                const b = boundary(ev, l, r, x, pj, pj + step);
-                try out.print(a, "{s} {s} {d}", .{ x, if (b.closed) "≤" else "<", b.at });
-            } else if (to_end) {
-                const b = boundary(ev, l, r, x, p, p - step);
-                try out.print(a, "{s} {s} {d}", .{ x, if (b.closed) "≥" else ">", b.at });
-            } else {
-                const b0 = boundary(ev, l, r, x, p, p - step);
-                const b1 = boundary(ev, l, r, x, pj, pj + step);
-                try out.print(a, "{d} {s} {s} {s} {d}", .{ b0.at, if (b0.closed) "≤" else "<", x, if (b1.closed) "≤" else "<", b1.at });
-            }
-        }
-        i = j + 1;
+        while (j + 1 < xs.len and agree[j + 1]) j += 1;
+        defer i = j + 1;
+        // One or two points are a crossing, not a stretch.
+        if (j - i < 2) continue;
+        const from_start = i == 0;
+        const to_end = j == xs.len - 1;
+        // Agreeing everywhere looked at is not a stretch of anything.
+        if (from_start and to_end) return null;
+        sampler.trim();
+        const b0 = if (from_start) undefined else boundary(ev, l, r, x, xs[i], xs[i - 1]);
+        const b1 = if (to_end) undefined else boundary(ev, l, r, x, xs[j], xs[j + 1]);
+        if (!from_start and !realEdge(ev, l, r, x, b0.at, xs[i - 1])) continue;
+        if (!to_end and !realEdge(ev, l, r, x, b1.at, xs[j + 1])) continue;
+        const inf = std.math.inf(f64);
+        try parts.append(a, if (from_start)
+            .{ .from = -inf, .to = b1.at, .text = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ x, if (b1.closed) "≤" else "<", b1.at }) }
+        else if (to_end)
+            .{ .from = b0.at, .to = inf, .text = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ x, if (b0.closed) "≥" else ">", b0.at }) }
+        else
+            .{ .from = b0.at, .to = b1.at, .text = try std.fmt.allocPrint(a, "{d} {s} {s} {s} {d}", .{ b0.at, if (b0.closed) "≤" else "<", x, if (b1.closed) "≤" else "<", b1.at }) });
     }
-    if (out.items.len == 0) return null;
+    if (parts.items.len == 0) return null;
+
+    // The solutions that stand alone (max(x, 0)*(x - 20) = 0 holds up to 0, and at 20).
+    const found = try findRoots(a, outer, diff, x);
+    const stretches = parts.items.len;
+    for (found.roots) |root| {
+        const slack = 1e-6 * @max(1, @abs(root));
+        const inside = for (parts.items[0..stretches]) |part| {
+            if (root >= part.from - slack and root <= part.to + slack) break true;
+        } else false;
+        if (inside) continue;
+        var at = @round(root * 1e9) / 1e9;
+        if (at == 0) at = 0;
+        try parts.append(a, .{ .from = at, .to = at, .text = try std.fmt.allocPrint(a, "{s} = {d}", .{ x, at }) });
+    }
+
+    // Those nearest 0 (a periodic function has no end of them), from the left.
+    const nearZero = struct {
+        fn distance(part: Part) f64 {
+            if (part.from <= 0 and part.to >= 0) return 0;
+            return @min(@abs(part.from), @abs(part.to));
+        }
+        fn closer(_: void, p: Part, o: Part) bool {
+            return distance(p) < distance(o);
+        }
+        fn left(_: void, p: Part, o: Part) bool {
+            return p.from < o.from;
+        }
+    };
+    std.mem.sort(Part, parts.items, {}, nearZero.closer);
+    const shown = parts.items[0..@min(parts.items.len, max_stretches)];
+    std.mem.sort(Part, shown, {}, nearZero.left);
+    var out: std.ArrayList(u8) = .empty;
+    for (shown) |part| {
+        if (out.items.len > 0) try out.appendSlice(a, " or ");
+        try out.appendSlice(a, part.text);
+    }
+    if (shown.len < parts.items.len or found.more) try out.appendSlice(a, " (and there are more)");
     return out.items;
 }
 
@@ -2621,7 +2707,7 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
         }
     };
     // True for every value (x² = x², 0x = 0): no list of roots to give.
-    if (isIdentity(ev, diff, x_name)) {
+    if (isIdentity(ev, diff, x_name) and holdsFarOut(ev, l, r, x_name)) {
         // Where a side is undefined (x/x = 1 at 0) the equation does not hold either.
         var gaps: std.ArrayList(u8) = .empty;
         var count: usize = 0;
@@ -2637,7 +2723,7 @@ fn solve(a: std.mem.Allocator, ev: *Eval, l: *Node, r: *Node) Error!Outcome {
         if (count > 0) return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number except {s} (both sides are equal wherever they are defined)", .{ x_name, gaps.items }) };
         return .{ .simplified = try std.fmt.allocPrint(a, "{s} can be any number (both sides are always equal)", .{x_name}) };
     }
-    if (try agreeingStretches(a, ev, l, r, x_name)) |text| return .{ .simplified = text };
+    if (try agreeingStretches(a, ev, l, r, diff, x_name)) |text| return .{ .simplified = text };
     const found = try findRoots(a, ev, diff, x_name);
     const roots = found.roots;
     if (roots.len == 0) {
