@@ -546,7 +546,7 @@ const DocView = struct {
         self.allocator.free(self.page_points);
         self.page_points = &.{};
         self.pages = 0;
-        self.matches.clearRetainingCapacity();
+        self.dropMatches();
         self.clearSelection();
         self.fields = &.{};
         self.fields_generation = std.math.maxInt(u32);
@@ -1887,12 +1887,20 @@ const DocView = struct {
         self.status.setText(std.fmt.bufPrintSentinel(&buf, "Recognised the text of {d} page{s}. Save (Ctrl+S) to keep it.", .{ n, if (n == 1) "" else "s" }, 0) catch "");
     }
 
+    /// The matches of a search, and the word they were for: the same word
+    /// then searches again instead of stepping through nothing (R3-VWR-014).
+    fn dropMatches(self: *DocView) void {
+        self.matches.clearRetainingCapacity();
+        if (self.needle) |n| self.allocator.free(n);
+        self.needle = null;
+    }
+
     /// An edit happened: redraw everything that depends on the file.
     fn changed(self: *DocView) void {
         self.dropCache();
         self.resetThumbs();
         self.clearSelection();
-        self.matches.clearRetainingCapacity();
+        self.dropMatches();
         self.fields_generation = std.math.maxInt(u32);
         self.rebuildSidebar();
         self.updateTitle();
