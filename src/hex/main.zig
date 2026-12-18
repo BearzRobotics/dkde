@@ -2078,17 +2078,20 @@ const HexEditor = struct {
         defer a.free(view);
         for (argv.items, 0..) |x, i| view[i] = x;
         const done = a.create(AdminDone) catch return;
-        done.* = .{ .editor = self };
+        // The window, not the tab: the elevated program outlives a closed tab (R3-VWR-012).
+        done.* = .{ .window = self.window };
+        _ = self.window.as(gobject.Object).ref();
         common.elevate.run(self.window.as(gtk.Window), "Open this disk with administrator rights", view, "", AdminDone, onAdminDone, done);
     }
 
-    const AdminDone = struct { editor: *HexEditor };
+    const AdminDone = struct { window: *gtk.ApplicationWindow };
 
     fn onAdminDone(done: *AdminDone, outcome: common.elevate.Outcome, message: []const u8) void {
         defer std.heap.c_allocator.destroy(done);
-        if (outcome != .failed) return;
+        defer done.window.as(gobject.Object).unref();
+        if (outcome != .failed or done.window.as(gtk.Widget).getVisible() == 0) return;
         var buf: [512]u8 = undefined;
-        common.dialogs.showError(done.editor.window.as(gtk.Window), common.tr("Could not open as administrator"), std.fmt.bufPrintSentinel(&buf, "{s}", .{message}, 0) catch "");
+        common.dialogs.showError(done.window.as(gtk.Window), common.tr("Could not open as administrator"), std.fmt.bufPrintSentinel(&buf, "{s}", .{message}, 0) catch "");
     }
 
     /// Reads the window of the device that contains absolute offset `at`.
