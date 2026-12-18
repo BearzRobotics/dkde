@@ -178,6 +178,10 @@ class Desktop:
         require(line, "the compositor is gone:\n" + self.log.read_text()[-2000:])
         return json.loads(line)["ok"]
 
+    def wait_settled(self):
+        self.socket.sendall((json.dumps({"id": 2, "wait": "settled", "timeout_ms": 3000}) + "\n").encode())
+        return json.loads(self.reader.readline()).get("ok") is True
+
     def windows(self):
         return {w["app_id"]: w for w in self.get("windows")}
 
@@ -360,6 +364,35 @@ def locked_after_black(desktop):
         require(time.monotonic() - began < 3, "`locked` never came")
         client.sync(0.02)
     require(time.monotonic() - began < 0.8, "`locked` waited for the time limit, not for the frames")
+    desktop.alive()
+
+
+def turn_screens(client):
+    """Rotates every screen by 90 degrees, as Settings > Display does (wlr-output-management)."""
+    manager = client.global_("zwlr_output_manager_v1", 1)
+    client.sync()
+    heads = [struct.unpack("=I", body)[0] for body in client.seen(manager, 0)]
+    serial = client.seen(manager, 1)[-1]
+    config = client.new_id()
+    client.request(manager, 0, u32(config) + serial)
+    for head in heads:
+        setting = client.new_id()
+        client.request(config, 0, u32(setting, head))
+        client.request(setting, 3, u32(1))
+    client.request(config, 2)
+    client.sync(0.2)
+    require(client.seen(config, 0), "the screens could not be rotated")
+
+
+@case("rotated-minimize", config="[effects]\nanimations = true\n")
+def rotated_minimize(desktop):
+    """R3-CMP-010: on a rotated screen a minimize animation must not stay unfinished."""
+    client = desktop.client()
+    turn_screens(client)
+    window = client.window("app")
+    client.request(window["top"], 13)  # set_minimized
+    client.sync()
+    require(desktop.wait_settled(), "the animation never finished")
     desktop.alive()
 
 

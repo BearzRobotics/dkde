@@ -320,6 +320,9 @@ const Output = struct {
                 self.lock_wait = self.output.commit_seq +% 1;
             }
             _ = c.wlr_scene_output_commit(scene_output, null);
+            // Animations and the overview move on only from frames, and the scene alone may see no damage.
+            const overview_pending = if (server.overview) |ov| ov.closing or overviewMoving() else false;
+            if (server.animating > 0 or overview_pending) c.wlr_output_schedule_frame(self.output);
         }
         c.wlr_scene_output_send_frame_done(scene_output, @ptrCast(&now));
     }
@@ -1118,7 +1121,7 @@ fn setMinimized(t: *Toplevel, minimized: bool) void {
     if (t.minimized == minimized) return;
     const had_keyboard = holdsKeyboard(t);
     t.minimized = minimized;
-    if (server.effects.animations and onActiveWorkspace(t)) {
+    if (server.effects.animations and onActiveWorkspace(t) and composable()) {
         // Minimizing: the window stays drawn until the animation ends (finishAnimation hides it).
         // Restoring: it is shown now and grows back.
         if (minimized) {
@@ -2299,6 +2302,8 @@ fn openOverview(expo: bool) void {
     if (expo and !server.effects.expo) return;
     if (!expo and !server.effects.scale) return;
     if (server.cursor_mode != .passthrough) return;
+    // Not where it could not be drawn: it would swallow the keys and clicks unseen.
+    if (!composable()) return;
     const ov = gpa.create(Overview) catch return;
     const bg = c.wlr_scene_tree_create(server.trees[1]) orelse {
         gpa.destroy(ov);
@@ -3137,8 +3142,16 @@ fn wakeOutputs() void {
     for (server.outputs.items) |o| c.wlr_output_schedule_frame(o.output);
 }
 
+/// Whether any screen can show what the effects draw: the composer draws upright screens only.
+fn composable() bool {
+    for (server.outputs.items) |o| {
+        if (o.output.enabled and o.output.transform == c.WL_OUTPUT_TRANSFORM_NORMAL) return true;
+    }
+    return false;
+}
+
 fn startAnimation(t: *Toplevel, kind: anim.Kind) void {
-    if (!server.effects.animations) return;
+    if (!server.effects.animations or !composable()) return;
     var a: anim.Anim = .{ .kind = kind, .start_ms = currentMs(), .duration_ms = server.effects.animation_ms };
     // The styles that bend a window need the GLES composer; without it every style is a fade.
     const choice = if (kind == .minimize) server.effects.minimize_style else server.effects.open_style;
