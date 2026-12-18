@@ -522,24 +522,20 @@ def pointer_for_one_screen(desktop):
     outputs = bind_all(client, "wl_output", 2)
     manager = client.global_("zwlr_virtual_pointer_manager_v1", 2)
     surfaces = [layer(client, width=1280, height=720, output=output) for output in outputs]
-    pointer = client.make(seat, 0)
-    for output, surface in zip(outputs, surfaces):
+    hands = []
+    for output in outputs:
         hand = client.new_id()
         client.request(manager, 2, u32(seat, output, hand))  # create_virtual_pointer_with_output
+        hands.append(hand)
+    client.sync()
+    pointer = client.make(seat, 0)  # only now: the seat has a pointer
+    for hand, surface in zip(hands, surfaces):
         client.request(hand, 1, u32(1, 75, 50, 100, 100))
         client.request(hand, 4)
         client.sync()
         entered = struct.unpack_from("=II", client.seen(pointer, 0)[-1])[1]
         require(entered == surface, "the pointer made for one screen went to another")
     desktop.alive()
-
-
-def shot(desktop, box):
-    """The pixels of a part of the screen, as grim sees it."""
-    env = dict(desktop.env, WAYLAND_DISPLAY=os.path.basename(desktop.display))
-    ppm = subprocess.run(["grim", "-t", "ppm", "-g", "{},{} {}x{}".format(*box), "-"], env=env,
-                         capture_output=True, timeout=20, check=True).stdout
-    return ppm.split(b"\n", 3)[3]
 
 
 @case("turned-buffer", config='[effects]\nanimations = true\nanimation-ms = 2000\n'
