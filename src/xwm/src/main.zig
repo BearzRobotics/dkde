@@ -2687,7 +2687,6 @@ fn cornerPoll() void {
         if (!std.mem.eql(u8, e.key, due.key())) continue;
         const action = keys.parseAction(e.action) orelse return;
         perform(action);
-        if (action == .exec) gpa.free(action.exec);
         return;
     }
 }
