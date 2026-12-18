@@ -40,6 +40,17 @@ fn simpleProgram(command: []const u8) ?[]const u8 {
     return std.fs.path.basename(words.next() orelse return null);
 }
 
+/// The program a command line runs when it runs just that one, though its
+/// arguments may be quoted or use variables (`swaylock -i "$HOME/x.png"`).
+/// Enough to say which locker it is; not enough to add an option to the line.
+fn leadingProgram(command: []const u8) ?[]const u8 {
+    if (std.mem.indexOfAny(u8, command, ";&|<>()`\n") != null) return null;
+    var words = std.mem.tokenizeScalar(u8, command, ' ');
+    const first = words.next() orelse return null;
+    if (std.mem.indexOfAny(u8, first, "$\"'\\#") != null) return null;
+    return std.fs.path.basename(first);
+}
+
 const Ready = struct { program: []const u8, flag: []const u8, already: []const []const u8 };
 const ready_flags = [_]Ready{
     .{ .program = "swaylock", .flag = "-f", .already = &.{ "-f", "--daemonize" } },
@@ -79,7 +90,7 @@ fn ownValue(name: [:0]const u8) []const u8 {
 /// Whether the locker `command` names is already running on this display, as
 /// this user.
 fn alreadyRunning(gpa: std.mem.Allocator, command: []const u8) bool {
-    const program = simpleProgram(command) orelse return false;
+    const program = leadingProgram(command) orelse return false;
     for (lockers) |l| {
         if (std.mem.eql(u8, l, program)) break;
     } else return false;
@@ -320,6 +331,14 @@ test "known lockers are asked to return once locked" {
         defer gpa.free(got);
         try testing.expectEqualStrings(c[1], got);
     }
+}
+
+test "which locker a command with quoted arguments runs" {
+    try testing.expectEqualStrings("swaylock", leadingProgram("swaylock -i \"$HOME/wall.png\"").?);
+    try testing.expectEqualStrings("swaylock", leadingProgram("/usr/bin/swaylock -c '000000'").?);
+    try testing.expectEqual(@as(?[]const u8, null), leadingProgram("swaylock && echo done"));
+    try testing.expectEqual(@as(?[]const u8, null), leadingProgram("swaylock -i \"$(pick)\""));
+    try testing.expectEqual(@as(?[]const u8, null), leadingProgram("\"$LOCKER\" -f"));
 }
 
 const Answer = struct {
