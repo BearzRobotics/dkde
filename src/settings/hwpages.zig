@@ -744,6 +744,8 @@ pub const NetworkPage = struct {
     /// The network a password was asked for.
     pending_ssid: ?[]u8 = null,
     pending_secured: bool = false,
+    /// The interface list is being filled again: its selection changes are not the person's.
+    refilling: bool = false,
     /// An attempt has not answered yet; another Connect waits, so a password goes to the network it was typed for.
     connecting: bool = false,
     /// The fixed-address form (dhcpcd.conf): one interface at a time.
@@ -846,7 +848,7 @@ pub const NetworkPage = struct {
     }
 
     fn onIfaceChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *NetworkPage) callconv(.c) void {
-        self.loadStatic();
+        if (!self.refilling) self.loadStatic();
     }
 
     /// Fills the form from the block in dhcpcd.conf for the chosen interface, if there is one.
@@ -1002,6 +1004,7 @@ pub const NetworkPage = struct {
         const old_selected = self.selectedIface();
         const keep: ?[]u8 = if (old_selected) |o| gpa.dupe(u8, o) catch null else null;
         defer if (keep) |k| gpa.free(k);
+        self.refilling = true;
         for (self.ifaces.items) |n| gpa.free(n);
         self.ifaces.clearRetainingCapacity();
         self.iface_model.splice(0, self.iface_model.as(gio.ListModel).getNItems(), null);
@@ -1013,18 +1016,21 @@ pub const NetworkPage = struct {
             self.addIface(name);
             const state = tok.next() orelse "";
             const addr = tok.next() orelse "";
-            const entry = std.fmt.allocPrint(gpa, "{s}: {s}{s}{s}\n", .{ name, state, if (addr.len > 0) " \u{2014} " else "", addr }) catch return;
+            const entry = std.fmt.allocPrint(gpa, "{s}: {s}{s}{s}\n", .{ name, state, if (addr.len > 0) " \u{2014} " else "", addr }) catch break;
             defer gpa.free(entry);
-            text.appendSlice(gpa, entry) catch return;
+            text.appendSlice(gpa, entry) catch break;
         }
-        const z = gpa.dupeSentinel(u8, std.mem.trim(u8, text.items, "\n"), 0) catch return;
-        defer gpa.free(z);
-        self.status.setText(z);
-        // Keep the chosen interface across a refresh.
+        // Keep the chosen interface across a refresh, and what is typed for it: the form is read from
+        // the file again only when another interface is chosen than before.
         if (keep) |k| for (self.ifaces.items, 0..) |n, i| if (std.mem.eql(u8, n, k)) {
             self.iface_dd.setSelected(@intCast(i));
         };
-        if (old_selected == null) self.loadStatic();
+        self.refilling = false;
+        const now = self.selectedIface();
+        if (now != null and (keep == null or !std.mem.eql(u8, now.?, keep.?))) self.loadStatic();
+        const z = gpa.dupeSentinel(u8, std.mem.trim(u8, text.items, "\n"), 0) catch return;
+        defer gpa.free(z);
+        self.status.setText(z);
     }
 
     fn onRadio(self: *NetworkPage, ok: bool, out: []const u8) void {
