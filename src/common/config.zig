@@ -65,6 +65,8 @@ pub const Config = struct {
     /// The user's file as it was when last loaded.
     user_stamp: Stamp = .{},
     monitor: ?*Monitor = null,
+    /// A second watch, on the file a linked config points at.
+    target_monitor: ?*Monitor = null,
     /// The watch callback's context and how to free it.
     watch_ctx: ?*anyopaque = null,
     watch_free: ?*const fn (std.mem.Allocator, *anyopaque) void = null,
@@ -119,12 +121,13 @@ pub const Config = struct {
     }
 
     fn unwatch(self: *Config) void {
-        if (comptime !is_windows) if (self.monitor) |m| {
+        if (comptime !is_windows) for ([_]?*Monitor{ self.monitor, self.target_monitor }) |maybe| if (maybe) |m| {
             _ = gobject.signalHandlersDisconnectMatched(m.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self.watch_ctx);
             _ = m.cancel();
             m.as(gobject.Object).unref();
         };
         self.monitor = null;
+        self.target_monitor = null;
         if (self.watch_ctx) |ctx| self.watch_free.?(self.allocator, ctx);
         self.watch_ctx = null;
     }
@@ -355,6 +358,23 @@ pub const Config = struct {
         self.watch_ctx = ctx;
         self.watch_free = Ctx.free;
         _ = gio.FileMonitor.signals.changed.connect(monitor, *Ctx, &Ctx.onChanged, ctx, .{});
+
+        // A link's own folder sees nothing when the file it points at is
+        // replaced, which is how a save through a link writes it.
+        var link_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const target = fsio.linkTarget(path, &link_buf);
+        if (std.mem.eql(u8, target, path)) return;
+        const target_z = try self.allocator.dupeSentinel(u8, target, 0);
+        defer self.allocator.free(target_z);
+        const target_file = gio.File.newForPath(target_z);
+        defer target_file.as(gobject.Object).unref();
+        const second = target_file.monitorFile(.{}, null, &err) orelse {
+            log.warn("cannot watch {s}: {s}", .{ target, errMessage(err) });
+            if (err) |e| e.free();
+            return;
+        };
+        self.target_monitor = second;
+        _ = gio.FileMonitor.signals.changed.connect(second, *Ctx, &Ctx.onChanged, ctx, .{});
     }
 
     // ---- reading ----------------------------------------------------------------------
@@ -1288,6 +1308,36 @@ test "writing a value keeps the rest of the user file and reads back" {
     try cfg.removeGroup("menu");
     try std.testing.expect((try cfg.getStringList(a, "menu", "pinned")) == null);
     _ = std.c.unlink(path);
+}
+
+test "a linked config is watched where it points" {
+    const a = std.testing.allocator;
+    const real = try tmpPath(a, "real.toml");
+    defer a.free(real);
+    const linked = try tmpPath(a, "user.toml");
+    defer a.free(linked);
+    writeText(real, "[panel]\nheight = 48\n");
+    try std.testing.expectEqual(@as(c_int, 0), std.c.symlink(real, linked));
+    var cfg = try testConfig(a, linked);
+    defer cfg.deinit();
+    var changes: u32 = 0;
+    const Seen = struct {
+        fn changed(count: *u32) void {
+            count.* += 1;
+        }
+    };
+    try cfg.watch(u32, Seen.changed, &changes);
+    // Replaced by a rename in the target's folder, as an editor or a save does.
+    writeText(real, "[panel]\nheight = 64\n");
+    const end = glib.getMonotonicTime() + 5 * 1000 * 1000;
+    while (cfg.getInt("panel", "height", 0) != 64 and glib.getMonotonicTime() < end) {
+        _ = glib.MainContext.iteration(null, 0);
+        glib.usleep(5000);
+    }
+    try std.testing.expectEqual(@as(i32, 64), cfg.getInt("panel", "height", 0));
+    try std.testing.expect(changes > 0);
+    _ = std.c.unlink(linked);
+    _ = std.c.unlink(real);
 }
 
 test "a value already in effect is not written, and a file is not created for nothing" {
