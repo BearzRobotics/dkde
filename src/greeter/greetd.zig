@@ -148,7 +148,12 @@ pub const Talk = struct {
                 self.password_used = true;
                 return .send_password;
             }
-            if (secret or std.mem.eql(u8, kind, "visible")) return .{ .ask = .{ .prompt = text, .secret = secret } };
+            if (secret or std.mem.eql(u8, kind, "visible")) {
+                // The field is cleared for the question, so the password typed before it is gone:
+                // a later hidden prompt is asked too.
+                self.password_used = true;
+                return .{ .ask = .{ .prompt = text, .secret = secret } };
+            }
             return .{ .show = text };
         }
         return .{ .refused = .{
@@ -157,6 +162,13 @@ pub const Talk = struct {
         } };
     }
 };
+
+test "after a visible question the password prompt is asked, not answered with nothing" {
+    var talk: Talk = .{};
+    try std.testing.expect(talk.next(.{ .type = "auth_message", .auth_message_type = "visible", .auth_message = "Token: " }) == .ask);
+    const next = talk.next(.{ .type = "auth_message", .auth_message_type = "secret", .auth_message = "Password: " });
+    try std.testing.expect(next == .ask and next.ask.secret);
+}
 
 test "the password answers only the first hidden prompt" {
     const a = std.testing.allocator;
