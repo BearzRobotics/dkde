@@ -415,12 +415,29 @@ if (made.status != 0) { exit(1) }
 const statusFile = made.out
 var audio = []
 
+# True when something is mounted below `dir`, going by `table` (/proc/self/mounts).
+fn mountedUnder(dir, table) {
+	if (!isFile(table)) { return false }
+	const real = capture(readlink -f $dir)
+	const prefix = text.replace(real.status == 0 ? real.out : dir, " ", "\\040") + "/"
+	for (line in file.lines(table)) {
+		const fields = text.split(line, " ")
+		if (len(fields) > 1 && text.startsWith(fields[1], prefix)) { return true }
+	}
+	return false
+}
+
 # The portal and gvfs FUSE mounts inside the folder go away a moment after the
-# message bus ends; removing it too early fails and leaves it behind.
+# message bus ends. Nothing is removed while one is there: rm would go into it
+# and delete the files it shows (the documents and the remote shares themselves).
 fn cleanRuntime() {
 	for (n in 0..10) {
-		if (status(rm -rf $madeRuntime 2>/dev/null) == 0) { return }
+		if (!mountedUnder(madeRuntime, "/proc/self/mounts") && status(rm -rf $madeRuntime 2>/dev/null) == 0) { return }
 		sleep(1)
+	}
+	if (mountedUnder(madeRuntime, "/proc/self/mounts")) {
+		printErr("dkde-run: ${madeRuntime} is left behind: something is still mounted in it.\n")
+		return
 	}
 	rm -rf $madeRuntime
 }
