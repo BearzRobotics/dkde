@@ -375,6 +375,11 @@ pub const Tray = struct {
         }
         self.setString(&item.title, stringProp(dict, "Title"));
         self.setString(&item.menu_path, stringProp(dict, "Menu"));
+        // GLib refuses a call to anything else without ever answering it.
+        if (item.menu_path) |path| if (glib.Variant.isObjectPath(path.ptr) == 0) {
+            self.allocator.free(path);
+            item.menu_path = null;
+        };
         if (item.texture) |t| t.as(gobject.Object).unref();
         item.texture = null;
         if (item.icon_name == null or item.icon_name.?.len == 0) item.texture = pixmapProp(dict);
