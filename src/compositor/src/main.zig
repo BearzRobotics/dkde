@@ -5444,7 +5444,7 @@ fn onNewVirtualKeyboard(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void
     // those repeats on). A program repeating on its own timer as well runs away whenever the terminal is slow to
     // send the release: "eeeeeee" in a search box. So its timer is switched off.
     if (c.getenv("DKDE_TTY") != null) c.wlr_keyboard_set_repeat_info(&vk.keyboard, 0, 0);
-    c.wlr_seat_set_capabilities(server.seat, c.WL_SEAT_CAPABILITY_POINTER | c.WL_SEAT_CAPABILITY_KEYBOARD);
+    updateCapabilities();
 }
 
 fn onNewVirtualPointer(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
@@ -5454,9 +5454,7 @@ fn onNewVirtualPointer(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
     // A machine with no real pointer (a tablet, a test) still gets a wl_pointer once a tool brings a virtual one.
     // Programs see the new wl_pointer only after the focus is dropped, so the next motion enters them again.
     if (server.seat.*.capabilities & c.WL_SEAT_CAPABILITY_POINTER == 0) c.wlr_seat_pointer_clear_focus(server.seat);
-    var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
-    if (server.keyboards.items.len > 0) caps |= c.WL_SEAT_CAPABILITY_KEYBOARD;
-    c.wlr_seat_set_capabilities(server.seat, caps);
+    updateCapabilities();
 }
 
 fn onRequestSetPrimary(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
