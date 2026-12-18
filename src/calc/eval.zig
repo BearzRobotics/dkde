@@ -2037,6 +2037,12 @@ pub const Eval = struct {
                     const as_name: Node = .{ .name = .{ .text = c.name, .pos = c.pos } };
                     return (try self.floatIn(&as_name, x_name, x, b)) * (try self.floatIn(c.args[0], x_name, x, b));
                 }
+                // if(condition, then, else): only the branch that is taken.
+                if (c.args.len == 3 and std.ascii.eqlIgnoreCase(c.name, "if")) {
+                    const cond = try self.floatIn(c.args[0], x_name, x, b);
+                    if (std.math.isNan(cond)) return error.Domain;
+                    return self.floatIn(c.args[if (cond != 0) 1 else 2], x_name, x, b);
+                }
                 var vals: [16]Number = undefined;
                 if (c.args.len > vals.len) return error.WrongArguments;
                 for (c.args, 0..) |an, i| vals[i] = .{ .approx = try self.floatIn(an, x_name, x, b) };
@@ -2609,7 +2615,7 @@ fn agreeingStretches(a: std.mem.Allocator, outer: *Eval, l: *const Node, r: *con
         yes.* = sidesAgree(ev, l, r, x, p) orelse false;
     }
 
-    const Part = struct { from: f64, to: f64, text: []const u8 };
+    const Part = struct { from: f64, to: f64, from_closed: bool = false, to_closed: bool = false };
     var parts: std.ArrayList(Part) = .empty;
     var i: usize = 0;
     while (i < xs.len) {
@@ -2632,14 +2638,33 @@ fn agreeingStretches(a: std.mem.Allocator, outer: *Eval, l: *const Node, r: *con
         if (!from_start and !realEdge(ev, l, r, x, b0.at, xs[i - 1])) continue;
         if (!to_end and !realEdge(ev, l, r, x, b1.at, xs[j + 1])) continue;
         const inf = std.math.inf(f64);
-        try parts.append(a, if (from_start)
-            .{ .from = -inf, .to = b1.at, .text = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ x, if (b1.closed) "≤" else "<", b1.at }) }
-        else if (to_end)
-            .{ .from = b0.at, .to = inf, .text = try std.fmt.allocPrint(a, "{s} {s} {d}", .{ x, if (b0.closed) "≥" else ">", b0.at }) }
-        else
-            .{ .from = b0.at, .to = b1.at, .text = try std.fmt.allocPrint(a, "{d} {s} {s} {s} {d}", .{ b0.at, if (b0.closed) "≤" else "<", x, if (b1.closed) "≤" else "<", b1.at }) });
+        var part: Part = .{ .from = -inf, .to = inf };
+        if (!from_start) {
+            part.from = b0.at;
+            part.from_closed = b0.closed;
+        }
+        if (!to_end) {
+            part.to = b1.at;
+            part.to_closed = b1.closed;
+        }
+        try parts.append(a, part);
     }
     if (parts.items.len == 0) return null;
+
+    // Two stretches all but touching have one point between them: where a side turns
+    // (sin at 90 degrees), floats agree with it a little to either side.
+    for (1..parts.items.len) |n| {
+        const before = &parts.items[n - 1];
+        const after = &parts.items[n];
+        if (after.from - before.to >= 1e-5 * @max(1, @abs(before.to))) continue;
+        var mid = @round((before.to + after.from) / 2 * 1e6) / 1e6;
+        if (mid == 0) mid = 0; // not -0
+        const holds = sidesAgree(ev, l, r, x, mid) orelse false;
+        before.to = mid;
+        before.to_closed = holds;
+        after.from = mid;
+        after.from_closed = holds;
+    }
 
     // The solutions that stand alone (max(x, 0)*(x - 20) = 0 holds up to 0, and at 20).
     const found = try findRoots(a, outer, diff, x);
@@ -2652,7 +2677,7 @@ fn agreeingStretches(a: std.mem.Allocator, outer: *Eval, l: *const Node, r: *con
         if (inside) continue;
         var at = @round(root * 1e9) / 1e9;
         if (at == 0) at = 0;
-        try parts.append(a, .{ .from = at, .to = at, .text = try std.fmt.allocPrint(a, "{s} = {d}", .{ x, at }) });
+        try parts.append(a, .{ .from = at, .to = at });
     }
 
     // Those nearest 0 (a periodic function has no end of them), from the left.
@@ -2674,7 +2699,16 @@ fn agreeingStretches(a: std.mem.Allocator, outer: *Eval, l: *const Node, r: *con
     var out: std.ArrayList(u8) = .empty;
     for (shown) |part| {
         if (out.items.len > 0) try out.appendSlice(a, " or ");
-        try out.appendSlice(a, part.text);
+        const inf = std.math.inf(f64);
+        const low: []const u8 = if (part.from_closed) "≤" else "<";
+        const high: []const u8 = if (part.to_closed) "≤" else "<";
+        if (part.from == part.to) {
+            try out.print(a, "{s} = {d}", .{ x, part.from });
+        } else if (part.from == -inf) {
+            try out.print(a, "{s} {s} {d}", .{ x, high, part.to });
+        } else if (part.to == inf) {
+            try out.print(a, "{s} {s} {d}", .{ x, if (part.from_closed) "≥" else ">", part.from });
+        } else try out.print(a, "{d} {s} {s} {s} {d}", .{ part.from, low, x, high, part.to });
     }
     if (shown.len < parts.items.len or found.more) try out.appendSlice(a, " (and there are more)");
     return out.items;
