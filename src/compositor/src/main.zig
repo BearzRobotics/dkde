@@ -267,6 +267,9 @@ const Output = struct {
     frame: c.wl_listener = std.mem.zeroes(c.wl_listener),
     request_state: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    present: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// A lock program waits for this screen to show black: the first commit that counts.
+    lock_wait: ?u32 = null,
     /// What panels on this screen leave for windows (null before it is worked out).
     usable: ?layout.Rect = null,
 
@@ -308,9 +311,25 @@ const Output = struct {
                 c.wlr_damage_ring_add_whole(&scene_output.*.damage_ring);
                 self.custom_drawn = false;
             }
+            if (self.lock_wait != null) {
+                // The frame to be presented must be drawn even if nothing seems to have changed. Noted before
+                // the commit: it may be presented from inside it.
+                c.wlr_damage_ring_add_whole(&scene_output.*.damage_ring);
+                self.lock_wait = self.output.commit_seq +% 1;
+            }
             _ = c.wlr_scene_output_commit(scene_output, null);
         }
         c.wlr_scene_output_send_frame_done(scene_output, @ptrCast(&now));
+    }
+
+    fn onPresent(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+        const self: *Output = @fieldParentPtr("present", listener.?);
+        const event: *const c.wlr_output_event_present = @ptrCast(@alignCast(data));
+        const wanted = self.lock_wait orelse return;
+        // The sequence number wraps: "not before the wanted one".
+        if (!event.presented or event.commit_seq -% wanted >= 1 << 31) return;
+        self.lock_wait = null;
+        confirmLock();
     }
 
     fn onRequestState(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
@@ -339,8 +358,10 @@ const Output = struct {
         unlisten(&self.frame);
         unlisten(&self.request_state);
         unlisten(&self.destroy);
+        unlisten(&self.present);
         const output = self.output;
         gpa.destroy(self);
+        confirmLock();
         closeLayersOn(output);
         // The screen that went may have been the only lit one.
         queueSettle();
@@ -417,6 +438,7 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&output.events.frame, &out.frame, Output.onFrame);
     listen(&output.events.request_state, &out.request_state, Output.onRequestState);
     listen(&output.events.destroy, &out.destroy, Output.onDestroy);
+    listen(&output.events.present, &out.present, Output.onPresent);
 
     server.outputs.append(gpa, out) catch {};
     const layout_output = if (saved != null and saved.?.placed) c.wlr_output_layout_add(server.output_layout, output, saved.?.x, saved.?.y) else c.wlr_output_layout_add_auto(server.output_layout, output);
@@ -1243,6 +1265,8 @@ fn leaveBig(t: *Toplevel) void {
 
 const Lock = struct {
     lock: *c.wlr_session_lock_v1,
+    /// `locked` has been sent.
+    told: bool = false,
     new_surface: c.wl_listener = std.mem.zeroes(c.wl_listener),
     unlock: c.wl_listener = std.mem.zeroes(c.wl_listener),
     destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -1298,7 +1322,44 @@ fn onNewLock(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&lock.events.new_surface, &self.new_surface, Lock.onNewSurface);
     listen(&lock.events.unlock, &self.unlock, Lock.onUnlock);
     listen(&lock.events.destroy, &self.destroy, Lock.onDestroy);
-    c.wlr_session_lock_v1_send_locked(lock);
+    awaitBlankScreens();
+}
+
+/// A screen that presents nothing (switched off underneath us) is not waited for longer than this.
+const lock_frame_timeout_ms = 1000;
+var lock_timer: ?*c.wl_event_source = null;
+
+/// `locked` promises that no screen shows the desktop any more, and a locker suspends the machine on it: it is
+/// sent once every screen has presented a frame drawn after the covers went up.
+fn awaitBlankScreens() void {
+    for (server.outputs.items) |o| {
+        // A number no commit has yet: the frame handler sets the one to wait for.
+        o.lock_wait = if (o.output.enabled) o.output.commit_seq +% (1 << 30) else null;
+        if (o.lock_wait != null) c.wlr_output_schedule_frame(o.output);
+    }
+    if (lock_timer == null) lock_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(server.display), onLockTimeout, null);
+    if (lock_timer) |t| _ = c.wl_event_source_timer_update(t, lock_frame_timeout_ms);
+    confirmLock();
+}
+
+fn onLockTimeout(_: ?*anyopaque) callconv(.c) c_int {
+    for (server.outputs.items) |o| {
+        if (o.lock_wait != null) c._wlr_log(c.WLR_ERROR, "output %s presented no locked frame in time", o.output.name);
+        o.lock_wait = null;
+    }
+    confirmLock();
+    return 0;
+}
+
+fn confirmLock() void {
+    const lock = server.lock orelse return;
+    if (lock.told) return;
+    for (server.outputs.items) |o| {
+        if (o.lock_wait != null and o.output.enabled) return;
+    }
+    lock.told = true;
+    if (lock_timer) |t| _ = c.wl_event_source_timer_update(t, 0);
+    c.wlr_session_lock_v1_send_locked(lock.lock);
 }
 
 /// (Re)draws the black covers of a locked screen. Outputs come and go while it is locked (plugged in, or

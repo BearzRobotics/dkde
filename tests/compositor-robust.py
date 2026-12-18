@@ -346,6 +346,23 @@ def fullscreen_focus(desktop):
     desktop.alive()
 
 
+@case("locked-after-black", env={"WLR_HEADLESS_OUTPUTS": "2"})
+def locked_after_black(desktop):
+    """R3-CMP-006: `locked` is sent only once every screen has presented a locked frame."""
+    client = desktop.client()
+    manager = client.global_("ext_session_lock_manager_v1", 1)
+    client.sync()
+    held = client.make(manager, 1)
+    client.roundtrip()
+    require(not client.seen(held, 0), "`locked` was sent before any frame was drawn")
+    began = time.monotonic()
+    while not client.seen(held, 0):
+        require(time.monotonic() - began < 3, "`locked` never came")
+        client.sync(0.02)
+    require(time.monotonic() - began < 0.8, "`locked` waited for the time limit, not for the frames")
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):
