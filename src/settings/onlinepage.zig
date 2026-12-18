@@ -540,7 +540,12 @@ pub const OnlinePage = struct {
         const self = ctx.page;
         var acct = self.accountById(ctx.id) orelse return 0;
         acct.enabled = state != 0;
-        feeds.saveAccount(gpa, &self.cfg, acct) catch |e| self.say(@errorName(e));
+        if (feeds.saveAccount(gpa, &self.cfg, acct)) {
+            // "Sync all" goes by this list, which is not read again.
+            for (self.accounts.items) |*a| if (std.mem.eql(u8, a.id, ctx.id)) {
+                a.enabled = acct.enabled;
+            };
+        } else |e| self.say(@errorName(e));
         return 0;
     }
 
