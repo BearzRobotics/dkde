@@ -552,7 +552,9 @@ pub fn runHelper() u8 {
                 m.init(rr.xx, rr.yx, rr.xy, rr.yy, rr.x0, rr.y0);
                 cr.setMatrix(&m);
                 var status: u32 = 0;
-                diag.counts.clearRetainingCapacity();
+                // Started over: clearing the map alone would leak its keys (R3-VWR-018).
+                diag.deinit();
+                diag = render.Diag.init(gpa);
                 render.renderPage(gpa, doc.?, req.a, cr, rr.scale, &diag) catch {
                     status = 1;
                 };
