@@ -45,6 +45,8 @@ Xwayland, which dkde does not use). Using a private mount namespace instead.
 sudo will NOT work inside this session. To avoid that, run once in a normal
 terminal (not in this session):  sudo chmod +t /tmp/.X11-unix
 NOTE
+    # exec does not run the EXIT trap, and the new run makes a folder of its own.
+    rm -rf "$work"
     exec env DKDE_IN_NS=1 unshare -Urm "$0" "$@"
 fi
 if [ -n "${DKDE_IN_NS:-}" ]; then
