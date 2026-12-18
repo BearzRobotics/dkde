@@ -83,6 +83,9 @@ pub const PrintersPage = struct {
     probe_descriptions: std.ArrayList([]u8) = .empty,
     probe_index: usize = 0,
     probing: bool = false,
+    /// Counts the listings of queues; `probe_listing` is the one the running probe goes through.
+    listing: u32 = 0,
+    probe_listing: u32 = 0,
     probe_queue_out: ?[]u8 = null,
     probe_direct_uri: ?[]u8 = null,
     found_out: ?[]u8 = null,
@@ -241,12 +244,23 @@ pub const PrintersPage = struct {
         if (self.probing or self.probe_names.items.len == 0) return;
         self.probing = true;
         self.probe_index = 0;
+        self.probe_listing = self.listing;
         if (hw.hasProgram("ippfind") and hw.hasProgram("ipptool")) {
             hw.run(PrintersPage, self.guard, &.{ "ippfind", "-T", "3", "_ipp._tcp", "_ipps._tcp", "--exec", "echo", "{service_name}|{service_uri}|{txt_ty}", ";" }, onProbeFound);
         } else self.probing = false;
     }
 
+    /// Whether the queues changed under the running probe: its answer and its place in the list are then
+    /// about another list, so it starts again.
+    fn probeOutdated(self: *PrintersPage) bool {
+        if (self.probe_listing == self.listing) return false;
+        self.probing = false;
+        self.startProbe();
+        return true;
+    }
+
     fn onProbeFound(self: *PrintersPage, _: bool, out: []const u8) void {
+        if (self.probeOutdated()) return;
         if (self.found_out) |o| gpa.free(o);
         self.found_out = gpa.dupe(u8, out) catch null;
         self.probeNext();
@@ -277,6 +291,7 @@ pub const PrintersPage = struct {
     }
 
     fn onProbeQueue(self: *PrintersPage, _: bool, out: []const u8) void {
+        if (self.probeOutdated()) return;
         if (self.probe_queue_out) |o| gpa.free(o);
         self.probe_queue_out = gpa.dupe(u8, out) catch null;
         const markers_known = pp.ippValue(out, "marker-levels") != null;
@@ -297,6 +312,7 @@ pub const PrintersPage = struct {
     }
 
     fn onProbeDirect(self: *PrintersPage, _: bool, out: []const u8) void {
+        if (self.probeOutdated()) return;
         self.keepProbe(out);
     }
 
@@ -364,6 +380,7 @@ pub const PrintersPage = struct {
             if (!std.mem.eql(u8, p.name, self.probe_names.items[i])) same = false;
         };
         if (same) return;
+        self.listing +%= 1;
         self.clearProbeNames();
         for (printers) |p| {
             self.probe_names.append(gpa, gpa.dupe(u8, p.name) catch continue) catch {};
