@@ -122,6 +122,8 @@ const Stream = struct {
     pool_fd: c_int = -1,
     map: ?[*]u8 = null,
     map_len: usize = 0,
+    /// Width, height, stride and format of `buffer`.
+    buffer_shape: [4]u32 = @splat(0),
     buffer: ?*wl.Buffer = null,
     next_request_at: u64 = 0,
     wait_request: bool = false,
@@ -273,7 +275,10 @@ const Stream = struct {
 
     fn copy(self: *Stream, frame: *zwlr.ScreencopyFrameV1) void {
         const size = @as(usize, self.buf_stride) * self.buf_h;
-        if (self.buffer == null or size != self.map_len) {
+        // The same number of bytes may be another shape: a turned output (R3-TRM-010).
+        const shape = [4]u32{ self.buf_w, self.buf_h, self.buf_stride, @intCast(@backingInt(self.buf_format)) };
+        if (self.buffer == null or !std.mem.eql(u32, &shape, &self.buffer_shape)) {
+            self.buffer_shape = shape;
             if (self.buffer) |b| b.destroy();
             if (self.map) |m| _ = munmap(@ptrCast(m), self.map_len);
             if (self.pool_fd >= 0) _ = close(self.pool_fd);
