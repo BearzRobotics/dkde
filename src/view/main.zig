@@ -1459,14 +1459,17 @@ const Viewer = struct {
             return;
         };
         defer file.as(gobject.Object).unref();
-        const base = file.getBasename() orelse return;
+        const base = file.getBasename() orelse return self.setPending(.none);
         defer glib.free(base);
         const name = std.mem.span(base);
         const kind = pure.saveType(name) orelse {
+            // Nothing was saved, so nothing waits for it (R3-VWR-015).
+            self.setPending(.none);
             common.dialogs.showError(self.window.as(gtk.Window), t("Choose a different file type"), t("End the name with .png, .jpg, .webp, .tif, .bmp or .ico."));
             return;
         };
         if (!writable(kind)) {
+            self.setPending(.none);
             common.dialogs.showError(self.window.as(gtk.Window), t("Choose a different file type"), t("This system cannot write that kind of picture. PNG and JPEG always work."));
             return;
         }
