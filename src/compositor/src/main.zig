@@ -3882,8 +3882,11 @@ fn setConstraint(requested: ?*c.wlr_pointer_constraint_v1) void {
     const next = if (requested) |r| (if (constraintAllowed(r)) r else null) else null;
     if (constraint_active == next) return;
     if (constraint_active) |old| {
-        c.wlr_pointer_constraint_v1_send_deactivated(old);
+        // A oneshot constraint is destroyed and freed inside send_deactivated: the hint is read before, and
+        // `old` is not the one in force while our destroy listener runs, so the pointer is warped once.
+        constraint_active = null;
         releaseHint(old);
+        c.wlr_pointer_constraint_v1_send_deactivated(old);
     }
     constraint_active = next;
     if (next) |n| c.wlr_pointer_constraint_v1_send_activated(n);

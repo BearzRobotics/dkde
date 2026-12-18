@@ -52,6 +52,7 @@ check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 # own so that zig-out/bin stays as a release is built.
 check "build with the test socket" zig build -Dapp=compositor -Dtest-ipc --prefix zig-out/test-ipc
 check "compositor test socket" python3 -B tests/compositor-ipc.py zig-out/test-ipc/bin
+check "compositor robustness" python3 -B tests/compositor-robust.py zig-out/test-ipc/bin
 
 # The login screen against a stand-in greetd; 77 says it cannot be run here.
 echo "== login screen"

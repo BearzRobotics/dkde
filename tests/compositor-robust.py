@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Things a program or an unplugged device can do to dkde-compositor.
+
+Each case starts its own headless compositor, plays a client that speaks the
+Wayland wire protocol itself (no toolkit), and looks at the result through the
+test socket.
+
+    tests/compositor-robust.py TEST_BINDIR [CASE...]
+
+TEST_BINDIR holds a compositor built with -Dtest-ipc. Exit status: 0 or 1.
+"""
+import array
+import glob
+import json
+import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from protocols import Client, Failed, string  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def require(condition, what):
+    if not condition:
+        raise Failed(what)
+
+
+def u32(*values):
+    return b"".join(struct.pack("=I", v & 0xffffffff) for v in values)
+
+
+def fixed(value):
+    return struct.pack("=i", int(value * 256))
+
+
+class Wayland(Client):
+    """A client that keeps the events it is sent, and can show windows."""
+
+    def __init__(self, path):
+        self.events = []
+        self.kinds = {}
+        super().__init__(path)
+        self.compositor = self.global_("wl_compositor", 4)
+        self.shm = self.global_("wl_shm", 1)
+
+    def global_(self, interface, version):
+        require(interface in self.globals, f"{interface} is not offered")
+        name, offered = self.globals[interface]
+        return self.bind(name, interface, min(version, offered))
+
+    def roundtrip(self):
+        done = self.new_id()
+        self.request(1, 0, u32(done))
+        while True:
+            while len(self.pending) >= 8:
+                target, word = struct.unpack_from("=II", self.pending)
+                size, opcode = word >> 16, word & 0xffff
+                if len(self.pending) < size:
+                    break
+                body, self.pending = self.pending[8:size], self.pending[size:]
+                if target == self.registry and opcode == 0:
+                    name, length = struct.unpack_from("=II", body)
+                    interface = body[8:8 + length - 1].decode()
+                    self.globals[interface] = (name, struct.unpack("=I", body[-4:])[0])
+                elif target == 1 and opcode == 0:
+                    length = struct.unpack_from("=I", body, 8)[0]
+                    self.error = body[12:12 + length - 1].decode(errors="replace")
+                    return
+                elif target == done:
+                    return
+                elif target != 1:
+                    self.events.append((target, opcode, body))
+            # Keymaps come with a descriptor: taken and closed.
+            data, fds, _, _ = socket.recv_fds(self.socket, 4096, 16)
+            for fd in fds:
+                os.close(fd)
+            if not data:
+                raise Failed("the compositor closed the connection")
+            self.pending += data
+
+    def sync(self, pause=0.05):
+        time.sleep(pause)
+        self.roundtrip()
+        require(not self.error, f"protocol error: {self.error}")
+
+    def seen(self, target, opcode):
+        return [body for t, o, body in self.events if t == target and o == opcode]
+
+    def make(self, factory, opcode, arguments=b""):
+        """A request whose first argument is the new object."""
+        made = self.new_id()
+        self.request(factory, opcode, u32(made) + arguments)
+        return made
+
+    def buffer(self, width, height, pixels=None):
+        stride = width * 4
+        data = pixels if pixels is not None else b"\x80" * (stride * height)
+        fd = os.memfd_create("test")
+        os.write(fd, data)
+        pool = self.new_id()
+        self.request(self.shm, 0, u32(pool, len(data)), fds=(fd,))
+        os.close(fd)
+        buffer = self.make(pool, 0, u32(0, width, height, stride, 1))  # xrgb8888
+        self.request(pool, 1)
+        return buffer
+
+    def attach(self, surface, buffer):
+        self.request(surface, 1, u32(buffer, 0, 0))
+        self.request(surface, 2, u32(0, 0, 100000, 100000))
+        self.request(surface, 6)
+
+    def window(self, app_id, width=300, height=200, pixels=None):
+        if not hasattr(self, "wm_base"):
+            self.wm_base = self.global_("xdg_wm_base", 2)
+        surface = self.make(self.compositor, 0)
+        xdg = self.make(self.wm_base, 2, u32(surface))
+        top = self.make(xdg, 1)
+        self.request(top, 3, string(app_id))
+        self.request(surface, 6)
+        self.sync()
+        serial = self.seen(xdg, 0)[-1]
+        self.request(xdg, 4, serial)
+        self.attach(surface, self.buffer(width, height, pixels))
+        self.sync()
+        return {"surface": surface, "xdg": xdg, "top": top}
+
+
+class Desktop:
+    def __init__(self, program, work, config="", env=None):
+        run = work / "run"
+        run.mkdir(parents=True, mode=0o700)
+        (work / "config/dkde").mkdir(parents=True)
+        (work / "config/dkde/compositor.toml").write_text(config)
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "XDG_CONFIG_HOME": str(work / "config"),
+                    "XDG_STATE_HOME": str(work / "state"), "XDG_CACHE_HOME": str(work / "cache"),
+                    "XDG_DATA_HOME": str(work / "data"), "XDG_RUNTIME_DIR": str(run),
+                    "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "WLR_RENDERER": "pixman",
+                    "LIBSEAT_BACKEND": "noop", "DKDE_NO_AUTOSTART": "1", "DKDE_NO_XWAYLAND": "1",
+                    "DKDE_DATA_DIR": str(ROOT / "data"), "LANG": "C.UTF-8", **(env or {})}
+        self.log = work / "compositor.log"
+        with open(self.log, "w") as out:
+            self.process = subprocess.Popen([str(program)], env=self.env, stdout=out, stderr=out)
+        deadline = time.monotonic() + 20
+        while True:
+            displays = [p for p in glob.glob(f"{run}/wayland-*") if not p.endswith(".lock")]
+            tests = glob.glob(f"{run}/dkde-compositor-test.*.sock")
+            if displays and tests:
+                try:
+                    Client(displays[0]).socket.close()
+                    break
+                except OSError:
+                    pass
+            require(self.process.poll() is None and time.monotonic() < deadline,
+                    "the compositor did not start:\n" + self.log.read_text()[-2000:])
+            time.sleep(0.05)
+        self.display = displays[0]
+        self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.socket.connect(tests[0])
+        self.socket.settimeout(20)
+        self.reader = self.socket.makefile("rb")
+
+    def client(self):
+        return Wayland(self.display)
+
+    def get(self, what):
+        self.socket.sendall((json.dumps({"id": 1, "get": what}) + "\n").encode())
+        line = self.reader.readline()
+        require(line, "the compositor is gone:\n" + self.log.read_text()[-2000:])
+        return json.loads(line)["ok"]
+
+    def windows(self):
+        return {w["app_id"]: w for w in self.get("windows")}
+
+    def alive(self):
+        time.sleep(0.2)
+        require(self.process.poll() is None,
+                f"the compositor ended ({self.process.returncode}):\n" + self.log.read_text()[-2000:])
+
+    def stop(self):
+        self.process.terminate()
+        try:
+            self.process.wait(10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        require(self.process.returncode == 0,
+                f"the compositor did not end cleanly ({self.process.returncode}):\n" + self.log.read_text()[-3000:])
+
+
+CASES = []
+
+
+def case(name, config="", env=None):
+    def add(function):
+        CASES.append((name, config, env, function))
+        return function
+    return add
+
+
+@case("oneshot-lock")
+def oneshot_lock(desktop):
+    """R3-CMP-001: a oneshot pointer lock is freed while it is being deactivated."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    pointers = client.global_("zwp_pointer_constraints_v1", 1)
+    virtual = client.global_("zwlr_virtual_pointer_manager_v1", 1)
+    hand = client.new_id()
+    client.request(virtual, 0, u32(0, hand))
+    client.sync()
+    pointer = client.make(seat, 0)
+    window = client.window("lock", 1280, 700)
+    client.request(hand, 1, u32(1, 100, 100, 1280, 720))  # motion_absolute
+    client.request(hand, 4)
+    client.sync()
+    lock = client.new_id()
+    client.request(pointers, 1, u32(lock, window["surface"], pointer, 0, 1))  # lock_pointer, oneshot
+    client.request(lock, 1, fixed(50) + fixed(50))  # set_cursor_position_hint
+    client.request(window["surface"], 6)
+    client.sync()
+    require(client.seen(lock, 0), "the pointer was never locked")
+    # Another window takes the keyboard: the lock is deactivated, and with it freed.
+    client.window("other")
+    client.request(hand, 1, u32(2, 200, 200, 1280, 720))
+    client.request(hand, 4)
+    client.sync()
+    require(client.seen(lock, 1), "the lock was not ended")
+    desktop.alive()
+
+
+def main(bindir, wanted):
+    program = bindir / "dkde-compositor"
+    if not os.access(program, os.X_OK):
+        print(f"FAIL compositor robustness: {program} is not built")
+        return 1
+    failed = 0
+    for name, config, env, function in CASES:
+        if wanted and name not in wanted:
+            continue
+        with tempfile.TemporaryDirectory(prefix="dkde-rb-") as work:
+            desktop = None
+            try:
+                desktop = Desktop(program, Path(work), config, env)
+                function(desktop)
+                desktop.stop()
+                print(f"ok   compositor: {name}")
+            except (Failed, OSError, ValueError, IndexError, KeyError) as why:
+                failed = 1
+                print(f"FAIL compositor: {name}: {why!r}")
+                if desktop:
+                    print(desktop.log.read_text()[-1500:])
+            finally:
+                if desktop and desktop.process.poll() is None:
+                    desktop.process.kill()
+    return failed
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    sys.exit(main(Path(sys.argv[1]).resolve(), sys.argv[2:]))
