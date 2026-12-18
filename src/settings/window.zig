@@ -736,11 +736,20 @@ pub const SettingsWindow = struct {
     }
 
     pub fn textEntry(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, default: []const u8) *gtk.Entry {
-        const entry = gtk.Entry.new();
         const value = config.getString(self.allocator, group, key, default) catch null;
         defer if (value) |v| self.allocator.free(v);
-        var buf: [512]u8 = undefined;
-        entry.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{value orelse default}, 0) catch "");
+        return self.textEntryShowing(config, group, key, value orelse default);
+    }
+
+    /// `textEntry` with `shown` in the box instead of the stored value. Set before the change handler is
+    /// connected, so that opening the page stages nothing.
+    fn textEntryShowing(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, shown: []const u8) *gtk.Entry {
+        const entry = gtk.Entry.new();
+        // Copied at any length: a cut or empty box would replace the stored value when typed in.
+        if (self.allocator.dupeSentinel(u8, shown, 0)) |text| {
+            defer self.allocator.free(text);
+            entry.as(gtk.Editable).setText(text);
+        } else |_| entry.as(gtk.Widget).setSensitive(0);
         entry.as(gtk.Widget).setSizeRequest(260, -1);
         _ = gtk.Editable.signals.changed.connect(entry, *Binding, &onEntryChanged, self.bind(config, group, key), .{});
         return entry;
@@ -2480,9 +2489,9 @@ pub const SettingsWindow = struct {
             .{ .label = common.tr("Log Off command"), .key = "logoff-command", .fits = common.session.defaultLogoff(common.session.kind()) },
         };
         for (commands) |c| {
-            const entry = self.textEntry(&self.panel, "menu", c.key, "");
             const mine = common.power.chosen(a, &self.panel, c.key);
-            if (mine) |m| a.free(m) else entry.as(gtk.Editable).setText("");
+            defer if (mine) |m| a.free(m);
+            const entry = if (mine != null) self.textEntry(&self.panel, "menu", c.key, "") else self.textEntryShowing(&self.panel, "menu", c.key, "");
             var buf: [128]u8 = undefined;
             entry.setPlaceholderText(std.fmt.bufPrintSentinel(&buf, "{s}", .{c.fits}, 0) catch "");
             addRow(page, c.label, entry.as(gtk.Widget));
