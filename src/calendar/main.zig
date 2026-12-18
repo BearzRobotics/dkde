@@ -124,6 +124,12 @@ const Date = civil.Date;
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
+/// The days that can be selected: those whose events can be dated, in the
+/// civil years 1 to 9999.
+pub fn supportedDate(date: Date) bool {
+    return date.year >= 1 and date.year <= 9999;
+}
+
 /// "2026-10-31", the key a day's note is stored under.
 pub fn dateKey(buf: []u8, year: i32, month: u32, day: u32) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(year)), month, day }) catch "";
@@ -728,6 +734,7 @@ pub const CalendarApp = struct {
 
     /// Selects a day, showing its month if it is not the one on screen.
     pub fn selectDate(self: *CalendarApp, date: Date) void {
+        if (!supportedDate(date)) return;
         self.flush();
         if (self.note_dirty) {
             // It could not be saved. The first try to leave stays, so the text
@@ -1826,6 +1833,10 @@ test "date keys" {
     var buf: [16]u8 = undefined;
     try std.testing.expectEqualStrings("2026-10-31", dateKey(&buf, 2026, 10, 31));
     try std.testing.expectEqualStrings("0999-01-05", dateKey(&buf, 999, 1, 5));
+    // Go to date can name days outside the years a day can be stored for.
+    try std.testing.expect(!supportedDate(Date.fromDays(common.rosquin.daysFromCode(-999999).?)));
+    try std.testing.expect(supportedDate(.{ .year = 1, .month = 1, .day = 1 }));
+    try std.testing.expect(!supportedDate(.{ .year = 10000, .month = 1, .day = 1 }));
 }
 
 test {

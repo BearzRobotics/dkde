@@ -30,6 +30,7 @@ const Dialog = struct {
     }
 
     fn go(self: *Dialog, date: Date) void {
+        if (!main.supportedDate(date)) return self.say("The calendar covers the civil years 1 to 9999.", .{});
         self.app.selectDate(date);
         self.syncFields(date);
     }
