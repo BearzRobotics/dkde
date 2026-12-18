@@ -72,7 +72,7 @@ const App = struct {
         if (self.file) |path| editor.openPath(path);
         host.window.as(gtk.Window).present();
         common.runapp.quitAfterEnv(app);
-        if (self.device) |dev| editor.openDevice(dev) else editor.autoDetect();
+        if (self.device) |dev| editor.openDevice(dev);
     }
 };
 
@@ -764,6 +764,8 @@ const HexEditor = struct {
         self.loadBookmarks();
         self.clearComparison();
         self.updateAll();
+        // Only now is there something to look at (R3-VWR-008).
+        self.autoDetect();
     }
 
     /// After a read that did not finish: what was got is not the file. It is
@@ -863,7 +865,6 @@ const HexEditor = struct {
         defer file.as(gobject.Object).unref();
         const tab = self.host.tabFor(self);
         tab.loadFile(file);
-        tab.autoDetect();
     }
 
     // ---- unsaved changes -------------------------------------------------------------------
@@ -918,7 +919,6 @@ const HexEditor = struct {
                 const copy = self.allocator.dupeSentinel(u8, p, 0) catch return;
                 defer self.allocator.free(copy);
                 self.openPath(copy);
-                self.autoDetect();
             },
             .disk_close => {
                 self.closeDisk();
