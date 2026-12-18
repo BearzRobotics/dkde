@@ -224,8 +224,9 @@ const Console = struct {
             .scroll_down => return .{ .scroll = .down },
             .scroll_top => return .{ .scroll = .top },
             .scroll_bottom => return .{ .scroll = .bottom },
-            // Recording, screenshots and the webcam belong to the console; there is no second monitor here.
-            .screenshot, .blank, .record, .webcam, .next_screen => return .pass,
+            // Recording, screenshots, the webcam and dkconsole's own drop-down belong to the console (the
+            // desktop has its own F12 terminal); there is no second monitor here.
+            .screenshot, .blank, .record, .webcam, .next_screen, .drop_down => return .pass,
         }
     }
 

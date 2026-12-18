@@ -55,8 +55,8 @@
             .hash = "ebook-0.1.0-rc.9-aK2GCXnBQAD_aYp0IqngDpIxLrNwL_t4gVx2AO3WNRLW",
         },
         .dkconsole = .{
-            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc10/dkconsole-0.7.0-rc10.tar.gz",
-            .hash = "dkconsole-0.7.0-rc10-UMOgNrEtIgA-1SQ4-J3wdFa_t9tPG--0exPkvqsf1364",
+            .url = "https://github.com/BearzRobotics/dkconsole/releases/download/v0.7.0-rc11/dkconsole-0.7.0-rc11.tar.gz",
+            .hash = "dkconsole-0.7.0-rc11-UMOgNqtdIgBHfpVr1xj62R80BrHtDhuZeoR8r6dZAbMx",
         },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src", "data", "protocols", "third_party", "LICENSE", "NOTICE", "README.md", "CHANGELOG.md" },
