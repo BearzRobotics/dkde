@@ -33,7 +33,7 @@ A profile with `mode = "dkconsole"` (**Mode** in Settings) looks and works as **
 
 By default Shift+F1 or Ctrl+Alt+H shows the keys, and Ctrl+Shift+Space or Ctrl+Shift+X starts copy mode (arrows or h j k l move, v selects, y or Enter copies, Esc leaves). An `app` command opens its program as an ordinary window. A `run` command runs as you, in your desktop session's environment, starting in your home folder; if it fails a box says so. Commands still running are ended when their tab or window closes. A key the window already uses (such as Ctrl+Alt+S) does not reach dkconsole's table.
 
-Zoom moves a bitmap font one size at a time. Not in this mode: dkconsole's screenshots, recording and screen blanking, which are the desktop's; right-to-left text; characters its fonts lack show as boxes. The mode applies to new tabs, and a tab falls back to normal mode, with a log line, if it cannot start. The terminal panel in other programs is always normal.
+Zoom moves a bitmap font one size at a time. Not in this mode: dkconsole's screenshots, recording and screen blanking, which are the desktop's; right-to-left text; characters that neither its fonts nor dkconsole can draw show as boxes. The mode applies to new tabs, and a tab falls back to normal mode, with a log line, if it cannot start. The terminal panel in other programs is always normal.
 
 **--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen (bound to **F12** in dkde's labwc settings).
 

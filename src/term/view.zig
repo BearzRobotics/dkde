@@ -889,6 +889,11 @@ pub const TerminalView = struct {
     fn onTitleChanged(handler: *vt.TerminalStream.Handler) void {
         const self = fromHandler(handler);
         self.callbacks.title_changed(self.callbacks.data, self);
+        // dkconsole mode's status bar names it too.
+        if (self.look != null) {
+            self.needs_full_repaint = true;
+            self.scheduleRefresh();
+        }
     }
 
     fn clipIndex(self: *TerminalView, c: *gdk.Clipboard) usize {
@@ -1392,7 +1397,7 @@ pub const TerminalView = struct {
         const l = self.look.?;
         const size = self.deviceSize();
         surface.flush();
-        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.decorate(l.context, out, &self.render, self.lookHistory());
+        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.decorate(l.context, out, &self.render, self.lookHistory(), self.title() orelse "");
         surface.markDirty();
     }
 

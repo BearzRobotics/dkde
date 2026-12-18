@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Terminal: dkconsole mode uses dkconsole 0.7.0-rc10.** It draws the block, braille and prompt marks console fonts lack, names the running program on the status bar (`{title}`), and takes dkconsole's new default colours (`linux`; a `color-scheme` in dkconsole's settings keeps another).
 - **An icon in place of the Start button** (`[panel] start-label = false`): the picture alone, sized to the bar, without the word or the coloured button. Settings, Taskbar now has this switch and a box for the picture (`start-icon`).
 - **Login screen: rounded corners**, set by `[layout] corner-radius` in `greeter.toml` or in Settings, Login screen (0 is square).
 - **Settings:** the section name above a page is a link back to its list; the Display page shows the screen picture with one screen too, in the theme's colours; Appearance and Taskbar have group headings.

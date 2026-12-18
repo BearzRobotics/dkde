@@ -153,10 +153,12 @@ const Console = struct {
         self.renderer.drawRow(&buf, self.layout.origin_x, self.layout.origin_y, state, y, shown);
     }
 
-    fn decorate(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, history: look.History) void {
+    fn decorate(context: *anyopaque, out: look.Pixels, state: *const vt.RenderState, history: look.History, title: []const u8) void {
         const self = from(context);
         const buf = canvas(out);
-        const f = self.frame(state);
+        var f = self.frame(state);
+        var title_buf: [ui.status.max_title_chars * 4]u8 = undefined;
+        f.title = ui.status.cleanTitle(&title_buf, title);
         const at: ui.view.History = .{ .total = history.total, .offset = history.offset, .len = history.len };
         ui.view.drawStatusBar(f, &buf);
         if (ui.view.scrollbarShown(&self.settings, at)) ui.view.drawScrollbar(f, &buf, at);

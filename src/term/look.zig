@@ -77,8 +77,9 @@ pub const Look = struct {
         prepare: *const fn (context: *anyopaque, out: Pixels, state: *const vt.RenderState, all: bool) void,
         /// Row `y` of the grid, with the background beside it.
         drawRow: *const fn (context: *anyopaque, out: Pixels, state: *const vt.RenderState, y: usize, cursor: ?Cursor) void,
-        /// What goes over the rows: status bar, clock, scroll bar and boxes.
-        decorate: *const fn (context: *anyopaque, out: Pixels, state: *const vt.RenderState, history: History) void,
+        /// What goes over the rows: status bar, clock, scroll bar and boxes. `title` is what is
+        /// running, empty when the program has set none.
+        decorate: *const fn (context: *anyopaque, out: Pixels, state: *const vt.RenderState, history: History, title: []const u8) void,
         key: *const fn (context: *anyopaque, term: *vt.Terminal, state: *vt.RenderState, key: Key) Action,
         /// The cursor of the keyboard's copy mode, while it is on.
         copyCursor: *const fn (context: *anyopaque, state: *const vt.RenderState) ?Cursor,
