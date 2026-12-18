@@ -1135,8 +1135,8 @@ fn readFile(path: [:0]const u8) ?[]u8 {
 
 fn loadConfig() void {
     var path_buf: [1024]u8 = undefined;
-    config.free(gpa, cfg);
-    cfg = .{};
+    // What is in use stays unless a new file was read and understood, as in dkde-wm: an editor that saves by
+    // renaming makes the file vanish for a moment, and a broken one must not switch the effects off.
     const path = configPath(&path_buf) orelse return;
     const text = readFile(path) orelse return;
     defer gpa.free(text);
@@ -1145,7 +1145,16 @@ fn loadConfig() void {
         for (warnings.items) |w| gpa.free(w);
         warnings.deinit(gpa);
     }
-    cfg = config.parse(gpa, text, &warnings) catch cfg;
+    if (!config.isToml(gpa, text)) {
+        warn("{s}: not valid TOML; keeping the settings in use", .{path});
+        return;
+    }
+    const fresh = config.parse(gpa, text, &warnings) catch {
+        warn("{s}: cannot be read; keeping the settings in use", .{path});
+        return;
+    };
+    config.free(gpa, cfg);
+    cfg = fresh;
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
     filter = cfg.effects.filter;
     if (!cfg.effects.zoom) zoom_target = 1;

@@ -285,6 +285,20 @@ test "window memory is on unless dkde.toml says false" {
     try std.testing.expect(!windowMemory(gpa, "[window-memory]\nenabled = false\n"));
 }
 
+/// Whether `text` is TOML at all. A program already running with good settings keeps them when it is not
+/// (`parse` answers with the defaults then, which is right only at start).
+pub fn isToml(gpa: std.mem.Allocator, text: []const u8) bool {
+    var doc = toml.Document.parse(gpa, text, .{}, null) catch return false;
+    doc.deinit();
+    return true;
+}
+
+test "a broken file is told apart from an empty one" {
+    try std.testing.expect(isToml(std.testing.allocator, ""));
+    try std.testing.expect(isToml(std.testing.allocator, "[windows]\nsnap-windows = false\n"));
+    try std.testing.expect(!isToml(std.testing.allocator, "[windows\n"));
+}
+
 pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList([]const u8)) !Config {
     var config: Config = .{};
     var doc = toml.Document.parse(gpa, text, .{}, null) catch {

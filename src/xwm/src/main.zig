@@ -3073,6 +3073,10 @@ fn loadConfig() void {
         for (warnings.items) |w| gpa.free(w);
         warnings.deinit(gpa);
     }
+    if (!config.isToml(gpa, text)) {
+        warn("{s}: not valid TOML; keeping the settings in use", .{path});
+        return;
+    }
     const fresh = config.parse(gpa, text, &warnings) catch {
         warn("{s}: cannot be read; keeping the settings in use", .{path});
         return;
