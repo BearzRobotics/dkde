@@ -139,8 +139,8 @@ DKDE_LOG, DKDE_LOG_FILE
 ~/.config/dkde/*.toml
 : Written by **--write-config** and **--migrate-config**; `*.conf` and `*.conf.migrated` for the migration.
 
-~/.config/dkde/NAME.toml.lock
-: Lock file used while **--write-config** merges (so a running program saving the same file cannot interleave).
+$XDG_RUNTIME_DIR/dkde-NAME.toml-HASH.lock
+: Lock file used while **--write-config** merges (so a running program saving the same file cannot interleave). See dkde.toml(5) for where it goes without XDG_RUNTIME_DIR.
 
 ~/.local/state/dkde/setup-done
 : The marker. Written by **--once** and by any interactive run that is not **--check** (including a run that finds everything in place, or in which you decline). While it exists, `dkde-setup --once` does nothing, so the first-login run never puts back what you later changed or removed. Delete it to let the first-login run repeat.

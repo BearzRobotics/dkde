@@ -1098,13 +1098,12 @@ pub fn writeAllDefaults(allocator: std.mem.Allocator, name: []const u8, extra: [
     return mergeDefaults(allocator, system, user, extra);
 }
 
-/// Takes the lock that goes with the config file at `path`; -1 where there is
-/// none to take. Closing the descriptor lets it go.
-fn lockFile(path: []const u8) c_int {
+/// Takes the lock that goes with the file at `path` (a config, or saved
+/// state); -1 where there is none to take. Closing the descriptor lets it go.
+pub fn lockFile(path: []const u8) c_int {
     if (comptime is_windows) return -1;
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const runtime = if (std.c.getenv("XDG_RUNTIME_DIR")) |v| std.mem.span(v) else null;
-    const lock_path = lockPath(&buf, runtime, "/tmp", path) orelse {
+    const lock_path = lockPathFor(&buf, path) orelse {
         log.warn("{s}: no safe folder for its lock", .{path});
         return -1;
     };
@@ -1119,7 +1118,15 @@ fn lockFile(path: []const u8) c_int {
     return fd;
 }
 
-/// Where the lock for the config at `path` goes: in `runtime`
+/// The lock file that goes with the file at `path`, for a caller that takes
+/// the lock itself; null where there is no safe place for it.
+pub fn lockPathFor(buf: []u8, path: []const u8) ?[:0]const u8 {
+    if (comptime is_windows) return std.fmt.bufPrintSentinel(buf, "{s}.lock", .{path}, 0) catch null;
+    const runtime = if (std.c.getenv("XDG_RUNTIME_DIR")) |v| std.mem.span(v) else null;
+    return lockPath(buf, runtime, "/tmp", path);
+}
+
+/// Where the lock for the file at `path` goes: in `runtime`
 /// ($XDG_RUNTIME_DIR), or without one in this user's own folder under `tmp`.
 /// The hash of the whole path keeps configs of the same name apart. Null when
 /// the folder under `tmp` is not safely this user's.
@@ -1483,6 +1490,25 @@ test "a lock goes in the runtime folder, or a private one under /tmp" {
     try tmp.dir.deleteDir(fsio.io(), own);
     try tmp.dir.symLink(fsio.io(), ".", own, .{});
     try std.testing.expect(lockPath(&a_buf, null, dir, "/x/edit.toml") == null);
+}
+
+test "setting a value to what it already is does not write the file" {
+    const a = std.testing.allocator;
+    const path = try tmpPath(a, "user.toml");
+    defer a.free(path);
+    var cfg = try testConfig(a, path);
+    defer cfg.deinit();
+    try cfg.setInt("panel", "height", 52);
+    try cfg.setStringList("menu", "pinned", &.{"a"});
+    const first = try std.Io.Dir.cwd().statFile(fsio.io(), path, .{});
+    try cfg.setInt("panel", "height", 52);
+    try cfg.setStringList("menu", "pinned", &.{"a"});
+    try cfg.removeKey("panel", "absent");
+    // A save replaces the file, so the same inode means nothing was written.
+    const second = try std.Io.Dir.cwd().statFile(fsio.io(), path, .{});
+    try std.testing.expectEqual(first.inode, second.inode);
+    try std.testing.expectEqual(first.mtime.nanoseconds, second.mtime.nanoseconds);
+    _ = std.c.unlink(path);
 }
 
 test "defaults fill a missing file, then only add what is missing" {

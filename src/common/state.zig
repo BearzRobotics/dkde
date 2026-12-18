@@ -64,6 +64,9 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
     var length: usize = 0;
     const data = keyfile.toData(&length, null) orelse return;
     defer glib.free(data);
+    const old = fsio.readFile(allocator, path, 1 << 20) catch null;
+    defer if (old) |o| allocator.free(o);
+    if (old) |o| if (std.mem.eql(u8, o, data[0..length])) return;
     var link_buf: [std.fs.max_path_bytes]u8 = undefined;
     fsio.writeFileAtomic(fsio.linkTarget(path, &link_buf), data[0..length]) catch |e| log.warn("cannot save {s}: {s}", .{ path, @errorName(e) });
 }

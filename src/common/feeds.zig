@@ -28,6 +28,8 @@ const std = @import("std");
 const glib = @import("glib2");
 const config_mod = @import("config.zig");
 const fsio = @import("fsio.zig");
+const log = std.log.scoped(.feeds);
+const paths = @import("paths.zig");
 const events = @import("events.zig");
 const ics = @import("ics.zig");
 const civil = @import("civil.zig");
@@ -463,14 +465,18 @@ pub fn sameAccounts(a: []const Account, b: []const Account) bool {
     return true;
 }
 
-/// Tells programs that watch calendar.toml (the panel, for its reminders) that the
-/// copies changed. For programs, such as Settings, that do not hold calendar.toml open.
+/// The file under the state folder that changes when the copies do.
+pub const updated_stamp = "feeds-updated";
+
+/// Tells the panel, for its reminders, that the copies changed. In the state
+/// folder, not calendar.toml: a refresh is not a change of settings.
 pub fn markUpdated(allocator: std.mem.Allocator) void {
-    var cfg = config_mod.Config.load(allocator, "calendar.toml") catch return;
-    defer cfg.deinit();
+    const path = paths.userStateFile(allocator, updated_stamp) catch return;
+    defer allocator.free(path);
+    if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     var b: [24]u8 = undefined;
-    const stamp = std.fmt.bufPrintSentinel(&b, "{d}", .{@divFloor(glib.getRealTime(), std.time.us_per_s)}, 0) catch return;
-    cfg.setString("sync", "feeds-updated", stamp) catch {};
+    const stamp = std.fmt.bufPrint(&b, "{d}\n", .{@divFloor(glib.getRealTime(), std.time.us_per_s)}) catch return;
+    fsio.writeFileAtomic(path, stamp) catch |e| log.warn("cannot write {s}: {s}", .{ path, @errorName(e) });
 }
 
 /// True when `acct` should be refreshed on start: it is on, has an interval

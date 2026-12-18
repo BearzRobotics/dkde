@@ -4,7 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **Config lock files are no longer beside the config files.** They are in `$XDG_RUNTIME_DIR`, or in `/tmp/dkde-<uid>` when it is not set. The `*.toml.lock` files already in `~/.config/dkde` can be deleted once dkde has been restarted.
+- **Lock files are no longer beside the config files** (nor beside the calculator's and editor's saved state). They are in `$XDG_RUNTIME_DIR`, or in `/tmp/dkde-<uid>` when it is not set. The `*.toml.lock` files already in `~/.config/dkde` can be deleted once dkde has been restarted.
+- **An online-calendar refresh no longer rewrites `calendar.toml`.** The time of the refresh is now kept in `~/.local/state/dkde/feeds-updated`; an old `feeds-updated` line in your file is ignored and can be removed. Unchanged window-state files are no longer rewritten either.
 
 ## 0.3.9-rc16 (2026-12-17)
 

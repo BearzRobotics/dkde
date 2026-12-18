@@ -22,7 +22,7 @@ Most of the file is written by the calendar itself (the settings changed in the 
                               v
         value used  (missing or wrong type: the default, with a warning)
 ```
-The shipped file is read first and your file is laid over it key by key. A key you do not set keeps the shipped value; a value of the wrong type is ignored with a warning and the default is used. Changes made in the window are written to your file only (never to the shipped one), by writing a temporary file and renaming it, under a lock file **calendar.toml.lock** in the same folder. If your file is not valid TOML a warning is logged, the defaults are used and nothing is written until the file is fixed, so a typo can never wipe it out. The file is made readable by its owner only (it holds your appointments): the program applies that when it loads the file, if the file was readable by others before. On Windows the file is **%APPDATA%\dkde\calendar.toml**, there is no lock and no watcher.
+The shipped file is read first and your file is laid over it key by key. A key you do not set keeps the shipped value; a value of the wrong type is ignored with a warning and the default is used. Changes made in the window are written to your file only (never to the shipped one), by writing a temporary file and renaming it, under a lock file in **$XDG_RUNTIME_DIR** (see FILES in dkde.toml(5)). If your file is not valid TOML a warning is logged, the defaults are used and nothing is written until the file is fixed, so a typo can never wipe it out. The file is made readable by its owner only (it holds your appointments): the program applies that when it loads the file, if the file was readable by others before. On Windows the file is **%APPDATA%\dkde\calendar.toml**, there is no lock and no watcher.
 
 Unknown keys and groups are kept and ignored.
 
@@ -60,9 +60,6 @@ Where the moon phases are seen from. A phase is one instant for the whole Earth;
 # [sync]
 **ics-file**
 : Type text (a path), default empty. An iCalendar file that the events are kept in step with; see SYNC FILE in dkde-calendar(1). Set by **Options ▸ Choose sync file…**. Empty: no sync.
-
-**feeds-updated**
-: Type text, default empty. When the online calendars were last updated (set in dkde-settings, Online accounts). The panel watches the file, so a change here makes it re-read them for its reminders. Leave it alone.
 
 # [event.ID]
 One group per event, written by the calendar; ID is a hexadecimal number made from the time of creation. Do not edit these by hand while the calendar is open. A group whose **date** is missing or not a valid date is ignored.
@@ -108,7 +105,7 @@ One key for each civil day with a note: the key is the date **"YYYY-MM-DD"** and
 ```
 
 # OTHER FILES
-**calendar.toml.lock**, **calendar.toml.sync-state** and **calendar-removed-by-sync-TIME.ics** are kept beside the file; see dkde-calendar(1) (CONCURRENCY AND ATOMICITY, SYNC FILE).
+**calendar.toml.sync-state** and **calendar-removed-by-sync-TIME.ics** are kept beside the file; see dkde-calendar(1) (CONCURRENCY AND ATOMICITY, SYNC FILE).
 
 # EXAMPLES
 Open on the Hebrew calendar with the Russian Orthodox days:

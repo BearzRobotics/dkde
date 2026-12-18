@@ -287,7 +287,7 @@ HOME, TZ
 
 # FILES
 ~/.config/dkde/calendar.toml
-: The user's settings, events and notes. Created and replaced atomically: written to a temporary file in the same directory and renamed over the old one, under a lock file calendar.toml.lock.
+: The user's settings, events and notes. Created and replaced atomically: written to a temporary file in the same directory and renamed over the old one, under a lock file in $XDG_RUNTIME_DIR (see dkde.toml(5)).
 
 /usr/share/dkde/calendar.toml
 : The shipped defaults. Every key is listed in it with its default.
@@ -347,7 +347,6 @@ ics-file = "/home/user/calendar.ics"
 | location.longitude | Number | -85.1417 | Degrees east (west is negative). |
 | location.timezone | String | America/Detroit | IANA zone name of that place's clock, daylight saving included. Empty: local mean solar time from the longitude, rounded to a whole hour, with no daylight saving. |
 | sync.ics-file | String | (empty) | An .ics file kept in sync with the events (see SYNC FILE). Empty: none. |
-| sync.feeds-updated | String | (empty) | When the online calendars were last updated. Written by the program (and by dkde-settings); the panel watches it to re-read them. Leave it alone. |
 | event.ID, notes | Groups | - | Events and notes written by the calendar. Do not edit them while the program is running. |
 
 Unknown keys are kept and ignored. Values of the wrong type are ignored with a warning. calendar.toml(5) lists every key in the same detail, with the groups the program writes.
@@ -468,7 +467,7 @@ Unless the user adds an online calendar, nothing is sent anywhere. Events, notes
 The month grid holds 54 cells; the Rosquin glyph stacks up to 20 labels per cell. The moon phases of a month need a few hundred evaluations of the lunar series and take well under a millisecond. These are estimates, not measurements.
 
 # CONCURRENCY AND ATOMICITY
-Several windows or programs may use calendar.toml at the same time. A write takes the lock file calendar.toml.lock, re-reads the file, makes the change and replaces the file by renaming a temporary file over it, so readers never see half a file. A write from another program in between is merged, not lost, because the file is re-read under the lock.
+Several windows or programs may use calendar.toml at the same time. A write takes the lock for calendar.toml (a file in $XDG_RUNTIME_DIR), re-reads the file, makes the change and replaces the file by renaming a temporary file over it, so readers never see half a file. A write from another program in between is merged, not lost, because the file is re-read under the lock.
 
 # COMPATIBILITY
 ## Platforms

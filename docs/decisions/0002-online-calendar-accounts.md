@@ -38,7 +38,7 @@ An *account* is a private **https link to an iCalendar feed**, stored as an `[ac
 - Repeat rules beyond FREQ, INTERVAL, COUNT, UNTIL and weekly BYDAY are approximated as their FREQ. TZID times are taken as local time (existing behaviour of the iCalendar reader). Both are written in dkde-calendar(1), ONLINE CALENDARS.
 - UTC-anchored repeats are converted once, so they can be an hour off after a daylight-saving change; a rule dkde cannot expand is kept as its FREQ (documented in the man page).
 - Repeats from a feed are expanded for 3 years back and 5 ahead of today, at most 4000 occurrences per rule.
-- The panel's reminders include online events: it loads the accounts from `dkde.toml` and the copies from the cache, and reloads when `dkde.toml` changes or when dkde-calendar writes `sync.feeds-updated` to `calendar.toml` after an update (the panel already watches that file, so no polling is added). The panel never downloads anything itself.
+- The panel's reminders include online events: it loads the accounts from `dkde.toml` and the copies from the cache, and reloads when `dkde.toml` changes or when dkde-calendar writes `~/.local/state/dkde/feeds-updated` after an update (the panel watches that file, so no polling is added; until 2026-12-17 the stamp was the `sync.feeds-updated` key of `calendar.toml`, which rewrote a config on every refresh). The panel never downloads anything itself.
 
 ## 6. Not done
 

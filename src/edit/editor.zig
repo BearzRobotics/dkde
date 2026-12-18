@@ -1816,8 +1816,8 @@ pub const Editor = struct {
         // Two editors closing together each read, change and write the list: one at a time, or the
         // second would write over the first's entry.
         if (std.fs.path.dirname(file)) |dir| common.fsio.makePath(dir) catch {};
-        var lock_path: [4200]u8 = undefined;
-        const lock = if (std.fmt.bufPrint(&lock_path, "{s}.lock", .{file})) |lp| common.fsio.lockFile(lp, 1500) else |_| null;
+        var lock_path: [std.fs.max_path_bytes]u8 = undefined;
+        const lock = if (common.config.lockPathFor(&lock_path, file)) |lp| common.fsio.lockFile(lp, 1500) else null;
         defer if (lock) |l| l.close(common.fsio.io());
         const old = (common.fsio.readFile(self.allocator, file, 1 << 20) catch null) orelse self.allocator.dupe(u8, "") catch return;
         defer self.allocator.free(old);

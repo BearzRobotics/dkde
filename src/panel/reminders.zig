@@ -7,6 +7,8 @@
 
 const std = @import("std");
 const glib = @import("glib2");
+const gobject = @import("gobject2");
+const gio = @import("gio2");
 const common = @import("common");
 
 const events = common.events;
@@ -29,6 +31,8 @@ pub const Reminders = struct {
     accounts: feeds.Accounts,
     list: events.List,
     timer: c_uint = 0,
+    /// Watches the stamp of the online calendars' copies.
+    stamp_monitor: ?*gio.FileMonitor = null,
     /// Everything due up to this minute has been sent.
     checked: i64,
 
@@ -48,17 +52,41 @@ pub const Reminders = struct {
         // An account switched on or off in Settings changes the reminders too.
         self.shared.watch(Reminders, onSharedChanged, self) catch |err|
             log.warn("accounts not watched: {s}", .{@errorName(err)});
+        self.watchStamp();
         self.arm();
         return self;
     }
 
     pub fn destroy(self: *Reminders) void {
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        if (self.stamp_monitor) |mon| {
+            _ = mon.cancel();
+            mon.as(gobject.Object).unref();
+        }
         self.list.deinit();
         self.accounts.deinit();
         self.shared.deinit();
         self.config.deinit();
         self.allocator.destroy(self);
+    }
+
+    fn watchStamp(self: *Reminders) void {
+        const path = common.paths.userStateFile(self.allocator, feeds.updated_stamp) catch return;
+        defer self.allocator.free(path);
+        // The folder has to be there for the file to be seen appearing.
+        if (std.fs.path.dirname(path)) |dir| common.fsio.makePath(dir) catch {};
+        const file = gio.File.newForPath(path);
+        defer file.as(gobject.Object).unref();
+        const mon = file.monitorFile(.{}, null, null) orelse return log.warn("online calendars not watched", .{});
+        self.stamp_monitor = mon;
+        _ = gio.FileMonitor.signals.changed.connect(mon, *Reminders, onStampChanged, self, .{});
+    }
+
+    fn onStampChanged(_: *gio.FileMonitor, _: *gio.File, _: ?*gio.File, event: gio.FileMonitorEvent, self: *Reminders) callconv(.c) void {
+        switch (event) {
+            .changes_done_hint, .created, .renamed, .moved_in => self.onFileChanged(),
+            else => {},
+        }
     }
 
     const Now = struct { minute: i64, second: i64 };

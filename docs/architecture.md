@@ -52,7 +52,7 @@ No program imports another program's source. They start each other only as optio
  ~/.config/dkde/<name>.toml    user file         ─┘ → Config.doc
 ```
 
-`Config.load(alloc, "panel.toml")`; a *group* is a top-level table. Reads never fail (defaults on missing key, wrong type, or a malformed user file). Writes: lock `<file>.lock` → re-read the user file → change → write temp file + rename → reload. A malformed user file blocks all writes. Watching uses a GIO file monitor. Legacy INI → `dkde-setup --migrate-config`.
+`Config.load(alloc, "panel.toml")`; a *group* is a top-level table. Reads never fail (defaults on missing key, wrong type, or a malformed user file). Writes: lock (a file in `$XDG_RUNTIME_DIR`, or `/tmp/dkde-<uid>`; never beside the config) → re-read the user file → change → write temp file + rename → reload. A value that is already in effect is not written. What a program records on its own (timestamps and the like) goes in `$XDG_STATE_HOME/dkde`, not a config. A malformed user file blocks all writes. Watching uses a GIO file monitor. Legacy INI → `dkde-setup --migrate-config`.
 
 ## Session
 

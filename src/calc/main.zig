@@ -4330,7 +4330,7 @@ const Calc = struct {
         if (std.fs.path.dirname(path)) |dir| common.fsio.makePath(dir) catch {};
         // Another calculator may be saving to the same file: one at a time, and
         // each adds what it changed to what the file holds now.
-        const lock = lockState(a, path);
+        const lock = common.config.lockFile(path);
         defer if (lock >= 0) {
             _ = std.c.close(lock);
         };
@@ -4338,16 +4338,6 @@ const Calc = struct {
         const text = statemerge.merge(a, self.saved_state, mine, theirs) catch return;
         common.fsio.writeFileAtomic(path, text) catch return;
         self.keepAsSaved(mine);
-    }
-
-    fn lockState(a: std.mem.Allocator, path: []const u8) c_int {
-        const name = std.fmt.allocPrintSentinel(a, "{s}.lock", .{path}, 0) catch return -1;
-        const fd = std.c.open(name, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, @as(c_uint, 0o600));
-        if (fd >= 0 and std.c.flock(fd, std.posix.LOCK.EX) != 0) {
-            _ = std.c.close(fd);
-            return -1;
-        }
-        return fd;
     }
 
     /// Remembers `text` as what this calculator last read or wrote.

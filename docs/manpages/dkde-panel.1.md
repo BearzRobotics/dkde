@@ -115,7 +115,7 @@ If a socket is left behind by a crashed panel it is removed at the next start; a
 : System defaults.
 
 **~/.config/dkde/calendar.toml**
-: The calendar's events. The panel sends desktop notifications for their reminders, whether or not dkde-calendar is running. If online calendars were added in Settings (Online accounts), their last downloaded copies in **~/.cache/dkde/feeds/** are included. The panel never downloads them; dkde-calendar does, and tells the panel by changing **sync.feeds-updated** in this file.
+: The calendar's events. The panel sends desktop notifications for their reminders, whether or not dkde-calendar is running. If online calendars were added in Settings (Online accounts), their last downloaded copies in **~/.cache/dkde/feeds/** are included. The panel never downloads them; dkde-calendar does, and tells the panel by writing **~/.local/state/dkde/feeds-updated**.
 
 **~/.config/dkde/desktop.toml**
 : Positions of the desktop icons.
