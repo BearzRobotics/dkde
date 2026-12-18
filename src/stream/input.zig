@@ -139,7 +139,8 @@ pub const Parser = struct {
 
     fn tap(code: u32, mods: Mods, ctx: anytype, comptime sink: anytype) void {
         sink(ctx, Event{ .key = .{ .code = code, .state = .press, .mods = mods } });
-        sink(ctx, Event{ .key = .{ .code = code, .state = .release, .mods = mods } });
+        // Plain bytes say nothing of a key being let go: no modifier stays held (R3-TRM-009).
+        sink(ctx, Event{ .key = .{ .code = code, .state = .release, .mods = .{} } });
     }
 
     fn byte(self: *Parser, b: u8, ctx: anytype, comptime sink: anytype) void {
@@ -305,6 +306,7 @@ test "a terminal without the kitty protocol: plain bytes are taps" {
     try std.testing.expect(got.events[2].key.mods.shift);
     try std.testing.expect(got.events[4].key.mods.ctrl);
     try std.testing.expectEqual(@as(u32, 46), got.events[4].key.code);
+    for ([_]usize{ 3, 5 }) |i| try std.testing.expect(!got.events[i].key.mods.shift and !got.events[i].key.mods.ctrl);
 }
 
 test "a lone Escape becomes the Escape key; focus reports" {
