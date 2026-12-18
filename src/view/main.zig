@@ -789,6 +789,12 @@ const Viewer = struct {
             }
         }
         self.sortOnly();
+        // Edits may keep this picture on screen while a question is asked.
+        // `index` names it in the new list, or no file at all once it is gone:
+        // never the neighbour that took its place (R3-VWR-002).
+        if (self.modified()) if (self.picture) |p| {
+            self.index = self.itemIndex(p.uri) orelse self.items.items.len;
+        };
         var index: ?usize = null;
         if (keep_owned) |k| for (self.items.items, 0..) |it, i| {
             if (std.mem.eql(u8, it.uri, k)) index = i;
@@ -803,9 +809,16 @@ const Viewer = struct {
             }
             return self.goTo(i);
         }
-        if (self.items.items.len == 0) return self.showEmpty();
+        const unsaved = self.modified() and self.picture != null;
+        if (self.items.items.len == 0 and !unsaved) return self.showEmpty();
         // The picture showing has gone: the one now in its place.
-        self.goTo(@min(old_index, self.items.items.len - 1));
+        const next = @min(old_index, self.items.items.len -| 1);
+        if (unsaved) {
+            self.updateStatus();
+            self.updateMenus();
+            return self.askToSave(.{ .show = next });
+        }
+        self.goTo(next);
     }
 
     fn sortOnly(self: *Viewer) void {
@@ -1588,7 +1601,7 @@ const Viewer = struct {
                 self.discardPicture();
                 const then_nothing = self.pending == .none;
                 self.runPending();
-                if (then_nothing) self.goTo(self.index);
+                if (then_nothing) self.goTo(@min(self.index, self.items.items.len -| 1));
             },
             else => self.setPending(.none),
         }
