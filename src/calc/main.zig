@@ -4289,7 +4289,7 @@ const Calc = struct {
         defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
-        const text = (common.fsio.readFile(self.gpa, std.mem.span(path), 4 << 20) catch null) orelse return self.preview.setText(t("The session could not be read."));
+        const text = (common.fsio.readFile(self.gpa, std.mem.span(path), max_state_read) catch null) orelse return self.preview.setText(t("The session could not be read."));
         defer self.gpa.free(text);
         if (!export_session.isSessionFile(text)) return self.preview.setText(t("This is not a saved calculator session. Nothing was changed."));
         if (!self.backUpState()) return self.preview.setText(t("The session was not opened: what is here now could not be backed up first."));
@@ -4334,10 +4334,23 @@ const Calc = struct {
         defer if (lock >= 0) {
             _ = std.c.close(lock);
         };
-        const theirs = (common.fsio.readFile(a, path, 4 << 20) catch return) orelse "";
-        const text = statemerge.merge(a, self.saved_state, mine, theirs) catch return;
-        common.fsio.writeFileAtomic(path, text) catch return;
+        // Unreadable is not empty: writing now would lose what the file holds.
+        const theirs = (common.fsio.readFile(a, path, max_state_read) catch return self.stateProblem(t("Not saved: the saved state cannot be read. It is left as it is."))) orelse "";
+        const merged = statemerge.merge(a, self.saved_state, mine, theirs) catch return;
+        const fitted = statemerge.fit(a, merged, max_state) catch return;
+        common.fsio.writeFileAtomic(path, fitted.text) catch return self.stateProblem(t("The history and variables could not be saved."));
         self.keepAsSaved(mine);
+        if (fitted.left_out) self.stateProblem(t("Some values are too large to keep for the next start."));
+    }
+
+    /// The most that is written to the state file, and the most that is read
+    /// back (more, for a file another version wrote).
+    const max_state = 64 << 20;
+    const max_state_read = 256 << 20;
+
+    fn stateProblem(self: *Calc, message: [*:0]const u8) void {
+        std.log.warn("{s}", .{message});
+        self.preview.setText(message);
     }
 
     /// Remembers `text` as what this calculator last read or wrote.
@@ -4377,7 +4390,8 @@ const Calc = struct {
     fn loadState(self: *Calc) void {
         const path = self.statePath("calc-state") orelse return;
         defer self.gpa.free(path);
-        const text = (common.fsio.readFile(self.gpa, path, 4 << 20) catch null) orelse return;
+        const text = (common.fsio.readFile(self.gpa, path, max_state_read) catch
+            return self.stateProblem(t("The saved history and variables could not be read. The file is left as it is."))) orelse return;
         defer self.gpa.free(text);
         self.applyState(text);
         var arena = std.heap.ArenaAllocator.init(self.gpa);

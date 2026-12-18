@@ -234,7 +234,7 @@ $XDG_DATA_DIRS/dkde/learn/
 : Your settings. The calculator writes the ones changed from its menus.
 
 ~/.local/state/dkde/calc-state
-: The history, variables, functions, matrices, amounts with units, last result, memory and your own formulas: one tab-separated record per line. Delete it to start afresh.
+: The history, variables, functions, matrices, amounts with units, last result, memory and your own formulas: one tab-separated record per line. Delete it to start afresh. At most 64 MiB is kept: past that the oldest history goes first, then the largest values, and the window says so. A file that cannot be read is left as it is, and nothing is saved over it.
 
 ~/.local/state/dkde/calc-rates-manual
 : The exchange rates set by hand, in the same format.

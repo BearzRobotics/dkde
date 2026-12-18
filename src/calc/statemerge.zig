@@ -109,6 +109,61 @@ pub fn merge(a: std.mem.Allocator, base: []const u8, mine: []const u8, theirs: [
     return out.items;
 }
 
+pub const Fitted = struct {
+    text: []const u8,
+    /// Something other than old history had to be left out.
+    left_out: bool = false,
+};
+
+/// `text` in at most `limit` bytes, whole records only: the oldest history goes
+/// first, then the largest of the other records.
+pub fn fit(a: std.mem.Allocator, text: []const u8, limit: usize) !Fitted {
+    if (text.len <= limit) return .{ .text = text };
+    var lines: std.ArrayList([]const u8) = .empty;
+    var split = std.mem.splitScalar(u8, text, '\n');
+    var size: usize = 0;
+    while (split.next()) |line| if (line.len > 0) {
+        try lines.append(a, line);
+        size += line.len + 1;
+    };
+    const keep = try a.alloc(bool, lines.items.len);
+    @memset(keep, true);
+    for (lines.items, keep) |line, *k| {
+        if (size <= limit) break;
+        if (!isHistory(line)) continue;
+        k.* = false;
+        size -= line.len + 1;
+    }
+    var left_out = false;
+    while (size > limit) {
+        var largest: ?usize = null;
+        for (lines.items, keep, 0..) |line, k, i| {
+            if (k and (largest == null or line.len > lines.items[largest.?].len)) largest = i;
+        }
+        const i = largest orelse break;
+        keep[i] = false;
+        size -= lines.items[i].len + 1;
+        left_out = true;
+    }
+    var out: std.ArrayList(u8) = .empty;
+    for (lines.items, keep) |line, k| if (k) try out.print(a, "{s}\n", .{line});
+    return .{ .text = out.items, .left_out = left_out };
+}
+
+test "a state too large to keep loses old history before anything else" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "h\told\t1\nh\tnew\t2\nv\tbig\t1111111111111111\nv\tx\t5\n";
+    try std.testing.expectEqualStrings(text, (try fit(a, text, text.len)).text);
+    const trimmed = try fit(a, text, text.len - 1);
+    try std.testing.expectEqualStrings("h\tnew\t2\nv\tbig\t1111111111111111\nv\tx\t5\n", trimmed.text);
+    try std.testing.expect(!trimmed.left_out);
+    const small = try fit(a, text, 10);
+    try std.testing.expectEqualStrings("v\tx\t5\n", small.text);
+    try std.testing.expect(small.left_out);
+}
+
 test "variables named like the answer and the memory records are kept" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
