@@ -239,16 +239,26 @@ pub const allow_script =
     \\semodule -i "$1.pp"; r=$?; rm -rf "$d"; exit $r
 ;
 
-/// A module name from a denial: dkde_<domain>_<target type>, lower case, safe characters only.
+/// A module name from a denial: dkde_<domain>_<target type>_<class>_<hash of the rule>, lower case, safe
+/// characters only. `semodule -i` replaces a module of the same name, so each rule needs a name of its own
+/// or installing one would take back the one before it. The same rule gets the same name again.
 pub fn moduleName(a: std.mem.Allocator, d: security.Denial) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     try out.appendSlice(a, "dkde_");
-    for ([_][]const u8{ d.confinement, d.target_type }) |part| {
+    for ([_][]const u8{ d.confinement, d.target_type, d.class }) |part| {
         if (part.len == 0) continue;
         if (out.items.len > 5) try out.append(a, '_');
         for (part) |c| if (std.ascii.isAlphanumeric(c) or c == '_') try out.append(a, std.ascii.toLower(c));
     }
-    if (out.items.len <= 5 or out.items.len > 64) return error.BadName;
+    if (out.items.len <= 5) return error.BadName;
+    var hash = std.hash.Wyhash.init(0);
+    for ([_][]const u8{ d.confinement, d.target_type, d.class, d.action }) |part| {
+        hash.update(part);
+        hash.update("\x00");
+    }
+    // Long type names are cut; the hash still tells the rules apart.
+    out.shrinkRetainingCapacity(@min(out.items.len, 55));
+    try out.print(a, "_{x:0>8}", .{@as(u32, @truncate(hash.final()))});
     return out.items;
 }
 
@@ -340,7 +350,19 @@ test "SELinux module names, ports and modules" {
     var buf: [128]u8 = undefined;
     var tb: [16]u8 = undefined;
     const d = security.parseAvc("avc:  denied  { read } for pid=1 comm=\"httpd\" name=\"x\" scontext=system_u:system_r:httpd_t:s0 tcontext=unconfined_u:object_r:user_home_t:s0 tclass=file permissive=0", &buf, &tb).?;
-    try std.testing.expectEqualStrings("dkde_httpd_t_user_home_t", try moduleName(a, d));
+    const read_name = try moduleName(a, d);
+    try std.testing.expect(std.mem.startsWith(u8, read_name, "dkde_httpd_t_user_home_t_file_") and validName(read_name));
+    try std.testing.expectEqualStrings(read_name, try moduleName(a, d));
+    // Another permission or class on the same types is another module, so it does not replace the first.
+    var other = d;
+    other.action = "write";
+    try std.testing.expect(!std.mem.eql(u8, read_name, try moduleName(a, other)));
+    other = d;
+    other.class = "dir";
+    try std.testing.expect(!std.mem.eql(u8, read_name, try moduleName(a, other)));
+    const long: [70]u8 = @splat('a');
+    other.confinement = &long;
+    try std.testing.expect(validName(try moduleName(a, other)) and (try moduleName(a, other)).len == 64);
     const ports = try parsePorts(a, "SELinux Port Type              Proto    Port Number\n\nhttp_port_t                    tcp      80, 81, 443\nssh_port_t                     tcp      22\n");
     try std.testing.expectEqual(@as(usize, 2), ports.len);
     try std.testing.expectEqualStrings("80, 81, 443", ports[0].ports);
