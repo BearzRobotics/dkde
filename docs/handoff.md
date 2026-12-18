@@ -8,7 +8,25 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-17, v0.3.9-rc16)
+## Start here (2026-12-17, v0.3.9-rc17)
+
+v0.3.9-rc17 is released as a pre-release (tag `v0.3.9-rc17`, tarball sha256
+`9f625b03b4110578e40bfa8f0a8d05506fbfdf45be381dbe9d4e52ce30b0b197`). Lock files left `~/.config/dkde`,
+the programs no longer write timestamps or window sizes into configs, and Settings, Windows has
+"Remember window sizes" (`[window-memory]` in dkde.toml). `CHANGELOG.md` has what a person upgrading
+must do (delete old width/height/maximized lines to have sizes remembered).
+
+Checked: `tests/all.sh`, `tests/doc-coverage.py`, `tests/cli-contract.sh`, and an offline build and
+install from the tarball (39 programs). Three checks in `all.sh` fail, the same way on the rc16 commit:
+`test-reach.py` (12 files whose tests never run), `zig build wincal` (`config.zig` and `theme.zig` import
+glib2, which that build does not have) and `check-config-defaults.py` (start-icon, power, theme
+description and name). Also noticed, not fixed: `packaging/build.sh install` with a relative `DESTDIR`
+installs to `$PREFIX` itself.
+
+Not verified: a real calendar refresh reaching the panel; `[window-memory] enabled = false` in a running
+dkde-compositor or dkde-wm (the parsing has a unit test).
+
+## Earlier: 2026-12-17, v0.3.9-rc16
 
 v0.3.9-rc16 is released as a pre-release (tag on `5773ccb8`, tarball sha256
 `2bfcc932afca7facd95d722f57bf85638f05d89a9172e9d08311d440eb17d2f0`). It adds `dkde-theme palette` and
