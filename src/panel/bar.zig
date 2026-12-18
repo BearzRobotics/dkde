@@ -79,18 +79,20 @@ fn onCalendarClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
 
 /// The Start button's picture: the grid icon, or the picture `start-icon` names (an icon of the theme, or a
 /// file; a file that is not an ordinary picture of a usable size gives the grid again).
-fn startPicture(setting: [:0]const u8) *gtk.Widget {
+/// `size` is the side of a picture or theme icon; the grid glyph is drawn smaller beside the word.
+fn startPicture(setting: [:0]const u8, size: c_int, alone: bool) *gtk.Widget {
     const grid = struct {
-        fn make() *gtk.Widget {
+        fn make(side: c_int) *gtk.Widget {
             const icon = gtk.Image.newFromIconName("view-app-grid-symbolic");
-            icon.setPixelSize(16);
+            icon.setPixelSize(side);
             return icon.as(gtk.Widget);
         }
     }.make;
-    if (setting.len == 0) return grid();
+    const glyph: c_int = if (alone) size else 16;
+    if (setting.len == 0) return grid(glyph);
     if (std.mem.indexOfScalar(u8, setting, '/') == null) {
         const icon = gtk.Image.newFromIconName(setting);
-        icon.setPixelSize(24);
+        icon.setPixelSize(size);
         return icon.as(gtk.Widget);
     }
     // Read on the interface's thread: an ordinary file of at most 8 MiB whose header says at most 16 million pixels.
@@ -99,15 +101,15 @@ fn startPicture(setting: [:0]const u8) *gtk.Widget {
     var h: c_int = 0;
     if (!common.fsio.isPlainFileUnder(setting, 8 << 20) or pixbuf.Pixbuf.getFileInfo(setting.ptr, &w, &h) == null or @as(i64, w) * h > 16_000_000) {
         std.log.warn("panel.toml start-icon {s} is not a picture of a usable size; the grid icon is shown", .{setting});
-        return grid();
+        return grid(glyph);
     }
     var err: ?*glib.Error = null;
-    const scaled = pixbuf.Pixbuf.newFromFileAtScale(setting.ptr, 24, 24, 1, &err) orelse {
+    const scaled = pixbuf.Pixbuf.newFromFileAtScale(setting.ptr, size, size, 1, &err) orelse {
         std.log.warn("panel.toml start-icon {s} cannot be read; the grid icon is shown", .{setting});
-        return grid();
+        return grid(glyph);
     };
     const picture = gtk.Picture.newForPaintable(gdk.Texture.newForPixbuf(scaled).as(gdk.Paintable));
-    picture.as(gtk.Widget).setSizeRequest(24, 24);
+    picture.as(gtk.Widget).setSizeRequest(size, size);
     picture.setCanShrink(0);
     return picture.as(gtk.Widget);
 }
@@ -150,6 +152,7 @@ pub const Bar = struct {
         position: Position,
         autohide: bool,
         start_image: [:0]const u8,
+        start_label: bool,
         on_start: *const fn (*anyopaque) void,
         on_start_data: *anyopaque,
         tray: ?*Tray,
@@ -210,11 +213,18 @@ pub const Bar = struct {
         if (autohide_on) overlay.addOverlay(edge.as(gtk.Widget));
         window.setChild(overlay.as(gtk.Widget));
 
-        // The Start button: a grid icon and the word, as one flat button.
+        // The Start button: a grid icon and the word, as one flat button, or the picture alone.
         const start = gtk.Button.new();
         const start_content = gtk.Box.new(.horizontal, 8);
-        start_content.append(startPicture(start_image));
-        if (!vertical) start_content.append(gtk.Label.new(common.tr("Start")).as(gtk.Widget));
+        // Alone it has no coloured button behind it and grows with the bar.
+        const size: c_int = if (start_label) 24 else std.math.clamp(thickness - 10, 16, 48);
+        start_content.append(startPicture(start_image, size, !start_label));
+        if (start_label and !vertical) start_content.append(gtk.Label.new(common.tr("Start")).as(gtk.Widget));
+        if (!start_label) {
+            start_content.as(gtk.Widget).setHalign(.center);
+            start.as(gtk.Widget).addCssClass("dkde-start-icon");
+            start.as(gtk.Widget).setTooltipText(common.tr("Start"));
+        }
         start.setChild(start_content.as(gtk.Widget));
         start.as(gtk.Widget).addCssClass("dkde-start");
         const click = try std.heap.c_allocator.create(StartClick);

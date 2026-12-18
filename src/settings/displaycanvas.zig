@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const gtk = @import("gtk4");
+const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const cairo = @import("cairo1");
 const common = @import("common");
@@ -28,6 +29,8 @@ pub const Canvas = struct {
     items: std.ArrayList(Item) = .empty,
     /// Index of the main display.
     primary: usize = 0,
+    /// The accent colour, for the chosen screen and the main display's bar.
+    accent: [3]f64 = .{ 0.20, 0.45, 0.85 },
     selected: ?usize = null,
     /// True once a screen was moved (so the page can offer "Apply").
     moved: bool = false,
@@ -45,7 +48,7 @@ pub const Canvas = struct {
         const self = gpa.create(Canvas) catch @panic("OOM");
         self.* = .{ .area = gtk.DrawingArea.new(), .on_change = on_change, .context = context };
         const widget = self.area.as(gtk.Widget);
-        widget.setSizeRequest(320, 150);
+        widget.setSizeRequest(320, 200);
         widget.setHexpand(1);
         widget.addCssClass("dkde-display-canvas");
         self.area.setDrawFunc(onDraw, self, null);
@@ -114,25 +117,30 @@ pub const Canvas = struct {
         return self.off_y + @as(f64, @floatFromInt(y)) * self.scale;
     }
 
-    fn onDraw(_: *gtk.DrawingArea, cr: *cairo.Context, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
+    fn onDraw(area: *gtk.DrawingArea, cr: *cairo.Context, w: c_int, h: c_int, data: ?*anyopaque) callconv(.c) void {
         const self: *Canvas = @ptrCast(@alignCast(data.?));
         if (self.dragging == null) self.fit(@floatFromInt(w), @floatFromInt(h));
+        // The theme's text colour, so the picture reads in light and dark.
+        var fg: gdk.RGBA = undefined;
+        area.as(gtk.Widget).getColor(&fg);
+        const a = self.accent;
         for (self.items.items, 0..) |it, i| {
-            const x = self.toScreenX(it.rect.x);
-            const y = self.toScreenY(it.rect.y);
-            const rw = @as(f64, @floatFromInt(it.rect.w)) * self.scale;
-            const rh = @as(f64, @floatFromInt(it.rect.h)) * self.scale;
+            // A little inside its true rectangle, so touching screens read as two.
+            const x = self.toScreenX(it.rect.x) + 2;
+            const y = self.toScreenY(it.rect.y) + 2;
+            const rw = @max(@as(f64, @floatFromInt(it.rect.w)) * self.scale - 4, 1);
+            const rh = @max(@as(f64, @floatFromInt(it.rect.h)) * self.scale - 4, 1);
             const chosen = self.selected != null and self.selected.? == i;
-            if (chosen) cr.setSourceRgb(0.78, 0.86, 0.98) else cr.setSourceRgb(0.90, 0.91, 0.93);
-            cr.rectangle(x, y, rw, rh);
+            roundedRect(cr, x, y, rw, rh, @min(8, rh / 4));
+            if (chosen) cr.setSourceRgba(a[0], a[1], a[2], 0.28) else cr.setSourceRgba(fg.f_red, fg.f_green, fg.f_blue, 0.10);
             cr.fillPreserve();
-            if (chosen) cr.setSourceRgb(0.20, 0.45, 0.85) else cr.setSourceRgb(0.45, 0.47, 0.52);
-            cr.setLineWidth(if (chosen) 3 else 1.5);
+            if (chosen) cr.setSourceRgb(a[0], a[1], a[2]) else cr.setSourceRgba(fg.f_red, fg.f_green, fg.f_blue, 0.45);
+            cr.setLineWidth(if (chosen) 2.5 else 1.5);
             cr.stroke();
-            // The main display carries a bar across its top, where the panel goes.
-            if (i == self.primary) {
-                cr.setSourceRgb(0.20, 0.45, 0.85);
-                cr.rectangle(x, y, rw, @min(8, rh / 4));
+            // The main display carries a bar along its foot, where the panel goes.
+            if (i == self.primary and rh > 24) {
+                roundedRect(cr, x + 6, y + rh - 11, @max(rw - 12, 1), 5, 2.5);
+                cr.setSourceRgb(a[0], a[1], a[2]);
                 cr.fill();
             }
             // Text stays inside its own screen, however small the picture is.
@@ -140,19 +148,35 @@ pub const Canvas = struct {
             cr.rectangle(x + 3, y + 3, @max(rw - 6, 1), @max(rh - 6, 1));
             cr.clip();
             defer cr.restore();
-            cr.setSourceRgb(0.1, 0.1, 0.12);
+            cr.setSourceRgba(fg.f_red, fg.f_green, fg.f_blue, fg.f_alpha);
             var buf: [96]u8 = undefined;
-            const label = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ it.name, if (i == self.primary) "  (main)" else "" }, 0) catch continue;
-            cr.selectFontFace("sans", .normal, .normal);
-            cr.setFontSize(13);
-            cr.moveTo(x + 8, y + rh / 2);
-            cr.showText(label);
+            const label = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ it.name, if (i == self.primary and self.items.items.len > 1) "  (main)" else "" }, 0) catch continue;
+            cr.selectFontFace("sans", .normal, .bold);
+            cr.setFontSize(14);
+            centred(cr, label, x + rw / 2, y + rh / 2);
             var size_buf: [48]u8 = undefined;
             const size = std.fmt.bufPrintSentinel(&size_buf, "{d} \u{00d7} {d}", .{ it.px_w, it.px_h }, 0) catch continue;
-            cr.setFontSize(11);
-            cr.moveTo(x + 8, y + rh / 2 + 16);
-            cr.showText(size);
+            cr.selectFontFace("sans", .normal, .normal);
+            cr.setFontSize(12);
+            centred(cr, size, x + rw / 2, y + rh / 2 + 18);
         }
+    }
+
+    fn centred(cr: *cairo.Context, text: [:0]const u8, cx: f64, baseline: f64) void {
+        var ext: cairo.TextExtents = undefined;
+        cr.textExtents(text, &ext);
+        cr.moveTo(cx - ext.width / 2 - ext.x_bearing, baseline);
+        cr.showText(text);
+    }
+
+    fn roundedRect(cr: *cairo.Context, x: f64, y: f64, w: f64, h: f64, r: f64) void {
+        const q = std.math.pi / 2.0;
+        cr.newSubPath();
+        cr.arc(x + w - r, y + r, r, -q, 0);
+        cr.arc(x + w - r, y + h - r, r, 0, q);
+        cr.arc(x + r, y + h - r, r, q, 2 * q);
+        cr.arc(x + r, y + r, r, 2 * q, 3 * q);
+        cr.closePath();
     }
 
     fn hit(self: *Canvas, x: f64, y: f64) ?usize {

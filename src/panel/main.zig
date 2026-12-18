@@ -47,6 +47,7 @@ const App = struct {
     built_position: Position = .bottom,
     built_autohide: bool = false,
     built_start_icon: ?[:0]u8 = null,
+    built_start_label: bool = true,
     built_other_monitors: bool = true,
     built_main_monitor: c_uint = 0,
     /// The pending rebuild after a monitor's geometry changed (0 when none).
@@ -344,7 +345,7 @@ const App = struct {
         if (self.quick) |q| q.reload();
         if (self.applets) |ap| ap.reload();
         self.applyWallpaperStyle();
-        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.startIconChanged() or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
+        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.startIconChanged() or self.startLabel() != self.built_start_label or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
             self.rebuildSurfaces();
         } else {
             const height = self.barHeight();
@@ -489,6 +490,11 @@ const App = struct {
         return self.allocator.dupeSentinel(u8, std.mem.trim(u8, text, " \t"), 0);
     }
 
+    /// `[panel] start-label`: the word beside the picture; false leaves the picture alone.
+    fn startLabel(self: *const App) bool {
+        return self.config.getBool("panel", "start-label", true);
+    }
+
     fn startIconChanged(self: *const App) bool {
         const now = self.startIcon() catch return false;
         defer self.allocator.free(now);
@@ -520,6 +526,7 @@ const App = struct {
         self.built_autohide = self.panelAutohide();
         if (self.built_start_icon) |old| self.allocator.free(old);
         self.built_start_icon = self.startIcon() catch null;
+        self.built_start_label = self.startLabel();
         self.built_other_monitors = self.otherMonitors();
         self.wallpapers.clearRetainingCapacity();
 
@@ -540,7 +547,7 @@ const App = struct {
 
             self.wallpapers.append(self.allocator, Wallpaper.create(monitor, image, self.wallpaperFit(), if (i == main_monitor and self.config.getBool("desktop", "icons", true)) &self.config else null)) catch return;
             if (i != main_monitor and !self.built_other_monitors) continue;
-            const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), self.built_start_icon orelse "", onStartClicked, self, self.tray, self.quick, self.applets) catch |err| {
+            const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), self.built_start_icon orelse "", self.built_start_label, onStartClicked, self, self.tray, self.quick, self.applets) catch |err| {
                 std.log.err("cannot create bar: {s}", .{@errorName(err)});
                 return;
             };

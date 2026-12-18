@@ -72,6 +72,7 @@ style	string	"list"	**list**: every account in a column, the chosen one open for
 position	string	"left"	Where the box sits: **left** (left edge, vertically centred), **center**, **bottom-left**, **bottom-right** or **top-left**. Any other value falls back to **center**.
 width	integer	320	Width of the box in pixels, limited to 240 through 600 (values outside are moved to the nearest limit).
 show-hostname	boolean	true	The computer's name at the left of the top bar.
+corner-radius	integer	10	How round the corners of the account list, the box and the password field are, in pixels, limited to 0 through 24; 0 is square.
 show-avatar	boolean	false	The account picture (the account's **USER.face.png** copy, else the initial letter).
 
 ### [indicators]

@@ -126,6 +126,7 @@ pub const LoginPage = struct {
             .{ "top-left", common.tr("Top left") },
         }, "left").as(gtk.Widget));
         SettingsWindow.addRowDesc(body, common.tr("Width"), common.tr("Of the list or the box, in pixels."), w.spin(&self.cfg, "layout", "width", 240, 600, 320).as(gtk.Widget));
+        SettingsWindow.addRowDesc(body, common.tr("Rounded corners"), common.tr("How round the list, the box and the password field are, in pixels. 0 is square."), w.spin(&self.cfg, "layout", "corner-radius", 0, 24, 10).as(gtk.Widget));
         SettingsWindow.addRowDesc(body, common.tr("Computer name"), common.tr("Shown at the top left."), w.toggle(&self.cfg, "layout", "show-hostname", true).as(gtk.Widget));
         SettingsWindow.addRowDesc(body, common.tr("Pictures"), common.tr("Each account's picture, or its initial."), w.toggle(&self.cfg, "layout", "show-avatar", false).as(gtk.Widget));
 

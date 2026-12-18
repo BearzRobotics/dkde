@@ -113,6 +113,18 @@ window.dkde-panel button.dkde-start:hover {
   background-color: shade(@dkde_accent, 1.1);
 }
 
+/* `start-label = false`: the picture stands in place of the button. */
+window.dkde-panel button.dkde-start.dkde-start-icon {
+  background-color: transparent;
+  color: @dkde_fg;
+  margin: 2px 3px;
+  padding: 0 4px;
+}
+
+window.dkde-panel button.dkde-start.dkde-start-icon:hover {
+  background-color: alpha(@dkde_fg, 0.1);
+}
+
 window.dkde-panel.pos-bottom .dkde-panel-body {
   border-top: 1px solid alpha(@dkde_fg, 0.14);
 }

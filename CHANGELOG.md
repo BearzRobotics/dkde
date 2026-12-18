@@ -4,6 +4,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **An icon in place of the Start button** (`[panel] start-label = false`): the picture alone, sized to the bar, without the word or the coloured button. Settings, Taskbar now has this switch and a box for the picture (`start-icon`).
+- **Login screen: rounded corners**, set by `[layout] corner-radius` in `greeter.toml` or in Settings, Login screen (0 is square).
+- **Settings:** the section name above a page is a link back to its list; the Display page shows the screen picture with one screen too, in the theme's colours; Appearance and Taskbar have group headings.
+- **Picking a calendar in Date & time now changes the taskbar date**: a Rosquin calendar gives the day's glyph with its date.
+
 ## 0.3.9-rc18 (2026-12-18)
 
 A third audit: 146 findings, all fixed except two that are fixed in part (the last line). The commit log has each one by its `R3-` number.

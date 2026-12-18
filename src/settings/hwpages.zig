@@ -238,11 +238,17 @@ pub const DisplayPage = struct {
         token.* = .{ .page = self };
         self.status.setXalign(0);
         self.status.as(gtk.Widget).addCssClass("dim-label");
+        self.status.as(gtk.Widget).setVisible(0);
+        _ = gobject.Object.signals.notify.connect(self.status, *DisplayPage, &onStatus, self, .{ .detail = "label" });
         page.append(self.status.as(gtk.Widget));
         page.append(self.content.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *DisplayPage, &onDestroy, self, .{});
         _ = gtk.Widget.signals.map.connect(page, *DisplayPage, &onMap, self, .{});
         return page;
+    }
+
+    fn onStatus(label: *gtk.Label, _: *gobject.ParamSpec, _: *DisplayPage) callconv(.c) void {
+        label.as(gtk.Widget).setVisible(@intFromBool(label.getText()[0] != 0));
     }
 
     fn onDestroy(_: *gtk.Box, self: *DisplayPage) callconv(.c) void {
@@ -367,13 +373,14 @@ pub const DisplayPage = struct {
         return self.window.shared.getString(gpa, "display", "primary", "") catch null;
     }
 
-    /// With two or more screens on: a picture of them to drag into place, and which one is the main display.
+    /// A picture of the screens that are on. With two or more they can be dragged into place and one
+    /// chosen as the main display.
     fn addLayoutCard(self: *DisplayPage) void {
         var count: usize = 0;
         for (self.desktop.outputs()) |o| if (o.enabled and o.width > 0) {
             count += 1;
         };
-        if (count < 2 or count > 16) return;
+        if (count < 1 or count > 16) return;
         const l = gpa.create(Layout) catch return;
         l.page = self;
         l.ids = gpa.alloc(u64, count) catch return;
@@ -402,6 +409,12 @@ pub const DisplayPage = struct {
             i += 1;
         }
         l.canvas.primary = main_index orelse origin_index;
+        var accent: gdk.RGBA = undefined;
+        const configured = self.window.shared.getString(gpa, "appearance", "accent", common.style.default_accent) catch null;
+        defer if (configured) |a| gpa.free(a);
+        const accent_z = gpa.dupeSentinel(u8, configured orelse common.style.default_accent, 0) catch return;
+        defer gpa.free(accent_z);
+        if (accent.parse(accent_z) != 0) l.canvas.accent = .{ accent.f_red, accent.f_green, accent.f_blue };
 
         const card = gtk.Box.new(.vertical, 8);
         card.as(gtk.Widget).addCssClass("dkde-setting-row");
@@ -409,7 +422,7 @@ pub const DisplayPage = struct {
         heading.setXalign(0);
         heading.as(gtk.Widget).addCssClass("heading");
         card.append(heading.as(gtk.Widget));
-        l.hint = gtk.Label.new(common.tr("Drag a screen to where it stands on your desk. Click one to choose it."));
+        l.hint = gtk.Label.new(if (count > 1) common.tr("Drag a screen to where it stands on your desk. Click one to choose it.") else common.tr("One screen is connected. Plug in another to arrange them."));
         l.hint.setXalign(0);
         l.hint.setWrap(1);
         l.hint.as(gtk.Widget).addCssClass("dim-label");
@@ -430,6 +443,7 @@ pub const DisplayPage = struct {
         bar.append(l.make_main.as(gtk.Widget));
         bar.append(mirror.as(gtk.Widget));
         bar.append(l.apply.as(gtk.Widget));
+        bar.as(gtk.Widget).setVisible(@intFromBool(count > 1));
         card.append(bar.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(card, *Layout, &onLayoutDestroy, l, .{});
         self.content.append(card.as(gtk.Widget));
@@ -497,7 +511,6 @@ pub const DisplayPage = struct {
 
     fn addOutput(self: *DisplayPage, output: common.desktop.Output) void {
         const card = gtk.Box.new(.vertical, 8);
-        card.as(gtk.Widget).addCssClass("dkde-setting-row");
         var title_buf: [256]u8 = undefined;
         const has_description = output.description.len > 0 and !std.mem.eql(u8, output.description, output.name);
         const title = std.fmt.bufPrintSentinel(&title_buf, "{s}{s}{s}", .{ output.name, if (has_description) " \u{2014} " else "", if (has_description) output.description else "" }, 0) catch "Display";
@@ -1635,6 +1648,19 @@ pub const SoundDevices = struct {
 // Date & time
 // ============================================================================================
 
+test "picking a calendar changes a format that would not show it, and leaves the person's own" {
+    const t = std.testing;
+    const F = DateTimePage.formatFor;
+    const plain = "%-I:%M %p\\n%-m/%-d/%Y";
+    try t.expectEqualStrings(DateTimePage.rosquin_format, F(.rosquin_months, plain).?);
+    try t.expectEqualStrings(DateTimePage.calendar_format, F(.julian, plain).?);
+    // Back to Gregorian only from a format this page put there.
+    try t.expect(F(.gregorian, plain) == null);
+    try t.expectEqualStrings("%-I:%M %p\n%-m/%-d/%Y", F(.gregorian, "@g %-I:%M %p\\n@n @d").?);
+    try t.expect(F(.rosquin_weeks, "%H:%M @D") == null);
+    try t.expect(F(.gregorian, "%H:%M @D") == null);
+}
+
 pub const DateTimePage = struct {
     const Preset = struct { label: [:0]const u8, format: []const u8 };
     const presets = [_]Preset{
@@ -1752,7 +1778,36 @@ pub const DateTimePage = struct {
     fn onCalendar(dd: *gtk.DropDown, _: *gobject.ParamSpec, st: *State) callconv(.c) void {
         const systems = comptime std.enums.values(calsys.System);
         const i = dd.getSelected();
-        if (i < systems.len) st.window.panel.setString("panel", "clock-calendar", systems[i].name()) catch {};
+        if (i >= systems.len) return;
+        st.window.panel.setString("panel", "clock-calendar", systems[i].name()) catch {};
+        // The % codes are always Gregorian: a format without @ codes would not show the choice.
+        const now = std.mem.span(st.entry.as(gtk.Editable).getText());
+        const format = formatFor(systems[i], now) orelse return;
+        for (presets, 0..) |p, n| if (std.mem.eql(u8, p.format, format)) st.dropdown.setSelected(@intCast(n));
+        const shown = escapeBreaks(gpa, format) catch return;
+        defer gpa.free(shown);
+        st.entry.as(gtk.Editable).setText(shown);
+    }
+
+    const rosquin_format = "@g %-I:%M %p\n@n @d";
+    const calendar_format = "%-I:%M %p\n@N, @n @d, @Y";
+
+    /// The clock format to change to when `system` is picked while the box holds `shown`, or null to
+    /// leave it: a format of the person's own with date codes in it stays.
+    fn formatFor(system: calsys.System, shown: []const u8) ?[]const u8 {
+        var ours = false;
+        for (presets) |p| if (p.format.len > 0 and std.mem.indexOfScalar(u8, p.format, '@') != null) {
+            const escaped = escapeBreaks(gpa, p.format) catch continue;
+            defer gpa.free(escaped);
+            if (std.mem.eql(u8, escaped, shown)) ours = true;
+        };
+        const has_codes = std.mem.indexOfScalar(u8, shown, '@') != null;
+        if (system == .gregorian) return if (ours) presets[0].format else null;
+        if (has_codes and !ours) return null;
+        return switch (system) {
+            .rosquin_weeks, .rosquin_months, .rosquin_quarters => rosquin_format,
+            else => calendar_format,
+        };
     }
 
     fn onFormatEdited(entry: *gtk.Editable, st: *State) callconv(.c) void {

@@ -32,6 +32,8 @@ style = "list"
 # left, center, bottom-left, bottom-right or top-left
 position = "left"
 width = 320
+# How round the corners are, in pixels (0 to 24; 0 is square).
+corner-radius = 10
 show-hostname = true
 show-avatar = false
 

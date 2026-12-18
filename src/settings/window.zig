@@ -175,6 +175,7 @@ pub const SettingsWindow = struct {
     /// The bar above a page: back to its category, and where you are.
     crumb_bar: *gtk.Box = undefined,
     crumb_label: *gtk.Label = undefined,
+    crumb_section: *gtk.Button = undefined,
     /// The page being shown, or null while a category's list is shown.
     current_sub: ?usize = null,
     current_cat: usize = 0,
@@ -262,6 +263,12 @@ pub const SettingsWindow = struct {
         back.as(gtk.Widget).setTooltipText(common.tr("Back"));
         _ = gtk.Button.signals.clicked.connect(back, *SettingsWindow, &onBack, self, .{});
         crumb_bar.append(back.as(gtk.Widget));
+        // The section's name is a link back to its list, as the arrow is.
+        const crumb_section = gtk.Button.newWithLabel("");
+        crumb_section.as(gtk.Widget).addCssClass("flat");
+        _ = gtk.Button.signals.clicked.connect(crumb_section, *SettingsWindow, &onBack, self, .{});
+        crumb_bar.append(crumb_section.as(gtk.Widget));
+        self.crumb_section = crumb_section;
         self.crumb_label = gtk.Label.new("");
         self.crumb_label.as(gtk.Widget).addCssClass("dim-label");
         crumb_bar.append(self.crumb_label.as(gtk.Widget));
@@ -682,7 +689,8 @@ pub const SettingsWindow = struct {
         self.current_sub = index;
         self.current_cat = pages[index].category;
         var buf: [160]u8 = undefined;
-        self.crumb_label.setText(std.fmt.bufPrintSentinel(&buf, "{s}  \u{203A}  {s}", .{ sections[pages[index].category].title, pages[index].title }, 0) catch "");
+        self.crumb_section.setLabel(sections[pages[index].category].title);
+        self.crumb_label.setText(std.fmt.bufPrintSentinel(&buf, "\u{203A}  {s}", .{pages[index].title}, 0) catch "");
         self.crumb_bar.as(gtk.Widget).setVisible(1);
         self.stack.setVisibleChildName(id);
         self.scrollToTop();
@@ -702,6 +710,15 @@ pub const SettingsWindow = struct {
         heading.as(gtk.Widget).addCssClass("dkde-page-title");
         page.append(heading.as(gtk.Widget));
         return page;
+    }
+
+    /// A heading over a group of setting cards.
+    pub fn addSection(page: *gtk.Box, title: [:0]const u8) void {
+        const heading = gtk.Label.new(title);
+        heading.setXalign(0);
+        heading.as(gtk.Widget).addCssClass("heading");
+        heading.as(gtk.Widget).setMarginTop(10);
+        page.append(heading.as(gtk.Widget));
     }
 
     pub fn addRow(page: *gtk.Box, label: [:0]const u8, control: *gtk.Widget) void {
@@ -872,6 +889,7 @@ pub const SettingsWindow = struct {
     fn appearancePage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Appearance"));
 
+        addSection(page, common.tr("Look"));
         addRowDesc(page, common.tr("Theme"), common.tr("A complete look: colours, icons, fonts and wallpaper. Choosing one replaces your own choices for the things it sets"), self.themePicker().as(gtk.Widget));
         addRowDesc(page, common.tr("Dark mode"), common.tr("Use a dark colour scheme for dkde apps"), self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
 
@@ -885,12 +903,15 @@ pub const SettingsWindow = struct {
         _ = gobject.Object.signals.notify.connect(accent, *Binding, &onAccent, self.bind(&self.shared, "appearance", "accent"), .{ .detail = "rgba" });
         addRowDesc(page, common.tr("Accent colour"), common.tr("Used for the Start button, selections and highlights"), accent.as(gtk.Widget));
 
+        addSection(page, common.tr("Icons"));
         addRowDesc(page, common.tr("Icon theme"), common.tr("Icons for apps, folders and file types"), self.iconThemePicker(false).as(gtk.Widget));
         addRowDesc(page, common.tr("Interface icons"), common.tr("The small glyphs on buttons, toolbars and window controls; they are looked up before the icon theme"), self.iconThemePicker(true).as(gtk.Widget));
 
+        addSection(page, common.tr("Fonts"));
         addRowDesc(page, common.tr("Interface font"), common.tr("The font dkde apps use for their text"), self.fontRow(&self.shared, "appearance", "font", "Sans 11", false));
         addRowDesc(page, common.tr("Monospace font"), common.tr("What programs get when they ask for Monospace: the terminal, the editor, code. Takes effect as they start"), self.fontRow(&self.shared, "appearance", "monospace-font", "Monospace 11", true));
 
+        addSection(page, common.tr("Wallpaper"));
         const wallpaper = self.textEntry(&self.panel, "wallpaper", "image", "");
         const browse = gtk.Button.newWithLabel(common.tr("Browse…"));
         _ = gtk.Button.signals.clicked.connect(browse, *gtk.Entry, &onBrowseWallpaper, wallpaper, .{});
@@ -1030,6 +1051,15 @@ pub const SettingsWindow = struct {
         dialog.setTitle(common.tr("Choose a wallpaper"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         // Kept until the answer, though Revert may build the page again meanwhile.
+        _ = entry.as(gobject.Object).ref();
+        dialog.open(parent, null, onWallpaperChosen, entry);
+    }
+
+    fn onBrowseStartIcon(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose an icon"));
+        const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = entry.as(gobject.Object).ref();
         dialog.open(parent, null, onWallpaperChosen, entry);
     }
@@ -2408,11 +2438,23 @@ pub const SettingsWindow = struct {
 
     fn taskbarPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Taskbar"));
+        addSection(page, common.tr("Layout"));
         addRowDesc(page, common.tr("Position on screen"), common.tr("Which edge of the screen the taskbar sits on"), self.choice(&self.panel, "panel", "position", &.{ "bottom", "top", "left", "right" }, "bottom").as(gtk.Widget));
         addRowDesc(page, common.tr("Automatically hide"), common.tr("Slide the taskbar out of the way; touch the edge to show it"), self.toggle(&self.panel, "panel", "autohide", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Show on other screens"), common.tr("Put a taskbar on the second and later screens as well"), self.toggle(&self.panel, "panel", "other-monitors", true).as(gtk.Widget));
         addRow(page, common.tr("Size (pixels)"), self.spin(&self.panel, "panel", "height", 24, 120, 40).as(gtk.Widget));
+        addSection(page, common.tr("Start button"));
+        const start_icon = self.textEntry(&self.panel, "panel", "start-icon", "");
+        const browse = gtk.Button.newWithLabel(common.tr("Browse…"));
+        _ = gtk.Button.signals.clicked.connect(browse, *gtk.Entry, &onBrowseStartIcon, start_icon, .{});
+        const start_row = gtk.Box.new(.horizontal, 6);
+        start_row.append(start_icon.as(gtk.Widget));
+        start_row.append(browse.as(gtk.Widget));
+        addRowDesc(page, common.tr("Start button icon"), common.tr("A picture file or the name of a theme icon. Empty shows the grid icon"), start_row.as(gtk.Widget));
+        addRowDesc(page, common.tr("Show the word Start"), common.tr("Turn off to show only the icon, in place of the button"), self.toggle(&self.panel, "panel", "start-label", true).as(gtk.Widget));
+        addSection(page, common.tr("Quick settings"));
         hwpages.QuickRows.add(self, page);
+        addSection(page, common.tr("Desktop"));
         {
             var current: f64 = 4;
             if (self.ownSession()) {
@@ -2433,8 +2475,10 @@ pub const SettingsWindow = struct {
         }
         addRowDesc(page, common.tr("Show desktop icons"), common.tr("Needs the panel to be restarted to take effect"), self.toggle(&self.panel, "desktop", "icons", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Align desktop icons to grid"), common.tr("Off lets icons rest anywhere you drop them"), self.toggle(&self.panel, "desktop", "snap-to-grid", true).as(gtk.Widget));
+        addSection(page, common.tr("Window buttons"));
         addRowDesc(page, common.tr("Combine windows of the same app"), common.tr("Group an app's windows into one button"), self.toggle(&self.panel, "panel", "group-windows", true).as(gtk.Widget));
         addRowDesc(page, common.tr("Show window titles (off for icons only)"), common.tr("Turn off for a compact, icons-only taskbar"), self.toggle(&self.panel, "panel", "show-labels", false).as(gtk.Widget));
+        addSection(page, common.tr("Notification area"));
         addRowDesc(page, common.tr("Show battery percentage in the bar"), common.tr("Writes the charge level beside the battery icon. Laptops only."), self.toggle(&self.panel, "panel", "battery-percent", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Notify when the network connects or disconnects"), common.tr("A popup when the computer gets on a network or loses its connection."), self.toggle(&self.panel, "panel", "network-notifications", true).as(gtk.Widget));
         return page;

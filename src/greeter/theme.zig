@@ -77,6 +77,14 @@ pub const Theme = struct {
             css.print(a, "@define-color {s} {s};\n", .{ colour.css, value }) catch {};
         }
 
+        // Rounded corners for the account list, the box and the password field; 0 is square.
+        const radius = std.math.clamp(if (cfg) |c| c.getInt("layout", "corner-radius", 10) else 10, 0, 24);
+        css.print(a,
+            \\window.dkde-greeter .dkde-greeter-user, window.dkde-greeter .dkde-greeter-card {{ border-radius: {d}px; }}
+            \\window.dkde-greeter .dkde-greeter-entry, window.dkde-greeter .dkde-greeter-list .dkde-greeter-entry {{ border-radius: {d}px; }}
+            \\
+        , .{ radius, @divTrunc(radius * 2, 3) }) catch {};
+
         var indicators: std.ArrayList(Indicator) = .empty;
         const listed = if (cfg) |c| c.getStringList(a, "indicators", "items") catch null else null;
         if (listed) |list| {

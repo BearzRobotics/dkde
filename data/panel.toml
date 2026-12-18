@@ -33,6 +33,8 @@ show-labels = false
 # The picture on the Start button: an icon of the theme (start-here) or the
 # full path of a picture. Empty gives the grid icon.
 start-icon = ""
+# false leaves out the word "Start" and the coloured button: the picture alone.
+start-label = true
 # Apps pinned to the taskbar (right-click a taskbar button or a Start menu
 # app). Desktop file IDs.
 taskbar-pinned = []
