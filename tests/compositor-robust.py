@@ -538,6 +538,14 @@ def pointer_for_one_screen(desktop):
     desktop.alive()
 
 
+def shot(desktop, box):
+    """The pixels of a part of the screen, as grim sees it."""
+    env = dict(desktop.env, WAYLAND_DISPLAY=os.path.basename(desktop.display))
+    ppm = subprocess.run(["grim", "-t", "ppm", "-g", "{},{} {}x{}".format(*box), "-"], env=env,
+                         capture_output=True, timeout=20, check=True).stdout
+    return ppm.split(b"\n", 3)[3]
+
+
 @case("turned-buffer", config='[effects]\nanimations = true\nanimation-ms = 2000\n'
                              '[[rules]]\napp_id = "other"\nx = 900\ny = 600\n')
 def turned_buffer(desktop):
@@ -593,7 +601,7 @@ def main(bindir, wanted):
                 function(desktop)
                 desktop.stop()
                 print(f"ok   compositor: {name}")
-            except (Failed, OSError, ValueError, IndexError, KeyError) as why:
+            except (Failed, OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError) as why:
                 failed = 1
                 print(f"FAIL compositor: {name}: {why!r}")
                 if desktop:
