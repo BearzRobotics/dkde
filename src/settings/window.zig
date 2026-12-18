@@ -889,7 +889,7 @@ pub const SettingsWindow = struct {
 
         const wallpaper = self.textEntry(&self.panel, "wallpaper", "image", "");
         const browse = gtk.Button.newWithLabel(common.tr("Browse…"));
-        _ = gtk.Button.signals.clicked.connect(browse, *Binding, &onBrowseWallpaper, self.bind(&self.panel, "wallpaper", "image"), .{});
+        _ = gtk.Button.signals.clicked.connect(browse, *gtk.Entry, &onBrowseWallpaper, wallpaper, .{});
         const wallpaper_row = gtk.Box.new(.horizontal, 6);
         wallpaper_row.append(wallpaper.as(gtk.Widget));
         wallpaper_row.append(browse.as(gtk.Widget));
@@ -900,7 +900,7 @@ pub const SettingsWindow = struct {
 
         const slide_dir = self.textEntry(&self.panel, "wallpaper", "slideshow-dir", "");
         const slide_browse = gtk.Button.newWithLabel(common.tr("Browse…"));
-        _ = gtk.Button.signals.clicked.connect(slide_browse, *Binding, &onBrowseFolder, self.bind(&self.panel, "wallpaper", "slideshow-dir"), .{});
+        _ = gtk.Button.signals.clicked.connect(slide_browse, *gtk.Entry, &onBrowseFolder, slide_dir, .{});
         const slide_row = gtk.Box.new(.horizontal, 6);
         slide_row.append(slide_dir.as(gtk.Widget));
         slide_row.append(slide_browse.as(gtk.Widget));
@@ -1020,24 +1020,28 @@ pub const SettingsWindow = struct {
         b.config.setString(b.group, b.key, std.mem.span(text)) catch {};
     }
 
-    fn onBrowseWallpaper(button: *gtk.Button, b: *Binding) callconv(.c) void {
+    fn onBrowseWallpaper(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
         const dialog = gtk.FileDialog.new();
         defer dialog.as(gobject.Object).unref();
         dialog.setTitle(common.tr("Choose a wallpaper"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        dialog.open(parent, null, onWallpaperChosen, b);
+        // Kept until the answer, though Revert may build the page again meanwhile.
+        _ = entry.as(gobject.Object).ref();
+        dialog.open(parent, null, onWallpaperChosen, entry);
     }
 
-    fn onBrowseFolder(button: *gtk.Button, b: *Binding) callconv(.c) void {
+    fn onBrowseFolder(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
         const dialog = gtk.FileDialog.new();
         defer dialog.as(gobject.Object).unref();
         dialog.setTitle(common.tr("Choose a folder"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        dialog.selectFolder(parent, null, onFolderChosen, b);
+        _ = entry.as(gobject.Object).ref();
+        dialog.selectFolder(parent, null, onFolderChosen, entry);
     }
 
     fn onFolderChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const b: *Binding = @ptrCast(@alignCast(data.?));
+        const entry: *gtk.Entry = @ptrCast(@alignCast(data.?));
+        defer entry.as(gobject.Object).unref();
         const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
         const file = dialog.selectFolderFinish(result, &err) orelse {
@@ -1047,11 +1051,13 @@ pub const SettingsWindow = struct {
         defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
-        b.config.setString(b.group, b.key, std.mem.span(path)) catch {};
+        // The box stores what it is given, and shows it.
+        entry.as(gtk.Editable).setText(path);
     }
 
     fn onWallpaperChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const b: *Binding = @ptrCast(@alignCast(data.?));
+        const entry: *gtk.Entry = @ptrCast(@alignCast(data.?));
+        defer entry.as(gobject.Object).unref();
         const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
         const file = dialog.openFinish(result, &err) orelse {
@@ -1061,7 +1067,8 @@ pub const SettingsWindow = struct {
         defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
-        b.config.setString(b.group, b.key, std.mem.span(path)) catch {};
+        // The box stores what it is given, and shows it.
+        entry.as(gtk.Editable).setText(path);
     }
 
     // ---- user ------------------------------------------------------------
