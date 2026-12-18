@@ -59,6 +59,8 @@ const Server = struct {
     foreign: *c.wlr_foreign_toplevel_manager_v1,
     /// Scene layers, bottom to top: background, bottom, windows, top, overlay.
     trees: [5]*c.wlr_scene_tree,
+    /// Above the panels and below the overlay layer: the fullscreen window in use, with its dialogs.
+    fs_tree: *c.wlr_scene_tree,
     layer_surfaces: std.ArrayList(*LayerSurface) = .empty,
     /// What the layer surfaces (panels) leave free for windows.
     usable: ?layout.Rect = null,
@@ -747,6 +749,28 @@ const Toplevel = struct {
         if (self.xdg) |x| _ = c.wlr_xdg_surface_schedule_configure(x.base);
     }
 
+    /// Whether this window is a dialog of `owner`, or a dialog of one.
+    fn isDialogOf(self: *const Toplevel, owner: *const Toplevel) bool {
+        var depth: usize = 0;
+        if (self.xdg) |x| {
+            const want = owner.xdg orelse return false;
+            var p = x.*.parent;
+            while (p != null and depth < 8) : (depth += 1) {
+                if (p == want) return true;
+                p = p.*.parent;
+            }
+        }
+        if (self.xs) |x| {
+            const want = owner.xs orelse return false;
+            var p = x.*.parent;
+            while (p != null and depth < 8) : (depth += 1) {
+                if (p == want) return true;
+                p = p.*.parent;
+            }
+        }
+        return false;
+    }
+
     fn hasParent(self: *const Toplevel) bool {
         if (self.xdg) |x| return x.parent != null;
         if (self.xs) |x| return x.parent != null;
@@ -828,13 +852,14 @@ const Toplevel = struct {
         self.unlist();
         // A window that maps again starts afresh: the old flags would make the next maximize or fullscreen
         // request look done already, and a minimized one would take the keyboard unseen.
-        if (self.fullscreen and !app_mode) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
+        if (!app_mode) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
         self.fullscreen = false;
         self.maximized = false;
         self.minimized = false;
         self.before = null;
         self.cell = null;
         if (had_keyboard) refocus();
+        restackFullscreen();
         arrange();
     }
 
@@ -1155,14 +1180,55 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
         // editor must open on the screen it pictured).
         const asked: ?*c.wlr_output = if (t.xdg) |x| x.requested.fullscreen_output else null;
         place(t, screenAreaOf(asked orelse outputOf(t)));
-        // In --app a fullscreen window stays in the window layer: the layer above it would hide the program's
-        // own dialogs (they would be mapped and focused, but out of sight behind it).
-        if (!app_mode) c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[4]);
     } else {
-        if (!app_mode) c.wlr_scene_node_reparent(&t.tree.*.node, server.trees[2]);
         if (t.maximized) place(t, workAreaOf(outputOf(t))) else leaveBig(t);
     }
+    restackFullscreen();
     arrange();
+}
+
+/// The fullscreen window `t` is, or is a dialog of.
+fn fullscreenOwner(t: *Toplevel) ?*Toplevel {
+    if (t.fullscreen) return t;
+    for (server.toplevels.items) |o| {
+        if (o.fullscreen and t.isDialogOf(o)) return o;
+    }
+    return null;
+}
+
+/// Whether `t` belongs above the panels: it is a fullscreen window (or its dialog) that no other window the
+/// user switched to since lies over. A window on another screen does not take a fullscreen one down.
+fn aboveThePanels(t: *Toplevel) bool {
+    const owner = fullscreenOwner(t) orelse return false;
+    const area = geometryOf(owner);
+    var later = false;
+    for (server.toplevels.items) |o| {
+        if (o == owner) {
+            later = true;
+            continue;
+        }
+        if (!later or o.below or o.minimized or o.shelved or !onActiveWorkspace(o) or !groupShows(o) or o.isDialogOf(owner)) continue;
+        if (rectsOverlap(area, geometryOf(o))) return false;
+    }
+    return true;
+}
+
+/// Puts each window in the layer it belongs in: called when the focus order, what is shown or a fullscreen
+/// state changes. In --app a fullscreen window stays in the window layer: the layer above would hide the
+/// program's own dialogs.
+fn restackFullscreen() void {
+    if (app_mode) return;
+    var moved = false;
+    for (server.toplevels.items) |t| {
+        const want = if (aboveThePanels(t)) server.fs_tree else server.trees[2];
+        if (t.tree.*.node.parent == want) continue;
+        c.wlr_scene_node_reparent(&t.tree.*.node, want);
+        moved = true;
+    }
+    if (!moved) return;
+    // A window moved to a layer lands on top of it: put them back in the order they were used.
+    for (server.toplevels.items) |t| c.wlr_scene_node_raise_to_top(&t.tree.*.node);
+    updateStacking();
 }
 
 /// Back to the place and size from before maximizing or fullscreen.
@@ -1363,6 +1429,7 @@ fn showIfVisible(t: *Toplevel) void {
     // A shelved window is drawn by the composer as a thumbnail; a window behind another tab is hidden.
     const shown = !t.minimized and onActiveWorkspace(t) and !t.shelved and groupShows(t);
     c.wlr_scene_node_set_enabled(&t.tree.*.node, shown);
+    restackFullscreen();
 }
 
 /// Whether the keyboard goes to `t`, or to nothing a window could be missed by.
@@ -2589,7 +2656,7 @@ fn currentMs() u32 {
 
 /// The transform of a window tree while it is animated (the lookup `render` calls for each tree).
 fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
-    if (node.parent != server.trees[2]) return null;
+    if (node.parent != server.trees[2] and node.parent != server.fs_tree) return null;
     const t: *Toplevel = @ptrCast(@alignCast(node.data orelse return null));
     if (face_filter) |f| {
         // One face of the cube: this workspace's windows (and sticky ones), drawn plainly, and nothing else.
@@ -3293,6 +3360,7 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
     const size = t.contentSize();
     const rect = place_mod.put(workAreaOf(outputOf(t)), size.w, size.h, pos);
     c.wlr_scene_node_set_position(&t.tree.*.node, rect.x, rect.y);
+    restackFullscreen();
     arrange();
 }
 
@@ -3443,6 +3511,7 @@ fn focus(t: *Toplevel) void {
     // A window that appears or is clicked does not take what is being typed
     // into a launcher or prompt; it gets the keyboard when that closes.
     if (exclusiveLayer() == null) keyboardEnter(surface);
+    restackFullscreen();
     updateStacking();
     if (server.inactive_opacity < 1.0 or server.effects.trailfocus or server.effects.opacify) refreshOpacity();
 }
@@ -3471,7 +3540,7 @@ fn windowAt(lx: f64, ly: f64) ?Hit {
         for (server.layer_surfaces.items) |ls| if (@intFromPtr(ls) == @intFromPtr(data)) {
             return .{ .toplevel = null, .layer = ls, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
         };
-        if (parent == server.trees[2] or parent == server.trees[4]) {
+        if (parent == server.trees[2] or parent == server.fs_tree) {
             return .{ .toplevel = @ptrCast(@alignCast(data)), .layer = null, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
         }
     }
@@ -3676,6 +3745,8 @@ fn resetCursorMode() void {
     }
     server.cursor_mode = .passthrough;
     server.grabbed = null;
+    // A window dragged to another screen may uncover a fullscreen one, or cover it.
+    restackFullscreen();
     hideSnapPreview();
 }
 
@@ -5681,6 +5752,7 @@ fn testWrite(what: testipc.Host.What, out: *std.ArrayList(u8)) anyerror!void {
                     .minimized = t.minimized,
                     .maximized = t.maximized,
                     .fullscreen = t.fullscreen,
+                    .raised = t.tree.*.node.parent == server.fs_tree,
                     .floating = t.floating,
                     .x11 = t.xs != null,
                 });
@@ -5893,6 +5965,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const foreign = c.wlr_foreign_toplevel_manager_v1_create(display) orelse return error.NoForeignToplevel;
     var trees: [5]*c.wlr_scene_tree = undefined;
     for (&trees) |*t| t.* = c.wlr_scene_tree_create(&scene.*.tree) orelse return error.NoScene;
+    const fs_tree = c.wlr_scene_tree_create(&scene.*.tree) orelse return error.NoScene;
+    c.wlr_scene_node_place_below(&fs_tree.*.node, &trees[4].*.node);
     const decoration_manager = c.wlr_xdg_decoration_manager_v1_create(display) orelse return error.NoProtocol;
     const virtual_keyboard = c.wlr_virtual_keyboard_manager_v1_create(display) orelse return error.NoProtocol;
     const virtual_pointer = c.wlr_virtual_pointer_manager_v1_create(display) orelse return error.NoProtocol;
@@ -5925,6 +5999,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .layer_shell = layer_shell,
         .foreign = foreign,
         .trees = trees,
+        .fs_tree = fs_tree,
         .idle = idle,
         .output_manager = output_manager,
         .session_lock = session_lock,

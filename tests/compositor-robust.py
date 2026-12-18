@@ -117,13 +117,15 @@ class Wayland(Client):
         self.request(surface, 2, u32(0, 0, 100000, 100000))
         self.request(surface, 6)
 
-    def window(self, app_id, width=300, height=200, pixels=None):
+    def window(self, app_id, width=300, height=200, pixels=None, parent=None):
         if not hasattr(self, "wm_base"):
             self.wm_base = self.global_("xdg_wm_base", 2)
         surface = self.make(self.compositor, 0)
         xdg = self.make(self.wm_base, 2, u32(surface))
         top = self.make(xdg, 1)
         self.request(top, 3, string(app_id))
+        if parent:
+            self.request(top, 1, u32(parent["top"]))
         self.request(surface, 6)
         self.sync()
         serial = self.seen(xdg, 0)[-1]
@@ -321,6 +323,27 @@ def huge_window(desktop):
     client.window("next")
     desktop.alive()
     require(0 < desktop.windows()["huge"]["width"] <= 32767, f"not clamped: {desktop.windows()['huge']}")
+
+
+@case("fullscreen-focus")
+def fullscreen_focus(desktop):
+    """R3-CMP-005: a fullscreen window must not stay on top of the window that has the keyboard."""
+    client = desktop.client()
+    first = client.window("video")
+    client.request(first["top"], 11, u32(0))  # set_fullscreen
+    client.sync()
+    require(desktop.windows()["video"]["raised"], "a focused fullscreen window is not above the panels")
+    client.window("ask", 200, 100, parent=first)
+    windows = desktop.windows()
+    require(windows["video"]["raised"] and windows["ask"]["raised"], f"its dialog is hidden: {windows}")
+    other = client.window("editor")
+    windows = desktop.windows()
+    require(windows["editor"]["focused"] and not windows["video"]["raised"] and not windows["ask"]["raised"],
+            f"the fullscreen window stayed over the focused one: {windows}")
+    client.request(other["top"], 0)
+    client.sync()
+    require(desktop.windows()["video"]["raised"], "not raised again when it got the keyboard back")
+    desktop.alive()
 
 
 def main(bindir, wanted):
