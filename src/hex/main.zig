@@ -2769,6 +2769,17 @@ const HexEditor = struct {
         defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
+        // Asked first: a pipe freezes the window and /dev/zero never ends (R3-VWR-011).
+        const info = file.queryInfo("standard::size,standard::type", .{}, null, &err) orelse {
+            if (err) |e| {
+                defer e.free();
+                self.fail(common.tr("Cannot open the file"), e);
+            }
+            return;
+        };
+        defer info.as(gobject.Object).unref();
+        if (info.getFileType() != .regular) return self.status.setText(common.tr("Only ordinary files can be compared."));
+        if (info.getSize() > 256 << 20) return self.status.setText(common.tr("That file is too large to compare."));
         var contents: [*]u8 = undefined;
         var length: usize = 0;
         if (glib.fileGetContents(path, &contents, &length, &err) == 0) {
