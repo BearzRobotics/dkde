@@ -30,12 +30,10 @@ pub fn formatCountdown(buf: []u8, remaining_ms: u64) []const u8 {
     return r catch "";
 }
 
-/// Seconds from `now` (seconds since midnight) until the next time the clock
-/// shows `target` (also seconds since midnight); a target that has passed
-/// today means tomorrow, and a target equal to now means a full day.
-pub fn secondsUntil(now: u32, target: u32) u32 {
-    const day: u32 = 86400;
-    return if (target > now) target - now else target + day - now;
+/// The days from today to an alarm at `target` when the clock shows `now` (both
+/// seconds since midnight): 0, or 1 when that time has passed today or is now.
+pub fn alarmDay(now: u32, target: u32) u1 {
+    return if (target > now) 0 else 1;
 }
 
 test "elapsed time" {
@@ -53,8 +51,10 @@ test "countdown rounds up" {
     try std.testing.expectEqualStrings("1:00:00", formatCountdown(&buf, 3600000));
 }
 
-test "alarm distance" {
-    try std.testing.expectEqual(@as(u32, 3600), secondsUntil(8 * 3600, 9 * 3600));
-    try std.testing.expectEqual(@as(u32, 23 * 3600), secondsUntil(9 * 3600, 8 * 3600));
-    try std.testing.expectEqual(@as(u32, 86400), secondsUntil(100, 100));
+test "alarm day" {
+    try std.testing.expectEqual(@as(u1, 0), alarmDay(8 * 3600, 9 * 3600));
+    // 23:30 set the evening before a spring-forward night is that evening.
+    try std.testing.expectEqual(@as(u1, 0), alarmDay(22 * 3600, 23 * 3600 + 1800));
+    try std.testing.expectEqual(@as(u1, 1), alarmDay(3600, 1800));
+    try std.testing.expectEqual(@as(u1, 1), alarmDay(100, 100));
 }

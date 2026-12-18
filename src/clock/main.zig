@@ -288,14 +288,18 @@ const Clock = struct {
         defer now.unref();
         const now_s: u32 = @intCast(now.getHour() * 3600 + now.getMinute() * 60 + now.getSecond());
         const target: u32 = @intCast(self.al_hour.getValueAsInt() * 3600 + self.al_minute.getValueAsInt() * 60);
-        const wait = pure.secondsUntil(now_s, target);
         // The time on the wall is what counts: a timer set for the whole wait
         // stands still while the computer sleeps and knows nothing of the clock
         // being changed. So the day is kept, and the clock looked at often.
-        const day = now.addSeconds(@floatFromInt(wait)) orelse return;
+        // A day of the calendar, not 86400 seconds: around a change to or from
+        // summer time the two differ.
+        const day = now.addDays(pure.alarmDay(now_s, target)) orelse return;
         defer day.unref();
         self.al_day = .{ day.getYear(), day.getMonth(), day.getDayOfMonth() };
         self.al_time = .{ self.al_hour.getValueAsInt(), self.al_minute.getValueAsInt() };
+        const due = self.alarmDue() orelse return;
+        defer due.unref();
+        const wait: u32 = @intCast(@max(0, due.toUnix() - now.toUnix()));
         self.al_source = glib.timeoutAddSeconds(2, onAlarmCheck, self);
         var buf: [96]u8 = undefined;
         self.al_status.setText(std.fmt.bufPrintSentinel(&buf, "Alarm set for {d:0>2}:{d:0>2}, in {d} h {d} min.", .{
@@ -306,13 +310,18 @@ const Clock = struct {
         }, 0) catch "");
     }
 
+    /// The moment the alarm is for, in the time zone as it is now.
+    fn alarmDue(self: *const Clock) ?*glib.DateTime {
+        // A time the clocks skip (spring forward) does not exist: the alarm is for the minutes after the gap.
+        return glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse
+            glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0] + 1, 0, 0);
+    }
+
     fn onAlarmCheck(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Clock = @ptrCast(@alignCast(data.?));
         // Worked out afresh each time, so that it follows the time zone and
         // summer time.
-        // A time the clocks skip (spring forward) does not exist: the alarm is for the minutes after the gap.
-        const due = glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse
-            (glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0] + 1, 0, 0) orelse return 1);
+        const due = self.alarmDue() orelse return 1;
         defer due.unref();
         const now = glib.DateTime.newNowLocal() orelse return 1;
         defer now.unref();
