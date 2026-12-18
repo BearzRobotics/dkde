@@ -61,6 +61,8 @@ const Server = struct {
     trees: [5]*c.wlr_scene_tree,
     /// Above the panels and below the overlay layer: the fullscreen window in use, with its dialogs.
     fs_tree: *c.wlr_scene_tree,
+    /// Above that one: X11 menus and tooltips, which belong over whichever window they came from.
+    menu_tree: *c.wlr_scene_tree,
     layer_surfaces: std.ArrayList(*LayerSurface) = .empty,
     /// What the layer surfaces (panels) leave free for windows.
     usable: ?layout.Rect = null,
@@ -830,10 +832,15 @@ const Toplevel = struct {
         const self: *Toplevel = @fieldParentPtr("map", listener.?);
         c._wlr_log(c.WLR_INFO, "window mapped: %s", self.title());
         if (self.unmanaged()) {
-            // A menu or tooltip of an X11 program: where it asks, above the windows, not in any list.
+            // A menu or tooltip of an X11 program: where it asks, above the windows, not in any list. It may
+            // have been created long before, so it is put on top each time it is shown.
+            c.wlr_scene_node_reparent(&self.tree.*.node, server.menu_tree);
+            c.wlr_scene_node_raise_to_top(&self.tree.*.node);
             c.wlr_scene_node_set_position(&self.tree.*.node, self.xs.?.x, self.xs.?.y);
             return;
         }
+        // An X11 window that was a menu the last time it was shown is in the menus' layer still.
+        if (self.tree.*.node.parent == server.menu_tree) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
         server.toplevels.append(gpa, self) catch return;
         server.managed.append(gpa, self) catch {};
         self.listed = true;
@@ -2717,7 +2724,7 @@ fn currentMs() u32 {
 
 /// The transform of a window tree while it is animated (the lookup `render` calls for each tree).
 fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
-    if (node.parent != server.trees[2] and node.parent != server.fs_tree) return null;
+    if (node.parent != server.trees[2] and node.parent != server.fs_tree and node.parent != server.menu_tree) return null;
     const t: *Toplevel = @ptrCast(@alignCast(node.data orelse return null));
     if (face_filter) |f| {
         // One face of the cube: this workspace's windows (and sticky ones), drawn plainly, and nothing else.
@@ -3610,7 +3617,7 @@ fn windowAt(lx: f64, ly: f64) ?Hit {
         for (server.layer_surfaces.items) |ls| if (@intFromPtr(ls) == @intFromPtr(data)) {
             return .{ .toplevel = null, .layer = ls, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
         };
-        if (parent == server.trees[2] or parent == server.fs_tree) {
+        if (parent == server.trees[2] or parent == server.fs_tree or parent == server.menu_tree) {
             return .{ .toplevel = @ptrCast(@alignCast(data)), .layer = null, .surface = scene_surface.*.surface, .sx = sx, .sy = sy };
         }
     }
@@ -6039,6 +6046,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     for (&trees) |*t| t.* = c.wlr_scene_tree_create(&scene.*.tree) orelse return error.NoScene;
     const fs_tree = c.wlr_scene_tree_create(&scene.*.tree) orelse return error.NoScene;
     c.wlr_scene_node_place_below(&fs_tree.*.node, &trees[4].*.node);
+    const menu_tree = c.wlr_scene_tree_create(&scene.*.tree) orelse return error.NoScene;
+    c.wlr_scene_node_place_below(&menu_tree.*.node, &trees[4].*.node);
     const decoration_manager = c.wlr_xdg_decoration_manager_v1_create(display) orelse return error.NoProtocol;
     const virtual_keyboard = c.wlr_virtual_keyboard_manager_v1_create(display) orelse return error.NoProtocol;
     const virtual_pointer = c.wlr_virtual_pointer_manager_v1_create(display) orelse return error.NoProtocol;
@@ -6072,6 +6081,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .foreign = foreign,
         .trees = trees,
         .fs_tree = fs_tree,
+        .menu_tree = menu_tree,
         .idle = idle,
         .output_manager = output_manager,
         .session_lock = session_lock,
