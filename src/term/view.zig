@@ -516,7 +516,6 @@ pub const TerminalView = struct {
         _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
         if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
         self.installControllers();
-        if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
         _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
 
         // Start the child.
@@ -586,6 +585,9 @@ pub const TerminalView = struct {
         _ = channel.setEncoding(null, null);
         self.read_source = glib.ioAddWatch(channel, .{ .in = true, .hup = true, .err = true }, onPtyReadable, self);
         self.child_watch = glib.childWatchAdd(self.pty.pid, onChildExit, self);
+        // Last, when nothing can fail any more: a timer left behind by a failed
+        // spawn would run on freed memory (R3-TRM-002).
+        if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
         return self;
     }
 
