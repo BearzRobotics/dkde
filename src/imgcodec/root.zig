@@ -161,7 +161,11 @@ fn decodeIsolated(allocator: std.mem.Allocator, bytes: []const u8, claimed: u64)
         // A panic's stack trace is not for the user; the parent says what happened.
         const null_fd = open("/dev/null", 1);
         if (null_fd >= 0) _ = dup2(null_fd, 2);
-        const result = decodeInProcess(std.heap.c_allocator, bytes, base[@sizeOf(Shared)..total]);
+        // Pages straight from the kernel, not malloc: its locks are not to be
+        // relied on after a fork, and in a static musl build Zig's `malloc` can
+        // be linked with the system's `malloc_usable_size` (mimalloc's), which
+        // crashes on its pointers (R3-EXTRA-001).
+        const result = decodeInProcess(std.heap.page_allocator, bytes, base[@sizeOf(Shared)..total]);
         if (result) |d| {
             shared.width = d.width;
             shared.height = d.height;
