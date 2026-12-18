@@ -478,9 +478,26 @@ const HexEditor = struct {
         return self;
     }
 
+    /// `dropLoad` for a tab that stays open.
+    fn cancelLoading(self: *HexEditor) void {
+        if (self.loading == null) return;
+        self.dropLoad();
+        self.page.as(gtk.Widget).setSensitive(1);
+        self.updateStatus();
+    }
+
+    /// Gives up a read still going on: what it brings is thrown away.
+    fn dropLoad(self: *HexEditor) void {
+        const job = self.loading orelse return;
+        job.editor = null;
+        job.cancel.cancel();
+        self.loading = null;
+    }
+
     /// Nothing open and nothing changed: a new file can take this tab over.
     fn isPristine(self: *const HexEditor) bool {
-        return self.path == null and self.disk == null and !self.buffer.isModified() and self.buffer.len() == 0;
+        // A file on its way makes the tab taken (R3-VWR-009).
+        return self.loading == null and self.path == null and self.disk == null and !self.buffer.isModified() and self.buffer.len() == 0;
     }
 
     fn adopt(self: *HexEditor, window: *gtk.Window) void {
@@ -504,11 +521,7 @@ const HexEditor = struct {
     }
 
     fn onDestroy(_: *gtk.Box, self: *HexEditor) callconv(.c) void {
-        if (self.loading) |job| {
-            job.editor = null;
-            job.cancel.cancel();
-            self.loading = null;
-        }
+        self.dropLoad();
         self.closeToolWindows();
         if (self.reparse_source != 0) _ = glib.Source.remove(self.reparse_source);
         self.cancelScan();
@@ -927,6 +940,7 @@ const HexEditor = struct {
                 self.updateAll();
             },
             .new => {
+                self.cancelLoading();
                 self.buffer.load("") catch return;
                 self.clearStructure();
                 if (self.path) |p| self.allocator.free(p);
@@ -2022,6 +2036,8 @@ const HexEditor = struct {
             }
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open the disk"), common.tr("The device could not be opened."));
         };
+        // A file still being read must not land on top of the device.
+        self.cancelLoading();
         self.closeDisk();
         var sector: u32 = 512;
         if (disk_mod.list(self.allocator)) |infos| {
@@ -2419,6 +2435,7 @@ const HexEditor = struct {
             h.closeHandle();
             return;
         };
+        self.cancelLoading();
         self.closeDisk();
         self.disk = .{ .handle = handle, .path = key, .sector = 512, .origin = start, .process = label };
         self.view.fixed_size = true;
