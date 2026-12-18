@@ -4375,10 +4375,30 @@ fn addTablet(device: *c.wlr_input_device) void {
 // compositor's own gestures (moving a window by its edge, the overview, the shelf) stay with the pointer.
 
 var touch_devices: usize = 0;
-var touch_destroy_listeners: [8]c.wl_listener = std.mem.zeroes([8]c.wl_listener);
 
-fn onTouchDeviceGone(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
-    if (touch_devices > 0) touch_devices -= 1;
+/// A touch screen, kept so that its removal is noticed. The listener must come off the device's signal before
+/// wlroots finishes the device, or it aborts the compositor (unplugging, suspend, switching consoles, exit).
+const TouchDevice = struct {
+    destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+
+    fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *TouchDevice = @fieldParentPtr("destroy", listener.?);
+        unlisten(&self.destroy);
+        gpa.destroy(self);
+        touch_devices -= 1;
+        updateCapabilities();
+    }
+};
+
+fn addTouch(device: *c.wlr_input_device) void {
+    const t = gpa.create(TouchDevice) catch return;
+    t.* = .{};
+    touch_devices += 1;
+    listen(&device.events.destroy, &t.destroy, TouchDevice.onDestroy);
+}
+
+/// Tells programs what kinds of input there are.
+fn updateCapabilities() void {
     var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
     if (server.keyboards.items.len > 0) caps |= c.WL_SEAT_CAPABILITY_KEYBOARD;
     if (touch_devices > 0) caps |= c.WL_SEAT_CAPABILITY_TOUCH;
@@ -5153,15 +5173,11 @@ fn onNewInput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         c.WLR_INPUT_DEVICE_TOUCH => {
             // Mapped to the screen, as a touch screen is: a point on it is a point on the layout.
             c.wlr_cursor_attach_input_device(server.cursor, device);
-            touch_devices += 1;
-            listen(&device.events.destroy, &touch_destroy_listeners[@min(touch_devices - 1, touch_destroy_listeners.len - 1)], onTouchDeviceGone);
+            addTouch(device);
         },
         else => {},
     }
-    var caps: u32 = c.WL_SEAT_CAPABILITY_POINTER;
-    if (server.keyboards.items.len > 0) caps |= c.WL_SEAT_CAPABILITY_KEYBOARD;
-    if (touch_devices > 0) caps |= c.WL_SEAT_CAPABILITY_TOUCH;
-    c.wlr_seat_set_capabilities(server.seat, caps);
+    updateCapabilities();
 }
 
 /// Clients that ask for server-side decorations get client-side ones: the windows draw their own title bars.
