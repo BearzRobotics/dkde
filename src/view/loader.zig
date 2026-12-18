@@ -500,13 +500,24 @@ fn thumbPath(buf: []u8, uri: [:0]const u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/thumbnails/normal/{s}.png", .{ std.mem.span(glib.getUserCacheDir()), std.mem.span(md5) }, 0) catch null;
 }
 
+/// Whether the size the file's header declares is one that may be decoded.
+fn smallEnough(path: [*:0]const u8) bool {
+    var w: c_int = 0;
+    var h: c_int = 0;
+    if (gdkpixbuf.Pixbuf.getFileInfo(path, &w, &h) == null or w <= 0 or h <= 0) return false;
+    return @as(u64, @intCast(w)) * @as(u64, @intCast(h)) <= imgcodec.pixelLimit();
+}
+
 fn thumbnail(uri: [:0]const u8) ?*gdkpixbuf.Pixbuf {
     const file = gio.File.newForUri(uri);
     defer file.as(gobject.Object).unref();
     // Only local files: reading a whole remote folder for thumbnails is too slow.
     const path = file.getPath() orelse return null;
     defer glib.free(path);
-    const info = file.queryInfo("time::modified", .{}, null, null) orelse return null;
+    const info = file.queryInfo("time::modified,standard::size,standard::type", .{}, null, null) orelse return null;
+    // A thumbnail obeys the same limits as the picture shown: a pipe is never
+    // opened, and gdk-pixbuf decodes a PNG in full before scaling it (R3-VWR-006).
+    const readable = info.getFileType() == .regular and @as(u64, @intCast(@max(info.getSize(), 0))) <= max_file_bytes;
     const mtime = info.getAttributeUint64("time::modified");
     info.as(gobject.Object).unref();
     var mbuf: [24]u8 = undefined;
@@ -520,6 +531,7 @@ fn thumbnail(uri: [:0]const u8) ?*gdkpixbuf.Pixbuf {
             pb.as(gobject.Object).unref();
         }
     }
+    if (!readable or !smallEnough(path)) return null;
     const scaled = gdkpixbuf.Pixbuf.newFromFileAtScale(path, thumb_size, thumb_size, 1, null) orelse return null;
     // A new reference either way (the same pixbuf when already upright).
     defer scaled.as(gobject.Object).unref();
@@ -559,5 +571,21 @@ test "a file written again after it was read is seen to have changed" {
     try std.testing.expect(!std.meta.eql(before, stampOf(uri).?));
     _ = std.c.unlink(path);
     try std.testing.expect(stampOf(uri) == null);
+    _ = std.c.rmdir(root);
+}
+
+test "a picture declaring more pixels than the limit gets no thumbnail" {
+    const root = glib.Dir.makeTmp("dkde-view-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    var buf: [512]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buf, "{s}/p.png", .{std.mem.span(root)}, 0);
+    // Grey PNGs, 8x8 and 100000x100000; neither is decoded.
+    const small = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x08\x00\x00\x00\x08\x08\x00\x00\x00\x00\xe1\x64\xe1\x57\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\x60\xa0\x0e\x00\x00\x00\x48\x00\x01\x2e\xb8\x3c\x7e\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    try std.testing.expect(glib.fileSetContents(path, small, small.len, null) != 0);
+    try std.testing.expect(smallEnough(path));
+    const huge = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x01\x86\xa0\x00\x01\x86\xa0\x08\x00\x00\x00\x00\x8d\x39\x54\x14\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\x60\xa0\x0e\x00\x00\x00\x48\x00\x01\x2e\xb8\x3c\x7e\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
+    try std.testing.expect(glib.fileSetContents(path, huge, huge.len, null) != 0);
+    try std.testing.expect(!smallEnough(path));
+    _ = std.c.unlink(path);
     _ = std.c.rmdir(root);
 }
