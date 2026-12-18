@@ -82,6 +82,8 @@ const Host = struct {
     allocator: std.mem.Allocator,
     window: *gtk.ApplicationWindow,
     notebook: *gtk.Notebook,
+    /// The close being asked for comes from the answer to a question, not the user.
+    continuing_quit: bool = false,
     tabs: std.ArrayList(*HexEditor) = .empty,
     /// hex.toml, for the window's size and the inspector; each tab also reads it.
     config: common.Config,
@@ -265,7 +267,10 @@ const Host = struct {
     }
 
     fn closeTab(self: *Host, tab: *HexEditor) void {
-        if (self.tabs.items.len <= 1) return self.window.as(gtk.Window).close();
+        if (self.tabs.items.len <= 1) {
+            self.continuing_quit = true;
+            return self.window.as(gtk.Window).close();
+        }
         for (self.tabs.items, 0..) |t, i| if (t == tab) {
             _ = self.tabs.orderedRemove(i);
             self.notebook.removePage(@intCast(i));
@@ -292,7 +297,14 @@ const Host = struct {
     /// Asks about each tab with unsaved changes, one at a time; each answer
     /// closes the window again until none is left.
     fn onCloseRequest(_: *gtk.Window, self: *Host) callconv(.c) c_int {
-        for (self.tabs.items, 0..) |t, i| if (t.buffer.isModified()) {
+        // "Discard" holds only while this run of questions goes on: a tab
+        // discarded before a "Cancel" still has its edits, and is asked about
+        // again (R3-VWR-003).
+        if (!self.continuing_quit) for (self.tabs.items) |t| {
+            t.discard = false;
+        };
+        self.continuing_quit = false;
+        for (self.tabs.items, 0..) |t, i| if (t.buffer.isModified() and !t.discard) {
             self.notebook.setCurrentPage(@intCast(i));
             t.confirmDiscard(.quit);
             return 1;
@@ -344,6 +356,9 @@ const HexEditor = struct {
     needle: ?[]u8 = null,
     closing_after_save: bool = false,
     pending: ?Pending = null,
+    /// "Discard" was answered and the tab is on its way out. The buffer stays
+    /// modified, as nothing has been written.
+    discard: bool = false,
 
     // Structure (Kaitai formats).
     config: common.Config,
@@ -890,12 +905,13 @@ const HexEditor = struct {
                 dialog.open(self.window.as(gtk.Window), null, onOpenChosen, self);
             },
             .close => {
-                // The changes are saved or dropped: mark it clean so closing does not ask again.
-                self.buffer.markSaved();
+                // The changes are saved or dropped: closing does not ask again.
+                self.discard = true;
                 self.host.closeTab(self);
             },
             .quit => {
-                self.buffer.markSaved();
+                self.discard = true;
+                self.host.continuing_quit = true;
                 self.window.as(gtk.Window).close();
             },
             .revert => if (self.path) |p| {
