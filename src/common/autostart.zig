@@ -255,9 +255,23 @@ fn userEntryExists(id: []const u8) bool {
     return glib.fileTest(path, .{ .exists = true }) != 0;
 }
 
+/// A typed command as an `Exec` value: there "%" starts a field code, which
+/// would be dropped or replaced at login, so each one is doubled.
+pub fn literalExec(buf: []u8, command: []const u8) ?[]const u8 {
+    var n: usize = 0;
+    for (command) |c| {
+        const times: usize = if (c == '%') 2 else 1;
+        if (n + times > buf.len) return null;
+        @memset(buf[n..][0..times], c);
+        n += times;
+    }
+    return buf[0..n];
+}
+
 /// Adds the user's own startup command (or app: `icon` from its entry).
-/// Returns the new entry's id.
-pub fn addCommand(buf: []u8, name: []const u8, command: []const u8, icon: ?[]const u8, terminal: bool) Error![]const u8 {
+/// `exec` is the `Exec` value: a typed command goes through `literalExec`
+/// first. Returns the new entry's id.
+pub fn addCommand(buf: []u8, name: []const u8, exec: []const u8, icon: ?[]const u8, terminal: bool) Error![]const u8 {
     var ub: [512]u8 = undefined;
     const dir = userDir(&ub) orelse return error.Unwritable;
     const id = idFor(buf, name, userEntryExists);
@@ -269,7 +283,7 @@ pub fn addCommand(buf: []u8, name: []const u8, command: []const u8, icon: ?[]con
     var cb: [1024]u8 = undefined;
     kf.setString("Desktop Entry", "Type", "Application");
     kf.setString("Desktop Entry", "Name", std.fmt.bufPrintSentinel(&nb, "{s}", .{name}, 0) catch return error.Unwritable);
-    kf.setString("Desktop Entry", "Exec", std.fmt.bufPrintSentinel(&cb, "{s}", .{command}, 0) catch return error.Unwritable);
+    kf.setString("Desktop Entry", "Exec", std.fmt.bufPrintSentinel(&cb, "{s}", .{exec}, 0) catch return error.Unwritable);
     if (icon) |i| if (i.len > 0) {
         var ib: [256]u8 = undefined;
         kf.setString("Desktop Entry", "Icon", std.fmt.bufPrintSentinel(&ib, "{s}", .{i}, 0) catch return error.Unwritable);
@@ -313,6 +327,14 @@ fn startTime(stat: []const u8) ?[]const u8 {
     var fields = std.mem.tokenizeScalar(u8, stat[close + 1 ..], ' ');
     for (3..22) |_| _ = fields.next() orelse return null;
     return fields.next();
+}
+
+test "a typed command keeps its percent signs" {
+    var b: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("date +%%F", literalExec(&b, "date +%F").?);
+    try std.testing.expectEqualStrings("notify-send \"disk 90%%\"", literalExec(&b, "notify-send \"disk 90%\"").?);
+    var small: [2]u8 = undefined;
+    try std.testing.expectEqual(@as(?[]const u8, null), literalExec(&small, "a%"));
 }
 
 test "a session is known by its pid and when it started" {

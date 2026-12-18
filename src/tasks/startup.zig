@@ -402,6 +402,9 @@ pub const Page = struct {
         search: *gtk.SearchEntry,
         infos: std.ArrayList(*gio.AppInfo) = .empty,
         icon: [128]u8 = @splat(0),
+        /// The command as the chosen app filled it in.
+        chosen: [512]u8 = undefined,
+        chosen_len: usize = 0,
     };
 
     fn onAdd(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -539,6 +542,8 @@ pub const Page = struct {
         }
         cb[n] = 0;
         st.command.as(gtk.Editable).setText(cb[0..n :0]);
+        @memcpy(st.chosen[0..n], cb[0..n]);
+        st.chosen_len = n;
         @memset(&st.icon, 0);
         if (info.getIcon()) |gi| if (gi.toString()) |s| {
             defer glib.free(s);
@@ -567,7 +572,13 @@ pub const Page = struct {
         if (name.len == 0) name = guessName(command);
         var idb: [96]u8 = undefined;
         const page = st.page;
-        _ = autostart.addCommand(&idb, name, command, autostart.Entry.get(&st.icon), st.terminal.getActive() != 0) catch
+        // A chosen app's command is already an `Exec` value; a typed one is not.
+        var eb: [2048]u8 = undefined;
+        const exec = if (std.mem.eql(u8, command, std.mem.trim(u8, st.chosen[0..st.chosen_len], " ")))
+            command
+        else
+            autostart.literalExec(&eb, command) orelse return common.dialogs.showError(st.window, t("The startup app could not be saved"), null);
+        _ = autostart.addCommand(&idb, name, exec, autostart.Entry.get(&st.icon), st.terminal.getActive() != 0) catch
             return common.dialogs.showError(st.window, t("The startup app could not be saved"), null);
         st.window.destroy();
         page.reload();
