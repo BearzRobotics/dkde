@@ -162,6 +162,8 @@ pub const SettingsWindow = struct {
     term_previews: std.ArrayList(*termpreview.TermPreview) = .empty,
     profile_name: ?[]u8 = null,
     debounce_source: c_uint = 0,
+    /// The pointer speed `debounce_source` is waiting to write.
+    speed_pending: f64 = 0,
     /// The sound tool that answered, found when the Sound page is built.
     audio_backend: ?audio.Backend = null,
     accounts_list: ?*gtk.ListBox = null,
@@ -398,6 +400,8 @@ pub const SettingsWindow = struct {
     }
 
     fn onCloseRequest(_: *gtk.Window, self: *SettingsWindow) callconv(.c) c_int {
+        // While the window is still there to report a failure.
+        self.flushSpeed();
         if (self.pendingCount() == 0) return 0;
         common.dialogs.chooseWithDefault(
             self.window.as(gtk.Window),
@@ -500,7 +504,7 @@ pub const SettingsWindow = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *SettingsWindow) callconv(.c) void {
-        if (self.debounce_source != 0) _ = glib.Source.remove(self.debounce_source);
+        self.flushSpeed();
         for (self.font_rows.items) |r| {
             for (r.names) |n| self.allocator.free(n);
             self.allocator.free(r.names);
@@ -3229,7 +3233,8 @@ pub const SettingsWindow = struct {
     }
 
     /// Dragging the slider fires constantly; apply once it settles.
-    fn onSpeed(_: *gtk.Range, self: *SettingsWindow) callconv(.c) void {
+    fn onSpeed(range: *gtk.Range, self: *SettingsWindow) callconv(.c) void {
+        self.speed_pending = range.getValue();
         if (self.debounce_source != 0) _ = glib.Source.remove(self.debounce_source);
         self.debounce_source = glib.timeoutAdd(400, applySpeed, self);
     }
@@ -3237,19 +3242,27 @@ pub const SettingsWindow = struct {
     fn applySpeed(data: ?*anyopaque) callconv(.c) c_int {
         const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
         self.debounce_source = 0;
-        // The slider is found again through the visible page.
-        const page = self.stack.getChildByName("mouse") orelse return 0;
-        const row = page.getFirstChild().?.getNextSibling() orelse return 0;
-        const scale: *gtk.Scale = @ptrCast(row.getFirstChild().?.getNextSibling().?);
+        self.writeSpeed();
+        return 0;
+    }
+
+    /// Writes a speed still waiting, before the window goes.
+    fn flushSpeed(self: *SettingsWindow) void {
+        if (self.debounce_source == 0) return;
+        _ = glib.Source.remove(self.debounce_source);
+        self.debounce_source = 0;
+        self.writeSpeed();
+    }
+
+    fn writeSpeed(self: *SettingsWindow) void {
         var buf: [32]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "{d:.1}", .{scale.as(gtk.Range).getValue()}) catch return 0;
+        const text = std.fmt.bufPrint(&buf, "{d:.1}", .{self.speed_pending}) catch return;
         if (self.ownSession()) {
             var line: [48]u8 = undefined;
-            self.setCompositorValue("input", "pointer_speed", std.fmt.bufPrint(&line, "pointer_speed = {s}", .{text}) catch return 0);
-            return 0;
+            self.setCompositorValue("input", "pointer_speed", std.fmt.bufPrint(&line, "pointer_speed = {s}", .{text}) catch return);
+            return;
         }
         self.editLabwcFile("rc.xml", LibinputEdit, .{ .tag = "pointerSpeed", .value = text });
-        return 0;
     }
 
     fn onNatural(_: *gtk.Switch, state: c_int, self: *SettingsWindow) callconv(.c) c_int {
