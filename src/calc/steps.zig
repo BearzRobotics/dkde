@@ -246,6 +246,7 @@ fn writePrec(a: std.mem.Allocator, n: *const N, outer: u8, right: bool) Error![]
         .pct => |x| return std.fmt.allocPrint(a, "{s}%", .{try writePrec(a, x, 6, false)}),
         .call => |c| {
             const inner = try write(a, c.arg);
+            if (std.mem.eql(u8, c.name, "logic_not")) return std.fmt.allocPrint(a, "not {s}", .{try wrap(a, inner, precOf(c.arg) < 7)});
             if (std.mem.eql(u8, c.name, "sqrt")) return std.fmt.allocPrint(a, "√{s}", .{try wrap(a, inner, precOf(c.arg) < 7)});
             return std.fmt.allocPrint(a, "{s}({s})", .{ c.name, inner });
         },

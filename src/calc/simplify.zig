@@ -410,6 +410,31 @@ pub const Ctx = struct {
         };
     }
 
+    /// The comparisons and logic words are calls in the tree, and are written
+    /// back as they are typed; null for any other call.
+    fn printOperator(self: *Ctx, name: []const u8, args: []const *Node, outer: u8) eval.Error!?[]u8 {
+        const a = self.a;
+        const text = if (std.mem.eql(u8, name, "logic_not") and args.len == 1)
+            try std.fmt.allocPrint(a, "not {s}", .{try self.printPrec(args[0], if (args[0].* == .call) 1 else 6)})
+        else blk: {
+            if (args.len != 2) return null;
+            const comparisons = [_][2][]const u8{ .{ "lt", "<" }, .{ "le", "≤" }, .{ "gt", ">" }, .{ "ge", "≥" }, .{ "ne", "≠" } };
+            for (comparisons) |c| if (std.mem.eql(u8, name, c[0]))
+                break :blk try std.fmt.allocPrint(a, "{s} {s} {s}", .{ try self.printPrec(args[0], 1), c[1], try self.printPrec(args[1], 1) });
+            const word = if (std.mem.eql(u8, name, "logic_and")) "and" else if (std.mem.eql(u8, name, "logic_or")) "or" else return null;
+            var sides: [2][]u8 = undefined;
+            for (args, &sides) |x, *side| {
+                // "a and b or c": the other word takes brackets.
+                const other = x.* == .call and std.mem.startsWith(u8, x.call.name, "logic_") and
+                    !std.mem.eql(u8, x.call.name, name) and !std.mem.eql(u8, x.call.name, "logic_not");
+                side.* = try self.printPrec(x, if (other) 1 else 0);
+            }
+            break :blk try std.fmt.allocPrint(a, "{s} {s} {s}", .{ sides[0], word, sides[1] });
+        };
+        if (outer > 0) return try std.fmt.allocPrint(a, "({s})", .{text});
+        return text;
+    }
+
     fn printPrec(self: *Ctx, n: *const Node, outer: u8) eval.Error![]u8 {
         const a = self.a;
         const p = prec(n);
@@ -424,6 +449,7 @@ pub const Ctx = struct {
             },
             .name => |nm| try a.dupe(u8, nm.text),
             .call => |c| blk: {
+                if (try self.printOperator(c.name, c.args, outer)) |written| return written;
                 var out: std.ArrayList(u8) = .empty;
                 try out.appendSlice(a, c.name);
                 try out.append(a, '(');

@@ -601,3 +601,11 @@ test "a function name with no brackets takes the next term" {
     try runShows(&s, "2", "sqrt(4)");
     try runShows(&s, "6", "x = 3; 2 x");
 }
+
+test "comparisons and logic words are written as operators" {
+    var s: eval.Session = .{ .gpa = std.testing.allocator };
+    defer s.deinit();
+    try runShows(&s, "x < 1 or x > 2", "x < 1 or x > 2");
+    try runShows(&s, "not x", "not x");
+    try runShows(&s, "a and b", "simplify(a and b)");
+}
