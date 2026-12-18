@@ -136,6 +136,8 @@ pub fn build(b: *std.Build) void {
     gfx_mod.addImport("toml", toml);
     for ([_][]const u8{ wlroots, "wayland-server", "xkbcommon", "libinput", "pixman-1", "glesv2", "egl" }) |library| gfx_mod.linkSystemLibrary(library, .{});
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gfx_mod })).step);
+    // And those of main.zig itself, which only a test of the whole program compiles.
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = root })).step);
 
     const run = b.addRunArtifact(exe);
     b.step("run", "Run the compositor").dependOn(&run.step);

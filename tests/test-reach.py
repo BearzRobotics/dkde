@@ -3,7 +3,7 @@
 """test-reach.py: find Zig files whose tests never run.
 
 Zig only runs a file's tests when the test build reaches the file. A file is
-taken as reached when it is a test root named in a build.zig, when a `test`
+taken as reached when a build.zig makes a test of it (addTest or addTests), when a `test`
 block names it with @import, when core.zig or a package root publishes it, or
 when a reached file's test block names it. This reads the text only; it is a
 guard against forgetting a new file, not a proof.
@@ -34,12 +34,32 @@ def imports(text, base):
         yield (base.parent / name).resolve()
 
 
+def test_roots(text):
+    """The files a build script makes tests of; other files it names (a program's
+    root, a module others import) do not have their tests run by that."""
+    modules = [(m.start(), m.group(1), m.group(2)) for m in re.finditer(
+        r'const (\w+) = [^;]*?(?:createModule|addModule)\([^;]*?\.path\("([^"]+\.zig)"\)', text)]
+    uses = list(re.finditer(r"addTest\(\.\{ \.root_module = (\w+)", text))
+    uses += re.finditer(r"addTests\(\w+, \w+, (\w+)\)", text)
+    for use in uses:
+        # The variable of that name defined last before this use.
+        named = [file for at, name, file in modules if name == use.group(1) and at < use.start()]
+        if named:
+            yield named[-1]
+    # A module made in the call itself.
+    yield from re.findall(r'addTests\(\w+, \w+, \w+\.createModule\([^;]*?\.path\("([^"]+\.zig)"\)', text)
+    # A list of files, each given its own test.
+    for names, variable, body in re.findall(r"inline for \(\.\{([^}]*)\}\) \|(\w+)\| \{(.*?)^    \}", text, re.M | re.S):
+        if f".path({variable})" in body and "addTest(" in body:
+            yield from re.findall(r'"([^"]+\.zig)"', names)
+
+
 reached = set()
-# Test roots: files named in a build script (build.zig, or a program's own build description).
+# Test roots, from the build scripts (build.zig, or a program's own build description).
 for path, text in texts.items():
     if path.name != "build.zig":
         continue
-    for name in re.findall(r'"([\w./-]+\.zig)"', text):
+    for name in test_roots(text):
         for base in (path.parent, root):
             candidate = (base / name).resolve()
             if candidate in texts:
