@@ -56,6 +56,14 @@ const page_timeout_ms: c_int = 30_000;
 const max_side = 16384;
 const max_pixels: u64 = 128 * 1000 * 1000;
 
+/// The pixels per point to draw a `w` by `h` point page with: `wanted`, or as
+/// many as keep the picture within what the helper draws (R3-VWR-007).
+pub fn fittingRatio(w: f64, h: f64, wanted: f64) f64 {
+    const side = @as(f64, max_side) / @max(w, h, 1);
+    const area = @sqrt(@as(f64, @floatFromInt(max_pixels)) / @max(w * h, 1));
+    return @min(wanted, side, area);
+}
+
 const Kind = enum(u32) { open = 1, render = 2, open_book = 3, render_book = 4 };
 
 const Request = extern struct {
@@ -678,4 +686,15 @@ test "the shut-in helper cannot make a socket of any kind" {
     var status: c_int = 0;
     try std.testing.expectEqual(pid, waitpid(pid, &status, 0));
     try std.testing.expectEqual(@as(c_int, 0), status);
+}
+
+test "a page too large for the helper is drawn with fewer pixels, not left blank" {
+    // A4 at 600% on a 2x screen, an A0 drawing at 400%, and a strip.
+    for ([_][3]f64{ .{ 4760, 6736, 2 }, .{ 13500, 19100, 1 }, .{ 100000, 40, 2 } }) |c| {
+        const r = fittingRatio(c[0], c[1], c[2]);
+        const w: u64 = @intFromFloat(c[0] * r);
+        const h: u64 = @intFromFloat(c[1] * r);
+        try std.testing.expect(r < c[2] and w <= max_side and h <= max_side and w * h <= max_pixels);
+    }
+    try std.testing.expectEqual(@as(f64, 2), fittingRatio(800, 1100, 2));
 }

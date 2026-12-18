@@ -1224,14 +1224,18 @@ const DocView = struct {
         for (self.cache) |e| if (e.page == index and e.zoom == self.zoom and e.generation == s.generation and e.dpr == dpr) return e.surface;
         const l = self.layout orelse return null;
         const size = l.sizes[index];
-        const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(size.w * dpr), @intFromFloat(size.h * dpr));
-        surface.setDeviceScale(dpr, dpr);
+        // Fewer pixels than the screen's when the page is too large for them.
+        const ratio = isolate.fittingRatio(size.w, size.h, dpr);
+        const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(size.w * ratio), @intFromFloat(size.h * ratio));
         const cr = cairo.Context.create(surface);
         defer cr.destroy();
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
+        // In the matrix, which the helper is given; a device scale is not.
+        cr.scale(ratio, ratio);
         self.rotateContext(cr, index);
         isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
+        surface.setDeviceScale(ratio, ratio);
         if (self.diag.incomplete) {
             var buf: [96]u8 = undefined;
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
