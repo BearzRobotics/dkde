@@ -476,6 +476,25 @@ def unlock_exclusive(desktop):
     desktop.alive()
 
 
+@case("layer-drag")
+def layer_drag(desktop):
+    """R3-CMP-014: a drag that leaves a panel or launcher still belongs to it."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    hand = Hand(client)
+    pointer = client.make(seat, 0)
+    bar = layer(client)  # in the middle of the screen
+    hand.move(640, 360)
+    require(client.seen(pointer, 0), "the pointer never entered")
+    hand.button(True)
+    left = len(client.seen(pointer, 1))
+    hand.move(100, 100)
+    require(len(client.seen(pointer, 1)) == left, "the pointer left the surface with the button held")
+    require(client.seen(pointer, 2), "no motion for the drag")
+    hand.button(False)
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):

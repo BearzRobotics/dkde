@@ -3975,6 +3975,8 @@ fn unmaximizeUnderPointer(t: *Toplevel) layout.Rect {
 
 /// The window a button is held down on (compared only, never used through): see `beginGrab`.
 var pressed_on: ?*Toplevel = null;
+/// A button is held down on some surface (a window, a panel, a launcher or a popup), which keeps the pointer.
+var button_held = false;
 
 fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     // An unmapped window is in none of the lists that forget a grab on it.
@@ -4416,7 +4418,7 @@ fn processCursorMotion(time: u32) void {
     // A button held on a window keeps the pointer with that window until it is let go (the implicit grab):
     // a drag that leaves the window, a title bar thrown at the top of the screen in one movement, goes on
     // reaching it, with positions outside its edges. Without this it is told the pointer left and drops the drag.
-    if (pressed_on != null and server.seat.*.pointer_state.focused_surface != null) {
+    if (button_held and server.seat.*.pointer_state.focused_surface != null) {
         c.wlr_seat_pointer_notify_motion(server.seat, time, cursor.*.x - focus_origin[0], cursor.*.y - focus_origin[1]);
         return;
     }
@@ -4480,6 +4482,11 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
             if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| keyboardEnter(c.wlr_surface_get_root_surface(hit.surface));
         }
         _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
+        // A button let go while locked ends the drag it began before.
+        if (event.state == c.WL_POINTER_BUTTON_STATE_RELEASED) {
+            pressed_on = null;
+            button_held = false;
+        }
         return;
     }
     if (server.overview != null) {
@@ -4550,10 +4557,12 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
     _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
     if (event.state == c.WL_POINTER_BUTTON_STATE_RELEASED) {
         pressed_on = null;
+        button_held = false;
         finishMove();
         resetCursorMode();
     } else if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| {
         pressed_on = hit.toplevel;
+        button_held = true;
         if (hit.toplevel) |t| focus(t);
         if (hit.layer) |ls| focusLayer(ls);
     }
