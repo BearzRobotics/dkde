@@ -2345,7 +2345,7 @@ pub const FilesWindow = struct {
             if (f.getPath()) |p| {
                 defer glib.free(p);
                 paths.appendSlice(self.allocator, std.mem.span(p)) catch return;
-            } else paths.appendSlice(self.allocator, std.mem.span(f.getUri())) catch return;
+            } else paths.appendSlice(self.allocator, uris.items[uris.items.len - 1]) catch return;
         }
         const gnome = clipboard.gnomeText(self.allocator, cut, uris.items) catch return;
         defer self.allocator.free(gnome);
