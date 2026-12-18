@@ -364,6 +364,10 @@ pub const NmPage = struct {
                 gpa.free(old);
             }
             self.last_saved = gpa.dupe(u8, out) catch null;
+        } else if (self.last_saved) |old| {
+            // The lists are emptied below, so the same answer as before must fill them again.
+            gpa.free(old);
+            self.last_saved = null;
         }
         hp.clear(self.saved_box);
         hp.clear(self.vpn_box);
