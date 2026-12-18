@@ -1741,10 +1741,18 @@ pub const DateTimePage = struct {
             win.SettingsWindow.addRowDesc(page, common.tr("Time zone"), common.tr("Changing it asks for the administrator password."), zone_drop.as(gtk.Widget));
         }
 
+        if (TimeService.find() != null) {
+            const net = gtk.Switch.new();
+            net.setActive(@intFromBool(TimeService.running()));
+            _ = gtk.Switch.signals.state_set.connect(net, *SettingsWindow, &onNetworkTime, window, .{});
+            common.elevate.gate(net.as(gtk.Widget));
+            win.SettingsWindow.addRowDesc(page, common.tr("Set the time from the network"), common.tr("A time service keeps the clock right. When off, the clock runs from the computer's hardware clock and you set it below."), net.as(gtk.Widget));
+        }
+
         const set = gtk.Button.newWithLabel(common.tr("Change\u{2026}"));
         _ = gtk.Button.signals.clicked.connect(set, *State, &onSetTime, st, .{});
         common.elevate.gate(set.as(gtk.Widget));
-        win.SettingsWindow.addRowDesc(page, common.tr("Set date and time"), common.tr("Sets the system clock. Without a time service the clock is not corrected automatically."), set.as(gtk.Widget));
+        win.SettingsWindow.addRowDesc(page, common.tr("Set date and time"), common.tr("Sets the system clock and the hardware clock. This switches network time off, which would otherwise undo it."), set.as(gtk.Widget));
 
         st.status.setXalign(0);
         st.status.setWrap(1);
@@ -1912,6 +1920,90 @@ pub const DateTimePage = struct {
         }, "", SettingsWindow, done, st.window);
     }
 
+    /// The program that keeps the clock right from the network, and the service manager that runs it.
+    const TimeService = enum {
+        dinit,
+        systemd,
+        openrc,
+
+        fn exists(path: [*:0]const u8) bool {
+            return glib.fileTest(path, .{ .exists = true }) != 0;
+        }
+
+        fn find() ?TimeService {
+            if (hw.hasProgram("dinitctl") and (exists("/etc/dinit.d/chronyd") or exists("/usr/lib/dinit.d/chronyd"))) return .dinit;
+            if (hw.hasProgram("timedatectl") and exists("/run/systemd/system")) return .systemd;
+            if (hw.hasProgram("rc-service") and exists("/etc/init.d/chronyd")) return .openrc;
+            return null;
+        }
+
+        /// Whether a time service is running now.
+        fn running() bool {
+            const dir = glib.Dir.open("/proc", 0, null) orelse return false;
+            defer dir.close();
+            while (@as(?[*:0]const u8, dir.readName())) |entry| {
+                const name = std.mem.span(entry);
+                if (name.len == 0 or !std.ascii.isDigit(name[0])) continue;
+                var path_buf: [300]u8 = undefined;
+                const path = std.fmt.bufPrintSentinel(&path_buf, "/proc/{s}/comm", .{name}, 0) catch continue;
+                var contents: [*]u8 = undefined;
+                var len: usize = 0;
+                if (glib.fileGetContents(path.ptr, &contents, &len, null) == 0) continue;
+                defer glib.free(contents);
+                if (isTimeDaemon(contents[0..len])) return true;
+            }
+            return false;
+        }
+
+        fn isTimeDaemon(comm: []const u8) bool {
+            const name = std.mem.trimEnd(u8, comm, "\n");
+            // The kernel cuts a name to 15 bytes.
+            for ([_][]const u8{ "chronyd", "ntpd", "systemd-timesyn" }) |daemon| if (std.mem.eql(u8, name, daemon)) return true;
+            return false;
+        }
+
+        /// Shell commands that switch it off now and at the next start.
+        fn off(self: TimeService) []const u8 {
+            return switch (self) {
+                // "chrony" is the service that waits for chronyd to synchronize, where a system has it.
+                .dinit => "dinitctl --system disable chrony >/dev/null 2>&1; dinitctl --system disable chronyd >/dev/null 2>&1; dinitctl --system stop --force chrony >/dev/null 2>&1; dinitctl --system stop --force chronyd",
+                .systemd => "timedatectl set-ntp false",
+                .openrc => "rc-update del chronyd default >/dev/null 2>&1; rc-service chronyd stop",
+            };
+        }
+
+        fn on(self: TimeService) []const u8 {
+            return switch (self) {
+                .dinit => "dinitctl --system enable chronyd >/dev/null 2>&1; dinitctl --system start chronyd",
+                .systemd => "timedatectl set-ntp true",
+                .openrc => "rc-update add chronyd default >/dev/null 2>&1; rc-service chronyd start",
+            };
+        }
+    };
+
+    const NetworkTime = struct { window: *SettingsWindow, sw: *gtk.Switch };
+
+    fn onNetworkTime(sw: *gtk.Switch, state: c_int, window: *SettingsWindow) callconv(.c) c_int {
+        // Also reached when the switch is put back to what the system says.
+        if ((state != 0) == TimeService.running()) return 0;
+        const service = TimeService.find() orelse return 0;
+        const asked = gpa.create(NetworkTime) catch return 0;
+        asked.* = .{ .window = window, .sw = sw };
+        _ = sw.as(gobject.Object).ref();
+        const script = if (state != 0) service.on() else service.off();
+        common.elevate.run(window.window.as(gtk.Window), if (state != 0) common.tr("Set the time from the network.") else common.tr("Stop setting the time from the network."), &.{ "sh", "-c", script }, "", NetworkTime, networkTimeDone, asked);
+        return 0;
+    }
+
+    fn networkTimeDone(asked: *NetworkTime, outcome: common.elevate.Outcome, message: []const u8) void {
+        defer {
+            asked.sw.as(gobject.Object).unref();
+            gpa.destroy(asked);
+        }
+        done(asked.window, outcome, message);
+        if (outcome != .ok) asked.sw.setActive(@intFromBool(TimeService.running()));
+    }
+
     fn onSetTime(_: *gtk.Button, st: *State) callconv(.c) void {
         openForm(State, st.window.window.as(gtk.Window), st, common.tr("Set date and time"), common.tr("Set"), &.{
             .{ .label = common.tr("Date and time as YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS") },
@@ -1936,11 +2028,22 @@ pub const DateTimePage = struct {
             showError(st.window.window.as(gtk.Window), common.tr("The time was not changed"), "Use the form 2026-10-31 14:30 or 2026-10-31 14:30:15.");
             return;
         }
+        var script_buf: [600]u8 = undefined;
+        const set = "date -s \"$1\" && { hwclock -w 2>/dev/null || true; }";
+        // A running time service would put its own time back.
+        const off = if (TimeService.running()) if (TimeService.find()) |t| t.off() else null else null;
+        const script = std.fmt.bufPrint(&script_buf, "{s}{s}{s}", .{ off orelse "", if (off != null) "; " else "", set }) catch set;
         common.elevate.run(st.window.window.as(gtk.Window), common.tr("Set the system clock."), &.{
-            "sh", "-c", "date -s \"$1\" && { hwclock -w 2>/dev/null || true; }", "sh", values[0],
+            "sh", "-c", script, "sh", values[0],
         }, "", SettingsWindow, done, st.window);
     }
 };
+
+test "time daemons are told by their process name" {
+    try std.testing.expect(DateTimePage.TimeService.isTimeDaemon("chronyd\n"));
+    try std.testing.expect(DateTimePage.TimeService.isTimeDaemon("systemd-timesyn\n"));
+    try std.testing.expect(!DateTimePage.TimeService.isTimeDaemon("chronyc\n"));
+}
 
 test "date stamp check" {
     try std.testing.expect(DateTimePage.validStamp("2026-10-31 14:30"));

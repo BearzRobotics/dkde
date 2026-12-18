@@ -67,7 +67,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | Apps | defaults | Default apps | Web browser, file manager, text editor, image viewer, PDF viewer, terminal | ~/.config/mimeapps.list; dkde.toml [default-apps] | no |
 | Apps | terminal | Terminal | dkde-term default profile, scrollback, profiles (command, size, font, colours, cursor, opacity, clipboard) | term.toml; staged | no |
 | Apps | sources | Software sources | apk repositories, Flatpak remotes | /etc/apk/repositories; flatpak remote-add and remote-delete | yes |
-| Time & language | datetime | Date & time | Taskbar clock style and calendar, time zone, system date and time | panel.toml [panel] (staged); /etc/localtime and /etc/timezone, date -s and hwclock -w (immediate) | time zone and clock |
+| Time & language | datetime | Date & time | Taskbar clock style and calendar, time zone, network time on or off, system date and time (setting it switches network time off) | panel.toml [panel] (staged); /etc/localtime and /etc/timezone, the chronyd service (dinit, OpenRC) or timedatectl, date -s and hwclock -w (immediate) | time zone and clock |
 | Time & language | region | Language & region | Language and format locales | ~/.config/locale.conf | no |
 | Accounts | online | Online accounts | Online calendars (.ics feeds) and GNOME Online Accounts calendars | dkde.toml [account.ID]; ~/.cache/dkde/feeds/ | no |
 | Accounts | loginscreen | Login screen | Look of dkde-greeter | ~/.config/dkde/greeter.toml (working copy); /etc/dkde/greeter.toml | apply and restore |

@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Settings, Date & Time: a switch for network time.** It turns the time service (chronyd, or systemd's) on or off; with it off the computer runs from its hardware clock. Setting the date and time by hand switches it off, so it is not undone.
+- **Software no longer crashes when Install is clicked** for a Flatpak app. It rebuilt the page under the button still being clicked.
+- **Software stays on the app after installing or removing it,** and says how it ended. Before, it went back to Featured apps with no word. Its right-hand side now has a scroll bar that stays in view.
+- **Compositor: closing windows no longer burn or shatter with Window animations off.**
 - **Terminal: dkconsole mode uses dkconsole 0.7.0-rc10.** It draws the block, braille and prompt marks console fonts lack, names the running program on the status bar (`{title}`), and takes dkconsole's new default colours (`linux`; a `color-scheme` in dkconsole's settings keeps another).
 - **An icon in place of the Start button** (`[panel] start-label = false`): the picture alone, sized to the bar, without the word or the coloured button. Settings, Taskbar now has this switch and a box for the picture (`start-icon`).
 - **Login screen: rounded corners**, set by `[layout] corner-radius` in `greeter.toml` or in Settings, Login screen (0 is square).

@@ -2942,7 +2942,6 @@ fn currentSprites(now: u32, output: *c.wlr_output) []const gfx.Sprite {
 /// A window that closes leaves its last picture to fade (the animations setting).
 fn startGhost(t: *Toplevel) void {
     const buf = t.snap orelse return;
-    const wanted = server.effects.close_effect != .fade;
     // A close that bends the window (genie, tv, ...) is a ghost of its own kind.
     const bend: ?anim.Style = switch (server.effects.close_effect) {
         .slide => anim.Style.slide,
@@ -2955,7 +2954,7 @@ fn startGhost(t: *Toplevel) void {
         .accordion => .accordion,
         else => null,
     };
-    if (!(server.effects.animations or wanted) or server.gfx == null or t.minimized or !onActiveWorkspace(t) or t.snap_rect[2] <= 0) {
+    if (!server.effects.animations or server.gfx == null or t.minimized or !onActiveWorkspace(t) or t.snap_rect[2] <= 0) {
         t.releaseSnap();
         return;
     }

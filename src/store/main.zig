@@ -154,6 +154,8 @@ const Store = struct {
         inner.setStartChild(middle.as(gtk.Widget));
         const detail_scroll = gtk.ScrolledWindow.new();
         detail_scroll.setPolicy(.never, .automatic);
+        // A scroll bar that stays in view: without it nothing says there is more below.
+        detail_scroll.setOverlayScrolling(0);
         detail_scroll.setChild(self.detail.as(gtk.Widget));
         detail_scroll.as(gtk.Widget).addCssClass("dkde-content");
         detail_scroll.as(gtk.Widget).setHexpand(1);
@@ -227,6 +229,7 @@ const Store = struct {
         if (self.job) |j| j.deinit(self.allocator);
         if (self.plain) |c| {
             self.allocator.free(c.name);
+            self.allocator.free(c.id);
             self.allocator.destroy(c);
         }
         self.log_scratch.deinit(self.allocator);
@@ -376,6 +379,13 @@ const Store = struct {
 
     /// Puts the list `next` in the window (taking what it owns) and shows `problem` after the count.
     fn useList(self: *Store, next: *backend.Builder, problem: [:0]const u8) void {
+        // The app being looked at stays chosen when the lists are read again (as after installing it).
+        var kept_buf: [256]u8 = undefined;
+        var kept: ?struct { source: backend.Source, id: []const u8 } = null;
+        if (self.selected) |i| if (i < self.apps.len and self.apps[i].id.len <= kept_buf.len) {
+            @memcpy(kept_buf[0..self.apps[i].id.len], self.apps[i].id);
+            kept = .{ .source = self.apps[i].source, .id = kept_buf[0..self.apps[i].id.len] };
+        };
         self.selected = null;
         self.builder.deinit();
         self.builder = next.*;
@@ -391,6 +401,22 @@ const Store = struct {
         for (providers) |p| log.debug("{s}: {d} packages", .{ p.name, per_source[@intFromEnum(p.source)] });
         log.debug("{d} listed as apps of {d}", .{ shown, self.apps.len });
         self.refill();
+        if (kept) |k| self.choose(k.source, k.id);
+    }
+
+    fn indexOf(self: *const Store, source: backend.Source, id: []const u8) ?usize {
+        for (self.apps, 0..) |a, i| if (a.source == source and std.mem.eql(u8, a.id, id)) return i;
+        return null;
+    }
+
+    /// Shows the app's page again, and marks its row when the view lists it.
+    fn choose(self: *Store, source: backend.Source, id: []const u8) void {
+        const index = self.indexOf(source, id) orelse return;
+        for (self.shown, 0..) |i, row| if (i == index) {
+            return self.list.selectRow(self.list.getRowAtIndex(@intCast(row)));
+        };
+        self.selected = index;
+        self.showApp(index);
     }
 
     /// For tests without a mouse: DKDE_STORE_SELECT=id selects the first listed app whose id contains it, and
@@ -786,8 +812,17 @@ const Store = struct {
         self.activity.as(gtk.Widget).setVisible(@intFromBool(text != null));
         const t = text orelse return;
         self.activity_label.setText(t);
+        self.activity_bar.as(gtk.Widget).setVisible(1);
         // The package tools report no usable percentage: the bar only says that work goes on.
         self.pulse = glib.timeoutAdd(120, onPulse, self);
+    }
+
+    /// How the last change ended, left in the bar until the next one starts.
+    fn showResult(self: *Store, text: [:0]const u8) void {
+        if (self.closed) return;
+        self.activity_label.setText(text);
+        self.activity_bar.as(gtk.Widget).setVisible(0);
+        self.activity.as(gtk.Widget).setVisible(1);
     }
 
     fn onPulse(data: ?*anyopaque) callconv(.c) c_int {
@@ -815,11 +850,14 @@ const Store = struct {
     }
 
     /// What is running now (one change at a time), for the message when it ends.
-    const Changing = struct { store: *Store, action: backend.Action, name: [:0]u8, source: backend.Source };
+    const Changing = struct { store: *Store, action: backend.Action, name: [:0]u8, id: []u8, source: backend.Source };
 
-    fn onAction(_: *gtk.Button, self: *Store) callconv(.c) void {
+    fn onAction(button: *gtk.Button, self: *Store) callconv(.c) void {
         const index = self.selected orelse return;
         self.onActionIndex(index);
+        // Greyed out where it is: building the page again here would destroy the button while GTK is still
+        // handling its click, which crashed the program.
+        if (self.busy) button.as(gtk.Widget).setSensitive(0);
     }
 
     fn onActionIndex(self: *Store, index: usize) void {
@@ -837,7 +875,6 @@ const Store = struct {
             return;
         }
         self.startChange(app.source, .install, app.id, app.name);
-        self.showApp(index);
     }
 
     fn onRemoveAnswer(self: *Store, answer: c_int) void {
@@ -874,10 +911,16 @@ const Store = struct {
         const a = arena.allocator();
         const change = p.change(a, repositoriesFor(a, p.name), action, id) catch return;
         const changing = self.allocator.create(Changing) catch return;
-        changing.* = .{ .store = self, .action = action, .source = source, .name = self.allocator.dupeSentinel(u8, name, 0) catch {
+        const owned_name = self.allocator.dupeSentinel(u8, name, 0) catch {
             self.allocator.destroy(changing);
             return;
-        } };
+        };
+        const owned_id = self.allocator.dupe(u8, id) catch {
+            self.allocator.free(owned_name);
+            self.allocator.destroy(changing);
+            return;
+        };
+        changing.* = .{ .store = self, .action = action, .source = source, .name = owned_name, .id = owned_id };
         self.busy = true;
         var buf: [300]u8 = undefined;
         const verb = switch (action) {
@@ -923,6 +966,7 @@ const Store = struct {
         if (!self.closed and outcome == .cancelled) self.logText("(cancelled)");
         defer {
             self.allocator.free(name);
+            self.allocator.free(changing.id);
             self.allocator.destroy(changing);
         }
         if (self.closed) return;
@@ -941,7 +985,16 @@ const Store = struct {
                 var detail_buf: [600]u8 = undefined;
                 common.dialogs.showError(self.window.as(gtk.Window), what, common.proc.reasonDetail(&detail_buf, message));
             },
-            .ok => {},
+            .ok => {
+                // The page says so at once; reading the lists again takes a while.
+                if (self.indexOf(changing.source, changing.id)) |i| self.builder.apps.items[i].installed = action == .install;
+                var buf: [300]u8 = undefined;
+                self.showResult(std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ name, switch (action) {
+                    .install => common.tr("installed"),
+                    .remove => common.tr("removed"),
+                    .upgrade_all => common.tr("done"),
+                } }, 0) catch common.tr("Done"));
+            },
         }
         if (outcome == .ok and action == .upgrade_all and self.upgrade_from < providers.len) {
             self.nextUpgrade();
