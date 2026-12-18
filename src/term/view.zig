@@ -2812,7 +2812,9 @@ pub const TerminalView = struct {
                 out.append(self.allocator, ' ') catch return 0;
             }
             if (out.items.len == 0) return 0;
-            self.pasteNow(out.items);
+            // Through the warning: a name may hold control characters, which
+            // the line editor obeys whatever the quoting (R3-TRM-003).
+            self.paste(out.items);
             self.grabFocus();
             return 1;
         }

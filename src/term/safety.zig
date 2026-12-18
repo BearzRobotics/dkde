@@ -146,3 +146,11 @@ test "a notification names the pane it came from" {
     const t = notificationTitle(&b, long[0..399], long[0..399]);
     try std.testing.expect(t.len > 0 and std.unicode.utf8ValidateSlice(t));
 }
+
+test "a dropped file name with control characters is warned about despite its quotes" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    try shellQuote(std.testing.allocator, &out, "/tmp/\x01echo INJ #\n");
+    try std.testing.expect(risk(out.items, false) != null);
+    try std.testing.expect(risk(out.items, true) != null);
+}
