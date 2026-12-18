@@ -415,7 +415,8 @@ fn orientationValueAt(block: []const u8) ?usize {
     var buf: [128]Tiff.Field = undefined;
     const ifd0 = tiff.u32At(4) orelse return null;
     for (tiff.entries(ifd0, &buf)) |f| {
-        if (f.tag == 0x0112 and f.kind == 3 and f.count == 1) return f.entry + 8;
+        // The two bytes must lie inside the block: what follows it is not EXIF (R3-VWR-017).
+        if (f.tag == 0x0112 and f.kind == 3 and f.count == 1 and f.entry + 10 <= block.len) return f.entry + 8;
     }
     return null;
 }
@@ -533,6 +534,15 @@ test "the orientation is rewritten in place or added" {
     const info = parse(find(kept).?);
     try std.testing.expectEqual(@as(u8, 1), info.orientation);
     try std.testing.expectEqualStrings("Canon", info.make.?);
+}
+
+test "an orientation entry cut off before its value is not written into" {
+    // One entry, the segment ending right after its count.
+    const tiff = "II*\x00\x08\x00\x00\x00" ++ "\x01\x00" ++ "\x12\x01\x03\x00\x01\x00\x00\x00";
+    const jpeg = "\xFF\xD8\xFF\xE1\x00\x1a" ++ "Exif\x00\x00" ++ tiff ++ "\xFF\xD9";
+    const out = try withOrientation(std.testing.allocator, jpeg, 3);
+    defer if (out) |o| std.testing.allocator.free(o);
+    try std.testing.expect(out == null);
 }
 
 test "PNG and WebP carry EXIF too" {
