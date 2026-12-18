@@ -21,8 +21,14 @@ check() {
     name=$1
     shift
     echo "== $name"
-    "$@" || failed="$failed
-  $name"
+    "$@"
+    case $? in
+        0) ;;
+        77) skipped="$skipped
+  $name: see the reason above" ;;
+        *) failed="$failed
+  $name" ;;
+    esac
 }
 
 skip() {

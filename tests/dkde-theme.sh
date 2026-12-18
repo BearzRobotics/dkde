@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fail() { echo "FAIL dkde-theme: $*" >&2; exit 1; }
-command -v dksh >/dev/null 2>&1 || { echo "skip dkde-theme: dksh is not installed"; exit 0; }
+command -v dksh >/dev/null 2>&1 || { echo "skip dkde-theme: dksh is not installed"; exit 77; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/dkde-theme-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 S=scripts/dkde-theme
