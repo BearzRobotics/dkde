@@ -62,6 +62,8 @@ pub const X11 = struct {
     outputs: outputs_mod.Outputs,
     on_outputs: ?*const fn (*anyopaque) void = null,
     source: c_uint = 0,
+    /// The idle call that handles events libxcb read while waiting for a reply.
+    queued_source: c_uint = 0,
     on_windows: *const fn (*anyopaque) void,
     on_workspaces: *const fn (*anyopaque) void,
     data: *anyopaque,
@@ -112,6 +114,7 @@ pub const X11 = struct {
 
         const channel = glib.IOChannel.unixNew(c.xcb_get_file_descriptor(conn));
         self.source = glib.ioAddWatch(channel, .{ .in = true, .hup = true, .err = true }, onReadable, self);
+        self.drainLater();
         return .{ .backend = .{ .kind = .x11, .ptr = self, .vtable = &vtable } };
     }
 
@@ -314,6 +317,24 @@ pub const X11 = struct {
             self.on_windows(self.data);
             return 0;
         }
+        self.drain();
+        return 1;
+    }
+
+    /// Events that arrive while a reply is awaited are queued inside libxcb: the socket then has nothing to
+    /// read and the watch stays quiet. Called after such waits.
+    fn drainLater(self: *X11) void {
+        if (self.queued_source == 0) self.queued_source = glib.idleAdd(onQueued, self);
+    }
+
+    fn onQueued(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *X11 = @ptrCast(@alignCast(data.?));
+        self.queued_source = 0;
+        self.drain();
+        return 0;
+    }
+
+    fn drain(self: *X11) void {
         var windows_changed = false;
         var workspaces_changed = false;
         var outputs_changed = false;
@@ -350,7 +371,6 @@ pub const X11 = struct {
         if (windows_changed) self.on_windows(self.data);
         if (workspaces_changed) self.on_workspaces(self.data);
         if (outputs_changed) if (self.on_outputs) |f| f(self.data);
-        return 1;
     }
 
     // ---- requests, as EWMH client messages to the window manager -----------------------------------------
@@ -419,7 +439,9 @@ pub const X11 = struct {
     }
 
     fn configureOutputs(p: *anyopaque, edits: []const desktop.OutputEdit, done: desktop.ConfigDone, ctx: ?*anyopaque) void {
-        done(ctx, of(p).outputs.configure(edits));
+        const self = of(p);
+        self.drainLater();
+        done(ctx, self.outputs.configure(edits));
     }
 
     fn windowList(p: *anyopaque) []const *desktop.Window {
@@ -444,6 +466,7 @@ pub const X11 = struct {
             .window => return done(ctx, error.Unsupported),
             .primary, .output => {},
         }
+        self.drainLater();
         // The size the connection began with is stale after a resolution change or a screen plugged in.
         var w = self.screen.width_in_pixels;
         var h = self.screen.height_in_pixels;
@@ -469,6 +492,7 @@ pub const X11 = struct {
     fn destroy(p: *anyopaque) void {
         const self = of(p);
         if (self.source != 0) _ = glib.Source.remove(self.source);
+        if (self.queued_source != 0) _ = glib.Source.remove(self.queued_source);
         for (self.items.items) |it| self.freeItem(it);
         self.items.deinit(self.allocator);
         self.windows.deinit(self.allocator);
