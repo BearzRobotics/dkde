@@ -441,6 +441,41 @@ def drag_maximized(desktop):
     desktop.alive()
 
 
+def layer(client, exclusive=False, width=400, height=100):
+    """A surface in the layer above the windows, centred; with `exclusive` it has the keyboard to itself."""
+    shell = client.global_("zwlr_layer_shell_v1", 3)
+    surface = client.make(client.compositor, 0)
+    role = client.new_id()
+    client.request(shell, 0, u32(role, surface, 0, 2) + string("test"))  # the top layer
+    client.request(role, 0, u32(width, height))
+    client.request(role, 4, u32(1 if exclusive else 0))
+    client.request(surface, 6)
+    client.sync()
+    serial = struct.unpack_from("=I", client.seen(role, 0)[-1])[0]
+    client.request(role, 6, u32(serial))
+    client.attach(surface, client.buffer(width, height))
+    client.sync()
+    return surface
+
+
+@case("unlock-exclusive")
+def unlock_exclusive(desktop):
+    """R3-CMP-013: after unlocking, an exclusive prompt has the keyboard again."""
+    client = desktop.client()
+    _, keyboard = with_keyboard(client)
+    prompt = layer(client, exclusive=True)
+    require(keyboard_on(client, keyboard) == prompt, "the prompt never had the keyboard")
+    held, _ = lock(client, [])
+    began = time.monotonic()
+    while not client.seen(held, 0):
+        require(time.monotonic() - began < 3, "`locked` never came")
+        client.sync(0.02)
+    client.request(held, 2)  # unlock_and_destroy
+    client.sync()
+    require(keyboard_on(client, keyboard) == prompt, "the prompt did not get the keyboard back")
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):

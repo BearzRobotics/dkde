@@ -1474,8 +1474,8 @@ fn Lock_onUnlock(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     if (server.lock_tree) |tree| c.wlr_scene_node_destroy(&tree.*.node);
     server.lock_tree = null;
     server.lock_covers = null;
-    c.wlr_seat_keyboard_clear_focus(server.seat);
-    if (topWindow()) |t| focus(t);
+    // The common path: an exclusive launcher or prompt gets the keyboard back, not only a window.
+    refocus();
 }
 
 fn Lock_onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
