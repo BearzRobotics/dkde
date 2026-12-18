@@ -43,11 +43,7 @@ const is_windows = builtin.os.tag == .windows;
 const Monitor = if (is_windows) opaque {} else gio.FileMonitor;
 
 extern "c" fn flock(fd: c_int, operation: c_int) c_int;
-extern "c" fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
 extern "c" fn close(fd: c_int) c_int;
-const O_RDWR = 0o2;
-const O_CREAT = 0o100;
-const O_CLOEXEC = 0o2000000;
 const LOCK_EX = 2;
 
 pub const Error = error{
@@ -675,9 +671,9 @@ pub const Config = struct {
         errdefer self.allocator.free(path);
         if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
 
-        // One lock file per config, next to it. A failure to lock is logged
+        // One lock file per config. A failure to lock is logged
         // and the write goes ahead: losing the race is better than no save.
-        const lock_fd = try lockFile(self.allocator, path);
+        const lock_fd = lockFile(path);
         errdefer if (comptime !is_windows) if (lock_fd >= 0) {
             _ = close(lock_fd);
         };
@@ -1104,17 +1100,43 @@ pub fn writeAllDefaults(allocator: std.mem.Allocator, name: []const u8, extra: [
 
 /// Takes the lock that goes with the config file at `path`; -1 where there is
 /// none to take. Closing the descriptor lets it go.
-fn lockFile(allocator: std.mem.Allocator, path: []const u8) !c_int {
+fn lockFile(path: []const u8) c_int {
     if (comptime is_windows) return -1;
-    const lock_path = try std.fmt.allocPrintSentinel(allocator, "{s}.lock", .{path}, 0);
-    defer allocator.free(lock_path);
-    const fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, @as(c_uint, 0o600));
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const runtime = if (std.c.getenv("XDG_RUNTIME_DIR")) |v| std.mem.span(v) else null;
+    const lock_path = lockPath(&buf, runtime, "/tmp", path) orelse {
+        log.warn("{s}: no safe folder for its lock", .{path});
+        return -1;
+    };
+    // NOFOLLOW: a link put where the lock goes is not opened.
+    const fd = std.c.open(lock_path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true, .NOFOLLOW = true }, @as(c_uint, 0o600));
     if (fd >= 0 and flock(fd, LOCK_EX) != 0) {
-        log.warn("cannot lock {s}", .{lock_path});
         _ = close(fd);
+        log.warn("cannot lock {s}", .{lock_path});
         return -1;
     }
+    if (fd < 0) log.warn("cannot open {s}", .{lock_path});
     return fd;
+}
+
+/// Where the lock for the config at `path` goes: in `runtime`
+/// ($XDG_RUNTIME_DIR), or without one in this user's own folder under `tmp`.
+/// The hash of the whole path keeps configs of the same name apart. Null when
+/// the folder under `tmp` is not safely this user's.
+fn lockPath(buf: []u8, runtime: ?[]const u8, tmp: []const u8, path: []const u8) ?[:0]const u8 {
+    const name = std.fs.path.basename(path);
+    const hash = std.hash.Wyhash.hash(0, path);
+    if (runtime) |dir| if (std.fs.path.isAbsolute(dir))
+        return std.fmt.bufPrintSentinel(buf, "{s}/dkde-{s}-{x}.lock", .{ dir, name, hash }, 0) catch null;
+    // /tmp is shared: another user may have made this name first.
+    const uid = std.c.getuid();
+    const own = std.fmt.bufPrintSentinel(buf, "{s}/dkde-{d}", .{ tmp, uid }, 0) catch return null;
+    _ = std.c.mkdir(own, 0o700);
+    var st: std.os.linux.Statx = undefined;
+    const rc = std.os.linux.statx(std.os.linux.AT.FDCWD, own, std.os.linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .MODE = true, .UID = true }, &st);
+    if (std.os.linux.errno(rc) != .SUCCESS) return null;
+    if (st.uid != uid or st.mode & std.os.linux.S.IFMT != std.os.linux.S.IFDIR or st.mode & 0o022 != 0) return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/dkde-{d}/{s}-{x}.lock", .{ tmp, uid, name, hash }, 0) catch null;
 }
 
 fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]const u8, extra: []const u8) !Written {
@@ -1125,7 +1147,7 @@ fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]c
 
     if (std.fs.path.dirname(user)) |dir| fsio.makePath(dir) catch {};
     // The same lock a save takes, from the reading to the writing.
-    const lock_fd = try lockFile(allocator, user);
+    const lock_fd = lockFile(user);
     defer if (comptime !is_windows) if (lock_fd >= 0) {
         _ = close(lock_fd);
     };
@@ -1431,6 +1453,36 @@ test "two configs saving different keys do not lose each other's change" {
     try std.testing.expectEqual(@as(i32, 1), first.getInt("a", "x", 0));
     try std.testing.expectEqual(@as(i32, 2), first.getInt("b", "y", 0));
     _ = std.c.unlink(path);
+}
+
+test "a lock goes in the runtime folder, or a private one under /tmp" {
+    if (comptime @import("builtin").os.tag != .linux) return error.SkipZigTest;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(fsio.io(), &dir_buf)];
+    var a_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var b_buf: [std.fs.max_path_bytes]u8 = undefined;
+
+    const one = lockPath(&a_buf, "/run/user/7", dir, "/home/a/.config/dkde/edit.toml").?;
+    try std.testing.expect(std.mem.startsWith(u8, one, "/run/user/7/dkde-edit.toml-"));
+    const two = lockPath(&b_buf, "/run/user/7", dir, "/home/b/.config/dkde/edit.toml").?;
+    try std.testing.expect(!std.mem.eql(u8, one, two));
+
+    // Unset, empty or relative: the folder under the one given for /tmp.
+    for ([_]?[]const u8{ null, "", "run" }) |runtime| {
+        const path = lockPath(&a_buf, runtime, dir, "/x/edit.toml").?;
+        try std.testing.expect(std.mem.startsWith(u8, path, dir));
+    }
+    var name_buf: [32]u8 = undefined;
+    const own = try std.fmt.bufPrint(&name_buf, "dkde-{d}", .{std.c.getuid()});
+    const st = try tmp.dir.statFile(fsio.io(), own, .{});
+    try std.testing.expectEqual(@as(u32, 0), st.permissions.toMode() & 0o077);
+
+    // A link planted under that name is refused.
+    try tmp.dir.deleteDir(fsio.io(), own);
+    try tmp.dir.symLink(fsio.io(), ".", own, .{});
+    try std.testing.expect(lockPath(&a_buf, null, dir, "/x/edit.toml") == null);
 }
 
 test "defaults fill a missing file, then only add what is missing" {
