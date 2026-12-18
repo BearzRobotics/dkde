@@ -28,7 +28,7 @@ class Unmapped(Exception):
 
 # ---------------------------------------------------------------- the dkde-calc side
 
-def dkde_eval(entries, decimals=15, extra=()):
+def dkde_eval(entries, decimals=15, extra=(), mark_refusals=False):
     """Runs entries (one session) and returns the printed result lines. Entries are independent here,
     so each runs in its own call and a failure in one cannot shift the others."""
     out = []
@@ -45,6 +45,8 @@ def dkde_eval(entries, decimals=15, extra=()):
             continue
         # The note on calculus worked in radians is not part of the answer.
         answer = p.stdout.strip().replace("   (angles in radians)", "")
+        if mark_refusals and p.returncode == 1:
+            answer = "REFUSED " + answer
         out.append((answer + (("\nSTDERR " + p.stderr.strip()) if p.stderr.strip() else "")))
     return out
 

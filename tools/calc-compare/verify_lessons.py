@@ -6,7 +6,8 @@
     python3 -I tools/calc-compare/verify_lessons.py [DIR-or-FILE ...]
 
 Prints a summary and every disagreement; entries the references cannot model are listed as unchecked,
-never counted as passes. Exit status 1 when anything disagrees.
+never counted as passes. Exit status 1 when anything disagrees, when the calculator refuses an entry, or
+(for the whole of data/learn) when more entries are unchecked than the recorded count.
 """
 
 import sys
@@ -20,7 +21,13 @@ import mpmath as mp  # noqa: E402
 import refeval  # noqa: E402
 import symcheck  # noqa: E402
 
-ERROR_WORDS = ("CRASH", "TIMEOUT", "UnknownName", "WrongArguments", "Domain", "Syntax", "NoSolution", "Overflow", "DivideByZero", "STDERR")
+ERROR_WORDS = ("CRASH", "TIMEOUT", "UnknownName", "WrongArguments", "Domain", "Syntax", "NoSolution", "Overflow", "DivisionByZero", "STDERR", "REFUSED")
+
+# Entries the lessons expect the calculator to refuse.
+EXPECTED_REFUSALS = frozenset()
+# How many entries of data/learn the references could not check when this was last recorded. Lower it when
+# fewer are; raise it only after reading what the new ones print (--unchecked lists them by reason).
+UNCHECKED_BASELINE = 23
 
 
 def entries_of(path):
@@ -48,8 +55,10 @@ def check(item):
         base = int(m.group(1))
         bits = int(m.group(2))
         extra = ("--programmer", "--base", m.group(1), "--bits", m.group(2))
-    out = refeval.dkde_eval([entry], extra=extra)[0]
+    out = refeval.dkde_eval([entry], extra=extra, mark_refusals=True)[0]
     first = out.split("\n")[0]
+    if out.startswith("REFUSED") and entry in EXPECTED_REFUSALS:
+        return (item, "ok", out)
     if any(w in out for w in ERROR_WORDS):
         return (item, "dkde-error", out)
     low = entry.strip()
@@ -112,6 +121,9 @@ def main(argv):
         print("\nunchecked, by reason:")
         for k, v in sorted(reasons.items(), key=lambda kv: -len(kv[1])):
             print("  %4d  %s   e.g. %s" % (len(v), k, v[0]))
+    if not argv and len(unchecked) > UNCHECKED_BASELINE:
+        print("\n%d entries are unchecked, more than the %d recorded in UNCHECKED_BASELINE." % (len(unchecked), UNCHECKED_BASELINE))
+        return 1
     return 1 if bad else 0
 
 
