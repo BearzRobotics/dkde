@@ -785,7 +785,8 @@ pub const TerminalView = struct {
         const pane = self.title() orelse "Terminal";
         const t = safety.notificationTitle(&tbuf, pane, n.title);
         if (t.len == 0) return;
-        const b = std.fmt.bufPrintSentinel(&bbuf, "{s}", .{n.body[0..@min(n.body.len, 590)]}, 0) catch return;
+        // Cut between characters, or the check below drops the whole notice (R3-TRM-007).
+        const b = std.fmt.bufPrintSentinel(&bbuf, "{s}", .{safety.cutUtf8(n.body, 590)}, 0) catch return;
         if (!std.unicode.utf8ValidateSlice(t) or !std.unicode.utf8ValidateSlice(b)) return;
         // One at a time: a program (or a file shown with cat) can send thousands of these.
         const now = glib.getMonotonicTime();
@@ -871,7 +872,7 @@ pub const TerminalView = struct {
     fn notifyAbout(self: *TerminalView, comptime fmt: []const u8) void {
         var buf: [256]u8 = undefined;
         const name: []const u8 = self.title() orelse "Terminal";
-        const t = std.fmt.bufPrintSentinel(&buf, fmt, .{name[0..@min(name.len, 200)]}, 0) catch return;
+        const t = std.fmt.bufPrintSentinel(&buf, fmt, .{safety.cutUtf8(name, 200)}, 0) catch return;
         common.notify.send(t, "", "utilities-terminal");
     }
 
