@@ -76,12 +76,18 @@ for p in dkde-idle dkde-polkit dkde-xcomp; do
 }
 STUB
 done
+# Stand-ins for the sound daemons: the private runtime folder has no audio socket, so the script
+# would otherwise start this machine's own beside the ones that are running.
+printf '#!/bin/sh\n: > "%s/x11/seen-pipewire"\n' "$T" > "$T/x11/bin/pipewire"
+printf '#!/bin/sh\n' > "$T/x11/bin/wireplumber"
+printf '#!/bin/sh\n' > "$T/x11/bin/pipewire-pulse"
 chmod +x "$T/x11/bin/"*
 # A session of its own: on leaving, the script ends everything in its session.
 setsid -w env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
     DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent DISPLAY=:99 timeout 60 dksh "$T/x11/bin/dkde-session" --x11 > "$T/x11/out" 2>&1
 seen=$(cat "$T/x11/seen" 2>/dev/null)
 [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told the panel: '${seen:-nothing, it never started}'"
+[ -e "$T/x11/seen-pipewire" ] || fail "the X11 session did not start the sound server (the stand-in)"
 for p in dkde-idle dkde-polkit dkde-xcomp; do
     seen=$(cat "$T/x11/seen-$p" 2>/dev/null)
     [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told $p: '${seen:-nothing, it never started}'"
