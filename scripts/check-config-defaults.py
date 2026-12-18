@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Lists config keys the code reads that no file in data/*.toml lists, so the
 shipped defaults stay complete (SPEC.md 6.1). Run from anywhere; exit 1 if any
-are missing. Finds `"group", "key"` pairs, so keys built at run time and the
+are missing. Finds `"group", "key"` pairs (for a group no data file has, only
+where a getter reads them), so keys built at run time and the
 [profile:*] groups (see term_profile_template in src/common/config.zig) are
 not covered."""
 import collections, glob, os, re, sys
@@ -28,7 +29,17 @@ NOT_SETTINGS = {
     ("session", "power"),   # two of the login screen's top-bar indicators
     ("theme", "name"),      # theme.toml's own keys, not a setting of greeter.toml's [theme]
     ("theme", "description"),
+    # Groups no file in data/ has, on purpose.
+    ("developer", "glib-debug"),        # developer.toml, written by the For developers page
+    ("developer", "log-files"),
+    ("developer", "log-level"),
+    ("display", "primary"),             # a choice of this machine's screens, saved by the Display page
+    ("security", "unlock-minutes"),     # documented in dkde.toml(5) as not listed
+    ("windows", "snap-layout-choices"), # compositor.toml
 }
+
+GETTER = (r'\bget(?:Bool|BoolOrText|Int|IntOrText|Float|String|IntList|StringList)\(\s*(?:[\w.]+,\s*)?'
+          r'"([a-z][a-z0-9-]*)",\s*"([a-z][a-z0-9-]*)"')
 
 missing = collections.defaultdict(set)
 for f in glob.glob(os.path.join(root, "src", "**", "*.zig"), recursive=True):
@@ -36,6 +47,10 @@ for f in glob.glob(os.path.join(root, "src", "**", "*.zig"), recursive=True):
         continue  # their tests use made-up keys
     for g, k in re.findall(r'"([a-z]+)",\s*"([a-z][a-z0-9-]*)"', open(f).read()):
         if g in groups and k not in have[g] and (g, k) not in NOT_SETTINGS:
+            missing[g].add(k)
+    # A whole new group. Any two strings look like a pair, so here only the getters' calls count.
+    for g, k in re.findall(GETTER, open(f).read()):
+        if g not in groups and (g, k) not in NOT_SETTINGS:
             missing[g].add(k)
 for g in sorted(missing):
     print(f"[{g}] missing: {', '.join(sorted(missing[g]))}")
