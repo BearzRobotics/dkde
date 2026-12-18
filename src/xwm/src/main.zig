@@ -1502,7 +1502,9 @@ test "the tabs of a group move between desktops together" {
     var other: Client = .{ .win = 3 };
     const before = clients;
     var list = [_]*Client{ &a, &b, &other };
-    clients = .{ .items = &list, .capacity = list.len };
+    clients = .empty;
+    clients.items = &list;
+    clients.capacity = list.len;
     defer clients = before;
     a.ws = 2;
     a.sticky = true;
