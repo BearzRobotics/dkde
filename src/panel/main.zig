@@ -33,6 +33,7 @@ const wl = @import("wayland").client.wl;
 const ipc = @import("ipc.zig");
 const slideshow = @import("slideshow.zig");
 const StartMenu = @import("startmenu.zig").StartMenu;
+const surface = @import("surface.zig");
 
 const default_height = 40;
 const default_clock_format = "%-I:%M %p\n%-m/%-d/%Y";
@@ -48,6 +49,8 @@ const App = struct {
     built_start_icon: ?[:0]u8 = null,
     built_other_monitors: bool = true,
     built_main_monitor: c_uint = 0,
+    /// The pending rebuild after a monitor's geometry changed (0 when none).
+    geometry_idle: c_uint = 0,
     wallpapers: std.ArrayList(Wallpaper) = .empty,
     /// Colours the wallpaper windows; reloaded when the config changes.
     wallpaper_css: *gtk.CssProvider,
@@ -96,6 +99,7 @@ const App = struct {
         _ = gio.Application.hold(app.as(gio.Application));
 
         _ = gio.ListModel.signals.items_changed.connect(display.getMonitors(), *App, &onMonitorsChanged, self, .{});
+        self.watchGeometry(display.getMonitors());
         self.config.watch(App, onConfigChanged, self) catch |err|
             std.log.warn("config not watched: {s}", .{@errorName(err)});
         self.shareWithLoginScreen();
@@ -281,7 +285,36 @@ const App = struct {
         for (self.bars.items) |bar| bar.taskbar.sync(self.desktop.windows(), opts);
     }
 
-    fn onMonitorsChanged(_: *gio.ListModel, _: c_uint, _: c_uint, _: c_uint, self: *App) callconv(.c) void {
+    /// A layer surface follows its output; a window on X11 stays where it was
+    /// put, so there a changed resolution or layout makes the surfaces again.
+    fn watchGeometry(self: *App, monitors: *gio.ListModel) void {
+        if (!surface.isX11()) return;
+        var i: c_uint = 0;
+        while (i < monitors.getNItems()) : (i += 1) {
+            const item = monitors.getItem(i) orelse continue;
+            const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+            defer monitor.as(gobject.Object).unref();
+            _ = gobject.signalHandlersDisconnectMatched(monitor.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self);
+            _ = gobject.Object.signals.notify.connect(monitor, *App, &onGeometryChanged, self, .{ .detail = "geometry" });
+        }
+    }
+
+    fn onGeometryChanged(_: *gdk.Monitor, _: *gobject.ParamSpec, self: *App) callconv(.c) void {
+        // Several monitors change at once: one rebuild for all of them.
+        if (self.geometry_idle == 0) self.geometry_idle = glib.idleAdd(rebuildForGeometry, self);
+    }
+
+    fn rebuildForGeometry(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data.?));
+        self.geometry_idle = 0;
+        self.rebuildSurfaces();
+        self.updateClock();
+        self.syncTaskbars();
+        return 0;
+    }
+
+    fn onMonitorsChanged(monitors: *gio.ListModel, _: c_uint, _: c_uint, _: c_uint, self: *App) callconv(.c) void {
+        self.watchGeometry(monitors);
         self.rebuildSurfaces();
         self.updateClock();
         self.syncTaskbars();

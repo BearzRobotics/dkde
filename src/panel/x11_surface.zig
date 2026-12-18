@@ -216,8 +216,15 @@ fn onLayout(_: *gdk.Surface, _: c_int, _: c_int, info: *Info) callconv(.c) void 
 fn publishStrut(info: *Info) void {
     const cn = connection() orelse return;
     const scr = screen orelse return;
-    const sw: i32 = scr.*.width_in_pixels;
-    const sh: i32 = scr.*.height_in_pixels;
+    // Asked for each time: the sizes in the connection's setup are those of when
+    // it was made, and the resolution may have changed since.
+    var sw: i32 = scr.*.width_in_pixels;
+    var sh: i32 = scr.*.height_in_pixels;
+    if (xc.xcb_get_geometry_reply(cn, xc.xcb_get_geometry(cn, scr.*.root), null)) |geometry| {
+        defer std.c.free(geometry);
+        sw = geometry.*.width;
+        sh = geometry.*.height;
+    }
     const m = info.mon;
     var strut: [12]u32 = @splat(0);
     const zone: i32 = @max(info.zone, 0);
