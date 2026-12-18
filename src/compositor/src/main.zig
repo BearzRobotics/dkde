@@ -3958,6 +3958,21 @@ fn finishMove() void {
     }
 }
 
+/// Takes a maximized window back to its earlier size, moved under the pointer if it would not be there, and
+/// returns where it was put (the program has not taken the new size yet).
+fn unmaximizeUnderPointer(t: *Toplevel) layout.Rect {
+    var r = t.before orelse geometryOf(t);
+    const cx = std.math.lossyCast(i32, server.cursor.*.x);
+    const cy = std.math.lossyCast(i32, server.cursor.*.y);
+    if (cx < r.x or cx >= r.x + r.w or cy < r.y or cy >= r.y + r.h) {
+        r.x = cx - @divTrunc(r.w, 2);
+        r.y = cy - @divTrunc(r.h, 2);
+    }
+    setMaximized(t, false);
+    place(t, r);
+    return r;
+}
+
 /// The window a button is held down on (compared only, never used through): see `beginGrab`.
 var pressed_on: ?*Toplevel = null;
 
@@ -3970,6 +3985,13 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     const focused = server.seat.*.pointer_state.focused_surface;
     const has_pointer = focused != null and t.surf() != null and t.surf().? == c.wlr_surface_get_root_surface(focused);
     if (!has_pointer and pressed_on != t) return;
+    // A fullscreen window has nowhere to go. A maximized one is let out first, under the pointer.
+    if (t.fullscreen) return;
+    var size = t.contentSize();
+    if (t.maximized) {
+        const r = unmaximizeUnderPointer(t);
+        size = .{ .w = r.w, .h = r.h };
+    }
     server.grabbed = t;
     server.cursor_mode = mode;
     // While it is dragged the pointer shows what is being done (the program that had the pointer is not asked).
@@ -3979,7 +4001,9 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
         server.grab_x = cursor.*.x - @as(f64, @floatFromInt(t.tree.*.node.x));
         server.grab_y = cursor.*.y - @as(f64, @floatFromInt(t.tree.*.node.y));
         if (server.effects.wobbly and server.gfx != null) {
-            const g = geometryOf(t);
+            var g = geometryOf(t);
+            g.w = size.w;
+            g.h = size.h;
             if (t.wobble == null) {
                 if (gpa.create(wobble_mod.Wobble)) |w| {
                     const r = rectF(g);
@@ -3994,7 +4018,7 @@ fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
             };
         }
     } else {
-        const geo = t.contentSize();
+        const geo = size;
         const border_x = @as(f64, @floatFromInt(t.tree.*.node.x)) + (if (edges & c.WLR_EDGE_RIGHT != 0) @as(f64, @floatFromInt(geo.w)) else 0);
         const border_y = @as(f64, @floatFromInt(t.tree.*.node.y)) + (if (edges & c.WLR_EDGE_BOTTOM != 0) @as(f64, @floatFromInt(geo.h)) else 0);
         server.grab_x = cursor.*.x - border_x;
@@ -4502,16 +4526,6 @@ fn pointerButton(event: *const c.wlr_pointer_button_event) void {
                 // A fullscreen window has nowhere else to go: the click is the program's.
                 if ((event.button == BTN_LEFT or event.button == BTN_RIGHT) and !t.fullscreen) {
                     focus(t);
-                    // A maximized window is let out first, under the pointer.
-                    if (t.maximized) {
-                        setMaximized(t, false);
-                        const g = geometryOf(t);
-                        const cx: i32 = @intFromFloat(server.cursor.*.x);
-                        const cy: i32 = @intFromFloat(server.cursor.*.y);
-                        if (cx < g.x or cx >= g.x + g.w or cy < g.y or cy >= g.y + g.h) {
-                            place(t, .{ .x = cx - @divTrunc(g.w, 2), .y = cy - @divTrunc(g.h, 2), .w = g.w, .h = g.h });
-                        }
-                    }
                     // Moving or resizing a tiled window takes it out of the tiling.
                     if (server.policy == .tiling and !t.floating) {
                         t.floating = true;

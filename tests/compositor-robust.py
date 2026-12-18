@@ -396,6 +396,51 @@ def rotated_minimize(desktop):
     desktop.alive()
 
 
+class Hand:
+    """A virtual pointer on a 1280 by 720 screen."""
+
+    def __init__(self, client):
+        self.client = client
+        manager = client.global_("zwlr_virtual_pointer_manager_v1", 1)
+        self.pointer = client.new_id()
+        client.request(manager, 0, u32(0, self.pointer))
+        client.sync()
+        self.time = 0
+
+    def move(self, x, y):
+        self.time += 10
+        self.client.request(self.pointer, 1, u32(self.time, x, y, 1280, 720))
+        self.client.request(self.pointer, 4)
+        self.client.sync()
+
+    def button(self, pressed):
+        self.time += 10
+        self.client.request(self.pointer, 2, u32(self.time, 0x110, int(pressed)))
+        self.client.request(self.pointer, 4)
+        self.client.sync()
+
+
+@case("drag-maximized")
+def drag_maximized(desktop):
+    """R3-CMP-011: a maximized window dragged by its own title bar is let out first."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    hand = Hand(client)
+    window = client.window("app")
+    client.request(window["top"], 9)  # set_maximized
+    client.sync()
+    require(desktop.windows()["app"]["maximized"], "not maximized")
+    hand.move(100, 100)
+    hand.button(True)
+    client.request(window["top"], 5, u32(seat, 1))  # move
+    client.sync()
+    hand.move(400, 300)
+    hand.button(False)
+    moved = desktop.windows()["app"]
+    require(not moved["maximized"], f"dragged away and still maximized: {moved}")
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):
