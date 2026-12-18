@@ -318,7 +318,12 @@ if [ "$(id -u)" -ne 0 ]; then
 else
     echo "skip guest sign-in checks: run as root"
 fi
-dksh "$G" setup >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ] && fail "guest: setup ran without root"
+# Only as an ordinary user: as root, setup would make the account on this machine.
+if [ "$(id -u)" -ne 0 ]; then
+    dksh "$G" setup >/dev/null 2>&1 && fail "guest: setup ran without root"
+else
+    echo "skip guest setup: run as root it would make a real account"
+fi
 
 # dkde-run never removes its runtime folder while something is mounted in it: rm would delete what the mount shows.
 sed -n '/^fn mountedUnder(dir, table) {$/,/^}$/p' "$root/scripts/dkde-run" > "$T/mounted.dksh"
