@@ -75,6 +75,15 @@ pub const Mode = struct {
 /// window up, so it may only have a short time limit; longer work goes to a
 /// thread of its own (`common.background`).
 pub threadlocal var on_window_thread = false;
+
+/// The evaluation that matrix work belongs to, so that its loops, which know
+/// only of numbers, can count against its time limit and be cancelled.
+pub threadlocal var ticker: ?*Eval = null;
+
+/// One row, element or term of such work.
+pub fn step() Error!void {
+    if (ticker) |ev| try ev.tick();
+}
 pub const window_time_ms = 1000;
 /// How often that rule was broken, for the test of it.
 pub threadlocal var window_breaches: u32 = 0;
@@ -3126,6 +3135,20 @@ test "a copy of the variables shares nothing, and a cancelled calculation ends" 
     }
     var cancel: std.atomic.Value(bool) = .init(true);
     try std.testing.expectError(error.TooLarge, run(a, &session, "sum(1/k, k, 1, 1000000)", .{ .cancel = &cancel }, &p));
+}
+
+test "matrix work counts against the time limit and can be cancelled" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var p: Problem = .{};
+    for ([_][]const u8{ "charpoly(identity(40))", "identity(400)*identity(400)", "eigenvalues(identity(60))" }) |line| {
+        try std.testing.expectError(error.TooLarge, run(a, &session, line, .{ .time_ms = 100 }, &p));
+    }
+    var cancel: std.atomic.Value(bool) = .init(true);
+    try std.testing.expectError(error.TooLarge, run(a, &session, "identity(100)*identity(100)", .{ .cancel = &cancel }, &p));
 }
 
 test "an underscore between digits only groups them" {

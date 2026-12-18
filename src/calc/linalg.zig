@@ -46,6 +46,7 @@ pub fn identity(a: std.mem.Allocator, n: usize) Error!M {
 fn mul(a: std.mem.Allocator, x: M, y: M) Error!M {
     const out = try zeros(a, x.rows, y.cols);
     for (0..x.rows) |i| for (0..y.cols) |j| {
+        try eval.step();
         var sum = try num.fromInt(a, 0);
         for (0..x.cols) |k| sum = try num.add(a, sum, try num.mul(a, x.at(i, k), y.at(k, j)));
         out.set(i, j, sum);
@@ -152,6 +153,7 @@ fn rref(a: std.mem.Allocator, m: M) Error!struct { m: M, pivots: []usize } {
         const pivot = out.at(row, col);
         for (0..out.cols) |c| out.set(row, c, try num.div(a, out.at(row, c), pivot));
         for (0..out.rows) |r| {
+            try eval.step();
             if (r == row) continue;
             const factor = out.at(r, col);
             if (factor.isZero()) continue;
@@ -268,6 +270,7 @@ pub fn lu(a: std.mem.Allocator, m: M) Error!struct { l: M, u: M } {
         const pivot = u.at(k, k);
         if (pivot.isZero()) return error.Domain;
         for (k + 1..n) |i| {
+            try eval.step();
             const f = try num.div(a, u.at(i, k), pivot);
             l.set(i, k, f);
             for (k..n) |j| u.set(i, j, try num.sub(a, u.at(i, j), try num.mul(a, f, u.at(k, j))));
@@ -286,6 +289,7 @@ pub fn qr(a: std.mem.Allocator, m: M) Error!struct { q: M, r: M } {
     for (0..cols) |j| {
         for (0..rows) |i| col[i] = m.at(i, j).toFloat();
         for (0..j) |k| {
+            try eval.step();
             var dot: f64 = 0;
             for (0..rows) |i| dot += q.at(i, k).toFloat() * m.at(i, j).toFloat();
             r.set(k, j, try num.fromFloat(dot));
@@ -317,6 +321,7 @@ pub fn cholesky(a: std.mem.Allocator, m: M) Error!M {
     };
     const l = try zeros(a, n, n);
     for (0..n) |i| for (0..i + 1) |j| {
+        try eval.step();
         var sum = m.at(i, j);
         for (0..j) |k| sum = try num.sub(a, sum, try num.mul(a, l.at(i, k), l.at(j, k)));
         if (i == j) {

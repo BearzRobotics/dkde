@@ -206,6 +206,7 @@ fn matmul(a: std.mem.Allocator, x: Matrix, y: Matrix) Error!Matrix {
     if (x.cols != y.rows) return error.Domain;
     const out = try newMatrix(a, x.rows, y.cols);
     for (0..x.rows) |r| for (0..y.cols) |c| {
+        try eval.step();
         var acc = try C.real(try zero(a), a);
         for (0..x.cols) |k| acc = try cadd(a, acc, try cmul(a, x.at(r, k), y.at(k, c)));
         out.items[r * y.cols + c] = acc;
@@ -264,6 +265,7 @@ fn eliminate(a: std.mem.Allocator, m: Matrix, pivot_cols: usize, reduce_above: b
         for (0..w.cols) |c| w.items[row * w.cols + c] = try cdiv(a, w.items[row * w.cols + c], pv);
         const start: usize = if (reduce_above) 0 else row + 1;
         for (start..w.rows) |r| {
+            try eval.step();
             if (r == row) continue;
             const f = w.items[r * w.cols + col];
             if (f.re.isZero() and f.im.isZero()) continue;
@@ -329,6 +331,7 @@ fn permanent(a: std.mem.Allocator, m: Matrix) Error!C {
     for (0..n) |i| perm[i] = i;
     var tot = try C.real(try zero(a), a);
     while (true) {
+        try eval.step();
         var term = try C.real(try num.fromInt(a, 1), a);
         for (0..n) |i| term = try cmul(a, term, m.at(i, perm[i]));
         tot = try cadd(a, tot, term);
@@ -644,6 +647,9 @@ pub const Rich = struct {
     }
 
     pub fn value(self: *Rich, n: *const Node, b: ?*const eval.Binding) Error!Value {
+        const outer = eval.ticker;
+        eval.ticker = self.ev;
+        defer eval.ticker = outer;
         const a = self.a;
         switch (n.*) {
             .number => |v| return try self.real(v),
