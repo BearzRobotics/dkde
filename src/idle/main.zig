@@ -294,7 +294,9 @@ const Idle = struct {
         if (now_on != self.on_battery and !self.held) {
             self.on_battery = now_on;
             log.info("now on {s}", .{if (now_on) "the battery" else "mains power"});
-            self.arm();
+            // With one set of times for both there is nothing to set up again, and
+            // doing so would light the screens and restart every countdown.
+            if (self.config.getBool("power", "battery-separate", false)) self.arm();
         }
         return 1;
     }

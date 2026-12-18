@@ -36,7 +36,7 @@ Each action fires once when its time passes and is undone by the next input (dim
 
 **Suspends that dkde does not start.** With logind or elogind running, dkde-idle holds a "delay" inhibitor on the system bus. When the lid is closed, the power key is pressed or another program suspends the machine, it locks the screen first (when **lock-before-sleep** is true), then lets the suspend go on, and takes the inhibitor again on waking. Without logind or a system bus there is nothing to listen to and only dkde's own sleeps lock first.
 
-**Battery.** With **[power] battery-separate = true** it uses the **-battery** twin of each time (lock-after-battery and so on) while the computer runs on its battery, checking the power source every 15 seconds and setting the timers up again when it changes. A computer without a battery always uses the ordinary times.
+**Battery.** With **[power] battery-separate = true** it uses the **-battery** twin of each time (lock-after-battery and so on) while the computer runs on its battery, checking the power source every 15 seconds and setting the timers up again when it changes. With it off, a change of power source changes nothing. A computer without a battery always uses the ordinary times.
 
 **Screens off.** The screens that were on when the time passed are switched off and, on input, on again; a screen you had switched off yourself is left alone. A refused change (because the screens changed meanwhile) is retried up to five times, half a second apart, because a screen left off cannot be recovered without it.
 
