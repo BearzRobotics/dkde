@@ -286,7 +286,8 @@ pub const wifi_scan_script =
 /// not remembered. The DHCP client (dhcpcd) takes it from there. The config
 /// is saved when wpa_supplicant has `update_config=1`.
 pub const wifi_connect_script =
-    \\w() { o=$(wpa_cli "$@") || return 1; case "$o" in *FAIL*) return 1;; esac; printf '%s\n' "$o"; }
+    \\# A refusal is a line that begins with FAIL: network names are inside other lines.
+    \\w() { o=$(wpa_cli "$@") || return 1; if printf '%s\n' "$o" | grep -q '^FAIL'; then return 1; fi; printf '%s\n' "$o"; }
     \\pw=; IFS= read -r pw || :
     \\id=$(w list_networks | s="$1" awk -F'\t' '$1 ~ /^[0-9]+$/ && ($2 "") == (ENVIRON["s"] "") { print $1; exit }') || exit 1
     \\new=
@@ -382,6 +383,36 @@ pub fn parseDefaultPrinter(text: []const u8) ?[]const u8 {
 }
 
 // ---- tests ------------------------------------------------------------------------------
+
+test "a saved network with FAIL in its name is not a failure" {
+    const gpa = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // It logs each command and knows two saved networks, one of them named FAILSAFE.
+    try tmp.dir.writeFile(io, .{ .sub_path = "wpa_cli", .data =
+        \\#!/bin/sh
+        \\echo "$*" >> "${0%/*}/log"
+        \\case "$1" in
+        \\list_networks) printf 'network id / ssid / bssid / flags\n0\tHome\tany\t\n1\tFAILSAFE\tany\t\n';;
+        \\status) echo wpa_state=COMPLETED;;
+        \\*) echo OK;;
+        \\esac
+        \\
+    , .flags = .{ .permissions = .executable_file } });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(io, &dir_buf)];
+    const path = try std.fmt.allocPrint(gpa, "PATH={s}:/usr/bin:/bin", .{dir});
+    defer gpa.free(path);
+    const result = try std.process.run(gpa, io, .{ .argv = &.{ "/usr/bin/env", path, "/bin/sh", "-c", wifi_connect_script, "sh", "Home", "486f6d65", "secured" } });
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    try std.testing.expectEqual(@as(u8, 0), result.term.exited);
+    var buf: [1024]u8 = undefined;
+    const log_text = try tmp.dir.readFile(io, "log", &buf);
+    try std.testing.expect(std.mem.indexOf(u8, log_text, "add_network") == null);
+    try std.testing.expect(std.mem.indexOf(u8, log_text, "enable_network 1") != null);
+}
 
 test "wpctl sinks and sources" {
     const status =
