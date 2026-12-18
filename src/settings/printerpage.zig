@@ -11,6 +11,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
 
+const c_locale = @import("hardware.zig").c_locale;
 const hw = @import("hardware.zig");
 const hwp = @import("hwpages.zig");
 const pp = @import("printerparse.zig");
@@ -348,19 +349,19 @@ pub const PrintersPage = struct {
     }
 
     pub fn refresh(self: *PrintersPage) void {
-        hw.run(PrintersPage, self.guard, &.{ "lpstat", "-l", "-p" }, onList);
+        hw.run(PrintersPage, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-l", "-p" }), onList);
     }
 
     fn onList(self: *PrintersPage, ok: bool, out: []const u8) void {
         if (self.long_out) |o| gpa.free(o);
         self.long_out = if (ok) gpa.dupe(u8, out) catch null else null;
-        hw.run(PrintersPage, self.guard, &.{ "lpstat", "-d" }, onDefault);
+        hw.run(PrintersPage, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-d" }), onDefault);
     }
 
     fn onDefault(self: *PrintersPage, _: bool, out: []const u8) void {
         if (self.default_out) |o| gpa.free(o);
         self.default_out = gpa.dupe(u8, out) catch null;
-        hw.run(PrintersPage, self.guard, &.{ "lpstat", "-W", "not-completed", "-o" }, onJobs);
+        hw.run(PrintersPage, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-W", "not-completed", "-o" }), onJobs);
     }
 
     fn onJobs(self: *PrintersPage, _: bool, out: []const u8) void {
@@ -766,7 +767,7 @@ const PrinterWindow = struct {
     }
 
     fn loadDetails(self: *PrinterWindow) void {
-        hw.run(PrinterWindow, self.guard, &.{ "lpstat", "-l", "-p", self.name }, onDetails);
+        hw.run(PrinterWindow, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-l", "-p", self.name }), onDetails);
     }
 
     fn onDetails(self: *PrinterWindow, ok: bool, out: []const u8) void {
@@ -788,7 +789,7 @@ const PrinterWindow = struct {
             self.description.as(gtk.Editable).setText(dupeZ(a, p.description).ptr);
             self.location.as(gtk.Editable).setText(dupeZ(a, p.location).ptr);
         }
-        hw.run(PrinterWindow, self.guard, &.{ "lpstat", "-v", self.name }, onAddress);
+        hw.run(PrinterWindow, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-v", self.name }), onAddress);
     }
 
     fn onAddress(self: *PrinterWindow, _: bool, out: []const u8) void {
@@ -1094,7 +1095,7 @@ const PrinterWindow = struct {
     }
 
     fn loadJobs(self: *PrinterWindow) void {
-        hw.run(PrinterWindow, self.guard, &.{ "lpstat", "-W", "not-completed", "-o", self.name }, onJobs);
+        hw.run(PrinterWindow, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-W", "not-completed", "-o", self.name }), onJobs);
     }
 
     fn onJobs(self: *PrinterWindow, _: bool, out: []const u8) void {

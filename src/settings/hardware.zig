@@ -270,6 +270,10 @@ pub const wifi_list_script =
     \\wpa_cli scan_results
 ;
 
+/// Put before a command whose output is read: CUPS and nmcli translate the words that are looked for.
+/// The character set stays UTF-8, for names.
+pub const c_locale = [_][]const u8{ "env", "LC_ALL=C.UTF-8", "LANGUAGE=" };
+
 /// `sh -c <script>`: ask for a fresh scan and give it time to finish.
 pub const wifi_scan_script =
     \\wpa_cli scan >/dev/null || exit 1

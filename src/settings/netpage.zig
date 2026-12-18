@@ -17,6 +17,7 @@ const gio = @import("gio2");
 const gtk = @import("gtk4");
 const common = @import("common");
 
+const c_locale = @import("hardware.zig").c_locale;
 const hw = @import("hardware.zig");
 const hp = @import("hwpages.zig");
 const Poll = @import("poll.zig").Poll;
@@ -30,7 +31,7 @@ const gpa = std.heap.c_allocator;
 /// answer comes back in a few milliseconds).
 pub fn available() bool {
     if (!hw.hasProgram("nmcli")) return false;
-    const out = win.captureBriefly(gpa, "nmcli -t -f RUNNING general") orelse return false;
+    const out = win.captureBriefly(gpa, "env LC_ALL=C.UTF-8 LANGUAGE= nmcli -t -f RUNNING general") orelse return false;
     defer gpa.free(out);
     return std.mem.startsWith(u8, out, "running");
 }
@@ -168,8 +169,8 @@ pub const NmPage = struct {
     /// strength under the pointer, and which has its own button).
     fn onTick(data: *anyopaque) void {
         const self: *NmPage = @ptrCast(@alignCast(data));
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }, onDevices);
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }, onSaved);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }), onDevices);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }), onSaved);
     }
 
     fn say(self: *NmPage, text: []const u8) void {
@@ -178,10 +179,10 @@ pub const NmPage = struct {
     }
 
     fn refresh(self: *NmPage) void {
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }, onDevices);
-        hw.run(NmPage, self.guard, &.{ "nmcli", "radio", "wifi" }, onRadio);
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no" }, onWifi);
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }, onSaved);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }), onDevices);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "radio", "wifi" }), onRadio);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no" }), onWifi);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }), onSaved);
     }
 
     /// Shows `text` under the device list (nothing hides it until the next action).
@@ -221,7 +222,7 @@ pub const NmPage = struct {
     }
 
     fn onRescan(self: *NmPage, _: []const u8, _: []const u8) void {
-        hw.run(NmPage, self.guard, &.{ "nmcli", "device", "wifi", "rescan" }, onChanged);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "device", "wifi", "rescan" }), onChanged);
     }
 
     /// After any command that changes something: look again.
@@ -254,7 +255,7 @@ pub const NmPage = struct {
 
     fn onWifiSwitch(_: *gtk.Switch, state: c_int, self: *NmPage) callconv(.c) c_int {
         if (self.syncing) return 0;
-        hw.run(NmPage, self.guard, &.{ "nmcli", "radio", "wifi", if (state != 0) "on" else "off" }, onChanged);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "radio", "wifi", if (state != 0) "on" else "off" }), onChanged);
         return 0;
     }
 
@@ -282,7 +283,7 @@ pub const NmPage = struct {
 
     fn onDisconnect(self: *NmPage, _: []const u8, _: []const u8) void {
         const dev = self.wifi_device orelse return;
-        hw.run(NmPage, self.guard, &.{ "nmcli", "device", "disconnect", dev }, onChanged);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "device", "disconnect", dev }), onChanged);
     }
 
     /// A saved profile (or an open network) is tried first; the password is asked for only when
@@ -296,7 +297,7 @@ pub const NmPage = struct {
             return;
         };
         self.tell(common.tr("Connecting\u{2026}"));
-        hw.run(NmPage, self.guard, &.{ "nmcli", "device", "wifi", "connect", ssid }, if (secured.len > 0) onTriedSecured else onTriedOpen);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "device", "wifi", "connect", ssid }), if (secured.len > 0) onTriedSecured else onTriedOpen);
     }
 
     fn onTriedOpen(self: *NmPage, ok: bool, _: []const u8) void {
@@ -336,7 +337,7 @@ pub const NmPage = struct {
         @memcpy(line[0..values[0].len], values[0]);
         line[values[0].len] = '\n';
         self.wifi_connecting = true;
-        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "device", "wifi", "connect", ssid }, line, onPasswordTried);
+        hw.runInput(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "--ask", "device", "wifi", "connect", ssid }), line, onPasswordTried);
     }
 
     fn onPasswordTried(self: *NmPage, ok: bool, out: []const u8) void {
@@ -411,7 +412,7 @@ pub const NmPage = struct {
 
     fn onUp(self: *NmPage, uuid: []const u8, _: []const u8) void {
         self.tell(common.tr("Connecting\u{2026}"));
-        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", uuid }, onChanged);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "up", uuid }), onChanged);
     }
 
     // ---- VPN -------------------------------------------------------------------------------
@@ -424,7 +425,7 @@ pub const NmPage = struct {
         if (self.pending_vpn) |s| gpa.free(s);
         self.pending_vpn = gpa.dupe(u8, uuid) catch null;
         self.tell(common.tr("Connecting\u{2026}"));
-        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", uuid }, onVpnTried);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "up", uuid }), onVpnTried);
     }
 
     fn onVpnTried(self: *NmPage, ok: bool, _: []const u8) void {
@@ -453,7 +454,7 @@ pub const NmPage = struct {
         @memcpy(line[0..values[0].len], values[0]);
         line[values[0].len] = '\n';
         self.vpn_connecting = true;
-        hw.runInput(NmPage, self.guard, &.{ "nmcli", "--ask", "connection", "up", uuid }, line, onVpnPasswordTried);
+        hw.runInput(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "--ask", "connection", "up", uuid }), line, onVpnPasswordTried);
     }
 
     fn onImportVpn(self: *NmPage, _: []const u8, _: []const u8) void {
@@ -487,7 +488,7 @@ pub const NmPage = struct {
         const kind = np.importType(path, contents[0..@min(len, 8192)]) orelse
             return self.tell(common.tr("That is neither a WireGuard (.conf with an [Interface] section) nor an OpenVPN (.ovpn) file."));
         self.tell(common.tr("Importing\u{2026}"));
-        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "import", "type", kind, "file", path }, onImported);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "import", "type", kind, "file", path }), onImported);
     }
 
     fn onImported(self: *NmPage, ok: bool, _: []const u8) void {
@@ -496,7 +497,7 @@ pub const NmPage = struct {
     }
 
     fn onDown(self: *NmPage, uuid: []const u8, _: []const u8) void {
-        hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "down", uuid }, onChanged);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "down", uuid }), onChanged);
     }
 
     fn onForget(self: *NmPage, uuid: []const u8, name: []const u8) void {
@@ -509,7 +510,7 @@ pub const NmPage = struct {
                 defer gpa.free(ask.uuid);
                 defer ask.guard.release();
                 if (index != 1 or ask.guard.dead) return;
-                hw.run(NmPage, ask.guard, &.{ "nmcli", "connection", "delete", ask.uuid }, onChanged);
+                hw.run(NmPage, ask.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "delete", ask.uuid }), onChanged);
             }
         };
         const ask = gpa.create(Ask) catch return;
@@ -547,7 +548,7 @@ pub const NmPage = struct {
         };
         self.edit_active = active.len > 0;
         self.edit_pending = true;
-        hw.run(NmPage, self.guard, &.{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,vpn.service-type,vpn.data,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.never-default,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.never-default", "connection", "show", uuid }, onSettings);
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "connection.id,connection.autoconnect,vpn.service-type,vpn.data,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.never-default,ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.never-default", "connection", "show", uuid }), onSettings);
     }
 
     fn onSettings(self: *NmPage, ok: bool, out: []const u8) void {
@@ -795,7 +796,7 @@ pub const NmPage = struct {
         // Already connected: reconnect so the change applies now.
         if (self.edit_active) if (self.edit_uuid) |u| {
             self.tell(common.tr("Saved. Reconnecting\u{2026}"));
-            return hw.run(NmPage, self.guard, &.{ "nmcli", "connection", "up", u }, onChanged);
+            return hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "up", u }), onChanged);
         };
         self.tell(common.tr("Saved."));
         self.refresh();
