@@ -1441,13 +1441,42 @@ fn moveToWorkspace(cl: *Client, n: usize) void {
     // "All desktops".
     if (n == 0xFFFFFFFF) {
         cl.sticky = true;
+        syncGroup(cl);
         return arrange();
     }
     if (n >= ws_count) return;
     cl.sticky = false;
     cl.ws = @intCast(n);
+    syncGroup(cl);
     arrange();
     if (focused == cl and !visible(cl)) focusTop();
+}
+
+/// A tab group lives on one desktop: the other tabs follow `cl`. Left behind they would be shown nowhere,
+/// since the group's shown tab is elsewhere.
+fn syncGroup(cl: *const Client) void {
+    if (cl.group == 0) return;
+    for (clients.items) |o| {
+        if (o.group != cl.group) continue;
+        o.ws = cl.ws;
+        o.sticky = cl.sticky;
+    }
+}
+
+test "the tabs of a group move between desktops together" {
+    var a: Client = .{ .win = 1, .group = 7 };
+    var b: Client = .{ .win = 2, .group = 7 };
+    var other: Client = .{ .win = 3 };
+    const before = clients;
+    var list = [_]*Client{ &a, &b, &other };
+    clients = .{ .items = &list, .capacity = list.len };
+    defer clients = before;
+    a.ws = 2;
+    a.sticky = true;
+    syncGroup(&a);
+    try std.testing.expectEqual(@as(u8, 2), b.ws);
+    try std.testing.expect(b.sticky);
+    try std.testing.expectEqual(@as(u8, 0), other.ws);
 }
 
 fn setMinimized(cl: *Client, on: bool) void {
@@ -1548,6 +1577,8 @@ fn toggleGroup() void {
         p.group = id;
     }
     f.group = p.group;
+    f.ws = p.ws;
+    f.sticky = p.sticky;
     activateTab(f);
     focusClient(f);
 }
@@ -1909,6 +1940,7 @@ fn perform(action: keys.Action) void {
         .sticky => if (focused) |f| {
             f.sticky = !f.sticky;
             if (!f.sticky) f.ws = ws_current;
+            syncGroup(f);
             arrange();
         },
         .above => if (focused) |f| {
@@ -2517,6 +2549,7 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
                 applyStateAction(&cl.sticky, d[0]);
                 // Unstuck, it stays on the desktop that is showing.
                 if (!cl.sticky) cl.ws = @intCast(ws_current);
+                syncGroup(cl);
             } else if (prop == atom(._NET_WM_STATE_BELOW)) {
                 applyStateAction(&cl.below, d[0]);
                 if (cl.below) cl.above = false;
