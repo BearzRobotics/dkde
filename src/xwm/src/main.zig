@@ -240,8 +240,13 @@ fn findAny(win: c.xcb_window_t) ?*Client {
     return findClient(win);
 }
 
+/// Not minimized and on the desktop that is showing (it may still be a tab behind another).
+fn onDesktop(cl: *const Client) bool {
+    return (cl.ws == ws_current or cl.sticky) and !cl.minimized;
+}
+
 fn visible(cl: *const Client) bool {
-    return (cl.ws == ws_current or cl.sticky) and !cl.minimized and groupShows(cl);
+    return onDesktop(cl) and groupShows(cl);
 }
 
 fn groupRec(id: u32) ?*GroupRec {
@@ -814,9 +819,10 @@ fn focusClient(cl: ?*Client) void {
     if (target.kind != .normal) return;
     // A window that is not shown (another desktop, minimized) cannot take the focus: X refuses, and the
     // bookkeeping would name a window nobody sees.
-    if (!visible(target)) return;
+    if (!onDesktop(target)) return;
     // Focusing a tab that is behind another brings it forward.
     if (target.group != 0) activateTab(target);
+    if (!visible(target)) return;
     focused = target;
     raiseInStack(target);
     if (!target.no_input) _ = c.xcb_set_input_focus(conn, c.XCB_INPUT_FOCUS_POINTER_ROOT, target.win, c.XCB_CURRENT_TIME);
