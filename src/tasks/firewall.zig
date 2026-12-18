@@ -54,26 +54,35 @@ pub const UfwStatus = struct {
     rules: []UfwRule = &.{},
 };
 
-/// Splits `line` at runs of two or more spaces.
-fn columns(line: []const u8, out: *[4][]const u8) usize {
-    var n: usize = 0;
-    var start: usize = 0;
-    var i: usize = 0;
-    while (i < line.len) {
-        if (line[i] == ' ' and i + 1 < line.len and line[i + 1] == ' ') {
-            if (i > start and n < out.len) {
-                out[n] = line[start..i];
-                n += 1;
-            }
-            while (i < line.len and line[i] == ' ') i += 1;
-            start = i;
-        } else i += 1;
+const UfwColumns = struct { to: []const u8, action: []const u8, from: []const u8 };
+
+/// The three columns of a rule line, found at the action word: ufw pads the columns ("%-26s %-12s%s"),
+/// so a destination of 26 characters or more has only one space after it.
+fn columns(line: []const u8) ?UfwColumns {
+    var at: usize = line.len;
+    var word_len: usize = 0;
+    for ([_][]const u8{ " ALLOW ", " DENY ", " REJECT ", " LIMIT " }) |word| {
+        const found = std.mem.indexOf(u8, line, word) orelse continue;
+        if (found < at) {
+            at = found;
+            word_len = word.len - 2;
+        }
     }
-    if (start < line.len and n < out.len) {
-        out[n] = std.mem.trim(u8, line[start..], " ");
-        n += 1;
+    if (at == line.len) return null;
+    var end = at + 1 + word_len;
+    for ([_][]const u8{ " IN", " OUT", " FWD" }) |direction| {
+        const rest = line[end..];
+        if (std.mem.startsWith(u8, rest, direction) and rest.len > direction.len and rest[direction.len] == ' ') {
+            end += direction.len;
+            break;
+        }
     }
-    return n;
+    const rest = std.mem.trimStart(u8, line[end..], " ");
+    // A second run of spaces ends the address (a comment follows it).
+    const from = rest[0 .. std.mem.indexOf(u8, rest, "  ") orelse rest.len];
+    const to = std.mem.trim(u8, line[0..at], " ");
+    if (to.len == 0 or from.len == 0) return null;
+    return .{ .to = to, .action = line[at + 1 .. end], .from = from };
 }
 
 /// `ufw status numbered` (the rules) and `ufw status verbose` (the defaults and logging) together;
@@ -103,17 +112,15 @@ pub fn parseUfw(arena: std.mem.Allocator, numbered: []const u8, verbose: []const
         if (line.len < 4 or line[0] != '[') continue;
         const close = std.mem.indexOfScalar(u8, line, ']') orelse continue;
         const number = std.fmt.parseInt(u32, std.mem.trim(u8, line[1..close], " "), 10) catch continue;
-        var cols: [4][]const u8 = undefined;
-        const n = columns(std.mem.trim(u8, line[close + 1 ..], " "), &cols);
-        if (n < 3) continue;
-        const to = cols[0];
+        const cols = columns(std.mem.trim(u8, line[close + 1 ..], " ")) orelse continue;
+        const to = cols.to;
         const v6 = std.mem.indexOf(u8, to, "(v6)") != null;
         try rules.append(arena, .{
             .number = number,
             .line = try arena.dupe(u8, line),
             .to = try arena.dupe(u8, std.mem.trim(u8, if (v6) to[0..std.mem.indexOf(u8, to, "(v6)").?] else to, " ")),
-            .action = try arena.dupe(u8, cols[1]),
-            .from = try arena.dupe(u8, std.mem.trim(u8, if (std.mem.indexOf(u8, cols[2], "(v6)")) |at| cols[2][0..at] else cols[2], " ")),
+            .action = try arena.dupe(u8, cols.action),
+            .from = try arena.dupe(u8, std.mem.trim(u8, if (std.mem.indexOf(u8, cols.from, "(v6)")) |at| cols.from[0..at] else cols.from, " ")),
             .v6 = v6,
         });
     }
@@ -413,6 +420,22 @@ test "ufw status numbered and verbose" {
     try std.testing.expectEqualStrings("Anywhere", st.rules[2].from);
     const off = try parseUfw(arena_state.allocator(), "Status: inactive\n", "");
     try std.testing.expect(!off.active);
+}
+
+test "a rule with a long destination is listed" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const st = try parseUfw(arena_state.allocator(),
+        \\[ 1] 2001:db8:1234:5678::/64 22/tcp (v6) ALLOW IN    Anywhere (v6)
+        \\[ 2] 22/tcp                     LIMIT IN    Anywhere                   # ssh
+        \\
+    , "");
+    try std.testing.expectEqual(@as(usize, 2), st.rules.len);
+    try std.testing.expectEqualStrings("2001:db8:1234:5678::/64 22/tcp", st.rules[0].to);
+    try std.testing.expectEqualStrings("ALLOW IN", st.rules[0].action);
+    try std.testing.expectEqualStrings("Anywhere", st.rules[0].from);
+    try std.testing.expectEqualStrings("LIMIT IN", st.rules[1].action);
+    try std.testing.expectEqualStrings("Anywhere", st.rules[1].from);
 }
 
 test "rules in words" {
