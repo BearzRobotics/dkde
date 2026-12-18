@@ -1069,9 +1069,29 @@ pub const Page = struct {
         if (s.dinit or !unitedit.validUnit(s.nameSlice())) return common.dialogs.showError(self.window, t("Only systemd units have a packaged definition to go back to"), null);
         var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
-        if (s.user) return common.proc.run(Page, self.guard, &.{ "systemctl", "--user", "revert", name }, onControlled);
-        common.elevate.run(self.window, "Go back to the packaged definition", &.{ "systemctl", "revert", name }, "", Page, onElevated, self);
+        // Override files written by hand are deleted too, and no copy is kept.
+        var qb: [320]u8 = undefined;
+        const question = std.fmt.bufPrintSentinel(&qb, "{s}: {s}?", .{ t("Revert to the packaged definition"), name }, 0) catch return;
+        const detail = t("Every override of this unit is deleted, those written by hand too. No copy is kept.");
+        if (!s.user) return common.elevate.runAsked(self.window, question, detail, t("Revert"), "Go back to the packaged definition", &.{ "systemctl", "revert", name }, "", Page, onElevated, self);
+        const ask = std.heap.c_allocator.create(RevertUser) catch return;
+        ask.* = .{ .page = self, .len = name.len };
+        @memcpy(ask.name[0..name.len], name);
+        common.dialogs.choose(self.window, question, detail, &.{ t("Cancel"), t("Revert") }, 0, RevertUser, RevertUser.answered, ask);
     }
+
+    /// The question before a user unit is reverted; the unit's name is kept, as the list may be read again.
+    const RevertUser = struct {
+        page: *Page,
+        name: [256]u8 = undefined,
+        len: usize,
+
+        fn answered(r: *RevertUser, button: c_int) void {
+            defer std.heap.c_allocator.destroy(r);
+            if (button != 1) return;
+            common.proc.run(Page, r.page.guard, &.{ "systemctl", "--user", "revert", r.name[0..r.len] }, onControlled);
+        }
+    };
 
     fn resetFailed(self: *Page) void {
         const s = self.selected() orelse return;
