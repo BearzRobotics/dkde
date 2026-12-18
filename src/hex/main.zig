@@ -553,7 +553,8 @@ const HexEditor = struct {
         self.back_stack.deinit(self.allocator);
         self.bookmarks.deinit(self.allocator);
         self.allocator.free(self.mark_view);
-        if (self.disasm_dir) |d| self.allocator.free(d);
+        // The run was killed above and will not report: its copy goes now.
+        self.removeDisasmDir();
         self.allocator.destroy(self);
     }
 
@@ -3048,6 +3049,8 @@ const HexEditor = struct {
         const s = self.view.selection() orelse return;
         const idx: usize = @intCast(ctx.dropdown.getSelected());
         if (idx >= arches.len) return;
+        // One at a time: a second would forget the first one's copy (R3-VWR-013).
+        if (self.disasm_dir != null) return self.status.setText(common.tr("A disassembly is still running."));
         // objdump reads a file: write the bytes to a temporary one.
         const tmp_dir = glib.Dir.makeTmp("dkde-hex-XXXXXX", null) orelse return;
         defer glib.free(tmp_dir);
@@ -3058,27 +3061,29 @@ const HexEditor = struct {
         const base = s[0] + @as(usize, @intCast(self.diskBase()));
         const vma = std.fmt.allocPrint(self.allocator, "--adjust-vma=0x{X}", .{base}) catch return;
         defer self.allocator.free(vma);
-        if (self.disasm_dir) |old| self.allocator.free(old);
         self.disasm_dir = self.allocator.dupe(u8, std.mem.span(tmp_dir)) catch null;
         common.proc.run(HexEditor, self.proc_guard, &.{ "objdump", "-D", "-b", "binary", "-m", arches[idx], vma, path }, onDisasmDone);
     }
 
-    fn onDisasmDone(self: *HexEditor, ok: bool, out: []const u8) void {
-        if (self.disasm_dir) |dir| {
-            // Remove the temporary file and folder.
-            const file = std.fmt.allocPrintSentinel(self.allocator, "{s}/code.bin", .{dir}, 0) catch null;
-            if (file) |f| {
-                _ = std.c.unlink(f);
-                self.allocator.free(f);
-            }
-            const dz = self.allocator.dupeSentinel(u8, dir, 0) catch null;
-            if (dz) |d| {
-                _ = std.c.rmdir(d);
-                self.allocator.free(d);
-            }
-            self.allocator.free(dir);
-            self.disasm_dir = null;
+    /// Removes the temporary copy objdump was given.
+    fn removeDisasmDir(self: *HexEditor) void {
+        const dir = self.disasm_dir orelse return;
+        const file = std.fmt.allocPrintSentinel(self.allocator, "{s}/code.bin", .{dir}, 0) catch null;
+        if (file) |f| {
+            _ = std.c.unlink(f);
+            self.allocator.free(f);
         }
+        const dz = self.allocator.dupeSentinel(u8, dir, 0) catch null;
+        if (dz) |d| {
+            _ = std.c.rmdir(d);
+            self.allocator.free(d);
+        }
+        self.allocator.free(dir);
+        self.disasm_dir = null;
+    }
+
+    fn onDisasmDone(self: *HexEditor, ok: bool, out: []const u8) void {
+        self.removeDisasmDir();
         if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Disassembly failed"), common.proc.lastErrorOr(common.tr("objdump could not read this as code for that processor.")));
         self.showText(common.tr("Disassembly"), out);
     }
