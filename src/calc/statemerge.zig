@@ -2,8 +2,8 @@
 //! Two calculators, one saved state. Each saves what it changed since it last
 //! read or wrote the file, on top of what the file holds now, so that neither
 //! throws away what the other saved. A record is a line: a variable, function,
-//! the answer or the memory goes by its name; a history entry or a formula of
-//! one's own is itself.
+//! the answer or the memory goes by its name; a formula of one's own is
+//! itself; the history is merged as a sequence.
 
 const std = @import("std");
 
@@ -28,8 +28,42 @@ const Records = std.StringArrayHashMapUnmanaged([]const u8);
 fn read(a: std.mem.Allocator, text: []const u8) !Records {
     var out: Records = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| if (line.len > 0) try out.put(a, keyOf(line), line);
+    while (lines.next()) |line| if (line.len > 0 and !isHistory(line)) try out.put(a, keyOf(line), line);
     return out;
+}
+
+/// The history is a sequence, in which the same line may stand many times.
+fn isHistory(line: []const u8) bool {
+    return std.mem.startsWith(u8, line, "h\t");
+}
+
+fn historyOf(a: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| if (isHistory(line)) try out.append(a, line);
+    return out.items;
+}
+
+/// What happened to the history since `was`: entries are only ever taken out
+/// or added at the end. `gone` counts the lines taken out; the result is the
+/// lines added.
+fn historyChanges(a: std.mem.Allocator, was: []const []const u8, have: []const []const u8, gone: *std.StringHashMapUnmanaged(u32)) ![]const []const u8 {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (j < have.len) : (j += 1) {
+        var at = i;
+        while (at < was.len and !std.mem.eql(u8, was[at], have[j])) at += 1;
+        if (at == was.len) break;
+        for (was[i..at]) |line| try count(a, gone, line);
+        i = at + 1;
+    }
+    for (was[i..]) |line| try count(a, gone, line);
+    return have[j..];
+}
+
+fn count(a: std.mem.Allocator, map: *std.StringHashMapUnmanaged(u32), line: []const u8) !void {
+    const entry = try map.getOrPutValue(a, line, 0);
+    entry.value_ptr.* += 1;
 }
 
 fn same(x: ?[]const u8, y: ?[]const u8) bool {
@@ -43,9 +77,27 @@ pub fn merge(a: std.mem.Allocator, base: []const u8, mine: []const u8, theirs: [
     const was = try read(a, base);
     const have = try read(a, mine);
     const there = try read(a, theirs);
+    var gone: std.StringHashMapUnmanaged(u32) = .empty;
+    const added = try historyChanges(a, try historyOf(a, base), try historyOf(a, mine), &gone);
     var out: std.ArrayList(u8) = .empty;
-    for (there.keys(), there.values()) |key, line| {
-        const kept: ?[]const u8 = if (same(have.get(key), was.get(key))) line else have.get(key);
+    var lines = std.mem.splitScalar(u8, theirs, '\n');
+    // Their history in its place (the oldest of equal lines goes first), and
+    // their other records where each first stood.
+    var done: std.StringHashMapUnmanaged(void) = .empty;
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (isHistory(line)) {
+            if (gone.getPtr(line)) |n| if (n.* > 0) {
+                n.* -= 1;
+                continue;
+            };
+            try out.print(a, "{s}\n", .{line});
+            continue;
+        }
+        const key = keyOf(line);
+        if ((try done.getOrPut(a, key)).found_existing) continue;
+        const latest = there.get(key).?;
+        const kept: ?[]const u8 = if (same(have.get(key), was.get(key))) latest else have.get(key);
         if (kept) |text| try out.print(a, "{s}\n", .{text});
     }
     for (have.keys(), have.values()) |key, line| {
@@ -53,6 +105,7 @@ pub fn merge(a: std.mem.Allocator, base: []const u8, mine: []const u8, theirs: [
         if (there.contains(key) or same(line, was.get(key))) continue;
         try out.print(a, "{s}\n", .{line});
     }
+    for (added) |line| try out.print(a, "{s}\n", .{line});
     return out.items;
 }
 
@@ -62,6 +115,22 @@ test "variables named like the answer and the memory records are kept" {
     const a = arena.allocator();
     const mine = "v\ta\t5/1\nv\tm\t9/1\na\t5/1\nm\t3/1\n";
     try std.testing.expectEqualStrings(mine, try merge(a, "", mine, ""));
+}
+
+test "a calculation made twice stays twice in the history" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one = "h\t1+1\t2\n";
+    const two = "h\t2*3\t6\n";
+    try std.testing.expectEqualStrings(one ++ two ++ one, try merge(a, "", one ++ two ++ one, ""));
+    // Again, on top of what is saved; and the other calculator's entry stays.
+    const other = "h\t9-4\t5\n";
+    try std.testing.expectEqualStrings(one ++ two ++ other ++ one, try merge(a, one ++ two, one ++ two ++ one, one ++ two ++ other));
+    // The oldest dropped for the length limit, one row deleted, then cleared.
+    try std.testing.expectEqualStrings(two ++ one, try merge(a, one ++ two, two ++ one, one ++ two));
+    try std.testing.expectEqualStrings(one, try merge(a, one ++ two, one, one ++ two));
+    try std.testing.expectEqualStrings(other, try merge(a, one ++ two, "", one ++ two ++ other));
 }
 
 test "neither calculator loses what the other saved" {
