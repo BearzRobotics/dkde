@@ -11,8 +11,9 @@ const std = @import("std");
 fn keyOf(line: []const u8) []const u8 {
     var fields = std.mem.splitScalar(u8, line, '\t');
     const kind = fields.first();
-    // The answer and the memory: one of each.
-    if (std.mem.eql(u8, kind, "a") or std.mem.eql(u8, kind, "m")) return line[0..1];
+    // The answer and the memory: one of each. With the tab, which no name can
+    // hold, so that variables called "a" or "m" have keys of their own.
+    if (std.mem.eql(u8, kind, "a") or std.mem.eql(u8, kind, "m")) return line[0..@min(line.len, 2)];
     if (std.mem.eql(u8, kind, "v") or std.mem.eql(u8, kind, "r") or std.mem.eql(u8, kind, "f")) {
         const name = fields.next() orelse return line;
         const end = @intFromPtr(name.ptr) + name.len - @intFromPtr(line.ptr);
@@ -53,6 +54,14 @@ pub fn merge(a: std.mem.Allocator, base: []const u8, mine: []const u8, theirs: [
         try out.print(a, "{s}\n", .{line});
     }
     return out.items;
+}
+
+test "variables named like the answer and the memory records are kept" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const mine = "v\ta\t5/1\nv\tm\t9/1\na\t5/1\nm\t3/1\n";
+    try std.testing.expectEqualStrings(mine, try merge(a, "", mine, ""));
 }
 
 test "neither calculator loses what the other saved" {
