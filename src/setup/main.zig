@@ -148,6 +148,29 @@ const Setup = struct {
         return glib.fileTest(path, .{ .exists = true }) != 0;
     }
 
+    /// The text of a file that is about to be added to: empty when there is
+    /// none, null when it is there and cannot be read. Taking that for empty
+    /// would replace it with dkde's lines alone.
+    fn editable(self: *Setup, path: [:0]const u8) ?[]const u8 {
+        if (!exists(path)) return "";
+        return self.readFile(path);
+    }
+
+    fn addUnreadable(self: *Setup, title: []const u8, path: []const u8) void {
+        self.add(.{ .title = title, .status = .info, .detail = self.fmt("{s} cannot be read; it is left as it is", .{path}) });
+    }
+
+    /// Writes `content` to `path`, keeping one copy of what was there before
+    /// the first edit. Nothing is written when that copy cannot be made.
+    fn writeKeepingBackup(self: *Setup, path: [:0]const u8, content: []const u8) bool {
+        const backup = self.fmtZ("{s}.dkde-backup", .{path});
+        if (exists(path) and !exists(backup)) {
+            const old = self.readFile(path) orelse return false;
+            if (!core.fsio.tryWrite(backup, old)) return false;
+        }
+        return core.fsio.tryWrite(path, content);
+    }
+
     // ---- user-level checks ----------------------------------------------------
 
     fn labwcFile(self: *Setup, name: []const u8) [:0]const u8 {
@@ -240,7 +263,7 @@ const Setup = struct {
 
     fn checkAutostart(self: *Setup) void {
         const path = self.labwcFile("autostart");
-        const current = self.readFile(path) orelse "";
+        const current = self.editable(path) orelse return self.addUnreadable("labwc autostart starts the panel", path);
         const updated = core.labwc.ensureAutostart(self.arena.allocator(), current) catch null;
         if (updated) |content| {
             self.add(.{ .title = "labwc autostart starts the panel", .status = .todo, .detail = self.fmt("add the panel to {s}", .{path}), .write_path = path, .write_content = content });
@@ -249,7 +272,7 @@ const Setup = struct {
 
     fn checkKeybinds(self: *Setup) void {
         const path = self.labwcFile("rc.xml");
-        const current = self.readFile(path) orelse "";
+        const current = self.editable(path) orelse return self.addUnreadable("labwc keybindings", path);
         // dkde owns every shortcut, labwc's window ones included, so they can be
         // changed in one place (Settings > Keyboard shortcuts).
         var updated = core.labwc.takeOverKeybinds(self.arena.allocator(), current, &core.labwc.dkde_keybinds) catch null;
@@ -267,7 +290,7 @@ const Setup = struct {
 
     fn checkEnvironment(self: *Setup) void {
         const path = self.labwcFile("environment");
-        const current = self.readFile(path) orelse "";
+        const current = self.editable(path) orelse return self.addUnreadable("no accessibility-bus warnings (NO_AT_BRIDGE)", path);
         var has = false;
         var lines = std.mem.splitScalar(u8, current, '\n');
         while (lines.next()) |line| {
@@ -501,12 +524,7 @@ const Setup = struct {
             defer glib.free(dir);
             _ = glib.mkdirWithParents(dir, 0o755);
 
-            // One backup of an existing file, before the first edit.
-            const backup = self.fmtZ("{s}.dkde-backup", .{path});
-            if (exists(path) and !exists(backup)) {
-                if (self.readFile(path)) |old| _ = core.fsio.tryWrite(backup, old);
-            }
-            if (core.fsio.tryWrite(path, content)) {
+            if (self.writeKeepingBackup(path, content)) {
                 print("  wrote {s}\n", .{path});
             } else print("  could not write {s}\n", .{path});
         }
@@ -542,6 +560,23 @@ test "the home folders are those user-dirs.dirs names" {
     try std.testing.expectEqual(@as(usize, 2), dirs.len);
     try std.testing.expectEqualStrings("/home/u/Schreibtisch", dirs[0]);
     try std.testing.expectEqualStrings("/data/Dokumente", dirs[1]);
+}
+
+test "a file is not replaced without the copy of it" {
+    if (std.c.getuid() == 0) return error.SkipZigTest; // root reads and writes anything
+    var setup = Setup.init(std.testing.allocator);
+    defer setup.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    var dir_buf: [128]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const path = setup.fmtZ("{s}/rc.xml", .{dir});
+    try std.testing.expectEqualStrings("", setup.editable(path).?);
+    try tmp.dir.writeFile(io, .{ .sub_path = "rc.xml", .data = "mine", .flags = .{ .permissions = .fromMode(0) } });
+    try std.testing.expectEqual(@as(?[]const u8, null), setup.editable(path));
+    // The copy cannot be read for, so nothing is written.
+    try std.testing.expect(!setup.writeKeepingBackup(path, "dkde's"));
 }
 
 test "group membership by gid or member list" {

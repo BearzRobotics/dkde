@@ -25,7 +25,7 @@ It has three jobs, chosen by the options:
 
 Two kinds of fix exist:
 
-- User-level fixes change files under the user's own home (the labwc `autostart`, `rc.xml` and `environment` files, `user-dirs.dirs`, and the standard home folders). They are applied after one confirmation (**Apply them? [Y/n]**), or without asking with **--yes** or **--once**. An existing file is only added to, and a copy is kept once as `FILE.dkde-backup` before the first edit.
+- User-level fixes change files under the user's own home (the labwc `autostart`, `rc.xml` and `environment` files, `user-dirs.dirs`, and the standard home folders). They are applied after one confirmation (**Apply them? [Y/n]**), or without asking with **--yes** or **--once**. An existing file is only added to, and a copy is kept once as `FILE.dkde-backup` before the first edit. A file that cannot be read, or whose copy cannot be written, is left as it is.
 - System-level fixes need root (adding the user to groups, creating a session entry, a WSL permission). They are never run silently: for each one the title, the reason and the exact command are shown, and the command is run only if you answer **y** or **yes** (the default is no). **--yes** does not answer these questions. The command is run through the shell, so `sudo` asks for your password as usual.
 
 The labwc files are edited whatever compositor you run: they matter when the session runs on labwc (the backup compositor); the default session uses dkde-compositor (see dkde-compositor(1)) and does not read them (not verified).
