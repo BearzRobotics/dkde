@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Config lock files are no longer beside the config files.** They are in `$XDG_RUNTIME_DIR`, or in `/tmp/dkde-<uid>` when it is not set. The `*.toml.lock` files already in `~/.config/dkde` can be deleted once dkde has been restarted.
+
 ## 0.3.9-rc16 (2026-12-17)
 
 - **`dkde-theme palette [FILE]`** writes a colour worksheet (SVG, or PNG with ImageMagick) for working out a theme with an artist: every colour a theme can set, its normal value, a box to fill and a box for the hex value.
