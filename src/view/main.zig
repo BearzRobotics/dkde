@@ -88,7 +88,7 @@ const Edit = struct {
 };
 
 /// What to do once unsaved edits are saved or thrown away.
-const Pending = union(enum) { none, show: usize, close, open: [:0]u8 };
+const Pending = union(enum) { none, show: usize, close, open: []*gio.File };
 
 const max_cached = 4;
 
@@ -688,9 +688,9 @@ const Viewer = struct {
     fn openFiles(self: *Viewer, files: []const *gio.File) void {
         if (files.len == 0) return self.showEmpty();
         if (self.modified()) {
-            const uri = files[0].getUri();
-            defer glib.free(uri);
-            const owned = self.gpa.dupeSentinel(u8, std.mem.span(uri), 0) catch return;
+            // All of them wait for the answer (R3-VWR-016).
+            const owned = self.gpa.dupe(*gio.File, files) catch return;
+            for (owned) |f| _ = f.as(gobject.Object).ref();
             return self.askToSave(.{ .open = owned });
         }
         self.clearEdits();
@@ -1650,7 +1650,7 @@ const Viewer = struct {
 
     fn setPending(self: *Viewer, p: Pending) void {
         switch (self.pending) {
-            .open => |uri| self.gpa.free(uri),
+            .open => |files| self.freeFiles(files),
             else => {},
         }
         self.pending = p;
@@ -1663,11 +1663,16 @@ const Viewer = struct {
             .none => {},
             .show => |i| self.goTo(i),
             .close => self.window.as(gtk.Window).close(),
-            .open => |uri| {
-                defer self.gpa.free(uri);
-                self.openUri(uri);
+            .open => |files| {
+                defer self.freeFiles(files);
+                self.openFiles(files);
             },
         }
+    }
+
+    fn freeFiles(self: *Viewer, files: []*gio.File) void {
+        for (files) |f| f.as(gobject.Object).unref();
+        self.gpa.free(files);
     }
 
     // ---- other files and programs ---------------------------------------------------------
