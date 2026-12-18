@@ -248,7 +248,7 @@ if (!("/snap/bin" in text.split(env.PATH orelse "", ":")) && isDir("/snap/bin"))
 fn localeValue(raw) {
 	const v = text.trim(raw)
 	for (quote in ["\"", "'"]) {
-		if (len(v) >= 2 && text.startsWith(v, quote) && text.endsWith(v, quote)) { return text.slice(v, 1, len(v) - 1) }
+		if (len(v) >= 2 && text.startsWith(v, quote) && text.endsWith(v, quote)) { return text.slice(v, 1, len(v) - 2) }
 	}
 	return v
 }
