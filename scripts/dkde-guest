@@ -41,6 +41,40 @@ fn fail(code, message) {
 	exit(code)
 }
 
+# A TOML line without its comment (a "#" inside quotes is text), trimmed, and
+# how many "[" it leaves open.
+fn tomlLine(raw) {
+	var out = ""
+	var quote = ""
+	var open = 0
+	for (c in text.chars(raw)) {
+		if (quote != "") {
+			if (c == quote) { quote = "" }
+		} else if (c == "#") {
+			break
+		} else if (c == "\"" || c == "'") {
+			quote = c
+		} else if (c == "[") {
+			open += 1
+		} else if (c == "]") {
+			open -= 1
+		}
+		out += c
+	}
+	return {line: text.trim(out), open: open}
+}
+
+# The text between the first pair of quotes of either kind, or "".
+fn quotedWord(value) {
+	for (quote in ["\"", "'"]) {
+		if (text.startsWith(value, quote)) {
+			const pieces = text.split(value, quote)
+			return len(pieces) >= 3 ? pieces[1] : ""
+		}
+	}
+	return ""
+}
+
 # The [guest] table of the administrator's greeter.toml: enabled, name, home-size, groups.
 # A test may name another file, but never a root-run helper (PAM's environment is not trusted).
 fn settings() {
@@ -49,9 +83,18 @@ fn settings() {
 	if (sys.uid() != 0 && !blank("DKDE_GUEST_CONFIG")) { conf = env.DKDE_GUEST_CONFIG }
 	if (!isFile(conf)) { return result }
 	var inGuest = false
+	# A list may run over several lines: they are read as one.
+	var held = ""
+	var depth = 0
 	for (raw in text.split(file.read(conf), "\n")) {
-		var line = text.trim(raw)
-		if (line == "" || text.startsWith(line, "#")) { continue }
+		const read = tomlLine(raw)
+		held += " " + read.line
+		depth += read.open
+		if (depth > 0) { continue }
+		const line = text.trim(held)
+		held = ""
+		depth = 0
+		if (line == "") { continue }
 		if (text.startsWith(line, "[")) {
 			inGuest = line == "[guest]"
 			continue
@@ -60,20 +103,18 @@ fn settings() {
 		const parts = text.split(line, "=")
 		if (len(parts) < 2) { continue }
 		const key = text.trim(parts[0])
-		# Everything after the first "=", without a trailing comment.
-		var value = text.trim(text.join(text.slice(parts, 1), "="))
-		if (!text.startsWith(value, "\"") && !text.startsWith(value, "[")) { value = text.trim(text.split(value, "#")[0]) }
+		# Everything after the first "=".
+		const value = text.trim(text.join(text.slice(parts, 1), "="))
 		if (key == "enabled") {
 			result.enabled = value == "true"
 		} else if (key == "name" || key == "home-size") {
-			const quoted = text.startsWith(value, "\"") ? text.split(value, "\"") : []
-			const word = len(quoted) >= 2 ? quoted[1] : ""
+			const word = quotedWord(value)
 			if (key == "name") { result.name = word } else { result.size = word }
 		} else if (key == "groups") {
 			var names = []
 			for (piece in text.split(text.replace(text.replace(value, "[", ""), "]", ""), ",")) {
-				const quoted = text.split(piece, "\"")
-				if (len(quoted) >= 2 && quoted[1] != "") { list.push(names, quoted[1]) }
+				const word = quotedWord(text.trim(piece))
+				if (word != "") { list.push(names, word) }
 			}
 			result.groups = names
 		}

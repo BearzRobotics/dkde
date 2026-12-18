@@ -298,5 +298,40 @@ if [ "$(id -u)" -ge 1000 ] && [ "$(id -u)" -lt 60000 ] && [ "$HOME" = "/home/$me
 fi
 dksh "$G" setup >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ] && fail "guest: setup ran without root"
 
+# dkde-run never removes its runtime folder while something is mounted in it: rm would delete what the mount shows.
+sed -n '/^fn mountedUnder(dir, table) {$/,/^}$/p' "$root/scripts/dkde-run" > "$T/mounted.dksh"
+mkdir -p "$T/run dir/gvfs"
+spaced=$(readlink -f "$T/run dir" | sed 's/ /\\040/g')
+printf 'x %s/gvfs fuse rw 0 0\n' "$spaced" > "$T/mounts.in"
+printf 'x %s-other/gvfs fuse rw 0 0\n' "$spaced" > "$T/mounts.out"
+cat >> "$T/mounted.dksh" <<'HARNESS'
+exit(mountedUnder(env.D, env.TABLE) ? 0 : 1)
+HARNESS
+D="$T/run dir" TABLE="$T/mounts.in" dksh "$T/mounted.dksh" || fail "dkde-run did not see a mount in its runtime folder"
+D="$T/run dir" TABLE="$T/mounts.out" dksh "$T/mounted.dksh" && fail "dkde-run saw a mount of another folder"
+[ -s "$root/scripts/dkde-run" ] && grep -q 'mountedUnder(madeRuntime' "$root/scripts/dkde-run" || fail "dkde-run does not check for mounts"
+
+# Settings > Language & region and hand-edited locale.conf: quotes around a value are not part of it.
+sed -n '/^fn localeValue(raw) {$/,/^}$/p' "$root/scripts/dkde-session" > "$T/locale.dksh"
+cat >> "$T/locale.dksh" <<'HARNESS'
+for (pair in [["de_DE.UTF-8", "de_DE.UTF-8"], ["\"de_DE.UTF-8\" ", "de_DE.UTF-8"], ["'C'", "C"], ["\"", "\""], ["", ""]]) {
+	if (localeValue(pair[0]) != pair[1]) { printErr("localeValue(${pair[0]})\n"); exit(1) }
+}
+HARNESS
+dksh "$T/locale.dksh" || fail "dkde-session keeps the quotes of a locale.conf value"
+
+# dkde-guest reads greeter.toml as TOML: comments on table lines, single quotes, lists over several lines.
+{
+    printf 'fn blank(name) { return env[name] == null || env[name] == "" }\nconst configFile = env.CONF\n'
+    sed -n '/^# A TOML line without its comment/,/^# A name that can only be a plain account name/p' "$G"
+    cat <<'HARNESS'
+const s = settings()
+print("${s.enabled} ${s.name} ${s.size} ${text.join(s.groups, ",")}\n")
+HARNESS
+} > "$T/toml.dksh"
+printf "[guest] # the guest\nenabled = true # on\nname = 'visitor'\nhome-size = \"1G\" # ]\ngroups = [\n  'audio', # sound [\n  \"video\",\n]\n[other] # not ours\nenabled = false\n" > "$T/toml.toml"
+got=$(CONF="$T/toml.toml" DKDE_GUEST_CONFIG= dksh "$T/toml.dksh" 2>&1)
+[ "$got" = "true visitor 1G audio,video" ] || fail "guest: greeter.toml was read as: $got"
+
 [ "$status" -eq 0 ] && echo "ok   session scripts"
 exit "$status"
