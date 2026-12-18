@@ -446,6 +446,17 @@ fn onAuthorityAppeared(conn: *gio.DBusConnection, _: [*:0]const u8, owner: [*:0]
 fn onAuthorityVanished(_: *gio.DBusConnection, _: [*:0]const u8, _: ?*anyopaque) callconv(.c) void {
     // Registered again when it comes back (D-Bus activation starts it on demand).
     agent.owner_len = 0;
+    // The waiting requests are dead with it too: nobody knows their cookies any more, so a dialog for one
+    // could not authenticate anything.
+    var i = agent.queue.items.len;
+    while (i > 0) {
+        i -= 1;
+        const req = agent.queue.items[i];
+        if (agent.active == req) continue;
+        _ = agent.queue.orderedRemove(i);
+        req.invocation.returnDbusError("org.freedesktop.PolicyKit1.Error.Cancelled", "polkitd went away");
+        req.deinit();
+    }
     // What was asked of the old polkitd is dead with it: a dialog left open would stay in front, and every
     // request after it would wait behind it. The dialog is closed; its end answers (and frees) the request.
     if (agent.active) |req| {
