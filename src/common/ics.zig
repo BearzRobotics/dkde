@@ -273,11 +273,13 @@ fn hasParam(head: []const u8, param: []const u8) bool {
 /// Where an event that starts at `start` and lasts `minutes` ends. An all-day
 /// one ends on the day after its last day, as a DTEND does.
 fn endAfter(start: Stamp, minutes: i64) Stamp {
+    // The end stays within the years kept (an all-day end, which is exclusive, too).
+    const last = (Date{ .year = 9999, .month = 12, .day = 31 }).days();
     if (start.all_day) {
-        const days = @divFloor(minutes + 1439, 1440);
+        const days = @min(@divFloor(minutes + 1439, 1440), last - start.date.days());
         return .{ .date = start.date.addDays(days), .minute = 0, .all_day = true };
     }
-    const at = start.date.days() * 1440 + start.minute + minutes;
+    const at = @min(start.date.days() * 1440 + start.minute + minutes, last * 1440 + 1439);
     return .{ .date = Date.fromDays(@divFloor(at, 1440)), .minute = @intCast(@mod(at, 1440)), .all_day = false };
 }
 
@@ -308,6 +310,9 @@ fn parseDuration(text: []const u8) ?i64 {
 }
 
 const Span = struct { negative: bool, total: i64 };
+
+/// The longest duration read: the 10000 years a date may lie in.
+const max_span_minutes: i64 = 10000 * 366 * 1440;
 
 /// An iCalendar duration ("-P1DT2H30M"): its sign and its whole minutes.
 fn parseSpan(text: []const u8) ?Span {
@@ -341,6 +346,8 @@ fn parseSpan(text: []const u8) ?Span {
                     'M' => if (in_time) num else return null,
                     else => @divFloor(num, 60),
                 };
+                // Each term is limited above; their sum is limited here.
+                if (total > max_span_minutes) return null;
                 num = 0;
                 have = false;
             },
@@ -1117,6 +1124,20 @@ test "DURATION gives the end of an event with no DTEND" {
     try std.testing.expectEqual(@as(u16, 90), ev[2].end);
     // A DTEND wins over a DURATION.
     try std.testing.expectEqual(@as(u16, 11 * 60), ev[3].end);
+}
+
+test "a huge DURATION is no end, not a crash" {
+    const a = std.testing.allocator;
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(a);
+    try text.appendSlice(a, "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:t\r\nSUMMARY:t\r\nDTSTART:20261105T100000\r\nDURATION:P");
+    for (0..12_000) |_| try text.appendSlice(a, "10000000W");
+    try text.appendSlice(a, "\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:l\r\nSUMMARY:l\r\nDTSTART:99991231T100000\r\nDURATION:P1000000D\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    var parsed = try parse(a, text.items, null);
+    defer parsed.deinit();
+    // Unreadable, so the event gets the hour of one with no end.
+    try std.testing.expectEqual(@as(u16, 11 * 60), parsed.events[0].end);
+    try std.testing.expectEqual(@as(i32, 9999), parsed.events[1].end_date.year);
 }
 
 test "a reminder relative to the end counts from the end" {
