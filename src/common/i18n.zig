@@ -48,8 +48,9 @@ pub fn trn(comptime one: [:0]const u8, comptime many: [:0]const u8, n: u64) [:0]
     return if (n == 1) one else many;
 }
 
-/// `text` with every `{name}` replaced, in `buf`; cut short rather than failing.
-/// Translations cannot be Zig format strings, which are fixed when compiling.
+/// `text` with every `{name}` replaced, in `buf`; cut short, between two
+/// characters, rather than failing. Translations cannot be Zig format strings,
+/// which are fixed when compiling.
 pub fn fill(buf: []u8, text: []const u8, name: []const u8, value: []const u8) [:0]const u8 {
     std.debug.assert(buf.len > 0 and name.len > 0);
     var out: usize = 0;
@@ -57,17 +58,41 @@ pub fn fill(buf: []u8, text: []const u8, name: []const u8, value: []const u8) [:
     while (i < text.len) {
         const hit = text[i] == '{' and std.mem.startsWith(u8, text[i + 1 ..], name) and
             i + 1 + name.len < text.len and text[i + 1 + name.len] == '}';
-        const piece = if (hit) value else text[i .. i + 1];
-        const n = @min(piece.len, buf.len - 1 - out);
-        @memcpy(buf[out..][0..n], piece[0..n]);
-        out += n;
-        if (n < piece.len) break;
-        i += if (hit) name.len + 2 else 1;
+        if (hit) {
+            if (!append(buf, &out, value)) break;
+            i += name.len + 2;
+        } else {
+            const n = characterAt(text[i..]) orelse 1;
+            if (!append(buf, &out, text[i..][0..n])) break;
+            i += n;
+        }
     }
-    // Not half a character at the end.
-    while (out > 0 and !std.unicode.utf8ValidateSlice(buf[0..out])) out -= 1;
     buf[out] = 0;
     return buf[0..out :0];
+}
+
+/// The length of the UTF-8 character `bytes` starts with, or null when it
+/// starts with none.
+fn characterAt(bytes: []const u8) ?usize {
+    const n = std.unicode.utf8ByteSequenceLength(bytes[0]) catch return null;
+    if (n > bytes.len or !std.unicode.utf8ValidateSlice(bytes[0..n])) return null;
+    return n;
+}
+
+/// Adds whole characters while they fit, leaving room for the end mark. A byte
+/// that is no character (a Latin-1 file name) becomes U+FFFD: the message must
+/// stay UTF-8. False when the buffer is full.
+fn append(buf: []u8, out: *usize, piece: []const u8) bool {
+    var i: usize = 0;
+    while (i < piece.len) {
+        const n = characterAt(piece[i..]);
+        const character = if (n) |len| piece[i..][0..len] else "\u{FFFD}";
+        if (out.* + character.len > buf.len - 1) return false;
+        @memcpy(buf[out.*..][0..character.len], character);
+        out.* += character.len;
+        i += n orelse 1;
+    }
+    return true;
 }
 
 // ---- the catalog ---------------------------------------------------------------------------------
@@ -330,6 +355,14 @@ test "plural forms and filling in" {
     try std.testing.expectEqualStrings("{m} {n", fill(&buf, "{m} {n", "n", "1"));
     var small: [4]u8 = undefined;
     try std.testing.expectEqualStrings("ab", fill(&small, "ab\u{e9}", "n", ""));
+}
+
+test "a value that is not UTF-8 does not cut the message off" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("caf\u{FFFD} could not be opened", fill(&buf, "{file} could not be opened", "file", "caf\xe9"));
+    var small: [4]u8 = undefined;
+    // Cut between characters.
+    try std.testing.expectEqualStrings("a\u{e9}", fill(&small, "a\u{e9}\u{e9}", "file", ""));
 }
 
 test "which catalogs are tried" {
