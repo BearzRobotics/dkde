@@ -81,7 +81,7 @@ pub threadlocal var on_window_thread = false;
 pub threadlocal var ticker: ?*Eval = null;
 
 /// One row, element or term of such work.
-pub fn step() Error!void {
+pub fn countStep() Error!void {
     if (ticker) |ev| try ev.tick();
 }
 pub const window_time_ms = 1000;
