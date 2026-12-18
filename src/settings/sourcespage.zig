@@ -516,6 +516,11 @@ pub const SourcesPage = struct {
             self.fp_status.setText(t("The address must start with https:// (or http://, file:///) and have no spaces."));
             return;
         }
+        // `--if-not-exists` would change nothing for a used name and still report success.
+        for (self.fp_remotes) |r| if (std.mem.eql(u8, r.name, name)) {
+            self.fp_status.setText(t("A remote of this name is set up already. Remove it first, or use another name."));
+            return;
+        };
         self.runFlatpak(&.{ "flatpak", "remote-add", "--system", "--if-not-exists", name, url }, t("Add a Flatpak remote."));
     }
 
