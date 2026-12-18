@@ -28,6 +28,9 @@ pub const LoginPage = struct {
     work_path: [:0]u8,
     body: *gtk.Box,
     status: *gtk.Label,
+    /// The login screen's file exists and could not be read: the copy lacks what it holds, so it must
+    /// not replace the file.
+    unreadable: bool = false,
 
     /// The page lives as long as the window: the controls keep pointers to `cfg`.
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -74,9 +77,20 @@ pub const LoginPage = struct {
 
     /// The copy starts as what is in /etc/dkde now (nothing, if there is no such file).
     fn copyCurrent(self: *LoginPage) void {
-        const text = (common.fsio.readFile(gpa, system_file, 256 * 1024) catch null) orelse gpa.dupe(u8, "") catch return;
+        self.unreadable = false;
+        const found = common.fsio.readFile(gpa, system_file, 256 * 1024) catch |err| blk: {
+            log.warn("cannot read {s}: {s}", .{ system_file, @errorName(err) });
+            self.unreadable = true;
+            self.sayUnreadable();
+            break :blk null;
+        };
+        const text = found orelse gpa.dupe(u8, "") catch return;
         defer gpa.free(text);
         common.fsio.writeFileAtomic(self.work_path, text) catch |err| log.warn("cannot make the working copy: {s}", .{@errorName(err)});
+    }
+
+    fn sayUnreadable(self: *LoginPage) void {
+        self.status.setText(common.tr("/etc/dkde/greeter.toml exists but cannot be read, so it is not changed here. Check its permissions and size."));
     }
 
     fn reloadCopy(self: *LoginPage) void {
@@ -267,6 +281,7 @@ pub const LoginPage = struct {
     /// The copy replaces the real file in one step, made by the administrator: a temporary file
     /// beside it, then a rename, so the login screen never reads half of it.
     fn onApply(_: *gtk.Button, self: *LoginPage) callconv(.c) void {
+        if (self.unreadable) return self.sayUnreadable();
         const text = (common.fsio.readFile(gpa, self.work_path, 256 * 1024) catch null) orelse {
             self.status.setText(common.tr("The changes could not be read back."));
             return;
