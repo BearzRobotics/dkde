@@ -2129,7 +2129,10 @@ pub const Editor = struct {
         }
         if (active) |d| self.showDoc(d);
         // The old lists go only once everything from them is in the new one.
-        if (self.writeSession(false) and complete) self.session.?.discardOrphans();
+        if (!(self.writeSession(false) and complete)) return;
+        // A draft that could not be written again still lives only in the old session (R3-FIL-005).
+        for (self.docs.items) |d| if (d.modified() and !d.draft_written) return;
+        self.session.?.discardOrphans();
     }
 
     /// The tab for a draft, or null when its text is gone.
