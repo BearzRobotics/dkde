@@ -142,7 +142,7 @@ DKDE_COMPOSITOR_CONFIG=$HOME/wm-test.toml DISPLAY=:77 dkde-wm
 Like any X11 window manager it sees every window's properties, and any X client can read the keyboard or the screen; dkde-wm does not change that. **exec** shortcuts run commands as you, so protect **compositor.toml**. Keyboard layout, variant and options from the file are passed to **setxkbmap** through the shell only if they contain nothing but letters, digits and ,:()+-. and the layout is quoted.
 
 # CONCURRENCY AND ATOMICITY
-Single-threaded. The settings file is re-read as a whole; a syntax error makes the whole file count as missing until fixed (**compositor.toml**(5)). A restart of dkde-wm adopts the windows that already exist.
+Single-threaded. The settings file is re-read as a whole; after a syntax error, or while the file is missing, the settings in use stay (**compositor.toml**(5)). A restart of dkde-wm adopts the windows that already exist.
 
 # COMPATIBILITY
 Linux with an X server that has the RandR extension (without it a single screen is used and logged **(no RandR)**). Needs libxcb, libxkbcommon, cairo and pango. The panel runs on X11 under dkde-wm through EWMH (bars are dock windows with struts, the wallpaper is a desktop window). Experimental: not tested on real hardware with several monitors (a unit test and a single screen only), no per-monitor workspaces.

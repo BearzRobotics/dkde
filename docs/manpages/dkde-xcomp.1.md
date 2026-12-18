@@ -59,7 +59,7 @@ The EGL and Mesa environment variables (for example **LIBGL_ALWAYS_SOFTWARE**, *
 
 # FILES
 **~/.config/dkde/compositor.toml**
-: The same file as dkde-compositor and dkde-wm read, watched: a change applies at once, and a missing or unreadable file means all effects off. The **[effects]**, **[windows]** (**inactive-opacity**) and **[[rules]]** (**opacity**) keys matter here; see **compositor.toml**(5) for their meaning, ranges and defaults. A problem in the file is logged as **PATH: MESSAGE**.
+: The same file as dkde-compositor and dkde-wm read, watched: a change applies at once. A missing or unreadable file at startup means all effects off; later, the settings in use stay. The **[effects]**, **[windows]** (**inactive-opacity**) and **[[rules]]** (**opacity**) keys matter here; see **compositor.toml**(5) for their meaning, ranges and defaults. A problem in the file is logged as **PATH: MESSAGE**.
 
 **~/.config/dkde/developer.toml**
 : **[developer]** **log-level**, **log-files**; with log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-xcomp.log**.
