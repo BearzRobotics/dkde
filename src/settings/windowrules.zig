@@ -45,23 +45,56 @@ fn isHeader(line: []const u8) bool {
     return t.len > 0 and t[0] == '[';
 }
 
+/// `[[rules]]`, also with blanks inside the brackets or a comment after them.
 fn isRulesHeader(line: []const u8) bool {
-    return std.mem.eql(u8, std.mem.trim(u8, line, " \t\r"), "[[rules]]");
+    var rest = std.mem.trim(u8, line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len], " \t\r");
+    for ([_][]const u8{ "[[", "rules", "]]" }) |part| {
+        rest = std.mem.trimStart(u8, rest, " \t");
+        if (!std.mem.startsWith(u8, rest, part)) return false;
+        rest = rest[part.len..];
+    }
+    return rest.len == 0;
 }
 
-/// Removes the `index`th (0-based) `[[rules]]` block, with its lines up to the next table.
+/// Whether `line` sets what a rule matches by.
+fn namesProgram(line: []const u8) bool {
+    const t = std.mem.trimStart(u8, line, " \t");
+    for ([_][]const u8{ "app_id", "title" }) |key| {
+        if (std.mem.startsWith(u8, t, key) and std.mem.startsWith(u8, std.mem.trimStart(u8, t[key.len..], " \t"), "=")) return true;
+    }
+    return false;
+}
+
+/// The line number of the header of the `index`th rule, counted as the compositor's parser counts
+/// them: a block with neither app_id nor title is not one.
+fn ruleHeaderLine(text: []const u8, index: usize) ?usize {
+    var it = std.mem.splitScalar(u8, text, '\n');
+    var number: usize = 0;
+    var header: ?usize = null;
+    var seen: usize = 0;
+    while (it.next()) |line| : (number += 1) {
+        if (isHeader(line)) {
+            header = if (isRulesHeader(line)) number else null;
+        } else if (header != null and namesProgram(line)) {
+            if (seen == index) return header;
+            seen += 1;
+            header = null;
+        }
+    }
+    return null;
+}
+
+/// Removes the `index`th (0-based) rule's `[[rules]]` block, with its lines up to the next table.
 pub fn remove(gpa: std.mem.Allocator, text: []const u8, index: usize) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
-    var seen: usize = 0;
+    const target = ruleHeaderLine(text, index);
+    var number: usize = 0;
     var skipping = false;
     var it = std.mem.splitScalar(u8, text, '\n');
     var first = true;
-    while (it.next()) |line| {
-        if (isHeader(line)) {
-            skipping = isRulesHeader(line) and seen == index;
-            if (isRulesHeader(line)) seen += 1;
-        }
+    while (it.next()) |line| : (number += 1) {
+        if (isHeader(line)) skipping = target == number;
         if (skipping) continue;
         if (!first) try out.append(gpa, '\n');
         first = false;
@@ -89,6 +122,17 @@ test "remove takes out one block only" {
     const out2 = try remove(a, text, 1);
     defer a.free(out2);
     try std.testing.expectEqualStrings("[[rules]]\napp_id = \"a\"\nwidth = 1\n\n[effects]\nx = 1\n", out2);
+}
+
+test "remove counts rules as the compositor does" {
+    const a = std.testing.allocator;
+    const text = "[[rules]]\nwidth = 9\n[[rules]] # games\napp_id = \"a\"\n[[ rules ]]\ntitle=\"b\"\n";
+    const first = try remove(a, text, 0);
+    defer a.free(first);
+    try std.testing.expectEqualStrings("[[rules]]\nwidth = 9\n[[ rules ]]\ntitle=\"b\"\n", first);
+    const second = try remove(a, text, 1);
+    defer a.free(second);
+    try std.testing.expectEqualStrings("[[rules]]\nwidth = 9\n[[rules]] # games\napp_id = \"a\"", second);
 }
 
 test "valid needs a program and something to say" {
