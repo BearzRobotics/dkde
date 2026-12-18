@@ -23,7 +23,7 @@ pub const Fs = struct {
     check: []const []const u8 = &.{},
     /// Shell for changing the label of a finished filesystem (`$DEV`, `$LABEL`).
     relabel: ?[]const u8 = null,
-    /// Shell for growing to fill the partition, and for shrinking to `{M}` MiB.
+    /// Shell for growing to fill the partition, and for shrinking to `{M}` MiB (`{B}`: the same in bytes).
     grow: ?[]const u8 = null,
     shrink: ?[]const u8 = null,
     /// Why it cannot be resized when `grow`/`shrink` is missing.
@@ -53,13 +53,13 @@ pub const table = [_]Fs{
     .{ .id = "ext2", .name = "ext2", .mkfs = "mkfs.ext2", .mkfs_flags = &.{ "-q", "-F" }, .label_flag = "-L", .check = &.{ "e2fsck", "-n" }, .relabel = "e2label \"$DEV\" $LABEL", .grow = ext_checked ++ "resize2fs \"$DEV\"", .shrink = ext_checked ++ "resize2fs \"$DEV\" {M}M", .package = "e2fsprogs", .owned = true },
     .{ .id = "btrfs", .name = "btrfs", .mkfs = "mkfs.btrfs", .mkfs_flags = &.{ "-q", "-f" }, .label_flag = "-L", .check = &.{ "btrfs", "check", "--readonly" }, .relabel = "btrfs filesystem label \"$DEV\" $LABEL", .grow = mounted_run ++ "btrfs filesystem resize max \"$M\" )", .shrink = mounted_run ++ "btrfs filesystem resize {M}M \"$M\" )", .package = "btrfs-progs", .owned = true },
     .{ .id = "xfs", .name = "xfs", .mkfs = "mkfs.xfs", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .check = &.{ "xfs_repair", "-n" }, .relabel = "xfs_admin -L $LABEL \"$DEV\"", .grow = mounted_run ++ "xfs_growfs \"$M\" )", .no_resize_reason = "xfs cannot be shrunk.", .package = "xfsprogs", .owned = true },
-    .{ .id = "vfat", .name = "FAT32", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "32" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .grow = "fatresize -s max \"$DEV\"", .shrink = "fatresize -s {M}M \"$DEV\"", .package = "dosfstools (fatresize to resize)" },
+    .{ .id = "vfat", .name = "FAT32", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "32" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .grow = "fatresize -s max \"$DEV\"", .shrink = "fatresize -s {B} \"$DEV\"", .package = "dosfstools (fatresize to resize)" },
     .{ .id = "vfat16", .name = "FAT16", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "16" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .package = "dosfstools" },
     .{ .id = "exfat", .name = "exFAT", .mkfs = "mkfs.exfat", .label_flag = "-L", .check = &.{ "fsck.exfat", "-n" }, .relabel = "exfatlabel \"$DEV\" $LABEL", .package = "exfatprogs" },
-    .{ .id = "ntfs", .name = "NTFS", .mkfs = "mkfs.ntfs", .mkfs_flags = &.{"-Q"}, .label_flag = "-L", .check = &.{ "ntfsfix", "-n" }, .relabel = "ntfslabel \"$DEV\" $LABEL", .grow = "ntfsresize -f \"$DEV\"", .shrink = "ntfsresize -f -s {M}M \"$DEV\"", .package = "ntfs-3g" },
+    .{ .id = "ntfs", .name = "NTFS", .mkfs = "mkfs.ntfs", .mkfs_flags = &.{"-Q"}, .label_flag = "-L", .check = &.{ "ntfsfix", "-n" }, .relabel = "ntfslabel \"$DEV\" $LABEL", .grow = "ntfsresize -f \"$DEV\"", .shrink = "ntfsresize -f -s {B} \"$DEV\"", .package = "ntfs-3g" },
     .{ .id = "f2fs", .name = "F2FS", .mkfs = "mkfs.f2fs", .mkfs_flags = &.{"-f"}, .label_flag = "-l", .check = &.{ "fsck.f2fs", "--dry-run" }, .grow = "resize.f2fs \"$DEV\"", .no_resize_reason = "F2FS can only grow.", .package = "f2fs-tools", .owned = true },
     .{ .id = "jfs", .name = "JFS", .mkfs = "mkfs.jfs", .mkfs_flags = &.{"-q"}, .label_flag = "-L", .check = &.{ "jfs_fsck", "-n" }, .relabel = "jfs_tune -L $LABEL \"$DEV\"", .package = "jfsutils", .owned = true },
-    .{ .id = "reiserfs", .name = "ReiserFS", .mkfs = "mkfs.reiserfs", .mkfs_flags = &.{ "-f", "-q" }, .label_flag = "-l", .check = &.{ "reiserfsck", "--check" }, .relabel = "reiserfstune -l $LABEL \"$DEV\"", .grow = "resize_reiserfs \"$DEV\"", .shrink = "resize_reiserfs -s {M}M \"$DEV\"", .package = "reiserfsprogs", .owned = true },
+    .{ .id = "reiserfs", .name = "ReiserFS", .mkfs = "mkfs.reiserfs", .mkfs_flags = &.{ "-f", "-q" }, .label_flag = "-l", .check = &.{ "reiserfsck", "--check" }, .relabel = "reiserfstune -l $LABEL \"$DEV\"", .grow = "resize_reiserfs \"$DEV\"", .shrink = "resize_reiserfs -s {B} \"$DEV\"", .package = "reiserfsprogs", .owned = true },
     .{ .id = "nilfs2", .name = "NILFS2", .mkfs = "mkfs.nilfs2", .mkfs_flags = &.{"-f"}, .label_flag = "-L", .package = "nilfs-tools", .owned = true },
     .{ .id = "udf", .name = "UDF", .mkfs = "mkudffs", .label_flag = "--label=", .label_joined = true, .package = "udftools" },
     .{ .id = "hfsplus", .name = "HFS+", .mkfs = "mkfs.hfsplus", .label_flag = "-v", .check = &.{ "fsck.hfsplus", "-n" }, .package = "hfsprogs" },
@@ -189,6 +189,8 @@ pub fn resizeScript(arena: Allocator, image: ?[]const u8, disk_path: []const u8,
         const fs = byId(fstype) orelse return null;
         const template = (if (shrink) fs.shrink else fs.grow) orelse return null;
         fs_cmd = try replaceAll(arena, template, "{M}", try std.fmt.allocPrint(arena, "{d}", .{fs_mib}));
+        // ntfsresize, fatresize and resize_reiserfs read "M" as 10^6, so they are given bytes (R3-TRM-013).
+        fs_cmd = try replaceAll(arena, fs_cmd.?, "{B}", try std.fmt.allocPrint(arena, "{d}", .{fs_mib * 1024 * 1024}));
     }
     // Shrinking makes parted ask "are you sure?", which `-s` answers with no; the
     // filesystem has already been shrunk, so answer yes.
@@ -297,7 +299,7 @@ test "every filesystem row is sane" {
     for (&table) |*f| {
         try std.testing.expect(f.id.len > 0 and f.mkfs.len > 0 and f.package.len > 0);
         // Resize templates need the device, and a shrink needs the size.
-        if (f.shrink) |t| try std.testing.expect(std.mem.indexOf(u8, t, "{M}") != null);
+        if (f.shrink) |t| try std.testing.expect(std.mem.indexOf(u8, t, "{M}") != null or std.mem.indexOf(u8, t, "{B}") != null);
         if (f.grow) |t| try std.testing.expect(std.mem.indexOf(u8, t, "$DEV") != null);
     }
     try std.testing.expect(byId("vfat").? == &table[5]);
@@ -407,4 +409,14 @@ test "commands" {
     try std.testing.expectEqualStrings("3", d[d.len - 1]);
     const fl = try setFlag(a, "/dev/sdb", 1, "esp", true);
     try std.testing.expectEqualStrings("on", fl[fl.len - 1]);
+}
+
+test "tools that read M as 10^6 are given bytes when shrinking" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "ntfs", "vfat", "reiserfs" }) |id| {
+        const c = (try resizeScript(arena.allocator(), null, "/dev/sdb", 1, "/dev/sdb1", id, 99, 100, true)).?;
+        try std.testing.expect(std.mem.indexOf(u8, c[2], "103809024") != null);
+        try std.testing.expect(std.mem.indexOf(u8, c[2], "99M") == null);
+    }
 }
