@@ -26,7 +26,10 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$out"
 
-git archive --format=tar --prefix="$name/" HEAD | tar -x -C "$stage"
+# Through a file, not a pipe: sh does not see a failure on the left of a pipe.
+git archive --format=tar --prefix="$name/" -o "$stage/source.tar" HEAD
+tar -x -C "$stage" -f "$stage/source.tar"
+rm "$stage/source.tar"
 
 # The dependencies are fetched afresh into the staged copy, from the committed
 # manifests only. The checkout's own zig-pkg/ is never copied: it keeps every
@@ -46,7 +49,8 @@ fi
 rm -rf "$stage/$name/src/xcomp/zig-pkg" "$stage/$name/.zig-cache" "$stage/$name/src/xcomp/.zig-cache"
 
 # Reproducible-ish: fixed owner and sorted names.
-tar --owner=0 --group=0 --numeric-owner --sort=name -C "$stage" -c "$name" | gzip -9n > "$out/$name.tar.gz"
+tar --owner=0 --group=0 --numeric-owner --sort=name -C "$stage" -cf "$stage/$name.tar" "$name"
+gzip -9n < "$stage/$name.tar" > "$out/$name.tar.gz"
 (cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 
 echo "wrote $out/$name.tar.gz"
