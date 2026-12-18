@@ -28,6 +28,12 @@ pub const longest_side = 10000;
 pub const most_pixels = 16 * 1000 * 1000;
 /// The most escape-sequence data kept for one picture; more is dropped.
 const most_sixel_bytes = 32 * 1024 * 1024;
+/// Pixels of sixel work (canvas and painting) allowed in one second. Decoding
+/// runs on the window's thread, and a few bytes can ask for millions of pixels
+/// (R3-TRM-006); pictures past this are left out.
+const sixel_pixels_per_second: u64 = 5 * most_pixels;
+/// How often a picture may paint over its own canvas.
+const most_repaints = 4;
 const most_iterm_bytes = 48 * 1024 * 1024;
 
 // ---- sixel ------------------------------------------------------------------
@@ -96,6 +102,8 @@ const SixelPainter = struct {
         break :blk p;
     },
     color: u8 = 0,
+    /// Pixel writes still allowed.
+    left: u64 = 0,
     x: u32 = 0,
     y: u32 = 0,
     max_x: u32 = 0,
@@ -186,6 +194,12 @@ const SixelPainter = struct {
         const px = self.pixels orelse return;
         const rgb = self.palette[self.color];
         const h: u32 = @intCast(px.len / 4 / self.canvas_w);
+        const cost = @as(u64, @popCount(bits)) * (@min(first + count, self.canvas_w) -| first);
+        if (cost > self.left) {
+            self.left = 0;
+            return;
+        }
+        self.left -= cost;
         for (0..6) |b| {
             if (bits & (@as(u8, 1) << @intCast(b)) == 0) continue;
             const row = self.y + b;
@@ -205,11 +219,20 @@ const SixelPainter = struct {
 /// Decodes sixel data (what follows the `q`). `background_p2` is the DCS's
 /// second parameter: 1 leaves unset pixels transparent, otherwise black.
 pub fn decodeSixel(gpa: std.mem.Allocator, background_p2: u32, data: []const u8) ?Picture {
+    var budget: u64 = sixel_pixels_per_second;
+    return decodeSixelWithin(gpa, background_p2, data, &budget);
+}
+
+/// `decodeSixel` out of `budget` pixels, taking from it what was used.
+fn decodeSixelWithin(gpa: std.mem.Allocator, background_p2: u32, data: []const u8, budget: *u64) ?Picture {
     var measure: SixelPainter = .{};
     measure.run(data);
     const w = @max(measure.max_x, measure.want_w);
     const h = @max(measure.max_y, measure.want_h);
     if (w == 0 or h == 0 or w > longest_side or h > longest_side or @as(u64, w) * h > most_pixels) return null;
+    const area = @as(u64, w) * h;
+    if (area > budget.*) return null;
+    budget.* -= area;
     const px = gpa.alloc(u8, @as(usize, w) * h * 4) catch return null;
     if (background_p2 == 1) {
         @memset(px, 0);
@@ -222,8 +245,10 @@ pub fn decodeSixel(gpa: std.mem.Allocator, background_p2: u32, data: []const u8)
             px[o + 3] = 255;
         }
     }
-    var paint: SixelPainter = .{ .pixels = px, .canvas_w = w };
+    const allowed = @min(budget.*, area * most_repaints);
+    var paint: SixelPainter = .{ .pixels = px, .canvas_w = w, .left = allowed };
     paint.run(data);
+    budget.* -= allowed - paint.left;
     return .{ .width = w, .height = h, .rgba = px };
 }
 
@@ -344,6 +369,9 @@ pub const Filter = struct {
     held: [32]u8 = undefined,
     held_len: usize = 0,
     sixel_p2: u32 = 0,
+    /// What is left of this second's sixel work, and when the second began.
+    sixel_budget: u64 = 0,
+    sixel_since: ?i64 = null,
     body: std.ArrayList(u8) = .empty,
     dropped: bool = false,
     /// Which iTerm2 sequence is being read.
@@ -511,7 +539,13 @@ pub const Filter = struct {
         defer self.body.clearRetainingCapacity();
         if (self.dropped) return;
         if (was_sixel) {
-            const pic = decodeSixel(self.gpa, self.sixel_p2, self.body.items) orelse return;
+            var now: std.c.timespec = undefined;
+            _ = std.c.clock_gettime(.MONOTONIC, &now);
+            if (self.sixel_since == null or now.sec != self.sixel_since.?) {
+                self.sixel_since = now.sec;
+                self.sixel_budget = sixel_pixels_per_second;
+            }
+            const pic = decodeSixelWithin(self.gpa, self.sixel_p2, self.body.items, &self.sixel_budget) orelse return;
             defer self.gpa.free(pic.rgba);
             self.emitPicture(pic);
             // The cursor goes to the start of the line under a sixel.
@@ -601,6 +635,22 @@ const Collect = struct {
         self.list.appendSlice(std.testing.allocator, bytes) catch unreachable;
     }
 };
+
+test "sixel: the work one stream may ask for is bounded" {
+    const gpa = std.testing.allocator;
+    // A full canvas, painted over and over.
+    var text: std.ArrayList(u8) = .empty;
+    defer text.deinit(gpa);
+    try text.appendSlice(gpa, "\"1;1;100;100");
+    for (0..200) |_| try text.appendSlice(gpa, "!100~$");
+    const again = text.items;
+    var budget: u64 = 1_000_000;
+    const pic = decodeSixelWithin(gpa, 0, again, &budget) orelse return error.TestUnexpectedResult;
+    gpa.free(pic.rgba);
+    try std.testing.expect(budget >= 1_000_000 - (1 + most_repaints) * 100 * 100);
+    budget = 9999;
+    try std.testing.expect(decodeSixelWithin(gpa, 0, again, &budget) == null);
+}
 
 test "sixel: size, colours and repeats" {
     // Two columns of red, then one column with bits 0 and 2 in green.
