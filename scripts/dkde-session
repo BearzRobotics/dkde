@@ -244,14 +244,23 @@ if (!("/snap/bin" in text.split(env.PATH orelse "", ":")) && isDir("/snap/bin"))
 # The language and formats chosen in Settings > Language & region: plain
 # KEY=value lines in ~/.config/locale.conf. Read line by line, not sourced, and
 # only for the locale variables, so the file cannot run anything.
+# A value as it means: without the blanks around it and one pair of quotes.
+fn localeValue(raw) {
+	const v = text.trim(raw)
+	for (quote in ["\"", "'"]) {
+		if (len(v) >= 2 && text.startsWith(v, quote) && text.endsWith(v, quote)) { return text.slice(v, 1, len(v) - 1) }
+	}
+	return v
+}
 const localeConf = "${configHome}/locale.conf"
 if (isFile(localeConf)) {
-	for (line in file.lines(localeConf)) {
+	for (raw in file.lines(localeConf)) {
+		const line = text.trim(raw)
 		const eq = list.indexOf(line, "=")
 		if (eq == null) { continue }
 		const key = text.slice(line, 0, eq)
 		if (key in ["LANG", "LANGUAGE", "LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_PAPER", "LC_MEASUREMENT"]) {
-			env[key] = text.slice(line, eq + 1)
+			env[key] = localeValue(text.slice(line, eq + 1))
 		}
 	}
 }
