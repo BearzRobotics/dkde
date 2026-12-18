@@ -223,7 +223,7 @@ fn save(kf: *glib.KeyFile, dir: [:0]const u8, path: [:0]const u8) Error!void {
 }
 
 /// The file name for a new entry: the name's letters and digits, made
-/// unique among the user's entries ("my-script.desktop", "my-script-2.desktop").
+/// unique among the user's and the system's entries ("my-script.desktop", "my-script-2.desktop").
 pub fn idFor(buf: []u8, name: []const u8, exists: *const fn ([]const u8) bool) []const u8 {
     var stem_buf: [64]u8 = undefined;
     var n: usize = 0;
@@ -247,12 +247,23 @@ pub fn idFor(buf: []u8, name: []const u8, exists: *const fn ([]const u8) bool) [
     return "startup.desktop";
 }
 
-fn userEntryExists(id: []const u8) bool {
+/// Whether `id` is in use: by one of the user's entries, or by a system one,
+/// which a user's file of the same name would replace.
+fn entryTaken(id: []const u8) bool {
     var ub: [512]u8 = undefined;
-    const dir = userDir(&ub) orelse return false;
-    var pb: [768]u8 = undefined;
-    const path = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, id }, 0) catch return false;
-    return glib.fileTest(path, .{ .exists = true }) != 0;
+    if (userDir(&ub)) |dir| {
+        var pb: [768]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, id }, 0) catch return false;
+        if (glib.fileTest(path, .{ .exists = true }) != 0) return true;
+    }
+    const dirs = glib.getSystemConfigDirs();
+    var i: usize = 0;
+    while (@intFromPtr(dirs[i]) != 0) : (i += 1) {
+        var sb: [768]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&sb, "{s}/autostart/{s}", .{ std.mem.span(dirs[i]), id }, 0) catch continue;
+        if (glib.fileTest(path, .{ .exists = true }) != 0) return true;
+    }
+    return false;
 }
 
 /// A typed command as an `Exec` value: there "%" starts a field code, which
@@ -274,7 +285,7 @@ pub fn literalExec(buf: []u8, command: []const u8) ?[]const u8 {
 pub fn addCommand(buf: []u8, name: []const u8, exec: []const u8, icon: ?[]const u8, terminal: bool) Error![]const u8 {
     var ub: [512]u8 = undefined;
     const dir = userDir(&ub) orelse return error.Unwritable;
-    const id = idFor(buf, name, userEntryExists);
+    const id = idFor(buf, name, entryTaken);
     var pb: [768]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&pb, "{s}/{s}", .{ dir, id }, 0) catch return error.Unwritable;
     const kf = glib.KeyFile.new();
