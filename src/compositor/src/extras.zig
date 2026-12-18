@@ -23,6 +23,10 @@ var idle_notifier: ?*c.wlr_idle_notifier_v1 = null;
 var seat: ?*c.wlr_seat = null;
 var gestures: ?*c.wlr_pointer_gestures_v1 = null;
 
+/// Whether the user can see the window a surface belongs to. The compositor, which knows its windows, sets
+/// it; a surface that is no window's (a panel) counts as seen while it is mapped.
+pub var visible: ?*const fn (*c.wlr_surface) bool = null;
+
 /// Inhibitors that are alive. While there is one, the screen does not blank or lock.
 var inhibitors: u32 = 0;
 
@@ -83,11 +87,15 @@ fn onInhibitorDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) vo
     apply();
 }
 
-fn apply() void {
+/// Counts again: called when a window is shown or hidden.
+pub fn apply() void {
     var count: u32 = 0;
     var it = all_inhibitors;
     while (it) |item| : (it = item.next) {
-        if (item.inhibitor.surface.*.mapped) count += 1;
+        const surface = item.inhibitor.surface;
+        if (!surface.*.mapped) continue;
+        if (visible) |seen| if (!seen(surface)) continue;
+        count += 1;
     }
     inhibitors = count;
     if (idle_notifier) |n| c.wlr_idle_notifier_v1_set_inhibited(n, count > 0);

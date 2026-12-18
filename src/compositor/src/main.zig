@@ -1501,6 +1501,18 @@ fn showIfVisible(t: *Toplevel) void {
     const shown = !t.minimized and onActiveWorkspace(t) and !t.shelved and groupShows(t);
     c.wlr_scene_node_set_enabled(&t.tree.*.node, shown);
     restackFullscreen();
+    // A video in a window that was just hidden no longer keeps the screen from locking.
+    extras.apply();
+}
+
+/// For extras: false for a surface of a window that is minimized, behind another tab or on another workspace
+/// (a shelved one is still on the screen, small).
+fn surfaceSeen(surface: *c.wlr_surface) bool {
+    const root = c.wlr_surface_get_root_surface(surface);
+    for (server.toplevels.items) |t| {
+        if (t.surf() == @as(?*c.wlr_surface, root)) return !t.minimized and onActiveWorkspace(t) and groupShows(t);
+    }
+    return true;
 }
 
 /// Whether the keyboard goes to `t`, or to nothing a window could be missed by.
@@ -6125,6 +6137,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     };
 
     extras.init(display, scene, seat, idle, cursor);
+    extras.visible = surfaceSeen;
     inputmethod.init(display, seat, output_layout, trees[4]);
     workspaces.init(display, &server.ws);
     server.gfx = gfx.Gfx.create(gpa, renderer);

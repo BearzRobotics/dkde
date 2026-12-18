@@ -495,6 +495,24 @@ def layer_drag(desktop):
     desktop.alive()
 
 
+@case("hidden-inhibitor")
+def hidden_inhibitor(desktop):
+    """R3-CMP-015: a minimized video must not keep the screen from locking."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    notifier = client.global_("ext_idle_notifier_v1", 1)
+    inhibit = client.global_("zwp_idle_inhibit_manager_v1", 1)
+    window = client.window("video")
+    client.make(inhibit, 1, u32(window["surface"]))
+    idle = client.make(notifier, 1, u32(200, seat))
+    client.sync(0.6)
+    require(not client.seen(idle, 0), "the shown window's inhibitor does not count")
+    client.request(window["top"], 13)  # set_minimized
+    client.sync(0.6)
+    require(client.seen(idle, 0), "the minimized window still keeps the screen from going idle")
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):
