@@ -275,26 +275,48 @@ grep -q 'reply.status == 124' "$root/scripts/dkde-reload" || fail "dkde-reload d
 # dkde-guest: the guest session is off until greeter.toml turns it on, and the PAM check refuses anything but the
 # login service, the named account, and an ordinary account whose only groups are its own and the listed ones.
 G="$root/scripts/dkde-guest"
-mkdir "$T/gu"
-guest() { env DKDE_GUEST_CONFIG="$T/gu/$1.toml" PAM_SERVICE="$2" PAM_USER="$3" dksh "$G" auth >/dev/null 2>&1; }
-printf '[guest]\nenabled = false\nname = "root"\n' > "$T/gu/off.toml"
-printf '[guest]\nenabled = true\nname = "root"\n' > "$T/gu/root.toml"
-printf '[guest]\nenabled = true\nname = "nosuchguest"\n' > "$T/gu/none.toml"
-printf '[guest]\nenabled = true\nname = "../x"\n' > "$T/gu/bad.toml"
-guest off greetd root && fail "guest: auth accepted while turned off"
-guest root greetd root && fail "guest: auth accepted root"
-guest none greetd nosuchguest && fail "guest: auth accepted an account that does not exist"
-guest bad greetd ../x && fail "guest: auth accepted a name that is not a plain name"
-guest root login root && fail "guest: auth accepted another service"
-guest root greetd someone && fail "guest: auth accepted another account"
-env DKDE_GUEST_CONFIG="$T/gu/none.toml" dksh "$G" status >/dev/null 2>&1 && fail "guest: status ready with no account"
-me=$(id -un)
-if [ "$(id -u)" -ge 1000 ] && [ "$(id -u)" -lt 60000 ] && [ "$HOME" = "/home/$me" ]; then
-    printf '[guest]\nenabled = true\nname = "%s"\n' "$me" > "$T/gu/me.toml"
-    others=$(id -Gn | tr ' ' '\n' | grep -vx "$me" | sed 's/.*/"&"/' | paste -sd, -)
-    printf '[guest]\nenabled = true # on\nname = "%s"\ngroups = [%s]\n' "$me" "$others" > "$T/gu/mine.toml"
-    [ -n "$others" ] && guest me greetd "$me" && fail "guest: auth accepted an account in groups greeter.toml does not list"
-    guest mine greetd "$me" || fail "guest: auth refused an ordinary account whose groups are listed"
+# Stand-ins for the account tools, so the accounts are the same on every machine. Each refusal below changes
+# one thing from a case that is accepted, so it can only be refused for that.
+mkdir -p "$T/gu/bin"
+cat > "$T/gu/bin/getent" <<'GETENT'
+#!/bin/sh
+case "$2" in
+guest) echo "guest:x:1500:1500:Guest:/home/guest:/bin/sh" ;;
+other) echo "other:x:1501:1501::/home/other:/bin/sh" ;;
+system) echo "system:x:999:999::/home/system:/bin/sh" ;;
+elsewhere) echo "elsewhere:x:1502:1502::/srv/elsewhere:/bin/sh" ;;
+grouped) echo "grouped:x:1503:1503::/home/grouped:/bin/sh" ;;
+*) exit 2 ;;
+esac
+GETENT
+printf '#!/bin/sh\n[ "$2" = grouped ] && { echo "grouped wheel"; exit 0; }\necho "$2"\n' > "$T/gu/bin/id"
+chmod +x "$T/gu/bin/getent" "$T/gu/bin/id"
+guest() { env PATH="$T/gu/bin:$PATH" DKDE_GUEST_CONFIG="$T/gu/$1.toml" PAM_SERVICE="$2" PAM_USER="$3" dksh "$G" auth >/dev/null 2>&1; }
+toml() { printf '[guest]\nenabled = %s\nname = "%s"\n%s\n' "$2" "$3" "${4:-}" > "$T/gu/$1.toml"; }
+toml on true guest
+toml off false guest
+toml none true nosuchguest
+toml bad true ../x
+toml system true system
+toml elsewhere true elsewhere
+toml grouped true grouped
+toml listed "true # on" grouped 'groups = ["wheel"]'
+# As root the script takes no configuration but the system's, so nothing here would be tested.
+if [ "$(id -u)" -ne 0 ]; then
+    guest on greetd guest || fail "guest: auth refused the guest account"
+    guest listed greetd grouped || fail "guest: auth refused an account whose groups are listed"
+    guest off greetd guest && fail "guest: auth accepted while turned off"
+    guest on login guest && fail "guest: auth accepted another service"
+    guest on "" guest && fail "guest: auth accepted no service"
+    guest on greetd other && fail "guest: auth accepted another account"
+    guest none greetd nosuchguest && fail "guest: auth accepted an account that does not exist"
+    guest bad greetd ../x && fail "guest: auth accepted a name that is not a plain name"
+    guest system greetd system && fail "guest: auth accepted a system account"
+    guest elsewhere greetd elsewhere && fail "guest: auth accepted a home outside /home"
+    guest grouped greetd grouped && fail "guest: auth accepted an account in groups greeter.toml does not list"
+    env PATH="$T/gu/bin:$PATH" DKDE_GUEST_CONFIG="$T/gu/none.toml" dksh "$G" status >/dev/null 2>&1 && fail "guest: status ready with no account"
+else
+    echo "skip guest sign-in checks: run as root"
 fi
 dksh "$G" setup >/dev/null 2>&1 && [ "$(id -u)" -ne 0 ] && fail "guest: setup ran without root"
 
