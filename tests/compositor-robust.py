@@ -234,6 +234,79 @@ def oneshot_lock(desktop):
     desktop.alive()
 
 
+def lock(client, outputs):
+    """Locks the screen and puts a lock surface on each of the named outputs."""
+    manager = client.global_("ext_session_lock_manager_v1", 1)
+    held = client.make(manager, 1)
+    surfaces = []
+    for output in outputs:
+        surface = client.make(client.compositor, 0)
+        role = client.new_id()
+        client.request(held, 1, u32(role, surface, output))
+        client.sync()
+        configure = client.seen(role, 0)[-1]
+        serial, width, height = struct.unpack("=III", configure)
+        client.request(role, 1, u32(serial))
+        client.attach(surface, client.buffer(width, height))
+        client.sync()
+        surfaces.append((role, surface))
+    return held, surfaces
+
+
+def bind_all(client, interface, version):
+    """Every global of an interface that is offered more than once (the outputs)."""
+    registry = client.new_id()
+    client.request(1, 1, u32(registry))
+    before = client.registry
+    found = []
+    client.registry = 0
+    client.sync()
+    client.registry = before
+    for target, opcode, body in client.events:
+        if target == registry and opcode == 0:
+            name, length = struct.unpack_from("=II", body)
+            if body[8:8 + length - 1].decode() == interface:
+                found.append(client.bind(name, interface, version))
+    return found
+
+
+def keyboard_on(client, keyboard):
+    """The surface the keyboard was last given to (None: taken away)."""
+    on = None
+    for target, opcode, body in client.events:
+        if target == keyboard and opcode == 1:
+            on = struct.unpack_from("=II", body)[1]
+        elif target == keyboard and opcode == 2:
+            on = None
+    return on
+
+
+def with_keyboard(client):
+    """A virtual keyboard, so that the seat has one, and the client's view of it."""
+    seat = client.global_("wl_seat", 5)
+    manager = client.global_("zwp_virtual_keyboard_manager_v1", 1)
+    virtual = client.new_id()
+    client.request(manager, 0, u32(seat, virtual))
+    client.sync()
+    return seat, client.make(seat, 1)
+
+
+@case("lock-surface-gone", env={"WLR_HEADLESS_OUTPUTS": "2"})
+def lock_surface_gone(desktop):
+    """R3-CMP-003: the lock surface with the keyboard goes away, as when its monitor is unplugged."""
+    client = desktop.client()
+    _, keyboard = with_keyboard(client)
+    outputs = bind_all(client, "wl_output", 2)
+    require(len(outputs) == 2, f"two outputs wanted: {outputs}")
+    _, surfaces = lock(client, outputs)
+    require(keyboard_on(client, keyboard) == surfaces[1][1], "the newest lock surface has no keyboard")
+    client.request(surfaces[1][0], 0)  # destroy the role
+    client.request(surfaces[1][1], 0)  # and the surface
+    client.sync()
+    require(keyboard_on(client, keyboard) == surfaces[0][1], "nothing gave the keyboard to the other lock surface")
+    desktop.alive()
+
+
 def main(bindir, wanted):
     program = bindir / "dkde-compositor"
     if not os.access(program, os.X_OK):

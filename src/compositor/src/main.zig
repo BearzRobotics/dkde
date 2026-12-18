@@ -1260,7 +1260,44 @@ fn lockSurfaceFor(surface: *c.wlr_session_lock_surface_v1) void {
         // Kept to be moved when the screens change; both go with the surface.
         surface.data = sub;
     }
+    watchLockSurface(surface);
     keyboardEnter(surface.surface);
+}
+
+/// A lock surface goes with its monitor. If it was the one with the keyboard, another must get it, or the
+/// password cannot be typed and the screen cannot be unlocked.
+const LockSurface = struct {
+    surface: *c.wlr_session_lock_surface_v1,
+    destroy: c.wl_listener = std.mem.zeroes(c.wl_listener),
+
+    fn onDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+        const self: *LockSurface = @fieldParentPtr("destroy", listener.?);
+        unlisten(&self.destroy);
+        focusLockSurface(self.surface);
+        gpa.destroy(self);
+    }
+};
+
+fn watchLockSurface(surface: *c.wlr_session_lock_surface_v1) void {
+    const w = gpa.create(LockSurface) catch return;
+    w.* = .{ .surface = surface };
+    listen(&surface.events.destroy, &w.destroy, LockSurface.onDestroy);
+}
+
+/// While locked, gives the keyboard to a lock surface other than `gone`, unless one of those already has it.
+fn focusLockSurface(gone: *c.wlr_session_lock_surface_v1) void {
+    if (!server.locked) return;
+    const lock = server.lock orelse return;
+    if (server.seat.*.keyboard_state.focused_surface) |focused| {
+        if (c.wlr_session_lock_surface_v1_try_from_wlr_surface(focused)) |holder| {
+            if (holder != gone) return;
+        }
+    }
+    var node: *c.struct_wl_list = @ptrCast(lock.lock.surfaces.next);
+    while (node != &lock.lock.surfaces) : (node = @ptrCast(node.next)) {
+        const surface: *c.wlr_session_lock_surface_v1 = @fieldParentPtr("link", node);
+        if (surface != gone) return keyboardEnter(surface.surface);
+    }
 }
 
 /// The one way a surface is given the keyboard. While the screen is locked only the lock screen's own
@@ -4246,7 +4283,10 @@ fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 /// A button of the pointer, or a pen standing in for one.
 fn pointerButton(event: *const c.wlr_pointer_button_event) void {
     if (server.locked) {
-        // Only the lock screen is told of the click.
+        // Only the lock screen is told of the click. It also gives the clicked lock surface the keyboard.
+        if (event.state == c.WL_POINTER_BUTTON_STATE_PRESSED) {
+            if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| keyboardEnter(c.wlr_surface_get_root_surface(hit.surface));
+        }
         _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
         return;
     }
