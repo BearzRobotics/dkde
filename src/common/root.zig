@@ -43,6 +43,7 @@ pub const state = core.state;
 pub const tomltext = core.tomltext;
 pub const toolkits = core.toolkits;
 pub const user = core.user;
+pub const winmemory = core.winmemory;
 pub const userdb = core.userdb;
 pub const greetersync = @import("greetersync.zig");
 

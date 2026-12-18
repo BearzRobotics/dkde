@@ -170,8 +170,9 @@ pub const TaskManager = struct {
 
         const window = self.window.as(gtk.Window);
         window.setTitle(t("Task Manager"));
-        window.setDefaultSize(self.config.getInt("tasks", "width", 980), self.config.getInt("tasks", "height", 680));
-        if (self.config.getBool("tasks", "maximized", false)) window.maximize();
+        const last = common.winmemory.load(&self.config, "tasks", .tasks, .{ .width = 980, .height = 680 });
+        window.setDefaultSize(last.width, last.height);
+        if (last.maximized) window.maximize();
         window.as(gtk.Widget).addCssClass("dkde");
         window.as(gtk.Widget).addCssClass("dkde-tasks");
 
@@ -762,11 +763,8 @@ pub const TaskManager = struct {
     fn onCloseRequest(_: *gtk.Window, self: *TaskManager) callconv(.c) c_int {
         const win = self.window.as(gtk.Window);
         const w = self.window.as(gtk.Widget);
-        if (win.isMaximized() == 0 and w.getWidth() > 0) {
-            self.config.setInt("tasks", "width", w.getWidth()) catch {};
-            self.config.setInt("tasks", "height", w.getHeight()) catch {};
-        }
-        self.config.setBool("tasks", "maximized", win.isMaximized() != 0) catch {};
+        const sized = win.isMaximized() == 0 and w.getWidth() > 0;
+        common.winmemory.save(self.config.allocator, .tasks, if (sized) w.getWidth() else null, if (sized) w.getHeight() else null, win.isMaximized() != 0);
         return 0;
     }
 

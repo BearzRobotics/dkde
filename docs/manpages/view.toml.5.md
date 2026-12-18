@@ -35,8 +35,8 @@ Keys missing from your file take the system value and then the default below. A 
 | slideshow-seconds | integer | 5 | Seconds per picture, clamped to 1-3600. |
 | jpeg-quality | integer | 92 | Quality when a JPEG has to be written again, clamped to 10-100. |
 | sharp-from | number | 2.0 | From this zoom (2 = 200%) pixels show as sharp squares; clamped to 1-32. An integer is accepted. |
-| width, height | integer | 960, 680 | Window size in pixels; written when the window closes. |
-| maximized | boolean | false | Start maximised; written when the window closes. |
+| width, height | integer | 960, 680 | Window size in pixels. The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). |
+| maximized | boolean | false | Start maximised. The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). |
 
 # EXAMPLES
 ```toml

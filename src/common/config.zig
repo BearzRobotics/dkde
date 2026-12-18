@@ -103,6 +103,16 @@ pub const Config = struct {
     }
 
     /// Where the user's own copy of this file is (owned by the caller).
+    /// Whether the user's own file has this key, as against a shipped default.
+    pub fn userSets(self: *const Config, group: []const u8, key: []const u8) bool {
+        const path = self.userPath() catch return false;
+        defer self.allocator.free(path);
+        var doc = (readDocument(self.allocator, path) catch return false) orelse return false;
+        defer doc.deinit();
+        const table = doc.root.getTable(group) orelse return false;
+        return table.get(key) != null;
+    }
+
     pub fn userPath(self: *const Config) ![:0]u8 {
         if (self.user_path_override) |path| return self.allocator.dupeSentinel(u8, path, 0);
         return paths.userConfigFile(self.allocator, self.name);

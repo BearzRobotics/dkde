@@ -13,7 +13,8 @@ patterns-dir = ""
 disk-window-mib = 4
 # The data inspector (the panel of values at the cursor).
 inspector = true
-# The window's size, remembered.
-width = 1160
-height = 640
-maximized = false
+# The size to start at. Unset (commented out): the window opens as it was last
+# left (see [window-memory] in dkde.toml).
+# width = 1160
+# height = 640
+# maximized = false

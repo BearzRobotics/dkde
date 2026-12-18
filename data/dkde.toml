@@ -31,6 +31,21 @@ ui-icon-theme = ""
 # left alone. Set false to manage those files yourself.
 export-toolkits = true
 
+# Whether windows open at the size they were last closed at. The sizes are kept
+# in ~/.local/state/dkde, not in these configs. A width, height or maximized
+# that you set in an app's own config always wins.
+[window-memory]
+# false: no app remembers its window, and what was remembered is removed as
+# each one closes.
+enabled = true
+# One per app: the picture viewer, terminal, text editor, Task Manager and hex
+# editor.
+view = true
+term = true
+edit = true
+tasks = true
+hex = true
+
 [default-apps]
 # The desktop file ID of your terminal (for example dkde-term.desktop).
 # Empty uses the first terminal found.

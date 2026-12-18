@@ -1754,6 +1754,23 @@ pub const SettingsWindow = struct {
         common.dialogs.showError(self.window.as(gtk.Window), common.tr("The settings file could not be read, so nothing was changed"), detail);
     }
 
+    /// Whether apps remember their window's size, in all and one by one.
+    fn windowMemoryRows(self: *SettingsWindow, page: *gtk.Box) void {
+        const all = self.toggle(&self.shared, "window-memory", "enabled", true);
+        addRowDesc(page, common.tr("Remember window sizes"), common.tr("Open each app's window at the size it was last closed at. A size you set in an app's own config always wins."), all.as(gtk.Widget));
+        const each = gtk.Box.new(.vertical, 0);
+        const apps = [_]struct { key: [:0]const u8, title: [:0]const u8 }{
+            .{ .key = "view", .title = common.tr("Picture viewer") },
+            .{ .key = "term", .title = common.tr("Terminal") },
+            .{ .key = "edit", .title = common.tr("Text editor") },
+            .{ .key = "tasks", .title = common.tr("Task Manager") },
+            .{ .key = "hex", .title = common.tr("Hex editor") },
+        };
+        for (apps) |app| addRow(each, app.title, self.toggle(&self.shared, "window-memory", app.key, true).as(gtk.Widget));
+        _ = gobject.Object.bindProperty(all.as(gobject.Object), "active", each.as(gobject.Object), "sensitive", .{ .sync_create = true });
+        page.append(each.as(gtk.Widget));
+    }
+
     fn windowsPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Windows"));
 
@@ -1767,6 +1784,8 @@ pub const SettingsWindow = struct {
         picker.setSelected(@intFromEnum(sessionconf.current(text)));
         _ = gobject.Object.signals.notify.connect(picker, *SettingsWindow, &onSessionPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Window system at next sign-in"), common.tr("Takes effect the next time you sign in. labwc is used instead of the DKDE compositor when that is not installed or fails to start. New features come to the DKDE compositor and window manager only."), picker.as(gtk.Widget));
+
+        self.windowMemoryRows(page);
 
         if (!self.ownSession()) {
             const note = gtk.Label.new(common.tr("The options below are for DKDE's own compositor and window manager. This session runs labwc, which is set through its own files."));

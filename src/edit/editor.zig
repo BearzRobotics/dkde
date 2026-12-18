@@ -157,7 +157,8 @@ pub const Editor = struct {
         self.loadSettings();
 
         const window = self.window;
-        window.as(gtk.Window).setDefaultSize(@max(400, config.getInt("edit", "width", 900)), @max(300, config.getInt("edit", "height", 640)));
+        const last = common.winmemory.load(config, "edit", .edit, .{ .width = 900, .height = 640 });
+        window.as(gtk.Window).setDefaultSize(@max(400, last.width), @max(300, last.height));
         window.as(gtk.Widget).addCssClass("dkde");
         _ = common.header.create(window.as(gtk.Window), "accessories-text-editor", true);
         self.applyFont();
@@ -1789,8 +1790,7 @@ pub const Editor = struct {
         for (self.docs.items) |d| self.rememberPlace(d);
         const w = self.window.as(gtk.Widget);
         if (self.window.as(gtk.Window).isMaximized() == 0 and w.getWidth() > 0) {
-            self.config.setInt("edit", "width", w.getWidth()) catch {};
-            self.config.setInt("edit", "height", w.getHeight()) catch {};
+            common.winmemory.save(self.allocator, .edit, w.getWidth(), w.getHeight(), null);
         }
         _ = self.writeSession(true);
     }

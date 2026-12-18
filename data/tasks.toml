@@ -16,7 +16,8 @@ update-speed = "normal"
 start-page = "processes"
 # The page rail shows icons only.
 rail-collapsed = false
-# The window's size, remembered.
-width = 980
-height = 680
-maximized = false
+# The size to start at. Unset (commented out): the window opens as it was last
+# left (see [window-memory] in dkde.toml).
+# width = 980
+# height = 680
+# maximized = false

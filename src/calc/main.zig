@@ -4499,11 +4499,6 @@ const Calc = struct {
         if (self.learn_window) |w| w.close();
         if (!self.finished) {
             self.finished = true;
-            const w = self.window.as(gtk.Widget);
-            if (self.window.as(gtk.Window).isMaximized() == 0 and w.getWidth() > 0 and self.pane == .none) {
-                self.config.setInt("calc", "width", w.getWidth()) catch {};
-                self.config.setInt("calc", "height", w.getHeight()) catch {};
-            }
         }
         return 0;
     }

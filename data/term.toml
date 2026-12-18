@@ -14,9 +14,10 @@ restore-session = false
 pane-headers = true
 # The drop-down terminal (dkde-term --dropdown, F12): percent of the screen.
 dropdown-height = 45
-# The window's size, remembered when it closes.
-width = 900
-height = 560
+# The size to start at. Unset (commented out): the window opens as it was last
+# left (see [window-memory] in dkde.toml).
+# width = 900
+# height = 560
 
 # Shortcuts: any window action can get another key, or none with "". The
 # actions are new-tab, new-window, close-pane, close-tab, save-output, quit,

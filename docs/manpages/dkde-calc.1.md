@@ -267,7 +267,6 @@ All keys are in the **[calc]** group of **calc.toml**; calc.toml(5) lists them w
 | notation | text | auto | auto, scientific or engineering |
 | date-calendar | text | gregorian | the Date Calculation calendar: gregorian, julian, fixed, rosquin_weeks, rosquin_months, rosquin_quarters, chinese, hebrew, coptic or ethiopian |
 | history-size | number | 200 | calculations kept in the history (0 to 10000) |
-| width, height | number | 380, 520 | the window's size, remembered when the window is closed (only if it is not maximised and no pane is open) |
 
 # EXAMPLES
 **(2 + 3) × 4**

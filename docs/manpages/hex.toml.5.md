@@ -11,7 +11,7 @@ hex.toml - configuration of the DKDE hex editor (dkde-hex)
 $XDG_DATA_DIRS/dkde/hex.toml (system defaults)
 
 # DESCRIPTION
-hex.toml holds the settings of **dkde-hex**(1). All keys are in one table, **[hex]**. The editor writes the folders you choose from its Structure menu, the state of the data inspector and the window's size and maximised state itself; the file can also be edited by hand. Search terms: hex editor settings, Kaitai Struct formats folder, ImHex patterns folder, data inspector, disk window size, memory use when opening a disk.
+hex.toml holds the settings of **dkde-hex**(1). All keys are in one table, **[hex]**. The editor writes the folders you choose from its Structure menu and the state of the data inspector itself; the file can also be edited by hand. Search terms: hex editor settings, Kaitai Struct formats folder, ImHex patterns folder, data inspector, disk window size, memory use when opening a disk.
 
 # FILE LOCATION AND PRECEDENCE
 ```text
@@ -27,8 +27,8 @@ Keys missing from your file take the system value and then the default below. A 
 | patterns-dir | string | "" | Folder of ImHex patterns (a clone of ImHex-Patterns with patterns/ and includes/). Empty means ~/.local/share/dkde/patterns. |
 | disk-window-mib | integer | 4 | Megabytes (MiB) of a disk or device held in memory at once; clamped to 1-512. Lower it on a machine with little memory. |
 | inspector | boolean | true | Show the data inspector (the panel of integers, floats and so on at the cursor). View > Data inspector writes it. |
-| width, height | integer | 1160, 640 | Window size in pixels, clamped to 400-10000 by 300-10000. Written when the window closes. |
-| maximized | boolean | false | Start maximised. Written when the window closes. |
+| width, height | integer | 1160, 640 | Window size in pixels, clamped to 400-10000 by 300-10000. The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). |
+| maximized | boolean | false | Start maximised. The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). |
 
 # EXAMPLES
 ```toml

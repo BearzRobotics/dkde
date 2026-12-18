@@ -88,6 +88,17 @@ ui-icon-theme	string	""	Theme for small interface glyphs (window buttons, arrows
 export-toolkits	boolean	true	Also write this look (dark mode, accent, font, icons) into the GTK 3, GTK 4 and Qt (qt5ct, qt6ct, Kvantum) settings files in *~/.config*, so programs of those toolkits match. Only DKDE's own keys are written in settings files, and *gtk.css* only imports *dkde.css*. A file you had is first copied to *FILE.dkde-orig*; a symbolic link is left alone. **false** to manage those files yourself.
 theme	string	""	The name of an installed theme (a folder under *share/dkde/themes* or *~/.local/share/dkde/themes*, see **theme.toml**(5) and **dkde-theme**(1)). The theme sets the keys above, the wallpaper, the terminal colours and the login screen for whatever you have not set in your own file. Empty is the built-in look; a theme that is not installed is ignored with a warning. **DKDE_THEME** in the environment overrides it.
 
+### [window-memory]
+Whether the picture viewer, terminal, text editor, Task Manager and hex editor open at the size they were last closed at. The sizes are kept in **~/.local/state/dkde/window-APP**, never in a config. A **width**, **height** or **maximized** set in an app's own file (view.toml, term.toml, edit.toml, tasks.toml, hex.toml) always wins. Older versions wrote those keys there themselves: delete them to have the size remembered again.
+
+**enabled**
+: Type boolean, default true. False: no app remembers, and what was remembered is removed as each one closes.
+
+**view**, **term**, **edit**, **tasks**, **hex**
+: Type boolean, default true. The same for one app.
+
+The compositor's **remember-geometry** (compositor.toml(5)) is a separate setting.
+
 ### [default-apps]
 Key	Type	Default	Meaning
 terminal	string (desktop file ID)	""	The terminal that DKDE programs open, for example **dkde-term.desktop**. Empty uses the first terminal found.

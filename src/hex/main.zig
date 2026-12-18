@@ -98,11 +98,9 @@ const Host = struct {
         errdefer self.config.deinit();
         const window = self.window.as(gtk.Window);
         window.setTitle(common.tr("Hex Editor"));
-        window.setDefaultSize(
-            std.math.clamp(self.config.getInt("hex", "width", 1160), 400, 10000),
-            std.math.clamp(self.config.getInt("hex", "height", 640), 300, 10000),
-        );
-        if (self.config.getBool("hex", "maximized", false)) window.maximize();
+        const last = common.winmemory.load(&self.config, "hex", .hex, .{ .width = 1160, .height = 640 });
+        window.setDefaultSize(std.math.clamp(last.width, 400, 10000), std.math.clamp(last.height, 300, 10000));
+        if (last.maximized) window.maximize();
         self.window.as(gtk.Widget).addCssClass("dkde");
         _ = common.header.create(window, "text-x-hex", true);
 
@@ -307,11 +305,8 @@ const Host = struct {
     fn saveWindow(self: *Host) void {
         const win = self.window.as(gtk.Window);
         const w = self.window.as(gtk.Widget);
-        if (win.isMaximized() == 0 and w.getWidth() > 0) {
-            self.config.setInt("hex", "width", w.getWidth()) catch {};
-            self.config.setInt("hex", "height", w.getHeight()) catch {};
-        }
-        self.config.setBool("hex", "maximized", win.isMaximized() != 0) catch {};
+        const sized = win.isMaximized() == 0 and w.getWidth() > 0;
+        common.winmemory.save(self.config.allocator, .hex, if (sized) w.getWidth() else null, if (sized) w.getHeight() else null, win.isMaximized() != 0);
     }
 
     fn onAction(self: *Host, action: []const u8) void {

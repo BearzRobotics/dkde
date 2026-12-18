@@ -29,8 +29,5 @@ notation = "auto"
 date-calendar = "gregorian"
 # Lines of history kept.
 history-size = 200
-# The window's size, remembered.
-width = 380
-height = 520
 # Show the tape of recent entries above the entry (View > Expanded Tape).
 expanded = false

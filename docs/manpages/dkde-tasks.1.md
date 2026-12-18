@@ -131,7 +131,7 @@ XDG_RUNTIME_DIR
 
 # FILES
 ~/.config/dkde/tasks.toml
-: Group **[tasks]**. **update-speed**: high (every 0.5 s), normal (1 s, default), low (4 s) or paused. **start-page**: processes (default), performance, startup, users, services, security or firewall (settings is not used as a start page). **firewall-backend**: auto (default), firewalld, ufw, nft, iptables or none; **security-module**: auto (default), apparmor, selinux or none; these replace what Task Manager detects, none hides the page, and a change applies at once. **rail-collapsed** (false), **width** (980), **height** (680), **maximized** (false): the remembered window. The Settings page writes them; other keys are kept.
+: Group **[tasks]**. **update-speed**: high (every 0.5 s), normal (1 s, default), low (4 s) or paused. **start-page**: processes (default), performance, startup, users, services, security or firewall (settings is not used as a start page). **firewall-backend**: auto (default), firewalld, ufw, nft, iptables or none; **security-module**: auto (default), apparmor, selinux or none; these replace what Task Manager detects, none hides the page, and a change applies at once. **rail-collapsed** (false), **width** (980), **height** (680), **maximized** (false): the size to start at; Task Manager never writes them, and unset the window opens as it was last left (see **[window-memory]** in dkde.toml(5)). The Settings page writes them; other keys are kept.
 
 ~/.local/state/dkde/tasks.state
 : The columns shown on Processes and Details, their widths, the sort order and the grouping.

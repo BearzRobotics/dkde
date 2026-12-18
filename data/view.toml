@@ -23,7 +23,8 @@ slideshow-seconds = 5
 jpeg-quality = 92
 # From this zoom on, pixels show as sharp squares (2 = 200%).
 sharp-from = 2.0
-# The window's size, remembered.
-width = 960
-height = 680
-maximized = false
+# The size to start at. Unset (commented out): the window opens as it was last
+# left (see [window-memory] in dkde.toml).
+# width = 960
+# height = 680
+# maximized = false

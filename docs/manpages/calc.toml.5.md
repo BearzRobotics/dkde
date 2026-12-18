@@ -64,9 +64,6 @@ Values that are not valid for their key are replaced by the default for that key
 **history-size**
 : Number, default **200**. Calculations kept in the history, from 0 to 10000 (values outside are clamped).
 
-**width**, **height**
-: Numbers, defaults **380** and **520**. The window's size in pixels, remembered when the window is closed (not when it is maximised or a pane is open). Whether very small or large values are limited was not verified.
-
 **expanded**
 : true/false, default **false**. Show the tape of recent entries above the entry (View ▸ Expanded Tape).
 

@@ -230,8 +230,9 @@ pub const TermWindow = struct {
         };
 
         window.as(gtk.Window).setTitle(common.tr("Terminal"));
-        const w = config.getInt("terminal", "width", 900);
-        const h = config.getInt("terminal", "height", 560);
+        const last = common.winmemory.load(config, "terminal", .term, .{ .width = 900, .height = 560 });
+        const w = last.width;
+        const h = last.height;
         window.as(gtk.Window).setDefaultSize(@max(300, w), @max(200, h));
         window.as(gtk.Widget).addCssClass("dkde");
 
@@ -619,8 +620,7 @@ pub const TermWindow = struct {
         for (self.tabs.items) |t| for (t.panes.items) |p| p.view.stopLookCommands();
         const w = self.window.as(gtk.Widget);
         if (!self.dropdown and self.window.as(gtk.Window).isMaximized() == 0 and self.window.as(gtk.Window).isFullscreen() == 0 and w.getWidth() > 0) {
-            self.config.setInt("terminal", "width", w.getWidth()) catch {};
-            self.config.setInt("terminal", "height", w.getHeight()) catch {};
+            common.winmemory.save(self.config.allocator, .term, w.getWidth(), w.getHeight(), null);
         }
         if (all_windows.items.len <= 1 and !self.dropdown) self.saveSession();
     }

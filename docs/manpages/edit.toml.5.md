@@ -42,7 +42,7 @@ Keys missing from your file take the system value and then the default below. A 
 | restore-session | boolean | true | Open the tabs of the last session when started without files. Unsaved text comes back after a crash whatever this is set to. |
 | open-in-tabs | boolean | false | A file opened while an editor is running becomes a tab of that window instead of opening another window (needs a session bus). |
 | file-panel | boolean | false | Show the folder tree (F9) on start. |
-| width, height | integer | 900, 640 | Window size in pixels, at least 400 by 300. Written when the window closes. |
+| width, height | integer | 900, 640 | Window size in pixels, at least 400 by 300. The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). |
 
 The extras that need GtkSourceView (syntax colours, line numbers, current-line highlight, right margin, whitespace, overview map, auto-indent, colour scheme) have no effect when the library is missing or when DKDE_EDIT_PLAIN is set.
 

@@ -185,8 +185,9 @@ const Viewer = struct {
         const window = self.window;
         const win = window.as(gtk.Window);
         win.setTitle(t("Image Viewer"));
-        win.setDefaultSize(self.config.getInt("view", "width", 960), self.config.getInt("view", "height", 680));
-        if (self.config.getBool("view", "maximized", false)) win.maximize();
+        const last = common.winmemory.load(&self.config, "view", .view, .{ .width = 960, .height = 680 });
+        win.setDefaultSize(last.width, last.height);
+        if (last.maximized) win.maximize();
         window.as(gtk.Widget).addCssClass("dkde");
         _ = common.header.create(win, "image-x-generic", true);
 
@@ -464,11 +465,8 @@ const Viewer = struct {
         self.finished = true;
         const win = self.window.as(gtk.Window);
         const w = self.window.as(gtk.Widget);
-        if (win.isMaximized() == 0 and !self.fullscreen and w.getWidth() > 0) {
-            self.config.setInt("view", "width", w.getWidth()) catch {};
-            self.config.setInt("view", "height", w.getHeight()) catch {};
-        }
-        self.config.setBool("view", "maximized", win.isMaximized() != 0) catch {};
+        const sized = win.isMaximized() == 0 and !self.fullscreen and w.getWidth() > 0;
+        common.winmemory.save(self.config.allocator, .view, if (sized) w.getWidth() else null, if (sized) w.getHeight() else null, win.isMaximized() != 0);
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Viewer) callconv(.c) void {

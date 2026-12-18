@@ -23,6 +23,7 @@ restore-session = true
 # instead of opening another window.
 open-in-tabs = false
 file-panel = false
-# The window's size, remembered when it closes.
-width = 900
-height = 640
+# The size to start at. Unset (commented out): the window opens as it was last
+# left (see [window-memory] in dkde.toml).
+# width = 900
+# height = 640
