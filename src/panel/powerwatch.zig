@@ -47,6 +47,52 @@ pub fn parseReading(capacity: []const u8, status: []const u8) ?Reading {
     return .{ .percent = @min(percent, 100), .discharging = std.mem.eql(u8, std.mem.trim(u8, status, " \n\r"), "Discharging") };
 }
 
+/// One battery of a machine that may have several.
+pub const Cell = struct {
+    reading: Reading,
+    /// What it holds when full (energy_full or charge_full), 0 when not told.
+    full: u64 = 0,
+    charging: bool = false,
+};
+
+/// The batteries as one, weighted by what each holds: a machine that empties
+/// one before the other still has the other. Running on them when one is being
+/// drained and none is being charged.
+pub fn combine(cells: []const Cell) ?Reading {
+    if (cells.len == 0) return null;
+    // Without every size there is nothing to weigh by: they count alike.
+    const sized = for (cells) |c| {
+        if (c.full == 0) break false;
+    } else true;
+    var sum: u128 = 0;
+    var total: u128 = 0;
+    var discharging = false;
+    var charging = false;
+    for (cells) |c| {
+        const weight: u128 = if (sized) c.full else 1;
+        sum += weight * c.reading.percent;
+        total += weight;
+        discharging = discharging or c.reading.discharging;
+        charging = charging or c.charging;
+    }
+    return .{ .percent = @intCast((sum + total / 2) / total), .discharging = discharging and !charging };
+}
+
+test "two batteries are judged together" {
+    const empty: Cell = .{ .reading = .{ .percent = 2, .discharging = true }, .full = 20 };
+    const full: Cell = .{ .reading = .{ .percent = 90, .discharging = false }, .full = 60 };
+    const both = combine(&.{ empty, full }).?;
+    try std.testing.expectEqual(@as(u32, 68), both.percent);
+    try std.testing.expect(both.discharging);
+    var unsized = full;
+    unsized.full = 0;
+    try std.testing.expectEqual(@as(u32, 46), combine(&.{ empty, unsized }).?.percent);
+    var plugged = full;
+    plugged.charging = true;
+    try std.testing.expect(!combine(&.{ empty, plugged }).?.discharging);
+    try std.testing.expectEqual(@as(?Reading, null), combine(&.{}));
+}
+
 /// What the watcher remembers between readings.
 pub const State = struct {
     warned_low: bool = false,
@@ -141,19 +187,31 @@ fn readSmall(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
     return allocator.dupe(u8, contents[0..len]) catch null;
 }
 
-/// The first battery that reports a level.
+/// The batteries that report a level, as one.
 fn readBattery(allocator: std.mem.Allocator) ?Reading {
+    var cells: [4]Cell = undefined;
+    var count: usize = 0;
     var n: u8 = 0;
-    while (n < 4) : (n += 1) {
-        var cp: [192]u8 = undefined;
-        var sp: [192]u8 = undefined;
-        const cap = readSmall(allocator, std.fmt.bufPrint(&cp, "{s}/class/power_supply/BAT{d}/capacity", .{ sysfsRoot(), n }) catch continue) orelse continue;
+    while (n < cells.len) : (n += 1) {
+        const cap = readAttribute(allocator, n, "capacity") orelse continue;
         defer allocator.free(cap);
-        const status = readSmall(allocator, std.fmt.bufPrint(&sp, "{s}/class/power_supply/BAT{d}/status", .{ sysfsRoot(), n }) catch continue);
+        const status = readAttribute(allocator, n, "status");
         defer if (status) |st| allocator.free(st);
-        return parseReading(cap, status orelse "");
+        const reading = parseReading(cap, status orelse "") orelse continue;
+        cells[count] = .{ .reading = reading, .charging = std.mem.eql(u8, std.mem.trim(u8, status orelse "", " \n\r"), "Charging") };
+        const full = readAttribute(allocator, n, "energy_full") orelse readAttribute(allocator, n, "charge_full");
+        if (full) |text| {
+            defer allocator.free(text);
+            cells[count].full = std.fmt.parseInt(u64, std.mem.trim(u8, text, " \n\r"), 10) catch 0;
+        }
+        count += 1;
     }
-    return null;
+    return combine(cells[0..count]);
+}
+
+fn readAttribute(allocator: std.mem.Allocator, battery: u8, name: []const u8) ?[]u8 {
+    var buf: [192]u8 = undefined;
+    return readSmall(allocator, std.fmt.bufPrint(&buf, "{s}/class/power_supply/BAT{d}/{s}", .{ sysfsRoot(), battery, name }) catch return null);
 }
 
 pub const PowerWatch = struct {
