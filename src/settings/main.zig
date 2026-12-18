@@ -98,6 +98,10 @@ test {
     _ = @import("powerextra.zig");
     _ = @import("sourcespage.zig");
     _ = @import("freezepage.zig");
+    _ = @import("displaylayout.zig");
+    _ = @import("fontpicker.zig");
+    _ = @import("printerparse.zig");
+    _ = @import("windowrules.zig");
 }
 
 // A test declared inside a struct is compiled only when the struct is referenced: name these two.

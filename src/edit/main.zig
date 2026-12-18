@@ -146,4 +146,6 @@ test {
     _ = @import("search.zig");
     _ = @import("memory.zig");
     _ = @import("sessions.zig");
+    _ = @import("doc.zig");
+    _ = @import("panels.zig");
 }

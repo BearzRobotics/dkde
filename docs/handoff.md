@@ -17,11 +17,10 @@ the programs no longer write timestamps or window sizes into configs, and Settin
 must do (delete old width/height/maximized lines to have sizes remembered).
 
 Checked: `tests/all.sh`, `tests/doc-coverage.py`, `tests/cli-contract.sh`, and an offline build and
-install from the tarball (39 programs). Three checks in `all.sh` fail, the same way on the rc16 commit:
-`test-reach.py` (12 files whose tests never run), `zig build wincal` (`config.zig` and `theme.zig` import
-glib2, which that build does not have) and `check-config-defaults.py` (start-icon, power, theme
-description and name). Also noticed, not fixed: `packaging/build.sh install` with a relative `DESTDIR`
-installs to `$PREFIX` itself.
+install from the tarball (39 programs). Three checks in `all.sh` failed in rc17 and
+`packaging/build.sh install` with a relative `DESTDIR` installed to `$PREFIX` itself. All four are fixed
+on master after the tag (2026-12-18), not yet released: `tests/all.sh` passes there (it skips
+`build-isolation.sh` and `runtime-independence.sh`).
 
 Not verified: a real calendar refresh reaching the panel; `[window-memory] enabled = false` in a running
 dkde-compositor or dkde-wm (the parsing has a unit test).

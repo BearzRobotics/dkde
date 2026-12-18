@@ -2,6 +2,12 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Fix: `packaging/build.sh install` with a relative `DESTDIR`** installed the programs into `$PREFIX` itself. It is now taken as a folder under where the script was run from.
+- **Fix: the standalone Windows calendar builds again** (broken since themes were added).
+- Checks: `tests/all.sh` passes again. Tests in 12 files that were never run now are, and `start-icon` is listed in the shipped `panel.toml`.
+
 ## 0.3.9-rc17 (2026-12-17)
 
 - **Lock files are no longer beside the config files** (nor beside the calculator's and editor's saved state). They are in `$XDG_RUNTIME_DIR`, or in `/tmp/dkde-<uid>` when it is not set. The `*.toml.lock` files already in `~/.config/dkde` can be deleted once dkde has been restarted.

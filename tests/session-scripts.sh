@@ -174,6 +174,22 @@ if (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/stage2" PAM_DIR=/nonexistent
     fail "an unknown kind of PAM setup was guessed at"
 fi
 
+# A relative DESTDIR is a folder under where build.sh was run from, and reaches the build as an
+# absolute path. A stand-in Zig only notes what it was given.
+mkdir -p "$T/rel/bin"
+cat > "$T/rel/bin/zig" <<'ZIG'
+#!/bin/sh
+[ "$1" = version ] && { echo 0.17.1; exit 0; }
+printf '%s\n' "${DESTDIR:-}" >> "$ZIG_SAW"
+mkdir -p "$DESTDIR$PREFIX"
+ZIG
+chmod 755 "$T/rel/bin/zig"
+(cd "$T/rel" && DESTDIR=pkg PREFIX=/usr ZIG="$T/rel/bin/zig" ZIG_SAW="$T/rel/saw" INIT=none PAM_FORM=system \
+    COMPOSITOR=no WM=no XCOMP=no sh "$root/packaging/build.sh" install) > "$T/rel/log" 2>&1 ||
+    fail "build.sh with a relative DESTDIR failed: $(tail -3 "$T/rel/log")"
+[ "$(head -1 "$T/rel/saw")" = "$(cd "$T/rel" && pwd)/pkg" ] || fail "a relative DESTDIR reached the build as $(head -1 "$T/rel/saw")"
+[ -s "$T/rel/pkg/etc/pam.d/greetd" ] || fail "a relative DESTDIR did not get the session files"
+
 # Without logind or elogind and with no seatd socket, the Wayland session stops and says why
 # (DKDE_SEATS_DIR points the check away from a logind this machine may have).
 if true; then

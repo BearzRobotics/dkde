@@ -25,6 +25,9 @@ NOT_SETTINGS = {
     ("files", "info"),      # a log level
     ("hex", "fraction"),    # two words the calculator converts to
     ("menu", "removed"),    # kept in the state folder, not in a config file
+    ("session", "power"),   # two of the login screen's top-bar indicators
+    ("theme", "name"),      # theme.toml's own keys, not a setting of greeter.toml's [theme]
+    ("theme", "description"),
 }
 
 missing = collections.defaultdict(set)

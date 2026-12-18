@@ -30,6 +30,9 @@ clock-rosquin-layout = "months"
 group-windows = true
 # false shows icons only.
 show-labels = false
+# The picture on the Start button: an icon of the theme (start-here) or the
+# full path of a picture. Empty gives the grid icon.
+start-icon = ""
 # Apps pinned to the taskbar (right-click a taskbar button or a Start menu
 # app). Desktop file IDs.
 taskbar-pinned = []

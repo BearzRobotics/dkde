@@ -33,6 +33,12 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/.." && pwd)
+# A relative DESTDIR means a folder under where the script was run from. It is
+# made absolute before the folder changes: the build takes only an absolute one.
+case "${DESTDIR:-}" in
+'' | /*) ;;
+*) DESTDIR=$PWD/$DESTDIR ;;
+esac
 cd "$src"
 
 PREFIX=${PREFIX:-/usr}

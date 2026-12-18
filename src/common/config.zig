@@ -176,6 +176,8 @@ pub const Config = struct {
     /// on top afterwards, so what the user set still wins). Only the four files a theme speaks
     /// for are touched, and only the keys a theme may set.
     fn overlayTheme(self: *const Config, doc: *toml.Document) void {
+        // The Windows calendar has no themes (and theme.zig needs GLib).
+        if (comptime is_windows) return;
         const wanted = for ([_][]const u8{ "dkde.toml", "panel.toml", "greeter.toml", "term.toml" }) |n| {
             if (std.mem.eql(u8, self.name, n)) break true;
         } else false;
