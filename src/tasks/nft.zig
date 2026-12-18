@@ -98,15 +98,10 @@ fn valueText(a: std.mem.Allocator, v: std.json.Value) std.mem.Allocator.Error![]
     switch (v) {
         .integer => |i| return std.fmt.allocPrint(a, "{d}", .{i}),
         .string => |s| return s,
+        // Flags matched without a set, as in `ct state established,related`.
+        .array => |arr| return anyOf(a, arr.items),
         .object => |o| {
-            if (o.get("set")) |set| if (set == .array) {
-                var out: std.ArrayList(u8) = .empty;
-                for (set.array.items, 0..) |item, i| {
-                    if (i > 0) try out.appendSlice(a, if (i + 1 == set.array.items.len) " or " else ", ");
-                    try out.appendSlice(a, try valueText(a, item));
-                }
-                return out.items;
-            };
+            if (o.get("set")) |set| if (set == .array) return anyOf(a, set.array.items);
             if (o.get("range")) |r| if (r == .array and r.array.items.len == 2) return std.fmt.allocPrint(a, "{s}–{s}", .{ try valueText(a, r.array.items[0]), try valueText(a, r.array.items[1]) });
             if (o.get("prefix")) |p| {
                 const addr = if (objGet(p, "addr")) |x| str(x) orelse "" else "";
@@ -117,6 +112,16 @@ fn valueText(a: std.mem.Allocator, v: std.json.Value) std.mem.Allocator.Error![]
         },
         else => return "…",
     }
+}
+
+/// "a, b or c".
+fn anyOf(a: std.mem.Allocator, items: []const std.json.Value) std.mem.Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (items, 0..) |item, i| {
+        if (i > 0) try out.appendSlice(a, if (i + 1 == items.len) " or " else ", ");
+        try out.appendSlice(a, try valueText(a, item));
+    }
+    return out.items;
 }
 
 fn upper(a: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error![]const u8 {
@@ -494,6 +499,19 @@ test "tables, chains and rules in plain words" {
     // firewalld's tables are marked, so the page does not edit them.
     try std.testing.expect(rows[6].managed and rows[6].kind == .chain);
     try std.testing.expect(!rows[0].managed);
+}
+
+test "connection states listed without a set are understood" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const rows = try parse(arena.allocator(),
+        \\{"nftables": [
+        \\ {"chain": {"family": "inet", "table": "filter", "name": "input", "handle": 1, "type": "filter", "hook": "input", "prio": 0, "policy": "accept"}},
+        \\ {"rule": {"family": "inet", "table": "filter", "chain": "input", "handle": 2, "expr": [{"match": {"op": "in", "left": {"ct": {"key": "state"}}, "right": ["established", "related"]}}, {"accept": null}]}}
+        \\]}
+    );
+    try std.testing.expectEqualStrings("Allow: the connection is established or related", rows[1].text);
+    try std.testing.expect(allowsEstablished(rows, rows[0]));
 }
 
 test "bad input is an error, not a crash" {
