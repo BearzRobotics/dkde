@@ -2653,6 +2653,14 @@ pub const SettingsWindow = struct {
         const self = ctx.window;
         const name = std.mem.span(ctx.entry.as(gtk.Editable).getText());
         if (name.len == 0 or std.mem.indexOfAny(u8, name, "[]\n") != null) return;
+        const names = self.term.groupsWithPrefix(self.allocator, "profile:") catch return;
+        defer common.config.freeStringList(self.allocator, names);
+        for (names) |existing| if (std.mem.eql(u8, existing, name)) {
+            // Starting it again would clear its command: show the name as refused.
+            ctx.entry.as(gtk.Widget).addCssClass("error");
+            return;
+        };
+        ctx.entry.as(gtk.Widget).removeCssClass("error");
         const group = std.fmt.allocPrintSentinel(self.allocator, "profile:{s}", .{name}, 0) catch return;
         defer self.allocator.free(group);
         // A profile exists once it has a key; start it with the login shell.
