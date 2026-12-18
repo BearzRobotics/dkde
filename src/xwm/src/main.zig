@@ -1195,6 +1195,7 @@ fn manage(win: c.xcb_window_t) void {
             readProtocols(cl);
             readSizeHints(cl);
             readBorder(cl);
+            readInitialDesktop(cl);
             _ = c.xcb_change_window_attributes(conn, win, c.XCB_CW_EVENT_MASK, &[_]u32{clientEventMask()});
             grabClientButtons(win);
             // Dialogs, and windows that belong to another window, float.
@@ -1335,6 +1336,38 @@ fn manage(win: c.xcb_window_t) void {
     }
     arrange();
     if (cl.kind == .normal) focusClient(cl);
+}
+
+/// What a program asked for before mapping (EWMH lets it), or what we published before a restart: the
+/// desktop, on every desktop, and below the rest. Read before the [[rules]], which override it.
+fn readInitialDesktop(cl: *Client) void {
+    if (getProp(cl.win, atom(._NET_WM_DESKTOP), c.XCB_ATOM_CARDINAL, 1)) |r| {
+        defer std.c.free(r);
+        if (r.*.format == 32 and propU32(r).len > 0) wantDesktop(cl, propU32(r)[0]);
+    }
+    if (getProp(cl.win, atom(._NET_WM_STATE), c.XCB_ATOM_ATOM, 8)) |r| {
+        defer std.c.free(r);
+        for (propU32(r)) |s| {
+            if (s == atom(._NET_WM_STATE_STICKY)) cl.sticky = true;
+            if (s == atom(._NET_WM_STATE_BELOW)) cl.below = true;
+        }
+    }
+}
+
+fn wantDesktop(cl: *Client, n: u32) void {
+    if (n == 0xFFFFFFFF) {
+        cl.sticky = true;
+    } else if (n < ws_count) cl.ws = @intCast(n);
+}
+
+test "the desktop a window asks for is kept in range" {
+    var cl: Client = .{ .win = 1 };
+    wantDesktop(&cl, 2);
+    try std.testing.expectEqual(@as(u8, 2), cl.ws);
+    wantDesktop(&cl, 200);
+    try std.testing.expectEqual(@as(u8, 2), cl.ws);
+    wantDesktop(&cl, 0xFFFFFFFF);
+    try std.testing.expect(cl.sticky);
 }
 
 fn memoryPath(buf: []u8) ?[:0]const u8 {
