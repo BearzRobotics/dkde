@@ -82,6 +82,14 @@ Things worth knowing:
   for `system-auth` or `common-auth`), `INIT` (`dinit`, `systemd`,
   `sysvinit`, `none`), `GREETD_USER`. See the top of the script.
 
+### A .deb for Debian and Ubuntu
+
+`packaging/build-deb.sh` builds `dist/dkde_VERSION_ARCH.deb` on the system it runs on; install it
+with `sudo apt install ./dist/dkde_*.deb`. It holds the programs, data and session entries, and
+nothing under `/etc`, so the current login manager stays. It needs `dpkg-dev`, the development
+packages above, and dksh in `/usr/bin` on the target (dksh has no Debian package; the package
+refuses to install without it).
+
 ## 4. What gets installed
 
 | Where | What |
