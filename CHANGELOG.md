@@ -2,6 +2,11 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## 0.3.9-rc20 (2026-12-19)
+
+- **Settings has a Files page:** hidden files, view, sort, sidebar folders, the right-click menu, your own menu commands, and the switch below. An open Files window follows the changes. The keyboard shortcuts are as before.
+- **Files lists unmounted partitions of internal disks,** such as a Windows (NTFS) partition; a click mounts it. Before, only removable drives were listed. EFI and recovery partitions stay hidden unless you turn on **Settings, Files, Show EFI and recovery partitions**.
+
 ## 0.3.9-rc19 (2026-12-18)
 
 - **Software has a new design.** A Home page (updates, featured apps, categories), a sidebar with icons and counts, app pages with a screenshot, developer, license and website, a System/Flathub switch, and **Open** and **Update** buttons. Search puts what you typed first and no longer rebuilds thousands of rows on each key. Installs without root can be cancelled.

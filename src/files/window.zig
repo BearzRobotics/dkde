@@ -35,7 +35,7 @@ const connect_row = "dkde:connect-server";
 /// A sidebar entry for a partition that is not mounted yet: "dev:/dev/sdb1".
 const volume_prefix = "dev:";
 
-const Volume = struct { dev: [:0]u8, label: [:0]u8, fstype: [:0]u8 };
+const Volume = struct { dev: [:0]u8, label: [:0]u8, fstype: [:0]u8, removable: bool };
 
 const Column = enum { name, size, kind, modified };
 
@@ -177,7 +177,7 @@ pub const FilesWindow = struct {
     sidebar_bookmark: std.ArrayList(bool) = .empty,
     /// Handlers on the volume monitor (devices plugged in or out), removed with the window.
     monitor_handlers: std.ArrayList(c_ulong) = .empty,
-    /// Partitions of removable drives that are not mounted (read with lsblk; no gvfs or udisks needed to list them).
+    /// Partitions that are not mounted (read with lsblk; no gvfs or udisks needed to list them).
     volumes: std.ArrayList(Volume) = .empty,
     volumes_source: c_uint = 0,
     /// A listing of the drives is running; a slow one is not started over.
@@ -340,6 +340,27 @@ pub const FilesWindow = struct {
         self.refreshVolumes();
     }
 
+    /// files.toml changed on disk (Settings, or an editor): the open window follows. The window's own
+    /// saves come here too and find nothing to do.
+    pub fn configChanged(self: *FilesWindow) void {
+        if (self.closing) return;
+        if (self.config.getBool("files", "show-hidden", false) != self.show_hidden) self.toggleHidden();
+        if (self.config.getString(self.allocator, "files", "view", "details")) |v| {
+            defer self.allocator.free(v);
+            const mode = ViewMode.parse(v);
+            if (mode != self.view_mode) self.setViewMode(mode);
+        } else |_| {}
+        if (self.config.getString(self.allocator, "files", "sort", "name-asc")) |v| {
+            defer self.allocator.free(v);
+            if (std.meta.stringToEnum(SortKey, v)) |key| if (key != self.sort_key) {
+                self.sort_action.setState(glib.Variant.newString(@tagName(key)));
+                self.applySort(key);
+            };
+        } else |_| {}
+        self.rebuildSidebar();
+        self.refreshVolumes();
+    }
+
     // ---- unmounted partitions ------------------------------------------------------------------
 
     fn onVolumesTick(data: ?*anyopaque) callconv(.c) c_int {
@@ -361,7 +382,7 @@ pub const FilesWindow = struct {
         if (!common.proc.hasProgram("lsblk")) return;
         if (self.volumes_busy) return;
         self.volumes_busy = true;
-        common.proc.run(FilesWindow, self.proc_guard, &.{ "lsblk", "-J", "-p", "-o", "NAME,TYPE,FSTYPE,LABEL,MOUNTPOINT,HOTPLUG,RM" }, onVolumesRead);
+        common.proc.run(FilesWindow, self.proc_guard, &.{ "lsblk", "-J", "-p", "-o", "NAME,TYPE,FSTYPE,LABEL,MOUNTPOINT,HOTPLUG,RM,PARTTYPE,UUID" }, onVolumesRead);
     }
 
     fn onVolumesRead(self: *FilesWindow, ok: bool, out: []const u8) void {
@@ -376,7 +397,10 @@ pub const FilesWindow = struct {
             else => return,
         };
         const list = root.get("blockdevices") orelse return;
-        self.collectVolumes(list, false, &found);
+        var mounted: std.StringHashMapUnmanaged(void) = .empty;
+        defer mounted.deinit(self.allocator);
+        self.collectMounted(list, &mounted);
+        self.collectVolumes(list, false, &mounted, &found);
         // Only redraw the sidebar when the set changed.
         var same = found.items.len == self.volumes.items.len;
         if (same) for (found.items, self.volumes.items) |a, b| {
@@ -412,9 +436,27 @@ pub const FilesWindow = struct {
         };
     }
 
-    /// Walks lsblk's tree: a partition (or a whole disk with a filesystem) of a removable or hot-plugged
-    /// drive, with a filesystem, that is not mounted.
-    fn collectVolumes(self: *FilesWindow, node: std.json.Value, removable: bool, out: *std.ArrayList(Volume)) void {
+    /// The filesystem ids that are mounted. A btrfs over several partitions names a mount point on one
+    /// of them only; the others are not to be offered.
+    fn collectMounted(self: *FilesWindow, node: std.json.Value, out: *std.StringHashMapUnmanaged(void)) void {
+        const items = switch (node) {
+            .array => |a| a.items,
+            else => return,
+        };
+        for (items) |item| {
+            const obj = switch (item) {
+                .object => |o| o,
+                else => continue,
+            };
+            if (obj.get("children")) |children| self.collectMounted(children, out);
+            const uuid = jsonString(obj, "uuid");
+            if (uuid.len > 0 and jsonString(obj, "mountpoint").len > 0) out.put(self.allocator, uuid, {}) catch {};
+        }
+    }
+
+    /// Walks lsblk's tree: a partition (or a whole disk with a filesystem) that is not mounted and that
+    /// `pure.listsVolume` offers.
+    fn collectVolumes(self: *FilesWindow, node: std.json.Value, removable: bool, mounted: *const std.StringHashMapUnmanaged(void), out: *std.ArrayList(Volume)) void {
         const items = switch (node) {
             .array => |a| a.items,
             else => return,
@@ -425,12 +467,12 @@ pub const FilesWindow = struct {
                 else => continue,
             };
             const is_removable = removable or jsonTrue(obj, "rm") or jsonTrue(obj, "hotplug");
-            if (obj.get("children")) |children| self.collectVolumes(children, is_removable, out);
+            if (obj.get("children")) |children| self.collectVolumes(children, is_removable, mounted, out);
             const kind = jsonString(obj, "type");
             if (!std.mem.eql(u8, kind, "part") and !std.mem.eql(u8, kind, "disk")) continue;
             const fstype = jsonString(obj, "fstype");
-            if (!is_removable or fstype.len == 0 or jsonString(obj, "mountpoint").len > 0) continue;
-            if (std.mem.eql(u8, fstype, "swap") or std.mem.eql(u8, fstype, "crypto_LUKS") or std.mem.eql(u8, fstype, "LVM2_member") or std.mem.eql(u8, fstype, "iso9660") or std.mem.eql(u8, fstype, "linux_raid_member")) continue;
+            if (jsonString(obj, "mountpoint").len > 0 or mounted.contains(jsonString(obj, "uuid"))) continue;
+            if (!pure.listsVolume(fstype, jsonString(obj, "parttype"), is_removable, self.config.getBool("files", "show-system-partitions", false))) continue;
             const dev = self.allocator.dupeSentinel(u8, jsonString(obj, "name"), 0) catch continue;
             const label = self.allocator.dupeSentinel(u8, jsonString(obj, "label"), 0) catch {
                 self.allocator.free(dev);
@@ -441,7 +483,7 @@ pub const FilesWindow = struct {
                 self.allocator.free(label);
                 continue;
             };
-            out.append(self.allocator, .{ .dev = dev, .label = label, .fstype = fs }) catch {};
+            out.append(self.allocator, .{ .dev = dev, .label = label, .fstype = fs, .removable = is_removable }) catch {};
         }
     }
 
@@ -1740,7 +1782,7 @@ pub const FilesWindow = struct {
                     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{label}, 0) catch continue;
                     self.addSidebarRow(z, "drive-harddisk-symbolic", m.mount_point, false);
                 }
-                // Plugged in, not mounted: a click mounts it.
+                // Not mounted: a click mounts it.
                 for (self.volumes.items) |v| {
                     var lbuf: [200]u8 = undefined;
                     const base = std.fs.path.basename(v.dev);
@@ -1750,7 +1792,7 @@ pub const FilesWindow = struct {
                         std.fmt.bufPrintSentinel(&lbuf, "{s} ({s})", .{ base, v.fstype }, 0) catch continue;
                     var pbuf: [160]u8 = undefined;
                     const target = std.fmt.bufPrint(&pbuf, "{s}{s}", .{ volume_prefix, v.dev }) catch continue;
-                    self.addSidebarRow(text, "drive-removable-media-symbolic", target, false);
+                    self.addSidebarRow(text, if (v.removable) "drive-removable-media-symbolic" else "drive-harddisk-symbolic", target, false);
                 }
             } else |_| {}
         } else |_| {}

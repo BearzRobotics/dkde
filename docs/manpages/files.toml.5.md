@@ -26,6 +26,7 @@ Keys missing from your file take the system value, then the built-in default. A 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | show-hidden | boolean | false | Show files whose names start with a dot. Ctrl+H toggles and saves it. |
+| show-system-partitions | boolean | false | Also list unmounted EFI and recovery partitions of internal disks in the sidebar. Also in Settings, Files. |
 | view | string | "details" | One of details, list, small, medium, large (icon sizes). The older value "grid" means medium; any other text is reported in the log and means details. |
 | sort | string | "name-asc" | One of name-asc, name-desc, modified-desc, modified-asc, size-desc, kind-asc; anything else is reported in the log and means name-asc. |
 

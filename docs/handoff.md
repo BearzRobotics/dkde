@@ -1,4 +1,4 @@
-# Handoff, 2026-12-18
+# Handoff, 2026-12-19
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. The first section is current. Older dated handoffs
@@ -8,9 +8,11 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-18, v0.3.9-rc19)
+## Start here (2026-12-19, v0.3.9-rc20)
 
-v0.3.9-rc19 is a pre-release. It has the new Software design, its crash and close-during-install fixes,
+v0.3.9-rc20 is a pre-release: Files lists unmounted internal partitions (the owner's NTFS ones did not
+show), and Settings has a Files page (`CHANGELOG.md`). Not yet tried on the owner's laptop: a real click to
+mount its NTFS partition. Before it, v0.3.9-rc19 had the new Software design, its crash and close-during-install fixes,
 dkconsole 0.7.0-rc11 and the Settings, panel and greeter changes (`CHANGELOG.md`).
 
 Checked on the test machine: `tests/all.sh` and an offline build from the tarball. Not run: what `all.sh`

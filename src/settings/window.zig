@@ -63,6 +63,7 @@ const pages = [_]Page{
     .{ .id = "keyboard", .title = "Keyboard", .icon = "input-keyboard-symbolic", .category = 2, .desc = "Layouts for typing" },
     .{ .id = "shortcuts", .title = "Keyboard shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 2, .desc = "Keys that open apps and manage windows" },
     .{ .id = "defaults", .title = "Default apps", .icon = "preferences-other-symbolic", .category = 3, .desc = "Which app opens which kind of file" },
+    .{ .id = "files", .title = "Files", .icon = "system-file-manager-symbolic", .category = 3, .desc = "The file manager: view, sort, sidebar and right-click menu" },
     .{ .id = "terminal", .title = "Terminal", .icon = "utilities-terminal-symbolic", .category = 3, .desc = "The terminal window you open on the desktop (dkde-term). Your own settings, with profiles" },
     .{ .id = "sources", .title = "Software sources", .icon = "system-software-install-symbolic", .category = 3, .desc = "Where Software gets apps: apk repositories and Flatpak remotes (administrator)" },
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
@@ -141,6 +142,7 @@ pub const SettingsWindow = struct {
     shared: common.Config, // dkde.toml
     panel: common.Config, // panel.toml
     term: common.Config, // term.toml
+    files: common.Config, // files.toml, written at once
 
     bindings: std.ArrayList(*Binding) = .empty,
     font_rows: std.ArrayList(*FontRow) = .empty,
@@ -158,6 +160,10 @@ pub const SettingsWindow = struct {
     themes: std.ArrayList([:0]u8) = .empty,
     pinned_box: ?*gtk.Box = null,
     profile_box: ?*gtk.Box = null,
+    bookmark_box: ?*gtk.Box = null,
+    command_box: ?*gtk.Box = null,
+    command_name: ?*gtk.Entry = null,
+    command_line: ?*gtk.Entry = null,
     /// The previews in the profile cards; they follow the staged values.
     term_previews: std.ArrayList(*termpreview.TermPreview) = .empty,
     profile_name: ?[]u8 = null,
@@ -199,6 +205,7 @@ pub const SettingsWindow = struct {
             .shared = try common.Config.load(allocator, "dkde.toml"),
             .panel = try common.Config.load(allocator, "panel.toml"),
             .term = try common.Config.load(allocator, "term.toml"),
+            .files = try common.Config.load(allocator, "files.toml"),
         };
         self.loadApps();
         // Changes are held until Apply: the files are not written before.
@@ -343,6 +350,7 @@ pub const SettingsWindow = struct {
         _ = self.stack.addNamed(self.effectsPage().as(gtk.Widget), "effects");
         _ = self.stack.addNamed(self.startMenuPage().as(gtk.Widget), "startmenu");
         _ = self.stack.addNamed(self.terminalPage().as(gtk.Widget), "terminal");
+        _ = self.stack.addNamed(self.filesPage().as(gtk.Widget), "files");
         _ = self.stack.addNamed(self.keyboardPage().as(gtk.Widget), "keyboard");
         _ = self.stack.addNamed(self.mousePage().as(gtk.Widget), "mouse");
         _ = self.stack.addNamed(self.defaultsPage().as(gtk.Widget), "defaults");
@@ -415,7 +423,8 @@ pub const SettingsWindow = struct {
             common.tr("Apply your changes?"),
             common.tr("Some settings have been changed but not applied."),
             &.{ "Cancel", "Discard", "Apply" },
-            0, 2,
+            0,
+            2,
             SettingsWindow,
             onCloseAnswer,
             self,
@@ -539,6 +548,7 @@ pub const SettingsWindow = struct {
         self.shared.deinit();
         self.panel.deinit();
         self.term.deinit();
+        self.files.deinit();
         self.allocator.destroy(self);
     }
 
@@ -806,12 +816,16 @@ pub const SettingsWindow = struct {
 
     /// A dropdown over fixed string `options`, stored by name.
     pub fn choice(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, comptime options: []const [:0]const u8, default: []const u8) *gtk.DropDown {
-        const terminated = comptime blk: {
-            var t: [options.len + 1]?[*:0]const u8 = undefined;
-            for (options, 0..) |o, i| t[i] = o.ptr;
-            t[options.len] = null;
-            break :blk t;
-        };
+        var labels: [options.len][:0]const u8 = undefined;
+        for (options, 0..) |o, i| labels[i] = o;
+        return self.labelledChoice(config, group, key, options, &labels, default);
+    }
+
+    /// `choice` showing `labels[i]` for the stored value `options[i]`.
+    fn labelledChoice(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, comptime options: []const [:0]const u8, labels: *const [options.len][:0]const u8, default: []const u8) *gtk.DropDown {
+        var terminated: [options.len + 1]?[*:0]const u8 = undefined;
+        for (labels, 0..) |l, i| terminated[i] = l.ptr;
+        terminated[options.len] = null;
         const dropdown = gtk.DropDown.newFromStrings(@ptrCast(&terminated));
 
         const current = config.getString(self.allocator, group, key, default) catch null;
@@ -1832,7 +1846,7 @@ pub const SettingsWindow = struct {
         const text: []const u8 = read_text orelse "";
         const choices = [_]?[*:0]const u8{ "DKDE compositor (Wayland)", "DKDE window manager (X11)", "labwc (backup, being phased out)", null };
         const picker = gtk.DropDown.newFromStrings(@ptrCast(&choices));
-        picker.setSelected(@intFromEnum(sessionconf.current(text)));
+        picker.setSelected(@backingInt(sessionconf.current(text)));
         _ = gobject.Object.signals.notify.connect(picker, *SettingsWindow, &onSessionPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Window system at next sign-in"), common.tr("Takes effect the next time you sign in. labwc is used instead of the DKDE compositor when that is not installed or fails to start. New features come to the DKDE compositor and window manager only."), picker.as(gtk.Widget));
 
@@ -1891,7 +1905,7 @@ pub const SettingsWindow = struct {
 
         const places = [_]?[*:0]const u8{ "Cascade", "Centre", "Smart (cover the least)", "At the pointer", null };
         const place_drop = gtk.DropDown.newFromStrings(@ptrCast(&places));
-        place_drop.setSelected(@intFromEnum(cfg.placement));
+        place_drop.setSelected(@backingInt(cfg.placement));
         _ = gobject.Object.signals.notify.connect(place_drop, *SettingsWindow, &onPlacementPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Where new windows open"), common.tr("A single program can have its own size and place: see \"Where each program opens\" below."), place_drop.as(gtk.Widget));
 
@@ -1920,7 +1934,7 @@ pub const SettingsWindow = struct {
     fn onSessionPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
         const index = drop.getSelected();
         if (index > 2) return;
-        const picked: sessionconf.Choice = @enumFromInt(index);
+        const picked: sessionconf.Choice = @fromBackingInt(@intCast(index));
         const before = self.readSessionConf() catch |err| return self.cannotRead("session.conf", err);
         defer self.allocator.free(before);
         if (sessionconf.current(before) == picked) return;
@@ -2067,43 +2081,43 @@ pub const SettingsWindow = struct {
 
         const switchers = [_]?[*:0]const u8{ "Standard (no previews)", "Strip of window previews", "Ring of window previews", "Cover-flow of window previews", null };
         const switch_drop = gtk.DropDown.newFromStrings(@ptrCast(&switchers));
-        switch_drop.setSelected(@intFromEnum(cfg.effects.switcher));
+        switch_drop.setSelected(@backingInt(cfg.effects.switcher));
         _ = gobject.Object.signals.notify.connect(switch_drop, *SettingsWindow, &onSwitcherPicked, self, .{ .detail = "selected" });
         if (!x11) addRowDesc(nav_box, common.tr("Window switcher (Alt+Tab)"), common.tr("Hold Alt and press Tab to step through the windows with previews; let go of Alt to go to the one shown in front. Escape cancels."), switch_drop.as(gtk.Widget));
 
         const filter_names = [_]?[*:0]const u8{ "None", "Negative (invert colours)", "Grayscale", "Sepia", "High contrast", "Simulate protanopia", "Simulate deuteranopia", "Simulate tritanopia", null };
         const filter_drop = gtk.DropDown.newFromStrings(@ptrCast(&filter_names));
-        filter_drop.setSelected(@intFromEnum(cfg.effects.filter));
+        filter_drop.setSelected(@backingInt(cfg.effects.filter));
         _ = gobject.Object.signals.notify.connect(filter_drop, *SettingsWindow, &onFilterPicked, self, .{ .detail = "selected" });
         addRowDesc(scr_box, common.tr("Screen colour filter"), common.tr("Changes the colours of everything on the screen (Super+Ctrl+F steps through them). The colour-blindness entries show how the screen looks to someone with that condition. Needs the GLES renderer."), filter_drop.as(gtk.Widget));
 
         const close_names = [_]?[*:0]const u8{ "Fade", "Burn up in flames", "Shatter like glass", "A different one each time", "Slide down", "Switch off like a TV", "Genie (into the taskbar)", "Dream (wavy)", "Spin away", "Flip over", "Fall off the screen", "Accordion", null };
         const close_drop = gtk.DropDown.newFromStrings(@ptrCast(&close_names));
-        close_drop.setSelected(@intFromEnum(cfg.effects.close_effect));
+        close_drop.setSelected(@backingInt(cfg.effects.close_effect));
         _ = gobject.Object.signals.notify.connect(close_drop, *SettingsWindow, &onCloseEffectPicked, self, .{ .detail = "selected" });
         addRowDesc(anim_box, common.tr("When a window closes"), common.tr("How a window goes away. Needs Animations and the GLES renderer."), close_drop.as(gtk.Widget));
 
         const style_names = [_]?[*:0]const u8{ "Grow and fade", "Fade only", "Slide up", "Switch on like a TV", "Genie (out of the taskbar)", "Dream (wavy)", "Spin in", "Flip over", "Drop in", "Accordion", "A different one each time", null };
         const open_drop = gtk.DropDown.newFromStrings(@ptrCast(&style_names));
-        open_drop.setSelected(@intFromEnum(cfg.effects.open_style));
+        open_drop.setSelected(@backingInt(cfg.effects.open_style));
         _ = gobject.Object.signals.notify.connect(open_drop, *SettingsWindow, &onOpenStylePicked, self, .{ .detail = "selected" });
         addRowDesc(anim_box, common.tr("When a window opens"), common.tr("How a window appears, and how it comes back from minimized. Needs Animations; the styles that bend the window need the GLES renderer."), open_drop.as(gtk.Widget));
 
         const min_names = [_]?[*:0]const u8{ "Shrink and fade", "Fade only", "Slide down", "Switch off like a TV", "Genie (into the taskbar)", "Dream (wavy)", "Spin away", "Flip over", "Fall off the screen", "Accordion", "A different one each time", null };
         const min_drop = gtk.DropDown.newFromStrings(@ptrCast(&min_names));
-        min_drop.setSelected(@intFromEnum(cfg.effects.minimize_style));
+        min_drop.setSelected(@backingInt(cfg.effects.minimize_style));
         _ = gobject.Object.signals.notify.connect(min_drop, *SettingsWindow, &onMinimizeStylePicked, self, .{ .detail = "selected" });
         if (!x11) addRowDesc(anim_box, common.tr("When a window is minimized"), common.tr("How a window goes away when you minimize it. Needs Animations; the styles that bend the window need the GLES renderer."), min_drop.as(gtk.Widget));
 
         const trail_names = [_]?[*:0]const u8{ "None", "Sparkles", "Comet", "Rainbow", null };
         const trail_drop = gtk.DropDown.newFromStrings(@ptrCast(&trail_names));
-        trail_drop.setSelected(@intFromEnum(cfg.effects.pointer_trail));
+        trail_drop.setSelected(@backingInt(cfg.effects.pointer_trail));
         _ = gobject.Object.signals.notify.connect(trail_drop, *SettingsWindow, &onTrailPicked, self, .{ .detail = "selected" });
         if (!x11) addRowDesc(fun_box, common.tr("Pointer trail"), common.tr("Little lights that follow the pointer as it moves. Needs the GLES renderer."), trail_drop.as(gtk.Widget));
 
         const click_names = [_]?[*:0]const u8{ "None", "Burst of sparks", "Stars", null };
         const click_drop = gtk.DropDown.newFromStrings(@ptrCast(&click_names));
-        click_drop.setSelected(@intFromEnum(cfg.effects.click_effect));
+        click_drop.setSelected(@backingInt(cfg.effects.click_effect));
         _ = gobject.Object.signals.notify.connect(click_drop, *SettingsWindow, &onClickEffectPicked, self, .{ .detail = "selected" });
         if (!x11) addRowDesc(fun_box, common.tr("Click effect"), common.tr("What a mouse click leaves behind. Needs the GLES renderer."), click_drop.as(gtk.Widget));
 
@@ -2152,7 +2166,7 @@ pub const SettingsWindow = struct {
         const change_names = [_]?[*:0]const u8{ "Plain", "Turning cube", "Slide", "Zoom out and slide", "Cover", "Cross-fade", "Flip over", null };
         const change_drop = gtk.DropDown.newFromStrings(@ptrCast(&change_names));
         // The old `cube = true` is the same as the cube.
-        change_drop.setSelected(if (cfg.effects.workspace_switch == .none and cfg.effects.cube) 1 else @intFromEnum(cfg.effects.workspace_switch));
+        change_drop.setSelected(if (cfg.effects.workspace_switch == .none and cfg.effects.cube) 1 else @backingInt(cfg.effects.workspace_switch));
         _ = gobject.Object.signals.notify.connect(change_drop, *SettingsWindow, &onWorkspaceChangePicked, self, .{ .detail = "selected" });
         addRowDesc(nav_box, common.tr("Changing desktops"), common.tr("How the screen changes when you switch to another desktop. The cube needs at least three desktops. Needs the GLES renderer."), change_drop.as(gtk.Widget));
 
@@ -2174,7 +2188,7 @@ pub const SettingsWindow = struct {
         const weather_names = [_]?[*:0]const u8{ "None", "Snow", "Rain", "Falling leaves", "Blossom petals", "Fireflies", "Bubbles", "Matrix rain", null };
         const weather_drop = gtk.DropDown.newFromStrings(@ptrCast(&weather_names));
         // The old `snow = true` is the same as snow.
-        weather_drop.setSelected(if (cfg.effects.weather == .none and cfg.effects.snow) 1 else @intFromEnum(cfg.effects.weather));
+        weather_drop.setSelected(if (cfg.effects.weather == .none and cfg.effects.snow) 1 else @backingInt(cfg.effects.weather));
         _ = gobject.Object.signals.notify.connect(weather_drop, *SettingsWindow, &onWeatherPicked, self, .{ .detail = "selected" });
         addRowDesc(fun_box, common.tr("Weather"), common.tr("Things that fall or drift over the desktop. Needs the GLES renderer. (Super+P also shows a ring around the pointer for a moment, to find it.)"), weather_drop.as(gtk.Widget));
 
@@ -3338,6 +3352,225 @@ pub const SettingsWindow = struct {
         .{ .label = "PDF viewer", .mime = &.{"application/pdf"}, .category = "Viewer" },
         .{ .label = "Terminal", .mime = &.{}, .category = "TerminalEmulator" },
     };
+
+    fn filesPage(self: *SettingsWindow) *gtk.Box {
+        const page = newPage(common.tr("Files"));
+        addRowDesc(page, common.tr("Show hidden files"), common.tr("Also Ctrl+H in a Files window"), self.toggle(&self.files, "files", "show-hidden", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("View"), null, self.labelledChoice(&self.files, "files", "view", &.{ "details", "list", "small", "medium", "large" }, &.{ common.tr("Details"), common.tr("List"), common.tr("Small Icons"), common.tr("Medium Icons"), common.tr("Large Icons") }, "details").as(gtk.Widget));
+        addRowDesc(page, common.tr("Sort by"), null, self.labelledChoice(&self.files, "files", "sort", &.{ "name-asc", "name-desc", "modified-desc", "modified-asc", "size-desc", "kind-asc" }, &.{ common.tr("A\u{2013}Z"), common.tr("Z\u{2013}A"), common.tr("Last Modified"), common.tr("First Modified"), common.tr("Size"), common.tr("Type") }, "name-asc").as(gtk.Widget));
+        addRowDesc(page, common.tr("Show EFI and recovery partitions"), common.tr("List them in the sidebar so they can be mounted. Changing what is on them can stop the computer from starting."), self.toggle(&self.files, "files", "show-system-partitions", false).as(gtk.Widget));
+
+        addSection(page, common.tr("Sidebar folders"));
+        self.bookmark_box = gtk.Box.new(.vertical, 6);
+        page.append(self.bookmark_box.?.as(gtk.Widget));
+        const add_folder = gtk.Button.newWithLabel(common.tr("Add folder\u{2026}"));
+        add_folder.as(gtk.Widget).setHalign(.start);
+        _ = gtk.Button.signals.clicked.connect(add_folder, *SettingsWindow, &onAddBookmark, self, .{});
+        page.append(add_folder.as(gtk.Widget));
+
+        addSection(page, common.tr("Right-click menu"));
+        const menus = [_]struct { key: [:0]const u8, title: [:0]const u8 }{
+            .{ .key = "quick", .title = common.tr("Top row of buttons") },
+            .{ .key = "item", .title = common.tr("On a file or folder") },
+            .{ .key = "folder", .title = common.tr("On empty space") },
+        };
+        for (menus) |menu| {
+            const entry = self.textEntry(&self.files, "context", menu.key, "");
+            entry.as(gtk.Widget).setSizeRequest(420, -1);
+            addRowDesc(page, menu.title, common.tr("Entry names separated by ; with -- for a line (see the files.toml manual)"), entry.as(gtk.Widget));
+        }
+
+        addSection(page, common.tr("Your own menu commands"));
+        self.command_box = gtk.Box.new(.vertical, 6);
+        page.append(self.command_box.?.as(gtk.Widget));
+        const name = gtk.Entry.new();
+        name.setPlaceholderText(common.tr("Name"));
+        const line = gtk.Entry.new();
+        line.setPlaceholderText(common.tr("Command: %f file, %F files, %d folder"));
+        line.as(gtk.Widget).setHexpand(1);
+        const add = gtk.Button.newWithLabel(common.tr("Add"));
+        _ = gtk.Button.signals.clicked.connect(add, *SettingsWindow, &onAddCommand, self, .{});
+        const row = gtk.Box.new(.horizontal, 8);
+        row.append(name.as(gtk.Widget));
+        row.append(line.as(gtk.Widget));
+        row.append(add.as(gtk.Widget));
+        page.append(row.as(gtk.Widget));
+        self.command_name = name;
+        self.command_line = line;
+
+        self.fillBookmarks();
+        self.fillCommands();
+        return page;
+    }
+
+    /// A row of a list on the Files page: what it is, and a button that removes it. The button's widget
+    /// name carries the value.
+    fn removableRow(self: *SettingsWindow, box: *gtk.Box, text: []const u8, value: []const u8, handler: *const fn (*gtk.Button, *SettingsWindow) callconv(.c) void) void {
+        const shown = self.allocator.dupeSentinel(u8, text, 0) catch return;
+        defer self.allocator.free(shown);
+        const name = self.allocator.dupeSentinel(u8, value, 0) catch return;
+        defer self.allocator.free(name);
+        const label = gtk.Label.new(shown);
+        label.setXalign(0);
+        label.setEllipsize(.middle);
+        label.as(gtk.Widget).setHexpand(1);
+        const button = gtk.Button.newWithLabel(common.tr("Remove"));
+        button.as(gtk.Widget).setName(name);
+        _ = gtk.Button.signals.clicked.connect(button, *SettingsWindow, handler, self, .{});
+        const row = gtk.Box.new(.horizontal, 12);
+        row.append(label.as(gtk.Widget));
+        row.append(button.as(gtk.Widget));
+        box.append(row.as(gtk.Widget));
+    }
+
+    fn emptyBox(box: *gtk.Box) void {
+        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+    }
+
+    fn fillBookmarks(self: *SettingsWindow) void {
+        const box = self.bookmark_box orelse return;
+        emptyBox(box);
+        const list = (self.files.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
+        defer common.config.freeStringList(self.allocator, list);
+        for (list) |path| self.removableRow(box, path, path, &onRemoveBookmark);
+    }
+
+    /// Adds `add` to the sidebar folders, or takes `remove` out, going by the file as it is now.
+    fn editBookmarks(self: *SettingsWindow, add: ?[]const u8, remove: ?[]const u8) !void {
+        try self.files.reload();
+        const old = try self.files.getStringList(self.allocator, "bookmarks", "paths");
+        defer if (old) |o| common.config.freeStringList(self.allocator, o);
+        var list: std.ArrayList([]const u8) = .empty;
+        defer list.deinit(self.allocator);
+        for (old orelse &.{}) |p| {
+            if (remove) |r| if (std.mem.eql(u8, p, r)) continue;
+            if (add) |a| if (std.mem.eql(u8, p, a)) continue;
+            try list.append(self.allocator, p);
+        }
+        if (add) |a| try list.append(self.allocator, a);
+        try self.files.setStringList("bookmarks", "paths", list.items);
+    }
+
+    fn onRemoveBookmark(button: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        self.editBookmarks(null, std.mem.span(button.as(gtk.Widget).getName())) catch |e| log.warn("cannot save the sidebar folders: {s}", .{@errorName(e)});
+        self.fillBookmarks();
+    }
+
+    fn onAddBookmark(button: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose a folder"));
+        const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
+        dialog.selectFolder(parent, null, onBookmarkChosen, self);
+    }
+
+    fn onBookmarkChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.selectFolderFinish(result, &err) orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        defer file.as(gobject.Object).unref();
+        const path = file.getPath() orelse return;
+        defer glib.free(path);
+        self.editBookmarks(std.mem.span(path), null) catch |e| log.warn("cannot save the sidebar folders: {s}", .{@errorName(e)});
+        self.fillBookmarks();
+    }
+
+    fn fillCommands(self: *SettingsWindow) void {
+        const box = self.command_box orelse return;
+        emptyBox(box);
+        const names = self.files.groupKeys(self.allocator, "context-commands") catch return;
+        defer common.config.freeStringList(self.allocator, names);
+        for (names) |name| {
+            const key = self.allocator.dupeSentinel(u8, name, 0) catch continue;
+            defer self.allocator.free(key);
+            const command = self.files.getString(self.allocator, "context-commands", key, "") catch continue;
+            defer self.allocator.free(command);
+            const text = std.fmt.allocPrint(self.allocator, "{s}: {s}", .{ name, command }) catch continue;
+            defer self.allocator.free(text);
+            self.removableRow(box, text, name, &onRemoveCommand);
+        }
+    }
+
+    /// Puts `cmd:<name>` at the end of the file menu, or takes it out of all three menus.
+    fn listCommand(self: *SettingsWindow, name: []const u8, add: bool) !void {
+        const id = try std.fmt.allocPrint(self.allocator, "cmd:{s}", .{name});
+        defer self.allocator.free(id);
+        for ([_][:0]const u8{ "quick", "item", "folder" }) |key| {
+            const old = try self.files.getString(self.allocator, "context", key, "");
+            defer self.allocator.free(old);
+            var text: std.ArrayList(u8) = .empty;
+            defer text.deinit(self.allocator);
+            var parts = std.mem.splitScalar(u8, old, ';');
+            while (parts.next()) |part| {
+                const t = std.mem.trim(u8, part, " ");
+                if (t.len == 0 or std.mem.eql(u8, t, id)) continue;
+                if (text.items.len > 0) try text.append(self.allocator, ';');
+                try text.appendSlice(self.allocator, t);
+            }
+            // An empty list means the built-in one, which is left alone.
+            if (add and std.mem.eql(u8, key, "item") and text.items.len > 0) {
+                try text.append(self.allocator, ';');
+                try text.appendSlice(self.allocator, id);
+            }
+            const new = try self.allocator.dupeSentinel(u8, text.items, 0);
+            defer self.allocator.free(new);
+            try self.files.setString("context", key, new);
+        }
+    }
+
+    fn onAddCommand(_: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        const name_entry = self.command_name orelse return;
+        const line_entry = self.command_line orelse return;
+        const name = std.mem.trim(u8, std.mem.span(name_entry.as(gtk.Editable).getText()), " ");
+        const line = std.mem.span(line_entry.as(gtk.Editable).getText());
+        if (name.len == 0 or line.len == 0 or std.mem.indexOfScalar(u8, name, ';') != null) return;
+        self.addCommand(name, line) catch |e| return log.warn("cannot save the command: {s}", .{@errorName(e)});
+        name_entry.as(gtk.Editable).setText("");
+        line_entry.as(gtk.Editable).setText("");
+        self.fillCommands();
+        self.rebuildFilesPage();
+    }
+
+    fn addCommand(self: *SettingsWindow, name: []const u8, line: [:0]const u8) !void {
+        try self.files.reload();
+        const key = try self.allocator.dupeSentinel(u8, name, 0);
+        defer self.allocator.free(key);
+        try self.files.setString("context-commands", key, line);
+        try self.listCommand(name, true);
+    }
+
+    fn onRemoveCommand(button: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        self.removeCommand(std.mem.span(button.as(gtk.Widget).getName())) catch |e| log.warn("cannot remove the command: {s}", .{@errorName(e)});
+        self.rebuildFilesPage();
+    }
+
+    fn removeCommand(self: *SettingsWindow, name: []const u8) !void {
+        try self.files.reload();
+        const key = try self.allocator.dupeSentinel(u8, name, 0);
+        defer self.allocator.free(key);
+        try self.listCommand(name, false);
+        try self.files.removeKey("context-commands", key);
+    }
+
+    /// The menu boxes show what was just written. Built again after the click has been handled: the
+    /// button clicked is on the page.
+    fn rebuildFilesPage(self: *SettingsWindow) void {
+        _ = glib.idleAdd(rebuildFilesIdle, self);
+    }
+
+    fn rebuildFilesIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
+        const old = self.stack.getChildByName("files") orelse return 0;
+        const shown = self.stack.getVisibleChild() == old;
+        self.stack.remove(old);
+        _ = self.stack.addNamed(self.filesPage().as(gtk.Widget), "files");
+        if (shown) self.stack.setVisibleChildName("files");
+        return 0;
+    }
 
     fn defaultsPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Default apps"));

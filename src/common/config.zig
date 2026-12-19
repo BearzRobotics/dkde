@@ -662,6 +662,16 @@ pub const Config = struct {
         return try out.toOwnedSlice(allocator);
     }
 
+    /// The keys of `group`, in file order. Free with `freeStringList`.
+    pub fn groupKeys(self: *const Config, allocator: std.mem.Allocator, group: []const u8) ![][]u8 {
+        var out: std.ArrayList([]u8) = .empty;
+        errdefer freeStringList(allocator, out.items);
+        if (self.doc.root.getTable(group)) |table| for (table.entries.keys()) |key| {
+            try out.append(allocator, try allocator.dupe(u8, key));
+        };
+        return try out.toOwnedSlice(allocator);
+    }
+
     // ---- the user's file --------------------------------------------------------------
 
     /// The user's file opened for one read-modify-write, under an advisory

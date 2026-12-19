@@ -129,6 +129,49 @@ pub fn mountOptions(buf: []u8, fstype: []const u8, uid: u32, gid: u32) ![]const 
     return std.fmt.bufPrint(buf, "nosuid,nodev", .{});
 }
 
+/// Whether an unmounted filesystem gets a row in the sidebar. A removable drive shows all but what
+/// cannot be mounted as files. An internal disk (a Windows or second Linux partition) shows only
+/// ordinary data filesystems, and not the partitions that belong to the firmware or a system's
+/// recovery unless the person asked for those (`system_too`). `part_type` is lsblk's PARTTYPE: a GPT type GUID, an MBR number ("0x27"), or "".
+pub fn listsVolume(fstype: []const u8, part_type: []const u8, removable: bool, system_too: bool) bool {
+    if (fstype.len == 0) return false;
+    if (removable) {
+        const never = [_][]const u8{ "swap", "crypto_LUKS", "LVM2_member", "iso9660", "linux_raid_member" };
+        for (never) |n| if (std.mem.eql(u8, n, fstype)) return false;
+        return true;
+    }
+    const firmware = [_][]const u8{
+        "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", // EFI system
+        "de94bba4-06d1-4d40-a16a-bfd50179d6ac", // Windows recovery
+        "e3c9e316-0b5c-4db8-817d-f92df00215ae", // Microsoft reserved
+        "bc13c2ff-59e6-4262-a352-b275fd6f7172", // Linux extended boot
+        "21686148-6449-6e6f-744e-656564454649", // BIOS boot
+        "0x12", "0x17", "0x27", "0xef", // MBR: vendor and hidden recovery, EFI
+    };
+    if (!system_too) for (firmware) |t| if (std.ascii.eqlIgnoreCase(t, part_type)) return false;
+    const data = [_][]const u8{ "ntfs", "vfat", "exfat", "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "jfs", "reiserfs", "hfsplus", "udf" };
+    for (data) |d| if (std.mem.eql(u8, d, fstype)) return true;
+    return false;
+}
+
+test "internal data partitions are listed, system ones are not" {
+    const basic = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7";
+    try std.testing.expect(listsVolume("ntfs", basic, false, false));
+    try std.testing.expect(listsVolume("ntfs", "0x7", false, false));
+    try std.testing.expect(listsVolume("ext4", "", false, false));
+    try std.testing.expect(!listsVolume("ntfs", "DE94BBA4-06D1-4D40-A16A-BFD50179D6AC", false, false));
+    try std.testing.expect(!listsVolume("ntfs", "0x27", false, false));
+    try std.testing.expect(!listsVolume("vfat", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", false, false));
+    for ([_][]const u8{ "", "swap", "crypto_LUKS", "BitLocker", "zfs_member", "squashfs" }) |fs| try std.testing.expect(!listsVolume(fs, basic, false, false));
+    // Asked for, the firmware's and recovery partitions are listed; what cannot be mounted still is not.
+    try std.testing.expect(listsVolume("vfat", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", false, true));
+    try std.testing.expect(listsVolume("ntfs", "0x27", false, true));
+    try std.testing.expect(!listsVolume("swap", "0x27", false, true));
+    // A stick's own EFI partition is the person's to look into.
+    try std.testing.expect(listsVolume("vfat", "0xef", true, false));
+    try std.testing.expect(!listsVolume("swap", "", true, false));
+}
+
 /// The folder name for a drive: its label made into one plain path part, else the device's name. A label
 /// is whatever the drive says: ".." would mount over the folder above.
 pub fn mountFolderName(buf: []u8, label: []const u8, device_name: []const u8) []const u8 {
@@ -268,8 +311,9 @@ test "ownership is offered for a drive's top folder only, never for part of the 
         try std.testing.expectEqualStrings(want.device, device);
     }
     const never = [_][]const u8{
-        "/", "/home", "/data", "/mnt", "/mnt/", "/media/me", "/media/me/My Stick/folder",
-        "/mnt/cd", "/mnt/failed", "/mnt/fat", "/mnt/share", "/mnt/again", "/mnt/rootalias", "/mnt/bound", "/mnt/pool",
+        "/",         "/home",       "/data",    "/mnt",       "/mnt/",      "/media/me",      "/media/me/My Stick/folder",
+        "/mnt/cd",   "/mnt/failed", "/mnt/fat", "/mnt/share", "/mnt/again", "/mnt/rootalias", "/mnt/bound",
+        "/mnt/pool",
     };
     for (never) |folder| {
         if (try ownableDrive(a, mounts, folder)) |device| {

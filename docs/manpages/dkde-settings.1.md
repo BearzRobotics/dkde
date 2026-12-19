@@ -65,6 +65,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | Network & devices | keyboard | Keyboard | Layouts, input method | compositor.toml [input]; labwc environment XKB_DEFAULT_LAYOUT; panel.toml [session] input-method | no |
 | Network & devices | shortcuts | Keyboard shortcuts | Re-bind DKDE's shortcuts | compositor.toml [keys]; or labwc rc.xml | no |
 | Apps | defaults | Default apps | Web browser, file manager, text editor, image viewer, PDF viewer, terminal | ~/.config/mimeapps.list; dkde.toml [default-apps] | no |
+| Apps | files | Files | Hidden files, view, sort, EFI and recovery partitions, sidebar folders, right-click menu and own commands | files.toml; written at once | no |
 | Apps | terminal | Terminal | dkde-term default profile, scrollback, profiles (command, size, font, colours, cursor, opacity, clipboard) | term.toml; staged | no |
 | Apps | sources | Software sources | apk repositories, Flatpak remotes | /etc/apk/repositories; flatpak remote-add and remote-delete | yes |
 | Time & language | datetime | Date & time | Taskbar clock style and calendar, time zone, network time on or off, system date and time (setting it switches network time off) | panel.toml [panel] (staged); /etc/localtime and /etc/timezone, the chronyd service (dinit, OpenRC) or timedatectl, date -s and hwclock -w (immediate) | time zone and clock |
@@ -158,6 +159,9 @@ For developers: **Log level** (developer.toml [developer] log-level: default, er
 
 About: shows the computer name, system, processor, memory and storage, with a **Copy** button for a report. It reads only.
 
+
+## Files (--page files)
+The Files page (--page files) holds what files.toml holds: **Show hidden files** (also Ctrl+H in Files), **View**, **Sort by**, **Show EFI and recovery partitions** (off; dkde-files then lists those unmounted partitions of internal disks in its sidebar), the **Sidebar folders** (add or remove), the three **Right-click menu** lists and **Your own menu commands** (adding one puts it at the end of the file menu). Changes are written at once and an open Files window follows them. See files.toml(5).
 
 ## Default apps (--page defaults)
 The Default apps page (--page defaults) chooses the web browser, file manager, text editor, image viewer, PDF viewer and terminal. A choice is written to ~/.config/mimeapps.list (the terminal to [default-apps] in dkde.toml). Until something is chosen, the DKDE session uses the programs of DKDE (dkde-files, dkde-edit, dkde-view, dkde-pdf, dkde-term) through the file dkde-mimeapps.list in the applications directory of the data directories, which GLib reads for XDG_CURRENT_DESKTOP=dkde. There is no DKDE web browser, so none is preset.

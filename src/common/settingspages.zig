@@ -30,6 +30,7 @@ pub const all = [_]Entry{
     .{ .program = "dkde-settings", .id = "keyboard", .title = "Keyboard", .desc = "Layouts for typing", .icon = "input-keyboard-symbolic" },
     .{ .program = "dkde-settings", .id = "shortcuts", .title = "Keyboard shortcuts", .desc = "Keys that open apps and manage windows", .icon = "preferences-desktop-keyboard-shortcuts-symbolic" },
     .{ .program = "dkde-settings", .id = "defaults", .title = "Default apps", .desc = "Which app opens which kind of file", .icon = "preferences-other-symbolic" },
+    .{ .program = "dkde-settings", .id = "files", .title = "Files", .desc = "The file manager: view, sort, sidebar and right-click menu", .icon = "system-file-manager-symbolic" },
     .{ .program = "dkde-settings", .id = "terminal", .title = "Terminal", .desc = "The terminal window and its profiles", .icon = "utilities-terminal-symbolic" },
     .{ .program = "dkde-settings", .id = "datetime", .title = "Date & time", .desc = "Time zone, clock and calendar system", .icon = "preferences-system-time-symbolic" },
     .{ .program = "dkde-settings", .id = "region", .title = "Language & region", .desc = "Language, dates, numbers, currency and measurements", .icon = "preferences-desktop-locale-symbolic" },

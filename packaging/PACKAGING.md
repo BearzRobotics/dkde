@@ -152,7 +152,9 @@ fails in its first ten seconds, or when it is chosen (`DKDE_COMPOSITOR`, or `com
 being phased out. dkde-compositor also runs Xwayland
 (optional) for X11 programs. dkde-wm needs an X server (Xorg or Xvfb).
 
-**Drives in Files:** unmounted partitions on removable drives are listed with `lsblk` and mounted on
+**Drives in Files:** unmounted partitions (all of them on removable drives; on internal disks, data
+filesystems, without the EFI and recovery partitions unless
+`[files] show-system-partitions` is set) are listed with `lsblk` and mounted on
 click with `udisksctl` when it is installed, otherwise with `mount` through the administrator
 password (into `/run/media/$USER/LABEL`, with `nosuid,nodev`; FAT, exFAT and NTFS are mounted owned
 by the user). Unmounting also uses `udisksctl` when it is installed, and asks for the password only

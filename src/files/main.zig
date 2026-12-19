@@ -106,6 +106,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .start = if (cli.operands(init.args.vector).len > 0) std.mem.span(cli.operands(init.args.vector)[0]) else null,
     };
     defer app.config.deinit();
+    // Settings changes files.toml while Files runs; what reads it again picks the change up.
+    app.config.watch(App, configReloaded, &app) catch |err| std.log.warn("cannot watch files.toml: {s}", .{@errorName(err)});
     defer if (app.appearance) |a| a.destroy();
 
     // Declared before the application, so it runs after GTK has let go.
@@ -122,6 +124,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };
     const status = gio.Application.run(gtk_app.as(gio.Application), 1, @ptrCast(&argv));
     if (status != 0) std.process.exit(@intCast(status));
+}
+
+fn configReloaded(self: *App) void {
+    if (self.window) |w| w.configChanged();
 }
 
 test {
