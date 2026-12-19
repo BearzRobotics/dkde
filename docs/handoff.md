@@ -8,7 +8,18 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-18, v0.3.9-rc18)
+## Start here (2026-12-18, v0.3.9-rc19)
+
+v0.3.9-rc19 is a pre-release. It has the new Software design, its crash and close-during-install fixes,
+dkconsole 0.7.0-rc11 and the Settings, panel and greeter changes (`CHANGELOG.md`).
+
+Checked on the test machine: `tests/all.sh` and an offline build from the tarball. Not run: what `all.sh`
+skips. Software installs were tried with a stand-in `flatpak`; no system package was changed as root.
+
+In a `labwc -s` test script end the compositor with `kill $LABWC_PID`, never `$PPID`: run as root, that
+shut the test machine down.
+
+## Earlier: 2026-12-18, v0.3.9-rc18
 
 v0.3.9-rc18 is released as a pre-release (tag `v0.3.9-rc18`, tarball sha256
 `9b293f057d396bbf061562722f2d7896d3ea3fa5a58d3d2bc234b3002a16e98b`). It fixes the 146 findings of the third

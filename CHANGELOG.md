@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc19 (2026-12-18)
 
 - **Software has a new design.** A Home page (updates, featured apps, categories), a sidebar with icons and counts, app pages with a screenshot, developer, license and website, a System/Flathub switch, and **Open** and **Update** buttons. Search puts what you typed first and no longer rebuilds thousands of rows on each key. Installs without root can be cancelled.
 - **Software: closing the window during an install no longer stops it.** The window hides, and you are told when it ends.
