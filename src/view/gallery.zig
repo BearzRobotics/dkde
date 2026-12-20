@@ -52,8 +52,11 @@ pub const Gallery = struct {
         return self;
     }
 
+    /// Called as the window is destroyed: GTK has already destroyed the box and its buttons, so only
+    /// what this owns is freed. (`clear` takes the buttons out of the box, which must still exist.)
     pub fn destroy(self: *Gallery) void {
-        self.clear();
+        for (self.items.items) |it| self.gpa.free(it.uri);
+        for (self.clicks.items) |c| self.gpa.destroy(c);
         self.items.deinit(self.gpa);
         self.clicks.deinit(self.gpa);
         self.gpa.destroy(self);

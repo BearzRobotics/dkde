@@ -2234,8 +2234,7 @@ pub const Editor = struct {
             defer glib.free(path);
             if (!common.fsio.exists(std.mem.span(path))) continue;
             const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch continue;
-            const modified = info.getModified();
-            defer modified.unref();
+            const modified = info.getModified(); // Still the RecentInfo's: not ours to unref.
             found.append(self.allocator, .{ .path = owned, .when = modified.toUnix() }) catch self.allocator.free(owned);
         }
         if (head) |h| h.free();

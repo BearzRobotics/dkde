@@ -693,6 +693,7 @@ const App = struct {
         for (self.slide_files.items) |f| self.allocator.free(f);
         self.slide_files.deinit(self.allocator);
         if (self.shared_key) |k| self.allocator.free(k);
+        if (self.built_start_icon) |i| self.allocator.free(i);
         if (self.menu) |menu| menu.close();
         if (self.ipc_server) |server| server.stop();
         for (self.bars.items) |bar| bar.destroy();
