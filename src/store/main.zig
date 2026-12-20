@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! dkde-store, shown as "Software": find, install and remove apps. The sources are providers (backend.zig):
-//! apk is the default, Flatpak comes next (docs/appstore.md); a port to another system adds its own to
+//! apk, apt and Flatpak (docs/appstore.md); a port to another system adds its own to
 //! `providers`. Each provider whose tool is installed is read, one command after another, off the main
 //! thread; Install and Remove run the provider's command as root (the password dialog and the reason a
 //! command failed are the ones the other dkde tools use).
@@ -11,6 +11,7 @@
 //! `DKDE_STORE_SELECT=id` and `DKDE_STORE_ACTION=1` select an app and press its button (for tests).
 //! `DKDE_STORE_OUTPUT=1` starts maximized with the output shown (for tests).
 //! `DKDE_STORE_SEARCH=text` starts with that typed in the search box (for tests).
+//! `DKDE_STORE_FIRMWARE=1` opens the Firmware page, `DKDE_STORE_FIRMWARE_UPDATE=1` asks about its first update.
 //! `DKDE_STORE_SAMPLE=1` shows a made-up list (to look at the window without any package tool).
 
 const std = @import("std");
@@ -25,12 +26,14 @@ const gtk = @import("gtk4");
 const appstream = @import("appstream.zig");
 const backend = @import("backend.zig");
 const apk = @import("apk.zig");
+const apt = @import("apt.zig");
+const firmware = @import("firmware.zig");
 const flatpak = @import("flatpak.zig");
 const pages = @import("pages.zig");
 const log = std.log.scoped(.store);
 
 /// Every source this program knows. A provider whose tool is missing is skipped at run time.
-const providers = [_]*const backend.Provider{ &apk.provider, &flatpak.provider };
+const providers = [_]*const backend.Provider{ &apk.provider, &apt.provider, &flatpak.provider };
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
@@ -38,12 +41,13 @@ pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = 
 const page_rows = 150;
 
 /// The sidebar's rows: Home, the categories, Installed and Updates.
-const Nav = union(enum) { home, view: backend.View };
-const nav_len = 1 + @typeInfo(backend.Category).@"enum".field_names.len + 2;
+const Nav = union(enum) { home, view: backend.View, firmware };
+const nav_len = 1 + @typeInfo(backend.Category).@"enum".field_names.len + 3;
 
 fn navIcon(nav: Nav) [:0]const u8 {
     return switch (nav) {
         .home => "go-home-symbolic",
+        .firmware => "application-x-firmware-symbolic",
         .view => |v| switch (v) {
             .installed => "emblem-ok-symbolic",
             .updates => "software-update-available-symbolic",
@@ -142,6 +146,10 @@ pub const Store = struct {
     list: *gtk.ListBox,
     detail: *gtk.Box,
     detail_scroll: *gtk.ScrolledWindow,
+    /// The search box and the list, hidden on the Firmware page.
+    middle: *gtk.Box = undefined,
+    firmware: firmware.State = .{},
+    firmware_on: bool = false,
     status: *gtk.Label,
     /// The strip along the bottom while something is being installed or removed.
     activity: *gtk.Box,
@@ -210,6 +218,7 @@ pub const Store = struct {
         }
         self.addNav(&n, .{ .view = .installed }, common.tr("Installed"));
         self.addNav(&n, .{ .view = .updates }, common.tr("Updates"));
+        if (firmware.available()) self.addNav(&n, .firmware, common.tr("Firmware"));
         self.sidebar.as(gtk.Widget).addCssClass("navigation-sidebar");
         _ = gtk.ListBox.signals.row_activated.connect(self.sidebar, *Store, &onNavAgain, self, .{});
         _ = gtk.ListBox.signals.row_selected.connect(self.sidebar, *Store, &onView, self, .{});
@@ -253,6 +262,7 @@ pub const Store = struct {
         foot.append(self.status.as(gtk.Widget));
         foot.append(output.as(gtk.Widget));
         const middle = gtk.Box.new(.vertical, 0);
+        self.middle = middle;
         middle.append(search);
         middle.append(list_scroll.as(gtk.Widget));
         self.everything.as(gtk.Widget).setMarginStart(10);
@@ -321,6 +331,7 @@ pub const Store = struct {
         if (glib.getenv("DKDE_STORE_SEARCH")) |text| self.search.as(gtk.Editable).setText(text);
         self.startLoad();
         self.showNothing();
+        if (glib.getenv("DKDE_STORE_FIRMWARE") != null and firmware.available()) self.sidebar.selectRow(self.sidebar.getRowAtIndex(@intCast(n - 1)));
         return self;
     }
 
@@ -356,6 +367,7 @@ pub const Store = struct {
         self.log_scratch.deinit(self.allocator);
         self.allocator.free(self.remove_id);
         self.builder.deinit();
+        self.firmware.deinit();
         if (self.catalog) |*c| c.deinit();
         self.allocator.free(self.shown);
         self.allocator.destroy(self);
@@ -467,7 +479,7 @@ pub const Store = struct {
         var text: [:0]const u8 = "";
         var buf: [400]u8 = undefined;
         if (!job.used_a_provider) {
-            text = common.tr("No package manager found. Software needs apk (or another source added to it).");
+            text = common.tr("No package manager found. Software needs apk, apt or Flatpak.");
         } else if (job.problem_len > 0) {
             text = std.fmt.bufPrintSentinel(&buf, "{s}: {s}", .{ common.tr("Could not read the whole list"), job.problem[0..job.problem_len] }, 0) catch "";
         }
@@ -679,12 +691,21 @@ pub const Store = struct {
 
     fn onView(_: *gtk.ListBox, row: ?*gtk.ListBoxRow, self: *Store) callconv(.c) void {
         const nav = self.chosenNav(row orelse return) orelse return;
+        self.firmware_on = nav == .firmware;
+        self.middle.as(gtk.Widget).setVisible(@intFromBool(!self.firmware_on));
         switch (nav) {
             .home => {
                 self.filter.view = .{ .category = .all };
                 self.selected = null;
                 self.search.as(gtk.Editable).setText("");
                 self.filter.query = "";
+            },
+            .firmware => {
+                self.selected = null;
+                self.list.unselectAll();
+                self.showNothing();
+                if (!self.firmware.loaded) firmware.load(self);
+                return;
             },
             .view => |v| {
                 self.filter.view = v;
@@ -818,7 +839,46 @@ pub const Store = struct {
     fn showNothing(self: *Store) void {
         self.clearDetail();
         self.detail_scroll.getVadjustment().setValue(0);
+        if (self.firmware_on) return firmware.page(self, self.detail);
         pages.home(self, self.detail);
+    }
+
+    /// Draws the Firmware page again, if it is the one on show.
+    pub fn redrawFirmware(self: *Store) void {
+        if (self.closed or !self.firmware_on) return;
+        const at = self.detail_scroll.getVadjustment().getValue();
+        self.clearDetail();
+        firmware.page(self, self.detail);
+        self.detail_scroll.getVadjustment().setValue(at);
+    }
+
+    /// A firmware update starts: nothing else is changed, and the program stays until it ends.
+    pub fn beginFirmware(self: *Store, what: [:0]const u8) void {
+        self.busy = true;
+        if (self.window.as(gtk.Window).getApplication()) |app| app.as(gio.Application).hold();
+        self.showActivity(what);
+        self.cancel.as(gtk.Widget).setVisible(0);
+        self.redrawFirmware();
+    }
+
+    pub fn endFirmware(self: *Store, ok: bool, result: [:0]const u8, output: []const u8) void {
+        const window = self.window.as(gtk.Window);
+        const application = window.getApplication();
+        defer if (application) |app| app.as(gio.Application).release();
+        self.busy = false;
+        if (self.closed) return;
+        self.logText(output);
+        if (!ok) self.logText(common.proc.lastError());
+        self.showActivity(null);
+        self.showResult(result);
+        if (window.as(gtk.Widget).getVisible() == 0) {
+            common.notify.send(common.tr("Software"), result, "system-software-install");
+            window.destroy();
+            return;
+        }
+        if (!ok) common.dialogs.showError(window, result, common.proc.lastErrorDetail());
+        firmware.load(self);
+        self.redrawFirmware();
     }
 
     fn showApp(self: *Store, index: usize) void {
@@ -894,12 +954,34 @@ pub const Store = struct {
             self.allocator.free(self.remove_id);
             self.remove_id = id;
             self.remove_source = app.source;
-            var buf: [256]u8 = undefined;
-            const title = std.fmt.bufPrintSentinel(&buf, "{s} {s}?", .{ common.tr("Remove"), app.name }, 0) catch common.tr("Remove this?");
-            common.dialogs.choose(self.window.as(gtk.Window), title, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."), &.{ common.tr("Cancel"), common.tr("Remove") }, 0, Store, onRemoveAnswer, self);
+            const p = providerOf(app.source) orelse return;
+            if (p.removal_preview) |preview| {
+                var arena: std.heap.ArenaAllocator = .init(self.allocator);
+                defer arena.deinit();
+                const argv = preview(arena.allocator(), app.id) catch return;
+                self.logCommand(argv);
+                common.proc.run(Store, self.guard, argv, onPreview);
+                return;
+            }
+            self.askRemove(app.name, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."));
             return;
         }
         self.startChange(app.source, action, app.id, app.name);
+    }
+
+    fn askRemove(self: *Store, name: []const u8, detail: [:0]const u8) void {
+        var buf: [256]u8 = undefined;
+        const title = std.fmt.bufPrintSentinel(&buf, "{s} {s}?", .{ common.tr("Remove"), name }, 0) catch common.tr("Remove this?");
+        common.dialogs.choose(self.window.as(gtk.Window), title, detail, &.{ common.tr("Cancel"), common.tr("Remove") }, 0, Store, onRemoveAnswer, self);
+    }
+
+    /// The question names every package the removal takes, so nothing goes unseen.
+    fn onPreview(self: *Store, ok: bool, out: []const u8) void {
+        if (self.busy) return;
+        const index = backend.installedIndex(self.apps, self.remove_source, self.remove_id) orelse return;
+        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not work out what would be removed"), common.proc.lastErrorDetail());
+        var buf: [1000]u8 = undefined;
+        self.askRemove(self.apps[index].name, backend.removedText(&buf, out));
     }
 
     fn onRemoveAnswer(self: *Store, answer: c_int) void {
@@ -1098,11 +1180,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\Takes no operands. Sources (used when their tool is installed):
         \\  apk       system packages; Install/Remove/Update ask for your
         \\            password (sudo)
+        \\  apt       the same on Debian and Ubuntu
         \\  flatpak   Flathub; changes are authorised through polkit
         \\
         \\In the window: Home, categories, Installed and Updates in the sidebar,
         \\search (every word must match name, summary or ID), "Show everything"
         \\for libraries and tools, Output for the commands' messages.
+        \\Firmware (when fwupdmgr is installed) lists and installs updates.
         \\
         \\Files: ~/.config/dkde/store.toml (optional)
         \\  [apk]     repositories = ["http://host/x86_64/Packages.adb"]
@@ -1119,6 +1203,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("backend.zig");
     _ = @import("apk.zig");
+    _ = @import("apt.zig");
+    _ = @import("firmware.zig");
     _ = @import("flatpak.zig");
     _ = @import("appstream.zig");
     _ = @import("pages.zig");

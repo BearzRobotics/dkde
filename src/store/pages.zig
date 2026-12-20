@@ -122,7 +122,7 @@ fn badge(text: [:0]const u8, class: ?[:0]const u8) *gtk.Widget {
 /// The source in a word, for badges and the source switch.
 fn shortSource(source: backend.Source) [:0]const u8 {
     return switch (source) {
-        .apk => common.tr("System"),
+        .apk, .apt => common.tr("System"),
         .flatpak => "Flathub",
     };
 }

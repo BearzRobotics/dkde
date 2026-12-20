@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Software works with apt** (Debian, Ubuntu): browse, install, update and remove system packages. Remove lists every package that would go before asking.
+- **Software has a Firmware page** (when `fwupdmgr` is installed): devices, available updates with their notes, and installing them after a warning.
 - **Terminal: dragging works in programs that take over the mouse** (Claude Code, vim, tmux, htop). The held button was not reported, so a drag looked like a hover.
 - **Terminal: fixed a freeze** (one core busy, window dead) after closing a tab or moving it to another window while other tabs stayed open.
 - **Text editor: fixed a double release** of dates when listing recent files.

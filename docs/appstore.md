@@ -50,6 +50,17 @@ it to `providers` in `src/store/main.zig`; the window does not change. Settings 
   separate root helper: apk checks its own arguments, and the package names come from the repository's list.
   The repositories of store.toml are passed on the command line, so an install uses the same ones the list did.
 
+### apt (added 2026-12-20)
+
+`src/store/apt.zig`. Apps are told from the distribution's DEP-11 files; names, summaries, categories and stock
+icons come from them. Install and update never remove (`--no-remove`); Remove lists what goes before asking.
+Checked: reads against a real Ubuntu 26.04 system, the commands only as simulations; **no real install or removal yet.**
+
+## Firmware (added 2026-12-20)
+
+`src/store/firmware.zig`, a page shown when `fwupdmgr` is installed. Checked with real device lists and a stand-in
+`fwupdmgr` for the update; **no real firmware has been flashed from it.**
+
 ### Flatpak
 
 - Reads `flatpak remote-ls --app --columns=application,name,description,version,installed-size REMOTE`

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! What the store knows about an app, where it comes from, and how the list is narrowed.
 //!
-//! A source of apps is a `Provider` (apk, Flatpak; an apt or pacman port writes its own and adds it to
+//! A source of apps is a `Provider` (apk, apt, Flatpak; a pacman port writes its own and adds it to
 //! `providers` in main.zig). A provider is plain data and functions, no windows: it says which commands read
 //! its package list and how to read what they print, and which command installs or removes one. The store runs
 //! the commands (so it can keep the window alive, ask for the password and show why a command failed). A
@@ -11,11 +11,13 @@ const std = @import("std");
 
 pub const Source = enum {
     apk,
+    apt,
     flatpak,
 
     pub fn label(self: Source) []const u8 {
         return switch (self) {
             .apk => "System packages (apk)",
+            .apt => "System packages (apt)",
             .flatpak => "Flathub (Flatpak)",
         };
     }
@@ -50,7 +52,7 @@ pub const Category = enum {
 };
 
 pub const App = struct {
-    /// apk: the package name; Flatpak: the application ID.
+    /// apk and apt: the package name; Flatpak: the application ID.
     id: []const u8,
     name: []const u8,
     summary: []const u8,
@@ -94,7 +96,8 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 }
 
 pub fn matches(app: App, f: Filter) bool {
-    if (!app.is_app and !f.everything) return false;
+    // apt's updates are mostly libraries and tools: hidden, "Update all" would never be offered for them.
+    if (!app.is_app and !f.everything and !(f.view == .updates and app.source == .apt)) return false;
     switch (f.view) {
         .category => |c| if (c != .all and app.category != c) return false,
         .installed => if (!app.installed) return false,
@@ -276,6 +279,45 @@ pub fn count(apps: []const App, view: View) usize {
     return n;
 }
 
+/// The text of the Remove question from a preview's output ("Remv name [version]" lines), in `buf`.
+pub fn removedText(buf: []u8, preview: []const u8) [:0]const u8 {
+    var total: usize = 0;
+    var w = std.Io.Writer.fixed(buf[0 .. buf.len - 120]);
+    w.writeAll("These packages will be removed:\n") catch {};
+    var listed: usize = 0;
+    var full = false;
+    var lines = std.mem.splitScalar(u8, preview, '\n');
+    while (lines.next()) |line| {
+        var words = std.mem.tokenizeScalar(u8, line, ' ');
+        if (!std.mem.eql(u8, words.next() orelse continue, "Remv")) continue;
+        const name = words.next() orelse continue;
+        total += 1;
+        if (full or listed == 20 or w.unusedCapacityLen() < name.len + 2) {
+            full = true;
+            continue;
+        }
+        w.print("{s}{s}", .{ if (listed > 0) ", " else "", name }) catch {};
+        listed += 1;
+    }
+    var n = w.end;
+    var tail = std.Io.Writer.fixed(buf[n .. buf.len - 1]);
+    if (total > listed) tail.print(" and {d} more", .{total - listed}) catch {};
+    tail.writeAll(".\nYou are asked for the administrator password next.") catch {};
+    n += tail.end;
+    buf[n] = 0;
+    return buf[0..n :0];
+}
+
+test "the removal question names what goes" {
+    var buf: [1000]u8 = undefined;
+    const text = removedText(&buf, "Reading...\nRemv gimp [3.0]\nRemv gimp-plugin [1]\n");
+    try std.testing.expect(std.mem.indexOf(u8, text, "gimp, gimp-plugin.") != null);
+    var many: std.ArrayList(u8) = .empty;
+    defer many.deinit(std.testing.allocator);
+    for (0..30) |_| try many.appendSlice(std.testing.allocator, "Remv p [1]\n");
+    try std.testing.expect(std.mem.indexOf(u8, removedText(&buf, many.items), "and 10 more") != null);
+}
+
 // ---- providers ---------------------------------------------------------------------------------------------
 
 pub const Action = enum { install, remove, upgrade, upgrade_all };
@@ -308,6 +350,8 @@ pub const Provider = struct {
     finish: *const fn (b: *Builder) void,
     /// The command that installs, removes or upgrades. `id` is an `App.id` (unused by `upgrade_all`).
     change: *const fn (arena: std.mem.Allocator, repositories: []const []const u8, action: Action, id: []const u8) std.mem.Allocator.Error!Change,
+    /// A command that changes nothing and prints a "Remv name" line for each package a removal would take.
+    removal_preview: ?*const fn (arena: std.mem.Allocator, id: []const u8) std.mem.Allocator.Error![]const []const u8 = null,
 };
 
 /// The list a load builds. Its strings live in its arena; it is freed whole when a newer list replaces it.

@@ -3,7 +3,7 @@
 % 2026-12-18
 
 # NAME
-dkde-store - Software: find, install, update and remove apps (app store, package manager front end for apk and Flatpak)
+dkde-store - Software: find, install, update and remove apps (app store, package manager front end for apk, apt and Flatpak; firmware updates through fwupd)
 
 # SYNOPSIS
 dkde-store [-h | --help] [-V | --version]
@@ -16,9 +16,10 @@ dkde-store, called **Software** in the menu, is the graphical app store of DKDE.
 It does not install anything itself. Each source of apps is a *provider* that names the commands to run:
 
 - **System packages (apk)**: used when the `apk` program is installed (FenrirOS, Alpine and similar). The default source.
+- **System packages (apt)**: used when `apt-get`, `apt-cache` and `dpkg-query` are installed (Debian, Ubuntu and similar).
 - **Flathub (Flatpak)**: used when the `flatpak` program is installed.
 
-A provider whose tool is not installed is skipped. If neither is installed the window says "No package manager found. Software needs apk (or another source added to it)." and the list is empty. An app that exists in both sources shows "Also available from: ..." with a **Show in ...** button; when a name is shared, apk is listed before Flatpak.
+A provider whose tool is not installed is skipped. If none is installed the window says "No package manager found. Software needs apk, apt or Flatpak." and the list is empty. An app that exists in both sources shows "Also available from: ..." with a **Show in ...** button; when a name is shared, apk is listed before Flatpak.
 
 The window has three parts: on the left the **sidebar** (Home, All apps, the categories, then Installed and Updates, the last two with a count); in the middle a **search box** above the **app list** (icon, name, one-line summary and a badge: "Installed", "Update" or the source); and on the right a page. **Home** shows how many updates wait (with **Show** and **Update all**), a highlighted app, "Featured apps" (those of Firefox, Thunderbird, LibreOffice, GIMP, Inkscape, VLC, Blender, Kdenlive and OBS Studio that a source has) and a button for each category. While the lists are first read it shows a spinner. The list is filled 150 rows at a time, more as you scroll to the end. The status line under it says how many apps are listed and, if reading failed in part, "Could not read the whole list: REASON".
 
@@ -71,6 +72,21 @@ Repositories: with none named in store.toml, apk's own list (/etc/apk/repositori
 
 Categories without a catalog are guessed from words in the name and summary; with one, from the first catalog category that maps (Network, WebBrowser, Email to Internet; Office; Graphics; AudioVideo, Audio, Video to Audio and video; Game; Development; System, Settings; Utility); otherwise Utilities or Other.
 
+# APT
+The reads (without root; they use the lists apt already has, so run `apt update`, or **Update all**, to refresh them):
+
+```text
+apt-cache dumpavail                         (cut to one line a package by awk)
+dpkg-query -W                               (what is installed)
+apt-get -s --with-new-pkgs upgrade          (what has an update; -s changes nothing)
+zcat /var/lib/swcatalog/yaml/*.yml.gz       (optional: which packages are apps)
+```
+
+Changes run as root with `DEBIAN_FRONTEND=noninteractive`, keep your changed configuration files and wait up to two minutes for another package program. Install and update pass `--no-remove`, so they never take a package away; **Update all** runs `apt-get update` first. **Remove** first simulates the removal and the question names the packages that would go (the first 20, then how many more). The **Updates** view lists every package with an update, libraries too.
+
+# FIRMWARE
+When `fwupdmgr` is installed the sidebar has **Firmware**: the devices fwupd can update and the updates their makers publish to the Linux Vendor Firmware Service. **Check for new firmware** runs `fwupdmgr refresh --force`; otherwise the page shows what was last fetched. **Update firmware** asks first, then runs `fwupdmgr update ID --assume-yes --no-reboot-check`; polkit authorises it. It cannot be cancelled. **Do not turn the computer off while it runs.** When the device needs a restart the bar at the bottom says so; Software never restarts the computer itself. Devices that no maker covers are not updated this way.
+
 # FLATPAK
 The reads (run with LC_ALL=C so sizes can be parsed):
 
@@ -122,6 +138,12 @@ DKDE_STORE_SELECT
 DKDE_STORE_ACTION
 : Test aid, with DKDE_STORE_SELECT: also press that app's Install/Remove button (this really installs or removes: use only in a throwaway system).
 
+DKDE_STORE_FIRMWARE
+: Test aid: open the Firmware page.
+
+DKDE_STORE_FIRMWARE_UPDATE
+: Test aid: ask about the first firmware update, as its button does.
+
 DKDE_STORE_OUTPUT
 : Test aid: when set, start maximised with the Output pane open.
 
@@ -129,7 +151,7 @@ DKDE_LOG, DKDE_LOG_FILE
 : Logging as for every DKDE program; DKDE_LOG=debug shows each command and its error text (see dkde-help(1)).
 
 PATH
-: `sh`, `mv`, `rm`, `apk`, `flatpak`, `curl`, `cat`, `sudo` and `env` are looked up in PATH.
+: `sh`, `mv`, `rm`, `apk`, `apt-get`, `apt-cache`, `dpkg-query`, `awk`, `zcat`, `fwupdmgr`, `flatpak`, `curl`, `cat`, `sudo` and `env` are looked up in PATH.
 
 # FILES
 ~/.config/dkde/store.toml
@@ -187,8 +209,8 @@ Look at the window without a package manager, in a safe way:
 Find out why an install failed: click **Output** at the bottom of the window, or start with `DKDE_LOG=debug dkde-store` and read the log.
 
 # DIAGNOSTICS
-No package manager found. Software needs apk (or another source added to it).
-: Neither apk nor flatpak is on PATH. Install one, or use your distribution's own software tool.
+No package manager found. Software needs apk, apt or Flatpak.
+: No apk, apt or flatpak is on PATH. Install one, or use your distribution's own software tool.
 
 Could not read the whole list: REASON
 : A reading command failed (not the optional ones). REASON is the tool's last message line: a repository that cannot be reached, a bad index, a missing signature. The list shows what could be read. Check with the same command in a terminal (see Output).
