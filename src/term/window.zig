@@ -904,9 +904,9 @@ pub const TermWindow = struct {
         const index = std.mem.indexOfScalar(*Tab, self.tabs.items, tab) orelse return;
         _ = self.tabs.orderedRemove(index);
         if (self.group_leader == tab.button) self.group_leader = if (self.tabs.items.len > 0) self.tabs.items[0].button else null;
+        // Unlinks this button only; the others stay grouped. Never setGroup them again: GTK does not
+        // unlink a button before it links it, so that loops its list and the next selection hangs.
         tab.button.setGroup(null);
-        // The other buttons stay in the group through the new leader.
-        if (self.group_leader) |leader| for (self.tabs.items) |t| if (t.button != leader) t.button.setGroup(leader);
         self.strip.remove(tab.button.as(gtk.Widget));
         self.stack.remove(tab.root.as(gtk.Widget));
         if (self.tabs.items.len == 0) {
@@ -1438,8 +1438,8 @@ pub const TermWindow = struct {
         _ = self.tabs.orderedRemove(index);
 
         if (self.group_leader == tab.button) self.group_leader = if (self.tabs.items.len > 0) self.tabs.items[0].button else null;
+        // This button only, as in removeTab.
         tab.button.setGroup(null);
-        if (self.group_leader) |leader| for (self.tabs.items) |t| if (t.button != leader) t.button.setGroup(leader);
         for (tab.panes.items) |p| p.view.shutdown();
         self.strip.remove(tab.button.as(gtk.Widget));
         self.stack.remove(tab.root.as(gtk.Widget));
