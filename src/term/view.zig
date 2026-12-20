@@ -2416,7 +2416,7 @@ pub const TerminalView = struct {
         if (!self.selecting) self.updateHover(x, y);
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.term.flags.mouse_event == .any or (self.term.flags.mouse_event == .button and self.selecting))
-                self.sendMouse(.motion, null, x, y, state);
+                self.sendMouse(.motion, heldButton(state), x, y, state);
             return;
         }
         if (!self.selecting) return;
@@ -2445,6 +2445,14 @@ pub const TerminalView = struct {
             self.scheduleRefresh();
         }
         return 1;
+    }
+
+    /// The button a motion report names: without one, a program sees a drag as a bare hover.
+    fn heldButton(state: gdk.ModifierType) ?vt.input.MouseButton {
+        if (state.button1_mask) return .left;
+        if (state.button2_mask) return .middle;
+        if (state.button3_mask) return .right;
+        return null;
     }
 
     fn mouseButton(button: c_uint) ?vt.input.MouseButton {

@@ -119,6 +119,7 @@ on first use; `dkde-setup --once` runs from `dkde-session` on first login.
 | `labwc` 0.9.3 or newer (optional: the backup compositor, being phased out) | if used, must offer `wlr-layer-shell`, `wlr-foreign-toplevel-management`, `wlr-screencopy` (`ext-workspace-v1` and `wlr-virtual-pointer` are optional features) | `labwc` |
 | `dksh` 0.14.0 or newer | the interpreter of the installed scripts (`dkde-session`, `dkde-run`, `dkde-reload`, `dkde-seatd`, `dkde-greeter-session`, `dkde-greeter-start`: `#!/usr/bin/dksh`). `dkde-session` reads `/etc/dksh/profile.dksh` (then the user's) for the login environment and falls back to `/etc/profile` and `~/.profile` where neither loads | `/usr/bin/dksh` |
 | `shared-mime-info` | file types | |
+| `swaylock` | locking the screen on Wayland | `swaylock` |
 | an icon theme (Papirus is the default) and fonts (Noto) | icons and glyphs | |
 | `dbus` | the session bus for notifications, **calendar reminders** and the tray (`dkde-session` starts one with `dbus-run-session`) | `dbus-run-session` |
 | `seatd` (or elogind) | device access without logind | `seatd` |
@@ -143,7 +144,7 @@ folder, owned by the greeter account).
 **Optional** (each feature hides itself or says what is missing): see
 `README.md`, "Recommended software". The commands it looks for are `wpa_cli`
 (wpa_supplicant), `ip`, `bluetoothctl`, `rfkill`, `brightnessctl`, `wpctl` or `pactl`,
-`wlr-randr`, `swaylock` (or `gtklock`, `waylock`), `lpadmin`/`lpstat` (CUPS),
+`wlr-randr`, `lpadmin`/`lpstat` (CUPS),
 `parted` and the filesystem tools, `git`/`curl`.
 
 **The partition tool (`dkde-parted`)** drives command-line programs and links no

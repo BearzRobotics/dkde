@@ -4,10 +4,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Terminal: dragging works in programs that take over the mouse** (Claude Code, vim, tmux, htop). The held button was not reported, so a drag looked like a hover.
 - **Taskbar: New window** is in an open app's right-click menu.
 - **Taskbar: fixed a use-after-free** when buttons were removed or the bar was rebuilt.
 - **Calendar, Character Map, Clock, Color, Help, Hex, Partitions, PDF and Software windows now match their launchers,** so pinning them no longer gives a second, generic button.
-- **The `.deb` recommends swaylock,** without which the screen cannot be locked.
+- **The `.deb` requires swaylock,** without which the screen cannot be locked on Wayland.
 
 ## 0.3.9-rc20 (2026-12-19)
 
