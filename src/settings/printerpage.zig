@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Settings > Printers. A card for each printer (name, status, what it reports, jobs waiting),
-//! a window for one printer with its details, its print options and its queue, and a window that
-//! finds printers on the network (and USB) and adds them. Everything goes through CUPS' command-line
+//! Settings > Printers, one page: a card for each printer (name, status, what it reports, jobs waiting),
+//! then the printers found on the network and on USB, each added with one click, and why there is none
+//! when there is none. A window for one printer holds its details, options and queue. Everything goes through CUPS' command-line
 //! tools (see printerparse.zig); changes that need the administrator go through `common.elevate`,
 //! the user's own choices (default printer, print options) do not.
 
@@ -96,6 +96,28 @@ pub const PrintersPage = struct {
     share_on: bool = false,
     ink_timer: c_uint = 0,
 
+    // ---- finding printers to add ----
+    /// The page is gone; a command run as administrator may still point here.
+    closed: bool = false,
+    found_box: *gtk.Box = undefined,
+    search_status: *gtk.Label = undefined,
+    spinner: *gtk.Spinner = undefined,
+    again: *gtk.Button = undefined,
+    address: *gtk.Entry = undefined,
+    /// Commands of the running search still to answer.
+    searching: u8 = 0,
+    searched: bool = false,
+    net_out: ?[]u8 = null,
+    local_out: ?[]u8 = null,
+    queues_out: ?[]u8 = null,
+    /// `lpinfo` said no: only the administrator may look at USB here.
+    local_refused: bool = false,
+    scheduler_down: bool = false,
+    search_arena: std.heap.ArenaAllocator,
+    /// The printer being added, for the driver question if adding fails.
+    adding_uri: ?[]u8 = null,
+    adding_title: ?[]u8 = null,
+
     pub fn build(window: *win.SettingsWindow) *gtk.Box {
         const page = win.SettingsWindow.newPage(common.tr("Printers"));
         if (!hw.hasProgram("lpstat")) {
@@ -108,25 +130,48 @@ pub const PrintersPage = struct {
             .list = gtk.Box.new(.vertical, 8),
             .status = gtk.Label.new(""),
             .arena = std.heap.ArenaAllocator.init(gpa),
+            .search_arena = std.heap.ArenaAllocator.init(gpa),
+            .found_box = gtk.Box.new(.vertical, 8),
+            .search_status = gtk.Label.new(""),
+            .spinner = gtk.Spinner.new(),
+            .again = undefined,
+            .address = gtk.Entry.new(),
         };
         self.guard = hw.Guard(PrintersPage).create(self);
-        self.status.setXalign(0);
-        self.status.setWrap(1);
-        self.status.as(gtk.Widget).addCssClass("dim-label");
-        const bar = gtk.Box.new(.horizontal, 8);
-        const add = hwp.button(PrintersPage, self, common.tr("Add a printer\u{2026}"), onAdd, "", "");
-        add.as(gtk.Widget).addCssClass("suggested-action");
-        const refresh_button = hwp.button(PrintersPage, self, common.tr("Refresh"), onRefresh, "", "");
-        bar.append(add.as(gtk.Widget));
-        bar.append(refresh_button.as(gtk.Widget));
-        page.append(bar.as(gtk.Widget));
+        for ([_]*gtk.Label{ self.status, self.search_status }) |l| {
+            l.setXalign(0);
+            l.setWrap(1);
+            l.as(gtk.Widget).addCssClass("dim-label");
+        }
+
+        win.SettingsWindow.addSection(page, common.tr("Your printers"));
         page.append(self.status.as(gtk.Widget));
+        page.append(self.list.as(gtk.Widget));
+
+        win.SettingsWindow.addSection(page, common.tr("Add a printer"));
+        const bar = gtk.Box.new(.horizontal, 8);
+        self.search_status.as(gtk.Widget).setHexpand(1);
+        self.again = hwp.button(PrintersPage, self, common.tr("Search again"), onRefresh, "", "");
+        bar.append(self.spinner.as(gtk.Widget));
+        bar.append(self.search_status.as(gtk.Widget));
+        bar.append(self.again.as(gtk.Widget));
+        page.append(bar.as(gtk.Widget));
+        page.append(self.found_box.as(gtk.Widget));
+
+        const by_address = gtk.Box.new(.horizontal, 8);
+        self.address.setPlaceholderText(common.tr("192.168.1.20 or ipp://\u{2026}"));
+        self.address.as(gtk.Editable).setWidthChars(26);
+        _ = gtk.Entry.signals.activate.connect(self.address, *PrintersPage, &onAddressActivated, self, .{});
+        by_address.append(self.address.as(gtk.Widget));
+        by_address.append(hwp.button(PrintersPage, self, common.tr("Add"), onAddAddress, "", "").as(gtk.Widget));
+        win.SettingsWindow.addRowDesc(page, common.tr("Add by address"), common.tr("For a network printer that is not listed. Its own screen or your router shows the address."), by_address.as(gtk.Widget));
+
+        win.SettingsWindow.addSection(page, common.tr("Sharing"));
         self.share_switch = gtk.Switch.new();
         self.share_switch.as(gtk.Widget).setValign(.center);
         common.elevate.gate(self.share_switch.as(gtk.Widget));
         _ = gobject.Object.signals.notify.connect(self.share_switch, *PrintersPage, &onShareToggled, self, .{ .detail = "active" });
         win.SettingsWindow.addRowDesc(page, common.tr("Share printers on this network"), common.tr("Other computers can then print to the printers you choose to share. Your firewall must allow port 631."), self.share_switch.as(gtk.Widget));
-        page.append(self.list.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(page, *PrintersPage, &onDestroy, self, .{});
         _ = gtk.Widget.signals.map.connect(page, *PrintersPage, &onMap, self, .{});
         _ = gtk.Widget.signals.unmap.connect(page, *PrintersPage, &onUnmap, self, .{});
@@ -137,6 +182,14 @@ pub const PrintersPage = struct {
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
         if (self.ink_timer != 0) _ = glib.Source.remove(self.ink_timer);
         self.guard.kill();
+        self.closed = true;
+        common.elevate.whenIdle(freeSelf, self);
+    }
+
+    fn freeSelf(data: *anyopaque) void {
+        const self: *PrintersPage = @ptrCast(@alignCast(data));
+        for ([_]?[]u8{ self.net_out, self.local_out, self.queues_out, self.adding_uri, self.adding_title }) |o| if (o) |m| gpa.free(m);
+        self.search_arena.deinit();
         if (self.long_out) |o| gpa.free(o);
         if (self.default_out) |o| gpa.free(o);
         if (self.jobs_out) |o| gpa.free(o);
@@ -171,6 +224,7 @@ pub const PrintersPage = struct {
         // Ink levels change slowly, and each look at a printer costs a few seconds.
         if (self.ink_timer == 0) self.ink_timer = glib.timeoutAddSeconds(60, onInkTimer, self);
         self.readSharing();
+        if (!self.searched) self.search();
     }
 
     fn onUnmap(_: *gtk.Box, self: *PrintersPage) callconv(.c) void {
@@ -202,6 +256,7 @@ pub const PrintersPage = struct {
     }
 
     fn onRefresh(self: *PrintersPage, _: []const u8, _: []const u8) void {
+        self.search();
         self.refresh();
         self.startProbe();
         self.readSharing();
@@ -230,6 +285,7 @@ pub const PrintersPage = struct {
     }
 
     fn onShareDone(self: *PrintersPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         if (outcome == .failed) hwp.showError(self.window.window.as(gtk.Window), common.tr("Sharing could not be changed"), message);
         // Back to what the server says, whatever happened.
         self.readSharing();
@@ -397,10 +453,12 @@ pub const PrintersPage = struct {
         const a = self.arena.allocator();
         const printers = pp.parsePrinters(a, self.long_out orelse "") catch &.{};
         if (printers.len == 0) {
-            self.status.setText(common.tr("No printers are set up yet. Add one, or check that the CUPS service (cupsd) is running."));
+            self.status.setText(common.tr("No printers are set up yet."));
+            self.status.as(gtk.Widget).setVisible(1);
             return;
         }
         self.status.setText("");
+        self.status.as(gtk.Widget).setVisible(0);
         const jobs = pp.parseJobs(a, out) catch &.{};
         const default_name = pp.parseDefault(self.default_out orelse "");
         for (printers) |p| {
@@ -463,10 +521,29 @@ pub const PrintersPage = struct {
         if (inkBars(a, markers, 70)) |bars| texts.append(bars.as(gtk.Widget));
         row.append(texts.as(gtk.Widget));
 
-        const queue = hwp.button(PrintersPage, self, common.tr("Queue"), onQueue, p.name, "");
-        const settings = hwp.button(PrintersPage, self, common.tr("Settings\u{2026}"), onSettings, p.name, "");
-        row.append(hwp.buttonRow(&.{ queue, settings }).as(gtk.Widget));
+        const buttons = gtk.Box.new(.horizontal, 6);
+        buttons.as(gtk.Widget).setValign(.center);
+        if (!is_default) buttons.append(hwp.button(PrintersPage, self, common.tr("Make default"), onMakeDefault, p.name, "").as(gtk.Widget));
+        buttons.append(hwp.button(PrintersPage, self, common.tr("Test page"), onTest, p.name, "").as(gtk.Widget));
+        buttons.append(hwp.button(PrintersPage, self, common.tr("Queue"), onQueue, p.name, "").as(gtk.Widget));
+        buttons.append(hwp.button(PrintersPage, self, common.tr("Settings\u{2026}"), onSettings, p.name, "").as(gtk.Widget));
+        row.append(buttons.as(gtk.Widget));
         self.list.append(row.as(gtk.Widget));
+    }
+
+    fn onMakeDefault(self: *PrintersPage, name: []const u8, _: []const u8) void {
+        hw.run(PrintersPage, self.guard, &.{ "lpoptions", "-d", name }, onDone);
+    }
+
+    fn onTest(self: *PrintersPage, name: []const u8, _: []const u8) void {
+        const path = testPagePath() orelse return;
+        defer gpa.free(path);
+        hw.run(PrintersPage, self.guard, &.{ "lp", "-d", name, path }, onDone);
+    }
+
+    fn onDone(self: *PrintersPage, ok: bool, _: []const u8) void {
+        if (!ok) hwp.showError(self.window.window.as(gtk.Window), common.tr("That did not work"), common.proc.lastError());
+        self.refresh();
     }
 
     fn onSettings(self: *PrintersPage, name: []const u8, _: []const u8) void {
@@ -477,10 +554,218 @@ pub const PrintersPage = struct {
         PrinterWindow.open(self, name, 2);
     }
 
-    fn onAdd(self: *PrintersPage, _: []const u8, _: []const u8) void {
-        AddWindow.open(self);
+    // ---- finding printers and adding them ----
+
+    fn keep(slot: *?[]u8, text: []const u8) void {
+        if (slot.*) |o| gpa.free(o);
+        slot.* = gpa.dupe(u8, text) catch null;
+    }
+
+    /// Looks on the network, on USB and at what is set up already, all at once.
+    fn search(self: *PrintersPage) void {
+        if (self.searching > 0) return;
+        self.searched = true;
+        const network = hw.hasProgram("ippfind");
+        const local = hw.hasProgram("lpinfo");
+        self.searching = 2 + @as(u8, @intFromBool(network)) + @intFromBool(local);
+        self.again.as(gtk.Widget).setSensitive(0);
+        self.spinner.start();
+        self.spinner.as(gtk.Widget).setVisible(1);
+        self.search_status.setText(common.tr("Looking for printers on the network and USB\u{2026}"));
+        hw.run(PrintersPage, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-r" }), onScheduler);
+        hw.run(PrintersPage, self.guard, &(c_locale ++ [_][]const u8{ "lpstat", "-v" }), onQueues);
+        if (network) hw.run(PrintersPage, self.guard, &.{ "ippfind", "-T", "4", "_ipp._tcp", "_ipps._tcp", "--exec", "echo", "{service_name}|{service_uri}|{txt_ty}", ";" }, onNetwork);
+        if (local) hw.run(PrintersPage, self.guard, &.{ "lpinfo", "--include-schemes", "usb,hp", "-v" }, onLocal);
+    }
+
+    fn onScheduler(self: *PrintersPage, ok: bool, out: []const u8) void {
+        self.scheduler_down = !ok or std.mem.indexOf(u8, out, "not running") != null;
+        self.answered();
+    }
+
+    fn onQueues(self: *PrintersPage, _: bool, out: []const u8) void {
+        keep(&self.queues_out, out);
+        self.answered();
+    }
+
+    fn onNetwork(self: *PrintersPage, _: bool, out: []const u8) void {
+        keep(&self.net_out, out);
+        self.answered();
+    }
+
+    fn onLocal(self: *PrintersPage, ok: bool, out: []const u8) void {
+        self.local_refused = !ok;
+        keep(&self.local_out, out);
+        self.answered();
+    }
+
+    fn answered(self: *PrintersPage) void {
+        self.searching -= 1;
+        if (self.searching > 0) return;
+        self.spinner.stop();
+        self.spinner.as(gtk.Widget).setVisible(0);
+        self.again.as(gtk.Widget).setSensitive(1);
+        self.showFound();
+    }
+
+    fn advice(self: *PrintersPage, text: []const u8) void {
+        _ = hwp.note(self.found_box, dupeZ(self.search_arena.allocator(), text));
+    }
+
+    fn showFound(self: *PrintersPage) void {
+        hwp.clear(self.found_box);
+        _ = self.search_arena.reset(.retain_capacity);
+        const a = self.search_arena.allocator();
+        const net = pp.parseFound(a, self.net_out orelse "") catch &.{};
+        const local = pp.parseDevices(a, self.local_out orelse "") catch &.{};
+        const found = pp.candidates(a, net, local, self.queues_out orelse "") catch &.{};
+        for (found) |f| self.foundRow(f);
+        const plugged = usbPrinters(a);
+        var usb_listed = false;
+        for (net) |f| usb_listed = usb_listed or std.mem.indexOf(u8, f.name, "(USB)") != null;
+        usb_listed = usb_listed or local.len > 0;
+
+        self.search_status.setText(if (found.len > 0) common.tr("Ready to add:") else common.tr("No new printers found."));
+        if (self.scheduler_down) self.advice(common.tr("The printing service (CUPS) is not running, so no printer can be added. Start the cups service, then search again."));
+        if (!hw.hasProgram("ippfind")) self.advice(common.tr("Network printers cannot be searched for: install the cups-ipp-utils package."));
+        // Say what this computer sees on USB: the difference between a cable and a driver.
+        if (plugged.len > 0 and !usb_listed) {
+            for (plugged) |name| self.advice(std.fmt.allocPrint(a, "{s} is plugged in by USB, but CUPS offers no way to reach it. Install ipp-usb (or hplip for HP), then unplug it and plug it in again.", .{name}) catch continue);
+        } else if (found.len == 0 and plugged.len == 0) {
+            self.advice(common.tr("USB: this computer does not detect a printer. Check that it is switched on, try another cable (the usual cause) and a port directly on the computer."));
+            self.advice(common.tr("Network or Wi\u{2011}Fi: the printer must be on the same network as this computer, and a firewall must allow discovery (mDNS, port 5353)."));
+        }
+        if (self.local_refused) self.found_box.append(hwp.button(PrintersPage, self, common.tr("Look for USB printers as administrator"), onUsb, "", "").as(gtk.Widget));
+    }
+
+    fn onUsb(self: *PrintersPage, _: []const u8, _: []const u8) void {
+        common.elevate.runCapture(self.window.window.as(gtk.Window), common.tr("Look for printers connected to this computer."), &.{ "lpinfo", "--include-schemes", "usb,hp", "-v" }, PrintersPage, onUsbFound, self);
+    }
+
+    fn onUsbFound(self: *PrintersPage, outcome: common.elevate.Outcome, out: []const u8) void {
+        if (self.closed or outcome != .ok) return;
+        self.local_refused = false;
+        keep(&self.local_out, out);
+        self.showFound();
+    }
+
+    fn foundRow(self: *PrintersPage, f: pp.Candidate) void {
+        const a = self.search_arena.allocator();
+        const r = gtk.Box.new(.horizontal, 12);
+        r.as(gtk.Widget).addCssClass("dkde-setting-row");
+        const icon = gtk.Image.newFromIconName("printer-symbolic");
+        icon.setPixelSize(32);
+        r.append(icon.as(gtk.Widget));
+        const texts = gtk.Box.new(.vertical, 2);
+        texts.as(gtk.Widget).setHexpand(1);
+        const n = gtk.Label.new(dupeZ(a, f.name).ptr);
+        n.setXalign(0);
+        n.setEllipsize(.end);
+        n.as(gtk.Widget).addCssClass("heading");
+        texts.append(n.as(gtk.Widget));
+        const d = gtk.Label.new(if (f.usb) common.tr("Connected by USB") else common.tr("On your network"));
+        d.setXalign(0);
+        d.as(gtk.Widget).addCssClass("dim-label");
+        texts.append(d.as(gtk.Widget));
+        r.append(texts.as(gtk.Widget));
+        r.as(gtk.Widget).setTooltipText(dupeZ(a, f.uri).ptr);
+        const driver = hwp.button(PrintersPage, self, common.tr("Choose driver\u{2026}"), onPickDriver, f.uri, f.name);
+        driver.as(gtk.Widget).addCssClass("flat");
+        driver.as(gtk.Widget).setValign(.center);
+        r.append(driver.as(gtk.Widget));
+        const add_button = hwp.button(PrintersPage, self, common.tr("Add"), onAddFound, f.uri, f.name);
+        add_button.as(gtk.Widget).addCssClass("suggested-action");
+        add_button.as(gtk.Widget).setValign(.center);
+        r.append(add_button.as(gtk.Widget));
+        self.found_box.append(r.as(gtk.Widget));
+    }
+
+    fn onPickDriver(self: *PrintersPage, uri: []const u8, title: []const u8) void {
+        DriverWindow.open(self, title, uri, title, self.window.window.as(gtk.Window));
+    }
+
+    fn onAddFound(self: *PrintersPage, uri: []const u8, title: []const u8) void {
+        self.add(uri, title);
+    }
+
+    fn onAddressActivated(_: *gtk.Entry, self: *PrintersPage) callconv(.c) void {
+        self.onAddAddress("", "");
+    }
+
+    fn onAddAddress(self: *PrintersPage, _: []const u8, _: []const u8) void {
+        var buf: [300]u8 = undefined;
+        const typed = entryText(self.address);
+        if (std.mem.trim(u8, typed, " ").len == 0) return;
+        const uri = pp.addressUri(&buf, typed) orelse return hwp.showError(self.window.window.as(gtk.Window), common.tr("That is not a printer address"), "Type an IP address, a host name, or an address such as ipp://host/ipp/print.");
+        // The host names it: ipp://host/ipp/print -> host.
+        const after = if (std.mem.indexOf(u8, uri, "://")) |i| uri[i + 3 ..] else uri;
+        self.add(uri, after[0 .. std.mem.indexOfAny(u8, after, "/:?") orelse after.len]);
+    }
+
+    /// "everywhere" is driverless IPP, which most printers made in the last decade speak.
+    fn add(self: *PrintersPage, uri: []const u8, title: []const u8) void {
+        keep(&self.adding_uri, uri);
+        keep(&self.adding_title, title);
+        var name_buf: [64]u8 = undefined;
+        const name = pp.freeQueueName(&name_buf, title, self.probe_names.items);
+        common.elevate.run(self.window.window.as(gtk.Window), common.tr("Add a printer."), &.{ "lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere", "-D", title }, "", PrintersPage, onAdded, self);
+    }
+
+    fn onAdded(self: *PrintersPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
+        const window = self.window.window.as(gtk.Window);
+        if (outcome == .failed) {
+            hwp.showError(window, common.tr("The printer needs a driver"), message);
+            const title = self.adding_title orelse return;
+            DriverWindow.open(self, title, self.adding_uri orelse return, title, window);
+            return;
+        }
+        if (outcome != .ok) return;
+        self.address.as(gtk.Editable).setText("");
+        self.refresh();
+        self.search();
     }
 };
+
+/// The names of the USB devices that say they are printers (interface class 7), driver or not.
+fn usbPrinters(a: std.mem.Allocator) []const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    const root = "/sys/bus/usb/devices";
+    var err: ?*glib.Error = null;
+    const dir = glib.Dir.open(root, 0, &err) orelse {
+        if (err) |e| e.free();
+        return &.{};
+    };
+    defer dir.close();
+    var seen: std.ArrayList([]const u8) = .empty;
+    while (true) {
+        const z = @as(?[*:0]const u8, dir.readName()) orelse break;
+        // An interface is "bus-port:config.interface"; its device is what comes before the colon.
+        const entry = std.mem.span(z);
+        const colon = std.mem.indexOfScalar(u8, entry, ':') orelse continue;
+        const class_path = std.fmt.allocPrintSentinel(a, "{s}/{s}/bInterfaceClass", .{ root, entry }, 0) catch continue;
+        const class = (common.fsio.readFile(a, class_path, 16) catch continue) orelse continue;
+        if (!std.mem.startsWith(u8, class, "07")) continue;
+        const device = entry[0..colon];
+        var known = false;
+        for (seen.items) |d| known = known or std.mem.eql(u8, d, device);
+        if (known) continue;
+        seen.append(a, a.dupe(u8, device) catch continue) catch {};
+        const product_path = std.fmt.allocPrintSentinel(a, "{s}/{s}/product", .{ root, device }, 0) catch continue;
+        const product = (common.fsio.readFile(a, product_path, 200) catch null) orelse null;
+        out.append(a, if (product) |p| std.mem.trim(u8, p, " \n") else "A printer") catch {};
+    }
+    return out.items;
+}
+
+fn testPagePath() ?[:0]u8 {
+    const cache = std.mem.span(glib.getUserCacheDir());
+    const path = std.fmt.allocPrintSentinel(gpa, "{s}/dkde-test-page.txt", .{cache}, 0) catch return null;
+    _ = glib.mkdirWithParents(cache, 0o755);
+    if (common.fsio.tryWrite(path, "dkde printer test page\n\nIf you can read this, the printer works.\n\nABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789\n")) return path;
+    gpa.free(path);
+    return null;
+}
 
 
 /// A small bar for each ink or toner the printer reported, coloured like it. Null when it said none.
@@ -846,14 +1131,9 @@ const PrinterWindow = struct {
         if (!self.page_guard.dead) self.page.refresh();
     }
 
-    const test_text = "dkde printer test page\n\nIf you can read this, the printer works.\n\nABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789\n";
-
     fn onTestPage(self: *PrinterWindow, _: []const u8, _: []const u8) void {
-        const cache = std.mem.span(glib.getUserCacheDir());
-        const path = std.fmt.allocPrintSentinel(gpa, "{s}/dkde-test-page.txt", .{cache}, 0) catch return;
+        const path = testPagePath() orelse return;
         defer gpa.free(path);
-        _ = glib.mkdirWithParents(cache, 0o755);
-        if (!common.fsio.tryWrite(path, test_text)) return;
         hw.run(PrinterWindow, self.guard, &.{ "lp", "-d", self.name, path }, onTestSent);
     }
 
@@ -1170,185 +1450,6 @@ const OptionChoice = struct {
         gpa.free(self.values);
         gpa.free(self.key);
         gpa.destroy(self);
-    }
-};
-
-// ============================================================================================
-// Add a printer
-// ============================================================================================
-
-const AddWindow = struct {
-    page: *PrintersPage,
-    page_guard: *hw.Guard(PrintersPage) = undefined,
-    closed: bool = false,
-    guard: *hw.Guard(AddWindow) = undefined,
-    window: *gtk.Window,
-    found_box: *gtk.Box,
-    status: *gtk.Label,
-    address: *gtk.Entry,
-    arena: std.heap.ArenaAllocator,
-
-    fn open(page: *PrintersPage) void {
-        const self = gpa.create(AddWindow) catch return;
-        const window = newWindow(page.window.window.as(gtk.Window), common.tr("Add a printer"), 540, 520);
-        window.setModal(1);
-        self.* = .{
-            .page = page,
-            .window = window,
-            .found_box = gtk.Box.new(.vertical, 6),
-            .status = gtk.Label.new(""),
-            .address = gtk.Entry.new(),
-            .arena = std.heap.ArenaAllocator.init(gpa),
-        };
-        self.guard = hw.Guard(AddWindow).create(self);
-        self.page_guard = page.guard;
-        page.guard.hold();
-
-        const box = gtk.Box.new(.vertical, 8);
-        padded(box);
-        self.status.setXalign(0);
-        self.status.setWrap(1);
-        self.status.as(gtk.Widget).addCssClass("dim-label");
-        box.append(self.status.as(gtk.Widget));
-        box.append(scrolled(self.found_box.as(gtk.Widget)).as(gtk.Widget));
-        const tools = gtk.Box.new(.horizontal, 8);
-        tools.append(hwp.button(AddWindow, self, common.tr("Search again"), onSearch, "", "").as(gtk.Widget));
-        tools.append(hwp.button(AddWindow, self, common.tr("Look for USB printers"), onUsb, "", "").as(gtk.Widget));
-        box.append(tools.as(gtk.Widget));
-        _ = _separator(box);
-        const l = gtk.Label.new(common.tr("Or type the printer's address, for example ipp://192.168.1.20/ipp/print"));
-        l.setXalign(0);
-        l.setWrap(1);
-        box.append(l.as(gtk.Widget));
-        const address_row = gtk.Box.new(.horizontal, 8);
-        self.address.as(gtk.Widget).setHexpand(1);
-        address_row.append(self.address.as(gtk.Widget));
-        const add_address = hwp.button(AddWindow, self, common.tr("Add"), onAddAddress, "", "");
-        common.elevate.gate(add_address.as(gtk.Widget));
-        address_row.append(add_address.as(gtk.Widget));
-        box.append(address_row.as(gtk.Widget));
-        window.setChild(box.as(gtk.Widget));
-        _ = gtk.Widget.signals.destroy.connect(window, *AddWindow, &onDestroy, self, .{});
-        window.present();
-        self.search();
-    }
-
-    fn onDestroy(_: *gtk.Window, self: *AddWindow) callconv(.c) void {
-        self.closed = true;
-        self.guard.kill();
-        common.elevate.whenIdle(freeSelf, self);
-    }
-
-    fn freeSelf(data: *anyopaque) void {
-        const self: *AddWindow = @ptrCast(@alignCast(data));
-        self.page_guard.release();
-        self.arena.deinit();
-        gpa.destroy(self);
-    }
-
-    fn onSearch(self: *AddWindow, _: []const u8, _: []const u8) void {
-        self.search();
-    }
-
-    fn search(self: *AddWindow) void {
-        if (!hw.hasProgram("ippfind")) {
-            self.status.setText(common.tr("Searching the network needs the cups-ipp-utils package (ippfind). You can still type an address below."));
-            return;
-        }
-        self.status.setText(common.tr("Looking for printers on the network\u{2026}"));
-        hwp.clear(self.found_box);
-        hw.run(AddWindow, self.guard, &.{ "ippfind", "-T", "4", "_ipp._tcp", "_ipps._tcp", "--exec", "echo", "{service_name}|{service_uri}|{txt_ty}", ";" }, onFound);
-    }
-
-    fn onFound(self: *AddWindow, _: bool, out: []const u8) void {
-        _ = self.arena.reset(.retain_capacity);
-        const a = self.arena.allocator();
-        const found = pp.parseFound(a, out) catch &.{};
-        self.status.setText(if (found.len == 0)
-            common.tr("No printers found on the network. Check that the printer is on and on the same network, or type its address below.")
-        else
-            common.tr("Printers found on the network:"));
-        for (found) |f| self.row(f.name, if (f.model.len > 0) f.model else f.uri, f.uri, f.name);
-    }
-
-    fn onUsb(self: *AddWindow, _: []const u8, _: []const u8) void {
-        common.elevate.runCapture(self.window, common.tr("Look for printers connected to this computer."), &.{ "lpinfo", "-v" }, AddWindow, onDevices, self);
-    }
-
-    fn onDevices(self: *AddWindow, outcome: common.elevate.Outcome, out: []const u8) void {
-        if (self.closed or outcome != .ok) return;
-        const a = self.arena.allocator();
-        const devices = pp.parseDevices(a, out) catch &.{};
-        self.status.setText(if (devices.len == 0) common.tr("No USB printers found.") else common.tr("Printers connected to this computer:"));
-        for (devices) |d| {
-            // usb://Brother/HL-L2350DW?serial=... : the make and model are in the address.
-            var label = d.uri;
-            if (std.mem.startsWith(u8, label, "usb://")) label = label["usb://".len..];
-            if (std.mem.indexOfScalar(u8, label, '?')) |q| label = label[0..q];
-            self.row(label, d.uri, d.uri, label);
-        }
-    }
-
-    fn row(self: *AddWindow, name: []const u8, detail: []const u8, uri: []const u8, title: []const u8) void {
-        const a = self.arena.allocator();
-        const r = gtk.Box.new(.horizontal, 12);
-        r.as(gtk.Widget).addCssClass("dkde-setting-row");
-        const icon = gtk.Image.newFromIconName("printer-symbolic");
-        icon.setPixelSize(24);
-        r.append(icon.as(gtk.Widget));
-        const texts = gtk.Box.new(.vertical, 2);
-        texts.as(gtk.Widget).setHexpand(1);
-        const n = gtk.Label.new(dupeZ(a, name).ptr);
-        n.setXalign(0);
-        n.setEllipsize(.end);
-        texts.append(n.as(gtk.Widget));
-        const d = gtk.Label.new(dupeZ(a, detail).ptr);
-        d.setXalign(0);
-        d.setEllipsize(.middle);
-        d.as(gtk.Widget).addCssClass("dim-label");
-        texts.append(d.as(gtk.Widget));
-        r.append(texts.as(gtk.Widget));
-        r.append(hwp.button(AddWindow, self, common.tr("Driver\u{2026}"), onPickDriver, uri, title).as(gtk.Widget));
-        const add_found = hwp.button(AddWindow, self, common.tr("Add"), onAddFound, uri, title);
-        common.elevate.gate(add_found.as(gtk.Widget));
-        r.append(add_found.as(gtk.Widget));
-        self.found_box.append(r.as(gtk.Widget));
-    }
-
-    fn onPickDriver(self: *AddWindow, uri: []const u8, title: []const u8) void {
-        if (self.page_guard.dead) return;
-        DriverWindow.open(self.page, title, uri, title, self.window);
-    }
-
-    fn onAddFound(self: *AddWindow, uri: []const u8, title: []const u8) void {
-        self.add(uri, title);
-    }
-
-    fn onAddAddress(self: *AddWindow, _: []const u8, _: []const u8) void {
-        const uri = std.mem.trim(u8, entryText(self.address), " ");
-        if (uri.len == 0) return;
-        // The last part of the address names it: ipp://host/ipp/print -> host.
-        const after = if (std.mem.indexOf(u8, uri, "://")) |i| uri[i + 3 ..] else uri;
-        const host = after[0 .. std.mem.indexOfAny(u8, after, "/:") orelse after.len];
-        self.add(uri, host);
-    }
-
-    /// "everywhere" is driverless IPP, which most printers made in the last decade speak.
-    fn add(self: *AddWindow, uri: []const u8, title: []const u8) void {
-        var name_buf: [64]u8 = undefined;
-        const name = pp.freeQueueName(&name_buf, title, if (self.page_guard.dead) &.{} else self.page.probe_names.items);
-        common.elevate.run(self.window, common.tr("Add a printer."), &.{ "lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere", "-D", title }, "", AddWindow, onAdded, self);
-    }
-
-    fn onAdded(self: *AddWindow, outcome: common.elevate.Outcome, message: []const u8) void {
-        if (self.closed) {
-            if (!self.page_guard.dead) self.page.refresh();
-            return;
-        }
-        if (outcome == .failed) return hwp.showError(self.window, common.tr("The printer was not added"), message);
-        if (outcome != .ok) return;
-        if (!self.page_guard.dead) self.page.refresh();
-        self.window.destroy();
     }
 };
 

@@ -215,6 +215,105 @@ pub fn parseDevices(allocator: std.mem.Allocator, text: []const u8) ![]Device {
     return list.toOwnedSlice(allocator);
 }
 
+/// A printer that can be added: found on the network or on USB, and not set up yet.
+pub const Candidate = struct { name: []const u8, uri: []const u8, usb: bool };
+
+/// "usb://HP/ENVY%205000%20series?serial=X" -> "HP ENVY 5000 series".
+fn deviceName(allocator: std.mem.Allocator, uri: []const u8) ![]const u8 {
+    const after = if (std.mem.indexOf(u8, uri, ":/")) |i| std.mem.trimStart(u8, uri[i + 2 ..], "/") else uri;
+    var rest = after[0 .. std.mem.indexOfScalar(u8, after, '?') orelse after.len];
+    // hp:/usb/ENVY_5000_series
+    if (std.mem.startsWith(u8, uri, "hp:/") and std.mem.startsWith(u8, rest, "usb/")) rest = rest[4..];
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i < rest.len) : (i += 1) {
+        if (rest[i] == '%' and i + 2 < rest.len) {
+            if (std.fmt.parseInt(u8, rest[i + 1 .. i + 3], 16)) |c| {
+                if (c >= 0x20 and c < 0x7f) try out.append(allocator, c);
+                i += 2;
+                continue;
+            } else |_| {}
+        }
+        try out.append(allocator, if (rest[i] == '/' or rest[i] == '_') ' ' else rest[i]);
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn containsWords(haystack: []const u8, needle: []const u8) bool {
+    var words = std.mem.tokenizeScalar(u8, needle, ' ');
+    while (words.next()) |w| if (std.ascii.findIgnoreCase(haystack, w) == null) return false;
+    return true;
+}
+
+/// What to offer: network and USB finds, without the queues that exist (`lpstat -v`) and without a USB
+/// entry for a printer that ipp-usb already offers, which is the better way to it.
+pub fn candidates(allocator: std.mem.Allocator, net: []const Found, local: []const Device, queues: []const u8) ![]Candidate {
+    var list: std.ArrayList(Candidate) = .empty;
+    for (net) |f| {
+        if (usedBy(queues, f.uri)) continue;
+        var seen = false;
+        // The same printer announces itself once for ipp and once for ipps.
+        for (list.items) |c| seen = seen or std.mem.eql(u8, c.name, f.name);
+        if (!seen) try list.append(allocator, .{ .name = f.name, .uri = f.uri, .usb = std.mem.indexOf(u8, f.name, "(USB)") != null });
+    }
+    for (local) |d| {
+        if (usedBy(queues, d.uri)) continue;
+        const name = try deviceName(allocator, d.uri);
+        var covered = false;
+        for (net) |f| covered = covered or (std.mem.indexOf(u8, f.name, "(USB)") != null and containsWords(f.name, name));
+        for (list.items) |c| covered = covered or (c.usb and containsWords(c.name, name));
+        if (!covered) try list.append(allocator, .{ .name = name, .uri = d.uri, .usb = true });
+    }
+    return list.toOwnedSlice(allocator);
+}
+
+/// Whether a queue prints to `uri` ("device for NAME: URI").
+fn usedBy(queues: []const u8, uri: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, queues, '\n');
+    while (lines.next()) |line| {
+        const at = std.mem.indexOf(u8, line, ": ") orelse continue;
+        if (std.mem.eql(u8, std.mem.trim(u8, line[at + 2 ..], " \r"), uri)) return true;
+    }
+    return false;
+}
+
+/// What was typed as an address: a whole one stays, a bare host or IP address gets the usual IPP path.
+pub fn addressUri(buf: []u8, typed: []const u8) ?[]const u8 {
+    const t = std.mem.trim(u8, typed, " \t");
+    if (t.len == 0 or t[0] == '-' or std.mem.indexOfAny(u8, t, " \t") != null) return null;
+    if (std.mem.indexOf(u8, t, "://") != null) return t;
+    for (t) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-' and c != ':') return null;
+    // A bare IPv6 address needs brackets.
+    const v6 = std.mem.count(u8, t, ":") > 1;
+    return std.fmt.bufPrint(buf, "ipp://{s}{s}{s}/ipp/print", .{ if (v6) "[" else "", t, if (v6) "]" else "" }) catch null;
+}
+
+test "what is offered to add" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const net = [_]Found{
+        .{ .name = "HP ENVY 5000 series [A1] (USB)", .uri = "ipp://localhost:60000/ipp/print", .model = "" },
+        .{ .name = "Office", .uri = "ipp://10.0.0.2/ipp/print", .model = "" },
+        .{ .name = "Office", .uri = "ipps://10.0.0.2/ipp/print", .model = "" },
+        .{ .name = "Old", .uri = "ipp://10.0.0.3/ipp/print", .model = "" },
+    };
+    const local = [_]Device{ .{ .uri = "usb://HP/ENVY%205000%20series?serial=A1" }, .{ .uri = "usb://Brother/HL-L2350DW?serial=2" } };
+    const got = try candidates(a, &net, &local, "device for q: ipp://10.0.0.3/ipp/print\n");
+    try std.testing.expectEqual(@as(usize, 3), got.len);
+    try std.testing.expect(got[0].usb and !got[1].usb);
+    try std.testing.expectEqualStrings("Brother HL-L2350DW", got[2].name);
+}
+
+test "a typed address" {
+    var buf: [100]u8 = undefined;
+    try std.testing.expectEqualStrings("ipp://192.168.1.20/ipp/print", addressUri(&buf, " 192.168.1.20 ").?);
+    try std.testing.expectEqualStrings("ipp://[fe80::1]/ipp/print", addressUri(&buf, "fe80::1").?);
+    try std.testing.expectEqualStrings("socket://h:9100", addressUri(&buf, "socket://h:9100").?);
+    try std.testing.expect(addressUri(&buf, "-x") == null);
+    try std.testing.expect(addressUri(&buf, "my printer") == null);
+}
+
 /// A queue name CUPS accepts (letters, digits, underscore and dash, not starting with a dash)
 /// made from what a printer calls itself. Written into `buf`.
 pub fn queueName(buf: []u8, from: []const u8) []const u8 {

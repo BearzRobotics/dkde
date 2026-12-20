@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Printers page redesigned.** One page: your printers, then those found on the network and USB, added with one click or by IP address. When none is found it says whether the computer sees a USB printer and what to check.
 - **Software works with apt** (Debian, Ubuntu): browse, install, update and remove system packages. Remove lists every package that would go before asking.
 - **Software has a Firmware page** (when `fwupdmgr` is installed): devices, available updates with their notes, and installing them after a warning.
 - **Terminal: dragging works in programs that take over the mouse** (Claude Code, vim, tmux, htop). The held button was not reported, so a drag looked like a hover.
