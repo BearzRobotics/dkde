@@ -5,4 +5,5 @@ Comment=Stopwatch, timer and alarm
 Exec=dkde-clock
 Icon=preferences-system-time
 Terminal=false
+StartupWMClass=org.dkde.clock
 Categories=Utility;

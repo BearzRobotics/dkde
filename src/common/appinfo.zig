@@ -271,6 +271,22 @@ pub fn trySpawn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]
     return true;
 }
 
+/// Opens another window of an app that may be running. A program that keeps to one instance only
+/// raises its window when launched again; its `new-window` desktop action asks for a new one.
+pub fn launchNewWindow(allocator: std.mem.Allocator, info: *gio.AppInfo) void {
+    const desktop: *giounix.DesktopAppInfo = @ptrCast(info);
+    const actions: [*]const ?[*:0]const u8 = @ptrCast(desktop.listActions()); // Null-terminated.
+    var i: usize = 0;
+    while (actions[i]) |name| : (i += 1) {
+        if (!std.mem.eql(u8, std.mem.span(name), "new-window")) continue;
+        const hush: ?Hush = if (isOurs(std.mem.span(info.getExecutable()))) null else .begin();
+        desktop.launchAction("new-window", null);
+        if (hush) |h| h.end();
+        return;
+    }
+    launch(allocator, info);
+}
+
 /// Launches a desktop entry. `Terminal=true` entries run inside `dkde-term`
 /// (SPEC.md 5.2); GIO would pick its own terminal emulator.
 pub fn launch(allocator: std.mem.Allocator, info: *gio.AppInfo) void {

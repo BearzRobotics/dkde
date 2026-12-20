@@ -5,4 +5,5 @@ Comment=Create, format and delete disk partitions
 Exec=dkde-parted
 Icon=drive-harddisk
 Terminal=false
+StartupWMClass=org.dkde.parted
 Categories=System;Utility;

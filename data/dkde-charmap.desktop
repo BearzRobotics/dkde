@@ -5,4 +5,5 @@ Comment=Pick and copy Unicode characters
 Exec=dkde-charmap
 Icon=accessories-character-map
 Terminal=false
+StartupWMClass=org.dkde.charmap
 Categories=Utility;

@@ -2,6 +2,13 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- **Taskbar: New window** is in an open app's right-click menu.
+- **Taskbar: fixed a use-after-free** when buttons were removed or the bar was rebuilt.
+- **Calendar, Character Map, Clock, Color, Help, Hex, Partitions, PDF and Software windows now match their launchers,** so pinning them no longer gives a second, generic button.
+- **The `.deb` recommends swaylock,** without which the screen cannot be locked.
+
 ## 0.3.9-rc20 (2026-12-19)
 
 - **Settings has a Files page:** hidden files, view, sort, sidebar folders, the right-click menu, your own menu commands, and the switch below. An open Files window follows the changes. The keyboard shortcuts are as before.

@@ -16,7 +16,7 @@ msgstr ""
 msgid ", which says nothing of later."
 msgstr ""
 
-#: src/settings/loginpage.zig:97
+#: src/settings/loginpage.zig:93
 msgid "/etc/dkde/greeter.toml exists but cannot be read, so it is not changed here. Check its permissions and size."
 msgstr ""
 
@@ -32,7 +32,7 @@ msgstr ""
 msgid "0 never. The machine must be able to suspend without a password."
 msgstr ""
 
-#: src/settings/loginpage.zig:154
+#: src/settings/loginpage.zig:150
 msgid "12-hour"
 msgstr ""
 
@@ -40,7 +40,7 @@ msgstr ""
 msgid "12-hour clock (AM/PM)"
 msgstr ""
 
-#: src/settings/loginpage.zig:153
+#: src/settings/loginpage.zig:149
 msgid "24-hour"
 msgstr ""
 
@@ -72,11 +72,11 @@ msgstr ""
 msgid "A font of your own for the native names. Without one, the program uses the open-source fonts it carries (Noto Sans Hebrew, Ethiopic and Coptic, Droid Sans Fallback)"
 msgstr ""
 
-#: src/settings/printerpage.zig:1136
+#: src/settings/printerpage.zig:1138
 msgid "A job could not be cancelled. Jobs of other accounts need the administrator."
 msgstr ""
 
-#: src/settings/loginpage.zig:121
+#: src/settings/loginpage.zig:117
 msgid "A list shows every account; the chosen one opens for its password. The box shows one account with arrows between them."
 msgstr ""
 
@@ -92,7 +92,7 @@ msgstr ""
 msgid "A notification while running on the battery. 0 turns the warnings off. A computer without a battery is never checked."
 msgstr ""
 
-#: src/settings/printerpage.zig:760
+#: src/settings/printerpage.zig:761
 msgid "A paused printer keeps the jobs sent to it and prints them when it is resumed."
 msgstr ""
 
@@ -144,7 +144,7 @@ msgstr ""
 msgid "A slideshow folder replaces the single wallpaper image. 0 minutes keeps the first picture."
 msgstr ""
 
-#: src/settings/loginpage.zig:140
+#: src/settings/loginpage.zig:136
 msgid "A small picture in the bottom corner. A path; empty for none."
 msgstr ""
 
@@ -184,7 +184,7 @@ msgstr ""
 msgid "Accounts"
 msgstr ""
 
-#: src/pdf/main.zig:287 src/pdf/main.zig:2690 src/pdf/stampdialog.zig:192 src/settings/printerpage.zig:1224 ...
+#: src/pdf/main.zig:287 src/pdf/main.zig:2690 src/pdf/stampdialog.zig:192 src/settings/printerpage.zig:1226 ...
 msgid "Add"
 msgstr ""
 
@@ -228,11 +228,11 @@ msgstr ""
 msgid "Add a font file (TTF or OTF) without installing it"
 msgstr ""
 
-#: src/settings/printerpage.zig:1191
+#: src/settings/printerpage.zig:1193
 msgid "Add a printer"
 msgstr ""
 
-#: src/settings/printerpage.zig:1338 src/settings/printerpage.zig:1503
+#: src/settings/printerpage.zig:1340 src/settings/printerpage.zig:1505
 msgid "Add a printer."
 msgstr ""
 
@@ -272,7 +272,7 @@ msgstr ""
 msgid "Add user"
 msgstr ""
 
-#: src/settings/hwpages.zig:826 src/settings/printerpage.zig:716
+#: src/settings/hwpages.zig:826 src/settings/printerpage.zig:717
 msgid "Address"
 msgstr ""
 
@@ -332,11 +332,11 @@ msgstr ""
 msgid "Align desktop icons to grid"
 msgstr ""
 
-#: src/settings/printerpage.zig:968
+#: src/settings/printerpage.zig:970
 msgid "Align the print head"
 msgstr ""
 
-#: src/settings/printerpage.zig:972
+#: src/settings/printerpage.zig:974
 msgid "Align the print heads (HP)"
 msgstr ""
 
@@ -424,7 +424,7 @@ msgstr ""
 msgid "Applied."
 msgstr ""
 
-#: src/settings/loginpage.zig:302
+#: src/settings/loginpage.zig:298
 msgid "Applied. The login screen shows it the next time it appears."
 msgstr ""
 
@@ -464,7 +464,7 @@ msgstr ""
 msgid "Arrangement"
 msgstr ""
 
-#: src/settings/printerpage.zig:683
+#: src/settings/printerpage.zig:684
 msgid "Asking the printer…"
 msgstr ""
 
@@ -504,7 +504,7 @@ msgstr ""
 msgid "Back to the scheme’s colours"
 msgstr ""
 
-#: src/settings/loginpage.zig:137 src/settings/window.zig:2883
+#: src/settings/loginpage.zig:133 src/settings/window.zig:2883
 msgid "Background"
 msgstr ""
 
@@ -512,7 +512,7 @@ msgstr ""
 msgid "Background opacity (%)"
 msgstr ""
 
-#: src/settings/loginpage.zig:139
+#: src/settings/loginpage.zig:135
 msgid "Background picture"
 msgstr ""
 
@@ -568,11 +568,11 @@ msgstr ""
 msgid "Bottom"
 msgstr ""
 
-#: src/pdf/stampdialog.zig:130 src/settings/loginpage.zig:128
+#: src/pdf/stampdialog.zig:130 src/settings/loginpage.zig:124
 msgid "Bottom left"
 msgstr ""
 
-#: src/pdf/stampdialog.zig:130 src/settings/loginpage.zig:129
+#: src/pdf/stampdialog.zig:130 src/settings/loginpage.zig:125
 msgid "Bottom right"
 msgstr ""
 
@@ -636,7 +636,7 @@ msgstr ""
 msgid "Calendars"
 msgstr ""
 
-#: src/settings/printerpage.zig:973
+#: src/settings/printerpage.zig:975
 msgid "Calibrate the colours (HP)"
 msgstr ""
 
@@ -648,7 +648,7 @@ msgstr ""
 msgid "Cancel _imaging"
 msgstr ""
 
-#: src/settings/printerpage.zig:1087
+#: src/settings/printerpage.zig:1089
 msgid "Cancel all jobs"
 msgstr ""
 
@@ -880,7 +880,7 @@ msgstr ""
 msgid "Capture cancelled."
 msgstr ""
 
-#: src/pdf/stampdialog.zig:129 src/settings/loginpage.zig:127
+#: src/pdf/stampdialog.zig:129 src/settings/loginpage.zig:123
 msgid "Centre"
 msgstr ""
 
@@ -892,7 +892,7 @@ msgstr ""
 msgid "Change"
 msgstr ""
 
-#: src/settings/printerpage.zig:743
+#: src/settings/printerpage.zig:744
 msgid "Change driver…"
 msgstr ""
 
@@ -912,7 +912,7 @@ msgstr ""
 msgid "Change single colours of the scheme above. Red, green and the rest are the ANSI colours programs ask for; the second row is their bright form."
 msgstr ""
 
-#: src/settings/loginpage.zig:297
+#: src/settings/loginpage.zig:293
 msgid "Change the login screen."
 msgstr ""
 
@@ -924,11 +924,11 @@ msgstr ""
 msgid "Change the time zone."
 msgstr ""
 
-#: src/settings/printerpage.zig:1505
+#: src/settings/printerpage.zig:1507
 msgid "Change this printer's driver."
 msgstr ""
 
-#: src/settings/printerpage.zig:826
+#: src/settings/printerpage.zig:827
 msgid "Change this printer's name and location."
 msgstr ""
 
@@ -1000,7 +1000,7 @@ msgstr ""
 msgid "Choose a VPN file (.conf or .ovpn)"
 msgstr ""
 
-#: src/settings/printerpage.zig:1375
+#: src/settings/printerpage.zig:1377
 msgid "Choose a driver"
 msgstr ""
 
@@ -1060,15 +1060,15 @@ msgstr ""
 msgid "Choose…"
 msgstr ""
 
-#: src/settings/printerpage.zig:967
+#: src/settings/printerpage.zig:969
 msgid "Clean"
 msgstr ""
 
-#: src/settings/printerpage.zig:967
+#: src/settings/printerpage.zig:969
 msgid "Clean the print head"
 msgstr ""
 
-#: src/settings/printerpage.zig:971
+#: src/settings/printerpage.zig:973
 msgid "Clean the print heads (HP)"
 msgstr ""
 
@@ -1112,7 +1112,7 @@ msgstr ""
 msgid "Clipboard read refused"
 msgstr ""
 
-#: src/clock/main.zig:77 src/settings/loginpage.zig:152 src/settings/loginpage.zig:256
+#: src/clock/main.zig:77 src/settings/loginpage.zig:148 src/settings/loginpage.zig:252
 msgid "Clock"
 msgstr ""
 
@@ -1128,7 +1128,7 @@ msgstr ""
 msgid "Clone to which disk?"
 msgstr ""
 
-#: src/edit/panels.zig:320 src/hex/main.zig:1893 src/panel/taskbar.zig:386 src/parted/main.zig:1179
+#: src/edit/panels.zig:320 src/hex/main.zig:1893 src/panel/taskbar.zig:392 src/parted/main.zig:1179
 msgid "Close"
 msgstr ""
 
@@ -1140,7 +1140,7 @@ msgstr ""
 msgid "Close _Pane"
 msgstr ""
 
-#: src/panel/taskbar.zig:387
+#: src/panel/taskbar.zig:393
 msgid "Close all windows"
 msgstr ""
 
@@ -1180,7 +1180,7 @@ msgstr ""
 msgid "Colour. The mouse wheel changes the thickness."
 msgstr ""
 
-#: src/settings/loginpage.zig:142
+#: src/settings/loginpage.zig:138
 msgid "Colours"
 msgstr ""
 
@@ -1220,7 +1220,7 @@ msgstr ""
 msgid "Compressing…"
 msgstr ""
 
-#: src/settings/loginpage.zig:134
+#: src/settings/loginpage.zig:130
 msgid "Computer name"
 msgstr ""
 
@@ -1556,11 +1556,11 @@ msgstr ""
 msgid "Delete this group"
 msgstr ""
 
-#: src/settings/printerpage.zig:764
+#: src/settings/printerpage.zig:765
 msgid "Deletes the printer and its waiting jobs from this computer."
 msgstr ""
 
-#: src/settings/loginpage.zig:256 src/settings/window.zig:2471
+#: src/settings/loginpage.zig:252 src/settings/window.zig:2471
 msgid "Desktop"
 msgstr ""
 
@@ -1664,11 +1664,11 @@ msgstr ""
 msgid "Drawing: drag on the page. Escape stops."
 msgstr ""
 
-#: src/settings/printerpage.zig:745
+#: src/settings/printerpage.zig:746
 msgid "Driver"
 msgstr ""
 
-#: src/settings/printerpage.zig:1309
+#: src/settings/printerpage.zig:1311
 msgid "Driver…"
 msgstr ""
 
@@ -1680,11 +1680,11 @@ msgstr ""
 msgid "E_xit"
 msgstr ""
 
-#: src/settings/loginpage.zig:138
+#: src/settings/loginpage.zig:134
 msgid "Each account's own background"
 msgstr ""
 
-#: src/settings/loginpage.zig:135
+#: src/settings/loginpage.zig:131
 msgid "Each account's picture, or its initial."
 msgstr ""
 
@@ -1872,7 +1872,7 @@ msgstr ""
 msgid "Find in files"
 msgstr ""
 
-#: src/settings/printerpage.zig:966
+#: src/settings/printerpage.zig:968
 msgid "Find this printer"
 msgstr ""
 
@@ -1976,7 +1976,7 @@ msgstr ""
 msgid "For DKDE's compositor and window manager: a floating window opens as big, and where, it was when you last closed that program. A rule below takes priority. Remembered places are kept in ~/.local/state/dkde/window-geometry (delete it to forget them)."
 msgstr ""
 
-#: src/settings/printerpage.zig:732
+#: src/settings/printerpage.zig:733
 msgid "For example: Office, second floor."
 msgstr ""
 
@@ -1984,7 +1984,7 @@ msgstr ""
 msgid "For typing Chinese, Japanese or Korean (needs fcitx5 or IBus). Automatic runs one only if the system is in one of those languages. Applies from your next sign-in."
 msgstr ""
 
-#: src/settings/loginpage.zig:157
+#: src/settings/loginpage.zig:153
 msgid "For your account"
 msgstr ""
 
@@ -2040,7 +2040,7 @@ msgstr ""
 msgid "Gateway, for example 192.168.1.1"
 msgstr ""
 
-#: src/settings/printerpage.zig:631
+#: src/settings/printerpage.zig:632
 msgid "General"
 msgstr ""
 
@@ -2112,19 +2112,19 @@ msgstr ""
 msgid "Guest session"
 msgstr ""
 
-#: src/settings/printerpage.zig:973
+#: src/settings/printerpage.zig:975
 msgid "HP's own tool, for printers that support it."
 msgstr ""
 
-#: src/settings/printerpage.zig:971
+#: src/settings/printerpage.zig:973
 msgid "HP's own tool: it walks through the cleaning levels."
 msgstr ""
 
-#: src/settings/printerpage.zig:972
+#: src/settings/printerpage.zig:974
 msgid "HP's own tool: prints a page and asks which patterns look best."
 msgstr ""
 
-#: src/settings/printerpage.zig:1034
+#: src/settings/printerpage.zig:1036
 msgid "HP's tool opens in its own window. Follow its steps."
 msgstr ""
 
@@ -2208,7 +2208,7 @@ msgstr ""
 msgid "How much"
 msgstr ""
 
-#: src/settings/loginpage.zig:133
+#: src/settings/loginpage.zig:129
 msgid "How round the list, the box and the password field are, in pixels. 0 is square."
 msgstr ""
 
@@ -2248,7 +2248,7 @@ msgstr ""
 msgid "Icons for apps, folders and file types"
 msgstr ""
 
-#: src/settings/printerpage.zig:966
+#: src/settings/printerpage.zig:968
 msgid "Identify"
 msgstr ""
 
@@ -2300,7 +2300,7 @@ msgstr ""
 msgid "Indentation"
 msgstr ""
 
-#: src/settings/printerpage.zig:717
+#: src/settings/printerpage.zig:718
 msgid "Ink and toner"
 msgstr ""
 
@@ -2472,7 +2472,7 @@ msgstr ""
 msgid "Lay the Novus Ordo, 1962 or Russian Orthodox liturgical calendar over the days"
 msgstr ""
 
-#: src/settings/loginpage.zig:120 src/settings/window.zig:2455
+#: src/settings/loginpage.zig:116 src/settings/window.zig:2455
 msgid "Layout"
 msgstr ""
 
@@ -2492,15 +2492,15 @@ msgstr ""
 msgid "Leave empty to use the detected one."
 msgstr ""
 
-#: src/settings/loginpage.zig:158
+#: src/settings/loginpage.zig:154
 msgid "Leaves a small copy of it where the login screen can read it. Takes effect the next time you sign in."
 msgstr ""
 
-#: src/pdf/stampdialog.zig:129 src/settings/hwpages.zig:1412 src/settings/loginpage.zig:126
+#: src/pdf/stampdialog.zig:129 src/settings/hwpages.zig:1412 src/settings/loginpage.zig:122
 msgid "Left"
 msgstr ""
 
-#: src/settings/printerpage.zig:523 src/settings/printerpage.zig:912
+#: src/settings/printerpage.zig:524 src/settings/printerpage.zig:914
 msgid "Level not reported"
 msgstr ""
 
@@ -2516,11 +2516,11 @@ msgstr ""
 msgid "List"
 msgstr ""
 
-#: src/settings/loginpage.zig:122
+#: src/settings/loginpage.zig:118
 msgid "List of accounts"
 msgstr ""
 
-#: src/settings/printerpage.zig:1456
+#: src/settings/printerpage.zig:1458
 msgid "List the printer drivers."
 msgstr ""
 
@@ -2544,7 +2544,7 @@ msgstr ""
 msgid "Local account"
 msgstr ""
 
-#: src/files/props.zig:76 src/files/window.zig:751 src/settings/printerpage.zig:732
+#: src/files/props.zig:76 src/files/window.zig:751 src/settings/printerpage.zig:733
 msgid "Location"
 msgstr ""
 
@@ -2592,7 +2592,7 @@ msgstr ""
 msgid "Login screen"
 msgstr ""
 
-#: src/settings/loginpage.zig:140
+#: src/settings/loginpage.zig:136
 msgid "Logo"
 msgstr ""
 
@@ -2600,11 +2600,11 @@ msgstr ""
 msgid "Look"
 msgstr ""
 
-#: src/settings/printerpage.zig:1214
+#: src/settings/printerpage.zig:1216
 msgid "Look for USB printers"
 msgstr ""
 
-#: src/settings/printerpage.zig:1273
+#: src/settings/printerpage.zig:1275
 msgid "Look for printers connected to this computer."
 msgstr ""
 
@@ -2612,7 +2612,7 @@ msgstr ""
 msgid "Looking at the signatures…"
 msgstr ""
 
-#: src/settings/printerpage.zig:1256
+#: src/settings/printerpage.zig:1258
 msgid "Looking for printers on the network…"
 msgstr ""
 
@@ -2636,7 +2636,7 @@ msgstr ""
 msgid "Main window width when tiling"
 msgstr ""
 
-#: src/settings/printerpage.zig:634
+#: src/settings/printerpage.zig:635
 msgid "Maintenance"
 msgstr ""
 
@@ -2652,11 +2652,11 @@ msgstr ""
 msgid "Makes text and apps larger or smaller."
 msgstr ""
 
-#: src/settings/printerpage.zig:966
+#: src/settings/printerpage.zig:968
 msgid "Makes the printer flash or beep, to tell which one it is."
 msgstr ""
 
-#: src/settings/printerpage.zig:1475
+#: src/settings/printerpage.zig:1477
 msgid "Many drivers match; the first are shown. Add more words to narrow them down."
 msgstr ""
 
@@ -2664,7 +2664,7 @@ msgstr ""
 msgid "Match _Case"
 msgstr ""
 
-#: src/panel/taskbar.zig:573
+#: src/panel/taskbar.zig:581
 msgid "Maximize"
 msgstr ""
 
@@ -2680,7 +2680,7 @@ msgstr ""
 msgid "Menu"
 msgstr ""
 
-#: src/panel/taskbar.zig:572
+#: src/panel/taskbar.zig:580
 msgid "Minimize"
 msgstr ""
 
@@ -2712,7 +2712,7 @@ msgstr ""
 msgid "More"
 msgstr ""
 
-#: src/settings/printerpage.zig:1396
+#: src/settings/printerpage.zig:1398
 msgid "Most printers made in the last ten years need no driver: choose \"IPP Everywhere\" or a \"driverless\" entry. Older ones need the driver of their maker (HPLIP for HP, for example)."
 msgstr ""
 
@@ -2772,7 +2772,7 @@ msgstr ""
 msgid "Mute"
 msgstr ""
 
-#: src/files/props.zig:44 src/hex/main.zig:3195 src/settings/printerpage.zig:731 src/settings/window.zig:1148 ...
+#: src/files/props.zig:44 src/hex/main.zig:3195 src/settings/printerpage.zig:732 src/settings/window.zig:1148 ...
 msgid "Name"
 msgstr ""
 
@@ -2896,6 +2896,10 @@ msgstr ""
 msgid "New tab (Ctrl+T)"
 msgstr ""
 
+#: src/panel/taskbar.zig:521
+msgid "New window"
+msgstr ""
+
 #: src/term/window.zig:299
 msgid "Newer match"
 msgstr ""
@@ -2928,7 +2932,7 @@ msgstr ""
 msgid "No Bluetooth adapter found, or bluetoothd is not running"
 msgstr ""
 
-#: src/settings/printerpage.zig:1280
+#: src/settings/printerpage.zig:1282
 msgid "No USB printers found."
 msgstr ""
 
@@ -2972,7 +2976,7 @@ msgstr ""
 msgid "No disks were found. You can also start dkde-hex with --device /dev/sdX."
 msgstr ""
 
-#: src/settings/printerpage.zig:1475
+#: src/settings/printerpage.zig:1477
 msgid "No driver matches. Try fewer words, or only the make."
 msgstr ""
 
@@ -3020,7 +3024,7 @@ msgstr ""
 msgid "No printers are set up yet. Add one, or check that the CUPS service (cupsd) is running."
 msgstr ""
 
-#: src/settings/printerpage.zig:1266
+#: src/settings/printerpage.zig:1268
 msgid "No printers found on the network. Check that the printer is on and on the same network, or type its address below."
 msgstr ""
 
@@ -3056,11 +3060,11 @@ msgstr ""
 msgid "Not a server address"
 msgstr ""
 
-#: src/settings/loginpage.zig:214 src/settings/loginpage.zig:241 src/settings/loginpage.zig:281
+#: src/settings/loginpage.zig:210 src/settings/loginpage.zig:237 src/settings/loginpage.zig:277
 msgid "Not applied yet."
 msgstr ""
 
-#: src/settings/loginpage.zig:303 src/settings/loginpage.zig:308
+#: src/settings/loginpage.zig:299 src/settings/loginpage.zig:304
 msgid "Not applied."
 msgstr ""
 
@@ -3108,7 +3112,7 @@ msgstr ""
 msgid "Nothing here matches."
 msgstr ""
 
-#: src/settings/printerpage.zig:1103
+#: src/settings/printerpage.zig:1105
 msgid "Nothing is waiting to print."
 msgstr ""
 
@@ -3144,7 +3148,7 @@ msgstr ""
 msgid "Novus Ordo"
 msgstr ""
 
-#: src/settings/printerpage.zig:844
+#: src/settings/printerpage.zig:845
 msgid "Now the default printer."
 msgstr ""
 
@@ -3160,7 +3164,7 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
-#: src/settings/loginpage.zig:132
+#: src/settings/loginpage.zig:128
 msgid "Of the list or the box, in pixels."
 msgstr ""
 
@@ -3216,7 +3220,7 @@ msgstr ""
 msgid "One item could not be copied or moved"
 msgstr ""
 
-#: src/settings/loginpage.zig:123
+#: src/settings/loginpage.zig:119
 msgid "One login box"
 msgstr ""
 
@@ -3268,7 +3272,7 @@ msgstr ""
 msgid "Opacity of windows without focus"
 msgstr ""
 
-#: src/files/window.zig:3822 src/files/window.zig:4593 src/panel/desktop.zig:290 src/panel/taskbar.zig:383 ...
+#: src/files/window.zig:3822 src/files/window.zig:4593 src/panel/desktop.zig:290 src/panel/taskbar.zig:389 ...
 msgid "Open"
 msgstr ""
 
@@ -3384,11 +3388,11 @@ msgstr ""
 msgid "Optional. If you use GNOME Online Accounts, the accounts you set up there (Google, Microsoft, Nextcloud, Fastmail, mail servers and more) are listed here, and dkde apps can use them. Sign in and out in its own window; dkde never asks for a password and never changes an account."
 msgstr ""
 
-#: src/calendar/main.zig:442 src/settings/printerpage.zig:632
+#: src/calendar/main.zig:442 src/settings/printerpage.zig:633
 msgid "Options"
 msgstr ""
 
-#: src/settings/printerpage.zig:1217
+#: src/settings/printerpage.zig:1219
 msgid "Or type the printer's address, for example ipp://192.168.1.20/ipp/print"
 msgstr ""
 
@@ -3404,7 +3408,7 @@ msgstr ""
 msgid "Other computers can then print to the printers you choose to share. Your firewall must allow port 631."
 msgstr ""
 
-#: src/settings/printerpage.zig:700
+#: src/settings/printerpage.zig:701
 msgid "Other computers on the network can print to this printer."
 msgstr ""
 
@@ -3468,7 +3472,7 @@ msgstr ""
 msgid "Pairing…"
 msgstr ""
 
-#: src/settings/printerpage.zig:723
+#: src/settings/printerpage.zig:724
 msgid "Paper"
 msgstr ""
 
@@ -3508,11 +3512,11 @@ msgstr ""
 msgid "Paste too large"
 msgstr ""
 
-#: src/settings/printerpage.zig:614 src/settings/printerpage.zig:760 src/settings/printerpage.zig:785
+#: src/settings/printerpage.zig:615 src/settings/printerpage.zig:761 src/settings/printerpage.zig:786
 msgid "Pause"
 msgstr ""
 
-#: src/settings/printerpage.zig:866
+#: src/settings/printerpage.zig:867
 msgid "Pause this printer."
 msgstr ""
 
@@ -3576,7 +3580,7 @@ msgstr ""
 msgid "Picture viewer"
 msgstr ""
 
-#: src/settings/loginpage.zig:135
+#: src/settings/loginpage.zig:131
 msgid "Pictures"
 msgstr ""
 
@@ -3588,7 +3592,7 @@ msgstr ""
 msgid "Pin to Start menu"
 msgstr ""
 
-#: src/panel/startmenu.zig:579 src/panel/taskbar.zig:388 src/panel/taskbar.zig:581
+#: src/panel/startmenu.zig:579 src/panel/taskbar.zig:394 src/panel/taskbar.zig:589
 msgid "Pin to taskbar"
 msgstr ""
 
@@ -3620,7 +3624,7 @@ msgstr ""
 msgid "Pointer trail"
 msgstr ""
 
-#: src/settings/loginpage.zig:125
+#: src/settings/loginpage.zig:121
 msgid "Position"
 msgstr ""
 
@@ -3628,7 +3632,7 @@ msgstr ""
 msgid "Position on screen"
 msgstr ""
 
-#: src/greeter/main.zig:217 src/settings/loginpage.zig:256
+#: src/greeter/main.zig:217 src/settings/loginpage.zig:252
 msgid "Power"
 msgstr ""
 
@@ -3660,11 +3664,11 @@ msgstr ""
 msgid "Previous match (Shift+F3)"
 msgstr ""
 
-#: src/settings/printerpage.zig:968 src/settings/printerpage.zig:969
+#: src/settings/printerpage.zig:970 src/settings/printerpage.zig:971
 msgid "Print"
 msgstr ""
 
-#: src/settings/printerpage.zig:756
+#: src/settings/printerpage.zig:757
 msgid "Print a test page"
 msgstr ""
 
@@ -3676,23 +3680,23 @@ msgstr ""
 msgid "Printers"
 msgstr ""
 
-#: src/settings/printerpage.zig:1280
+#: src/settings/printerpage.zig:1282
 msgid "Printers connected to this computer:"
 msgstr ""
 
-#: src/settings/printerpage.zig:1268
+#: src/settings/printerpage.zig:1270
 msgid "Printers found on the network:"
 msgstr ""
 
-#: src/settings/printerpage.zig:29 src/settings/printerpage.zig:757
+#: src/settings/printerpage.zig:29 src/settings/printerpage.zig:758
 msgid "Printing"
 msgstr ""
 
-#: src/settings/printerpage.zig:968
+#: src/settings/printerpage.zig:970
 msgid "Prints an alignment page."
 msgstr ""
 
-#: src/settings/printerpage.zig:969
+#: src/settings/printerpage.zig:971
 msgid "Prints the printer's own report."
 msgstr ""
 
@@ -3736,7 +3740,7 @@ msgstr ""
 msgid "Put a taskbar on the second and later screens as well"
 msgstr ""
 
-#: src/settings/printerpage.zig:466 src/settings/printerpage.zig:633
+#: src/settings/printerpage.zig:466 src/settings/printerpage.zig:634
 msgid "Queue"
 msgstr ""
 
@@ -3872,7 +3876,7 @@ msgstr ""
 msgid "Remote locations need gvfs"
 msgstr ""
 
-#: src/pdf/main.zig:289 src/settings/hwpages.zig:1304 src/settings/onlinepage.zig:520 src/settings/printerpage.zig:764 ...
+#: src/pdf/main.zig:289 src/settings/hwpages.zig:1304 src/settings/onlinepage.zig:520 src/settings/printerpage.zig:765 ...
 msgid "Remove"
 msgstr ""
 
@@ -3892,11 +3896,11 @@ msgstr ""
 msgid "Remove this calendar?"
 msgstr ""
 
-#: src/settings/printerpage.zig:870
+#: src/settings/printerpage.zig:871
 msgid "Remove this printer."
 msgstr ""
 
-#: src/settings/printerpage.zig:870
+#: src/settings/printerpage.zig:871
 msgid "Remove this printer?"
 msgstr ""
 
@@ -3904,7 +3908,7 @@ msgstr ""
 msgid "Remove this?"
 msgstr ""
 
-#: src/settings/printerpage.zig:761
+#: src/settings/printerpage.zig:762
 msgid "Remove…"
 msgstr ""
 
@@ -3968,7 +3972,7 @@ msgstr ""
 msgid "Restarting..."
 msgstr ""
 
-#: src/panel/taskbar.zig:572
+#: src/panel/taskbar.zig:580
 msgid "Restore"
 msgstr ""
 
@@ -3976,15 +3980,15 @@ msgstr ""
 msgid "Restore the defaults"
 msgstr ""
 
-#: src/settings/loginpage.zig:315
+#: src/settings/loginpage.zig:311
 msgid "Restore the login screen's defaults."
 msgstr ""
 
-#: src/settings/printerpage.zig:785
+#: src/settings/printerpage.zig:786
 msgid "Resume"
 msgstr ""
 
-#: src/settings/printerpage.zig:866
+#: src/settings/printerpage.zig:867
 msgid "Resume this printer."
 msgstr ""
 
@@ -4040,7 +4044,7 @@ msgstr ""
 msgid "Rotate _Right"
 msgstr ""
 
-#: src/settings/loginpage.zig:133
+#: src/settings/loginpage.zig:129
 msgid "Rounded corners"
 msgstr ""
 
@@ -4124,7 +4128,7 @@ msgstr ""
 msgid "Save image as"
 msgstr ""
 
-#: src/settings/printerpage.zig:733
+#: src/settings/printerpage.zig:734
 msgid "Save name and location"
 msgstr ""
 
@@ -4232,7 +4236,7 @@ msgstr ""
 msgid "Scrolling"
 msgstr ""
 
-#: src/pdf/main.zig:3198 src/settings/printerpage.zig:1406
+#: src/pdf/main.zig:3198 src/settings/printerpage.zig:1408
 msgid "Search"
 msgstr ""
 
@@ -4240,7 +4244,7 @@ msgstr ""
 msgid "Search Su_bfolders"
 msgstr ""
 
-#: src/settings/printerpage.zig:1213
+#: src/settings/printerpage.zig:1215
 msgid "Search again"
 msgstr ""
 
@@ -4284,11 +4288,11 @@ msgstr ""
 msgid "Search this folder"
 msgstr ""
 
-#: src/settings/printerpage.zig:1448
+#: src/settings/printerpage.zig:1450
 msgid "Searching the drivers…"
 msgstr ""
 
-#: src/settings/printerpage.zig:1253
+#: src/settings/printerpage.zig:1255
 msgid "Searching the network needs the cups-ipp-utils package (ippfind). You can still type an address below."
 msgstr ""
 
@@ -4356,7 +4360,7 @@ msgstr ""
 msgid "Selecting text also copies it to the clipboard"
 msgstr ""
 
-#: src/settings/printerpage.zig:969
+#: src/settings/printerpage.zig:971
 msgid "Self-test page"
 msgstr ""
 
@@ -4364,7 +4368,7 @@ msgstr ""
 msgid "Send all traffic through this VPN"
 msgstr ""
 
-#: src/settings/printerpage.zig:1029
+#: src/settings/printerpage.zig:1031
 msgid "Sent to the printer."
 msgstr ""
 
@@ -4436,19 +4440,19 @@ msgstr ""
 msgid "Share printers on this network."
 msgstr ""
 
-#: src/settings/printerpage.zig:750
+#: src/settings/printerpage.zig:751
 msgid "Share this printer"
 msgstr ""
 
-#: src/settings/printerpage.zig:812
+#: src/settings/printerpage.zig:813
 msgid "Share this printer."
 msgstr ""
 
-#: src/settings/printerpage.zig:233 src/settings/printerpage.zig:820
+#: src/settings/printerpage.zig:233 src/settings/printerpage.zig:821
 msgid "Sharing could not be changed"
 msgstr ""
 
-#: src/settings/printerpage.zig:698
+#: src/settings/printerpage.zig:699
 msgid "Sharing is off for this whole computer. Turn it on at the top of the Printers page."
 msgstr ""
 
@@ -4516,11 +4520,11 @@ msgstr ""
 msgid "Show libraries and tools"
 msgstr ""
 
-#: src/settings/loginpage.zig:158
+#: src/settings/loginpage.zig:154
 msgid "Show my desktop background"
 msgstr ""
 
-#: src/settings/loginpage.zig:159
+#: src/settings/loginpage.zig:155
 msgid "Show my picture"
 msgstr ""
 
@@ -4564,11 +4568,11 @@ msgstr ""
 msgid "Show window titles (off for icons only)"
 msgstr ""
 
-#: src/settings/loginpage.zig:151
+#: src/settings/loginpage.zig:147
 msgid "Shown"
 msgstr ""
 
-#: src/settings/loginpage.zig:134
+#: src/settings/loginpage.zig:130
 msgid "Shown at the top left."
 msgstr ""
 
@@ -4576,7 +4580,7 @@ msgstr ""
 msgid "Shown behind the picture, or on its own"
 msgstr ""
 
-#: src/settings/printerpage.zig:731
+#: src/settings/printerpage.zig:732
 msgid "Shown in print dialogs."
 msgstr ""
 
@@ -4588,7 +4592,7 @@ msgstr ""
 msgid "Shows every window of the desktop at once. Click one, or press Return, to go to it; Escape leaves."
 msgstr ""
 
-#: src/settings/loginpage.zig:138
+#: src/settings/loginpage.zig:134
 msgid "Shows the desktop background of the account that is chosen. Each account can turn this off for itself below."
 msgstr ""
 
@@ -4800,7 +4804,7 @@ msgstr ""
 msgid "Starting directory"
 msgstr ""
 
-#: src/settings/printerpage.zig:715
+#: src/settings/printerpage.zig:716
 msgid "Status"
 msgstr ""
 
@@ -4832,7 +4836,7 @@ msgstr ""
 msgid "Stop sharing printers."
 msgstr ""
 
-#: src/settings/printerpage.zig:812
+#: src/settings/printerpage.zig:813
 msgid "Stop sharing this printer."
 msgstr ""
 
@@ -4864,7 +4868,7 @@ msgstr ""
 msgid "Structure _panel"
 msgstr ""
 
-#: src/settings/loginpage.zig:121
+#: src/settings/loginpage.zig:117
 msgid "Style"
 msgstr ""
 
@@ -4988,7 +4992,7 @@ msgstr ""
 msgid "Terminal: _Go to This Folder"
 msgstr ""
 
-#: src/settings/printerpage.zig:860
+#: src/settings/printerpage.zig:861
 msgid "Test page sent to the printer."
 msgstr ""
 
@@ -5144,7 +5148,7 @@ msgstr ""
 msgid "The change goes on. You are told when it ends."
 msgstr ""
 
-#: src/settings/loginpage.zig:291
+#: src/settings/loginpage.zig:287
 msgid "The changes could not be read back."
 msgstr ""
 
@@ -5160,23 +5164,23 @@ msgstr ""
 msgid "The compositor used a pixel format dkde-snip cannot read."
 msgstr ""
 
-#: src/settings/printerpage.zig:844
+#: src/settings/printerpage.zig:845
 msgid "The default printer could not be set."
 msgstr ""
 
-#: src/settings/printerpage.zig:757
+#: src/settings/printerpage.zig:758
 msgid "The default printer is the one chosen first in print dialogs."
 msgstr ""
 
-#: src/settings/loginpage.zig:328
+#: src/settings/loginpage.zig:324
 msgid "The defaults are back."
 msgstr ""
 
-#: src/settings/loginpage.zig:322
+#: src/settings/loginpage.zig:318
 msgid "The defaults could not be restored"
 msgstr ""
 
-#: src/settings/loginpage.zig:151
+#: src/settings/loginpage.zig:147
 msgid "The desktop choice appears here only in the one-box style; in the list it is a button on the chosen account."
 msgstr ""
 
@@ -5212,11 +5216,11 @@ msgstr ""
 msgid "The download did not work"
 msgstr ""
 
-#: src/settings/printerpage.zig:1517
+#: src/settings/printerpage.zig:1519
 msgid "The driver could not be set"
 msgstr ""
 
-#: src/settings/printerpage.zig:1465
+#: src/settings/printerpage.zig:1467
 msgid "The drivers could not be listed."
 msgstr ""
 
@@ -5316,7 +5320,7 @@ msgstr ""
 msgid "The list of disks could not be read, so mounted disks cannot be ruled out."
 msgstr ""
 
-#: src/settings/loginpage.zig:307
+#: src/settings/loginpage.zig:303
 msgid "The login screen could not be changed"
 msgstr ""
 
@@ -5340,7 +5344,7 @@ msgstr ""
 msgid "The operations failed"
 msgstr ""
 
-#: src/settings/printerpage.zig:1163
+#: src/settings/printerpage.zig:1165
 msgid "The option could not be saved."
 msgstr ""
 
@@ -5392,19 +5396,19 @@ msgstr ""
 msgid "The place does not answer. Is the network share connected?"
 msgstr ""
 
-#: src/settings/printerpage.zig:834
+#: src/settings/printerpage.zig:835
 msgid "The printer could not be changed"
 msgstr ""
 
-#: src/settings/printerpage.zig:878
+#: src/settings/printerpage.zig:879
 msgid "The printer could not be removed"
 msgstr ""
 
-#: src/settings/printerpage.zig:1029
+#: src/settings/printerpage.zig:1031
 msgid "The printer did not accept it. It may be asleep, busy or offline."
 msgstr ""
 
-#: src/settings/printerpage.zig:1346
+#: src/settings/printerpage.zig:1348
 msgid "The printer was not added"
 msgstr ""
 
@@ -5480,7 +5484,7 @@ msgstr ""
 msgid "The target, or something on it, is in use. Unmount or close it first. Nothing was written."
 msgstr ""
 
-#: src/settings/printerpage.zig:860
+#: src/settings/printerpage.zig:861
 msgid "The test page could not be sent."
 msgstr ""
 
@@ -5676,19 +5680,19 @@ msgstr ""
 msgid "This paste may run commands"
 msgstr ""
 
-#: src/settings/printerpage.zig:545
+#: src/settings/printerpage.zig:546
 msgid "This printer does not report ink or toner levels."
 msgstr ""
 
-#: src/settings/printerpage.zig:932
+#: src/settings/printerpage.zig:934
 msgid "This printer does not report its paper trays. Paper size and tray are chosen in the Options tab."
 msgstr ""
 
-#: src/settings/printerpage.zig:976
+#: src/settings/printerpage.zig:978
 msgid "This printer offers no maintenance functions through the standard interfaces. Use the buttons on the printer, or its maker's own tool."
 msgstr ""
 
-#: src/settings/printerpage.zig:1056
+#: src/settings/printerpage.zig:1058
 msgid "This printer offers no options to change."
 msgstr ""
 
@@ -5736,11 +5740,11 @@ msgstr ""
 msgid "Top"
 msgstr ""
 
-#: src/settings/loginpage.zig:149
+#: src/settings/loginpage.zig:145
 msgid "Top bar"
 msgstr ""
 
-#: src/pdf/stampdialog.zig:128 src/settings/loginpage.zig:130
+#: src/pdf/stampdialog.zig:128 src/settings/loginpage.zig:126
 msgid "Top left"
 msgstr ""
 
@@ -5792,7 +5796,7 @@ msgstr ""
 msgid "Type a line number, or line:column."
 msgstr ""
 
-#: src/settings/printerpage.zig:1445
+#: src/settings/printerpage.zig:1447
 msgid "Type the make and model of the printer, for example: HP Envy"
 msgstr ""
 
@@ -5824,7 +5828,7 @@ msgstr ""
 msgid "Unlocked: administrator actions run without asking. Click to lock."
 msgstr ""
 
-#: src/panel/taskbar.zig:573
+#: src/panel/taskbar.zig:581
 msgid "Unmaximize"
 msgstr ""
 
@@ -5836,7 +5840,7 @@ msgstr ""
 msgid "Unpin from Start menu"
 msgstr ""
 
-#: src/panel/startmenu.zig:579 src/panel/taskbar.zig:508 src/panel/taskbar.zig:577
+#: src/panel/startmenu.zig:579 src/panel/taskbar.zig:512 src/panel/taskbar.zig:585
 msgid "Unpin from taskbar"
 msgstr ""
 
@@ -5884,7 +5888,7 @@ msgstr ""
 msgid "Usage rights"
 msgstr ""
 
-#: src/settings/printerpage.zig:1492
+#: src/settings/printerpage.zig:1494
 msgid "Use"
 msgstr ""
 
@@ -5896,7 +5900,7 @@ msgstr ""
 msgid "Use another administrator account for that, so you cannot lock yourself out."
 msgstr ""
 
-#: src/settings/printerpage.zig:755
+#: src/settings/printerpage.zig:756
 msgid "Use as default"
 msgstr ""
 
@@ -5928,7 +5932,7 @@ msgstr ""
 msgid "Use spaces"
 msgstr ""
 
-#: src/settings/printerpage.zig:967
+#: src/settings/printerpage.zig:969
 msgid "Use this when lines or colours are missing. It uses a little ink."
 msgstr ""
 
@@ -5936,7 +5940,7 @@ msgstr ""
 msgid "Used for the Start button, selections and highlights"
 msgstr ""
 
-#: src/settings/loginpage.zig:139
+#: src/settings/loginpage.zig:135
 msgid "Used when an account has none (or this is off). A path to a picture; empty shows the colour."
 msgstr ""
 
@@ -5988,7 +5992,7 @@ msgstr ""
 msgid "Wait for the running operation to finish, or cancel it, before closing."
 msgstr ""
 
-#: src/settings/loginpage.zig:296 src/settings/loginpage.zig:314
+#: src/settings/loginpage.zig:292 src/settings/loginpage.zig:310
 msgid "Waiting for the administrator…"
 msgstr ""
 
@@ -6052,7 +6056,7 @@ msgstr ""
 msgid "What the taskbar clock shows."
 msgstr ""
 
-#: src/settings/printerpage.zig:745
+#: src/settings/printerpage.zig:746
 msgid "What turns documents into something this printer understands."
 msgstr ""
 
@@ -6144,7 +6148,7 @@ msgstr ""
 msgid "Wi-Fi password"
 msgstr ""
 
-#: src/settings/loginpage.zig:132
+#: src/settings/loginpage.zig:128
 msgid "Width"
 msgstr ""
 
@@ -6344,7 +6348,7 @@ msgstr ""
 msgid "Your other shortcuts (from rc.xml)"
 msgstr ""
 
-#: src/settings/printerpage.zig:1042
+#: src/settings/printerpage.zig:1044
 msgid "Your own choices for this printer: paper, quality, two-sided printing. They apply to what you print, not to other accounts."
 msgstr ""
 
@@ -6352,7 +6356,7 @@ msgstr ""
 msgid "Your own menu commands"
 msgstr ""
 
-#: src/settings/loginpage.zig:159
+#: src/settings/loginpage.zig:155
 msgid "Your profile picture, the same way."
 msgstr ""
 
@@ -6836,11 +6840,11 @@ msgstr ""
 msgid "filling forms, signing and annotating"
 msgstr ""
 
-#: src/settings/loginpage.zig:176
+#: src/settings/loginpage.zig:172
 msgid "greetd here runs a different login screen. These settings only change dkde's own."
 msgstr ""
 
-#: src/settings/loginpage.zig:173
+#: src/settings/loginpage.zig:169
 msgid "greetd is not set up on this computer, so there is no login screen to change yet."
 msgstr ""
 

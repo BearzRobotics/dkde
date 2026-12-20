@@ -5,4 +5,5 @@ Comment=DKDE documentation and manual pages
 Exec=dkde-help
 Icon=help-browser
 Terminal=false
+StartupWMClass=org.dkde.help
 Categories=Utility;Documentation;

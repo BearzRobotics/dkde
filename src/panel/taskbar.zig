@@ -218,6 +218,11 @@ pub const Taskbar = struct {
 
     fn freeEntry(self: *Taskbar, entry: *Entry) void {
         cancelHover(entry);
+        // The popovers are children of the button. The entry's reference keeps the button alive until
+        // here, whichever of the widget tree and the bookkeeping is torn down first.
+        entry.menu.as(gtk.Widget).unparent();
+        entry.list_popover.as(gtk.Widget).unparent();
+        entry.button.as(gobject.Object).unref();
         entry.members.deinit(self.allocator);
         if (entry.pin_id) |p| self.allocator.free(p);
         self.allocator.free(entry.key);
@@ -368,6 +373,7 @@ pub const Taskbar = struct {
         content.append(count.as(gtk.Widget));
 
         const button = gtk.Button.new();
+        _ = button.as(gobject.Object).refSink(); // The entry's own, dropped in freeEntry.
         button.setChild(content.as(gtk.Widget));
         button.as(gtk.Widget).addCssClass("dkde-task");
         // Like Windows: a capped width, left-aligned. The bar only squeezes
@@ -451,9 +457,6 @@ pub const Taskbar = struct {
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Entry, &onKeyPressed, entry, .{});
         button.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
-        // The popovers are children of the button; unparent them with it.
-        _ = gtk.Widget.signals.destroy.connect(button, *Entry, &onButtonDestroy, entry, .{});
-
         self.box.append(button.as(gtk.Widget));
         try self.buttons.put(self.allocator, owned_key, entry);
         return entry;
@@ -500,6 +503,7 @@ pub const Taskbar = struct {
             defer a.free(name);
             widget.setTooltipText(name);
         } else entry.icon.setFromIconName("application-x-executable");
+        entry.open_item.setLabel(common.tr("Open"));
         entry.open_item.as(gtk.Widget).setVisible(1);
         entry.restore.as(gtk.Widget).setVisible(0);
         entry.maximize.as(gtk.Widget).setVisible(0);
@@ -513,7 +517,11 @@ pub const Taskbar = struct {
         if (entry.members.items.len == 0) return updateIdle(entry);
         const a = entry.taskbar.allocator;
         setClass(entry.button.as(gtk.Widget), "pinned", entry.pin_id != null);
-        entry.open_item.as(gtk.Widget).setVisible(0);
+        // Another window of the same app, when it has a desktop entry.
+        entry.open_item.setLabel(common.tr("New window"));
+        const known = appInfo(entry);
+        if (known) |info| info.as(gobject.Object).unref();
+        entry.open_item.as(gtk.Widget).setVisible(@intFromBool(known != null));
         entry.restore.as(gtk.Widget).setVisible(1);
         entry.maximize.as(gtk.Widget).setVisible(1);
         entry.close_item.as(gtk.Widget).setVisible(1);
@@ -614,7 +622,9 @@ pub const Taskbar = struct {
 
     fn onOpenClicked(_: *gtk.Button, entry: *Entry) callconv(.c) void {
         entry.menu.popdown();
-        launch(entry);
+        const info = appInfo(entry) orelse return;
+        defer info.as(gobject.Object).unref();
+        common.appinfo.launchNewWindow(entry.taskbar.allocator, info);
     }
 
     fn onPinClicked(_: *gtk.Button, entry: *Entry) callconv(.c) void {
@@ -743,12 +753,5 @@ pub const Taskbar = struct {
     fn onCloseAllClicked(_: *gtk.Button, entry: *Entry) callconv(.c) void {
         entry.menu.popdown();
         for (entry.members.items) |t| t.close();
-    }
-
-    fn onButtonDestroy(button: *gtk.Button, entry: *Entry) callconv(.c) void {
-        _ = button;
-        cancelHover(entry);
-        entry.menu.as(gtk.Widget).unparent();
-        entry.list_popover.as(gtk.Widget).unparent();
     }
 };
