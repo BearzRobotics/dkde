@@ -3654,6 +3654,34 @@ pub const SettingsWindow = struct {
         return false;
     }
 
+    /// Browsers ask `org.freedesktop.FileManager1` for "show in folder", and whichever service file D-Bus
+    /// finds first answers, whatever the default app is. The person's own services folder comes first:
+    /// choosing Files there makes it answer; choosing another program leaves that program's own file to.
+    fn pointFileManagerService(self: *SettingsWindow, id: []const u8) void {
+        const dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/dbus-1/services", .{glib.getUserDataDir()}, 0) catch return;
+        defer self.allocator.free(dir);
+        const path = std.fmt.allocPrintSentinel(self.allocator, "{s}/org.freedesktop.FileManager1.service", .{dir}, 0) catch return;
+        defer self.allocator.free(path);
+        if (!std.mem.eql(u8, id, "dkde-files.desktop")) {
+            // Only our own file is removed.
+            var bytes: [*]u8 = undefined;
+            var len: usize = 0;
+            if (glib.fileGetContents(path, &bytes, &len, null) == 0) return;
+            defer glib.free(bytes);
+            if (std.mem.indexOf(u8, bytes[0..len], "dkde-files --service") != null) _ = glib.unlink(path);
+            return;
+        }
+        _ = glib.mkdirWithParents(dir, 0o755);
+        const text = "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/env dkde-files --service\n";
+        var err: ?*glib.Error = null;
+        if (glib.fileSetContents(path, text, text.len, &err) == 0) {
+            if (err) |e| {
+                log.warn("cannot write {s}: {s}", .{ path, e.f_message orelse "unknown" });
+                e.free();
+            }
+        }
+    }
+
     fn onRolePicked(picker: *gtk.DropDown, _: *gobject.ParamSpec, ctx: *RoleCtx) callconv(.c) void {
         const self = ctx.window;
         const role = roles[ctx.role];
@@ -3664,6 +3692,7 @@ pub const SettingsWindow = struct {
             self.shared.setString("default-apps", "terminal", id) catch {};
             return;
         }
+        if (std.mem.eql(u8, role.mime[0], "inode/directory")) self.pointFileManagerService(std.mem.span(app.getId() orelse ""));
         for (role.mime) |mime| {
             var err: ?*glib.Error = null;
             if (app.setAsDefaultForType(mime, &err) == 0) {

@@ -392,6 +392,8 @@ pub fn build(b: *std.Build) void {
         }
         // Which DKDE program opens what, until the person chooses otherwise.
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/dkde-mimeapps.list"), .prefix, "share/applications/dkde-mimeapps.list").step);
+        // "Show in folder" from browsers and other programs: D-Bus starts dkde-files --service for it.
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/dkde-files.FileManager1.service"), .prefix, "share/dbus-1/services/dkde-files.FileManager1.service").step);
         // The Fluent icon theme goes where every toolkit looks for icon themes.
         b.installDirectory(.{ .source_dir = b.path("icons/Fluent"), .install_dir = .prefix, .install_subdir = "share/icons/Fluent" });
         // Microsoft's Fluent UI System Icons for dkde's own controls; it inherits Fluent.

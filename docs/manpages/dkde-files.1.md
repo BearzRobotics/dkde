@@ -29,7 +29,7 @@ Keys such as Ctrl+L are the defaults and are not configurable.
 **-V**, **--version**
 : Print the version to standard output and exit with status 0.
 
-There are no other public options. **--archive-extract** and **--archive-pack** are internal helper modes (see ARCHIVES) and are not for typing. The string **--no-user-interaction** that appears in the source is an argument dkde-files passes to **udisksctl unmount**, not an option of dkde-files. Toolkit options of GLib and GTK (**--gtk-\***, **--gdk-\***, **--gapplication-\***, **--g-fatal-\***) are not rejected. Any other option that starts with **-** ends the run with status 2.
+There are no other public options. **--service** is a background mode: it answers the D-Bus name org.freedesktop.FileManager1 (ShowFolders, ShowItems, ShowItemProperties) that browsers and other programs call for "show in folder", and opens a Files window on the folder for each call; D-Bus starts it when it is needed, so it is not for typing. **--archive-extract** and **--archive-pack** are internal helper modes (see ARCHIVES) and are not for typing. The string **--no-user-interaction** that appears in the source is an argument dkde-files passes to **udisksctl unmount**, not an option of dkde-files. Toolkit options of GLib and GTK (**--gtk-\***, **--gdk-\***, **--gapplication-\***, **--g-fatal-\***) are not rejected. Any other option that starts with **-** ends the run with status 2.
 
 # OPERANDS
 DIRECTORY

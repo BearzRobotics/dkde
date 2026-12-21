@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **"Show in folder" from browsers opens dkde-files.** `dkde-files --service` answers `org.freedesktop.FileManager1` (ShowFolders, ShowItems, ShowItemProperties) on the session bus and opens a Files window; D-Bus starts it on demand (`dkde-files.FileManager1.service`). Choosing Files as the file manager in Settings, Default apps, also writes `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` so it wins over another file manager's service; choosing another one removes that file.
 - Files, icon views: less empty space between icons, and long names wrap anywhere over up to three lines instead of staying on one.
 - Files: Rename (F2 or the menu) edits the name in place, in the list or under the icon, instead of opening a window. Enter or a click elsewhere keeps it, Esc cancels.
 - Settings, Default apps: two apps with the same name (two "Files") now show their desktop-file name too, so the right one can be chosen as the file manager.

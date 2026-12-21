@@ -73,6 +73,9 @@ fn fail(_: []u8, err: anyerror) u8 {
 
 pub fn main(init: std.process.Init.Minimal) !void {
     if (archiveHelper(init)) |status| std.process.exit(status);
+    // The background service for "show in folder" (see service.zig).
+    if (init.args.vector.len == 2 and std.mem.eql(u8, std.mem.span(init.args.vector[1]), "--service"))
+        std.process.exit(@import("service.zig").run());
     cli.handle(init.args, .{
         .name = "dkde-files",
         .summary = "File manager",
