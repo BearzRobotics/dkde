@@ -8,12 +8,21 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-20, v0.3.9-rc23)
+## Start here (2026-12-21, v0.3.9-rc24)
 
-rc23 is rc22 plus one debug log line in the terminal's paste (`DKDE_LOG=debug`: which selection, how many bytes). The
+rc24 adds clipboard logging at `info`: dkde-term logs each clipboard/primary change (ours or another program's), each paste
+and each failed/empty paste; dkde-compositor logs each request to own a selection (focused app, type, serial, taken or
+IGNORED for a stale serial). Read `~/.local/state/dkde/dkde-term.log` and `dkde-compositor.log` (the session sets
+`DKDE_LOG_FILE=auto`, so stderr goes there, not to a `2>` redirect). The right-click Paste that gives old highlighted text
+is still NOT reproduced (owner's own rc23 pastes read the clipboard correctly); when it happens, compare the term's
+"changed" lines with the compositor's "requested by" lines. Other apps have similar silent failure paths: audit next.
+
+### rc23 (2026-12-20)
+
+rc23 is rc22 plus one debug log line in the terminal's paste. The
 right-click Paste that gives the last highlighted text instead of the clipboard (after copying in Brave) is NOT reproduced:
 headless runs with a real X11 copy source paste the clipboard correctly by menu and by Ctrl+Shift+V, with copy-on-select on
-and off. Wait for the owner's log line. wlroots only bridges an X11 clipboard copy to Wayland while an X11 window is focused.
+and off. wlroots only bridges an X11 clipboard copy to Wayland while an X11 window is focused.
 
 ### rc22 (2026-12-20)
 

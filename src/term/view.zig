@@ -901,7 +901,12 @@ pub const TerminalView = struct {
     }
 
     fn onClipboardChanged(c: *gdk.Clipboard, self: *TerminalView) callconv(.c) void {
-        self.refreshClipCache(c);
+        // Who owns each selection now, so a paste of stale text can be traced to the change that did or did not happen.
+        std.log.info("{s} changed: now held by {s}", .{
+            if (self.clipIndex(c) == 1) "primary selection" else "clipboard",
+            if (c.isLocal() != 0) "this terminal" else "another program",
+        });
+        if (self.profile.osc52_read) self.refreshClipCache(c);
     }
 
     fn refreshClipCache(self: *TerminalView, c: *gdk.Clipboard) void {
@@ -1920,12 +1925,13 @@ pub const TerminalView = struct {
         _ = gtk.DropTarget.signals.leave.connect(drop, *TerminalView, &onDragLeave, self, .{});
         widget_.addController(drop.as(gtk.EventController));
 
-        if (self.profile.osc52_read) {
+        // Always watched, for the log; the text is cached only for programs that may read it (OSC 52).
+        {
             const clips = [2]*gdk.Clipboard{ widget_.getClipboard(), widget_.getPrimaryClipboard() };
             for (clips, 0..) |c, i| {
                 self.clip_objs[i] = c;
                 self.clip_handlers[i] = gdk.Clipboard.signals.changed.connect(c, *TerminalView, &onClipboardChanged, self, .{});
-                self.refreshClipCache(c);
+                if (self.profile.osc52_read) self.refreshClipCache(c);
             }
         }
 
@@ -2221,14 +2227,19 @@ pub const TerminalView = struct {
         const area = self.area;
         defer area.as(gobject.Object).unref();
         var err: ?*glib.Error = null;
+        const which: []const u8 = if (self.clipIndex(clipboard) == 1) "primary selection" else "clipboard";
         const text = clipboard.readTextFinish(result, &err) orelse {
-            if (err) |e| e.free();
+            // Nothing is pasted, so the user sees nothing: the log is the only place that says why.
+            if (err) |e| {
+                std.log.warn("paste from the {s} failed: {s}", .{ which, std.mem.span(e.f_message orelse "no reason given") });
+                e.free();
+            } else std.log.warn("paste from the {s}: it holds no text", .{which});
             return;
         };
         defer glib.free(text);
         if (self.dead) return;
-        // Where a paste came from, for telling the clipboard from the highlighted text (DKDE_LOG=debug).
-        std.log.debug("paste: {s}, {d} bytes", .{ if (self.clipIndex(clipboard) == 1) "primary selection" else "clipboard", std.mem.span(text).len });
+        // Where a paste came from, for telling the clipboard from the highlighted text.
+        std.log.info("paste from the {s}: {d} bytes", .{ which, std.mem.span(text).len });
         self.paste(std.mem.span(text));
     }
 

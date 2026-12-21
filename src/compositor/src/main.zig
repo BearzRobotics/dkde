@@ -5528,9 +5528,41 @@ fn onNewVirtualPointer(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void 
     updateCapabilities();
 }
 
+/// Says in the log who asked to own a selection, and whether it took effect. wlroots ignores a request whose
+/// serial is older than the one it holds, so a program can ask and the old text stays: only the log shows that.
+fn logSelectionRequest(what: [*:0]const u8, mimes: ?*const c.wl_array, serial: u32, took: bool) void {
+    var app: [*c]const u8 = "none";
+    if (server.seat.*.keyboard_state.focused_surface) |surface| {
+        app = "other";
+        if (c.wlr_xdg_toplevel_try_from_wlr_surface(surface)) |top| {
+            if (top.*.app_id != null) app = top.*.app_id;
+        }
+    }
+    var first: [*c]const u8 = "";
+    var count: usize = 0;
+    if (mimes) |m| {
+        count = m.size / @sizeOf(?[*:0]u8);
+        if (count > 0) {
+            const items: [*]const ?[*:0]const u8 = @ptrCast(@alignCast(m.data));
+            if (items[0]) |t| first = t;
+        }
+    }
+    c._wlr_log(
+        c.WLR_INFO,
+        "%s requested by a program (focus: %s), serial %u, %zu types (first: %s): %s",
+        what,
+        app,
+        serial,
+        count,
+        first,
+        @as([*:0]const u8, if (took) "taken" else "IGNORED, a newer owner holds it"),
+    );
+}
+
 fn onRequestSetPrimary(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_seat_request_set_primary_selection_event = @ptrCast(@alignCast(data));
     c.wlr_seat_set_primary_selection(server.seat, event.source, event.serial);
+    logSelectionRequest("primary selection", if (event.source) |src| &src.*.mime_types else null, event.serial, server.seat.*.primary_selection_source == event.source);
 }
 
 /// wp-cursor-shape: the client names a shape ("pointer", "text") instead of sending an image.
@@ -5562,6 +5594,7 @@ fn onPointerFocusChange(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void
 fn onRequestSetSelection(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const event: *c.wlr_seat_request_set_selection_event = @ptrCast(@alignCast(data));
     c.wlr_seat_set_selection(server.seat, event.source, event.serial);
+    logSelectionRequest("clipboard", if (event.source) |src| &src.*.mime_types else null, event.serial, server.seat.*.selection_source == event.source);
 }
 
 // ---- settings ------------------------------------------------------------------------------------------------
@@ -6006,7 +6039,7 @@ fn runAutostart() void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc23";
+const version = "0.3.9-rc24";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

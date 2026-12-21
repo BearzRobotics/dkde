@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## 0.3.9-rc24 (2026-12-21)
+
+- **Clipboard logging.** The terminal now logs, at the default `info` level, every change of the clipboard and of the primary selection (and whether this terminal or another program now holds it), every paste (which selection, how many bytes), and a paste that fails or finds no text (`warn`, it used to vanish silently). The compositor logs every request to own the clipboard or primary selection: which program had the focus, the first type offered, the serial, and whether it was taken or ignored because a newer owner held it. Read them in `~/.local/state/dkde/dkde-term.log` and `dkde-compositor.log` (with `DKDE_LOG=info` or higher, or log files turned on in Settings, Developer). This is to find out why a right-click Paste gave old text.
+
 ## 0.3.9-rc23 (2026-12-20)
 
 - Terminal: with `DKDE_LOG=debug`, each paste logs whether it read the clipboard or the primary selection and how many bytes, to track down a right-click Paste that gave old highlighted text.
