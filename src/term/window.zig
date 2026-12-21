@@ -459,7 +459,7 @@ pub const TermWindow = struct {
     }
 
     /// term.toml changed (usually in Settings): open tabs follow the new
-    /// opacity of their profile. Fonts and colour schemes apply to new tabs.
+    /// opacity and colour scheme of their profile. Fonts apply to new tabs.
     fn onConfigFileChanged(config: *common.Config) void {
         for (all_windows.items) |w| if (w.config == config) w.onConfigChanged();
     }
@@ -470,6 +470,7 @@ pub const TermWindow = struct {
                 var fresh = profile_mod.load(self.allocator, self.config, p.view.profile.name) catch continue;
                 defer fresh.deinit(self.allocator);
                 p.view.setOpacity(fresh.opacity);
+                p.view.setColors(fresh.colors);
             }
         }
         self.updateTransparency();

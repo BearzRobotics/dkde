@@ -77,7 +77,58 @@ var watcher: ?*gio.AppInfoMonitor = null;
 /// Program names are chosen by the programs, so the list has a limit.
 const most_remembered = 512;
 
+/// The StartupWMClass of each pinned program's entry (empty when it has none, null when the entry is
+/// missing), so the taskbar does not open the files again at every change. Emptied with `found`.
+var pinned_classes: std.StringHashMapUnmanaged(?[]u8) = .empty;
+
+fn forgetPinned() void {
+    var it = pinned_classes.iterator();
+    while (it.next()) |entry| {
+        std.heap.c_allocator.free(entry.key_ptr.*);
+        if (entry.value_ptr.*) |c| std.heap.c_allocator.free(c);
+    }
+    pinned_classes.clearRetainingCapacity();
+}
+
+fn pinnedClass(pinned_id: []const u8) ?[]const u8 {
+    if (pinned_classes.get(pinned_id)) |known| return known;
+    const a = std.heap.c_allocator;
+    var class: ?[]u8 = null;
+    var idz: [256]u8 = undefined;
+    if (pinned_id.len < idz.len) {
+        @memcpy(idz[0..pinned_id.len], pinned_id);
+        idz[pinned_id.len] = 0;
+        if (giounix.DesktopAppInfo.new(@ptrCast(&idz))) |d| {
+            defer d.as(gobject.Object).unref();
+            class = a.dupe(u8, if (d.getStartupWmClass()) |c| std.mem.span(c) else "") catch null;
+        }
+    }
+    const key = a.dupe(u8, pinned_id) catch return class;
+    pinned_classes.put(a, key, class) catch a.free(key);
+    return class;
+}
+
+/// Which of the pinned programs (desktop ids) a window of `app_id` belongs to. Several entries can
+/// claim one window (Brave ships brave-browser.desktop and com.brave.Browser.desktop with the same
+/// StartupWMClass), and the one `find` picks may not be the pinned one, so each pinned entry is
+/// asked for itself.
+pub fn pinnedFor(app_id: []const u8, pinned: []const []const u8) ?[]const u8 {
+    if (app_id.len == 0) return null;
+    if (find(app_id)) |info| {
+        defer info.as(gobject.Object).unref();
+        if (info.getId()) |id_c| {
+            for (pinned) |p| if (std.mem.eql(u8, p, std.mem.span(id_c))) return p;
+        }
+    }
+    for (pinned) |p| {
+        const class = pinnedClass(p) orelse continue;
+        if (matches(p, if (class.len > 0) class else null, app_id)) return p;
+    }
+    return null;
+}
+
 fn forgetFound() void {
+    forgetPinned();
     var it = found.iterator();
     while (it.next()) |entry| {
         std.heap.c_allocator.free(entry.key_ptr.*);

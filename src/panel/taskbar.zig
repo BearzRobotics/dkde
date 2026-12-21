@@ -251,17 +251,7 @@ pub const Taskbar = struct {
         const pinned_ids = opts.pinned;
         for (list) |t| {
             if (!t.ready) continue;
-            var pin: ?[]const u8 = null;
-            if (pinned_ids.len > 0 and t.app_id.len > 0) {
-                if (common.appinfo.find(t.app_id)) |info| {
-                    defer info.as(gobject.Object).unref();
-                    if (info.getId()) |id_c| {
-                        for (pinned_ids) |p| if (std.mem.eql(u8, p, std.mem.span(id_c))) {
-                            pin = p;
-                        };
-                    }
-                }
-            }
+            const pin: ?[]const u8 = if (pinned_ids.len > 0) common.appinfo.pinnedFor(t.app_id, pinned_ids) else null;
             const key = if (opts.group and pin != null)
                 std.fmt.allocPrint(a, "pin:{s}", .{pin.?}) catch continue
             else if (opts.group and t.app_id.len > 0)

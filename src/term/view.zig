@@ -1312,6 +1312,22 @@ pub const TerminalView = struct {
         self.scheduleRefresh();
     }
 
+    /// Applies a changed colour scheme to a terminal that is already open (Settings changed it). A
+    /// profile in dkconsole mode gets its colours from that renderer and is left as it is.
+    pub fn setColors(self: *TerminalView, scheme: profile_mod.Scheme) void {
+        if (self.look != null) return;
+        if (std.meta.eql(self.colors, scheme)) return;
+        self.colors = scheme;
+        self.profile.colors = scheme;
+        self.term.colors.background = .init(glue.rgb(scheme.background));
+        self.term.colors.foreground = .init(glue.rgb(scheme.foreground));
+        self.term.colors.palette.changeDefault(self.allocator, glue.palette(scheme)) catch |err| log.warn("cannot change the palette: {s}", .{@errorName(err)});
+        // The renderer takes the palette again only when told it changed.
+        self.term.flags.dirty.palette = true;
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+    }
+
     /// Applies a changed background opacity and repaints everything.
     pub fn setOpacity(self: *TerminalView, opacity: f32) void {
         if (self.profile.opacity == opacity) return;
