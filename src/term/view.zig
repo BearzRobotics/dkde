@@ -1596,7 +1596,7 @@ pub const TerminalView = struct {
                 continue;
             }
             var fg = colors.fg;
-            if (style.flags.faint) fg = .{ .r = fg.r / 2 + colors.bg.r / 2, .g = fg.g / 2 + colors.bg.g / 2, .b = fg.b / 2 + colors.bg.b / 2 };
+            if (style.flags.faint) fg = dimmed(fg, colors.bg);
             setSource(cr, fg);
             const font_index: usize = @as(usize, @intFromBool(style.flags.bold)) | (@as(usize, @intFromBool(style.flags.italic)) << 1);
             self.layout.setFontDescription(self.fonts[font_index]);
@@ -1665,7 +1665,7 @@ pub const TerminalView = struct {
         if (style.flags.invisible) return;
         const colors = self.cellColors(raws[run[0]], styles[run[0]], default_fg, default_bg, isSelected(selected, run[0]));
         var fg = colors.fg;
-        if (style.flags.faint) fg = .{ .r = fg.r / 2 + colors.bg.r / 2, .g = fg.g / 2 + colors.bg.g / 2, .b = fg.b / 2 + colors.bg.b / 2 };
+        if (style.flags.faint) fg = dimmed(fg, colors.bg);
         setSource(cr, fg);
         const font_index: usize = @as(usize, @intFromBool(style.flags.bold)) | (@as(usize, @intFromBool(style.flags.italic)) << 1);
         self.layout.setFontDescription(self.fonts[font_index]);
@@ -1707,6 +1707,16 @@ pub const TerminalView = struct {
     fn isSelected(selected: ?[2]vt.size.CellCountInt, x: usize) bool {
         const range = selected orelse return false;
         return x >= range[0] and x <= range[1];
+    }
+
+    /// Faint text: two thirds of the colour over the background, as xterm shows it (the colour
+    /// itself at half strength was too dark against it).
+    fn dimmed(fg: vt.color.RGB, bg: vt.color.RGB) vt.color.RGB {
+        return .{
+            .r = @intCast((@as(u32, fg.r) * 2 + bg.r) / 3),
+            .g = @intCast((@as(u32, fg.g) * 2 + bg.g) / 3),
+            .b = @intCast((@as(u32, fg.b) * 2 + bg.b) / 3),
+        };
     }
 
     const CellColors = struct { fg: vt.color.RGB, bg: vt.color.RGB };
