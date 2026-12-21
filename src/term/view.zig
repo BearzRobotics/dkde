@@ -1014,7 +1014,7 @@ pub const TerminalView = struct {
         defer self.allocator.free(text);
         // Say so, though not for every one of a stream of copies.
         const now = glib.getMonotonicTime();
-        if (noteDue(self.last_clipboard_note, now, 10)) {
+        if (self.profile.osc52_notice and noteDue(self.last_clipboard_note, now, 10)) {
             self.last_clipboard_note = now;
             common.notify.send(common.tr("Clipboard changed"), common.tr("A program in the terminal put text on the clipboard. Check it before pasting somewhere else."), "utilities-terminal");
         }

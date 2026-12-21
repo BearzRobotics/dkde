@@ -85,6 +85,7 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | startup | string | "windowed" | windowed, maximized or fullscreen (first tab of a window). |
 | close-on-exit | string | "always" | When the program ends: always closes the pane, success closes it only for exit status 0 (not for a failure or a signal), never keeps it open to read the output. |
 | osc52 | boolean | true | Programs may set the clipboard (OSC 52); at most 100 000 bytes. |
+| osc52-notice | boolean | true | Show a notice when a program sets the clipboard (at most one every 10 seconds). |
 | osc52-read | boolean | false | Programs may read the clipboard (OSC 52 "?", Kitty OSC 5522), only while the pane is in view, with a notice each time. |
 | allow-resize-requests | boolean | false | Programs may resize the window (CSI 8 ; rows ; columns t). |
 | opacity | integer | 100 | Percent, clamped to 20-100; below 100 the background is see-through. |

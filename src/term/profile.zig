@@ -41,6 +41,8 @@ pub const Profile = struct {
     colors: Scheme,
     cursor: CursorStyle,
     osc52: bool,
+    /// Say so when a program sets the clipboard (on by default).
+    osc52_notice: bool = true,
     /// 0.2 to 1.0; below 1 the terminal background is see-through.
     opacity: f32,
     /// Fixed tab title; empty follows the program's title.
@@ -167,6 +169,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .colors = colors,
         .cursor = parseCursor(cursor_text),
         .osc52 = cfg.getBool(group, "osc52", true),
+        .osc52_notice = cfg.getBool(group, "osc52-notice", true),
         .opacity = opacityFromPercent(cfg.getInt(group, "opacity", 100)),
         .title = title,
         .icon = icon,

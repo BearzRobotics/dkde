@@ -257,6 +257,7 @@ pub const defaults = [_]Entry{
     .{ .key = "W-S-f", .action = "fire" },
     .{ .key = "W-S-p", .action = "paint" },
     .{ .key = "W-S-c", .action = "paint-clear" },
+    .{ .key = "W-c", .action = "put center" },
     .{ .key = "W-g", .action = "group" },
     .{ .key = "W-bracketright", .action = "next-tab" },
     .{ .key = "W-bracketleft", .action = "prev-tab" },

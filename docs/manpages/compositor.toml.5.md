@@ -186,6 +186,7 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Super+M | lens |
 | Super+Shift+F | fire |
 | Super+Shift+P, Super+Shift+C | paint, paint-clear |
+| Super+C | put center (brings a window whose title bar is off screen back to the middle) |
 | Super+G, Super+], Super+[ | group, next-tab, prev-tab |
 | Super+Shift+S | shelf |
 | Super+Shift+R | rollup |

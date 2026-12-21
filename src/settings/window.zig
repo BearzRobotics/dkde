@@ -2842,6 +2842,7 @@ pub const SettingsWindow = struct {
             sub.section(inner, common.tr("Behaviour"));
             addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
             addRow(inner, common.tr("Allow programs to set the clipboard"), self.toggle(&self.term, group, "osc52", true).as(gtk.Widget));
+            addRow(inner, common.tr("Tell me when they do"), self.toggle(&self.term, group, "osc52-notice", true).as(gtk.Widget));
 
             if (!builtin) {
                 const remove = gtk.Button.newWithLabel(common.tr("Remove profile"));
