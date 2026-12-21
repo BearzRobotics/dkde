@@ -1,4 +1,4 @@
-# Handoff, 2026-12-19
+# Handoff, 2026-12-20
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. The first section is current. Older dated handoffs
@@ -8,9 +8,15 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-19, v0.3.9-rc20)
+## Start here (2026-12-20, v0.3.9-rc21)
 
-v0.3.9-rc20 is a pre-release: Files lists unmounted internal partitions (the owner's NTFS ones did not
+v0.3.9-rc21 is a pre-release. Screen-off now blanks by wlr-output-power-management (the dev PC's AMD card lost
+its video after the old disable-the-outputs path let it power down), and dkde-idle checks the screens came back:
+tested headless only, not on the amdgpu machine, and the fallback and retry paths were not exercised. Also:
+PDF arrow keys, the pinned-Brave duplicate button, open terminals following a scheme change, the linux
+scheme's bold and faint text, and `dkde-theme pack`/`install` (`CHANGELOG.md`). Open: right-click Paste in the
+terminal gave old text after a copy in Brave (not reproduced with an X11 `xsel` source). Before it,
+v0.3.9-rc20 was a pre-release: Files lists unmounted internal partitions (the owner's NTFS ones did not
 show), and Settings has a Files page (`CHANGELOG.md`). Not yet tried on the owner's laptop: a real click to
 mount its NTFS partition. Before it, v0.3.9-rc19 had the new Software design, its crash and close-during-install fixes,
 dkconsole 0.7.0-rc11 and the Settings, panel and greeter changes (`CHANGELOG.md`).

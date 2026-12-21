@@ -47,8 +47,8 @@ Commands:
                        chosen as the theme, without installing it. Nothing
                        is written to your settings.
 
-Exit status: 0 done; 1 the theme has errors (check, pack, install), the folder or
-file exists (new, palette, pack, install) or cannot be written;
+Exit status: 0 done; 1 the theme has errors (check, pack, install), the
+folder or file exists (new, palette, pack, install) or cannot be written;
 2 unknown option or command, or a missing argument.
 Manual: man dkde-theme, man theme.toml
 """

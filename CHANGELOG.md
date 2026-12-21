@@ -2,8 +2,15 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc21 (2026-12-20)
 
+- **Screens are blanked by power mode, not by disabling them.** dkde-compositor serves `wlr-output-power-management` and dkde-idle uses it, so the outputs keep their mode and place while dark. Before, screen-off disabled every output, and on an AMD card the GPU could power down and fail to bring the display back. Without the protocol, dkde-idle falls back to disabling the outputs as before.
+- **dkde-idle checks the screens came back.** About 1.5 seconds after waking it looks, and switches any screen still dark on again, up to three times. Each power change is in its log.
+- **PDF viewer: the arrow, Page Up/Down, Home and End keys scroll** even when the page does not have the keyboard focus (a freshly opened document).
+- **Taskbar: a pinned app no longer gets a second button** when two desktop entries share one window class (Brave has two).
+- **Terminal: a colour scheme changed in Settings applies to open tabs,** not only new ones.
+- **Terminal, linux scheme: bold text in the default colour is bright white,** as on the Linux console, and faint text is two thirds of its colour, as in xterm.
+- **`dkde-theme pack` and `dkde-theme install`:** make a `.tar.gz` or `.zip` of a theme and install one for you (`~/.local/share/dkde/themes`) or for everyone (`--system`). Archives that climb out of their folder, hold links or are over 256 MB are refused.
 - **Printers page redesigned.** One page: your printers, then those found on the network and USB, added with one click or by IP address. When none is found it says whether the computer sees a USB printer and what to check.
 - **Software works with apt** (Debian, Ubuntu): browse, install, update and remove system packages. Remove lists every package that would go before asking.
 - **Software has a Firmware page** (when `fwupdmgr` is installed): devices, available updates with their notes, and installing them after a warning.
