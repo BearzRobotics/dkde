@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## 0.3.9-rc23 (2026-12-20)
+
+- Terminal: with `DKDE_LOG=debug`, each paste logs whether it read the clipboard or the primary selection and how many bytes, to track down a right-click Paste that gave old highlighted text.
+
 ## 0.3.9-rc22 (2026-12-20)
 
 - **"Show in folder" from browsers opens the default file manager.** `dkde-files --service` answers `org.freedesktop.FileManager1` (ShowFolders, ShowItems, ShowItemProperties) on the session bus; D-Bus starts it on demand (`dkde-files.FileManager1.service`). For an item the folder opens with the item chosen (`dkde-files FILE` does the same). If another file manager is the default, the service hands the folder to it. The panel and Settings, Default apps, keep `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` in step with the default, so Files wins over another file manager's service file only while it is the default.

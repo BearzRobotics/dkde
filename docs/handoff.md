@@ -8,7 +8,14 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-20, v0.3.9-rc22)
+## Start here (2026-12-20, v0.3.9-rc23)
+
+rc23 is rc22 plus one debug log line in the terminal's paste (`DKDE_LOG=debug`: which selection, how many bytes). The
+right-click Paste that gives the last highlighted text instead of the clipboard (after copying in Brave) is NOT reproduced:
+headless runs with a real X11 copy source paste the clipboard correctly by menu and by Ctrl+Shift+V, with copy-on-select on
+and off. Wait for the owner's log line. wlroots only bridges an X11 clipboard copy to Wayland while an X11 window is focused.
+
+### rc22 (2026-12-20)
 
 rc22 adds, on top of rc21 (below): Files renames in place (F2; New Folder still asks in a window), tighter icon views
 with wrapping names, `dkde-files --service` answering `org.freedesktop.FileManager1` ("show in folder" from browsers;
