@@ -2227,6 +2227,8 @@ pub const TerminalView = struct {
         };
         defer glib.free(text);
         if (self.dead) return;
+        // Where a paste came from, for telling the clipboard from the highlighted text (DKDE_LOG=debug).
+        std.log.debug("paste: {s}, {d} bytes", .{ if (self.clipIndex(clipboard) == 1) "primary selection" else "clipboard", std.mem.span(text).len });
         self.paste(std.mem.span(text));
     }
 
