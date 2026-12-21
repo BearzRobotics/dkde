@@ -2761,6 +2761,8 @@ pub const SettingsWindow = struct {
             return;
         };
         ctx.entry.as(gtk.Widget).removeCssClass("error");
+        // Only the built-in "dksh" ran until now: keep it as a saved profile beside the new one.
+        if (names.len == 0 and !std.mem.eql(u8, name, "dksh")) self.term.setString("profile:dksh", "command", "") catch return;
         const group = std.fmt.allocPrintSentinel(self.allocator, "profile:{s}", .{name}, 0) catch return;
         defer self.allocator.free(group);
         // A profile exists once it has a key; start it with the login shell.
@@ -2777,7 +2779,10 @@ pub const SettingsWindow = struct {
         const names = self.term.groupsWithPrefix(self.allocator, "profile:") catch return;
         defer common.config.freeStringList(self.allocator, names);
 
-        for (names) |name| {
+        // With no saved profile the terminal still runs one, "dksh"; show it so it can be edited (the first change saves it).
+        const builtin = names.len == 0;
+        for (0..if (builtin) 1 else names.len) |index| {
+            const name: []const u8 = if (builtin) "dksh" else names[index];
             const frame = gtk.Frame.new(null);
             const inner = gtk.Box.new(.vertical, 6);
             inner.as(gtk.Widget).setMarginTop(8);
@@ -2838,13 +2843,15 @@ pub const SettingsWindow = struct {
             addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
             addRow(inner, common.tr("Allow programs to set the clipboard"), self.toggle(&self.term, group, "osc52", true).as(gtk.Widget));
 
-            const remove = gtk.Button.newWithLabel(common.tr("Remove profile"));
-            const ctx = self.allocator.create(RemoveProfileCtx) catch continue;
-            ctx.* = .{ .window = self, .group = group };
-            _ = gtk.Button.signals.clicked.connect(remove, *RemoveProfileCtx, &onRemoveProfile, ctx, .{});
-            _ = gtk.Widget.signals.destroy.connect(remove, *RemoveProfileCtx, &onRemoveProfileDestroy, ctx, .{});
-            remove.as(gtk.Widget).setHalign(.end);
-            inner.append(remove.as(gtk.Widget));
+            if (!builtin) {
+                const remove = gtk.Button.newWithLabel(common.tr("Remove profile"));
+                const ctx = self.allocator.create(RemoveProfileCtx) catch continue;
+                ctx.* = .{ .window = self, .group = group };
+                _ = gtk.Button.signals.clicked.connect(remove, *RemoveProfileCtx, &onRemoveProfile, ctx, .{});
+                _ = gtk.Widget.signals.destroy.connect(remove, *RemoveProfileCtx, &onRemoveProfileDestroy, ctx, .{});
+                remove.as(gtk.Widget).setHalign(.end);
+                inner.append(remove.as(gtk.Widget));
+            }
             box.append(frame.as(gtk.Widget));
         }
     }
