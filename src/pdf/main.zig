@@ -3743,14 +3743,43 @@ const Window = struct {
         return 0;
     }
 
-    fn onScreenKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Window) callconv(.c) c_int {
+    /// The arrow, page, Home and End keys scroll the document wherever the keyboard is, unless it
+    /// is in a field where they edit text. (GTK scrolls only while the page itself has the focus,
+    /// which a freshly opened document does not.)
+    fn scrollKey(self: *Window, keyval: c_uint, state: gdk.ModifierType) bool {
+        if (state.control_mask or state.alt_mask or state.shift_mask) return false;
+        const d = self.active() orelse return false;
+        if (d.book != null) return false;
+        // A text field's inner widget is the one that has the focus: look up through its parents.
+        var w: ?*gtk.Widget = self.window.as(gtk.Window).getFocus();
+        while (w) |widget| : (w = widget.getParent()) {
+            if (gobject.ext.cast(gtk.Editable, widget) != null or gobject.ext.cast(gtk.TextView, widget) != null) return false;
+        }
+        const v = d.scroller.getVadjustment();
+        const h = d.scroller.getHadjustment();
+        const line = 60.0;
+        switch (keyval) {
+            gdk.KEY_Down => v.setValue(v.getValue() + line),
+            gdk.KEY_Up => v.setValue(v.getValue() - line),
+            gdk.KEY_Right => h.setValue(h.getValue() + line),
+            gdk.KEY_Left => h.setValue(h.getValue() - line),
+            gdk.KEY_Page_Down => v.setValue(v.getValue() + v.getPageSize() * 0.9),
+            gdk.KEY_Page_Up => v.setValue(v.getValue() - v.getPageSize() * 0.9),
+            gdk.KEY_Home => v.setValue(v.getLower()),
+            gdk.KEY_End => v.setValue(v.getUpper()),
+            else => return false,
+        }
+        return true;
+    }
+
+    fn onScreenKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *Window) callconv(.c) c_int {
         if (self.screen == .normal) {
             // Escape puts a drawing tool down.
             if (keyval == gdk.KEY_Escape) if (self.active()) |d| if (d.tool != .select) {
                 d.setTool(.select);
                 return 1;
             };
-            return 0;
+            return if (self.scrollKey(keyval, state)) 1 else 0;
         }
         if (keyval == gdk.KEY_Escape) {
             self.setScreen(.normal);
