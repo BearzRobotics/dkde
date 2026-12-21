@@ -1719,6 +1719,13 @@ pub const TerminalView = struct {
         };
     }
 
+    /// Bold text in the default colour turns bright white, as on the Linux console, when the scheme is
+    /// that console's (its default colour is its white, ANSI 7). Other schemes keep it as it is, as xterm does.
+    fn boldDefaultIsBright(self: *const TerminalView) bool {
+        if (self.look != null) return false;
+        return std.ascii.eqlIgnoreCase(self.profile.scheme_name, "linux");
+    }
+
     const CellColors = struct { fg: vt.color.RGB, bg: vt.color.RGB };
 
     fn cellColors(self: *const TerminalView, raw: vt.Cell, style: vt.Style, default_fg: vt.color.RGB, default_bg: vt.color.RGB, selected: bool) CellColors {
@@ -1735,6 +1742,9 @@ pub const TerminalView = struct {
             bg = styled_bg;
             if (style.flags.bold and style.fg_color == .palette and style.fg_color.palette < 8) {
                 fg = self.render.colors.palette[style.fg_color.palette + 8];
+            } else if (style.flags.bold and style.fg_color == .none and self.boldDefaultIsBright()) {
+                // The Linux console's bold is "high intensity", which brightens the default grey too.
+                fg = self.render.colors.palette[15];
             }
             if (style.flags.inverse) std.mem.swap(vt.color.RGB, &fg, &bg);
         }
