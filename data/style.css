@@ -1026,6 +1026,8 @@ window.dkde list {
 }
 window.dkde list.boxed-list,
 window.dkde list.rich-list.frame { border: 1px solid @dkde_outline; border-radius: 6px; }
+/* Icon views: GTK pads each cell by 8 px; names and icons sit closer. */
+window.dkde gridview.dkde-files-view > child { padding: 2px; margin: 0; }
 window.dkde columnview > header > button {
   border-width: 0 0 1px 0;
   border-color: @dkde_outline;

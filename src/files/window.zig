@@ -2015,7 +2015,7 @@ pub const FilesWindow = struct {
         box.as(gtk.Widget).setSizeRequest(switch (mode) {
             .small => 190,
             .list => -1,
-            .large => 140,
+            .large => 132,
             else => 96,
         }, -1);
         const icon = gtk.Image.new();
@@ -2033,10 +2033,12 @@ pub const FilesWindow = struct {
             box.as(gtk.Widget).setMarginBottom(2);
             box.as(gtk.Widget).setMarginStart(4);
         } else {
-            label.setEllipsize(.middle);
+            // File names are often one long word: break them anywhere, over up to three lines.
+            label.setEllipsize(.end);
             label.setMaxWidthChars(if (mode == .large) 16 else 12);
             label.setWrap(1);
-            label.setLines(2);
+            label.setWrapMode(.word_char);
+            label.setLines(3);
             label.setJustify(.center);
         }
         box.append(icon.as(gtk.Widget));
