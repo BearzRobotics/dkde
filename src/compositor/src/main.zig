@@ -5322,6 +5322,14 @@ fn applyKeymap(keyboard: *c.wlr_keyboard) void {
     };
     defer c.xkb_keymap_unref(keymap);
     _ = c.wlr_keyboard_set_keymap(keyboard, keymap);
+    if (input_settings.numlock) {
+        // Num Lock is the "Mod2" modifier; lock it on (keeping Caps Lock and the like as they are).
+        const idx = c.xkb_keymap_mod_get_index(keymap, "Mod2");
+        if (idx != c.XKB_MOD_INVALID) {
+            const locked = c.xkb_state_serialize_mods(keyboard.*.xkb_state, c.XKB_STATE_MODS_LOCKED);
+            c.wlr_keyboard_notify_modifiers(keyboard, keyboard.*.modifiers.depressed, keyboard.*.modifiers.latched, locked | (@as(u32, 1) << @intCast(idx)), keyboard.*.modifiers.group);
+        }
+    }
     c.wlr_keyboard_set_repeat_info(keyboard, input_settings.repeat_rate, input_settings.repeat_delay);
 }
 

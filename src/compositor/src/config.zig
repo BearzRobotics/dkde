@@ -21,6 +21,7 @@
 //!   natural_scrolling = false    # touchpads and mice (libinput), all optional
 //!   tap_to_click = true
 //!   pointer_speed = 0.0      # -1 to 1
+//!   numlock = true           # Num Lock is on when the keyboard is found (off to leave it off)
 //!   shake_to_find = true     # shake the mouse and the pointer grows
 //!   shake_size = 6           # how many times its size, 2 to 12
 //!
@@ -69,6 +70,8 @@ pub const Input = struct {
     /// libinput pointer acceleration, -1 (slowest) to 1 (fastest).
     pointer_speed: ?f64 = null,
     /// Shaking the mouse hard makes the pointer grow, so it is easy to find (on unless turned off).
+    /// Num Lock starts on, so the keypad types digits.
+    numlock: bool = true,
     shake_to_find: bool = true,
     /// The most it grows, in times its own size.
     shake_size: u32 = 6,
@@ -329,6 +332,10 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         if (t.get("tap_to_click")) |v| switch (v) {
             .boolean => |b| inp.tap_to_click = b,
             else => try warnings.append(gpa, try gpa.dupe(u8, "[input] tap_to_click: expected true or false; ignored")),
+        };
+        if (t.get("numlock")) |v| switch (v) {
+            .boolean => |b| inp.numlock = b,
+            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] numlock: expected true or false; using true")),
         };
         if (t.get("shake_to_find")) |v| switch (v) {
             .boolean => |b| inp.shake_to_find = b,
@@ -911,6 +918,7 @@ test "closing, pointer trail and click effects" {
     const shaken = try parse(std.testing.allocator, "[input]\nshake_to_find = false\nshake_size = 8\n", &warnings);
     defer free(std.testing.allocator, shaken);
     try std.testing.expect(!shaken.input.shake_to_find);
+    try std.testing.expect(shaken.input.numlock);
     try std.testing.expectEqual(@as(u32, 8), shaken.input.shake_size);
 }
 
