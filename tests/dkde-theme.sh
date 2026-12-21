@@ -128,4 +128,21 @@ sed -n 's/.*\.key = "\([a-z-]*\)", \.css = .*\.default = "\([^"]*\)".*/\1|\2/p' 
 	grep -qF "[\"$key\", " "$S" && grep -F "[\"$key\", " "$S" | grep -qF "\"$value\"]" || fail "the login $key in the worksheet is not $value"
 done || exit 1
 
+# pack and install: a round trip for both archive kinds, and what is refused.
+H="$T/home"; mkdir -p "$H"
+( cd "$T" && HOME="$H" XDG_DATA_HOME="$H/data" dksh "$OLDPWD/$S" pack Fenrir Fenrir.tar.gz >/dev/null && HOME="$H" XDG_DATA_HOME="$H/data" dksh "$OLDPWD/$S" pack Fenrir Fenrir.zip >/dev/null ) 2>/dev/null || fail "pack"
+[ -f "$T/Fenrir.tar.gz" ] || fail "pack made no .tar.gz"
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/Fenrir.tar.gz" >/dev/null 2>&1 || fail "install of a .tar.gz"
+[ -f "$H/data/dkde/themes/Fenrir/theme.toml" ] || fail "install put nothing in the user folder"
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/Fenrir.tar.gz" >/dev/null 2>&1 && fail "install replaced a theme without --force"
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install --force "$T/Fenrir.tar.gz" >/dev/null 2>&1 || fail "install --force"
+if command -v unzip >/dev/null 2>&1 && [ -f "$T/Fenrir.zip" ]; then
+	rm -rf "$H/data"
+	HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/Fenrir.zip" >/dev/null 2>&1 || fail "install of a .zip"
+fi
+mkdir "$T/evil" && echo x > "$T/evil/x" && ( cd "$T/evil" && tar -czf ../bad.tar.gz --transform 's,^x,../escape,' x )
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/bad.tar.gz" >/dev/null 2>&1 && fail "install took an archive that climbs out of its folder"
+mkdir -p "$T/sl/Sym" && cp "$T/Fenrir/theme.toml" "$T/sl/Sym/" && ln -s /etc/passwd "$T/sl/Sym/link" && ( cd "$T/sl" && tar -czf ../sym.tar.gz Sym )
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/sym.tar.gz" >/dev/null 2>&1 && fail "install took an archive with a link"
+
 echo "ok   dkde-theme"

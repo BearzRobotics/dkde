@@ -3,7 +3,7 @@
 % 2026-12-13
 
 # NAME
-dkde-theme - make, check, list and try DKDE themes
+dkde-theme - make, check, pack, install, list and try DKDE themes
 
 # SYNOPSIS
 dkde-theme [-h | --help] [-V | --version]
@@ -13,6 +13,10 @@ dkde-theme new NAME [DIR]
 dkde-theme palette [FILE]
 
 dkde-theme check THEME-DIR
+
+dkde-theme pack THEME-DIR [FILE]
+
+dkde-theme install [--system] [--force] ARCHIVE-OR-DIR
 
 dkde-theme list
 
@@ -30,6 +34,12 @@ palette [FILE]
 
 check THEME-DIR
 : Reads THEME-DIR/theme.toml and reports each unknown group or key, each colour that is not a colour, each file it names that is missing and a folder name that is not a theme name. Exit status 0 means no problems.
+
+pack THEME-DIR [FILE]
+: Checks the theme (as **check**) and puts it in one archive to share: **NAME.tar.gz** in the current folder by default, or FILE, whose name ends in .tar.gz, .tgz or .zip (a .zip needs **zip**). The archive holds one folder, NAME. An existing file is not overwritten.
+
+install [--system] [--force] ARCHIVE-OR-DIR
+: Installs a theme from an archive made by **pack** (.tar.gz, .tgz or .zip; a .zip needs **unzip**) or from a theme folder. For the user it goes in **~/.local/share/dkde/themes/NAME**; with **--system** for everyone, in **/usr/local/share/dkde/themes/NAME**, which needs permission there. The theme is checked first. An archive with a name that starts at the root or climbs out with "..", with a link or device file in it, or over 256 MB is refused, and nothing is installed. A theme of the same name is kept unless **--force**. Choose the theme afterwards in Settings, under Appearance.
 
 list
 : Prints one line for each installed theme: its name (the folder), its display name, its folder and its description, separated by tabs. A theme found in an earlier folder hides one of the same name in a later folder.

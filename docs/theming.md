@@ -152,6 +152,10 @@ own values for the keys it sets, so it shows. A distribution makes a theme its
 default by putting `theme = "NAME"` in the shipped `share/dkde/dkde.toml`.
 The login screen uses the theme of the system `dkde.toml`.
 
+Both places are searched, the user's first, so a person can add a theme without
+being root. `dkde-theme install ARCHIVE` puts one there (`--system` for everyone), and
+`dkde-theme pack THEME-DIR` makes the `.tar.gz` or `.zip` to hand out.
+
 To make one:
 
     dkde-theme palette [FILE]     # a colour worksheet (SVG or PNG) to agree on colours

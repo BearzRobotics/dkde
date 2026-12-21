@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 const helpText = """
-dkde-theme - make, check, list and try DKDE themes
+dkde-theme - make, check, pack, install, list and try DKDE themes
 
 Usage: dkde-theme new NAME [DIR]
        dkde-theme palette [FILE]
        dkde-theme check THEME-DIR
+       dkde-theme pack THEME-DIR [FILE]
+       dkde-theme install [--system] [--force] ARCHIVE-OR-DIR
        dkde-theme list
        dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]
        dkde-theme -h | --help | -V | --version
@@ -30,13 +32,23 @@ Commands:
   check THEME-DIR      Read theme.toml and say what is wrong with it: unknown
                        groups and keys, colours that are not colours, files it
                        names that are missing.
+  pack THEME-DIR [FILE]
+                       Check the theme, then put it in an archive for sharing:
+                       NAME.tar.gz by default, NAME.zip when FILE ends in .zip.
+  install [--system] [--force] ARCHIVE-OR-DIR
+                       Install a theme from a .tar.gz, .tgz or .zip made by
+                       pack (or from a theme folder). For you, in
+                       ~/.local/share/dkde/themes; with --system for everyone,
+                       in /usr/local/share/dkde/themes (needs permission
+                       there). An installed theme of the same name is kept
+                       unless --force.
   list                 Print each installed theme: name, folder, description.
   try THEME-DIR [CMD]  Run CMD (dkde-settings by default) with THEME-DIR
                        chosen as the theme, without installing it. Nothing
                        is written to your settings.
 
-Exit status: 0 done; 1 the theme has errors (check), the folder or file exists
-(new, palette) or cannot be written;
+Exit status: 0 done; 1 the theme has errors (check, pack, install), the folder or
+file exists (new, palette, pack, install) or cannot be written;
 2 unknown option or command, or a missing argument.
 Manual: man dkde-theme, man theme.toml
 """
@@ -825,6 +837,200 @@ fn writePalette(target) {
 	return 0
 }
 
+# The extension that says how an archive is made, or "".
+fn archiveKind(name) {
+	var lower = text.lower(name)
+	if (text.endsWith(lower, ".tar.gz") || text.endsWith(lower, ".tgz")) { return "tar" }
+	if (text.endsWith(lower, ".zip")) { return "zip" }
+	return ""
+}
+
+fn packTheme(dir, target) {
+	if (!isFile(path.join(dir, "theme.toml"))) {
+		printErr("dkde-theme: ${dir}: no theme.toml\n")
+		return 1
+	}
+	var full = path.abs(dir)
+	var name = path.base(full)
+	if (!validId(name)) {
+		printErr("dkde-theme: ${name} is not a theme name (letters, digits, dot, dash, underscore; not starting with a dot); rename the folder\n")
+		return 2
+	}
+	if (check(full) != 0) {
+		printErr("dkde-theme: ${name} has problems; fix them before packing it\n")
+		return 1
+	}
+	if (target == "") { target = "${name}.tar.gz" }
+	var kind = archiveKind(target)
+	if (kind == "") {
+		printErr("dkde-theme: ${target}: the name must end in .tar.gz, .tgz or .zip\n")
+		return 2
+	}
+	var out = path.abs(target)
+	if (path.type(out) != null) {
+		printErr("dkde-theme: ${target} already exists; nothing was written\n")
+		return 1
+	}
+	var parent = path.dir(full)
+	var result = 1
+	if (kind == "tar") {
+		result = status(tar -czf $out -C $parent -- $name)
+	} else {
+		result = status(sh -c 'cd "$1" && exec zip -qr "$2" "$3"' sh $parent $out $name)
+	}
+	if (result != 0) {
+		printErr("dkde-theme: could not make ${target}")
+		if (kind == "zip") { printErr(" (is zip installed?)") }
+		printErr("\n")
+		rm -f $out
+		return 1
+	}
+	print("Wrote ${target}\n")
+	return 0
+}
+
+# What is wrong with the names inside an archive, or "": a name that starts at the root or climbs
+# out with "..", so that unpacking could write outside the folder it is given.
+fn unsafeMember(names) {
+	for (line in text.split(names, "\n")) {
+		var member = text.trim(line)
+		if (member == "") { continue }
+		if (text.startsWith(member, "/") || text.contains(member, "\\")) { return member }
+		for (part in text.split(member, "/")) {
+			if (part == "..") { return member }
+		}
+	}
+	return ""
+}
+
+fn installTheme(source, system, force) {
+	var full = path.abs(source)
+	var kind = ""
+	if (isDir(full)) {
+		kind = "dir"
+	} else if (isFile(full)) {
+		kind = archiveKind(full)
+	} else {
+		printErr("dkde-theme: ${source}: no such file or folder\n")
+		return 1
+	}
+	if (kind == "") {
+		printErr("dkde-theme: ${source}: not a .tar.gz, .tgz or .zip archive or a theme folder\n")
+		return 2
+	}
+	var made = capture(mktemp -d)
+	if (made.status != 0) {
+		printErr("dkde-theme: cannot make a temporary folder\n")
+		return 1
+	}
+	var stage = made.out
+	var result = installFrom(full, kind, stage, system, force)
+	rm -rf $stage
+	return result
+}
+
+fn installFrom(full, kind, stage, system, force) {
+	var base = path.base(full)
+	if (kind == "dir") {
+		var copied = status(cp -R -- $full $stage)
+		if (copied != 0) {
+			printErr("dkde-theme: cannot read ${full}\n")
+			return 1
+		}
+	} else {
+		var size = path.stat(full).size
+		if (size > 268435456) {
+			printErr("dkde-theme: ${base} is over 256 MB; a theme is not that big\n")
+			return 1
+		}
+		var listing = kind == "tar" ? capture(tar -tzf $full) : capture(unzip -Z1 $full)
+		if (listing.status != 0) {
+			printErr("dkde-theme: cannot read ${base}")
+			if (kind == "zip") { printErr(" (is unzip installed?)") }
+			printErr("\n")
+			return 1
+		}
+		var bad = unsafeMember(listing.out)
+		if (bad != "") {
+			printErr("dkde-theme: ${base} holds '${bad}', which would be written outside the theme's folder; nothing was installed\n")
+			return 1
+		}
+		var opened = kind == "tar" ? status(tar -xzf $full -C $stage --no-same-owner --no-same-permissions) : status(unzip -q -o $full -d $stage)
+		if (opened != 0) {
+			printErr("dkde-theme: cannot unpack ${base}\n")
+			return 1
+		}
+	}
+	# Links and device files are never part of a theme.
+	var odd = capture(sh -c 'find "$1" -type l -o ! -type f ! -type d' sh $stage)
+	if (text.trim(odd.out) != "") {
+		printErr("dkde-theme: ${base} holds links or special files; nothing was installed\n")
+		return 1
+	}
+	# The theme is the folder inside, or, with theme.toml at the top, the archive's own name.
+	var root = ""
+	var name = ""
+	if (isFile(path.join(stage, "theme.toml"))) {
+		root = stage
+		name = path.stem(base)
+		if (text.endsWith(text.lower(name), ".tar")) { name = path.stem(name) }
+		if (kind == "dir") { name = base }
+	} else {
+		var found = []
+		for (entry in text.split(text.trim(capture(ls -1 $stage).out), "\n")) {
+			if (entry != "" && isFile(path.join(stage, entry, "theme.toml"))) { list.push(found, entry) }
+		}
+		if (len(found) != 1) {
+			printErr("dkde-theme: ${base} must hold one theme folder with a theme.toml in it\n")
+			return 1
+		}
+		name = found[0]
+		root = path.join(stage, name)
+	}
+	if (!validId(name)) {
+		printErr("dkde-theme: '${name}' is not a theme name (letters, digits, dot, dash, underscore; not starting with a dot)\n")
+		return 1
+	}
+	if (check(root) != 0) {
+		printErr("dkde-theme: ${name} has problems; nothing was installed\n")
+		return 1
+	}
+	var parent = "/usr/local/share/dkde/themes"
+	if (!system) {
+		var dataHome = env.XDG_DATA_HOME
+		if (dataHome == null || dataHome == "") { dataHome = path.join(sys.user().home, ".local/share") }
+		parent = path.join(dataHome, "dkde/themes")
+	}
+	var dest = path.join(parent, name)
+	if (path.type(dest) != null && !force) {
+		printErr("dkde-theme: ${dest} already exists; use --force to replace it\n")
+		return 1
+	}
+	if (status(mkdir -p $parent) != 0) {
+		printErr("dkde-theme: cannot make ${parent}\n")
+		return 1
+	}
+	# Into a neighbour first and then renamed, so a failure leaves the old theme whole.
+	var fresh = "${dest}.new"
+	rm -rf $fresh
+	if (status(cp -R -- $root $fresh) != 0) {
+		printErr("dkde-theme: cannot write to ${parent}")
+		if (system) { printErr(" (--system needs permission there)") }
+		printErr("\n")
+		rm -rf $fresh
+		return 1
+	}
+	chmod -R u+rwX,go+rX,go-w $fresh
+	rm -rf $dest
+	if (status(mv $fresh $dest) != 0) {
+		printErr("dkde-theme: cannot put the theme in place\n")
+		rm -rf $fresh
+		return 1
+	}
+	print("Installed ${name} in ${dest}\n")
+	return 0
+}
+
 fn tryTheme(dir, command) {
 	if (!isFile(path.join(dir, "theme.toml"))) {
 		printErr("dkde-theme: ${dir}: no theme.toml\n")
@@ -855,14 +1061,14 @@ for (arg in args) {
 			exit(0)
 		}
 		if (text.startsWith(arg, "-")) { usageError("unknown option '${arg}'") }
-		if (!(arg in ["new", "palette", "check", "list", "try"])) { usageError("unknown command '${arg}' (new, palette, check, list or try)") }
+		if (!(arg in ["new", "palette", "check", "pack", "install", "list", "try"])) { usageError("unknown command '${arg}' (new, palette, check, pack, install, list or try)") }
 		command = arg
 	} else {
 		list.push(rest, arg)
 	}
 }
 
-if (command == "") { usageError("a command is needed (new, palette, check, list or try)") }
+if (command == "") { usageError("a command is needed (new, palette, check, pack, install, list or try)") }
 if (command == "list") {
 	if (len(rest) > 0) { usageError("list takes no arguments") }
 	exit(listThemes())
@@ -880,6 +1086,20 @@ if (command == "palette") {
 if (command == "check") {
 	if (len(rest) != 1) { usageError("usage: dkde-theme check THEME-DIR") }
 	exit(check(rest[0]))
+}
+if (command == "pack") {
+	if (len(rest) < 1 || len(rest) > 2) { usageError("usage: dkde-theme pack THEME-DIR [FILE]") }
+	exit(packTheme(rest[0], len(rest) == 2 ? rest[1] : ""))
+}
+if (command == "install") {
+	var system = false
+	var force = false
+	var sources = []
+	for (word in rest) {
+		if (word == "--system") { system = true } else if (word == "--force") { force = true } else if (text.startsWith(word, "-")) { usageError("unknown option '${word}'") } else { list.push(sources, word) }
+	}
+	if (len(sources) != 1) { usageError("usage: dkde-theme install [--system] [--force] ARCHIVE-OR-DIR") }
+	exit(installTheme(sources[0], system, force))
 }
 if (len(rest) < 1) { usageError("usage: dkde-theme try THEME-DIR [COMMAND [ARGUMENT...]]") }
 exit(tryTheme(rest[0], text.slice(rest, 1)))
