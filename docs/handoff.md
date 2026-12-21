@@ -8,7 +8,15 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-20, v0.3.9-rc21)
+## Start here (2026-12-20, v0.3.9-rc22)
+
+rc22 adds, on top of rc21 (below): Files renames in place (F2; New Folder still asks in a window), tighter icon views
+with wrapping names, `dkde-files --service` answering `org.freedesktop.FileManager1` ("show in folder" from browsers;
+`common/fmservice.zig` keeps `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` in step with the
+default file manager, written by the panel at login and by Settings), and Settings telling same-named apps apart.
+Tested headless only; the real-session check with Brave is open, as is the amdgpu check of rc21's power-mode blanking.
+
+### rc21 (2026-12-20)
 
 v0.3.9-rc21 is a pre-release. Screen-off now blanks by wlr-output-power-management (the dev PC's AMD card lost
 its video after the old disable-the-outputs path let it power down), and dkde-idle checks the screens came back:
