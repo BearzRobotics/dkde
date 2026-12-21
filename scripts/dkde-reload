@@ -13,10 +13,13 @@ repository as a link, a network home folder). PROGRAM is one of:
   panel        dkde-panel     asked with "dkde-panel msg reload" (panel.toml)
   compositor   dkde-compositor  sent SIGHUP (compositor.toml)
   wm           dkde-wm        sent SIGHUP (compositor.toml)
-With no PROGRAM, each of these that is running for you is asked. Only your
-own processes are touched. Other programs (dkde-term, dkde-files, dkde-edit,
-and so on) have no way to be asked: dkde-reload lists the ones running and
-leaves them alone; open a new window or restart them.
+  styles       every running DKDE program with a window reads style.css and the
+               chosen theme's stylesheet again (the D-Bus signal
+               org.dkde.Reload.Styles; a program of an older version ignores it)
+With no PROGRAM, each of these is done. Only your own processes are touched.
+The programs read their settings files (term.toml, files.toml, and so on)
+by themselves when the file changes; dkde-term, dkde-files and the rest have
+no other way to be asked.
 
 Options:
   -n, --dry-run   say what would be done and do nothing
@@ -28,8 +31,7 @@ could not be asked; 2 unknown option or PROGRAM.
 Manual: man dkde-reload
 """
 
-const known = ["panel", "compositor", "wm"]
-const others = ["dkde-term", "dkde-files", "dkde-edit", "dkde-hex", "dkde-view", "dkde-calc", "dkde-calendar", "dkde-idle", "dkde-xcomp"]
+const known = ["panel", "compositor", "wm", "styles"]
 
 fn usageError(message) {
 	printErr("dkde-reload: ${message}\n")
@@ -42,6 +44,17 @@ fn running(program, uid) {
 	var found = capture(pgrep -x -u $uid $program)
 	if (found.status != 0) { return [] }
 	return text.split(text.trim(found.out), "\n")
+}
+
+# The signal the programs with a window listen for (common/style.zig).
+fn sendStyles() {
+	if (sys.which("gdbus") != null) {
+		return status(gdbus emit --session --object-path /org/dkde/Reload --signal org.dkde.Reload.Styles) == 0
+	}
+	if (sys.which("dbus-send") != null) {
+		return status(dbus-send --session --type=signal /org/dkde/Reload org.dkde.Reload.Styles) == 0
+	}
+	return false
 }
 
 var dry = false
@@ -62,11 +75,11 @@ for (arg in args) {
 	} else if (text.startsWith(arg, "-")) {
 		usageError("unknown option '${arg}'")
 	} else {
-		usageError("unknown program '${arg}' (panel, compositor or wm)")
+		usageError("unknown program '${arg}' (panel, compositor, wm or styles)")
 	}
 }
 
-if (sys.which("pgrep") == null) {
+if (sys.which("pgrep") == null && !(len(wanted) == 1 && wanted[0] == "styles")) {
 	printErr("dkde-reload: pgrep is needed to find the running programs (package procps or procps-ng)\n")
 	exit(1)
 }
@@ -77,6 +90,19 @@ if (!explicit) { wanted = known }
 
 var failed = false
 for (name in wanted) {
+	if (name == "styles") {
+		if (dry) {
+			print("styles: would send the D-Bus signal org.dkde.Reload.Styles\n")
+			continue
+		}
+		if (sendStyles()) {
+			print("styles: running programs asked to read their stylesheets again\n")
+		} else {
+			printErr("styles: could not send the signal (gdbus or dbus-send is needed, and a session bus: run it from the desktop session)\n")
+			failed = true
+		}
+		continue
+	}
 	const program = "dkde-${name}"
 	const pids = running(program, uid)
 	if (len(pids) == 0 || pids[0] == "") {
@@ -114,13 +140,4 @@ for (name in wanted) {
 	}
 }
 
-# The rest cannot be asked.
-var skipped = []
-for (program in others) {
-	const pids = running(program, uid)
-	if (len(pids) > 0 && pids[0] != "") { list.push(skipped, program) }
-}
-if (len(skipped) > 0) {
-	print("not asked (no way to; a new window or a restart reads their settings): ${text.join(skipped, " ")}\n")
-}
 exit(failed ? 1 : 0)

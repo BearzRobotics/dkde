@@ -2413,6 +2413,19 @@ pub const TerminalView = struct {
         const cell = self.cellAt(x, y);
         const screen = self.term.screens.active;
         const pin = screen.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } }) orelse return;
+        // For a selection that starts in the wrong place: where the pointer was, and which cell that is.
+        if (n_press == 1) {
+            // What the terminal holds from that cell on: if it is not the text under the pointer, the picture is stale or shifted.
+            var owned: ?[:0]const u8 = null;
+            if (screen.pages.pin(.{ .viewport = .{ .x = @min(self.cols - 1, cell.col + 11), .y = cell.row } })) |end| {
+                owned = screen.selectionString(self.allocator, .{ .sel = vt.Selection.init(pin, end, false) }) catch null;
+            }
+            defer if (owned) |o| self.allocator.free(o);
+            const here: []const u8 = owned orelse "";
+            std.log.info("click at {d:.1},{d:.1}: column {d}, row {d}, cells from there: \"{s}\" (cell {d:.2} x {d:.1} px, padding {d:.1} px, {d} columns, widget {d} px wide)", .{
+                x, y, cell.col, cell.row, here, self.cell_w, self.cell_h, self.padX(), self.cols, self.area.as(gtk.Widget).getWidth(),
+            });
+        }
         self.selecting = true;
         self.setAnchor(pin);
         if (n_press == 1) {
@@ -2447,6 +2460,7 @@ pub const TerminalView = struct {
         if (screen.selection) |selection| {
             const text = screen.selectionString(self.allocator, .{ .sel = selection }) catch return;
             defer self.allocator.free(text);
+            std.log.info("selected {d} bytes at release (pointer {d:.1},{d:.1}), starting: \"{s}\"", .{ text.len, x, y, text[0..@min(text.len, 60)] });
             self.area.as(gtk.Widget).getPrimaryClipboard().setText(text);
             // Like Windows Terminal's "copy on select": also the regular clipboard.
             if (self.profile.copy_on_select and text.len > 0) self.area.as(gtk.Widget).getClipboard().setText(text);

@@ -25,7 +25,8 @@
 
 - **DKDE-020 (MUST):** Every utility launches and performs its core function with `dkde-panel` stopped and other DKDE app processes absent.
 - **DKDE-021 (MUST):** Killing or restarting the panel does not terminate or corrupt running utilities.
-- **DKDE-022 (MUST):** Optional session D-Bus, notification services, tray services and unsupported compositor protocols do not cause unrelated applications to crash; unavailable functionality is explained or disabled.
+- **DKDE-022 (MUST):** A missing session D-Bus, notification service, tray service or unsupported compositor protocol does not stop any program from starting or doing its primary function, and does not cause unrelated applications to crash; unavailable functionality is explained or disabled.
+- **DKDE-025 (MUST):** The session D-Bus (started by `dkde-session`) is the standard for communication between running DKDE programs (spec 12.5). A new such feature uses a bus method or signal; one that must work with no bus keeps a local fallback. Programs are not polled, and files are not watched only to deliver a message.
 - **DKDE-023 (MUST):** Shared UI functionality is linked/loaded as a library, not accessed through a mandatory panel process.
 - **DKDE-024 (MUST):** Each executable supports `--help` and `--version`, reports startup errors, and has documented desktop integration where appropriate.
 

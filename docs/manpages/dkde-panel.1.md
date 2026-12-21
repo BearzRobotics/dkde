@@ -15,7 +15,7 @@ dkde-panel - the DKDE panel: taskbar, Start menu, clock, system tray, notificati
 # DESCRIPTION
 dkde-panel is the DKDE shell: the bar with the Start button, the running windows, the system tray, the quick settings and the clock; the Start menu; the wallpaper and the desktop icons; the desktop-notification daemon; the power window; the on-screen display for volume and brightness; calendar reminders; battery warnings. Search terms: applets, custom bar widgets, taskbar, start menu, system tray, notification area, status icons, panel, dock, clock, wallpaper, desktop background, volume key, brightness key, power menu, shutdown, log off, Ctrl+Alt+Delete.
 
-With no arguments it starts the panel and runs until it is stopped. With the operand **msg** it does not start a panel: it sends *COMMAND* to the running panel over its control socket, prints nothing on success and exits (see COMMANDS).
+With no arguments it starts the panel and runs until it is stopped. With the operand **msg** it does not start a panel: it sends *COMMAND* to the running panel over the session bus (**org.dkde.Panel**), or over its control socket when there is no bus, prints nothing on success and exits (see COMMANDS).
 
 ```text
    +-------------------------------------------------------------+
@@ -29,7 +29,7 @@ With no arguments it starts the panel and runs until it is stopped. With the ope
 
    also: wallpaper + desktop icons (own surfaces), notification toasts
          (top right), volume/brightness popup, power window
-   control:  $XDG_RUNTIME_DIR/dkde/panel.sock  <--  dkde-panel msg COMMAND
+   control:  session bus org.dkde.Panel, or $XDG_RUNTIME_DIR/dkde/panel.sock  <--  dkde-panel msg COMMAND
 ```
 
 Applets: programs of your own named in panel.toml (**["applet:NAME"]** tables, see **panel.toml**(5)) can show a line of text, a tooltip and an icon on the bar; the panel runs them every so many seconds, or keeps one running and shows each line it prints. The panel has no plugin interface for them.
@@ -73,7 +73,7 @@ Any other option is reported on standard error (**dkde-panel: unknown option 'X'
 On a laptop the quick-settings area shows the battery icon (red at or below the warning level while not charging); **[panel] battery-percent = true** writes the charge beside it. The panel also watches the charge: a notification at **[power] low-battery** (15 %), a reminder halfway to **critical-battery** (5 %), and at the critical level a warning followed, 30 seconds later and if the charger is still out, by **critical-battery-action** (**poweroff**, **sleep** or **none**). A computer without a battery is never checked; with several, their charge is taken together (weighted by what each holds), and it counts as running on battery while one is discharging and none is charging. These are set in Settings, Power & lock; see **dkde-settings**(1).
 
 # CONTROL SOCKET
-The panel listens on a Unix stream socket at **$XDG_RUNTIME_DIR/dkde/panel.sock** (the folder is created with mode 0700, so only your account can connect). The protocol is one line of text in, one line out, then the connection closes. A request is the command word(s) terminated by a newline (longer than 4096 bytes: ignored); the reply is **ok** or **error: TEXT**. This is the same interface **dkde-panel msg** uses; scripts should simply call **dkde-panel msg**. A netcat that supports Unix sockets (**nc -U**) can also talk to it: **printf 'toggle-menu\n' | nc -U "$XDG_RUNTIME_DIR/dkde/panel.sock"**.
+The panel answers on the session bus and on a Unix stream socket. On the bus it owns the name **org.dkde.Panel** with the method **Command**(s) returning s, at the object path **/org/dkde/Panel**; the argument and the reply are the words below. **dkde-panel msg** asks there first and uses the socket when there is no bus, so the Start-menu and volume keys work without one. The socket is at **$XDG_RUNTIME_DIR/dkde/panel.sock** (the folder is created with mode 0700, so only your account can connect). The protocol is one line of text in, one line out, then the connection closes. A request is the command word(s) terminated by a newline (longer than 4096 bytes: ignored); the reply is **ok** or **error: TEXT**. This is the same interface **dkde-panel msg** uses; scripts should simply call **dkde-panel msg**. A netcat that supports Unix sockets (**nc -U**) can also talk to it: **printf 'toggle-menu\n' | nc -U "$XDG_RUNTIME_DIR/dkde/panel.sock"**. On the bus: **gdbus call --session --dest org.dkde.Panel --object-path /org/dkde/Panel --method org.dkde.Panel.Command toggle-menu**.
 If a socket is left behind by a crashed panel it is removed at the next start; a socket that still answers belongs to a running panel and is left alone (the second panel logs **IPC unavailable: AlreadyRunning** and runs without a control socket).
 
 # ENVIRONMENT

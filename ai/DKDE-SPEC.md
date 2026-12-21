@@ -22,7 +22,7 @@ The reference distribution is **FenrirOS** (musl, LLVM/Clang, dinit, no systemd)
 - Windows 7-style Start menu: pinned/recent apps, All Programs, search and right-hand places.
 - Cohesive, independently executable applications: file manager, settings, editor, image viewer, hex editor, PDF viewer/editor, partition manager, calculator, clock, calendar, screenshot tool and help viewer.
 - Integration with the separately maintained **DKTerm** terminal, using **DKTermCore** for terminal emulation. DKTerm targets a Windows Terminal-like experience with tabs, profiles and split panes.
-- Operation under dkde-compositor (and the labwc backup, see 12.2) without requiring systemd or logind. A session D-Bus is optional; dependent features degrade gracefully when absent.
+- Operation under dkde-compositor (and the labwc backup, see 12.2) without requiring systemd or logind. The session runs a D-Bus session bus (`dkde-session` starts one) and DKDE's desktop-level communication uses it (12.5); no application needs the bus to start or to do its primary function, and the features that use it degrade gracefully when it is absent.
 - Support building and installing individual applications without requiring the complete desktop suite.
 
 ## 4. Non-goals
@@ -65,7 +65,7 @@ Respect Freedesktop specifications and musl/glibc portability. Do not rely on sy
 
 - Every DKDE utility can launch and perform its primary function without `dkde-panel` running.
 - No utility may rely on another DKDE executable being resident merely to start, open files, edit data or exit cleanly.
-- Optional desktop integrations (notifications, tray, wallpaper, launchers, panel IPC) must fail gracefully if their service is unavailable.
+- Desktop integrations (notifications, tray, wallpaper, launchers, panel IPC, reload requests) must fail gracefully if their service is unavailable. The session D-Bus is the standard way DKDE programs talk to each other (12.5), but a program never *requires* the bus to start or to do its primary function.
 - A graphical application still requires its documented display/toolkit environment; runtime independence does **not** mean running a GTK application on a bare Linux VT.
 - An application may call another executable for a clearly documented optional feature, but its core function must remain usable without that executable.
 - External system tools or services (e.g., mounting, printing, audio, Bluetooth) may be required for their respective features; absence must be diagnosed rather than crashing the application.
@@ -85,7 +85,7 @@ Respect Freedesktop specifications and musl/glibc portability. Do not rely on sy
 Define and benchmark minimum CPU, RAM, display and input requirements before stable release.
 
 ### 7.2 Software
-Linux with Wayland (dkde-compositor on wlroots; labwc as the backup), GTK4/GLib/GIO and selected layer-shell/Wayland protocol support. `dkde-pdf` also links fontconfig, to find an installed font to embed. No systemd or logind requirement. Optional features may use a session D-Bus and external system services.
+Linux with Wayland (dkde-compositor on wlroots; labwc as the backup), GTK4/GLib/GIO and selected layer-shell/Wayland protocol support. `dkde-pdf` also links fontconfig, to find an installed font to embed. No systemd or logind requirement. The session starts a D-Bus session bus, which desktop-level features use (12.5); optional features may use external system services.
 
 ### 7.3 Supported environments
 FenrirOS musl is the reference; glibc-based Linux distributions are supported. Xwayland applications may run under the compositor without making DKDE itself an X11 application.
@@ -99,7 +99,7 @@ Taskbar, clock, Start button, tray, widgets, task buttons, grouping, pinning, ed
 Windows 7/Open-Shell-inspired Start menu with pinned/recent programs, search, All Programs and places. Launch applications using Freedesktop desktop entries.
 
 ### 8.3 Notifications
-Implement the desktop notifications specification over the optional session D-Bus. Lack of a bus must not prevent the shell from starting.
+Implement the desktop notifications specification over the session D-Bus. Lack of a bus must not prevent the shell from starting.
 
 ### 8.4 Wallpaper
 Per-output wallpaper handling with configurable fit and color.
@@ -173,6 +173,28 @@ Allow Xwayland applications to coexist when the compositor supports them; DKDE i
 ### 12.4 Freedesktop standards
 Use desktop entries, XDG Base Directory, MIME associations, icon themes, user directories and relevant D-Bus specifications.
 
+### 12.5 Session D-Bus
+**Decision (2026-12-21):** the session D-Bus is DKDE's standard for communication between running programs. `dkde-session` starts the session bus before anything else, so inside a DKDE session it is always there. A new way to tell a running program something is a D-Bus method or signal, not a new socket, file watch or Unix signal.
+
+The limit: **no program needs the bus to start or to do its primary function** (6.2, DKDE-022). Without a bus (an ssh login, a test run, a broken session) the program works, and each feature that wants the bus says that it cannot have it. A control that must work with no bus at all keeps a local fallback: the Start-menu and volume keys call `dkde-panel msg`, which asks the panel over D-Bus and, without a bus, over the panel's Unix socket.
+
+Where a bus exists, DKDE uses it in these ways, and a new use is added to this list:
+
+| Interface | Who | What |
+|---|---|---|
+| `org.freedesktop.Notifications` | dkde-panel owns the name | desktop notifications (8.3) |
+| `org.freedesktop.StatusNotifierItem` / `StatusNotifierWatcher` | dkde-panel | the tray |
+| `org.freedesktop.FileManager1` | `dkde-files --service`, started by D-Bus activation (`dkde-files.FileManager1.service`) | "show in folder" from browsers; the service hands the folder to another file manager when that is the default. dkde-panel and Settings keep `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service` pointing at the default file manager |
+| `org.dkde.Panel` (object `/org/dkde/Panel`, method `Command(s) -> s`) | dkde-panel owns the name | the panel's commands (`toggle-menu`, `power`, `lock`, `sleep`, volume and brightness, `reload`), as `dkde-panel msg` and `dkde-reload panel` send them |
+| `org.dkde.Reload.Styles` (object `/org/dkde/Reload`) | a signal that `dkde-reload styles` and `dkde-theme install` emit; every program with a window subscribes | read `~/.config/dkde/style.css` and the theme's stylesheet again |
+
+Rules for DKDE's own D-Bus use:
+
+- The small apps are non-unique `GApplication`s and own no bus name, so nothing can be addressed to one. A message to all of them is a **signal** that each subscribes to. A program of an older version does not subscribe and ignores a signal it does not know; sending it a Unix signal would end it, so `dkde-reload` does not do that to the apps.
+- Nothing is polled and no program watches a file only so that another tool can tell it something. A subscription costs a program nothing until the signal comes.
+- The compositor and the window manager are not on the bus yet: they run on wlroots' own event loop, so a bus connection means a D-Bus library and an event-loop bridge inside the program that draws the screen. `dkde-reload` sends them SIGHUP until that is done. Moving them is a deferred item (18).
+- Without a session bus `dkde-reload styles` says so and exits 1; the running programs keep their stylesheets until they are restarted.
+
 ## 13. Performance and resources
 
 Measure and publish idle RSS, CPU usage, cold/warm startup, input latency and file-operation throughput. Benchmarks must distinguish individual-app startup from full-session startup; avoid setting arbitrary numeric acceptance thresholds without baseline measurements.
@@ -204,6 +226,7 @@ Pin Zig and dependencies explicitly. Define versioning, maturity labels and comp
 ## 18. Future directions and explicitly deferred work
 
 - Per-application build scripts, if the root build becomes difficult to maintain.
+- The compositor and window manager on the session bus (`org.dkde.Compositor`, a Reload method replacing SIGHUP): needs a D-Bus library and a bridge into wlroots' event loop; see 12.5.
 - Stable C ABI for the shared UI library.
 - Additional UI features and richer application capabilities as defined in per-app specifications.
 - No compositor rewrite and no re-merging of DKConsole or DKTermCore into DKDE without an explicit architectural decision.
@@ -281,7 +304,7 @@ auto_hide = false
 
 ## 24. External services and privilege boundary (proposed)
 
-The desktop must not require systemd, logind or a session bus to launch. D-Bus-dependent features (StatusNotifierItem, notifications, selected device integrations) report their unavailable status without terminating the panel. Filesystem mounting, printer administration, power actions, process control and disk editing use narrowly scoped privileged helpers or documented system tools. Do **not** accept arbitrary shell fragments from untrusted file names, labels, desktop entries or settings; pass arguments as arrays. Authentication and authorization are separate concerns: a password prompt alone does not make a privileged operation safe.
+The desktop must not require systemd or logind to launch, and no program may need the session bus merely to start. D-Bus-dependent features (StatusNotifierItem, notifications, selected device integrations) report their unavailable status without terminating the panel. Filesystem mounting, printer administration, power actions, process control and disk editing use narrowly scoped privileged helpers or documented system tools. Do **not** accept arbitrary shell fragments from untrusted file names, labels, desktop entries or settings; pass arguments as arrays. Authentication and authorization are separate concerns: a password prompt alone does not make a privileged operation safe.
 
 ### Polkit authorization architecture (required)
 

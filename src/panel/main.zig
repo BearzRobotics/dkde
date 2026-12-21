@@ -31,6 +31,7 @@ const x11desktop = @import("x11desktop");
 const gdkwayland = @import("gdkwayland4");
 const wl = @import("wayland").client.wl;
 const ipc = @import("ipc.zig");
+const dbusipc = @import("dbusipc.zig");
 const slideshow = @import("slideshow.zig");
 const StartMenu = @import("startmenu.zig").StartMenu;
 const surface = @import("surface.zig");
@@ -55,6 +56,8 @@ const App = struct {
     wallpapers: std.ArrayList(Wallpaper) = .empty,
     /// Colours the wallpaper windows; reloaded when the config changes.
     wallpaper_css: *gtk.CssProvider,
+    /// The clock's font from `clock-font`, when one is chosen.
+    clock_css: *gtk.CssProvider,
     clock_source: c_uint = 0,
     /// The clock is redrawn at once when it is set, on waking, and on a new time zone.
     clock_set: sysevents.Watch = .{},
@@ -94,6 +97,8 @@ const App = struct {
             self.wallpaper_css.as(gtk.StyleProvider),
             gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
         );
+        // Below the user's own style.css (+10), above the stock clock rule.
+        gtk.StyleContext.addProviderForDisplay(display, self.clock_css.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 3);
 
         // Keeps the process alive: layer surfaces do not count as windows
         // the application tracks until they are added to it.
@@ -130,6 +135,8 @@ const App = struct {
             std.log.warn("IPC unavailable: {s}", .{@errorName(err)});
             break :blk null;
         };
+        // The same commands on the session bus (org.dkde.Panel).
+        dbusipc.start(onCommand, self);
         // Pinned apps show even before the first window event.
         self.syncTaskbars();
         // An input method, only for those who need one. A panel that was
@@ -174,6 +181,8 @@ const App = struct {
         }
         if (std.mem.eql(u8, command, "reload")) {
             self.config.reload() catch return "error: reload failed";
+            // dkde-reload: the user's style.css too (it is read once at start otherwise).
+            common.style.reloadUser(self.allocator);
             onConfigChanged(self);
             return "ok";
         }
@@ -347,6 +356,7 @@ const App = struct {
         if (self.quick) |q| q.reload();
         if (self.applets) |ap| ap.reload();
         self.applyWallpaperStyle();
+        self.applyClockFont();
         if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.startIconChanged() or self.startLabel() != self.built_start_label or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
             self.rebuildSurfaces();
         } else {
@@ -503,6 +513,27 @@ const App = struct {
         return !std.mem.eql(u8, now, self.built_start_icon orelse "");
     }
 
+    /// `[panel] clock-font = "Family Size"` (Settings, Date & time): the clock's own font. Empty keeps the theme's.
+    fn applyClockFont(self: *App) void {
+        const font = self.config.getString(self.allocator, "panel", "clock-font", "") catch return;
+        defer self.allocator.free(font);
+        const text = std.mem.trim(u8, font, " ");
+        if (text.len == 0 or std.mem.indexOfAny(u8, text, "\"{};\\") != null) return self.clock_css.loadFromString("");
+        var family = text;
+        var size: ?u32 = null;
+        if (std.mem.lastIndexOfScalar(u8, text, ' ')) |cut| {
+            if (std.fmt.parseInt(u32, text[cut + 1 ..], 10)) |n| {
+                family = std.mem.trim(u8, text[0..cut], " ");
+                size = std.math.clamp(n, 4, 72);
+            } else |_| {}
+        }
+        var size_buf: [32]u8 = undefined;
+        const size_rule = if (size) |n| (std.fmt.bufPrint(&size_buf, "font-size: {d}pt;", .{n}) catch "") else "";
+        const css = std.fmt.allocPrintSentinel(self.allocator, "window.dkde-panel label.dkde-clock {{ font-family: \"{s}\"; {s} }}", .{ family, size_rule }, 0) catch return;
+        defer self.allocator.free(css);
+        self.clock_css.loadFromString(css);
+    }
+
     fn applyWallpaperStyle(self: *App) void {
         const color = self.config.getString(self.allocator, "wallpaper", "color", default_wallpaper_color) catch return;
         defer self.allocator.free(color);
@@ -533,6 +564,7 @@ const App = struct {
         self.wallpapers.clearRetainingCapacity();
 
         self.applyWallpaperStyle();
+        self.applyClockFont();
         if (self.slide_files.items.len == 0) self.loadSlideshow();
         const display = gdk.Display.getDefault() orelse return;
         const monitors = display.getMonitors();
@@ -716,6 +748,7 @@ const App = struct {
         self.bars.deinit(self.allocator);
         self.wallpapers.deinit(self.allocator);
         self.wallpaper_css.as(gobject.Object).unref();
+        self.clock_css.as(gobject.Object).unref();
         self.config.deinit();
     }
 };
@@ -885,6 +918,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .allocator = allocator,
         .config = try common.Config.load(allocator, "panel.toml"),
         .wallpaper_css = gtk.CssProvider.new(),
+        .clock_css = gtk.CssProvider.new(),
     };
     defer app.deinit();
 
@@ -907,9 +941,19 @@ fn sendMessage(init: std.process.Init.Minimal) !void {
         std.log.err("usage: dkde-panel msg <toggle-menu|power|lock|sleep|volume-up|volume-down|volume-mute|brightness-up|brightness-down|reload>", .{});
         std.process.exit(2);
     }
-    const reply = ipc.send(std.heap.c_allocator, std.mem.span(init.args.vector[2])) catch |err| {
-        std.log.err("cannot reach the panel: {s}", .{@errorName(err)});
-        std.process.exit(1);
+    // The session bus first (spec 12.5); the socket when there is no bus or no panel on it, so the keys work
+    // without a bus. A bus call that reached the panel but got no answer is not repeated on the socket.
+    const command = std.mem.span(init.args.vector[2]);
+    const reply = switch (dbusipc.ask(std.heap.c_allocator, command)) {
+        .reply => |text| text,
+        .failed => {
+            std.log.err("no answer from the panel", .{});
+            std.process.exit(1);
+        },
+        .unavailable => ipc.send(std.heap.c_allocator, command) catch |err| {
+            std.log.err("cannot reach the panel: {s}", .{@errorName(err)});
+            std.process.exit(1);
+        },
     };
     defer std.heap.c_allocator.free(reply);
     if (!std.mem.eql(u8, reply, "ok")) {

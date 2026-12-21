@@ -1707,6 +1707,17 @@ pub const DateTimePage = struct {
         st.dropdown = dropdownOf(&names);
         st.dropdown.setSelected(selected);
         win.SettingsWindow.addRowDesc(page, common.tr("Clock style"), common.tr("What the taskbar clock shows."), st.dropdown.as(gtk.Widget));
+        // The clock's own font and size; until one is chosen it follows the theme (a little smaller than other text).
+        {
+            const font_box = gtk.Box.new(.horizontal, 6);
+            font_box.append(window.fontRow(&window.panel, "panel", "clock-font", "Sans 11", false).as(gtk.Widget));
+            const reset = gtk.Button.newWithLabel(common.tr("Theme font"));
+            reset.as(gtk.Widget).setValign(.start);
+            reset.as(gtk.Widget).setTooltipText(common.tr("Go back to the theme's clock font (the picker keeps showing the last choice until this page is opened again)"));
+            _ = gtk.Button.signals.clicked.connect(reset, *State, &onClockFontReset, st, .{});
+            font_box.append(reset.as(gtk.Widget));
+            win.SettingsWindow.addRowDesc(page, common.tr("Clock font"), common.tr("The font and size of the taskbar clock, for a screen where it is hard to read"), font_box.as(gtk.Widget));
+        }
         // The calendar the date codes (@Y, @n, @d, ...) count in: every system dkde-calendar has.
         const systems = comptime std.enums.values(calsys.System);
         var calendar_names: [systems.len][]const u8 = undefined;
@@ -1816,6 +1827,10 @@ pub const DateTimePage = struct {
             .rosquin_weeks, .rosquin_months, .rosquin_quarters => rosquin_format,
             else => calendar_format,
         };
+    }
+
+    fn onClockFontReset(_: *gtk.Button, st: *State) callconv(.c) void {
+        st.window.panel.removeKey("panel", "clock-font") catch {};
     }
 
     fn onFormatEdited(entry: *gtk.Editable, st: *State) callconv(.c) void {

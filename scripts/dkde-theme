@@ -1028,6 +1028,12 @@ fn installFrom(full, kind, stage, system, force) {
 		return 1
 	}
 	print("Installed ${name} in ${dest}\n")
+	# Running programs read the theme's stylesheet again (a theme replaced with --force shows at once).
+	# Without a desktop session this finds nobody and says nothing.
+	if (sys.which("dkde-reload") != null) {
+		var asked = capture(dkde-reload styles)
+		if (asked.status == 0) { print("Running programs read the stylesheet again\n") }
+	}
 	return 0
 }
 

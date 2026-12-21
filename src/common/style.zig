@@ -5,6 +5,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
+const gio = @import("gio2");
 const gtk = @import("gtk4");
 const gdk = @import("gdk4");
 const config_mod = @import("core").config;
@@ -65,10 +66,51 @@ pub fn load(allocator: std.mem.Allocator) !void {
         gtk.StyleContext.addProviderForDisplay(display, flat.as(gtk.StyleProvider), gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
 
-    const user = try paths.userConfigFile(allocator, "style.css");
+    reloadUser(allocator);
+    subscribeReload();
+}
+
+/// The user's own style.css, kept so it can be read again without restarting the program.
+var user_provider: ?*gtk.CssProvider = null;
+/// This program's look from `dkde.toml` and the chosen theme, to apply again on a reload.
+var current_appearance: ?*Appearance = null;
+var reload_subscribed = false;
+
+/// Reads `~/.config/dkde/style.css` again, or drops it if the file is gone.
+pub fn reloadUser(allocator: std.mem.Allocator) void {
+    const display = gdk.Display.getDefault() orelse return;
+    const user = paths.userConfigFile(allocator, "style.css") catch return;
     defer allocator.free(user);
-    if (glib.fileTest(user, .{ .exists = true }) != 0)
-        add(display, user, user_priority);
+    const exists = glib.fileTest(user, .{ .exists = true }) != 0;
+    if (user_provider == null) {
+        if (!exists) return;
+        const provider = gtk.CssProvider.new();
+        gtk.StyleContext.addProviderForDisplay(display, provider.as(gtk.StyleProvider), user_priority);
+        user_provider = provider;
+    }
+    if (user_provider) |provider| {
+        if (exists) provider.loadFromPath(user) else provider.loadFromString("");
+    }
+}
+
+/// `dkde-reload styles` (and `dkde-theme install`) emit the D-Bus signal org.dkde.Reload.Styles; a running
+/// program reads its stylesheets again. Nothing is watched or polled: the program only hears the signal.
+/// A program of an older version does not subscribe and so ignores it, which signalling the process would not.
+fn subscribeReload() void {
+    if (reload_subscribed) return;
+    reload_subscribed = true;
+    var err: ?*glib.Error = null;
+    const bus = gio.busGetSync(.session, null, &err) orelse {
+        if (err) |e| e.free();
+        return;
+    };
+    _ = bus.signalSubscribe(null, "org.dkde.Reload", "Styles", "/org/dkde/Reload", null, .{}, &onReloadSignal, null, null);
+}
+
+fn onReloadSignal(_: *gio.DBusConnection, _: ?[*:0]const u8, _: [*:0]const u8, _: [*:0]const u8, _: [*:0]const u8, _: *glib.Variant, _: ?*anyopaque) callconv(.c) void {
+    reloadUser(std.heap.c_allocator);
+    if (current_appearance) |a| a.apply();
+    log.info("stylesheets read again", .{});
 }
 
 fn add(display: *gdk.Display, path: [:0]const u8, priority: c_uint) void {
@@ -115,12 +157,14 @@ pub const Appearance = struct {
         gtk.StyleContext.addProviderForDisplay(display, self.provider.as(gtk.StyleProvider), appearance_priority);
         gtk.StyleContext.addProviderForDisplay(display, self.theme_provider.as(gtk.StyleProvider), theme_priority);
         self.apply();
+        current_appearance = self;
         self.config.watch(Appearance, onChanged, self) catch |err|
             log.warn("dkde.toml not watched: {s}", .{@errorName(err)});
         return self;
     }
 
     pub fn destroy(self: *Appearance) void {
+        if (current_appearance == self) current_appearance = null;
         if (self.system_icon_theme) |t| self.allocator.free(t);
         if (self.applied_icons) |t| self.allocator.free(t);
         self.provider.as(gobject.Object).unref();
@@ -133,7 +177,7 @@ pub const Appearance = struct {
         self.apply();
     }
 
-    fn apply(self: *Appearance) void {
+    pub fn apply(self: *Appearance) void {
         const accent_raw = self.config.getString(self.allocator, "appearance", "accent", default_accent) catch return;
         defer self.allocator.free(accent_raw);
         const accent_z = self.allocator.dupeSentinel(u8, accent_raw, 0) catch return;

@@ -2,13 +2,18 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc25 (2026-12-21)
+
+- **The session D-Bus is now DKDE's standard for talking between running programs** (spec 12.5, DKDE-025). The panel answers its commands on `org.dkde.Panel` (method `Command`); `dkde-panel msg` and `dkde-reload panel` ask there first and use the old socket when there is no bus or no panel on it, so the Start-menu and volume keys still work without one. The compositor and window manager are still reloaded with SIGHUP (deferred, spec 18).
+- **`dkde-reload styles`** makes every running program with a window read `~/.config/dkde/style.css` and the theme's stylesheet again, through the D-Bus signal `org.dkde.Reload.Styles` (nothing is watched or polled; a program of an older version ignores it). It is part of plain `dkde-reload`, `dkde-panel msg reload` also re-reads `style.css`, and `dkde-theme install` runs it, so a theme's stylesheet shows at once.
+- Settings, Date & time: a **Clock font** setting (font and size, with a Theme font reset) for the taskbar clock, saved as `clock-font` in `panel.toml`.
+- Terminal: at `info` level a click logs the cell it landed on and the text the terminal holds from there, and a finished selection logs what it copied, to find why a selection inside a full-screen program (Claude Code) starts several characters from the pointer. Known and not fixed: an emoji with a variation selector (such as the warning sign) takes one cell but is drawn two cells wide.
 
 - Settings, Terminal: the built-in `dksh` profile is shown (and can be edited, for example to switch it to dkconsole mode) even when `term.toml` has no profile yet; the first change saves it. Adding a first extra profile keeps `dksh` beside it.
 
 ## 0.3.9-rc24 (2026-12-21)
 
-- **Clipboard logging.** The terminal now logs, at the default `info` level, every change of the clipboard and of the primary selection (and whether this terminal or another program now holds it), every paste (which selection, how many bytes), and a paste that fails or finds no text (`warn`, it used to vanish silently). The compositor logs every request to own the clipboard or primary selection: which program had the focus, the first type offered, the serial, and whether it was taken or ignored because a newer owner held it. Read them in `~/.local/state/dkde/dkde-term.log` and `dkde-compositor.log` (with `DKDE_LOG=info` or higher, or log files turned on in Settings, Developer). This is to find out why a right-click Paste gave old text.
+- **Clipboard logging.** The terminal now logs, at `info` level, every change of the clipboard and of the primary selection (and whether this terminal or another program now holds it), every paste (which selection, how many bytes), and a paste that fails or finds no text (`warn`, it used to vanish silently). The compositor logs every request to own the clipboard or primary selection: which program had the focus, the first type offered, the serial, and whether it was taken or ignored because a newer owner held it. Read them in `~/.local/state/dkde/dkde-term.log` and `dkde-compositor.log` (the default level is `warn`: set `DKDE_LOG=info`, or the log level in Settings, Developer). This is to find out why a right-click Paste gave old text.
 
 ## 0.3.9-rc23 (2026-12-20)
 

@@ -19,6 +19,8 @@ version=$(sed -n 's/^ *\.version = "\(.*\)",$/\1/p' build.zig.zon)
 [ -n "$version" ] || die "no version in build.zig.zon"
 # "~" sorts before the final release: 0.3.9~rc20 is older than 0.3.9.
 version=$(printf '%s' "$version" | sed 's/-/~/')
+# A test package that is not a release: DEB_VERSION=0.3.9~rc24+test1 sorts above rc24 and below rc25.
+[ -z "${DEB_VERSION:-}" ] || version=$DEB_VERSION
 arch=$(dpkg --print-architecture)
 
 # A file left by an earlier build must not get into the package.

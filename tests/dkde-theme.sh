@@ -8,6 +8,8 @@ command -v dksh >/dev/null 2>&1 || { echo "skip dkde-theme: dksh is not installe
 T=$(mktemp -d "${TMPDIR:-/tmp}/dkde-theme-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 S=scripts/dkde-theme
+# An install runs dkde-reload styles: it must not signal the programs of the session this test runs in.
+DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent; export DBUS_SESSION_BUS_ADDRESS
 
 dksh "$S" new Fenrir "$T" >/dev/null || fail "new"
 for f in theme.toml style.css Makefile README.md wallpapers/README icons/README fonts/README; do

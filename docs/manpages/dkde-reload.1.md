@@ -3,7 +3,7 @@
 % 2026-12-13
 
 # NAME
-dkde-reload - make running DKDE programs read their settings files again
+dkde-reload - make running DKDE programs read their settings and stylesheets again
 
 # SYNOPSIS
 dkde-reload [-h | --help] [-V | --version]
@@ -13,19 +13,22 @@ dkde-reload [-n | --dry-run] [PROGRAM...]
 # DESCRIPTION
 After a settings file is edited by hand, most DKDE programs notice by themselves: they watch the file and read it again when it changes (see **dkde.toml**(5), section Reload). dkde-reload asks them directly instead. That helps when the change is not noticed: a file that is a symbolic link into a dotfile repository, a home folder on a network share, or a program whose watcher could not be set up.
 
-Three programs can be asked:
+Four things can be asked:
 
 ```
   dkde-reload
       |
-      +--> panel       "dkde-panel msg reload"   reads panel.toml again
+      +--> panel       "dkde-panel msg reload"   reads panel.toml (and style.css) again
       +--> compositor  SIGHUP to dkde-compositor reads compositor.toml again
       +--> wm          SIGHUP to dkde-wm         reads compositor.toml again
+      +--> styles      D-Bus signal              every program with a window reads style.css and the theme's stylesheet again
 ```
 
-Only processes that belong to the user who runs the command are touched. Without PROGRAM, each of the three that is running is asked and the others are skipped quietly.
+Only processes that belong to the user who runs the command are touched. Without PROGRAM, all four are done, and the ones that are not running are skipped quietly.
 
-The other programs (**dkde-term**, **dkde-files**, **dkde-edit**, **dkde-hex**, **dkde-view**, **dkde-calc**, **dkde-calendar**, **dkde-idle** and **dkde-xcomp**) have no way to be asked. dkde-reload prints the names of those that are running so that you know to open a new window or restart them; it does nothing to them.
+**styles** sends the signal **org.dkde.Reload.Styles** (object **/org/dkde/Reload**) on the session bus. Each DKDE program with a window listens for it; nothing is watched or polled, so a program that is idle costs nothing. A program of an older version does not listen and ignores the signal. **dkde-theme install** runs `dkde-reload styles` after a theme is installed, so a new or replaced theme's stylesheet shows in the running programs at once.
+
+The other programs (**dkde-term**, **dkde-files**, **dkde-edit** and the rest) read their own settings files by themselves when the file changes; they have no other way to be asked.
 
 # OPTIONS
 -h, --help
@@ -38,7 +41,7 @@ The other programs (**dkde-term**, **dkde-files**, **dkde-edit**, **dkde-hex**, 
 : Say what would be done for each program and do nothing.
 
 PROGRAM
-: One of **panel**, **compositor** or **wm**. Several may be given. Naming a program that is not running is an error (exit status 1); leaving PROGRAM out never is.
+: One of **panel**, **compositor**, **wm** or **styles**. Several may be given. Naming a program that is not running is an error (exit status 1); leaving PROGRAM out never is.
 
 # EXIT STATUS
 0
@@ -56,6 +59,9 @@ None is read by dkde-reload itself. **dkde-panel msg** finds the panel through t
 # FILES
 ~/.config/dkde/panel.toml
 : Read again by the panel (see **panel.toml**(5)).
+
+~/.config/dkde/style.css
+: Read again by every running program with a window, on **styles**, and by the panel on **panel**.
 
 ~/.config/dkde/compositor.toml
 : Read again by **dkde-compositor** and **dkde-wm** (see **compositor.toml**(5)). Settings that are read only at start, such as the keyboard layout variables in the compositor's environment file, stay as they were.
@@ -79,6 +85,12 @@ Ask only the compositor, for example after changing a shortcut or **snap-layout-
 dkde-reload compositor
 ```
 
+Read ~/.config/dkde/style.css again in every running program, after editing it:
+
+```
+dkde-reload styles
+```
+
 # DIAGNOSTICS
 **PROGRAM: not running**
 : A program named on the command line has no process of yours. Exit status 1.
@@ -88,9 +100,6 @@ dkde-reload compositor
 
 **PROGRAM (process N): could not signal it**
 : The signal was refused, which means the process went away or belongs to someone else.
-
-**not asked (no way to; a new window or a restart reads their settings): NAMES**
-: Information, not an error: NAMES are running programs that cannot be asked.
 
 # SECURITY CONSIDERATIONS
 dkde-reload only signals and messages processes of the user who runs it. It reads no settings file and writes nothing.
@@ -120,3 +129,6 @@ Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
 This manual describes dkde-reload 0.3.9-rc13.
+
+**styles: could not send the signal**
+: Neither **gdbus** nor **dbus-send** is installed, or there is no session bus (an ssh login, for instance). Exit status 1.
