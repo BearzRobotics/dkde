@@ -9,6 +9,7 @@
 const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
+const gobject = @import("gobject2");
 
 const bus_name = "org.freedesktop.FileManager1";
 const object_path = "/org/freedesktop/FileManager1";
@@ -112,21 +113,44 @@ fn onMethodCall(
     invocation.returnValue(glib.Variant.newTuple(&[_]*glib.Variant{}, 0));
 }
 
-/// Opens a window on `uri`, or on the folder that holds it.
+/// Whether the file manager chosen as the default (Settings, Default apps) is another program. D-Bus
+/// may start this service although it is not the one the person chose; the chosen one is used then.
+fn defaultIsOther() bool {
+    const app = gio.AppInfo.getDefaultForType("inode/directory", 0) orelse return false;
+    defer app.as(gobject.Object).unref();
+    const id = app.getId() orelse return false;
+    return !std.mem.eql(u8, std.mem.span(id), "dkde-files.desktop");
+}
+
+/// Opens a window on `uri`: a folder, or the folder of an item with the item chosen. Another default
+/// file manager is given the folder instead.
 fn show(uri: []const u8, parent: bool) void {
     var buf: [4096]u8 = undefined;
     const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{uri}, 0) catch return;
     const file = gio.File.newForUri(text);
-    defer file.as(@import("gobject2").Object).unref();
-    // The windows show local folders and the places Files itself can open.
-    var target = file;
-    var owned: ?*gio.File = null;
-    defer if (owned) |p| p.as(@import("gobject2").Object).unref();
-    if (parent) {
-        owned = file.getParent();
-        target = owned orelse return;
+    defer file.as(gobject.Object).unref();
+
+    if (defaultIsOther()) {
+        var folder = file;
+        var owned: ?*gio.File = null;
+        defer if (owned) |o| o.as(gobject.Object).unref();
+        if (parent) {
+            owned = file.getParent();
+            folder = owned orelse return;
+        }
+        const folder_uri = folder.getUri();
+        defer glib.free(folder_uri);
+        var err: ?*glib.Error = null;
+        if (gio.AppInfo.launchDefaultForUri(folder_uri, null, &err) == 0) {
+            if (err) |e| {
+                std.log.warn("cannot open {s}: {s}", .{ folder_uri, e.f_message orelse "unknown" });
+                e.free();
+            }
+        }
+        return;
     }
-    const arg = target.getPath() orelse target.getUri();
+
+    const arg = file.getPath() orelse file.getUri();
     defer glib.free(@constCast(arg));
     var argv = [_]?[*:0]const u8{ "dkde-files", arg, null };
     var err: ?*glib.Error = null;

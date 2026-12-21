@@ -84,7 +84,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\Opens a window showing DIRECTORY (a path; the home folder when
         \\omitted). If the operand is an archive (zip, tar.*, 7z, rar, iso, ...)
         \\its folder is shown and the archive is opened like a folder.
-        \\Only the first argument is used and it must be the operand.
+        \\If it is any other file, the folder it is in is shown with the file
+        \\chosen. Only the first argument is used and it must be the operand.
         \\
         \\Examples:
         \\  dkde-files

@@ -46,6 +46,7 @@ pub const user = core.user;
 pub const winmemory = core.winmemory;
 pub const userdb = core.userdb;
 pub const greetersync = @import("greetersync.zig");
+pub const fmservice = @import("fmservice.zig");
 
 // GTK parts.
 pub const background = @import("background.zig");

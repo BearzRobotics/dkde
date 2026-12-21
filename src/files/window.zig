@@ -263,6 +263,17 @@ pub const FilesWindow = struct {
             }
         }
         defer if (archive_to_open) |a| a.as(gobject.Object).unref();
+        // Any other file as the argument: show its folder with the file chosen.
+        var file_to_reveal: ?*gio.File = null;
+        if (archive_to_open == null) {
+            const kind = start_file.queryFileType(.{}, null);
+            if (kind != .directory and kind != .unknown) {
+                if (start_file.getParent()) |parent| {
+                    file_to_reveal = start_file;
+                    start_file = parent;
+                }
+            }
+        }
 
         self.* = .{
             .allocator = allocator,
@@ -315,6 +326,7 @@ pub const FilesWindow = struct {
         inline for (.{ "volume-added", "volume-removed", "mount-added", "mount-removed" }) |name| {
             self.monitor_handlers.append(self.allocator, gobject.signalConnectData(monitor.as(gobject.Object), name, @ptrCast(&onDevicesChanged), self, null, .{})) catch {};
         }
+        self.reveal = file_to_reveal;
         self.go(self.current, false);
         if (archive_to_open) |a| self.openArchive(a, .here);
         _ = gtk.Widget.signals.destroy.connect(self.window, *FilesWindow, &onWindowDestroy, self, .{});

@@ -117,6 +117,8 @@ const App = struct {
         self.updateClock();
         self.watchClock();
         self.notifications = Notifications.create(self.allocator);
+        // "Show in folder" goes to the default file manager.
+        common.fmservice.syncDefault(self.allocator);
         self.reminders = Reminders.create(self.allocator) catch |err| blk: {
             std.log.warn("no calendar reminders: {s}", .{@errorName(err)});
             break :blk null;
