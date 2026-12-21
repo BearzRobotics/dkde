@@ -68,7 +68,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // And the ones whose XML is in the repository's protocols/ folder.
-    const repo = [_][]const u8{ "virtual-keyboard-unstable-v1", "wlr-virtual-pointer-unstable-v1" };
+    const repo = [_][]const u8{ "virtual-keyboard-unstable-v1", "wlr-virtual-pointer-unstable-v1", "wlr-output-power-management-unstable-v1" };
     var repo_headers: [repo.len]std.Build.LazyPath = undefined;
     for (repo, 0..) |name, i| {
         const run = b.addSystemCommand(&.{ "wayland-scanner", "server-header" });

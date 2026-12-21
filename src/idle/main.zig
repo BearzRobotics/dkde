@@ -55,6 +55,9 @@ const Idle = struct {
     blanked_n: usize = 0,
     screens_wanted_off: bool = false,
     screen_retries: u8 = 0,
+    /// Checks made that the screens really came back (see onVerify).
+    verify_tries: u8 = 0,
+    verify_pending: bool = false,
     /// Set up at least once, from settings that could be read.
     armed: bool = false,
     /// The file is broken: nothing is set up again from it.
@@ -145,16 +148,69 @@ const Idle = struct {
     }
 
     /// Switches the screens that were on to what is wanted now. One the user
-    /// had switched off is left alone.
-    fn switchScreens(self: *Idle) void {
-        var edits: [32]core.desktop.OutputEdit = undefined;
-        for (self.blanked[0..self.blanked_n], 0..) |id, i| edits[i] = .{ .id = id, .change = .{ .enabled = !self.screens_wanted_off } };
+    /// had switched off is left alone. Where the compositor has
+    /// wlr-output-power-management the screens are blanked by power mode: they
+    /// keep their mode and place, so nothing is reconfigured and waking is a
+    /// plain commit. Otherwise (or when `force`) the outputs are disabled and
+    /// enabled through wlr-output-management.
+    fn switchScreens(self: *Idle, force: bool) void {
         if (self.blanked_n == 0) {
             if (self.desktop.outputs().len == 0) log.warn("no outputs to switch (the compositor lacks wlr-output-management)", .{});
             return;
         }
+        if (!force) {
+            var all = true;
+            for (self.blanked[0..self.blanked_n]) |id| {
+                if (!self.desktop.setOutputPower(id, !self.screens_wanted_off)) all = false;
+            }
+            if (all) {
+                log.debug("switching the screens {s} by power mode", .{if (self.screens_wanted_off) "off" else "on"});
+                if (self.display) |d| _ = d.flush();
+                self.scheduleVerify();
+                return;
+            }
+        }
+        var edits: [32]core.desktop.OutputEdit = undefined;
+        for (self.blanked[0..self.blanked_n], 0..) |id, i| edits[i] = .{ .id = id, .change = .{ .enabled = !self.screens_wanted_off } };
         self.desktop.configureOutputs(edits[0..self.blanked_n], onScreens, self);
         if (self.display) |d| _ = d.flush();
+        self.scheduleVerify();
+    }
+
+    /// After waking, look again in a moment: a screen that did not come back is
+    /// switched on once more, forcibly, so a black screen is a short delay.
+    fn scheduleVerify(self: *Idle) void {
+        if (self.screens_wanted_off or self.verify_pending) return;
+        self.verify_pending = true;
+        _ = glib.timeoutAdd(1500, onVerify, self);
+    }
+
+    fn onVerify(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Idle = @ptrCast(@alignCast(data.?));
+        self.verify_pending = false;
+        if (self.screens_wanted_off) return 0;
+        var back = true;
+        for (self.blanked[0..self.blanked_n]) |id| {
+            for (self.desktop.outputs()) |o| {
+                if (o.id != id) continue;
+                if (!o.enabled) back = false;
+            }
+            if (self.desktop.outputPowered(id)) |on| if (!on) {
+                back = false;
+            };
+        }
+        if (back) return 0;
+        if (self.verify_tries >= 3) {
+            log.err("the screens did not come back on after {d} tries", .{self.verify_tries});
+            return 0;
+        }
+        self.verify_tries += 1;
+        log.warn("a screen is still off; switching the screens on again (try {d})", .{self.verify_tries});
+        self.screen_retries = 0;
+        // Wake by power mode and by enabling the output: whichever state it is stuck in.
+        for (self.blanked[0..self.blanked_n]) |id| _ = self.desktop.setOutputPower(id, true);
+        self.switchScreens(true);
+        return 0;
     }
 
     /// A refused change (the screens changed meanwhile) is tried again: a
@@ -170,7 +226,7 @@ const Idle = struct {
     fn onRetryScreens(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Idle = @ptrCast(@alignCast(data.?));
         log.warn("switching the screens {s} again", .{if (self.screens_wanted_off) "off" else "on"});
-        self.switchScreens();
+        self.switchScreens(true);
         return 0;
     }
 
@@ -233,6 +289,7 @@ const Idle = struct {
                 }
                 self.screens_wanted_off = idled;
                 self.screen_retries = 0;
+                self.verify_tries = 0;
                 if (idled) {
                     self.blanked_n = 0;
                     for (self.desktop.outputs()) |o| {
@@ -241,7 +298,7 @@ const Idle = struct {
                         self.blanked_n += 1;
                     }
                 }
-                self.switchScreens();
+                self.switchScreens(false);
             },
             .sleep => if (idled) {
                 if (!core.screenlock.sleep(self.allocator, &self.config, .stay_awake)) log.warn("no sleep command found: set [menu] sleep-command", .{});

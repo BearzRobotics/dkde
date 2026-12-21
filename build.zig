@@ -205,7 +205,7 @@ pub fn build(b: *std.Build) void {
 
     // Protocol bindings for what GTK does not expose (SPEC.md 3).
     const scanner = Scanner.create(b, .{});
-    inline for (.{ "wlr-foreign-toplevel-management-unstable-v1", "wlr-screencopy-unstable-v1", "wlr-virtual-pointer-unstable-v1", "ext-workspace-v1", "ext-idle-notify-v1", "virtual-keyboard-unstable-v1", "wlr-output-management-unstable-v1" }) |p| {
+    inline for (.{ "wlr-foreign-toplevel-management-unstable-v1", "wlr-screencopy-unstable-v1", "wlr-virtual-pointer-unstable-v1", "ext-workspace-v1", "ext-idle-notify-v1", "virtual-keyboard-unstable-v1", "wlr-output-management-unstable-v1", "wlr-output-power-management-unstable-v1" }) |p| {
         scanner.addCustomProtocol(b.path("protocols/" ++ p ++ ".xml"));
     }
     scanner.generate("wl_seat", 1);
@@ -218,6 +218,7 @@ pub fn build(b: *std.Build) void {
     scanner.generate("ext_idle_notifier_v1", 1);
     scanner.generate("zwp_virtual_keyboard_manager_v1", 1);
     scanner.generate("zwlr_output_manager_v1", 4);
+    scanner.generate("zwlr_output_power_manager_v1", 1);
     const wayland_module = b.createModule(.{ .root_source_file = scanner.result, .target = target, .optimize = optimize });
 
     const wldesktop = b.createModule(.{ .root_source_file = b.path("src/wldesktop/root.zig"), .target = target, .optimize = optimize, .link_libc = true });

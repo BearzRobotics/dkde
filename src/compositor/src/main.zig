@@ -200,6 +200,7 @@ const Server = struct {
     new_x_surface: c.wl_listener = std.mem.zeroes(c.wl_listener),
     output_apply: c.wl_listener = std.mem.zeroes(c.wl_listener),
     output_test: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    output_power: c.wl_listener = std.mem.zeroes(c.wl_listener),
     new_decoration: c.wl_listener = std.mem.zeroes(c.wl_listener),
     new_virtual_keyboard: c.wl_listener = std.mem.zeroes(c.wl_listener),
     new_virtual_pointer: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -643,6 +644,24 @@ fn onOutputTest(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const cfg: *c.wlr_output_configuration_v1 = @ptrCast(@alignCast(data));
     if (applyOutputConfig(cfg, true)) c.wlr_output_configuration_v1_send_succeeded(cfg) else c.wlr_output_configuration_v1_send_failed(cfg);
     c.wlr_output_configuration_v1_destroy(cfg);
+}
+
+/// wlr-output-power-management: a client (dkde-idle) blanks or wakes one output. The output keeps its mode and
+/// place; only its power state changes, so waking it is a plain commit and no output is ever left unconfigured.
+fn onOutputPower(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    const event: *c.wlr_output_power_v1_set_mode_event = @ptrCast(@alignCast(data));
+    const on = event.mode == c.ZWLR_OUTPUT_POWER_V1_MODE_ON;
+    const output: *c.wlr_output = event.output;
+    if (output.enabled == on) return;
+    var state: c.wlr_output_state = undefined;
+    c.wlr_output_state_init(&state);
+    defer c.wlr_output_state_finish(&state);
+    c.wlr_output_state_set_enabled(&state, on);
+    if (!c.wlr_output_commit_state(output, &state)) {
+        std.log.warn("output power: could not switch {s} {s}", .{ output.name, if (on) "on" else "off" });
+        return;
+    }
+    if (on) c.wlr_output_schedule_frame(output);
 }
 
 // ---- windows -------------------------------------------------------------------------------------------------
@@ -6111,6 +6130,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const shape_manager = c.wlr_cursor_shape_manager_v1_create(display, 1) orelse return error.NoProtocol;
     const idle = c.wlr_idle_notifier_v1_create(display) orelse return error.NoProtocol;
     const output_manager = c.wlr_output_manager_v1_create(display) orelse return error.NoProtocol;
+    const output_power = c.wlr_output_power_manager_v1_create(display) orelse return error.NoProtocol;
     const session_lock = c.wlr_session_lock_manager_v1_create(display) orelse return error.NoProtocol;
     const cursor = c.wlr_cursor_create() orelse return error.NoCursor;
     c.wlr_cursor_attach_output_layout(cursor, output_layout);
@@ -6176,6 +6196,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     listen(&session_lock.*.events.new_lock, &server.new_lock, onNewLock);
     listen(&output_manager.*.events.apply, &server.output_apply, onOutputApply);
     listen(&output_manager.*.events.@"test", &server.output_test, onOutputTest);
+    listen(&output_power.*.events.set_mode, &server.output_power, onOutputPower);
     listen(&decoration_manager.*.events.new_toplevel_decoration, &server.new_decoration, onNewDecoration);
     listen(&virtual_keyboard.*.events.new_virtual_keyboard, &server.new_virtual_keyboard, onNewVirtualKeyboard);
     listen(&shortcuts_inhibit.?.events.new_inhibitor, &new_inhibitor, onNewInhibitor);
@@ -6247,6 +6268,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.new_lock);
     unlisten(&server.output_apply);
     unlisten(&server.output_test);
+    unlisten(&server.output_power);
     unlisten(&server.new_decoration);
     unlisten(&server.new_virtual_keyboard);
     unlisten(&server.new_virtual_pointer);

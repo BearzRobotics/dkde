@@ -27,6 +27,8 @@ pub const Capability = enum {
     window_workspace,
     outputs,
     output_config,
+    /// Blank and wake an output by power mode, without reconfiguring it.
+    output_power,
     screenshot_output,
     screenshot_window,
     /// Panels, desktop surfaces and work-area reservation.
@@ -163,6 +165,8 @@ pub const VTable = struct {
     activate_workspace: ?*const fn (*anyopaque, usize) void = null,
     outputs: ?*const fn (*anyopaque) []const Output = null,
     configure_outputs: ?*const fn (*anyopaque, []const OutputEdit, ConfigDone, ?*anyopaque) void = null,
+    set_output_power: ?*const fn (*anyopaque, u64, bool) bool = null,
+    output_powered: ?*const fn (*anyopaque, u64) ?bool = null,
     capture: ?*const fn (*anyopaque, std.mem.Allocator, CaptureTarget, CaptureDone, ?*anyopaque) void = null,
     destroy: *const fn (*anyopaque) void,
 };
@@ -242,6 +246,22 @@ pub const Desktop = struct {
         const f = b.vtable.configure_outputs orelse return done(ctx, false);
         if (!self.has(.output_config)) return done(ctx, false);
         f(b.ptr, edits, done, ctx);
+    }
+
+    /// Blanks (false) or wakes (true) an output by power mode; the output keeps its mode and place.
+    /// False when the backend cannot, so the caller falls back to `configureOutputs`.
+    pub fn setOutputPower(self: Desktop, id: u64, on: bool) bool {
+        const b = self.backend orelse return false;
+        const f = b.vtable.set_output_power orelse return false;
+        if (!self.has(.output_power)) return false;
+        return f(b.ptr, id, on);
+    }
+
+    /// The power mode the compositor last reported for the output; null when unknown.
+    pub fn outputPowered(self: Desktop, id: u64) ?bool {
+        const b = self.backend orelse return null;
+        const f = b.vtable.output_powered orelse return null;
+        return f(b.ptr, id);
     }
 
     pub fn configureOutput(self: Desktop, id: u64, change: OutputChange, done: ConfigDone, ctx: ?*anyopaque) void {

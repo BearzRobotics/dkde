@@ -55,6 +55,8 @@ pub const Wayland = struct {
         .activate_workspace = activateWorkspace,
         .outputs = outputList,
         .configure_outputs = configureOutputs,
+        .set_output_power = setOutputPower,
+        .output_powered = outputPowered,
         .capture = captureOf,
         .destroy = destroy,
     };
@@ -121,6 +123,7 @@ pub const Wayland = struct {
             if (o.manager != null) {
                 caps.insert(.outputs);
                 caps.insert(.output_config);
+                if (o.canPower()) caps.insert(.output_power);
             }
         }
         if (self.capturer) |c| if (c.available()) caps.insert(.screenshot_output);
@@ -145,6 +148,14 @@ pub const Wayland = struct {
 
     fn configureOutputs(p: *anyopaque, edits: []const desktop.OutputEdit, done: desktop.ConfigDone, ctx: ?*anyopaque) void {
         if (of(p).outputs) |o| o.configure(edits, done, ctx) else done(ctx, false);
+    }
+
+    fn setOutputPower(p: *anyopaque, id: u64, on: bool) bool {
+        return if (of(p).outputs) |o| o.setPower(id, on) else false;
+    }
+
+    fn outputPowered(p: *anyopaque, id: u64) ?bool {
+        return if (of(p).outputs) |o| o.powered(id) else null;
     }
 
     fn captureOf(p: *anyopaque, allocator: std.mem.Allocator, target: desktop.CaptureTarget, done: desktop.CaptureDone, ctx: ?*anyopaque) void {

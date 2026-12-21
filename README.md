@@ -190,7 +190,7 @@ sudo apt install \
 | Airplane mode | `rfkill` | tile hidden |
 | Brightness | `brightnessctl` (otherwise dkde writes the backlight in sysfs, which needs permission) | slider hidden on machines with no backlight |
 | Lock screen | `swaylock` (or `gtklock`, `waylock`) on Wayland, `xsecurelock` (or `i3lock`, `slock`, `xlock`) on X11; dkde runs one you install, it has no lock screen of its own | no Lock item and no idle lock |
-| Idle screen off | a compositor with `wlr-output-management` (labwc and dkde-compositor have it) | screen-off timeout does nothing |
+| Idle screen off | a compositor with `wlr-output-power-management` (dkde-compositor, labwc), or else `wlr-output-management` | screen-off timeout does nothing |
 | Display settings | a compositor with `wlr-output-management` (labwc, dkde-compositor) on Wayland, RandR on X11; no extra tool | Display page says what is missing |
 | Printers | `cups`, `cups-client`, `cups-filters` | Printers page says what to install |
 | Phones and cameras in Files (Android MTP, PTP, iOS) | `gvfs-backends`, `libmtp-common` (udev rules), `gvfs-fuse` for other programs | The Phones and cameras sidebar section is hidden. The phone must be unlocked and set to File transfer |

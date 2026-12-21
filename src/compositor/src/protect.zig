@@ -15,6 +15,7 @@ const privileged = [_][]const u8{
     "zwp_virtual_keyboard_manager_v1",
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_output_manager_v1",
+    "zwlr_output_power_manager_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "ext_workspace_manager_v1",
     "zwlr_layer_shell_v1",

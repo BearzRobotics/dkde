@@ -32,9 +32,23 @@ const Head = struct {
     finished: bool = false,
 };
 
+/// A wl_output with the name it announced, to match a head to the object power is set on.
+const Screen = struct {
+    handle: *wl.Output,
+    name_buf: []u8 = &.{},
+    /// The power object for this output, made on first use.
+    power: ?*zwlr.OutputPowerV1 = null,
+    /// The last mode the compositor reported (true: on). Null until it has.
+    powered: ?bool = null,
+    owner: *Outputs,
+};
+
 pub const Outputs = struct {
     allocator: std.mem.Allocator,
     manager: ?*zwlr.OutputManagerV1 = null,
+    /// wlr-output-power-management: blanks an output without reconfiguring it.
+    power_manager: ?*zwlr.OutputPowerManagerV1 = null,
+    screens: std.ArrayList(*Screen) = .empty,
     heads: std.ArrayList(*Head) = .empty,
     /// `heads` as the neutral API sees it, rebuilt on every `done`.
     list: std.ArrayList(desktop.Output) = .empty,
@@ -54,11 +68,35 @@ pub const Outputs = struct {
         self.heads.deinit(self.allocator);
         self.list.deinit(self.allocator);
         self.mode_store.deinit(self.allocator);
+        for (self.screens.items) |sc| {
+            if (sc.power) |p| p.destroy();
+            sc.handle.release();
+            self.allocator.free(sc.name_buf);
+            self.allocator.destroy(sc);
+        }
+        self.screens.deinit(self.allocator);
+        if (self.power_manager) |m| m.destroy();
         if (self.manager) |m| m.destroy();
         self.allocator.destroy(self);
     }
 
     pub fn onGlobal(self: *Outputs, registry: *wl.Registry, global: anytype) void {
+        if (std.mem.orderZ(u8, global.interface, zwlr.OutputPowerManagerV1.interface.name) == .eq) {
+            self.power_manager = registry.bind(global.name, zwlr.OutputPowerManagerV1, 1) catch null;
+            return;
+        }
+        // The name event needs wl_output version 4.
+        if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) == .eq and global.version >= 4) {
+            const handle = registry.bind(global.name, wl.Output, 4) catch return;
+            const sc = self.allocator.create(Screen) catch return handle.release();
+            sc.* = .{ .handle = handle, .owner = self };
+            self.screens.append(self.allocator, sc) catch {
+                self.allocator.destroy(sc);
+                return handle.release();
+            };
+            handle.setListener(*Screen, screenEvent, sc);
+            return;
+        }
         if (std.mem.orderZ(u8, global.interface, zwlr.OutputManagerV1.interface.name) != .eq) return;
         const manager = registry.bind(global.name, zwlr.OutputManagerV1, @min(global.version, 4)) catch |err| {
             log.warn("cannot bind the output manager: {s}", .{@errorName(err)});
@@ -66,6 +104,57 @@ pub const Outputs = struct {
         };
         self.manager = manager;
         manager.setListener(*Outputs, managerEvent, self);
+    }
+
+    fn screenEvent(_: *wl.Output, event: wl.Output.Event, sc: *Screen) void {
+        switch (event) {
+            .name => |e| replace(sc.owner.allocator, &sc.name_buf, std.mem.span(e.name)),
+            else => {},
+        }
+    }
+
+    fn powerEvent(_: *zwlr.OutputPowerV1, event: zwlr.OutputPowerV1.Event, sc: *Screen) void {
+        switch (event) {
+            .mode => |e| {
+                sc.powered = e.mode == .on;
+                log.info("output {s} is {s}", .{ sc.name_buf, if (sc.powered.?) "on" else "off" });
+            },
+            .failed => {
+                // The compositor cannot do it for this output; make a later request start afresh.
+                if (sc.power) |p| p.destroy();
+                sc.power = null;
+                sc.powered = null;
+            },
+        }
+    }
+
+    fn screenOf(self: *Outputs, id: u64) ?*Screen {
+        const head = self.headById(id) orelse return null;
+        for (self.screens.items) |sc| if (std.mem.eql(u8, sc.name_buf, head.name_buf)) return sc;
+        return null;
+    }
+
+    /// True when the compositor can blank outputs by power mode.
+    pub fn canPower(self: *const Outputs) bool {
+        return self.power_manager != null;
+    }
+
+    /// Switches the output's power mode on or off. True when the request was sent.
+    pub fn setPower(self: *Outputs, id: u64, on: bool) bool {
+        const manager = self.power_manager orelse return false;
+        const sc = self.screenOf(id) orelse return false;
+        if (sc.power == null) {
+            const p = manager.getOutputPower(sc.handle) catch return false;
+            p.setListener(*Screen, powerEvent, sc);
+            sc.power = p;
+        }
+        sc.power.?.setMode(if (on) .on else .off);
+        return true;
+    }
+
+    /// The power mode the compositor last reported for this output; null when unknown.
+    pub fn powered(self: *Outputs, id: u64) ?bool {
+        return (self.screenOf(id) orelse return null).powered;
     }
 
     /// The name of the output with this id, for matching a capture.

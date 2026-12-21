@@ -102,7 +102,7 @@ Read by **dkde-idle** (idle actions), by the panel (battery warnings) and by the
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | lock-after | integer | 0 | Minutes without keyboard or pointer use before the screen is locked. |
-| screen-off-after | integer | 0 | Minutes before the screens are switched off (wlr-output-management on Wayland, DPMS on X11); they come back on input. |
+| screen-off-after | integer | 0 | Minutes before the screens are switched off (wlr-output-power-management on Wayland, falling back to wlr-output-management; DPMS on X11); they come back on input, and are switched on again if one stays dark. |
 | sleep-after | integer | 0 | Minutes before the computer is suspended (after locking, see **lock-before-sleep**). |
 | lock-before-sleep | boolean | true | Lock before sleeping, so the machine wakes locked. A sleep started by dkde is not carried out when the screen cannot be locked (except for a critically low battery). With logind, a lid or power-key suspend is delayed until the lock is in place. |
 | dim-after | integer | 0 | Minutes before the backlight is dimmed (needs **brightnessctl** or **light**); restored on input. Commented out in the shipped file. |
