@@ -165,6 +165,8 @@ pub const FilesWindow = struct {
     folder: *folder_model.Folder,
     filter: *gtk.CustomFilter,
     selection: *gtk.MultiSelection,
+    /// The name being edited in place (F2), if any.
+    inline_edit: ?*InlineEdit = null,
     column_view: *gtk.ColumnView,
     grid_view: *gtk.GridView,
     view_stack: *gtk.Stack,
@@ -737,6 +739,8 @@ pub const FilesWindow = struct {
             const factory = gtk.SignalListItemFactory.new();
             _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onCellSetup, self, .{});
             _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *Column, &onCellBind, @constCast(&columns[i]), .{});
+            _ = gtk.SignalListItemFactory.signals.unbind.connect(factory, *FilesWindow, &onCellUnbind, self, .{});
+            _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *FilesWindow, &onCellTeardown, self, .{});
             const column = gtk.ColumnViewColumn.new(common.tr(titles[i]), factory.as(gtk.ListItemFactory));
             column.setSorter(columnSorter(kind));
             column.setResizable(1);
@@ -765,6 +769,8 @@ pub const FilesWindow = struct {
         const grid_factory = gtk.SignalListItemFactory.new();
         _ = gtk.SignalListItemFactory.signals.setup.connect(grid_factory, *FilesWindow, &onGridSetup, self, .{});
         _ = gtk.SignalListItemFactory.signals.bind.connect(grid_factory, *FilesWindow, &onGridBind, self, .{});
+        _ = gtk.SignalListItemFactory.signals.unbind.connect(grid_factory, *FilesWindow, &onCellUnbind, self, .{});
+        _ = gtk.SignalListItemFactory.signals.teardown.connect(grid_factory, *FilesWindow, &onCellTeardown, self, .{});
         self.grid_view = gtk.GridView.new(self.selection.as(gtk.SelectionModel), grid_factory.as(gtk.ListItemFactory));
         self.grid_view.setEnableRubberband(1);
         self.grid_view.setMaxColumns(12);
@@ -1968,6 +1974,7 @@ pub const FilesWindow = struct {
                 icon.as(gtk.Widget).setVisible(1);
                 if (info.getIcon()) |gicon| icon.setFromGicon(gicon) else icon.setFromIconName("text-x-generic");
                 setNameLabel(label, info);
+                trackCell(item);
             },
             .size => {
                 icon.as(gtk.Widget).setVisible(0);
@@ -2049,6 +2056,7 @@ pub const FilesWindow = struct {
         if (info.getIcon()) |gicon| icon.setFromGicon(gicon) else icon.setFromIconName("text-x-generic");
         setLocationTooltip(box.as(gtk.Widget), info);
         setNameLabel(label, info);
+        trackCell(item);
     }
 
     /// The folder a search result is in, relative to the one searched; null in
@@ -2633,7 +2641,147 @@ pub const FilesWindow = struct {
             return;
         };
         ctx.* = .{ .window = self, .file = @ptrCast(target.as(gobject.Object).ref()), .shown = kept };
+        // In the list itself when the item is on the screen; a window of its own only when it is not.
+        if (self.startInlineRename(ctx)) return;
         self.promptText(common.tr("Rename"), kept, RenameCtx, onRenameText, ctx);
+    }
+
+    // ---- renaming in place ----------------------------------------------------
+
+    /// The list items that show a name (a Name cell, or an icon), to find the one to edit. Main loop only.
+    var tracked: std.ArrayList(*gtk.ListItem) = .empty;
+
+    fn trackCell(item: *gtk.ListItem) void {
+        for (tracked.items) |t| if (t == item) return;
+        tracked.append(std.heap.c_allocator, item) catch {};
+    }
+
+    fn onCellUnbind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+        const item: *gtk.ListItem = @ptrCast(item_obj);
+        // The row is about to show another file.
+        if (self.inline_edit) |e| if (e.item == item) finishInlineEdit(e, false);
+    }
+
+    fn onCellTeardown(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+        const item: *gtk.ListItem = @ptrCast(item_obj);
+        if (self.inline_edit) |e| if (e.item == item) finishInlineEdit(e, false);
+        for (tracked.items, 0..) |t, i| if (t == item) {
+            _ = tracked.swapRemove(i);
+            break;
+        };
+    }
+
+    const InlineEdit = struct {
+        window: *FilesWindow,
+        item: *gtk.ListItem,
+        box: *gtk.Box,
+        label: *gtk.Label,
+        entry: *gtk.Entry,
+        ctx: *RenameCtx,
+        finished: bool = false,
+    };
+
+    /// The item at `pos` that is on the screen in this window.
+    fn visibleCell(self: *FilesWindow, pos: u32) ?*gtk.ListItem {
+        for (tracked.items) |item| {
+            if (item.getPosition() != pos) continue;
+            const child = item.getChild() orelse continue;
+            if (child.getMapped() == 0) continue;
+            const root = child.getRoot() orelse continue;
+            if (@intFromPtr(root) != @intFromPtr(self.window)) continue;
+            return item;
+        }
+        return null;
+    }
+
+    /// Swaps the name of the selected item for a text box, in the list or the icons themselves. False when
+    /// the item is not on the screen, which leaves the caller to ask in a window.
+    fn startInlineRename(self: *FilesWindow, ctx: *RenameCtx) bool {
+        const bits = self.selection.as(gtk.SelectionModel).getSelection();
+        defer bits.unref();
+        if (bits.getSize() != 1) return false;
+        const item = self.visibleCell(bits.getNth(0)) orelse return false;
+        if (self.inline_edit) |e| finishInlineEdit(e, false);
+
+        const box: *gtk.Box = @ptrCast(item.getChild() orelse return false);
+        const icon = box.as(gtk.Widget).getFirstChild() orelse return false;
+        const label: *gtk.Label = @ptrCast(icon.getNextSibling() orelse return false);
+        const edit = std.heap.c_allocator.create(InlineEdit) catch return false;
+        const entry = gtk.Entry.new();
+        const text = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{ctx.shown}, 0) catch {
+            std.heap.c_allocator.destroy(edit);
+            return false;
+        };
+        defer self.allocator.free(text);
+        entry.as(gtk.Editable).setText(text);
+        entry.as(gtk.Widget).setHexpand(1);
+        entry.as(gtk.Widget).addCssClass("dkde-inline-rename");
+        entry.as(gtk.Editable).setWidthChars(8);
+        edit.* = .{ .window = self, .item = item, .box = box, .label = label, .entry = entry, .ctx = ctx };
+
+        _ = gtk.Entry.signals.activate.connect(entry, *InlineEdit, &onInlineActivate, edit, .{});
+        const keys = gtk.EventControllerKey.new();
+        keys.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *InlineEdit, &onInlineKey, edit, .{});
+        entry.as(gtk.Widget).addController(keys.as(gtk.EventController));
+        const focus = gtk.EventControllerFocus.new();
+        _ = gtk.EventControllerFocus.signals.leave.connect(focus, *InlineEdit, &onInlineLeave, edit, .{});
+        entry.as(gtk.Widget).addController(focus.as(gtk.EventController));
+
+        entry.as(gobject.Object).weakRef(freeInlineEdit, edit);
+        label.as(gtk.Widget).setVisible(0);
+        box.append(entry.as(gtk.Widget));
+        self.inline_edit = edit;
+        _ = entry.as(gtk.Widget).grabFocus();
+        // The name without its extension, like a rename should; ".bashrc" is selected whole.
+        entry.as(gtk.Editable).selectRegion(0, pure.stemChars(ctx.shown));
+        return true;
+    }
+
+    fn onInlineActivate(_: *gtk.Entry, edit: *InlineEdit) callconv(.c) void {
+        finishInlineEdit(edit, true);
+    }
+
+    fn onInlineKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, edit: *InlineEdit) callconv(.c) c_int {
+        if (keyval != gdk.KEY_Escape) return 0;
+        finishInlineEdit(edit, false);
+        return 1;
+    }
+
+    /// Clicking elsewhere keeps what was typed, as in other file managers, unless it is not a name.
+    fn onInlineLeave(_: *gtk.EventControllerFocus, edit: *InlineEdit) callconv(.c) void {
+        if (edit.finished) return;
+        const text = std.mem.span(edit.entry.as(gtk.Editable).getText());
+        finishInlineEdit(edit, text.len > 0 and std.mem.indexOfScalar(u8, text, '/') == null);
+    }
+
+    fn finishInlineEdit(edit: *InlineEdit, accept: bool) void {
+        if (edit.finished) return;
+        edit.finished = true;
+        const self = edit.window;
+        if (self.inline_edit == edit) self.inline_edit = null;
+        const typed = self.allocator.dupeSentinel(u8, std.mem.span(edit.entry.as(gtk.Editable).getText()), 0) catch null;
+        defer if (typed) |t| self.allocator.free(t);
+        edit.box.remove(edit.entry.as(gtk.Widget));
+        edit.label.as(gtk.Widget).setVisible(1);
+        // The list gets the keyboard back, so the arrow keys and F2 work again.
+        _ = self.view_stack.as(gtk.Widget).grabFocus();
+
+        const name = typed orelse return onRenameText(edit.ctx, null);
+        if (!accept) return onRenameText(edit.ctx, null);
+        if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null) {
+            const empty = name.len == 0;
+            onRenameText(edit.ctx, null);
+            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Not a name"), if (empty) common.tr("A name cannot be empty.") else common.tr("A name cannot contain a slash (/)."));
+            return;
+        }
+        onRenameText(edit.ctx, name);
+    }
+
+    /// The record lives as long as the text box: its signals can still arrive after the edit is over.
+    fn freeInlineEdit(data: ?*anyopaque, _: *gobject.Object) callconv(.c) void {
+        const edit: *InlineEdit = @ptrCast(@alignCast(data.?));
+        std.heap.c_allocator.destroy(edit);
     }
 
     const RenameCtx = struct { window: *FilesWindow, file: *gio.File, shown: []u8 };
@@ -4133,6 +4281,8 @@ pub const FilesWindow = struct {
         const factory = gtk.SignalListItemFactory.new();
         _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onGridSetup, self, .{});
         _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *FilesWindow, &onGridBind, self, .{});
+        _ = gtk.SignalListItemFactory.signals.unbind.connect(factory, *FilesWindow, &onCellUnbind, self, .{});
+        _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *FilesWindow, &onCellTeardown, self, .{});
         grid.setFactory(factory.as(gtk.ListItemFactory));
         grid.setMaxColumns(if (self.view_mode == .list) 1 else 12);
         stack.setVisibleChildName("grid");

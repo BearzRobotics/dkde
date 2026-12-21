@@ -2,6 +2,11 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- Files: Rename (F2 or the menu) edits the name in place, in the list or under the icon, instead of opening a window. Enter or a click elsewhere keeps it, Esc cancels.
+- Settings, Default apps: two apps with the same name (two "Files") now show their desktop-file name too, so the right one can be chosen as the file manager.
+
 ## 0.3.9-rc21 (2026-12-20)
 
 - **Screens are blanked by power mode, not by disabling them.** dkde-compositor serves `wlr-output-power-management` and dkde-idle uses it, so the outputs keep their mode and place while dark. Before, screen-off disabled every output, and on an AMD card the GPU could power down and fail to bring the display back. Without the protocol, dkde-idle falls back to disabling the outputs as before.

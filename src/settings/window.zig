@@ -2582,6 +2582,14 @@ pub const SettingsWindow = struct {
         ctx.window.allocator.destroy(ctx);
     }
 
+    /// Whether the picker for `category` lists `app`.
+    fn listedIn(_: *SettingsWindow, app: *gio.AppInfo, category: ?[]const u8) bool {
+        const cat = category orelse return true;
+        const desktop: *giounix.DesktopAppInfo = @ptrCast(app);
+        const categories = desktop.getCategories() orelse return false;
+        return std.mem.indexOf(u8, std.mem.span(categories), cat) != null;
+    }
+
     /// A dropdown of installed apps; when `filter_category` is set, only apps
     /// listing it in their Categories.
     fn appPicker(self: *SettingsWindow, filter_category: ?[]const u8) *gtk.DropDown {
@@ -2592,7 +2600,21 @@ pub const SettingsWindow = struct {
                 const categories = desktop.getCategories() orelse continue;
                 if (std.mem.indexOf(u8, std.mem.span(categories), cat) == null) continue;
             }
-            names.append(app.getDisplayName());
+            // Two apps with one name (two "Files") cannot be told apart: each says which it is.
+            const shown = std.mem.span(app.getDisplayName());
+            var twin = false;
+            for (self.apps.items) |other| {
+                if (other == app or !self.listedIn(other, filter_category)) continue;
+                if (std.mem.eql(u8, std.mem.span(other.getDisplayName()), shown)) twin = true;
+            }
+            if (!twin) {
+                names.append(app.getDisplayName());
+                continue;
+            }
+            var buf: [256]u8 = undefined;
+            const id = std.mem.span(app.getId() orelse "");
+            const bare = if (std.mem.endsWith(u8, id, ".desktop")) id[0 .. id.len - 8] else id;
+            names.append(std.fmt.bufPrintSentinel(&buf, "{s} ({s})", .{ shown, bare }, 0) catch app.getDisplayName());
         }
         return gtk.DropDown.new(names.as(gio.ListModel), null);
     }
