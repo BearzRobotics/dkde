@@ -14,6 +14,8 @@ rc25 adds click/selection logging in dkde-term (`info`) for the owner's report t
 starts about six cells right of the pointer; in a plain shell it lines up (headless ruler test: exact at three columns; the
 unicode test only showed the VS16 emoji drawn wider than its one cell). Ask for the `click at` and `selected` lines from
 `~/.local/state/dkde/dkde-term.log`. Settings now shows the built-in `dksh` profile when `term.toml` has none.
+Also in rc25: Num Lock on by default (compositor [input] numlock), Super+C = put center, term osc52-notice. Open: Brave submenu placement (not reproduced headless, needs a screenshot from the owner), Claude Code selection offset (needs the click log from the test deb).
+
 Also in rc25: D-Bus is the standard for program-to-program messages (spec 12.5): `org.dkde.Panel` (src/panel/dbusipc.zig),
 the `org.dkde.Reload.Styles` signal (common/style.zig subscribes in `load`; `dkde-reload styles` and `dkde-theme install` send it),
 the Settings clock font. The compositor/wm still take SIGHUP; moving them needs a D-Bus library bridged into wlroots' loop.

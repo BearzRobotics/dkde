@@ -10,6 +10,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - Terminal: at `info` level a click logs the cell it landed on and the text the terminal holds from there, and a finished selection logs what it copied, to find why a selection inside a full-screen program (Claude Code) starts several characters from the pointer. Known and not fixed: an emoji with a variation selector (such as the warning sign) takes one cell but is drawn two cells wide.
 
 - Settings, Terminal: the built-in `dksh` profile is shown (and can be edited, for example to switch it to dkconsole mode) even when `term.toml` has no profile yet; the first change saves it. Adding a first extra profile keeps `dksh` beside it.
+- Compositor: **Num Lock is on** when a keyboard is found (`numlock = false` under `[input]` in `compositor.toml` leaves it off). **Super+C** centres the focused window, to bring back one whose title bar is off screen (Alt+drag also moves any window).
+- Terminal: the "Clipboard changed" notice shown when a program sets the clipboard (OSC 52) can be turned off: Settings, Terminal, "Tell me when they do", or `osc52-notice = false` in a profile.
+- Known and not fixed: Brave's hamburger-menu submenus drawing off the screen's right edge (not reproduced headless); the selection offset inside Claude Code.
 
 ## 0.3.9-rc24 (2026-12-21)
 
