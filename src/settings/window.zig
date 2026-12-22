@@ -814,6 +814,58 @@ pub const SettingsWindow = struct {
         return 0; // let GTK update the switch
     }
 
+    /// "All screens" plus one entry per connected screen; stored as `panel.screen` ("all" or a connector).
+    fn screenPicker(self: *SettingsWindow) *gtk.DropDown {
+        const list = gtk.StringList.new(null);
+        list.append(common.tr("All screens"));
+        var selected: c_uint = 0;
+        const current = self.panel.getString(self.allocator, "panel", "screen", "all") catch null;
+        defer if (current) |c| self.allocator.free(c);
+        if (gdk.Display.getDefault()) |display| {
+            const monitors = display.getMonitors();
+            var i: c_uint = 0;
+            while (i < monitors.getNItems()) : (i += 1) {
+                const item = monitors.getItem(i) orelse continue;
+                const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+                defer monitor.as(gobject.Object).unref();
+                const connector = monitor.getConnector() orelse continue;
+                var buf: [160]u8 = undefined;
+                const model = if (monitor.getModel()) |m| std.mem.span(m) else "";
+const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len > 0) " - " else "", model }) catch continue;
+                list.append(@ptrCast(text.ptr));
+                if (current) |c| if (std.mem.eql(u8, c, std.mem.span(connector))) {
+                    selected = i + 1;
+                };
+            }
+        }
+        const dropdown = gtk.DropDown.new(list.as(gio.ListModel), null);
+        dropdown.setSelected(selected);
+        _ = gobject.Object.signals.notify.connect(dropdown, *SettingsWindow, &onScreenPicked, self, .{ .detail = "selected" });
+        return dropdown;
+    }
+
+    fn onScreenPicked(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const index = dd.getSelected();
+        var name: [:0]const u8 = "all";
+        if (index > 0) if (gdk.Display.getDefault()) |display| {
+            const monitors = display.getMonitors();
+            var seen: c_uint = 0;
+            var i: c_uint = 0;
+            while (i < monitors.getNItems()) : (i += 1) {
+                const item = monitors.getItem(i) orelse continue;
+                const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+                defer monitor.as(gobject.Object).unref();
+                const connector = monitor.getConnector() orelse continue;
+                seen += 1;
+                if (seen == index) {
+                    name = std.mem.span(connector);
+                    break;
+                }
+            }
+        };
+        self.panel.setString("panel", "screen", name) catch |err| log.warn("cannot save panel.screen: {s}", .{@errorName(err)});
+    }
+
     /// A dropdown over fixed string `options`, stored by name.
     pub fn choice(self: *SettingsWindow, config: *common.Config, group: [:0]const u8, key: [:0]const u8, comptime options: []const [:0]const u8, default: []const u8) *gtk.DropDown {
         var labels: [options.len][:0]const u8 = undefined;
@@ -2455,7 +2507,8 @@ pub const SettingsWindow = struct {
         addSection(page, common.tr("Layout"));
         addRowDesc(page, common.tr("Position on screen"), common.tr("Which edge of the screen the taskbar sits on"), self.choice(&self.panel, "panel", "position", &.{ "bottom", "top", "left", "right" }, "bottom").as(gtk.Widget));
         addRowDesc(page, common.tr("Automatically hide"), common.tr("Slide the taskbar out of the way; touch the edge to show it"), self.toggle(&self.panel, "panel", "autohide", false).as(gtk.Widget));
-        addRowDesc(page, common.tr("Show on other screens"), common.tr("Put a taskbar on the second and later screens as well"), self.toggle(&self.panel, "panel", "other-monitors", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Show taskbar on"), common.tr("Every screen, or only one of them"), self.screenPicker().as(gtk.Widget));
+        addRowDesc(page, common.tr("Show on other screens"), common.tr("When the taskbar is on every screen: also put it on the second and later ones"), self.toggle(&self.panel, "panel", "other-monitors", true).as(gtk.Widget));
         addRow(page, common.tr("Size (pixels)"), self.spin(&self.panel, "panel", "height", 24, 120, 40).as(gtk.Widget));
         addSection(page, common.tr("Start button"));
         const start_icon = self.textEntry(&self.panel, "panel", "start-icon", "");

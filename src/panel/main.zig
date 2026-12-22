@@ -51,6 +51,8 @@ const App = struct {
     built_start_label: bool = true,
     built_other_monitors: bool = true,
     built_main_monitor: c_uint = 0,
+    /// The `panel.screen` the bars were built for ("" = every screen); a change rebuilds them.
+    built_screen: [64]u8 = @splat(0),
     /// The pending rebuild after a monitor's geometry changed (0 when none).
     geometry_idle: c_uint = 0,
     wallpapers: std.ArrayList(Wallpaper) = .empty,
@@ -193,6 +195,14 @@ const App = struct {
         return "ok";
     }
 
+    fn screenChanged(self: *App) bool {
+        const only = self.barScreen();
+        defer if (only) |o| self.allocator.free(o);
+        const now = only orelse "";
+        const built = std.mem.sliceTo(&self.built_screen, 0);
+        return !std.mem.eql(u8, now, built);
+    }
+
     fn mainMonitorChanged(self: *App) bool {
         const display = gdk.Display.getDefault() orelse return false;
         return self.primaryIndex(display.getMonitors()) != self.built_main_monitor;
@@ -217,6 +227,22 @@ const App = struct {
         return 0;
     }
 
+    /// The monitor that carries the Start menu and power window: the one the taskbar is limited
+    /// to when `panel.screen` names a connected screen, else the main one.
+    fn menuIndex(self: *App, monitors: *gio.ListModel) c_uint {
+        const only = self.barScreen() orelse return self.primaryIndex(monitors);
+        defer self.allocator.free(only);
+        var i: c_uint = 0;
+        while (i < monitors.getNItems()) : (i += 1) {
+            const item = monitors.getItem(i) orelse continue;
+            const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+            defer monitor.as(gobject.Object).unref();
+            const connector = monitor.getConnector() orelse continue;
+            if (std.mem.eql(u8, std.mem.span(connector), only)) return i;
+        }
+        return self.primaryIndex(monitors);
+    }
+
     fn toggleMenu(self: *App) void {
         if (self.menu) |menu| {
             menu.close();
@@ -224,7 +250,7 @@ const App = struct {
         }
         const display = gdk.Display.getDefault() orelse return;
         const monitors = display.getMonitors();
-        const item = monitors.getItem(self.primaryIndex(monitors)) orelse return;
+        const item = monitors.getItem(self.menuIndex(monitors)) orelse return;
         const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
         defer monitor.as(gobject.Object).unref();
         for (self.bars.items) |bar| bar.keep_open = true;
@@ -240,7 +266,7 @@ const App = struct {
         if (self.menu) |menu| menu.close();
         const display = gdk.Display.getDefault() orelse return;
         const monitors = display.getMonitors();
-        const item = monitors.getItem(self.primaryIndex(monitors)) orelse return;
+        const item = monitors.getItem(self.menuIndex(monitors)) orelse return;
         const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
         defer monitor.as(gobject.Object).unref();
         self.power_dialog = PowerDialog.open(self.allocator, &self.config, monitor, onPowerClosed, self) catch |err| {
@@ -357,7 +383,7 @@ const App = struct {
         if (self.applets) |ap| ap.reload();
         self.applyWallpaperStyle();
         self.applyClockFont();
-        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.startIconChanged() or self.startLabel() != self.built_start_label or self.otherMonitors() != self.built_other_monitors or self.mainMonitorChanged()) {
+        if (self.panelPosition() != self.built_position or self.panelAutohide() != self.built_autohide or self.startIconChanged() or self.startLabel() != self.built_start_label or self.otherMonitors() != self.built_other_monitors or self.screenChanged() or self.mainMonitorChanged()) {
             self.rebuildSurfaces();
         } else {
             const height = self.barHeight();
@@ -408,6 +434,29 @@ const App = struct {
     /// Whether the second and later screens get a taskbar too (Settings > Taskbar).
     fn otherMonitors(self: *const App) bool {
         return self.config.getBool("panel", "other-monitors", true);
+    }
+
+    /// The connector the taskbar is limited to (`panel.screen`); null means every screen.
+    /// Caller frees. A connector that is not plugged in is handled by the caller (all screens).
+    fn barScreen(self: *const App) ?[]u8 {
+        const name = self.config.getString(self.allocator, "panel", "screen", "all") catch return null;
+        if (name.len == 0 or std.mem.eql(u8, name, "all")) {
+            self.allocator.free(name);
+            return null;
+        }
+        return name;
+    }
+
+    fn monitorHasConnector(monitors: *gio.ListModel, name: []const u8) bool {
+        var i: c_uint = 0;
+        while (i < monitors.getNItems()) : (i += 1) {
+            const item = monitors.getItem(i) orelse continue;
+            const monitor: *gdk.Monitor = @ptrCast(@alignCast(item));
+            defer monitor.as(gobject.Object).unref();
+            const connector = monitor.getConnector() orelse continue;
+            if (std.mem.eql(u8, std.mem.span(connector), name)) return true;
+        }
+        return false;
     }
 
     fn panelAutohide(self: *const App) bool {
@@ -573,6 +622,11 @@ const App = struct {
 
         const main_monitor = self.primaryIndex(monitors);
         self.built_main_monitor = main_monitor;
+        const only = self.barScreen();
+        defer if (only) |o| self.allocator.free(o);
+        @memset(&self.built_screen, 0);
+        if (only) |o| @memcpy(self.built_screen[0..@min(o.len, 63)], o[0..@min(o.len, 63)]);
+        const only_here = if (only) |o| monitorHasConnector(monitors, o) else false;
         var i: c_uint = 0;
         while (i < monitors.getNItems()) : (i += 1) {
             const item = monitors.getItem(i) orelse continue;
@@ -580,7 +634,10 @@ const App = struct {
             defer monitor.as(gobject.Object).unref();
 
             self.wallpapers.append(self.allocator, Wallpaper.create(monitor, image, self.wallpaperFit(), if (i == main_monitor and self.config.getBool("desktop", "icons", true)) &self.config else null)) catch return;
-            if (i != main_monitor and !self.built_other_monitors) continue;
+            if (only_here) {
+                const connector = monitor.getConnector() orelse continue;
+                if (!std.mem.eql(u8, std.mem.span(connector), only.?)) continue;
+            } else if (i != main_monitor and !self.built_other_monitors) continue;
             const bar = Bar.create(self.allocator, monitor, self.barHeight(), self.panelPosition(), self.panelAutohide(), self.built_start_icon orelse "", self.built_start_label, onStartClicked, self, self.tray, self.quick, self.applets) catch |err| {
                 std.log.err("cannot create bar: {s}", .{@errorName(err)});
                 return;
