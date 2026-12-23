@@ -25,6 +25,7 @@ const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
 const thumbs_mod = @import("thumbs.zig");
 const undo = @import("undo.zig");
+const bulkui = @import("bulkui.zig");
 
 const log = std.log.scoped(.files);
 
@@ -983,6 +984,7 @@ pub const FilesWindow = struct {
                 mb.item(common.tr("Create _Link"), "link", "<Control><Shift>m"),
                 .separator,
                 mb.item(common.tr("_Rename"), "rename", "F2"),
+                mb.item(common.tr("Rename _Many\u{2026}"), "rename-many", "<Shift>F2"),
                 mb.item(common.tr("Move to _Trash"), "trash", "Delete"),
                 mb.item(common.tr("_Delete Permanently"), "delete-permanent", "<Shift>Delete"),
                 .separator,
@@ -2718,6 +2720,40 @@ pub const FilesWindow = struct {
         self.journal.record(.{ .kind = .trash, .pairs = pairs.toOwnedSlice(a) catch return });
     }
 
+    fn renameMany(self: *FilesWindow) void {
+        var files = self.selectedFiles() catch return;
+        defer freeFiles(self.allocator, &files);
+        if (files.items.len < 2) {
+            self.status.setText(common.tr("Select two or more items to rename."));
+            return;
+        }
+        bulkui.show(self.window.as(gtk.Window), files.items, .{ .data = self, .call = onManyRenamed });
+    }
+
+    fn onManyRenamed(data: *anyopaque, old_paths: []const []const u8, new_paths: []const []const u8) void {
+        const self: *FilesWindow = @ptrCast(@alignCast(data));
+        const a = std.heap.c_allocator;
+        const pairs = a.alloc(undo.Pair, old_paths.len) catch return;
+        var made: usize = 0;
+        for (old_paths, new_paths) |old, new| {
+            const from = a.dupe(u8, old) catch break;
+            const to = a.dupe(u8, new) catch {
+                a.free(from);
+                break;
+            };
+            pairs[made] = .{ .from = from, .to = to };
+            made += 1;
+        }
+        if (made != old_paths.len) {
+            for (pairs[0..made]) |p| {
+                a.free(p.from);
+                a.free(p.to);
+            }
+            return a.free(pairs);
+        }
+        self.journal.record(.{ .kind = .rename, .pairs = pairs });
+    }
+
     fn onJobDone(data: *anyopaque, entry: undo.Entry) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         self.journal.record(entry);
@@ -3592,6 +3628,7 @@ pub const FilesWindow = struct {
         if (eql(u8, id, "cut")) return if (item and !sel.in_trash) .{ .label = t("Cut") } else null;
         if (eql(u8, id, "copy")) return if (item) .{ .label = t("Copy") } else null;
         if (eql(u8, id, "paste")) return if (!sel.in_trash and !self.find.showing_results) .{ .label = t("Paste"), .enabled = self.clipboardHasFiles() } else null;
+        if (eql(u8, id, "rename-many")) return if (item and !sel.in_trash and sel.count > 1) .{ .label = t("Rename Many\u{2026}") } else null;
         if (eql(u8, id, "rename")) return if (item and !sel.in_trash) .{ .label = t("Rename\u{2026}"), .enabled = sel.count == 1 } else null;
         if (eql(u8, id, "trash")) return if (item and !sel.in_trash) .{ .label = t("Move to Trash") } else null;
         if (eql(u8, id, "new-folder")) return if (!item and !sel.in_trash and !self.find.showing_results) .{ .label = t("New Folder") } else null;
@@ -4115,6 +4152,7 @@ pub const FilesWindow = struct {
             self.sort_action.setState(glib.Variant.newString(@tagName(key)));
             return self.applySort(key);
         }
+        if (eql(u8, action, "rename-many")) return self.renameMany();
         if (eql(u8, action, "undo")) return self.undoOrRedo(true);
         if (eql(u8, action, "redo")) return self.undoOrRedo(false);
         if (eql(u8, action, "rename")) return self.renameSelection();
@@ -4835,6 +4873,7 @@ pub const FilesWindow = struct {
         .{ .trigger = "<Control>x", .action = "cut" },
         .{ .trigger = "<Control>v", .action = "paste" },
         .{ .trigger = "F2", .action = "rename" },
+        .{ .trigger = "<Shift>F2", .action = "rename-many" },
         .{ .trigger = "Delete", .action = "trash" },
         .{ .trigger = "<Shift>Delete", .action = "delete-permanent" },
         .{ .trigger = "<Control>equal", .action = "zoom-in" },

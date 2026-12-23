@@ -66,6 +66,9 @@ While a text field is being edited only the Ctrl shortcuts work.
 # THUMBNAILS
 In the icon views (not Details) a picture shows its own thumbnail. Thumbnails other programs made in ~/.cache/thumbnails are used as they are; for pictures that have none, dkde-files makes one on a background thread (the ones in view first) and saves it there in the freedesktop format, so other programs can use it too. Only files on this computer are looked at, and a picture over the size limit (**thumbnail-max-size** in files.toml(5)) or of more than about 100 megapixels gets none. A thumbnail is made again when the picture changes. **thumbnails = false** turns it all off.
 
+# RENAME MANY
+Select two or more items and choose **Edit, Rename Many** (**Shift+F2**, or the right-click menu). The **Name** pattern builds each new name: **[N]** is the name without its extension, **[E]** the extension with its dot, **[C]** a counter (start and number of digits below). **Find** and **Replace with** then change text in the result, and **Letters** can make it lower or upper case (plain ASCII letters only). The list shows every old and new name, and what is wrong with one: empty, not a name (a slash, "." or ".."), too long, the same as another new name, or already used by a file you did not select. Nothing is renamed until all are fine. Names that swap or shift (a to b, b to a) go through a temporary name, so none is replaced; if a rename fails the rest is left as it was and the message says which. Undo (Ctrl+Z) puts the names back.
+
 # CHECKSUMS
 Properties of a file has a **Calculate** button under Checksums: it reads the file on a background thread and shows its MD5, SHA-1, SHA-256 and SHA-512, which can be selected and copied. Nothing is read until you press it. MD5 and SHA-1 are for comparing downloads with a published value; they are not safe against someone who makes files on purpose.
 
