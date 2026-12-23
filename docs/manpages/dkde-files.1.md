@@ -66,6 +66,9 @@ While a text field is being edited only the Ctrl shortcuts work.
 # THUMBNAILS
 In the icon views (not Details) a picture shows its own thumbnail. Thumbnails other programs made in ~/.cache/thumbnails are used as they are; for pictures that have none, dkde-files makes one on a background thread (the ones in view first) and saves it there in the freedesktop format, so other programs can use it too. Only files on this computer are looked at, and a picture over the size limit (**thumbnail-max-size** in files.toml(5)) or of more than about 100 megapixels gets none. A thumbnail is made again when the picture changes. **thumbnails = false** turns it all off.
 
+# CHECKSUMS
+Properties of a file has a **Calculate** button under Checksums: it reads the file on a background thread and shows its MD5, SHA-1, SHA-256 and SHA-512, which can be selected and copied. Nothing is read until you press it. MD5 and SHA-1 are for comparing downloads with a published value; they are not safe against someone who makes files on purpose.
+
 # STATUS BAR AND PROPERTIES
 The status bar under the list says how many items the folder holds (or how many are selected) and how much free space the drive has. A server that cannot report its free space shows no number. **Properties** on a folder counts what is inside it on a thread of its own: the total size (the sum of the file sizes, not the space they take on the disk), the number of files and folders, and how many folders could not be read. Links are counted but never followed.
 

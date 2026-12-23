@@ -11,6 +11,7 @@ const common = @import("common");
 
 const pure = @import("pure.zig");
 const dirsize = @import("dirsize.zig");
+const checksum = @import("checksum.zig");
 
 const attributes = "standard::*,time::*,unix::mode,owner::user,owner::group";
 
@@ -70,6 +71,31 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
         if (edit.scan == null) edit.size_label.?.setText("—");
     } else {
         addRow(grid, &row, common.tr("Size"), pure.formatSize(&size_buf, @intCast(info.getSize())));
+        if (info.getFileType() == .regular) {
+            // Not worked out until asked: a big file takes a while to read.
+            const key = gtk.Label.new(common.tr("Checksums"));
+            key.setXalign(1);
+            key.setYalign(0);
+            key.as(gtk.Widget).addCssClass("dim-label");
+            grid.attach(key.as(gtk.Widget), 0, row, 1, 1);
+            const holder = gtk.Box.new(.vertical, 4);
+            const button = gtk.Button.newWithLabel(common.tr("Calculate"));
+            button.as(gtk.Widget).setHalign(.start);
+            holder.append(button.as(gtk.Widget));
+            const sums = gtk.Label.new("");
+            sums.setXalign(0);
+            sums.setSelectable(1);
+            sums.setWrap(1);
+            sums.setWrapMode(.char);
+            sums.as(gtk.Widget).setVisible(0);
+            sums.as(gtk.Widget).addCssClass("monospace");
+            holder.append(sums.as(gtk.Widget));
+            grid.attach(holder.as(gtk.Widget), 1, row, 1, 1);
+            row += 1;
+            edit.sums_button = button;
+            edit.sums_label = sums;
+            _ = gtk.Button.signals.clicked.connect(button, *Edit, &onCalculate, edit, .{});
+        }
     }
 
     if (file.getParent()) |parent_dir| {
@@ -144,6 +170,10 @@ const Edit = struct {
     /// A folder's size row, and the count that fills it in (null once it has).
     size_label: ?*gtk.Label = null,
     scan: ?*dirsize.Handle = null,
+    /// The checksums row of a regular file, and the run that fills it in.
+    sums_button: ?*gtk.Button = null,
+    sums_label: ?*gtk.Label = null,
+    sums_run: ?*checksum.Handle = null,
     first_text: []const u8 = "",
     file: *gio.File,
     window: *gtk.Window,
@@ -168,7 +198,33 @@ fn onCounted(data: *anyopaque, result: *const dirsize.Result) void {
     label.setText(std.fmt.bufPrintSentinel(&text, "{s}", .{shown}, 0) catch "—");
 }
 
+fn onCalculate(button: *gtk.Button, edit: *Edit) callconv(.c) void {
+    if (edit.sums_run != null) return;
+    edit.sums_run = checksum.start(edit.file, edit, onChecksums);
+    if (edit.sums_run == null) return;
+    button.as(gtk.Widget).setSensitive(0);
+    button.setLabel(common.tr("Calculating\u{2026}"));
+}
+
+fn onChecksums(data: *anyopaque, result: *const checksum.Result) void {
+    const edit: *Edit = @ptrCast(@alignCast(data));
+    edit.sums_run = null;
+    const label = edit.sums_label orelse return;
+    const button = edit.sums_button orelse return;
+    if (result.sums) |s| {
+        var text: [512]u8 = undefined;
+        label.setText(std.fmt.bufPrintSentinel(&text, "MD5\n{s}\nSHA-1\n{s}\nSHA-256\n{s}\nSHA-512\n{s}", .{ s.md5, s.sha1, s.sha256, s.sha512 }, 0) catch "");
+        label.as(gtk.Widget).setVisible(1);
+        button.as(gtk.Widget).setVisible(0);
+    } else {
+        label.setText(common.tr("The file could not be read."));
+        label.as(gtk.Widget).setVisible(1);
+        button.as(gtk.Widget).setVisible(0);
+    }
+}
+
 fn onDestroy(_: *gtk.Window, edit: *Edit) callconv(.c) void {
+    if (edit.sums_run) |s| s.abandon();
     // A count still running is stopped; it must not call back into what is freed here.
     if (edit.scan) |s| s.abandon();
     edit.file.as(gobject.Object).unref();
