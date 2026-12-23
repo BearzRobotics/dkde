@@ -996,6 +996,13 @@ pub const FilesWindow = struct {
                 mb.check(common.tr("_Medium Icons"), "view-medium", self.view_mode == .medium),
                 mb.check(common.tr("Lar_ge Icons"), "view-large", self.view_mode == .large),
                 .separator,
+                mb.check(common.tr("Sort by Name (A\u{2013}Z)"), "sort-name-asc", self.sort_key == .@"name-asc"),
+                mb.check(common.tr("Sort by Name (Z\u{2013}A)"), "sort-name-desc", self.sort_key == .@"name-desc"),
+                mb.check(common.tr("Sort by Last Modified"), "sort-modified-desc", self.sort_key == .@"modified-desc"),
+                mb.check(common.tr("Sort by First Modified"), "sort-modified-asc", self.sort_key == .@"modified-asc"),
+                mb.check(common.tr("Sort by Size"), "sort-size-desc", self.sort_key == .@"size-desc"),
+                mb.check(common.tr("Sort by Type"), "sort-kind-asc", self.sort_key == .@"kind-asc"),
+                .separator,
                 mb.item(common.tr("Zoom _In"), "zoom-in", "<Control>plus"),
                 mb.item(common.tr("Zoom _Out"), "zoom-out", "<Control>minus"),
                 mb.item(common.tr("_Normal Size"), "zoom-reset", "<Control>0"),
@@ -4045,6 +4052,11 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "cut")) return self.copySelection(true);
         if (eql(u8, action, "copy")) return self.copySelection(false);
         if (eql(u8, action, "paste")) return self.paste();
+        if (std.mem.startsWith(u8, action, "sort-")) {
+            const key = std.meta.stringToEnum(SortKey, action["sort-".len..]) orelse return;
+            self.sort_action.setState(glib.Variant.newString(@tagName(key)));
+            return self.applySort(key);
+        }
         if (eql(u8, action, "undo")) return self.undoOrRedo(true);
         if (eql(u8, action, "redo")) return self.undoOrRedo(false);
         if (eql(u8, action, "rename")) return self.renameSelection();
@@ -4694,6 +4706,13 @@ pub const FilesWindow = struct {
         sortColumnView(self.column_view, key);
         for (self.tabs.items, 0..) |t, i| if (i != self.active_tab) sortColumnView(t.column_view, key);
         self.config.setString("files", "sort", @tagName(key)) catch {};
+        self.syncSortChecks();
+    }
+
+    fn syncSortChecks(self: *FilesWindow) void {
+        inline for (@typeInfo(SortKey).@"enum".field_names) |name| {
+            common.menubar.setChecked(self.window, "sort-" ++ name, self.sort_key == @field(SortKey, name));
+        }
     }
 
     fn sortColumnView(view: *gtk.ColumnView, key: SortKey) void {
@@ -4723,6 +4742,7 @@ pub const FilesWindow = struct {
             self.sort_key = key;
             self.sort_action.setState(glib.Variant.newString(@tagName(key)));
             self.config.setString("files", "sort", @tagName(key)) catch {};
+            self.syncSortChecks();
             return;
         }
     }
