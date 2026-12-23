@@ -157,6 +157,9 @@ pub const FilesWindow = struct {
     last_icon_mode: ViewMode = .medium,
     /// Icon size in percent of the normal one (pure.zig zoom_steps); the icon views and the list use it.
     zoom: u16 = pure.zoom_normal,
+    /// Free space on the drive of the open folder, once asked; shown in the status bar.
+    free_bytes: ?u64 = null,
+    free_generation: u32 = 0,
     sort_key: SortKey = .@"name-asc",
     view_toggle: *gtk.Button = undefined,
     sort_action: *gio.SimpleAction = undefined,
@@ -2237,7 +2240,47 @@ pub const FilesWindow = struct {
                 return;
             }
         }
+        var with_free: [192]u8 = undefined;
+        if (self.free_bytes) |free_bytes| {
+            var size_buf: [32]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&with_free, "{s}  \u{2014}  {s} free", .{ text, pure.formatSize(&size_buf, free_bytes) }, 0) catch text);
+            return;
+        }
         self.status.setText(text);
+    }
+
+    const FreeAsk = struct { guard: *common.proc.Guard(FilesWindow), generation: u32 };
+
+    /// Asks, without waiting, how much room the open folder's drive has, and shows it in the status bar.
+    fn refreshFreeSpace(self: *FilesWindow) void {
+        self.free_generation +%= 1;
+        self.free_bytes = null; // the old number belongs to the old folder
+        const ask = std.heap.c_allocator.create(FreeAsk) catch return;
+        ask.* = .{ .guard = self.proc_guard, .generation = self.free_generation };
+        self.proc_guard.hold();
+        self.current.queryFilesystemInfoAsync("filesystem::free", glib.PRIORITY_DEFAULT, null, onFreeSpace, ask);
+    }
+
+    fn onFreeSpace(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const ask: *FreeAsk = @ptrCast(@alignCast(data.?));
+        defer {
+            ask.guard.release();
+            std.heap.c_allocator.destroy(ask);
+        }
+        const file: *gio.File = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const info = file.queryFilesystemInfoFinish(result, &err) orelse {
+            if (err) |e| e.free(); // a server that cannot say: the bar just shows no number
+            return;
+        };
+        defer info.as(gobject.Object).unref();
+        if (ask.guard.dead) return;
+        const self = ask.guard.page;
+        // An answer for a folder that is no longer open is dropped.
+        if (ask.generation != self.free_generation) return;
+        if (info.hasAttribute("filesystem::free") == 0) return;
+        self.free_bytes = info.getAttributeUint64("filesystem::free");
+        self.updateStatus();
     }
 
     fn searchStatus(self: *FilesWindow, total: c_uint, selected: u64) void {
@@ -2328,7 +2371,10 @@ pub const FilesWindow = struct {
     fn onFolderLoaded(data: *anyopaque, folder: *folder_model.Folder) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         const err = folder.err orelse {
-            if (folder == self.folder) self.revealIn(folder);
+            if (folder == self.folder) {
+                self.revealIn(folder);
+                self.refreshFreeSpace();
+            }
             return;
         };
         // Only the tab being looked at reports.

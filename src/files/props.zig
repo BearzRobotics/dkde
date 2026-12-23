@@ -10,6 +10,7 @@ const gtk = @import("gtk4");
 const common = @import("common");
 
 const pure = @import("pure.zig");
+const dirsize = @import("dirsize.zig");
 
 const attributes = "standard::*,time::*,unix::mode,owner::user,owner::group";
 
@@ -64,7 +65,9 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
 
     var size_buf: [64]u8 = undefined;
     if (info.getFileType() == .directory) {
-        addRow(grid, &row, common.tr("Size"), "—");
+        edit.size_label = addRowLabel(grid, &row, common.tr("Size"), common.tr("Counting\u{2026}"));
+        edit.scan = dirsize.start(file, edit, onCounted);
+        if (edit.scan == null) edit.size_label.?.setText("—");
     } else {
         addRow(grid, &row, common.tr("Size"), pure.formatSize(&size_buf, @intCast(info.getSize())));
     }
@@ -138,6 +141,9 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
 
 /// What the dialog can change: the name and the nine permission bits.
 const Edit = struct {
+    /// A folder's size row, and the count that fills it in (null once it has).
+    size_label: ?*gtk.Label = null,
+    scan: ?*dirsize.Handle = null,
     first_text: []const u8 = "",
     file: *gio.File,
     window: *gtk.Window,
@@ -151,7 +157,20 @@ fn onCancel(_: *gtk.Button, edit: *Edit) callconv(.c) void {
     edit.window.destroy();
 }
 
+/// The count came back (on the main loop): the handle is spent.
+fn onCounted(data: *anyopaque, result: *const dirsize.Result) void {
+    const edit: *Edit = @ptrCast(@alignCast(data));
+    edit.scan = null;
+    const label = edit.size_label orelse return;
+    var buf: [160]u8 = undefined;
+    var text: [192]u8 = undefined;
+    const shown = pure.formatContents(&buf, result.bytes, result.files, result.folders, result.unreadable, result.stopped);
+    label.setText(std.fmt.bufPrintSentinel(&text, "{s}", .{shown}, 0) catch "—");
+}
+
 fn onDestroy(_: *gtk.Window, edit: *Edit) callconv(.c) void {
+    // A count still running is stopped; it must not call back into what is freed here.
+    if (edit.scan) |s| s.abandon();
     edit.file.as(gobject.Object).unref();
     std.heap.c_allocator.free(edit.first_text);
     std.heap.c_allocator.destroy(edit);
@@ -189,6 +208,11 @@ fn fail(edit: *Edit, message: [:0]const u8, err: ?*glib.Error) void {
 }
 
 fn addRow(grid: *gtk.Grid, row: *c_int, label: [:0]const u8, value: []const u8) void {
+    _ = addRowLabel(grid, row, label, value);
+}
+
+/// As addRow, and gives back the label that holds the value, for a value that is filled in later.
+fn addRowLabel(grid: *gtk.Grid, row: *c_int, label: [:0]const u8, value: []const u8) *gtk.Label {
     const key = gtk.Label.new(label);
     key.setXalign(1);
     key.as(gtk.Widget).addCssClass("dim-label");
@@ -202,6 +226,7 @@ fn addRow(grid: *gtk.Grid, row: *c_int, label: [:0]const u8, value: []const u8) 
     val.setWrap(1);
     grid.attach(val.as(gtk.Widget), 1, row.*, 1, 1);
     row.* += 1;
+    return val;
 }
 
 fn addTime(allocator: std.mem.Allocator, grid: *gtk.Grid, row: *c_int, label: [:0]const u8, time: ?*glib.DateTime) void {

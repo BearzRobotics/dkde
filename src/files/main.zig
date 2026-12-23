@@ -146,5 +146,6 @@ test {
     _ = @import("archive.zig");
     _ = @import("trash.zig");
     _ = @import("removal.zig");
+    _ = @import("dirsize.zig");
     _ = @import("ownership.zig");
 }

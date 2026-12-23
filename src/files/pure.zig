@@ -20,6 +20,43 @@ pub fn formatSize(buf: []u8, bytes: u64) []const u8 {
     return std.fmt.bufPrint(buf, "{d}.{d} {s}", .{ tenths / 10, tenths % 10, units[unit] }) catch "?";
 }
 
+/// What a counted folder holds: "1.5 MB, 120 files, 14 folders", with a note when part could not be
+/// read or the count was stopped. Always fits in 160 bytes.
+pub fn formatContents(buf: []u8, bytes: u64, files: u64, folders: u64, unreadable: u64, stopped: bool) []const u8 {
+    var size_buf: [32]u8 = undefined;
+    const size = formatSize(&size_buf, bytes);
+    var out: std.Io.Writer = .fixed(buf);
+    out.print("{s}, {d} {s}, {d} {s}", .{ size, files, if (files == 1) "file" else "files", folders, if (folders == 1) "folder" else "folders" }) catch return "?";
+    if (unreadable > 0) out.print(", {d} could not be read", .{unreadable}) catch {};
+    if (stopped) out.writeAll(" (stopped)") catch {};
+    return buf[0..out.end];
+}
+
+test "formatContents" {
+    var buf: [160]u8 = undefined;
+    try std.testing.expectEqualStrings("1.5 kB, 3 files, 1 folder", formatContents(&buf, 1500, 3, 1, 0, false));
+    try std.testing.expectEqualStrings("0 bytes, 0 files, 0 folders, 2 could not be read (stopped)", formatContents(&buf, 0, 0, 0, 2, true));
+}
+
+fn fuzzSizes(_: void, smith: *std.testing.Smith) anyerror!void {
+    var raw: [32]u8 = undefined;
+    const len = smith.slice(&raw);
+    // Four numbers from the bytes, as wide as they come.
+    var nums: [4]u64 = .{ 0, 0, 0, 0 };
+    for (raw[0..len], 0..) |b, i| nums[i % 4] = (nums[i % 4] << 8) | b;
+    var buf: [160]u8 = undefined;
+    const text = formatContents(&buf, nums[0], nums[1], nums[2], nums[3], len % 2 == 0);
+    try std.testing.expect(text.len > 0 and text.len <= buf.len);
+    var small: [32]u8 = undefined;
+    const size = formatSize(&small, nums[0]);
+    try std.testing.expect(size.len > 0 and size.len <= small.len);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(text));
+}
+
+test "fuzz: sizes and counts of any size" {
+    try std.testing.fuzz({}, fuzzSizes, .{ .corpus = &.{ "", "\xff\xff\xff\xff\xff\xff\xff\xff", "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09" } });
+}
+
 /// "40 seconds left", "3 minutes left", "2 hours left": rounded up, so the
 /// estimate does not reach zero before the work does.
 pub fn formatTimeLeft(buf: []u8, seconds: u64) []const u8 {

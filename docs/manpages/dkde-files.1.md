@@ -60,6 +60,9 @@ DIRECTORY
 
 While a text field is being edited only the Ctrl shortcuts work.
 
+# STATUS BAR AND PROPERTIES
+The status bar under the list says how many items the folder holds (or how many are selected) and how much free space the drive has. A server that cannot report its free space shows no number. **Properties** on a folder counts what is inside it on a thread of its own: the total size (the sum of the file sizes, not the space they take on the disk), the number of files and folders, and how many folders could not be read. Links are counted but never followed.
+
 # DESTRUCTIVE OPERATIONS
 **WARNING.** Operations that remove or overwrite data:
 
