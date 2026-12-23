@@ -48,6 +48,7 @@ const programs = .{
     .{ "help", @import("src/help/build.zig") },
     .{ "pdfcheck", @import("src/pdfcheck/build.zig") },
     .{ "store", @import("src/store/build.zig") },
+    .{ "osk", @import("src/osk/build.zig") },
 };
 
 /// -Dapp names that are packages of their own (see `addSessionPackages`).

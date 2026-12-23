@@ -111,7 +111,15 @@ renderer	string	"cairo"	How GTK draws windows. **cairo** uses the CPU only (far 
 Key	Type	Default	Meaning
 picture	string (path)	""	Picture for your account card in Settings, the Start menu and (when shared) the login screen. Empty, or a file that does not exist, falls back to *~/.face*; then to a default icon.
 
-### [greeter]
+### [osk]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| layouts | list of strings | ["us"] | The layouts the on-screen keyboard (**dkde-osk**(1)) lists first, by xkb name (**us**, **de(nodeadkeys)**) or **custom:NAME** for **~/.config/dkde/osk/NAME.layout**. |
+| layout | string | "" | The layout on screen; set by the keyboard when you choose one. Empty uses the first of **layouts**. |
+| key-height | integer | 48 | Height of a key in pixels, 24 to 120. |
+| reserve-space | boolean | true | Other windows stay clear of the keyboard while it shows. |
+
+# [greeter]
 Controls what the panel copies for the login screen, which runs as another account and never reads home folders (see **dkde-greeter**(1)).
 
 Key	Type	Default	Meaning

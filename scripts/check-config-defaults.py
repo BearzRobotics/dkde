@@ -27,6 +27,8 @@ NOT_SETTINGS = {
     ("hex", "fraction"),    # two words the calculator converts to
     ("menu", "removed"),    # kept in the state folder, not in a config file
     ("session", "power"),   # two of the login screen's top-bar indicators
+    ("session", "keyboard"),  # two of the login screen's top-bar indicators
+    ("power", "clock"),     # two more of them
     ("theme", "name"),      # theme.toml's own keys, not a setting of greeter.toml's [theme]
     ("theme", "description"),
     # Groups no file in data/ has, on purpose.

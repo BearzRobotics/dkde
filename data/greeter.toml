@@ -38,8 +38,8 @@ show-hostname = true
 show-avatar = false
 
 [indicators]
-# In the order shown, from the left: session, power, clock
-items = ["session", "power", "clock"]
+# In the order shown, from the left: session, keyboard, power, clock
+items = ["session", "keyboard", "power", "clock"]
 # As strftime: "%H:%M" or "%I:%M %p"
 clock-format = "%H:%M"
 

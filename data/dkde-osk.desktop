@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=On-Screen Keyboard
+Comment=Type with the mouse or a touchscreen; many layouts, and your own
+Exec=dkde-osk toggle
+Icon=input-keyboard
+Terminal=false
+StartupWMClass=org.dkde.osk
+Categories=Utility;Accessibility;

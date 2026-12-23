@@ -62,6 +62,17 @@ renderer = "cairo"
 # A picture for your account card in Settings. Empty shows the default.
 picture = ""
 
+[osk]
+# The on-screen keyboard (dkde-osk). Layouts you switch between, by xkb name:
+# "us", "de(nodeadkeys)", "ru", or "custom:NAME" for ~/.config/dkde/osk/NAME.layout.
+layouts = ["us"]
+# The one on screen; set by the keyboard itself when you choose another.
+layout = ""
+# Height of a key in pixels, 24 to 120.
+key-height = 48
+# Keep other windows clear of the keyboard while it shows.
+reserve-space = true
+
 [greeter]
 # Let the login screen show your desktop background and profile picture (a scaled copy in
 # /var/cache/dkde-greeter/users, readable by every account). false removes the copy.

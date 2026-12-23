@@ -1706,3 +1706,28 @@ levelbar.dkde-ink-other block.filled { background-color: #6c757d; }
 /* Battery at or below the warning level, not charging. */
 .dkde-battery-low { color: #e5342b; }
 image.dkde-battery-low { -gtk-icon-style: symbolic; color: #e5342b; }
+
+/* The on-screen keyboard (dkde-osk). */
+window.dkde-osk {
+  background: @dkde_bg;
+  border-top: 1px solid alpha(black, 0.2);
+}
+.dkde-osk-key {
+  background: alpha(@dkde_fg, 0.08);
+  border: 1px solid alpha(black, 0.18);
+  border-radius: 6px;
+  min-width: 0;
+}
+.dkde-osk-key:hover {
+  background: alpha(@dkde_fg, 0.16);
+}
+.dkde-osk-key label {
+  font-size: 15px;
+}
+.dkde-osk-down {
+  background: alpha(@dkde_accent, 0.55);
+}
+.dkde-osk-on {
+  background: alpha(@dkde_accent, 0.75);
+  color: white;
+}

@@ -775,6 +775,12 @@ const Flyout = struct {
             _ = gtk.Button.signals.clicked.connect(history, *Flyout, &onHistory, self, .{});
             foot.append(history.as(gtk.Widget));
         }
+        if (proc.hasProgram("dkde-osk")) {
+            const keyboard = gtk.Button.newFromIconName("input-keyboard-symbolic");
+            keyboard.as(gtk.Widget).setTooltipText(common.tr("On-screen keyboard"));
+            _ = gtk.Button.signals.clicked.connect(keyboard, *Flyout, &onKeyboard, self, .{});
+            foot.append(keyboard.as(gtk.Widget));
+        }
         const more = gtk.Button.newWithLabel(common.tr("All settings"));
         more.as(gtk.Widget).setHexpand(1);
         more.as(gtk.Widget).setHalign(.end);
@@ -997,6 +1003,11 @@ const Flyout = struct {
         if (self.syncing) return;
         const hooks = self.quick.notes orelse return;
         hooks.set_dnd(hooks.ctx, button.getActive() != 0);
+    }
+
+    fn onKeyboard(_: *gtk.Button, self: *Flyout) callconv(.c) void {
+        self.popover.popdown();
+        common.appinfo.spawn(self.quick.allocator, &.{ "dkde-osk", "toggle" });
     }
 
     fn onHistory(_: *gtk.Button, self: *Flyout) callconv(.c) void {

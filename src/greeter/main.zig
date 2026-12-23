@@ -199,6 +199,7 @@ const Greeter = struct {
                 placed_session = true;
                 bar.append(self.sessions_box.as(gtk.Widget));
             },
+            .keyboard => if (common.proc.hasProgram("dkde-osk")) bar.append(self.keyboardButton()),
             .power => if (common.power.system_probe.has_logind(null)) bar.append(self.powerMenu()),
             .clock => {
                 self.clock = gtk.Label.new("");
@@ -209,6 +210,18 @@ const Greeter = struct {
             },
         };
         return bar.as(gtk.Widget);
+    }
+
+    /// Shows or hides the on-screen keyboard (dkde-osk), for a screen without a keyboard.
+    fn keyboardButton(self: *Greeter) *gtk.Widget {
+        const button = gtk.Button.newFromIconName("input-keyboard-symbolic");
+        button.as(gtk.Widget).setTooltipText(common.tr("On-screen keyboard"));
+        _ = gtk.Button.signals.clicked.connect(button, *Greeter, &onKeyboard, self, .{});
+        return button.as(gtk.Widget);
+    }
+
+    fn onKeyboard(_: *gtk.Button, self: *Greeter) callconv(.c) void {
+        common.appinfo.spawn(self.allocator, &.{ "dkde-osk", "toggle" });
     }
 
     fn powerMenu(self: *Greeter) *gtk.Widget {

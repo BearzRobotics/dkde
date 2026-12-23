@@ -239,9 +239,9 @@ pub const LoginPage = struct {
 
     // ---- the indicators in the top bar: which of session, power and clock ----
 
-    const names = [_][:0]const u8{ "session", "power", "clock" };
+    const names = [_][:0]const u8{ "session", "keyboard", "power", "clock" };
 
-    const Indicators = struct { page: *LoginPage, switches: [3]*gtk.Switch = undefined };
+    const Indicators = struct { page: *LoginPage, switches: [4]*gtk.Switch = undefined };
 
     fn indicatorsRow(self: *LoginPage) *gtk.Box {
         const row = gtk.Box.new(.horizontal, 12);
@@ -249,7 +249,7 @@ pub const LoginPage = struct {
         ctx.* = .{ .page = self };
         const listed = self.cfg.getStringList(gpa, "indicators", "items") catch null;
         defer if (listed) |l| common.config.freeStringList(gpa, l);
-        const titles = [_][:0]const u8{ common.tr("Desktop"), common.tr("Power"), common.tr("Clock") };
+        const titles = [_][:0]const u8{ common.tr("Desktop"), common.tr("Keyboard"), common.tr("Power"), common.tr("Clock") };
         for (names, 0..) |name, i| {
             var on = listed == null;
             if (listed) |l| for (l) |item| if (std.mem.eql(u8, item, name)) {
@@ -267,7 +267,7 @@ pub const LoginPage = struct {
     }
 
     fn onIndicator(_: *gtk.Switch, _: *gobject.ParamSpec, c: *Indicators) callconv(.c) void {
-        var chosen: [3][]const u8 = undefined;
+        var chosen: [4][]const u8 = undefined;
         var n: usize = 0;
         for (names, 0..) |name, i| if (c.switches[i].getActive() != 0) {
             chosen[n] = name;

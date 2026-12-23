@@ -3084,7 +3084,62 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         hint.setWrap(1);
         hint.as(gtk.Widget).addCssClass("dim-label");
         page.append(hint.as(gtk.Widget));
+
+        addSection(page, common.tr("On-screen keyboard"));
+        const osk_layouts = gtk.Entry.new();
+        osk_layouts.as(gtk.Widget).setSizeRequest(260, -1);
+        osk_layouts.setPlaceholderText("us, de(nodeadkeys), custom:mine");
+        if (self.shared.getStringList(self.allocator, "osk", "layouts") catch null) |list| {
+            defer common.config.freeStringList(self.allocator, list);
+            var joined: std.ArrayList(u8) = .empty;
+            defer joined.deinit(self.allocator);
+            for (list, 0..) |name, i| {
+                if (i > 0) joined.appendSlice(self.allocator, ", ") catch {};
+                joined.appendSlice(self.allocator, name) catch {};
+            }
+            if (self.allocator.dupeSentinel(u8, joined.items, 0)) |z| {
+                defer self.allocator.free(z);
+                osk_layouts.as(gtk.Editable).setText(z);
+            } else |_| {}
+        }
+        _ = gtk.Entry.signals.activate.connect(osk_layouts, *SettingsWindow, &onOskLayouts, self, .{});
+        addRowDesc(page, common.tr("Layouts to switch between"), common.tr("xkb names (the full list is in the keyboard's layout button), or custom:NAME for your own file. Press Enter to save."), osk_layouts.as(gtk.Widget));
+        addRowDesc(page, common.tr("Key height (pixels)"), null, self.spin(&self.shared, "osk", "key-height", 24, 120, 48).as(gtk.Widget));
+        addRowDesc(page, common.tr("Keep windows clear of the keyboard"), common.tr("Other windows shrink to make room while it shows."), self.toggle(&self.shared, "osk", "reserve-space", true).as(gtk.Widget));
+        const osk_buttons = gtk.Box.new(.horizontal, 8);
+        const show_osk = gtk.Button.newWithLabel(common.tr("Show the keyboard"));
+        _ = gtk.Button.signals.clicked.connect(show_osk, *SettingsWindow, &onShowOsk, self, .{});
+        const folder = gtk.Button.newWithLabel(common.tr("Open the folder for your own layouts"));
+        _ = gtk.Button.signals.clicked.connect(folder, *SettingsWindow, &onOskFolder, self, .{});
+        osk_buttons.append(show_osk.as(gtk.Widget));
+        osk_buttons.append(folder.as(gtk.Widget));
+        page.append(osk_buttons.as(gtk.Widget));
         return page;
+    }
+
+    fn onOskLayouts(entry: *gtk.Entry, self: *SettingsWindow) callconv(.c) void {
+        const text = std.mem.span(entry.as(gtk.Editable).getText());
+        var names: std.ArrayList([]const u8) = .empty;
+        defer names.deinit(self.allocator);
+        var it = std.mem.tokenizeScalar(u8, text, ',');
+        while (it.next()) |raw| {
+            const name = std.mem.trim(u8, raw, " \t");
+            if (name.len > 0 and name.len <= 64 and names.items.len < 32) names.append(self.allocator, name) catch {};
+        }
+        self.shared.setStringList("osk", "layouts", names.items) catch |err|
+            log.warn("cannot save the keyboard layouts: {s}", .{@errorName(err)});
+    }
+
+    fn onShowOsk(_: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        common.appinfo.spawn(self.allocator, &.{ "dkde-osk", "show" });
+    }
+
+    /// Where own layouts go: made if it is not there yet, then shown in the file manager.
+    fn onOskFolder(_: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        const dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/dkde/osk", .{std.mem.span(glib.getUserConfigDir())}, 0) catch return;
+        defer self.allocator.free(dir);
+        _ = glib.mkdirWithParents(dir, 0o755);
+        common.appinfo.spawn(self.allocator, &.{ "dkde-files", dir });
     }
 
     fn envValue(content: []const u8, key: []const u8) ?[]const u8 {

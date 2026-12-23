@@ -77,7 +77,7 @@ show-avatar	boolean	false	The account picture (the account's **USER.face.png** c
 
 ### [indicators]
 Key	Type	Default	Meaning
-items	array of strings	["session", "power", "clock"]	What the right side of the top bar shows, left to right, in the order written: **session** (the desktop drop-down; used only with **style = "card"**, in list style the session button sits beside the chosen account), **power** (shutdown and restart menu; shown only where logind runs, otherwise omitted), **clock**. Unknown names are skipped; **session** is placed once; repeating the other names is not supported. An empty list shows nothing. If the key is missing the default is used; a value that is not an array of strings is ignored with a warning.
+items	array of strings	["session", "keyboard", "power", "clock"]	What the right side of the top bar shows, left to right, in the order written: **session** (the desktop drop-down; used only with **style = "card"**, in list style the session button sits beside the chosen account), **keyboard** (a button that shows or hides the on-screen keyboard, **dkde-osk**(1); omitted when that program is not installed), **power** (shutdown and restart menu; shown only where logind runs, otherwise omitted), **clock**. Unknown names are skipped; **session** is placed once; repeating the other names is not supported. An empty list shows nothing. If the key is missing the default is used; a value that is not an array of strings is ignored with a warning.
 clock-format	string	"%H:%M"	The clock, as **strftime**/GLib date format: for example **%H:%M** or **%I:%M %p**. The clock updates every 5 seconds.
 
 ### [guest]

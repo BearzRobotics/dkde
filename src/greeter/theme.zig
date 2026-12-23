@@ -15,7 +15,7 @@ pub const system_file = "/etc/dkde/greeter.toml";
 
 pub const Position = enum { left, center, @"bottom-left", @"bottom-right", @"top-left" };
 pub const Style = enum { list, card };
-pub const Indicator = enum { session, power, clock };
+pub const Indicator = enum { session, keyboard, power, clock };
 
 const Colour = struct { key: [:0]const u8, css: []const u8, default: [:0]const u8 };
 
@@ -90,7 +90,7 @@ pub const Theme = struct {
         if (listed) |list| {
             defer common.config.freeStringList(a, list);
             for (list) |name| if (std.meta.stringToEnum(Indicator, name)) |i| indicators.append(a, i) catch {};
-        } else indicators.appendSlice(a, &.{ .session, .power, .clock }) catch {};
+        } else indicators.appendSlice(a, &.{ .session, .keyboard, .power, .clock }) catch {};
 
         const where = text(a, cfg, "layout", "position", "left");
         defer a.free(where);
