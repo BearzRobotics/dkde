@@ -17,6 +17,7 @@ const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 
+const log = std.log.scoped(.files);
 const allocator = std.heap.c_allocator;
 
 pub const Observer = struct {
@@ -57,6 +58,15 @@ pub const Folder = struct {
     replaced: bool = false,
     query_timer: c_uint = 0,
     sync_timer: c_uint = 0,
+    /// The system could not watch this folder (no inotify instance left, a server): it is listed again
+    /// every `poll_ms` instead, so added, removed and changed files still show.
+    poll_timer: c_uint = 0,
+    /// A listing for the poll is running: `seen` holds the names it has found so far.
+    rescanning: bool = false,
+    poll_ms: c_uint = 3000,
+    /// Tests: do not even try to watch, as when the system has no inotify instance left.
+    no_watch: bool = false,
+    seen: std.StringHashMapUnmanaged(void) = .empty,
 
     /// Async operations still running; the folder is freed only when none are.
     pending_ops: usize = 0,
@@ -81,6 +91,7 @@ pub const Folder = struct {
         self.infos.deinit(allocator);
         self.fresh.deinit(allocator);
         self.stale.deinit(allocator);
+        self.seen.deinit(allocator);
         self.dead = true;
         self.maybeFree();
     }
@@ -104,9 +115,15 @@ pub const Folder = struct {
         self.loading = true;
 
         var err: ?*glib.Error = null;
-        self.monitor = file.monitorDirectory(.{ .watch_moves = true }, null, &err);
-        if (err) |e| e.free(); // some servers cannot watch; the listing still works
-        if (self.monitor) |m| _ = gio.FileMonitor.signals.changed.connect(m, *Folder, &onMonitor, self, .{});
+        self.monitor = if (self.no_watch) null else file.monitorDirectory(.{ .watch_moves = true }, null, &err);
+        if (err) |e| e.free();
+        if (self.monitor) |m| {
+            _ = gio.FileMonitor.signals.changed.connect(m, *Folder, &onMonitor, self, .{});
+        } else {
+            // Some servers cannot watch, and a user with every inotify instance in use cannot either.
+            log.warn("cannot watch this folder for changes; looking again every {d} ms", .{self.poll_ms});
+            self.poll_timer = glib.timeoutAdd(self.poll_ms, onPollTimer, self);
+        }
 
         const op = self.newOp(null) orelse return;
         file.enumerateChildrenAsync(self.attributes, .{}, glib.PRIORITY_DEFAULT, self.cancellable, onEnumerated, op);
@@ -138,9 +155,13 @@ pub const Folder = struct {
         }
         if (self.query_timer != 0) _ = glib.Source.remove(self.query_timer);
         if (self.sync_timer != 0) _ = glib.Source.remove(self.sync_timer);
+        if (self.poll_timer != 0) _ = glib.Source.remove(self.poll_timer);
         self.query_timer = 0;
         self.sync_timer = 0;
+        self.poll_timer = 0;
         self.loading = false;
+        self.rescanning = false;
+        self.clearSeen();
     }
 
     fn clearInfos(self: *Folder) void {
@@ -235,6 +256,7 @@ pub const Folder = struct {
         var node = list;
         while (node) |n| : (node = n.f_next) {
             const info: *gio.FileInfo = @ptrCast(@alignCast(n.f_data orelse continue));
+            if (self.rescanning and self.keepKnown(info)) continue;
             self.put(info); // takes the list's reference
         }
         // Show the first files at once; after that, in batches.
@@ -243,6 +265,7 @@ pub const Folder = struct {
     }
 
     fn finishLoading(self: *Folder, err: ?*glib.Error) void {
+        if (self.rescanning) return self.finishRescan(err);
         self.loading = false;
         self.err = err;
         if (self.enumerator) |e| {
@@ -251,6 +274,73 @@ pub const Folder = struct {
         }
         self.sync();
         if (self.observer) |o| o.loaded(o.data, self);
+    }
+
+    // ---- looking again, when the system cannot watch the folder ----------
+
+    fn onPollTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Folder = @ptrCast(@alignCast(data.?));
+        // Not while the first listing or the last look is still running.
+        if (self.loading or self.rescanning or self.enumerator != null or self.err != null) return 1;
+        const file = self.file orelse return 0;
+        const op = self.newOp(null) orelse return 1;
+        self.rescanning = true;
+        file.enumerateChildrenAsync(self.attributes, .{}, glib.PRIORITY_DEFAULT, self.cancellable, onEnumerated, op);
+        return 1;
+    }
+
+    fn clearSeen(self: *Folder) void {
+        var names = self.seen.keyIterator();
+        while (names.next()) |name| allocator.free(name.*);
+        self.seen.clearRetainingCapacity();
+    }
+
+    /// During a poll: notes that `info` exists and, when it is the same as the one already shown,
+    /// drops it (true). A new or changed file is left for `put`.
+    fn keepKnown(self: *Folder, info: *gio.FileInfo) bool {
+        const name = std.mem.span(info.getName());
+        if (allocator.dupe(u8, name)) |owned| {
+            self.seen.put(allocator, owned, {}) catch allocator.free(owned);
+        } else |_| {}
+        const old = self.infos.get(name) orelse return false;
+        const same = old.getSize() == info.getSize() and
+            old.getFileType() == info.getFileType() and
+            old.getAttributeUint64("time::modified") == info.getAttributeUint64("time::modified") and
+            old.getAttributeUint32("time::modified-usec") == info.getAttributeUint32("time::modified-usec") and
+            old.getAttributeUint32("unix::mode") == info.getAttributeUint32("unix::mode");
+        if (same) info.as(gobject.Object).unref();
+        return same;
+    }
+
+    fn finishRescan(self: *Folder, err: ?*glib.Error) void {
+        self.rescanning = false;
+        if (self.enumerator) |e| {
+            e.as(gobject.Object).unref();
+            self.enumerator = null;
+        }
+        if (err) |e| {
+            e.free(); // the folder may be busy or gone for a moment: the next look tries again
+            self.clearSeen();
+            return;
+        }
+        // What the listing no longer has is gone.
+        var gone: std.ArrayList([]const u8) = .empty;
+        defer gone.deinit(allocator);
+        var names = self.infos.keyIterator();
+        while (names.next()) |name| {
+            if (!self.seen.contains(name.*)) gone.append(allocator, name.*) catch {};
+        }
+        for (gone.items) |name| {
+            const owned = allocator.dupe(u8, name) catch continue;
+            defer allocator.free(owned);
+            if (self.infos.fetchRemove(owned)) |kv| {
+                allocator.free(kv.key);
+                kv.value.as(gobject.Object).unref();
+                self.needs_full = true;
+            }
+        }
+        self.clearSeen();
+        self.sync();
     }
 
     // ---- live changes ----------------------------------------------------
@@ -519,6 +609,45 @@ test "a folder lists its files, then follows files being added and removed" {
         _ = std.c.unlink(path);
     }
     try wait.until(700);
+}
+
+test "a folder that cannot be watched is looked at again, so files still come and go" {
+    const root = glib.Dir.makeTmp("dkde-folder-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    const base = std.mem.span(root);
+    var i: usize = 0;
+    while (i < 20) : (i += 1) {
+        var buf: [32]u8 = undefined;
+        try touch(base, try std.fmt.bufPrint(&buf, "start_{d}", .{i}));
+    }
+
+    const folder = Folder.create("standard::name,standard::type,standard::size,time::modified");
+    defer folder.destroy();
+    folder.no_watch = true;
+    folder.poll_ms = 100;
+    var wait: TestWait = .{ .loop = glib.MainLoop.new(null, 0), .folder = folder, .want = 0 };
+    defer wait.loop.unref();
+    folder.observer = .{ .data = &wait, .loaded = TestWait.onLoaded };
+
+    const dir = gio.File.newForPath(root);
+    defer dir.as(gobject.Object).unref();
+    folder.setFile(dir);
+    try wait.until(20);
+
+    i = 0;
+    while (i < 30) : (i += 1) {
+        var buf: [32]u8 = undefined;
+        try touch(base, try std.fmt.bufPrint(&buf, "later_{d}", .{i}));
+    }
+    try wait.until(50);
+
+    i = 0;
+    while (i < 10) : (i += 1) {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = try std.fmt.bufPrintSentinel(&buf, "{s}/start_{d}", .{ base, i }, 0);
+        _ = std.c.unlink(path);
+    }
+    try wait.until(40);
 }
 
 test "a folder that cannot be read reports the error" {
