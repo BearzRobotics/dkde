@@ -198,6 +198,7 @@ pub fn build(b: *std.Build) void {
         core.addAnonymousImport("data-" ++ name ++ ".toml", .{ .root_source_file = b.path("data/" ++ name ++ ".toml") });
     }
     core.addImport("toml", b.dependency("toml", .{ .target = target, .optimize = optimize }).module("toml"));
+    core.addImport("xml", b.dependency("xml", .{ .target = target, .optimize = optimize }).module("xml"));
 
     const common = b.addModule("common", .{ .root_source_file = b.path("src/common/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
     common.addImport("core", core);
