@@ -846,3 +846,78 @@ test "fuzz: percent coding round-trips and hostile addresses are refused" {
         }
     }.run, .{ .corpus = &.{ "", "/c/a.ics", "/c/../x.ics", "%2e%2e", "/c/%", "https://h/c/x.ics" } });
 }
+
+// Against a real server: set DKDE_DAV_TEST_URL (a calendar collection, ending in /), DKDE_DAV_TEST_USER and
+// DKDE_DAV_TEST_PASS. Skipped otherwise. The calendar must be empty and is left with the test's events in it.
+test "a real CalDAV server: push, pull, edit, delete" {
+    const url_z = std.c.getenv("DKDE_DAV_TEST_URL") orelse return error.SkipZigTest;
+    const user_z = std.c.getenv("DKDE_DAV_TEST_USER") orelse return error.SkipZigTest;
+    const pass_z = std.c.getenv("DKDE_DAV_TEST_PASS") orelse return error.SkipZigTest;
+    var threaded = std.Io.Threaded.init(testing.allocator, .{});
+    defer threaded.deinit();
+    const threaded_io = threaded.io();
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const folder = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var cfg: Config = .{
+        .allocator = testing.allocator,
+        .name = try testing.allocator.dupe(u8, "calendar.toml"),
+        .doc = try @import("toml").Document.init(testing.allocator),
+        .user_path_override = try std.fmt.allocPrintSentinel(a, "{s}/calendar.toml", .{folder}, 0),
+    };
+    defer cfg.deinit();
+    const state = try std.fmt.allocPrint(a, "{s}/dav.state", .{folder});
+    const acct: Account = .{ .id = "real", .url = std.mem.span(url_z), .user = std.mem.span(user_z) };
+    const day: events.Date = .{ .year = 2026, .month = 12, .day = 30 };
+    try events.save(testing.allocator, &cfg, .{ .id = "r1", .title = "Real one", .date = day, .end_date = day, .start = 600, .end = 660, .calendar = "real", .location = "Room ä & 1; 2, 3" });
+    try todos.save(testing.allocator, &cfg, .{ .id = "rt1", .title = "Real task", .calendar = "real" });
+    const r1 = try run(testing.allocator, threaded_io, &cfg, acct, std.mem.span(pass_z), state, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 2), r1.pushed);
+    const r2 = try run(testing.allocator, threaded_io, &cfg, acct, std.mem.span(pass_z), state, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 0), r2.pushed + r2.pulled + r2.conflicts + r2.deleted_local + r2.deleted_remote);
+    // A second device: empty local data, same account, gets both back.
+    var cfg2: Config = .{
+        .allocator = testing.allocator,
+        .name = try testing.allocator.dupe(u8, "calendar.toml"),
+        .doc = try @import("toml").Document.init(testing.allocator),
+        .user_path_override = try std.fmt.allocPrintSentinel(a, "{s}/calendar2.toml", .{folder}, 0),
+    };
+    defer cfg2.deinit();
+    const state2 = try std.fmt.allocPrint(a, "{s}/dav2.state", .{folder});
+    const r3 = try run(testing.allocator, threaded_io, &cfg2, acct, std.mem.span(pass_z), state2, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 2), r3.pulled);
+    {
+        var l = try events.load(testing.allocator, &cfg2);
+        defer l.deinit();
+        try testing.expectEqual(@as(usize, 1), l.items.len);
+        try testing.expectEqualStrings("Real one", l.items[0].title);
+        try testing.expectEqualStrings("Room ä & 1; 2, 3", l.items[0].location);
+        // Edit on device two, delete the task there.
+        var e = l.items[0];
+        e.title = "Edited on two";
+        try events.save(testing.allocator, &cfg2, e);
+    }
+    {
+        var tl = try todos.load(testing.allocator, &cfg2);
+        defer tl.deinit();
+        try testing.expectEqual(@as(usize, 1), tl.items.len);
+        try todos.remove(testing.allocator, &cfg2, tl.items[0].id);
+    }
+    const r4 = try run(testing.allocator, threaded_io, &cfg2, acct, std.mem.span(pass_z), state2, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 1), r4.pushed);
+    try testing.expectEqual(@as(usize, 1), r4.deleted_remote);
+    // Device one sees both changes.
+    const r5 = try run(testing.allocator, threaded_io, &cfg, acct, std.mem.span(pass_z), state, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 1), r5.pulled);
+    try testing.expectEqual(@as(usize, 1), r5.deleted_local);
+    var l1 = try events.load(testing.allocator, &cfg);
+    defer l1.deinit();
+    try testing.expectEqualStrings("Edited on two", l1.items[0].title);
+    // Clean up the server: delete here, sync.
+    try events.remove(testing.allocator, &cfg, l1.items[0].id);
+    const r6 = try run(testing.allocator, threaded_io, &cfg, acct, std.mem.span(pass_z), state, null, "20261201T000000Z");
+    try testing.expectEqual(@as(usize, 1), r6.deleted_remote);
+}

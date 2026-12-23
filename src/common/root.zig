@@ -23,6 +23,7 @@ pub const todos = core.todos;
 pub const davxml = core.davxml;
 pub const dav = core.dav;
 pub const davsync = core.davsync;
+pub const caldav = core.caldav;
 pub const feeds = core.feeds;
 pub const goa = core.goa;
 pub const gcal = core.gcal;

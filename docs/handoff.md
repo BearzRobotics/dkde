@@ -537,3 +537,7 @@ in versions, so the recipe says `0.3.9_rc13`).
 - Compositor test socket: `src/compositor/src/testipc.zig`, `tests/compositor-ipc.py`.
 - Drive ownership: `src/parted/`, `src/files/ownership.zig`.
 - Rules and decisions: `docs/rules.md`, `docs/decisions/`.
+
+## CalDAV (2026-12-23)
+
+Two-way sync of one calendar per account: `src/common/dav.zig` (HTTP over `std.http.Client.connect`, own PROPFIND/REPORT because 0.17 has none), `davxml.zig` (xml-zig reader), `davsync.zig` (engine: state file `~/.cache/dkde/caldav/ID.state`, ETag preconditions, server wins on conflict), `caldav.zig` (accounts `["caldav.ID"]` in dkde.toml, Secret Service keyring over GDBus, `syncAccount`), `davtest.zig` (test-only loopback server). UI: `src/settings/davpage.zig`; the calendar syncs on Sync now (`syncwork.Kind.caldav`). The keyring test is skipped unless `DKDE_KEYRING_TEST=1`; run it in `dbus-run-session` with a throwaway HOME and gnome-keyring (see the CHANGELOG note). Tried against Radicale 3.9 (env-driven test `DKDE_DAV_TEST_URL/USER/PASS`) but no other server; a locked keyring prompt is not handled (it says "locked"), and discovery from a server root is not built: the user enters the calendar's own address.

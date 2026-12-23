@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-calendar: **CalDAV sync**. Add a calendar on your own server or provider (Radicale, Nextcloud, Baïkal, Xandikos, Fastmail) in Settings > Online accounts > Calendar servers, then Sync now: events and tasks go both ways, deletions too, and on a conflict the server's version is kept. The password is stored in the desktop keyring (Secret Service), never in a file; https only. Reads the server's answers with the xml-zig library. Tested against an in-memory server and against Radicale 3.9; not yet against Nextcloud, Baïkal, Xandikos or Fastmail.
 - dkde-calendar: **drag events** to a new day or time in the Week and Day views, and **Print** (Options menu) for the month, week, day, agenda or tasks. Fixed: the Week/Day title went back to the month name after an event was saved.
 - dkde-calendar: **Tasks** view (to-dos with due day and time, priority, calendar, labels and notes; Overdue/Today/Upcoming/No date/Done), exported to and imported from .ics as VTODO.
 - dkde-settings **About** now also shows the OS version and website (from os-release), the machine model, swap, graphics adapters (named from pci.ids), each display, firmware (UEFI or BIOS), the session type and the DKDE version; Copy puts it all on the clipboard for a bug report.

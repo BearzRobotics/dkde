@@ -159,6 +159,18 @@ color	string	"default"	Colour name for its events.
 goa	string	""	For a calendar of a GNOME Online Accounts account: that account's id. Then **url** is empty and nothing secret is stored.
 calendar	string	""	For such an account: the provider's id of the calendar.
 
+### [caldav.ID] (optional CalDAV calendars)
+Optional calendars on a server that stay in step in both directions, managed only in **dkde-settings**(1), Accounts, Online accounts, Calendar servers; nothing is contacted unless you add one and choose Sync now in **dkde-calendar**(1). *ID* is a name of letters, digits, **-** and **_**. Each group:
+
+Key	Type	Default	Meaning
+name	string	""	Display name; also the name of the local calendar the events are kept in.
+url	string	""	The address of one calendar (https, or http on this computer's loopback only), ending in /. No *user:password@* part.
+user	string	""	The user name. **The password is not in this file**: it is in the desktop keyring (Secret Service), under the attributes application=dkde-calendar and account=ID.
+enabled	boolean	true	Sync this calendar.
+color	string	"default"	Colour name for its events.
+
+The synced events are the local calendar *cal.ID* of *calendar.toml*. The sync state is *$XDG_CACHE_HOME/dkde/caldav/ID.state*.
+
 Copies of feeds live in *$XDG_CACHE_HOME/dkde/feeds/ID.ics* (private folder). Feeds larger than 8 MiB are not read. Keep *dkde.toml* private (it is created and kept mode 0600).
 
 ## Keys that live in other files

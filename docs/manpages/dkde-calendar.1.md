@@ -263,6 +263,11 @@ Nothing is written when the sync file is incomplete, damaged, empty where it had
 
 The sync file is rewritten from the events dkde holds. Time zones, to-do items, attendees, attachments, extra reminders and other details dkde does not have are not kept. A file written by another program is copied to FILE.before-dkde before the first time it is replaced.
 
+# CALENDAR SERVERS (CALDAV)
+Optional. A calendar on a CalDAV server (Radicale, Nextcloud, Baïkal, Xandikos, Fastmail, ...) is added in dkde-settings, Online accounts, Calendar servers: its address, user name and password. The password is kept in the desktop keyring (a Secret Service such as GNOME Keyring or KeePassXC) and in no dkde file; without a keyring nothing is added. The calendar appears as a local calendar of the same name, with the events and tasks of the server in it.
+
+Nothing is contacted until you choose **Sync now** (Options menu). A sync sends what is new or changed here and receives what is new or changed there, and removes on one side what you deleted on the other. If the same event was changed on both sides since the last sync, the server's version is kept and this one is lost; the status line says when that happened. An event deleted here that was changed on the server meanwhile comes back. Series with changed occurrences, all-day events, time zones, reminders and tasks (VTODO) travel; attendees, invitations and free/busy do not. Only https is used (plain http only to this computer's own loopback), redirects are not followed, and an address outside the calendar's own path is ignored. A resource the program cannot read as a calendar is left as it is. Removing the account in Settings deletes the password and the sync state; the events already synced stay.
+
 # ONLINE CALENDARS
 Optional. An online calendar is a private https link to an iCalendar (.ics) feed, such as Google Calendar's "Secret address in iCal format", a Nextcloud or Fastmail subscription link, or an Outlook published calendar. Its events are shown with the user's own, in the grid, the day panel and the panel's reminders, with a "From NAME" line and in the colour chosen for it. They are read-only: they have no Edit or Delete buttons, because the next update would undo the change, and they are left out of Export and of the sync file. Nothing is ever sent to the server.
 

@@ -135,6 +135,7 @@ pub const OnlinePage = struct {
         page.append(note.as(gtk.Widget));
 
         self.reload();
+        @import("davpage.zig").Section.build(page);
         return page;
     }
 

@@ -10,7 +10,7 @@ const glib = @import("glib2");
 const common = @import("common");
 const events = common.events;
 
-pub const Kind = enum { import, sync };
+pub const Kind = enum { import, sync, caldav };
 
 /// What an import brought in.
 pub const Imported = struct { events: usize = 0, todos: usize = 0 };
@@ -26,6 +26,12 @@ pub const Work = struct {
     quick: bool = true,
     imported: anyerror!Imported = .{},
     synced: anyerror!common.calsync.Result = error.NotRun,
+    /// What the CalDAV accounts said, one line.
+    note: [400]u8 = undefined,
+    note_len: usize = 0,
+    /// Accounts that synced, and how many things moved.
+    dav_ok: usize = 0,
+    dav_failed: usize = 0,
 
     const gpa = std.heap.c_allocator;
 
@@ -53,6 +59,43 @@ pub const Work = struct {
         switch (self.kind) {
             .import => self.imported = importFile(gpa, &cfg, self.path, self.utc_to_local),
             .sync => self.synced = sync(&cfg, self.path, self.utc_to_local),
+            .caldav => self.syncCaldav(&cfg),
+        }
+    }
+
+    fn addNote(self: *Work, comptime fmt: []const u8, args: anytype) void {
+        const room = self.note.len - self.note_len;
+        const text = std.fmt.bufPrint(self.note[self.note_len..], fmt, args) catch return;
+        self.note_len += @min(text.len, room);
+    }
+
+    pub fn noteText(self: *const Work) []const u8 {
+        return self.note[0..self.note_len];
+    }
+
+    /// Syncs every enabled CalDAV account into calendar.toml.
+    fn syncCaldav(self: *Work, cfg: *common.Config) void {
+        var shared = common.Config.load(gpa, "dkde.toml") catch {
+            self.addNote("dkde.toml could not be read.", .{});
+            self.dav_failed += 1;
+            return;
+        };
+        defer shared.deinit();
+        var accounts = common.caldav.loadAccounts(gpa, &shared) catch {
+            self.dav_failed += 1;
+            return;
+        };
+        defer accounts.deinit();
+        for (accounts.items) |acct| {
+            if (!acct.enabled) continue;
+            if (common.caldav.syncAccount(gpa, cfg, acct, self.utc_to_local)) |r| {
+                self.dav_ok += 1;
+                self.addNote("{s}: {d} sent, {d} received{s}. ", .{ acct.name, r.pushed, r.pulled, if (r.conflicts > 0) ", the server's version kept in some conflicts" else "" });
+            } else |err| {
+                self.dav_failed += 1;
+                std.log.warn("caldav sync of {s} stopped: {s}", .{ acct.id, @errorName(err) });
+                self.addNote("{s}: {s} ", .{ acct.name, common.caldav.describe(err) });
+            }
         }
     }
 

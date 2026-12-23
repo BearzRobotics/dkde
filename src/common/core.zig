@@ -25,6 +25,7 @@ pub const todos = @import("todos.zig");
 pub const davxml = @import("davxml.zig");
 pub const dav = @import("dav.zig");
 pub const davsync = @import("davsync.zig");
+pub const caldav = @import("caldav.zig");
 pub const feeds = @import("feeds.zig");
 pub const goa = @import("goa.zig");
 pub const gcal = @import("gcal.zig");

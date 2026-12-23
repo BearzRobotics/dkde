@@ -1898,12 +1898,23 @@ pub const CalendarApp = struct {
 
     fn onSyncNow(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
         const started = self.refreshFeeds(false);
+        const has_dav = self.hasCaldav();
+        if (has_dav) self.startWork(.caldav, "", true);
         if (self.syncPath()) |p| {
             self.allocator.free(p);
             self.syncNow(true);
-        } else if (!started and !self.feed_busy) {
+        } else if (!started and !self.feed_busy and !has_dav) {
             self.say("Nothing to sync. Choose a file, or add an online calendar in Settings.");
         }
+    }
+
+    /// Whether a CalDAV account is set up and switched on.
+    fn hasCaldav(self: *CalendarApp) bool {
+        self.shared.reload() catch {};
+        var list = common.caldav.loadAccounts(self.allocator, &self.shared) catch return false;
+        defer list.deinit();
+        for (list.items) |a| if (a.enabled) return true;
+        return false;
     }
 
     fn onOnlineAccounts(_: *gtk.Button, _: *CalendarApp) callconv(.c) void {
@@ -2091,6 +2102,12 @@ pub const CalendarApp = struct {
                 else
                     self.say(bufZ(&b, "Imported {d} events.", .{got.events}) catch "Imported.");
             } else |_| self.say("The file could not be read as a calendar."),
+            .caldav => {
+                self.loadCalendars();
+                self.loadTodos();
+                const text = work.noteText();
+                self.say(if (text.len > 0) text else "Synced.");
+            },
             .sync => if (work.synced) |done| {
                 if (done.removed > 0) std.log.info("sync removed {d} events deleted from the file; a copy is next to calendar.toml", .{done.removed});
                 if (work.show) self.say(bufZ(&b, "Synced: {d} events read, {d} removed.", .{ done.read, done.removed }) catch "Synced.") else self.showSyncStatus();
