@@ -66,6 +66,9 @@ While a text field is being edited only the Ctrl shortcuts work.
 # THUMBNAILS
 In the icon views (not Details) a picture shows its own thumbnail. Thumbnails other programs made in ~/.cache/thumbnails are used as they are; for pictures that have none, dkde-files makes one on a background thread (the ones in view first) and saves it there in the freedesktop format, so other programs can use it too. Only files on this computer are looked at, and a picture over the size limit (**thumbnail-max-size** in files.toml(5)) or of more than about 100 megapixels gets none. A thumbnail is made again when the picture changes. **thumbnails = false** turns it all off.
 
+# QUICK PREVIEW
+**Space** on one selected item opens a small window with a look at it: a picture shown to fit, the first 64 kB of a text file, or the icon, type and size of anything else (a folder, an archive, a program). Space or Escape closes it. Nothing is opened for editing or run. Only files on this computer are read, and a picture over 64 MB is not decoded.
+
 # RENAME MANY
 Select two or more items and choose **Edit, Rename Many** (**Shift+F2**, or the right-click menu). The **Name** pattern builds each new name: **[N]** is the name without its extension, **[E]** the extension with its dot, **[C]** a counter (start and number of digits below). **Find** and **Replace with** then change text in the result, and **Letters** can make it lower or upper case (plain ASCII letters only). The list shows every old and new name, and what is wrong with one: empty, not a name (a slash, "." or ".."), too long, the same as another new name, or already used by a file you did not select. Nothing is renamed until all are fine. Names that swap or shift (a to b, b to a) go through a temporary name, so none is replaced; if a rename fails the rest is left as it was and the message says which. Undo (Ctrl+Z) puts the names back.
 

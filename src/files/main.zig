@@ -151,5 +151,6 @@ test {
     _ = @import("undo.zig");
     _ = @import("checksum.zig");
     _ = @import("bulk.zig");
+    _ = @import("preview.zig");
     _ = @import("ownership.zig");
 }

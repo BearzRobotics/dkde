@@ -26,6 +26,7 @@ const search_mod = @import("search.zig");
 const thumbs_mod = @import("thumbs.zig");
 const undo = @import("undo.zig");
 const bulkui = @import("bulkui.zig");
+const preview = @import("preview.zig");
 
 const log = std.log.scoped(.files);
 
@@ -2720,6 +2721,13 @@ pub const FilesWindow = struct {
         self.journal.record(.{ .kind = .trash, .pairs = pairs.toOwnedSlice(a) catch return });
     }
 
+    /// Space: a quick look at the one selected file.
+    fn quickPreview(self: *FilesWindow) void {
+        const file = self.singleSelected() orelse return;
+        defer file.as(gobject.Object).unref();
+        preview.show(self.window.as(gtk.Window), file);
+    }
+
     fn renameMany(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
@@ -4153,6 +4161,7 @@ pub const FilesWindow = struct {
             return self.applySort(key);
         }
         if (eql(u8, action, "rename-many")) return self.renameMany();
+        if (eql(u8, action, "preview")) return self.quickPreview();
         if (eql(u8, action, "undo")) return self.undoOrRedo(true);
         if (eql(u8, action, "redo")) return self.undoOrRedo(false);
         if (eql(u8, action, "rename")) return self.renameSelection();
@@ -4873,6 +4882,7 @@ pub const FilesWindow = struct {
         .{ .trigger = "<Control>x", .action = "cut" },
         .{ .trigger = "<Control>v", .action = "paste" },
         .{ .trigger = "F2", .action = "rename" },
+        .{ .trigger = "space", .action = "preview" },
         .{ .trigger = "<Shift>F2", .action = "rename-many" },
         .{ .trigger = "Delete", .action = "trash" },
         .{ .trigger = "<Shift>Delete", .action = "delete-permanent" },
@@ -4958,7 +4968,7 @@ pub const FilesWindow = struct {
     }
 
     /// Keys that cut, rename or remove the selected files.
-    const away_keys = [_][:0]const u8{ "cut", "rename", "trash", "delete-permanent" };
+    const away_keys = [_][:0]const u8{ "cut", "rename", "trash", "delete-permanent", "preview" };
 
     /// Does the keyboard focus sit in the sidebar, the path bar or the tab row, not in the file list?
     fn focusAwayFromFiles(self: *FilesWindow) bool {
