@@ -8,6 +8,25 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## Start here (2026-12-23, audit run: what is built since rc26, what is left)
+
+The owner asked (after a comparison audit against Nautilus/Dolphin and the peers of every app) for all gaps to be built except
+translations (no real languages; a demonstration script-font "language" from the owner's uncle may come later, so keep the
+loader working). Nothing is tagged; release only when the owner says so. Test headless with the harness described in memory
+(private labwc, throwaway HOME, `DKDE_NO_AUTOSTART=1`).
+
+Built and pushed (unreleased): dkde-files gap list (see the section below); panel notifications (actions, Do Not Disturb,
+history centre, muted programs, corner/time, `dkde-notify -u -a`); archive fallback to the default app; calendar `--date` and the
+clock calendar's "Open in Calendar" (`[panel] calendar-app`); **dkde-osk** (src/osk: xkb layouts through libxkbcommon, custom
+`.layout` files, latched modifiers, virtual keyboard; buttons in the quick flyout, the greeter bar and Settings > Keyboard).
+
+Not verified: the OSK button on the real login screen (greeter) and on dkde-compositor (tested on labwc only); drag-and-drop
+bookmarks; Ctrl+wheel zoom. Not built from the audit, in the owner's order: accessibility settings (text size, cursor,
+reduce motion, sticky/slow keys, high contrast), calendar power-user features (week/day/agenda views, to-dos, search, full
+RRULE, categories, several calendars, multiple reminders, CalDAV), store background update check, PDF vector print and
+multi-page selection, editor snippets/LSP/folding, terminal hints/broadcast, window previews on the taskbar,
+OSK auto-show on text-field focus (input-method v2), recording, portal backend, and the smaller items in the audit.
+
 ## Start here (2026-12-23, after rc26: unreleased dkde-files work)
 
 Unreleased on master (nothing tagged since rc26; see CHANGELOG "Unreleased"): dkde-files gained New File and templates, Copy
