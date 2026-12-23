@@ -131,6 +131,16 @@ fn spin(min: f64, max: f64, value: u16) *gtk.SpinButton {
 
 /// Opens the editor for `existing`, or for a new event on `date`.
 pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
+    openWith(app, existing, date, 9 * 60);
+}
+
+/// Opens the editor for a new event on `date` at `minute` (an hour long), as a double click in the week or day
+/// view does.
+pub fn openAt(app: *App, date: Date, minute: u16) void {
+    openWith(app, null, date, minute);
+}
+
+fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) void {
     const a = app.allocator;
     const self = a.create(Editor) catch return;
     const ev: events.Event = if (existing) |e| e.* else .{
@@ -138,8 +148,8 @@ pub fn open(app: *App, existing: ?*const events.Event, date: Date) void {
         .title = "",
         .date = date,
         .end_date = date,
-        .start = 9 * 60,
-        .end = 10 * 60,
+        .start = @min(first, 23 * 60 + 59),
+        .end = @min(first + 60, 23 * 60 + 59),
     };
     self.* = .{
         .app = app,

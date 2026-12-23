@@ -36,6 +36,9 @@ Unknown keys and groups are kept and ignored.
 **named-days-only**
 : Type true/false, default **true**. Show only days that have a named observance in the list. Saved by **Save as default**.
 
+**mode**
+: Type text, default **month**. What the window shows: **month**, **week**, **day** or **agenda**. Saved as soon as the button is pressed.
+
 **twelve-hour**
 : Type true/false, default **true**. A 12-hour clock in the calendar and in reminders; false gives 24-hour. Saved as soon as it is changed (the panel's reminders share it).
 

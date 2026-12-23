@@ -92,6 +92,15 @@ The window is never larger than the first monitor (it opens at most 1060 by 700,
 ## Month grid
 Each cell is a day. It shows the day number in the chosen system (or the Rosquin glyph), the civil month/day in small type when the system is not Gregorian, liturgical lines if they are switched on, and up to two events, with a "+N" for the rest. Days outside the month are dimmed. Today and the selected day are marked. Clicking a day selects it. In the Fixed calendar the extra days that belong to no week (Leap Day, Year Day) have a row of their own under the grid; in the Rosquin calendar the inter-calendar days have the 14th column.
 
+## Week, Day and Agenda views, and search
+The **Month / Week / Day / Agenda** buttons on the second toolbar row choose the page; the last one is remembered (**[view] mode** in calendar.toml). The arrows and **Today** move by a month, a week, a day or a week of the agenda. These views show civil (Gregorian) days, as events are kept.
+
+Week and Day: a column of hours for each day, with the day names and the all-day strip kept at the top while the hours scroll. Events are coloured blocks; events that overlap share the width of the day side by side, a long event is cut at midnight and shows in the all-day strip on the days between. A red line marks now. Click a day name or an empty place to select that day, click a block to edit the event, and double-click an empty place to make a new event at that time (rounded down to the half hour). The view first scrolls to 7:00.
+
+Agenda: the next 90 days from the selected day that have anything on, each day with its events (time, title, place); click one to edit it.
+
+The search box finds events by title, place or notes (every word must match, case ignored), upcoming ones first, then the past. Click a result to show its day in the month; clearing the box returns to the view.
+
 ## Day panel
 The heading names the selected day in the chosen system; the other systems are listed under it in small type. Below are the liturgical observances, the events of the day and a free-text note for the day.
 

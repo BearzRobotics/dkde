@@ -2,6 +2,8 @@
 # Every key is listed with its default. Events live in this file too, in
 # [event:...] groups the calendar writes; leave those alone.
 [view]
+# What the window shows: month, week, day or agenda. Set by the buttons on the toolbar.
+mode = "month"
 # Which calendar the grid opens with: julian, gregorian, fixed (the International
 # Fixed Calendar, 13 months of 28 days), rosquin_weeks, rosquin_months or
 # rosquin_quarters (13-day weeks, drawn with the Rosquin glyphs), chinese, hebrew,

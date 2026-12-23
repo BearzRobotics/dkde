@@ -10,6 +10,7 @@ pub const data: []const []const u8 = &.{"calendar.toml"};
 pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);
     mod.linkSystemLibrary("fontconfig", .{});
+    ctx.imports(mod, &.{ "cairo1", "pangocairo1", "pango1" });
     const b = ctx.b;
     // The glyph font is built into the program.
     mod.addAnonymousImport("rosquin-font", .{ .root_source_file = b.path("data/fonts/RosquinGlyphs.ttf") });

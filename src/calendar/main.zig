@@ -119,6 +119,7 @@ fn installGlyphStyle() void {
 }
 
 const events = common.events;
+const views_mod = @import("views.zig");
 const civil = common.civil;
 const Date = civil.Date;
 
@@ -245,6 +246,8 @@ pub const CalendarApp = struct {
     events_box: *gtk.Box,
     text: *gtk.TextView,
     cells: [368]Cell = undefined,
+    /// The week, day and agenda pages and the search, beside the month grid.
+    views: *views_mod.Views = undefined,
 
     // The note being edited.
     key: [16]u8 = undefined,
@@ -522,7 +525,22 @@ pub const CalendarApp = struct {
         grid_scroll.setMinContentWidth(300);
         grid_scroll.as(gtk.Widget).setHexpand(1);
         grid_scroll.as(gtk.Widget).setVexpand(1);
-        month_box.append(grid_scroll.as(gtk.Widget));
+        const mode_name = self.cfg.getString(allocator, "view", "mode", "month") catch try allocator.dupe(u8, "month");
+        defer allocator.free(mode_name);
+        self.views = views_mod.Views.create(allocator, .{
+            .ctx = self,
+            .events = hostEvents,
+            .selected = hostSelected,
+            .today = hostToday,
+            .twelve_hour = hostTwelve,
+            .select = hostSelect,
+            .new_at = hostNewAt,
+            .edit = hostEdit,
+            .mode_changed = hostMode,
+        }, grid_scroll.as(gtk.Widget), self.month_label, views_mod.Mode.parse(mode_name));
+        bar2.prepend(self.views.search.as(gtk.Widget));
+        bar2.prepend(self.views.switcher().as(gtk.Widget));
+        month_box.append(self.views.stack.as(gtk.Widget));
 
         // ---- the day panel -------------------------------------------------------------
         self.heading.setXalign(0);
@@ -595,6 +613,7 @@ pub const CalendarApp = struct {
         // Online calendars the user set to update on start, if their copy is old enough.
         _ = self.refreshFeeds(true);
         self.rebuildGrid();
+        self.views.refresh();
         self.showDay();
         self.showSyncStatus();
         self.refreshSave();
@@ -646,6 +665,7 @@ pub const CalendarApp = struct {
     }
 
     fn freeAll(self: *CalendarApp) void {
+        self.views.destroy();
         self.list.deinit();
         self.accounts.deinit();
         self.shared.deinit();
@@ -740,10 +760,12 @@ pub const CalendarApp = struct {
     // ---- month navigation ------------------------------------------------------------------
 
     fn onPrev(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
+        if (self.views.step(-1)) return;
         self.shiftMonth(-1);
     }
 
     fn onNext(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
+        if (self.views.step(1)) return;
         self.shiftMonth(1);
     }
 
@@ -806,6 +828,51 @@ pub const CalendarApp = struct {
         self.month = calsys.pageOf(self.sys, v);
         self.rebuildGrid();
         self.showDay();
+        self.views.refresh();
+    }
+
+    // ---- the week, day and agenda views ask the window for these ---------------------------------
+
+    fn hostEvents(ctx: *anyopaque) []const events.Event {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        return self.list.items;
+    }
+
+    fn hostSelected(ctx: *anyopaque) Date {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        return self.selected;
+    }
+
+    fn hostToday(ctx: *anyopaque) Date {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        return self.today;
+    }
+
+    fn hostTwelve(ctx: *anyopaque) bool {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        return self.twelve_hour;
+    }
+
+    fn hostSelect(ctx: *anyopaque, date: Date) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        self.selectDate(date);
+    }
+
+    fn hostNewAt(ctx: *anyopaque, date: Date, minute: u16) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        editor.openAt(self, date, minute);
+    }
+
+    fn hostEdit(ctx: *anyopaque, ev: *const events.Event, date: Date) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        editor.open(self, ev, date);
+    }
+
+    fn hostMode(ctx: *anyopaque, mode: views_mod.Mode) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        self.cfg.setString("view", "mode", @tagName(mode)) catch {};
+        // The month's own title comes back with the grid.
+        if (mode == .month) self.rebuildGrid();
     }
 
     // ---- copying a date as text --------------------------------------------------------------
@@ -1719,6 +1786,7 @@ pub const CalendarApp = struct {
         const fresh = feeds.loadAll(self.allocator, &self.cfg, self.accounts.items, utcToLocal) catch return;
         self.list.deinit();
         self.list = fresh;
+        self.views.refresh();
     }
 
     /// Brings in what changed in the sync file (a phone may have edited it),
@@ -1910,6 +1978,7 @@ test {
     _ = @import("worldcal.zig");
     _ = @import("native.zig");
     _ = @import("goto.zig");
+    _ = @import("agenda.zig");
     _ = @import("rosstamp.zig");
     _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");
