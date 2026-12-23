@@ -8,6 +8,8 @@ const gio = @import("gio2");
 const gtk = @import("gtk4");
 const common = @import("common");
 const main = @import("main.zig");
+const repeat_mod = @import("repeat.zig");
+const repeatui = @import("repeatui.zig");
 
 const events = common.events;
 const Date = common.civil.Date;
@@ -74,6 +76,7 @@ const Editor = struct {
     times: *gtk.Box,
     end_times: *gtk.Box,
     repeat: *gtk.DropDown,
+    rep: repeatui.RepeatBox,
     remind: *gtk.DropDown,
     /// The event's own reminder, when the list had to have it added.
     kept_remind: i32 = -1,
@@ -170,6 +173,7 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         .times = gtk.Box.new(.vertical, 8),
         .end_times = gtk.Box.new(.vertical, 8),
         .repeat = dropDown(repeats),
+        .rep = repeatui.RepeatBox.init(),
         .remind = dropDown(reminders),
         .color = dropDown(colors),
         .notes = gtk.TextView.new(),
@@ -206,6 +210,20 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     const hide_times = @intFromBool(!ev.all_day);
 
     for (repeats, 0..) |r, i| if (r.value == ev.repeat) self.repeat.setSelected(@intCast(i));
+    self.rep.connect();
+    {
+        // The section shows what the rule says; a rule it cannot show is kept untouched.
+        var spec: repeat_mod.Spec = .{ .freq = if (ev.repeat == .none) .weekly else freqOf(ev.repeat) };
+        var kept = false;
+        if (ev.rrule.len > 0 and ev.repeat != .none) {
+            if (common.rrule.parse(ev.rrule)) |rule| {
+                if (repeat_mod.fromRule(rule, ev.date)) |s| spec = s else kept = true;
+            } else kept = true;
+        }
+        self.rep.load(spec, ev.date, kept);
+        self.rep.setFreq(if (ev.repeat == .none) null else spec.freq);
+        _ = gobject.Object.signals.notify.connect(self.repeat, *Editor, &onRepeat, self, .{ .detail = "selected" });
+    }
     self.start_ampm.setSelected(if (ev.start >= 12 * 60) 1 else 0);
     self.end_ampm.setSelected(if (ev.end >= 12 * 60) 1 else 0);
     for (colors, 0..) |c, i| if (c.value == ev.color) self.color.setSelected(@intCast(i));
@@ -265,6 +283,8 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     row += 1;
     grid.attach(label("Repeat"), 0, row, 1, 1);
     grid.attach(self.repeat.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    grid.attach(self.rep.box.as(gtk.Widget), 1, row, 1, 1);
     row += 1;
     grid.attach(label("Reminder"), 0, row, 1, 1);
     grid.attach(self.remind.as(gtk.Widget), 1, row, 1, 1);
@@ -339,6 +359,32 @@ fn fail(self: *Editor, comptime message: [:0]const u8) void {
     self.error_label.setText(common.tr(message));
 }
 
+fn freqOf(r: events.Repeat) repeat_mod.Freq {
+    return switch (r) {
+        .daily => .daily,
+        .weekly => .weekly,
+        .monthly => .monthly,
+        .yearly => .yearly,
+        .none => .weekly,
+    };
+}
+
+fn repeatOf(f: repeat_mod.Freq) events.Repeat {
+    return switch (f) {
+        .daily => .daily,
+        .weekly => .weekly,
+        .monthly => .monthly,
+        .yearly => .yearly,
+    };
+}
+
+fn onRepeat(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *Editor) callconv(.c) void {
+    const kind = repeats[@min(self.repeat.getSelected(), repeats.len - 1)].value;
+    // Changing the kind of repeat drops a rule that was kept as it came.
+    if (kind != .none) self.rep.kept = false;
+    self.rep.setFreq(if (kind == .none) null else freqOf(kind));
+}
+
 fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
     const a = self.app.allocator;
     const start_text = std.mem.span(self.start_date.as(gtk.Editable).getText());
@@ -376,6 +422,15 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
     if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
+    var rule_buf: [400]u8 = undefined;
+    if (ev.repeat != .none and !self.rep.kept) {
+        self.rep.freq = freqOf(ev.repeat);
+        const spec = self.rep.read(start_date) catch return fail(self, "The repeat must end on a real date, not before the event starts (2026-10-31).");
+        const t = repeat_mod.text(&rule_buf, spec, start_date);
+        // The rule is kept in the event for the plain "every week" kind only when it says more than that.
+        ev.rrule = a.dupe(u8, t) catch return fail(self, "The event could not be saved.");
+    }
+    defer if (ev.repeat != .none and !self.rep.kept) a.free(ev.rrule);
     events.save(a, &self.app.cfg, ev) catch return fail(self, "The event could not be saved.");
     self.app.eventsChanged();
     self.window.destroy();

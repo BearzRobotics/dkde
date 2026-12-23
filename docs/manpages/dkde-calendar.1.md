@@ -238,7 +238,7 @@ panel.clock-calendar names the calendar the tokens count in (gregorian, julian, 
 # EVENTS AND NOTES
 The lunar-events table that accompanied the workbook (16965 Lunar Eventz.pdf) was made by hand and its author says it may contain errors, so the program does not use it; moon phases are computed.
 
-New event opens the event editor: title, place, start and end dates and times (or all day), repeat (none, daily, weekly, monthly, yearly), colour, reminder and notes. A reminder is one of: none, at the start, 5, 10, 15 or 30 minutes before, 1 or 2 hours before, 1 or 2 days before, 1 week before. Events are always written with local wall-clock time and no zone arithmetic.
+New event opens the event editor: title, place, start and end dates and times (or all day), repeat (none, daily, weekly, monthly, yearly, with a section for how: every N days, weeks, months or years; which weekdays for a weekly one; for a monthly one the same day number, the same weekday such as the 2nd Tuesday, the last such weekday or the last day; and whether it never ends, ends after a number of times or on a date), colour, reminder and notes. A reminder is one of: none, at the start, 5, 10, 15 or 30 minutes before, 1 or 2 hours before, 1 or 2 days before, 1 week before. Events are always written with local wall-clock time and no zone arithmetic.
 
 The Notes box under the day holds one free-text note per civil day, saved when the day changes or the window closes.
 

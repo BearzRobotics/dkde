@@ -57,6 +57,73 @@ pub const Rule = struct {
     }
 };
 
+/// The rule as an RRULE value ("FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;COUNT=10"), the text `parse` reads back to the
+/// same rule. Written into `buf` (empty if it does not fit: 400 bytes is room for any rule).
+pub fn format(buf: []u8, rule: Rule) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    formatInto(&w, rule) catch return "";
+    return w.buffered();
+}
+
+const day_codes = [_][]const u8{ "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
+
+fn formatInto(w: *std.Io.Writer, rule: Rule) std.Io.Writer.Error!void {
+    try w.print("FREQ={s}", .{switch (rule.freq) {
+        .daily => "DAILY",
+        .weekly => "WEEKLY",
+        .monthly => "MONTHLY",
+        .yearly => "YEARLY",
+    }});
+    if (rule.interval != 1) try w.print(";INTERVAL={d}", .{rule.interval});
+    if (rule.count) |n| try w.print(";COUNT={d}", .{n});
+    if (rule.until) |u| try w.print(";UNTIL={d:0>4}{d:0>2}{d:0>2}", .{ @as(u32, @intCast(@max(u.year, 0))), u.month, u.day });
+    if (rule.byday != 0 or rule.nth_count != 0) {
+        try w.writeAll(";BYDAY=");
+        var first = true;
+        for (0..7) |d| if (rule.byday & (@as(u8, 1) << @intCast(d)) != 0) {
+            if (!first) try w.writeAll(",");
+            first = false;
+            try w.writeAll(day_codes[d]);
+        };
+        for (rule.nth[0..rule.nth_count]) |n| {
+            if (!first) try w.writeAll(",");
+            first = false;
+            try w.print("{d}{s}", .{ n.nth, day_codes[n.weekday] });
+        }
+    }
+    if (rule.monthdays != 0 or rule.monthdays_back != 0) {
+        try w.writeAll(";BYMONTHDAY=");
+        var first = true;
+        for (0..31) |d| if (rule.monthdays & (@as(u31, 1) << @intCast(d)) != 0) {
+            if (!first) try w.writeAll(",");
+            first = false;
+            try w.print("{d}", .{d + 1});
+        };
+        for (0..31) |d| if (rule.monthdays_back & (@as(u31, 1) << @intCast(d)) != 0) {
+            if (!first) try w.writeAll(",");
+            first = false;
+            try w.print("-{d}", .{d + 1});
+        };
+    }
+    if (rule.months != 0) {
+        try w.writeAll(";BYMONTH=");
+        var first = true;
+        for (0..12) |m| if (rule.months & (@as(u12, 1) << @intCast(m)) != 0) {
+            if (!first) try w.writeAll(",");
+            first = false;
+            try w.print("{d}", .{m + 1});
+        };
+    }
+    if (rule.setpos_count != 0) {
+        try w.writeAll(";BYSETPOS=");
+        for (rule.setpos[0..rule.setpos_count], 0..) |p, i| {
+            if (i > 0) try w.writeAll(",");
+            try w.print("{d}", .{p});
+        }
+    }
+    if (rule.wkst != 1) try w.print(";WKST={s}", .{day_codes[rule.wkst]});
+}
+
 /// The most occurrences one rule may produce, so a daily rule with no end
 /// cannot fill the memory.
 pub const max_occurrences = 4000;
@@ -456,4 +523,54 @@ test "the step budget stops rules that never match" {
     try occurrences(arena.allocator(), rule, .{ .year = 1900, .month = 1, .day = 1 }, dn(2026, 1, 1), dn(2030, 1, 1), &out);
     try testing.expectEqual(@as(usize, 0), out.items.len);
     try testing.expect(budget < 0);
+}
+
+test "format reads back as the same rule" {
+    const rules = [_][]const u8{
+        "FREQ=DAILY",
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,TH;COUNT=10",
+        "FREQ=MONTHLY;BYDAY=2TU",
+        "FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20271231",
+        "FREQ=MONTHLY;BYMONTHDAY=1,15,-1",
+        "FREQ=YEARLY;BYMONTH=3,6",
+        "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+    };
+    for (rules) |text| {
+        const rule = parse(text) orelse return error.TestUnexpectedResult;
+        var buf: [400]u8 = undefined;
+        const out = format(&buf, rule);
+        const again = parse(out) orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqual(rule.freq, again.freq);
+        try std.testing.expectEqual(rule.interval, again.interval);
+        try std.testing.expectEqual(rule.count, again.count);
+        try std.testing.expectEqual(rule.byday, again.byday);
+        try std.testing.expectEqual(rule.nth_count, again.nth_count);
+        try std.testing.expectEqual(rule.monthdays, again.monthdays);
+        try std.testing.expectEqual(rule.monthdays_back, again.monthdays_back);
+        try std.testing.expectEqual(rule.months, again.months);
+        try std.testing.expectEqual(rule.setpos_count, again.setpos_count);
+        if (rule.until) |u| try std.testing.expect(u.eql(again.until.?));
+    }
+}
+
+test "fuzz: whatever parses formats and parses again to the same days" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var buf: [96]u8 = undefined;
+            const n = smith.slice(&buf);
+            const rule = parse(buf[0..n]) orelse return;
+            var out: [400]u8 = undefined;
+            const text = format(&out, rule);
+            const again = parse(text) orelse return error.TestUnexpectedResult;
+            const first: Date = .{ .year = 2026, .month = 1, .day = 15 };
+            var x: std.ArrayList(i64) = .empty;
+            defer x.deinit(std.testing.allocator);
+            var y: std.ArrayList(i64) = .empty;
+            defer y.deinit(std.testing.allocator);
+            const from = first.days();
+            try occurrences(std.testing.allocator, rule, first, from, from + 800, &x);
+            try occurrences(std.testing.allocator, again, first, from, from + 800, &y);
+            try std.testing.expectEqualSlices(i64, x.items, y.items);
+        }
+    }.run, .{ .corpus = &.{ "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO,WE", "FREQ=MONTHLY;BYDAY=2TU;COUNT=5", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29" } });
 }

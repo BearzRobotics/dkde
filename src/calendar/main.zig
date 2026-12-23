@@ -1979,6 +1979,7 @@ test {
     _ = @import("native.zig");
     _ = @import("goto.zig");
     _ = @import("agenda.zig");
+    _ = @import("repeat.zig");
     _ = @import("rosstamp.zig");
     _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");
