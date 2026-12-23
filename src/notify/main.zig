@@ -25,9 +25,11 @@ const mounts = @import("mounts.zig");
 pub const std_options: std.Options = .{ .logFn = core.log.logFn, .log_level = .debug };
 
 const usage =
-    \\usage: dkde-notify [-i ICON] [-t MILLISECONDS] SUMMARY [BODY]
+    \\usage: dkde-notify [-i ICON] [-t MILLISECONDS] [-u URGENCY] [-a APP] SUMMARY [BODY]
     \\       dkde-notify --mounted|--unmounted|--removed DEVICE
     \\  -i ICON   an icon name such as drive-removable-media, or a file path
+    \\  -u LEVEL  low, normal or critical (critical stays and passes Do Not Disturb)
+    \\  -a APP    the program name to show and to mute by
     \\  -t MS     how long it stays: -1 (default) lets the notification daemon decide,
     \\            0 keeps it until it is dismissed
     \\  --mounted DEVICE    "Drive mounted": its label and where it is mounted
@@ -46,9 +48,12 @@ pub const Parsed = struct {
     body: []const u8 = "",
     icon: []const u8 = "dialog-information",
     timeout: i32 = -1,
+    /// 0 low, 1 normal, 2 critical; null leaves it to the daemon.
+    urgency: ?u8 = null,
+    app: []const u8 = "dkde-notify",
 };
 
-pub const ParseError = error{ Usage, BadTimeout };
+pub const ParseError = error{ Usage, BadTimeout, BadUrgency };
 
 /// Reads the command line (without the program name). Options come before the
 /// text; `--` ends them, so a summary that starts with a dash can be sent.
@@ -75,6 +80,21 @@ pub fn parse(args: []const []const u8) ParseError!Parsed {
             if (i >= args.len) return error.Usage;
             out.timeout = std.fmt.parseInt(i32, args[i], 10) catch return error.BadTimeout;
             if (out.timeout < -1) return error.BadTimeout;
+            continue;
+        }
+        if (options and (std.mem.eql(u8, a, "-u") or std.mem.eql(u8, a, "--urgency"))) {
+            i += 1;
+            if (i >= args.len) return error.Usage;
+            const names = [_][]const u8{ "low", "normal", "critical" };
+            out.urgency = for (names, 0..) |name, k| {
+                if (std.mem.eql(u8, args[i], name)) break @intCast(k);
+            } else return error.BadUrgency;
+            continue;
+        }
+        if (options and (std.mem.eql(u8, a, "-a") or std.mem.eql(u8, a, "--app-name"))) {
+            i += 1;
+            if (i >= args.len or args[i].len == 0) return error.Usage;
+            out.app = args[i];
             continue;
         }
         if (options and (std.mem.eql(u8, a, "--mounted") or std.mem.eql(u8, a, "--unmounted") or std.mem.eql(u8, a, "--removed"))) {
@@ -104,13 +124,17 @@ pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{
         .name = "dkde-notify",
         .summary = "Send a desktop notification (like notify-send)",
-        .usage = "[-i ICON] [-t MILLISECONDS] [--] SUMMARY [BODY]\n       dkde-notify [-t MILLISECONDS] --mounted|--unmounted|--removed DEVICE",
+        .usage = "[-i ICON] [-t MS] [-u LEVEL] [-a APP] [--] SUMMARY [BODY]\n       dkde-notify [-t MILLISECONDS] --mounted|--unmounted|--removed DEVICE",
         .options =
         \\Sends one notification to the session's notification daemon and exits.
         \\
         \\  SUMMARY         title line (required, not empty)
         \\  BODY            longer text (optional)
         \\  -i ICON         icon name or file path (default dialog-information)
+        \\  -u LEVEL        low, normal or critical (critical stays until dismissed
+        \\                  and passes Do Not Disturb)
+        \\  -a APP          the program name the daemon shows and can mute
+        \\                  (default dkde-notify)
         \\  -t MS           -1 daemon decides (default), 0 until dismissed,
         \\                  or milliseconds
         \\  --              end of options (for a summary starting with "-")
@@ -129,7 +153,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  dkde-notify --mounted /dev/sdd1
         \\Documentation: man dkde-notify
         ,
-        .value_options = &.{ "-i", "-t", "--mounted", "--unmounted", "--removed" },
+        .value_options = &.{ "-i", "-t", "-u", "-a", "--urgency", "--app-name", "--mounted", "--unmounted", "--removed" },
     });
     const allocator = std.heap.c_allocator;
     var args: std.ArrayList([]const u8) = .empty;
@@ -138,6 +162,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     const parsed = parse(args.items) catch |err| {
         if (err == error.BadTimeout) std.log.err("-t takes a number of milliseconds: -1, 0 or more", .{});
+        if (err == error.BadUrgency) std.log.err("-u takes low, normal or critical", .{});
         _ = std.c.write(2, usage.ptr, usage.len);
         std.process.exit(2);
     };
@@ -145,7 +170,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     const summary = try allocator.dupeSentinel(u8, parsed.summary, 0);
     const body = try allocator.dupeSentinel(u8, parsed.body, 0);
     const icon = try allocator.dupeSentinel(u8, parsed.icon, 0);
-    if (!core.notify.sendChecked(summary, body, icon, parsed.timeout)) std.process.exit(1);
+    const app = try allocator.dupeSentinel(u8, parsed.app, 0);
+    if (!core.notify.sendCheckedWith(summary, body, icon, parsed.timeout, .{ .app = app, .urgency = parsed.urgency })) std.process.exit(1);
 }
 
 /// The label of a device, from the by-label links udev keeps. Shown only.
@@ -242,6 +268,16 @@ test "the drive forms" {
     try std.testing.expectError(error.Usage, parse(&.{"--mounted"}));
     try std.testing.expectError(error.Usage, parse(&.{ "--mounted", "/dev/sdd1", "also text" }));
     try std.testing.expectError(error.Usage, parse(&.{ "--mounted", "/dev/sdd1", "--removed", "/dev/sdd1" }));
+}
+
+test "urgency and app name" {
+    const p = try parse(&.{ "-u", "critical", "-a", "backup", "Disk full" });
+    try std.testing.expectEqual(@as(?u8, 2), p.urgency);
+    try std.testing.expectEqualStrings("backup", p.app);
+    try std.testing.expectEqual(@as(?u8, 0), (try parse(&.{ "--urgency", "low", "x" })).urgency);
+    try std.testing.expectError(error.BadUrgency, parse(&.{ "-u", "loud", "x" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "-a", "", "x" }));
+    try std.testing.expectError(error.Usage, parse(&.{ "x", "-u" }));
 }
 
 test "wrong use" {

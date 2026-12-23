@@ -34,7 +34,7 @@ With no arguments it starts the panel and runs until it is stopped. With the ope
 
 Applets: programs of your own named in panel.toml (**["applet:NAME"]** tables, see **panel.toml**(5)) can show a line of text, a tooltip and an icon on the bar; the panel runs them every so many seconds, or keeps one running and shows each line it prints. The panel has no plugin interface for them.
 
-On Wayland it needs a compositor that offers **wlr-layer-shell** and **wlr-foreign-toplevel-management** (dkde-compositor and labwc do). Features that depend on an optional protocol or on a session D-Bus are switched off when it is missing; the panel itself still starts. It owns the D-Bus names **org.freedesktop.Notifications** (notification daemon: summary, body as plain text, icon, replacing, expiry and closing by click; actions are not supported) and **org.kde.StatusNotifierWatcher** (the system tray) on the session bus; if another program already owns them, that part is not available. Without a session bus there are no notifications or tray icons.
+On Wayland it needs a compositor that offers **wlr-layer-shell** and **wlr-foreign-toplevel-management** (dkde-compositor and labwc do). Features that depend on an optional protocol or on a session D-Bus are switched off when it is missing; the panel itself still starts. It owns the D-Bus names **org.freedesktop.Notifications** (notification daemon: summary, body as plain text, icon, replacing, expiry, closing by click, action buttons (**ActionInvoked**; the **default** action is a click on the notice), Do Not Disturb, muted programs and a history) and **org.kde.StatusNotifierWatcher** (the system tray) on the session bus; if another program already owns them, that part is not available. Without a session bus there are no notifications or tray icons.
 
 No other DKDE program needs the panel to run (DKDE-020). Stopping or restarting it does not close open applications. In a **dkde-compositor** session the built-in autostart script restarts the panel one second after it exits, for as long as the session lives, so killing it is a restart.
 
@@ -53,6 +53,8 @@ The panel also runs on X11 under an EWMH window manager (**dkde-wm**(1) is the o
 | **volume-up**, **volume-down** | Change the output volume by 5 points and show the on-screen display. |
 | **volume-mute** | Mute or unmute the output. |
 | **brightness-up**, **brightness-down** | Change the backlight by 10 points. |
+| **notifications** | Open or close the notification history (the same list as the quick-settings **Notifications** button). |
+| **dnd-on**, **dnd-off**, **dnd-toggle** | Turn Do Not Disturb on, off or the other way; saved as **notifications.dnd** in panel.toml. Reply **error: notifications are off (no session bus)** when there is no daemon. |
 | **reload** | Read **panel.toml** again and apply it. Reply **error: reload failed** if the file could not be read. |
 
 The volume and brightness commands exist only when the quick-settings part started; otherwise they reply **error: unknown command**. They reply **ok** even when the sound server or backlight tool could not carry them out (the reason is in the panel's log).
@@ -146,7 +148,7 @@ If a socket is left behind by a crashed panel it is removed at the next start; a
 |---|---|
 | 0 | The panel ended normally, **--help** or **--version** was printed, or (for **msg**) the panel replied **ok**. |
 | 1 | **msg**: the panel could not be reached (**cannot reach the panel: PanelNotRunning**, **WriteFailed** or **NoReply**), or it replied with an error (the reply text is written to standard error). Panel: a startup failure reported by GTK or the program. |
-| 2 | An option is not recognised, or **msg** was given none or more than one command (the usage line lists every command: **toggle-menu power lock sleep volume-up volume-down volume-mute brightness-up brightness-down reload**). |
+| 2 | An option is not recognised, or **msg** was given none or more than one command (the usage line lists every command: **toggle-menu power lock sleep volume-up volume-down volume-mute brightness-up brightness-down notifications dnd-on dnd-off dnd-toggle reload**). |
 
 # SIGNALS
 No signals are handled specially: SIGTERM and SIGINT end the panel with GTK's default action. In a dkde-compositor session the autostart script starts it again after a second.

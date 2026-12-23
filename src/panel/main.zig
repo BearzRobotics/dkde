@@ -123,7 +123,10 @@ const App = struct {
         self.rebuildSurfaces();
         self.updateClock();
         self.watchClock();
-        self.notifications = Notifications.create(self.allocator);
+        self.notifications = Notifications.create(self.allocator, &self.config);
+        if (self.notifications) |n| if (self.quick) |q| {
+            q.notes = .{ .ctx = n, .dnd = notesDnd, .set_dnd = notesSetDnd, .centre = notesCentre };
+        };
         // "Show in folder" goes to the default file manager.
         common.fmservice.syncDefault(self.allocator);
         self.reminders = Reminders.create(self.allocator) catch |err| blk: {
@@ -164,6 +167,18 @@ const App = struct {
             self.togglePower();
             return "ok";
         }
+        if (self.notifications) |n| {
+            if (std.mem.eql(u8, command, "notifications")) {
+                n.toggleCentre();
+                return "ok";
+            }
+            if (std.mem.eql(u8, command, "dnd-on") or std.mem.eql(u8, command, "dnd-off") or std.mem.eql(u8, command, "dnd-toggle")) {
+                n.setDnd(if (std.mem.eql(u8, command, "dnd-toggle")) !n.dnd() else std.mem.eql(u8, command, "dnd-on"));
+                return "ok";
+            }
+        } else if (std.mem.startsWith(u8, command, "dnd-") or std.mem.eql(u8, command, "notifications")) {
+            return "error: notifications are off (no session bus)";
+        }
         // The keyboard's volume and brightness keys (see the labwc keybindings).
         if (self.quick) |q| {
             if (std.mem.eql(u8, command, "volume-up")) return reply(q.nudgeVolume(5));
@@ -189,6 +204,21 @@ const App = struct {
             return "ok";
         }
         return "error: unknown command";
+    }
+
+    fn notesDnd(ctx: ?*anyopaque) bool {
+        const n: *Notifications = @ptrCast(@alignCast(ctx.?));
+        return n.dnd();
+    }
+
+    fn notesSetDnd(ctx: ?*anyopaque, on: bool) void {
+        const n: *Notifications = @ptrCast(@alignCast(ctx.?));
+        n.setDnd(on);
+    }
+
+    fn notesCentre(ctx: ?*anyopaque) void {
+        const n: *Notifications = @ptrCast(@alignCast(ctx.?));
+        n.toggleCentre();
     }
 
     fn reply(_: void) []const u8 {
@@ -944,6 +974,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  volume-up | volume-down    change the volume by 5 points
         \\  volume-mute                mute or unmute
         \\  brightness-up | -down      change the backlight by 10 points
+        \\  notifications              open or close the notification history
+        \\  dnd-on | dnd-off | dnd-toggle   Do Not Disturb
         \\  reload                     read panel.toml again
         \\
         \\Settings: ~/.config/dkde/panel.toml (man panel.toml)
@@ -1031,6 +1063,7 @@ test {
 
 test {
     _ = @import("notifications.zig");
+    _ = @import("notifylog.zig");
     _ = @import("reminders.zig");
     _ = @import("powerwatch.zig");
     _ = @import("linewatch.zig");

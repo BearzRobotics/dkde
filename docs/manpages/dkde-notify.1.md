@@ -6,7 +6,7 @@
 dkde-notify - send a desktop notification from a script or a hook (like notify-send), or announce a drive that was mounted, unmounted or removed
 
 # SYNOPSIS
-**dkde-notify** [**-i** *ICON*] [**-t** *MILLISECONDS*] [**--**] *SUMMARY* [*BODY*]
+**dkde-notify** [**-i** *ICON*] [**-t** *MILLISECONDS*] [**-u** *LEVEL*] [**-a** *APP*] [**--**] *SUMMARY* [*BODY*]
 
 **dkde-notify** [**-t** *MILLISECONDS*] **--mounted** | **--unmounted** | **--removed** *DEVICE*
 
@@ -47,6 +47,12 @@ The icon of a drive notification is **drive-removable-media**. Control character
 
 **-t** *MILLISECONDS*
 : How long the notification stays. **-1** (the default) lets the notification daemon decide (the panel's own shows it for about six seconds); **0** keeps it until it is dismissed; a positive number is a time in milliseconds. A daemon may ignore it. Must be an integer of at least -1; otherwise the error **-t takes a number of milliseconds: -1, 0 or more** is shown and the status is 2. Also applies to the drive forms.
+
+**-u** *LEVEL*, **--urgency** *LEVEL*
+: **low**, **normal** or **critical**. A critical notification stays until it is dismissed and, in the panel's daemon, pops up even in Do Not Disturb. Anything else is the error **-u takes low, normal or critical** with status 2.
+
+**-a** *APP*, **--app-name** *APP*
+: The program name sent with the notification (default **dkde-notify**). The panel shows it in its history and mutes by it (**[notifications] muted**). Must not be empty.
 
 **--mounted** *DEVICE*, **--unmounted** *DEVICE*, **--removed** *DEVICE*
 : The drive forms above. *DEVICE* must be a path under **/dev/** of at most 64 characters, with no space or control characters and no **..**; anything else is a usage error.

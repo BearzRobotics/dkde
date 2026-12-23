@@ -24,6 +24,8 @@ clock-format = "%-I:%M %p\n%-m/%-d/%Y"
 # rosquin_quarters (4 quarters of 7 weeks), chinese, hebrew, coptic or
 # ethiopian.
 clock-calendar = "gregorian"
+# A font for the clock ("Family Size"); empty uses the theme font.
+clock-font = ""
 # Older setting: a format with @D and clock-calendar = "gregorian" counts in
 # this Rosquin layout: weeks, months or quarters.
 clock-rosquin-layout = "months"
@@ -47,6 +49,18 @@ battery-percent = false
 # A notification when the computer connects to a network or loses its
 # connection.
 network-notifications = true
+
+[notifications]
+# No popups; they still go to the history (dkde-panel msg notifications).
+dnd = false
+# Critical notifications pop up even in Do Not Disturb.
+critical-through-dnd = true
+# top-right, top-left, bottom-right or bottom-left.
+position = "top-right"
+# Seconds a popup stays when the program does not say; 0 until dismissed.
+timeout = 6
+# Programs whose popups never show, by the name they send.
+muted = []
 
 [desktop]
 # Show the files in ~/Desktop as icons on the wallpaper. Read when the panel

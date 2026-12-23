@@ -17,6 +17,8 @@ show-system-partitions = false
 # Folders in the sidebar.
 [bookmarks]
 paths = []
+# Names you gave bookmarks: "PATH<TAB>name" each.
+labels = []
 
 # The right-click menu: ids separated by `;`, `--` is a separator. See SPEC.md 5.4
 # for the ids.

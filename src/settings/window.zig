@@ -814,6 +814,19 @@ pub const SettingsWindow = struct {
         return 0; // let GTK update the switch
     }
 
+    fn onMutedApps(entry: *gtk.Entry, self: *SettingsWindow) callconv(.c) void {
+        const text = std.mem.span(entry.as(gtk.Editable).getText());
+        var names: std.ArrayList([]const u8) = .empty;
+        defer names.deinit(self.allocator);
+        var it = std.mem.tokenizeScalar(u8, text, ',');
+        while (it.next()) |raw| {
+            const name = std.mem.trim(u8, raw, " \t");
+            if (name.len > 0 and names.items.len < 64) names.append(self.allocator, name) catch {};
+        }
+        self.panel.setStringList("notifications", "muted", names.items) catch |err|
+            log.warn("cannot save muted programs: {s}", .{@errorName(err)});
+    }
+
     /// "All screens" plus one entry per connected screen; stored as `panel.screen` ("all" or a connector).
     fn screenPicker(self: *SettingsWindow) *gtk.DropDown {
         const list = gtk.StringList.new(null);
@@ -2548,6 +2561,31 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         addSection(page, common.tr("Notification area"));
         addRowDesc(page, common.tr("Show battery percentage in the bar"), common.tr("Writes the charge level beside the battery icon. Laptops only."), self.toggle(&self.panel, "panel", "battery-percent", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Notify when the network connects or disconnects"), common.tr("A popup when the computer gets on a network or loses its connection."), self.toggle(&self.panel, "panel", "network-notifications", true).as(gtk.Widget));
+
+        addSection(page, common.tr("Notifications"));
+        addRowDesc(page, common.tr("Do Not Disturb"), common.tr("No popups; everything still goes to the notification history (open it from the quick settings)."), self.toggle(&self.panel, "notifications", "dnd", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Urgent notifications break through"), common.tr("Critical notifications still pop up while Do Not Disturb is on."), self.toggle(&self.panel, "notifications", "critical-through-dnd", true).as(gtk.Widget));
+        addRowDesc(page, common.tr("Popup position"), common.tr("Applies when the popups on the screen are gone."), self.labelledChoice(&self.panel, "notifications", "position", &.{ "top-right", "top-left", "bottom-right", "bottom-left" }, &.{ common.tr("Top right"), common.tr("Top left"), common.tr("Bottom right"), common.tr("Bottom left") }, "top-right").as(gtk.Widget));
+        addRowDesc(page, common.tr("Seconds a popup stays"), common.tr("0 keeps it until it is dismissed. A program that asks for its own time gets it."), self.spin(&self.panel, "notifications", "timeout", 0, 600, 6).as(gtk.Widget));
+        const muted = gtk.Entry.new();
+        muted.as(gtk.Widget).setHexpand(1);
+        muted.as(gtk.Widget).setSizeRequest(260, -1);
+        muted.setPlaceholderText(common.tr("program names, separated by commas"));
+        if (self.panel.getStringList(self.allocator, "notifications", "muted") catch null) |list| {
+            defer common.config.freeStringList(self.allocator, list);
+            var joined: std.ArrayList(u8) = .empty;
+            defer joined.deinit(self.allocator);
+            for (list, 0..) |name, i| {
+                if (i > 0) joined.appendSlice(self.allocator, ", ") catch {};
+                joined.appendSlice(self.allocator, name) catch {};
+            }
+            if (self.allocator.dupeSentinel(u8, joined.items, 0)) |z| {
+                defer self.allocator.free(z);
+                muted.as(gtk.Editable).setText(z);
+            } else |_| {}
+        }
+        _ = gtk.Entry.signals.activate.connect(muted, *SettingsWindow, &onMutedApps, self, .{});
+        addRowDesc(page, common.tr("Muted programs"), common.tr("Their popups never show; they are still in the history. Press Enter to save. The name is the one the program sends (dkde-notify -a NAME)."), muted.as(gtk.Widget));
         return page;
     }
 

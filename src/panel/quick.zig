@@ -256,6 +256,15 @@ pub const Quick = struct {
     pactl_volume: ?u32 = null,
     /// Shows level changes made with the keyboard; null where there is no layer-shell.
     osd: ?*Osd = null,
+    /// The notification daemon's controls, set by the panel after both exist.
+    notes: ?NotesHooks = null,
+
+    pub const NotesHooks = struct {
+        ctx: ?*anyopaque,
+        dnd: *const fn (?*anyopaque) bool,
+        set_dnd: *const fn (?*anyopaque, bool) void,
+        centre: *const fn (?*anyopaque) void,
+    };
 
     pub fn create(allocator: std.mem.Allocator, config: *const common.Config) *Quick {
         const self = allocator.create(Quick) catch @panic("OOM");
@@ -681,6 +690,7 @@ const Flyout = struct {
     wifi: ?*gtk.ToggleButton = null,
     bluetooth: ?*gtk.ToggleButton = null,
     airplane: ?*gtk.ToggleButton = null,
+    dnd: ?*gtk.ToggleButton = null,
     volume: ?*gtk.Scale = null,
     mute: ?*gtk.ToggleButton = null,
     brightness: ?*gtk.Scale = null,
@@ -714,7 +724,9 @@ const Flyout = struct {
         if (quick.isEnabled(.network) and proc.hasProgram("rfkill")) self.wifi = self.tile(tiles, "network-wireless-symbolic", common.tr("Wi-Fi"), onWifi);
         if (quick.isEnabled(.bluetooth) and proc.hasProgram("bluetoothctl")) self.bluetooth = self.tile(tiles, "bluetooth-symbolic", common.tr("Bluetooth"), onBluetooth);
         if (quick.isEnabled(.airplane) and proc.hasProgram("rfkill")) self.airplane = self.tile(tiles, "airplane-mode-symbolic", common.tr("Airplane mode"), onAirplane);
+        if (quick.notes != null) self.dnd = self.tile(tiles, "notifications-disabled-symbolic", common.tr("Do Not Disturb"), onDnd);
         if (tiles.as(gtk.Widget).getFirstChild() != null) box.append(tiles.as(gtk.Widget));
+        if (self.dnd) |b| self.setToggle(b, quick.notes.?.dnd(quick.notes.?.ctx));
 
         if (quick.isEnabled(.sound) and quick.volume != null) {
             const row = gtk.Box.new(.horizontal, 8);
@@ -757,10 +769,18 @@ const Flyout = struct {
         self.status.as(gtk.Widget).addCssClass("dim-label");
         box.append(self.status.as(gtk.Widget));
 
+        const foot = gtk.Box.new(.horizontal, 8);
+        if (quick.notes != null) {
+            const history = gtk.Button.newWithLabel(common.tr("Notifications"));
+            _ = gtk.Button.signals.clicked.connect(history, *Flyout, &onHistory, self, .{});
+            foot.append(history.as(gtk.Widget));
+        }
         const more = gtk.Button.newWithLabel(common.tr("All settings"));
+        more.as(gtk.Widget).setHexpand(1);
         more.as(gtk.Widget).setHalign(.end);
         _ = gtk.Button.signals.clicked.connect(more, *Flyout, &onMore, self, .{});
-        box.append(more.as(gtk.Widget));
+        foot.append(more.as(gtk.Widget));
+        box.append(foot.as(gtk.Widget));
 
         _ = gtk.Popover.signals.closed.connect(popover, *Flyout, &onClosed, self, .{});
         quick.flyout = self;
@@ -971,6 +991,18 @@ const Flyout = struct {
             self.status.setText(common.tr("Brightness needs brightnessctl, or permission to write the backlight."));
         }
         return 0;
+    }
+
+    fn onDnd(button: *gtk.ToggleButton, self: *Flyout) callconv(.c) void {
+        if (self.syncing) return;
+        const hooks = self.quick.notes orelse return;
+        hooks.set_dnd(hooks.ctx, button.getActive() != 0);
+    }
+
+    fn onHistory(_: *gtk.Button, self: *Flyout) callconv(.c) void {
+        const hooks = self.quick.notes orelse return;
+        self.popover.popdown();
+        hooks.centre(hooks.ctx);
     }
 
     fn onMore(_: *gtk.Button, self: *Flyout) callconv(.c) void {

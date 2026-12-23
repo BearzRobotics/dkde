@@ -63,6 +63,15 @@ Reading rules:
 
 **Clock date codes (@ codes).** Inside **clock-format** these stand for dates in the calendar named by **clock-calendar**: **@Y** year, **@n** month name, **@m** month number, **@d** day of the month, **@N** weekday name, **@e** weekday number, **@@** a literal @. Rosquin codes always give Rosquin values whatever the calendar: **@g** the day's glyph (drawn in the Rosquin Glyphs font, which the panel installs for its own use under **~/.cache/dkde/**), **@D** day code, **@y** day of the year (starts at 1 on September 21) and **@w** week of the year. Example: **"%-I:%M %p\n@N, @n @d, @Y"**. The clock redraws once a minute, or every second when the format prints seconds (**%S**, **%T**, **%s**, **%X**, **%r** or **%c**), and also when the time is set, when the machine wakes, and when the time zone (**/etc/localtime**) changes.
 
+# [notifications]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| dnd | boolean | false | Do Not Disturb: no popups. Every notification is still kept in the history (**dkde-panel msg notifications**, or Notifications in the quick settings). Also **dkde-panel msg dnd-on**, **dnd-off**, **dnd-toggle**. |
+| critical-through-dnd | boolean | true | A notification sent with critical urgency still pops up while Do Not Disturb is on. |
+| position | string | "top-right" | Where popups stack: **top-right, top-left, bottom-right, bottom-left**. A change applies once the popups on the screen are gone. |
+| timeout | integer | 6 | Seconds a popup stays when the program does not ask for a time; 0 keeps it until it is dismissed. 0 to 3600. |
+| muted | list of strings | [] | Programs whose popups never show, by the name they send (case is ignored). Their notices are still in the history. |
+
 # [desktop]
 | Key | Type | Default | Meaning |
 |---|---|---|---|

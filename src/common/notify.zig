@@ -14,16 +14,27 @@ pub fn send(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8) void 
 
 /// `timeout_ms`: -1 for the server's default, 0 to stay until dismissed.
 pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32) void {
-    _ = deliver(summary, body, icon, timeout_ms, false);
+    _ = deliver(summary, body, icon, timeout_ms, false, .{});
 }
 
 /// Like `sendTimed`, but waits for the notification daemon's answer (up to two seconds) and says
 /// whether it took the notification; for a command line tool whose caller wants to know.
 pub fn sendChecked(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32) bool {
-    return deliver(summary, body, icon, timeout_ms, true);
+    return deliver(summary, body, icon, timeout_ms, true, .{});
 }
 
-fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32, wait: bool) bool {
+/// What a command line sender may add: the program name the daemon shows and
+/// filters on, and the urgency (0 low, 1 normal, 2 critical).
+pub const Extra = struct {
+    app: [:0]const u8 = "dkde",
+    urgency: ?u8 = null,
+};
+
+pub fn sendCheckedWith(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32, extra: Extra) bool {
+    return deliver(summary, body, icon, timeout_ms, true, extra);
+}
+
+fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32, wait: bool, extra: Extra) bool {
     var err: ?*glib.Error = null;
     const connection = gio.busGetSync(.session, null, &err) orelse {
         if (err) |e| {
@@ -36,16 +47,16 @@ fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeou
     // Text from a calendar feed, a drive's label or the command line may not be
     // UTF-8, and GLib then makes no value at all: the tuple below crashed the
     // sender, which for reminders is the panel.
-    const clean = [_][*:0]u8{ glib.utf8MakeValid(icon, -1), glib.utf8MakeValid(summary, -1), glib.utf8MakeValid(body, -1) };
+    const clean = [_][*:0]u8{ glib.utf8MakeValid(icon, -1), glib.utf8MakeValid(summary, -1), glib.utf8MakeValid(body, -1), glib.utf8MakeValid(extra.app, -1) };
     defer for (clean) |text| glib.free(text);
     var args = [_]*glib.Variant{
-        glib.Variant.newString("dkde"),
+        glib.Variant.newString(clean[3]),
         glib.Variant.newUint32(0),
         glib.Variant.newString(clean[0]),
         glib.Variant.newString(clean[1]),
         glib.Variant.newString(clean[2]),
         glib.Variant.newStrv(&no_actions, 0),
-        emptyHints(),
+        hints(extra.urgency),
         glib.Variant.newInt32(timeout_ms),
     };
     if (wait) {
@@ -87,9 +98,11 @@ fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeou
     return true;
 }
 
-/// An empty `a{sv}`.
-fn emptyHints() *glib.Variant {
+/// The `a{sv}` hints: empty, or with the urgency byte.
+fn hints(urgency: ?u8) *glib.Variant {
     const element_type = glib.VariantType.new("{sv}");
     defer element_type.free();
-    return glib.Variant.newArray(element_type, null, 0);
+    const u = urgency orelse return glib.Variant.newArray(element_type, null, 0);
+    var entry = [_]*glib.Variant{glib.Variant.newDictEntry(glib.Variant.newString("urgency"), glib.Variant.newVariant(glib.Variant.newByte(@min(u, 2))))};
+    return glib.Variant.newArray(element_type, &entry, 1);
 }

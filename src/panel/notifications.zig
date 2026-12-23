@@ -4,17 +4,21 @@
 //! and shows each notification as a toast in the top-right corner. It speaks
 //! the Desktop Notifications Specification 1.2 through GIO's GDBus.
 //! Supported: summary, body (markup is reduced to plain text), icon,
-//! replacing a notification, expiry, closing by click. Actions are not.
+//! replacing a notification, expiry, closing by click, action buttons
+//! (`ActionInvoked`), Do Not Disturb, muted programs, a history, and the
+//! corner and time the toasts use (`[notifications]` in panel.toml).
 
 const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
+const gdk = @import("gdk4");
 
 const common = @import("common");
 
 const surface = @import("surface.zig");
+const log = @import("notifylog.zig");
 
 const bus_name = "org.freedesktop.Notifications";
 const object_path = "/org/freedesktop/Notifications";
@@ -41,6 +45,10 @@ const introspection =
     \\      <arg direction="out" name="version" type="s"/>
     \\      <arg direction="out" name="spec_version" type="s"/>
     \\    </method>
+    \\    <signal name="ActionInvoked">
+    \\      <arg name="id" type="u"/>
+    \\      <arg name="action_key" type="s"/>
+    \\    </signal>
     \\    <signal name="NotificationClosed">
     \\      <arg name="id" type="u"/>
     \\      <arg name="reason" type="u"/>
@@ -62,8 +70,16 @@ const Toast = struct {
     icon: *gtk.Image,
     summary: *gtk.Label,
     body: *gtk.Label,
+    /// The buttons a program offered; emptied and refilled when it replaces the notice.
+    buttons: *gtk.Box,
     timer: c_uint = 0,
+    /// Clicking the notice itself invokes the program's "default" action.
+    has_default: bool = false,
+    bindings: std.ArrayList(*ActionButton) = .empty,
 };
+
+/// A button of a toast, with what it reports back.
+const ActionButton = struct { toast: *Toast, key: [:0]u8 };
 
 pub const Notifications = struct {
     allocator: std.mem.Allocator,
@@ -73,16 +89,24 @@ pub const Notifications = struct {
     stack: ?*gtk.Box = null,
     toasts: std.ArrayList(*Toast) = .empty,
     next_id: u32 = 1,
+    config: ?*common.Config = null,
+    history: log.History,
+    /// The corner the window is anchored to now.
+    corner: log.Corner = .top_right,
+    /// The notification centre (history list), when open.
+    centre: ?*gtk.Window = null,
+    centre_list: ?*gtk.Box = null,
+    centre_dnd: ?*gtk.Switch = null,
 
     /// Starts owning the name. With no session bus, GIO reports the name as
     /// lost and nothing else happens.
-    pub fn create(allocator: std.mem.Allocator) ?*Notifications {
+    pub fn create(allocator: std.mem.Allocator, config: ?*common.Config) ?*Notifications {
         if (glib.getenv("DBUS_SESSION_BUS_ADDRESS") == null) {
             std.log.info("no session bus: notifications are off", .{});
             return null;
         }
         const self = allocator.create(Notifications) catch return null;
-        self.* = .{ .allocator = allocator };
+        self.* = .{ .allocator = allocator, .config = config, .history = log.History.init(allocator) };
         self.owner_id = gio.busOwnName(.session, bus_name, .{}, onBusAcquired, onNameAcquired, onNameLost, self, null);
         return self;
     }
@@ -91,9 +115,12 @@ pub const Notifications = struct {
         if (self.owner_id != 0) gio.busUnownName(self.owner_id);
         for (self.toasts.items) |t| {
             if (t.timer != 0) _ = glib.Source.remove(t.timer);
+            freeBindings(t);
             self.allocator.destroy(t);
         }
         self.toasts.deinit(self.allocator);
+        self.history.deinit();
+        if (self.centre) |c| c.destroy();
         if (self.window) |w| w.destroy();
         self.allocator.destroy(self);
     }
@@ -148,7 +175,7 @@ pub const Notifications = struct {
         const self: *Notifications = @ptrCast(@alignCast(data.?));
         const name = std.mem.span(method);
         if (std.mem.eql(u8, name, "GetCapabilities")) {
-            const caps = [_]?[*:0]const u8{ "body", "icon-static" };
+            const caps = [_]?[*:0]const u8{ "body", "icon-static", "actions", "persistence" };
             const list = glib.Variant.newStrv(&caps, caps.len);
             var children = [_]*glib.Variant{list};
             invocation.returnValue(glib.Variant.newTuple(&children, 1));
@@ -212,8 +239,11 @@ pub const Notifications = struct {
             defer c.unref();
             break :blk c.getInt32();
         };
+        const urgent = critical(parameters);
         // An urgent message that leaves the time to the server stays.
-        if (timeout < 0 and critical(parameters)) timeout = 0;
+        if (timeout < 0 and urgent) timeout = 0;
+        const app = string(parameters, 0);
+        defer a.free(app);
 
         // A program can send any amount of text. Laying it out would hold up
         // the whole panel, and showing it could cover the screen.
@@ -226,6 +256,42 @@ pub const Notifications = struct {
         const plain = shortened(a, text, body_limit) catch return 0;
         defer a.free(plain);
 
+        // The actions, copied out of the message.
+        var flat: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (flat.items) |f| a.free(f);
+            flat.deinit(a);
+        }
+        {
+            const list = parameters.getChildValue(5);
+            defer list.unref();
+            const count = @min(list.nChildren(), 2 * (log.max_actions + 1));
+            var i: usize = 0;
+            while (i < count) : (i += 1) {
+                const item = list.getChildValue(i);
+                defer item.unref();
+                const copy = a.dupe(u8, std.mem.span(item.getString(null))) catch break;
+                flat.append(a, copy) catch {
+                    a.free(copy);
+                    break;
+                };
+            }
+        }
+
+        // Everything is kept; the rules only decide whether it pops up.
+        const now: i64 = @divFloor(glib.getRealTime(), std.time.us_per_s);
+        const id_for_history = if (replaces != 0) replaces else self.next_id;
+        self.history.add(id_for_history, app, title, plain, icon, now) catch {};
+        if (self.centre != null) self.fillCentre();
+        if (self.centre != null) self.fillCentre();
+        const loaded = self.loadRules();
+        defer self.freeRules(loaded);
+        if (log.decide(loaded.rules, app, urgent) == .quiet) {
+            // Nothing is shown, but the id must still be unique.
+            if (replaces == 0) self.next_id = if (self.next_id +% 1 == 0) 1 else self.next_id +% 1;
+            return id_for_history;
+        }
+
         self.ensureWindow();
         var toast: ?*Toast = null;
         if (replaces != 0) for (self.toasts.items) |t| if (t.id == replaces) {
@@ -235,6 +301,7 @@ pub const Notifications = struct {
             toast = self.addToast() orelse return 0;
         }
         const t = toast.?;
+        self.setActions(t, flat.items);
         if (t.timer != 0) {
             _ = glib.Source.remove(t.timer);
             t.timer = 0;
@@ -244,21 +311,34 @@ pub const Notifications = struct {
         t.body.setText(plain);
         t.body.as(gtk.Widget).setVisible(@intFromBool(plain.len > 0));
 
-        // -1: the server's default; 0: never expires.
-        const ms: c_uint = if (timeout < 0) default_timeout_ms else @intCast(timeout);
+        // -1: the server's default (the user's setting); 0: never expires.
+        const ms: c_uint = if (timeout < 0) self.defaultMs() else @intCast(timeout);
         if (ms > 0) t.timer = glib.timeoutAdd(ms, onExpire, t);
         self.window.?.as(gtk.Widget).setVisible(1);
         return t.id;
     }
 
     fn ensureWindow(self: *Notifications) void {
-        if (self.window != null) return;
+        const corner = self.wantedCorner();
+        if (self.window) |old| {
+            // A new corner applies once the toasts on the screen are gone.
+            if (corner == self.corner or self.toasts.items.len > 0) return;
+            old.destroy();
+            self.window = null;
+            self.stack = null;
+        }
+        self.corner = corner;
         const window = gtk.Window.new();
         window.as(gtk.Widget).addCssClass("dkde-toasts");
         surface.setup(window, .{
             .name_space = "dkde-notifications",
             .layer = .overlay,
-            .anchors = &.{ .top, .right },
+            .anchors = switch (corner) {
+                .top_right => &.{ .top, .right },
+                .top_left => &.{ .top, .left },
+                .bottom_right => &.{ .bottom, .right },
+                .bottom_left => &.{ .bottom, .left },
+            },
             .exclusive_zone = 0,
         });
         const stack = gtk.Box.new(.vertical, 8);
@@ -307,12 +387,16 @@ pub const Notifications = struct {
         body.setMaxWidthChars(44);
         body.setLines(body_limit.lines);
         body.setEllipsize(.end);
+        const buttons = gtk.Box.new(.horizontal, 6);
+        buttons.as(gtk.Widget).setMarginTop(4);
+        buttons.as(gtk.Widget).setVisible(0);
         texts.append(summary.as(gtk.Widget));
         texts.append(body.as(gtk.Widget));
+        texts.append(buttons.as(gtk.Widget));
         box.append(icon.as(gtk.Widget));
         box.append(texts.as(gtk.Widget));
 
-        t.* = .{ .owner = self, .id = self.next_id, .widget = box, .icon = icon, .summary = summary, .body = body };
+        t.* = .{ .owner = self, .id = self.next_id, .widget = box, .icon = icon, .summary = summary, .body = body, .buttons = buttons };
         self.next_id +%= 1;
         if (self.next_id == 0) self.next_id = 1;
 
@@ -353,8 +437,263 @@ pub const Notifications = struct {
         if (z.len > 0 and z[0] == '/') setFileIcon(image, z) else image.setFromIconName(z);
     }
 
-    fn onToastClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, t: *Toast) callconv(.c) void {
-        t.owner.closeById(t.id, .dismissed);
+    fn onToastClick(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, t: *Toast) callconv(.c) void {
+        // A press on one of the program's buttons is that button's click, not the notice's.
+        if (t.widget.as(gtk.Widget).pick(x, y, .{})) |hit| {
+            if (hit == t.buttons.as(gtk.Widget) or hit.isAncestor(t.buttons.as(gtk.Widget)) != 0) return;
+        }
+        const owner = t.owner;
+        const id = t.id;
+        if (t.has_default) owner.emitAction(id, "default");
+        owner.closeById(id, .dismissed);
+    }
+
+    /// Replaces the buttons of a toast with the ones the program offers now.
+    fn setActions(self: *Notifications, t: *Toast, flat: []const []const u8) void {
+        _ = self;
+        while (t.buttons.as(gtk.Widget).getFirstChild()) |child| t.buttons.remove(child);
+        freeBindings(t);
+        var out: [log.max_actions]log.Action = undefined;
+        const list = log.parseActions(flat, &out);
+        t.has_default = log.hasDefault(flat);
+        t.buttons.as(gtk.Widget).setVisible(@intFromBool(list.len > 0));
+        for (list) |action| {
+            const label = std.heap.c_allocator.dupeSentinel(u8, action.label, 0) catch continue;
+            defer std.heap.c_allocator.free(label);
+            const key = std.heap.c_allocator.dupeSentinel(u8, action.key, 0) catch continue;
+            const data = std.heap.c_allocator.create(ActionButton) catch {
+                std.heap.c_allocator.free(key);
+                continue;
+            };
+            data.* = .{ .toast = t, .key = key };
+            const button = gtk.Button.newWithLabel(label);
+            button.as(gtk.Widget).addCssClass("dkde-toast-action");
+            _ = gtk.Button.signals.clicked.connect(button, *ActionButton, &onActionClicked, data, .{});
+            t.bindings.append(std.heap.c_allocator, data) catch {};
+            t.buttons.append(button.as(gtk.Widget));
+        }
+    }
+
+    fn onActionClicked(_: *gtk.Button, data: *ActionButton) callconv(.c) void {
+        const t = data.toast;
+        const owner = t.owner;
+        const id = t.id;
+        owner.emitAction(id, data.key);
+        owner.closeById(id, .dismissed);
+    }
+
+    /// The data behind a toast's buttons; call when the buttons go.
+    fn freeBindings(t: *Toast) void {
+        for (t.bindings.items) |d| {
+            std.heap.c_allocator.free(d.key);
+            std.heap.c_allocator.destroy(d);
+        }
+        t.bindings.deinit(std.heap.c_allocator);
+        t.bindings = .empty;
+    }
+
+    fn emitAction(self: *Notifications, id: u32, key: [:0]const u8) void {
+        const connection = self.connection orelse return;
+        var children = [_]*glib.Variant{ glib.Variant.newUint32(id), glib.Variant.newString(key) };
+        _ = connection.emitSignal(null, object_path, bus_name, "ActionInvoked", glib.Variant.newTuple(&children, 2), null);
+    }
+
+    // ---- Do Not Disturb and the centre -----------------------------------------------
+
+    pub fn dnd(self: *Notifications) bool {
+        const config = self.config orelse return false;
+        return config.getBool("notifications", "dnd", false);
+    }
+
+    pub fn setDnd(self: *Notifications, on: bool) void {
+        const config = self.config orelse return;
+        config.setBool("notifications", "dnd", on) catch |err|
+            std.log.warn("Do Not Disturb not saved: {s}", .{@errorName(err)});
+        if (self.centre_dnd) |sw| if ((sw.getActive() != 0) != on) sw.setActive(@intFromBool(on));
+    }
+
+    /// Opens the centre, or closes it when it is open.
+    pub fn toggleCentre(self: *Notifications) void {
+        if (self.centre) |c| {
+            c.destroy();
+            self.centre = null;
+            self.centre_list = null;
+            self.centre_dnd = null;
+            return;
+        }
+        const window = gtk.Window.new();
+        window.as(gtk.Widget).addCssClass("dkde-centre-window");
+        const corner = self.wantedCorner();
+        surface.setup(window, .{
+            .name_space = "dkde-notification-centre",
+            .layer = .overlay,
+            .anchors = switch (corner) {
+                .top_right => &.{ .top, .right },
+                .top_left => &.{ .top, .left },
+                .bottom_right => &.{ .bottom, .right },
+                .bottom_left => &.{ .bottom, .left },
+            },
+            .exclusive_zone = 0,
+            .keyboard_mode = .on_demand,
+        });
+        const outer = gtk.Box.new(.vertical, 8);
+        outer.as(gtk.Widget).addCssClass("dkde-centre");
+        outer.as(gtk.Widget).setSizeRequest(380, -1);
+        outer.as(gtk.Widget).setMarginTop(16);
+        outer.as(gtk.Widget).setMarginBottom(16);
+        outer.as(gtk.Widget).setMarginStart(16);
+        outer.as(gtk.Widget).setMarginEnd(16);
+
+        const head = gtk.Box.new(.horizontal, 8);
+        const title = gtk.Label.new(common.tr("Notifications"));
+        title.as(gtk.Widget).addCssClass("title-4");
+        title.as(gtk.Widget).setHexpand(1);
+        title.setXalign(0);
+        const dnd_label = gtk.Label.new(common.tr("Do Not Disturb"));
+        const sw = gtk.Switch.new();
+        sw.setActive(@intFromBool(self.dnd()));
+        sw.as(gtk.Widget).setValign(.center);
+        _ = gtk.Switch.signals.state_set.connect(sw, *Notifications, &onCentreDnd, self, .{});
+        const clear = gtk.Button.newWithLabel(common.tr("Clear all"));
+        _ = gtk.Button.signals.clicked.connect(clear, *Notifications, &onCentreClear, self, .{});
+        head.append(title.as(gtk.Widget));
+        head.append(dnd_label.as(gtk.Widget));
+        head.append(sw.as(gtk.Widget));
+        head.append(clear.as(gtk.Widget));
+        outer.append(head.as(gtk.Widget));
+
+        const list = gtk.Box.new(.vertical, 6);
+        const scroll = gtk.ScrolledWindow.new();
+        scroll.setPolicy(.never, .automatic);
+        scroll.setMaxContentHeight(480);
+        scroll.setPropagateNaturalHeight(1);
+        scroll.setChild(list.as(gtk.Widget));
+        outer.append(scroll.as(gtk.Widget));
+
+        window.setChild(outer.as(gtk.Widget));
+        const keys = gtk.EventControllerKey.new();
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *Notifications, &onCentreKey, self, .{});
+        window.as(gtk.Widget).addController(keys.as(gtk.EventController));
+        self.centre = window;
+        self.centre_list = list;
+        self.centre_dnd = sw;
+        self.fillCentre();
+        window.as(gtk.Widget).setVisible(1);
+    }
+
+    fn onCentreKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Notifications) callconv(.c) c_int {
+        if (keyval != gdk.KEY_Escape) return 0;
+        self.toggleCentre();
+        return 1;
+    }
+
+    fn onCentreDnd(_: *gtk.Switch, state: c_int, self: *Notifications) callconv(.c) c_int {
+        if ((self.dnd()) != (state != 0)) self.setDnd(state != 0);
+        return 0;
+    }
+
+    fn onCentreClear(_: *gtk.Button, self: *Notifications) callconv(.c) void {
+        self.history.clear();
+        self.fillCentre();
+    }
+
+    fn onCentreRemove(button: *gtk.Button, self: *Notifications) callconv(.c) void {
+        const id: u32 = @intCast(@intFromPtr(gobject.Object.getData(button.as(gobject.Object), "dkde-id")));
+        self.history.removeId(id);
+        self.fillCentre();
+    }
+
+    fn fillCentre(self: *Notifications) void {
+        const list = self.centre_list orelse return;
+        while (list.as(gtk.Widget).getFirstChild()) |child| list.remove(child);
+        if (self.history.items.items.len == 0) {
+            const empty = gtk.Label.new(common.tr("No notifications"));
+            empty.as(gtk.Widget).addCssClass("dim-label");
+            empty.as(gtk.Widget).setMarginTop(24);
+            empty.as(gtk.Widget).setMarginBottom(24);
+            list.append(empty.as(gtk.Widget));
+            return;
+        }
+        const now: i64 = @divFloor(glib.getRealTime(), std.time.us_per_s);
+        const a = std.heap.c_allocator;
+        for (self.history.items.items) |r| {
+            const row = gtk.Box.new(.horizontal, 10);
+            row.as(gtk.Widget).addCssClass("dkde-toast");
+            const icon = gtk.Image.new();
+            icon.setPixelSize(32);
+            icon.as(gtk.Widget).setValign(.start);
+            setIcon(icon, r.icon);
+            const texts = gtk.Box.new(.vertical, 2);
+            texts.as(gtk.Widget).setHexpand(1);
+            var age_buf: [32]u8 = undefined;
+            const age = log.ageText(&age_buf, now, r.time);
+            const head_text = std.fmt.allocPrintSentinel(a, "{s}{s}{s}", .{ r.app, if (r.app.len > 0) " - " else "", age }, 0) catch continue;
+            defer a.free(head_text);
+            const head = gtk.Label.new(head_text);
+            head.setXalign(0);
+            head.as(gtk.Widget).addCssClass("dim-label");
+            const sum_z = a.dupeSentinel(u8, r.summary, 0) catch continue;
+            defer a.free(sum_z);
+            const sum = gtk.Label.new(sum_z);
+            sum.setXalign(0);
+            sum.setWrap(1);
+            sum.setMaxWidthChars(38);
+            sum.as(gtk.Widget).addCssClass("heading");
+            texts.append(head.as(gtk.Widget));
+            texts.append(sum.as(gtk.Widget));
+            if (r.body.len > 0) {
+                const body_z = a.dupeSentinel(u8, r.body, 0) catch continue;
+                defer a.free(body_z);
+                const body = gtk.Label.new(body_z);
+                body.setXalign(0);
+                body.setWrap(1);
+                body.setMaxWidthChars(38);
+                body.setLines(4);
+                body.setEllipsize(.end);
+                texts.append(body.as(gtk.Widget));
+            }
+            const close = gtk.Button.newFromIconName("window-close-symbolic");
+            close.as(gtk.Button).setHasFrame(0);
+            close.as(gtk.Widget).setValign(.start);
+            gobject.Object.setData(close.as(gobject.Object), "dkde-id", @ptrFromInt(r.id));
+            _ = gtk.Button.signals.clicked.connect(close, *Notifications, &onCentreRemove, self, .{});
+            row.append(icon.as(gtk.Widget));
+            row.append(texts.as(gtk.Widget));
+            row.append(close.as(gtk.Widget));
+            list.append(row.as(gtk.Widget));
+        }
+    }
+
+    const LoadedRules = struct { rules: log.Rules, list: ?[][]u8 };
+
+    /// The rules from the config, read each time so a change in Settings applies at once.
+    fn loadRules(self: *Notifications) LoadedRules {
+        const config = self.config orelse return .{ .rules = .{}, .list = null };
+        const list = config.getStringList(self.allocator, "notifications", "muted") catch null;
+        return .{
+            .rules = .{
+                .dnd = config.getBool("notifications", "dnd", false),
+                .muted = if (list) |l| @as([]const []const u8, @ptrCast(l)) else &.{},
+                .critical_breaks_dnd = config.getBool("notifications", "critical-through-dnd", true),
+            },
+            .list = list,
+        };
+    }
+
+    fn freeRules(self: *Notifications, loaded: LoadedRules) void {
+        if (loaded.list) |l| common.config.freeStringList(self.allocator, l);
+    }
+
+    fn defaultMs(self: *Notifications) c_uint {
+        const config = self.config orelse return default_timeout_ms;
+        return log.timeoutMs(config.getInt("notifications", "timeout", default_timeout_ms / 1000), default_timeout_ms);
+    }
+
+    fn wantedCorner(self: *Notifications) log.Corner {
+        const config = self.config orelse return .top_right;
+        const text = config.getString(self.allocator, "notifications", "position", "top-right") catch return .top_right;
+        defer self.allocator.free(text);
+        return log.Corner.parse(text);
     }
 
     fn onExpire(data: ?*anyopaque) callconv(.c) c_int {
@@ -369,6 +708,7 @@ pub const Notifications = struct {
             if (t.id != id) continue;
             if (t.timer != 0) _ = glib.Source.remove(t.timer);
             self.stack.?.remove(t.widget.as(gtk.Widget));
+            freeBindings(t);
             _ = self.toasts.orderedRemove(i);
             self.allocator.destroy(t);
             if (self.toasts.items.len == 0) self.window.?.as(gtk.Widget).setVisible(0);

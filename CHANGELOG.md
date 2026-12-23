@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Panel: notifications now have **action buttons** (a program's own buttons; its "default" action is a click on the notice), **Do Not Disturb**, **muted programs**, a **notification history** (quick settings > Notifications, or `dkde-panel msg notifications`), and a choice of corner and popup time (`[notifications]` in panel.toml, Settings > Taskbar). Critical notifications still pop up in Do Not Disturb. `dkde-notify` gained `-u` (urgency) and `-a` (program name).
 - Files: **New File** (an empty file, named "New File" or the next free "New File (2)") and **New from template**, one entry per file in your Templates folder, on the empty-space menu and in File, New File. **Copy Location** (Ctrl+Shift+C) puts the path of the selected items, or of the open folder, on the clipboard. **Create Link** (Ctrl+Shift+M) makes "Link to NAME" beside each selected item. The ids are `new-file`, `new-from-template`, `copy-location` and `link` in `files.toml`; a menu list of your own needs them added by hand.
 
 - Files: **zoom**. Ctrl++, Ctrl+- and Ctrl+0 (or Ctrl with the mouse wheel, or View, Zoom In, Zoom Out, Normal Size) make the icons of every view smaller or bigger, from 50% to 300%; the level is saved as `zoom` under `[files]` in `files.toml`. Not yet tried: Ctrl with the mouse wheel in a running session (the keys and the menu were).
