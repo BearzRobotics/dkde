@@ -53,6 +53,7 @@ DIRECTORY
 | Ctrl+D | add a bookmark (the folder you are in). A folder can also be bookmarked from its right-click menu, or by dragging it onto the sidebar's free space |
 | Ctrl+Shift+C | copy the location (path) of the selected items, or of the open folder |
 | Ctrl+Shift+M | create a symbolic link ("Link to NAME") beside each selected item |
+| Ctrl++, Ctrl+-, Ctrl+0 | zoom the icons in, out, back to normal size (also Ctrl with the mouse wheel, and View, Zoom In, Zoom Out, Normal Size); the level, 50% to 300%, is kept in files.toml |
 | Alt+Enter | properties |
 | F4 | terminal panel below the folder |
 | Menu, Shift+F10 | context menu |

@@ -688,6 +688,68 @@ pub fn copyName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
     return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ stem[0..keep], tag, ext });
 }
 
+/// The zoom levels (percent of the normal icon size) that Ctrl+plus, Ctrl+minus and Ctrl+scroll step through.
+pub const zoom_steps = [_]u16{ 50, 60, 70, 80, 90, 100, 115, 130, 150, 175, 200, 250, 300 };
+pub const zoom_normal: u16 = 100;
+
+/// The level after `delta` steps from `current` (which may be any number, such as one typed in
+/// files.toml): the next level above or below it, never outside the table.
+pub fn zoomStep(current: u16, delta: i32) u16 {
+    // Where `current` sits: the index of the nearest level.
+    var at: usize = 0;
+    var best: u32 = std.math.maxInt(u32);
+    for (zoom_steps, 0..) |level, i| {
+        const gap: u32 = if (level > current) level - current else current - level;
+        if (gap < best) {
+            best = gap;
+            at = i;
+        }
+    }
+    const moved: i64 = @as(i64, @intCast(at)) + delta;
+    const last: i64 = zoom_steps.len - 1;
+    return zoom_steps[@intCast(std.math.clamp(moved, 0, last))];
+}
+
+/// `base` pixels at `zoom` percent, never smaller than 8.
+pub fn zoomed(base: i32, zoom: u16) i32 {
+    const scaled = @divTrunc(@as(i64, base) * zoom + 50, 100);
+    return @intCast(std.math.clamp(scaled, 8, 1024));
+}
+
+test "zoom steps stay on the table and move one level at a time" {
+    try std.testing.expectEqual(@as(u16, 115), zoomStep(100, 1));
+    try std.testing.expectEqual(@as(u16, 90), zoomStep(100, -1));
+    try std.testing.expectEqual(@as(u16, 300), zoomStep(300, 1));
+    try std.testing.expectEqual(@as(u16, 50), zoomStep(50, -1));
+    // A value typed by hand is taken to the nearest level first.
+    try std.testing.expectEqual(@as(u16, 130), zoomStep(120, 1));
+    try std.testing.expectEqual(@as(u16, 300), zoomStep(65535, 0));
+    try std.testing.expectEqual(@as(i32, 48), zoomed(48, 100));
+    try std.testing.expectEqual(@as(i32, 96), zoomed(48, 200));
+    try std.testing.expectEqual(@as(i32, 8), zoomed(16, 10));
+}
+
+fn fuzzZoom(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [8]u8 = undefined;
+    const len = smith.slice(&buf);
+    var current: u16 = 100;
+    for (buf[0..len]) |b| {
+        const delta: i32 = @as(i32, @as(i8, @bitCast(b))) * 1000;
+        current = zoomStep(current, if (b % 3 == 0) delta else if (b % 2 == 0) 1 else -1);
+        var on_table = false;
+        for (zoom_steps) |level| if (level == current) {
+            on_table = true;
+        };
+        try std.testing.expect(on_table);
+        const px = zoomed(@as(i32, b) * 7 - 200, current);
+        try std.testing.expect(px >= 8 and px <= 1024);
+    }
+}
+
+test "fuzz: zoom steps" {
+    try std.testing.fuzz({}, fuzzZoom, .{ .corpus = &.{ "", "\x01\x02\x03", "\xff\xfe\x80\x7f\x00" } });
+}
+
 /// The name of a symbolic link made beside `name`: "Link to name" for the first, "Link 2 to name" after
 /// that. The name part gives way on a character boundary so the result fits in a file name.
 pub fn linkName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {

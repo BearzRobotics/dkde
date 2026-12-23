@@ -65,7 +65,7 @@ letgo
 sleep MS
 : Wait MS milliseconds (a decimal integer) after the compositor has taken the earlier commands. Use it to let animations or program starts finish between commands.
 
-**Key names**: modifiers **ctrl**, **shift**, **alt**, **super**; **escape**, **tab**, **return**, **space**; **left**, **right**, **up**, **down**; **f1** to **f12**; letters **a** to **z**; digits **0** to **9**. Names are lower case and exact; others give **unknown key: NAME** and exit status 1. Only keys of a US layout are produced (the keymap is **pc+us+inet(evdev)**), so punctuation and other layouts cannot be typed. A key command with no virtual keyboard support gives **no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**.
+**Key names**: modifiers **ctrl**, **shift**, **alt**, **super**; **escape**, **tab**, **return**, **space**, **equal** (the + key), **minus**, **delete**, **backspace**, **home**, **end**; **left**, **right**, **up**, **down**; **f1** to **f12**; letters **a** to **z**; digits **0** to **9**. Names are lower case and exact; others give **unknown key: NAME** and exit status 1. Only keys of a US layout are produced (the keymap is **pc+us+inet(evdev)**), so other punctuation and other layouts cannot be typed. A key command with no virtual keyboard support gives **no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**.
 
 # EXIT STATUS
 | Status | Meaning |

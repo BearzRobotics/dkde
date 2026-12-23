@@ -155,6 +155,8 @@ pub const FilesWindow = struct {
     view_mode: ViewMode = .details,
     /// The icon size the view button returns to from details or list.
     last_icon_mode: ViewMode = .medium,
+    /// Icon size in percent of the normal one (pure.zig zoom_steps); the icon views and the list use it.
+    zoom: u16 = pure.zoom_normal,
     sort_key: SortKey = .@"name-asc",
     view_toggle: *gtk.Button = undefined,
     sort_action: *gio.SimpleAction = undefined,
@@ -314,6 +316,7 @@ pub const FilesWindow = struct {
             };
         } else |_| {}
         if (self.view_mode != .details and self.view_mode != .list) self.last_icon_mode = self.view_mode;
+        self.zoom = pure.zoomStep(@intCast(std.math.clamp(config.getInt("files", "zoom", pure.zoom_normal), 0, 65535)), 0);
         self.makeViews();
         self.buildWindow(app);
         self.registerTab();
@@ -728,6 +731,10 @@ pub const FilesWindow = struct {
         _ = gtk.GestureClick.signals.pressed.connect(bg_click, *FilesWindow, &onBackgroundRightClick, self, .{});
         self.view_stack.as(gtk.Widget).addController(bg_click.as(gtk.EventController));
         self.attachDrop(self.view_stack.as(gtk.Widget), .current);
+        const zoom_scroll = gtk.EventControllerScroll.new(.{ .vertical = true });
+        zoom_scroll.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerScroll.signals.scroll.connect(zoom_scroll, *FilesWindow, &onZoomScroll, self, .{});
+        self.view_stack.as(gtk.Widget).addController(zoom_scroll.as(gtk.EventController));
     }
 
     fn buildModels(self: *FilesWindow) void {
@@ -965,6 +972,10 @@ pub const FilesWindow = struct {
                 mb.check(common.tr("_Small Icons"), "view-small", self.view_mode == .small),
                 mb.check(common.tr("_Medium Icons"), "view-medium", self.view_mode == .medium),
                 mb.check(common.tr("Lar_ge Icons"), "view-large", self.view_mode == .large),
+                .separator,
+                mb.item(common.tr("Zoom _In"), "zoom-in", "<Control>plus"),
+                mb.item(common.tr("Zoom _Out"), "zoom-out", "<Control>minus"),
+                mb.item(common.tr("_Normal Size"), "zoom-reset", "<Control>0"),
                 .separator,
                 mb.check(common.tr("Show _Hidden Files"), "toggle-hidden", self.show_hidden),
                 mb.item(common.tr("Search Su_bfolders"), "search-subfolders", "<Control><Shift>f"),
@@ -1964,7 +1975,7 @@ pub const FilesWindow = struct {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const box = gtk.Box.new(.horizontal, 8);
         const icon = gtk.Image.new();
-        icon.setPixelSize(20);
+        icon.setPixelSize(pure.zoomed(20, self.zoom));
         const label = gtk.Label.new(null);
         label.setXalign(0);
         label.setEllipsize(.end);
@@ -2028,18 +2039,20 @@ pub const FilesWindow = struct {
         const mode = self.view_mode;
         const row = mode == .small or mode == .list;
         const box = gtk.Box.new(if (row) .horizontal else .vertical, if (row) 6 else 4);
-        box.as(gtk.Widget).setSizeRequest(switch (mode) {
+        const width: i32 = switch (mode) {
             .small => 190,
             .list => -1,
             .large => 132,
             else => 96,
-        }, -1);
+        };
+        // Only the picture grows with the zoom; a column of names keeps its width, a grid cell grows with it.
+        box.as(gtk.Widget).setSizeRequest(if (width < 0 or mode == .small) width else pure.zoomed(width, self.zoom), -1);
         const icon = gtk.Image.new();
-        icon.setPixelSize(switch (mode) {
+        icon.setPixelSize(pure.zoomed(switch (mode) {
             .small, .list => 16,
             .large => 96,
             else => 48,
-        });
+        }, self.zoom));
         const label = gtk.Label.new(null);
         if (row) {
             label.setEllipsize(.end);
@@ -3819,6 +3832,9 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "forward")) return self.goForward();
         if (eql(u8, action, "up")) return self.goUp();
         if (std.mem.startsWith(u8, action, "view-")) return self.setViewMode(ViewMode.parse(action[5..]));
+        if (eql(u8, action, "zoom-in")) return self.zoomBy(1);
+        if (eql(u8, action, "zoom-out")) return self.zoomBy(-1);
+        if (eql(u8, action, "zoom-reset")) return self.setZoom(pure.zoom_normal);
         if (eql(u8, action, "open-window")) return self.openInNewWindow();
         if (eql(u8, action, "open-with-choose")) return self.openWithDialog();
         if (eql(u8, action, "run")) return self.runSelected(false);
@@ -4388,6 +4404,64 @@ pub const FilesWindow = struct {
         self.config.setString("files", "view", @tagName(mode)) catch {};
     }
 
+    /// One level bigger (`steps` 1) or smaller (-1).
+    fn zoomBy(self: *FilesWindow, steps: i32) void {
+        self.setZoom(pure.zoomStep(self.zoom, steps));
+    }
+
+    fn setZoom(self: *FilesWindow, level: u16) void {
+        if (level == self.zoom) return;
+        self.zoom = level;
+        // The icon views build their cells with the size in them: new factories for every tab.
+        for (self.tabs.items, 0..) |t, i| {
+            if (i == self.active_tab) self.applyViewTo(self.view_stack, self.grid_view) else self.applyViewTo(t.view_stack, t.grid_view);
+        }
+        // The details view too: its cells hold a picture of the same size.
+        self.detailsFactories(self.column_view);
+        for (self.tabs.items, 0..) |t, i| if (i != self.active_tab) self.detailsFactories(t.column_view);
+        var buf: [32]u8 = undefined;
+        self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d}%", .{level}, 0) catch "");
+        self.config.setInt("files", "zoom", level) catch {};
+    }
+
+    /// New cell factories for the columns of `view` (as in buildModels), so the cells are made again.
+    fn detailsFactories(self: *FilesWindow, view: *gtk.ColumnView) void {
+        const model = view.getColumns();
+        inline for (columns, 0..) |_, i| {
+            if (model.getItem(@intCast(i))) |object| {
+                const column: *gtk.ColumnViewColumn = @ptrCast(@alignCast(object));
+                defer column.as(gobject.Object).unref();
+                const factory = gtk.SignalListItemFactory.new();
+                _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onCellSetup, self, .{});
+                _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *Column, &onCellBind, @constCast(&columns[i]), .{});
+                _ = gtk.SignalListItemFactory.signals.unbind.connect(factory, *FilesWindow, &onCellUnbind, self, .{});
+                _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *FilesWindow, &onCellTeardown, self, .{});
+                column.setFactory(factory.as(gtk.ListItemFactory));
+            }
+        }
+        if (model.getItem(columns.len)) |object| {
+            const column: *gtk.ColumnViewColumn = @ptrCast(@alignCast(object));
+            defer column.as(gobject.Object).unref();
+            const factory = gtk.SignalListItemFactory.new();
+            _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onCellSetup, self, .{});
+            _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *FilesWindow, &onLocationBind, self, .{});
+            column.setFactory(factory.as(gtk.ListItemFactory));
+        }
+    }
+
+    /// Ctrl and the mouse wheel zoom; the wheel alone scrolls as before.
+    fn onZoomScroll(controller: *gtk.EventControllerScroll, _: f64, dy: f64, self: *FilesWindow) callconv(.c) c_int {
+        var held = controller.as(gtk.EventController).getCurrentEventState().control_mask;
+        // The keyboard's own state too: a pointer event does not always carry it.
+        if (!held) if (self.window.as(gtk.Widget).getDisplay().getDefaultSeat()) |seat| {
+            if (seat.getKeyboard()) |kb| held = kb.getModifierState().control_mask;
+        };
+        if (!held) return 0;
+        if (dy == 0) return 1;
+        self.zoomBy(if (dy < 0) 1 else -1);
+        return 1;
+    }
+
     /// Nautilus-style split button: the icon switches between the details
     /// view and icons, the arrow opens view modes, sort order and hidden files.
     fn buildViewButton(self: *FilesWindow) *gtk.Widget {
@@ -4518,6 +4592,10 @@ pub const FilesWindow = struct {
         .{ .trigger = "F2", .action = "rename" },
         .{ .trigger = "Delete", .action = "trash" },
         .{ .trigger = "<Shift>Delete", .action = "delete-permanent" },
+        .{ .trigger = "<Control>equal", .action = "zoom-in" },
+        .{ .trigger = "<Control>KP_Add", .action = "zoom-in" },
+        .{ .trigger = "<Control>KP_Subtract", .action = "zoom-out" },
+        .{ .trigger = "<Control>KP_0", .action = "zoom-reset" },
         .{ .trigger = "<Control>h", .action = "toggle-hidden" },
         .{ .trigger = "<Control><Shift>f", .action = "search-subfolders" },
         .{ .trigger = "<Control><Shift>n", .action = "new-folder" },

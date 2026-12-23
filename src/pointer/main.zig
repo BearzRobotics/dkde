@@ -10,7 +10,7 @@
 //!
 //! `chord` holds the modifiers, taps the last key and lets go; `tap` presses and
 //! releases one key (a lone Super press, for instance). Keys: the modifiers
-//! ctrl, shift, alt, super, and escape, tab, return, space, f1 to f12, left,
+//! ctrl, shift, alt, super, and escape, tab, return, space, equal, minus, delete, backspace, home, end, f1 to f12, left,
 //! right, up, down, a to z, 0 to 9.
 //!
 //! Commands run in order. `--size` is the output size the coordinates refer to
@@ -63,6 +63,12 @@ const keys = [_]Key{
     .{ .name = "tab", .code = 15 },
     .{ .name = "return", .code = 28 },
     .{ .name = "space", .code = 57 },
+    .{ .name = "equal", .code = 13 },
+    .{ .name = "minus", .code = 12 },
+    .{ .name = "delete", .code = 111 },
+    .{ .name = "backspace", .code = 14 },
+    .{ .name = "home", .code = 102 },
+    .{ .name = "end", .code = 107 },
     .{ .name = "left", .code = 105 },
     .{ .name = "right", .code = 106 },
     .{ .name = "up", .code = 103 },
@@ -264,8 +270,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  letgo              release what hold kept down
         \\  sleep MS           wait MS milliseconds
         \\
-        \\Keys: ctrl shift alt super escape tab return space left right up
-        \\down f1-f12 a-z 0-9, joined with +, lower case.
+        \\Keys: ctrl shift alt super escape tab return space equal minus
+        \\delete backspace home end left right up down f1-f12 a-z 0-9,
+        \\joined with +, lower case.
         \\
         \\Example: dkde-pointer --size 1920x1080 move 960 540 click right
         \\Exit 0; 1 on a failed command or no compositor support; 2 for an
