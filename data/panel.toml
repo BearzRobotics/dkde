@@ -29,6 +29,9 @@ clock-font = ""
 # Older setting: a format with @D and clock-calendar = "gregorian" counts in
 # this Rosquin layout: weeks, months or quarters.
 clock-rosquin-layout = "months"
+# The program the clock's "Open in Calendar" starts (a command name or a path).
+# Empty uses the one chosen for calendar files, else dkde-calendar.
+calendar-app = ""
 # One button per app (with a count) instead of one per window.
 group-windows = true
 # false shows icons only.

@@ -130,6 +130,58 @@ pub fn supportedDate(date: Date) bool {
     return date.year >= 1 and date.year <= 9999;
 }
 
+/// "2026-12-25" as a date; null for anything else (a wrong month or day, trailing text, a year outside 1-9999).
+pub fn parseIsoDate(text: []const u8) ?Date {
+    if (text.len != 10 or text[4] != '-' or text[7] != '-') return null;
+    const year = std.fmt.parseInt(i32, text[0..4], 10) catch return null;
+    const month = std.fmt.parseInt(u8, text[5..7], 10) catch return null;
+    const day = std.fmt.parseInt(u8, text[8..10], 10) catch return null;
+    if (month < 1 or month > 12 or day < 1) return null;
+    const date: Date = .{ .year = year, .month = month, .day = day };
+    if (!supportedDate(date) or day > common.civil.daysInMonth(year, month)) return null;
+    return date;
+}
+
+/// The day named by `--date DAY` or `--date=DAY` among the arguments, if any and valid.
+pub fn dateFromArgs(args: []const [*:0]const u8) ?Date {
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const a = std.mem.span(args[i]);
+        if (std.mem.eql(u8, a, "--")) return null;
+        if (std.mem.eql(u8, a, "--date")) return if (i + 1 < args.len) parseIsoDate(std.mem.span(args[i + 1])) else null;
+        if (std.mem.startsWith(u8, a, "--date=")) return parseIsoDate(a["--date=".len..]);
+    }
+    return null;
+}
+
+test "a --date argument opens on that day" {
+    try std.testing.expect(parseIsoDate("2026-12-25").?.eql(.{ .year = 2026, .month = 12, .day = 25 }));
+    try std.testing.expect(parseIsoDate("2024-02-29") != null);
+    try std.testing.expect(parseIsoDate("2026-02-29") == null);
+    try std.testing.expect(parseIsoDate("2026-13-01") == null);
+    try std.testing.expect(parseIsoDate("2026-12-25x") == null);
+    try std.testing.expect(parseIsoDate("0000-01-01") == null);
+    try std.testing.expect(parseIsoDate("") == null);
+    try std.testing.expect(dateFromArgs(&.{ "--date", "2026-01-02" }).?.day == 2);
+    try std.testing.expect(dateFromArgs(&.{"--date=2026-01-03"}).?.day == 3);
+    try std.testing.expect(dateFromArgs(&.{"--date"}) == null);
+    try std.testing.expect(dateFromArgs(&.{ "--", "--date=2026-01-03" }) == null);
+}
+
+test "fuzz: parseIsoDate only gives real days" {
+    try std.testing.fuzz({}, fuzzIso, .{ .corpus = &.{ "2026-12-25", "9999-99-99", "----------", "" } });
+}
+
+fn fuzzIso(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [16]u8 = undefined;
+    const n = smith.slice(&buf);
+    if (parseIsoDate(buf[0..n])) |d| {
+        try std.testing.expect(supportedDate(d));
+        try std.testing.expect(d.month >= 1 and d.month <= 12);
+        try std.testing.expect(d.day >= 1 and d.day <= common.civil.daysInMonth(d.year, d.month));
+    }
+}
+
 /// "2026-10-31", the key a day's note is stored under.
 pub fn dateKey(buf: []u8, year: i32, month: u32, day: u32) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(year)), month, day }) catch "";
@@ -557,6 +609,8 @@ pub const CalendarApp = struct {
     }
 
     pub fn present(self: *CalendarApp) void {
+        // `--date YYYY-MM-DD` (what the panel's clock calendar sends) opens on that day.
+        if (dateFromArgs(common.runapp.args)) |date| self.selectDate(date);
         self.window.as(gtk.Window).present();
     }
 
@@ -1808,7 +1862,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-calendar",
         .summary = "month calendar with events, notes and ten calendar systems",
         .options =
-        \\Opens one window; there are no operands. The calendar system, the liturgical
+        \\Opens one window; there are no operands. --date YYYY-MM-DD opens on
+        \\that day (a wrong date is ignored). The calendar system, the liturgical
         \\calendars (Novus Ordo, Traditional 1962, Russian Orthodox), the 12-hour clock,
         \\native scripts, the place for moon phases and the .ics sync file are chosen
         \\in the window and kept in ~/.config/dkde/calendar.toml, which also holds
@@ -1829,6 +1884,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\Manual: man dkde-calendar, man calendar.toml
         ,
+        .usage = "[--date YYYY-MM-DD]",
+        .value_options = &.{"--date"},
     });
     // After the command line (--help and --version must write nothing) and before GTK starts: Pango
     // reads its font list once, when it is first used.

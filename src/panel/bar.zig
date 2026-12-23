@@ -7,7 +7,10 @@ const cairo = @import("cairo1");
 const gdk = @import("gdk4");
 const glib = @import("glib2");
 const gtk = @import("gtk4");
+const gio = @import("gio2");
+const gobject = @import("gobject2");
 const common = @import("common");
+const calapp = @import("calapp.zig");
 
 const surface = @import("surface.zig");
 const Position = @import("position.zig").Position;
@@ -67,9 +70,42 @@ fn onClockClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, label: *gtk.Labe
     popover.as(gtk.Widget).addCssClass("dkde-calendar");
     common.contextmenu.attach(popover, label.as(gtk.Widget));
     const calendar = gtk.Calendar.new();
-    popover.setChild(calendar.as(gtk.Widget));
+    const box = gtk.Box.new(.vertical, 6);
+    box.append(calendar.as(gtk.Widget));
+    const open = gtk.Button.newWithLabel(common.tr("Open in Calendar"));
+    open.as(gtk.Widget).setTooltipText(common.tr("Opens your calendar program on the selected day"));
+    _ = gtk.Button.signals.clicked.connect(open, *gtk.Calendar, &onOpenCalendar, calendar, .{});
+    box.append(open.as(gtk.Widget));
+    popover.setChild(box.as(gtk.Widget));
     _ = gtk.Popover.signals.closed.connect(popover, *gtk.Popover, &onCalendarClosed, popover, .{});
     popover.popup();
+}
+
+/// The program for calendars: `[panel] calendar-app` when it is set, else the one chosen for .ics files, else dkde-calendar.
+fn onOpenCalendar(_: *gtk.Button, calendar: *gtk.Calendar) callconv(.c) void {
+    const a = std.heap.c_allocator;
+    const date = calendar.getDate();
+    defer date.unref();
+    var iso_buf: [16]u8 = undefined;
+    const iso = calapp.isoDate(&iso_buf, date.getYear(), @intCast(date.getMonth()), @intCast(date.getDayOfMonth()));
+
+    var exe: ?[]u8 = null;
+    defer if (exe) |e| a.free(e);
+    if (common.Config.load(a, "panel.toml")) |loaded| {
+        var cfg = loaded;
+        defer cfg.deinit();
+        if (cfg.getString(a, "panel", "calendar-app", "")) |text| {
+            if (text.len > 0) exe = text else a.free(text);
+        } else |_| {}
+    } else |_| {}
+    if (exe == null) {
+        if (gio.AppInfo.getDefaultForType("text/calendar", 0)) |app| {
+            defer app.as(gobject.Object).unref();
+            exe = a.dupe(u8, std.mem.span(app.getExecutable())) catch null;
+        }
+    }
+    var out: [4][]const u8 = undefined;
+    common.appinfo.spawn(a, calapp.command(&out, exe orelse "dkde-calendar", iso));
 }
 
 fn onCalendarClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
