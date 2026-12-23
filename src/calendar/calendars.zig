@@ -115,8 +115,12 @@ pub fn colorOf(list: *const List, ev: *const events.Event) events.Color {
 
 /// Whether the event is shown given the hidden calendar ids (a comma list). Events of no calendar always are.
 pub fn isHidden(hidden: []const u8, ev: *const events.Event) bool {
+    return keyHidden(hidden, if (ev.source.len > 0) ev.source else ev.calendar);
+}
+
+/// Whether the calendar with this id (empty: the default one, never hidden) is in the hidden list.
+pub fn keyHidden(hidden: []const u8, key: []const u8) bool {
     if (hidden.len == 0) return false;
-    const key = if (ev.source.len > 0) ev.source else ev.calendar;
     if (key.len == 0) return false;
     var it = std.mem.tokenizeScalar(u8, hidden, ',');
     while (it.next()) |h| if (std.mem.eql(u8, h, key)) return true;

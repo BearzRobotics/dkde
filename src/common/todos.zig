@@ -138,6 +138,41 @@ pub fn matches(t: *const Todo, query: []const u8) bool {
 
 // ---- calendar.toml --------------------------------------------------------------------------------
 
+/// When an open to-do with a due day and time falls due, in minutes since 1970-01-01 00:00 local time (the clock of
+/// `events.firesBetween`). Null for one that is done or has no due time: a to-do with only a day does not ring.
+pub fn dueMinute(t: *const Todo) ?i64 {
+    if (t.done) return null;
+    const day = t.due orelse return null;
+    const time = t.due_time orelse return null;
+    return day.days() * 1440 + time;
+}
+
+/// The indexes of the to-dos that fall due in `(after, upto]`, in time order.
+pub fn dueBetween(allocator: std.mem.Allocator, list: []const Todo, after: i64, upto: i64) ![]usize {
+    var out: std.ArrayList(usize) = .empty;
+    errdefer out.deinit(allocator);
+    for (list, 0..) |*t, i| {
+        const at = dueMinute(t) orelse continue;
+        if (at > after and at <= upto) try out.append(allocator, i);
+    }
+    std.mem.sort(usize, out.items, list, struct {
+        fn less(l: []const Todo, a: usize, b: usize) bool {
+            return dueMinute(&l[a]).? < dueMinute(&l[b]).?;
+        }
+    }.less);
+    return out.toOwnedSlice(allocator);
+}
+
+/// The earliest due time after `after`, if any.
+pub fn nextDue(list: []const Todo, after: i64) ?i64 {
+    var best: ?i64 = null;
+    for (list) |*t| {
+        const at = dueMinute(t) orelse continue;
+        if (at > after and (best == null or at < best.?)) best = at;
+    }
+    return best;
+}
+
 pub fn load(allocator: std.mem.Allocator, cfg: *const config_mod.Config) !List {
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
@@ -550,4 +585,26 @@ test "importing an export gives the same ids back; the same foreign file twice d
     var evil = try parse(a, "BEGIN:VTODO\r\nUID:a]\\n[b@dkde\r\nSUMMARY:T\r\nEND:VTODO\r\n", null);
     defer evil.deinit();
     for (evil.todos[0].id) |c| try std.testing.expect(std.ascii.isAlphanumeric(c) or c == '-' or c == '_');
+}
+
+test "to-dos ring once at their due time, and only when open and timed" {
+    const a = std.testing.allocator;
+    const day: Date = .{ .year = 2026, .month = 12, .day = 24 };
+    const list = [_]Todo{
+        .{ .id = "a", .title = "A", .due = day, .due_time = 600 },
+        .{ .id = "b", .title = "B", .due = day, .due_time = 540 },
+        .{ .id = "c", .title = "C", .due = day },
+        .{ .id = "d", .title = "D", .due = day, .due_time = 570, .done = true },
+        .{ .id = "e", .title = "E", .due_time = 570 },
+    };
+    const base = day.days() * 1440;
+    const fires = try dueBetween(a, &list, base + 500, base + 600);
+    defer a.free(fires);
+    try std.testing.expectEqualSlices(usize, &.{ 1, 0 }, fires);
+    const none = try dueBetween(a, &list, base + 600, base + 700);
+    defer a.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
+    try std.testing.expectEqual(@as(?i64, base + 540), nextDue(&list, base));
+    try std.testing.expectEqual(@as(?i64, base + 600), nextDue(&list, base + 540));
+    try std.testing.expectEqual(@as(?i64, null), nextDue(&list, base + 600));
 }

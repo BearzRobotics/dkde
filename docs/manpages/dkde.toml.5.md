@@ -147,6 +147,10 @@ primary	string	""	Name of the output (monitor) the panel uses as primary, as lis
 Key	Type	Default	Meaning
 unlock-minutes	integer, 0 to 1440	5	How long the unlocked administrator padlock stays open after the last action. 0 keeps it open until the program closes. The password is kept only in that program's memory. Read each time the padlock opens. Set in Settings, Accounts, User. Not listed in the shipped *dkde.toml*.
 
+### [reminders]
+Key	Type	Default	Meaning
+command	list of strings	[]	A program to run in addition to the desktop notification whenever a **dkde-calendar** reminder falls due (an event's, or a to-do with a due time). The first item is the program, the rest are its own arguments; it is started directly, not through a shell. Four arguments are added: the kind (**event** or **task**), the title, when it is ("2026-12-24 at 10:00 AM", or "2026-12-24, all day") and the place (empty for a task). dkde sends no email or text message itself: this is where you connect your own tool (msmtp, ntfy, signal-cli, a script). It runs as you, only while the panel is running, with output discarded. Empty or missing: nothing extra is run.
+
 ### [account.ID] (optional online calendars)
 Optional read-only calendar feeds, managed only in **dkde-settings**(1), Accounts, Online accounts; nothing is contacted unless you add one. *ID* is a name of letters, digits, **-** and **_**. Each group:
 

@@ -30,6 +30,8 @@ pub const Reminders = struct {
     shared: common.Config,
     accounts: feeds.Accounts,
     list: events.List,
+    /// The to-dos of calendar.toml: one with a due day and time rings when it falls due.
+    todos: common.todos.List,
     timer: c_uint = 0,
     /// Watches the stamp of the online calendars' copies.
     stamp_monitor: ?*gio.FileMonitor = null,
@@ -47,7 +49,9 @@ pub const Reminders = struct {
         var accounts = try feeds.loadAccounts(allocator, &shared);
         errdefer accounts.deinit();
         const list = try feeds.loadAll(allocator, &config, accounts.items, feeds.utcToLocal);
-        self.* = .{ .allocator = allocator, .config = config, .shared = shared, .accounts = accounts, .list = list, .checked = startFrom(readChecked(allocator), nowMinutes().minute) };
+        var todo_list = common.todos.load(allocator, &config) catch common.todos.List{ .arena = std.heap.ArenaAllocator.init(allocator), .items = &.{} };
+        errdefer todo_list.deinit();
+        self.* = .{ .allocator = allocator, .config = config, .shared = shared, .accounts = accounts, .list = list, .todos = todo_list, .checked = startFrom(readChecked(allocator), nowMinutes().minute) };
         self.config.watch(Reminders, onFileChanged, self) catch |err|
             log.warn("calendar not watched: {s}", .{@errorName(err)});
         // An account switched on or off in Settings changes the reminders too.
@@ -65,6 +69,7 @@ pub const Reminders = struct {
             mon.as(gobject.Object).unref();
         }
         self.list.deinit();
+        self.todos.deinit();
         self.accounts.deinit();
         self.shared.deinit();
         self.config.deinit();
@@ -124,6 +129,10 @@ pub const Reminders = struct {
         };
         self.list.deinit();
         self.list = fresh;
+        if (common.todos.load(self.allocator, &self.config)) |t| {
+            self.todos.deinit();
+            self.todos = t;
+        } else |_| {}
         self.arm();
     }
 
@@ -135,10 +144,13 @@ pub const Reminders = struct {
         // Nothing in the 400 days looked at: look again later, or a reminder further
         // away than that is never set.
         var wait: i64 = max_sleep_seconds;
-        if (events.nextFire(self.list.items, self.checked, 400)) |next| {
+        var next_at: ?i64 = events.nextFire(self.list.items, self.checked, 400);
+        if (common.todos.nextDue(self.todos.items, self.checked)) |t| next_at = if (next_at) |n| @min(n, t) else t;
+        if (next_at) |next| {
             const now = nowMinutes();
             wait = std.math.clamp((next - now.minute) * 60 - now.second + 1, 1, max_sleep_seconds);
         }
+        log.debug("next check in {d} s ({d} events, {d} to-dos)", .{ wait, self.list.items.len, self.todos.items.len });
         self.timer = glib.timeoutAddSeconds(@intCast(wait), onTimer, self);
     }
 
@@ -161,7 +173,17 @@ pub const Reminders = struct {
         const fires = events.firesBetween(self.allocator, self.list.items, from, now) catch return;
         defer self.allocator.free(fires);
         const twelve = self.config.getBool("view", "twelve-hour", true);
-        for (fires) |f| send(&self.list.items[f.event], f.start, now, twelve);
+        for (fires) |f| {
+            send(&self.list.items[f.event], f.start, now, twelve);
+            self.runHook("event", &self.list.items[f.event], f.start, now, twelve);
+        }
+        const due = common.todos.dueBetween(self.allocator, self.todos.items, from, now) catch &.{};
+        defer if (due.len > 0) self.allocator.free(due);
+        if (fires.len + due.len > 0) log.debug("{d} event and {d} to-do reminders due", .{ fires.len, due.len });
+        for (due) |i| {
+            sendTodo(&self.todos.items[i], now, twelve);
+            self.runTodoHook(&self.todos.items[i], now, twelve);
+        }
         self.checked = now;
         self.writeChecked();
     }
@@ -198,6 +220,71 @@ pub const Reminders = struct {
         @memcpy(buf[0..end], text[0..end]);
         buf[end] = 0;
         return buf[0..end :0];
+    }
+
+    /// The command a person set in dkde.toml `[reminders] command` (a list: the program and its own arguments), if any.
+    /// dkde sends no email or text itself; this is where a person connects msmtp, ntfy, signal-cli or their own script.
+    /// The program is started directly (no shell) with four arguments added: the kind ("event" or "task"), the
+    /// title, when it is (as in the notification) and the place (empty for a task).
+    fn hookCommand(self: *Reminders) ?[][]u8 {
+        self.shared.reload() catch {};
+        const list = self.shared.getStringList(self.allocator, "reminders", "command") catch return null;
+        const l = list orelse return null;
+        if (l.len == 0 or l[0].len == 0) {
+            common.config.freeStringList(self.allocator, l);
+            return null;
+        }
+        return l;
+    }
+
+    fn runHookWith(self: *Reminders, kind: []const u8, title: []const u8, when: []const u8, place: []const u8) void {
+        const cmd = self.hookCommand() orelse return;
+        defer common.config.freeStringList(self.allocator, cmd);
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(self.allocator);
+        for (cmd) |part| argv.append(self.allocator, part) catch return;
+        for ([_][]const u8{ kind, title, when, place }) |extra| argv.append(self.allocator, extra) catch return;
+        if (!common.appinfo.trySpawn(self.allocator, argv.items, null)) log.warn("the reminder command could not be started: {s}", .{cmd[0]});
+    }
+
+    fn runHook(self: *Reminders, kind: []const u8, ev: *const events.Event, start: events.Date, now_minute: i64, twelve: bool) void {
+        var wb: [96]u8 = undefined;
+        var tb: [8]u8 = undefined;
+        var db: [16]u8 = undefined;
+        _ = now_minute;
+        const when = if (ev.all_day)
+            std.fmt.bufPrint(&wb, "{s}, all day", .{events.formatDate(&db, start)}) catch ""
+        else
+            std.fmt.bufPrint(&wb, "{s} at {s}", .{ events.formatDate(&db, start), events.formatClock(&tb, ev.start, twelve) }) catch "";
+        self.runHookWith(kind, ev.title, when, ev.location);
+    }
+
+    fn runTodoHook(self: *Reminders, t: *const common.todos.Todo, now_minute: i64, twelve: bool) void {
+        _ = now_minute;
+        const day = t.due orelse return;
+        var wb: [96]u8 = undefined;
+        var tb: [8]u8 = undefined;
+        var db: [16]u8 = undefined;
+        const when = std.fmt.bufPrint(&wb, "{s} at {s}", .{ events.formatDate(&db, day), events.formatClock(&tb, t.due_time orelse 0, twelve) }) catch "";
+        self.runHookWith("task", t.title, when, "");
+    }
+
+    fn sendTodo(t: *const common.todos.Todo, now_minute: i64, twelve: bool) void {
+        var title_buf: [256]u8 = undefined;
+        const title = fitted(&title_buf, if (t.title.len > 0) t.title else "Task");
+        const day = t.due orelse return;
+        var when_buf: [96]u8 = undefined;
+        var tb: [8]u8 = undefined;
+        var db: [16]u8 = undefined;
+        const today = @divFloor(now_minute, 1440);
+        const word: []const u8 = switch (day.days() - today) {
+            0 => "Today",
+            1 => "Tomorrow",
+            else => events.formatDate(&db, day),
+        };
+        const when = std.fmt.bufPrint(&when_buf, "Task due {s} at {s}", .{ word, events.formatClock(&tb, t.due_time orelse 0, twelve) }) catch "Task due";
+        var body_buf: [512]u8 = undefined;
+        common.notify.send(title, fitted(&body_buf, when), "x-office-calendar");
     }
 
     fn send(ev: *const events.Event, start: events.Date, now_minute: i64, twelve: bool) void {

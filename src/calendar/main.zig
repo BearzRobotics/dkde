@@ -898,6 +898,13 @@ pub const CalendarApp = struct {
         };
     }
 
+    /// Whether an open to-do with a due day is shown on `date`: its calendar is not hidden.
+    fn todoDueOn(self: *CalendarApp, t: *const todos_mod.Todo, date: Date) bool {
+        if (t.done) return false;
+        const due = t.due orelse return false;
+        return due.eql(date) and !calendars.keyHidden(self.hidden, t.calendar);
+    }
+
     fn rebuildVisible(self: *CalendarApp) void {
         self.allocator.free(self.visible);
         var out: std.ArrayList(events.Event) = .empty;
@@ -1080,6 +1087,8 @@ pub const CalendarApp = struct {
     /// After a to-do was added, changed or removed.
     pub fn todosChanged(self: *CalendarApp) void {
         self.loadTodos();
+        self.rebuildGrid();
+        self.showEvents();
         self.views.refresh();
     }
 
@@ -1454,6 +1463,19 @@ pub const CalendarApp = struct {
             more.as(gtk.Widget).addCssClass("dim-label");
             box.append(more.as(gtk.Widget));
         }
+        if (self.todo_loaded) {
+            var due: usize = 0;
+            for (self.todo_list.items) |*t| {
+                if (self.todoDueOn(t, date)) due += 1;
+            }
+            if (due > 0) {
+                var tb2: [40]u8 = undefined;
+                const l = gtk.Label.new(bufZ(&tb2, "\u{2610} {d} task{s}", .{ due, if (due == 1) "" else "s" }) catch "");
+                l.setXalign(0);
+                l.as(gtk.Widget).addCssClass("dim-label");
+                box.append(l.as(gtk.Widget));
+            }
+        }
         button.setChild(box.as(gtk.Widget));
         return button;
     }
@@ -1678,6 +1700,25 @@ pub const CalendarApp = struct {
             if (!events.occursOn(ev, self.selected)) continue;
             any = true;
             self.events_box.append(self.eventRow(ev).as(gtk.Widget));
+        }
+        if (self.todo_loaded) {
+            for (self.todo_list.items) |*t| {
+                if (!self.todoDueOn(t, self.selected)) continue;
+                any = true;
+                var tb: [12]u8 = undefined;
+                var line: [320]u8 = undefined;
+                const text = if (t.due_time) |m|
+                    bufZ(&line, "\u{2610} {s}  ({s})", .{ t.title, events.formatClock(&tb, m, self.twelve_hour) }) catch ""
+                else
+                    bufZ(&line, "\u{2610} {s}", .{t.title}) catch "";
+                const l = gtk.Label.new(text);
+                l.setXalign(0);
+                l.setWrap(1);
+                l.setWrapMode(.word_char);
+                l.setMaxWidthChars(24);
+                l.as(gtk.Widget).setTooltipText(common.tr("A task due this day. Tick it off in the Tasks view."));
+                self.events_box.append(l.as(gtk.Widget));
+            }
         }
         if (!any) {
             const none = gtk.Label.new(common.tr("Nothing planned."));

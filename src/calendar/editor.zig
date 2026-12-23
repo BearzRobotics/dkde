@@ -373,9 +373,17 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     box.as(gtk.Widget).setMarginBottom(14);
     box.as(gtk.Widget).setMarginStart(14);
     box.as(gtk.Widget).setMarginEnd(14);
-    box.append(grid.as(gtk.Widget));
-    box.append(self.error_label.as(gtk.Widget));
-    box.append(hint.as(gtk.Widget));
+    // The fields scroll when the screen is too short for all of them; Save and Cancel stay in view.
+    const fields = gtk.Box.new(.vertical, 10);
+    fields.append(grid.as(gtk.Widget));
+    fields.append(self.error_label.as(gtk.Widget));
+    fields.append(hint.as(gtk.Widget));
+    const fields_scroll = gtk.ScrolledWindow.new();
+    fields_scroll.setChild(fields.as(gtk.Widget));
+    fields_scroll.setPolicy(.never, .automatic);
+    fields_scroll.setPropagateNaturalHeight(1);
+    fields_scroll.setMaxContentHeight(520);
+    box.append(fields_scroll.as(gtk.Widget));
     box.append(buttons.as(gtk.Widget));
     w.setChild(box.as(gtk.Widget));
 

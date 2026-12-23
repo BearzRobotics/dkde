@@ -104,3 +104,12 @@ share-picture = true
 # # minutes; 0 updates only when you press Sync now.
 # refresh-minutes = 0
 # color = "default"
+
+# Reminders of dkde-calendar (events, and to-dos with a due time) are desktop notifications. To also run your
+# own program for each one (to send an email or a message through a tool you set up, such as msmtp, ntfy or
+# signal-cli), list it here: the program, then its own arguments. dkde adds four more: the kind ("event" or
+# "task"), the title, when it is, and the place. It is started directly (no shell) and runs only while the
+# panel is running. Empty: nothing extra is run.
+#
+[reminders]
+# command = []
