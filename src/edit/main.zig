@@ -148,4 +148,9 @@ test {
     _ = @import("sessions.zig");
     _ = @import("doc.zig");
     _ = @import("panels.zig");
+    _ = @import("brackets.zig");
+    _ = @import("editorconfig.zig");
+    _ = @import("outline.zig");
+    _ = @import("transforms.zig");
+    _ = @import("diff.zig");
 }
