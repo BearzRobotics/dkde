@@ -50,7 +50,7 @@ DIRECTORY
 | Ctrl+H | show or hide hidden files |
 | Ctrl+Shift+N | new folder |
 | Ctrl+Shift+F | search subfolders too |
-| Ctrl+D | add a bookmark |
+| Ctrl+D | add a bookmark (the folder you are in). A folder can also be bookmarked from its right-click menu, or by dragging it onto the sidebar's free space |
 | Alt+Enter | properties |
 | F4 | terminal panel below the folder |
 | Menu, Shift+F10 | context menu |

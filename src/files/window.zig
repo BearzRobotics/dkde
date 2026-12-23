@@ -890,6 +890,7 @@ pub const FilesWindow = struct {
         self.sidebar.as(gtk.Widget).addController(side_click.as(gtk.EventController));
         const side_scroller = gtk.ScrolledWindow.new();
         side_scroller.setChild(self.sidebar.as(gtk.Widget));
+        self.attachDrop(side_scroller.as(gtk.Widget), .bookmarks);
         side_scroller.setPolicy(.never, .automatic);
         side_scroller.as(gtk.Widget).setSizeRequest(190, -1);
 
@@ -2891,8 +2892,10 @@ pub const FilesWindow = struct {
     fn addBookmark(self: *FilesWindow) void {
         const path_c = self.current.getPath() orelse return;
         defer glib.free(path_c);
-        const path = std.mem.span(path_c);
+        self.addBookmarkPath(std.mem.span(path_c));
+    }
 
+    fn addBookmarkPath(self: *FilesWindow, path: []const u8) void {
         const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse
             self.allocator.alloc([]u8, 0) catch return;
         defer common.config.freeStringList(self.allocator, existing);
@@ -3070,7 +3073,8 @@ pub const FilesWindow = struct {
             if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
             pending_separator = false;
             defer if (entry.free_label) self.allocator.free(entry.label);
-            self.menuItem(box, popover, entry.label, id, entry.enabled);
+            const action_id = if (sel.on_item and std.mem.eql(u8, id, "bookmark")) "bookmark-folder" else id;
+            self.menuItem(box, popover, entry.label, action_id, entry.enabled);
             shown += 1;
         }
         // A popover taller than its window is not shown at all on X11 (a blank box appears
@@ -3188,7 +3192,7 @@ pub const FilesWindow = struct {
         if (eql(u8, id, "terminal-here")) return if (!sel.in_trash) .{ .label = t("Open Terminal Here") } else null;
         if (eql(u8, id, "open-admin")) return if (!sel.in_trash) .{ .label = t("Open Folder as Administrator") } else null;
         if (eql(u8, id, "toggle-hidden")) return .{ .label = t("Show Hidden Files") };
-        if (eql(u8, id, "bookmark")) return if (!sel.in_trash) .{ .label = t("Add to Bookmarks") } else null;
+        if (eql(u8, id, "bookmark")) return if (!sel.in_trash and (!item or (sel.count == 1 and sel.is_dir))) .{ .label = t("Add to Bookmarks") } else null;
         if (eql(u8, id, "properties")) return .{ .label = t("Properties"), .enabled = !item or sel.count == 1 };
         if (std.mem.startsWith(u8, id, context.command_prefix)) {
             const label = self.allocator.dupeSentinel(u8, id[context.command_prefix.len..], 0) catch return null;
@@ -3703,6 +3707,14 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "properties")) return self.showProperties();
         if (eql(u8, action, "toggle-hidden")) return self.toggleHidden();
         if (eql(u8, action, "bookmark")) return self.addBookmark();
+        if (eql(u8, action, "bookmark-folder")) {
+            var files = self.selectedFiles() catch return;
+            defer freeFiles(self.allocator, &files);
+            if (files.items.len != 1 or !self.isDirectory(files.items[0])) return;
+            const path_c = files.items[0].getPath() orelse return;
+            defer glib.free(path_c);
+            return self.addBookmarkPath(std.mem.span(path_c));
+        }
         if (eql(u8, action, "open-with")) {
             var files = self.selectedFiles() catch return;
             defer freeFiles(self.allocator, &files);
@@ -3719,6 +3731,8 @@ pub const FilesWindow = struct {
         path: [:0]u8,
         /// The folder shown in this list row, if it is one.
         item: *gtk.ListItem,
+        /// The sidebar's own space (not a place row): folders dropped here become bookmarks.
+        bookmarks,
     };
 
     const DropCtx = struct { window: *FilesWindow, dest: Dest };
@@ -3748,6 +3762,7 @@ pub const FilesWindow = struct {
     fn dropFolder(self: *FilesWindow, dest: Dest) ?*gio.File {
         switch (dest) {
             // Search results are not a folder: letting go over them must not move anything.
+            .bookmarks => return null,
             .current => return if (self.find.showing_results) null else @ptrCast(self.current.as(gobject.Object).ref()),
             // A server's place is an address, not a path on this computer.
             .path => |p| return if (std.mem.indexOf(u8, p, "://") != null) gio.File.newForUri(p) else gio.File.newForPath(p),
@@ -3770,6 +3785,7 @@ pub const FilesWindow = struct {
 
     fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, ctx: *DropCtx) callconv(.c) c_int {
         const self = ctx.window;
+        if (ctx.dest == .bookmarks) return @intFromBool(self.dropBookmarks(value));
         const dest = self.dropFolder(ctx.dest) orelse return 0;
         defer dest.as(gobject.Object).unref();
         const boxed = value.getBoxed() orelse return 0;
@@ -3802,6 +3818,23 @@ pub const FilesWindow = struct {
             }
         }
         return @intFromBool(self.dropInto(files.items, dest, mode));
+    }
+
+    /// Folders let go on the sidebar's free space become bookmarks; anything else is refused.
+    fn dropBookmarks(self: *FilesWindow, value: *gobject.Value) bool {
+        const boxed = value.getBoxed() orelse return false;
+        const list: *gdk.FileList = @ptrCast(@alignCast(boxed));
+        var added = false;
+        var node: ?*glib.SList = list.getFiles();
+        while (node) |n| : (node = n.f_next) {
+            const f: *gio.File = @ptrCast(@alignCast(n.f_data orelse continue));
+            if (!self.isDirectory(f)) continue;
+            const path_c = f.getPath() orelse continue;
+            defer glib.free(path_c);
+            self.addBookmarkPath(std.mem.span(path_c));
+            added = true;
+        }
+        return added;
     }
 
     fn dropInto(self: *FilesWindow, files: []const *gio.File, dest: *gio.File, mode: ops.Mode) bool {
