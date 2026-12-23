@@ -81,6 +81,7 @@ One group per event, written by the calendar; ID is a hexadecimal number made fr
 | repeat | text | none | none, daily, weekly, monthly or yearly |
 | color | text | default | default, red, orange, yellow, green, teal, blue, purple, pink or gray |
 | remind | number | -1 | minutes before the start: -1 none, 0 at the start, 5, 10, 15, 30, 60, 120, 1440, 2880 or 10080 |
+| remind-more | text | empty | more reminders, minutes before the start separated by commas ("60,1440"): up to five besides **remind**; each once, none longer than a week; each becomes its own alarm in an exported .ics |
 | rrule, except, recurrence | text | empty | the repeat rule, skipped days and changed-occurrence marker of an imported series; written only for those |
 
 Times carry no zone: they are wall-clock times. An event in an example file:

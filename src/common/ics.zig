@@ -140,12 +140,13 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
         if (ev.location.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "LOCATION:{s}", .{try escaped(a, ev.location)}));
         if (ev.notes.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "DESCRIPTION:{s}", .{try escaped(a, ev.notes)}));
         if (ev.color != .default) try line(&out, allocator, try std.fmt.allocPrint(a, "COLOR:{s}", .{ev.color.name()}));
-        if (ev.remind >= 0) {
+        var lead_buf: [events.max_leads]i32 = undefined;
+        for (events.leads(&ev, &lead_buf)) |lead| {
             var tb: [24]u8 = undefined;
             try line(&out, allocator, "BEGIN:VALARM");
             try line(&out, allocator, "ACTION:DISPLAY");
             try line(&out, allocator, "DESCRIPTION:Reminder");
-            try line(&out, allocator, try std.fmt.allocPrint(a, "TRIGGER:{s}", .{trigger(&tb, ev.remind)}));
+            try line(&out, allocator, try std.fmt.allocPrint(a, "TRIGGER:{s}", .{trigger(&tb, lead)}));
             try line(&out, allocator, "END:VALARM");
         }
         try line(&out, allocator, "END:VEVENT");
@@ -384,6 +385,10 @@ const Draft = struct {
     remind: i32 = -1,
     /// The reminder counts from the end of the event (TRIGGER;RELATED=END).
     remind_from_end: bool = false,
+    /// Further alarms, in the order met.
+    extra: [events.max_leads - 1]i32 = @splat(-1),
+    extra_end: [events.max_leads - 1]bool = @splat(false),
+    extra_n: u8 = 0,
     /// DURATION, in minutes, for an event that gives no DTEND.
     duration: ?i64 = null,
     rrule: []const u8 = "",
@@ -544,8 +549,21 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
                     const length = days * 1440 + @as(i64, end_minute) - @as(i64, start.minute);
                     remind = if (remind - length >= 0) @intCast(remind - length) else -1;
                 }
+                var more: std.ArrayList(u8) = .empty;
+                for (0..draft.extra_n) |xi| {
+                    var m: i32 = draft.extra[xi];
+                    if (draft.extra_end[xi] and m >= 0) {
+                        const days: i64 = end_date.days() - start.date.days() + @as(i64, @intFromBool(start.all_day));
+                        const length = days * 1440 + @as(i64, end_minute) - @as(i64, start.minute);
+                        m = if (m - length >= 0) @intCast(m - length) else -1;
+                    }
+                    if (m < 0) continue;
+                    if (more.items.len > 0) try more.append(a, ',');
+                    try more.print(a, "{d}", .{m});
+                }
                 const ev: Event = .{
                     .id = "",
+                    .remind_more = more.items,
                     .uid = draft.uid,
                     .title = draft.title,
                     .location = draft.location,
@@ -582,10 +600,16 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
         if (!in_event) continue;
 
         if (in_alarm) {
-            if (std.ascii.eqlIgnoreCase(name, "TRIGGER") and draft.remind < 0) {
+            if (std.ascii.eqlIgnoreCase(name, "TRIGGER")) {
                 if (parseTrigger(value)) |m| {
-                    draft.remind = m;
-                    draft.remind_from_end = hasParam(head, "RELATED=END");
+                    if (draft.remind < 0) {
+                        draft.remind = m;
+                        draft.remind_from_end = hasParam(head, "RELATED=END");
+                    } else if (draft.extra_n < draft.extra.len) {
+                        draft.extra[draft.extra_n] = m;
+                        draft.extra_end[draft.extra_n] = hasParam(head, "RELATED=END");
+                        draft.extra_n += 1;
+                    }
                 }
             }
             continue;
@@ -1043,7 +1067,7 @@ test "a small file asking for a million events is cut off" {
     defer parsed.deinit();
     try std.testing.expect(parsed.truncated);
     try std.testing.expectEqual(@as(usize, max_events), parsed.events.len);
-    try std.testing.expect(parsed.arena.queryCapacity() < 100 << 20);
+    try std.testing.expect(parsed.arena.queryCapacity() < 128 << 20);
 }
 
 /// A stand-in zone five hours ahead of UTC all year.

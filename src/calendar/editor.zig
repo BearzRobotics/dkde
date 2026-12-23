@@ -80,9 +80,24 @@ const Editor = struct {
     remind: *gtk.DropDown,
     /// The event's own reminder, when the list had to have it added.
     kept_remind: i32 = -1,
+    /// The extra reminders: a column of rows, each a lead time and a remove button.
+    more_box: *gtk.Box,
+    more: [events.max_leads - 1]MoreRow = undefined,
+    more_used: [events.max_leads - 1]bool = @splat(false),
+    add_more: *gtk.Button,
     color: *gtk.DropDown,
     notes: *gtk.TextView,
     error_label: *gtk.Label,
+};
+
+/// One extra reminder in the editor.
+const MoreRow = struct {
+    editor: *Editor,
+    row: *gtk.Box,
+    drop: *gtk.DropDown,
+    /// Set when the lead time is not one of the list's, so it is kept as it is.
+    kept: i32 = -1,
+    index: usize = 0,
 };
 
 fn label(comptime text: [:0]const u8) *gtk.Widget {
@@ -173,6 +188,8 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         .times = gtk.Box.new(.vertical, 8),
         .end_times = gtk.Box.new(.vertical, 8),
         .repeat = dropDown(repeats),
+        .more_box = gtk.Box.new(.vertical, 6),
+        .add_more = gtk.Button.newWithLabel(common.tr("Add another reminder")),
         .rep = repeatui.RepeatBox.init(),
         .remind = dropDown(reminders),
         .color = dropDown(colors),
@@ -243,6 +260,14 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         pick = reminders.len;
     };
     self.remind.setSelected(@intCast(pick orelse 0));
+    {
+        var it = std.mem.tokenizeScalar(u8, ev.remind_more, ',');
+        while (it.next()) |t| {
+            const v = std.fmt.parseInt(i32, std.mem.trim(u8, t, " "), 10) catch continue;
+            if (v >= 0) addMoreRow(self, v);
+        }
+        refreshAddMore(self);
+    }
 
     self.notes.setWrapMode(.word_char);
     self.notes.setLeftMargin(6);
@@ -288,6 +313,13 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     row += 1;
     grid.attach(label("Reminder"), 0, row, 1, 1);
     grid.attach(self.remind.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    grid.attach(self.more_box.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    self.add_more.as(gtk.Widget).addCssClass("flat");
+    self.add_more.as(gtk.Widget).setHalign(.start);
+    _ = gtk.Button.signals.clicked.connect(self.add_more, *Editor, &onAddMore, self, .{});
+    grid.attach(self.add_more.as(gtk.Widget), 1, row, 1, 1);
     row += 1;
     grid.attach(label("Colour"), 0, row, 1, 1);
     grid.attach(self.color.as(gtk.Widget), 1, row, 1, 1);
@@ -359,6 +391,75 @@ fn fail(self: *Editor, comptime message: [:0]const u8) void {
     self.error_label.setText(common.tr(message));
 }
 
+fn addMoreRow(self: *Editor, minutes: i32) void {
+    var slot: ?usize = null;
+    for (self.more_used, 0..) |u, i| if (!u) {
+        slot = i;
+        break;
+    };
+    const i = slot orelse return;
+    const drop = dropDown(reminders[1..]);
+    var kept: i32 = -1;
+    var pick: ?usize = null;
+    for (reminders[1..], 0..) |r, k| if (r.minutes == minutes) {
+        pick = k;
+    };
+    if (pick == null) {
+        if (drop.getModel()) |model| {
+            var named: [48]u8 = undefined;
+            const text = std.fmt.bufPrintSentinel(&named, "{d} minutes before", .{minutes}, 0) catch "";
+            const list: *gtk.StringList = @ptrCast(@alignCast(model));
+            list.append(text);
+            kept = minutes;
+            pick = reminders.len - 1;
+        }
+    }
+    drop.setSelected(@intCast(pick orelse 0));
+    const row = gtk.Box.new(.horizontal, 6);
+    drop.as(gtk.Widget).setHexpand(1);
+    row.append(drop.as(gtk.Widget));
+    const remove = gtk.Button.newFromIconName("list-remove-symbolic");
+    remove.as(gtk.Widget).setTooltipText(common.tr("Remove this reminder"));
+    row.append(remove.as(gtk.Widget));
+    self.more[i] = .{ .editor = self, .row = row, .drop = drop, .kept = kept, .index = i };
+    self.more_used[i] = true;
+    _ = gtk.Button.signals.clicked.connect(remove, *MoreRow, &onRemoveMore, &self.more[i], .{});
+    self.more_box.append(row.as(gtk.Widget));
+    refreshAddMore(self);
+}
+
+fn refreshAddMore(self: *Editor) void {
+    var n: usize = 0;
+    for (self.more_used) |u| n += @intFromBool(u);
+    self.add_more.as(gtk.Widget).setVisible(@intFromBool(n < self.more_used.len));
+}
+
+fn onAddMore(_: *gtk.Button, self: *Editor) callconv(.c) void {
+    // A new row starts at a day before: the usual second warning.
+    addMoreRow(self, 1440);
+}
+
+fn onRemoveMore(_: *gtk.Button, r: *MoreRow) callconv(.c) void {
+    const self = r.editor;
+    self.more_box.remove(r.row.as(gtk.Widget));
+    self.more_used[r.index] = false;
+    refreshAddMore(self);
+}
+
+/// The extra reminders as the event stores them: minutes separated by commas.
+fn moreText(self: *Editor, buf: []u8) []const u8 {
+    var n: usize = 0;
+    for (self.more_used, 0..) |used, i| {
+        if (!used) continue;
+        const r = &self.more[i];
+        const sel = r.drop.getSelected();
+        const minutes: i32 = if (r.kept >= 0 and sel == reminders.len - 1) r.kept else reminders[1 + @min(sel, reminders.len - 2)].minutes;
+        const w = std.fmt.bufPrint(buf[n..], "{s}{d}", .{ if (n > 0) "," else "", minutes }) catch break;
+        n += w.len;
+    }
+    return buf[0..n];
+}
+
 fn freqOf(r: events.Repeat) repeat_mod.Freq {
     return switch (r) {
         .daily => .daily,
@@ -422,6 +523,8 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
     if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
+    var more_buf: [96]u8 = undefined;
+    ev.remind_more = moreText(self, &more_buf);
     var rule_buf: [400]u8 = undefined;
     if (ev.repeat != .none and !self.rep.kept) {
         self.rep.freq = freqOf(ev.repeat);

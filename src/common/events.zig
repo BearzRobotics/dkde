@@ -86,6 +86,8 @@ pub const Event = struct {
     color: Color = .default,
     /// Minutes before the start to send a reminder; negative for none.
     remind: i32 = -1,
+    /// More reminders, as minutes separated by commas ("60,1440"): a second and third warning.
+    remind_more: []const u8 = "",
     /// The online account this event came from (see feeds.zig); empty for the
     /// user's own events. An event with a source is read-only: the next sync
     /// would bring it back.
@@ -198,8 +200,33 @@ pub fn occursOn(ev: *const Event, d: Date) bool {
 
 // ---- reminders -------------------------------------------------------------------------------
 
+/// The most reminders one event may have.
+pub const max_leads = 6;
+
+/// Every lead time of `ev` in minutes before the start, the main reminder first then the others, each once.
+pub fn leads(ev: *const Event, out: *[max_leads]i32) []const i32 {
+    var n: usize = 0;
+    if (ev.remind >= 0) {
+        out[0] = @min(ev.remind, max_remind);
+        n = 1;
+    }
+    var it = std.mem.tokenizeScalar(u8, ev.remind_more, ',');
+    while (it.next()) |t| {
+        if (n >= max_leads) break;
+        const v = std.fmt.parseInt(i32, std.mem.trim(u8, t, " "), 10) catch continue;
+        if (v < 0) continue;
+        const lead = @min(v, max_remind);
+        if (std.mem.indexOfScalar(i32, out[0..n], lead) != null) continue;
+        out[n] = lead;
+        n += 1;
+    }
+    return out[0..n];
+}
+
 pub const Fire = struct {
     event: usize,
+    /// How many minutes before the start this reminder is.
+    lead: i32 = 0,
     /// When the reminder is due, in minutes (see the top of this file).
     at: i64,
     /// The day the occurrence it is about begins.
@@ -217,14 +244,16 @@ pub fn firesBetween(allocator: std.mem.Allocator, events: []const Event, after: 
     const first_day = @divFloor(after, 1440);
     const last_day = @divFloor(upto, 1440) + @divFloor(max_remind, 1440) + 1;
     for (events, 0..) |*ev, i| {
-        if (ev.remind < 0) continue;
-        const lead: i64 = @min(ev.remind, max_remind);
-        var dn = first_day;
-        while (dn <= last_day) : (dn += 1) {
-            const d = Date.fromDays(dn);
-            if (!startsOn(ev, d)) continue;
-            const at = dn * 1440 + startMinute(ev) - lead;
-            if (at > after and at <= upto) try out.append(allocator, .{ .event = i, .at = at, .start = d });
+        var lead_buf: [max_leads]i32 = undefined;
+        for (leads(ev, &lead_buf)) |lead_min| {
+            const lead: i64 = lead_min;
+            var dn = first_day;
+            while (dn <= last_day) : (dn += 1) {
+                const d = Date.fromDays(dn);
+                if (!startsOn(ev, d)) continue;
+                const at = dn * 1440 + startMinute(ev) - lead;
+                if (at > after and at <= upto) try out.append(allocator, .{ .event = i, .lead = lead_min, .at = at, .start = d });
+            }
         }
     }
     std.mem.sort(Fire, out.items, {}, struct {
@@ -240,17 +269,19 @@ pub fn nextFire(events: []const Event, after: i64, horizon_days: i64) ?i64 {
     var best: ?i64 = null;
     const first_day = @divFloor(after, 1440);
     for (events) |*ev| {
-        if (ev.remind < 0) continue;
-        const lead: i64 = @min(ev.remind, max_remind);
-        var dn = first_day;
-        const last = first_day + horizon_days + @divFloor(max_remind, 1440) + 1;
-        while (dn <= last) : (dn += 1) {
-            if (best) |b| if (dn * 1440 > b + max_remind) break;
-            if (!startsOn(ev, Date.fromDays(dn))) continue;
-            const at = dn * 1440 + startMinute(ev) - lead;
-            if (at > after and (best == null or at < best.?)) {
-                best = at;
-                break;
+        var lead_buf: [max_leads]i32 = undefined;
+        for (leads(ev, &lead_buf)) |lead_min| {
+            const lead: i64 = lead_min;
+            var dn = first_day;
+            const last = first_day + horizon_days + @divFloor(max_remind, 1440) + 1;
+            while (dn <= last) : (dn += 1) {
+                if (best) |b| if (dn * 1440 > b + max_remind) break;
+                if (!startsOn(ev, Date.fromDays(dn))) continue;
+                const at = dn * 1440 + startMinute(ev) - lead;
+                if (at > after and (best == null or at < best.?)) {
+                    best = at;
+                    break;
+                }
             }
         }
     }
@@ -321,6 +352,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const config_mod.Config) !List {
             .repeat = Repeat.parse(repeat_text),
             .color = Color.parse(color_text),
             .remind = cfg.getIntOrText(group, "remind", -1),
+            .remind_more = try cfg.getString(a, group, "remind-more", ""),
             .rrule = try cfg.getString(a, group, "rrule", ""),
             .except = try cfg.getString(a, group, "except", ""),
             .recurrence = try cfg.getString(a, group, "recurrence", ""),
@@ -353,7 +385,7 @@ fn pairsFor(a: std.mem.Allocator, ev: Event) !config_mod.Config.GroupItem {
         .{ .key = "remind", .value = try std.fmt.allocPrintSentinel(a, "{d}", .{ev.remind}, 0), .kind = .integer },
     });
     // Only imported series have these; the group is replaced whole, so leaving one out clears it.
-    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence } }) |extra| {
+    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence }, .{ "remind-more", ev.remind_more } }) |extra| {
         if (extra[1].len > 0) try pairs.append(a, .{ .key = extra[0], .value = try a.dupeSentinel(u8, extra[1], 0) });
     }
     return .{ .group = group, .pairs = pairs.items };
@@ -651,4 +683,41 @@ test "an early reminder reaches back over midnight" {
     defer a.free(fires);
     try std.testing.expectEqual(@as(usize, 1), fires.len);
     try std.testing.expectEqual(base + 18 * 60, fires[0].at);
+}
+
+test "several reminders: each fires, once, in order, and the list is tidy" {
+    const a = std.testing.allocator;
+    var ev = testEvent(.{ .year = 2026, .month = 12, .day = 30 }, .none, 60);
+    ev.remind_more = "1440, 15,60,bad,-3,99999999";
+    var buf: [max_leads]i32 = undefined;
+    const got = leads(&ev, &buf);
+    // 60 (main), 1440, 15, and the huge one cut to a week; the repeat of 60, the word and the negative are dropped.
+    try std.testing.expectEqualSlices(i32, &.{ 60, 1440, 15, max_remind }, got);
+    const day = ev.date.days();
+    const fires = try firesBetween(a, &.{ev}, day * 1440 - 20000, day * 1440 + 600);
+    defer a.free(fires);
+    try std.testing.expectEqual(@as(usize, 4), fires.len);
+    try std.testing.expectEqual(@as(i32, max_remind), fires[0].lead);
+    try std.testing.expectEqual(@as(i32, 15), fires[3].lead);
+    try std.testing.expectEqual(day * 1440 + 600 - 15, fires[3].at);
+    // The next one after the first is the 1-day-before one.
+    try std.testing.expectEqual(day * 1440 + 600 - 1440, nextFire(&.{ev}, fires[0].at, 30).?);
+}
+
+test "fuzz: leads never exceed the cap and are unique" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var text: [64]u8 = undefined;
+            const n = smith.slice(&text);
+            var ev = testEvent(.{ .year = 2026, .month = 12, .day = 30 }, .none, smith.valueRangeAtMost(i32, -2, 5000));
+            ev.remind_more = text[0..n];
+            var buf: [max_leads]i32 = undefined;
+            const got = leads(&ev, &buf);
+            try std.testing.expect(got.len <= max_leads);
+            for (got, 0..) |g, i| {
+                try std.testing.expect(g >= 0 and g <= max_remind);
+                for (got[0..i]) |h| try std.testing.expect(g != h);
+            }
+        }
+    }.run, .{ .corpus = &.{ "", "60,1440", "1,1,1,1,1,1,1,1,1", ",,,", "-1,zz,99999999999" } });
 }
