@@ -1,5 +1,14 @@
 # Windows versions of the apps
 
+> **Decision 2026-12-23 (owner): every dkde app built for Windows from now on uses GTK4**, the way
+> reio-studio does (cross-compiled with `-Dtarget=x86_64-windows-gnu` against MSYS2 UCRT64 GTK packages,
+> shipped as a zip with its DLLs; see `/stuff/git/reio-studio/docs/windows.md` and `docs/build.md`).
+> The Win32/GDI "pattern" below describes the existing calendar only: `src/calendar/win.zig` and
+> `src/winui` get no new features, and the PDF viewer, calculator and hex editor are to be built from
+> their GTK sources, not from new `win.zig` files. The calendar's Windows build should move to the GTK
+> sources too. This page's per-app notes on engines (pdf-zig, canvas, speed) still apply.
+
+
 Wanted by the owner (2026-12-06), in this order: **PDF viewer, calculator, hex editor.**
 The calendar is done (`zig build wincal`, `src/calendar/win.zig`, attached to the releases as
 `rosquin-calendar.exe`). Not for Windows: terminal, file manager, settings, task manager and
