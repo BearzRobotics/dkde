@@ -688,6 +688,69 @@ pub fn copyName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
     return std.fmt.allocPrint(allocator, "{s}{s}{s}", .{ stem[0..keep], tag, ext });
 }
 
+/// The name of a symbolic link made beside `name`: "Link to name" for the first, "Link 2 to name" after
+/// that. The name part gives way on a character boundary so the result fits in a file name.
+pub fn linkName(allocator: std.mem.Allocator, name: []const u8, n: u32) ![]u8 {
+    var head_buf: [24]u8 = undefined;
+    const head = if (n <= 1) "Link to " else std.fmt.bufPrint(&head_buf, "Link {d} to ", .{n}) catch "Link to ";
+    var keep = name.len;
+    while (keep + head.len > name_max and keep > 0) {
+        keep -= 1;
+        while (keep > 0 and (name[keep] & 0xC0) == 0x80) keep -= 1;
+    }
+    return std.fmt.allocPrint(allocator, "{s}{s}", .{ head, name[0..keep] });
+}
+
+test "linkName numbers the links and fits a file name" {
+    const a = std.testing.allocator;
+    const first = try linkName(a, "notes.txt", 1);
+    defer a.free(first);
+    try std.testing.expectEqualStrings("Link to notes.txt", first);
+    const second = try linkName(a, "notes.txt", 2);
+    defer a.free(second);
+    try std.testing.expectEqualStrings("Link 2 to notes.txt", second);
+    const wide = try a.alloc(u8, 252);
+    defer a.free(wide);
+    for (0..84) |i| @memcpy(wide[i * 3 ..][0..3], "\u{65e5}");
+    const cut = try linkName(a, wide, 12);
+    defer a.free(cut);
+    try std.testing.expect(cut.len <= name_max and std.unicode.utf8ValidateSlice(cut));
+}
+
+fn fuzzNames(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [400]u8 = undefined;
+    const len = smith.slice(&buf);
+    const name = buf[0..len];
+    // A name is not always valid text, but whatever comes back must fit a file name, and a name that
+    // was valid text must stay valid text.
+    const valid = std.unicode.utf8ValidateSlice(name);
+    for ([_]u32{ 0, 1, 2, 99, 4_000_000_000 }) |n| {
+        const a = std.testing.allocator;
+        const link = try linkName(a, name, n);
+        defer a.free(link);
+        try std.testing.expect(link.len <= name_max);
+        const copy = try copyName(a, name, n);
+        defer a.free(copy);
+        try std.testing.expect(copy.len <= name_max or name.len > name_max);
+        if (valid) {
+            try std.testing.expect(std.unicode.utf8ValidateSlice(link));
+            try std.testing.expect(std.unicode.utf8ValidateSlice(copy));
+        }
+    }
+}
+
+test "fuzz: made-up file names" {
+    try std.testing.fuzz({}, fuzzNames, .{ .corpus = &.{
+        "notes.txt",
+        "archive.tar.gz",
+        "x (copy 3).txt",
+        "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e.md",
+        ".hidden",
+        "trailing.",
+        "",
+    } });
+}
+
 fn compressionSuffix(s: []const u8) bool {
     for ([_][]const u8{ "gz", "xz", "zst", "bz2", "lz", "lzma", "lz4", "z", "br" }) |c| if (std.ascii.eqlIgnoreCase(s, c)) return true;
     return false;

@@ -2,6 +2,10 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- Files: **New File** (an empty file, named "New File" or the next free "New File (2)") and **New from template**, one entry per file in your Templates folder, on the empty-space menu and in File, New File. **Copy Location** (Ctrl+Shift+C) puts the path of the selected items, or of the open folder, on the clipboard. **Create Link** (Ctrl+Shift+M) makes "Link to NAME" beside each selected item. The ids are `new-file`, `new-from-template`, `copy-location` and `link` in `files.toml`; a menu list of your own needs them added by hand.
+
 ## 0.3.9-rc26 (2026-12-22)
 
 - Files: a folder can be **bookmarked from its right-click menu** ("Add to Bookmarks" on a single selected folder bookmarks that folder; on empty space it still bookmarks the open one) and **by dropping folders on the sidebar's free space or a heading**. Ctrl+D is unchanged. The default item menu in `data/files.toml` now lists `bookmark`; a menu list of your own in `files.toml` needs it added by hand.

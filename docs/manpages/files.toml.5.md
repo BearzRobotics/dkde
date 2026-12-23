@@ -41,10 +41,10 @@ The right-click menu is built from lists of ids separated by ";". "--" is a sepa
 | Key | Default |
 |---|---|
 | quick | "cut;copy;paste;rename;trash" (the row of buttons at the top) |
-| item | "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties" |
-| folder | "new-folder;open-window;terminal-here;open-admin;toggle-hidden;bookmark;empty-trash;--;properties" (on empty space) |
+| item | "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;copy-location;link;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties" |
+| folder | "new-folder;new-file;new-from-template;open-window;terminal-here;open-admin;toggle-hidden;bookmark;copy-location;empty-trash;--;properties" (on empty space) |
 
-Ids: cut, copy, paste, rename, trash, delete-permanent (shown only in the Trash), restore, open, open-tab, open-window, open-with-choose, properties, new-folder, run, run-admin (needs administrator rights), exec, appimage-menu, wallpaper, terminal-here, bookmark (on a folder: that folder; on empty space: the open one), toggle-hidden, empty-trash, open-admin, extract, extract-to, compress-zip, compress-targz, compress-7z, compress-tarxz, compress-tarzst. The last two are available but not in the default list.
+Ids: cut, copy, paste, rename, trash, delete-permanent (shown only in the Trash), restore, open, open-tab, open-window, open-with-choose, properties, new-folder, run, run-admin (needs administrator rights), exec, appimage-menu, wallpaper, terminal-here, bookmark (on a folder: that folder; on empty space: the open one), copy-location (the path of the selection, or of the open folder), link (a symbolic link beside each selected item), new-file (an empty file), new-from-template (one entry per file in the Templates folder), toggle-hidden, empty-trash, open-admin, extract, extract-to, compress-zip, compress-targz, compress-7z, compress-tarxz, compress-tarzst. The last two are available but not in the default list.
 
 # [context-commands]
 Each key is a label and each value a shell command. In the command, **%f** is the first selected file, **%F** all selected files (separated by spaces), **%d** the folder being shown and **%%** a percent sign. The paths are quoted for the shell. Add **cmd:LABEL** to a [context] list to show it. Example:

@@ -6,8 +6,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub const default_quick = "cut;copy;paste;rename;trash";
-pub const default_item = "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties";
-pub const default_folder = "new-folder;open-window;terminal-here;open-admin;toggle-hidden;bookmark;empty-trash;--;properties";
+pub const default_item = "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;copy-location;link;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties";
+pub const default_folder = "new-folder;new-file;new-from-template;open-window;terminal-here;open-admin;toggle-hidden;bookmark;copy-location;empty-trash;--;properties";
 
 pub const separator = "--";
 pub const command_prefix = "cmd:";

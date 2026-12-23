@@ -51,6 +51,8 @@ DIRECTORY
 | Ctrl+Shift+N | new folder |
 | Ctrl+Shift+F | search subfolders too |
 | Ctrl+D | add a bookmark (the folder you are in). A folder can also be bookmarked from its right-click menu, or by dragging it onto the sidebar's free space |
+| Ctrl+Shift+C | copy the location (path) of the selected items, or of the open folder |
+| Ctrl+Shift+M | create a symbolic link ("Link to NAME") beside each selected item |
 | Alt+Enter | properties |
 | F4 | terminal panel below the folder |
 | Menu, Shift+F10 | context menu |

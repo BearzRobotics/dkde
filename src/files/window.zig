@@ -933,6 +933,7 @@ pub const FilesWindow = struct {
             .{ .label = "_File", .entries = &.{
                 mb.item(common.tr("New _Tab"), "new-tab", "<Control>t"),
                 mb.item(common.tr("New _Folder"), "new-folder", "<Control><Shift>n"),
+                mb.item(common.tr("New F_ile"), "new-file", null),
                 mb.item(common.tr("_Open"), "open", null),
                 mb.item(common.tr("Open _With…"), "open-with-choose", null),
                 mb.item(common.tr("Open in New _Window"), "open-window", null),
@@ -948,6 +949,8 @@ pub const FilesWindow = struct {
                 mb.item(common.tr("Cu_t"), "cut", "<Control>x"),
                 mb.item(common.tr("_Copy"), "copy", "<Control>c"),
                 mb.item(common.tr("_Paste"), "paste", "<Control>v"),
+                mb.item(common.tr("Copy _Location"), "copy-location", "<Control><Shift>c"),
+                mb.item(common.tr("Create _Link"), "link", "<Control><Shift>m"),
                 .separator,
                 mb.item(common.tr("_Rename"), "rename", "F2"),
                 mb.item(common.tr("Move to _Trash"), "trash", "Delete"),
@@ -2837,6 +2840,160 @@ pub const FilesWindow = struct {
         }
     }
 
+    // ---- new file, links, copy location ----------------------------------------------
+
+    /// Menu actions for templates start with this; the rest is the template's file name.
+    const template_prefix = "template:";
+
+    /// The folder of templates (the user's Templates folder), when it exists.
+    fn templatesFolder() ?[]const u8 {
+        const path = glib.getUserSpecialDir(.directory_templates) orelse return null;
+        const text = std.mem.span(path);
+        if (std.mem.eql(u8, text, std.mem.span(glib.getHomeDir()))) return null;
+        return text;
+    }
+
+    /// One entry per file in the Templates folder ("New from <name>"); returns how many it added.
+    fn templateItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
+        const folder = templatesFolder() orelse return 0;
+        const dir = gio.File.newForPath(@ptrCast(folder.ptr));
+        defer dir.as(gobject.Object).unref();
+        var names: std.ArrayList([]u8) = .empty;
+        defer {
+            for (names.items) |n| self.allocator.free(n);
+            names.deinit(self.allocator);
+        }
+        const enumerator = dir.enumerateChildren("standard::name,standard::type,standard::is-hidden", .{}, null, null) orelse return 0;
+        defer enumerator.as(gobject.Object).unref();
+        while (enumerator.nextFile(null, null)) |info| {
+            defer info.as(gobject.Object).unref();
+            if (info.getFileType() == .directory or info.getIsHidden() != 0) continue;
+            names.append(self.allocator, self.allocator.dupe(u8, std.mem.span(info.getName())) catch continue) catch continue;
+            if (names.items.len >= 30) break;
+        }
+        std.mem.sort([]u8, names.items, {}, struct {
+            fn less(_: void, a: []u8, b: []u8) bool {
+                return std.ascii.lessThanIgnoreCase(a, b);
+            }
+        }.less);
+        var shown: usize = 0;
+        for (names.items) |name| {
+            var action_buf: [300]u8 = undefined;
+            var label_buf: [300]u8 = undefined;
+            const action = std.fmt.bufPrint(&action_buf, "{s}{s}", .{ template_prefix, name }) catch continue;
+            const label = std.fmt.bufPrintSentinel(&label_buf, "New from {s}", .{name}, 0) catch continue;
+            self.menuItem(box, popover, label, action, true);
+            shown += 1;
+        }
+        return shown;
+    }
+
+    const NewFile = struct {
+        window: *FilesWindow,
+        /// A template to copy, or null for an empty file.
+        template: ?[:0]u8,
+    };
+
+    /// Asks for a name and makes an empty file, or a copy of the template `template_name`.
+    fn newFile(self: *FilesWindow, template_name: ?[]const u8) void {
+        if (self.refusedInArchive(self.current)) return;
+        const ctx = std.heap.c_allocator.create(NewFile) catch return;
+        ctx.* = .{ .window = self, .template = null };
+        if (template_name) |name| {
+            const folder = templatesFolder() orelse return std.heap.c_allocator.destroy(ctx);
+            ctx.template = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}/{s}", .{ folder, name }, 0) catch return std.heap.c_allocator.destroy(ctx);
+        }
+        // A name that is free, so Enter is enough: "New File", "New File (2)", or the template's name.
+        var buf: [300]u8 = undefined;
+        const base = if (template_name) |n| n else "New File";
+        const stem_len = if (template_name) |n| (if (std.mem.lastIndexOfScalar(u8, n, '.')) |d| (if (d > 0) d else n.len) else n.len) else base.len;
+        const unused = archive.uniqueName(&buf, base[0..stem_len], base[stem_len..], self.current, nameTaken);
+        self.promptText(common.tr("New File"), unused, NewFile, onNewFileText, ctx);
+    }
+
+    fn onNewFileText(ctx: *NewFile, text: ?[:0]const u8) void {
+        const self = ctx.window;
+        defer {
+            if (ctx.template) |t| std.heap.c_allocator.free(t);
+            std.heap.c_allocator.destroy(ctx);
+        }
+        const name = text orelse return;
+        const file = self.current.getChild(name);
+        defer file.as(gobject.Object).unref();
+        var err: ?*glib.Error = null;
+        if (ctx.template) |path| {
+            const source = gio.File.newForPath(path);
+            defer source.as(gobject.Object).unref();
+            // Never over a file that is there already.
+            if (source.copy(file, .{ .no_fallback_for_move = true }, null, null, null, &err) == 0) return self.fileFailed(common.tr("Cannot create the file"), err);
+            return;
+        }
+        const stream = file.create(.{}, null, &err) orelse return self.fileFailed(common.tr("Cannot create the file"), err);
+        _ = stream.as(gio.OutputStream).close(null, null);
+        stream.as(gobject.Object).unref();
+    }
+
+    fn fileFailed(self: *FilesWindow, title: [:0]const u8, err: ?*glib.Error) void {
+        const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
+        common.dialogs.showError(self.window.as(gtk.Window), title, std.mem.span(message));
+        if (err) |e| e.free();
+    }
+
+    /// Puts the path of each selected item (or of the open folder) on the clipboard, one per line.
+    fn copyLocation(self: *FilesWindow) void {
+        var files = self.selectedFiles() catch return;
+        defer freeFiles(self.allocator, &files);
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(self.allocator);
+        if (files.items.len == 0) self.appendLocation(&text, self.current) else for (files.items) |f| self.appendLocation(&text, f);
+        if (text.items.len == 0) return;
+        _ = text.pop(); // the last line break
+        text.append(self.allocator, 0) catch return;
+        self.window.as(gtk.Widget).getClipboard().setText(@ptrCast(text.items.ptr));
+        self.status.setText(common.tr("Location copied"));
+    }
+
+    /// The path of `file`, or its address for a server, and a line break.
+    fn appendLocation(self: *FilesWindow, out: *std.ArrayList(u8), file: *gio.File) void {
+        if (file.getPath()) |p| {
+            defer glib.free(p);
+            out.appendSlice(self.allocator, std.mem.span(p)) catch return;
+        } else {
+            const uri = file.getUri();
+            defer glib.free(uri);
+            out.appendSlice(self.allocator, std.mem.span(uri)) catch return;
+        }
+        out.append(self.allocator, '\n') catch {};
+    }
+
+    /// A symbolic link to each selected item, beside it: "Link to NAME".
+    fn createLinks(self: *FilesWindow) void {
+        var files = self.selectedFiles() catch return;
+        defer freeFiles(self.allocator, &files);
+        for (files.items) |file| {
+            const target_c = file.getPath() orelse {
+                self.status.setText(common.tr("Only items on this computer can be linked to."));
+                continue;
+            };
+            defer glib.free(target_c);
+            const parent = file.getParent() orelse continue;
+            defer parent.as(gobject.Object).unref();
+            const base_c = file.getBasename() orelse continue;
+            defer glib.free(base_c);
+            var n: u32 = 1;
+            while (n < 1000) : (n += 1) {
+                const name = pure.linkName(self.allocator, std.mem.span(base_c), n) catch return;
+                defer self.allocator.free(name);
+                if (nameTaken(parent, name)) continue;
+                const link = parent.getChild(@ptrCast(name.ptr));
+                defer link.as(gobject.Object).unref();
+                var err: ?*glib.Error = null;
+                if (link.makeSymbolicLink(target_c, null, &err) == 0) self.fileFailed(common.tr("Cannot create the link"), err);
+                break;
+            }
+        }
+    }
+
     fn showProperties(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
@@ -3069,6 +3226,15 @@ pub const FilesWindow = struct {
                 }
                 continue;
             }
+            if (std.mem.eql(u8, id, "new-from-template")) {
+                if (!sel.on_item and !sel.in_trash and !self.find.showing_results) {
+                    const before = shown;
+                    if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
+                    shown += self.templateItems(box, popover);
+                    if (shown > before) pending_separator = false;
+                }
+                continue;
+            }
             const entry = self.entryFor(id, &sel) orelse continue;
             if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
             pending_separator = false;
@@ -3189,6 +3355,9 @@ pub const FilesWindow = struct {
         if (eql(u8, id, "rename")) return if (item and !sel.in_trash) .{ .label = t("Rename\u{2026}"), .enabled = sel.count == 1 } else null;
         if (eql(u8, id, "trash")) return if (item and !sel.in_trash) .{ .label = t("Move to Trash") } else null;
         if (eql(u8, id, "new-folder")) return if (!item and !sel.in_trash and !self.find.showing_results) .{ .label = t("New Folder") } else null;
+        if (eql(u8, id, "new-file")) return if (!item and !sel.in_trash and !self.find.showing_results) .{ .label = t("New File") } else null;
+        if (eql(u8, id, "copy-location")) return .{ .label = t("Copy Location") };
+        if (eql(u8, id, "link")) return if (item and !sel.in_trash and !self.find.showing_results) .{ .label = t("Create Link") } else null;
         if (eql(u8, id, "terminal-here")) return if (!sel.in_trash) .{ .label = t("Open Terminal Here") } else null;
         if (eql(u8, id, "open-admin")) return if (!sel.in_trash) .{ .label = t("Open Folder as Administrator") } else null;
         if (eql(u8, id, "toggle-hidden")) return .{ .label = t("Show Hidden Files") };
@@ -3631,9 +3800,9 @@ pub const FilesWindow = struct {
 
     fn perform(self: *FilesWindow, action: []const u8, app: ?*gio.AppInfo) void {
         const eql = std.mem.eql;
-        if (self.find.showing_results and (eql(u8, action, "paste") or eql(u8, action, "new-folder"))) {
+        if (self.find.showing_results and (eql(u8, action, "paste") or eql(u8, action, "new-folder") or eql(u8, action, "new-file") or eql(u8, action, "link") or std.mem.startsWith(u8, action, template_prefix))) {
             // They would act on the folder being searched, which is not what is on screen.
-            return self.status.setText(common.tr("Clear the search first to paste or to make a folder."));
+            return self.status.setText(common.tr("Clear the search first to paste, to make a folder, a file or a link."));
         }
         if (pure.changesTrashFolder(action) and self.isInTrash()) {
             // The menu hides these there; the keyboard must agree.
@@ -3700,6 +3869,10 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "paste")) return self.paste();
         if (eql(u8, action, "rename")) return self.renameSelection();
         if (eql(u8, action, "new-folder")) return self.newFolder();
+        if (eql(u8, action, "new-file")) return self.newFile(null);
+        if (std.mem.startsWith(u8, action, template_prefix)) return self.newFile(action[template_prefix.len..]);
+        if (eql(u8, action, "copy-location")) return self.copyLocation();
+        if (eql(u8, action, "link")) return self.createLinks();
         if (eql(u8, action, "trash")) return self.trashSelection();
         if (eql(u8, action, "delete-permanent")) return self.askDeletePermanently();
         if (eql(u8, action, "restore")) return self.restoreSelection();
@@ -4348,6 +4521,8 @@ pub const FilesWindow = struct {
         .{ .trigger = "<Control>h", .action = "toggle-hidden" },
         .{ .trigger = "<Control><Shift>f", .action = "search-subfolders" },
         .{ .trigger = "<Control><Shift>n", .action = "new-folder" },
+        .{ .trigger = "<Control><Shift>c", .action = "copy-location" },
+        .{ .trigger = "<Control><Shift>m", .action = "link" },
         .{ .trigger = "<Control>d", .action = "bookmark" },
         .{ .trigger = "<Alt>Return", .action = "properties" },
         .{ .trigger = "<Control>l", .action = "focus-path" },
