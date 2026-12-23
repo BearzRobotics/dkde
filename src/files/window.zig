@@ -23,10 +23,12 @@ const ownership = @import("ownership.zig");
 const trashcan = @import("trash.zig");
 const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
+const thumbs_mod = @import("thumbs.zig");
 
 const log = std.log.scoped(.files);
 
 const list_attributes = "standard::name,standard::display-name,standard::type,standard::icon," ++
+    "thumbnail::path,thumbnail::is-valid,thumbnail::failed," ++
     "standard::content-type,standard::size,standard::is-hidden,standard::is-backup," ++
     "time::modified,access::can-rename,access::can-delete,unix::mode";
 
@@ -159,6 +161,8 @@ pub const FilesWindow = struct {
     zoom: u16 = pure.zoom_normal,
     /// Free space on the drive of the open folder, once asked; shown in the status bar.
     free_bytes: ?u64 = null,
+    /// Pictures for the icon views; null when they are off.
+    thumbs: ?*thumbs_mod.Thumbs = null,
     free_generation: u32 = 0,
     sort_key: SortKey = .@"name-asc",
     view_toggle: *gtk.Button = undefined,
@@ -319,6 +323,10 @@ pub const FilesWindow = struct {
             };
         } else |_| {}
         if (self.view_mode != .details and self.view_mode != .list) self.last_icon_mode = self.view_mode;
+        if (config.getBool("files", "thumbnails", true)) {
+            self.thumbs = thumbs_mod.Thumbs.create();
+            if (self.thumbs) |t| t.max_bytes = @as(u64, @intCast(std.math.clamp(config.getInt("files", "thumbnail-max-size", 50), 1, 4096))) * 1_000_000;
+        }
         self.zoom = pure.zoomStep(@intCast(std.math.clamp(config.getInt("files", "zoom", pure.zoom_normal), 0, 65535)), 0);
         self.makeViews();
         self.buildWindow(app);
@@ -668,6 +676,9 @@ pub const FilesWindow = struct {
         if (self.ownership_bar) |bar| bar.destroy();
         self.ownership_bar = null;
         self.proc_guard.kill();
+        // Cells are taken down after this: they must not ask for more thumbnails.
+        if (self.thumbs) |t| t.destroy();
+        self.thumbs = null;
         trashcan.freePlaces(std.heap.c_allocator, &self.trash_places);
         self.trash_places = .empty;
         self.operations.destroy();
@@ -2081,13 +2092,15 @@ pub const FilesWindow = struct {
         self.attachDrop(box.as(gtk.Widget), .{ .item = item });
     }
 
-    fn onGridBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, _: *FilesWindow) callconv(.c) void {
+    fn onGridBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return);
         const box: *gtk.Box = @ptrCast(item.getChild().?);
         const icon: *gtk.Image = @ptrCast(box.as(gtk.Widget).getFirstChild().?);
         const label: *gtk.Label = @ptrCast(icon.as(gtk.Widget).getNextSibling().?);
         if (info.getIcon()) |gicon| icon.setFromGicon(gicon) else icon.setFromIconName("text-x-generic");
+        // A picture's own thumbnail replaces the icon once it is ready; not for the small icon sizes.
+        if (self.thumbs) |t| if (icon.getPixelSize() >= 32) if (fileOf(info)) |file| t.bind(file, info, icon, icon.getPixelSize());
         setLocationTooltip(box.as(gtk.Widget), info);
         setNameLabel(label, info);
         trackCell(item);

@@ -1,6 +1,12 @@
 # The file manager. Every key is listed with its default.
 [files]
 show-hidden = false
+# Show thumbnails of pictures (on this computer) in the icon views, kept in ~/.cache/thumbnails.
+thumbnails = true
+# A picture larger than this many megabytes gets no thumbnail made.
+thumbnail-max-size = 50
+# Icon size in percent of the normal one (Ctrl++, Ctrl+-, Ctrl+0 change it).
+zoom = 100
 # details, list, small, medium or large
 view = "details"
 # name-asc, name-desc, modified-desc, modified-asc, size-desc or kind-asc

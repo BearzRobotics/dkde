@@ -8,6 +8,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 - Files: **zoom**. Ctrl++, Ctrl+- and Ctrl+0 (or Ctrl with the mouse wheel, or View, Zoom In, Zoom Out, Normal Size) make the icons of every view smaller or bigger, from 50% to 300%; the level is saved as `zoom` under `[files]` in `files.toml`. Not yet tried: Ctrl with the mouse wheel in a running session (the keys and the menu were).
 - Files: the **status bar shows the free space** of the open folder's drive ("3 items — 1.5 TB free"; nothing for a place that cannot say), and **Properties counts a folder's contents** in the background ("3.0 kB, 3 files, 2 folders"), stopping if the window is closed. Links are counted, not followed. The size is the sum of the file sizes, not the space on the disk.
+- Files: **thumbnails** of pictures in the icon views. Ones already in `~/.cache/thumbnails` are used; missing ones are made on background threads (what is in view first), saved there in the freedesktop format, and made again when the picture changes. Only files on this computer, and only pictures under a size limit. Settings, Files has a switch and the size limit; `thumbnails` and `thumbnail-max-size` in `files.toml`. Not for PDFs or videos yet (their thumbnails are used when another program made them).
 - `dkde-pointer` can press the keys **equal**, **minus**, **delete**, **backspace**, **home** and **end**.
 
 ## 0.3.9-rc26 (2026-12-22)

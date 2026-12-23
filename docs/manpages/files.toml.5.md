@@ -28,6 +28,8 @@ Keys missing from your file take the system value, then the built-in default. A 
 | show-hidden | boolean | false | Show files whose names start with a dot. Ctrl+H toggles and saves it. |
 | show-system-partitions | boolean | false | Also list unmounted EFI and recovery partitions of internal disks in the sidebar. Also in Settings, Files. |
 | view | string | "details" | One of details, list, small, medium, large (icon sizes). The older value "grid" means medium; any other text is reported in the log and means details. |
+| thumbnails | boolean | true | Show a picture's own thumbnail in the icon views (not in Details). Thumbnails already in ~/.cache/thumbnails (made by other programs) are used, and missing ones are made for pictures on this computer and saved there. Read when a window opens. |
+| thumbnail-max-size | integer | 50 | A picture larger than this many megabytes (1 to 4096), or of more than about 100 megapixels, gets no thumbnail made. |
 | zoom | integer | 100 | Icon size in percent of the normal one: 50, 60, 70, 80, 90, 100, 115, 130, 150, 175, 200, 250 or 300 (another number is taken to the nearest). Written when you zoom with Ctrl++, Ctrl+- or Ctrl+0. |
 | sort | string | "name-asc" | One of name-asc, name-desc, modified-desc, modified-asc, size-desc, kind-asc; anything else is reported in the log and means name-asc. |
 
