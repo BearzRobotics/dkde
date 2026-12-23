@@ -4,6 +4,7 @@
 const std = @import("std");
 const wayland = @import("wayland");
 const state = @import("state.zig");
+const x11 = @import("x11.zig");
 
 const wl = wayland.client.wl;
 const zwp = wayland.client.zwp;
@@ -39,14 +40,14 @@ fn now() u32 {
     return @truncate(@as(u64, @intCast(spec.sec)) * 1000 + @as(u64, @intCast(spec.nsec)) / 1_000_000);
 }
 
-pub const Keyboard = struct {
+const WaylandKeyboard = struct {
     display: *wl.Display,
     kb: *zwp.VirtualKeyboardV1,
 
     pub const OpenError = error{ NoCompositor, NoVirtualKeyboard, NoSeat };
 
     /// Connects (a connection of its own: this only sends) and makes the keyboard.
-    pub fn open() OpenError!Keyboard {
+    pub fn open() OpenError!WaylandKeyboard {
         const display = wl.Display.connect(null) catch return error.NoCompositor;
         const registry = display.getRegistry() catch return error.NoCompositor;
         var globals: Globals = .{};
@@ -58,7 +59,7 @@ pub const Keyboard = struct {
         return .{ .display = display, .kb = kb };
     }
 
-    pub fn close(self: *Keyboard) void {
+    pub fn close(self: *WaylandKeyboard) void {
         self.kb.destroy();
         _ = self.display.roundtrip();
         self.display.disconnect();
@@ -66,7 +67,7 @@ pub const Keyboard = struct {
 
     /// Gives the compositor a keymap (xkb text). Sent again for each layout; the program with the keyboard
     /// focus is handed the new one.
-    pub fn setKeymap(self: *Keyboard, text: []const u8) bool {
+    pub fn setKeymap(self: *WaylandKeyboard, text: []const u8) bool {
         const fd = memfd_create("dkde-osk-keymap", 0);
         if (fd < 0) return false;
         defer _ = close_fd(fd);
@@ -82,7 +83,7 @@ pub const Keyboard = struct {
         return true;
     }
 
-    pub fn send(self: *Keyboard, events: []const state.Event) void {
+    pub fn send(self: *WaylandKeyboard, events: []const state.Event) void {
         for (events) |e| switch (e) {
             .mods => |m| self.kb.modifiers(m, 0, 0, 0),
             .down => |k| self.kb.key(now(), k, 1),
@@ -95,3 +96,37 @@ pub const Keyboard = struct {
 fn close_fd(fd: c_int) c_int {
     return close(fd);
 }
+
+/// What types: the virtual keyboard of the compositor on Wayland, XTEST on X11.
+pub const Keyboard = union(enum) {
+    wayland: WaylandKeyboard,
+    x11: x11.Typer,
+
+    pub const OpenError = error{ NoCompositor, NoVirtualKeyboard, NoSeat, NoDisplay, NoXTest, NoSpareKey };
+
+    pub fn open() OpenError!Keyboard {
+        if (x11.active()) return .{ .x11 = try x11.Typer.open() };
+        return .{ .wayland = try WaylandKeyboard.open() };
+    }
+
+    pub fn close(self: *Keyboard) void {
+        switch (self.*) {
+            .wayland => |*k| k.close(),
+            .x11 => |*k| k.close(),
+        }
+    }
+
+    pub fn setKeymap(self: *Keyboard, text: []const u8) bool {
+        return switch (self.*) {
+            .wayland => |*k| k.setKeymap(text),
+            .x11 => |*k| k.setKeymap(text),
+        };
+    }
+
+    pub fn send(self: *Keyboard, events: []const state.Event) void {
+        switch (self.*) {
+            .wayland => |*k| k.send(events),
+            .x11 => |*k| k.send(events),
+        }
+    }
+};

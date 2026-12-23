@@ -116,8 +116,11 @@ pub const Osk = struct {
         self.keyboard = vk.Keyboard.open() catch |err| {
             self.keyboard_error = switch (err) {
                 error.NoVirtualKeyboard => "This compositor cannot type for the on-screen keyboard (no virtual keyboard).",
-                error.NoCompositor => "The on-screen keyboard needs a Wayland session.",
+                error.NoCompositor => "The on-screen keyboard cannot reach the compositor.",
                 error.NoSeat => "No seat to type to.",
+                error.NoDisplay => "Cannot connect to the X server.",
+                error.NoXTest => "The X server has no XTEST extension, so the keyboard cannot type.",
+                error.NoSpareKey => "The X server has no spare key to type with.",
             };
             log.warn("{s}", .{self.keyboard_error.?});
             return;
@@ -712,10 +715,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .summary = "On-screen keyboard for the login screen and the desktop",
         .usage = "[toggle|show|hide] [--layout ID]",
         .options =
-        \\A keyboard on the screen that types into whatever has the focus. It needs
-        \\a Wayland compositor with the virtual keyboard protocol (dkde-compositor
-        \\and labwc have it). One runs at a time: starting it again acts on the
-        \\running one.
+        \\A keyboard on the screen that types into whatever has the focus. On
+        \\Wayland it needs the virtual keyboard protocol (dkde-compositor and
+        \\labwc have it); on X11 it types through XTEST. One runs at a time:
+        \\starting it again acts on the running one.
         \\
         \\  toggle        show it, or hide it when it is showing (the default
         \\                when one is already running)

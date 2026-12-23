@@ -13,7 +13,7 @@ dkde-osk [-h | --help] [-V | --version]
 # DESCRIPTION
 dkde-osk draws a keyboard along the bottom of the screen. Pressing a key types it into the program that has the keyboard focus, as a real keyboard would, so it works with a mouse or a touch screen. It is made for both the login screen (**dkde-greeter**(1) has a keyboard button) and the normal desktop (the quick-settings flyout of **dkde-panel**(1) has one, and the Start menu entry **On-Screen Keyboard** runs it). Search terms: virtual keyboard, touch keyboard, accessibility, tablet, kiosk, keyboard layouts, Cyrillic, custom keyboard layout.
 
-The keyboard window is a layer-shell surface that never takes the keyboard focus, so the password box or text field keeps it while you press keys. Keys are sent through the **zwp_virtual_keyboard_v1** protocol with the keymap of the layout on screen. The compositor must offer that protocol; **dkde-compositor** and labwc do. Without it the keyboard shows a message instead of keys. There is no X11 version.
+The keyboard window is a layer-shell surface that never takes the keyboard focus, so the password box or text field keeps it while you press keys. On Wayland keys are sent through the **zwp_virtual_keyboard_v1** protocol with the keymap of the layout on screen; the compositor must offer it (**dkde-compositor** and labwc do), or the keyboard shows a message instead of keys. On X11 (**dkde-wm**, or any window manager that honours EWMH docks) the window is a dock along the bottom of the first monitor that never takes the focus, with a strut so windows keep clear, and keys are typed with the XTEST extension: each key is sent as its keysym on a spare keycode, so the character typed does not depend on the X server's own layout. The program is started the same way on both.
 
 Only one runs at a time: starting it again acts on the running one. A first start shows the keyboard; later, **toggle** is the default.
 
@@ -83,8 +83,8 @@ Nothing on standard output. Messages go to standard error and to the DKDE log.
 | 2 | An option or operand is not recognised. |
 
 # ENVIRONMENT
-**WAYLAND_DISPLAY**
-: The compositor to draw on and type through.
+**WAYLAND_DISPLAY**, **DISPLAY**
+: The compositor (Wayland) or X server to draw on and type through; GTK chooses.
 
 **XKB_CONFIG_ROOT**
 : Where the xkb data is, for the list of layouts (default **/usr/share/X11/xkb**).
@@ -116,8 +116,11 @@ Use your own layout from **~/.config/dkde/osk/greek.layout**:
 This compositor cannot type for the on-screen keyboard (no virtual keyboard)
 : The compositor does not offer **zwp_virtual_keyboard_v1**. Use **dkde-compositor** or labwc.
 
-The on-screen keyboard needs a Wayland session
-: There is no Wayland compositor to connect to (X11 is not supported).
+The X server has no XTEST extension, so the keyboard cannot type
+: Enable XTEST in the X server (it is on by default; some servers turn it off for security).
+
+The on-screen keyboard cannot reach the compositor
+: There is no Wayland compositor or X server to connect to.
 
 no such layout: ID
 : xkb has no layout of that name; the **us** layout is shown. Check the name with **localectl list-x11-keymap-layouts** or the list in the layout button.
@@ -126,7 +129,7 @@ custom layout NAME: ERROR
 : The file has a mistake (**BadKey** a key that is not one character or **plain/shifted**; **TooManyRows**, **TooManyKeys**, **TooManyChars**; **NoRows** no **row =** line). Fix it and choose the layout again.
 
 # LIMITATIONS
-Wayland only. The keyboard does not appear by itself when a text field is focused: it is shown with the button or **dkde-osk toggle**. Keys are sent as keyboard keys, not as text, so a program that reads only text input (an input method) may ignore it. There are no emoji, number pad or word suggestions; a custom layout can hold any characters you like.
+On X11 the layout list's search box takes real-keyboard input only on a window manager that gives a dock the focus when asked; touch-only users can pick from the list without searching. The keyboard does not appear by itself when a text field is focused: it is shown with the button or **dkde-osk toggle**. Keys are sent as keyboard keys, not as text, so a program that reads only text input (an input method) may ignore it. There are no emoji, number pad or word suggestions; a custom layout can hold any characters you like.
 
 # SECURITY
 The keyboard types as you, into whatever has the focus, so a program that can run **dkde-osk** can already do what any program of yours can. A custom layout file is read as data (at most 64 KiB, regular files only, a name with a **/** or **..** is refused) and only ever turned into a keymap. It sends nothing over the network and runs no other program.

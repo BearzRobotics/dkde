@@ -15,5 +15,13 @@ pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     const xkb_c = ctx.b.addTranslateC(.{ .root_source_file = ctx.b.path("src/osk/c.h"), .target = ctx.target, .optimize = ctx.optimize });
     xkb_c.linkSystemLibrary("xkbcommon", .{});
     mod.addImport("xkbc", xkb_c.createModule());
+    // X11: the window is a dock and the keys go through XTEST.
+    ctx.imports(mod, &.{"gdkx114"});
+    const x_c = ctx.b.addTranslateC(.{ .root_source_file = ctx.b.path("src/osk/cx.h"), .target = ctx.target, .optimize = ctx.optimize });
+    x_c.linkSystemLibrary("x11", .{});
+    x_c.linkSystemLibrary("xtst", .{});
+    mod.addImport("xlibc", x_c.createModule());
+    mod.linkSystemLibrary("x11", .{});
+    mod.linkSystemLibrary("xtst", .{});
     mod.linkSystemLibrary("xkbcommon", .{});
 }

@@ -4,6 +4,7 @@
 
 const gtk = @import("gtk4");
 const gdk = @import("gdk4");
+const x11 = @import("x11.zig");
 
 pub const Layer = enum(c_int) { background = 0, bottom = 1, top = 2, overlay = 3 };
 pub const Edge = enum(c_int) { left = 0, right = 1, top = 2, bottom = 3 };
@@ -38,6 +39,7 @@ pub const Options = struct {
 
 /// Turns `window` into a layer surface. Call before the window is shown.
 pub fn setup(window: *gtk.Window, opts: Options) void {
+    if (x11.active()) return x11.setupWindow(window, opts.auto_exclusive);
     gtk_layer_init_for_window(window);
     gtk_layer_set_namespace(window, opts.name_space);
     gtk_layer_set_layer(window, opts.layer);
@@ -53,5 +55,6 @@ pub fn setExclusiveZone(window: *gtk.Window, zone: c_int) void {
 }
 
 pub fn setKeyboardMode(window: *gtk.Window, mode: KeyboardMode) void {
+    if (x11.active()) return x11.setInput(mode != .none);
     gtk_layer_set_keyboard_mode(window, mode);
 }

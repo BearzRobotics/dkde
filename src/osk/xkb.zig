@@ -90,6 +90,11 @@ pub const Keymap = struct {
         return "";
     }
 
+    /// The keysym the key with this Linux input code types now (0 for none).
+    pub fn keysym(self: *Keymap, evdev_code: u32) u32 {
+        return c.xkb_state_key_get_one_sym(self.state, evdev_code + 8);
+    }
+
     /// Whether the layout defines this key at all (a physical key a layout lacks is left off the board).
     pub fn hasKey(self: *Keymap, evdev_code: u32) bool {
         const code: c.xkb_keycode_t = evdev_code + 8;
