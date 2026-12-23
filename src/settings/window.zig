@@ -61,6 +61,7 @@ const pages = [_]Page{
     .{ .id = "printers", .title = "Printers", .icon = "printer-symbolic", .category = 2, .desc = "Printers and print queues" },
     .{ .id = "mouse", .title = "Mouse & touchpad", .icon = "input-mouse-symbolic", .category = 2, .desc = "Pointer speed, scrolling and tapping" },
     .{ .id = "keyboard", .title = "Keyboard", .icon = "input-keyboard-symbolic", .category = 2, .desc = "Layouts for typing" },
+    .{ .id = "access", .title = "Accessibility", .icon = "preferences-desktop-accessibility-symbolic", .category = 2, .desc = "Text size, cursor size, high contrast, reduced motion and the on-screen keyboard" },
     .{ .id = "shortcuts", .title = "Keyboard shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 2, .desc = "Keys that open apps and manage windows" },
     .{ .id = "defaults", .title = "Default apps", .icon = "preferences-other-symbolic", .category = 3, .desc = "Which app opens which kind of file" },
     .{ .id = "files", .title = "Files", .icon = "system-file-manager-symbolic", .category = 3, .desc = "The file manager: view, sort, sidebar and right-click menu" },
@@ -352,6 +353,7 @@ pub const SettingsWindow = struct {
         _ = self.stack.addNamed(self.terminalPage().as(gtk.Widget), "terminal");
         _ = self.stack.addNamed(self.filesPage().as(gtk.Widget), "files");
         _ = self.stack.addNamed(self.keyboardPage().as(gtk.Widget), "keyboard");
+        _ = self.stack.addNamed(self.accessPage().as(gtk.Widget), "access");
         _ = self.stack.addNamed(self.mousePage().as(gtk.Widget), "mouse");
         _ = self.stack.addNamed(self.defaultsPage().as(gtk.Widget), "defaults");
         _ = self.stack.addNamed(self.userPage().as(gtk.Widget), "users");
@@ -3043,6 +3045,20 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     // ---- keyboard --------------------------------------------------------
+
+    /// Looks that help people who see or move less easily. Every DKDE program follows them at once (common/style.zig).
+    fn accessPage(self: *SettingsWindow) *gtk.Box {
+        const page = newPage(common.tr("Accessibility"));
+        addRowDesc(page, common.tr("Text size (percent)"), common.tr("Scales the text of every DKDE program. 100 is normal."), self.spin(&self.shared, "accessibility", "text-scale", 75, 250, 100).as(gtk.Widget));
+        addRowDesc(page, common.tr("Cursor size (pixels)"), common.tr("The mouse pointer in DKDE programs. 0 keeps the system's size (usually 24)."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
+        addRowDesc(page, common.tr("High contrast"), common.tr("Black and white colours with strong outlines."), self.toggle(&self.shared, "accessibility", "high-contrast", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Reduce motion"), common.tr("Turns off animations such as fades and slides."), self.toggle(&self.shared, "accessibility", "reduce-motion", false).as(gtk.Widget));
+        addRowDesc(page, common.tr("Always show the focus ring"), common.tr("A clear outline round the control the keyboard is on."), self.toggle(&self.shared, "accessibility", "focus-ring", false).as(gtk.Widget));
+        const osk = gtk.Button.newWithLabel(common.tr("Show the on-screen keyboard"));
+        _ = gtk.Button.signals.clicked.connect(osk, *SettingsWindow, &onShowOsk, self, .{});
+        addRowDesc(page, common.tr("On-screen keyboard"), common.tr("Layouts and key size are on the Keyboard page."), osk.as(gtk.Widget));
+        return page;
+    }
 
     fn keyboardPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Keyboard"));

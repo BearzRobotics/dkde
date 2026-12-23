@@ -22,6 +22,8 @@ const appearance_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1;
 const user_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 10;
 /// A theme's own style.css: above the generated colours, below the user's.
 const theme_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5;
+/// Above the theme: a person who needs high contrast gets it whatever the theme says.
+const access_priority = gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 8;
 
 pub const default_accent = "#3584e4";
 
@@ -45,6 +47,43 @@ const dark_surfaces =
     \\@define-color dkde_outline_strong #555559;
     \\@define-color dkde_selection #1e3a5f;
 ;
+
+/// The sheet for high contrast and the focus ring (empty when neither is on).
+pub fn accessibilityCss(high_contrast: bool, focus_ring: bool, dark: bool) [:0]const u8 {
+    if (high_contrast) return if (dark)
+        \\@define-color dkde_bg #000000;
+        \\@define-color dkde_fg #ffffff;
+        \\@define-color dkde_surface #000000;
+        \\@define-color dkde_surface_dim #000000;
+        \\@define-color dkde_container #000000;
+        \\@define-color dkde_chrome_alt #000000;
+        \\@define-color dkde_fg_dim #ffffff;
+        \\@define-color dkde_outline #ffffff;
+        \\@define-color dkde_outline_strong #ffffff;
+        \\@define-color dkde_selection #ffff00;
+        \\@define-color accent_bg_color #ffff00;
+        \\@define-color accent_fg_color #000000;
+        \\window, button, entry, popover contents { background-color: #000000; color: #ffffff; border: 2px solid #ffffff; }
+        \\*:focus-visible { outline: 3px solid #ffff00; outline-offset: 1px; }
+    else
+        \\@define-color dkde_bg #ffffff;
+        \\@define-color dkde_fg #000000;
+        \\@define-color dkde_surface #ffffff;
+        \\@define-color dkde_surface_dim #ffffff;
+        \\@define-color dkde_container #ffffff;
+        \\@define-color dkde_chrome_alt #ffffff;
+        \\@define-color dkde_fg_dim #000000;
+        \\@define-color dkde_outline #000000;
+        \\@define-color dkde_outline_strong #000000;
+        \\@define-color dkde_selection #ffd400;
+        \\@define-color accent_bg_color #0000cc;
+        \\@define-color accent_fg_color #ffffff;
+        \\window, button, entry, popover contents { background-color: #ffffff; color: #000000; border: 2px solid #000000; }
+        \\*:focus-visible { outline: 3px solid #0000cc; outline-offset: 1px; }
+    ;
+    if (focus_ring) return "*:focus-visible { outline: 3px solid @accent_bg_color; outline-offset: 2px; }";
+    return "";
+}
 
 /// Loads both stylesheets onto the default display. Call once GTK is
 /// initialised (from the application's `activate` handler).
@@ -129,6 +168,8 @@ pub const Appearance = struct {
     provider: *gtk.CssProvider,
     /// The chosen theme's style.css (empty when there is none).
     theme_provider: *gtk.CssProvider,
+    /// High contrast and the focus ring, from `[accessibility]`.
+    access_provider: *gtk.CssProvider,
     /// The icon theme before dkde chose one, to go back to when the choice is cleared.
     system_icon_theme: ?[:0]u8 = null,
     icon_paths_added: bool = false,
@@ -142,6 +183,7 @@ pub const Appearance = struct {
             .config = try config_mod.Config.load(allocator, "dkde.toml"),
             .provider = gtk.CssProvider.new(),
             .theme_provider = gtk.CssProvider.new(),
+            .access_provider = gtk.CssProvider.new(),
         };
         errdefer self.config.deinit();
         if (gtk.Settings.getDefault()) |settings| {
@@ -156,6 +198,7 @@ pub const Appearance = struct {
         const display = gdk.Display.getDefault() orelse return error.NoDisplay;
         gtk.StyleContext.addProviderForDisplay(display, self.provider.as(gtk.StyleProvider), appearance_priority);
         gtk.StyleContext.addProviderForDisplay(display, self.theme_provider.as(gtk.StyleProvider), theme_priority);
+        gtk.StyleContext.addProviderForDisplay(display, self.access_provider.as(gtk.StyleProvider), access_priority);
         self.apply();
         current_appearance = self;
         self.config.watch(Appearance, onChanged, self) catch |err|
@@ -169,6 +212,7 @@ pub const Appearance = struct {
         if (self.applied_icons) |t| self.allocator.free(t);
         self.provider.as(gobject.Object).unref();
         self.theme_provider.as(gobject.Object).unref();
+        self.access_provider.as(gobject.Object).unref();
         self.config.deinit();
         self.allocator.destroy(self);
     }
@@ -226,9 +270,23 @@ pub const Appearance = struct {
             defer self.allocator.free(font_z);
             settings.as(gobject.Object).set("gtk-font-name", font_z.ptr, @as(?*anyopaque, null));
         }
+        self.applyAccessibility(settings, dark);
         const mono = self.config.getString(self.allocator, "appearance", "monospace-font", "") catch return;
         defer self.allocator.free(mono);
         if (export_toolkits and self.config.getBool("appearance", "export-toolkits", true)) self.exportToolkits(accent_z, dark, effective_icons, font, mono);
+    }
+
+    /// The `[accessibility]` settings: text scale, cursor size, animations, and the high-contrast and focus-ring sheet.
+    fn applyAccessibility(self: *Appearance, settings: *gtk.Settings, dark: bool) void {
+        const percent = std.math.clamp(self.config.getInt("accessibility", "text-scale", 100), 75, 250);
+        // GTK's text scale is the font DPI in 1024ths: 96 dpi is normal.
+        settings.as(gobject.Object).set("gtk-xft-dpi", @as(c_int, @intCast(@divTrunc(percent * 96 * 1024, 100))), @as(?*anyopaque, null));
+        const cursor = std.math.clamp(self.config.getInt("accessibility", "cursor-size", 0), 0, 96);
+        if (cursor > 0) settings.as(gobject.Object).set("gtk-cursor-theme-size", @as(c_int, @intCast(cursor)), @as(?*anyopaque, null));
+        if (self.config.getBool("accessibility", "reduce-motion", false))
+            settings.as(gobject.Object).set("gtk-enable-animations", @as(c_int, 0), @as(?*anyopaque, null));
+        const sheet = accessibilityCss(self.config.getBool("accessibility", "high-contrast", false), self.config.getBool("accessibility", "focus-ring", false), dark);
+        self.access_provider.loadFromString(sheet);
     }
 
     /// Loads the generated colours with the chosen theme's `[colors]` after them (a later
@@ -356,3 +414,10 @@ pub fn accentOf(probe: *gtk.Widget) gdk.RGBA {
 /// Set by the one long-running program (the panel) that exports the appearance
 /// to GTK 3/4 and Qt config files; the other programs leave those files alone.
 pub var export_toolkits = false;
+
+test "accessibilityCss: empty when off; the ring alone; high contrast in both schemes" {
+    try std.testing.expectEqualStrings("", accessibilityCss(false, false, false));
+    try std.testing.expect(std.mem.indexOf(u8, accessibilityCss(false, true, false), "focus-visible") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accessibilityCss(true, false, true), "#000000") != null);
+    try std.testing.expect(std.mem.indexOf(u8, accessibilityCss(true, false, false), "#ffffff") != null);
+}

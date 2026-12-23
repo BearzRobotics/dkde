@@ -62,6 +62,18 @@ renderer = "cairo"
 # A picture for your account card in Settings. Empty shows the default.
 picture = ""
 
+[accessibility]
+# Text size of every DKDE program, in percent (75 to 250).
+text-scale = 100
+# The pointer's size in pixels (0 keeps the system's).
+cursor-size = 0
+# Black and white colours with strong outlines.
+high-contrast = false
+# No animations.
+reduce-motion = false
+# Always draw a clear ring on the control the keyboard is on.
+focus-ring = false
+
 [osk]
 # The on-screen keyboard (dkde-osk). Layouts you switch between, by xkb name:
 # "us", "de(nodeadkeys)", "ru", or "custom:NAME" for ~/.config/dkde/osk/NAME.layout.

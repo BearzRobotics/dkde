@@ -111,7 +111,18 @@ renderer	string	"cairo"	How GTK draws windows. **cairo** uses the CPU only (far 
 Key	Type	Default	Meaning
 picture	string (path)	""	Picture for your account card in Settings, the Start menu and (when shared) the login screen. Empty, or a file that does not exist, falls back to *~/.face*; then to a default icon.
 
-### [osk]
+### [accessibility]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| text-scale | integer | 100 | Text size of every DKDE program in percent, 75 to 250 (GTK's font DPI). |
+| cursor-size | integer | 0 | Pointer size in pixels, 0 to 96. 0 keeps the system's. |
+| high-contrast | boolean | false | Black and white colours, strong outlines and a yellow or blue focus ring, over any theme. |
+| reduce-motion | boolean | false | Turns GTK animations off. |
+| focus-ring | boolean | false | Always draw a clear ring on the control the keyboard is on. |
+
+Set on **Settings > Accessibility**. Changes apply to running programs at once.
+
+# [osk]
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | layouts | list of strings | ["us"] | The layouts the on-screen keyboard (**dkde-osk**(1)) lists first, by xkb name (**us**, **de(nodeadkeys)**) or **custom:NAME** for **~/.config/dkde/osk/NAME.layout**. |
