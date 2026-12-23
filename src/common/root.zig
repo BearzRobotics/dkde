@@ -19,6 +19,7 @@ pub const rrule = core.rrule;
 pub const config = core.config;
 pub const desktop = core.desktop;
 pub const events = core.events;
+pub const todos = core.todos;
 pub const feeds = core.feeds;
 pub const goa = core.goa;
 pub const gcal = core.gcal;

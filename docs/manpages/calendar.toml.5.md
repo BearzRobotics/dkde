@@ -67,6 +67,24 @@ Where the moon phases are seen from. A phase is one instant for the whole Earth;
 **ics-file**
 : Type text (a path), default empty. An iCalendar file that the events are kept in step with; see SYNC FILE in dkde-calendar(1). Set by **Options ▸ Choose sync file…**. Empty: no sync.
 
+# [todo.ID]
+One group per task, written by the **Tasks** view. ID is letters, digits, **-** and **_**.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| title | text | empty | what needs doing |
+| notes | text | empty | longer text |
+| due | text | none | the due day, **YYYY-MM-DD**; without it the task has no date |
+| due-time | text | none | the due time, **HH:MM**; only with **due** |
+| priority | text | none | none, high, medium or low |
+| done | bool | false | ticked off |
+| completed | text | none | the day it was ticked off, **YYYY-MM-DD** |
+| calendar | text | empty | the id of a local calendar, as for an event |
+| categories | text | empty | labels separated by commas |
+| uid | text | empty | the iCalendar UID of an imported task |
+
+Tasks are written to **.ics** files as **VTODO** (Export, Import).
+
 # [cal.ID]
 One group per local calendar, written by the calendar's **Calendars > Manage calendars** window. ID is letters, digits, **-** and **_** only (up to 40); a group with another name is ignored.
 

@@ -104,6 +104,9 @@ The search box finds events by title, place or notes (every word must match, cas
 ## Calendars and labels
 The **Calendars** drop-down on the second toolbar row lists your local calendars and your online calendars with a check for each: unchecked ones are hidden in every view. **Manage calendars** adds a calendar (for example Work, Clients, Personal), renames it, gives it a colour and removes it; removing a calendar keeps its events, which are then on none. An event is put on a calendar in the editor, and is drawn in that calendar's colour unless it has a colour of its own. **Labels** in the editor ("Client, Urgent") are free words for finding things: the search box matches them, and they are written to **.ics** files as **CATEGORIES**.
 
+## Tasks
+The **Tasks** view lists to-dos under Overdue, Today, Upcoming, No date and (with **Show done**) Done. Type a task in the box and press Enter to add it; **New task** or the pencil sets a due day and time, a priority, a calendar, labels and notes. Tick the box to finish a task. The search box narrows the list. Tasks are exported to and imported from **.ics** files as VTODO along with the events.
+
 ## Time zones
 An event's **Time zone** field (for example Europe/Paris) says which clock its start and end are written in. The views draw it at your own local time, on your own day, and its reminder fires at your local time. An unknown name is refused when you save. Leave it empty for your own time.
 

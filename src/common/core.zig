@@ -21,6 +21,7 @@ pub const config = @import("config.zig");
 pub const desktop = @import("desktop.zig");
 pub const fsio = @import("fsio.zig");
 pub const events = @import("events.zig");
+pub const todos = @import("todos.zig");
 pub const feeds = @import("feeds.zig");
 pub const goa = @import("goa.zig");
 pub const gcal = @import("gcal.zig");

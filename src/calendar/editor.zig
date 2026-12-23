@@ -482,7 +482,7 @@ fn moreText(self: *Editor, buf: []u8) []const u8 {
 }
 
 /// "No calendar" and then the local calendars by name.
-fn calendarDropDown(app: *App) *gtk.DropDown {
+pub fn calendarDropDown(app: *App) *gtk.DropDown {
     var names: [65]?[*:0]const u8 = @splat(null);
     names[0] = common.tr("No calendar").ptr;
     for (app.cals.items, 0..) |c, i| {
@@ -493,7 +493,7 @@ fn calendarDropDown(app: *App) *gtk.DropDown {
 }
 
 /// Trims each label and drops empty and repeated ones (any case), joined by commas.
-fn cleanLabels(buf: []u8, text: []const u8) []const u8 {
+pub fn cleanLabels(buf: []u8, text: []const u8) []const u8 {
     var n: usize = 0;
     var it = std.mem.tokenizeScalar(u8, text, ',');
     while (it.next()) |raw| {

@@ -12,6 +12,9 @@ const events = common.events;
 
 pub const Kind = enum { import, sync };
 
+/// What an import brought in.
+pub const Imported = struct { events: usize = 0, todos: usize = 0 };
+
 pub const Work = struct {
     job: common.background.Job,
     kind: Kind,
@@ -21,7 +24,7 @@ pub const Work = struct {
     utc_to_local: common.ics.UtcToLocal,
     owner: *anyopaque,
     quick: bool = true,
-    imported: anyerror!usize = 0,
+    imported: anyerror!Imported = .{},
     synced: anyerror!common.calsync.Result = error.NotRun,
 
     const gpa = std.heap.c_allocator;
@@ -64,7 +67,7 @@ pub const Work = struct {
 
 /// Merges the events of an iCalendar file in. An event with a UID already here
 /// replaces that event; the rest are added. Returns how many were read.
-pub fn importFile(allocator: std.mem.Allocator, cfg: *common.Config, path: [:0]const u8, utc_to_local: common.ics.UtcToLocal) !usize {
+pub fn importFile(allocator: std.mem.Allocator, cfg: *common.Config, path: [:0]const u8, utc_to_local: common.ics.UtcToLocal) !Imported {
     // The Windows importer stops at 8 MB too.
     if (!common.fsio.isPlainFileUnder(path, 8 << 20)) return error.ReadFailed;
     var contents: [*]u8 = undefined;
@@ -86,5 +89,9 @@ pub fn importFile(allocator: std.mem.Allocator, cfg: *common.Config, path: [:0]c
     }
     try common.ics.assignIds(a, parsed.events);
     try events.saveMany(allocator, cfg, parsed.events);
-    return parsed.events.len;
+    // The to-dos of the same file. A due time in UTC goes to the computer's clock like an event's.
+    var found = try common.todos.parse(allocator, contents[0..len], utc_to_local);
+    defer found.deinit();
+    if (found.todos.len > 0) try common.todos.saveMany(allocator, cfg, found.todos);
+    return .{ .events = parsed.events.len, .todos = found.todos.len };
 }

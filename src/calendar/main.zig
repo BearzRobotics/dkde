@@ -122,6 +122,8 @@ const events = common.events;
 const views_mod = @import("views.zig");
 const calendars = @import("calendars.zig");
 const calmanager = @import("calmanager.zig");
+const tasksview = @import("tasksview.zig");
+const todos_mod = common.todos;
 const civil = common.civil;
 const Date = civil.Date;
 
@@ -255,6 +257,10 @@ pub const CalendarApp = struct {
     /// The week, day and agenda pages and the search, beside the month grid.
     views: *views_mod.Views = undefined,
     cals_loaded: bool = false,
+    todo_list: todos_mod.List = undefined,
+    todo_loaded: bool = false,
+    show_done_todos: bool = false,
+    todo_idle: c_uint = 0,
     cal_box: *gtk.Box = undefined,
     cal_popover: *gtk.Popover = undefined,
 
@@ -337,6 +343,7 @@ pub const CalendarApp = struct {
         };
         self.loadCalendars();
         self.rebuildVisible();
+        self.loadTodos();
         self.show_no = self.cfg.getBool("view", "novus-ordo", false);
         self.show_tlm = self.cfg.getBool("view", "tlm-1962", false);
         self.show_ru = self.cfg.getBool("view", "orthodox-ru", false);
@@ -549,6 +556,7 @@ pub const CalendarApp = struct {
             .new_at = hostNewAt,
             .edit = hostEdit,
             .mode_changed = hostMode,
+            .fill_tasks = hostFillTasks,
         }, grid_scroll.as(gtk.Widget), self.month_label, views_mod.Mode.parse(mode_name));
         const cal_box = gtk.Box.new(.vertical, 4);
         const cal_popover = gtk.Popover.new();
@@ -692,6 +700,8 @@ pub const CalendarApp = struct {
         self.allocator.free(self.visible);
         self.allocator.free(self.hidden);
         if (self.cals_loaded) self.cals.deinit();
+        if (self.todo_loaded) self.todo_list.deinit();
+        if (self.todo_idle != 0) _ = glib.Source.remove(self.todo_idle);
         self.list.deinit();
         self.accounts.deinit();
         self.shared.deinit();
@@ -1004,6 +1014,38 @@ pub const CalendarApp = struct {
         const self: *CalendarApp = @ptrCast(@alignCast(ctx));
         // The copy on screen has its calendar's colour baked in; the editor works on the stored event.
         editor.open(self, self.list.find(ev.id) orelse ev, date);
+    }
+
+    fn hostFillTasks(ctx: *anyopaque, box: *gtk.Box, query: []const u8) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        tasksview.fill(self, box, query);
+    }
+
+    /// Reads the to-dos again from calendar.toml.
+    fn loadTodos(self: *CalendarApp) void {
+        const fresh = todos_mod.load(self.allocator, &self.cfg) catch return;
+        if (self.todo_loaded) self.todo_list.deinit();
+        self.todo_list = fresh;
+        self.todo_loaded = true;
+    }
+
+    /// After a to-do was added, changed or removed.
+    pub fn todosChanged(self: *CalendarApp) void {
+        self.loadTodos();
+        self.views.refresh();
+    }
+
+    /// `todosChanged` once the click that asked for it is over (the clicked button is part of what is rebuilt).
+    pub fn todoReloadLater(self: *CalendarApp) void {
+        if (self.todo_idle != 0) return;
+        self.todo_idle = glib.idleAdd(onTodoIdle, self);
+    }
+
+    fn onTodoIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *CalendarApp = @ptrCast(@alignCast(data.?));
+        self.todo_idle = 0;
+        self.todosChanged();
+        return 0;
     }
 
     fn hostMode(ctx: *anyopaque, mode: views_mod.Mode) void {
@@ -1900,6 +1942,18 @@ pub const CalendarApp = struct {
         return days * 1440 + local.getHour() * 60 + local.getMinute();
     }
 
+    /// `calendar` (a whole .ics) with the VTODO blocks put before its END:VCALENDAR.
+    fn withTodos(allocator: std.mem.Allocator, calendar: []const u8, blocks: []const u8) ![]u8 {
+        const end = "END:VCALENDAR";
+        const at = std.mem.lastIndexOf(u8, calendar, end) orelse return allocator.dupe(u8, calendar);
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.appendSlice(allocator, calendar[0..at]);
+        try out.appendSlice(allocator, blocks);
+        try out.appendSlice(allocator, calendar[at..]);
+        return out.toOwnedSlice(allocator);
+    }
+
     fn exportTo(self: *CalendarApp, path: []const u8) !void {
         // The calendar looks empty while its file cannot be read.
         if (self.cfg.user_malformed) return error.MalformedConfig;
@@ -1911,7 +1965,12 @@ pub const CalendarApp = struct {
         var own: std.ArrayList(events.Event) = .empty;
         defer own.deinit(self.allocator);
         for (self.list.items) |ev| if (ev.source.len == 0) try own.append(self.allocator, ev);
-        const text = try common.ics.write(self.allocator, own.items, std.mem.span(stamp));
+        const events_text = try common.ics.write(self.allocator, own.items, std.mem.span(stamp));
+        defer self.allocator.free(events_text);
+        // The tasks go in the same file, before its closing line.
+        const todo_text = try todos_mod.writeBlocks(self.allocator, self.todo_list.items, std.mem.span(stamp));
+        defer self.allocator.free(todo_text);
+        const text = try withTodos(self.allocator, events_text, todo_text);
         defer self.allocator.free(text);
         const z = try self.allocator.dupeSentinel(u8, path, 0);
         defer self.allocator.free(z);
@@ -1975,8 +2034,12 @@ pub const CalendarApp = struct {
         self.reloadEvents();
         var b: [96]u8 = undefined;
         switch (work.kind) {
-            .import => if (work.imported) |count| {
-                self.say(bufZ(&b, "Imported {d} events.", .{count}) catch "Imported.");
+            .import => if (work.imported) |got| {
+                self.loadTodos();
+                if (got.todos > 0)
+                    self.say(bufZ(&b, "Imported {d} events and {d} tasks.", .{ got.events, got.todos }) catch "Imported.")
+                else
+                    self.say(bufZ(&b, "Imported {d} events.", .{got.events}) catch "Imported.");
             } else |_| self.say("The file could not be read as a calendar."),
             .sync => if (work.synced) |done| {
                 if (done.removed > 0) std.log.info("sync removed {d} events deleted from the file; a copy is next to calendar.toml", .{done.removed});
@@ -2120,8 +2183,19 @@ test {
     _ = @import("agenda.zig");
     _ = @import("repeat.zig");
     _ = @import("calendars.zig");
+    _ = @import("tasksview.zig");
     _ = @import("rosstamp.zig");
     _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");
     _ = @import("fasting.zig");
+}
+
+test "to-do blocks go before the closing line of the calendar" {
+    const a = std.testing.allocator;
+    const out = try CalendarApp.withTodos(a, "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", "BEGIN:VTODO\r\nEND:VTODO\r\n");
+    defer a.free(out);
+    try std.testing.expectEqualStrings("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nEND:VTODO\r\nEND:VCALENDAR\r\n", out);
+    const odd = try CalendarApp.withTodos(a, "not a calendar", "X");
+    defer a.free(odd);
+    try std.testing.expectEqualStrings("not a calendar", odd);
 }

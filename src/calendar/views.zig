@@ -26,6 +26,7 @@ pub const Mode = enum {
     week,
     day,
     agenda,
+    tasks,
 
     pub fn parse(text: []const u8) Mode {
         return std.meta.stringToEnum(Mode, text) orelse .month;
@@ -43,6 +44,8 @@ pub const Host = struct {
     new_at: *const fn (*anyopaque, Date, u16) void,
     edit: *const fn (*anyopaque, *const Event, Date) void,
     mode_changed: *const fn (*anyopaque, Mode) void,
+    /// Fills the Tasks page; the text is what the search box holds.
+    fill_tasks: *const fn (*anyopaque, *gtk.Box, []const u8) void,
 };
 
 const gutter: f64 = 68;
@@ -390,9 +393,10 @@ pub const Views = struct {
     day: *TimeGrid,
     agenda_box: *gtk.Box,
     search_box: *gtk.Box,
+    tasks_box: *gtk.Box,
     search: *gtk.SearchEntry,
     title: *gtk.Label,
-    buttons: [4]*gtk.ToggleButton = undefined,
+    buttons: [5]*gtk.ToggleButton = undefined,
     switching: bool = false,
 
     /// `month_page` becomes the stack's first page. `title` is the label that names what is shown.
@@ -406,6 +410,7 @@ pub const Views = struct {
             .day = undefined,
             .agenda_box = gtk.Box.new(.vertical, 2),
             .search_box = gtk.Box.new(.vertical, 2),
+            .tasks_box = gtk.Box.new(.vertical, 2),
             .search = gtk.SearchEntry.new(),
             .title = title,
         };
@@ -418,6 +423,7 @@ pub const Views = struct {
         _ = self.stack.addNamed(self.day.scroll.as(gtk.Widget), "day");
         _ = self.stack.addNamed(scrolled(self.agenda_box), "agenda");
         _ = self.stack.addNamed(scrolled(self.search_box), "search");
+        _ = self.stack.addNamed(scrolled(self.tasks_box), "tasks");
         self.search.setPlaceholderText(common.tr("Search events"));
         self.search.as(gtk.Widget).setTooltipText(common.tr("Find events by title, place or notes"));
         _ = gtk.SearchEntry.signals.search_changed.connect(self.search, *Views, &onSearch, self, .{});
@@ -445,7 +451,7 @@ pub const Views = struct {
     pub fn switcher(self: *Views) *gtk.Box {
         const box = gtk.Box.new(.horizontal, 0);
         box.as(gtk.Widget).addCssClass("linked");
-        const names = [_][:0]const u8{ common.tr("Month"), common.tr("Week"), common.tr("Day"), common.tr("Agenda") };
+        const names = [_][:0]const u8{ common.tr("Month"), common.tr("Week"), common.tr("Day"), common.tr("Agenda"), common.tr("Tasks") };
         for (names, 0..) |n, i| {
             const b = gtk.ToggleButton.newWithLabel(n);
             if (i > 0) b.setGroup(self.buttons[0]);
@@ -481,6 +487,7 @@ pub const Views = struct {
             .week => 7,
             .day => 1,
             .agenda => 7,
+            .tasks => return true,
         };
         self.host.select(self.host.ctx, sel.addDays(by * direction));
         return true;
@@ -488,7 +495,8 @@ pub const Views = struct {
 
     /// Redraws the page that shows, after the events, the chosen day or the mode changed.
     pub fn refresh(self: *Views) void {
-        const searching = std.mem.span(self.search.as(gtk.Editable).getText()).len > 0;
+        const query = std.mem.span(self.search.as(gtk.Editable).getText());
+        const searching = query.len > 0 and self.mode != .tasks;
         if (searching) {
             self.stack.setVisibleChildName("search");
             self.fillSearch();
@@ -500,12 +508,17 @@ pub const Views = struct {
             .week => self.week.refresh(),
             .day => self.day.refresh(),
             .agenda => self.fillAgenda(),
+            .tasks => self.host.fill_tasks(self.host.ctx, self.tasks_box, query),
         }
         self.setTitle();
     }
 
     fn setTitle(self: *Views) void {
         if (self.mode == .month) return;
+        if (self.mode == .tasks) {
+            self.title.setText(common.tr("Tasks"));
+            return;
+        }
         const sel = self.host.selected(self.host.ctx);
         var buf: [96]u8 = undefined;
         const a = sel.addDays(-@as(i64, sel.weekday()));

@@ -31,7 +31,7 @@ fn put(list: *std.ArrayList(u8), a: std.mem.Allocator, comptime fmt: []const u8,
 }
 
 /// Appends one content line, folded at 75 bytes with a CRLF and a space.
-fn line(list: *std.ArrayList(u8), a: std.mem.Allocator, text: []const u8) !void {
+pub fn line(list: *std.ArrayList(u8), a: std.mem.Allocator, text: []const u8) !void {
     var rest = text;
     var first = true;
     while (true) {
@@ -52,7 +52,7 @@ fn line(list: *std.ArrayList(u8), a: std.mem.Allocator, text: []const u8) !void 
     }
 }
 
-fn escaped(a: std.mem.Allocator, text: []const u8) ![]u8 {
+pub fn escaped(a: std.mem.Allocator, text: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     for (text) |c| switch (c) {
         '\\' => try out.appendSlice(a, "\\\\"),
@@ -382,7 +382,7 @@ fn parseSpan(text: []const u8) ?Span {
     return .{ .negative = negative, .total = total };
 }
 
-fn unescape(a: std.mem.Allocator, text: []const u8) ![]u8 {
+pub fn unescape(a: std.mem.Allocator, text: []const u8) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < text.len) : (i += 1) {
