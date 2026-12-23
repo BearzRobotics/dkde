@@ -66,6 +66,9 @@ While a text field is being edited only the Ctrl shortcuts work.
 # THUMBNAILS
 In the icon views (not Details) a picture shows its own thumbnail. Thumbnails other programs made in ~/.cache/thumbnails are used as they are; for pictures that have none, dkde-files makes one on a background thread (the ones in view first) and saves it there in the freedesktop format, so other programs can use it too. Only files on this computer are looked at, and a picture over the size limit (**thumbnail-max-size** in files.toml(5)) or of more than about 100 megapixels gets none. A thumbnail is made again when the picture changes. **thumbnails = false** turns it all off.
 
+# COMPARE
+With exactly two files selected, **Edit, Compare Two Files** (or the right-click entry) shows a unified diff of them, made by **diff**(1), in **dkde-edit**. The diff is saved as dkde-compare-XXXXXX.diff in the runtime folder (/tmp without one), which goes away when you log out. Two identical files say so. Folders and files on servers are not compared.
+
 # QUICK PREVIEW
 **Space** on one selected item opens a small window with a look at it: a picture shown to fit, the first 64 kB of a text file, or the icon, type and size of anything else (a folder, an archive, a program). Space or Escape closes it. Nothing is opened for editing or run. Only files on this computer are read, and a picture over 64 MB is not decoded.
 

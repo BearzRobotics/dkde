@@ -986,6 +986,7 @@ pub const FilesWindow = struct {
                 .separator,
                 mb.item(common.tr("_Rename"), "rename", "F2"),
                 mb.item(common.tr("Rename _Many\u{2026}"), "rename-many", "<Shift>F2"),
+                mb.item(common.tr("Co_mpare Two Files"), "compare", null),
                 mb.item(common.tr("Move to _Trash"), "trash", "Delete"),
                 mb.item(common.tr("_Delete Permanently"), "delete-permanent", "<Shift>Delete"),
                 .separator,
@@ -2721,6 +2722,40 @@ pub const FilesWindow = struct {
         self.journal.record(.{ .kind = .trash, .pairs = pairs.toOwnedSlice(a) catch return });
     }
 
+    /// Shows the differences between the two selected files (a unified diff) in dkde-edit. The diff is made
+    /// by `diff` into a file in the runtime folder; the paths are passed as arguments, never as shell text.
+    fn compareFiles(self: *FilesWindow) void {
+        var files = self.selectedFiles() catch return;
+        defer freeFiles(self.allocator, &files);
+        if (files.items.len != 2) {
+            self.status.setText(common.tr("Select exactly two files to compare."));
+            return;
+        }
+        var paths: [2][*:0]u8 = undefined;
+        var got: usize = 0;
+        defer for (paths[0..got]) |p| glib.free(p);
+        for (files.items) |f| {
+            const p = f.getPath() orelse break;
+            if (f.queryFileType(.{}, null) == .directory) {
+                glib.free(p);
+                break;
+            }
+            paths[got] = p;
+            got += 1;
+        }
+        if (got != 2) {
+            self.status.setText(common.tr("Only two files on this computer can be compared."));
+            return;
+        }
+        const script =
+            \\dir="${XDG_RUNTIME_DIR:-/tmp}"; out=$(mktemp "$dir/dkde-compare-XXXXXX.diff") || exit 1
+            \\{ diff -u -- "$1" "$2" 2>&1 || [ $? -eq 1 ]; } > "$out"
+            \\[ -s "$out" ] || echo 'The two files are identical.' > "$out"
+            \\exec dkde-edit "$out"
+        ;
+        common.appinfo.spawnIn(self.allocator, &.{ "sh", "-c", script, "sh", std.mem.span(paths[0]), std.mem.span(paths[1]) }, null);
+    }
+
     /// Space: a quick look at the one selected file.
     fn quickPreview(self: *FilesWindow) void {
         const file = self.singleSelected() orelse return;
@@ -3636,6 +3671,7 @@ pub const FilesWindow = struct {
         if (eql(u8, id, "cut")) return if (item and !sel.in_trash) .{ .label = t("Cut") } else null;
         if (eql(u8, id, "copy")) return if (item) .{ .label = t("Copy") } else null;
         if (eql(u8, id, "paste")) return if (!sel.in_trash and !self.find.showing_results) .{ .label = t("Paste"), .enabled = self.clipboardHasFiles() } else null;
+        if (eql(u8, id, "compare")) return if (item and !sel.in_trash and sel.count == 2) .{ .label = t("Compare Two Files") } else null;
         if (eql(u8, id, "rename-many")) return if (item and !sel.in_trash and sel.count > 1) .{ .label = t("Rename Many\u{2026}") } else null;
         if (eql(u8, id, "rename")) return if (item and !sel.in_trash) .{ .label = t("Rename\u{2026}"), .enabled = sel.count == 1 } else null;
         if (eql(u8, id, "trash")) return if (item and !sel.in_trash) .{ .label = t("Move to Trash") } else null;
@@ -4161,6 +4197,7 @@ pub const FilesWindow = struct {
             return self.applySort(key);
         }
         if (eql(u8, action, "rename-many")) return self.renameMany();
+        if (eql(u8, action, "compare")) return self.compareFiles();
         if (eql(u8, action, "preview")) return self.quickPreview();
         if (eql(u8, action, "undo")) return self.undoOrRedo(true);
         if (eql(u8, action, "redo")) return self.undoOrRedo(false);
