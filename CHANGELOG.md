@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-calendar: **drag events** to a new day or time in the Week and Day views, and **Print** (Options menu) for the month, week, day, agenda or tasks. Fixed: the Week/Day title went back to the month name after an event was saved.
 - dkde-calendar: **Tasks** view (to-dos with due day and time, priority, calendar, labels and notes; Overdue/Today/Upcoming/No date/Done), exported to and imported from .ics as VTODO.
 - dkde-settings **About** now also shows the OS version and website (from os-release), the machine model, swap, graphics adapters (named from pci.ids), each display, firmware (UEFI or BIOS), the session type and the DKDE version; Copy puts it all on the clipboard for a bug report.
 - **dinit services now install to `/lib/dinit.d`** (not `/etc/dinit.d`, which stays for your own and wins); Task Manager and Settings find them there. dkde-calendar: an event can have its own **time zone**; shown and reminded at your local time, written to .ics with its TZID.

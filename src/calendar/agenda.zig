@@ -167,6 +167,35 @@ pub fn agenda(allocator: std.mem.Allocator, list: []const Event, from: Date, cou
     return .{ .days = try days.toOwnedSlice(allocator), .allocator = allocator };
 }
 
+// ---- dragging -------------------------------------------------------------------------------------------
+
+/// `ev` moved by `delta` minutes on the clock of its own times, its length kept. An all-day event moves by whole
+/// days (the minutes are rounded to days). Used when an event is dragged in the week or day view.
+pub fn moved(ev: Event, delta: i64) Event {
+    var out = ev;
+    if (ev.all_day) {
+        const days = @divTrunc(delta, 1440);
+        out.date = ev.date.addDays(days);
+        out.end_date = ev.end_date.addDays(days);
+        return out;
+    }
+    const start_abs = ev.date.days() * 1440 + ev.start;
+    const length = (ev.end_date.days() * 1440 + ev.end) - start_abs;
+    const new_start = start_abs + delta;
+    const new_end = new_start + @max(length, 0);
+    out.date = Date.fromDays(@divFloor(new_start, 1440));
+    out.start = @intCast(@mod(new_start, 1440));
+    out.end_date = Date.fromDays(@divFloor(new_end, 1440));
+    out.end = @intCast(@mod(new_end, 1440));
+    return out;
+}
+
+/// Whether the view may drag this event: one of the user's own, and not a repeating one (a series is moved in the
+/// editor, where its rule is shown).
+pub fn draggable(ev: *const Event) bool {
+    return ev.source.len == 0 and ev.repeat == .none and ev.rrule.len == 0 and ev.recurrence.len == 0;
+}
+
 // ---- search ------------------------------------------------------------------------------------------
 
 /// Whether the title, place or notes of `ev` contain every word of `query`, ignoring case.
@@ -426,4 +455,54 @@ test "a zoned event with the real zone database lands on a day" {
         total += p.len;
     }
     try std.testing.expectEqual(@as(usize, 1), total);
+}
+
+test "moved keeps the length, crosses midnight, and moves all-day events by days" {
+    var e = mk("m", d1, 23 * 60, 23 * 60 + 30);
+    const later = moved(e, 90);
+    try std.testing.expectEqual(d1.addDays(1), later.date);
+    try std.testing.expectEqual(@as(u16, 30), later.start);
+    try std.testing.expectEqual(@as(u16, 60), later.end);
+    const earlier = moved(e, -24 * 60 - 23 * 60);
+    try std.testing.expectEqual(d1.addDays(-1), earlier.date);
+    try std.testing.expectEqual(@as(u16, 0), earlier.start);
+    e.all_day = true;
+    e.end_date = d1.addDays(1);
+    const shifted = moved(e, 3 * 1440 + 500);
+    try std.testing.expectEqual(d1.addDays(3), shifted.date);
+    try std.testing.expectEqual(d1.addDays(4), shifted.end_date);
+}
+
+test "draggable: own, single events only" {
+    var e = mk("m", d1, 60, 120);
+    try std.testing.expect(draggable(&e));
+    e.repeat = .weekly;
+    try std.testing.expect(!draggable(&e));
+    e.repeat = .none;
+    e.source = "acct";
+    try std.testing.expect(!draggable(&e));
+    e.source = "";
+    e.recurrence = "2026-12-23";
+    try std.testing.expect(!draggable(&e));
+}
+
+test "fuzz: moving then moving back is the identity" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var e = mk("m", Date.fromDays(smith.valueRangeAtMost(i32, 18000, 22000)), smith.valueRangeAtMost(u16, 0, 1439), 0);
+            e.end_date = e.date.addDays(smith.valueRangeAtMost(u8, 0, 3));
+            e.end = smith.valueRangeAtMost(u16, 0, 1439);
+            if (e.end_date.days() * 1440 + e.end < e.date.days() * 1440 + e.start) e.end_date = e.date.addDays(1);
+            const delta: i64 = smith.valueRangeAtMost(i32, -100000, 100000);
+            const there = moved(e, delta);
+            const back = moved(there, -delta);
+            try std.testing.expect(back.date.eql(e.date) and back.end_date.eql(e.end_date));
+            try std.testing.expectEqual(e.start, back.start);
+            try std.testing.expectEqual(e.end, back.end);
+            // The length is the same after the move.
+            const l0 = (e.end_date.days() * 1440 + e.end) - (e.date.days() * 1440 + e.start);
+            const l1 = (there.end_date.days() * 1440 + there.end) - (there.date.days() * 1440 + there.start);
+            try std.testing.expectEqual(l0, l1);
+        }
+    }.run, .{ .corpus = &.{ "", "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d" } });
 }

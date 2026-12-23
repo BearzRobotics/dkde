@@ -44,6 +44,8 @@ pub const Host = struct {
     new_at: *const fn (*anyopaque, Date, u16) void,
     edit: *const fn (*anyopaque, *const Event, Date) void,
     mode_changed: *const fn (*anyopaque, Mode) void,
+    /// An event was dragged to a new time: move it by this many minutes (a whole number of days for all-day ones).
+    move_event: *const fn (*anyopaque, *const Event, i64) void,
     /// Fills the Tasks page; the text is what the search box holds.
     fill_tasks: *const fn (*anyopaque, *gtk.Box, []const u8) void,
 };
@@ -75,7 +77,13 @@ fn rgb(c: events.Color) [3]f64 {
 }
 
 const Rect = struct { x: f64, y: f64, w: f64, h: f64 };
-const Hit = struct { rect: Rect, ev: *const Event, date: Date };
+const Hit = struct { rect: Rect, ev: *const Event, date: Date, start: u16 = 0, all_day: bool = false };
+
+/// An event being dragged: where it was taken and where the pointer is now.
+const Drag = struct { hit: Hit, x0: f64, y0: f64, x: f64, y: f64, active: bool = false };
+
+/// How the minutes of a drag are rounded.
+const snap_minutes: f64 = 15;
 
 /// A time grid of `days` columns: seven for the week, one for the day.
 const TimeGrid = struct {
@@ -89,6 +97,9 @@ const TimeGrid = struct {
     strip_h: f64 = strip_row + 4,
     hits: std.ArrayList(Hit) = .empty,
     scrolled: bool = false,
+    drag: ?Drag = null,
+    /// Set when a press turned into a drag, so that its release does not also open the editor.
+    dragged: bool = false,
 
     fn create(views: *Views, days: u8) *TimeGrid {
         const self = views.allocator.create(TimeGrid) catch @panic("OOM");
@@ -105,7 +116,13 @@ const TimeGrid = struct {
         area.as(gtk.Widget).setHexpand(1);
         const click = gtk.GestureClick.new();
         _ = gtk.GestureClick.signals.pressed.connect(click, *TimeGrid, &onPressed, self, .{});
+        _ = gtk.GestureClick.signals.released.connect(click, *TimeGrid, &onReleased, self, .{});
         area.as(gtk.Widget).addController(click.as(gtk.EventController));
+        const drag = gtk.GestureDrag.new();
+        _ = gtk.GestureDrag.signals.drag_begin.connect(drag, *TimeGrid, &onDragBegin, self, .{});
+        _ = gtk.GestureDrag.signals.drag_update.connect(drag, *TimeGrid, &onDragUpdate, self, .{});
+        _ = gtk.GestureDrag.signals.drag_end.connect(drag, *TimeGrid, &onDragEnd, self, .{});
+        area.as(gtk.Widget).addController(drag.as(gtk.EventController));
         return self;
     }
 
@@ -234,7 +251,7 @@ const TimeGrid = struct {
                     sub = std.fmt.bufPrint(&timebuf, "{s} \u{2013} {s}", .{ events.formatClock(&b1, p.start, twelve), events.formatClock(&b2, p.end % 1440, twelve) }) catch "";
                 }
                 block(cr, layout, r, color, p.ev.title, sub, fr, fgn, fb, p.begins, p.ends);
-                self.hits.append(self.views.allocator, .{ .rect = r, .ev = p.ev, .date = date }) catch {};
+                self.hits.append(self.views.allocator, .{ .rect = r, .ev = p.ev, .date = date, .start = p.start, .all_day = false }) catch {};
             }
 
             // Now.
@@ -282,7 +299,7 @@ const TimeGrid = struct {
                 const r: Rect = .{ .x = x0 + 2, .y = off + head_h + 2 + strip_n * strip_row, .w = col_w - 4, .h = strip_row - 2 };
                 strip_n += 1;
                 block(cr, layout, r, rgb(p.ev.color), p.ev.title, "", fr, fgn, fb, p.begins, p.ends);
-                self.hits.append(self.views.allocator, .{ .rect = r, .ev = p.ev, .date = date }) catch {};
+                self.hits.append(self.views.allocator, .{ .rect = r, .ev = p.ev, .date = date, .start = 0, .all_day = true }) catch {};
             }
         }
         cr.setSourceRgba(fr, fgn, fb, 0.25);
@@ -292,19 +309,104 @@ const TimeGrid = struct {
         cr.moveTo(0, off + top + 0.5);
         cr.lineTo(w, off + top + 0.5);
         cr.stroke();
+        self.drawGhost(cr, layout, col_w, top, fr, fgn, fb);
     }
 
-    fn onPressed(_: *gtk.GestureClick, presses: c_int, x: f64, y: f64, self: *TimeGrid) callconv(.c) void {
-        const host = self.views.host;
+    // ---- dragging an event to another time ----------------------------------------------------------
+
+    /// The minute, on the day's clock counted from 1970, that a point of the grid stands for, rounded to `snap`.
+    fn absMinute(self: *TimeGrid, x: f64, y: f64, all_day: bool) i64 {
+        const day = self.dayAt(x).days();
+        if (all_day) return day * 1440;
+        const minute = std.math.clamp((y - (head_h + self.strip_h)) / hour_h * 60, 0, 24 * 60 - 1);
+        return day * 1440 + @as(i64, @intFromFloat(@floor(minute / snap_minutes) * snap_minutes));
+    }
+
+    /// How far the drag moves the event, in minutes.
+    fn dragDelta(self: *TimeGrid, d: Drag) i64 {
+        return self.absMinute(d.x, d.y, d.hit.all_day) - self.absMinute(d.x0, d.y0, d.hit.all_day);
+    }
+
+    fn drawGhost(self: *TimeGrid, cr: *cairo.Context, layout: *pango.Layout, col_w: f64, top: f64, fr: f64, fgn: f64, fb: f64) void {
+        const d = self.drag orelse return;
+        if (!d.active) return;
+        const delta = self.dragDelta(d);
+        const orig_abs: i64 = d.hit.date.days() * 1440 + (if (d.hit.all_day) @as(i64, 0) else d.hit.start);
+        const now_abs = orig_abs + delta;
+        const col = @divFloor(now_abs, 1440) - self.first.days();
+        const col_shift = @as(f64, @floatFromInt(col - (d.hit.date.days() - self.first.days()))) * col_w;
+        var r = d.hit.rect;
+        r.x += col_shift;
+        if (!d.hit.all_day) r.y = top + @as(f64, @floatFromInt(@mod(now_abs, 1440))) / 60 * hour_h;
+        cr.save();
+        cr.setSourceRgba(0.21, 0.52, 0.89, 0.45);
+        cr.rectangle(r.x, r.y, r.w, r.h);
+        cr.fill();
+        cr.setSourceRgb(0.21, 0.52, 0.89);
+        cr.setLineWidth(2);
+        cr.rectangle(r.x, r.y, r.w, r.h);
+        cr.stroke();
+        cr.restore();
+        if (!d.hit.all_day) {
+            var b: [16]u8 = undefined;
+            const twelve = self.views.host.twelve_hour(self.views.host.ctx);
+            cr.setSourceRgb(fr, fgn, fb);
+            drawText(cr, layout, events.formatClock(&b, @intCast(@mod(now_abs, 1440)), twelve), r.x + 7, r.y + 2, r.w - 10, false);
+        }
+    }
+
+    fn hitAt(self: *TimeGrid, x: f64, y: f64) ?Hit {
         var i = self.hits.items.len;
         while (i > 0) {
             i -= 1;
             const hit = self.hits.items[i];
-            if (x >= hit.rect.x and x < hit.rect.x + hit.rect.w and y >= hit.rect.y and y < hit.rect.y + hit.rect.h) {
-                host.edit(host.ctx, hit.ev, hit.date);
-                return;
-            }
+            if (x >= hit.rect.x and x < hit.rect.x + hit.rect.w and y >= hit.rect.y and y < hit.rect.y + hit.rect.h) return hit;
         }
+        return null;
+    }
+
+    fn onDragBegin(_: *gtk.GestureDrag, x: f64, y: f64, self: *TimeGrid) callconv(.c) void {
+        self.dragged = false;
+        self.drag = null;
+        const hit = self.hitAt(x, y) orelse return;
+        if (!agenda_mod.draggable(hit.ev)) return;
+        self.drag = .{ .hit = hit, .x0 = x, .y0 = y, .x = x, .y = y };
+    }
+
+    fn onDragUpdate(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *TimeGrid) callconv(.c) void {
+        const d = &(self.drag orelse return);
+        d.x = std.math.clamp(d.x0 + dx, gutter, @as(f64, @floatFromInt(self.area.as(gtk.Widget).getWidth())) - 1);
+        d.y = d.y0 + dy;
+        // A click that wobbles is still a click.
+        if (!d.active and (@abs(dx) > 5 or @abs(dy) > 5)) {
+            d.active = true;
+            self.dragged = true;
+        }
+        if (d.active) self.area.as(gtk.Widget).queueDraw();
+    }
+
+    fn onDragEnd(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *TimeGrid) callconv(.c) void {
+        var d = self.drag orelse return;
+        self.drag = null;
+        self.area.as(gtk.Widget).queueDraw();
+        if (!d.active) return;
+        d.x = std.math.clamp(d.x0 + dx, gutter, @as(f64, @floatFromInt(self.area.as(gtk.Widget).getWidth())) - 1);
+        d.y = d.y0 + dy;
+        const delta = self.dragDelta(d);
+        if (delta != 0) self.views.host.move_event(self.views.host.ctx, d.hit.ev, delta);
+    }
+
+    fn onReleased(_: *gtk.GestureClick, presses: c_int, x: f64, y: f64, self: *TimeGrid) callconv(.c) void {
+        _ = presses;
+        if (self.dragged) return;
+        const hit = self.hitAt(x, y) orelse return;
+        self.views.host.edit(self.views.host.ctx, hit.ev, hit.date);
+    }
+
+    fn onPressed(_: *gtk.GestureClick, presses: c_int, x: f64, y: f64, self: *TimeGrid) callconv(.c) void {
+        const host = self.views.host;
+        // On an event the release decides (a drag is not a click).
+        if (self.hitAt(x, y) != null) return;
         const off = self.scroll.getVadjustment().getValue();
         if (x < gutter or y < off + head_h + self.strip_h) {
             if (y < off + head_h and x >= gutter) host.select(host.ctx, self.dayAt(x));

@@ -123,6 +123,8 @@ const views_mod = @import("views.zig");
 const calendars = @import("calendars.zig");
 const calmanager = @import("calmanager.zig");
 const tasksview = @import("tasksview.zig");
+const agenda_mod = @import("agenda.zig");
+const printout = @import("printout.zig");
 const todos_mod = common.todos;
 const civil = common.civil;
 const Date = civil.Date;
@@ -492,6 +494,11 @@ pub const CalendarApp = struct {
             _ = gtk.Button.signals.clicked.connect(b, *FileCtx, &onFileButton, &self.file_ctx[ci], .{});
             options_box.append(b.as(gtk.Widget));
         }
+        const print_button = gtk.Button.newWithLabel(common.tr("Print\u{2026}"));
+        print_button.as(gtk.Widget).addCssClass("flat");
+        print_button.as(gtk.Widget).setTooltipText(common.tr("Print what the view shows: the month, week, day or agenda, or the tasks"));
+        _ = gtk.Button.signals.clicked.connect(print_button, *CalendarApp, &onPrint, self, .{});
+        options_box.append(print_button.as(gtk.Widget));
         const sync_now = gtk.Button.newWithLabel(common.tr("Sync now"));
         sync_now.as(gtk.Widget).addCssClass("flat");
         _ = gtk.Button.signals.clicked.connect(sync_now, *CalendarApp, &onSyncNow, self, .{});
@@ -557,6 +564,7 @@ pub const CalendarApp = struct {
             .edit = hostEdit,
             .mode_changed = hostMode,
             .fill_tasks = hostFillTasks,
+            .move_event = hostMoveEvent,
         }, grid_scroll.as(gtk.Widget), self.month_label, views_mod.Mode.parse(mode_name));
         const cal_box = gtk.Box.new(.vertical, 4);
         const cal_popover = gtk.Popover.new();
@@ -1014,6 +1022,46 @@ pub const CalendarApp = struct {
         const self: *CalendarApp = @ptrCast(@alignCast(ctx));
         // The copy on screen has its calendar's colour baked in; the editor works on the stored event.
         editor.open(self, self.list.find(ev.id) orelse ev, date);
+    }
+
+    /// Prints what the view shows.
+    fn onPrint(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
+        const a = std.heap.c_allocator;
+        const sel = self.selected;
+        var hb: [96]u8 = undefined;
+        const markup = switch (self.views.mode) {
+            .tasks => printout.tasksMarkup(a, self.todo_list.items, self.show_done_todos, common.tr("Tasks")),
+            .month => blk: {
+                const first: Date = .{ .year = sel.year, .month = sel.month, .day = 1 };
+                const head = std.fmt.bufPrint(&hb, "{s} {d}", .{ calsys.monthName(.gregorian, sel.month), sel.year }) catch "";
+                break :blk printout.eventsMarkup(a, self.visible, first, civil.daysInMonth(sel.year, sel.month), self.twelve_hour, head);
+            },
+            .week => blk: {
+                const first = sel.addDays(-@as(i64, sel.weekday()));
+                const head = std.fmt.bufPrint(&hb, "{s} {d}, {d}", .{ calsys.monthName(.gregorian, first.month), first.day, first.year }) catch "";
+                break :blk printout.eventsMarkup(a, self.visible, first, 7, self.twelve_hour, head);
+            },
+            .day => blk: {
+                const head = std.fmt.bufPrint(&hb, "{s} {d}, {d}", .{ calsys.monthName(.gregorian, sel.month), sel.day, sel.year }) catch "";
+                break :blk printout.eventsMarkup(a, self.visible, sel, 1, self.twelve_hour, head);
+            },
+            .agenda => blk: {
+                const head = std.fmt.bufPrint(&hb, "{s} {d}, {d}", .{ calsys.monthName(.gregorian, sel.month), sel.day, sel.year }) catch "";
+                break :blk printout.eventsMarkup(a, self.visible, sel, 30, self.twelve_hour, head);
+            },
+        } catch return self.say("Nothing could be printed.");
+        printout.print(self.window.as(gtk.Window), "Calendar", markup);
+    }
+
+    /// An event was dragged to a new time in the week or day view.
+    fn hostMoveEvent(ctx: *anyopaque, ev: *const events.Event, delta: i64) void {
+        const self: *CalendarApp = @ptrCast(@alignCast(ctx));
+        // The copy on screen has its calendar's colour baked in; the stored event is what is moved.
+        const stored = self.list.find(ev.id) orelse return;
+        if (!agenda_mod.draggable(stored)) return;
+        const shifted = agenda_mod.moved(stored.*, delta);
+        events.save(self.allocator, &self.cfg, shifted) catch return self.say("The event could not be moved.");
+        self.eventsChanged();
     }
 
     fn hostFillTasks(ctx: *anyopaque, box: *gtk.Box, query: []const u8) void {
@@ -1779,6 +1827,8 @@ pub const CalendarApp = struct {
         self.syncNow(false);
         self.rebuildGrid();
         self.showEvents();
+        // The grid put the month's title back; the week, day and agenda views name themselves again.
+        self.views.refresh();
     }
 
     // ---- iCalendar import, export and the sync file ----------------------------------------
@@ -2184,6 +2234,7 @@ test {
     _ = @import("repeat.zig");
     _ = @import("calendars.zig");
     _ = @import("tasksview.zig");
+    _ = @import("printout.zig");
     _ = @import("rosstamp.zig");
     _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");
