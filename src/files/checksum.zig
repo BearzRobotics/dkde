@@ -52,6 +52,18 @@ pub const Hasher = struct {
     }
 };
 
+/// Which of the sums `pasted` is: the first word of it (so "hash  file" lines from sha256sum work),
+/// ignoring case, or null when it is none of them (or is empty).
+pub fn which(sums: *const Sums, pasted: []const u8) ?[]const u8 {
+    const word = std.mem.sliceTo(std.mem.trim(u8, pasted, " \t\r\n"), ' ');
+    const first = std.mem.sliceTo(word, '\t');
+    if (first.len == 0) return null;
+    const names = [_][]const u8{ "MD5", "SHA-1", "SHA-256", "SHA-512" };
+    const values = [_][]const u8{ &sums.md5, &sums.sha1, &sums.sha256, &sums.sha512 };
+    for (names, values) |name, value| if (std.ascii.eqlIgnoreCase(first, value)) return name;
+    return null;
+}
+
 pub const Result = struct {
     sums: ?Sums = null,
     /// The file could not be read to its end (or the work was stopped).
@@ -204,4 +216,34 @@ fn fuzzChunks(_: void, smith: *std.testing.Smith) anyerror!void {
 
 test "fuzz: hashing in pieces gives the hash of the whole" {
     try std.testing.fuzz({}, fuzzChunks, .{ .corpus = &.{ "", "abc", "The quick brown fox jumps over the lazy dog" } });
+}
+
+test "a pasted checksum is matched to its kind, however it is written" {
+    var h: Hasher = .{};
+    h.update("abc");
+    const s = h.final();
+    try std.testing.expectEqualStrings("MD5", which(&s, "900150983CD24FB0D6963F7D28E17F72").?);
+    try std.testing.expectEqualStrings("SHA-1", which(&s, "  a9993e364706816aba3e25717850c26c9cd0d89d \n").?);
+    try std.testing.expectEqualStrings("SHA-256", which(&s, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  file.iso").?);
+    try std.testing.expect(which(&s, "") == null);
+    try std.testing.expect(which(&s, "900150983cd24fb0d6963f7d28e17f7") == null); // one short
+    try std.testing.expect(which(&s, "900150983cd24fb0d6963f7d28e17f72x") == null);
+}
+
+fn fuzzWhich(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [200]u8 = undefined;
+    const len = smith.slice(&buf);
+    var h: Hasher = .{};
+    h.update("abc");
+    const s = h.final();
+    // Anything that matches must really be one of the four sums (first word, any case).
+    if (which(&s, buf[0..len])) |name| {
+        const word = std.mem.sliceTo(std.mem.sliceTo(std.mem.trim(u8, buf[0..len], " \t\r\n"), ' '), '\t');
+        try std.testing.expect(word.len == 32 or word.len == 40 or word.len == 64 or word.len == 128);
+        try std.testing.expect(name.len >= 3);
+    }
+}
+
+test "fuzz: only a real checksum matches" {
+    try std.testing.fuzz({}, fuzzWhich, .{ .corpus = &.{ "", "900150983cd24fb0d6963f7d28e17f72", "x y", "\t\t" } });
 }

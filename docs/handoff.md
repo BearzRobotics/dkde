@@ -8,7 +8,21 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-22, v0.3.9-rc26)
+## Start here (2026-12-23, after rc26: unreleased dkde-files work)
+
+Unreleased on master (nothing tagged since rc26; see CHANGELOG "Unreleased"): dkde-files gained New File and templates, Copy
+Location, Create Link, icon zoom, folder size and free space, picture thumbnails (src/files/thumbs.zig), Undo/Redo
+(src/files/undo.zig, journal of rename/move/copy/trash/new; copies and creations undo to the Trash, nothing is overwritten),
+View > Sort by menu items, bookmark rename/move (sidebar menu; names in `[bookmarks] labels`), Checksums with a compare box,
+Rename Many (src/files/bulk.zig engine + bulkui.zig dialog), and Space quick preview (src/files/preview.zig). Fixed on the way:
+rebuilding the sidebar looped forever when a sidebar menu was open (it hung "Remove from bookmarks").
+Each has unit tests; pure parts also have fuzz tests. Checked live in a headless labwc (harness: /stuff/tmp/claude/guitest.sh,
+not in the repo). NOT verified: the sidebar drag-and-drop bookmark and Ctrl+wheel zoom (the virtual pointer cannot do them),
+copy/move undo through a real paste (the journal and the planner are tested, the live paste was not driven), nothing run on
+test machine 157. Not built: Group By, Recent/Starred, compare two files, tags/ratings, split view.
+`dkde-pointer` key events from separate invocations lose focus on a text entry: do key sequences in one invocation.
+
+## Earlier (2026-12-22, v0.3.9-rc26)
 
 rc26: dkde-files bookmarks from a folder's right-click menu and by dropping folders on the sidebar (Ctrl+D unchanged; the
 drop is untested in a running session, the virtual pointer cannot start a drag); dkde-files polls every 3 s when a folder

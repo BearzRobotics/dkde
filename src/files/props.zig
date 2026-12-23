@@ -174,6 +174,8 @@ const Edit = struct {
     sums_button: ?*gtk.Button = null,
     sums_label: ?*gtk.Label = null,
     sums_run: ?*checksum.Handle = null,
+    sums: ?checksum.Sums = null,
+    sums_check: ?*gtk.Label = null,
     first_text: []const u8 = "",
     file: *gio.File,
     window: *gtk.Window,
@@ -216,11 +218,40 @@ fn onChecksums(data: *anyopaque, result: *const checksum.Result) void {
         label.setText(std.fmt.bufPrintSentinel(&text, "MD5\n{s}\nSHA-1\n{s}\nSHA-256\n{s}\nSHA-512\n{s}", .{ s.md5, s.sha1, s.sha256, s.sha512 }, 0) catch "");
         label.as(gtk.Widget).setVisible(1);
         button.as(gtk.Widget).setVisible(0);
+        edit.sums = s;
+        addCompare(edit, label);
     } else {
         label.setText(common.tr("The file could not be read."));
         label.as(gtk.Widget).setVisible(1);
         button.as(gtk.Widget).setVisible(0);
     }
+}
+
+/// Under the sums: a box to paste a published checksum into, and whether it matches.
+fn addCompare(edit: *Edit, below: *gtk.Label) void {
+    const holder: *gtk.Box = @ptrCast(@alignCast(below.as(gtk.Widget).getParent() orelse return));
+    const entry = gtk.Entry.new();
+    entry.setPlaceholderText(common.tr("Paste a checksum to compare"));
+    holder.append(entry.as(gtk.Widget));
+    const verdict = gtk.Label.new("");
+    verdict.setXalign(0);
+    holder.append(verdict.as(gtk.Widget));
+    edit.sums_check = verdict;
+    _ = gtk.Editable.signals.changed.connect(entry.as(gtk.Editable), *Edit, &onCompare, edit, .{});
+}
+
+fn onCompare(entry: *gtk.Editable, edit: *Edit) callconv(.c) void {
+    const verdict = edit.sums_check orelse return;
+    const sums = edit.sums orelse return;
+    const text = std.mem.span(entry.getText());
+    if (std.mem.trim(u8, text, " \t\r\n").len == 0) {
+        verdict.setText("");
+        return;
+    }
+    var buf: [96]u8 = undefined;
+    if (checksum.which(&sums, text)) |name| {
+        verdict.setText(std.fmt.bufPrintSentinel(&buf, "{s} matches", .{name}, 0) catch "");
+    } else verdict.setText(common.tr("Does not match any of these"));
 }
 
 fn onDestroy(_: *gtk.Window, edit: *Edit) callconv(.c) void {
