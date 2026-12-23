@@ -816,6 +816,126 @@ test "linkName numbers the links and fits a file name" {
     try std.testing.expect(cut.len <= name_max and std.unicode.utf8ValidateSlice(cut));
 }
 
+/// Moves the item at `from` to `to`, shifting the ones between (a drag in a list). Out of range: nothing.
+pub fn moveIndex(comptime T: type, items: []T, from: usize, to: usize) void {
+    if (from >= items.len or to >= items.len or from == to) return;
+    if (from < to) {
+        std.mem.rotate(T, items[from .. to + 1], 1);
+    } else {
+        const span = items[to .. from + 1];
+        std.mem.rotate(T, span, span.len - 1);
+    }
+}
+
+/// A bookmark's own name. `entries` hold "path<TAB>name"; null when `path` has none.
+pub fn bookmarkLabel(entries: []const []const u8, path: []const u8) ?[]const u8 {
+    for (entries) |entry| {
+        if (entry.len > path.len and entry[path.len] == '\t' and std.mem.eql(u8, entry[0..path.len], path)) return entry[path.len + 1 ..];
+    }
+    return null;
+}
+
+/// The label entries with `path`'s replaced by `name` (removed when `name` is null or empty). A path or
+/// name with a tab or a line break is refused (the list is returned as it was): the entry could not be
+/// read back. Entries of paths not in `keep` are dropped, so the list does not outgrow the bookmarks.
+pub fn withBookmarkLabel(a: std.mem.Allocator, entries: []const []const u8, keep: []const []const u8, path: []const u8, name: ?[]const u8) ![][]u8 {
+    var out: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (out.items) |e| a.free(e);
+        out.deinit(a);
+    }
+    const bad = std.mem.indexOfAny(u8, path, "\t\r\n") != null or (if (name) |n| std.mem.indexOfAny(u8, n, "\t\r\n") != null else false);
+    for (entries) |entry| {
+        const tab = std.mem.indexOfScalar(u8, entry, '\t') orelse continue;
+        const entry_path = entry[0..tab];
+        var wanted = false;
+        for (keep) |k| if (std.mem.eql(u8, k, entry_path)) {
+            wanted = true;
+        };
+        if (!wanted) continue;
+        if (!bad and std.mem.eql(u8, entry_path, path)) continue;
+        try out.append(a, try a.dupe(u8, entry));
+    }
+    if (!bad) if (name) |n| if (n.len > 0) {
+        var wanted = false;
+        for (keep) |k| if (std.mem.eql(u8, k, path)) {
+            wanted = true;
+        };
+        if (wanted) try out.append(a, try std.fmt.allocPrint(a, "{s}\t{s}", .{ path, n }));
+    };
+    return out.toOwnedSlice(a);
+}
+
+fn freeAll(a: std.mem.Allocator, list: [][]u8) void {
+    for (list) |e| a.free(e);
+    a.free(list);
+}
+
+test "moving an item in a list keeps the others in order" {
+    var items = [_]u8{ 'a', 'b', 'c', 'd' };
+    moveIndex(u8, &items, 0, 2);
+    try std.testing.expectEqualStrings("bcad", &items);
+    moveIndex(u8, &items, 3, 0);
+    try std.testing.expectEqualStrings("dbca", &items);
+    moveIndex(u8, &items, 1, 1);
+    moveIndex(u8, &items, 9, 0);
+    moveIndex(u8, &items, 0, 9);
+    try std.testing.expectEqualStrings("dbca", &items);
+}
+
+test "bookmark names are kept, replaced, removed and read back" {
+    const a = std.testing.allocator;
+    const keep = [_][]const u8{ "/home/a", "/home/a b", "/srv" };
+    var list = try withBookmarkLabel(a, &.{}, &keep, "/home/a", "Work");
+    defer freeAll(a, list);
+    try std.testing.expectEqualStrings("Work", bookmarkLabel(list, "/home/a").?);
+    try std.testing.expect(bookmarkLabel(list, "/home") == null);
+    const second = try withBookmarkLabel(a, list, &keep, "/home/a b", "Two words");
+    freeAll(a, list);
+    list = second;
+    const third = try withBookmarkLabel(a, list, &keep, "/home/a", "Renamed");
+    freeAll(a, list);
+    list = third;
+    try std.testing.expectEqualStrings("Renamed", bookmarkLabel(list, "/home/a").?);
+    try std.testing.expectEqualStrings("Two words", bookmarkLabel(list, "/home/a b").?);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    // A bookmark that is gone takes its name with it; an empty name removes it.
+    const fourth = try withBookmarkLabel(a, list, &.{"/home/a"}, "/home/a", "");
+    freeAll(a, list);
+    list = fourth;
+    try std.testing.expectEqual(@as(usize, 0), list.len);
+    // Refused: a tab would make the entry read back as another path.
+    const refused = try withBookmarkLabel(a, &.{}, &keep, "/srv", "a\tb");
+    defer freeAll(a, refused);
+    try std.testing.expectEqual(@as(usize, 0), refused.len);
+}
+
+fn fuzzLists(_: void, smith: *std.testing.Smith) anyerror!void {
+    var buf: [64]u8 = undefined;
+    const len = smith.slice(&buf);
+    var items = [_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    var i: usize = 0;
+    while (i + 1 < len) : (i += 2) {
+        moveIndex(u8, &items, buf[i] % 10, buf[i + 1] % 10);
+        // Always a permutation: nothing lost or doubled.
+        var seen: u8 = 0;
+        for (items) |x| seen |= @as(u8, 1) << @intCast(x);
+        try std.testing.expectEqual(@as(u8, 255), seen);
+    }
+    // Labels: whatever is asked, what is stored reads back, or nothing is stored.
+    const a = std.testing.allocator;
+    const keep = [_][]const u8{ "/p", "/q" };
+    const name = buf[0..@min(len, 20)];
+    const list = try withBookmarkLabel(a, &.{}, &keep, "/p", name);
+    defer freeAll(a, list);
+    if (bookmarkLabel(list, "/p")) |got| try std.testing.expectEqualStrings(name, got) else try std.testing.expectEqual(@as(usize, 0), list.len);
+    try std.testing.expect(bookmarkLabel(list, "/q") == null);
+}
+
+test "fuzz: list moves and bookmark names" {
+    try std.testing.fuzz({}, fuzzLists, .{ .corpus = &.{ "", "\x00\x03\x05\x01", "name with\ttab", "\x07\x00\x00\x07\x03\x04" } });
+}
+
 fn fuzzNames(_: void, smith: *std.testing.Smith) anyerror!void {
     var buf: [400]u8 = undefined;
     const len = smith.slice(&buf);

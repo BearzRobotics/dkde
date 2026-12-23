@@ -1710,7 +1710,8 @@ pub const FilesWindow = struct {
     // ---- sidebar ---------------------------------------------------------
 
     fn rebuildSidebar(self: *FilesWindow) void {
-        while (self.sidebar.as(gtk.Widget).getFirstChild()) |child| self.sidebar.remove(child);
+        // Rows only: a menu open on the sidebar is a child of the list too, and cannot be removed as a row.
+        while (self.sidebar.getRowAtIndex(0)) |row| self.sidebar.remove(row.as(gtk.Widget));
         for (self.sidebar_paths.items) |p| if (p) |s| self.allocator.free(s);
         self.sidebar_paths.clearRetainingCapacity();
         self.sidebar_bookmark.clearRetainingCapacity();
@@ -1749,8 +1750,10 @@ pub const FilesWindow = struct {
         if (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) |list| {
             defer common.config.freeStringList(self.allocator, list);
             if (list.len > 0) self.addSidebarHeading(common.tr("Bookmarks"));
+            const labels = self.config.getStringList(self.allocator, "bookmarks", "labels") catch null;
+            defer if (labels) |l| common.config.freeStringList(self.allocator, l);
             for (list) |path| {
-                const base = std.fs.path.basename(path);
+                const base = (if (labels) |l| pure.bookmarkLabel(@ptrCast(l), path) else null) orelse std.fs.path.basename(path);
                 var buf: [256]u8 = undefined;
                 const label = std.fmt.bufPrintSentinel(&buf, "{s}", .{base}, 0) catch continue;
                 self.addSidebarRow(label, "folder-symbolic", path, true);
@@ -3255,7 +3258,62 @@ pub const FilesWindow = struct {
         defer list.deinit(self.allocator);
         for (existing) |p| if (!std.mem.eql(u8, p, path)) list.append(self.allocator, p) catch return;
         self.config.setStringList("bookmarks", "paths", list.items) catch return;
+        self.setBookmarkLabel(path, null);
         self.rebuildSidebar();
+    }
+
+    /// Gives the bookmark `path` its own name (null or empty: the folder's name again).
+    fn setBookmarkLabel(self: *FilesWindow, path: []const u8, name: ?[]const u8) void {
+        const paths = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
+        defer common.config.freeStringList(self.allocator, paths);
+        const labels = self.config.getStringList(self.allocator, "bookmarks", "labels") catch null;
+        defer if (labels) |l| common.config.freeStringList(self.allocator, l);
+        const next = pure.withBookmarkLabel(self.allocator, if (labels) |l| @as([]const []const u8, @ptrCast(l)) else &.{}, @ptrCast(paths), path, name) catch return;
+        defer {
+            for (next) |e| self.allocator.free(e);
+            self.allocator.free(next);
+        }
+        self.config.setStringList("bookmarks", "labels", @ptrCast(next)) catch return;
+    }
+
+    /// Moves the bookmark `path` up (-1) or down (+1) in the sidebar.
+    fn moveBookmark(self: *FilesWindow, path: []const u8, delta: i32) void {
+        const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
+        defer common.config.freeStringList(self.allocator, existing);
+        var from: ?usize = null;
+        for (existing, 0..) |p, i| if (std.mem.eql(u8, p, path)) {
+            from = i;
+        };
+        const at = from orelse return;
+        const to: i64 = @as(i64, @intCast(at)) + delta;
+        if (to < 0 or to >= existing.len) return;
+        const items = self.allocator.alloc([]const u8, existing.len) catch return;
+        defer self.allocator.free(items);
+        for (existing, items) |p, *slot| slot.* = p;
+        pure.moveIndex([]const u8, items, at, @intCast(to));
+        self.config.setStringList("bookmarks", "paths", items) catch return;
+        self.rebuildSidebar();
+    }
+
+    const BookmarkName = struct { window: *FilesWindow, path: [:0]u8 };
+
+    fn onBookmarkName(ctx: *BookmarkName, text: ?[:0]const u8) void {
+        defer {
+            std.heap.c_allocator.free(ctx.path);
+            std.heap.c_allocator.destroy(ctx);
+        }
+        const name = text orelse return;
+        ctx.window.setBookmarkLabel(ctx.path, name);
+        ctx.window.rebuildSidebar();
+    }
+
+    fn renameBookmark(self: *FilesWindow, path: []const u8) void {
+        const ctx = std.heap.c_allocator.create(BookmarkName) catch return;
+        ctx.* = .{ .window = self, .path = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return std.heap.c_allocator.destroy(ctx) };
+        const labels = self.config.getStringList(self.allocator, "bookmarks", "labels") catch null;
+        defer if (labels) |l| common.config.freeStringList(self.allocator, l);
+        const shown = (if (labels) |l| pure.bookmarkLabel(@ptrCast(l), path) else null) orelse std.fs.path.basename(path);
+        self.promptText(common.tr("Rename Bookmark"), shown, BookmarkName, onBookmarkName, ctx);
     }
 
     // ---- text prompt -----------------------------------------------------
@@ -5163,7 +5221,7 @@ pub const FilesWindow = struct {
         self.updateStatus();
     }
 
-    const SideKind = enum { open, new_tab, new_window, terminal, remove_bookmark, disconnect, unmount };
+    const SideKind = enum { open, new_tab, new_window, terminal, remove_bookmark, rename_bookmark, reset_bookmark, bookmark_up, bookmark_down, disconnect, unmount };
     const SideAction = struct { window: *FilesWindow, popover: *gtk.Popover, path: [:0]u8, kind: SideKind };
 
     fn onSideAction(_: *gtk.Button, ctx: *SideAction) callconv(.c) void {
@@ -5180,6 +5238,13 @@ pub const FilesWindow = struct {
             .new_window => common.appinfo.spawnIn(self.allocator, &.{ "dkde-files", path }, if (isRemote(path)) "/" else path),
             .terminal => common.appinfo.spawnIn(self.allocator, &.{"dkde-term"}, path),
             .remove_bookmark => self.removeBookmark(path),
+            .rename_bookmark => self.renameBookmark(path),
+            .reset_bookmark => {
+                self.setBookmarkLabel(path, null);
+                self.rebuildSidebar();
+            },
+            .bookmark_up => self.moveBookmark(path, -1),
+            .bookmark_down => self.moveBookmark(path, 1),
             .disconnect => self.ejectDevice(path),
             .unmount => self.unmountPath(path),
         }
@@ -5232,7 +5297,13 @@ pub const FilesWindow = struct {
         self.sideItem(box, popover, common.tr("Open in new tab"), path, .new_tab);
         self.sideItem(box, popover, common.tr("Open in new window"), path, .new_window);
         if (!remote) self.sideItem(box, popover, common.tr("Open in terminal"), path, .terminal);
-        if (self.sidebar_bookmark.items[index]) self.sideItem(box, popover, common.tr("Remove from bookmarks"), path, .remove_bookmark);
+        if (self.sidebar_bookmark.items[index]) {
+            self.sideItem(box, popover, common.tr("Rename\u{2026}"), path, .rename_bookmark);
+            self.sideItem(box, popover, common.tr("Use the folder\u{2019}s name"), path, .reset_bookmark);
+            self.sideItem(box, popover, common.tr("Move up"), path, .bookmark_up);
+            self.sideItem(box, popover, common.tr("Move down"), path, .bookmark_down);
+            self.sideItem(box, popover, common.tr("Remove from bookmarks"), path, .remove_bookmark);
+        }
         if (remote and isDeviceScheme(pure.schemeOf(path))) self.sideItem(box, popover, common.tr("Disconnect"), path, .disconnect);
         if (!remote and (std.mem.startsWith(u8, path, "/media/") or std.mem.startsWith(u8, path, "/mnt/") or std.mem.startsWith(u8, path, "/run/media/"))) self.sideItem(box, popover, common.tr("Unmount"), path, .unmount);
         popover.setChild(box.as(gtk.Widget));

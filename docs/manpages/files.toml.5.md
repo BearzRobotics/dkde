@@ -36,7 +36,8 @@ Keys missing from your file take the system value, then the built-in default. A 
 # [bookmarks]
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| paths | array of strings | [] | Folders listed in the sidebar. Ctrl+D adds the current folder; the sidebar menu removes one. |
+| paths | array of strings | [] | Folders listed in the sidebar, in order. Ctrl+D, the folder's right-click menu, or dropping a folder on the sidebar adds one; the sidebar menu renames, moves up or down, or removes one. |
+| labels | array of strings | [] | Names you gave bookmarks, each "PATH" and the name joined by a tab. Written by Rename in the sidebar menu; a bookmark without one shows its folder's name. |
 
 # [context]
 The right-click menu is built from lists of ids separated by ";". "--" is a separator. Spaces around ids are ignored; an id that is not valid for the selection is left out. Entries of the form **cmd:LABEL** run the command of the same label in [context-commands].
