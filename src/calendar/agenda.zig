@@ -156,7 +156,8 @@ pub fn matches(ev: *const Event, query: []const u8) bool {
         any = true;
         if (std.ascii.findIgnoreCase(ev.title, w) == null and
             std.ascii.findIgnoreCase(ev.location, w) == null and
-            std.ascii.findIgnoreCase(ev.notes, w) == null) return false;
+            std.ascii.findIgnoreCase(ev.notes, w) == null and
+            std.ascii.findIgnoreCase(ev.categories, w) == null) return false;
     }
     return any;
 }
@@ -273,6 +274,8 @@ test "matches: every word, any case, title place or notes" {
     var e = mk("Dentist", d1, 0, 60);
     e.location = "Main Street";
     e.notes = "bring the form";
+    e.categories = "Client,Urgent";
+    try std.testing.expect(matches(&e, "urgent"));
     try std.testing.expect(matches(&e, "dent"));
     try std.testing.expect(matches(&e, "DENTIST street"));
     try std.testing.expect(matches(&e, "form"));

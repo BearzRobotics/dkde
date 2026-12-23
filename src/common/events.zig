@@ -88,6 +88,10 @@ pub const Event = struct {
     remind: i32 = -1,
     /// More reminders, as minutes separated by commas ("60,1440"): a second and third warning.
     remind_more: []const u8 = "",
+    /// The id of the local calendar the event is on ("work"); empty for none.
+    calendar: []const u8 = "",
+    /// Labels, separated by commas ("Client,Urgent"), for finding and grouping events.
+    categories: []const u8 = "",
     /// The online account this event came from (see feeds.zig); empty for the
     /// user's own events. An event with a source is read-only: the next sync
     /// would bring it back.
@@ -353,6 +357,8 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const config_mod.Config) !List {
             .color = Color.parse(color_text),
             .remind = cfg.getIntOrText(group, "remind", -1),
             .remind_more = try cfg.getString(a, group, "remind-more", ""),
+            .calendar = try cfg.getString(a, group, "calendar", ""),
+            .categories = try cfg.getString(a, group, "categories", ""),
             .rrule = try cfg.getString(a, group, "rrule", ""),
             .except = try cfg.getString(a, group, "except", ""),
             .recurrence = try cfg.getString(a, group, "recurrence", ""),
@@ -385,7 +391,7 @@ fn pairsFor(a: std.mem.Allocator, ev: Event) !config_mod.Config.GroupItem {
         .{ .key = "remind", .value = try std.fmt.allocPrintSentinel(a, "{d}", .{ev.remind}, 0), .kind = .integer },
     });
     // Only imported series have these; the group is replaced whole, so leaving one out clears it.
-    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence }, .{ "remind-more", ev.remind_more } }) |extra| {
+    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence }, .{ "remind-more", ev.remind_more }, .{ "calendar", ev.calendar }, .{ "categories", ev.categories } }) |extra| {
         if (extra[1].len > 0) try pairs.append(a, .{ .key = extra[0], .value = try a.dupeSentinel(u8, extra[1], 0) });
     }
     return .{ .group = group, .pairs = pairs.items };

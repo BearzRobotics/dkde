@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-calendar: **several local calendars** (Work, Clients, Personal) with a colour each, a **Calendars** menu to show or hide them and your online calendars, and **labels** on events that the search finds. Exported as X-DKDE-CALENDAR and CATEGORIES in .ics files and kept by sync.
 - dkde-calendar: an event can have several reminders (a day before, an hour before, 15 minutes before ...): "Add another reminder" in the editor. Each fires on its own, and each is written and read as its own alarm in .ics files.
 - dkde-calendar: the event editor can now set how an event repeats: every N days/weeks/months/years, chosen weekdays ("every weekday"), the 2nd Tuesday or last Friday or last day of a month, and an end (never, after N times, on a date). The rule is saved as a standard RRULE, so it exports and syncs. A rule that came from an imported calendar and is more than the editor can show is kept as it is.
 - New in dkde-calendar: **Week, Day and Agenda views** (hour grid with overlapping events side by side, a pinned day header and all-day strip, a now line, double-click to make an event at that time) and an **event search** box (title, place, notes). The chosen view is remembered.

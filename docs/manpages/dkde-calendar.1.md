@@ -101,6 +101,9 @@ Agenda: the next 90 days from the selected day that have anything on, each day w
 
 The search box finds events by title, place or notes (every word must match, case ignored), upcoming ones first, then the past. Click a result to show its day in the month; clearing the box returns to the view.
 
+## Calendars and labels
+The **Calendars** drop-down on the second toolbar row lists your local calendars and your online calendars with a check for each: unchecked ones are hidden in every view. **Manage calendars** adds a calendar (for example Work, Clients, Personal), renames it, gives it a colour and removes it; removing a calendar keeps its events, which are then on none. An event is put on a calendar in the editor, and is drawn in that calendar's colour unless it has a colour of its own. **Labels** in the editor ("Client, Urgent") are free words for finding things: the search box matches them, and they are written to **.ics** files as **CATEGORIES**.
+
 ## Day panel
 The heading names the selected day in the chosen system; the other systems are listed under it in small type. Below are the liturgical observances, the events of the day and a free-text note for the day.
 

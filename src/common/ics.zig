@@ -140,6 +140,17 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
         if (ev.location.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "LOCATION:{s}", .{try escaped(a, ev.location)}));
         if (ev.notes.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "DESCRIPTION:{s}", .{try escaped(a, ev.notes)}));
         if (ev.color != .default) try line(&out, allocator, try std.fmt.allocPrint(a, "COLOR:{s}", .{ev.color.name()}));
+        if (ev.categories.len > 0) {
+            // One escaped word each; the commas between them are the list.
+            var cats: std.ArrayList(u8) = .empty;
+            var parts = std.mem.tokenizeScalar(u8, ev.categories, ',');
+            while (parts.next()) |c| {
+                if (cats.items.len > 0) try cats.append(a, ',');
+                try cats.appendSlice(a, try escaped(a, std.mem.trim(u8, c, " ")));
+            }
+            try line(&out, allocator, try std.fmt.allocPrint(a, "CATEGORIES:{s}", .{cats.items}));
+        }
+        if (ev.calendar.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "X-DKDE-CALENDAR:{s}", .{try escaped(a, ev.calendar)}));
         var lead_buf: [events.max_leads]i32 = undefined;
         for (events.leads(&ev, &lead_buf)) |lead| {
             var tb: [24]u8 = undefined;
@@ -382,6 +393,8 @@ const Draft = struct {
     end: ?Stamp = null,
     repeat: events.Repeat = .none,
     color: events.Color = .default,
+    categories: []const u8 = "",
+    calendar: []const u8 = "",
     remind: i32 = -1,
     /// The reminder counts from the end of the event (TRIGGER;RELATED=END).
     remind_from_end: bool = false,
@@ -564,6 +577,8 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
                 const ev: Event = .{
                     .id = "",
                     .remind_more = more.items,
+                    .categories = draft.categories,
+                    .calendar = draft.calendar,
                     .uid = draft.uid,
                     .title = draft.title,
                     .location = draft.location,
@@ -643,6 +658,20 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             draft.cancelled = std.ascii.eqlIgnoreCase(value, "CANCELLED");
         } else if (std.ascii.eqlIgnoreCase(name, "COLOR")) {
             draft.color = events.Color.parse(lower(a, value));
+        } else if (std.ascii.eqlIgnoreCase(name, "CATEGORIES")) {
+            // Several lines add up; each is a comma list.
+            var parts = std.mem.splitScalar(u8, value, ',');
+            var joined: std.ArrayList(u8) = .empty;
+            try joined.appendSlice(a, draft.categories);
+            while (parts.next()) |c| {
+                const word = std.mem.trim(u8, try unescape(a, c), " ");
+                if (word.len == 0 or std.mem.indexOfScalar(u8, word, ',') != null) continue;
+                if (joined.items.len > 0) try joined.append(a, ',');
+                try joined.appendSlice(a, word);
+            }
+            draft.categories = joined.items;
+        } else if (std.ascii.eqlIgnoreCase(name, "X-DKDE-CALENDAR")) {
+            draft.calendar = try unescape(a, value);
         }
     }
     const overrides = try Overrides.build(a, raws.items, opts.window != null);
@@ -1200,4 +1229,19 @@ test "an alarm left open does not swallow the next event, and a time without sec
     try std.testing.expectEqual(@as(usize, 2), feed.events.len);
     try std.testing.expect(!feed.events[1].all_day);
     try std.testing.expectEqual(@as(u16, 14 * 60 + 15), feed.events[1].start);
+}
+
+test "categories and the calendar go out and come back" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const ev: Event = .{ .id = "k1", .title = "Review", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .categories = "Client,Urgent, Q4", .calendar = "work" };
+    const text = try write(a, &.{ev}, "20261201T000000Z");
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "CATEGORIES:Client,Urgent,Q4") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "X-DKDE-CALENDAR:work") != null);
+    var back = try parse(a, text, null);
+    defer back.deinit();
+    try std.testing.expectEqualStrings("Client,Urgent,Q4", back.events[0].categories);
+    try std.testing.expectEqualStrings("work", back.events[0].calendar);
 }

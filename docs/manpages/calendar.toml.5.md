@@ -36,6 +36,9 @@ Unknown keys and groups are kept and ignored.
 **named-days-only**
 : Type true/false, default **true**. Show only days that have a named observance in the list. Saved by **Save as default**.
 
+**hidden**
+: Type list of text, default empty. Ids of local calendars and online calendar accounts whose events are not shown. Set by the **Calendars** menu.
+
 **mode**
 : Type text, default **month**. What the window shows: **month**, **week**, **day** or **agenda**. Saved as soon as the button is pressed.
 
@@ -64,6 +67,14 @@ Where the moon phases are seen from. A phase is one instant for the whole Earth;
 **ics-file**
 : Type text (a path), default empty. An iCalendar file that the events are kept in step with; see SYNC FILE in dkde-calendar(1). Set by **Options ▸ Choose sync file…**. Empty: no sync.
 
+# [cal.ID]
+One group per local calendar, written by the calendar's **Calendars > Manage calendars** window. ID is letters, digits, **-** and **_** only (up to 40); a group with another name is ignored.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| name | text | the id | what the menus show |
+| color | text | default | default, red, orange, yellow, green, teal, blue, purple, pink or gray: the colour of the calendar's events that have none of their own |
+
 # [event.ID]
 One group per event, written by the calendar; ID is a hexadecimal number made from the time of creation. Do not edit these by hand while the calendar is open. A group whose **date** is missing or not a valid date is ignored.
 
@@ -81,6 +92,8 @@ One group per event, written by the calendar; ID is a hexadecimal number made fr
 | repeat | text | none | none, daily, weekly, monthly or yearly |
 | color | text | default | default, red, orange, yellow, green, teal, blue, purple, pink or gray |
 | remind | number | -1 | minutes before the start: -1 none, 0 at the start, 5, 10, 15, 30, 60, 120, 1440, 2880 or 10080 |
+| calendar | text | empty | the id of the local calendar the event is on (see **[cal.ID]**); exported as **X-DKDE-CALENDAR** |
+| categories | text | empty | labels separated by commas ("Client,Urgent"); exported as **CATEGORIES**; found by the search |
 | remind-more | text | empty | more reminders, minutes before the start separated by commas ("60,1440"): up to five besides **remind**; each once, none longer than a week; each becomes its own alarm in an exported .ics |
 | rrule, except, recurrence | text | empty | the repeat rule, skipped days and changed-occurrence marker of an imported series; written only for those |
 

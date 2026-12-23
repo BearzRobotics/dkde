@@ -120,6 +120,8 @@ fn installGlyphStyle() void {
 
 const events = common.events;
 const views_mod = @import("views.zig");
+const calendars = @import("calendars.zig");
+const calmanager = @import("calmanager.zig");
 const civil = common.civil;
 const Date = civil.Date;
 
@@ -195,6 +197,10 @@ pub const CalendarApp = struct {
     window: *gtk.ApplicationWindow,
     cfg: common.Config,
     list: events.List,
+    /// The local calendars, and the events that show: those not on a hidden calendar, with the colour a calendar gives.
+    cals: calendars.List = undefined,
+    visible: []events.Event = &.{},
+    hidden: []u8 = &.{},
     /// dkde.toml, where the optional online calendars are set up (in Settings).
     shared: common.Config,
     accounts: feeds.Accounts,
@@ -248,6 +254,9 @@ pub const CalendarApp = struct {
     cells: [368]Cell = undefined,
     /// The week, day and agenda pages and the search, beside the month grid.
     views: *views_mod.Views = undefined,
+    cals_loaded: bool = false,
+    cal_box: *gtk.Box = undefined,
+    cal_popover: *gtk.Popover = undefined,
 
     // The note being edited.
     key: [16]u8 = undefined,
@@ -325,6 +334,8 @@ pub const CalendarApp = struct {
             .events_box = gtk.Box.new(.vertical, 4),
             .text = gtk.TextView.new(),
         };
+        self.loadCalendars();
+        self.rebuildVisible();
         self.show_no = self.cfg.getBool("view", "novus-ordo", false);
         self.show_tlm = self.cfg.getBool("view", "tlm-1962", false);
         self.show_ru = self.cfg.getBool("view", "orthodox-ru", false);
@@ -538,6 +549,16 @@ pub const CalendarApp = struct {
             .edit = hostEdit,
             .mode_changed = hostMode,
         }, grid_scroll.as(gtk.Widget), self.month_label, views_mod.Mode.parse(mode_name));
+        const cal_box = gtk.Box.new(.vertical, 4);
+        const cal_popover = gtk.Popover.new();
+        cal_popover.setChild(cal_box.as(gtk.Widget));
+        const cal_menu = gtk.MenuButton.new();
+        cal_menu.setLabel(common.tr("Calendars"));
+        cal_menu.as(gtk.Widget).setTooltipText(common.tr("Show or hide a calendar, and add or recolour your own"));
+        cal_menu.setPopover(cal_popover);
+        self.cal_box = cal_box;
+        self.cal_popover = cal_popover;
+        bar2.prepend(cal_menu.as(gtk.Widget));
         bar2.prepend(self.views.search.as(gtk.Widget));
         bar2.prepend(self.views.switcher().as(gtk.Widget));
         month_box.append(self.views.stack.as(gtk.Widget));
@@ -612,6 +633,7 @@ pub const CalendarApp = struct {
         self.startup_sync = glib.idleAdd(onStartupSync, self);
         // Online calendars the user set to update on start, if their copy is old enough.
         _ = self.refreshFeeds(true);
+        self.fillCalendarMenu();
         self.rebuildGrid();
         self.views.refresh();
         self.showDay();
@@ -666,6 +688,9 @@ pub const CalendarApp = struct {
 
     fn freeAll(self: *CalendarApp) void {
         self.views.destroy();
+        self.allocator.free(self.visible);
+        self.allocator.free(self.hidden);
+        if (self.cals_loaded) self.cals.deinit();
         self.list.deinit();
         self.accounts.deinit();
         self.shared.deinit();
@@ -831,11 +856,122 @@ pub const CalendarApp = struct {
         self.views.refresh();
     }
 
+    // ---- local calendars: which events show, and in what colour -----------------------------------
+
+    /// Re-reads the calendars and the hidden list, then the events that show.
+    fn loadCalendars(self: *CalendarApp) void {
+        if (self.cals_loaded) self.cals.deinit();
+        self.cals = calendars.load(self.allocator, &self.cfg) catch {
+            self.cals_loaded = false;
+            return;
+        };
+        self.cals_loaded = true;
+        self.allocator.free(self.hidden);
+        self.hidden = blk: {
+            const list = self.cfg.getStringList(self.allocator, "view", "hidden") catch null;
+            defer if (list) |l| common.config.freeStringList(self.allocator, l);
+            var out: std.ArrayList(u8) = .empty;
+            if (list) |l| for (l) |h| {
+                if (out.items.len > 0) out.append(self.allocator, ',') catch {};
+                out.appendSlice(self.allocator, h) catch {};
+            };
+            break :blk out.toOwnedSlice(self.allocator) catch &.{};
+        };
+    }
+
+    fn rebuildVisible(self: *CalendarApp) void {
+        self.allocator.free(self.visible);
+        var out: std.ArrayList(events.Event) = .empty;
+        for (self.list.items) |ev| {
+            if (calendars.isHidden(self.hidden, &ev)) continue;
+            var copy = ev;
+            if (self.cals_loaded) copy.color = calendars.colorOf(&self.cals, &ev);
+            out.append(self.allocator, copy) catch break;
+        }
+        self.visible = out.toOwnedSlice(self.allocator) catch &.{};
+    }
+
+    /// After a calendar was added, renamed, recoloured or removed, or one shown or hidden.
+    pub fn calendarsChanged(self: *CalendarApp) void {
+        self.loadCalendars();
+        self.rebuildVisible();
+        self.rebuildGrid();
+        self.showEvents();
+        self.views.refresh();
+    }
+
+    /// `calendarsChanged` for a calendar edited in the manager window, which also redraws the menu (the menu's
+    /// own check buttons must not be rebuilt from inside their own click, so a toggle there uses the other).
+    pub fn calendarsEdited(self: *CalendarApp) void {
+        self.calendarsChanged();
+        self.fillCalendarMenu();
+    }
+
+    fn setHidden(self: *CalendarApp, id: []const u8, hide: bool) void {
+        var out: std.ArrayList([]const u8) = .empty;
+        defer out.deinit(self.allocator);
+        var it = std.mem.tokenizeScalar(u8, self.hidden, ',');
+        while (it.next()) |h| if (!std.mem.eql(u8, h, id)) out.append(self.allocator, h) catch {};
+        if (hide) out.append(self.allocator, id) catch {};
+        self.cfg.setStringList("view", "hidden", out.items) catch {};
+        self.calendarsChanged();
+    }
+
+    const ShowCtx = struct { app: *CalendarApp, id: []u8 };
+
+    fn onShowCalendar(button: *gtk.CheckButton, ctx: *ShowCtx) callconv(.c) void {
+        ctx.app.setHidden(ctx.id, button.getActive() == 0);
+    }
+
+    fn onShowGone(_: *gtk.CheckButton, ctx: *ShowCtx) callconv(.c) void {
+        ctx.app.allocator.free(ctx.id);
+        ctx.app.allocator.destroy(ctx);
+    }
+
+    fn onManageCalendars(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
+        self.cal_popover.popdown();
+        calmanager.open(self);
+    }
+
+    /// The "Calendars" drop-down: a check for each calendar and online calendar, and a way to manage them.
+    fn fillCalendarMenu(self: *CalendarApp) void {
+        while (self.cal_box.as(gtk.Widget).getFirstChild()) |c| self.cal_box.remove(c);
+        const Entry = struct { id: []const u8, name: []const u8 };
+        var entries: std.ArrayList(Entry) = .empty;
+        defer entries.deinit(self.allocator);
+        for (self.cals.items) |c| entries.append(self.allocator, .{ .id = c.id, .name = c.name }) catch {};
+        for (self.accounts.items) |acct| entries.append(self.allocator, .{ .id = acct.id, .name = acct.name }) catch {};
+        for (entries.items) |e| {
+            const check = gtk.CheckButton.newWithLabel(zstr(e.name));
+            var hidden = false;
+            var it = std.mem.tokenizeScalar(u8, self.hidden, ',');
+            while (it.next()) |h| if (std.mem.eql(u8, h, e.id)) {
+                hidden = true;
+            };
+            check.setActive(@intFromBool(!hidden));
+            const ctx = self.allocator.create(ShowCtx) catch continue;
+            ctx.* = .{ .app = self, .id = self.allocator.dupe(u8, e.id) catch continue };
+            _ = gtk.CheckButton.signals.toggled.connect(check, *ShowCtx, &onShowCalendar, ctx, .{});
+            _ = gtk.Widget.signals.destroy.connect(check, *ShowCtx, &onShowGone, ctx, .{});
+            self.cal_box.append(check.as(gtk.Widget));
+        }
+        if (entries.items.len == 0) {
+            const none = gtk.Label.new(common.tr("No calendars yet."));
+            none.as(gtk.Widget).addCssClass("dim-label");
+            self.cal_box.append(none.as(gtk.Widget));
+        }
+        const manage = gtk.Button.newWithLabel(common.tr("Manage calendars\u{2026}"));
+        manage.as(gtk.Widget).addCssClass("flat");
+        _ = gtk.Button.signals.clicked.connect(manage, *CalendarApp, &onManageCalendars, self, .{});
+        self.cal_box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
+        self.cal_box.append(manage.as(gtk.Widget));
+    }
+
     // ---- the week, day and agenda views ask the window for these ---------------------------------
 
     fn hostEvents(ctx: *anyopaque) []const events.Event {
         const self: *CalendarApp = @ptrCast(@alignCast(ctx));
-        return self.list.items;
+        return self.visible;
     }
 
     fn hostSelected(ctx: *anyopaque) Date {
@@ -865,7 +1001,8 @@ pub const CalendarApp = struct {
 
     fn hostEdit(ctx: *anyopaque, ev: *const events.Event, date: Date) void {
         const self: *CalendarApp = @ptrCast(@alignCast(ctx));
-        editor.open(self, ev, date);
+        // The copy on screen has its calendar's colour baked in; the editor works on the stored event.
+        editor.open(self, self.list.find(ev.id) orelse ev, date);
     }
 
     fn hostMode(ctx: *anyopaque, mode: views_mod.Mode) void {
@@ -1200,7 +1337,7 @@ pub const CalendarApp = struct {
 
         var shown: usize = 0;
         var total: usize = 0;
-        for (self.list.items) |*ev| {
+        for (self.visible) |*ev| {
             if (!events.occursOn(ev, date)) continue;
             total += 1;
             if (shown >= 2) continue;
@@ -1446,7 +1583,7 @@ pub const CalendarApp = struct {
     fn showEvents(self: *CalendarApp) void {
         clearBox(self.events_box);
         var any = false;
-        for (self.list.items) |*ev| {
+        for (self.visible) |*ev| {
             if (!events.occursOn(ev, self.selected)) continue;
             any = true;
             self.events_box.append(self.eventRow(ev).as(gtk.Widget));
@@ -1786,6 +1923,7 @@ pub const CalendarApp = struct {
         const fresh = feeds.loadAll(self.allocator, &self.cfg, self.accounts.items, utcToLocal) catch return;
         self.list.deinit();
         self.list = fresh;
+        self.rebuildVisible();
         self.views.refresh();
     }
 
@@ -1980,6 +2118,7 @@ test {
     _ = @import("goto.zig");
     _ = @import("agenda.zig");
     _ = @import("repeat.zig");
+    _ = @import("calendars.zig");
     _ = @import("rosstamp.zig");
     _ = @import("syncwork.zig");
     _ = @import("orthodox.zig");

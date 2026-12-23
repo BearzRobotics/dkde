@@ -39,7 +39,7 @@ pub const Merge = struct {
 /// A fingerprint of everything about an event that the file carries.
 pub fn fingerprint(ev: *const Event) u64 {
     var h = std.hash.Wyhash.init(0);
-    for ([_][]const u8{ ev.title, ev.location, ev.notes, ev.rrule, ev.except, ev.recurrence, ev.remind_more }) |text| {
+    for ([_][]const u8{ ev.title, ev.location, ev.notes, ev.rrule, ev.except, ev.recurrence, ev.remind_more, ev.calendar, ev.categories }) |text| {
         h.update(std.mem.asBytes(&@as(u64, text.len)));
         h.update(text);
     }

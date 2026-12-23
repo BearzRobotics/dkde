@@ -86,6 +86,8 @@ const Editor = struct {
     more_used: [events.max_leads - 1]bool = @splat(false),
     add_more: *gtk.Button,
     color: *gtk.DropDown,
+    calendar: *gtk.DropDown,
+    categories: *gtk.Entry,
     notes: *gtk.TextView,
     error_label: *gtk.Label,
 };
@@ -193,6 +195,8 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         .rep = repeatui.RepeatBox.init(),
         .remind = dropDown(reminders),
         .color = dropDown(colors),
+        .calendar = calendarDropDown(app),
+        .categories = gtk.Entry.new(),
         .notes = gtk.TextView.new(),
         .error_label = gtk.Label.new(""),
     };
@@ -260,6 +264,8 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         pick = reminders.len;
     };
     self.remind.setSelected(@intCast(pick orelse 0));
+    for (app.cals.items, 0..) |c, i| if (std.mem.eql(u8, c.id, ev.calendar)) self.calendar.setSelected(@intCast(i + 1));
+    setWhole(a, self.categories.as(gtk.Editable), ev.categories);
     {
         var it = std.mem.tokenizeScalar(u8, ev.remind_more, ',');
         while (it.next()) |t| {
@@ -320,6 +326,13 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     self.add_more.as(gtk.Widget).setHalign(.start);
     _ = gtk.Button.signals.clicked.connect(self.add_more, *Editor, &onAddMore, self, .{});
     grid.attach(self.add_more.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    grid.attach(label("Calendar"), 0, row, 1, 1);
+    grid.attach(self.calendar.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    grid.attach(label("Labels"), 0, row, 1, 1);
+    self.categories.setPlaceholderText(common.tr("Client, Urgent (separate with commas)"));
+    grid.attach(self.categories.as(gtk.Widget), 1, row, 1, 1);
     row += 1;
     grid.attach(label("Colour"), 0, row, 1, 1);
     grid.attach(self.color.as(gtk.Widget), 1, row, 1, 1);
@@ -460,6 +473,43 @@ fn moreText(self: *Editor, buf: []u8) []const u8 {
     return buf[0..n];
 }
 
+/// "No calendar" and then the local calendars by name.
+fn calendarDropDown(app: *App) *gtk.DropDown {
+    var names: [65]?[*:0]const u8 = @splat(null);
+    names[0] = common.tr("No calendar").ptr;
+    for (app.cals.items, 0..) |c, i| {
+        if (i >= 63) break;
+        names[i + 1] = zstr(c.name).ptr;
+    }
+    return gtk.DropDown.newFromStrings(@ptrCast(&names));
+}
+
+/// Trims each label and drops empty and repeated ones (any case), joined by commas.
+fn cleanLabels(buf: []u8, text: []const u8) []const u8 {
+    var n: usize = 0;
+    var it = std.mem.tokenizeScalar(u8, text, ',');
+    while (it.next()) |raw| {
+        const word = std.mem.trim(u8, raw, " \t\r\n");
+        if (word.len == 0) continue;
+        // Already there?
+        var dup = false;
+        var seen = std.mem.tokenizeScalar(u8, buf[0..n], ',');
+        while (seen.next()) |s| if (std.ascii.eqlIgnoreCase(s, word)) {
+            dup = true;
+        };
+        if (dup) continue;
+        const need = word.len + @as(usize, @intFromBool(n > 0));
+        if (n + need > buf.len) break;
+        if (n > 0) {
+            buf[n] = ',';
+            n += 1;
+        }
+        @memcpy(buf[n..][0..word.len], word);
+        n += word.len;
+    }
+    return buf[0..n];
+}
+
 fn freqOf(r: events.Repeat) repeat_mod.Freq {
     return switch (r) {
         .daily => .daily,
@@ -523,6 +573,11 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
     if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
+    const cal_pick = self.calendar.getSelected();
+    ev.calendar = if (cal_pick >= 1 and cal_pick - 1 < self.app.cals.items.len) self.app.cals.items[cal_pick - 1].id else "";
+    // Labels: words between commas, each once, no commas inside.
+    var label_buf: [240]u8 = undefined;
+    ev.categories = cleanLabels(&label_buf, std.mem.span(self.categories.as(gtk.Editable).getText()));
     var more_buf: [96]u8 = undefined;
     ev.remind_more = moreText(self, &more_buf);
     var rule_buf: [400]u8 = undefined;
@@ -563,4 +618,12 @@ fn zstr(text: []const u8) [:0]const u8 {
     @memcpy(buf[0..n], text[0..n]);
     buf[n] = 0;
     return buf[0..n :0];
+}
+
+test "labels are tidied" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Client,Urgent", cleanLabels(&buf, " Client , urgent,,CLIENT, Urgent "));
+    try std.testing.expectEqualStrings("", cleanLabels(&buf, " , ,"));
+    var small: [8]u8 = undefined;
+    try std.testing.expectEqualStrings("abc,def", cleanLabels(&small, "abc,def,ghi"));
 }

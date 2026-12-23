@@ -4,6 +4,8 @@
 [view]
 # What the window shows: month, week, day or agenda. Set by the buttons on the toolbar.
 mode = "month"
+# Calendars (by id) and online calendars (by account id) that are hidden: the Calendars menu sets this.
+hidden = []
 # Which calendar the grid opens with: julian, gregorian, fixed (the International
 # Fixed Calendar, 13 months of 28 days), rosquin_weeks, rosquin_months or
 # rosquin_quarters (13-day weeks, drawn with the Rosquin glyphs), chinese, hebrew,
