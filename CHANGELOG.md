@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-store: **free vs non-free software**. A package the repository marks non-free (a signed `licenses.json` beside the catalog) gets a "Not free software" badge with the reason; a drop-down shows all, only free, or hides non-free (remembered); each package page explains its licence in plain words (permits, requires, forbids) with a link to the full text. Unreviewed packages are never badged, and a file whose signature does not match a key in /etc/apk/keys is ignored. Tested with a real repository key; no repository publishes `licenses.json` yet, so the live flow is untried.
+
 - dkde-calendar / panel: **to-dos with a due day and time now remind you** (a desktop notification at the due time), and open to-dos show in the month grid ("1 task") and in the day panel. New `[reminders] command` in dkde.toml runs your own program for every reminder (an event's or a to-do's) with the kind, title, time and place as arguments, so you can connect msmtp, ntfy or signal-cli yourself; dkde sends no email or text. The event editor's fields scroll on a short screen with Save and Cancel kept in view.
 
 - dkde-calendar: **CalDAV sync**. Add a calendar on your own server or provider (Radicale, Nextcloud, Baïkal, Xandikos, Fastmail) in Settings > Online accounts > Calendar servers, then Sync now: events and tasks go both ways, deletions too, and on a conflict the server's version is kept. The password is stored in the desktop keyring (Secret Service), never in a file; https only. Reads the server's answers with the xml-zig library. Tested against an in-memory server and against Radicale 3.9; not yet against Nextcloud, Baïkal, Xandikos or Fastmail.

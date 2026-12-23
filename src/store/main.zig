@@ -141,6 +141,8 @@ pub const Store = struct {
     catalog: ?appstream.Catalog = null,
     catalog_wanted: bool = true,
     everything: *gtk.CheckButton,
+    /// Free and non-free / only free / hide non-free: the repository's verdict. The choice is kept in store.toml.
+    freedom: *gtk.DropDown,
     sidebar: *gtk.ListBox,
     search: *gtk.SearchEntry,
     list: *gtk.ListBox,
@@ -188,6 +190,7 @@ pub const Store = struct {
             .builder = backend.Builder.init(allocator),
             .guard = undefined,
             .everything = gtk.CheckButton.newWithLabel(common.tr("Show libraries and tools")),
+            .freedom = gtk.DropDown.newFromStrings(@ptrCast(&freedom_names)),
             .sidebar = gtk.ListBox.new(),
             .search = gtk.SearchEntry.new(),
             .list = gtk.ListBox.new(),
@@ -257,6 +260,12 @@ pub const Store = struct {
         output.as(gtk.Widget).addCssClass("flat");
         _ = gtk.ToggleButton.signals.toggled.connect(output, *Store, &onOutput, self, .{});
         _ = gtk.CheckButton.signals.toggled.connect(self.everything, *Store, &onEverything, self, .{});
+        self.filter.freedom = savedFreedom(allocator);
+        self.freedom.setSelected(@intFromEnum(self.filter.freedom));
+        self.freedom.as(gtk.Widget).setTooltipText(common.tr("Which apps to list by whether the repository marks them as free software"));
+        self.freedom.as(gtk.Widget).setMarginStart(10);
+        self.freedom.as(gtk.Widget).setMarginEnd(10);
+        _ = gobject.Object.signals.notify.connect(self.freedom, *Store, &onFreedom, self, .{ .detail = "selected" });
         const foot = gtk.Box.new(.horizontal, 8);
         foot.as(gtk.Widget).addCssClass("dkde-store-foot");
         foot.append(self.status.as(gtk.Widget));
@@ -267,6 +276,7 @@ pub const Store = struct {
         middle.append(list_scroll.as(gtk.Widget));
         self.everything.as(gtk.Widget).setMarginStart(10);
         middle.append(self.everything.as(gtk.Widget));
+        middle.append(self.freedom.as(gtk.Widget));
         middle.append(foot.as(gtk.Widget));
         middle.as(gtk.Widget).setSizeRequest(260, -1);
 
@@ -778,6 +788,27 @@ pub const Store = struct {
         self.logText(line.items);
     }
 
+    const freedom_names = [_]?[*:0]const u8{ "Free and non-free", "Only free software", "Hide non-free software", null };
+
+    fn savedFreedom(allocator: std.mem.Allocator) backend.FreedomFilter {
+        var cfg = common.Config.load(allocator, "store.toml") catch return .all;
+        defer cfg.deinit();
+        const text = cfg.getString(allocator, "view", "freedom", "all") catch return .all;
+        defer allocator.free(text);
+        return backend.FreedomFilter.parse(text);
+    }
+
+    fn onFreedom(dropdown: *gtk.DropDown, _: *gobject.ParamSpec, self: *Store) callconv(.c) void {
+        const i = dropdown.getSelected();
+        const all = std.enums.values(backend.FreedomFilter);
+        if (i >= all.len) return;
+        self.filter.freedom = all[i];
+        self.refill();
+        var cfg = common.Config.load(self.allocator, "store.toml") catch return;
+        defer cfg.deinit();
+        cfg.setString("view", "freedom", @tagName(all[i])) catch {};
+    }
+
     fn onEverything(button: *gtk.CheckButton, self: *Store) callconv(.c) void {
         self.filter.everything = button.getActive() != 0;
         self.refill();
@@ -1202,6 +1233,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
 test {
     _ = @import("backend.zig");
+    _ = @import("licenses.zig");
     _ = @import("apk.zig");
     _ = @import("apt.zig");
     _ = @import("firmware.zig");

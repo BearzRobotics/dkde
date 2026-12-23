@@ -62,11 +62,15 @@ apk --no-cache [--repository R]... --available query --format json \
 apk query --format json --fields name,version '*'          (what is installed)
 apk --no-cache [--repository R]... list --upgradable        (optional)
 curl -fsSL --max-time 20 URL/catalog.json                   (optional; or: cat PATH/catalog.json)
+curl -fsSL --max-time 20 URL/licenses.json.sig              (optional)
+curl -fsSL --max-time 20 URL/licenses.json                  (optional)
 ```
 
 Changes: `apk -U [--repository R]... add -- ID` (install), `apk del -- ID`, `apk -U [--repository R]... upgrade [-- ID]` (update), run as root. `-U` refreshes the package index first, so that an update is not judged against an old one.
 
 Repositories: with none named in store.toml, apk's own list (/etc/apk/repositories) is used, and the catalogs are looked for beside each repository (lines with `#` comments and an `@tag` prefix are handled; only an address ending in `Packages.adb` can have a catalog).
+
+**Free and non-free software.** A repository can publish `licenses.json` and `licenses.json.sig` beside `catalog.json`: one row per package with `license` (an SPDX expression), `status` (**free**, **nonfree** or **unknown**) and a `reason`. The file counts only when its signature (the base64 of an RSA SHA-256 signature, made with the key apk checks `Packages.adb` with) matches a key in */etc/apk/keys*; otherwise it is ignored and nothing is badged. dkde does not decide what is free: it shows the repository's verdict. A non-free package gets a **Not free software** badge in the list (the reason is its tooltip) and the reason on its page; **unknown** means not reviewed yet and is never shown as non-free. The drop-down under the list chooses *Free and non-free*, *Only free software* or *Hide non-free software* and is remembered in store.toml (`[view] freedom = "all" | "free_only" | "hide_nonfree"`). A package page also has **About the licence**: in plain words what each licence in the package's licence expression permits, requires and forbids (for the common licences; a custom licence says its terms are the package's own), with a link to the full text. A summary, not legal advice.
 
 **What is an app.** apk's index does not say. A repository can publish a *catalog*, `catalog.json` beside `Packages.adb`: a JSON array of objects with `package`, and optionally `name`, `summary`, `categories` (freedesktop.org categories of the desktop entry) and `icon`. When the catalogs of all repositories were read, the apps are exactly the packages they list, with their names, summaries, categories and icons. If only some could be read, packages listed by a catalog and those that look like apps are shown. Without any catalog a guess is made: not a name ending in -dev, -devel, -doc, -static, -lang, -libs, -openrc, -dinit, -dbg, -pyc, -common, -data or a completion package; not starting with "lib"; provides a command (`cmd:`) and depends on a GUI library (GTK, libadwaita, Qt 5/6 Widgets or Gui, SDL2/3, X11, Wayland client). The guess misses apps that bundle their toolkit and admits some tools, so with no catalog the list can be noisy; tick Show everything to see the rest. A package that is installed but offered by no repository is listed (as not an app).
 
@@ -155,7 +159,7 @@ PATH
 
 # FILES
 ~/.config/dkde/store.toml
-: Optional. Repositories to use instead of the system's, per source. Not created by any program and no default copy is installed.
+: Optional. Repositories to use instead of the system's, per source; and `[view] freedom`, which the program writes when you change the free/non-free drop-down. No default copy is installed.
 
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font); see dkde.toml(5).

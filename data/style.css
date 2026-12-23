@@ -1372,6 +1372,7 @@ window.dkde .dkde-store-shot {
 }
 window.dkde .dkde-badge-installed { color: @dkde_success; }
 window.dkde .dkde-badge-update { background-color: @dkde_accent; color: white; }
+window.dkde .dkde-badge-nonfree { background-color: @dkde_warning; color: black; }
 
 /* PDF viewer: the page lies on a dimmed backdrop. */
 .dkde-pdf-scroller,

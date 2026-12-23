@@ -14,6 +14,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 const backend = @import("backend.zig");
+const licenses = @import("licenses.zig");
 const flatpak = @import("flatpak.zig");
 const Store = @import("main.zig").Store;
 
@@ -172,6 +173,12 @@ pub fn row(app: backend.App) *gtk.Widget {
     var sb: [200]u8 = undefined;
     words.append(cut(backend.fitPrintZ(&sb, "{s}", .{app.summary}), "dim-label", 20).as(gtk.Widget));
     outer.append(words.as(gtk.Widget));
+    if (app.freedom == .nonfree) {
+        const nf = badge(common.tr("Not free software"), "dkde-badge-nonfree");
+        var tip: [300]u8 = undefined;
+        nf.setTooltipText(backend.fitPrintZ(&tip, "{s}", .{if (app.free_reason.len > 0) app.free_reason else "The repository marks this package as not free software."}));
+        outer.append(nf);
+    }
     outer.append(if (app.update_available)
         badge(common.tr("Update"), "dkde-badge-update")
     else if (app.installed)
@@ -378,6 +385,52 @@ pub fn screenshotPath(buf: []u8, url: []const u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/dkde/store/shots/{x}", .{ std.mem.span(glib.getUserCacheDir()), std.hash.Wyhash.hash(0, url) }, 0) catch null;
 }
 
+fn joined(buf: []u8, items: []const []const u8) []const u8 {
+    var n: usize = 0;
+    for (items, 0..) |item, i| {
+        const text = std.fmt.bufPrint(buf[n..], "{s}{s}", .{ if (i == 0) "" else "; ", item }) catch break;
+        n += text.len;
+    }
+    return buf[0..n];
+}
+
+/// The licence of the package, what it means in plain words, and the repository's verdict on it being free.
+fn licenceSection(box: *gtk.Box, a: backend.App) void {
+    if (a.freedom == .nonfree) {
+        heading(box, common.tr("Not free software"));
+        var rb: [600]u8 = undefined;
+        paragraph(box, backend.fitPrintZ(&rb, "{s}", .{if (a.free_reason.len > 0) a.free_reason else "The repository marks this package as not free software: you may not be able to study, change or share it."}), null);
+    }
+    if (a.license.len == 0) return;
+    var part_buf: [8][]const u8 = undefined;
+    const parts = licenses.parts(a.license, &part_buf);
+    if (parts.len == 0) return;
+    heading(box, common.tr("About the licence"));
+    for (parts) |id| {
+        var buf: [900]u8 = undefined;
+        if (licenses.summaryFor(id)) |sum| {
+            box.append(label(backend.fitPrintZ(&buf, "{s}", .{sum.name}), "heading").as(gtk.Widget));
+            var about: [600]u8 = undefined;
+            const note = licenses.versionNote(id);
+            paragraph(box, backend.fitPrintZ(&about, "{s}{s}{s}", .{ sum.about, if (note.len > 0) " " else "", note }), null);
+            var lines: [700]u8 = undefined;
+            paragraph(box, backend.fitPrintZ(&lines, "You can: {s}.", .{joined(&buf, sum.permits)}), null);
+            if (sum.requires.len > 0) paragraph(box, backend.fitPrintZ(&lines, "You must: {s}.", .{joined(&buf, sum.requires)}), null);
+            paragraph(box, backend.fitPrintZ(&lines, "You may not hold the authors to: {s}.", .{joined(&buf, sum.forbids)}), "dim-label");
+        } else {
+            box.append(label(backend.fitPrintZ(&buf, "{s}", .{id}), "heading").as(gtk.Widget));
+            paragraph(box, common.tr("The terms of this licence are the package's own: read its text before you use or share it."), null);
+        }
+        var url_buf: [200]u8 = undefined;
+        if (!std.mem.startsWith(u8, id, "custom:")) {
+            const link = gtk.LinkButton.newWithLabel(backend.fitPrintZ(&url_buf, "{s}", .{licenses.fullTextUrl(&buf, id)}), common.tr("Full text of the licence"));
+            link.as(gtk.Widget).setHalign(.start);
+            box.append(link.as(gtk.Widget));
+        }
+    }
+    paragraph(box, common.tr("A summary, not legal advice."), "dim-label");
+}
+
 pub fn detail(store: *Store, box: *gtk.Box, index: usize) void {
     const a = store.apps[index];
     var buf: [512]u8 = undefined;
@@ -461,6 +514,8 @@ pub fn detail(store: *Store, box: *gtk.Box, index: usize) void {
     if (a.license.len > 0) fact(facts, common.tr("License"), backend.fitPrintZ(&buf, "{s}", .{a.license}));
     fact(facts, common.tr("Source"), backend.fitPrintZ(&buf, "{s}", .{a.source.label()}));
     box.append(facts.as(gtk.Widget));
+
+    licenceSection(box, a);
 
     if (a.description.len > 0 and !std.mem.eql(u8, a.description, a.summary)) {
         heading(box, common.tr("About"));

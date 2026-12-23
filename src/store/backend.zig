@@ -74,6 +74,32 @@ pub const App = struct {
     in_catalog: bool = false,
     /// An icon name from the catalog, if it gave one.
     icon: []const u8 = "",
+    /// The repository's own verdict (licenses.json, signed): free, nonfree, or not reviewed (unknown, not a badge).
+    freedom: Freedom = .unknown,
+    /// Why it is nonfree, as the repository says.
+    free_reason: []const u8 = "",
+};
+
+pub const Freedom = enum { unknown, free, nonfree };
+
+/// Which apps the list shows by the repository's verdict. `free_only` is the packages the repository marked free;
+/// `hide_nonfree` also keeps those not reviewed yet.
+pub const FreedomFilter = enum {
+    all,
+    free_only,
+    hide_nonfree,
+
+    pub fn label(self: FreedomFilter) [:0]const u8 {
+        return switch (self) {
+            .all => "Free and non-free",
+            .free_only => "Only free software",
+            .hide_nonfree => "Hide non-free software",
+        };
+    }
+
+    pub fn parse(text: []const u8) FreedomFilter {
+        return std.meta.stringToEnum(FreedomFilter, text) orelse .all;
+    }
 };
 
 /// What the list on the left shows.
@@ -89,6 +115,7 @@ pub const Filter = struct {
     query: []const u8 = "",
     /// Libraries, tools and the like too, not only apps.
     everything: bool = false,
+    freedom: FreedomFilter = .all,
 };
 
 fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
@@ -102,6 +129,11 @@ pub fn matches(app: App, f: Filter) bool {
         .category => |c| if (c != .all and app.category != c) return false,
         .installed => if (!app.installed) return false,
         .updates => if (!app.update_available) return false,
+    }
+    switch (f.freedom) {
+        .all => {},
+        .free_only => if (app.freedom != .free) return false,
+        .hide_nonfree => if (app.freedom == .nonfree) return false,
     }
     var words = std.mem.tokenizeAny(u8, f.query, " \t");
     while (words.next()) |w| {
@@ -540,4 +572,18 @@ test "the app to remove is found by identity after the list changed" {
     try std.testing.expectEqual(@as(?usize, 0), installedIndex(before[1..], .apk, "b"));
     try std.testing.expectEqual(@as(?usize, null), installedIndex(before[0..1], .apk, "b"));
     try std.testing.expectEqual(@as(?usize, null), installedIndex(&before, .flatpak, "b"));
+}
+
+test "the freedom filter" {
+    const free: App = .{ .id = "a", .name = "a", .summary = "", .source = .apk, .category = .other, .freedom = .free };
+    const non: App = .{ .id = "b", .name = "b", .summary = "", .source = .apk, .category = .other, .freedom = .nonfree };
+    const unknown: App = .{ .id = "c", .name = "c", .summary = "", .source = .apk, .category = .other };
+    var f: Filter = .{ .freedom = .all };
+    try std.testing.expect(matches(free, f) and matches(non, f) and matches(unknown, f));
+    f.freedom = .free_only;
+    try std.testing.expect(matches(free, f) and !matches(non, f) and !matches(unknown, f));
+    f.freedom = .hide_nonfree;
+    try std.testing.expect(matches(free, f) and !matches(non, f) and matches(unknown, f));
+    try std.testing.expectEqual(FreedomFilter.hide_nonfree, FreedomFilter.parse("hide_nonfree"));
+    try std.testing.expectEqual(FreedomFilter.all, FreedomFilter.parse("banana"));
 }

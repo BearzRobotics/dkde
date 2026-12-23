@@ -15,6 +15,7 @@
 const std = @import("std");
 const common = @import("common");
 const backend = @import("backend.zig");
+const licenses = @import("licenses.zig");
 
 const log = std.log.scoped(.store_apk);
 
@@ -79,6 +80,16 @@ fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sour
             catalogs_expected += 1;
         }
     }
+    // 5. The repository's verdicts on which packages are free software, and the signature that vouches for them
+    // (the signature is read first and kept for the next step). Both optional: an older repository has neither.
+    for (catalog_sources) |r| {
+        if (siblingArgv(a, r, licenses_name ++ ".sig") catch null) |sig_argv| {
+            if (siblingArgv(a, r, licenses_name) catch null) |argv| {
+                try out.append(a, .{ .argv = sig_argv, .parse = parseLicenseSignature, .optional = true });
+                try out.append(a, .{ .argv = argv, .parse = parseLicenses, .optional = true });
+            }
+        }
+    }
     return out.toOwnedSlice(a);
 }
 
@@ -101,9 +112,14 @@ fn systemRepositories(a: std.mem.Allocator) []const []const u8 {
 
 /// The command that prints the catalog beside the repository index `repository` (a URL or a path to Packages.adb).
 fn catalogArgv(a: std.mem.Allocator, repository: []const u8) !?[]const []const u8 {
+    return siblingArgv(a, repository, catalog_name);
+}
+
+/// The command that prints the file `name` that sits beside the repository index `repository`.
+fn siblingArgv(a: std.mem.Allocator, repository: []const u8, name: []const u8) !?[]const []const u8 {
     const index = "Packages.adb";
     const dir = if (std.mem.endsWith(u8, repository, index)) repository[0 .. repository.len - index.len] else return null;
-    const whole = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, catalog_name });
+    const whole = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, name });
     if (std.mem.startsWith(u8, repository, "http://") or std.mem.startsWith(u8, repository, "https://")) {
         const argv = try a.alloc([]const u8, 5);
         argv[0] = "curl";
@@ -251,6 +267,49 @@ fn parseCatalog(b: *backend.Builder, text: []const u8) void {
         if (first) {
             if (categoryOf(e.categories)) |c| app.category = c;
         }
+    }
+}
+
+const licenses_name = "licenses.json";
+/// Where apk keeps the keys it trusts; licenses.json counts only when one of them signed it.
+const key_dir = "/etc/apk/keys";
+/// The signature read by the step before `parseLicenses` (empty: there was none).
+var pending_signature: [2048]u8 = undefined;
+var pending_signature_len: usize = 0;
+
+fn parseLicenseSignature(_: *backend.Builder, text: []const u8) void {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    pending_signature_len = if (t.len <= pending_signature.len) t.len else 0;
+    @memcpy(pending_signature[0..pending_signature_len], t[0..pending_signature_len]);
+}
+
+fn parseLicenses(b: *backend.Builder, text: []const u8) void {
+    const gpa = std.heap.c_allocator;
+    const sig = pending_signature[0..pending_signature_len];
+    defer pending_signature_len = 0;
+    if (text.len > licenses.max_bytes) return;
+    if (sig.len == 0 or !licenses.verifyAgainstKeys(gpa, key_dir, text, sig)) {
+        log.warn("licenses.json is ignored: its signature is missing or is not by a key apk trusts", .{});
+        return;
+    }
+    applyLicenses(b, gpa, text);
+}
+
+/// Sets each app's verdict from the rows of an already trusted licenses.json.
+fn applyLicenses(b: *backend.Builder, gpa: std.mem.Allocator, text: []const u8) void {
+    var parsed = licenses.parse(gpa, text) catch |err| {
+        log.warn("licenses.json is not what was expected: {s}", .{@errorName(err)});
+        return;
+    };
+    defer parsed.deinit();
+    for (parsed.rows()) |row| {
+        const app = b.find(.apk, row.package) orelse continue;
+        app.freedom = switch (row.verdict()) {
+            .free => .free,
+            .nonfree => .nonfree,
+            .unknown => .unknown,
+        };
+        if (app.freedom == .nonfree) app.free_reason = b.dupe(row.reason);
     }
 }
 
@@ -420,9 +479,12 @@ test "one catalog per repository, and exact mode only when every one was read" {
     const a = arena.allocator();
     const two = [_][]const u8{ "http://a/x86_64/Packages.adb", "http://b/x86_64/Packages.adb" };
     const s = try stepsFor(a, &two, &two);
-    try std.testing.expectEqual(@as(usize, 5), s.len);
+    // Three reads, a catalog for each repository, then for each its licence signature and licences.
+    try std.testing.expectEqual(@as(usize, 9), s.len);
     try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[3].argv[4]);
     try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[4].argv[4]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json.sig", s[5].argv[4]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json", s[6].argv[4]);
     try std.testing.expectEqual(@as(usize, 2), catalogs_expected);
 
     var b = backend.Builder.init(std.testing.allocator);
@@ -457,11 +519,13 @@ test "the commands" {
     const a = arena.allocator();
     const repos = [_][]const u8{"http://192.168.0.160:8080/x86_64/Packages.adb"};
     const s = try steps(a, &repos);
-    try std.testing.expectEqual(@as(usize, 4), s.len);
+    try std.testing.expectEqual(@as(usize, 6), s.len);
     try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
     try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[4]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[4].argv[4]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json", s[5].argv[4]);
     // No repository given and the system's list not read here: no catalog to look for.
     const plain = try stepsFor(a, &.{}, &.{});
     try std.testing.expectEqual(@as(usize, 3), plain.len);
@@ -502,4 +566,24 @@ test "a suite is listed once with its entries' names, and a bad byte does not lo
     try std.testing.expectEqualStrings("Writer, Calc", suite.summary);
     try std.testing.expectEqual(backend.Category.office, suite.category);
     try std.testing.expectEqualStrings("Solo App", b.find(.apk, "solo").?.name);
+}
+
+test "verdicts from a trusted licenses.json reach the apps; unknown is not non-free" {
+    const gpa = std.testing.allocator;
+    var b = backend.Builder.init(gpa);
+    defer b.deinit();
+    for ([_][]const u8{ "mpv", "firmware-linux", "newpkg", "absent-from-file" }) |name|
+        b.add(.{ .id = b.dupe(name), .name = b.dupe(name), .summary = "", .source = .apk, .category = .other });
+    applyLicenses(&b, gpa,
+        \\[{"package":"mpv","status":"free"},{"package":"firmware-linux","status":"nonfree","reason":"binary blobs"},
+        \\ {"package":"newpkg","status":"unknown"},{"package":"not-installed-here","status":"nonfree"}]
+    );
+    try std.testing.expectEqual(backend.Freedom.free, b.find(.apk, "mpv").?.freedom);
+    try std.testing.expectEqual(backend.Freedom.nonfree, b.find(.apk, "firmware-linux").?.freedom);
+    try std.testing.expectEqualStrings("binary blobs", b.find(.apk, "firmware-linux").?.free_reason);
+    try std.testing.expectEqual(backend.Freedom.unknown, b.find(.apk, "newpkg").?.freedom);
+    try std.testing.expectEqual(backend.Freedom.unknown, b.find(.apk, "absent-from-file").?.freedom);
+    // A damaged file changes nothing.
+    applyLicenses(&b, gpa, "[{");
+    try std.testing.expectEqual(backend.Freedom.free, b.find(.apk, "mpv").?.freedom);
 }
