@@ -3977,6 +3977,9 @@ pub const FilesWindow = struct {
         defer self.allocator.free(pending.dest);
         if (!ok) {
             self.updateStatus();
+            // An archive this program cannot read (a password, a method it lacks) goes to the program
+            // that is set to open that kind of file, when there is one.
+            if (self.openArchiveElsewhere(pending.dest)) return;
             const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else if (common.proc.lastErrorDetail()) |why| why else "The archive could not be opened.", 0) catch return;
             defer self.allocator.free(text);
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), text);
@@ -3987,6 +3990,48 @@ pub const FilesWindow = struct {
         _ = glib.fileSetContents(stamp, "", 0, null);
         self.showArchiveNote(out);
         self.showArchive(pending.dest, pending.mode);
+    }
+
+    /// Hands the archive whose unpacking failed to the default (or, failing that, the first) application
+    /// for its type. `dest` is its `contents` folder; the archive's path is in `../source`.
+    fn openArchiveElsewhere(self: *FilesWindow, dest: [:0]const u8) bool {
+        const source_file = std.fmt.allocPrintSentinel(self.allocator, "{s}/../source", .{dest}, 0) catch return false;
+        defer self.allocator.free(source_file);
+        var content: [*]u8 = undefined;
+        var length: usize = 0;
+        if (glib.fileGetContents(source_file, &content, &length, null) == 0) return false;
+        defer glib.free(content);
+        const path = self.allocator.dupeSentinel(u8, content[0..length], 0) catch return false;
+        defer self.allocator.free(path);
+        const file = gio.File.newForPath(path);
+        defer file.as(gobject.Object).unref();
+        const info = file.queryInfo("standard::content-type", .{}, null, null) orelse return false;
+        defer info.as(gobject.Object).unref();
+        const content_type = info.getContentType() orelse return false;
+        // Our own archive handling is what failed; do not hand the file back to ourselves.
+        const app = blk: {
+            if (gio.AppInfo.getDefaultForType(content_type, 0)) |d| {
+                if (!ownApp(d)) break :blk d;
+                d.as(gobject.Object).unref();
+            }
+            const all = gio.AppInfo.getAllForType(content_type);
+            defer glib.List.free(all);
+            var node: ?*glib.List = all;
+            while (node) |n| : (node = n.f_next) {
+                const candidate: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
+                if (ownApp(candidate)) continue;
+                break :blk @as(*gio.AppInfo, @ptrCast(@alignCast(candidate.as(gobject.Object).ref())));
+            }
+            return false;
+        };
+        defer app.as(gobject.Object).unref();
+        self.openWith(file, app);
+        return true;
+    }
+
+    fn ownApp(app: *gio.AppInfo) bool {
+        const id = app.getId() orelse return false;
+        return std.mem.startsWith(u8, std.mem.span(id), "dkde-files");
     }
 
     fn showArchive(self: *FilesWindow, contents: [:0]const u8, mode: OpenMode) void {
