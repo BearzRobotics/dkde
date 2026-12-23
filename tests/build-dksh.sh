@@ -14,10 +14,10 @@ fail() { echo "FAIL $*" >&2; status=1; }
 # stage IMPL DIR [VAR=value...]: install_extras of one implementation into DIR.
 stage() {
     impl=$1; dir=$2; shift 2
-    mkdir -p "$dir/etc/pam.d" "$dir/etc/greetd" "$dir/etc/dinit.d" "$dir/usr/lib/systemd/system"
+    mkdir -p "$dir/etc/pam.d" "$dir/etc/greetd" "$dir/lib/dinit.d" "$dir/usr/lib/systemd/system"
     [ -f "$dir/etc/pam.d/common-auth" ] || [ -f "$dir/etc/pam.d/system-auth" ] || echo x > "$dir/etc/pam.d/${PAMFILE:-system-auth}"
     echo "my own greetd" > "$dir/etc/greetd/config.toml"
-    echo "my own dbus" > "$dir/etc/dinit.d/dbus"
+    echo "my own dbus" > "$dir/lib/dinit.d/dbus"
     printf '[Service]\nExecStart=/usr/bin/greetd\n' > "$dir/usr/lib/systemd/system/greetd.service"
     case $impl in
     sh) (cd "$root" && env DKDE_FUNCTIONS_ONLY=1 DESTDIR="$dir" PAM_DIR=/nonexistent "$@" \

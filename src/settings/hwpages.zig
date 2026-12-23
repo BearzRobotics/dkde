@@ -1946,7 +1946,7 @@ pub const DateTimePage = struct {
         }
 
         fn find() ?TimeService {
-            if (hw.hasProgram("dinitctl") and (exists("/etc/dinit.d/chronyd") or exists("/usr/lib/dinit.d/chronyd"))) return .dinit;
+            if (hw.hasProgram("dinitctl") and (exists("/etc/dinit.d/chronyd") or exists("/lib/dinit.d/chronyd") or exists("/usr/lib/dinit.d/chronyd"))) return .dinit;
             if (hw.hasProgram("timedatectl") and exists("/run/systemd/system")) return .systemd;
             if (hw.hasProgram("rc-service") and exists("/etc/init.d/chronyd")) return .openrc;
             return null;

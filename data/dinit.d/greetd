@@ -1,4 +1,4 @@
-# dinit service for the login manager. Copy to /etc/dinit.d/greetd and enable
+# dinit service for the login manager. Installed as /lib/dinit.d/greetd (a copy in /etc/dinit.d wins) and enable
 # it with:  dinitctl enable greetd
 #
 # greetd takes over the virtual terminal named in /etc/greetd/config.toml

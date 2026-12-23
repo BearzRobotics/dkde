@@ -244,11 +244,12 @@ PAM
     sed "s|/usr/bin/dkde-seatd|$PREFIX/bin/dkde-seatd|g" data/sysvinit/seatd > "$made/seatd.sysv"
     case "$INIT" in
     dinit)
-        install -d "$etc/dinit.d"
+        # The packaged services live in /lib/dinit.d; /etc/dinit.d is left to the administrator's own and wins.
+        install -d "$DESTDIR/lib/dinit.d"
         for f in data/dinit.d/*; do
             name=$(basename "$f")
             [ "$name" != seatd ] || f=$made/seatd.dinit
-            install_config "$f" "$etc/dinit.d/$name" 644
+            install_config "$f" "$DESTDIR/lib/dinit.d/$name" 644
         done
         ;;
     systemd)

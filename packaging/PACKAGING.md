@@ -100,7 +100,7 @@ refuses to install without it).
 | `$PREFIX/share/xsessions/dkde-x11.desktop` | the X11 session entry (dkde-wm) |
 | `$PREFIX/share/dkde/` | defaults (`*.toml`, `style.css`), labwc config and keybindings, the service-file templates |
 | `/etc/greetd/config.toml`, `/etc/pam.d/greetd` | login screen (from `packaging/build.sh install`) |
-| `/etc/dinit.d/` | `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` (with `INIT=dinit`) |
+| `/lib/dinit.d/` | `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` (with `INIT=dinit`) |
 
 Files under `/etc` that already exist and differ are never overwritten:
 `packaging/build.sh install` puts its version beside them as `NAME.dkde-new`

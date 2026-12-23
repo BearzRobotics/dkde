@@ -26,7 +26,9 @@ pub fn systemInit() Init {
     // /proc/1 is unreadable (hidepid, or a locked-down /proc) or says only "init": go by what each manager leaves behind.
     if (glib.fileTest("/run/systemd/system", .{ .is_dir = true }) != 0) return .systemd;
     if (glib.fileTest("/run/dinitctl", .{ .exists = true }) != 0) return .dinit;
-    if (glib.fileTest("/etc/dinit.d", .{ .is_dir = true }) != 0 and glib.findProgramInPath("dinitctl") != null) return .dinit;
+    const has_dir = glib.fileTest("/etc/dinit.d", .{ .is_dir = true }) != 0 or glib.fileTest("/lib/dinit.d", .{ .is_dir = true }) != 0 or
+        glib.fileTest("/usr/lib/dinit.d", .{ .is_dir = true }) != 0;
+    if (has_dir and glib.findProgramInPath("dinitctl") != null) return .dinit;
     return .none;
 }
 

@@ -38,8 +38,29 @@ const max_back = 400;
 pub fn piecesOn(allocator: std.mem.Allocator, list: []const Event, date: Date) ![]Piece {
     var out: std.ArrayList(Piece) = .empty;
     errdefer out.deinit(allocator);
+    const day_start = date.days() * 1440;
     for (list) |*ev| {
         if (!events.occursOn(ev, date)) continue;
+        if (events.zoned(ev)) {
+            // Times in another zone: each occurrence is placed where this computer's clock has it, and cut at
+            // this computer's midnight.
+            const span: i64 = @max(0, ev.end_date.days() - ev.date.days());
+            var k: i64 = -(@min(span, max_back) + 1);
+            while (k <= 1) : (k += 1) {
+                const first = date.addDays(k);
+                if (!events.startsOn(ev, first)) continue;
+                const ls = events.localSpan(ev, first);
+                if (!(ls.start < day_start + 1440 and (ls.end > day_start or (ls.end == ls.start and ls.start >= day_start)))) continue;
+                const begins = ls.start >= day_start;
+                const ends = ls.end <= day_start + 1440;
+                var start: u16 = @intCast(@max(ls.start - day_start, 0));
+                var end: u16 = @intCast(@min(ls.end - day_start, 1440));
+                if (end <= start) end = @min(start + 30, 1440);
+                if (end <= start) start = end - 1;
+                try out.append(allocator, .{ .ev = ev, .date = date, .start = start, .end = end, .all_day = !begins and !ends, .begins = begins, .ends = ends });
+            }
+            continue;
+        }
         // Where the occurrence that covers `date` began.
         const span: i64 = @max(0, ev.end_date.days() - ev.date.days());
         var back: i64 = 0;
@@ -359,4 +380,50 @@ test "fuzz: matches and search take any text" {
             std.testing.allocator.free(hits);
         }
     }.run, .{ .corpus = &.{ "", "Some", "  ", "\xff\xfe" } });
+}
+
+fn fakeEast(name: []const u8, wall: i64) ?i64 {
+    return if (std.mem.eql(u8, name, "Far/East")) wall - 14 * 60 else null;
+}
+
+test "a zoned event shows at its local time, cut at local midnight" {
+    events.tz_hook = &fakeEast;
+    defer events.tz_hook = null;
+    const a = std.testing.allocator;
+    var e = mk("call", d1, 8 * 60, 9 * 60); // 08:00-09:00 on the 23rd in Far/East = 18:00-19:00 on the 22nd here
+    e.tz = "Far/East";
+    const list = [_]Event{e};
+    const p22 = try piecesOn(a, &list, d1.addDays(-1));
+    defer a.free(p22);
+    try std.testing.expectEqual(@as(usize, 1), p22.len);
+    try std.testing.expectEqual(@as(u16, 18 * 60), p22[0].start);
+    try std.testing.expectEqual(@as(u16, 19 * 60), p22[0].end);
+    const p23 = try piecesOn(a, &list, d1);
+    defer a.free(p23);
+    try std.testing.expectEqual(@as(usize, 0), p23.len);
+    // Across midnight here: 20:00-23:00 in Far/East is 06:00-09:00 the same day here, and 01:00-04:00 is 11:00-14:00 the day before.
+    e.start = 1 * 60;
+    e.end = 4 * 60;
+    const list2 = [_]Event{e};
+    const q = try piecesOn(a, &list2, d1.addDays(-1));
+    defer a.free(q);
+    try std.testing.expectEqual(@as(u16, 11 * 60), q[0].start);
+}
+
+test "a zoned event with the real zone database lands on a day" {
+    if (!common.zones.known("Asia/Tokyo")) return error.SkipZigTest;
+    events.tz_hook = &common.zones.wallToLocal;
+    defer events.tz_hook = null;
+    const a = std.testing.allocator;
+    var e = mk("call", d1, 23 * 60, 23 * 60 + 30);
+    e.tz = "Asia/Tokyo";
+    const list = [_]Event{e};
+    var total: usize = 0;
+    var k: i64 = -1;
+    while (k <= 1) : (k += 1) {
+        const p = try piecesOn(a, &list, d1.addDays(k));
+        defer a.free(p);
+        total += p.len;
+    }
+    try std.testing.expectEqual(@as(usize, 1), total);
 }

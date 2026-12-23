@@ -656,7 +656,7 @@ dkde does not write a display manager. The login screen is a greeter for
   hold service files, and `data/pam/greetd` an example PAM service. The dinit
   files, for `dkde-console@N` (see 5.11), `greetd`, `seatd`, `dbus`,
   `wpa_supplicant`, `bluetooth` and `cupsd`. Copy those you want to
-  `/etc/dinit.d/` and enable them with `dinitctl enable`.
+  `/lib/dinit.d/` and enable them with `dinitctl enable`.
 
 ### 5.9 X11 backend (optional, `-Dx11=true`)
 

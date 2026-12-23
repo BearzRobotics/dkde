@@ -221,7 +221,7 @@ starting, and only for the features that use them.
 
 | Init | Service files in this repo | Notes |
 |---|---|---|
-| dinit | `data/dinit.d/`: `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` | copy to `/etc/dinit.d/`, then `dinitctl enable <name>` |
+| dinit | `data/dinit.d/`: `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` | copy to `/lib/dinit.d/`, then `dinitctl enable <name>` |
 | systemd | `data/systemd/greetd.service` | the other services (bluez, cups, dbus; wpa_supplicant and dhcpcd for Wi-Fi) come with their distribution packages; logind provides seats, so no seatd |
 | SysV init | `data/sysvinit/greetd`, `data/sysvinit/seatd` | Slackware: install as `/etc/rc.d/rc.greetd` and `rc.seatd`; LFS/BLFS: `/etc/rc.d/init.d/` and link into your runlevel. Slackware and BLFS already have scripts for dbus, bluez and cups |
 | any | `data/pam/greetd` | greetd needs a PAM service named `greetd`; the file shows the Debian and the `system-auth` (Slackware, LFS) forms |

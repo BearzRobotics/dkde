@@ -90,6 +90,9 @@ pub const Event = struct {
     remind_more: []const u8 = "",
     /// The id of the local calendar the event is on ("work"); empty for none.
     calendar: []const u8 = "",
+    /// The time zone (an IANA name, "America/New_York") the start and end are written in; empty means this
+    /// computer's own time. An all-day event has none.
+    tz: []const u8 = "",
     /// Labels, separated by commas ("Client,Urgent"), for finding and grouping events.
     categories: []const u8 = "",
     /// The online account this event came from (see feeds.zig); empty for the
@@ -185,8 +188,64 @@ pub fn startsOn(ev: *const Event, d: Date) bool {
 /// looked for. A longer one overlaps its own next occurrences anyway.
 const max_repeat_span = 400;
 
+// ---- time zones ---------------------------------------------------------------------------------
+
+/// Turns the wall-clock time in a named zone into this computer's wall-clock time (see zones.zig). Set by the
+/// programs that have a time zone database (the calendar, the panel); without it every time is taken as local.
+pub var tz_hook: ?*const fn (name: []const u8, wall: i64) ?i64 = null;
+
+/// Whether the event's times are in a zone other than this computer's, and that can be worked out.
+pub fn zoned(ev: *const Event) bool {
+    return ev.tz.len > 0 and !ev.all_day and tz_hook != null;
+}
+
+fn toLocalWall(ev: *const Event, wall: i64) i64 {
+    if (!zoned(ev)) return wall;
+    return tz_hook.?(ev.tz, wall) orelse wall;
+}
+
+/// Where one occurrence that begins on `first` (in the event's own zone) falls on this computer's clock:
+/// minutes since 1970-01-01 as in the top of this file.
+pub const LocalSpan = struct { start: i64, end: i64 };
+
+pub fn localSpan(ev: *const Event, first: Date) LocalSpan {
+    const base = first.days() * 1440;
+    const s = toLocalWall(ev, base + startMinuteOf(ev));
+    var e = toLocalWall(ev, (first.days() + spanDays(ev)) * 1440 + (if (ev.all_day) @as(i64, 1440) else ev.end));
+    // A zone change cannot make an event end before it starts.
+    if (e < s) e = s;
+    return .{ .start = s, .end = e };
+}
+
+fn startMinuteOf(ev: *const Event) i64 {
+    return if (ev.all_day) 0 else ev.start;
+}
+
+/// Calls `visit` for each occurrence of a zoned event whose time on this computer's clock touches day `d`.
+fn zonedOccurrencesOn(ev: *const Event, d: Date, comptime Ctx: type, ctx: Ctx, comptime visit: fn (Ctx, Date, LocalSpan) void) void {
+    // An occurrence begins at most a day away from the local day it lands on, plus its own length.
+    const span = @min(spanDays(ev), max_repeat_span);
+    var k: i64 = -(span + 1);
+    while (k <= 1) : (k += 1) {
+        const first = d.addDays(k);
+        if (!startsOn(ev, first)) continue;
+        const ls = localSpan(ev, first);
+        const day_start = d.days() * 1440;
+        if (ls.start < day_start + 1440 and (ls.end > day_start or (ls.end == ls.start and ls.start >= day_start))) visit(ctx, first, ls);
+    }
+}
+
 /// Whether `ev` is on at all during day `d` (an occurrence may span days).
 pub fn occursOn(ev: *const Event, d: Date) bool {
+    if (zoned(ev)) {
+        var found = false;
+        zonedOccurrencesOn(ev, d, *bool, &found, struct {
+            fn v(f: *bool, _: Date, _: LocalSpan) void {
+                f.* = true;
+            }
+        }.v);
+        return found;
+    }
     const span = spanDays(ev);
     // One occurrence is a range of days, however long: compared, not walked.
     if (ev.repeat == .none) {
@@ -251,11 +310,12 @@ pub fn firesBetween(allocator: std.mem.Allocator, events: []const Event, after: 
         var lead_buf: [max_leads]i32 = undefined;
         for (leads(ev, &lead_buf)) |lead_min| {
             const lead: i64 = lead_min;
-            var dn = first_day;
-            while (dn <= last_day) : (dn += 1) {
+            // A day either side: an occurrence in another zone starts on this clock a day off its own.
+            var dn = first_day - 1;
+            while (dn <= last_day + 1) : (dn += 1) {
                 const d = Date.fromDays(dn);
                 if (!startsOn(ev, d)) continue;
-                const at = dn * 1440 + startMinute(ev) - lead;
+                const at = toLocalWall(ev, dn * 1440 + startMinute(ev)) - lead;
                 if (at > after and at <= upto) try out.append(allocator, .{ .event = i, .lead = lead_min, .at = at, .start = d });
             }
         }
@@ -276,12 +336,12 @@ pub fn nextFire(events: []const Event, after: i64, horizon_days: i64) ?i64 {
         var lead_buf: [max_leads]i32 = undefined;
         for (leads(ev, &lead_buf)) |lead_min| {
             const lead: i64 = lead_min;
-            var dn = first_day;
-            const last = first_day + horizon_days + @divFloor(max_remind, 1440) + 1;
+            var dn = first_day - 1;
+            const last = first_day + horizon_days + @divFloor(max_remind, 1440) + 2;
             while (dn <= last) : (dn += 1) {
-                if (best) |b| if (dn * 1440 > b + max_remind) break;
+                if (best) |b| if (dn * 1440 > b + max_remind + 1440) break;
                 if (!startsOn(ev, Date.fromDays(dn))) continue;
-                const at = dn * 1440 + startMinute(ev) - lead;
+                const at = toLocalWall(ev, dn * 1440 + startMinute(ev)) - lead;
                 if (at > after and (best == null or at < best.?)) {
                     best = at;
                     break;
@@ -358,6 +418,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const config_mod.Config) !List {
             .remind = cfg.getIntOrText(group, "remind", -1),
             .remind_more = try cfg.getString(a, group, "remind-more", ""),
             .calendar = try cfg.getString(a, group, "calendar", ""),
+            .tz = try cfg.getString(a, group, "tz", ""),
             .categories = try cfg.getString(a, group, "categories", ""),
             .rrule = try cfg.getString(a, group, "rrule", ""),
             .except = try cfg.getString(a, group, "except", ""),
@@ -391,7 +452,7 @@ fn pairsFor(a: std.mem.Allocator, ev: Event) !config_mod.Config.GroupItem {
         .{ .key = "remind", .value = try std.fmt.allocPrintSentinel(a, "{d}", .{ev.remind}, 0), .kind = .integer },
     });
     // Only imported series have these; the group is replaced whole, so leaving one out clears it.
-    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence }, .{ "remind-more", ev.remind_more }, .{ "calendar", ev.calendar }, .{ "categories", ev.categories } }) |extra| {
+    for ([_]struct { [:0]const u8, []const u8 }{ .{ "rrule", ev.rrule }, .{ "except", ev.except }, .{ "recurrence", ev.recurrence }, .{ "remind-more", ev.remind_more }, .{ "calendar", ev.calendar }, .{ "categories", ev.categories }, .{ "tz", ev.tz } }) |extra| {
         if (extra[1].len > 0) try pairs.append(a, .{ .key = extra[0], .value = try a.dupeSentinel(u8, extra[1], 0) });
     }
     return .{ .group = group, .pairs = pairs.items };
@@ -726,4 +787,88 @@ test "fuzz: leads never exceed the cap and are unique" {
             }
         }
     }.run, .{ .corpus = &.{ "", "60,1440", "1,1,1,1,1,1,1,1,1", ",,,", "-1,zz,99999999999" } });
+}
+
+// A stand-in zone for tests: "Far/East" is 14 hours ahead of the computer, "Far/West" 8 behind.
+fn fakeZone(name: []const u8, wall: i64) ?i64 {
+    if (std.mem.eql(u8, name, "Far/East")) return wall - 14 * 60;
+    if (std.mem.eql(u8, name, "Far/West")) return wall + 8 * 60;
+    return null;
+}
+
+test "an event in another zone lands on this computer's day and hour" {
+    tz_hook = &fakeZone;
+    defer tz_hook = null;
+    // 08:00 on the 30th in a zone 14 hours ahead is 18:00 on the 29th here.
+    var ev = testEvent(.{ .year = 2026, .month = 12, .day = 30 }, .none, -1);
+    ev.tz = "Far/East";
+    ev.start = 8 * 60;
+    ev.end = 9 * 60;
+    try std.testing.expect(zoned(&ev));
+    try std.testing.expect(occursOn(&ev, .{ .year = 2026, .month = 12, .day = 29 }));
+    try std.testing.expect(!occursOn(&ev, .{ .year = 2026, .month = 12, .day = 30 }));
+    const ls = localSpan(&ev, ev.date);
+    try std.testing.expectEqual(civil.daysFromCivil(2026, 12, 29) * 1440 + 18 * 60, ls.start);
+    // 20:00 in a zone 8 hours behind is 04:00 the next day here.
+    ev.tz = "Far/West";
+    ev.start = 20 * 60;
+    ev.end = 21 * 60;
+    try std.testing.expect(occursOn(&ev, .{ .year = 2026, .month = 12, .day = 31 }));
+    try std.testing.expect(!occursOn(&ev, .{ .year = 2026, .month = 12, .day = 30 }));
+    // Without the zone database it is the computer's own time.
+    tz_hook = null;
+    try std.testing.expect(occursOn(&ev, .{ .year = 2026, .month = 12, .day = 30 }));
+}
+
+test "a zoned event's reminder is due when its local start minus the lead is" {
+    tz_hook = &fakeZone;
+    defer tz_hook = null;
+    var ev = testEvent(.{ .year = 2026, .month = 12, .day = 30 }, .none, 30);
+    ev.tz = "Far/East"; // 18:00 on the 29th here
+    ev.start = 8 * 60;
+    ev.end = 9 * 60;
+    const a = std.testing.allocator;
+    const local_start = civil.daysFromCivil(2026, 12, 29) * 1440 + 18 * 60;
+    const fires = try firesBetween(a, &.{ev}, local_start - 600, local_start);
+    defer a.free(fires);
+    try std.testing.expectEqual(@as(usize, 1), fires.len);
+    try std.testing.expectEqual(local_start - 30, fires[0].at);
+    try std.testing.expectEqual(local_start - 30, nextFire(&.{ev}, local_start - 600, 5).?);
+}
+
+test "a repeating zoned event keeps its own wall time" {
+    tz_hook = &fakeZone;
+    defer tz_hook = null;
+    var ev = testEvent(.{ .year = 2026, .month = 12, .day = 30 }, .weekly, -1);
+    ev.tz = "Far/East";
+    ev.start = 8 * 60;
+    ev.end = 9 * 60;
+    // Weekly from the 30th: the 29th here, then Jan 5.
+    try std.testing.expect(occursOn(&ev, .{ .year = 2027, .month = 1, .day = 5 }));
+    try std.testing.expect(!occursOn(&ev, .{ .year = 2027, .month = 1, .day = 6 }));
+}
+
+test "fuzz: an event is on exactly the days its local span touches" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            tz_hook = &fakeZone;
+            defer tz_hook = null;
+            const date = Date.fromDays(smith.valueRangeAtMost(i64, 19000, 21000));
+            var ev = testEvent(date, .none, -1);
+            ev.tz = if (smith.value(bool)) "Far/East" else "Far/West";
+            ev.start = smith.valueRangeAtMost(u16, 0, 1439);
+            ev.end = smith.valueRangeAtMost(u16, 0, 1439);
+            ev.end_date = date.addDays(smith.valueRangeAtMost(i64, 0, 2));
+            const ls = localSpan(&ev, ev.date);
+            try std.testing.expect(ls.end >= ls.start);
+            const first_local = @divFloor(ls.start, 1440);
+            // Its first local day is a day it is on; the day before is not (unless it is empty and exactly midnight).
+            try std.testing.expect(occursOn(&ev, Date.fromDays(first_local)));
+            try std.testing.expect(!occursOn(&ev, Date.fromDays(first_local - 1)));
+            var d = first_local;
+            const last_local = @divFloor(@max(ls.end - 1, ls.start), 1440);
+            while (d <= last_local) : (d += 1) try std.testing.expect(occursOn(&ev, Date.fromDays(d)));
+            try std.testing.expect(!occursOn(&ev, Date.fromDays(last_local + 1)));
+        }
+    }.run, .{ .corpus = &.{ "", "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a" } });
 }

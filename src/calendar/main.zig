@@ -280,6 +280,7 @@ pub const CalendarApp = struct {
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*CalendarApp {
         const self = try allocator.create(CalendarApp);
         errdefer allocator.destroy(self);
+        events.tz_hook = &common.zones.wallToLocal;
         var cfg = try common.Config.load(allocator, "calendar.toml");
         errdefer cfg.deinit();
         var shared = try common.Config.load(allocator, "dkde.toml");

@@ -39,6 +39,7 @@ pub const Reminders = struct {
     pub fn create(allocator: std.mem.Allocator) !*Reminders {
         const self = try allocator.create(Reminders);
         errdefer allocator.destroy(self);
+        common.events.tz_hook = &common.zones.wallToLocal;
         var config = try common.Config.load(allocator, "calendar.toml");
         errdefer config.deinit();
         var shared = try common.Config.load(allocator, "dkde.toml");

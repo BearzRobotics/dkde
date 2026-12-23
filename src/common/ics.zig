@@ -69,6 +69,14 @@ fn dateStamp(buf: []u8, d: Date) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}", .{ std.math.cast(u32, d.year) orelse 0, d.month, d.day }) catch "";
 }
 
+/// The zone name for a TZID parameter, or null when the event has none or it holds anything that could break
+/// the line (a name is letters, digits and / _ + - only).
+fn zoneName(tz: []const u8) ?[]const u8 {
+    if (tz.len == 0 or tz.len > 64) return null;
+    for (tz) |c| if (!std.ascii.isAlphanumeric(c) and c != '/' and c != '_' and c != '+' and c != '-') return null;
+    return tz;
+}
+
 fn dateTimeStamp(buf: []u8, d: Date, minute: u16) []const u8 {
     return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}00", .{ @as(u32, @intCast(d.year)), d.month, d.day, minute / 60, minute % 60 }) catch "";
 }
@@ -108,8 +116,10 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
             // The end of an all-day event is the day after its last day.
             try line(&out, allocator, try std.fmt.allocPrint(a, "DTEND;VALUE=DATE:{s}", .{dateStamp(&b2, ev.end_date.addDays(1))}));
         } else {
-            try line(&out, allocator, try std.fmt.allocPrint(a, "DTSTART:{s}", .{dateTimeStamp(&b1, ev.date, ev.start)}));
-            try line(&out, allocator, try std.fmt.allocPrint(a, "DTEND:{s}", .{dateTimeStamp(&b2, ev.end_date, ev.end)}));
+            // In another zone: the time as written there, with its TZID (an IANA name, which other programs know).
+            const tzp = if (zoneName(ev.tz)) |z| try std.fmt.allocPrint(a, ";TZID={s}", .{z}) else "";
+            try line(&out, allocator, try std.fmt.allocPrint(a, "DTSTART{s}:{s}", .{ tzp, dateTimeStamp(&b1, ev.date, ev.start) }));
+            try line(&out, allocator, try std.fmt.allocPrint(a, "DTEND{s}:{s}", .{ tzp, dateTimeStamp(&b2, ev.end_date, ev.end) }));
         }
         if (ev.recurrence.len == 0) {
             // The rule as imported, while it still matches how the event repeats.
@@ -125,7 +135,10 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
                 if (replaced(list, &ev, text)) continue;
                 if (ev.all_day) {
                     try line(&out, allocator, try std.fmt.allocPrint(a, "EXDATE;VALUE=DATE:{s}", .{dateStamp(&b1, day)}));
-                } else try line(&out, allocator, try std.fmt.allocPrint(a, "EXDATE:{s}", .{dateTimeStamp(&b1, day, ev.start)}));
+                } else {
+                    const tzp = if (zoneName(ev.tz)) |z| try std.fmt.allocPrint(a, ";TZID={s}", .{z}) else "";
+                    try line(&out, allocator, try std.fmt.allocPrint(a, "EXDATE{s}:{s}", .{ tzp, dateTimeStamp(&b1, day, ev.start) }));
+                }
             }
         } else if (events.parseDate(ev.recurrence)) |day| {
             // Names the occurrence as the series has it: the series' own time of day.
@@ -1244,4 +1257,16 @@ test "categories and the calendar go out and come back" {
     defer back.deinit();
     try std.testing.expectEqualStrings("Client,Urgent,Q4", back.events[0].categories);
     try std.testing.expectEqualStrings("work", back.events[0].calendar);
+}
+
+test "an event in a named zone is written with its TZID, and a bad name is not" {
+    const a = std.testing.allocator;
+    var ev: Event = .{ .id = "z", .title = "Call", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .start = 480, .end = 540, .tz = "Europe/Paris" };
+    const text = try write(a, &.{ev}, "20261201T000000Z");
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "DTSTART;TZID=Europe/Paris:20261230T080000") != null);
+    ev.tz = "Bad;TZID=x\r\nEND:VEVENT";
+    const bad = try write(a, &.{ev}, "20261201T000000Z");
+    defer a.free(bad);
+    try std.testing.expect(std.mem.indexOf(u8, bad, "TZID") == null);
 }

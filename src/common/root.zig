@@ -13,6 +13,7 @@ pub const autostart = core.autostart;
 pub const apps = core.apps;
 pub const audio = core.audio;
 pub const civil = core.civil;
+pub const zones = core.zones;
 pub const rosquin = core.rosquin;
 pub const rrule = core.rrule;
 pub const config = core.config;

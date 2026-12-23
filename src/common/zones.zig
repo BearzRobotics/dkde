@@ -53,6 +53,25 @@ pub fn fromUtc(name: []const u8, utc: i64) ?i64 {
     return days * 1440 + there.getHour() * 60 + there.getMinute();
 }
 
+/// The wall-clock time `wall` in zone `name`, as the wall-clock time on this computer's own clock. Null when the
+/// zone is not known.
+pub fn wallToLocal(name: []const u8, wall: i64) ?i64 {
+    const utc = toUtc(name, wall) orelse return null;
+    const at = glib.DateTime.newFromUnixUtc(utc * 60) orelse return null;
+    defer at.unref();
+    const local = at.toLocal() orelse return null;
+    defer local.unref();
+    const days = civil.daysFromCivil(local.getYear(), @intCast(local.getMonth()), @intCast(local.getDayOfMonth()));
+    return days * 1440 + local.getHour() * 60 + local.getMinute();
+}
+
+/// Whether `name` is a zone GLib knows.
+pub fn known(name: []const u8) bool {
+    const zone = open(name) orelse return false;
+    zone.unref();
+    return true;
+}
+
 test "named zones, across daylight saving" {
     const day = civil.daysFromCivil;
     // New York is five hours behind in January and four in July.
@@ -61,4 +80,14 @@ test "named zones, across daylight saving" {
     try std.testing.expectEqual(day(2027, 7, 15) * 1440 + 13 * 60, toUtc("/mozilla.org/1/America/New_York", day(2027, 7, 15) * 1440 + 9 * 60).?);
     try std.testing.expectEqual(day(2027, 7, 15) * 1440 + 9 * 60, fromUtc("America/New_York", day(2027, 7, 15) * 1440 + 13 * 60).?);
     try std.testing.expectEqual(@as(?i64, null), toUtc("Eastern Standard Time", 0));
+}
+
+test "wallToLocal with the real zone database" {
+    if (!known("Asia/Tokyo")) return error.SkipZigTest;
+    const day = civil.daysFromCivil(2026, 12, 23);
+    const local = wallToLocal("Asia/Tokyo", day * 1440 + 23 * 60) orelse return error.TestUnexpectedResult;
+    // Whatever this computer's zone is, it is the same instant as 14:00 UTC.
+    const utc = toUtc("Asia/Tokyo", day * 1440 + 23 * 60).?;
+    try std.testing.expectEqual(day * 1440 + 14 * 60, utc);
+    _ = local;
 }

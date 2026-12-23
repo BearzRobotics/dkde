@@ -92,6 +92,7 @@ One group per event, written by the calendar; ID is a hexadecimal number made fr
 | repeat | text | none | none, daily, weekly, monthly or yearly |
 | color | text | default | default, red, orange, yellow, green, teal, blue, purple, pink or gray |
 | remind | number | -1 | minutes before the start: -1 none, 0 at the start, 5, 10, 15, 30, 60, 120, 1440, 2880 or 10080 |
+| tz | text | empty | the time zone (IANA name, e.g. Europe/Paris) the start and end are written in; empty is this computer's own time. Shown and reminded at local time; exported as **TZID**. Ignored for all-day events |
 | calendar | text | empty | the id of the local calendar the event is on (see **[cal.ID]**); exported as **X-DKDE-CALENDAR** |
 | categories | text | empty | labels separated by commas ("Client,Urgent"); exported as **CATEGORIES**; found by the search |
 | remind-more | text | empty | more reminders, minutes before the start separated by commas ("60,1440"): up to five besides **remind**; each once, none longer than a week; each becomes its own alarm in an exported .ics |

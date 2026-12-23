@@ -88,6 +88,7 @@ const Editor = struct {
     color: *gtk.DropDown,
     calendar: *gtk.DropDown,
     categories: *gtk.Entry,
+    zone: *gtk.Entry,
     notes: *gtk.TextView,
     error_label: *gtk.Label,
 };
@@ -197,6 +198,7 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         .color = dropDown(colors),
         .calendar = calendarDropDown(app),
         .categories = gtk.Entry.new(),
+        .zone = gtk.Entry.new(),
         .notes = gtk.TextView.new(),
         .error_label = gtk.Label.new(""),
     };
@@ -266,6 +268,7 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     self.remind.setSelected(@intCast(pick orelse 0));
     for (app.cals.items, 0..) |c, i| if (std.mem.eql(u8, c.id, ev.calendar)) self.calendar.setSelected(@intCast(i + 1));
     setWhole(a, self.categories.as(gtk.Editable), ev.categories);
+    setWhole(a, self.zone.as(gtk.Editable), ev.tz);
     {
         var it = std.mem.tokenizeScalar(u8, ev.remind_more, ',');
         while (it.next()) |t| {
@@ -326,6 +329,11 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     self.add_more.as(gtk.Widget).setHalign(.start);
     _ = gtk.Button.signals.clicked.connect(self.add_more, *Editor, &onAddMore, self, .{});
     grid.attach(self.add_more.as(gtk.Widget), 1, row, 1, 1);
+    row += 1;
+    grid.attach(label("Time zone"), 0, row, 1, 1);
+    self.zone.setPlaceholderText(common.tr("This computer's time, or e.g. America/New_York"));
+    self.zone.as(gtk.Widget).setTooltipText(common.tr("The zone the start and end are written in. The calendar shows the event at your local time; a reminder fires at your local time too."));
+    grid.attach(self.zone.as(gtk.Widget), 1, row, 1, 1);
     row += 1;
     grid.attach(label("Calendar"), 0, row, 1, 1);
     grid.attach(self.calendar.as(gtk.Widget), 1, row, 1, 1);
@@ -578,6 +586,16 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
     // Labels: words between commas, each once, no commas inside.
     var label_buf: [240]u8 = undefined;
     ev.categories = cleanLabels(&label_buf, std.mem.span(self.categories.as(gtk.Editable).getText()));
+    // A zone that is not known would silently be taken as local time: say so instead of saving it.
+    const zone_text = std.mem.trim(u8, std.mem.span(self.zone.as(gtk.Editable).getText()), " ");
+    ev.tz = if (ev.all_day or zone_text.len == 0) "" else zone_text;
+    if (ev.tz.len > 0 and !common.zones.known(ev.tz)) {
+        self.zone.as(gtk.Widget).addCssClass("error");
+        self.zone.as(gtk.Widget).setTooltipText(common.tr("That time zone is not known. Use a name like Europe/Paris or America/New_York."));
+        _ = self.zone.as(gtk.Widget).grabFocus();
+        return;
+    }
+    self.zone.as(gtk.Widget).removeCssClass("error");
     var more_buf: [96]u8 = undefined;
     ev.remind_more = moreText(self, &more_buf);
     var rule_buf: [400]u8 = undefined;
