@@ -8,7 +8,16 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-21, v0.3.9-rc25)
+## Start here (2026-12-22, v0.3.9-rc26)
+
+rc26: dkde-files bookmarks from a folder's right-click menu and by dropping folders on the sidebar (Ctrl+D unchanged; the
+drop is untested in a running session, the virtual pointer cannot start a drag); dkde-files polls every 3 s when a folder
+cannot be watched (src/files/folder.zig: poll_ms, no_watch for tests); the panel screen setting. The two folder/search
+tests that failed on the owner's machine failed because 56 leaked test `dbus-daemon`/`at-spi` processes from Dec 20-21
+held 125 of 128 inotify instances; they pass with free slots. After headless tests, check for leftover `dbus-daemon`
+processes with parent 1. The data/files.toml `item` list overrides context.default_item: change both together.
+
+## Earlier (2026-12-21, v0.3.9-rc25)
 
 rc25 adds click/selection logging in dkde-term (`info`) for the owner's report that mouse selection inside the Claude Code CLI
 starts about six cells right of the pointer; in a plain shell it lines up (headless ruler test: exact at three columns; the

@@ -2,6 +2,14 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## 0.3.9-rc26 (2026-12-22)
+
+- Files: a folder can be **bookmarked from its right-click menu** ("Add to Bookmarks" on a single selected folder bookmarks that folder; on empty space it still bookmarks the open one) and **by dropping folders on the sidebar's free space or a heading**. Ctrl+D is unchanged. The default item menu in `data/files.toml` now lists `bookmark`; a menu list of your own in `files.toml` needs it added by hand.
+- Files: a folder the system cannot watch (no inotify instance left for the user, or a server that cannot watch) is **listed again every 3 seconds** instead of freezing at its first listing, and a warning is logged. Unchanged rows stay as they are, so selection and scroll position are kept.
+- Panel: choose which screen carries the taskbar (`screen` in `panel.toml`; Settings, Taskbar, "Show taskbar on").
+- Checked again and still fixed: non-ASCII names in zip and 7z archives (extract, browse, compress) and the full program path for long paths in the Task Manager.
+- Known and not fixed: Brave's hamburger-menu submenus drawing off the screen's right edge (not reproduced headless); the selection offset inside Claude Code. Dropping a folder on the sidebar to bookmark it was built and compiled but could not be tried in a running session, because the headless virtual pointer cannot start a real drag.
+
 ## 0.3.9-rc25 (2026-12-21)
 
 - **The session D-Bus is now DKDE's standard for talking between running programs** (spec 12.5, DKDE-025). The panel answers its commands on `org.dkde.Panel` (method `Command`); `dkde-panel msg` and `dkde-reload panel` ask there first and use the old socket when there is no bus or no panel on it, so the Start-menu and volume keys still work without one. The compositor and window manager are still reloaded with SIGHUP (deferred, spec 18).
