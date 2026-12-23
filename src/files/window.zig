@@ -24,6 +24,7 @@ const trashcan = @import("trash.zig");
 const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
 const thumbs_mod = @import("thumbs.zig");
+const undo = @import("undo.zig");
 
 const log = std.log.scoped(.files);
 
@@ -163,6 +164,8 @@ pub const FilesWindow = struct {
     free_bytes: ?u64 = null,
     /// Pictures for the icon views; null when they are off.
     thumbs: ?*thumbs_mod.Thumbs = null,
+    /// What can be undone (Ctrl+Z) and redone (Ctrl+Shift+Z).
+    journal: undo.Journal = undefined,
     free_generation: u32 = 0,
     sort_key: SortKey = .@"name-asc",
     view_toggle: *gtk.Button = undefined,
@@ -679,6 +682,7 @@ pub const FilesWindow = struct {
         // Cells are taken down after this: they must not ask for more thumbnails.
         if (self.thumbs) |t| t.destroy();
         self.thumbs = null;
+        self.journal.deinit();
         trashcan.freePlaces(std.heap.c_allocator, &self.trash_places);
         self.trash_places = .empty;
         self.operations.destroy();
@@ -891,6 +895,8 @@ pub const FilesWindow = struct {
         self.operations = progress.Indicator.create(self.window.as(gtk.Window));
         header.packEnd(self.operations.widget());
         self.operations.when_moved = .{ .data = self, .call = onMoved };
+        self.journal = undo.Journal.init(std.heap.c_allocator);
+        self.operations.when_done = .{ .data = self, .call = onJobDone };
 
         // Tabs.
         self.notebook.setScrollable(1);
@@ -967,6 +973,9 @@ pub const FilesWindow = struct {
                 mb.item(common.tr("E_xit"), "close", "<Control>q"),
             } },
             .{ .label = "_Edit", .entries = &.{
+                mb.item(common.tr("_Undo"), "undo", "<Control>z"),
+                mb.item(common.tr("Re_do"), "redo", "<Control><Shift>z"),
+                .separator,
                 mb.item(common.tr("Cu_t"), "cut", "<Control>x"),
                 mb.item(common.tr("_Copy"), "copy", "<Control>c"),
                 mb.item(common.tr("_Paste"), "paste", "<Control>v"),
@@ -2643,6 +2652,7 @@ pub const FilesWindow = struct {
         if (done.kind != .restore) {
             for (done.files.items, done.gone) |f, gone| if (gone) self.forgetFile(f);
         }
+        if (done.kind == .trash) self.recordTrashed(done);
         if (done.not_in_trash) common.dialogs.showError(self.window.as(gtk.Window), common.tr("Nothing to restore"), common.tr("Only what lies directly in the Trash can be restored. Open the Trash and choose the item there."));
         self.reportStayed(switch (done.kind) {
             .delete => common.tr("Some items could not be deleted"),
@@ -2652,6 +2662,96 @@ pub const FilesWindow = struct {
         }, &done.failures);
         // A drive's Trash may have appeared, or have been emptied.
         if (done.kind != .delete) self.rebuildSidebar();
+    }
+
+    // ---- undo and redo -----------------------------------------------------------------
+
+    /// Notes one thing done, by the paths of the files: `from` is the old place (or a link's target),
+    /// `to` the new one. Nothing is noted for what is not on this computer.
+    fn recordOne(self: *FilesWindow, kind: undo.Kind, from: ?*gio.File, to: *gio.File) void {
+        const a = std.heap.c_allocator;
+        const to_c = to.getPath() orelse return;
+        defer glib.free(to_c);
+        const from_c: ?[*:0]u8 = if (from) |f| f.getPath() else null;
+        defer if (from_c) |p| glib.free(p);
+        if (from != null and from_c == null) return;
+        const pairs = a.alloc(undo.Pair, 1) catch return;
+        const first = a.dupe(u8, if (from_c) |p| std.mem.span(p) else "") catch return a.free(pairs);
+        const second = a.dupe(u8, std.mem.span(to_c)) catch {
+            a.free(first);
+            return a.free(pairs);
+        };
+        pairs[0] = .{ .from = first, .to = second };
+        self.journal.record(.{ .kind = kind, .pairs = pairs });
+    }
+
+    /// Notes what was moved to the Trash (by where it was).
+    fn recordTrashed(self: *FilesWindow, done: *removal.Removal) void {
+        const a = std.heap.c_allocator;
+        var pairs: std.ArrayList(undo.Pair) = .empty;
+        defer pairs.deinit(a);
+        for (done.files.items, done.gone) |f, gone| {
+            if (!gone) continue;
+            const p = f.getPath() orelse continue;
+            defer glib.free(p);
+            const from = a.dupe(u8, std.mem.span(p)) catch continue;
+            const to = a.dupe(u8, "") catch {
+                a.free(from);
+                continue;
+            };
+            pairs.append(a, .{ .from = from, .to = to }) catch {
+                a.free(from);
+                a.free(to);
+            };
+        }
+        if (pairs.items.len == 0) return;
+        self.journal.record(.{ .kind = .trash, .pairs = pairs.toOwnedSlice(a) catch return });
+    }
+
+    fn onJobDone(data: *anyopaque, entry: undo.Entry) void {
+        const self: *FilesWindow = @ptrCast(@alignCast(data));
+        self.journal.record(entry);
+    }
+
+    fn undoTrash(ctx: *anyopaque, path: []const u8) bool {
+        _ = ctx;
+        const z = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return false;
+        defer std.heap.c_allocator.free(z);
+        const file = gio.File.newForPath(z);
+        defer file.as(gobject.Object).unref();
+        return file.trash(null, null) != 0;
+    }
+
+    fn undoUntrash(ctx: *anyopaque, original: []const u8) bool {
+        const self: *FilesWindow = @ptrCast(@alignCast(ctx));
+        const a = std.heap.c_allocator;
+        self.readTrashPlaces();
+        for (self.trash_places.items) |place| {
+            const found = (trashcan.findTrashed(a, place, original) catch continue) orelse continue;
+            defer a.free(found);
+            const item = gio.File.newForPath(found);
+            defer item.as(gobject.Object).unref();
+            if (trashcan.restore(a, place, item, null)) |_| return true else |_| {}
+        }
+        return false;
+    }
+
+    /// Ctrl+Z and Ctrl+Shift+Z: takes back (or does again) the last rename, move, copy, move to Trash or
+    /// creation made here. Never overwrites anything, and never deletes: what a copy made goes to the Trash.
+    fn undoOrRedo(self: *FilesWindow, undoing: bool) void {
+        const backend: undo.Backend = .{ .ctx = self, .trash = undoTrash, .untrash = undoUntrash };
+        var label_buf: [96]u8 = undefined;
+        const what = if (undoing) self.journal.undoLabel(&label_buf) else self.journal.redoLabel(&label_buf);
+        var done_buf: [320]u8 = undefined;
+        const outcome = (if (undoing) self.journal.undo(backend) else self.journal.redo(backend)) orelse {
+            self.status.setText(if (undoing) common.tr("Nothing to undo") else common.tr("Nothing to redo"));
+            return;
+        };
+        const text = if (outcome.failed == 0)
+            std.fmt.bufPrintSentinel(&done_buf, "{s}: done", .{what}, 0) catch return
+        else
+            std.fmt.bufPrintSentinel(&done_buf, "{s}: {s}", .{ what, outcome.reason() }, 0) catch return;
+        self.status.setText(text);
     }
 
     /// One message for whatever a delete left behind.
@@ -2886,6 +2986,7 @@ pub const FilesWindow = struct {
         if (std.mem.eql(u8, name, ctx.shown)) return;
         var err: ?*glib.Error = null;
         if (ctx.file.setDisplayName(name, null, &err)) |renamed| {
+            ctx.window.recordOne(.rename, ctx.file, renamed);
             for (ctx.window.tabs.items) |tab| tab.find.results.renamed(ctx.file, renamed);
             renamed.as(gobject.Object).unref();
         } else {
@@ -2909,7 +3010,7 @@ pub const FilesWindow = struct {
             const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot create the folder"), std.mem.span(message));
             if (err) |e| e.free();
-        }
+        } else self.recordOne(.create_folder, null, dir);
     }
 
     // ---- new file, links, copy location ----------------------------------------------
@@ -2998,11 +3099,13 @@ pub const FilesWindow = struct {
             defer source.as(gobject.Object).unref();
             // Never over a file that is there already.
             if (source.copy(file, .{ .no_fallback_for_move = true }, null, null, null, &err) == 0) return self.fileFailed(common.tr("Cannot create the file"), err);
+            self.recordOne(.create_file, null, file);
             return;
         }
         const stream = file.create(.{}, null, &err) orelse return self.fileFailed(common.tr("Cannot create the file"), err);
         _ = stream.as(gio.OutputStream).close(null, null);
         stream.as(gobject.Object).unref();
+        self.recordOne(.create_file, null, file);
     }
 
     fn fileFailed(self: *FilesWindow, title: [:0]const u8, err: ?*glib.Error) void {
@@ -3060,7 +3163,7 @@ pub const FilesWindow = struct {
                 const link = parent.getChild(@ptrCast(name.ptr));
                 defer link.as(gobject.Object).unref();
                 var err: ?*glib.Error = null;
-                if (link.makeSymbolicLink(target_c, null, &err) == 0) self.fileFailed(common.tr("Cannot create the link"), err);
+                if (link.makeSymbolicLink(target_c, null, &err) == 0) self.fileFailed(common.tr("Cannot create the link"), err) else self.recordOne(.create_link, file, link);
                 break;
             }
         }
@@ -3942,6 +4045,8 @@ pub const FilesWindow = struct {
         if (eql(u8, action, "cut")) return self.copySelection(true);
         if (eql(u8, action, "copy")) return self.copySelection(false);
         if (eql(u8, action, "paste")) return self.paste();
+        if (eql(u8, action, "undo")) return self.undoOrRedo(true);
+        if (eql(u8, action, "redo")) return self.undoOrRedo(false);
         if (eql(u8, action, "rename")) return self.renameSelection();
         if (eql(u8, action, "new-folder")) return self.newFolder();
         if (eql(u8, action, "new-file")) return self.newFile(null);
@@ -4645,6 +4750,9 @@ pub const FilesWindow = struct {
 
     const Shortcut = struct { trigger: [:0]const u8, action: []const u8 };
     const shortcuts = [_]Shortcut{
+        .{ .trigger = "<Control>z", .action = "undo" },
+        .{ .trigger = "<Control><Shift>z", .action = "redo" },
+        .{ .trigger = "<Control>y", .action = "redo" },
         .{ .trigger = "<Control>c", .action = "copy" },
         .{ .trigger = "<Control>x", .action = "cut" },
         .{ .trigger = "<Control>v", .action = "paste" },
@@ -4707,7 +4815,8 @@ pub const FilesWindow = struct {
         if (self.isEditing() and !std.mem.startsWith(u8, shortcut.trigger, "<Control>")) return 0;
         // ...including copy, cut and paste of text.
         if (self.isEditing() and (std.mem.eql(u8, shortcut.action, "copy") or
-            std.mem.eql(u8, shortcut.action, "cut") or std.mem.eql(u8, shortcut.action, "paste"))) return 0;
+            std.mem.eql(u8, shortcut.action, "cut") or std.mem.eql(u8, shortcut.action, "paste") or
+            std.mem.eql(u8, shortcut.action, "undo") or std.mem.eql(u8, shortcut.action, "redo"))) return 0;
 
         const eql = std.mem.eql;
         if (eql(u8, shortcut.action, "focus-path")) {

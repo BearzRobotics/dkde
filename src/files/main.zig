@@ -148,5 +148,6 @@ test {
     _ = @import("removal.zig");
     _ = @import("dirsize.zig");
     _ = @import("thumbs.zig");
+    _ = @import("undo.zig");
     _ = @import("ownership.zig");
 }

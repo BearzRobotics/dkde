@@ -186,6 +186,53 @@ pub fn restore(a: std.mem.Allocator, place: Place, item: *gio.File, why: ?*?*gli
     _ = info_file.delete(null, null);
 }
 
+/// The item in `place`'s `files/` that was trashed from `original` (the newest, when several were),
+/// or null. Only the records are read.
+pub fn findTrashed(a: std.mem.Allocator, place: Place, original: []const u8) error{OutOfMemory}!?[:0]u8 {
+    const info_dir = try std.fmt.allocPrintSentinel(a, "{s}/info", .{place.dir}, 0);
+    defer a.free(info_dir);
+    const dir = gio.File.newForPath(info_dir);
+    defer dir.as(gobject.Object).unref();
+    const children = dir.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null) orelse return null;
+    defer children.as(gobject.Object).unref();
+    var best: ?[:0]u8 = null;
+    var best_date: [32]u8 = undefined;
+    var best_len: usize = 0;
+    errdefer if (best) |b| a.free(b);
+    while (children.nextFile(null, null)) |child| {
+        defer child.as(gobject.Object).unref();
+        const name = std.mem.span(child.getName());
+        if (!std.mem.endsWith(u8, name, ".trashinfo")) continue;
+        const record = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ info_dir, name }, 0);
+        defer a.free(record);
+        var contents: [*]u8 = undefined;
+        var length: usize = 0;
+        if (glib.fileGetContents(record, &contents, &length, null) == 0) continue;
+        defer glib.free(contents);
+        const text = contents[0..length];
+        const came = (pure.trashOriginalPath(a, text) catch continue) orelse continue;
+        defer a.free(came);
+        const joined: ?[:0]u8 = if (place.top) |top| volumeDestination(a, top, came) catch null else null;
+        defer if (joined) |j| a.free(j);
+        const full: []const u8 = if (joined) |j| j else came;
+        if (!std.mem.eql(u8, full, original)) continue;
+        // DeletionDate is local time as YYYY-MM-DDThh:mm:ss: it sorts as text.
+        var date: []const u8 = "";
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "DeletionDate=")) {
+            date = std.mem.trim(u8, line["DeletionDate=".len..], " \r");
+        };
+        if (best != null and std.mem.order(u8, date[0..@min(date.len, 32)], best_date[0..best_len]) == .lt) continue;
+        const item = name[0 .. name.len - ".trashinfo".len];
+        const found = try std.fmt.allocPrintSentinel(a, "{s}/files/{s}", .{ place.dir, item }, 0);
+        if (best) |b| a.free(b);
+        best = found;
+        best_len = @min(date.len, 32);
+        @memcpy(best_date[0..best_len], date[0..best_len]);
+    }
+    return best;
+}
+
 /// Deletes everything in the Trash, links as links, noting what would not go.
 /// The record of anything that stays is kept, so it can still be restored.
 pub fn empty(a: std.mem.Allocator, trash_dir: []const u8, failures: *ops.Failures) error{OutOfMemory}!void {
@@ -472,4 +519,33 @@ test "a drive's trash is found, restored from by relative paths, and trusted no 
     var files_buf: [4096]u8 = undefined;
     try testing.expect(placeOf(places.items, try std.fmt.bufPrint(&files_buf, "{s}/files/sub", .{place.dir})) != null);
     try testing.expect(placeOf(places.items, try std.fmt.bufPrint(&files_buf, "{s}/files-old", .{place.dir})) == null);
+}
+
+test "findTrashed names the newest item trashed from a place, and none for a place never trashed" {
+    const t = try Tree.init();
+    defer t.deinit();
+    try t.write("Trash/files/doc", "old");
+    try t.write("Trash/files/doc.2", "new");
+    try t.write("Trash/files/other", "x");
+    const from = try t.path("home/doc");
+    defer testing.allocator.free(from);
+    const elsewhere = try t.path("home/other");
+    defer testing.allocator.free(elsewhere);
+    // Two records for the same place; the later date wins whatever the order of listing.
+    const first = try std.fmt.allocPrint(testing.allocator, "[Trash Info]\nPath={s}\nDeletionDate=2026-11-01T10:00:00\n", .{from});
+    defer testing.allocator.free(first);
+    const second = try std.fmt.allocPrint(testing.allocator, "[Trash Info]\nPath={s}\nDeletionDate=2026-12-01T10:00:00\n", .{from});
+    defer testing.allocator.free(second);
+    try t.write("Trash/info/doc.trashinfo", first);
+    try t.write("Trash/info/doc.2.trashinfo", second);
+    try t.record("other", "home/other");
+    const trash_dir = try t.path("Trash");
+    defer testing.allocator.free(trash_dir);
+    const place: Place = .{ .dir = trash_dir };
+
+    const found = (try findTrashed(testing.allocator, place, from)).?;
+    defer testing.allocator.free(found);
+    try testing.expect(std.mem.endsWith(u8, found, "/Trash/files/doc.2"));
+    try testing.expect((try findTrashed(testing.allocator, place, "/nowhere/at/all")) == null);
+    try testing.expect((try findTrashed(testing.allocator, .{ .dir = @constCast("/nonexistent-trash") }, from)) == null);
 }

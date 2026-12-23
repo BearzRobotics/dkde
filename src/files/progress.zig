@@ -16,6 +16,7 @@ const common = @import("common");
 
 const ops = @import("ops.zig");
 const pure = @import("pure.zig");
+const undo = @import("undo.zig");
 
 const allocator = std.heap.c_allocator;
 
@@ -36,6 +37,9 @@ pub const Indicator = struct {
     entries: std.ArrayList(*Entry) = .empty,
     /// Called when a move has ended, however it ended, with what was to be moved.
     when_moved: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque, sources: []const *gio.File) void } = null,
+    /// Called with what a copy or move did, once it ended with nothing failed, skipped or cancelled, so it
+    /// can be undone. The callee owns the entry.
+    when_done: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque, entry: undo.Entry) void } = null,
     /// Called (once) when the last running operation has ended.
     when_idle: ?struct { data: *anyopaque, call: *const fn (data: *anyopaque) void } = null,
 
@@ -105,7 +109,13 @@ pub const Indicator = struct {
 
     /// Starts copying or moving `sources` into `dest` and shows it.
     pub fn start(self: *Indicator, mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) void {
-        const entry = Entry.create(self, mode, dest) orelse return;
+        // Worked out before the job starts: a move on one drive is done at once, inside `Job.start`.
+        const plan = planUndo(mode, sources, dest);
+        const entry = Entry.create(self, mode, dest) orelse {
+            if (plan) |p| p.deinit(allocator);
+            return;
+        };
+        entry.plan = plan;
         self.entries.append(allocator, entry) catch {
             entry.free();
             return;
@@ -180,10 +190,56 @@ pub const Indicator = struct {
     }
 };
 
+/// What undoing a copy or move of `sources` into `dest` would do: each item's new place is its name in
+/// `dest`. Only when that is certain: everything is on this computer, no name is taken in `dest` or used
+/// twice (a taken name would be replaced or renamed, and the undo would not match), and nothing is
+/// pasted into the folder it came from. Otherwise null.
+fn planUndo(mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) ?undo.Entry {
+    if (sources.len == 0 or sources.len > 500) return null;
+    const dest_path = dest.getPath() orelse return null;
+    defer glib.free(dest_path);
+    const dir = std.mem.trimEnd(u8, std.mem.span(dest_path), "/");
+    const pairs = allocator.alloc(undo.Pair, sources.len) catch return null;
+    var made: usize = 0;
+    const ok = blk: {
+        for (sources) |src| {
+            const from_c = src.getPath() orelse break :blk false;
+            defer glib.free(from_c);
+            const from = std.mem.span(from_c);
+            const base = std.fs.path.basename(from);
+            if (base.len == 0) break :blk false;
+            const to = std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, base }) catch break :blk false;
+            const own = allocator.dupe(u8, from) catch {
+                allocator.free(to);
+                break :blk false;
+            };
+            pairs[made] = .{ .from = own, .to = to };
+            made += 1;
+            const to_z = allocator.dupeSentinel(u8, to, 0) catch break :blk false;
+            defer allocator.free(to_z);
+            if (glib.fileTest(to_z, .{ .exists = true }) != 0 or glib.fileTest(to_z, .{ .is_symlink = true }) != 0) break :blk false;
+            if (std.mem.eql(u8, from, to)) break :blk false;
+            for (pairs[0 .. made - 1]) |earlier| if (std.mem.eql(u8, earlier.to, to)) break :blk false;
+        }
+        break :blk true;
+    };
+    if (!ok) {
+        for (pairs[0..made]) |p| {
+            allocator.free(p.from);
+            allocator.free(p.to);
+        }
+        allocator.free(pairs);
+        return null;
+    }
+    return .{ .kind = if (mode == .copy) .copy else .move, .pairs = pairs };
+}
+
 const Entry = struct {
     indicator: *Indicator,
     mode: ops.Mode,
     job: ?*ops.Job = null,
+    /// What undoing the job would do, when that is certain (see `planUndo`).
+    plan: ?undo.Entry = null,
     /// A move's sources (a reference to each), for `when_moved`.
     sources: std.ArrayList(*gio.File) = .empty,
     dest_name: [:0]u8,
@@ -241,6 +297,7 @@ const Entry = struct {
 
     fn free(self: *Entry) void {
         self.dropSources();
+        if (self.plan) |p| p.deinit(allocator);
         if (self.linger != 0) _ = glib.Source.remove(self.linger);
         if (self.reveal != 0) _ = glib.Source.remove(self.reveal);
         allocator.free(self.dest_name);
@@ -324,6 +381,12 @@ const Entry = struct {
         if (self.sources.items.len > 0) {
             if (self.indicator.when_moved) |moved| moved.call(moved.data, self.sources.items);
             self.dropSources();
+        }
+        if (self.plan) |plan| {
+            self.plan = null;
+            if (!cancelled and final.failed == 0 and final.skipped == 0) {
+                if (self.indicator.when_done) |done| done.call(done.data, plan) else plan.deinit(allocator);
+            } else plan.deinit(allocator);
         }
         var title_buf: [512]u8 = undefined;
         const verb = if (final.mode == .copy) "Copied" else "Moved";

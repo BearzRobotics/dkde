@@ -249,7 +249,7 @@ pub const Thumbs = struct {
         } else {
             if (info.getAttributeBoolean("thumbnail::failed") != 0) return;
             const content_type = info.getContentType() orelse return;
-            if (!self.supported.contains(std.mem.span(content_type))) return log.debug("thumbnail: type {s} is not a picture: {s}", .{ content_type, path_c });
+            if (!self.supported.contains(std.mem.span(content_type))) return;
         }
 
         var key_buf: [std.fs.max_path_bytes + 24]u8 = undefined;
@@ -257,7 +257,7 @@ pub const Thumbs = struct {
         // The size is part of it: a file still being written has the time it will end with, not its size.
         const memo = std.fmt.bufPrint(&key_buf, "{s}|{d}|{d}", .{ cache, mtime, file_size }) catch return;
         if (self.textures.get(memo)) |texture| return image.setFromPaintable(texture.as(gdk.Paintable));
-        if (self.failed.contains(memo)) return log.debug("thumbnail: not again: {s}", .{memo});
+        if (self.failed.contains(memo)) return;
         if (self.pending.items.len >= max_queued / 4) self.purgeStale();
         if (self.pending.items.len >= max_queued) return log.debug("thumbnail: queue full ({d}) for {s}", .{ self.pending.items.len, path_c });
 

@@ -60,6 +60,9 @@ DIRECTORY
 
 While a text field is being edited only the Ctrl shortcuts work.
 
+# UNDO AND REDO
+**Ctrl+Z** takes back, and **Ctrl+Shift+Z** (or Ctrl+Y) does again, the last rename, move, copy, move to Trash, or new folder, file or link made in a Files window; Edit has both. Up to 50 steps are kept while the window is open. Undo never overwrites and never deletes: a name that has been taken in the meantime stops it with a message, and what a copy or a new item made goes to the Trash. A copy is not made again by Redo, and Redo of a file made from a template makes an empty one. Pastes that replaced or renamed something, failed in part, or went to a server are not recorded. Deleting permanently cannot be undone.
+
 # THUMBNAILS
 In the icon views (not Details) a picture shows its own thumbnail. Thumbnails other programs made in ~/.cache/thumbnails are used as they are; for pictures that have none, dkde-files makes one on a background thread (the ones in view first) and saves it there in the freedesktop format, so other programs can use it too. Only files on this computer are looked at, and a picture over the size limit (**thumbnail-max-size** in files.toml(5)) or of more than about 100 megapixels gets none. A thumbnail is made again when the picture changes. **thumbnails = false** turns it all off.
 
