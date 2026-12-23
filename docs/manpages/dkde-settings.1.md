@@ -55,7 +55,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | System | display | Display | Screen arrangement, main display, resolution, refresh rate, scale | The running compositor (wlr-output-management) or xrandr; display.primary in dkde.toml; ~/.config/dkde/display.sh | no |
 | System | audio | Sound | Volume, mute, default output and input device | wpctl or pactl, at once | no |
 | System | power | Power & lock | Dim, lock, screen-off and sleep times (mains and battery), lock before sleep, battery warnings, lock and sleep commands, lid and power button | panel.toml [power], [menu]; logind drop-in 50-dkde.conf | lid and power key only |
-| System | about | About | Read-only: computer name, system, processor, memory, storage; a Copy button | nothing | no |
+| System | about | About | Read-only: computer name, model, system and version, processor, memory, swap, graphics, displays, storage, firmware, DKDE version; a Copy button | nothing | no |
 | System | developer | For developers | Log level, log files, GLib debug messages, the GTK inspector shortcut | developer.toml [developer]; GTK setting enable-inspector-keybinding | no |
 | System | freeze | Reset on reboot | dkfreeze: freeze the system at every boot, kept folders, maintenance boots; a message when dkfreeze is not installed | /etc/dkfreeze.toml (through dkfreeze) | yes |
 | Network & devices | network | Network | Wi-Fi, saved connections, fixed addresses | nmcli, wpa_cli; /etc/dhcpcd.conf (no NetworkManager) | fixed address without NetworkManager |
@@ -160,7 +160,7 @@ Language & region: **Language** (LANG) and the formats for dates (LC_TIME), numb
 
 For developers: **Log level** (developer.toml [developer] log-level: default, error, warn, info, debug), **Keep log files** (log-files: write each program's log to the state folder, see DKDE_LOG_FILE), **GLib debug messages** (glib-debug) and the **GTK inspector shortcut** (Ctrl+Shift+I or Ctrl+Shift+D in any GTK program: GTK's own setting). Environment variables still win over the file. Programs started afterwards read the choices.
 
-About: shows the computer name, system, processor, memory and storage, with a **Copy** button for a report. It reads only.
+About: shows the computer name and model, the system and its version (from os-release), processor, memory, swap, graphics adapters, displays, storage, firmware, session type and the DKDE version, with a **Copy** button for a report. It reads only.
 
 
 ## Files (--page files)

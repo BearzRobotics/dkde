@@ -70,7 +70,7 @@ const pages = [_]Page{
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
     .{ .id = "region", .title = "Language & region", .icon = "preferences-desktop-locale-symbolic", .category = 4, .desc = "Language, and how dates, numbers, currency and measurements are written" },
     .{ .id = "freeze", .title = "Reset on reboot", .icon = "view-refresh-symbolic", .category = 1, .desc = "dkfreeze: undo everything at each reboot, for library and lab computers (administrator; where dkfreeze is installed)" },
-    .{ .id = "about", .title = "About", .icon = "help-about-symbolic", .category = 1, .desc = "This computer: name, system, processor, memory, storage" },
+    .{ .id = "about", .title = "About", .icon = "help-about-symbolic", .category = 1, .desc = "This computer: name, system, processor, memory, graphics, storage, DKDE version" },
     .{ .id = "developer", .title = "For developers", .icon = "applications-development-symbolic", .category = 1, .desc = "Logging, the GTK inspector and diagnostics for DKDE programs" },
     .{ .id = "online", .title = "Online accounts", .icon = "preferences-system-network-symbolic", .category = 5, .desc = "Optional online calendars for the calendar and its reminders" },
     .{ .id = "loginscreen", .title = "Login screen", .icon = "system-lock-screen-symbolic", .category = 5, .desc = "How the login screen looks: accounts, background, colours (administrator)" },

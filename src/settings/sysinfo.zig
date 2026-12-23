@@ -54,6 +54,62 @@ pub fn memTotalKb(content: []const u8) ?u64 {
     return null;
 }
 
+/// Any "Key:   123 kB" line of /proc/meminfo (SwapTotal, MemAvailable), in kB.
+pub fn memKb(content: []const u8, key: []const u8) ?u64 {
+    var lines = std.mem.splitScalar(u8, content, '\n');
+    while (lines.next()) |line| {
+        if (!std.mem.startsWith(u8, line, key) or line.len <= key.len or line[key.len] != ':') continue;
+        var it = std.mem.tokenizeAny(u8, line[key.len + 1 ..], " \tkB");
+        return std.fmt.parseInt(u64, it.next() orelse return null, 10) catch null;
+    }
+    return null;
+}
+
+/// The maker and model of the machine from the DMI strings ("LENOVO 20XW"), or null when they say nothing useful
+/// (virtual machines and boards often say "To be filled by O.E.M." or "Default string").
+pub fn machineName(buf: []u8, vendor: []const u8, product: []const u8) ?[]const u8 {
+    const v = std.mem.trim(u8, vendor, " \t\r\n");
+    const p = std.mem.trim(u8, product, " \t\r\n");
+    const junk = [_][]const u8{ "To be filled by O.E.M.", "Default string", "System Product Name", "System manufacturer", "Not Specified", "None", "N/A" };
+    var v_ok = v.len > 0;
+    var p_ok = p.len > 0;
+    for (junk) |j| {
+        if (std.ascii.eqlIgnoreCase(v, j)) v_ok = false;
+        if (std.ascii.eqlIgnoreCase(p, j)) p_ok = false;
+    }
+    if (!p_ok) return null;
+    // A product that already starts with the maker's name is not said twice.
+    if (v_ok and !std.ascii.startsWithIgnoreCase(p, v)) return std.fmt.bufPrint(buf, "{s} {s}", .{ v, p }) catch p;
+    return p;
+}
+
+/// The name of a PCI device from a pci.ids file: "Intel Corporation Alder Lake-P GT2 [Iris Xe Graphics]".
+/// `vendor` and `device` are the four hex digits, in lower case.
+pub fn pciName(buf: []u8, ids: []const u8, vendor: []const u8, device: []const u8) ?[]const u8 {
+    if (vendor.len != 4 or device.len != 4) return null;
+    var vendor_name: ?[]const u8 = null;
+    var in_vendor = false;
+    var lines = std.mem.splitScalar(u8, ids, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0 or line[0] == '#') continue;
+        if (line[0] != '\t') {
+            // A vendor line: "8086  Intel Corporation". Stop at the device classes ("C 00  Unclassified").
+            if (in_vendor) return null;
+            if (line.len > 6 and std.ascii.eqlIgnoreCase(line[0..4], vendor) and line[4] == ' ') {
+                vendor_name = std.mem.trim(u8, line[4..], " ");
+                in_vendor = true;
+            }
+            continue;
+        }
+        if (!in_vendor) continue;
+        if (line.len > 7 and line[1] != '\t' and std.ascii.eqlIgnoreCase(line[1..5], device) and line[5] == ' ') {
+            const dev = std.mem.trim(u8, line[5..], " ");
+            return std.fmt.bufPrint(buf, "{s} {s}", .{ vendor_name.?, dev }) catch null;
+        }
+    }
+    return null;
+}
+
 /// "7.7 GB", "512 MB": the size as people read it (1024-based, as the
 /// Task Manager shows memory).
 pub fn formatBytes(buf: []u8, bytes: u64) []const u8 {
@@ -193,4 +249,46 @@ test "locale names cannot carry shell syntax" {
     try std.testing.expect(!validLocaleName("en;rm -rf"));
     try std.testing.expect(!validLocaleName("$(x)"));
     try std.testing.expect(!validLocaleName(""));
+}
+
+test "meminfo keys" {
+    const t = "MemTotal:       16000000 kB\nSwapTotal:       2097148 kB\nSwapFree: 5 kB\n";
+    try std.testing.expectEqual(@as(?u64, 2097148), memKb(t, "SwapTotal"));
+    try std.testing.expectEqual(@as(?u64, 5), memKb(t, "SwapFree"));
+    try std.testing.expectEqual(@as(?u64, null), memKb(t, "Swap"));
+    try std.testing.expectEqual(@as(?u64, null), memKb("SwapTotal: x kB", "SwapTotal"));
+}
+
+test "machine name" {
+    var b: [96]u8 = undefined;
+    try std.testing.expectEqualStrings("LENOVO 20XW", machineName(&b, "LENOVO\n", "20XW\n").?);
+    try std.testing.expectEqualStrings("Dell Inc. XPS 13", machineName(&b, "Dell Inc.", "XPS 13").?);
+    try std.testing.expectEqualStrings("ThinkPad X1", machineName(&b, "ThinkPad", "ThinkPad X1").?);
+    try std.testing.expectEqualStrings("QEMU Standard PC", machineName(&b, "QEMU", "Standard PC").?);
+    try std.testing.expectEqualStrings("Board", machineName(&b, "To be filled by O.E.M.", "Board").?);
+    try std.testing.expect(machineName(&b, "ASUS", "System Product Name") == null);
+    try std.testing.expect(machineName(&b, "", "") == null);
+}
+
+test "pci names" {
+    var b: [128]u8 = undefined;
+    const ids = "# comment\n8086  Intel Corporation\n\t0001  Other\n\t46a6  Alder Lake-P GT2 [Iris Xe Graphics]\n\t\t1028 0a5d  Subsystem\n10de  NVIDIA Corporation\n\t2504  GA106 [GeForce RTX 3060]\nC 03  Display controller\n";
+    try std.testing.expectEqualStrings("Intel Corporation Alder Lake-P GT2 [Iris Xe Graphics]", pciName(&b, ids, "8086", "46A6").?);
+    try std.testing.expectEqualStrings("NVIDIA Corporation GA106 [GeForce RTX 3060]", pciName(&b, ids, "10de", "2504").?);
+    try std.testing.expect(pciName(&b, ids, "8086", "ffff") == null);
+    try std.testing.expect(pciName(&b, ids, "1234", "0001") == null);
+    try std.testing.expect(pciName(&b, ids, "8086", "46a") == null);
+}
+
+test "fuzz: pci and machine parsers never misbehave" {
+    try std.testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var buf: [200]u8 = undefined;
+            const n = smith.slice(&buf);
+            var out: [64]u8 = undefined;
+            _ = pciName(&out, buf[0..n], "8086", "46a6");
+            _ = machineName(&out, buf[0 .. n / 2], buf[n / 2 .. n]);
+            _ = memKb(buf[0..n], "SwapTotal");
+        }
+    }.run, .{ .corpus = &.{ "", "8086  x\n\t46a6  y\n", "\t\t\t" } });
 }
