@@ -79,6 +79,52 @@ pub const Callbacks = struct {
     menu: ?*const fn (data: *anyopaque, view: *TerminalView, action: []const u8) void = null,
 };
 
+/// The grid as the mouse encoder sees it. It counts in whole pixels, but a cell is often a fraction wide
+/// (8.83 px): handing it 8 put a program's click or highlight columns to the right of the pointer, further
+/// the further across. So the pointer is scaled into the whole-pixel cells instead, which are also the
+/// sizes the program is told (`ptySize`).
+const MouseGrid = struct {
+    width: c_int,
+    height: c_int,
+    cell_w: f64,
+    cell_h: f64,
+    pad_x: f64,
+    pad_y: f64,
+
+    const Size = @FieldType(vt.input.MouseEncodeOptions, "size");
+
+    fn size(g: MouseGrid) Size {
+        const px: u32 = @intFromFloat(g.pad_x);
+        const py: u32 = @intFromFloat(g.pad_y);
+        return .{
+            .screen = .{ .width = @intCast(@max(1, g.width)), .height = @intCast(@max(1, g.height)) },
+            .cell = .{ .width = @intFromFloat(g.cell_w), .height = @intFromFloat(g.cell_h) },
+            .padding = .{ .top = py, .bottom = py, .right = px, .left = px },
+        };
+    }
+
+    fn x(g: MouseGrid, at: f64) f64 {
+        return @floor(g.pad_x) + (at - g.pad_x) * @floor(g.cell_w) / g.cell_w;
+    }
+
+    fn y(g: MouseGrid, at: f64) f64 {
+        return @floor(g.pad_y) + (at - g.pad_y) * @floor(g.cell_h) / g.cell_h;
+    }
+};
+
+test "a program is told the cell under the pointer when cells are a fraction of a pixel wide" {
+    const grid: MouseGrid = .{ .width = 900, .height = 600, .cell_w = 8.83, .cell_h = 18, .pad_x = 4, .pad_y = 4 };
+    // Every column of a 101-column pane, near both edges of the cell and in its middle.
+    for (0..101) |col| for ([_]f64{ 0.05, 0.5, 0.95 }) |part| {
+        const at = grid.pad_x + (@as(f64, @floatFromInt(col)) + part) * grid.cell_w;
+        var buf: [64]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        try vt.input.encodeMouse(&w, .{ .action = .press, .button = .left, .mods = .{}, .pos = .{ .x = @floatCast(grid.x(at)), .y = @floatCast(grid.y(30)) } }, .{ .event = .normal, .format = .sgr, .size = grid.size(), .any_button_pressed = false, .last_cell = null });
+        var want: [32]u8 = undefined;
+        try std.testing.expectEqualStrings(try std.fmt.bufPrint(&want, "\x1b[<0;{d};2M", .{col + 1}), w.buffered());
+    };
+}
+
 /// What a click on the right-click menu does.
 const MenuItem = enum { copy, copy_html, paste, open_link, copy_link, select_all, find, clear, reset, read_only, save_output, split_right, split_down, close_pane };
 
@@ -2367,19 +2413,15 @@ pub const TerminalView = struct {
     fn sendMouse(self: *TerminalView, action: vt.input.MouseAction, button: ?vt.input.MouseButton, x: f64, y: f64, state: gdk.ModifierType) void {
         var buf: [64]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buf);
-        const MouseSize = @FieldType(vt.input.MouseEncodeOptions, "size");
-        const size: MouseSize = .{
-            .screen = .{ .width = @as(u32, @intCast(@max(1, self.surface_w))), .height = @as(u32, @intCast(@max(1, self.surface_h))) },
-            .cell = .{ .width = @as(u32, @intFromFloat(self.cell_w)), .height = @as(u32, @intFromFloat(self.cell_h)) },
-            .padding = .{ .top = @as(u32, @intFromFloat(self.padY())), .bottom = @as(u32, @intFromFloat(self.padY())), .right = @as(u32, @intFromFloat(self.padX())), .left = @as(u32, @intFromFloat(self.padX())) },
-        };
+        const grid: MouseGrid = .{ .width = self.surface_w, .height = self.surface_h, .cell_w = self.cell_w, .cell_h = self.cell_h, .pad_x = self.padX(), .pad_y = self.padY() };
+        const size = grid.size();
         var opts = vt.input.MouseEncodeOptions.fromTerminal(&self.term, size);
         opts.any_button_pressed = self.selecting;
         vt.input.encodeMouse(&w, .{
             .action = action,
             .button = button,
             .mods = modsOf(state),
-            .pos = .{ .x = @floatCast(x), .y = @floatCast(y) },
+            .pos = .{ .x = @floatCast(grid.x(x)), .y = @floatCast(grid.y(y)) },
         }, opts) catch return;
         self.pty.send(w.buffered());
     }
