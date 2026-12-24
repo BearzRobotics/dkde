@@ -839,12 +839,14 @@ pub const Renderer = struct {
 
     /// Set to write the next finished frame to `dump_path` as a PPM picture (a test aid: SIGUSR1).
     pub var dump_next: bool = false;
-    pub var dump_path: [:0]const u8 = "/tmp/dkde-xcomp-frame.ppm";
+    pub var dump_path: [:0]const u8 = "";
 
     fn dumpFrame(self: *Renderer) void {
         const a = std.heap.c_allocator;
         const w: usize = @intCast(self.w);
         const h: usize = @intCast(self.h);
+        // No private folder and no name given: a fixed name in /tmp could be another user's file.
+        if (dump_path.len == 0) return;
         const px = a.alloc(u8, w * h * 4) catch return;
         defer a.free(px);
         c.glPixelStorei(c.GL_PACK_ALIGNMENT, 1);
@@ -877,10 +879,15 @@ pub const Renderer = struct {
 
     /// Draws one frame: the layers (bottom to top), the cube if it is turning, the post effects, and shows it.
     /// With `keep`, the finished picture is kept for the cube's next turn.
-    pub fn frame(self: *Renderer, layers: []const Layer, post: Post, cube: ?Cube, keep: bool) bool {
-        const need_scene = cube != null or post.active();
-        if (need_scene and !ensureTarget(&self.scene, self.w, self.h)) return false;
-        if (cube != null and post.active() and !ensureTarget(&self.mid, self.w, self.h)) return false;
+    pub fn frame(self: *Renderer, layers: []const Layer, wanted_post: Post, wanted_cube: ?Cube, keep: bool) bool {
+        var post = wanted_post;
+        var cube = wanted_cube;
+        // A screen too big for an offscreen picture is still shown, without the effects that need one.
+        if ((cube != null or post.active()) and !ensureTarget(&self.scene, self.w, self.h)) {
+            post = .{};
+            cube = null;
+        }
+        if (cube != null and post.active() and !ensureTarget(&self.mid, self.w, self.h)) post = .{};
         if (cube) |cb| {
             self.drawLayers(layers, self.scene.fbo);
             if (post.active()) {

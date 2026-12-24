@@ -102,6 +102,7 @@ var renderer: *gl.Renderer = undefined;
 /// Compositing is on (the windows are redirected and drawn here); off, this only waits to be asked.
 var active = false;
 var gl_failed = false;
+var failed_frames: u32 = 0;
 var screen_index: c_int = 0;
 
 var wins: std.ArrayList(*Win) = .empty;
@@ -130,6 +131,7 @@ var cube_turn: ?struct { from: usize, to: usize, start_ms: u32 } = null;
 /// Window animations made just before a workspace change (the window manager unmapping and mapping windows) are
 /// not shown when the cube turns instead.
 var quiet_until: u32 = 0;
+const quiet_ms = 700;
 /// When compositing starts with windows already showing, their pictures are fetched once more after things settle
 /// (a program that does not redraw when asked would otherwise stay as it was first caught); 0 = nothing waiting.
 var reseed_at: u32 = 0;
@@ -278,7 +280,7 @@ fn closeStyle(seed: u32) anim.Style {
 /// Stops tracking a window. Its last picture becomes a ghost that fades, when animations are on and it was showing.
 fn dropWin(w: *Win, animate: bool) void {
     const was_showing = w.mapped and w.tex != 0;
-    if (animate and was_showing and cfg.effects.animations and nowMs() >= quiet_until) {
+    if (animate and was_showing and cfg.effects.animations and !quiet(nowMs(), quiet_until)) {
         ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms, .style = closeStyle(nowMs()) }) catch renderer.deleteTexture(w.tex);
     } else {
         renderer.deleteTexture(w.tex);
@@ -300,7 +302,7 @@ fn mapWin(w: *Win) void {
     focus_dirty = true;
     w.full = true;
     w.dw = 0;
-    if (cfg.effects.animations and nowMs() >= quiet_until) {
+    if (cfg.effects.animations and !quiet(nowMs(), quiet_until)) {
         const now = nowMs();
         w.open = .{
             .kind = .open,
@@ -319,7 +321,7 @@ fn unmapWin(w: *Win) void {
     if (!w.mapped) return;
     w.mapped = false;
     if (w.tex != 0) {
-        if (cfg.effects.animations and nowMs() >= quiet_until) {
+        if (cfg.effects.animations and !quiet(nowMs(), quiet_until)) {
             ghosts.append(gpa, .{ .tex = w.tex, .x = w.x + w.border, .y = w.y + w.border, .w = w.tw, .h = w.th, .has_alpha = w.has_alpha, .opacity = w.opacity, .start_ms = nowMs(), .duration_ms = cfg.effects.animation_ms, .style = closeStyle(nowMs()) }) catch renderer.deleteTexture(w.tex);
         } else {
             renderer.deleteTexture(w.tex);
@@ -479,7 +481,6 @@ fn refresh(w: *Win) void {
         return;
     }
     const data = c.xcb_get_image_data(reply)[0..len];
-    debugLog("fetched {x} {d}x{d} at {d},{d} full={} depth={d} px0={x}", .{ w.id, rw, rh, rx, ry, w.full, reply.*.depth, @as(*align(1) const u32, @ptrCast(data.ptr)).* });
     w.has_alpha = reply.*.depth == 32;
     if (shape_event != 0) {
         if (!w.shape_known) loadShape(w);
@@ -739,6 +740,21 @@ fn currentCube(now: u32) ?gl.Cube {
     };
 }
 
+/// Whether `now` is still inside the quiet time that ends at `until`; both wrap after 49.7 days.
+fn quiet(now: u32, until: u32) bool {
+    const left = until -% now;
+    return left > 0 and left <= quiet_ms;
+}
+
+test "the quiet time survives the clock wrapping" {
+    const until = @as(u32, std.math.maxInt(u32) - 100) +% quiet_ms;
+    try std.testing.expect(quiet(std.math.maxInt(u32) - 100, until));
+    try std.testing.expect(quiet(5, until));
+    try std.testing.expect(!quiet(until, until));
+    try std.testing.expect(!quiet(1_000_000, until));
+    try std.testing.expect(!quiet(3_000_000_000, 0));
+}
+
 fn onDesktopChanged() void {
     const now_ws: usize = @min(cardinal(root, a_current_desktop) orelse 0, 8);
     if (now_ws == ws_current) return;
@@ -747,7 +763,7 @@ fn onDesktopChanged() void {
     if (switchStyle() == .none or (switchStyle() == .cube and ws_count < 3) or from >= ws_count or now_ws >= ws_count) return;
     const now = nowMs();
     // The window manager has unmapped and mapped windows for this change: they are not shown fading.
-    quiet_until = now + 700;
+    quiet_until = now +% quiet_ms;
     var i = ghosts.items.len;
     while (i > 0) : (i -= 1) {
         if (now -% ghosts.items[i - 1].start_ms < 400) {
@@ -953,7 +969,21 @@ fn paint() void {
     const post = currentPost(now);
     const cube = currentCube(now);
     const keep = switchStyle() != .none and cube == null;
-    if (!renderer.frame(layers.items, post, cube, keep)) warn("a frame could not be drawn", .{});
+    if (renderer.frame(layers.items, post, cube, keep)) {
+        failed_frames = 0;
+    } else {
+        // Said once. A screen that cannot be drawn must not stay covered by the last picture.
+        if (failed_frames == 0) warn("a frame could not be drawn", .{});
+        failed_frames +|= 1;
+        if (failed_frames >= 5) {
+            warn("drawing keeps failing: compositing is turned off", .{});
+            failed_frames = 0;
+            gl_failed = true;
+            deactivate();
+            return;
+        }
+        need_paint = true;
+    }
     last_paint_ms = now;
     need_paint = false;
     animating = anyAnimation() or post.motion > 0;
@@ -1327,8 +1357,9 @@ fn onSignal(_: c_int) callconv(.c) void {
 }
 
 /// SIGUSR1: write the next frame to a picture (a test aid; the path is $DKDE_XCOMP_DUMP, or
-/// /tmp/dkde-xcomp-frame.ppm).
+/// $XDG_RUNTIME_DIR/dkde-xcomp-frame.ppm).
 var dump_requested: bool = false;
+var dump_path_buf: [256]u8 = undefined;
 fn onDumpSignal(_: c_int) callconv(.c) void {
     dump_requested = true;
 }
@@ -1451,7 +1482,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
     _ = c.signal(c.SIGUSR1, onDumpSignal);
-    if (std.c.getenv("DKDE_XCOMP_DUMP")) |path| gl.Renderer.dump_path = std.mem.span(path);
+    if (std.c.getenv("DKDE_XCOMP_DUMP")) |path| {
+        gl.Renderer.dump_path = std.mem.span(path);
+    } else if (std.c.getenv("XDG_RUNTIME_DIR")) |dir| {
+        // A picture of the screen: only into the user's own folder.
+        gl.Renderer.dump_path = std.fmt.bufPrintSentinel(&dump_path_buf, "{s}/dkde-xcomp-frame.ppm", .{std.mem.span(dir)}, 0) catch "";
+    }
     watchConfig();
     // Watch the root for requests and desktop changes; compositing starts when a setting wants it.
     _ = c.xcb_change_window_attributes(conn, root, c.XCB_CW_EVENT_MASK, &[_]u32{c.XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY | c.XCB_EVENT_MASK_STRUCTURE_NOTIFY | c.XCB_EVENT_MASK_PROPERTY_CHANGE});
