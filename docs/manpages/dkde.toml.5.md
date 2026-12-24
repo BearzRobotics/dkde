@@ -85,6 +85,7 @@ font	string	""	Interface font as a Pango description, for example "Sans 11". Emp
 monospace-font	string	""	Fixed-width font as a Pango description, for example "Fira Code 11". With **export-toolkits** it is written as a fontconfig alias for "monospace" (*~/.config/fontconfig/conf.d/60-dkde-monospace.conf*, emptied again when this key is empty) and as the fixed font of qt5ct and qt6ct, so the terminal, the editor and other programs that ask for Monospace follow it. Programs read it when they start. Set it in Settings, Personalization, Appearance.
 icon-theme	string	""	Theme for apps, folders and file types: the name of an installed theme (a folder in */usr/share/icons*, *~/.local/share/icons*, or one DKDE ships such as **Fluent** or **Papirus**). Empty or not installed: **Fluent**, else **Papirus**, else the system's theme.
 ui-icon-theme	string	""	Theme for small interface glyphs (window buttons, arrows, toolbar and menu actions), looked up first, then **icon-theme**. Empty uses **dkde-ui** (Microsoft's Fluent UI System Icons); **same** uses only **icon-theme**; or any installed theme name.
+cursor-theme	string	""	The mouse pointer theme: a folder name holding **cursors/** under *~/.icons* or a system icons folder. A DKDE theme may set it. Empty keeps the system's. Applies to the whole session.
 export-toolkits	boolean	true	Also write this look (dark mode, accent, font, icons) into the GTK 3, GTK 4 and Qt (qt5ct, qt6ct, Kvantum) settings files in *~/.config*, so programs of those toolkits match. Only DKDE's own keys are written in settings files, and *gtk.css* only imports *dkde.css*. A file you had is first copied to *FILE.dkde-orig*; a symbolic link is left alone. **false** to manage those files yourself.
 theme	string	""	The name of an installed theme (a folder under *share/dkde/themes* or *~/.local/share/dkde/themes*, see **theme.toml**(5) and **dkde-theme**(1)). The theme sets the keys above, the wallpaper, the terminal colours and the login screen for whatever you have not set in your own file. Empty is the built-in look; a theme that is not installed is ignored with a warning. **DKDE_THEME** in the environment overrides it.
 
@@ -116,7 +117,6 @@ picture	string (path)	""	Picture for your account card in Settings, the Start me
 |---|---|---|---|
 | text-scale | integer | 100 | Text size of every DKDE program in percent, 75 to 250 (GTK's font DPI). |
 | cursor-size | integer | 0 | Pointer size in pixels, 0 to 96. 0 keeps the system's. |
-| cursor-theme | string | "" | Pointer theme: a folder name holding **cursors/** under ~/.icons or a system icons folder. "" keeps the system's. Applies to the whole session (compositor, X11 desktop and toolkits). |
 | high-contrast | boolean | false | Black and white colours, strong outlines and a yellow or blue focus ring, over any theme. |
 | reduce-motion | boolean | false | Turns GTK animations off. |
 | focus-ring | boolean | false | Always draw a clear ring on the control the keyboard is on. |

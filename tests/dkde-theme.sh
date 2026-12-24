@@ -24,7 +24,7 @@ dksh "$S" new .hidden "$T" >/dev/null 2>&1; [ $? -eq 2 ] || fail "a name with a 
 
 # Every key the scaffold comments out is a key the checker accepts, when switched on.
 cp -r "$T/Fenrir" "$T/On"
-sed -i -e 's/^# \(accent\|dark\|font\|monospace-font\|icon-theme\|ui-icon-theme\|color-scheme\) = /\1 = /' \
+sed -i -e 's/^# \(accent\|dark\|font\|monospace-font\|icon-theme\|ui-icon-theme\|cursor-theme\|color-scheme\) = /\1 = /' \
 	-e 's/^# \(bg\|fg\|surface\) = ""[ ]*#.*/\1 = "#112233"/' "$T/On/theme.toml"
 dksh "$S" check "$T/On" >/dev/null 2>&1 || fail "keys switched on do not check"
 

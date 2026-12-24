@@ -23,6 +23,8 @@ icon-theme = ""
 # Empty uses "dkde-ui" (Microsoft's Fluent UI System Icons); "same" uses only
 # icon-theme; or name any installed theme.
 ui-icon-theme = ""
+# The pointer theme (a folder name under ~/.icons or /usr/share/icons that holds cursors/). "" = the system's.
+cursor-theme = ""
 # Also write this look (dark mode, accent, font, icons) into the GTK 3, GTK 4 and
 # Qt (qt5ct, qt6ct, Kvantum) settings files in ~/.config, so programs made with
 # those toolkits match. The panel updates them whenever an appearance setting
@@ -67,8 +69,6 @@ picture = ""
 text-scale = 100
 # The pointer's size in pixels (0 keeps the system's).
 cursor-size = 0
-# The pointer theme (a folder name under ~/.icons or /usr/share/icons that holds cursors/). "" = the system's.
-cursor-theme = ""
 # Black and white colours with strong outlines.
 high-contrast = false
 # No animations.

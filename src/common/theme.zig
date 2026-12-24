@@ -37,7 +37,7 @@ pub const color_keys = [_][]const u8{
 
 /// The keys a theme may set in `[appearance]`: the same as dkde.toml's, except the ones that
 /// are about the machine (export-toolkits) rather than the look.
-pub const appearance_keys = [_][]const u8{ "accent", "dark", "font", "monospace-font", "icon-theme", "ui-icon-theme" };
+pub const appearance_keys = [_][]const u8{ "accent", "dark", "font", "monospace-font", "icon-theme", "ui-icon-theme", "cursor-theme" };
 
 /// The keys of `[wallpaper]` (panel.toml's, by the same names).
 pub const wallpaper_keys = [_][]const u8{ "image", "color", "fit", "slideshow-dir", "slideshow-minutes" };

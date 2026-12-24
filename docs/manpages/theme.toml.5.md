@@ -29,7 +29,7 @@ description, author, license, version, url
 : For people: shown by **dkde-theme list** and kept with the theme.
 
 # [appearance]
-The keys of **[appearance]** in **dkde.toml**(5): **accent**, **dark**, **font**, **monospace-font**, **icon-theme**, **ui-icon-theme**. **export-toolkits** is about the machine and cannot be set by a theme. Icon themes and fonts a theme names must be installed (under **share/icons** and **share/fonts**); the theme folder holds only what is named by path.
+The keys of **[appearance]** in **dkde.toml**(5): **accent**, **dark**, **font**, **monospace-font**, **icon-theme**, **ui-icon-theme**, **cursor-theme** (the mouse pointer; its size is the user's own, under **[accessibility]**). **export-toolkits** is about the machine and cannot be set by a theme. Icon themes and fonts a theme names must be installed (under **share/icons** and **share/fonts**); the theme folder holds only what is named by path.
 
 # [colors], [colors-light], [colors-dark]
 Colours of the interface, any colour GTK reads (**#rrggbb**, **rgb()**, **rgba()**, a name, **shade()**). **[colors-light]** and **[colors-dark]** apply only to that scheme (**dark** in **[appearance]**, or the person's own choice) and win over **[colors]**. A value that is not a plain colour is ignored. The keys, with the stylesheet variable each sets:

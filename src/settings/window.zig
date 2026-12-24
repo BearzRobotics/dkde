@@ -3081,12 +3081,12 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         const row = gtk.Box.new(.horizontal, 6);
         const list = gtk.StringList.new(null);
         list.append(common.tr("The system's"));
-        const current = self.shared.getString(self.allocator, "accessibility", "cursor-theme", "") catch null;
+        const current = self.shared.getString(self.allocator, "appearance", "cursor-theme", "") catch null;
         defer if (current) |v| self.allocator.free(v);
         const selected = fillPointerThemes(self.allocator, list, current orelse "");
         const dropdown = gtk.DropDown.new(list.as(gio.ListModel), null);
         dropdown.setSelected(selected);
-        _ = gobject.Object.signals.notify.connect(dropdown, *Binding, &onPointerTheme, self.bind(&self.shared, "accessibility", "cursor-theme"), .{ .detail = "selected" });
+        _ = gobject.Object.signals.notify.connect(dropdown, *Binding, &onPointerTheme, self.bind(&self.shared, "appearance", "cursor-theme"), .{ .detail = "selected" });
         row.append(dropdown.as(gtk.Widget));
         const add = gtk.Button.newWithLabel(common.tr("Add a theme folder…"));
         _ = gtk.Button.signals.clicked.connect(add, *gtk.DropDown, &onAddPointerTheme, dropdown, .{});

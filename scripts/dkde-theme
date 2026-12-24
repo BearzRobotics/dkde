@@ -58,7 +58,7 @@ Manual: man dkde-theme, man theme.toml
 const colorKeys = ["bg", "fg", "chrome-alt", "surface", "surface-dim", "container", "fg-dim", "outline", "outline-strong", "selection", "primary", "success", "warning", "caution", "danger", "osd"]
 const groups = {
 	"theme": ["name", "description", "author", "license", "version", "url"],
-	"appearance": ["accent", "dark", "font", "monospace-font", "icon-theme", "ui-icon-theme"],
+	"appearance": ["accent", "dark", "font", "monospace-font", "icon-theme", "ui-icon-theme", "cursor-theme"],
 	"wallpaper": ["image", "color", "fit", "slideshow-dir", "slideshow-minutes"],
 	"greeter": ["background", "logo"],
 	"greeter-colors": ["background", "panel", "panel-text", "card", "card-border", "text", "accent", "input"],
@@ -328,6 +328,9 @@ url = ""
 # interface glyphs. Ship your own under <prefix>/share/icons/<name> (see icons/ here).
 # icon-theme = ""
 # ui-icon-theme = ""
+# The mouse pointer: an installed pointer theme (a folder holding cursors/). Ship your own
+# as icons/NAME/cursors here; make install puts it under <prefix>/share/icons.
+# cursor-theme = ""
 
 # The colours of the interface, over what light or dark gives. Any colour GTK reads:
 # "#1e1e2e", "rgb(30, 30, 46)", "rgba(30, 30, 46, 0.9)". [colors] holds the ones that suit

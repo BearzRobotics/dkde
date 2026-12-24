@@ -289,8 +289,8 @@ test "window memory is on unless dkde.toml says false" {
     try std.testing.expect(!windowMemory(gpa, "[window-memory]\nenabled = false\n"));
 }
 
-/// The mouse pointer, [accessibility] cursor-theme and cursor-size in dkde.toml (Settings, Accessibility).
-/// An empty theme or a size of 0 leaves the system's.
+/// The mouse pointer: [appearance] cursor-theme (dkde.toml, or else the chosen DKDE theme) and
+/// [accessibility] cursor-size. An empty theme or a size of 0 leaves the system's.
 pub const Pointer = struct {
     theme_buf: [128]u8 = undefined,
     theme_len: usize = 0,
@@ -299,21 +299,65 @@ pub const Pointer = struct {
     pub fn theme(self: *const Pointer) []const u8 {
         return self.theme_buf[0..self.theme_len];
     }
+
+    fn setTheme(self: *Pointer, name: []const u8) void {
+        if (!isThemeName(name)) return;
+        @memcpy(self.theme_buf[0..name.len], name);
+        self.theme_len = name.len;
+    }
 };
 
 pub fn pointer(gpa: std.mem.Allocator, dkde_toml: []const u8) Pointer {
     var out: Pointer = .{};
     var doc = toml.Document.parse(gpa, dkde_toml, .{}, null) catch return out;
     defer doc.deinit();
-    const table = doc.root.getTable("accessibility") orelse return out;
-    if (table.get("cursor-size")) |v| if (v == .integer) {
+    if (doc.root.getTable("accessibility")) |table| if (table.get("cursor-size")) |v| if (v == .integer) {
         out.size = @intCast(std.math.clamp(v.integer, 0, 96));
     };
-    if (table.get("cursor-theme")) |v| if (v == .string and isThemeName(v.string)) {
-        @memcpy(out.theme_buf[0..v.string.len], v.string);
-        out.theme_len = v.string.len;
-    };
+    const appearance = doc.root.getTable("appearance") orelse return out;
+    // The person's own value wins, "" included: that is "the system's".
+    if (appearance.get("cursor-theme")) |v| {
+        if (v == .string) out.setTheme(v.string);
+    } else if (appearance.get("theme")) |id| if (id == .string and isThemeName(id.string)) themePointer(gpa, id.string, &out);
     return out;
+}
+
+/// The pointer theme of the DKDE theme `id`, from the first folder that holds it (the order of common/theme.zig).
+fn themePointer(gpa: std.mem.Allocator, id: []const u8, out: *Pointer) void {
+    const roots = [_]struct { env: [*:0]const u8, sub: []const u8 }{
+        .{ .env = "DKDE_THEME_PATH", .sub = "" },
+        .{ .env = "XDG_DATA_HOME", .sub = "/dkde/themes" },
+        .{ .env = "HOME", .sub = "/.local/share/dkde/themes" },
+        .{ .env = "DKDE_DATA_DIR", .sub = "/themes" },
+        .{ .env = "XDG_DATA_DIRS", .sub = "/dkde/themes" },
+    };
+    var buf: [4096]u8 = undefined;
+    for (roots) |root| {
+        const value = std.c.getenv(root.env) orelse continue;
+        var dirs = std.mem.tokenizeScalar(u8, std.mem.span(value), ':');
+        while (dirs.next()) |dir| {
+            const path = std.fmt.bufPrintSentinel(&buf, "{s}{s}/{s}/theme.toml", .{ dir, root.sub, id }, 0) catch continue;
+            if (readTheme(gpa, path, out)) return;
+        }
+    }
+    // Where packages put themes, when XDG_DATA_DIRS is not set.
+    for ([_][]const u8{ "/usr/local/share", "/usr/share" }) |dir| {
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}/dkde/themes/{s}/theme.toml", .{ dir, id }, 0) catch continue;
+        if (readTheme(gpa, path, out)) return;
+    }
+}
+
+/// False when there is no such file.
+fn readTheme(gpa: std.mem.Allocator, path: [:0]const u8, out: *Pointer) bool {
+    const file = std.c.fopen(path.ptr, "r") orelse return false;
+    defer _ = std.c.fclose(file);
+    var text: [16 * 1024]u8 = undefined;
+    const n = std.c.fread(&text, 1, text.len, file);
+    var doc = toml.Document.parse(gpa, text[0..n], .{}, null) catch return true;
+    defer doc.deinit();
+    const appearance = doc.root.getTable("appearance") orelse return true;
+    if (appearance.get("cursor-theme")) |v| if (v == .string) out.setTheme(v.string);
+    return true;
 }
 
 /// A folder name, fit to go into a path, an environment variable and an X resource line.
@@ -325,10 +369,10 @@ pub fn isThemeName(name: []const u8) bool {
 
 test "the pointer's theme and size are read, and a name that is a path is not" {
     const gpa = std.testing.allocator;
-    const p = pointer(gpa, "[accessibility]\ncursor-theme = \"DMZ-White\"\ncursor-size = 48\n");
+    const p = pointer(gpa, "[appearance]\ncursor-theme = \"DMZ-White\"\n[accessibility]\ncursor-size = 48\n");
     try std.testing.expectEqualStrings("DMZ-White", p.theme());
     try std.testing.expectEqual(@as(u32, 48), p.size);
-    try std.testing.expectEqual(@as(usize, 0), pointer(gpa, "[accessibility]\ncursor-theme = \"../x\"\n").theme_len);
+    try std.testing.expectEqual(@as(usize, 0), pointer(gpa, "[appearance]\ncursor-theme = \"../x\"\n").theme_len);
 }
 
 /// Whether `text` is TOML at all. A program already running with good settings keeps them when it is not
