@@ -465,8 +465,8 @@ pub const cursor_buf_impl: c.wlr_buffer_impl = .{
     .end_data_ptr_access = cursorBufEnd,
 };
 
-/// How many times the theme is loaded larger for the enlarged pointer (it is then drawn at up to the biggest size).
-pub const shake_theme_scale = 4;
+/// How many times larger the theme is asked for, to get the largest picture it has for the enlarged pointer.
+pub const shake_theme_scale = 8;
 
 pub fn shakeImage() ?*CursorBuf {
     if (server.shake_img) |b| return b;
@@ -496,6 +496,17 @@ pub fn neverAcceptsInput(_: [*c]c.wlr_scene_buffer, _: [*c]f64, _: [*c]f64) call
     return false;
 }
 
+/// The most the pointer may grow: the configured size, or a third of the height of the display it is on.
+fn shakeLimit(x: f64, y: f64) f32 {
+    if (input_settings.shake_size != 0) return @floatFromInt(input_settings.shake_size);
+    const output = c.wlr_output_layout_output_at(server.output_layout, x, y) orelse return 40;
+    var width: c_int = 0;
+    var height: c_int = 0;
+    c.wlr_output_effective_resolution(output, &width, &height);
+    const own: f32 = @floatFromInt(@max(server.cursor_mgr.*.size, 24));
+    return @max(2, @as(f32, @floatFromInt(height)) / 3 / own);
+}
+
 pub fn shakeTick(_: ?*anyopaque) callconv(.c) c_int {
     shakeUpdate(currentMs());
     return 0;
@@ -517,7 +528,10 @@ pub fn shakeUpdate(now: u32) void {
         server.shake_node = node;
     }
     const node = server.shake_node.?;
-    const k = s / shake_theme_scale;
+    // Measured against the ordinary picture: a theme may have nothing as large as was asked for.
+    const own = c.wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", 1);
+    const own_h: f32 = if (own != null and own.*.image_count > 0) @floatFromInt(own.*.images[0].*.height) else 24;
+    const k = s * own_h / @as(f32, @floatFromInt(img.base.height));
     const w: f32 = @as(f32, @floatFromInt(img.base.width)) * k;
     const h: f32 = @as(f32, @floatFromInt(img.base.height)) * k;
     c.wlr_scene_buffer_set_dest_size(node, @intFromFloat(@max(w, 1)), @intFromFloat(@max(h, 1)));
@@ -590,7 +604,7 @@ pub fn processCursorMotion(time: u32) void {
     moveDragIcon();
     cornerMotion();
     if (input_settings.shake_to_find and !server.locked) {
-        server.shake.max_scale = @floatFromInt(input_settings.shake_size);
+        server.shake.max_scale = shakeLimit(cursor.*.x, cursor.*.y);
         const now = currentMs();
         server.shake.motion(now, @floatCast(cursor.*.x), @floatCast(cursor.*.y));
         shakeUpdate(now);

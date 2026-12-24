@@ -24,7 +24,7 @@
 //!   pointer_speed = 0.0      # -1 to 1
 //!   numlock = true           # Num Lock is on when the keyboard is found (off to leave it off)
 //!   shake_to_find = true     # shake the mouse and the pointer grows
-//!   shake_size = 6           # how many times its size, 2 to 12
+//!   shake_size = 0           # the most it grows, in times its size (2 to 64); 0 = a third of the screen's height
 //!
 //!   [keys]                   # shortcuts, added to the built-in set (see keys.zig)
 //!   "W-Return" = "exec dkde-term"
@@ -75,7 +75,7 @@ pub const Input = struct {
     numlock: bool = true,
     shake_to_find: bool = true,
     /// The most it grows, in times its own size.
-    shake_size: u32 = 6,
+    shake_size: u32 = 0,
 };
 
 /// What Alt+Tab shows: nothing (the next window just comes to the front), a strip of window previews, or a ring of them.
@@ -462,8 +462,8 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             else => try warnings.append(gpa, try gpa.dupe(u8, "[input] shake_to_find: expected true or false; using true")),
         };
         if (t.getInt("shake_size")) |v| {
-            if (v < 2 or v > 12) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] shake_size = {d}: expected 2 to 12; using 6", .{v}));
+            if (v != 0 and (v < 2 or v > 64)) {
+                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] shake_size = {d}: expected 0 or 2 to 64; using 0", .{v}));
             } else inp.shake_size = @intCast(v);
         }
         if (t.getFloat("pointer_speed")) |v| {

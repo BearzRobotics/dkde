@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Shake to find the pointer: shaking the mouse hard makes the pointer grow, and it shrinks back when the
 //! shaking stops. No wlroots in here so it can be tested: the caller feeds it the pointer positions and asks
-//! how big to draw the pointer.
+//! how big to draw the pointer. It keeps growing for as long as it is shaken, faster the larger it is.
 
 const std = @import("std");
 
@@ -52,8 +52,10 @@ pub const Shake = struct {
         self.events[self.count] = .{ .t = now, .x = x, .y = y };
         self.count += 1;
         if (!self.shaking()) return;
+        // Growth goes by time, not by how often the mouse reports.
+        const dt: f32 = @floatFromInt(std.math.clamp(now -% self.last_shake, sample_ms, 40));
         self.last_shake = now;
-        self.scale = @min(self.max_scale, self.scale + 0.09);
+        self.scale = @min(self.max_scale, self.scale + dt / 10.0 * @max(0.09, self.scale * 0.013));
     }
 
     /// Hard back-and-forth movement in the window: a long path with several turns, mostly along one line.
@@ -119,6 +121,19 @@ test "shaking grows the pointer and a calm stroke does not" {
     var now: u32 = 1600;
     while (now < 5000) : (now += 16) _ = s.step(now);
     try std.testing.expectEqual(@as(f32, 1), s.scale);
+}
+
+test "shaking on and on grows the pointer to its limit" {
+    var s: Shake = .{ .max_scale = 45 };
+    var x: f32 = 500;
+    var dir: f32 = 1;
+    var t: u32 = 1000;
+    while (t < 5000) : (t += 8) {
+        if (@mod(t, 48) == 0) dir = -dir;
+        x += dir * 60;
+        s.motion(t, x, 100);
+    }
+    try std.testing.expectEqual(@as(f32, 45), s.scale);
 }
 
 test "a mouse that reports a thousand times a second can be shaken too" {

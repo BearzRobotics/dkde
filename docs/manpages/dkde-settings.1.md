@@ -61,7 +61,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | Network & devices | network | Network | Wi-Fi, saved connections, fixed addresses | nmcli, wpa_cli; /etc/dhcpcd.conf (no NetworkManager) | fixed address without NetworkManager |
 | Network & devices | bluetooth | Bluetooth | Power, scan, pair, connect, disconnect, remove | bluetoothctl | no |
 | Network & devices | printers | Printers | CUPS printers and jobs | lpadmin, lpoptions, lpstat, cupsctl, lp, cancel | sharing, drivers, add and remove |
-| Network & devices | access | Accessibility | Text size, pointer size and theme, high contrast, reduced motion, focus ring | dkde.toml [accessibility] and [appearance] cursor-theme | no |
+| Network & devices | access | Accessibility | Text size, pointer size, high contrast, reduced motion, focus ring | dkde.toml [accessibility] | no |
 | Network & devices | mouse | Mouse & touchpad | Pointer speed, natural scrolling, tap to click, shake to find | compositor.toml [input]; or labwc rc.xml (libinput) | no |
 | Network & devices | keyboard | Keyboard | Layouts, input method | compositor.toml [input]; labwc environment XKB_DEFAULT_LAYOUT; panel.toml [session] input-method | no |
 | Network & devices | shortcuts | Keyboard shortcuts | Re-bind DKDE's shortcuts | compositor.toml [keys]; or labwc rc.xml | no |
@@ -147,7 +147,11 @@ Terminal: **Default profile** (terminal.default-profile, default dksh), **Scroll
 ## Keyboard, Mouse, Sound, Bluetooth and Language
 Keyboard: **Common layouts** and **Layout (press Enter to apply)** (several layouts separated by commas, for example `us,de` or `us(dvorak)`; a bad name is refused with "That is not a keyboard layout"), written to compositor.toml [input] layout in a DKDE session, or to labwc's `environment` file (XKB_DEFAULT_LAYOUT) under labwc; **Input method** (panel.toml [session] input-method: auto, fcitx5, ibus, off; applies from the next sign-in).
 
-Accessibility: **Text size** (75 to 250 percent), **Pointer size** (0 to 96 pixels; 0 keeps the system's), **Pointer theme** (any installed one, or added from a folder into ~/.icons; dkde.toml [appearance] cursor-theme), **High contrast**, **Reduce motion**, **Always show the focus ring** and a button for the on-screen keyboard (dkde-osk(1)): dkde.toml [accessibility]; DKDE programs follow at once. The keyboard page also has the on-screen keyboard's layouts, key height and a button that opens the folder for custom layouts.
+Mouse & touchpad: **Pointer size** (the same setting as under Accessibility) and **Pointer theme** (any installed one, or added from a folder into ~/.icons; dkde.toml [appearance] cursor-theme) are here with the speed and scrolling settings, and so are **Shake to find the pointer** and **Largest size when shaken** (compositor.toml [input] shake_to_find and shake_size).
+
+Appearance: beside **Theme**, **Add folder…** installs a theme folder (such as one made with **dkde-theme new**) and **Add file…** a packed one, as **dkde-theme install** does, and chooses it.
+
+Accessibility: **Text size** (75 to 250 percent), **Pointer size** (0 to 96 pixels; 0 keeps the system's), **High contrast**, **Reduce motion**, **Always show the focus ring** and a button for the on-screen keyboard (dkde-osk(1)): dkde.toml [accessibility]; DKDE programs follow at once. The keyboard page also has the on-screen keyboard's layouts, key height and a button that opens the folder for custom layouts.
 
 Mouse & touchpad: **Pointer speed** (-1 to 1; default 0.4), **Natural scrolling** (default off), **Tap to click** (default on), **Shake to find the pointer** (default on; compositor.toml only): compositor.toml [input] pointer_speed, natural_scrolling, tap_to_click; under labwc, the libinput entries of ~/.config/labwc/rc.xml (a one-time backup is kept and labwc is asked to reload). Under dkde-wm (X11) the page offers only **Shake to find the pointer** and says the other pointer settings belong to the X server.
 

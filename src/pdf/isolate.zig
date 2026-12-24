@@ -123,9 +123,8 @@ pub const Helper = struct {
     }
 
     fn start(self: *Helper) bool {
-        const exe = glib.fileReadLink("/proc/self/exe", null) orelse return false;
-        defer glib.free(exe);
-        var argv = [_:null]?[*:0]u8{ @ptrCast(exe), @constCast("--render-helper"), null };
+        // The link, not its target: the running build, even after an upgrade has removed its file.
+        var argv = [_:null]?[*:0]u8{ @constCast("/proc/self/exe"), @constCast("--render-helper"), null };
         var pid: glib.Pid = 0;
         var in_fd: c_int = -1;
         var out_fd: c_int = -1;

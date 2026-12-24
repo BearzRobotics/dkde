@@ -241,7 +241,11 @@ fn searchDirs() {
 		}
 	}
 	var dataHome = env.XDG_DATA_HOME
-	if (dataHome == null || dataHome == "") { dataHome = path.join(sys.user().home, ".local/share") }
+	if (dataHome == null || dataHome == "") {
+		var home = env.HOME
+		if (home == null || home == "") { home = sys.user().home }
+		dataHome = path.join(home, ".local/share")
+	}
 	list.push(found, path.join(dataHome, "dkde/themes"))
 	if (env.DKDE_DATA_DIR != null && env.DKDE_DATA_DIR != "") { list.push(found, path.join(env.DKDE_DATA_DIR, "themes")) }
 	list.push(found, path.join(path.dir(sys.scriptDir()), "share/dkde/themes"))
@@ -1001,7 +1005,11 @@ fn installFrom(full, kind, stage, system, force) {
 	var parent = "/usr/local/share/dkde/themes"
 	if (!system) {
 		var dataHome = env.XDG_DATA_HOME
-		if (dataHome == null || dataHome == "") { dataHome = path.join(sys.user().home, ".local/share") }
+		if (dataHome == null || dataHome == "") {
+			var home = env.HOME
+			if (home == null || home == "") { home = sys.user().home }
+			dataHome = path.join(home, ".local/share")
+		}
 		parent = path.join(dataHome, "dkde/themes")
 	}
 	var dest = path.join(parent, name)

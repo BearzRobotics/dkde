@@ -60,7 +60,7 @@ const pages = [_]Page{
     .{ .id = "network", .title = "Network", .icon = "network-wireless-symbolic", .category = 2, .desc = "Wi-Fi and wired connections" },
     .{ .id = "bluetooth", .title = "Bluetooth", .icon = "bluetooth-symbolic", .category = 2, .desc = "Pair and manage Bluetooth devices" },
     .{ .id = "printers", .title = "Printers", .icon = "printer-symbolic", .category = 2, .desc = "Printers and print queues" },
-    .{ .id = "mouse", .title = "Mouse & touchpad", .icon = "input-mouse-symbolic", .category = 2, .desc = "Pointer speed, scrolling and tapping" },
+    .{ .id = "mouse", .title = "Mouse & touchpad", .icon = "input-mouse-symbolic", .category = 2, .desc = "Pointer speed, size and theme, scrolling and tapping" },
     .{ .id = "keyboard", .title = "Keyboard", .icon = "input-keyboard-symbolic", .category = 2, .desc = "Layouts for typing" },
     .{ .id = "access", .title = "Accessibility", .icon = "preferences-desktop-accessibility-symbolic", .category = 2, .desc = "Text size, cursor size, high contrast, reduced motion and the on-screen keyboard" },
     .{ .id = "shortcuts", .title = "Keyboard shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 2, .desc = "Keys that open apps and manage windows" },
@@ -975,7 +975,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         const page = newPage(common.tr("Appearance"));
 
         addSection(page, common.tr("Look"));
-        addRowDesc(page, common.tr("Theme"), common.tr("A complete look: colours, icons, fonts and wallpaper. Choosing one replaces your own choices for the things it sets"), self.themePicker().as(gtk.Widget));
+        addRowDesc(page, common.tr("Theme"), common.tr("A complete look: colours, icons, fonts and wallpaper. Choosing one replaces your own choices for the things it sets"), self.themeRow());
         addRowDesc(page, common.tr("Dark mode"), common.tr("Use a dark colour scheme for dkde apps"), self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
 
         const accent = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
@@ -1022,6 +1022,96 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         hint.as(gtk.Widget).addCssClass("dim-label");
         page.append(hint.as(gtk.Widget));
         return page;
+    }
+
+    /// The theme drop-down, and buttons that install a theme from its folder or a packed archive.
+    fn themeRow(self: *SettingsWindow) *gtk.Widget {
+        const row = gtk.Box.new(.horizontal, 6);
+        const dropdown = self.themePicker();
+        row.append(dropdown.as(gtk.Widget));
+        const folder = gtk.Button.newWithLabel(common.tr("Add folder…"));
+        folder.as(gtk.Widget).setTooltipText(common.tr("Install a theme folder, such as one made with dkde-theme new"));
+        _ = gtk.Button.signals.clicked.connect(folder, *gtk.DropDown, &onAddThemeFolder, dropdown, .{});
+        row.append(folder.as(gtk.Widget));
+        const archive = gtk.Button.newWithLabel(common.tr("Add file…"));
+        archive.as(gtk.Widget).setTooltipText(common.tr("Install a packed theme (.tar.gz or .zip)"));
+        _ = gtk.Button.signals.clicked.connect(archive, *gtk.DropDown, &onAddThemeFile, dropdown, .{});
+        row.append(archive.as(gtk.Widget));
+        // The window, for the handlers that only get the drop-down.
+        dropdown.as(gobject.Object).setData("dkde-settings", self);
+        return row.as(gtk.Widget);
+    }
+
+    fn onAddThemeFolder(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose a theme folder (it holds theme.toml)"));
+        const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
+        _ = dropdown.as(gobject.Object).ref();
+        dialog.selectFolder(parent, null, onThemeFolder, dropdown);
+    }
+
+    fn onAddThemeFile(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose a packed theme (.tar.gz or .zip)"));
+        const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
+        _ = dropdown.as(gobject.Object).ref();
+        dialog.open(parent, null, onThemeFile, dropdown);
+    }
+
+    fn onThemeFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+        defer dropdown.as(gobject.Object).unref();
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.selectFolderFinish(result, &err) orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        installTheme(dropdown, file);
+    }
+
+    fn onThemeFile(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+        defer dropdown.as(gobject.Object).unref();
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.openFinish(result, &err) orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        installTheme(dropdown, file);
+    }
+
+    /// Installs with `dkde-theme install`, which checks the theme, then picks the one that is new. Takes `file`.
+    fn installTheme(dropdown: *gtk.DropDown, file: *gio.File) void {
+        defer file.as(gobject.Object).unref();
+        const path = file.getPath() orelse return;
+        defer glib.free(path);
+        const self: *SettingsWindow = @ptrCast(@alignCast(dropdown.as(gobject.Object).getData("dkde-settings") orelse return));
+        const argv = [_:null]?[*:0]const u8{ "dkde-theme", "install", path };
+        var status: c_int = 0;
+        var said: [*:0]u8 = undefined;
+        var err: ?*glib.Error = null;
+        if (glib.spawnSync(null, @ptrCast(@constCast(&argv)), null, .{ .search_path = true }, null, null, null, @ptrCast(&said), &status, &err) == 0) {
+            if (err) |e| e.free();
+            return pointerFailed(dropdown, common.tr("dkde-theme could not be run."));
+        }
+        defer glib.free(said);
+        if (status != 0) return pointerFailed(dropdown, said);
+        const infos = common.theme.list(self.allocator) catch return;
+        defer common.theme.freeList(self.allocator, infos);
+        const model: *gtk.StringList = @ptrCast(@alignCast(dropdown.getModel().?));
+        next: for (infos) |info| {
+            for (self.themes.items) |known| if (std.mem.eql(u8, known, info.id)) continue :next;
+            const id = self.allocator.dupeSentinel(u8, info.id, 0) catch return;
+            self.themes.append(self.allocator, id) catch return self.allocator.free(id);
+            const label = self.allocator.dupeSentinel(u8, info.name, 0) catch return;
+            defer self.allocator.free(label);
+            model.append(label.ptr);
+            dropdown.setSelected(@intCast(self.themes.items.len));
+        }
     }
 
     /// A drop-down of the installed dkde themes; the first entry is no theme (the built-in look).
@@ -3065,8 +3155,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     fn accessPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Accessibility"));
         addRowDesc(page, common.tr("Text size (percent)"), common.tr("Scales the text of every DKDE program. 100 is normal."), self.spin(&self.shared, "accessibility", "text-scale", 75, 250, 100).as(gtk.Widget));
-        addRowDesc(page, common.tr("Pointer size (pixels)"), common.tr("The size of the mouse pointer. 0 keeps the system's size (usually 24)."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
-        addRowDesc(page, common.tr("Pointer theme"), common.tr("The look of the mouse pointer. Programs already open may keep the old one until they are started again."), self.pointerThemeRow());
+        addRowDesc(page, common.tr("Pointer size (pixels)"), common.tr("The size of the mouse pointer in pixels: 24 is usual, 48 is twice as large. 0 keeps the system's size."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
         addRowDesc(page, common.tr("High contrast"), common.tr("Black and white colours with strong outlines."), self.toggle(&self.shared, "accessibility", "high-contrast", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Reduce motion"), common.tr("Turns off animations such as fades and slides."), self.toggle(&self.shared, "accessibility", "reduce-motion", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Always show the focus ring"), common.tr("A clear outline round the control the keyboard is on."), self.toggle(&self.shared, "accessibility", "focus-ring", false).as(gtk.Widget));
@@ -3570,6 +3659,8 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             shake.setActive(@intFromBool(cfg.input.shake_to_find));
             _ = gtk.Switch.signals.state_set.connect(shake, *SettingsWindow, &onShake, self, .{});
             addRowDesc(page, common.tr("Shake to find the pointer"), common.tr("Shake the mouse hard and the pointer grows so it is easy to see; it shrinks back when you stop."), shake.as(gtk.Widget));
+            self.shakeSizeRow(page, cfg.input.shake_size);
+            self.pointerLookRows(page);
             return page;
         }
         const rc = self.readLabwcFile("rc.xml") catch null;
@@ -3598,8 +3689,29 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             shake.setActive(@intFromBool(if (own_cfg) |c| c.input.shake_to_find else true));
             _ = gtk.Switch.signals.state_set.connect(shake, *SettingsWindow, &onShake, self, .{});
             addRowDesc(page, common.tr("Shake to find the pointer"), common.tr("Shake the mouse hard and the pointer grows so it is easy to see; it shrinks back when you stop."), shake.as(gtk.Widget));
+            self.shakeSizeRow(page, if (own_cfg) |c| c.input.shake_size else 0);
         }
+        self.pointerLookRows(page);
         return page;
+    }
+
+    fn shakeSizeRow(self: *SettingsWindow, page: *gtk.Box, size: u32) void {
+        const button = gtk.SpinButton.newWithRange(0, 64, 1);
+        button.setValue(@floatFromInt(size));
+        _ = gtk.SpinButton.signals.value_changed.connect(button, *SettingsWindow, &onShakeSize, self, .{});
+        addRowDesc(page, common.tr("Largest size when shaken (times)"), common.tr("How large shaking can make the pointer: 6 is six times its size. 0 lets it grow to a third of the screen's height."), button.as(gtk.Widget));
+    }
+
+    fn onShakeSize(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {
+        var size = button.getValueAsInt();
+        if (size == 1) size = 2;
+        var line: [32]u8 = undefined;
+        self.setCompositorValue("input", "shake_size", std.fmt.bufPrint(&line, "shake_size = {d}", .{size}) catch return);
+    }
+
+    fn pointerLookRows(self: *SettingsWindow, page: *gtk.Box) void {
+        addRowDesc(page, common.tr("Pointer size (pixels)"), common.tr("The size of the mouse pointer in pixels: 24 is usual, 48 is twice as large. 0 keeps the system's size."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
+        addRowDesc(page, common.tr("Pointer theme"), common.tr("The look of the mouse pointer. Programs already open may keep the old one until they are started again."), self.pointerThemeRow());
     }
 
     fn xmlValue(content: []const u8, tag: []const u8) ?[]const u8 {

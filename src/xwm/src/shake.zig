@@ -22,6 +22,7 @@ var window: c.xcb_window_t = 0;
 var gc: c.xcb_gcontext_t = 0;
 var mask_gc: c.xcb_gcontext_t = 0;
 var depth: u8 = 0;
+var screen_height: f32 = 800;
 var black: u32 = 0;
 var white: u32 = 0;
 var shown_size: u32 = 0;
@@ -31,6 +32,7 @@ pub fn init(connection: *c.xcb_connection_t, screen: *c.xcb_screen_t) void {
     conn = connection;
     root = screen.root;
     depth = screen.root_depth;
+    screen_height = @floatFromInt(screen.height_in_pixels);
     black = screen.black_pixel;
     white = screen.white_pixel;
     const input = c.xcb_get_extension_data(conn, &c.xcb_input_id) orelse return;
@@ -51,10 +53,10 @@ pub fn init(connection: *c.xcb_connection_t, screen: *c.xcb_screen_t) void {
 
 /// [input] shake-to-find and shake-size.
 pub fn configure(on: bool, size: u32) void {
-    shake.max_scale = @floatFromInt(size);
+    shake.max_scale = if (size != 0) @floatFromInt(size) else screen_height / 3 / 20;
     if (!usable or on == wanted) return;
     wanted = on;
-    log("{s}, up to {d} times", .{ if (on) "on" else "off", size });
+    log("{s}, up to {d:.0} times", .{ if (on) "on" else "off", shake.max_scale });
     const Selection = extern struct { head: c.xcb_input_event_mask_t, mask: u32 };
     var selection: Selection = .{
         .head = .{ .deviceid = c.XCB_INPUT_DEVICE_ALL_MASTER, .mask_len = 1 },
@@ -102,7 +104,10 @@ fn draw(now: u32, at: [2]i16) void {
     const scale = shake.step(now);
     if (scale <= 1) return hide();
     // One unit of the outline is a pixel of the ordinary pointer, near enough.
-    const size: u32 = @intFromFloat(@round(scale * 20));
+    // In steps of about a thirtieth, so a large arrow is not redrawn for every pixel.
+    const exact: u32 = @intFromFloat(@round(scale * 20));
+    const step = @max(1, exact / 32);
+    const size = exact / step * step;
     if (window == 0) {
         log("shaken: showing the large pointer", .{});
         create();

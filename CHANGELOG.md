@@ -4,6 +4,14 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Shake to find: the pointer keeps growing while you shake, up to a third of the screen's height. Settings > Mouse has
+  the limit (`[input] shake_size`, 2 to 64 times; 0, the new default, is automatic).
+- Pointer size and pointer theme are on the Mouse page (the size is still under Accessibility too).
+- Appearance can install a theme from its folder or a packed file.
+- Files could not open any archive, and the PDF viewer could not draw new documents, if they had been running since
+  before a package upgrade.
+- `dkde-theme` follows `$HOME` for where it installs a theme.
+
 ## 0.3.9-rc29 (2026-12-24)
 
 **Packagers:** dkde-wm now needs libxcb-shape, libxcb-xfixes and libxcb-xinput; `dkde-remote` is a new script (wayvnc and x11vnc are optional and should not be installed by default).

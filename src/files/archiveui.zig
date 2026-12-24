@@ -44,11 +44,10 @@ pub fn archiveName(_: *FilesWindow, file: *gio.File) ?archive.Kind {
     return archive.kindOf(std.mem.span(n));
 }
 
-/// This program, run again as the archive helper (see arc.zig and main.zig).
+/// This program, run again as the archive helper (see arc.zig and main.zig). The link itself, not what it points
+/// to: after a package upgrade the old file is gone ("... (deleted)"), and this still runs the running build.
 pub fn selfExe(self: *FilesWindow) ?[:0]u8 {
-    const target = glib.fileReadLink("/proc/self/exe", null) orelse return null;
-    defer glib.free(target);
-    return self.allocator.dupeSentinel(u8, std.mem.span(target), 0) catch null;
+    return self.allocator.dupeSentinel(u8, "/proc/self/exe", 0) catch null;
 }
 
 /// Where unpacked archives are kept for browsing.
