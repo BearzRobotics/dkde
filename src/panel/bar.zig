@@ -101,7 +101,8 @@ fn onOpenCalendar(_: *gtk.Button, calendar: *gtk.Calendar) callconv(.c) void {
     if (exe == null) {
         if (gio.AppInfo.getDefaultForType("text/calendar", 0)) |app| {
             defer app.as(gobject.Object).unref();
-            exe = a.dupe(u8, std.mem.span(app.getExecutable())) catch null;
+            // A calendar file is also plain text, so with no calendar program the answer is the text editor.
+            if (calapp.claimsCalendars(app.getSupportedTypes())) exe = a.dupe(u8, std.mem.span(app.getExecutable())) catch null;
         }
     }
     var out: [4][]const u8 = undefined;

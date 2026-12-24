@@ -4,6 +4,17 @@
 
 const std = @import("std");
 
+/// Whether a program's own list of file types names calendar files. A program the system offers only because
+/// a calendar file is a kind of text does not.
+pub fn claimsCalendars(types: ?[*]const ?[*:0]const u8) bool {
+    const list = types orelse return false;
+    var i: usize = 0;
+    while (list[i]) |t| : (i += 1) {
+        if (std.mem.eql(u8, std.mem.span(t), "text/calendar")) return true;
+    }
+    return false;
+}
+
 /// "2026-12-25". Empty for a date that is not a real calendar day.
 pub fn isoDate(buf: []u8, year: i32, month: u32, day: u32) []const u8 {
     if (year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31) return "";
@@ -33,6 +44,14 @@ test "known programs are given the day; others are only started" {
     const c = command(&out, "korganizer", "2026-12-25");
     try std.testing.expectEqual(@as(usize, 1), c.len);
     try std.testing.expectEqual(@as(usize, 1), command(&out, "dkde-calendar", "").len);
+}
+
+test "only a program that names calendar files is taken" {
+    const editor = [_:null]?[*:0]const u8{"text/plain"};
+    const calendar = [_:null]?[*:0]const u8{ "x-scheme-handler/webcal", "text/calendar" };
+    try std.testing.expect(!claimsCalendars(&editor));
+    try std.testing.expect(claimsCalendars(&calendar));
+    try std.testing.expect(!claimsCalendars(null));
 }
 
 test "iso dates" {
