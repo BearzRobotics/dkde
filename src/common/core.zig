@@ -8,6 +8,7 @@
 
 pub const appdirs = @import("appdirs.zig");
 pub const appimage = @import("appimage.zig");
+pub const steamlinks = @import("steamlinks.zig");
 pub const appinfo = @import("appinfo.zig");
 pub const autostart = @import("autostart.zig");
 pub const apps = @import("apps.zig");

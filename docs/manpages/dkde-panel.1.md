@@ -15,6 +15,8 @@ dkde-panel - the DKDE panel: taskbar, Start menu, clock, system tray, notificati
 # DESCRIPTION
 dkde-panel is the DKDE shell: the bar with the Start button, the running windows, the system tray, the quick settings and the clock; the Start menu; the wallpaper and the desktop icons; the desktop-notification daemon; the power window; the on-screen display for volume and brightness; calendar reminders; battery warnings. Search terms: applets, custom bar widgets, taskbar, start menu, system tray, notification area, status icons, panel, dock, clock, wallpaper, desktop background, volume key, brightness key, power menu, shutdown, log off, Ctrl+Alt+Delete.
 
+With the Flatpak Steam, the shortcuts Steam makes for its games stay inside its sandbox. dkde-panel writes a matching one for each to the user's applications folder (**dkde-steam-**ID**.desktop**) that runs the game through Flatpak, and removes it when Steam's is gone.
+
 With no arguments it starts the panel and runs until it is stopped. With the operand **msg** it does not start a panel: it sends *COMMAND* to the running panel over the session bus (**org.dkde.Panel**), or over its control socket when there is no bus, prints nothing on success and exits (see COMMANDS).
 
 ```text

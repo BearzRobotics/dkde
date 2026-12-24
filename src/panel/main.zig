@@ -64,6 +64,8 @@ const App = struct {
     /// The clock is redrawn at once when it is set, on waking, and on a new time zone.
     clock_set: sysevents.Watch = .{},
     zone_monitor: ?*gio.FileMonitor = null,
+    /// Watches the Flatpak Steam's shortcuts, to bring a new game into the menu.
+    steam_monitor: ?*gio.FileMonitor = null,
     notifications: ?*Notifications = null,
     reminders: ?*Reminders = null,
     power_watch: ?*PowerWatch = null,
@@ -123,6 +125,7 @@ const App = struct {
         self.rebuildSurfaces();
         self.updateClock();
         self.watchClock();
+        self.watchSteam();
         self.notifications = Notifications.create(self.allocator, &self.config);
         if (self.notifications) |n| if (self.quick) |q| {
             q.notes = .{ .ctx = n, .dnd = notesDnd, .set_dnd = notesSetDnd, .centre = notesCentre };
@@ -704,6 +707,21 @@ const App = struct {
         if (self.zone_monitor) |m| _ = gio.FileMonitor.signals.changed.connect(m, *App, &onZoneChanged, self, .{});
     }
 
+    fn watchSteam(self: *App) void {
+        const path = common.steamlinks.sourceDir(self.allocator) orelse return;
+        defer self.allocator.free(path);
+        const dir = gio.File.newForPath(path.ptr);
+        defer dir.as(gobject.Object).unref();
+        var err: ?*glib.Error = null;
+        self.steam_monitor = dir.monitorDirectory(.{}, null, &err);
+        if (err) |e| e.free();
+        if (self.steam_monitor) |m| _ = gio.FileMonitor.signals.changed.connect(m, *App, &onSteamChanged, self, .{});
+    }
+
+    fn onSteamChanged(_: *gio.FileMonitor, _: *gio.File, _: ?*gio.File, _: gio.FileMonitorEvent, self: *App) callconv(.c) void {
+        common.steamlinks.sync(self.allocator);
+    }
+
     fn onClockSet(data: ?*anyopaque, _: ?sysevents.Kind) void {
         const self: *App = @ptrCast(@alignCast(data.?));
         self.updateClock();
@@ -998,6 +1016,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // AppImages in ~/Applications and the like join the menu, and entries of
     // deleted ones go. unsquashfs takes a moment per file: not on the UI thread.
     if (std.Thread.spawn(.{}, syncAppImages, .{})) |t| t.detach() else |_| {}
+    // A Flatpak Steam keeps its game shortcuts where no menu looks.
+    common.steamlinks.sync(std.heap.c_allocator);
 
     var debug_allocator: common.perf.Gpa = .{};
     defer debug_allocator.deinit();
