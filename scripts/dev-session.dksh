@@ -37,7 +37,10 @@ if (compositor != "" && env.DKDE_DEV_LABWC != "1") {
 	mkdir -p ${work}/config/dkde
 	file.write("${work}/config/dkde/autostart", "dkde-panel\n")
 	env.XDG_CONFIG_HOME = "${work}/config"
-	exit(status($compositor))
+	# Not `exit(status(...))`: when a signal arrives during a script's last command, dksh 0.16.0-alpha.7 skips
+	# the EXIT trap if the signal's trap calls exit().
+	const rc = status($compositor)
+	exit(rc)
 }
 
 # WSLg's /tmp/.X11-unix has no sticky bit, which makes labwc's Xwayland setup
@@ -77,4 +80,5 @@ file.write("${work}/labwc/autostart", "dkde-panel\n")
 
 env.WLR_RENDERER = "pixman"
 
-exit(status(labwc -C ${work}/labwc))
+const rc = status(labwc -C ${work}/labwc)
+exit(rc)
