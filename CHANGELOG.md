@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc30 (2026-12-24)
 
 - Shake to find: the pointer keeps growing while you shake, up to a third of the screen's height. Settings > Mouse has
   the limit (`[input] shake_size`, 2 to 64 times; 0, the new default, is automatic).

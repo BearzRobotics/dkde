@@ -26,7 +26,7 @@ const zoomfit = shared.zoomfit;
 const cube_mod = shared.cube;
 const fx = shared.fx;
 
-const version = "0.3.9-rc29";
+const version = "0.3.9-rc30";
 const gpa = std.heap.c_allocator;
 
 fn warn(comptime fmt: []const u8, args: anytype) void {

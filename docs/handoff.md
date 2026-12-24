@@ -8,15 +8,31 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (v0.3.9-rc29 released 2026-12-24)
+## Start here (v0.3.9-rc30 released 2026-12-24)
 
-**rc29** is a pre-release: `CHANGELOG.md` "0.3.9-rc29" lists it (dkde-help colouring and indentation, X11 edge resize,
-shake to find on both sessions, pointer theme and size, keyboard layout on the login screen and on-screen keyboard,
-per-part debug logging, `dkde-remote`, fixes). **dkde-wm now needs libxcb-shape, -xfixes and -xinput.** Put new
-diagnostics in a logging area (`debug-areas`), not in temporary prints. `dkde-xcomp` has its own build
-(`cd src/xcomp && zig build`): the main `zig build` does not rebuild it.
+**rc30** is a pre-release (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc30): the file conflict window
+(`src/files/conflict.zig`; `ops.zig` asks in `process`, before anything is renamed or merged), shake to find that keeps
+growing (`[input] shake_size`, 0 = a third of the screen), pointer size and theme on the Mouse page, theme install from
+Appearance, archives working in a Files that was running across an upgrade, `dkde-theme` following `$HOME`.
 
-None of it has been tried on a real machine; `dkde-remote` not over a real SSH link.
+Two rules that came out of it: a program that runs itself again uses `/proc/self/exe`, never the target of that link
+(after an upgrade it ends in "(deleted)"); a sandbox `HOME` does not cover a dksh script that uses `sys.user().home`.
+
+**To check on a real machine** (none of rc29 or rc30 has been, beyond the owner using rc29 on the laptop):
+
+- Shake to find: how large and how fast on the laptop's screen; on X11 the new growth was never seen on screen.
+- Appearance **Add folder…** (tried headless) and **Add file…** (never clicked).
+- The conflict window: Skip, Keep Both, "Do this for all" and drag and drop were not clicked through (unit tests only).
+- The PDF viewer opening a document after an upgrade (same fix as Files, not reproduced).
+- `dkde-remote` over a real SSH link; the logging switches end to end.
+
+**Waiting for the owner:** greetd forgetting the last session (no fault found: which session, and was it after a
+reboot?). **Seen, not looked into:** empty space below the last entry of the Files right-click menu.
+
+**rc29** (same day): dkde-help colouring and indentation, X11 edge resize, shake to find on both sessions, keyboard
+layout on the login screen and on-screen keyboard, per-part debug logging (put new diagnostics in a `debug-areas` area,
+not in temporary prints), `dkde-remote`. **dkde-wm needs libxcb-shape, -xfixes and -xinput.** `dkde-xcomp` has its own
+build (`cd src/xcomp && zig build`): the main `zig build` does not rebuild it.
 
 **rc28** is a pre-release (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc28): source tarball with the Zig
 dependencies plus `.sha256` (no `.deb` attached; `packaging/build-deb.sh` makes one). Before tagging, `tests/all.sh` passed
@@ -61,9 +77,8 @@ F12 navigation in dkde-edit; tiling live on dkde-compositor (dkde-wm was driven 
 discovery against a real server; the OSK button on the real login screen; dragging folders to the Files sidebar and
 Ctrl+wheel zoom (the virtual pointer cannot do them); the new login screen under a real greetd.
 
-**The owner's checkout** `/stuff/git/dkde` is behind `origin/master` (`git pull`); it has its own untracked folders,
-leave them. Local only there, the owner has not decided about them: branch `backup-r2a2` and the `worktree-agent-*`
-branches.
+**The owner's checkout** `/stuff/git/dkde` has its own untracked folders (`b h o p z`, Zig cache leftovers); leave
+them. Local only there, the owner has not decided about them: branch `backup-r2a2` and the `worktree-agent-*` branches.
 
 ## Configuration decisions
 

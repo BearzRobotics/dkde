@@ -140,6 +140,7 @@ test {
     _ = @import("clipboard.zig");
     _ = @import("props.zig");
     _ = @import("ops.zig");
+    _ = @import("conflict.zig");
     _ = @import("folder.zig");
     _ = @import("arc.zig");
     _ = @import("search.zig");
