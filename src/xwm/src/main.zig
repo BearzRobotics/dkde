@@ -563,18 +563,31 @@ fn sendClientMessage(win: c.xcb_window_t, typ: Atom, data0: u32, data1: u32) voi
 
 // ---- publishing what EWMH clients read ----------------------------------------------------------------------
 
+/// The lists as last written: each write makes panels read every window again, so only a change is written.
+var published_clients: std.ArrayList(u32) = .empty;
+var published_stacking: std.ArrayList(u32) = .empty;
+var lists_published = false;
+
+fn publishList(prop: Atom, last: *std.ArrayList(u32), list: []const u32) void {
+    if (lists_published and std.mem.eql(u32, last.items, list)) return;
+    setWindows(root, prop, list);
+    last.clearRetainingCapacity();
+    last.appendSlice(gpa, list) catch {};
+}
+
 fn publishClientLists() void {
     var list: std.ArrayList(u32) = .empty;
     defer list.deinit(gpa);
     for (clients.items) |cl| {
         if (cl.kind == .normal) list.append(gpa, cl.win) catch {};
     }
-    setWindows(root, ._NET_CLIENT_LIST, list.items);
+    publishList(._NET_CLIENT_LIST, &published_clients, list.items);
     list.clearRetainingCapacity();
     for (stack.items) |cl| {
         if (cl.kind == .normal) list.append(gpa, cl.win) catch {};
     }
-    setWindows(root, ._NET_CLIENT_LIST_STACKING, list.items);
+    publishList(._NET_CLIENT_LIST_STACKING, &published_stacking, list.items);
+    lists_published = true;
 }
 
 fn publishActive() void {
@@ -688,7 +701,8 @@ fn arrange() void {
     const n = placed;
 
     for (clients.items) |cl| {
-        const show = cl.kind == .dock or cl.kind == .desktop or visible(cl);
+        // Unmanaged pop-ups belong to no desktop: they are not hidden with one.
+        const show = cl.kind == .dock or cl.kind == .desktop or cl.kind == .unmanaged or visible(cl);
         if (show) {
             if (cl.kind == .normal) {
                 var r: layout.Rect = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h };
@@ -734,46 +748,48 @@ fn arrange() void {
     _ = c.xcb_flush(conn);
 }
 
-/// Applies `stack` to the server: windows in order, then panels on top unless something is fullscreen.
+/// Applies `stack` to the server. The managed windows are stacked against each other, from the bottom: nothing
+/// is raised to the top of the screen, so menus, tooltips and a locker (override-redirect windows, which are not
+/// managed) stay above them.
 fn restack() void {
+    var order: std.ArrayList(u32) = .empty;
+    defer order.deinit(gpa);
     var any_fullscreen = false;
-    var below: u32 = 0;
     for (stack.items) |cl| {
-        if (cl.kind != .normal or !visible(cl)) continue;
-        if (cl.fullscreen) any_fullscreen = true;
-        var values = [_]u32{ below, c.XCB_STACK_MODE_ABOVE };
-        if (below == 0) {
-            values[0] = c.XCB_STACK_MODE_ABOVE;
-            _ = c.xcb_configure_window(conn, outerWin(cl), c.XCB_CONFIG_WINDOW_STACK_MODE, &values);
-        } else {
-            _ = c.xcb_configure_window(conn, outerWin(cl), c.XCB_CONFIG_WINDOW_SIBLING | c.XCB_CONFIG_WINDOW_STACK_MODE, &values);
-        }
-        below = outerWin(cl);
-    }
-    // Windows that asked to stay on top (the Start menu) go above the rest.
-    for (stack.items) |cl| {
-        if (cl.kind == .normal and cl.above and visible(cl)) {
-            const v = [_]u32{c.XCB_STACK_MODE_ABOVE};
-            _ = c.xcb_configure_window(conn, outerWin(cl), c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
-        }
-    }
-    // Windows kept below the others go to the bottom (the desktop window, if any, goes under them next).
-    for (stack.items) |cl| {
-        if (cl.kind == .normal and cl.below and visible(cl)) {
-            const v = [_]u32{c.XCB_STACK_MODE_BELOW};
-            _ = c.xcb_configure_window(conn, outerWin(cl), c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
-        }
+        if (cl.kind == .normal and cl.fullscreen and visible(cl)) any_fullscreen = true;
     }
     for (clients.items) |cl| {
-        if (cl.kind == .desktop) {
+        if (cl.kind == .desktop) order.append(gpa, cl.win) catch return;
+    }
+    // A fullscreen window covers the panels.
+    if (any_fullscreen) for (clients.items) |cl| {
+        if (cl.kind == .dock) order.append(gpa, cl.win) catch return;
+    };
+    // Windows kept below the others, the others, then those that asked to stay on top (the Start menu).
+    for ([_]Layer{ .below, .middle, .above }) |wanted| {
+        for (stack.items) |cl| {
+            if (cl.kind == .normal and visible(cl) and layerOf(cl.below, cl.above) == wanted) order.append(gpa, outerWin(cl)) catch return;
+        }
+    }
+    if (!any_fullscreen) for (clients.items) |cl| {
+        if (cl.kind == .dock) order.append(gpa, cl.win) catch return;
+    };
+    for (order.items, 0..) |win, i| {
+        if (i == 0) {
             const v = [_]u32{c.XCB_STACK_MODE_BELOW};
-            _ = c.xcb_configure_window(conn, cl.win, c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
-        } else if (cl.kind == .dock and !any_fullscreen) {
-            const v = [_]u32{c.XCB_STACK_MODE_ABOVE};
-            _ = c.xcb_configure_window(conn, cl.win, c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
+            _ = c.xcb_configure_window(conn, win, c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
+        } else {
+            const v = [_]u32{ order.items[i - 1], c.XCB_STACK_MODE_ABOVE };
+            _ = c.xcb_configure_window(conn, win, c.XCB_CONFIG_WINDOW_SIBLING | c.XCB_CONFIG_WINDOW_STACK_MODE, &v);
         }
     }
     publishClientLists();
+}
+
+const Layer = enum { below, middle, above };
+
+fn layerOf(below: bool, above: bool) Layer {
+    return if (below) .below else if (above) .above else .middle;
 }
 
 // ---- focus --------------------------------------------------------------------------------------------------
@@ -2647,12 +2663,15 @@ fn onClientMessage(ev: *const c.xcb_client_message_event_t) void {
         // programs send, brings the window back.
         if (d[0] == 3) setMinimized(cl, true) else if (d[0] == 1 and cl.minimized) setMinimized(cl, false);
     } else if (ev.type == atom(._NET_WM_STATE)) {
+        // The two maximize atoms usually come together, and toggling once for each would undo itself.
+        var maximize_done = false;
         for ([_]u32{ d[1], d[2] }) |prop| {
             if (prop == 0) continue;
             if (prop == atom(._NET_WM_STATE_FULLSCREEN)) {
                 applyStateAction(&cl.fullscreen, d[0]);
             } else if (prop == atom(._NET_WM_STATE_MAXIMIZED_VERT) or prop == atom(._NET_WM_STATE_MAXIMIZED_HORZ)) {
-                applyStateAction(&cl.maximized, d[0]);
+                if (!maximize_done) applyStateAction(&cl.maximized, d[0]);
+                maximize_done = true;
             } else if (prop == atom(._NET_WM_STATE_SKIP_TASKBAR)) {
                 applyStateAction(&cl.skip_taskbar, d[0]);
             } else if (prop == atom(._NET_WM_STATE_STICKY)) {
