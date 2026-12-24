@@ -8,6 +8,10 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
+## v0.3.9-rc27 (2026-12-23)
+
+rc27 rolls up everything listed under that heading in CHANGELOG.md: dkde-files features, dkde-edit (12 features, optional LSP), tiling layouts, CalDAV discovery, dkde-help find and highlighting, and the architecture clean-up (module splits, `common.widgets`, `tests/gui-smoke.py`, `snip.toml`). The dinit files were checked on machine 157 in a private dinit instance only; `/lib/dinit.d` there was not touched.
+
 ## Start here (2026-12-23, audit run: what is built since rc26, what is left)
 
 The owner asked (after a comparison audit against Nautilus/Dolphin and the peers of every app) for all gaps to be built except

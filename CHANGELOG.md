@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc27 (2026-12-23)
+
 - dkde-help: **find in the page** (Ctrl+F; Enter/F3 next, Shift+Enter/Shift+F3 previous, Esc closes) with every match marked and a "3 / 12" count, and **syntax highlighting** of fenced code blocks that name a language.
 
 - Architecture clean-up: `common.widgets` (clear, margins) replaces 49 copies of the same GTK loops; `compositor/main.zig` and `files/window.zig` are split into modules (screen lock, pointer, animations, Scale/Expo/switcher, applying settings; open with, drag and drop, archives, context menu, undo, partitions); `tests/gui-smoke.py` starts 14 window programs headless and checks each draws and stays up; dkde-snip gets `snip.toml` (delay, save-folder); the compositor's keys are checked against `compositor.toml(5)`; two test files that never ran (calendar editor, pointer input) now run.
