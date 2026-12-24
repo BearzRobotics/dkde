@@ -17,6 +17,8 @@ pub const IndexJob = struct {
     arena: std.heap.ArenaAllocator,
     manpath: ?[]const u8 = null,
     help_dir: ?[]const u8 = null,
+    /// The user's own folders, absolute.
+    folders: []const index.Folder = &.{},
     dirs: []const []const u8 = &.{},
     entries: []index.Entry = &.{},
     owner: *anyopaque,
@@ -37,7 +39,7 @@ pub const IndexJob = struct {
         const self: *IndexJob = @fieldParentPtr("job", job);
         const a = self.arena.allocator();
         self.dirs = dkman.paths.searchDirs(a, self.manpath, &dkman.paths.default_dirs) catch &.{};
-        self.entries = index.all(a, common.fsio.io(), self.help_dir, self.manpath) catch &.{};
+        self.entries = index.all(a, common.fsio.io(), self.help_dir, self.manpath, self.folders) catch &.{};
     }
 };
 

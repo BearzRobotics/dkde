@@ -124,7 +124,15 @@ share/dkde/help/*.md
 /usr/share/man, /usr/local/share/man, ...
 : The manual trees scanned (see MANPATH).
 
-No configuration file is read and no state is saved. Window size and place are not specified by dkde-help (it asks for 960 by 640).
+~/.config/dkde/help.toml
+: Your own folders to search, added and removed with the **Folders** button or written by hand:
+
+        [search]
+        folders = ["~/notes", "/opt/tool/man"]
+
+    Each folder is searched with its subfolders (8 deep, at most 5000 files a folder) for manual pages (`name.1`, also compressed) and `.md`, `.markdown`, `.txt` and `.rst` files. Hidden files and linked folders are skipped. Paths must be absolute or start with `~`. Documents are listed by their path inside the folder; in the list each folder is its own group, after dkde's own documents. Changes made by hand are read at the next start.
+
+No state is saved. Window size and place are not specified by dkde-help (it asks for 960 by 640).
 
 # EXAMPLES
 Open the viewer on its list:

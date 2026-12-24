@@ -1,0 +1,6 @@
+# dkde-help: the help viewer. The Folders button writes this; see dkde-help(1).
+
+[search]
+# Your own folders of manual pages and .md, .txt and .rst files, searched with
+# their subfolders. Paths must be absolute or start with ~.
+# folders = ["~/notes", "/opt/tool/man"]

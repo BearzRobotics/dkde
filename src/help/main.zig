@@ -50,6 +50,13 @@ const Help = struct {
     /// The page list being read, and every page still loading.
     index_job: ?*work.IndexJob = null,
     page_jobs: std.ArrayList(*work.PageJob) = .empty,
+    /// help.toml: the user's own folders. Null when it cannot be read.
+    cfg: ?common.config.Config = null,
+    /// The "Folders" button and the box inside its popover.
+    folder_menu: *gtk.MenuButton = undefined,
+    folder_box: *gtk.Box = undefined,
+    /// The operands are opened once, not again when the list is re-read.
+    opened: bool = false,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*Help {
         const self = try allocator.create(Help);
@@ -67,6 +74,10 @@ const Help = struct {
         };
         errdefer self.arena.deinit();
         errdefer self.group_arena.deinit();
+        self.cfg = common.config.Config.load(allocator, "help.toml") catch |err| blk: {
+            std.log.warn("cannot read help.toml: {s}", .{@errorName(err)});
+            break :blk null;
+        };
 
         const window = self.window.as(gtk.Window);
         window.setTitle(common.tr("Help"));
@@ -97,6 +108,16 @@ const Help = struct {
         const side = gtk.Box.new(.vertical, 0);
         side.append(self.search.as(gtk.Widget));
         side.append(self.browse.as(gtk.Widget));
+        self.folder_box = gtk.Box.new(.vertical, 4);
+        const popover = gtk.Popover.new();
+        popover.setChild(self.folder_box.as(gtk.Widget));
+        self.folder_menu = gtk.MenuButton.new();
+        self.folder_menu.setLabel(common.tr("Folders"));
+        self.folder_menu.setPopover(popover);
+        self.folder_menu.as(gtk.Widget).setTooltipText(common.tr("Your own folders of manual pages and documents"));
+        inline for (.{ "setMarginStart", "setMarginEnd", "setMarginBottom" }) |m| @field(gtk.Widget, m)(self.folder_menu.as(gtk.Widget), 8);
+        side.append(self.folder_menu.as(gtk.Widget));
+        self.listFolders();
         side.append(list_scroller.as(gtk.Widget));
 
         addTags(self.tag_table);
@@ -259,6 +280,7 @@ const Help = struct {
         self.pages.deinit(self.allocator);
         self.arena.deinit();
         self.group_arena.deinit();
+        if (self.cfg) |*cfg| cfg.deinit();
         self.allocator.destroy(self);
     }
 
@@ -487,13 +509,17 @@ const Help = struct {
             .group => |g| {
                 if (g >= self.groups.len) return;
                 const grp = self.groups[g];
-                label.setText(std.fmt.bufPrintSentinel(&buf, "{s}  ({d})", .{ grp.title, grp.members.len }, 0) catch "");
+                const title = displayable(self.allocator, grp.title) catch return;
+                defer self.allocator.free(title);
+                label.setText(std.fmt.bufPrintSentinel(&buf, "{s}  ({d})", .{ title[utf8Tail(title, 200)..], grp.members.len }, 0) catch "");
                 label.as(gtk.Widget).addCssClass("heading");
             },
             .entry => |e| {
                 if (e >= self.entries.len) return;
                 var lb: [160]u8 = undefined;
-                label.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{self.entries[e].label(&lb)}, 0) catch "");
+                const name = displayable(self.allocator, self.entries[e].label(&lb)) catch return;
+                defer self.allocator.free(name);
+                label.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{name[utf8Tail(name, 290)..]}, 0) catch "");
                 label.as(gtk.Widget).removeCssClass("heading");
             },
         }
@@ -556,14 +582,142 @@ const Help = struct {
     /// How long the window waits before it shows that something is loading.
     const quick_ms = 150;
 
+    // ---- the user's folders -------------------------------------------------------------------
+
+    /// The folders as help.toml has them (the caller frees with `freeStringList`).
+    fn writtenFolders(self: *Help) [][]u8 {
+        const cfg = if (self.cfg) |*c| c else return &.{};
+        return (cfg.getStringList(self.allocator, "search", "folders") catch null) orelse &.{};
+    }
+
+    fn listFolders(self: *Help) void {
+        while (self.folder_box.as(gtk.Widget).getFirstChild()) |child| self.folder_box.remove(child);
+        const written = self.writtenFolders();
+        defer if (written.len > 0) common.config.freeStringList(self.allocator, written);
+        for (written, 0..) |folder, i| {
+            const row = gtk.Box.new(.horizontal, 8);
+            const shown = displayable(self.allocator, folder) catch continue;
+            defer self.allocator.free(shown);
+            const label = gtk.Label.new(shown.ptr);
+            label.setXalign(0);
+            label.setEllipsize(.middle);
+            label.setMaxWidthChars(48);
+            label.as(gtk.Widget).setHexpand(1);
+            row.append(label.as(gtk.Widget));
+            const remove = gtk.Button.newFromIconName("list-remove-symbolic");
+            remove.setHasFrame(0);
+            remove.as(gtk.Widget).setTooltipText(common.tr("Stop searching this folder"));
+            var buf: [16]u8 = undefined;
+            const name = std.fmt.bufPrintSentinel(&buf, "{d}", .{i}, 0) catch continue;
+            remove.as(gtk.Widget).setName(name.ptr);
+            _ = gtk.Button.signals.clicked.connect(remove, *Help, &onRemoveFolder, self, .{});
+            row.append(remove.as(gtk.Widget));
+            self.folder_box.append(row.as(gtk.Widget));
+        }
+        const add = gtk.Button.newWithLabel(common.tr("Add Folder\u{2026}"));
+        _ = gtk.Button.signals.clicked.connect(add, *Help, &onAddFolder, self, .{});
+        self.folder_box.append(add.as(gtk.Widget));
+    }
+
+    /// Saves the list without `drop`, plus `add`, and reads everything again.
+    fn changeFolders(self: *Help, drop: ?usize, add: ?[]const u8) void {
+        const written = self.writtenFolders();
+        defer if (written.len > 0) common.config.freeStringList(self.allocator, written);
+        var next: std.ArrayList([]const u8) = .empty;
+        defer next.deinit(self.allocator);
+        for (written, 0..) |folder, i| {
+            if (drop == i) continue;
+            if (add) |a| if (std.mem.eql(u8, a, folder)) return;
+            next.append(self.allocator, folder) catch return;
+        }
+        if (add) |a| next.append(self.allocator, a) catch return;
+        const cfg = if (self.cfg) |*c| c else return;
+        cfg.setStringList("search", "folders", next.items) catch |err| {
+            std.log.warn("cannot save help.toml: {s}", .{@errorName(err)});
+            return;
+        };
+        self.listFolders();
+        self.loadIndex();
+    }
+
+    /// The button's own row goes, so that waits until the click is over.
+    const Removal = struct { help: *Help, index: usize };
+
+    fn onRemoveFolder(button: *gtk.Button, self: *Help) callconv(.c) void {
+        const n = std.fmt.parseInt(usize, std.mem.span(button.as(gtk.Widget).getName()), 10) catch return;
+        const removal = std.heap.c_allocator.create(Removal) catch return;
+        removal.* = .{ .help = self, .index = n };
+        self.folder_menu.popdown();
+        _ = glib.idleAdd(&removeLater, removal);
+    }
+
+    fn removeLater(data: ?*anyopaque) callconv(.c) c_int {
+        const removal: *Removal = @ptrCast(@alignCast(data.?));
+        const self = removal.help;
+        defer std.heap.c_allocator.destroy(removal);
+        // The window may have closed in between.
+        if (help_instance == self) self.changeFolders(removal.index, null);
+        return 0;
+    }
+
+    fn onAddFolder(_: *gtk.Button, self: *Help) callconv(.c) void {
+        self.folder_menu.popdown();
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Add a folder to search"));
+        dialog.selectFolder(self.window.as(gtk.Window), null, onFolderChosen, self);
+    }
+
+    fn onFolderChosen(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.selectFolderFinish(result, &err) orelse {
+            if (err) |e| e.free(); // cancelled
+            return;
+        };
+        defer file.as(gobject.Object).unref();
+        const path = file.getPath() orelse return;
+        defer glib.free(path);
+        const self: *Help = @ptrCast(@alignCast(raw.?));
+        if (help_instance != self) return;
+        const chosen = std.mem.span(path);
+        // The settings file holds text.
+        if (!std.unicode.utf8ValidateSlice(chosen)) return;
+        // Inside the home folder it is kept as `~/…`: shorter, and it survives a renamed home.
+        const home: []const u8 = if (glib.getenv("HOME")) |h| std.mem.span(h) else "";
+        if (home.len > 1 and std.mem.startsWith(u8, chosen, home) and chosen.len > home.len and chosen[home.len] == '/') {
+            const short = std.mem.concat(self.allocator, u8, &.{ "~", chosen[home.len..] }) catch return;
+            defer self.allocator.free(short);
+            return self.changeFolders(null, short);
+        }
+        self.changeFolders(null, chosen);
+    }
+
     fn loadIndex(self: *Help) void {
+        // A list still being read is for the old folders.
+        if (self.index_job) |old| {
+            old.job.abandoned = true;
+            old.job.finishNow();
+        }
         const job = work.IndexJob.create(self, onIndexRead) catch return;
         const a = job.arena.allocator();
         // Copied: the thread must not read the environment while it may change.
         if (glib.getenv("MANPATH")) |m| job.manpath = a.dupe(u8, std.mem.span(m)) catch null;
         job.help_dir = helpDir(a);
+        const home: ?[]const u8 = if (glib.getenv("HOME")) |h| std.mem.span(h) else null;
+        const written = self.writtenFolders();
+        defer if (written.len > 0) common.config.freeStringList(self.allocator, written);
+        var folders: std.ArrayList(index.Folder) = .empty;
+        for (written) |w| {
+            const folder = (index.expandFolder(a, w, home) catch null) orelse continue;
+            folders.append(a, .{
+                .path = a.dupe(u8, folder) catch continue,
+                .title = a.dupe(u8, std.mem.trim(u8, w, " \t")) catch continue,
+            }) catch continue;
+        }
+        job.folders = folders.items;
         self.index_job = job;
-        if (job.job.start(quick_ms) == .running) self.message("Reading the list of pages\u{2026}");
+        if (job.job.start(quick_ms) == .running and !self.opened) self.message("Reading the list of pages\u{2026}");
     }
 
     fn onIndexRead(base: *common.background.Job) void {
@@ -572,14 +726,21 @@ const Help = struct {
         const self: *Help = @ptrCast(@alignCast(job.owner));
         self.index_job = null;
         if (base.abandoned) return;
+        // Pages still loading borrow the old folder list, and the rows point into the old entries.
+        while (self.page_jobs.items.len > 0) self.page_jobs.items[0].job.finishNow();
+        self.list.setModel(null);
+        self.selection = null;
         self.arena.deinit();
         self.arena = job.arena;
         job.taken = true;
         self.dirs = job.dirs;
         self.entries = job.entries;
-        self.message("");
+        // A re-read leaves the page being read where it is.
+        if (!self.opened) self.message("");
         // Something may have been typed to search for while the list was read.
         if (std.mem.trim(u8, std.mem.span(self.search.as(gtk.Editable).getText()), " ").len > 0) onSearch(self.search, self) else self.showGroups();
+        if (self.opened) return;
+        self.opened = true;
         self.openOperands();
     }
 
@@ -757,6 +918,14 @@ fn displayable(a: std.mem.Allocator, text: []const u8) ![:0]u8 {
     return out.toOwnedSliceSentinel(a, 0);
 }
 
+/// Where to start in `text` so that at most `max` bytes are left, not inside a character.
+fn utf8Tail(text: []const u8, max: usize) usize {
+    if (text.len <= max) return 0;
+    var i = text.len - max;
+    while (i < text.len and text[i] & 0xC0 == 0x80) i += 1;
+    return i;
+}
+
 /// How much of `text` to keep within `max` bytes without cutting a character.
 fn utf8Prefix(text: []const u8, max: usize) usize {
     if (text.len <= max) return text.len;
@@ -844,6 +1013,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\Window: search box (names only), four ways to arrange the list,
         \\tabs (Ctrl+T new, Ctrl+W close; double-click opens in a new tab).
+        \\Folders: your own folders of manual pages, .md, .txt and .rst
+        \\files, kept in ~/.config/dkde/help.toml.
         \\Reads Markdown, man(7) and mdoc(7), also gzip-compressed.
         \\
         \\Environment:

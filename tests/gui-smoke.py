@@ -61,7 +61,7 @@ def colours(ppm):
 
 def run_one(bindir, name, args, extra):
     problems = []
-    with tempfile.TemporaryDirectory(prefix="dkde-smoke-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="dkde-smoke-", ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         os.chmod(tmp, 0o700)
         home, work = tmp / "home", tmp / "home" / "work"
