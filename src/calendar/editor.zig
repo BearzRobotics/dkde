@@ -490,9 +490,12 @@ fn moreText(self: *Editor, buf: []u8) []const u8 {
 pub fn calendarDropDown(app: *App) *gtk.DropDown {
     var names: [65]?[*:0]const u8 = @splat(null);
     names[0] = common.tr("No calendar").ptr;
+    // The names are held until the list has copied them.
+    var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+    defer arena.deinit();
     for (app.cals.items, 0..) |c, i| {
         if (i >= 63) break;
-        names[i + 1] = zstr(c.name).ptr;
+        names[i + 1] = (arena.allocator().dupeSentinel(u8, c.name, 0) catch break).ptr;
     }
     return gtk.DropDown.newFromStrings(@ptrCast(&names));
 }

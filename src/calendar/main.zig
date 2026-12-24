@@ -161,6 +161,33 @@ pub fn dateFromArgs(args: []const [*:0]const u8) ?Date {
     return null;
 }
 
+/// The first argument that is a file to import, not an option or an option's value.
+fn fileFromArgs(args: []const [*:0]const u8) ?[*:0]const u8 {
+    var i: usize = 0;
+    var options = true;
+    while (i < args.len) : (i += 1) {
+        const a = std.mem.span(args[i]);
+        if (options and std.mem.eql(u8, a, "--")) {
+            options = false;
+            continue;
+        }
+        if (options and std.mem.eql(u8, a, "--date")) {
+            i += 1;
+            continue;
+        }
+        if (options and a.len > 1 and a[0] == '-') continue;
+        if (a.len > 0) return args[i];
+    }
+    return null;
+}
+
+test "a file argument is told from options" {
+    try std.testing.expectEqualStrings("a.ics", std.mem.span(fileFromArgs(&.{ "--date", "2026-01-02", "a.ics" }).?));
+    try std.testing.expectEqualStrings("-x.ics", std.mem.span(fileFromArgs(&.{ "--", "-x.ics" }).?));
+    try std.testing.expect(fileFromArgs(&.{ "--date", "2026-01-02" }) == null);
+    try std.testing.expect(fileFromArgs(&.{"--date=2026-01-02"}) == null);
+}
+
 test "a --date argument opens on that day" {
     try std.testing.expect(parseIsoDate("2026-12-25").?.eql(.{ .year = 2026, .month = 12, .day = 25 }));
     try std.testing.expect(parseIsoDate("2024-02-29") != null);
@@ -278,6 +305,14 @@ pub const CalendarApp = struct {
     leave_unsaved: bool = false,
     save_source: c_uint = 0,
     startup_sync: c_uint = 0,
+    /// Looks for the day having changed.
+    day_timer: c_uint = 0,
+    /// A file named on the command line: the question about it while it is open, and the import waiting for
+    /// other work to end.
+    open_ask: ?*OpenAsk = null,
+    import_wanted: ?[:0]u8 = null,
+    /// The window was closed during a sync or import; it goes when that ends.
+    close_after_work: bool = false,
     /// An import or a sync running away from the window.
     work: ?*syncwork.Work = null,
     /// A sync asked for while one ran (the events changed again); with `show`.
@@ -645,6 +680,7 @@ pub const CalendarApp = struct {
         _ = gtk.Widget.signals.destroy.connect(self.window, *CalendarApp, &onDestroy, self, .{});
         // Once the window is up: a large sync file takes a while to take in.
         self.startup_sync = glib.idleAdd(onStartupSync, self);
+        self.day_timer = glib.timeoutAddSeconds(60, onDayTick, self);
         // Online calendars the user set to update on start, if their copy is old enough.
         _ = self.refreshFeeds(true);
         self.fillCalendarMenu();
@@ -663,22 +699,88 @@ pub const CalendarApp = struct {
         return 0;
     }
 
+    fn onDayTick(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *CalendarApp = @ptrCast(@alignCast(data.?));
+        const now = glib.DateTime.newNowLocal() orelse return 1;
+        defer now.unref();
+        const today: Date = .{ .year = now.getYear(), .month = @intCast(now.getMonth()), .day = @intCast(now.getDayOfMonth()) };
+        if (!today.eql(self.today)) {
+            self.today = today;
+            self.rebuildGrid();
+            self.views.refresh();
+        }
+        return 1;
+    }
+
     pub fn present(self: *CalendarApp) void {
         // `--date YYYY-MM-DD` (what the panel's clock calendar sends) opens on that day.
         if (dateFromArgs(common.runapp.args)) |date| self.selectDate(date);
         self.window.as(gtk.Window).present();
+        if (fileFromArgs(common.runapp.args)) |path| self.askImport(path);
+    }
+
+    const OpenAsk = struct { app: ?*CalendarApp, path: [:0]u8 };
+
+    /// Asks before importing a file the program was started with: an import replaces events.
+    fn askImport(self: *CalendarApp, path: [*:0]const u8) void {
+        const z = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
+        const found = syncwork.countFile(self.allocator, z, utcToLocal) catch {
+            self.allocator.free(z);
+            common.dialogs.showError(self.window.as(gtk.Window), "The file could not be read as a calendar", "Files over 8 MB are not imported.");
+            return;
+        };
+        const ask = std.heap.c_allocator.create(OpenAsk) catch return self.allocator.free(z);
+        ask.* = .{ .app = self, .path = z };
+        self.open_ask = ask;
+        var name: []const u8 = std.fs.path.basename(z);
+        if (!std.unicode.utf8ValidateSlice(name)) name = "this file";
+        var mb: [400]u8 = undefined;
+        const message = bufZ(&mb, "Import {d} events and {d} tasks from {s}?", .{ found.events, found.todos, views_mod.cut(name, 200) }) catch "Import this file?";
+        const detail: [:0]const u8 = if (found.truncated)
+            "The file is too long: only the first part would be imported. Events already here with the same identity are replaced."
+        else
+            "Events already here with the same identity are replaced.";
+        common.dialogs.choose(self.window.as(gtk.Window), message, detail, &.{ "Cancel", "Import" }, 0, OpenAsk, &onImportAnswer, ask);
+    }
+
+    fn onImportAnswer(ask: *OpenAsk, index: c_int) void {
+        defer std.heap.c_allocator.destroy(ask);
+        // Null when the window went first; the path went with it.
+        const self = ask.app orelse return;
+        self.open_ask = null;
+        if (index != 1) return self.allocator.free(ask.path);
+        if (self.work != null) {
+            self.import_wanted = ask.path;
+            return;
+        }
+        self.startWork(.import, ask.path, true);
+        self.allocator.free(ask.path);
     }
 
     /// The note is written while the window and its text view still exist: by
     /// the time `destroy` runs, GTK has already taken the widgets apart.
     fn onCloseRequest(_: *gtk.Window, self: *CalendarApp) callconv(.c) c_int {
         self.flush();
+        // Waiting for a sync here would freeze the window for as long as the server takes.
+        if (self.work != null) {
+            self.close_after_work = true;
+            self.window.as(gtk.Widget).setVisible(0);
+            return 1;
+        }
         return 0;
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *CalendarApp) callconv(.c) void {
         if (self.startup_sync != 0) _ = glib.Source.remove(self.startup_sync);
         self.startup_sync = 0;
+        if (self.day_timer != 0) _ = glib.Source.remove(self.day_timer);
+        self.day_timer = 0;
+        if (self.open_ask) |ask| {
+            self.allocator.free(ask.path);
+            ask.app = null;
+        }
+        if (self.import_wanted) |path| self.allocator.free(path);
+        self.import_wanted = null;
         // What is being written is finished, not cut off.
         if (self.work) |work| {
             work.job.abandoned = true;
@@ -903,6 +1005,7 @@ pub const CalendarApp = struct {
     }
 
     fn rebuildVisible(self: *CalendarApp) void {
+        self.views.cancelDrag();
         self.allocator.free(self.visible);
         var out: std.ArrayList(events.Event) = .empty;
         for (self.list.items) |ev| {
@@ -1036,9 +1139,12 @@ pub const CalendarApp = struct {
         const markup = switch (self.views.mode) {
             .tasks => printout.tasksMarkup(a, self.todo_list.items, self.show_done_todos, common.tr("Tasks")),
             .month => blk: {
-                const first: Date = .{ .year = sel.year, .month = sel.month, .day = 1 };
-                const head = std.fmt.bufPrint(&hb, "{s} {d}", .{ calsys.monthName(.gregorian, sel.month), sel.year }) catch "";
-                break :blk printout.eventsMarkup(a, self.visible, first, civil.daysInMonth(sel.year, sel.month), self.twelve_hour, head);
+                // The month on screen, which the arrows move apart from the selected day. In another calendar
+                // system it is the civil month that page's middle falls in.
+                const shown = calsys.toCivil(self.sys, .{ .year = self.year, .month = self.month, .day = 15 });
+                const first: Date = .{ .year = shown.year, .month = shown.month, .day = 1 };
+                const head = std.fmt.bufPrint(&hb, "{s} {d}", .{ calsys.monthName(.gregorian, shown.month), shown.year }) catch "";
+                break :blk printout.eventsMarkup(a, self.visible, first, civil.daysInMonth(shown.year, shown.month), self.twelve_hour, head);
             },
             .week => blk: {
                 const first = sel.addDays(-@as(i64, sel.weekday()));
@@ -1442,9 +1548,9 @@ pub const CalendarApp = struct {
             var tb: [12]u8 = undefined;
             var line: [160]u8 = undefined;
             const text = if (ev.all_day)
-                bufZ(&line, "{s}", .{ev.title}) catch ""
+                bufZ(&line, "{s}", .{views_mod.cut(ev.title, 140)}) catch ""
             else
-                bufZ(&line, "{s} {s}", .{ events.formatClock(&tb, ev.start, self.twelve_hour), ev.title }) catch "";
+                bufZ(&line, "{s} {s}", .{ events.formatClock(&tb, ev.start, self.twelve_hour), views_mod.cut(ev.title, 140) }) catch "";
             const l = gtk.Label.new(text);
             l.setXalign(0);
             l.setEllipsize(.end);
@@ -1705,9 +1811,9 @@ pub const CalendarApp = struct {
                 var tb: [12]u8 = undefined;
                 var line: [320]u8 = undefined;
                 const text = if (t.due_time) |m|
-                    bufZ(&line, "\u{2610} {s}  ({s})", .{ t.title, events.formatClock(&tb, m, self.twelve_hour) }) catch ""
+                    bufZ(&line, "\u{2610} {s}  ({s})", .{ views_mod.cut(t.title, 280), events.formatClock(&tb, m, self.twelve_hour) }) catch ""
                 else
-                    bufZ(&line, "\u{2610} {s}", .{t.title}) catch "";
+                    bufZ(&line, "\u{2610} {s}", .{views_mod.cut(t.title, 280)}) catch "";
                 const l = gtk.Label.new(text);
                 l.setXalign(0);
                 l.setWrap(1);
@@ -2128,6 +2234,22 @@ pub const CalendarApp = struct {
         self.work = null;
         // The window is closing.
         if (job.abandoned) return;
+        if (self.close_after_work) {
+            // A file the person asked to have imported is still to be done.
+            if (self.import_wanted) |path| {
+                self.import_wanted = null;
+                // Off while it starts: a quick job finishes inside startWork, and must not close from there.
+                self.close_after_work = false;
+                self.startWork(.import, path, true);
+                self.allocator.free(path);
+                if (self.work != null) {
+                    self.close_after_work = true;
+                    return;
+                }
+            }
+            self.window.as(gtk.Window).destroy();
+            return;
+        }
         if (!work.quick) self.showBusy(false);
         self.cfg.reload() catch |err| std.log.warn("calendar.toml could not be read again: {s}", .{@errorName(err)});
         self.reloadEvents();
@@ -2135,7 +2257,9 @@ pub const CalendarApp = struct {
         switch (work.kind) {
             .import => if (work.imported) |got| {
                 self.loadTodos();
-                if (got.todos > 0)
+                if (got.truncated)
+                    self.say(bufZ(&b, "The file was too long: only {d} events were imported.", .{got.events}) catch "Partly imported.")
+                else if (got.todos > 0)
                     self.say(bufZ(&b, "Imported {d} events and {d} tasks.", .{ got.events, got.todos }) catch "Imported.")
                 else
                     self.say(bufZ(&b, "Imported {d} events.", .{got.events}) catch "Imported.");
@@ -2158,6 +2282,12 @@ pub const CalendarApp = struct {
         self.rebuildGrid();
         self.showEvents();
         self.refreshSave();
+        if (self.import_wanted) |path| {
+            self.import_wanted = null;
+            self.startWork(.import, path, true);
+            self.allocator.free(path);
+            return;
+        }
         if (self.sync_wanted) |show| {
             self.sync_wanted = null;
             self.syncNow(show);
@@ -2226,7 +2356,7 @@ fn zstr(text: []const u8) [:0]const u8 {
     };
     const buf = &Ring.bufs[Ring.next];
     Ring.next = (Ring.next + 1) % Ring.bufs.len;
-    const n = @min(text.len, buf.len - 1);
+    const n = views_mod.cut(text, buf.len - 1).len;
     @memcpy(buf[0..n], text[0..n]);
     buf[n] = 0;
     return buf[0..n :0];
@@ -2237,7 +2367,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-calendar",
         .summary = "month calendar with events, notes and ten calendar systems",
         .options =
-        \\Opens one window; there are no operands. --date YYYY-MM-DD opens on
+        \\Opens one window. A FILE (.ics) is imported after a question; --date YYYY-MM-DD opens on
         \\that day (a wrong date is ignored). The calendar system, the liturgical
         \\calendars (Novus Ordo, Traditional 1962, Russian Orthodox), the 12-hour clock,
         \\native scripts, the place for moon phases and the .ics sync file are chosen
@@ -2259,7 +2389,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\Manual: man dkde-calendar, man calendar.toml
         ,
-        .usage = "[--date YYYY-MM-DD]",
+        .usage = "[--date YYYY-MM-DD] [FILE]",
         .value_options = &.{"--date"},
     });
     // After the command line (--help and --version must write nothing) and before GTK starts: Pango

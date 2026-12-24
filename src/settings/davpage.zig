@@ -149,6 +149,7 @@ pub const Section = struct {
         return switch (err) {
             error.AuthFailed => "The server refused the user name or password.",
             error.NoCalendars => "The server answered, but this user has no calendars there.",
+            error.OtherServer => "That address sends the sign-in on to another server, which is not done. Enter the other server's address.",
             error.NotHttps => "Use an https:// address (http is only accepted for this computer).",
             error.TimedOut => "The server did not answer in time.",
             error.BadUrl => "That is not a usable address.",

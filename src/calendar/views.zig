@@ -486,6 +486,19 @@ fn block(cr: *cairo.Context, layout: *pango.Layout, r: Rect, c: [3]f64, title: [
 
 // ---- the set of pages ----------------------------------------------------------------------------------
 
+/// At most `max` bytes of `text`, not ending in the middle of a character.
+pub fn cut(text: []const u8, max: usize) []const u8 {
+    if (text.len <= max) return text;
+    var n = max;
+    while (n > 0 and text[n] & 0xc0 == 0x80) n -= 1;
+    return text[0..n];
+}
+
+test "text is cut between characters" {
+    try std.testing.expectEqualStrings("ab", cut("ab\u{e9}", 3));
+    try std.testing.expectEqualStrings("ab\u{e9}", cut("ab\u{e9}", 4));
+}
+
 pub const Views = struct {
     allocator: std.mem.Allocator,
     host: Host,
@@ -531,6 +544,14 @@ pub const Views = struct {
         _ = gtk.SearchEntry.signals.search_changed.connect(self.search, *Views, &onSearch, self, .{});
         self.mode = mode;
         return self;
+    }
+
+    /// Forgets a drag and what is under the pointer: both point into the event list, which is about to change.
+    pub fn cancelDrag(self: *Views) void {
+        for ([_]*TimeGrid{ self.week, self.day }) |grid| {
+            grid.drag = null;
+            grid.hits.clearRetainingCapacity();
+        }
     }
 
     pub fn destroy(self: *Views) void {
@@ -720,9 +741,9 @@ pub const Views = struct {
         row.append(wl.as(gtk.Widget));
         var nb: [256]u8 = undefined;
         const title = std.fmt.bufPrintSentinel(&nb, "{s}{s}{s}", .{
-            if (ev.title.len > 0) ev.title else "(No title)",
+            if (ev.title.len > 0) cut(ev.title, 160) else "(No title)",
             if (ev.location.len > 0) "  \u{b7}  " else "",
-            ev.location,
+            cut(ev.location, 70),
         }, 0) catch "";
         const tl = gtk.Label.new(title);
         tl.setXalign(0);
