@@ -116,9 +116,19 @@ pub fn removeAccount(allocator: std.mem.Allocator, cfg: *config_mod.Config, id: 
     forgetPassword(id) catch {};
 }
 
+/// Where the state of an account is kept: not in the cache, which may be cleared at any time, and without it
+/// everything here looks new. An older state found in the cache is moved over.
 pub fn statePath(allocator: std.mem.Allocator, id: []const u8) ![]u8 {
-    const base = glib.getUserCacheDir();
-    return std.fmt.allocPrint(allocator, "{s}/dkde/caldav/{s}.state", .{ std.mem.span(base), id });
+    const path = try std.fmt.allocPrint(allocator, "{s}/dkde/caldav/{s}.state", .{ std.mem.span(glib.getUserStateDir()), id });
+    errdefer allocator.free(path);
+    const old = try std.fmt.allocPrint(allocator, "{s}/dkde/caldav/{s}.state", .{ std.mem.span(glib.getUserCacheDir()), id });
+    defer allocator.free(old);
+    const fsio = @import("fsio.zig");
+    if (!fsio.exists(path) and fsio.exists(old)) {
+        fsio.makePath(std.fs.path.dirname(path).?) catch {};
+        std.Io.Dir.renameAbsolute(old, path, fsio.io()) catch |err| std.log.warn("caldav state of {s} not moved: {s}", .{ id, @errorName(err) });
+    }
+    return path;
 }
 
 // ---- the keyring (freedesktop Secret Service) --------------------------------------------------
