@@ -289,6 +289,48 @@ test "window memory is on unless dkde.toml says false" {
     try std.testing.expect(!windowMemory(gpa, "[window-memory]\nenabled = false\n"));
 }
 
+/// The mouse pointer, [accessibility] cursor-theme and cursor-size in dkde.toml (Settings, Accessibility).
+/// An empty theme or a size of 0 leaves the system's.
+pub const Pointer = struct {
+    theme_buf: [128]u8 = undefined,
+    theme_len: usize = 0,
+    size: u32 = 0,
+
+    pub fn theme(self: *const Pointer) []const u8 {
+        return self.theme_buf[0..self.theme_len];
+    }
+};
+
+pub fn pointer(gpa: std.mem.Allocator, dkde_toml: []const u8) Pointer {
+    var out: Pointer = .{};
+    var doc = toml.Document.parse(gpa, dkde_toml, .{}, null) catch return out;
+    defer doc.deinit();
+    const table = doc.root.getTable("accessibility") orelse return out;
+    if (table.get("cursor-size")) |v| if (v == .integer) {
+        out.size = @intCast(std.math.clamp(v.integer, 0, 96));
+    };
+    if (table.get("cursor-theme")) |v| if (v == .string and isThemeName(v.string)) {
+        @memcpy(out.theme_buf[0..v.string.len], v.string);
+        out.theme_len = v.string.len;
+    };
+    return out;
+}
+
+/// A folder name, fit to go into a path, an environment variable and an X resource line.
+pub fn isThemeName(name: []const u8) bool {
+    if (name.len == 0 or name.len >= 128 or name[0] == '.') return false;
+    for (name) |ch| if (ch == '/' or ch < 0x20) return false;
+    return true;
+}
+
+test "the pointer's theme and size are read, and a name that is a path is not" {
+    const gpa = std.testing.allocator;
+    const p = pointer(gpa, "[accessibility]\ncursor-theme = \"DMZ-White\"\ncursor-size = 48\n");
+    try std.testing.expectEqualStrings("DMZ-White", p.theme());
+    try std.testing.expectEqual(@as(u32, 48), p.size);
+    try std.testing.expectEqual(@as(usize, 0), pointer(gpa, "[accessibility]\ncursor-theme = \"../x\"\n").theme_len);
+}
+
 /// Whether `text` is TOML at all. A program already running with good settings keeps them when it is not
 /// (`parse` answers with the defaults then, which is right only at start).
 pub fn isToml(gpa: std.mem.Allocator, text: []const u8) bool {

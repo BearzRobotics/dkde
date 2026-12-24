@@ -27,6 +27,9 @@ pub const Theme = struct {
     mono_font: []const u8 = "",
     /// An icon theme name, or empty for none.
     icon_theme: []const u8 = "",
+    /// The pointer theme and size chosen in Settings; empty and 0 are not written.
+    cursor_theme: []const u8 = "",
+    cursor_size: i64 = 0,
 };
 
 const Palette = struct {
@@ -81,6 +84,8 @@ pub fn gtkSettings(a: std.mem.Allocator, t: Theme) std.mem.Allocator.Error![]u8 
     try out.print(a, "[Settings]\ngtk-application-prefer-dark-theme={d}\ngtk-decoration-layout=:minimize,maximize,close\n", .{@intFromBool(t.dark)});
     if (t.icon_theme.len > 0) try out.print(a, "gtk-icon-theme-name={s}\n", .{t.icon_theme});
     if (t.font.len > 0) try out.print(a, "gtk-font-name={s}\n", .{t.font});
+    if (t.cursor_theme.len > 0) try out.print(a, "gtk-cursor-theme-name={s}\n", .{t.cursor_theme});
+    if (t.cursor_size > 0) try out.print(a, "gtk-cursor-theme-size={d}\n", .{t.cursor_size});
     return out.toOwnedSlice(a);
 }
 

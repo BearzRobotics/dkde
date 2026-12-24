@@ -283,6 +283,13 @@ pub const Appearance = struct {
         settings.as(gobject.Object).set("gtk-xft-dpi", @as(c_int, @intCast(@divTrunc(percent * 96 * 1024, 100))), @as(?*anyopaque, null));
         const cursor = std.math.clamp(self.config.getInt("accessibility", "cursor-size", 0), 0, 96);
         if (cursor > 0) settings.as(gobject.Object).set("gtk-cursor-theme-size", @as(c_int, @intCast(cursor)), @as(?*anyopaque, null));
+        const theme = self.config.getString(self.allocator, "accessibility", "cursor-theme", "") catch return;
+        defer self.allocator.free(theme);
+        if (theme.len > 0) {
+            const z = self.allocator.dupeSentinel(u8, theme, 0) catch return;
+            defer self.allocator.free(z);
+            settings.as(gobject.Object).set("gtk-cursor-theme-name", z.ptr, @as(?*anyopaque, null));
+        }
         if (self.config.getBool("accessibility", "reduce-motion", false))
             settings.as(gobject.Object).set("gtk-enable-animations", @as(c_int, 0), @as(?*anyopaque, null));
         const sheet = accessibilityCss(self.config.getBool("accessibility", "high-contrast", false), self.config.getBool("accessibility", "focus-ring", false), dark);
@@ -387,7 +394,9 @@ pub const Appearance = struct {
             channel(rgba.f_red), channel(rgba.f_green), channel(rgba.f_blue),
         }) catch return;
         const icon_name = chosen_icons;
-        toolkits.sync(self.allocator, .{ .dark = dark, .accent = hex, .font = font, .mono_font = mono, .icon_theme = icon_name });
+        const pointer = self.config.getString(self.allocator, "accessibility", "cursor-theme", "") catch return;
+        defer self.allocator.free(pointer);
+        toolkits.sync(self.allocator, .{ .dark = dark, .accent = hex, .font = font, .mono_font = mono, .icon_theme = icon_name, .cursor_theme = pointer, .cursor_size = self.config.getInt("accessibility", "cursor-size", 0) });
     }
 };
 

@@ -4033,7 +4033,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // Shut down in the order wlroots wants: clients, then the scene, then the rest.
     c.wl_display_destroy_clients(display);
     c.wlr_scene_node_destroy(&scene.*.tree.node);
-    c.wlr_xcursor_manager_destroy(cursor_mgr);
+    // Settings may have replaced the one made at the start.
+    c.wlr_xcursor_manager_destroy(server.cursor_mgr);
     c.wlr_cursor_destroy(cursor);
     c.wlr_allocator_destroy(allocator);
     c.wlr_renderer_destroy(renderer);

@@ -3023,6 +3023,57 @@ fn userConfigDir(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde", .{std.mem.span(home)}, 0) catch null;
 }
 
+/// `current` (the RESOURCE_MANAGER property) with the pointer's lines replaced. Null when nothing was chosen.
+fn pointerResources(a: std.mem.Allocator, current: []const u8, p: *const config.Pointer) ?[]u8 {
+    if (p.theme_len == 0 and p.size == 0) return null;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    var lines = std.mem.splitScalar(u8, current, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (p.theme_len > 0 and std.mem.startsWith(u8, line, "Xcursor.theme:")) continue;
+        if (p.size > 0 and std.mem.startsWith(u8, line, "Xcursor.size:")) continue;
+        out.print(a, "{s}\n", .{line}) catch return null;
+    }
+    if (p.theme_len > 0) out.print(a, "Xcursor.theme:\t{s}\n", .{p.theme()}) catch return null;
+    if (p.size > 0) out.print(a, "Xcursor.size:\t{d}\n", .{p.size}) catch return null;
+    return out.toOwnedSlice(a) catch null;
+}
+
+test "the pointer's X resources replace the old ones and keep the rest" {
+    var p: config.Pointer = .{ .size = 48 };
+    const out = pointerResources(std.testing.allocator, "Xft.dpi:\t96\nXcursor.size:\t24\n", &p).?;
+    defer std.testing.allocator.free(out);
+    try std.testing.expectEqualStrings("Xft.dpi:\t96\nXcursor.size:\t48\n", out);
+    p.size = 0;
+    try std.testing.expectEqual(@as(?[]u8, null), pointerResources(std.testing.allocator, "", &p));
+}
+
+var pointer_applied: config.Pointer = .{};
+
+/// The chosen pointer for X programs: the X resources libXcursor reads, and the desktop's own arrow.
+fn applyPointer(dkde_toml: []const u8) void {
+    const p = config.pointer(gpa, dkde_toml);
+    if (p.size == pointer_applied.size and std.mem.eql(u8, p.theme(), pointer_applied.theme())) return;
+    pointer_applied = p;
+    var current: []const u8 = "";
+    const reply = getProp(root, c.XCB_ATOM_RESOURCE_MANAGER, c.XCB_ATOM_STRING, 16384);
+    defer if (reply) |r| std.c.free(r);
+    if (reply) |r| if (c.xcb_get_property_value_length(r) > 0) {
+        current = @as([*]const u8, @ptrCast(c.xcb_get_property_value(r)))[0..@intCast(c.xcb_get_property_value_length(r))];
+    };
+    const merged = pointerResources(gpa, current, &p) orelse return;
+    defer gpa.free(merged);
+    _ = c.xcb_change_property(conn, c.XCB_PROP_MODE_REPLACE, root, c.XCB_ATOM_RESOURCE_MANAGER, c.XCB_ATOM_STRING, 8, @intCast(merged.len), merged.ptr);
+    _ = c.xcb_flush(conn);
+    // xsetroot goes through libXcursor, which draws the themed arrow for the name.
+    if (c.fork() == 0) {
+        const argv = [_:null]?[*:0]const u8{ "xsetroot", "-cursor_name", "left_ptr" };
+        _ = c.execvp("xsetroot", @ptrCast(@constCast(&argv)));
+        c._exit(127);
+    }
+}
+
 fn loadLook() void {
     var dir_buf: [1024]u8 = undefined;
     const dir = userConfigDir(&dir_buf) orelse return;
@@ -3035,6 +3086,7 @@ fn loadLook() void {
     };
     defer gpa.free(text);
     look = look_mod.parse(gpa, text);
+    applyPointer(text);
     window_memory = config.windowMemory(gpa, text);
     if (window_memory) return;
     // Switched off altogether: what was remembered goes too.

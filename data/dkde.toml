@@ -67,6 +67,8 @@ picture = ""
 text-scale = 100
 # The pointer's size in pixels (0 keeps the system's).
 cursor-size = 0
+# The pointer theme (a folder name under ~/.icons or /usr/share/icons that holds cursors/). "" = the system's.
+cursor-theme = ""
 # Black and white colours with strong outlines.
 high-contrast = false
 # No animations.

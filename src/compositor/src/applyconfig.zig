@@ -9,6 +9,7 @@ const arrange = main.arrange;
 const buildBindings = main.buildBindings;
 const c = main.c;
 const closeOverview = @import("overviewui.zig").closeOverview;
+const pointerinput = @import("pointerinput.zig");
 const config = main.config;
 const focus = main.focus;
 const contentRect = main.contentRect;
@@ -408,7 +409,58 @@ pub fn dkdeTomlPath(buf: []u8) ?[:0]const u8 {
     return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde/dkde.toml", .{std.mem.span(home)}, 0) catch null;
 }
 
+/// What the pointer manager in use was made from. The session's own XCURSOR_* values are what "system" means.
+var pointer_now: config.Pointer = .{};
+var pointer_system: ?config.Pointer = null;
+
+/// Makes the pointer the theme and size chosen in Settings, for the compositor and the programs it starts.
+pub fn applyPointer() void {
+    const system = pointer_system orelse blk: {
+        var s: config.Pointer = .{ .size = 24 };
+        if (std.c.getenv("XCURSOR_THEME")) |t| {
+            const name = std.mem.span(t);
+            if (config.isThemeName(name)) {
+                @memcpy(s.theme_buf[0..name.len], name);
+                s.theme_len = name.len;
+            }
+        }
+        if (std.c.getenv("XCURSOR_SIZE")) |v| s.size = std.fmt.parseInt(u32, std.mem.span(v), 10) catch 24;
+        pointer_system = s;
+        pointer_now = s;
+        break :blk s;
+    };
+    var want: config.Pointer = .{};
+    var buf: [1024]u8 = undefined;
+    if (dkdeTomlPath(&buf)) |path| if (readFile(path)) |text| {
+        defer gpa.free(text);
+        want = config.pointer(gpa, text);
+    };
+    if (want.theme_len == 0) {
+        want.theme_buf = system.theme_buf;
+        want.theme_len = system.theme_len;
+    }
+    if (want.size == 0) want.size = system.size;
+    if (want.size == pointer_now.size and std.mem.eql(u8, want.theme(), pointer_now.theme())) return;
+    var name_buf: [129]u8 = undefined;
+    const name: ?[*:0]const u8 = if (want.theme_len == 0) null else (std.fmt.bufPrintSentinel(&name_buf, "{s}", .{want.theme()}, 0) catch return).ptr;
+    const manager = c.wlr_xcursor_manager_create(name, want.size) orelse return;
+    // The large picture for shake to find belongs to the old theme.
+    if (server.shake_hidden) pointerinput.shakeEnd();
+    if (server.shake_node) |n| c.wlr_scene_node_destroy(&n.*.node);
+    server.shake_node = null;
+    if (server.shake_img) |b| c.wlr_buffer_drop(&b.base);
+    server.shake_img = null;
+    c.wlr_cursor_set_xcursor(server.cursor, manager, "default");
+    c.wlr_xcursor_manager_destroy(server.cursor_mgr);
+    server.cursor_mgr = manager;
+    pointer_now = want;
+    if (name) |n| _ = c.setenv("XCURSOR_THEME", n, 1) else _ = c.unsetenv("XCURSOR_THEME");
+    var size_buf: [12]u8 = undefined;
+    if (std.fmt.bufPrintSentinel(&size_buf, "{d}", .{want.size}, 0)) |v| _ = c.setenv("XCURSOR_SIZE", v.ptr, 1) else |_| {}
+}
+
 pub fn applyWindowMemory() void {
+    applyPointer();
     titlebar.reloadLook();
     var buf: [1024]u8 = undefined;
     var on = true;

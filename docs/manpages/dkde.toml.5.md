@@ -116,6 +116,7 @@ picture	string (path)	""	Picture for your account card in Settings, the Start me
 |---|---|---|---|
 | text-scale | integer | 100 | Text size of every DKDE program in percent, 75 to 250 (GTK's font DPI). |
 | cursor-size | integer | 0 | Pointer size in pixels, 0 to 96. 0 keeps the system's. |
+| cursor-theme | string | "" | Pointer theme: a folder name holding **cursors/** under ~/.icons or a system icons folder. "" keeps the system's. Applies to the whole session (compositor, X11 desktop and toolkits). |
 | high-contrast | boolean | false | Black and white colours, strong outlines and a yellow or blue focus ring, over any theme. |
 | reduce-motion | boolean | false | Turns GTK animations off. |
 | focus-ring | boolean | false | Always draw a clear ring on the control the keyboard is on. |

@@ -3065,7 +3065,8 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     fn accessPage(self: *SettingsWindow) *gtk.Box {
         const page = newPage(common.tr("Accessibility"));
         addRowDesc(page, common.tr("Text size (percent)"), common.tr("Scales the text of every DKDE program. 100 is normal."), self.spin(&self.shared, "accessibility", "text-scale", 75, 250, 100).as(gtk.Widget));
-        addRowDesc(page, common.tr("Cursor size (pixels)"), common.tr("The mouse pointer in DKDE programs. 0 keeps the system's size (usually 24)."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
+        addRowDesc(page, common.tr("Pointer size (pixels)"), common.tr("The size of the mouse pointer. 0 keeps the system's size (usually 24)."), self.spin(&self.shared, "accessibility", "cursor-size", 0, 96, 0).as(gtk.Widget));
+        addRowDesc(page, common.tr("Pointer theme"), common.tr("The look of the mouse pointer. Programs already open may keep the old one until they are started again."), self.pointerThemeRow());
         addRowDesc(page, common.tr("High contrast"), common.tr("Black and white colours with strong outlines."), self.toggle(&self.shared, "accessibility", "high-contrast", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Reduce motion"), common.tr("Turns off animations such as fades and slides."), self.toggle(&self.shared, "accessibility", "reduce-motion", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Always show the focus ring"), common.tr("A clear outline round the control the keyboard is on."), self.toggle(&self.shared, "accessibility", "focus-ring", false).as(gtk.Widget));
@@ -3073,6 +3074,122 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         _ = gtk.Button.signals.clicked.connect(osk, *SettingsWindow, &onShowOsk, self, .{});
         addRowDesc(page, common.tr("On-screen keyboard"), common.tr("Layouts and key size are on the Keyboard page."), osk.as(gtk.Widget));
         return page;
+    }
+
+    /// A drop-down of the installed pointer themes, and a button that installs one from a folder.
+    fn pointerThemeRow(self: *SettingsWindow) *gtk.Widget {
+        const row = gtk.Box.new(.horizontal, 6);
+        const list = gtk.StringList.new(null);
+        list.append(common.tr("The system's"));
+        const current = self.shared.getString(self.allocator, "accessibility", "cursor-theme", "") catch null;
+        defer if (current) |v| self.allocator.free(v);
+        const selected = fillPointerThemes(self.allocator, list, current orelse "");
+        const dropdown = gtk.DropDown.new(list.as(gio.ListModel), null);
+        dropdown.setSelected(selected);
+        _ = gobject.Object.signals.notify.connect(dropdown, *Binding, &onPointerTheme, self.bind(&self.shared, "accessibility", "cursor-theme"), .{ .detail = "selected" });
+        row.append(dropdown.as(gtk.Widget));
+        const add = gtk.Button.newWithLabel(common.tr("Add a theme folder…"));
+        _ = gtk.Button.signals.clicked.connect(add, *gtk.DropDown, &onAddPointerTheme, dropdown, .{});
+        row.append(add.as(gtk.Widget));
+        return row.as(gtk.Widget);
+    }
+
+    /// Adds the themes (folders holding `cursors/`) to `list` by name; answers where `current` is.
+    fn fillPointerThemes(a: std.mem.Allocator, list: *gtk.StringList, current: []const u8) c_uint {
+        var names: std.ArrayList([:0]u8) = .empty;
+        defer {
+            for (names.items) |n| a.free(n);
+            names.deinit(a);
+        }
+        const home = std.mem.span(glib.getHomeDir());
+        const roots = [_][2][]const u8{ .{ home, "/.icons" }, .{ home, "/.local/share/icons" }, .{ "", "/usr/local/share/icons" }, .{ "", "/usr/share/icons" } };
+        for (roots) |parts| {
+            const path = std.fmt.allocPrintSentinel(a, "{s}{s}", .{ parts[0], parts[1] }, 0) catch continue;
+            defer a.free(path);
+            const dir = glib.Dir.open(path.ptr, 0, null) orelse continue;
+            defer dir.close();
+            next: while (true) {
+                const raw: ?[*:0]const u8 = @ptrCast(dir.readName());
+                const name = std.mem.span(raw orelse break);
+                const cursors = std.fmt.allocPrintSentinel(a, "{s}/{s}/cursors", .{ path, name }, 0) catch continue;
+                defer a.free(cursors);
+                if (glib.fileTest(cursors.ptr, .{ .is_dir = true }) == 0) continue;
+                for (names.items) |n| if (std.mem.eql(u8, n, name)) continue :next;
+                const copy = a.dupeSentinel(u8, name, 0) catch continue;
+                names.append(a, copy) catch a.free(copy);
+            }
+        }
+        std.mem.sort([:0]u8, names.items, {}, struct {
+            fn less(_: void, x: [:0]u8, y: [:0]u8) bool {
+                return std.ascii.lessThanIgnoreCase(x, y);
+            }
+        }.less);
+        var selected: c_uint = 0;
+        for (names.items) |n| {
+            list.append(n.ptr);
+            if (std.mem.eql(u8, n, current)) selected = list.as(gio.ListModel).getNItems() - 1;
+        }
+        return selected;
+    }
+
+    fn onPointerTheme(dropdown: *gtk.DropDown, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
+        const index = dropdown.getSelected();
+        const item = dropdown.getSelectedItem() orelse return;
+        const text: *gtk.StringObject = @ptrCast(@alignCast(item));
+        const name = if (index == 0) "" else std.mem.span(text.getString());
+        b.config.setString(b.group, b.key, name) catch {};
+    }
+
+    fn onAddPointerTheme(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
+        const dialog = gtk.FileDialog.new();
+        defer dialog.as(gobject.Object).unref();
+        dialog.setTitle(common.tr("Choose a pointer theme folder (it holds a folder named cursors)"));
+        const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
+        _ = dropdown.as(gobject.Object).ref();
+        dialog.selectFolder(parent, null, onPointerFolder, dropdown);
+    }
+
+    /// Copies the chosen theme into ~/.icons, where both X11 and Wayland programs look, and selects it.
+    fn onPointerFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+        defer dropdown.as(gobject.Object).unref();
+        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const file = dialog.selectFolderFinish(result, &err) orelse {
+            if (err) |e| e.free();
+            return;
+        };
+        defer file.as(gobject.Object).unref();
+        const path = file.getPath() orelse return;
+        defer glib.free(path);
+        const name_z = file.getBasename() orelse return;
+        defer glib.free(name_z);
+        const name = std.mem.span(name_z);
+        var buf: [4096]u8 = undefined;
+        const cursors = std.fmt.bufPrintSentinel(&buf, "{s}/cursors", .{std.mem.span(path)}, 0) catch return;
+        if (name.len == 0 or name[0] == '.' or glib.fileTest(cursors.ptr, .{ .is_dir = true }) == 0) return pointerFailed(dropdown, common.tr("That folder has no folder named cursors in it, so it is not a pointer theme."));
+        var icons_buf: [4096]u8 = undefined;
+        const icons = std.fmt.bufPrintSentinel(&icons_buf, "{s}/.icons", .{std.mem.span(glib.getHomeDir())}, 0) catch return;
+        _ = glib.mkdirWithParents(icons.ptr, 0o755);
+        var dest_buf: [4096]u8 = undefined;
+        const dest = std.fmt.bufPrintSentinel(&dest_buf, "{s}/{s}", .{ icons, name }, 0) catch return;
+        if (glib.fileTest(dest.ptr, .{ .exists = true }) != 0) return pointerFailed(dropdown, common.tr("A theme of that name is already in your .icons folder."));
+        // -R -P: links stay links, and no ownership or security labels are carried over.
+        const argv = [_:null]?[*:0]const u8{ "cp", "-R", "-P", "--", path, dest.ptr };
+        var status: c_int = 0;
+        if (glib.spawnSync(null, @ptrCast(@constCast(&argv)), null, .{ .search_path = true }, null, null, null, null, &status, null) == 0 or status != 0)
+            return pointerFailed(dropdown, common.tr("The theme could not be copied."));
+        const list: *gtk.StringList = @ptrCast(@alignCast(dropdown.getModel().?));
+        const added = list.as(gio.ListModel).getNItems();
+        list.append(name_z);
+        dropdown.setSelected(added);
+    }
+
+    fn pointerFailed(dropdown: *gtk.DropDown, message: [*:0]const u8) void {
+        const alert = gtk.AlertDialog.new("%s", message);
+        defer alert.as(gobject.Object).unref();
+        const parent: ?*gtk.Window = if (dropdown.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
+        alert.show(parent);
     }
 
     fn keyboardPage(self: *SettingsWindow) *gtk.Box {
