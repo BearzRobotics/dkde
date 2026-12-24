@@ -239,6 +239,17 @@ fn writeState(a: std.mem.Allocator, path: []const u8, map: *const std.StringHash
     fsio.writePrivateFile(path, out.items) catch return error.StateUnreadable;
 }
 
+/// Keeps the server's copy of what is about to be overwritten: a push writes the item as dkde knows it, and
+/// properties dkde does not model (attendees, links, time zones) are not in that. One copy per item.
+fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Creds, state_path: []const u8, name: []const u8) !void {
+    var res = try dav.send(a, io, .{ .method = "GET", .url = url, .creds = creds });
+    defer res.deinit();
+    if (res.status != 200) return statusError(res.status);
+    const path = try std.fmt.allocPrint(a, "{s}.replaced-{s}", .{ state_path, name });
+    if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
+    fsio.writePrivateFile(path, res.body) catch return error.StateUnreadable;
+}
+
 // ---- the sync -----------------------------------------------------------------------------------------------
 
 const Remote = struct { href: []const u8, etag: []const u8 };
@@ -370,6 +381,7 @@ pub fn run(
         }
         const body = try bodyOf(a, ev_list.items, td_list.items, g, stamp);
         const url = try urlFor(a, acct.url, s.href);
+        if (there != null) try keepReplaced(a, io, url, creds, state_path, std.fs.path.basename(s.href));
         var res = if (there != null)
             try dav.send(a, io, .{ .method = "PUT", .url = url, .creds = creds, .body = body, .content_type = "text/calendar; charset=utf-8", .if_match = s.etag })
         else
@@ -749,6 +761,26 @@ test "a lost or emptied calendar file does not empty the server" {
     try testing.expectEqual(@as(usize, 0), r2.deleted_remote);
     try testing.expectEqual(@as(usize, 3), f.server.store.count());
     try testing.expectEqual(@as(usize, 3), try f.eventCount());
+}
+
+test "the server's copy is kept before it is overwritten" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.server.seed("remote-1.ics", remote_event);
+    _ = try f.sync();
+    {
+        var l = try events.load(testing.allocator, &f.cfg);
+        defer l.deinit();
+        var ev = l.items[0];
+        ev.title = "Renamed here";
+        try events.save(testing.allocator, &f.cfg, ev);
+    }
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r.pushed);
+    const kept = try std.fmt.allocPrint(f.arena.allocator(), "{s}.replaced-remote-1.ics", .{f.state});
+    const text = try fsio.readFile(testing.allocator, kept, 64 * 1024);
+    defer testing.allocator.free(text.?);
+    try testing.expect(std.mem.indexOf(u8, text.?, "PRODID:-//other//x//EN") != null);
 }
 
 test "an event deleted here but changed there comes back" {
