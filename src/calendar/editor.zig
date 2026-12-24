@@ -645,7 +645,7 @@ fn zstr(text: []const u8) [:0]const u8 {
 
 test "labels are tidied" {
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("Client,Urgent", cleanLabels(&buf, " Client , urgent,,CLIENT, Urgent "));
+    try std.testing.expectEqualStrings("Client,urgent", cleanLabels(&buf, " Client , urgent,,CLIENT, Urgent "));
     try std.testing.expectEqualStrings("", cleanLabels(&buf, " , ,"));
     var small: [8]u8 = undefined;
     try std.testing.expectEqualStrings("abc,def", cleanLabels(&small, "abc,def,ghi"));

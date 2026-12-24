@@ -1,36 +1,42 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The file manager window (SPEC.md 5.4).
 
-const std = @import("std");
-const gdk = @import("gdk4");
-const gio = @import("gio2");
-const glib = @import("glib2");
-const gobject = @import("gobject2");
-const gtk = @import("gtk4");
-const common = @import("common");
+pub const std = @import("std");
+pub const gdk = @import("gdk4");
+pub const gio = @import("gio2");
+pub const glib = @import("glib2");
+pub const gobject = @import("gobject2");
+pub const gtk = @import("gtk4");
+pub const common = @import("common");
 const termembed = @import("termembed");
 
-const archive = @import("archive.zig");
-const arc = @import("arc.zig");
-const context = @import("context.zig");
+pub const archive = @import("archive.zig");
+pub const arc = @import("arc.zig");
+pub const context = @import("context.zig");
 const clipboard = @import("clipboard.zig");
-const ops = @import("ops.zig");
-const folder_model = @import("folder.zig");
-const progress = @import("progress.zig");
+pub const ops = @import("ops.zig");
+pub const folder_model = @import("folder.zig");
+pub const progress = @import("progress.zig");
 const props = @import("props.zig");
-const pure = @import("pure.zig");
-const ownership = @import("ownership.zig");
-const trashcan = @import("trash.zig");
-const removal = @import("removal.zig");
+pub const pure = @import("pure.zig");
+pub const ownership = @import("ownership.zig");
+pub const trashcan = @import("trash.zig");
+pub const removal = @import("removal.zig");
 const search_mod = @import("search.zig");
 const thumbs_mod = @import("thumbs.zig");
-const undo = @import("undo.zig");
-const bulkui = @import("bulkui.zig");
-const preview = @import("preview.zig");
+pub const undo = @import("undo.zig");
+pub const bulkui = @import("bulkui.zig");
+pub const preview = @import("preview.zig");
+pub const openwith = @import("openwith.zig");
+pub const dragdrop = @import("dragdrop.zig");
+pub const archiveui = @import("archiveui.zig");
+const contextmenu = @import("contextmenu.zig");
+const undoui = @import("undoui.zig");
+const partitions = @import("partitions.zig");
 
-const log = std.log.scoped(.files);
+pub const log = std.log.scoped(.files);
 
-const list_attributes = "standard::name,standard::display-name,standard::type,standard::icon," ++
+pub const list_attributes = "standard::name,standard::display-name,standard::type,standard::icon," ++
     "thumbnail::path,thumbnail::is-valid,thumbnail::failed," ++
     "standard::content-type,standard::size,standard::is-hidden,standard::is-backup," ++
     "time::modified,access::can-rename,access::can-delete,unix::mode";
@@ -40,13 +46,13 @@ const connect_row = "dkde:connect-server";
 /// A sidebar entry for a partition that is not mounted yet: "dev:/dev/sdb1".
 const volume_prefix = "dev:";
 
-const Volume = struct { dev: [:0]u8, label: [:0]u8, fstype: [:0]u8, removable: bool };
+pub const Volume = struct { dev: [:0]u8, label: [:0]u8, fstype: [:0]u8, removable: bool };
 
-const Column = enum { name, size, kind, modified };
+pub const Column = enum { name, size, kind, modified };
 
 /// Sort orders offered by the view button; the tag names are the `sort`
 /// values in files.toml.
-const SortKey = enum {
+pub const SortKey = enum {
     @"name-asc",
     @"name-desc",
     @"modified-desc",
@@ -54,7 +60,7 @@ const SortKey = enum {
     @"size-desc",
     @"kind-asc",
 
-    fn column(self: SortKey) Column {
+    pub fn column(self: SortKey) Column {
         return switch (self) {
             .@"name-asc", .@"name-desc" => .name,
             .@"modified-desc", .@"modified-asc" => .modified,
@@ -63,7 +69,7 @@ const SortKey = enum {
         };
     }
 
-    fn order(self: SortKey) gtk.SortType {
+    pub fn order(self: SortKey) gtk.SortType {
         return switch (self) {
             .@"name-asc", .@"modified-asc", .@"kind-asc" => .ascending,
             else => .descending,
@@ -71,7 +77,7 @@ const SortKey = enum {
     }
 
     /// The key for a column clicked in the details view, when the menu has one.
-    fn from(kind: Column, order_: gtk.SortType) ?SortKey {
+    pub fn from(kind: Column, order_: gtk.SortType) ?SortKey {
         inline for (@typeInfo(SortKey).@"enum".field_names) |name| {
             const key = @field(SortKey, name);
             if (key.column() == kind and key.order() == order_) return key;
@@ -81,23 +87,23 @@ const SortKey = enum {
 };
 
 /// How a folder is shown (SPEC.md 5.4). The tag names are the `view` values in files.toml.
-const ViewMode = enum {
+pub const ViewMode = enum {
     details,
     list,
     small,
     medium,
     large,
 
-    fn parse(text: []const u8) ViewMode {
+    pub fn parse(text: []const u8) ViewMode {
         if (std.mem.eql(u8, text, "grid")) return .medium; // the older setting
         return std.meta.stringToEnum(ViewMode, text) orelse .details;
     }
 };
-const columns = [_]Column{ .name, .size, .kind, .modified };
+pub const columns = [_]Column{ .name, .size, .kind, .modified };
 
 /// A tab's search. The tab's filter owns it, so it lives as long as anything
 /// can ask the filter about a file.
-const TabSearch = struct {
+pub const TabSearch = struct {
     window: *FilesWindow,
     /// What the views show comes through this: the folder's list or the results.
     filtered: *gtk.FilterListModel = undefined,
@@ -113,7 +119,7 @@ const TabSearch = struct {
     /// Whether that search includes hidden files.
     hidden: bool = false,
 
-    fn create(window: *FilesWindow) *TabSearch {
+    pub fn create(window: *FilesWindow) *TabSearch {
         const a = std.heap.c_allocator;
         const self = a.create(TabSearch) catch @panic("out of memory");
         self.* = .{
@@ -125,7 +131,7 @@ const TabSearch = struct {
     }
 
     /// The filter is gone. `results` was destroyed when the tab closed.
-    fn free(data: ?*anyopaque) callconv(.c) void {
+    pub fn free(data: ?*anyopaque) callconv(.c) void {
         const self: *TabSearch = @ptrCast(@alignCast(data.?));
         if (self.matcher) |m| m.deinit();
         std.heap.c_allocator.free(self.text);
@@ -135,7 +141,7 @@ const TabSearch = struct {
 
 /// Everything that belongs to one tab. The window's own fields of the same
 /// names always hold the *active* tab's state; switching tabs swaps them.
-const Tab = struct {
+pub const Tab = struct {
     folder: *folder_model.Folder,
     filter: *gtk.CustomFilter,
     selection: *gtk.MultiSelection,
@@ -151,7 +157,7 @@ const Tab = struct {
     label: *gtk.Label,
 };
 
-extern fn utimensat(dirfd: c_int, path: [*:0]const u8, times: ?*const anyopaque, flags: c_int) c_int;
+pub extern fn utimensat(dirfd: c_int, path: [*:0]const u8, times: ?*const anyopaque, flags: c_int) c_int;
 
 pub const FilesWindow = struct {
     allocator: std.mem.Allocator,
@@ -356,7 +362,7 @@ pub const FilesWindow = struct {
 
     /// Unpacked archives older than three days are removed (they are copies; opening
     /// the archive again makes a new one).
-    fn pruneArchiveCache(self: *FilesWindow) void {
+    pub fn pruneArchiveCache(self: *FilesWindow) void {
         const cache = self.archiveCache() orelse return;
         defer self.allocator.free(cache);
         const cachez = self.allocator.dupeSentinel(u8, cache, 0) catch return;
@@ -366,9 +372,9 @@ pub const FilesWindow = struct {
         common.proc.run(FilesWindow, self.proc_guard, &.{ "sh", "-c", pure.prune_archive_cache, "sh", cache }, onPruned);
     }
 
-    fn onPruned(_: *FilesWindow, _: bool, _: []const u8) void {}
+    pub fn onPruned(_: *FilesWindow, _: bool, _: []const u8) void {}
 
-    fn onDevicesChanged(_: *gio.VolumeMonitor, _: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onDevicesChanged(_: *gio.VolumeMonitor, _: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         self.rebuildSidebar();
         self.refreshVolumes();
     }
@@ -394,668 +400,38 @@ pub const FilesWindow = struct {
         self.refreshVolumes();
     }
 
-    // ---- unmounted partitions ------------------------------------------------------------------
-
-    fn onVolumesTick(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *FilesWindow = @ptrCast(@alignCast(data.?));
-        self.refreshVolumes();
-        return 1;
-    }
-
-    fn freeVolumes(self: *FilesWindow) void {
-        for (self.volumes.items) |v| {
-            self.allocator.free(v.dev);
-            self.allocator.free(v.label);
-            self.allocator.free(v.fstype);
-        }
-        self.volumes.clearRetainingCapacity();
-    }
-
-    fn refreshVolumes(self: *FilesWindow) void {
-        if (!common.proc.hasProgram("lsblk")) return;
-        if (self.volumes_busy) return;
-        self.volumes_busy = true;
-        common.proc.run(FilesWindow, self.proc_guard, &.{ "lsblk", "-J", "-p", "-o", "NAME,TYPE,FSTYPE,LABEL,MOUNTPOINT,HOTPLUG,RM,PARTTYPE,UUID" }, onVolumesRead);
-    }
-
-    fn onVolumesRead(self: *FilesWindow, ok: bool, out: []const u8) void {
-        self.volumes_busy = false;
-        if (!ok) return;
-        var found: std.ArrayList(Volume) = .empty;
-        defer found.deinit(self.allocator);
-        const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, out, .{}) catch return;
-        defer parsed.deinit();
-        const root = switch (parsed.value) {
-            .object => |o| o,
-            else => return,
-        };
-        const list = root.get("blockdevices") orelse return;
-        var mounted: std.StringHashMapUnmanaged(void) = .empty;
-        defer mounted.deinit(self.allocator);
-        self.collectMounted(list, &mounted);
-        self.collectVolumes(list, false, &mounted, &found);
-        // Only redraw the sidebar when the set changed.
-        var same = found.items.len == self.volumes.items.len;
-        if (same) for (found.items, self.volumes.items) |a, b| {
-            if (!std.mem.eql(u8, a.dev, b.dev) or !std.mem.eql(u8, a.label, b.label)) same = false;
-        };
-        if (same) {
-            for (found.items) |v| {
-                self.allocator.free(v.dev);
-                self.allocator.free(v.label);
-                self.allocator.free(v.fstype);
-            }
-            return;
-        }
-        self.freeVolumes();
-        self.volumes.appendSlice(self.allocator, found.items) catch {};
-        self.rebuildSidebar();
-    }
-
-    fn jsonString(object: std.json.ObjectMap, key: []const u8) []const u8 {
-        const v = object.get(key) orelse return "";
-        return switch (v) {
-            .string => |t| t,
-            else => "",
-        };
-    }
-
-    fn jsonTrue(object: std.json.ObjectMap, key: []const u8) bool {
-        const v = object.get(key) orelse return false;
-        return switch (v) {
-            .bool => |b| b,
-            .string => |t| std.mem.eql(u8, t, "1") or std.mem.eql(u8, t, "true"),
-            else => false,
-        };
-    }
-
-    /// The filesystem ids that are mounted. A btrfs over several partitions names a mount point on one
-    /// of them only; the others are not to be offered.
-    fn collectMounted(self: *FilesWindow, node: std.json.Value, out: *std.StringHashMapUnmanaged(void)) void {
-        const items = switch (node) {
-            .array => |a| a.items,
-            else => return,
-        };
-        for (items) |item| {
-            const obj = switch (item) {
-                .object => |o| o,
-                else => continue,
-            };
-            if (obj.get("children")) |children| self.collectMounted(children, out);
-            const uuid = jsonString(obj, "uuid");
-            if (uuid.len > 0 and jsonString(obj, "mountpoint").len > 0) out.put(self.allocator, uuid, {}) catch {};
-        }
-    }
-
-    /// Walks lsblk's tree: a partition (or a whole disk with a filesystem) that is not mounted and that
-    /// `pure.listsVolume` offers.
-    fn collectVolumes(self: *FilesWindow, node: std.json.Value, removable: bool, mounted: *const std.StringHashMapUnmanaged(void), out: *std.ArrayList(Volume)) void {
-        const items = switch (node) {
-            .array => |a| a.items,
-            else => return,
-        };
-        for (items) |item| {
-            const obj = switch (item) {
-                .object => |o| o,
-                else => continue,
-            };
-            const is_removable = removable or jsonTrue(obj, "rm") or jsonTrue(obj, "hotplug");
-            if (obj.get("children")) |children| self.collectVolumes(children, is_removable, mounted, out);
-            const kind = jsonString(obj, "type");
-            if (!std.mem.eql(u8, kind, "part") and !std.mem.eql(u8, kind, "disk")) continue;
-            const fstype = jsonString(obj, "fstype");
-            if (jsonString(obj, "mountpoint").len > 0 or mounted.contains(jsonString(obj, "uuid"))) continue;
-            if (!pure.listsVolume(fstype, jsonString(obj, "parttype"), is_removable, self.config.getBool("files", "show-system-partitions", false))) continue;
-            const dev = self.allocator.dupeSentinel(u8, jsonString(obj, "name"), 0) catch continue;
-            const label = self.allocator.dupeSentinel(u8, jsonString(obj, "label"), 0) catch {
-                self.allocator.free(dev);
-                continue;
-            };
-            const fs = self.allocator.dupeSentinel(u8, fstype, 0) catch {
-                self.allocator.free(dev);
-                self.allocator.free(label);
-                continue;
-            };
-            out.append(self.allocator, .{ .dev = dev, .label = label, .fstype = fs, .removable = is_removable }) catch {};
-        }
-    }
-
-    /// A click on an unmounted partition: mount it (udisks when there is one, else the administrator's
-    /// mount), then show it.
-    fn mountVolume(self: *FilesWindow, dev: []const u8) void {
-        var name: []const u8 = std.fs.path.basename(dev);
-        var fstype: []const u8 = "";
-        for (self.volumes.items) |v| if (std.mem.eql(u8, v.dev, dev)) {
-            if (v.label.len > 0) name = v.label;
-            fstype = v.fstype;
-        };
-        self.status.setText(common.tr("Mounting\u{2026}"));
-        if (common.proc.hasProgram("udisksctl")) {
-            return common.proc.run(FilesWindow, self.proc_guard, &.{ "udisksctl", "mount", "-b", dev }, onUdisksMounted);
-        }
-        // /run/media/<user>/<label>, as udisks would, in a folder that holds nothing yet.
-        var safe: [128]u8 = undefined;
-        const folder = pure.mountFolderName(&safe, name, std.fs.path.basename(dev));
-        const target = self.freeMountFolder(folder) orelse return self.status.setText(common.tr("There is no free folder to mount this drive in."));
-        if (self.mount_target) |old| self.allocator.free(old);
-        self.mount_target = target;
-        var opts_buf: [96]u8 = undefined;
-        const opts = pure.mountOptions(&opts_buf, fstype, std.c.getuid(), std.c.getgid()) catch return;
-        common.elevate.run(self.window.as(gtk.Window), "Mount a drive", &.{ "sh", "-c", "mkdir -p \"$2\" && [ ! -L \"$2\" ] && mount -o \"$3\" \"$1\" \"$2\"", "sh", dev, target, opts }, "", FilesWindow, onElevatedMount, self);
-    }
-
-    /// "/run/media/<user>/<folder>", or the same with a number when something is there. Two drives with
-    /// one label must not be mounted one over the other. Owned by the caller.
-    fn freeMountFolder(self: *FilesWindow, folder: []const u8) ?[:0]u8 {
-        var n: u32 = 1;
-        while (n < 100) : (n += 1) {
-            var suffix_buf: [8]u8 = undefined;
-            const suffix = if (n == 1) "" else std.fmt.bufPrint(&suffix_buf, "-{d}", .{n}) catch return null;
-            const path = std.fmt.allocPrintSentinel(self.allocator, "/run/media/{s}/{s}{s}", .{ std.mem.span(glib.getUserName()), folder, suffix }, 0) catch return null;
-            if (glib.fileTest(path, .{ .exists = true }) == 0) return path;
-            // An empty folder left from before is free; a mounted drive or anything else is not.
-            const taken = self.mountedAt(path);
-            if (taken) |device| self.allocator.free(device);
-            if (taken == null) {
-                if (glib.Dir.open(path, 0, null)) |dir| {
-                    defer dir.close();
-                    if (@as(?[*:0]const u8, dir.readName()) == null) return path;
-                }
-            }
-            self.allocator.free(path);
-        }
-        return null;
-    }
-
-    /// The device mounted at `path`, or null. Owned by the caller.
-    fn mountedAt(self: *FilesWindow, path: []const u8) ?[]u8 {
-        const info = (common.fsio.readFile(self.allocator, "/proc/self/mountinfo", 4 << 20) catch return null) orelse return null;
-        defer self.allocator.free(info);
-        return pure.mountSource(self.allocator, info, path) catch null;
-    }
-
-    fn onUdisksMounted(self: *FilesWindow, ok: bool, out: []const u8) void {
-        self.updateStatus();
-        self.refreshVolumes();
-        if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not mount the drive"), common.proc.lastErrorDetail());
-        // "Mounted /dev/sdb1 at /run/media/user/LABEL"
-        const at = std.mem.indexOf(u8, out, " at ") orelse return;
-        const path = std.mem.trim(u8, out[at + 4 ..], " \n\r.");
-        self.rebuildSidebar();
-        self.goPath(path);
-    }
-
-    fn onElevatedMount(self: *FilesWindow, outcome: common.elevate.Outcome, message: []const u8) void {
-        self.updateStatus();
-        self.refreshVolumes();
-        switch (outcome) {
-            .ok => {
-                self.rebuildSidebar();
-                if (self.mount_target) |t| self.goPath(t);
-            },
-            .failed => self.errorText(common.tr("Could not mount the drive"), message),
-            .cancelled => {},
-        }
-    }
-
-    fn errorText(self: *FilesWindow, title: [:0]const u8, message: []const u8) void {
-        var buf: [420]u8 = undefined;
-        const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{message[0..@min(message.len, 400)]}, 0) catch null;
-        common.dialogs.showError(self.window.as(gtk.Window), title, text);
-    }
-
-    /// What udisks mounted for the person it also unmounts for them, with no password. Anything else, or
-    /// with no udisks, goes through the administrator's umount.
-    fn unmountPath(self: *FilesWindow, path: []const u8) void {
-        if (common.proc.hasProgram("udisksctl")) if (self.mountedAt(path)) |device| {
-            defer self.allocator.free(device);
-            if (std.mem.startsWith(u8, device, "/dev/")) {
-                if (self.unmount_pending) |old| self.allocator.free(old);
-                self.unmount_pending = self.allocator.dupeSentinel(u8, path, 0) catch return;
-                return common.proc.run(FilesWindow, self.proc_guard, &.{ "udisksctl", "unmount", "--no-user-interaction", "-b", device }, onUdisksUnmounted);
-            }
-        };
-        self.unmountAsAdministrator(path);
-    }
-
-    fn unmountAsAdministrator(self: *FilesWindow, path: []const u8) void {
-        common.elevate.run(self.window.as(gtk.Window), "Unmount a drive", &.{ "umount", path }, "", FilesWindow, onElevatedUnmount, self);
-    }
-
-    fn onUdisksUnmounted(self: *FilesWindow, ok: bool, out: []const u8) void {
-        const path = self.unmount_pending orelse return;
-        self.unmount_pending = null;
-        defer self.allocator.free(path);
-        if (ok) {
-            self.refreshVolumes();
-            return self.rebuildSidebar();
-        }
-        log.info("udisksctl did not unmount {s}: {s}", .{ path, std.mem.trim(u8, out, " \n") });
-        self.unmountAsAdministrator(path);
-    }
-
-    fn onElevatedUnmount(self: *FilesWindow, outcome: common.elevate.Outcome, message: []const u8) void {
-        self.refreshVolumes();
-        self.rebuildSidebar();
-        if (outcome == .failed) self.errorText(common.tr("Could not unmount the drive"), message);
-    }
-
-    /// Closing ends the program, which would cut a copy or move off partway: ask first.
-    fn onCloseRequest(_: *gtk.Window, self: *FilesWindow) callconv(.c) c_int {
-        if (self.operations.running() == 0) return 0;
-        common.dialogs.choose(
-            self.window.as(gtk.Window),
-            common.tr("Files are still being copied or moved"),
-            common.tr("Stopping leaves the rest where it was. The window closes once the work has stopped."),
-            &.{ "Keep Open", "Stop and Close" },
-            0,
-            FilesWindow,
-            onCloseAnswer,
-            self,
-        );
-        return 1;
-    }
-
-    fn onCloseAnswer(self: *FilesWindow, index: c_int) void {
-        if (index != 1) return;
-        if (self.operations.running() == 0) return self.window.as(gtk.Window).destroy();
-        self.operations.when_idle = .{ .data = self, .call = closeNow };
-        self.operations.cancelAll();
-    }
-
-    fn closeNow(data: *anyopaque) void {
-        const self: *FilesWindow = @ptrCast(@alignCast(data));
-        self.window.as(gtk.Window).destroy();
-    }
-
-    fn onWindowDestroy(_: *gtk.ApplicationWindow, self: *FilesWindow) callconv(.c) void {
-        self.closing = true;
-        if (self.opening) |o| self.allocator.free(o.dest);
-        if (self.volumes_source != 0) _ = glib.Source.remove(self.volumes_source);
-        self.freeVolumes();
-        self.volumes.deinit(self.allocator);
-        if (self.mount_target) |t| self.allocator.free(t);
-        if (self.unmount_pending) |t| self.allocator.free(t);
-        for (self.monitor_handlers.items) |id| gobject.signalHandlerDisconnect(gio.VolumeMonitor.get().as(gobject.Object), id);
-        self.monitor_handlers.deinit(self.allocator);
-        if (self.ownership_bar) |bar| bar.destroy();
-        self.ownership_bar = null;
-        self.proc_guard.kill();
-        // Cells are taken down after this: they must not ask for more thumbnails.
-        if (self.thumbs) |t| t.destroy();
-        self.thumbs = null;
-        self.journal.deinit();
-        trashcan.freePlaces(std.heap.c_allocator, &self.trash_places);
-        self.trash_places = .empty;
-        self.operations.destroy();
-        for (self.crumb_ctxs.items) |ctx| {
-            self.allocator.free(ctx.path);
-            self.allocator.destroy(ctx);
-        }
-        self.crumb_ctxs.deinit(self.allocator);
-        for (self.tab_closers.items) |c| self.allocator.destroy(c);
-        self.tab_closers.deinit(self.allocator);
-        for (self.sidebar_paths.items) |p| if (p) |path| self.allocator.free(path);
-        self.sidebar_paths.deinit(self.allocator);
-        self.sidebar_bookmark.deinit(self.allocator);
-        // The live state is in the window's fields; fold it into its tab, then free all tabs.
-        if (self.tabs.items.len > 0) self.snapshotInto(self.tabs.items[self.active_tab]);
-        for (self.tabs.items) |tab| {
-            tab.folder.destroy();
-            tab.find.results.destroy();
-            tab.current.as(gobject.Object).unref();
-            for (tab.back.items) |f| f.as(gobject.Object).unref();
-            tab.back.deinit(self.allocator);
-            for (tab.forward.items) |f| f.as(gobject.Object).unref();
-            tab.forward.deinit(self.allocator);
-            self.allocator.destroy(tab);
-        }
-        self.tabs.deinit(self.allocator);
-        if (self.reveal) |f| f.as(gobject.Object).unref();
-        self.term_panel.destroy();
-        // The struct itself stays: GTK takes widgets down after this signal,
-        // some even after the window object is gone, and their cleanup (drop
-        // targets, item menus) still reaches it. `free` is for after GTK.
-    }
-
-    /// Frees a destroyed window's memory, once GTK is done with its widgets.
-    pub fn free(self: *FilesWindow) void {
-        self.allocator.destroy(self);
-    }
-
-    /// Creates a fresh set of models and views for a new tab and puts them in
-    /// the window's per-tab fields (callers save the old set first).
-    fn makeViews(self: *FilesWindow) void {
-        self.folder = folder_model.Folder.create(list_attributes);
-        self.folder.observer = .{ .data = self, .loaded = onFolderLoaded, .changing = onFolderChanging };
-        self.find = TabSearch.create(self);
-        self.find.results.observer = .{ .data = self.find, .changed = onResultsChanged, .changing = onResultsChanging };
-        self.filter = gtk.CustomFilter.new(filterFunc, self.find, TabSearch.free);
-        self.column_view = gtk.ColumnView.new(null);
-        self.view_stack = gtk.Stack.new();
-        self.scroller_list = gtk.ScrolledWindow.new();
-        self.scroller_grid = gtk.ScrolledWindow.new();
-        self.buildModels();
-
-        self.scroller_list.setChild(self.column_view.as(gtk.Widget));
-        self.scroller_grid.setChild(self.grid_view.as(gtk.Widget));
-        _ = self.view_stack.addNamed(self.scroller_list.as(gtk.Widget), "list");
-        _ = self.view_stack.addNamed(self.scroller_grid.as(gtk.Widget), "grid");
-        self.view_stack.as(gtk.Widget).setHexpand(1);
-        self.view_stack.as(gtk.Widget).setVexpand(1);
-        self.applyViewTo(self.view_stack, self.grid_view);
-
-        // Right-click on empty space.
-        const bg_click = gtk.GestureClick.new();
-        bg_click.as(gtk.GestureSingle).setButton(3);
-        _ = gtk.GestureClick.signals.pressed.connect(bg_click, *FilesWindow, &onBackgroundRightClick, self, .{});
-        self.view_stack.as(gtk.Widget).addController(bg_click.as(gtk.EventController));
-        self.attachDrop(self.view_stack.as(gtk.Widget), .current);
-        const zoom_scroll = gtk.EventControllerScroll.new(.{ .vertical = true });
-        zoom_scroll.as(gtk.EventController).setPropagationPhase(.capture);
-        _ = gtk.EventControllerScroll.signals.scroll.connect(zoom_scroll, *FilesWindow, &onZoomScroll, self, .{});
-        self.view_stack.as(gtk.Widget).addController(zoom_scroll.as(gtk.EventController));
-    }
-
-    fn buildModels(self: *FilesWindow) void {
-        // The list model constructors take over the reference they are given
-        // (transfer full), so each gets its own: the folder keeps its store and
-        // the column view its sorter. Without these a closed tab freed both twice.
-        const store: *gio.ListModel = @ptrCast(self.folder.store.as(gobject.Object).ref());
-        const filtered = gtk.FilterListModel.new(store, self.filter.as(gtk.Filter));
-        self.find.filtered = filtered;
-        const sorter = self.column_view.getSorter();
-        const sorter_ref: ?*gtk.Sorter = if (sorter) |x| @ptrCast(x.as(gobject.Object).ref()) else null;
-        const sorted = gtk.SortListModel.new(filtered.as(gio.ListModel), sorter_ref);
-        self.selection = gtk.MultiSelection.new(sorted.as(gio.ListModel));
-
-        // Details view.
-        self.column_view.setModel(self.selection.as(gtk.SelectionModel));
-        self.column_view.setEnableRubberband(1);
-        self.column_view.as(gtk.Widget).addCssClass("dkde-files-view");
-        const titles = [_][:0]const u8{ "Name", "Size", "Type", "Modified" };
-        inline for (columns, 0..) |kind, i| {
-            const factory = gtk.SignalListItemFactory.new();
-            _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onCellSetup, self, .{});
-            _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *Column, &onCellBind, @constCast(&columns[i]), .{});
-            _ = gtk.SignalListItemFactory.signals.unbind.connect(factory, *FilesWindow, &onCellUnbind, self, .{});
-            _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *FilesWindow, &onCellTeardown, self, .{});
-            const column = gtk.ColumnViewColumn.new(common.tr(titles[i]), factory.as(gtk.ListItemFactory));
-            column.setSorter(columnSorter(kind));
-            column.setResizable(1);
-            column.setExpand(@intFromBool(kind == .name));
-            self.column_view.appendColumn(column);
-            if (kind == self.sort_key.column()) self.column_view.sortByColumn(column, self.sort_key.order());
-        }
-        // Last, so the columns above keep their places: shown only for search results.
-        const location_factory = gtk.SignalListItemFactory.new();
-        _ = gtk.SignalListItemFactory.signals.setup.connect(location_factory, *FilesWindow, &onCellSetup, self, .{});
-        _ = gtk.SignalListItemFactory.signals.bind.connect(location_factory, *FilesWindow, &onLocationBind, self, .{});
-        const location = gtk.ColumnViewColumn.new(common.tr("Location"), location_factory.as(gtk.ListItemFactory));
-        location.setResizable(1);
-        location.setExpand(1);
-        location.setVisible(0);
-        self.column_view.appendColumn(location);
-        self.find.location_column = location;
-        if (sorter) |s| {
-            _ = gtk.Sorter.signals.changed.connect(s, *FilesWindow, &onSorterChanged, self, .{});
-            _ = gtk.Sorter.signals.changed.connect(s, *gtk.ColumnView, &onViewSorterChanged, self.column_view, .{});
-            keepFoldersFirst(self.column_view);
-        }
-        _ = gtk.ColumnView.signals.activate.connect(self.column_view, *FilesWindow, &onActivate, self, .{});
-
-        // Icon view shares the same selection model.
-        const grid_factory = gtk.SignalListItemFactory.new();
-        _ = gtk.SignalListItemFactory.signals.setup.connect(grid_factory, *FilesWindow, &onGridSetup, self, .{});
-        _ = gtk.SignalListItemFactory.signals.bind.connect(grid_factory, *FilesWindow, &onGridBind, self, .{});
-        _ = gtk.SignalListItemFactory.signals.unbind.connect(grid_factory, *FilesWindow, &onCellUnbind, self, .{});
-        _ = gtk.SignalListItemFactory.signals.teardown.connect(grid_factory, *FilesWindow, &onCellTeardown, self, .{});
-        self.grid_view = gtk.GridView.new(self.selection.as(gtk.SelectionModel), grid_factory.as(gtk.ListItemFactory));
-        self.grid_view.setEnableRubberband(1);
-        self.grid_view.setMaxColumns(12);
-        self.grid_view.as(gtk.Widget).addCssClass("dkde-files-view");
-        _ = gtk.GridView.signals.activate.connect(self.grid_view, *FilesWindow, &onGridActivate, self, .{});
-
-        _ = gio.ListModel.signals.items_changed.connect(self.selection.as(gio.ListModel), *FilesWindow, &onItemsChanged, self, .{});
-        _ = gtk.SelectionModel.signals.selection_changed.connect(self.selection.as(gtk.SelectionModel), *FilesWindow, &onSelectionChanged, self, .{});
-    }
-
-    fn buildWindow(self: *FilesWindow, app: *gtk.Application) void {
-        const window = self.window;
-        window.as(gtk.Window).setDefaultSize(960, 640);
-        window.as(gtk.Widget).addCssClass("dkde");
-        window.as(gtk.Window).setTitle(common.tr("Files"));
-
-        // Header: navigation, path bar, search, view switch.
-        const header = common.header.create(window.as(gtk.Window), "system-file-manager", false);
-        _ = gtk.Button.signals.clicked.connect(self.back_button, *FilesWindow, &onBackClicked, self, .{});
-        _ = gtk.Button.signals.clicked.connect(self.forward_button, *FilesWindow, &onForwardClicked, self, .{});
-        const up = gtk.Button.newFromIconName("go-up-symbolic");
-        _ = gtk.Button.signals.clicked.connect(up, *FilesWindow, &onUpClicked, self, .{});
-        for ([_]*gtk.Widget{ self.back_button.as(gtk.Widget), self.forward_button.as(gtk.Widget), up.as(gtk.Widget) }) |b| {
-            b.addCssClass("flat");
-            header.packStart(b);
-        }
-
-        self.path_entry.as(gtk.Widget).setHexpand(1);
-        _ = gtk.Entry.signals.activate.connect(self.path_entry, *FilesWindow, &onPathEntryActivate, self, .{});
-        const entry_keys = gtk.EventControllerKey.new();
-        _ = gtk.EventControllerKey.signals.key_pressed.connect(entry_keys, *FilesWindow, &onPathEntryKey, self, .{});
-        self.path_entry.as(gtk.Widget).addController(entry_keys.as(gtk.EventController));
-        // Clicking anywhere else puts the crumbs back.
-        const entry_focus = gtk.EventControllerFocus.new();
-        _ = gtk.EventControllerFocus.signals.leave.connect(entry_focus, *FilesWindow, &onPathEntryLeave, self, .{});
-        self.path_entry.as(gtk.Widget).addController(entry_focus.as(gtk.EventController));
-        // The crumbs scroll sideways (no visible bar) instead of widening the
-        // window, and stay scrolled to the end so the current folder shows.
-        const crumb_scroller = gtk.ScrolledWindow.new();
-        crumb_scroller.setPolicy(.external, .never);
-        crumb_scroller.setPropagateNaturalWidth(1);
-        crumb_scroller.setChild(self.crumbs.as(gtk.Widget));
-        crumb_scroller.as(gtk.Widget).setHexpand(1);
-        _ = gtk.Adjustment.signals.changed.connect(crumb_scroller.getHadjustment(), ?*anyopaque, &onCrumbRangeChanged, null, .{});
-        // A click on the bar's empty space (not on a crumb) types a path.
-        const empty_click = gtk.GestureClick.new();
-        _ = gtk.GestureClick.signals.released.connect(empty_click, *FilesWindow, &onPathBarEmptyClick, self, .{});
-        crumb_scroller.as(gtk.Widget).addController(empty_click.as(gtk.EventController));
-        _ = self.path_stack.addNamed(crumb_scroller.as(gtk.Widget), "crumbs");
-        _ = self.path_stack.addNamed(self.path_entry.as(gtk.Widget), "entry");
-        self.path_stack.as(gtk.Widget).setHexpand(1);
-
-        // Nautilus-style path bar: one rounded bar holding the crumbs (or the
-        // typed path) and, at its end, the menu for the folder being shown.
-        const folder_menu = gtk.Button.newFromIconName("view-more-symbolic");
-        folder_menu.as(gtk.Widget).addCssClass("pathbar-menu");
-        folder_menu.as(gtk.Widget).setTooltipText(common.tr("Folder actions"));
-        folder_menu.as(gtk.Widget).setValign(.center);
-        _ = gtk.Button.signals.clicked.connect(folder_menu, *FilesWindow, &onFolderMenuClicked, self, .{});
-        const pathbar = gtk.Box.new(.horizontal, 0);
-        pathbar.as(gtk.Widget).addCssClass("dkde-pathbar");
-        pathbar.as(gtk.Widget).setHexpand(1);
-        pathbar.append(self.path_stack.as(gtk.Widget));
-        pathbar.append(folder_menu.as(gtk.Widget));
-        // Path bar, search and view button share the header's centre, which
-        // GtkHeaderBar keeps centred; with the sides about equal (icon and
-        // navigation on the left, window buttons on the right) it spans the gap.
-        const middle = gtk.Box.new(.horizontal, 6);
-        middle.as(gtk.Widget).setHexpand(1);
-        middle.append(pathbar.as(gtk.Widget));
-        header.setTitleWidget(middle.as(gtk.Widget));
-
-        self.search.setPlaceholderText(common.tr("Search this folder"));
-        _ = gtk.SearchEntry.signals.search_changed.connect(self.search, *FilesWindow, &onSearchChanged, self, .{});
-        _ = gtk.SearchEntry.signals.stop_search.connect(self.search, *FilesWindow, &onSearchStop, self, .{});
-        // Search, then the view button at the right edge.
-        middle.append(self.search.as(gtk.Widget));
-        self.subfolders_button = gtk.ToggleButton.newWithLabel(common.tr("Subfolders"));
-        self.subfolders_button.as(gtk.Widget).setTooltipText(common.tr("Search the folders below this one too (Ctrl+Shift+F)"));
-        _ = gtk.ToggleButton.signals.toggled.connect(self.subfolders_button, *FilesWindow, &onSubfoldersToggled, self, .{});
-        middle.append(self.subfolders_button.as(gtk.Widget));
-        middle.append(self.buildViewButton());
-        // Beside the window buttons, not in the centre: GtkHeaderBar caps the
-        // centre's width, and a button there pushed itself out of sight.
-        self.operations = progress.Indicator.create(self.window.as(gtk.Window));
-        header.packEnd(self.operations.widget());
-        self.operations.when_moved = .{ .data = self, .call = onMoved };
-        self.journal = undo.Journal.init(std.heap.c_allocator);
-        self.operations.when_done = .{ .data = self, .call = onJobDone };
-
-        // Tabs.
-        self.notebook.setScrollable(1);
-        self.notebook.setShowTabs(0);
-        self.notebook.as(gtk.Widget).setHexpand(1);
-        self.notebook.as(gtk.Widget).setVexpand(1);
-        _ = gtk.Notebook.signals.switch_page.connect(self.notebook, *FilesWindow, &onSwitchPage, self, .{});
-
-        self.status.setXalign(0);
-        self.status.as(gtk.Widget).addCssClass("dkde-files-status");
-
-        // Sidebar of places and bookmarks.
-        self.sidebar.as(gtk.Widget).addCssClass("navigation-sidebar");
-        _ = gtk.ListBox.signals.row_activated.connect(self.sidebar, *FilesWindow, &onSidebarActivated, self, .{});
-        const side_click = gtk.GestureClick.new();
-        side_click.as(gtk.GestureSingle).setButton(3);
-        _ = gtk.GestureClick.signals.pressed.connect(side_click, *FilesWindow, &onSidebarRightClick, self, .{});
-        self.sidebar.as(gtk.Widget).addController(side_click.as(gtk.EventController));
-        const side_scroller = gtk.ScrolledWindow.new();
-        side_scroller.setChild(self.sidebar.as(gtk.Widget));
-        self.attachDrop(side_scroller.as(gtk.Widget), .bookmarks);
-        side_scroller.setPolicy(.never, .automatic);
-        side_scroller.as(gtk.Widget).setSizeRequest(190, -1);
-
-        const right = gtk.Box.new(.vertical, 0);
-        self.ownership_bar = ownership.Bar.create(self.allocator, window.as(gtk.Window)) catch null;
-        if (self.ownership_bar) |bar| right.append(bar.widget());
-        right.append(self.notebook.as(gtk.Widget));
-        const status_row = gtk.Box.new(.horizontal, 6);
-        status_row.as(gtk.Widget).addCssClass("dkde-statusbar");
-        self.status.as(gtk.Widget).setHexpand(1);
-        self.status.setEllipsize(.end);
-        status_row.append(self.status.as(gtk.Widget));
-        self.stop_button = gtk.Button.newWithLabel(common.tr("Stop"));
-        self.stop_button.as(gtk.Widget).setTooltipText(common.tr("Stop searching and keep what was found"));
-        self.stop_button.as(gtk.Widget).setVisible(0);
-        _ = gtk.Button.signals.clicked.connect(self.stop_button, *FilesWindow, &onStopSearchClicked, self, .{});
-        status_row.append(self.stop_button.as(gtk.Widget));
-        right.append(status_row.as(gtk.Widget));
-
-        // The folder view above, the terminal panel below (hidden until F4).
-        const vertical = gtk.Paned.new(.vertical);
-        vertical.setStartChild(right.as(gtk.Widget));
-        vertical.setEndChild(self.term_panel.widget());
-        vertical.setResizeStartChild(1);
-        vertical.setResizeEndChild(0);
-        vertical.setShrinkStartChild(0);
-        vertical.setShrinkEndChild(0);
-
-        const paned = gtk.Paned.new(.horizontal);
-        paned.setStartChild(side_scroller.as(gtk.Widget));
-        paned.setEndChild(vertical.as(gtk.Widget));
-        paned.setShrinkStartChild(0);
-        paned.setResizeStartChild(0);
-
-        self.show_hidden = self.config.getBool("files", "show-hidden", false);
-
-        // Classic menu bar above the panes.
-        const mb = common.menubar;
-        const menus = [_]mb.Menu{
-            .{ .label = "_File", .entries = &.{
-                mb.item(common.tr("New _Tab"), "new-tab", "<Control>t"),
-                mb.item(common.tr("New _Folder"), "new-folder", "<Control><Shift>n"),
-                mb.item(common.tr("New F_ile"), "new-file", null),
-                mb.item(common.tr("_Open"), "open", null),
-                mb.item(common.tr("Open _With…"), "open-with-choose", null),
-                mb.item(common.tr("Open in New _Window"), "open-window", null),
-                mb.item(common.tr("Open _Terminal Here"), "terminal-here", null),
-                mb.item(common.tr("Open Folder as _Administrator"), "open-admin", null),
-                mb.item(common.tr("Connect to _Server…"), "connect-server", null),
-                mb.item(common.tr("_Properties"), "properties", "<Alt>Return"),
-                .separator,
-                mb.item(common.tr("_Close Tab"), "close-tab", "<Control>w"),
-                mb.item(common.tr("E_xit"), "close", "<Control>q"),
-            } },
-            .{ .label = "_Edit", .entries = &.{
-                mb.item(common.tr("_Undo"), "undo", "<Control>z"),
-                mb.item(common.tr("Re_do"), "redo", "<Control><Shift>z"),
-                .separator,
-                mb.item(common.tr("Cu_t"), "cut", "<Control>x"),
-                mb.item(common.tr("_Copy"), "copy", "<Control>c"),
-                mb.item(common.tr("_Paste"), "paste", "<Control>v"),
-                mb.item(common.tr("Copy _Location"), "copy-location", "<Control><Shift>c"),
-                mb.item(common.tr("Create _Link"), "link", "<Control><Shift>m"),
-                .separator,
-                mb.item(common.tr("_Rename"), "rename", "F2"),
-                mb.item(common.tr("Rename _Many\u{2026}"), "rename-many", "<Shift>F2"),
-                mb.item(common.tr("Co_mpare Two Files"), "compare", null),
-                mb.item(common.tr("Move to _Trash"), "trash", "Delete"),
-                mb.item(common.tr("_Delete Permanently"), "delete-permanent", "<Shift>Delete"),
-                .separator,
-                mb.item(common.tr("_Restore from Trash"), "restore", null),
-                mb.item(common.tr("_Empty Trash"), "empty-trash", null),
-            } },
-            .{ .label = "_View", .entries = &.{
-                mb.check(common.tr("_Details"), "view-details", self.view_mode == .details),
-                mb.check(common.tr("_List"), "view-list", self.view_mode == .list),
-                mb.check(common.tr("_Small Icons"), "view-small", self.view_mode == .small),
-                mb.check(common.tr("_Medium Icons"), "view-medium", self.view_mode == .medium),
-                mb.check(common.tr("Lar_ge Icons"), "view-large", self.view_mode == .large),
-                .separator,
-                mb.check(common.tr("Sort by Name (A\u{2013}Z)"), "sort-name-asc", self.sort_key == .@"name-asc"),
-                mb.check(common.tr("Sort by Name (Z\u{2013}A)"), "sort-name-desc", self.sort_key == .@"name-desc"),
-                mb.check(common.tr("Sort by Last Modified"), "sort-modified-desc", self.sort_key == .@"modified-desc"),
-                mb.check(common.tr("Sort by First Modified"), "sort-modified-asc", self.sort_key == .@"modified-asc"),
-                mb.check(common.tr("Sort by Size"), "sort-size-desc", self.sort_key == .@"size-desc"),
-                mb.check(common.tr("Sort by Type"), "sort-kind-asc", self.sort_key == .@"kind-asc"),
-                .separator,
-                mb.item(common.tr("Zoom _In"), "zoom-in", "<Control>plus"),
-                mb.item(common.tr("Zoom _Out"), "zoom-out", "<Control>minus"),
-                mb.item(common.tr("_Normal Size"), "zoom-reset", "<Control>0"),
-                .separator,
-                mb.check(common.tr("Show _Hidden Files"), "toggle-hidden", self.show_hidden),
-                mb.item(common.tr("Search Su_bfolders"), "search-subfolders", "<Control><Shift>f"),
-                .separator,
-                mb.item(common.tr("_Terminal Panel"), "toggle-terminal", "F4"),
-                mb.item(common.tr("Terminal: _Go to This Folder"), "terminal-cd", null),
-            } },
-            .{ .label = "_Go", .entries = &.{
-                mb.item(common.tr("_Back"), "back", "<Alt>Left"),
-                mb.item(common.tr("_Forward"), "forward", "<Alt>Right"),
-                mb.item(common.tr("_Up"), "up", "<Alt>Up"),
-                mb.item(common.tr("_Location…"), "focus-path", "<Control>l"),
-                .separator,
-                mb.item(common.tr("Add _Bookmark"), "bookmark", "<Control>d"),
-            } },
-        };
-        const menu_bar = mb.build(app, window, &menus, FilesWindow, onMenubarAction, self);
-        const root = gtk.Box.new(.vertical, 0);
-        root.append(menu_bar.as(gtk.Widget));
-        paned.as(gtk.Widget).setVexpand(1);
-        root.append(paned.as(gtk.Widget));
-        window.as(gtk.Window).setChild(root.as(gtk.Widget));
-    }
-
-    pub fn present(self: *FilesWindow) void {
-        self.window.as(gtk.Window).present();
-        // Dev aid for screenshot checks: open the context menu on its own.
-        if (glib.getenv("DKDE_DEBUG_OPEN_TAB") != null) _ = glib.timeoutAdd(1000, openDebugTab, self);
-        if (glib.getenv("DKDE_DEBUG_OPEN_MENU") != null) _ = glib.timeoutAdd(1500, openDebugMenu, self);
-    }
-
-    fn openDebugTab(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *FilesWindow = @ptrCast(@alignCast(data.?));
-        self.addTab(gio.File.newForPath("/usr/share"));
-        return 0;
-    }
-
-    fn openDebugMenu(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *FilesWindow = @ptrCast(@alignCast(data.?));
-        self.showContextMenu(self.view_stack.as(gtk.Widget), 200, 200, false);
-        return 0;
-    }
-
+    pub const onVolumesTick = partitions.onVolumesTick;
+    pub const freeVolumes = partitions.freeVolumes;
+    pub const refreshVolumes = partitions.refreshVolumes;
+    pub const onVolumesRead = partitions.onVolumesRead;
+    pub const jsonString = partitions.jsonString;
+    pub const jsonTrue = partitions.jsonTrue;
+    pub const collectMounted = partitions.collectMounted;
+    pub const collectVolumes = partitions.collectVolumes;
+    pub const mountVolume = partitions.mountVolume;
+    pub const freeMountFolder = partitions.freeMountFolder;
+    pub const mountedAt = partitions.mountedAt;
+    pub const onUdisksMounted = partitions.onUdisksMounted;
+    pub const onElevatedMount = partitions.onElevatedMount;
+    pub const errorText = partitions.errorText;
+    pub const unmountPath = partitions.unmountPath;
+    pub const unmountAsAdministrator = partitions.unmountAsAdministrator;
+    pub const onUdisksUnmounted = partitions.onUdisksUnmounted;
+    pub const onElevatedUnmount = partitions.onElevatedUnmount;
+    pub const onCloseRequest = partitions.onCloseRequest;
+    pub const onCloseAnswer = partitions.onCloseAnswer;
+    pub const closeNow = partitions.closeNow;
+    pub const onWindowDestroy = partitions.onWindowDestroy;
+    pub const free = partitions.free;
+    pub const makeViews = partitions.makeViews;
+    pub const buildModels = partitions.buildModels;
+    pub const buildWindow = partitions.buildWindow;
+    pub const present = partitions.present;
+    pub const openDebugTab = partitions.openDebugTab;
+    pub const openDebugMenu = partitions.openDebugMenu;
     // ---- tabs -----------------------------------------------------------------
 
-    fn snapshotInto(self: *FilesWindow, t: *Tab) void {
+    pub fn snapshotInto(self: *FilesWindow, t: *Tab) void {
         t.folder = self.folder;
         t.filter = self.filter;
         t.selection = self.selection;
@@ -1070,7 +446,7 @@ pub const FilesWindow = struct {
         t.find = self.find;
     }
 
-    fn loadFrom(self: *FilesWindow, t: *const Tab) void {
+    pub fn loadFrom(self: *FilesWindow, t: *const Tab) void {
         self.folder = t.folder;
         self.filter = t.filter;
         self.selection = t.selection;
@@ -1088,14 +464,14 @@ pub const FilesWindow = struct {
 
     const TabClose = struct { window: *FilesWindow, page: *gtk.Widget };
 
-    fn onTabCloseClicked(_: *gtk.Button, ctx: *TabClose) callconv(.c) void {
+    pub fn onTabCloseClicked(_: *gtk.Button, ctx: *TabClose) callconv(.c) void {
         for (ctx.window.tabs.items, 0..) |t, i| {
             if (t.view_stack.as(gtk.Widget) == ctx.page) return ctx.window.closeTab(i);
         }
     }
 
     /// The tab strip contents: the folder's name and a close button.
-    fn tabHeader(self: *FilesWindow, label: *gtk.Label, page: *gtk.Widget) *gtk.Box {
+    pub fn tabHeader(self: *FilesWindow, label: *gtk.Label, page: *gtk.Widget) *gtk.Box {
         label.setEllipsize(.end);
         label.setWidthChars(10);
         label.setMaxWidthChars(22);
@@ -1113,7 +489,7 @@ pub const FilesWindow = struct {
     }
 
     /// Registers the views already in the window's fields as the first tab.
-    fn registerTab(self: *FilesWindow) void {
+    pub fn registerTab(self: *FilesWindow) void {
         const label = gtk.Label.new(common.tr("Files"));
         const tab = self.allocator.create(Tab) catch @panic("OOM");
         tab.label = label;
@@ -1148,7 +524,7 @@ pub const FilesWindow = struct {
         self.go(self.current, false);
     }
 
-    fn activateTab(self: *FilesWindow, index: usize) void {
+    pub fn activateTab(self: *FilesWindow, index: usize) void {
         if (index == self.active_tab or index >= self.tabs.items.len) return;
         self.snapshotInto(self.tabs.items[self.active_tab]);
         self.active_tab = index;
@@ -1172,14 +548,14 @@ pub const FilesWindow = struct {
         self.updateStatus();
     }
 
-    fn onSwitchPage(_: *gtk.Notebook, page: *gtk.Widget, _: c_uint, self: *FilesWindow) callconv(.c) void {
+    pub fn onSwitchPage(_: *gtk.Notebook, page: *gtk.Widget, _: c_uint, self: *FilesWindow) callconv(.c) void {
         if (self.switching or self.closing) return;
         for (self.tabs.items, 0..) |t, i| {
             if (t.view_stack.as(gtk.Widget) == page) return self.activateTab(i);
         }
     }
 
-    fn closeTab(self: *FilesWindow, index: usize) void {
+    pub fn closeTab(self: *FilesWindow, index: usize) void {
         if (self.tabs.items.len <= 1) return self.window.as(gtk.Window).close();
         self.snapshotInto(self.tabs.items[self.active_tab]);
         const tab = self.tabs.orderedRemove(index);
@@ -1246,7 +622,7 @@ pub const FilesWindow = struct {
         self.afterNavigate();
     }
 
-    fn afterNavigate(self: *FilesWindow) void {
+    pub fn afterNavigate(self: *FilesWindow) void {
         self.folder.setFile(self.current);
         // A new folder starts without a search.
         self.syncing_search = true;
@@ -1269,21 +645,21 @@ pub const FilesWindow = struct {
         self.updateStatus();
     }
 
-    fn goBack(self: *FilesWindow) void {
+    pub fn goBack(self: *FilesWindow) void {
         const prev = self.back.pop() orelse return;
         self.forward.append(self.allocator, self.current) catch {};
         self.current = prev;
         self.afterNavigate();
     }
 
-    fn goForward(self: *FilesWindow) void {
+    pub fn goForward(self: *FilesWindow) void {
         const next = self.forward.pop() orelse return;
         self.back.append(self.allocator, self.current) catch {};
         self.current = next;
         self.afterNavigate();
     }
 
-    fn goUp(self: *FilesWindow) void {
+    pub fn goUp(self: *FilesWindow) void {
         // The top of an archive view goes to the folder the archive is in.
         if (self.current.getPath()) |p| {
             defer glib.free(p);
@@ -1305,7 +681,7 @@ pub const FilesWindow = struct {
         self.go(parent, true);
     }
 
-    fn goPath(self: *FilesWindow, typed: []const u8) void {
+    pub fn goPath(self: *FilesWindow, typed: []const u8) void {
         // ~ is the home folder, and spaces round the address are not part of it.
         const home = std.mem.span(glib.getHomeDir());
         const expanded = pure.typedPath(self.allocator, typed, home) catch return;
@@ -1334,14 +710,14 @@ pub const FilesWindow = struct {
     }
 
     /// True for a full URI that is not on this machine's own filesystem.
-    fn isRemote(location: []const u8) bool {
+    pub fn isRemote(location: []const u8) bool {
         const i = std.mem.indexOf(u8, location, "://") orelse return false;
         return !std.ascii.eqlIgnoreCase(location[0..i], "file");
     }
 
     /// Opens a server address (already normalised) after checking gvfs has the
     /// backend for it.
-    fn connectTo(self: *FilesWindow, uri: []const u8) void {
+    pub fn connectTo(self: *FilesWindow, uri: []const u8) void {
         const scheme = pure.schemeOf(uri);
         if (!schemeSupported(scheme)) {
             const hint: [:0]const u8 = if (std.mem.eql(u8, scheme, "smb"))
@@ -1360,7 +736,7 @@ pub const FilesWindow = struct {
 
     /// Whether gvfs offers `scheme` (sftp, ftp, ftps, smb). Optional: without
     /// it the file manager still works on local folders.
-    fn schemeSupported(scheme: []const u8) bool {
+    pub fn schemeSupported(scheme: []const u8) bool {
         const schemes = gio.Vfs.getDefault().getSupportedUriSchemes();
         var i: usize = 0;
         while (schemes[i]) |name| : (i += 1) {
@@ -1370,17 +746,17 @@ pub const FilesWindow = struct {
     }
 
     /// Schemes gvfs uses for phones and cameras: MTP (Android), PTP (gphoto2), iOS (afc).
-    fn isDeviceScheme(scheme: []const u8) bool {
+    pub fn isDeviceScheme(scheme: []const u8) bool {
         return std.mem.eql(u8, scheme, "mtp") or std.mem.eql(u8, scheme, "gphoto2") or std.mem.eql(u8, scheme, "afc");
     }
 
-    fn deviceSupported() bool {
+    pub fn deviceSupported() bool {
         return schemeSupported("mtp") or schemeSupported("gphoto2") or schemeSupported("afc");
     }
 
     /// Whether gvfs offers the sftp, ftp or smb backends. Optional: without it
     /// the file manager still works on local folders.
-    fn remoteSupported() bool {
+    pub fn remoteSupported() bool {
         return schemeSupported("sftp") or schemeSupported("ftp") or schemeSupported("smb");
     }
 
@@ -1391,7 +767,7 @@ pub const FilesWindow = struct {
 
     /// Mounts the server behind `file` (asking for a password when needed),
     /// then shows it. A location that is already mounted is shown at once.
-    fn mountThenGo(self: *FilesWindow, file: *gio.File) void {
+    pub fn mountThenGo(self: *FilesWindow, file: *gio.File) void {
         if (!remoteSupported() and !deviceSupported()) {
             common.dialogs.showError(
                 self.window.as(gtk.Window),
@@ -1408,7 +784,7 @@ pub const FilesWindow = struct {
         file.mountEnclosingVolume(.{}, operation.as(gio.MountOperation), null, onMounted, ctx);
     }
 
-    fn onMounted(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
+    pub fn onMounted(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
         const ctx: *MountCtx = @ptrCast(@alignCast(raw.?));
         defer {
             ctx.file.as(gobject.Object).unref();
@@ -1441,7 +817,7 @@ pub const FilesWindow = struct {
     }
 
     /// "Connect to Server": asks for an address such as sftp://host/path.
-    fn connectDialog(self: *FilesWindow) void {
+    pub fn connectDialog(self: *FilesWindow) void {
         const window = gtk.Window.new();
         window.setTitle(common.tr("Connect to Server"));
         window.setTransientFor(self.window.as(gtk.Window));
@@ -1514,13 +890,13 @@ pub const FilesWindow = struct {
         }
     };
 
-    fn isInTrash(self: *const FilesWindow) bool {
+    pub fn isInTrash(self: *const FilesWindow) bool {
         const path = self.current.getPath() orelse return false;
         defer glib.free(path);
         return trashcan.placeOf(self.trash_places.items, std.mem.span(path)) != null;
     }
 
-    fn readTrashPlaces(self: *FilesWindow) void {
+    pub fn readTrashPlaces(self: *FilesWindow) void {
         const a = std.heap.c_allocator;
         trashcan.freePlaces(a, &self.trash_places);
         self.trash_places = .empty;
@@ -1540,7 +916,7 @@ pub const FilesWindow = struct {
 
     /// The Trash's files folder. The Trash is made when it is first looked at, not only when
     /// something is first deleted: opening it must not fail on a fresh account.
-    fn trashFilesDir(allocator: std.mem.Allocator) ![:0]u8 {
+    pub fn trashFilesDir(allocator: std.mem.Allocator) ![:0]u8 {
         const base = std.mem.span(glib.getUserDataDir());
         const files = try std.fmt.allocPrintSentinel(allocator, "{s}/Trash/files", .{base}, 0);
         common.fsio.makePath(files) catch {};
@@ -1551,7 +927,7 @@ pub const FilesWindow = struct {
         return files;
     }
 
-    fn rebuildCrumbs(self: *FilesWindow) void {
+    pub fn rebuildCrumbs(self: *FilesWindow) void {
         if (self.ownership_bar) |bar| {
             const shown = self.current.getPath();
             defer if (shown) |p| glib.free(p);
@@ -1608,7 +984,7 @@ pub const FilesWindow = struct {
     /// Adds one crumb: a "/" separator unless it is the first, then a flat
     /// button that opens `target`. The current folder's crumb is bold and
     /// never shortened; others are shortened in the middle when long.
-    fn appendCrumb(self: *FilesWindow, label: []const u8, target: []const u8, icon: ?[:0]const u8, current: bool, first: bool) ?*gtk.Button {
+    pub fn appendCrumb(self: *FilesWindow, label: []const u8, target: []const u8, icon: ?[:0]const u8, current: bool, first: bool) ?*gtk.Button {
         if (!first) {
             const sep = gtk.Label.new("/");
             sep.as(gtk.Widget).addCssClass("crumb-sep");
@@ -1646,12 +1022,12 @@ pub const FilesWindow = struct {
         return button;
     }
 
-    fn onPathBarEmptyClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *FilesWindow) callconv(.c) void {
+    pub fn onPathBarEmptyClick(_: *gtk.GestureClick, _: c_int, _: f64, _: f64, self: *FilesWindow) callconv(.c) void {
         self.path_stack.setVisibleChildName("entry");
         _ = self.path_entry.as(gtk.Widget).grabFocus();
     }
 
-    fn onFolderMenuClicked(button: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onFolderMenuClicked(button: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         _ = self.selection.as(gtk.SelectionModel).unselectAll();
         const w = button.as(gtk.Widget);
         self.showContextMenu(w, @as(f64, @floatFromInt(w.getWidth())) / 2, @floatFromInt(w.getHeight()), false);
@@ -1659,7 +1035,7 @@ pub const FilesWindow = struct {
 
     /// Breadcrumbs for a location with no local path (a server): the server
     /// first, then each folder down to the current one.
-    fn rebuildRemoteCrumbs(self: *FilesWindow) void {
+    pub fn rebuildRemoteCrumbs(self: *FilesWindow) void {
         const uri_c = self.current.getUri();
         defer glib.free(uri_c);
         self.path_entry.as(gtk.Editable).setText(uri_c);
@@ -1710,7 +1086,7 @@ pub const FilesWindow = struct {
 
     // ---- sidebar ---------------------------------------------------------
 
-    fn rebuildSidebar(self: *FilesWindow) void {
+    pub fn rebuildSidebar(self: *FilesWindow) void {
         // Rows only: a menu open on the sidebar is a child of the list too, and cannot be removed as a row.
         while (self.sidebar.getRowAtIndex(0)) |row| self.sidebar.remove(row.as(gtk.Widget));
         for (self.sidebar_paths.items) |p| if (p) |s| self.allocator.free(s);
@@ -1865,7 +1241,7 @@ pub const FilesWindow = struct {
         } else |_| {}
     }
 
-    fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
+    pub fn readMountinfo(allocator: std.mem.Allocator) ![]u8 {
         var contents: [*]u8 = undefined;
         var length: usize = 0;
         if (glib.fileGetContents("/proc/self/mountinfo", &contents, &length, null) == 0) return error.Unreadable;
@@ -1873,7 +1249,7 @@ pub const FilesWindow = struct {
         return allocator.dupe(u8, contents[0..length]);
     }
 
-    fn addSidebarRow(self: *FilesWindow, label: [:0]const u8, icon: [:0]const u8, path: []const u8, bookmark: bool) void {
+    pub fn addSidebarRow(self: *FilesWindow, label: [:0]const u8, icon: [:0]const u8, path: []const u8, bookmark: bool) void {
         const target = self.allocator.dupeSentinel(u8, path, 0) catch return;
         self.sidebar_paths.append(self.allocator, target) catch return;
         self.sidebar_bookmark.append(self.allocator, bookmark) catch return;
@@ -1894,7 +1270,7 @@ pub const FilesWindow = struct {
         if (self.allocator.dupeSentinel(u8, path, 0)) |p| self.attachDrop(row.as(gtk.Widget), .{ .path = p }) else |_| {}
     }
 
-    fn addSidebarHeading(self: *FilesWindow, label: [:0]const u8) void {
+    pub fn addSidebarHeading(self: *FilesWindow, label: [:0]const u8) void {
         self.sidebar_paths.append(self.allocator, null) catch return;
         self.sidebar_bookmark.append(self.allocator, false) catch return;
         const text = gtk.Label.new(label);
@@ -1910,7 +1286,7 @@ pub const FilesWindow = struct {
 
     // ---- model callbacks -------------------------------------------------
 
-    fn filterFunc(item: *gobject.Object, data: ?*anyopaque) callconv(.c) c_int {
+    pub fn filterFunc(item: *gobject.Object, data: ?*anyopaque) callconv(.c) c_int {
         const find: *TabSearch = @ptrCast(@alignCast(data.?));
         // The search below a folder has already done the choosing.
         if (find.showing_results) return 1;
@@ -1926,7 +1302,7 @@ pub const FilesWindow = struct {
     /// file once and compare keys, instead of calling back into us (and
     /// looking attributes up) for every comparison. With a callback, adding a
     /// batch of files to a 20 000 file folder re-sorted it in about 0.3 s.
-    fn columnSorter(kind: Column) *gtk.Sorter {
+    pub fn columnSorter(kind: Column) *gtk.Sorter {
         const sorter = gtk.MultiSorter.new();
         sorter.append(gtk.NumericSorter.new(expr(gobject.ext.types.int, &keyIsFile)).as(gtk.Sorter));
         sorter.append(switch (kind) {
@@ -1946,7 +1322,7 @@ pub const FilesWindow = struct {
     /// The column view turns the whole column sorter round for a descending sort, so the folders-first
     /// key must itself be turned the other way for the folders to stay first. Each column's first
     /// sorter follows the direction its column is sorted in.
-    fn keepFoldersFirst(view: *gtk.ColumnView) void {
+    pub fn keepFoldersFirst(view: *gtk.ColumnView) void {
         const sorter = view.getSorter() orelse return;
         const view_sorter: *gtk.ColumnViewSorter = @ptrCast(@alignCast(sorter));
         const primary = view_sorter.getPrimarySortColumn();
@@ -1968,44 +1344,44 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn onViewSorterChanged(_: *gtk.Sorter, _: gtk.SorterChange, view: *gtk.ColumnView) callconv(.c) void {
+    pub fn onViewSorterChanged(_: *gtk.Sorter, _: gtk.SorterChange, view: *gtk.ColumnView) callconv(.c) void {
         keepFoldersFirst(view);
     }
 
     /// An expression whose value is `func(file_info)`.
-    fn expr(value_type: gobject.Type, func: *const anyopaque) *gtk.Expression {
+    pub fn expr(value_type: gobject.Type, func: *const anyopaque) *gtk.Expression {
         return gtk.CClosureExpression.new(value_type, null, 0, &[_]*gtk.Expression{}, @ptrCast(@alignCast(func)), null, null).as(gtk.Expression);
     }
 
     // Sort keys. Strings are returned newly allocated: the closure takes them.
-    fn keyIsFile(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) c_int {
+    pub fn keyIsFile(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) c_int {
         return @intFromBool(info.getFileType() != .directory);
     }
 
-    fn keyName(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    pub fn keyName(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) ?[*:0]u8 {
         return glib.strdup(info.getDisplayName());
     }
 
-    fn keySize(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) i64 {
+    pub fn keySize(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) i64 {
         return info.getSize();
     }
 
-    fn keyType(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) ?[*:0]u8 {
+    pub fn keyType(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) ?[*:0]u8 {
         return glib.strdup(info.getContentType() orelse "");
     }
 
-    fn keyModified(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) u64 {
+    pub fn keyModified(info: *gio.FileInfo, _: ?*anyopaque) callconv(.c) u64 {
         return info.getAttributeUint64("time::modified");
     }
 
-    fn fileOf(info: *gio.FileInfo) ?*gio.File {
+    pub fn fileOf(info: *gio.FileInfo) ?*gio.File {
         const obj = info.getAttributeObject("standard::file") orelse return null;
         return @ptrCast(obj);
     }
 
     // ---- cells -----------------------------------------------------------
 
-    fn onCellSetup(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onCellSetup(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const box = gtk.Box.new(.horizontal, 8);
         const icon = gtk.Image.new();
@@ -2021,7 +1397,7 @@ pub const FilesWindow = struct {
         self.attachDrop(box.as(gtk.Widget), .{ .item = item });
     }
 
-    fn onCellBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, column: *Column) callconv(.c) void {
+    pub fn onCellBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, column: *Column) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return);
         const box: *gtk.Box = @ptrCast(item.getChild().?);
@@ -2068,7 +1444,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn onGridSetup(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onGridSetup(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const mode = self.view_mode;
         const row = mode == .small or mode == .list;
@@ -2112,7 +1488,7 @@ pub const FilesWindow = struct {
         self.attachDrop(box.as(gtk.Widget), .{ .item = item });
     }
 
-    fn onGridBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onGridBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return);
         const box: *gtk.Box = @ptrCast(item.getChild().?);
@@ -2128,13 +1504,13 @@ pub const FilesWindow = struct {
 
     /// The folder a search result is in, relative to the one searched; null in
     /// a folder's own list.
-    fn locationOf(info: *gio.FileInfo) ?[*:0]const u8 {
+    pub fn locationOf(info: *gio.FileInfo) ?[*:0]const u8 {
         if (info.hasAttribute(search_mod.location_attribute) == 0) return null;
         return info.getAttributeString(search_mod.location_attribute);
     }
 
     /// In icon views the name's tooltip says where a search result is.
-    fn setLocationTooltip(widget: *gtk.Widget, info: *gio.FileInfo) void {
+    pub fn setLocationTooltip(widget: *gtk.Widget, info: *gio.FileInfo) void {
         const location = locationOf(info) orelse return widget.setTooltipText(null);
         if (std.mem.span(location).len == 0) return widget.setTooltipText(null);
         const revealed = pure.revealBidi(std.heap.c_allocator, std.mem.span(location)) catch null;
@@ -2143,7 +1519,7 @@ pub const FilesWindow = struct {
         widget.setTooltipText(shown);
     }
 
-    fn onLocationBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, _: *FilesWindow) callconv(.c) void {
+    pub fn onLocationBind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, _: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return);
         const box: *gtk.Box = @ptrCast(item.getChild().?);
@@ -2162,7 +1538,7 @@ pub const FilesWindow = struct {
 
     /// Shows a file's name; hidden text-direction characters (which can make
     /// "x\u{202E}gnp.exe" look like "xexe.png") are spelled out and explained.
-    fn setNameLabel(label: *gtk.Label, info: *gio.FileInfo) void {
+    pub fn setNameLabel(label: *gtk.Label, info: *gio.FileInfo) void {
         const name = info.getDisplayName();
         const revealed = pure.revealBidi(std.heap.c_allocator, std.mem.span(name)) catch null;
         if (revealed) |r| {
@@ -2177,7 +1553,7 @@ pub const FilesWindow = struct {
 
     /// Right-click on a cell selects its row (unless already selected) and
     /// opens the context menu there.
-    fn attachItemMenu(self: *FilesWindow, widget: *gtk.Widget, item: *gtk.ListItem) void {
+    pub fn attachItemMenu(self: *FilesWindow, widget: *gtk.Widget, item: *gtk.ListItem) void {
         const click = gtk.GestureClick.new();
         click.as(gtk.GestureSingle).setButton(3);
         const ctx = self.allocator.create(ItemMenuCtx) catch return;
@@ -2187,13 +1563,13 @@ pub const FilesWindow = struct {
         widget.addController(click.as(gtk.EventController));
     }
 
-    const ItemMenuCtx = struct { window: *FilesWindow, item: *gtk.ListItem };
+    pub const ItemMenuCtx = struct { window: *FilesWindow, item: *gtk.ListItem };
 
-    fn onItemMenuDestroy(_: *gtk.Widget, ctx: *ItemMenuCtx) callconv(.c) void {
+    pub fn onItemMenuDestroy(_: *gtk.Widget, ctx: *ItemMenuCtx) callconv(.c) void {
         ctx.window.allocator.destroy(ctx);
     }
 
-    fn onItemRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, ctx: *ItemMenuCtx) callconv(.c) void {
+    pub fn onItemRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, ctx: *ItemMenuCtx) callconv(.c) void {
         const self = ctx.window;
         const position = ctx.item.getPosition();
         log.debug("right-click on item {d}", .{position});
@@ -2203,7 +1579,7 @@ pub const FilesWindow = struct {
         self.showContextMenu(gesture.as(gtk.EventController).getWidget() orelse return, x, y, true);
     }
 
-    fn onBackgroundRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *FilesWindow) callconv(.c) void {
+    pub fn onBackgroundRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *FilesWindow) callconv(.c) void {
         if (self.menu_handled) {
             self.menu_handled = false;
             return;
@@ -2215,7 +1591,7 @@ pub const FilesWindow = struct {
     // ---- selection -------------------------------------------------------
 
     /// Selected files, each with its own reference. Free with `freeFiles`.
-    fn selectedFiles(self: *FilesWindow) !std.ArrayList(*gio.File) {
+    pub fn selectedFiles(self: *FilesWindow) !std.ArrayList(*gio.File) {
         var out: std.ArrayList(*gio.File) = .empty;
         errdefer freeFiles(self.allocator, &out);
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
@@ -2236,7 +1612,7 @@ pub const FilesWindow = struct {
 
     /// What the list already knows of the one selected item (the caller unrefs it): asking a server again
     /// for it could freeze the window.
-    fn singleSelectedInfo(self: *FilesWindow) ?*gio.FileInfo {
+    pub fn singleSelectedInfo(self: *FilesWindow) ?*gio.FileInfo {
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
         defer bits.unref();
         if (bits.getSize() != 1) return null;
@@ -2245,12 +1621,12 @@ pub const FilesWindow = struct {
         return @ptrCast(obj);
     }
 
-    fn freeFiles(allocator: std.mem.Allocator, list: *std.ArrayList(*gio.File)) void {
+    pub fn freeFiles(allocator: std.mem.Allocator, list: *std.ArrayList(*gio.File)) void {
         for (list.items) |f| f.as(gobject.Object).unref();
         list.deinit(allocator);
     }
 
-    fn updateStatus(self: *FilesWindow) void {
+    pub fn updateStatus(self: *FilesWindow) void {
         const model = self.selection.as(gio.ListModel);
         const total = model.getNItems();
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
@@ -2285,7 +1661,7 @@ pub const FilesWindow = struct {
     const FreeAsk = struct { guard: *common.proc.Guard(FilesWindow), generation: u32 };
 
     /// Asks, without waiting, how much room the open folder's drive has, and shows it in the status bar.
-    fn refreshFreeSpace(self: *FilesWindow) void {
+    pub fn refreshFreeSpace(self: *FilesWindow) void {
         self.free_generation +%= 1;
         self.free_bytes = null; // the old number belongs to the old folder
         const ask = std.heap.c_allocator.create(FreeAsk) catch return;
@@ -2294,7 +1670,7 @@ pub const FilesWindow = struct {
         self.current.queryFilesystemInfoAsync("filesystem::free", glib.PRIORITY_DEFAULT, null, onFreeSpace, ask);
     }
 
-    fn onFreeSpace(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    pub fn onFreeSpace(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const ask: *FreeAsk = @ptrCast(@alignCast(data.?));
         defer {
             ask.guard.release();
@@ -2316,7 +1692,7 @@ pub const FilesWindow = struct {
         self.updateStatus();
     }
 
-    fn searchStatus(self: *FilesWindow, total: c_uint, selected: u64) void {
+    pub fn searchStatus(self: *FilesWindow, total: c_uint, selected: u64) void {
         const results = self.find.results;
         var buf: [512]u8 = undefined;
         var text: std.Io.Writer = .fixed(buf[0 .. buf.len - 1]);
@@ -2327,7 +1703,7 @@ pub const FilesWindow = struct {
         self.status.setText(buf[0..len :0]);
     }
 
-    fn writeSearchStatus(text: *std.Io.Writer, results: *const search_mod.Results, total: c_uint, selected: u64) std.Io.Writer.Error!void {
+    pub fn writeSearchStatus(text: *std.Io.Writer, results: *const search_mod.Results, total: c_uint, selected: u64) std.Io.Writer.Error!void {
         if (results.err) |e| return text.print("Cannot search this folder: {s}", .{std.mem.span(e.f_message orelse "")});
         if (selected > 0) try text.print("{d} of ", .{selected});
         try text.print("{d} {s}", .{ total, if (selected > 0) "selected" else "found" });
@@ -2342,7 +1718,7 @@ pub const FilesWindow = struct {
     /// Files arrive in batches in no particular order. GTK keeps the item at
     /// the top of the view in place as others sort in above it, so a folder
     /// would open scrolled into its middle; a view at the top stays there.
-    fn onFolderChanging(data: *anyopaque, folder: *folder_model.Folder, done: bool) void {
+    pub fn onFolderChanging(data: *anyopaque, folder: *folder_model.Folder, done: bool) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         if (folder != self.folder or self.find.showing_results) return;
         self.keepAtTop(done);
@@ -2351,7 +1727,7 @@ pub const FilesWindow = struct {
 
     /// A file that is written to is a new item in the list, which drops it from the selection: the names
     /// selected before the change are selected again after it.
-    fn keepSelection(self: *FilesWindow, folder: *folder_model.Folder, done: bool) void {
+    pub fn keepSelection(self: *FilesWindow, folder: *folder_model.Folder, done: bool) void {
         const a = self.allocator;
         if (!done) {
             for (self.kept_names.items) |n| a.free(n);
@@ -2390,7 +1766,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn keepAtTop(self: *FilesWindow, done: bool) void {
+    pub fn keepAtTop(self: *FilesWindow, done: bool) void {
         const scroller = if (self.view_mode == .details) self.scroller_list else self.scroller_grid;
         if (!done) {
             self.was_at_top = scroller.getVadjustment().getValue() < 1;
@@ -2401,7 +1777,7 @@ pub const FilesWindow = struct {
         self.grid_view.scrollTo(0, .{}, null);
     }
 
-    fn onFolderLoaded(data: *anyopaque, folder: *folder_model.Folder) void {
+    pub fn onFolderLoaded(data: *anyopaque, folder: *folder_model.Folder) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         const err = folder.err orelse {
             if (folder == self.folder) {
@@ -2426,7 +1802,7 @@ pub const FilesWindow = struct {
 
     // ---- file actions ----------------------------------------------------
 
-    fn openSelected(self: *FilesWindow) void {
+    pub fn openSelected(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         if (files.items.len == 1) {
@@ -2435,7 +1811,7 @@ pub const FilesWindow = struct {
         for (files.items) |f| self.openFile(f);
     }
 
-    fn isDirectory(self: *FilesWindow, file: *gio.File) bool {
+    pub fn isDirectory(self: *FilesWindow, file: *gio.File) bool {
         // The list knows the type of what is in it: a server is not asked again.
         if (self.typeInList(file)) |t| return t == .directory;
         const info = file.queryInfo("standard::type", .{}, null, null) orelse return false;
@@ -2444,7 +1820,7 @@ pub const FilesWindow = struct {
     }
 
     /// The type of `file` if it is one of the selected items of the list.
-    fn typeInList(self: *FilesWindow, file: *gio.File) ?gio.FileType {
+    pub fn typeInList(self: *FilesWindow, file: *gio.File) ?gio.FileType {
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
         defer bits.unref();
         const model = self.selection.as(gio.ListModel);
@@ -2459,7 +1835,7 @@ pub const FilesWindow = struct {
         return null;
     }
 
-    fn openFile(self: *FilesWindow, file: *gio.File) void {
+    pub fn openFile(self: *FilesWindow, file: *gio.File) void {
         if (self.archiveName(file) != null) return self.openArchive(file, .here);
         const uri = file.getUri();
         defer glib.free(uri);
@@ -2474,7 +1850,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn openWith(self: *FilesWindow, file: *gio.File, app: *gio.AppInfo) void {
+    pub fn openWith(self: *FilesWindow, file: *gio.File, app: *gio.AppInfo) void {
         _ = self;
         var list = glib.List{ .f_data = file, .f_next = null, .f_prev = null };
         var err: ?*glib.Error = null;
@@ -2487,7 +1863,7 @@ pub const FilesWindow = struct {
 
     /// Puts the selected files on the system clipboard, so they can be pasted
     /// into another window or another program.
-    fn copySelection(self: *FilesWindow, cut: bool) void {
+    pub fn copySelection(self: *FilesWindow, cut: bool) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         if (files.items.len == 0) return;
@@ -2523,18 +1899,18 @@ pub const FilesWindow = struct {
     }
 
     /// True when the clipboard holds files.
-    fn clipboardHasFiles(self: *FilesWindow) bool {
+    pub fn clipboardHasFiles(self: *FilesWindow) bool {
         const formats = self.window.as(gtk.Widget).getClipboard().getFormats();
         return formats.containMimeType(clipboard.gnome_mime) != 0 or formats.containMimeType(clipboard.uri_list_mime) != 0;
     }
 
-    fn paste(self: *FilesWindow) void {
+    pub fn paste(self: *FilesWindow) void {
         if (!self.clipboardHasFiles()) return;
         const mimes = [_]?[*:0]const u8{ clipboard.gnome_mime, clipboard.uri_list_mime, null };
         self.window.as(gtk.Widget).getClipboard().readAsync(@ptrCast(@constCast(&mimes)), glib.PRIORITY_DEFAULT, null, onClipboardRead, self);
     }
 
-    fn onClipboardRead(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    pub fn onClipboardRead(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data.?));
         const cb: *gdk.Clipboard = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
@@ -2559,7 +1935,7 @@ pub const FilesWindow = struct {
         sink: *gio.MemoryOutputStream,
     };
 
-    fn onPasteRead(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    pub fn onPasteRead(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const ctx: *PasteRead = @ptrCast(@alignCast(data.?));
         defer {
             ctx.sink.as(gobject.Object).unref();
@@ -2576,7 +1952,7 @@ pub const FilesWindow = struct {
     }
 
     /// Starts copying or moving the files named in clipboard text.
-    fn pasteText(self: *FilesWindow, cb: *gdk.Clipboard, text: []const u8) void {
+    pub fn pasteText(self: *FilesWindow, cb: *gdk.Clipboard, text: []const u8) void {
         const parsed = clipboard.parse(self.allocator, text) catch return;
         defer parsed.deinit(self.allocator);
         var sources: std.ArrayList(*gio.File) = .empty;
@@ -2597,7 +1973,7 @@ pub const FilesWindow = struct {
 
     /// Whether `folder` is inside an opened archive, which is only an unpacked copy: nothing put there
     /// reaches the archive. Says so when it is.
-    fn refusedInArchive(self: *FilesWindow, folder: *gio.File) bool {
+    pub fn refusedInArchive(self: *FilesWindow, folder: *gio.File) bool {
         const path = folder.getPath() orelse return false;
         defer glib.free(path);
         const found = archiveRoot(self.allocator, std.mem.span(path)) orelse return false;
@@ -2609,18 +1985,18 @@ pub const FilesWindow = struct {
 
     /// False when nothing was started: a cut must then stay on the clipboard, and a drag must not be told
     /// it was taken, or its program may delete the originals.
-    fn startJob(self: *FilesWindow, mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) bool {
+    pub fn startJob(self: *FilesWindow, mode: ops.Mode, sources: []const *gio.File, dest: *gio.File) bool {
         if (self.refusedInArchive(dest)) return false;
         self.operations.start(mode, sources, dest);
         return true;
     }
 
-    fn trashSelection(self: *FilesWindow) void {
+    pub fn trashSelection(self: *FilesWindow) void {
         self.removeSelection(.trash);
     }
 
     /// Deletes, trashes or restores what is selected, in the background.
-    fn removeSelection(self: *FilesWindow, kind: removal.Kind) void {
+    pub fn removeSelection(self: *FilesWindow, kind: removal.Kind) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         if (files.items.len == 0) return;
@@ -2634,7 +2010,7 @@ pub const FilesWindow = struct {
         self.startRemoval(job);
     }
 
-    fn copyTrashPlaces(self: *FilesWindow, job: *removal.Removal) !void {
+    pub fn copyTrashPlaces(self: *FilesWindow, job: *removal.Removal) !void {
         const a = std.heap.c_allocator;
         self.readTrashPlaces();
         for (self.trash_places.items) |place| {
@@ -2646,7 +2022,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn startRemoval(self: *FilesWindow, job: removal.Removal) void {
+    pub fn startRemoval(self: *FilesWindow, job: removal.Removal) void {
         var owned = job;
         self.proc_guard.hold();
         if (removal.start(std.heap.c_allocator, owned, self.proc_guard, onRemoved)) return;
@@ -2654,7 +2030,7 @@ pub const FilesWindow = struct {
         owned.deinit(std.heap.c_allocator);
     }
 
-    fn onRemoved(data: *anyopaque, done: *removal.Removal) void {
+    pub fn onRemoved(data: *anyopaque, done: *removal.Removal) void {
         const guard: *common.proc.Guard(FilesWindow) = @ptrCast(@alignCast(data));
         const dead = guard.dead;
         const self = guard.page;
@@ -2675,270 +2051,41 @@ pub const FilesWindow = struct {
         if (done.kind != .delete) self.rebuildSidebar();
     }
 
-    // ---- undo and redo -----------------------------------------------------------------
-
-    /// Notes one thing done, by the paths of the files: `from` is the old place (or a link's target),
-    /// `to` the new one. Nothing is noted for what is not on this computer.
-    fn recordOne(self: *FilesWindow, kind: undo.Kind, from: ?*gio.File, to: *gio.File) void {
-        const a = std.heap.c_allocator;
-        const to_c = to.getPath() orelse return;
-        defer glib.free(to_c);
-        const from_c: ?[*:0]u8 = if (from) |f| f.getPath() else null;
-        defer if (from_c) |p| glib.free(p);
-        if (from != null and from_c == null) return;
-        const pairs = a.alloc(undo.Pair, 1) catch return;
-        const first = a.dupe(u8, if (from_c) |p| std.mem.span(p) else "") catch return a.free(pairs);
-        const second = a.dupe(u8, std.mem.span(to_c)) catch {
-            a.free(first);
-            return a.free(pairs);
-        };
-        pairs[0] = .{ .from = first, .to = second };
-        self.journal.record(.{ .kind = kind, .pairs = pairs });
-    }
-
-    /// Notes what was moved to the Trash (by where it was).
-    fn recordTrashed(self: *FilesWindow, done: *removal.Removal) void {
-        const a = std.heap.c_allocator;
-        var pairs: std.ArrayList(undo.Pair) = .empty;
-        defer pairs.deinit(a);
-        for (done.files.items, done.gone) |f, gone| {
-            if (!gone) continue;
-            const p = f.getPath() orelse continue;
-            defer glib.free(p);
-            const from = a.dupe(u8, std.mem.span(p)) catch continue;
-            const to = a.dupe(u8, "") catch {
-                a.free(from);
-                continue;
-            };
-            pairs.append(a, .{ .from = from, .to = to }) catch {
-                a.free(from);
-                a.free(to);
-            };
-        }
-        if (pairs.items.len == 0) return;
-        self.journal.record(.{ .kind = .trash, .pairs = pairs.toOwnedSlice(a) catch return });
-    }
-
-    /// Shows the differences between the two selected files (a unified diff) in dkde-edit. The diff is made
-    /// by `diff` into a file in the runtime folder; the paths are passed as arguments, never as shell text.
-    fn compareFiles(self: *FilesWindow) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len != 2) {
-            self.status.setText(common.tr("Select exactly two files to compare."));
-            return;
-        }
-        var paths: [2][*:0]u8 = undefined;
-        var got: usize = 0;
-        defer for (paths[0..got]) |p| glib.free(p);
-        for (files.items) |f| {
-            const p = f.getPath() orelse break;
-            if (f.queryFileType(.{}, null) == .directory) {
-                glib.free(p);
-                break;
-            }
-            paths[got] = p;
-            got += 1;
-        }
-        if (got != 2) {
-            self.status.setText(common.tr("Only two files on this computer can be compared."));
-            return;
-        }
-        const script =
-            \\dir="${XDG_RUNTIME_DIR:-/tmp}"; out=$(mktemp "$dir/dkde-compare-XXXXXX.diff") || exit 1
-            \\{ diff -u -- "$1" "$2" 2>&1 || [ $? -eq 1 ]; } > "$out"
-            \\[ -s "$out" ] || echo 'The two files are identical.' > "$out"
-            \\exec dkde-edit "$out"
-        ;
-        common.appinfo.spawnIn(self.allocator, &.{ "sh", "-c", script, "sh", std.mem.span(paths[0]), std.mem.span(paths[1]) }, null);
-    }
-
-    /// Space: a quick look at the one selected file.
-    fn quickPreview(self: *FilesWindow) void {
-        const file = self.singleSelected() orelse return;
-        defer file.as(gobject.Object).unref();
-        preview.show(self.window.as(gtk.Window), file);
-    }
-
-    fn renameMany(self: *FilesWindow) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len < 2) {
-            self.status.setText(common.tr("Select two or more items to rename."));
-            return;
-        }
-        bulkui.show(self.window.as(gtk.Window), files.items, .{ .data = self, .call = onManyRenamed });
-    }
-
-    fn onManyRenamed(data: *anyopaque, old_paths: []const []const u8, new_paths: []const []const u8) void {
-        const self: *FilesWindow = @ptrCast(@alignCast(data));
-        const a = std.heap.c_allocator;
-        const pairs = a.alloc(undo.Pair, old_paths.len) catch return;
-        var made: usize = 0;
-        for (old_paths, new_paths) |old, new| {
-            const from = a.dupe(u8, old) catch break;
-            const to = a.dupe(u8, new) catch {
-                a.free(from);
-                break;
-            };
-            pairs[made] = .{ .from = from, .to = to };
-            made += 1;
-        }
-        if (made != old_paths.len) {
-            for (pairs[0..made]) |p| {
-                a.free(p.from);
-                a.free(p.to);
-            }
-            return a.free(pairs);
-        }
-        self.journal.record(.{ .kind = .rename, .pairs = pairs });
-    }
-
-    fn onJobDone(data: *anyopaque, entry: undo.Entry) void {
-        const self: *FilesWindow = @ptrCast(@alignCast(data));
-        self.journal.record(entry);
-    }
-
-    fn undoTrash(ctx: *anyopaque, path: []const u8) bool {
-        _ = ctx;
-        const z = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return false;
-        defer std.heap.c_allocator.free(z);
-        const file = gio.File.newForPath(z);
-        defer file.as(gobject.Object).unref();
-        return file.trash(null, null) != 0;
-    }
-
-    fn undoUntrash(ctx: *anyopaque, original: []const u8) bool {
-        const self: *FilesWindow = @ptrCast(@alignCast(ctx));
-        const a = std.heap.c_allocator;
-        self.readTrashPlaces();
-        for (self.trash_places.items) |place| {
-            const found = (trashcan.findTrashed(a, place, original) catch continue) orelse continue;
-            defer a.free(found);
-            const item = gio.File.newForPath(found);
-            defer item.as(gobject.Object).unref();
-            if (trashcan.restore(a, place, item, null)) |_| return true else |_| {}
-        }
-        return false;
-    }
-
-    /// Ctrl+Z and Ctrl+Shift+Z: takes back (or does again) the last rename, move, copy, move to Trash or
-    /// creation made here. Never overwrites anything, and never deletes: what a copy made goes to the Trash.
-    fn undoOrRedo(self: *FilesWindow, undoing: bool) void {
-        const backend: undo.Backend = .{ .ctx = self, .trash = undoTrash, .untrash = undoUntrash };
-        var label_buf: [96]u8 = undefined;
-        const what = if (undoing) self.journal.undoLabel(&label_buf) else self.journal.redoLabel(&label_buf);
-        var done_buf: [320]u8 = undefined;
-        const outcome = (if (undoing) self.journal.undo(backend) else self.journal.redo(backend)) orelse {
-            self.status.setText(if (undoing) common.tr("Nothing to undo") else common.tr("Nothing to redo"));
-            return;
-        };
-        const text = if (outcome.failed == 0)
-            std.fmt.bufPrintSentinel(&done_buf, "{s}: done", .{what}, 0) catch return
-        else
-            std.fmt.bufPrintSentinel(&done_buf, "{s}: {s}", .{ what, outcome.reason() }, 0) catch return;
-        self.status.setText(text);
-    }
-
-    /// One message for whatever a delete left behind.
-    fn reportStayed(self: *FilesWindow, title: [:0]const u8, failures: *const ops.Failures) void {
-        if (failures.count == 0) return;
-        var buf: [600]u8 = undefined;
-        const text = if (failures.count == 1)
-            std.fmt.bufPrintSentinel(&buf, "{s}", .{failures.reason()}, 0) catch return
-        else
-            std.fmt.bufPrintSentinel(&buf, "{s}\nand {d} more.", .{ failures.reason(), failures.count - 1 }, 0) catch return;
-        common.dialogs.showError(self.window.as(gtk.Window), title, text);
-    }
-
-    fn askDeletePermanently(self: *FilesWindow) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len == 0) return;
-        common.dialogs.choose(
-            self.window.as(gtk.Window),
-            common.tr("Delete permanently?"),
-            common.tr("The selected items will be gone for good. This cannot be undone."),
-            &.{ "Cancel", "Delete" },
-            0,
-            FilesWindow,
-            onDeleteAnswer,
-            self,
-        );
-    }
-
-    fn onDeleteAnswer(self: *FilesWindow, index: c_int) void {
-        if (index == 1) self.removeSelection(.delete);
-    }
-
-    /// Restores trashed items to where they came from (see trash.zig).
-    fn restoreSelection(self: *FilesWindow) void {
-        self.removeSelection(.restore);
-    }
-
-    /// The menu bar offers this from any folder, so it always asks.
-    fn askEmptyTrash(self: *FilesWindow) void {
-        common.dialogs.choose(
-            self.window.as(gtk.Window),
-            common.tr("Empty the Trash?"),
-            common.tr("Everything in the Trash, with what was trashed on other drives, will be gone for good. This cannot be undone."),
-            &.{ "Cancel", "Empty Trash" },
-            0,
-            FilesWindow,
-            onEmptyTrashAnswer,
-            self,
-        );
-    }
-
-    fn onEmptyTrashAnswer(self: *FilesWindow, index: c_int) void {
-        if (index == 1) self.emptyTrash();
-    }
-
-    fn emptyTrash(self: *FilesWindow) void {
-        var job: removal.Removal = .{ .kind = .empty };
-        self.copyTrashPlaces(&job) catch return job.deinit(std.heap.c_allocator);
-        self.startRemoval(job);
-    }
-
-    fn renameSelection(self: *FilesWindow) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len != 1) return;
-        const target = files.items[0];
-        const base = target.getBasename() orelse return;
-        defer glib.free(base);
-        // A name that is not valid text is shown the way GLib shows it; confirming it unchanged renames nothing.
-        const shown = glib.filenameDisplayName(base);
-        defer glib.free(shown);
-
-        const ctx = self.allocator.create(RenameCtx) catch return;
-        const kept = self.allocator.dupe(u8, std.mem.span(shown)) catch {
-            self.allocator.destroy(ctx);
-            return;
-        };
-        ctx.* = .{ .window = self, .file = @ptrCast(target.as(gobject.Object).ref()), .shown = kept };
-        // In the list itself when the item is on the screen; a window of its own only when it is not.
-        if (self.startInlineRename(ctx)) return;
-        self.promptText(common.tr("Rename"), kept, RenameCtx, onRenameText, ctx);
-    }
-
+    pub const recordOne = undoui.recordOne;
+    pub const recordTrashed = undoui.recordTrashed;
+    pub const compareFiles = undoui.compareFiles;
+    pub const quickPreview = undoui.quickPreview;
+    pub const renameMany = undoui.renameMany;
+    pub const onManyRenamed = undoui.onManyRenamed;
+    pub const onJobDone = undoui.onJobDone;
+    pub const undoTrash = undoui.undoTrash;
+    pub const undoUntrash = undoui.undoUntrash;
+    pub const undoOrRedo = undoui.undoOrRedo;
+    pub const reportStayed = undoui.reportStayed;
+    pub const askDeletePermanently = undoui.askDeletePermanently;
+    pub const onDeleteAnswer = undoui.onDeleteAnswer;
+    pub const restoreSelection = undoui.restoreSelection;
+    pub const askEmptyTrash = undoui.askEmptyTrash;
+    pub const onEmptyTrashAnswer = undoui.onEmptyTrashAnswer;
+    pub const emptyTrash = undoui.emptyTrash;
+    pub const renameSelection = undoui.renameSelection;
     // ---- renaming in place ----------------------------------------------------
 
     /// The list items that show a name (a Name cell, or an icon), to find the one to edit. Main loop only.
     var tracked: std.ArrayList(*gtk.ListItem) = .empty;
 
-    fn trackCell(item: *gtk.ListItem) void {
+    pub fn trackCell(item: *gtk.ListItem) void {
         for (tracked.items) |t| if (t == item) return;
         tracked.append(std.heap.c_allocator, item) catch {};
     }
 
-    fn onCellUnbind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onCellUnbind(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         // The row is about to show another file.
         if (self.inline_edit) |e| if (e.item == item) finishInlineEdit(e, false);
     }
 
-    fn onCellTeardown(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
+    pub fn onCellTeardown(_: *gtk.SignalListItemFactory, item_obj: *gobject.Object, self: *FilesWindow) callconv(.c) void {
         const item: *gtk.ListItem = @ptrCast(item_obj);
         if (self.inline_edit) |e| if (e.item == item) finishInlineEdit(e, false);
         for (tracked.items, 0..) |t, i| if (t == item) {
@@ -2958,7 +2105,7 @@ pub const FilesWindow = struct {
     };
 
     /// The item at `pos` that is on the screen in this window.
-    fn visibleCell(self: *FilesWindow, pos: u32) ?*gtk.ListItem {
+    pub fn visibleCell(self: *FilesWindow, pos: u32) ?*gtk.ListItem {
         for (tracked.items) |item| {
             if (item.getPosition() != pos) continue;
             const child = item.getChild() orelse continue;
@@ -2972,7 +2119,7 @@ pub const FilesWindow = struct {
 
     /// Swaps the name of the selected item for a text box, in the list or the icons themselves. False when
     /// the item is not on the screen, which leaves the caller to ask in a window.
-    fn startInlineRename(self: *FilesWindow, ctx: *RenameCtx) bool {
+    pub fn startInlineRename(self: *FilesWindow, ctx: *RenameCtx) bool {
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
         defer bits.unref();
         if (bits.getSize() != 1) return false;
@@ -3014,24 +2161,24 @@ pub const FilesWindow = struct {
         return true;
     }
 
-    fn onInlineActivate(_: *gtk.Entry, edit: *InlineEdit) callconv(.c) void {
+    pub fn onInlineActivate(_: *gtk.Entry, edit: *InlineEdit) callconv(.c) void {
         finishInlineEdit(edit, true);
     }
 
-    fn onInlineKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, edit: *InlineEdit) callconv(.c) c_int {
+    pub fn onInlineKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, edit: *InlineEdit) callconv(.c) c_int {
         if (keyval != gdk.KEY_Escape) return 0;
         finishInlineEdit(edit, false);
         return 1;
     }
 
     /// Clicking elsewhere keeps what was typed, as in other file managers, unless it is not a name.
-    fn onInlineLeave(_: *gtk.EventControllerFocus, edit: *InlineEdit) callconv(.c) void {
+    pub fn onInlineLeave(_: *gtk.EventControllerFocus, edit: *InlineEdit) callconv(.c) void {
         if (edit.finished) return;
         const text = std.mem.span(edit.entry.as(gtk.Editable).getText());
         finishInlineEdit(edit, text.len > 0 and std.mem.indexOfScalar(u8, text, '/') == null);
     }
 
-    fn finishInlineEdit(edit: *InlineEdit, accept: bool) void {
+    pub fn finishInlineEdit(edit: *InlineEdit, accept: bool) void {
         if (edit.finished) return;
         edit.finished = true;
         const self = edit.window;
@@ -3055,14 +2202,14 @@ pub const FilesWindow = struct {
     }
 
     /// The record lives as long as the text box: its signals can still arrive after the edit is over.
-    fn freeInlineEdit(data: ?*anyopaque, _: *gobject.Object) callconv(.c) void {
+    pub fn freeInlineEdit(data: ?*anyopaque, _: *gobject.Object) callconv(.c) void {
         const edit: *InlineEdit = @ptrCast(@alignCast(data.?));
         std.heap.c_allocator.destroy(edit);
     }
 
-    const RenameCtx = struct { window: *FilesWindow, file: *gio.File, shown: []u8 };
+    pub const RenameCtx = struct { window: *FilesWindow, file: *gio.File, shown: []u8 };
 
-    fn onRenameText(ctx: *RenameCtx, text: ?[:0]const u8) void {
+    pub fn onRenameText(ctx: *RenameCtx, text: ?[:0]const u8) void {
         defer {
             ctx.file.as(gobject.Object).unref();
             ctx.window.allocator.free(ctx.shown);
@@ -3082,12 +2229,12 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn newFolder(self: *FilesWindow) void {
+    pub fn newFolder(self: *FilesWindow) void {
         if (self.refusedInArchive(self.current)) return;
         self.promptText(common.tr("New Folder"), "New Folder", FilesWindow, onNewFolderText, self);
     }
 
-    fn onNewFolderText(self: *FilesWindow, text: ?[:0]const u8) void {
+    pub fn onNewFolderText(self: *FilesWindow, text: ?[:0]const u8) void {
         const name = text orelse return;
         const dir = self.current.getChild(name);
         defer dir.as(gobject.Object).unref();
@@ -3102,10 +2249,10 @@ pub const FilesWindow = struct {
     // ---- new file, links, copy location ----------------------------------------------
 
     /// Menu actions for templates start with this; the rest is the template's file name.
-    const template_prefix = "template:";
+    pub const template_prefix = "template:";
 
     /// The folder of templates (the user's Templates folder), when it exists.
-    fn templatesFolder() ?[]const u8 {
+    pub fn templatesFolder() ?[]const u8 {
         const path = glib.getUserSpecialDir(.directory_templates) orelse return null;
         const text = std.mem.span(path);
         if (std.mem.eql(u8, text, std.mem.span(glib.getHomeDir()))) return null;
@@ -3113,7 +2260,7 @@ pub const FilesWindow = struct {
     }
 
     /// One entry per file in the Templates folder ("New from <name>"); returns how many it added.
-    fn templateItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
+    pub fn templateItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
         const folder = templatesFolder() orelse return 0;
         const dir = gio.File.newForPath(@ptrCast(folder.ptr));
         defer dir.as(gobject.Object).unref();
@@ -3154,7 +2301,7 @@ pub const FilesWindow = struct {
     };
 
     /// Asks for a name and makes an empty file, or a copy of the template `template_name`.
-    fn newFile(self: *FilesWindow, template_name: ?[]const u8) void {
+    pub fn newFile(self: *FilesWindow, template_name: ?[]const u8) void {
         if (self.refusedInArchive(self.current)) return;
         const ctx = std.heap.c_allocator.create(NewFile) catch return;
         ctx.* = .{ .window = self, .template = null };
@@ -3170,7 +2317,7 @@ pub const FilesWindow = struct {
         self.promptText(common.tr("New File"), unused, NewFile, onNewFileText, ctx);
     }
 
-    fn onNewFileText(ctx: *NewFile, text: ?[:0]const u8) void {
+    pub fn onNewFileText(ctx: *NewFile, text: ?[:0]const u8) void {
         const self = ctx.window;
         defer {
             if (ctx.template) |t| std.heap.c_allocator.free(t);
@@ -3194,14 +2341,14 @@ pub const FilesWindow = struct {
         self.recordOne(.create_file, null, file);
     }
 
-    fn fileFailed(self: *FilesWindow, title: [:0]const u8, err: ?*glib.Error) void {
+    pub fn fileFailed(self: *FilesWindow, title: [:0]const u8, err: ?*glib.Error) void {
         const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
         common.dialogs.showError(self.window.as(gtk.Window), title, std.mem.span(message));
         if (err) |e| e.free();
     }
 
     /// Puts the path of each selected item (or of the open folder) on the clipboard, one per line.
-    fn copyLocation(self: *FilesWindow) void {
+    pub fn copyLocation(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         var text: std.ArrayList(u8) = .empty;
@@ -3215,7 +2362,7 @@ pub const FilesWindow = struct {
     }
 
     /// The path of `file`, or its address for a server, and a line break.
-    fn appendLocation(self: *FilesWindow, out: *std.ArrayList(u8), file: *gio.File) void {
+    pub fn appendLocation(self: *FilesWindow, out: *std.ArrayList(u8), file: *gio.File) void {
         if (file.getPath()) |p| {
             defer glib.free(p);
             out.appendSlice(self.allocator, std.mem.span(p)) catch return;
@@ -3228,7 +2375,7 @@ pub const FilesWindow = struct {
     }
 
     /// A symbolic link to each selected item, beside it: "Link to NAME".
-    fn createLinks(self: *FilesWindow) void {
+    pub fn createLinks(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         for (files.items) |file| {
@@ -3255,7 +2402,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn showProperties(self: *FilesWindow) void {
+    pub fn showProperties(self: *FilesWindow) void {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
         // The menu offers it for one item; the key must not quietly pick the first of several.
@@ -3266,7 +2413,7 @@ pub const FilesWindow = struct {
 
     const AdminDone = struct { window: *FilesWindow };
 
-    fn onAdminDone(done: *AdminDone, outcome: common.elevate.Outcome, message: []const u8) void {
+    pub fn onAdminDone(done: *AdminDone, outcome: common.elevate.Outcome, message: []const u8) void {
         defer std.heap.c_allocator.destroy(done);
         if (outcome != .failed) return;
         var buf: [512]u8 = undefined;
@@ -3274,7 +2421,7 @@ pub const FilesWindow = struct {
     }
 
     /// Opens the current folder in a second file manager running as root.
-    fn openAsAdmin(self: *FilesWindow) void {
+    pub fn openAsAdmin(self: *FilesWindow) void {
         const path_c = self.current.getPath() orelse return;
         defer glib.free(path_c);
         const a = std.heap.c_allocator;
@@ -3295,11 +2442,11 @@ pub const FilesWindow = struct {
         common.elevate.run(self.window.as(gtk.Window), "Open this folder with administrator rights", view, "", AdminDone, onAdminDone, done);
     }
 
-    fn onMenubarAction(self: *FilesWindow, action: []const u8) void {
+    pub fn onMenubarAction(self: *FilesWindow, action: []const u8) void {
         self.perform(action, null);
     }
 
-    fn toggleHidden(self: *FilesWindow) void {
+    pub fn toggleHidden(self: *FilesWindow) void {
         self.show_hidden = !self.show_hidden;
         common.menubar.setChecked(self.window, "toggle-hidden", self.show_hidden);
         self.filter.as(gtk.Filter).changed(.different);
@@ -3307,13 +2454,13 @@ pub const FilesWindow = struct {
         self.config.setBool("files", "show-hidden", self.show_hidden) catch {};
     }
 
-    fn addBookmark(self: *FilesWindow) void {
+    pub fn addBookmark(self: *FilesWindow) void {
         const path_c = self.current.getPath() orelse return;
         defer glib.free(path_c);
         self.addBookmarkPath(std.mem.span(path_c));
     }
 
-    fn addBookmarkPath(self: *FilesWindow, path: []const u8) void {
+    pub fn addBookmarkPath(self: *FilesWindow, path: []const u8) void {
         const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse
             self.allocator.alloc([]u8, 0) catch return;
         defer common.config.freeStringList(self.allocator, existing);
@@ -3327,7 +2474,7 @@ pub const FilesWindow = struct {
         self.rebuildSidebar();
     }
 
-    fn removeBookmark(self: *FilesWindow, path: []const u8) void {
+    pub fn removeBookmark(self: *FilesWindow, path: []const u8) void {
         const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
         defer common.config.freeStringList(self.allocator, existing);
         var list: std.ArrayList([]const u8) = .empty;
@@ -3339,7 +2486,7 @@ pub const FilesWindow = struct {
     }
 
     /// Gives the bookmark `path` its own name (null or empty: the folder's name again).
-    fn setBookmarkLabel(self: *FilesWindow, path: []const u8, name: ?[]const u8) void {
+    pub fn setBookmarkLabel(self: *FilesWindow, path: []const u8, name: ?[]const u8) void {
         const paths = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
         defer common.config.freeStringList(self.allocator, paths);
         const labels = self.config.getStringList(self.allocator, "bookmarks", "labels") catch null;
@@ -3353,7 +2500,7 @@ pub const FilesWindow = struct {
     }
 
     /// Moves the bookmark `path` up (-1) or down (+1) in the sidebar.
-    fn moveBookmark(self: *FilesWindow, path: []const u8, delta: i32) void {
+    pub fn moveBookmark(self: *FilesWindow, path: []const u8, delta: i32) void {
         const existing = (self.config.getStringList(self.allocator, "bookmarks", "paths") catch null) orelse return;
         defer common.config.freeStringList(self.allocator, existing);
         var from: ?usize = null;
@@ -3373,7 +2520,7 @@ pub const FilesWindow = struct {
 
     const BookmarkName = struct { window: *FilesWindow, path: [:0]u8 };
 
-    fn onBookmarkName(ctx: *BookmarkName, text: ?[:0]const u8) void {
+    pub fn onBookmarkName(ctx: *BookmarkName, text: ?[:0]const u8) void {
         defer {
             std.heap.c_allocator.free(ctx.path);
             std.heap.c_allocator.destroy(ctx);
@@ -3383,7 +2530,7 @@ pub const FilesWindow = struct {
         ctx.window.rebuildSidebar();
     }
 
-    fn renameBookmark(self: *FilesWindow, path: []const u8) void {
+    pub fn renameBookmark(self: *FilesWindow, path: []const u8) void {
         const ctx = std.heap.c_allocator.create(BookmarkName) catch return;
         ctx.* = .{ .window = self, .path = std.heap.c_allocator.dupeSentinel(u8, path, 0) catch return std.heap.c_allocator.destroy(ctx) };
         const labels = self.config.getStringList(self.allocator, "bookmarks", "labels") catch null;
@@ -3395,7 +2542,7 @@ pub const FilesWindow = struct {
     // ---- text prompt -----------------------------------------------------
 
     /// A small modal asking for one line of text; `callback` gets null on cancel.
-    fn promptText(
+    pub fn promptText(
         self: *FilesWindow,
         title: [:0]const u8,
         initial: []const u8,
@@ -3481,1158 +2628,76 @@ pub const FilesWindow = struct {
         entry.as(gtk.Editable).selectRegion(0, pure.stemChars(initial));
     }
 
-    // ---- context menu ----------------------------------------------------
-
-    fn showContextMenu(self: *FilesWindow, parent: *gtk.Widget, x: f64, y: f64, on_item: bool) void {
-        const popover = gtk.Popover.new();
-        popover.as(gtk.Widget).addCssClass("dkde-context-menu");
-        popover.as(gtk.Widget).setParent(parent);
-        popover.setHasArrow(0);
-        const rect: gdk.Rectangle = .{ .f_x = @intFromFloat(x), .f_y = @intFromFloat(y), .f_width = 1, .f_height = 1 };
-        popover.setPointingTo(&rect);
-        _ = gtk.Popover.signals.closed.connect(popover, *FilesWindow, &onMenuClosed, self, .{});
-
-        const box = gtk.Box.new(.vertical, 0);
-
-        var sel = self.describeSelection(on_item);
-        defer sel.deinit(self.allocator);
-        log.debug("context menu: item={} count={d} dir={} archive={}", .{ sel.on_item, sel.count, sel.is_dir, sel.archive != null });
-
-        // Quick row: emoji buttons.
-        const quick = self.configuredIds("quick", context.default_quick);
-        defer quick.deinit(self.allocator);
-        const row = gtk.Box.new(.horizontal, 2);
-        row.as(gtk.Widget).addCssClass("dkde-quick-row");
-        row.as(gtk.Widget).setMarginBottom(1);
-        var quick_count: usize = 0;
-        for (quick.ids) |id| {
-            const entry = self.entryFor(id, &sel) orelse continue;
-            defer if (entry.free_label) self.allocator.free(entry.label);
-            self.quickButton(row, popover, id, entry);
-            quick_count += 1;
-        }
-        if (quick_count > 0) {
-            box.append(row.as(gtk.Widget));
-            box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
-        }
-
-        if (sel.on_item and sel.count == 1 and self.find.showing_results) {
-            self.menuItem(box, popover, common.tr("Show in Its Folder"), "show-in-folder", true);
-            box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
-        }
-
-        // Text entries.
-        const list = if (sel.on_item) self.configuredIds("item", context.default_item) else self.configuredIds("folder", context.default_folder);
-        defer list.deinit(self.allocator);
-        var pending_separator = false;
-        var shown: usize = 0;
-        for (list.ids) |id| {
-            if (std.mem.eql(u8, id, context.separator)) {
-                pending_separator = true;
-                continue;
-            }
-            if (std.mem.eql(u8, id, "open-with")) {
-                if (sel.single != null and !sel.is_dir and !sel.in_trash) {
-                    if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
-                    pending_separator = false;
-                    shown += self.openWithItems(box, popover);
-                }
-                continue;
-            }
-            if (std.mem.eql(u8, id, "new-from-template")) {
-                if (!sel.on_item and !sel.in_trash and !self.find.showing_results) {
-                    const before = shown;
-                    if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
-                    shown += self.templateItems(box, popover);
-                    if (shown > before) pending_separator = false;
-                }
-                continue;
-            }
-            const entry = self.entryFor(id, &sel) orelse continue;
-            if (pending_separator and shown > 0) box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
-            pending_separator = false;
-            defer if (entry.free_label) self.allocator.free(entry.label);
-            const action_id = if (sel.on_item and std.mem.eql(u8, id, "bookmark")) "bookmark-folder" else id;
-            self.menuItem(box, popover, entry.label, action_id, entry.enabled);
-            shown += 1;
-        }
-        // A popover taller than its window is not shown at all on X11 (a blank box appears
-        // below the window): when the menu is longer than the window, keep it inside and scroll.
-        const room = @max(160, self.window.as(gtk.Widget).getHeight() - 48);
-        var natural: c_int = 0;
-        box.as(gtk.Widget).measure(.vertical, -1, null, &natural, null, null);
-        if (natural > room) {
-            const scroller = gtk.ScrolledWindow.new();
-            scroller.setPolicy(.never, .automatic);
-            scroller.setPropagateNaturalWidth(1);
-            scroller.setPropagateNaturalHeight(1);
-            scroller.setMaxContentHeight(room);
-            scroller.setChild(box.as(gtk.Widget));
-            popover.setChild(scroller.as(gtk.Widget));
-        } else {
-            popover.setChild(box.as(gtk.Widget));
-        }
-        log.debug("context menu: {d} entries, popping up", .{shown});
-        popover.popup();
-    }
-
-    /// What the menu needs to know about the selection (or the folder).
-    const SelectionFacts = struct {
-        on_item: bool,
-        count: usize = 0,
-        in_trash: bool = false,
-        single: ?*gio.File = null,
-        is_dir: bool = false,
-        is_regular: bool = false,
-        is_exec: bool = false,
-        archive: ?archive.Kind = null,
-        /// A picture (by its content type).
-        image: bool = false,
-        /// An AppImage, and whether it is in the applications menu.
-        appimage: bool = false,
-        appimage_in_menu: bool = false,
-
-        fn deinit(self: *SelectionFacts, _: std.mem.Allocator) void {
-            if (self.single) |f| f.as(gobject.Object).unref();
-        }
-    };
-
-    fn describeSelection(self: *FilesWindow, on_item: bool) SelectionFacts {
-        var facts: SelectionFacts = .{ .on_item = false, .in_trash = self.isInTrash() };
-        var files = self.selectedFiles() catch return facts;
-        defer freeFiles(self.allocator, &files);
-        facts.count = files.items.len;
-        facts.on_item = on_item and files.items.len > 0;
-        if (files.items.len != 1) return facts;
-        const file = files.items[0];
-        facts.single = @ptrCast(file.as(gobject.Object).ref());
-        const listed = self.singleSelectedInfo();
-        const info = listed orelse file.queryInfo("standard::type,standard::name,standard::content-type,unix::mode", .{}, null, null) orelse return facts;
-        defer info.as(gobject.Object).unref();
-        facts.is_dir = info.getFileType() == .directory;
-        facts.is_regular = info.getFileType() == .regular;
-        if (info.hasAttribute("unix::mode") != 0) facts.is_exec = info.getAttributeUint32("unix::mode") & 0o111 != 0;
-        if (facts.is_regular) facts.archive = archive.kindOf(std.mem.span(info.getName()));
-        if (facts.is_regular) if (info.getContentType()) |ct| {
-            facts.image = std.mem.startsWith(u8, std.mem.span(ct), "image/");
-        };
-        if (facts.is_regular) if (file.getPath()) |p| {
-            defer glib.free(p);
-            const path = std.mem.span(p);
-            if (common.appimage.isAppImage(path)) {
-                facts.appimage = true;
-                facts.appimage_in_menu = common.appimage.isIntegrated(self.allocator, path);
-            }
-        };
-        return facts;
-    }
-
-    const Entry = struct { label: [:0]const u8, enabled: bool = true, free_label: bool = false };
-
-    /// The menu entry for `id`, or null when it does not apply here.
-    fn entryFor(self: *FilesWindow, id: []const u8, sel: *const SelectionFacts) ?Entry {
-        const eql = std.mem.eql;
-        const item = sel.on_item;
-        const t = common.tr;
-        if (eql(u8, id, "open")) return if (item) .{ .label = t("Open") } else null;
-        if (eql(u8, id, "open-with-choose")) return if (item and !sel.in_trash and !sel.is_dir) .{ .label = t("Open With\u{2026}") } else null;
-        if (eql(u8, id, "wallpaper")) return if (item and sel.image and sel.count == 1 and !sel.in_trash) .{ .label = t("Set as Wallpaper") } else null;
-        if (eql(u8, id, "open-tab")) return if (item and (sel.is_dir or sel.archive != null)) .{ .label = t("Open in New Tab") } else null;
-        if (eql(u8, id, "open-window")) return if (!item or sel.is_dir or sel.archive != null) .{ .label = t("Open in New Window") } else null;
-        if (eql(u8, id, "run")) return if (item and sel.is_regular and sel.is_exec and !sel.in_trash) .{ .label = t("Run") } else null;
-        if (eql(u8, id, "run-admin")) return if (item and sel.is_regular and sel.is_exec and !sel.in_trash) .{ .label = t("Run as Administrator") } else null;
-        if (eql(u8, id, "exec")) {
-            if (!item or !sel.is_regular or sel.in_trash) return null;
-            return .{ .label = if (sel.is_exec) t("Unmark as Executable") else t("Mark as Executable") };
-        }
-        if (eql(u8, id, "appimage-menu")) {
-            if (!item or !sel.appimage or sel.in_trash) return null;
-            return .{ .label = if (sel.appimage_in_menu) t("Remove from Applications Menu") else t("Add to Applications Menu") };
-        }
-        if (eql(u8, id, "extract")) {
-            if (sel.archive == null or !item or sel.in_trash) return null;
-            return .{ .label = t("Extract Here") };
-        }
-        if (eql(u8, id, "extract-to")) return if (sel.archive != null and item and !sel.in_trash) .{ .label = t("Extract To\u{2026}") } else null;
-        if (eql(u8, id, "compress-zip")) return if (item and !sel.in_trash) .{ .label = t("Compress to .zip") } else null;
-        if (eql(u8, id, "compress-targz")) return if (item and !sel.in_trash) .{ .label = t("Compress to .tar.gz") } else null;
-        if (eql(u8, id, "compress-tarxz")) return if (item and !sel.in_trash) .{ .label = t("Compress to .tar.xz") } else null;
-        if (eql(u8, id, "compress-tarzst")) return if (item and !sel.in_trash) .{ .label = t("Compress to .tar.zst") } else null;
-        if (eql(u8, id, "compress-7z")) return if (item and !sel.in_trash) .{ .label = t("Compress to .7z") } else null;
-        if (eql(u8, id, "restore")) return if (item and sel.in_trash) .{ .label = t("Restore") } else null;
-        if (eql(u8, id, "delete-permanent")) return if (item and sel.in_trash) .{ .label = t("Delete Permanently") } else null;
-        if (eql(u8, id, "empty-trash")) return if (!item and sel.in_trash) .{ .label = t("Empty Trash") } else null;
-        if (eql(u8, id, "cut")) return if (item and !sel.in_trash) .{ .label = t("Cut") } else null;
-        if (eql(u8, id, "copy")) return if (item) .{ .label = t("Copy") } else null;
-        if (eql(u8, id, "paste")) return if (!sel.in_trash and !self.find.showing_results) .{ .label = t("Paste"), .enabled = self.clipboardHasFiles() } else null;
-        if (eql(u8, id, "compare")) return if (item and !sel.in_trash and sel.count == 2) .{ .label = t("Compare Two Files") } else null;
-        if (eql(u8, id, "rename-many")) return if (item and !sel.in_trash and sel.count > 1) .{ .label = t("Rename Many\u{2026}") } else null;
-        if (eql(u8, id, "rename")) return if (item and !sel.in_trash) .{ .label = t("Rename\u{2026}"), .enabled = sel.count == 1 } else null;
-        if (eql(u8, id, "trash")) return if (item and !sel.in_trash) .{ .label = t("Move to Trash") } else null;
-        if (eql(u8, id, "new-folder")) return if (!item and !sel.in_trash and !self.find.showing_results) .{ .label = t("New Folder") } else null;
-        if (eql(u8, id, "new-file")) return if (!item and !sel.in_trash and !self.find.showing_results) .{ .label = t("New File") } else null;
-        if (eql(u8, id, "copy-location")) return .{ .label = t("Copy Location") };
-        if (eql(u8, id, "link")) return if (item and !sel.in_trash and !self.find.showing_results) .{ .label = t("Create Link") } else null;
-        if (eql(u8, id, "terminal-here")) return if (!sel.in_trash) .{ .label = t("Open Terminal Here") } else null;
-        if (eql(u8, id, "open-admin")) return if (!sel.in_trash) .{ .label = t("Open Folder as Administrator") } else null;
-        if (eql(u8, id, "toggle-hidden")) return .{ .label = t("Show Hidden Files") };
-        if (eql(u8, id, "bookmark")) return if (!sel.in_trash and (!item or (sel.count == 1 and sel.is_dir))) .{ .label = t("Add to Bookmarks") } else null;
-        if (eql(u8, id, "properties")) return .{ .label = t("Properties"), .enabled = !item or sel.count == 1 };
-        if (std.mem.startsWith(u8, id, context.command_prefix)) {
-            const label = self.allocator.dupeSentinel(u8, id[context.command_prefix.len..], 0) catch return null;
-            return .{ .label = label, .enabled = sel.on_item or !self.commandNeedsFile(id), .free_label = true };
-        }
-        return null;
-    }
-
-    fn commandNeedsFile(self: *FilesWindow, id: []const u8) bool {
-        const name = self.allocator.dupeSentinel(u8, id[context.command_prefix.len..], 0) catch return false;
-        defer self.allocator.free(name);
-        const template = self.config.getString(self.allocator, "context-commands", name, "") catch return false;
-        defer self.allocator.free(template);
-        return std.mem.indexOf(u8, template, "%f") != null or std.mem.indexOf(u8, template, "%F") != null;
-    }
-
-    const IdList = struct {
-        ids: []const []const u8,
-        /// Backing text when the ids came from the configuration.
-        owned_text: ?[]u8 = null,
-
-        fn deinit(self: IdList, allocator: std.mem.Allocator) void {
-            allocator.free(self.ids);
-            if (self.owned_text) |t| allocator.free(t);
-        }
-    };
-
-    /// `[context] <key>` as ids, or the default when it is not set.
-    fn configuredIds(self: *FilesWindow, key: [:0]const u8, default: []const u8) IdList {
-        const text = self.config.getString(self.allocator, "context", key, "") catch return .{ .ids = &.{} };
-        if (text.len == 0) {
-            self.allocator.free(text);
-            const ids = context.parseList(self.allocator, default) catch &.{};
-            return .{ .ids = ids };
-        }
-        const ids = context.parseList(self.allocator, text) catch {
-            self.allocator.free(text);
-            return .{ .ids = &.{} };
-        };
-        return .{ .ids = ids, .owned_text = text };
-    }
-
-    fn quickButton(self: *FilesWindow, row: *gtk.Box, popover: *gtk.Popover, id: []const u8, entry: Entry) void {
-        const themed = if (context.iconName(id)) |n| (if (gdk.Display.getDefault()) |d| gtk.IconTheme.getForDisplay(d).hasIcon(n.ptr) != 0 else false) else false;
-        const button = if (themed)
-            gtk.Button.newFromIconName(context.iconName(id).?.ptr)
-        else
-            gtk.Button.newWithLabel(@ptrCast(context.emoji(id).ptr));
-        button.setHasFrame(0);
-        button.as(gtk.Widget).setSensitive(@intFromBool(entry.enabled));
-        button.as(gtk.Widget).setHexpand(1);
-        const ctx = std.heap.c_allocator.create(MenuAction) catch return;
-        const owned = std.heap.c_allocator.dupe(u8, id) catch {
-            std.heap.c_allocator.destroy(ctx);
-            return;
-        };
-        ctx.* = .{ .window = self, .popover = popover, .action = owned, .owned = true };
-        // Each button sets its own tip when asked; a plain tooltip-text shows the
-        // first button's text for every button in a popover.
-        ctx.tip = std.heap.c_allocator.dupeSentinel(u8, entry.label, 0) catch null;
-        button.as(gtk.Widget).setHasTooltip(1);
-        _ = gtk.Widget.signals.query_tooltip.connect(button, *MenuAction, &onQueryTooltip, ctx, .{});
-        _ = gtk.Button.signals.clicked.connect(button, *MenuAction, &onMenuAction, ctx, .{});
-        _ = gtk.Widget.signals.destroy.connect(button, *MenuAction, &onMenuActionDestroy, ctx, .{});
-        row.append(button.as(gtk.Widget));
-    }
-
-    const MenuAction = struct {
-        window: *FilesWindow,
-        popover: *gtk.Popover,
-        action: []const u8,
-        app: ?*gio.AppInfo = null,
-        /// `action` was allocated for this button.
-        owned: bool = false,
-        tip: ?[:0]u8 = null,
-    };
-
-    fn onQueryTooltip(_: *gtk.Button, _: c_int, _: c_int, _: c_int, tooltip: *gtk.Tooltip, ctx: *MenuAction) callconv(.c) c_int {
-        const tip = ctx.tip orelse return 0;
-        tooltip.setText(tip.ptr);
-        return 1;
-    }
-
-    fn menuItem(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover, label: [:0]const u8, action: []const u8, enabled: bool) void {
-        const button = gtk.Button.newWithLabel(label);
-        button.setHasFrame(0);
-        button.as(gtk.Widget).setSensitive(@intFromBool(enabled));
-        if (button.getChild()) |child| {
-            const l: *gtk.Label = @ptrCast(child);
-            l.setXalign(0);
-        }
-        const ctx = std.heap.c_allocator.create(MenuAction) catch return;
-        const owned = std.heap.c_allocator.dupe(u8, action) catch {
-            std.heap.c_allocator.destroy(ctx);
-            return;
-        };
-        ctx.* = .{ .window = self, .popover = popover, .action = owned, .owned = true };
-        _ = gtk.Button.signals.clicked.connect(button, *MenuAction, &onMenuAction, ctx, .{});
-        _ = gtk.Widget.signals.destroy.connect(button, *MenuAction, &onMenuActionDestroy, ctx, .{});
-        box.append(button.as(gtk.Widget));
-    }
-
-    /// "Open With" entries for the selected file; returns how many it added.
-    fn openWithItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
-        var files = self.selectedFiles() catch return 0;
-        defer freeFiles(self.allocator, &files);
-        const listed = self.singleSelectedInfo();
-        const info = listed orelse files.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return 0;
-        defer info.as(gobject.Object).unref();
-        const content_type = info.getContentType() orelse return 0;
-        const apps = gio.AppInfo.getAllForType(content_type);
-        // The list owns a reference to each program.
-        defer apps.freeFull(@ptrCast(&gobject.Object.unref));
-
-        var shown: usize = 0;
-        var node: ?*glib.List = apps;
-        while (node) |n| : (node = n.f_next) {
-            if (shown >= 6) break;
-            const app: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
-            var buf: [256]u8 = undefined;
-            const label = std.fmt.bufPrintSentinel(&buf, "Open With {s}", .{std.mem.span(app.getDisplayName())}, 0) catch continue;
-            const button = gtk.Button.newWithLabel(label);
-            button.setHasFrame(0);
-            if (button.getChild()) |child| {
-                const l: *gtk.Label = @ptrCast(child);
-                l.setXalign(0);
-            }
-            const ctx = std.heap.c_allocator.create(MenuAction) catch return shown;
-            ctx.* = .{ .window = self, .popover = popover, .action = "open-with", .app = @ptrCast(app.as(gobject.Object).ref()) };
-            _ = gtk.Button.signals.clicked.connect(button, *MenuAction, &onMenuAction, ctx, .{});
-            _ = gtk.Widget.signals.destroy.connect(button, *MenuAction, &onMenuActionDestroy, ctx, .{});
-            box.append(button.as(gtk.Widget));
-            shown += 1;
-        }
-        return shown;
-    }
-
-    fn onMenuActionDestroy(_: *gtk.Button, ctx: *MenuAction) callconv(.c) void {
-        if (ctx.app) |app| app.as(gobject.Object).unref();
-        if (ctx.owned) std.heap.c_allocator.free(ctx.action);
-        if (ctx.tip) |t| std.heap.c_allocator.free(t);
-        std.heap.c_allocator.destroy(ctx);
-    }
-
-    fn onMenuClosed(popover: *gtk.Popover, _: *FilesWindow) callconv(.c) void {
-        // Unparenting from inside the signal can crash GTK; do it when idle.
-        _ = glib.idleAdd(unparentIdle, popover);
-    }
-
-    fn unparentIdle(data: ?*anyopaque) callconv(.c) c_int {
-        const popover: *gtk.Popover = @ptrCast(@alignCast(data.?));
-        popover.as(gtk.Widget).unparent();
-        return 0;
-    }
-
-    fn onMenuAction(_: *gtk.Button, ctx: *MenuAction) callconv(.c) void {
-        ctx.popover.popdown();
-        ctx.window.perform(ctx.action, ctx.app);
-    }
-
-    /// Runs a named action: the one place menus and shortcuts meet.
-    // ---- archives ---------------------------------------------------------------------
-
-    fn nameTaken(dir: *gio.File, name: []const u8) bool {
-        var buf: [512]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch return true;
-        const child = dir.getChild(z);
-        defer child.as(gobject.Object).unref();
-        return child.queryExists(null) != 0;
-    }
-
-    const OpenMode = enum { here, tab, window };
-
-    /// The name when `file` is an archive dkde can unpack (by its suffix), else null.
-    fn archiveName(_: *FilesWindow, file: *gio.File) ?archive.Kind {
-        const n = file.getBasename() orelse return null;
-        defer glib.free(n);
-        return archive.kindOf(std.mem.span(n));
-    }
-
-    /// This program, run again as the archive helper (see arc.zig and main.zig).
-    fn selfExe(self: *FilesWindow) ?[:0]u8 {
-        const target = glib.fileReadLink("/proc/self/exe", null) orelse return null;
-        defer glib.free(target);
-        return self.allocator.dupeSentinel(u8, std.mem.span(target), 0) catch null;
-    }
-
-    /// Where unpacked archives are kept for browsing.
-    fn archiveCache(self: *FilesWindow) ?[]u8 {
-        return std.fmt.allocPrint(self.allocator, "{s}/dkde/archives", .{std.mem.span(glib.getUserCacheDir())}) catch null;
-    }
-
-    /// The cache folder an archive view lives in: `<cache>/archives/<id>/contents`,
-    /// with the archive's own path in `<id>/source`. `root` is the contents folder.
-    const ArchiveRoot = struct {
-        root: []u8,
-        source: []u8,
-        fn free(self: ArchiveRoot, a: std.mem.Allocator) void {
-            a.free(self.root);
-            a.free(self.source);
-        }
-    };
-
-    fn archiveRoot(a: std.mem.Allocator, path: []const u8) ?ArchiveRoot {
-        const marker = "/dkde/archives/";
-        const at = std.mem.indexOf(u8, path, marker) orelse return null;
-        const after = at + marker.len;
-        const slash = std.mem.indexOfScalarPos(u8, path, after, '/') orelse return null;
-        const rest = path[slash..];
-        const contents = "/contents";
-        if (!std.mem.startsWith(u8, rest, contents)) return null;
-        if (rest.len > contents.len and rest[contents.len] != '/') return null;
-        const root = a.dupe(u8, path[0 .. slash + contents.len]) catch return null;
-        const source_file = std.fmt.allocPrintSentinel(a, "{s}/source", .{path[0..slash]}, 0) catch {
-            a.free(root);
-            return null;
-        };
-        defer a.free(source_file);
-        var contents_ptr: [*]u8 = undefined;
-        var len: usize = 0;
-        if (glib.fileGetContents(source_file, &contents_ptr, &len, null) == 0) {
-            a.free(root);
-            return null;
-        }
-        defer glib.free(contents_ptr);
-        const source = a.dupe(u8, contents_ptr[0..len]) catch {
-            a.free(root);
-            return null;
-        };
-        return .{ .root = root, .source = source };
-    }
-
-    /// Unpacks an archive into the cache (once; later opens reuse it) and shows it
-    /// here, in a new tab or in a new window.
-    fn openArchive(self: *FilesWindow, file: *gio.File, mode: OpenMode) void {
-        if (self.opening != null) return self.status.setText(common.tr("Still opening an archive\u{2026}"));
-        const path_c = file.getPath() orelse {
-            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), common.tr("Copy it to this computer first."));
-        };
-        defer glib.free(path_c);
-        const path = std.mem.span(path_c);
-        const info = file.queryInfo("standard::size,time::modified", .{}, null, null) orelse return;
-        defer info.as(gobject.Object).unref();
-        var hash = std.hash.Wyhash.init(0);
-        hash.update(path);
-        hash.update(std.mem.asBytes(&info.getSize()));
-        hash.update(std.mem.asBytes(&info.getModificationDateTime().?.toUnix()));
-        const cache = self.archiveCache() orelse return;
-        defer self.allocator.free(cache);
-        const dir = std.fmt.allocPrint(self.allocator, "{s}/{x}", .{ cache, hash.final() }) catch return;
-        defer self.allocator.free(dir);
-        const contents = std.fmt.allocPrintSentinel(self.allocator, "{s}/contents", .{dir}, 0) catch return;
-        // Ownership passes to `self.opening` once the unpack starts.
-        var handed_over = false;
-        defer if (!handed_over) self.allocator.free(contents);
-
-        if (glib.fileTest(contents, .{ .is_dir = true }) != 0) {
-            // In use again: its age starts over, so a start-up clean-up (here or in another window) leaves it.
-            if (self.allocator.dupeSentinel(u8, dir, 0)) |dir_touch| {
-                defer self.allocator.free(dir_touch);
-                _ = utimensat(-100, dir_touch, null, 0);
-            } else |_| {}
-            return self.showArchive(contents, mode);
-        }
-
-        const dir_z = self.allocator.dupeSentinel(u8, dir, 0) catch return;
-        defer self.allocator.free(dir_z);
-        _ = glib.mkdirWithParents(dir_z, 0o700);
-        const source_z = std.fmt.allocPrintSentinel(self.allocator, "{s}/source", .{dir}, 0) catch return;
-        defer self.allocator.free(source_z);
-        _ = glib.fileSetContents(source_z, path.ptr, @intCast(path.len), null);
-        const exe = self.selfExe() orelse return;
-        defer self.allocator.free(exe);
-        self.opening = .{ .dest = contents, .mode = mode };
-        handed_over = true;
-        self.status.setText(common.tr("Opening the archive\u{2026}"));
-        common.proc.run(FilesWindow, self.proc_guard, &.{ exe, "--archive-extract", path, contents }, onArchiveOpened);
-    }
-
-    fn showArchiveNote(self: *FilesWindow, out: []const u8) void {
-        const note = std.mem.trim(u8, out, " \n");
-        if (note.len == 0) return;
-        log.warn("{s}", .{note});
-        const text = self.allocator.dupeSentinel(u8, note, 0) catch return;
-        defer self.allocator.free(text);
-        common.dialogs.showError(self.window.as(gtk.Window), common.tr("Archive"), text);
-    }
-
-    fn onArchiveOpened(self: *FilesWindow, ok: bool, out: []const u8) void {
-        const pending = self.opening orelse return;
-        self.opening = null;
-        defer self.allocator.free(pending.dest);
-        if (!ok) {
-            self.updateStatus();
-            // An archive this program cannot read (a password, a method it lacks) goes to the program
-            // that is set to open that kind of file, when there is one.
-            if (self.openArchiveElsewhere(pending.dest)) return;
-            const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else if (common.proc.lastErrorDetail()) |why| why else "The archive could not be opened.", 0) catch return;
-            defer self.allocator.free(text);
-            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot open this archive"), text);
-        }
-        // When the unpacking ended: what is newer than this inside was put there since.
-        const stamp = std.fmt.allocPrintSentinel(self.allocator, "{s}/../opened", .{pending.dest}, 0) catch return;
-        defer self.allocator.free(stamp);
-        _ = glib.fileSetContents(stamp, "", 0, null);
-        self.showArchiveNote(out);
-        self.showArchive(pending.dest, pending.mode);
-    }
-
-    /// Hands the archive whose unpacking failed to the default (or, failing that, the first) application
-    /// for its type. `dest` is its `contents` folder; the archive's path is in `../source`.
-    fn openArchiveElsewhere(self: *FilesWindow, dest: [:0]const u8) bool {
-        const source_file = std.fmt.allocPrintSentinel(self.allocator, "{s}/../source", .{dest}, 0) catch return false;
-        defer self.allocator.free(source_file);
-        var content: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(source_file, &content, &length, null) == 0) return false;
-        defer glib.free(content);
-        const path = self.allocator.dupeSentinel(u8, content[0..length], 0) catch return false;
-        defer self.allocator.free(path);
-        const file = gio.File.newForPath(path);
-        defer file.as(gobject.Object).unref();
-        const info = file.queryInfo("standard::content-type", .{}, null, null) orelse return false;
-        defer info.as(gobject.Object).unref();
-        const content_type = info.getContentType() orelse return false;
-        // Our own archive handling is what failed; do not hand the file back to ourselves.
-        const app = blk: {
-            if (gio.AppInfo.getDefaultForType(content_type, 0)) |d| {
-                if (!ownApp(d)) break :blk d;
-                d.as(gobject.Object).unref();
-            }
-            const all = gio.AppInfo.getAllForType(content_type);
-            defer glib.List.free(all);
-            var node: ?*glib.List = all;
-            while (node) |n| : (node = n.f_next) {
-                const candidate: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
-                if (ownApp(candidate)) continue;
-                break :blk @as(*gio.AppInfo, @ptrCast(@alignCast(candidate.as(gobject.Object).ref())));
-            }
-            return false;
-        };
-        defer app.as(gobject.Object).unref();
-        self.openWith(file, app);
-        return true;
-    }
-
-    fn ownApp(app: *gio.AppInfo) bool {
-        const id = app.getId() orelse return false;
-        return std.mem.startsWith(u8, std.mem.span(id), "dkde-files");
-    }
-
-    fn showArchive(self: *FilesWindow, contents: [:0]const u8, mode: OpenMode) void {
-        const f = gio.File.newForPath(contents);
-        defer f.as(gobject.Object).unref();
-        switch (mode) {
-            .here => self.go(f, true),
-            .tab => self.addTab(f),
-            .window => common.appinfo.spawnIn(self.allocator, &.{ "dkde-files", std.mem.span(contents.ptr) }, std.mem.span(contents.ptr)),
-        }
-    }
-
-    /// Unpacks the selected archive into a new folder named after it: next to it,
-    /// or inside `into` when given.
-    fn extractSelected(self: *FilesWindow, into: ?*gio.File) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len != 1) return;
-        self.extractFile(files.items[0], into);
-    }
-
-    fn extractFile(self: *FilesWindow, file: *gio.File, into: ?*gio.File) void {
-        const name_c = file.getBasename() orelse return;
-        defer glib.free(name_c);
-        const name = std.mem.span(name_c);
-        if (archive.kindOf(name) == null) return;
-        const parent = if (into) |d| d else (file.getParent() orelse return);
-        defer if (into == null) parent.as(gobject.Object).unref();
-        var buf: [512]u8 = undefined;
-        const dest_name = archive.uniqueName(&buf, archive.stem(name), "", parent, nameTaken);
-        const path = file.getPath() orelse return;
-        defer glib.free(path);
-        const parent_path = parent.getPath() orelse return;
-        defer glib.free(parent_path);
-        const dest = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ std.mem.span(parent_path), dest_name }) catch return;
-        defer self.allocator.free(dest);
-        const exe = self.selfExe() orelse return;
-        defer self.allocator.free(exe);
-        self.status.setText(common.tr("Extracting\u{2026}"));
-        common.proc.run(FilesWindow, self.proc_guard, &.{ exe, "--archive-extract", std.mem.span(path), dest }, onArchiveDone);
-    }
-
-    /// Extract To...: asks for the folder to put the unpacked folder in.
-    fn extractTo(self: *FilesWindow) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Extract to"));
-        dialog.selectFolder(self.window.as(gtk.Window), null, onExtractFolder, self);
-    }
-
-    fn onExtractFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *FilesWindow = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const folder = dialog.selectFolderFinish(result, null) orelse return;
-        defer folder.as(gobject.Object).unref();
-        self.extractSelected(folder);
-    }
-
-    /// Packs the selection into one archive in the folder being shown.
-    fn compressSelected(self: *FilesWindow, kind: arc.Format) void {
-        var files = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len == 0) return;
-        // The archive's names are relative to one folder. Search results can
-        // come from several.
-        const source = files.items[0].getParent() orelse return;
-        defer source.as(gobject.Object).unref();
-        for (files.items[1..]) |f| {
-            const parent = f.getParent() orelse return;
-            defer parent.as(gobject.Object).unref();
-            if (parent.equal(source) == 0) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot compress these together"), common.tr("Select items that are in the same folder."));
-        }
-        const source_path = source.getPath() orelse return;
-        defer glib.free(source_path);
-        const dir_path = self.current.getPath() orelse return;
-        defer glib.free(dir_path);
-
-        // One item is named after itself; several become "Archive".
-        var base_buf: [256]u8 = undefined;
-        const base: []const u8 = blk: {
-            if (files.items.len == 1) {
-                const n = files.items[0].getBasename() orelse break :blk "Archive";
-                defer glib.free(n);
-                const len = @min(std.mem.span(n).len, base_buf.len);
-                @memcpy(base_buf[0..len], std.mem.span(n)[0..len]);
-                break :blk base_buf[0..len];
-            }
-            break :blk "Archive";
-        };
-        var out_buf: [512]u8 = undefined;
-        const out_name = archive.uniqueName(&out_buf, base, arc.extension(kind), self.current, nameTaken);
-        const out = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ std.mem.span(dir_path), out_name }) catch return;
-        defer self.allocator.free(out);
-        const exe = self.selfExe() orelse return;
-        defer self.allocator.free(exe);
-
-        const format_name: []const u8 = switch (kind) {
-            .zip => "zip",
-            .tar_gz => "tar.gz",
-            .tar_xz => "tar.xz",
-            .tar_zst => "tar.zst",
-            .sevenz => "7z",
-        };
-        var argv: std.ArrayList([]const u8) = .empty;
-        defer argv.deinit(self.allocator);
-        var owned: std.ArrayList([*:0]u8) = .empty;
-        defer {
-            for (owned.items) |o| glib.free(o);
-            owned.deinit(self.allocator);
-        }
-        argv.appendSlice(self.allocator, &.{ exe, "--archive-pack", format_name, out, std.mem.span(source_path) }) catch return;
-        for (files.items) |f| {
-            const n = f.getBasename() orelse continue;
-            owned.append(self.allocator, n) catch continue;
-            argv.append(self.allocator, std.mem.span(n)) catch return;
-        }
-        self.status.setText(common.tr("Compressing\u{2026}"));
-        common.proc.run(FilesWindow, self.proc_guard, argv.items, onArchiveDone);
-    }
-
-    fn onArchiveDone(self: *FilesWindow, ok: bool, out: []const u8) void {
-        if (ok) {
-            self.status.setText(common.tr("Done."));
-            // It worked, but not all of it: say what is missing.
-            return self.showArchiveNote(out);
-        }
-        self.updateStatus();
-        const text = self.allocator.dupeSentinel(u8, if (out.len > 0) out else "The archive command failed.", 0) catch return;
-        defer self.allocator.free(text);
-        common.dialogs.showError(self.window.as(gtk.Window), common.tr("Archive"), text);
-    }
-
-    fn perform(self: *FilesWindow, action: []const u8, app: ?*gio.AppInfo) void {
-        const eql = std.mem.eql;
-        if (self.find.showing_results and (eql(u8, action, "paste") or eql(u8, action, "new-folder") or eql(u8, action, "new-file") or eql(u8, action, "link") or std.mem.startsWith(u8, action, template_prefix))) {
-            // They would act on the folder being searched, which is not what is on screen.
-            return self.status.setText(common.tr("Clear the search first to paste, to make a folder, a file or a link."));
-        }
-        if (pure.changesTrashFolder(action) and self.isInTrash()) {
-            // The menu hides these there; the keyboard must agree.
-            return self.status.setText(common.tr("The Trash cannot be changed this way. Use Restore or Delete Permanently."));
-        }
-        if (eql(u8, action, "show-in-folder")) return if (self.find.showing_results) self.showInFolder();
-        if (eql(u8, action, "search-subfolders")) {
-            if (self.subfolders_button.as(gtk.Widget).getSensitive() != 0)
-                self.subfolders_button.setActive(@intFromBool(self.subfolders_button.getActive() == 0));
-            return;
-        }
-        if (eql(u8, action, "open")) return self.openSelected();
-        if (eql(u8, action, "back")) return self.goBack();
-        if (eql(u8, action, "forward")) return self.goForward();
-        if (eql(u8, action, "up")) return self.goUp();
-        if (std.mem.startsWith(u8, action, "view-")) return self.setViewMode(ViewMode.parse(action[5..]));
-        if (eql(u8, action, "zoom-in")) return self.zoomBy(1);
-        if (eql(u8, action, "zoom-out")) return self.zoomBy(-1);
-        if (eql(u8, action, "zoom-reset")) return self.setZoom(pure.zoom_normal);
-        if (eql(u8, action, "open-window")) return self.openInNewWindow();
-        if (eql(u8, action, "open-with-choose")) return self.openWithDialog();
-        if (eql(u8, action, "run")) return self.runSelected(false);
-        if (eql(u8, action, "run-admin")) return self.runSelected(true);
-        if (eql(u8, action, "exec")) return self.toggleExecutable();
-        if (eql(u8, action, "wallpaper")) return self.setWallpaper();
-        if (eql(u8, action, "appimage-menu")) return self.toggleAppImageInMenu();
-        if (std.mem.startsWith(u8, action, context.command_prefix)) return self.runCustomCommand(action[context.command_prefix.len..]);
-        if (eql(u8, action, "close")) return self.window.as(gtk.Window).close();
-        if (eql(u8, action, "close-tab")) return self.closeTab(self.active_tab);
-        if (eql(u8, action, "new-tab")) return self.addTab(self.current);
-        if (eql(u8, action, "open-tab")) {
-            var files = self.selectedFiles() catch return;
-            defer freeFiles(self.allocator, &files);
-            for (files.items) |f| {
-                if (self.isDirectory(f)) self.addTab(f) else if (self.archiveName(f) != null) self.openArchive(f, .tab);
-            }
-            return;
-        }
-        if (eql(u8, action, "focus-path")) {
-            self.path_stack.setVisibleChildName("entry");
-            _ = self.path_entry.as(gtk.Widget).grabFocus();
-            return;
-        }
-        if (eql(u8, action, "open-admin")) return self.openAsAdmin();
-        if (eql(u8, action, "connect-server")) return self.connectDialog();
-        if (eql(u8, action, "toggle-terminal") or eql(u8, action, "terminal-cd")) {
-            const path = self.current.getPath() orelse return;
-            defer glib.free(path);
-            if (eql(u8, action, "toggle-terminal")) return self.term_panel.toggle(std.mem.span(path));
-            self.term_panel.show(std.mem.span(path));
-            return self.term_panel.changeDirectory(std.mem.span(path));
-        }
-        if (eql(u8, action, "terminal-here")) {
-            const path = self.current.getPath() orelse return;
-            defer glib.free(path);
-            return common.appinfo.spawnIn(self.allocator, &.{"dkde-term"}, std.mem.span(path));
-        }
-        if (eql(u8, action, "extract")) return self.extractSelected(null);
-        if (eql(u8, action, "extract-to")) return self.extractTo();
-        if (eql(u8, action, "compress-zip")) return self.compressSelected(.zip);
-        if (eql(u8, action, "compress-targz")) return self.compressSelected(.tar_gz);
-        if (eql(u8, action, "compress-tarxz")) return self.compressSelected(.tar_xz);
-        if (eql(u8, action, "compress-tarzst")) return self.compressSelected(.tar_zst);
-        if (eql(u8, action, "compress-7z")) return self.compressSelected(.sevenz);
-        if (eql(u8, action, "cut")) return self.copySelection(true);
-        if (eql(u8, action, "copy")) return self.copySelection(false);
-        if (eql(u8, action, "paste")) return self.paste();
-        if (std.mem.startsWith(u8, action, "sort-")) {
-            const key = std.meta.stringToEnum(SortKey, action["sort-".len..]) orelse return;
-            self.sort_action.setState(glib.Variant.newString(@tagName(key)));
-            return self.applySort(key);
-        }
-        if (eql(u8, action, "rename-many")) return self.renameMany();
-        if (eql(u8, action, "compare")) return self.compareFiles();
-        if (eql(u8, action, "preview")) return self.quickPreview();
-        if (eql(u8, action, "undo")) return self.undoOrRedo(true);
-        if (eql(u8, action, "redo")) return self.undoOrRedo(false);
-        if (eql(u8, action, "rename")) return self.renameSelection();
-        if (eql(u8, action, "new-folder")) return self.newFolder();
-        if (eql(u8, action, "new-file")) return self.newFile(null);
-        if (std.mem.startsWith(u8, action, template_prefix)) return self.newFile(action[template_prefix.len..]);
-        if (eql(u8, action, "copy-location")) return self.copyLocation();
-        if (eql(u8, action, "link")) return self.createLinks();
-        if (eql(u8, action, "trash")) return self.trashSelection();
-        if (eql(u8, action, "delete-permanent")) return self.askDeletePermanently();
-        if (eql(u8, action, "restore")) return self.restoreSelection();
-        if (eql(u8, action, "empty-trash")) return self.askEmptyTrash();
-        if (eql(u8, action, "properties")) return self.showProperties();
-        if (eql(u8, action, "toggle-hidden")) return self.toggleHidden();
-        if (eql(u8, action, "bookmark")) return self.addBookmark();
-        if (eql(u8, action, "bookmark-folder")) {
-            var files = self.selectedFiles() catch return;
-            defer freeFiles(self.allocator, &files);
-            if (files.items.len != 1 or !self.isDirectory(files.items[0])) return;
-            const path_c = files.items[0].getPath() orelse return;
-            defer glib.free(path_c);
-            return self.addBookmarkPath(std.mem.span(path_c));
-        }
-        if (eql(u8, action, "open-with")) {
-            var files = self.selectedFiles() catch return;
-            defer freeFiles(self.allocator, &files);
-            if (files.items.len > 0 and app != null) self.openWith(files.items[0], app.?);
-        }
-    }
-
-    // ---- drag and drop ---------------------------------------------------
-
-    const Dest = union(enum) {
-        /// The folder being shown.
-        current,
-        /// A fixed place: a sidebar entry or a path-bar button.
-        path: [:0]u8,
-        /// The folder shown in this list row, if it is one.
-        item: *gtk.ListItem,
-        /// The sidebar's own space (not a place row): folders dropped here become bookmarks.
-        bookmarks,
-    };
-
-    const DropCtx = struct { window: *FilesWindow, dest: Dest };
-
-    fn newDropCtx(self: *FilesWindow, dest: Dest) ?*DropCtx {
-        const ctx = self.allocator.create(DropCtx) catch return null;
-        ctx.* = .{ .window = self, .dest = dest };
-        return ctx;
-    }
-
-    fn onDropCtxDestroy(_: *gtk.Widget, ctx: *DropCtx) callconv(.c) void {
-        if (ctx.dest == .path) ctx.window.allocator.free(ctx.dest.path);
-        ctx.window.allocator.destroy(ctx);
-    }
-
-    /// Makes `widget` accept files dropped on it.
-    fn attachDrop(self: *FilesWindow, widget: *gtk.Widget, dest: Dest) void {
-        const ctx = self.newDropCtx(dest) orelse return;
-        const target = gtk.DropTarget.new(gdk.FileList.getGObjectType(), .{ .copy = true, .move = true });
-        _ = gtk.DropTarget.signals.accept.connect(target, *DropCtx, &onDropAccept, ctx, .{});
-        _ = gtk.DropTarget.signals.drop.connect(target, *DropCtx, &onDropFiles, ctx, .{});
-        _ = gtk.Widget.signals.destroy.connect(widget, *DropCtx, &onDropCtxDestroy, ctx, .{});
-        widget.addController(target.as(gtk.EventController));
-    }
-
-    /// The folder a drop would go into; the caller unrefs it.
-    fn dropFolder(self: *FilesWindow, dest: Dest) ?*gio.File {
-        switch (dest) {
-            // Search results are not a folder: letting go over them must not move anything.
-            .bookmarks => return null,
-            .current => return if (self.find.showing_results) null else @ptrCast(self.current.as(gobject.Object).ref()),
-            // A server's place is an address, not a path on this computer.
-            .path => |p| return if (std.mem.indexOf(u8, p, "://") != null) gio.File.newForUri(p) else gio.File.newForPath(p),
-            .item => |item| {
-                const info: *gio.FileInfo = @ptrCast(item.getItem() orelse return null);
-                if (info.getFileType() != .directory) return null;
-                const file = fileOf(info) orelse return null;
-                return @ptrCast(file.as(gobject.Object).ref());
-            },
-        }
-    }
-
-    /// A list row that is not a folder passes the drop on to the view behind it.
-    fn onDropAccept(_: *gtk.DropTarget, _: *gdk.Drop, ctx: *DropCtx) callconv(.c) c_int {
-        if (ctx.dest != .item) return 1;
-        const folder = ctx.window.dropFolder(ctx.dest) orelse return 0;
-        folder.as(gobject.Object).unref();
-        return 1;
-    }
-
-    fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, ctx: *DropCtx) callconv(.c) c_int {
-        const self = ctx.window;
-        if (ctx.dest == .bookmarks) return @intFromBool(self.dropBookmarks(value));
-        const dest = self.dropFolder(ctx.dest) orelse return 0;
-        defer dest.as(gobject.Object).unref();
-        const boxed = value.getBoxed() orelse return 0;
-        const list: *gdk.FileList = @ptrCast(@alignCast(boxed));
-
-        var files: std.ArrayList(*gio.File) = .empty;
-        defer files.deinit(self.allocator);
-        var node: ?*glib.SList = list.getFiles();
-        while (node) |n| : (node = n.f_next) {
-            const f: *gio.File = @ptrCast(@alignCast(n.f_data orelse continue));
-            files.append(self.allocator, f) catch return 0;
-        }
-        if (files.items.len == 0) return 0;
-
-        // Inside dkde a drag is a move, and a copy with Ctrl held. GTK reports a
-        // copy for both, so the keyboard is asked. From other programs it is a
-        // copy unless only a move is offered.
-        const drop = target.getCurrentDrop();
-        var mode: ops.Mode = .copy;
-        if (drop) |d| {
-            if (d.getDrag() != null) {
-                var ctrl = false;
-                if (self.window.as(gtk.Widget).getDisplay().getDefaultSeat()) |seat| {
-                    if (seat.getKeyboard()) |kb| ctrl = kb.getModifierState().control_mask;
-                }
-                mode = if (ctrl) .copy else .move;
-            } else {
-                const actions = d.getActions();
-                if (actions.move and !actions.copy) mode = .move;
-            }
-        }
-        return @intFromBool(self.dropInto(files.items, dest, mode));
-    }
-
-    /// Folders let go on the sidebar's free space become bookmarks; anything else is refused.
-    fn dropBookmarks(self: *FilesWindow, value: *gobject.Value) bool {
-        const boxed = value.getBoxed() orelse return false;
-        const list: *gdk.FileList = @ptrCast(@alignCast(boxed));
-        var added = false;
-        var node: ?*glib.SList = list.getFiles();
-        while (node) |n| : (node = n.f_next) {
-            const f: *gio.File = @ptrCast(@alignCast(n.f_data orelse continue));
-            if (!self.isDirectory(f)) continue;
-            const path_c = f.getPath() orelse continue;
-            defer glib.free(path_c);
-            self.addBookmarkPath(std.mem.span(path_c));
-            added = true;
-        }
-        return added;
-    }
-
-    fn dropInto(self: *FilesWindow, files: []const *gio.File, dest: *gio.File, mode: ops.Mode) bool {
-        // Into the Trash means trash them.
-        if (self.isTrashFolder(dest)) {
-            // In the background, as the Delete key does: a slow drive or server must not stop the window.
-            const a = std.heap.c_allocator;
-            var job: removal.Removal = .{ .kind = .trash };
-            for (files) |f| {
-                job.files.append(a, f) catch {
-                    job.deinit(a);
-                    return false;
-                };
-                _ = f.as(gobject.Object).ref();
-            }
-            self.startRemoval(job);
-            return true;
-        }
-        // Dropping a folder into itself, or a move onto where the files already are, does nothing.
-        var all_here = true;
-        for (files) |f| {
-            if (f.equal(dest) != 0) return false;
-            if (f.hasPrefix(dest) != 0 and mode == .move) {} // still check the parent below
-            if (f.getParent()) |p| {
-                defer p.as(gobject.Object).unref();
-                if (p.equal(dest) == 0) all_here = false;
-            } else all_here = false;
-            // A folder cannot go inside itself.
-            if (dest.hasPrefix(f) != 0) return false;
-        }
-        if (all_here and mode == .move) return false;
-        return self.startJob(mode, files, dest);
-    }
-
-    fn isTrashFolder(self: *FilesWindow, dir: *gio.File) bool {
-        const trash = trashFilesDir(self.allocator) catch return false;
-        defer self.allocator.free(trash);
-        const path = dir.getPath() orelse return false;
-        defer glib.free(path);
-        if (std.mem.eql(u8, std.mem.span(path), trash)) return true;
-        // The Trash a drive has: its files folder itself, where dropped files are trashed (with their record) too.
-        for (self.trash_places.items) |place| {
-            if (place.top == null) continue;
-            const files = std.fmt.allocPrint(self.allocator, "{s}/files", .{place.dir}) catch continue;
-            defer self.allocator.free(files);
-            if (std.mem.eql(u8, std.mem.span(path), files)) return true;
-        }
-        return false;
-    }
-
-    // Dragging items out.
-
-    fn attachDrag(self: *FilesWindow, widget: *gtk.Widget, item: *gtk.ListItem) void {
-        const ctx = self.allocator.create(ItemMenuCtx) catch return;
-        ctx.* = .{ .window = self, .item = item };
-        const source = gtk.DragSource.new();
-        source.setActions(.{ .copy = true, .move = true });
-        _ = gtk.DragSource.signals.prepare.connect(source, *ItemMenuCtx, &onDragPrepare, ctx, .{});
-        _ = gtk.DragSource.signals.drag_begin.connect(source, *ItemMenuCtx, &onDragBegin, ctx, .{});
-        _ = gtk.Widget.signals.destroy.connect(widget, *ItemMenuCtx, &onItemMenuDestroy, ctx, .{});
-        widget.addController(source.as(gtk.EventController));
-    }
-
-    fn onDragPrepare(_: *gtk.DragSource, _: f64, _: f64, ctx: *ItemMenuCtx) callconv(.c) ?*gdk.ContentProvider {
-        const self = ctx.window;
-        // Dragging an unselected item selects just it; a selected one drags the whole selection.
-        const position = ctx.item.getPosition();
-        const model = self.selection.as(gtk.SelectionModel);
-        if (model.isSelected(position) == 0) _ = model.selectItem(position, 1);
-        var files = self.selectedFiles() catch return null;
-        defer freeFiles(self.allocator, &files);
-        if (files.items.len == 0) return null;
-        const list = gdk.FileList.newFromArray(files.items.ptr, files.items.len);
-        var value = std.mem.zeroes(gobject.Value);
-        _ = value.init(gdk.FileList.getGObjectType());
-        value.setBoxedTakeOwnership(list);
-        defer value.unset();
-        return gdk.ContentProvider.newForValue(&value);
-    }
-
-    fn onDragBegin(source: *gtk.DragSource, _: *gdk.Drag, ctx: *ItemMenuCtx) callconv(.c) void {
-        const child = ctx.item.getChild() orelse return;
-        const paintable = gtk.WidgetPaintable.new(child);
-        defer paintable.as(gobject.Object).unref();
-        source.setIcon(paintable.as(gdk.Paintable), 0, 0);
-    }
-
-    // ---- open with -------------------------------------------------------
-
-    const OpenWithDlg = struct {
-        window: *FilesWindow,
-        dialog: *gtk.Window,
-        list: *gtk.ListBox,
-        always: *gtk.CheckButton,
-        content_type: [:0]u8,
-        files: std.ArrayList(*gio.File) = .empty,
-        apps: std.ArrayList(*gio.AppInfo) = .empty,
-
-        fn chosen(self: *OpenWithDlg, index: c_int) void {
-            if (index < 0 or index >= self.apps.items.len) return;
-            const app = self.apps.items[@intCast(index)];
-            if (self.always.getActive() != 0) {
-                var err: ?*glib.Error = null;
-                _ = app.setAsDefaultForType(self.content_type, &err);
-                if (err) |e| e.free();
-            }
-            self.window.launchWith(app, self.files.items);
-            self.dialog.destroy();
-        }
-
-        fn fill(self: *OpenWithDlg, show_all: bool) void {
-            const a = self.window.allocator;
-            self.list.removeAll();
-            for (self.apps.items) |app| app.as(gobject.Object).unref();
-            self.apps.clearRetainingCapacity();
-            var apps: *glib.List = if (show_all) gio.AppInfo.getAll() else gio.AppInfo.getAllForType(self.content_type);
-            defer apps.freeFull(@ptrCast(&gobject.Object.unref));
-            var node: ?*glib.List = apps;
-            while (node) |n| : (node = n.f_next) {
-                const app: *gio.AppInfo = @ptrCast(@alignCast(n.f_data orelse continue));
-                if (app.shouldShow() == 0) continue;
-                self.apps.append(a, @ptrCast(app.as(gobject.Object).ref())) catch return;
-                const row = gtk.Box.new(.horizontal, 10);
-                row.as(gtk.Widget).setMarginTop(4);
-                row.as(gtk.Widget).setMarginBottom(4);
-                row.as(gtk.Widget).setMarginStart(6);
-                const image = gtk.Image.new();
-                image.setPixelSize(24);
-                if (app.getIcon()) |icon| image.setFromGicon(icon) else image.setFromIconName("application-x-executable");
-                row.append(image.as(gtk.Widget));
-                const label = gtk.Label.new(app.getDisplayName());
-                label.setXalign(0);
-                row.append(label.as(gtk.Widget));
-                self.list.append(row.as(gtk.Widget));
-            }
-        }
-    };
-
-    /// Asks which program should open the selected files.
-    fn openWithDialog(self: *FilesWindow) void {
-        var selected = self.selectedFiles() catch return;
-        defer freeFiles(self.allocator, &selected);
-        if (selected.items.len == 0) return;
-        const info = selected.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return;
-        defer info.as(gobject.Object).unref();
-        const content_type = info.getContentType() orelse "application/octet-stream";
-
-        const dlg = self.allocator.create(OpenWithDlg) catch return;
-        const window = gtk.Window.new();
-        window.setTitle(common.tr("Open With"));
-        window.setTransientFor(self.window.as(gtk.Window));
-        window.setModal(1);
-        common.dialogs.closeOnEscape(window);
-        window.setDefaultSize(380, 460);
-        window.as(gtk.Widget).addCssClass("dkde");
-        const box = gtk.Box.new(.vertical, 8);
-        common.widgets.margins(box.as(gtk.Widget), 12);
-        window.setChild(box.as(gtk.Widget));
-
-        const heading = gtk.Label.new(common.tr("Choose a program to open the selected files:"));
-        heading.setXalign(0);
-        heading.setWrap(1);
-        box.append(heading.as(gtk.Widget));
-        const list = gtk.ListBox.new();
-        list.setActivateOnSingleClick(0);
-        const scroller = gtk.ScrolledWindow.new();
-        scroller.setChild(list.as(gtk.Widget));
-        scroller.as(gtk.Widget).setVexpand(1);
-        box.append(scroller.as(gtk.Widget));
-        const all = gtk.CheckButton.newWithLabel(common.tr("Show all applications"));
-        box.append(all.as(gtk.Widget));
-        const always = gtk.CheckButton.newWithLabel(common.tr("Always use this application for this type of file"));
-        box.append(always.as(gtk.Widget));
-        const buttons = gtk.Box.new(.horizontal, 8);
-        buttons.as(gtk.Widget).setHalign(.end);
-        const cancel = gtk.Button.newWithLabel(common.tr("Cancel"));
-        const open = gtk.Button.newWithLabel(common.tr("Open"));
-        open.as(gtk.Widget).addCssClass("suggested-action");
-        buttons.append(cancel.as(gtk.Widget));
-        buttons.append(open.as(gtk.Widget));
-        box.append(buttons.as(gtk.Widget));
-
-        dlg.* = .{ .window = self, .dialog = window, .list = list, .always = always, .content_type = self.allocator.dupeSentinel(u8, std.mem.span(content_type), 0) catch return };
-        for (selected.items) |f| dlg.files.append(self.allocator, @ptrCast(f.as(gobject.Object).ref())) catch {};
-        dlg.fill(false);
-        // A type nobody claims: show everything.
-        if (dlg.apps.items.len == 0) {
-            all.setActive(1);
-            dlg.fill(true);
-        }
-        _ = gtk.CheckButton.signals.toggled.connect(all, *OpenWithDlg, &onOpenWithAll, dlg, .{});
-        _ = gtk.ListBox.signals.row_activated.connect(list, *OpenWithDlg, &onOpenWithActivated, dlg, .{});
-        _ = gtk.Button.signals.clicked.connect(open, *OpenWithDlg, &onOpenWithOk, dlg, .{});
-        _ = gtk.Button.signals.clicked.connect(cancel, *OpenWithDlg, &onOpenWithCancel, dlg, .{});
-        _ = gtk.Widget.signals.destroy.connect(window, *OpenWithDlg, &onOpenWithDestroy, dlg, .{});
-        window.present();
-    }
-
-    fn onOpenWithAll(button: *gtk.CheckButton, dlg: *OpenWithDlg) callconv(.c) void {
-        dlg.fill(button.getActive() != 0);
-    }
-
-    fn onOpenWithCancel(_: *gtk.Button, dlg: *OpenWithDlg) callconv(.c) void {
-        dlg.dialog.destroy();
-    }
-
-    fn onOpenWithOk(_: *gtk.Button, dlg: *OpenWithDlg) callconv(.c) void {
-        const row = dlg.list.getSelectedRow() orelse return;
-        dlg.chosen(row.getIndex());
-    }
-
-    fn onOpenWithActivated(_: *gtk.ListBox, row: *gtk.ListBoxRow, dlg: *OpenWithDlg) callconv(.c) void {
-        dlg.chosen(row.getIndex());
-    }
-
-    fn onOpenWithDestroy(_: *gtk.Window, dlg: *OpenWithDlg) callconv(.c) void {
-        const a = dlg.window.allocator;
-        for (dlg.apps.items) |app| app.as(gobject.Object).unref();
-        dlg.apps.deinit(a);
-        for (dlg.files.items) |f| f.as(gobject.Object).unref();
-        dlg.files.deinit(a);
-        a.free(dlg.content_type);
-        a.destroy(dlg);
-    }
-
-    /// Launches `app` with all of `files`.
-    fn launchWith(self: *FilesWindow, app: *gio.AppInfo, files: []const *gio.File) void {
-        const nodes = self.allocator.alloc(glib.List, files.len) catch return;
-        defer self.allocator.free(nodes);
-        for (files, 0..) |f, i| nodes[i] = .{ .f_data = f, .f_next = if (i + 1 < files.len) &nodes[i + 1] else null, .f_prev = if (i > 0) &nodes[i - 1] else null };
-        var err: ?*glib.Error = null;
-        const hush = common.appinfo.Hush.begin();
-        const started = app.launch(&nodes[0], null, &err);
-        hush.end();
-        if (started == 0) {
-            const message = if (err) |e| e.f_message orelse "unknown error" else "unknown error";
-            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot start the program"), std.mem.span(message));
-        }
-        if (err) |e| e.free();
-    }
-
+    pub const showContextMenu = contextmenu.showContextMenu;
+    pub const SelectionFacts = contextmenu.SelectionFacts;
+    pub const describeSelection = contextmenu.describeSelection;
+    pub const Entry = contextmenu.Entry;
+    pub const entryFor = contextmenu.entryFor;
+    pub const commandNeedsFile = contextmenu.commandNeedsFile;
+    pub const IdList = contextmenu.IdList;
+    pub const configuredIds = contextmenu.configuredIds;
+    pub const quickButton = contextmenu.quickButton;
+    pub const MenuAction = contextmenu.MenuAction;
+    pub const onQueryTooltip = contextmenu.onQueryTooltip;
+    pub const menuItem = contextmenu.menuItem;
+    pub const openWithItems = contextmenu.openWithItems;
+    pub const onMenuActionDestroy = contextmenu.onMenuActionDestroy;
+    pub const onMenuClosed = contextmenu.onMenuClosed;
+    pub const unparentIdle = contextmenu.unparentIdle;
+    pub const onMenuAction = contextmenu.onMenuAction;
+    pub const nameTaken = contextmenu.nameTaken;
+    pub const OpenMode = contextmenu.OpenMode;
+    pub const archiveName = contextmenu.archiveName;
+    pub const selfExe = contextmenu.selfExe;
+    pub const archiveCache = contextmenu.archiveCache;
+    pub const ArchiveRoot = contextmenu.ArchiveRoot;
+    pub const archiveRoot = contextmenu.archiveRoot;
+    pub const openArchive = contextmenu.openArchive;
+    pub const showArchiveNote = contextmenu.showArchiveNote;
+    pub const onArchiveOpened = contextmenu.onArchiveOpened;
+    pub const openArchiveElsewhere = contextmenu.openArchiveElsewhere;
+    pub const ownApp = contextmenu.ownApp;
+    pub const showArchive = contextmenu.showArchive;
+    pub const extractSelected = contextmenu.extractSelected;
+    pub const extractFile = contextmenu.extractFile;
+    pub const extractTo = contextmenu.extractTo;
+    pub const onExtractFolder = contextmenu.onExtractFolder;
+    pub const compressSelected = contextmenu.compressSelected;
+    pub const onArchiveDone = contextmenu.onArchiveDone;
+    pub const perform = contextmenu.perform;
+    pub const Dest = contextmenu.Dest;
+    pub const DropCtx = contextmenu.DropCtx;
+    pub const newDropCtx = contextmenu.newDropCtx;
+    pub const onDropCtxDestroy = contextmenu.onDropCtxDestroy;
+    pub const attachDrop = contextmenu.attachDrop;
+    pub const dropFolder = contextmenu.dropFolder;
+    pub const onDropAccept = contextmenu.onDropAccept;
+    pub const onDropFiles = contextmenu.onDropFiles;
+    pub const dropBookmarks = contextmenu.dropBookmarks;
+    pub const dropInto = contextmenu.dropInto;
+    pub const isTrashFolder = contextmenu.isTrashFolder;
+    pub const attachDrag = contextmenu.attachDrag;
+    pub const onDragPrepare = contextmenu.onDragPrepare;
+    pub const onDragBegin = contextmenu.onDragBegin;
+    pub const OpenWithDlg = contextmenu.OpenWithDlg;
+    pub const openWithDialog = contextmenu.openWithDialog;
+    pub const onOpenWithAll = contextmenu.onOpenWithAll;
+    pub const onOpenWithCancel = contextmenu.onOpenWithCancel;
+    pub const onOpenWithOk = contextmenu.onOpenWithOk;
+    pub const onOpenWithActivated = contextmenu.onOpenWithActivated;
+    pub const onOpenWithDestroy = contextmenu.onOpenWithDestroy;
+    pub const launchWith = contextmenu.launchWith;
     // ---- run, new window, executable bit, custom commands ----------------
 
     /// The one selected file, or null.
-    fn singleSelected(self: *FilesWindow) ?*gio.File {
+    pub fn singleSelected(self: *FilesWindow) ?*gio.File {
         var files = self.selectedFiles() catch return null;
         defer freeFiles(self.allocator, &files);
         if (files.items.len != 1) return null;
         return @ptrCast(files.items[0].as(gobject.Object).ref());
     }
 
-    fn openInNewWindow(self: *FilesWindow) void {
+    pub fn openInNewWindow(self: *FilesWindow) void {
         const target = self.singleSelected();
         defer if (target) |t| t.as(gobject.Object).unref();
         if (target != null and self.archiveName(target.?) != null) return self.openArchive(target.?, .window);
@@ -4642,7 +2707,7 @@ pub const FilesWindow = struct {
         common.appinfo.spawnIn(self.allocator, &.{ "dkde-files", std.mem.span(path) }, std.mem.span(path));
     }
 
-    fn runSelected(self: *FilesWindow, as_admin: bool) void {
+    pub fn runSelected(self: *FilesWindow, as_admin: bool) void {
         const file = self.singleSelected() orelse return;
         defer file.as(gobject.Object).unref();
         const path_c = file.getPath() orelse return;
@@ -4671,7 +2736,7 @@ pub const FilesWindow = struct {
     /// Sets or clears the three execute bits.
     /// Adds the AppImage to the applications menu (its name and icon read
     /// from inside it, in the background), or takes it out.
-    fn toggleAppImageInMenu(self: *FilesWindow) void {
+    pub fn toggleAppImageInMenu(self: *FilesWindow) void {
         const file = self.singleSelected() orelse return;
         defer file.as(gobject.Object).unref();
         const p = file.getPath() orelse return;
@@ -4691,7 +2756,7 @@ pub const FilesWindow = struct {
 
     /// Makes the selected picture the desktop's wallpaper, and turns off a
     /// slideshow folder, which would override it. The panel notices the change.
-    fn setWallpaper(self: *FilesWindow) void {
+    pub fn setWallpaper(self: *FilesWindow) void {
         const file = self.singleSelected() orelse return;
         defer file.as(gobject.Object).unref();
         const title = common.tr("Cannot set the wallpaper");
@@ -4703,7 +2768,7 @@ pub const FilesWindow = struct {
         cfg.setString("wallpaper", "image", std.mem.span(path)) catch return common.dialogs.showError(self.window.as(gtk.Window), title, common.tr("The panel's settings could not be saved."));
     }
 
-    fn toggleExecutable(self: *FilesWindow) void {
+    pub fn toggleExecutable(self: *FilesWindow) void {
         const file = self.singleSelected() orelse return;
         defer file.as(gobject.Object).unref();
         const info = file.queryInfo("unix::mode", .{}, null, null) orelse return;
@@ -4719,7 +2784,7 @@ pub const FilesWindow = struct {
     }
 
     /// A command from `[context-commands]`, run in the current folder.
-    fn runCustomCommand(self: *FilesWindow, label: []const u8) void {
+    pub fn runCustomCommand(self: *FilesWindow, label: []const u8) void {
         const key = self.allocator.dupeSentinel(u8, label, 0) catch return;
         defer self.allocator.free(key);
         const template = self.config.getString(self.allocator, "context-commands", key, "") catch return;
@@ -4747,7 +2812,7 @@ pub const FilesWindow = struct {
 
     // ---- view modes ------------------------------------------------------
 
-    fn setViewMode(self: *FilesWindow, mode: ViewMode) void {
+    pub fn setViewMode(self: *FilesWindow, mode: ViewMode) void {
         self.view_mode = mode;
         if (mode != .details and mode != .list) self.last_icon_mode = mode;
         self.syncViewToggle();
@@ -4759,11 +2824,11 @@ pub const FilesWindow = struct {
     }
 
     /// One level bigger (`steps` 1) or smaller (-1).
-    fn zoomBy(self: *FilesWindow, steps: i32) void {
+    pub fn zoomBy(self: *FilesWindow, steps: i32) void {
         self.setZoom(pure.zoomStep(self.zoom, steps));
     }
 
-    fn setZoom(self: *FilesWindow, level: u16) void {
+    pub fn setZoom(self: *FilesWindow, level: u16) void {
         if (level == self.zoom) return;
         self.zoom = level;
         // The icon views build their cells with the size in them: new factories for every tab.
@@ -4779,7 +2844,7 @@ pub const FilesWindow = struct {
     }
 
     /// New cell factories for the columns of `view` (as in buildModels), so the cells are made again.
-    fn detailsFactories(self: *FilesWindow, view: *gtk.ColumnView) void {
+    pub fn detailsFactories(self: *FilesWindow, view: *gtk.ColumnView) void {
         const model = view.getColumns();
         inline for (columns, 0..) |_, i| {
             if (model.getItem(@intCast(i))) |object| {
@@ -4804,7 +2869,7 @@ pub const FilesWindow = struct {
     }
 
     /// Ctrl and the mouse wheel zoom; the wheel alone scrolls as before.
-    fn onZoomScroll(controller: *gtk.EventControllerScroll, _: f64, dy: f64, self: *FilesWindow) callconv(.c) c_int {
+    pub fn onZoomScroll(controller: *gtk.EventControllerScroll, _: f64, dy: f64, self: *FilesWindow) callconv(.c) c_int {
         var held = controller.as(gtk.EventController).getCurrentEventState().control_mask;
         // The keyboard's own state too: a pointer event does not always carry it.
         if (!held) if (self.window.as(gtk.Widget).getDisplay().getDefaultSeat()) |seat| {
@@ -4818,7 +2883,7 @@ pub const FilesWindow = struct {
 
     /// Nautilus-style split button: the icon switches between the details
     /// view and icons, the arrow opens view modes, sort order and hidden files.
-    fn buildViewButton(self: *FilesWindow) *gtk.Widget {
+    pub fn buildViewButton(self: *FilesWindow) *gtk.Widget {
         self.view_toggle = gtk.Button.new();
         self.view_toggle.as(gtk.Widget).setTooltipText(common.tr("Switch between list and icons"));
         _ = gtk.Button.signals.clicked.connect(self.view_toggle, *FilesWindow, &onViewToggle, self, .{});
@@ -4861,17 +2926,17 @@ pub const FilesWindow = struct {
     }
 
     /// The toggle shows what clicking it switches to.
-    fn syncViewToggle(self: *FilesWindow) void {
+    pub fn syncViewToggle(self: *FilesWindow) void {
         const in_list = self.view_mode == .details or self.view_mode == .list;
         self.view_toggle.setIconName(if (in_list) "view-grid-symbolic" else "view-list-symbolic");
     }
 
-    fn onViewToggle(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onViewToggle(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         const in_list = self.view_mode == .details or self.view_mode == .list;
         self.setViewMode(if (in_list) self.last_icon_mode else .details);
     }
 
-    fn onSortChosen(action: *gio.SimpleAction, value: ?*glib.Variant, self: *FilesWindow) callconv(.c) void {
+    pub fn onSortChosen(action: *gio.SimpleAction, value: ?*glib.Variant, self: *FilesWindow) callconv(.c) void {
         const v = value orelse return;
         const key = std.meta.stringToEnum(SortKey, std.mem.span(v.getString(null))) orelse return;
         action.setState(v);
@@ -4879,7 +2944,7 @@ pub const FilesWindow = struct {
     }
 
     /// Sorts every tab by `key` and remembers it.
-    fn applySort(self: *FilesWindow, key: SortKey) void {
+    pub fn applySort(self: *FilesWindow, key: SortKey) void {
         self.sort_key = key;
         sortColumnView(self.column_view, key);
         for (self.tabs.items, 0..) |t, i| if (i != self.active_tab) sortColumnView(t.column_view, key);
@@ -4887,13 +2952,13 @@ pub const FilesWindow = struct {
         self.syncSortChecks();
     }
 
-    fn syncSortChecks(self: *FilesWindow) void {
+    pub fn syncSortChecks(self: *FilesWindow) void {
         inline for (@typeInfo(SortKey).@"enum".field_names) |name| {
             common.menubar.setChecked(self.window, "sort-" ++ name, self.sort_key == @field(SortKey, name));
         }
     }
 
-    fn sortColumnView(view: *gtk.ColumnView, key: SortKey) void {
+    pub fn sortColumnView(view: *gtk.ColumnView, key: SortKey) void {
         const list = view.getColumns();
         for (columns, 0..) |kind, i| {
             if (kind != key.column()) continue;
@@ -4905,7 +2970,7 @@ pub const FilesWindow = struct {
     }
 
     /// A column header was clicked: tick the matching sort in the menu.
-    fn onSorterChanged(sorter: *gtk.Sorter, _: gtk.SorterChange, self: *FilesWindow) callconv(.c) void {
+    pub fn onSorterChanged(sorter: *gtk.Sorter, _: gtk.SorterChange, self: *FilesWindow) callconv(.c) void {
         if (self.closing or sorter != self.column_view.getSorter()) return;
         const view_sorter: *gtk.ColumnViewSorter = @ptrCast(@alignCast(sorter));
         const column = view_sorter.getPrimarySortColumn() orelse return;
@@ -4925,14 +2990,14 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn syncViewChecks(self: *FilesWindow) void {
+    pub fn syncViewChecks(self: *FilesWindow) void {
         inline for (@typeInfo(ViewMode).@"enum".field_names) |name| {
             common.menubar.setChecked(self.window, "view-" ++ name, self.view_mode == @field(ViewMode, name));
         }
     }
 
     /// Shows `mode` in one tab's stack; icon modes get a fresh item factory.
-    fn applyViewTo(self: *FilesWindow, stack: *gtk.Stack, grid: *gtk.GridView) void {
+    pub fn applyViewTo(self: *FilesWindow, stack: *gtk.Stack, grid: *gtk.GridView) void {
         if (self.view_mode == .details) return stack.setVisibleChildName("list");
         const factory = gtk.SignalListItemFactory.new();
         _ = gtk.SignalListItemFactory.signals.setup.connect(factory, *FilesWindow, &onGridSetup, self, .{});
@@ -4982,7 +3047,7 @@ pub const FilesWindow = struct {
         .{ .trigger = "<Shift>F10", .action = "context-menu" },
     };
 
-    fn installShortcuts(self: *FilesWindow) void {
+    pub fn installShortcuts(self: *FilesWindow) void {
         const controller = gtk.ShortcutController.new();
         controller.as(gtk.EventController).setPropagationPhase(.capture);
         inline for (shortcuts) |s| {
@@ -4997,11 +3062,11 @@ pub const FilesWindow = struct {
 
     /// The shortcut callback only gets the widget, so find the window through
     /// object data.
-    fn windowRegistry(self: *FilesWindow) void {
+    pub fn windowRegistry(self: *FilesWindow) void {
         self.window.as(gobject.Object).setData("dkde-files-window", self);
     }
 
-    fn onShortcut(widget: *gtk.Widget, _: ?*glib.Variant, data: ?*anyopaque) callconv(.c) c_int {
+    pub fn onShortcut(widget: *gtk.Widget, _: ?*glib.Variant, data: ?*anyopaque) callconv(.c) c_int {
         const shortcut: *const Shortcut = @ptrCast(@alignCast(data.?));
         const obj: *gobject.Object = @ptrCast(widget);
         const self: *FilesWindow = @ptrCast(@alignCast(obj.getData("dkde-files-window") orelse return 0));
@@ -5031,7 +3096,7 @@ pub const FilesWindow = struct {
     }
 
     /// Does the keyboard focus sit in the terminal panel?
-    fn terminalFocused(self: *FilesWindow) bool {
+    pub fn terminalFocused(self: *FilesWindow) bool {
         var w: ?*gtk.Widget = self.window.as(gtk.Window).getFocus();
         const panel = self.term_panel.widget();
         while (w) |x| : (w = x.getParent()) {
@@ -5044,7 +3109,7 @@ pub const FilesWindow = struct {
     const away_keys = [_][:0]const u8{ "cut", "rename", "trash", "delete-permanent", "preview" };
 
     /// Does the keyboard focus sit in the sidebar, the path bar or the tab row, not in the file list?
-    fn focusAwayFromFiles(self: *FilesWindow) bool {
+    pub fn focusAwayFromFiles(self: *FilesWindow) bool {
         var w: ?*gtk.Widget = self.window.as(gtk.Window).getFocus();
         const list = self.view_stack.as(gtk.Widget);
         const side = self.sidebar.as(gtk.Widget);
@@ -5066,7 +3131,7 @@ pub const FilesWindow = struct {
 
     /// A menu item's shortcut takes its key before the focused widget sees it, whatever the capture
     /// handler above leaves alone. So the actions are off while their keys belong to someone else.
-    fn onFocusWidgetChanged(_: *gtk.ApplicationWindow, _: *gobject.ParamSpec, self: *FilesWindow) callconv(.c) void {
+    pub fn onFocusWidgetChanged(_: *gtk.ApplicationWindow, _: *gobject.ParamSpec, self: *FilesWindow) callconv(.c) void {
         if (self.closing) return;
         const terminal = self.terminalFocused();
         self.enableActions(&file_keys, !terminal and !self.isEditing());
@@ -5075,7 +3140,7 @@ pub const FilesWindow = struct {
         self.enableActions(&terminal_keys, !terminal);
     }
 
-    fn enableActions(self: *FilesWindow, names: []const [:0]const u8, enabled: bool) void {
+    pub fn enableActions(self: *FilesWindow, names: []const [:0]const u8, enabled: bool) void {
         const map = self.window.as(gio.ActionMap);
         for (names) |name| {
             const found = map.lookupAction(name) orelse continue;
@@ -5084,22 +3149,22 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn isEditing(self: *FilesWindow) bool {
+    pub fn isEditing(self: *FilesWindow) bool {
         const focus = self.window.as(gtk.Window).getFocus() orelse return false;
         return gobject.typeCheckInstanceIsA(@ptrCast(@alignCast(focus)), gtk.Editable.getGObjectType()) != 0;
     }
 
     // ---- signal handlers -------------------------------------------------
 
-    fn onActivate(_: *gtk.ColumnView, position: c_uint, self: *FilesWindow) callconv(.c) void {
+    pub fn onActivate(_: *gtk.ColumnView, position: c_uint, self: *FilesWindow) callconv(.c) void {
         self.activateAt(position);
     }
 
-    fn onGridActivate(_: *gtk.GridView, position: c_uint, self: *FilesWindow) callconv(.c) void {
+    pub fn onGridActivate(_: *gtk.GridView, position: c_uint, self: *FilesWindow) callconv(.c) void {
         self.activateAt(position);
     }
 
-    fn activateAt(self: *FilesWindow, position: c_uint) void {
+    pub fn activateAt(self: *FilesWindow, position: c_uint) void {
         const model = self.selection.as(gio.ListModel);
         const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(position) orelse return));
         defer obj.unref();
@@ -5108,27 +3173,27 @@ pub const FilesWindow = struct {
         if (info.getFileType() == .directory) self.go(file, true) else self.openFile(file);
     }
 
-    fn onItemsChanged(_: *gio.ListModel, _: c_uint, _: c_uint, _: c_uint, self: *FilesWindow) callconv(.c) void {
+    pub fn onItemsChanged(_: *gio.ListModel, _: c_uint, _: c_uint, _: c_uint, self: *FilesWindow) callconv(.c) void {
         if (!self.closing) self.updateStatus();
     }
 
-    fn onSelectionChanged(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *FilesWindow) callconv(.c) void {
+    pub fn onSelectionChanged(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *FilesWindow) callconv(.c) void {
         if (!self.closing) self.updateStatus();
     }
 
-    fn onBackClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onBackClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         self.goBack();
     }
 
-    fn onForwardClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onForwardClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         self.goForward();
     }
 
-    fn onUpClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onUpClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         self.goUp();
     }
 
-    fn onToggleView(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onToggleView(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         self.toggleView();
     }
 
@@ -5136,26 +3201,26 @@ pub const FilesWindow = struct {
 
     /// The crumbs changed size: scroll to the end once layout is done (a value
     /// set during layout is overwritten by the viewport).
-    fn onCrumbRangeChanged(adjustment: *gtk.Adjustment, _: ?*anyopaque) callconv(.c) void {
+    pub fn onCrumbRangeChanged(adjustment: *gtk.Adjustment, _: ?*anyopaque) callconv(.c) void {
         _ = glib.idleAddFull(glib.PRIORITY_DEFAULT_IDLE, scrollCrumbsToEnd, adjustment.as(gobject.Object).ref(), unrefObject);
     }
 
-    fn scrollCrumbsToEnd(data: ?*anyopaque) callconv(.c) c_int {
+    pub fn scrollCrumbsToEnd(data: ?*anyopaque) callconv(.c) c_int {
         const adjustment: *gtk.Adjustment = @ptrCast(@alignCast(data.?));
         adjustment.setValue(adjustment.getUpper() - adjustment.getPageSize());
         return 0;
     }
 
-    fn unrefObject(data: ?*anyopaque) callconv(.c) void {
+    pub fn unrefObject(data: ?*anyopaque) callconv(.c) void {
         const object: *gobject.Object = @ptrCast(@alignCast(data.?));
         object.unref();
     }
 
-    fn onCrumbClicked(_: *gtk.Button, ctx: *CrumbCtx) callconv(.c) void {
+    pub fn onCrumbClicked(_: *gtk.Button, ctx: *CrumbCtx) callconv(.c) void {
         ctx.window.goPath(ctx.path);
     }
 
-    fn onPathEntryActivate(entry: *gtk.Entry, self: *FilesWindow) callconv(.c) void {
+    pub fn onPathEntryActivate(entry: *gtk.Entry, self: *FilesWindow) callconv(.c) void {
         self.goPath(std.mem.span(entry.as(gtk.Editable).getText()));
         _ = self.view_stack.as(gtk.Widget).grabFocus();
     }
@@ -5163,7 +3228,7 @@ pub const FilesWindow = struct {
     /// The path field lost focus inside the window: back to the crumbs, and
     /// drop what was typed. Switching to another window keeps the field as it
     /// is, so a path can be copied from elsewhere.
-    fn onPathEntryLeave(_: *gtk.EventControllerFocus, self: *FilesWindow) callconv(.c) void {
+    pub fn onPathEntryLeave(_: *gtk.EventControllerFocus, self: *FilesWindow) callconv(.c) void {
         if (self.window.as(gtk.Window).isActive() == 0) return;
         if (!std.mem.eql(u8, std.mem.span(self.path_stack.getVisibleChildName() orelse ""), "entry")) return;
         self.path_stack.setVisibleChildName("crumbs");
@@ -5171,7 +3236,7 @@ pub const FilesWindow = struct {
     }
 
     /// The path field shows the current location again.
-    fn resetPathEntry(self: *FilesWindow) void {
+    pub fn resetPathEntry(self: *FilesWindow) void {
         if (self.current.getPath()) |path| {
             defer glib.free(path);
             self.path_entry.as(gtk.Editable).setText(path);
@@ -5182,7 +3247,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn onPathEntryKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *FilesWindow) callconv(.c) c_int {
+    pub fn onPathEntryKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *FilesWindow) callconv(.c) c_int {
         if (keyval == gdk.KEY_Escape) {
             self.path_stack.setVisibleChildName("crumbs");
             self.resetPathEntry();
@@ -5192,11 +3257,11 @@ pub const FilesWindow = struct {
         return 0;
     }
 
-    fn onSearchChanged(_: *gtk.SearchEntry, self: *FilesWindow) callconv(.c) void {
+    pub fn onSearchChanged(_: *gtk.SearchEntry, self: *FilesWindow) callconv(.c) void {
         if (!self.syncing_search and !self.closing) self.applySearch();
     }
 
-    fn onSubfoldersToggled(button: *gtk.ToggleButton, self: *FilesWindow) callconv(.c) void {
+    pub fn onSubfoldersToggled(button: *gtk.ToggleButton, self: *FilesWindow) callconv(.c) void {
         if (self.syncing_search or self.closing) return;
         self.find.subfolders = button.getActive() != 0;
         self.syncSearchWidgets();
@@ -5204,12 +3269,12 @@ pub const FilesWindow = struct {
         _ = self.search.as(gtk.Widget).grabFocus();
     }
 
-    fn onStopSearchClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+    pub fn onStopSearchClicked(_: *gtk.Button, self: *FilesWindow) callconv(.c) void {
         self.find.results.stop();
     }
 
     /// Sets the search widgets to the active tab's search.
-    fn syncSearchWidgets(self: *FilesWindow) void {
+    pub fn syncSearchWidgets(self: *FilesWindow) void {
         const find = self.find;
         self.syncing_search = true;
         defer self.syncing_search = false;
@@ -5224,7 +3289,7 @@ pub const FilesWindow = struct {
 
     /// Brings the views in line with the search box, the Subfolders button and
     /// the hidden files setting. Does nothing when they already are.
-    fn applySearch(self: *FilesWindow) void {
+    pub fn applySearch(self: *FilesWindow) void {
         const find = self.find;
         const text = std.mem.span(self.search.as(gtk.Editable).getText());
         const deep = find.subfolders and text.len > 0 and !self.isInTrash();
@@ -5253,28 +3318,28 @@ pub const FilesWindow = struct {
         self.updateStatus();
     }
 
-    fn onResultsChanged(data: *anyopaque) void {
+    pub fn onResultsChanged(data: *anyopaque) void {
         const find: *TabSearch = @ptrCast(@alignCast(data));
         if (find == find.window.find) find.window.updateStatus();
     }
 
-    fn onResultsChanging(data: *anyopaque, done: bool) void {
+    pub fn onResultsChanging(data: *anyopaque, done: bool) void {
         const find: *TabSearch = @ptrCast(@alignCast(data));
         if (find == find.window.find and find.showing_results) find.window.keepAtTop(done);
     }
 
-    fn onMoved(data: *anyopaque, sources: []const *gio.File) void {
+    pub fn onMoved(data: *anyopaque, sources: []const *gio.File) void {
         const self: *FilesWindow = @ptrCast(@alignCast(data));
         for (self.tabs.items) |tab| tab.find.results.prune(sources);
     }
 
     /// A file went away: it leaves every tab's search results.
-    fn forgetFile(self: *FilesWindow, file: *gio.File) void {
+    pub fn forgetFile(self: *FilesWindow, file: *gio.File) void {
         for (self.tabs.items) |tab| tab.find.results.removed(file);
     }
 
     /// Shows the folder a search result is in, with the result selected.
-    fn showInFolder(self: *FilesWindow) void {
+    pub fn showInFolder(self: *FilesWindow) void {
         const file = self.singleSelected() orelse return;
         const parent = file.getParent() orelse return file.as(gobject.Object).unref();
         defer parent.as(gobject.Object).unref();
@@ -5283,7 +3348,7 @@ pub const FilesWindow = struct {
         self.go(parent, true);
     }
 
-    fn revealIn(self: *FilesWindow, folder: *folder_model.Folder) void {
+    pub fn revealIn(self: *FilesWindow, folder: *folder_model.Folder) void {
         const file = self.reveal orelse return;
         self.reveal = null;
         defer file.as(gobject.Object).unref();
@@ -5303,12 +3368,12 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn onSearchStop(entry: *gtk.SearchEntry, self: *FilesWindow) callconv(.c) void {
+    pub fn onSearchStop(entry: *gtk.SearchEntry, self: *FilesWindow) callconv(.c) void {
         entry.as(gtk.Editable).setText("");
         _ = self.view_stack.as(gtk.Widget).grabFocus();
     }
 
-    fn onSidebarActivated(_: *gtk.ListBox, row: *gtk.ListBoxRow, self: *FilesWindow) callconv(.c) void {
+    pub fn onSidebarActivated(_: *gtk.ListBox, row: *gtk.ListBoxRow, self: *FilesWindow) callconv(.c) void {
         const index: usize = @intCast(row.getIndex());
         if (index >= self.sidebar_paths.items.len) return;
         if (self.sidebar_paths.items[index]) |path| {
@@ -5318,7 +3383,7 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn ejectDevice(self: *FilesWindow, uri: []const u8) void {
+    pub fn ejectDevice(self: *FilesWindow, uri: []const u8) void {
         const uriz = self.allocator.dupeSentinel(u8, uri, 0) catch return;
         defer self.allocator.free(uriz);
         const file = gio.File.newForUri(uriz);
@@ -5331,7 +3396,7 @@ pub const FilesWindow = struct {
         self.status.setText(common.tr("Disconnecting\u{2026}"));
     }
 
-    fn onEjected(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
+    pub fn onEjected(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
         const self: *FilesWindow = @ptrCast(@alignCast(raw.?));
         const mount: *gio.Mount = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
@@ -5346,7 +3411,7 @@ pub const FilesWindow = struct {
     const SideKind = enum { open, new_tab, new_window, terminal, remove_bookmark, rename_bookmark, reset_bookmark, bookmark_up, bookmark_down, disconnect, unmount };
     const SideAction = struct { window: *FilesWindow, popover: *gtk.Popover, path: [:0]u8, kind: SideKind };
 
-    fn onSideAction(_: *gtk.Button, ctx: *SideAction) callconv(.c) void {
+    pub fn onSideAction(_: *gtk.Button, ctx: *SideAction) callconv(.c) void {
         const self = ctx.window;
         ctx.popover.popdown();
         const path: []const u8 = ctx.path;
@@ -5372,12 +3437,12 @@ pub const FilesWindow = struct {
         }
     }
 
-    fn onSideActionDestroy(_: *gtk.Button, ctx: *SideAction) callconv(.c) void {
+    pub fn onSideActionDestroy(_: *gtk.Button, ctx: *SideAction) callconv(.c) void {
         std.heap.c_allocator.free(ctx.path);
         std.heap.c_allocator.destroy(ctx);
     }
 
-    fn sideItem(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover, label: [:0]const u8, path: []const u8, kind: SideKind) void {
+    pub fn sideItem(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover, label: [:0]const u8, path: []const u8, kind: SideKind) void {
         const button = gtk.Button.newWithLabel(label);
         button.setHasFrame(0);
         if (button.getChild()) |child| {
@@ -5397,7 +3462,7 @@ pub const FilesWindow = struct {
 
     /// Right-click on a place in the sidebar (a default folder, a bookmark, a device): where to open it,
     /// and removing a bookmark or disconnecting a device.
-    fn onSidebarRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *FilesWindow) callconv(.c) void {
+    pub fn onSidebarRightClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *FilesWindow) callconv(.c) void {
         const row = self.sidebar.getRowAtY(@intFromFloat(y)) orelse return;
         const index: usize = @intCast(row.getIndex());
         if (index >= self.sidebar_bookmark.items.len) return;

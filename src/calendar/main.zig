@@ -2279,6 +2279,7 @@ test "date keys" {
 }
 
 test {
+    _ = @import("editor.zig");
     _ = @import("liturgy.zig");
     _ = @import("calsys.zig");
     _ = @import("lunar.zig");
