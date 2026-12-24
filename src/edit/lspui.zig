@@ -17,6 +17,7 @@ const lsp = @import("lsp.zig");
 const memory = @import("memory.zig");
 const source = @import("source.zig");
 const extras = @import("extras.zig");
+const textfile = @import("textfile.zig");
 const Editor = @import("editor.zig").Editor;
 const Doc = @import("doc.zig").Doc;
 
@@ -492,7 +493,7 @@ pub fn nextProblem(self: *Editor) void {
     iterAt(doc.buffer, d.line, d.column, &it);
     doc.buffer.placeCursor(&it);
     _ = doc.focused.scrollToIter(&it, 0.1, 1, 0, 0.4);
-    const text = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{d.message[0..@min(d.message.len, 300)]}, 0) catch return;
+    const text = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{textfile.cut(d.message, 300)}, 0) catch return;
     defer self.allocator.free(text);
     self.flash(text);
 }
@@ -544,7 +545,7 @@ fn showText(self: *Editor, doc: *Doc, text: []const u8) void {
     _ = self;
     const pop = gtk.Popover.new();
     const gpa = doc.editor.allocator;
-    const z = gpa.dupeSentinel(u8, text[0..@min(text.len, 4000)], 0) catch return;
+    const z = gpa.dupeSentinel(u8, textfile.cut(text, 4000), 0) catch return;
     defer gpa.free(z);
     const label = gtk.Label.new(z);
     label.setWrap(1);

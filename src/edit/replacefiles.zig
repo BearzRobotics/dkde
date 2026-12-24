@@ -115,7 +115,7 @@ pub fn preview(gpa: std.mem.Allocator, p: Plan, root: []const u8, limit: usize) 
     return out.toOwnedSlice(gpa);
 }
 
-pub const Outcome = struct { written: usize = 0, changed_since: usize = 0, failed: usize = 0, left_open: usize = 0 };
+pub const Outcome = struct { written: usize = 0, changed_since: usize = 0, failed: usize = 0, left_open: usize = 0, read_only: usize = 0 };
 
 /// Writes the files. `is_busy` says that a path is open with unsaved changes: that file is left alone and
 /// counted in `left_open`. `written_cb` is told each path that was written (to reload an open tab).
@@ -134,6 +134,15 @@ pub fn apply(p: Plan, ctx: anytype, comptime busy: fn (@TypeOf(ctx), []const u8)
         }
         var linkbuf: [std.fs.max_path_bytes]u8 = undefined;
         const target = fsio.linkTarget(c.path, &linkbuf);
+        // Saving replaces by rename, which a read-only file does not stop: left alone, as Save does.
+        const target_z = std.posix.toPosixPath(target) catch {
+            o.failed += 1;
+            continue;
+        };
+        if (std.c.access(&target_z, std.c.W_OK) != 0) {
+            o.read_only += 1;
+            continue;
+        }
         fsio.saveDocument(target, c.new) catch {
             o.failed += 1;
             continue;
@@ -223,4 +232,27 @@ test "a file open with unsaved changes is left alone" {
     const back = (try fsio.readFile(a, path, 100)).?;
     defer a.free(back);
     try std.testing.expectEqualStrings("x x\n", back);
+}
+
+test "a read-only file is left alone" {
+    if (std.c.getuid() == 0) return error.SkipZigTest; // root may write anything
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(fsio.io(), .{ .sub_path = "f.txt", .data = "x x\n" });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = dir_buf[0..try tmp.dir.realPath(fsio.io(), &dir_buf)];
+    const path = try std.fmt.allocPrint(a, "{s}/f.txt", .{dir});
+    defer a.free(path);
+    const path_z = try std.posix.toPosixPath(path);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(&path_z, 0o444));
+    var why: [200]u8 = undefined;
+    var why_len: usize = 0;
+    const re = (try search.compile("x", .{}, &why, &why_len)).?;
+    defer re.unref();
+    const p = try plan(a, &.{path}, re, "y", .{});
+    defer p.deinit(a);
+    const o = apply(p, {}, neverBusy, ignore);
+    try std.testing.expectEqual(@as(usize, 1), o.read_only);
+    try std.testing.expectEqual(@as(usize, 0), o.written);
 }

@@ -489,8 +489,15 @@ pub const GrepPanel = struct {
         const self = job.panel orelse return finishJob(job);
         if (line == null) {
             self.job = null;
+            // grep has closed its output, so this does not wait long. Status 2 and up is an error.
+            const failed = job.sub.wait(null, null) != 0 and job.sub.getIfExited() != 0 and job.sub.getExitStatus() >= 2;
             finishJob(job);
-            return self.showCount(false);
+            self.showCount(false);
+            if (failed) self.status.setText(if (self.results.items.len == 0)
+                common.tr("The search failed: check the pattern, and that the folder can be read.")
+            else
+                common.tr("Some files could not be searched; the matches found are listed."));
+            return;
         }
         defer glib.free(line);
         self.addHit(line.?[0..len]);
@@ -530,7 +537,7 @@ pub const GrepPanel = struct {
         if (std.mem.startsWith(u8, path, folder) and path.len > folder.len) rel = std.mem.trimStart(u8, path[folder.len..], "/");
         // A row is found again by its place in the list, so a result and its row
         // are added together or not at all.
-        const shown = std.fmt.allocPrintSentinel(gpa, "{s}:{d}:  {s}", .{ rel, line, content[0..@min(content.len, 400)] }, 0) catch return;
+        const shown = std.fmt.allocPrintSentinel(gpa, "{s}:{d}:  {s}", .{ rel, line, textfile.cut(content, 400) }, 0) catch return;
         defer gpa.free(shown);
         const owned = gpa.dupeSentinel(u8, path, 0) catch return;
         self.results.append(gpa, .{ .path = owned, .line = line }) catch return gpa.free(owned);
@@ -585,8 +592,11 @@ pub const GrepPanel = struct {
         }
         const plan = replacefiles.plan(gpa, paths.items, re, replacement, opts) catch return self.status.setText(common.tr("Out of memory."));
         if (plan.changes.len == 0) {
+            const skipped = plan.skipped;
             plan.deinit(gpa);
-            return self.status.setText(common.tr("Nothing to replace."));
+            if (skipped == 0) return self.status.setText(common.tr("Nothing to replace."));
+            var buf: [160]u8 = undefined;
+            return self.status.setText(std.fmt.bufPrintSentinel(&buf, "Nothing to replace. Not looked at (not UTF-8, too large or unreadable): {d}.", .{skipped}, 0) catch "");
         }
         self.showReview(plan);
     }
@@ -616,6 +626,13 @@ pub const GrepPanel = struct {
         const label = gtk.Label.new(summary);
         label.setXalign(0);
         box.append(label.as(gtk.Widget));
+        if (plan.skipped > 0) {
+            var skipped_buf: [160]u8 = undefined;
+            const skipped = gtk.Label.new(std.fmt.bufPrintSentinel(&skipped_buf, "Left unchanged because they are not UTF-8, too large or unreadable: {d} files.", .{plan.skipped}, 0) catch "");
+            skipped.setXalign(0);
+            skipped.setWrap(1);
+            box.append(skipped.as(gtk.Widget));
+        }
         const view = gtk.TextView.new();
         view.setEditable(0);
         view.setMonospace(1);
@@ -663,7 +680,7 @@ pub const GrepPanel = struct {
         const self = review.panel;
         const o = replacefiles.apply(review.plan, self, busyPath, wrotePath);
         var buf: [256]u8 = undefined;
-        const msg = std.fmt.bufPrintSentinel(&buf, "Changed {d} files. Skipped: {d} open with unsaved changes, {d} changed on disk meanwhile, {d} failed.", .{ o.written, o.left_open, o.changed_since, o.failed }, 0) catch "";
+        const msg = std.fmt.bufPrintSentinel(&buf, "Changed {d} files. Skipped: {d} open with unsaved changes, {d} changed on disk meanwhile, {d} read-only, {d} failed.", .{ o.written, o.left_open, o.changed_since, o.read_only, o.failed }, 0) catch "";
         self.status.setText(msg);
         review.window.destroy();
         // The results are stale now.

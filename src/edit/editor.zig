@@ -633,7 +633,8 @@ pub const Editor = struct {
         // A "_" in a name would become a mnemonic: double it.
         var n: usize = 0;
         for (label) |c| {
-            if (n + 3 >= buf.len) break;
+            // Stops between characters, with room for the longest one.
+            if (c & 0xC0 != 0x80 and n + 6 >= buf.len) break;
             buf[n] = c;
             n += 1;
             if (c == '_') {
@@ -2432,6 +2433,8 @@ pub const Editor = struct {
             defer file.as(gobject.Object).unref();
             const path = file.getPath() orelse continue;
             defer glib.free(path);
+            // A menu item carries the name as text, so one that is not UTF-8 cannot be listed.
+            if (!std.unicode.utf8ValidateSlice(std.mem.span(path))) continue;
             if (!common.fsio.exists(std.mem.span(path))) continue;
             const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch continue;
             const modified = info.getModified(); // Still the RecentInfo's: not ours to unref.

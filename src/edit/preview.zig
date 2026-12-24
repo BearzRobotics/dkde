@@ -106,7 +106,7 @@ fn render(self: *Editor, doc: *Doc) void {
     defer gpa.free(text);
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    const runs = markdown.render(arena_state.allocator(), text[0..@min(text.len, 2 * 1024 * 1024)]) catch return;
+    const runs = markdown.render(arena_state.allocator(), @import("textfile.zig").cut(text, 2 * 1024 * 1024)) catch return;
     const buffer = p.view.getBuffer();
     // Keep the reader's place.
     const adj = p.scroller.getVadjustment();

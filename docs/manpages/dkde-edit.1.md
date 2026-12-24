@@ -23,11 +23,16 @@ Line commands: duplicate (**Ctrl+Shift+D**), delete (**Ctrl+Shift+K**), move up 
 
 Writing helpers: typing **(**, **[**, **{**, a quote or a backtick types its partner too and leaves the cursor between them; typing the closing one in front of it steps over it, Backspace between a pair removes both, and with text selected a typed bracket or quote wraps it. Thin lines show each indent step, a line above the text names the function, type or Markdown section the first visible line is in, and the matching bracket is highlighted (**Ctrl+Shift+\\** jumps to it). The **Edit > Transform Selection** menu converts the selection (or the whole text) to or from Base64, URL coding, string escapes and HTML entities, changes the indentation between tabs and spaces, and trims trailing spaces, reverses lines or removes duplicate lines. **Edit > Compare** shows what changed against the file on disk, or against another tab, as a diff in a new tab.
 
-**Find in Files** has a second row: type a replacement and press **Replace in Files…** to see every change as a diff first. Nothing is written until you press Replace; a file that has changed on disk since the search, or that is open with unsaved changes, is left alone and counted in the message. Open files that were written are reloaded.
+**Find in Files** has a second row: type a replacement and press **Replace in Files…** to see every change as a diff first. Nothing is written until you press Replace; a file that has changed on disk since the search, or that is open with unsaved changes, or that is read-only, is left alone and counted in the message. Files that are not UTF-8 or too large are not changed, and the review says how many. Open files that were written are reloaded.
 
 **Code folding**: **View > Fold at Cursor** hides the more-indented lines under a line (for Markdown, the section under a heading) and leaves a small box that opens it again when clicked; the cursor moving into hidden text opens it. **Bookmarks** (**Search** menu) mark lines to step between. **Snippets**: the built-in ones (fn, if, for, while, test, main, todo, lorem, shebang) work in files with a language set; write your own in **~/.config/dkde/edit-snippets.txt** as blocks headed **[trigger]**, with **${1:default}** or **$1** for places to fill in, **$0** for where the cursor ends and **$$** for a dollar sign. A **macro** records the keys typed and the menu commands used (Tools > Record Macro), plays them again (Play Macro), or plays them down the rest of the file, stopping when a round gets no nearer to the end. **View > Markdown Preview** shows the rendered text beside a Markdown file (headings, lists, quotes, code, bold, italic, links; not tables). **Git**: the branch shows in the status bar and bars in the margin mark lines added, changed or removed since the last commit, when the file is in a git repository (git must be installed; **View > Git Changes in the Margin** turns it off).
 
 **.editorconfig** files are read for each file (from its folder upward, until one says **root = true**): **indent_style**, **indent_size**, **tab_width**, **end_of_line**, **trim_trailing_whitespace** and **insert_final_newline** apply to that tab; the line ending, trimming and final newline are applied when the file is saved. Choosing a width or tabs/spaces by hand in the status bar wins for that tab.
+
+Language servers are optional. For a language with a key `lsp-LANGUAGE` in the `[edit]` group of **edit.toml**(5), for
+example `lsp-zig = "zls"` (LANGUAGE is the GtkSourceView language id), the editor starts that program when such a file
+is opened and shows its errors and warnings as wavy underlines with a count in the status bar. Nothing is started unless
+a key is set.
 
 **F9** shows a folder tree beside the text. View > Split View shows the file twice. **Ctrl+`** shows a terminal below the text (the same terminal as dkde-term), started in the folder of the open file. **Ctrl+PageUp** and **Ctrl+PageDown** switch tabs. Files can be dropped on the window to open them, and File > Open Recent lists the ones opened lately; each opens where its cursor was left.
 
@@ -254,7 +259,7 @@ Find a word in every file of a project: open any file of it, press **Ctrl+Shift+
 : Read-only file or folder: choose Save As or Save as Administrator. Other reasons are named: the disk is full, the file is in use or a mount point.
 
 # SECURITY
-Files are never interpreted as shell text. Save as Administrator passes your password to sudo's standard input only. The terminal panel runs your shell as you.
+Files are never interpreted as shell text. Git integration runs **git** in the folder of an opened file, only to read the staged copy and the branch name, with the repository's file-system monitor, filters and diff drivers kept from running. A language server named in **edit.toml**(5) is started when a file of its language is opened; it reads the project, and many servers run the project's build scripts or plugins, so set one only if you trust the folders you open. Save as Administrator passes your password to sudo's standard input only. The terminal panel runs your shell as you.
 
 # LIMITATIONS
 * Local files only (or shares mounted into the filesystem).
@@ -266,8 +271,3 @@ Files are never interpreted as shell text. Save as Administrator passes your pas
 
 # VERSION
 Describes dkde-edit from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
-
-Language servers are optional. For a language with a key `lsp-LANGUAGE` in the `[edit]` group of **edit.toml**(5), for
-example `lsp-zig = "zls"` (LANGUAGE is the GtkSourceView language id), the editor starts that program when such a file
-is opened and shows its errors and warnings as wavy underlines with a count in the status bar. Nothing is started unless
-a key is set.

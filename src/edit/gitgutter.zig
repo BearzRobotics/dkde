@@ -131,7 +131,7 @@ pub fn showBranch(self: *Editor) void {
     const doc = self.cur;
     var n: usize = 0;
     if (doc.git_branch) |b| {
-        const w = std.fmt.bufPrint(buf[n..], "⎇ {s}", .{b[0..@min(b.len, 120)]}) catch "";
+        const w = std.fmt.bufPrint(buf[n..], "⎇ {s}", .{@import("textfile.zig").cut(b, 120)}) catch "";
         n += w.len;
     }
     if (doc.diag_errors > 0 or doc.diag_warnings > 0) {

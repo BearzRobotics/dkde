@@ -31,18 +31,22 @@ pub const Settings = struct {
 /// '/'). A pattern without '/' matches the name in any folder. Supports `*`, `**`, `?`, `[abc]`, `[!abc]`,
 /// `{a,b}` and `{1..3}`.
 pub fn globMatches(pat: []const u8, path: []const u8) bool {
+    // A pattern with many stars backtracks without end on a long name: it gives up and does not match.
+    var budget: u32 = max_steps;
     if (std.mem.indexOfScalar(u8, pat, '/') == null) {
         const name = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
-        return matchHere(pat, name, 0);
+        return matchHere(pat, name, 0, &budget);
     }
     const p = if (pat[0] == '/') pat[1..] else pat;
-    return matchHere(p, path, 0);
+    return matchHere(p, path, 0, &budget);
 }
 
 const max_depth = 8;
+const max_steps = 100_000;
 
-fn matchHere(pat: []const u8, text: []const u8, depth: usize) bool {
-    if (depth > max_depth) return false;
+fn matchHere(pat: []const u8, text: []const u8, depth: usize, budget: *u32) bool {
+    if (depth > max_depth or budget.* == 0) return false;
+    budget.* -= 1;
     var pi: usize = 0;
     var ti: usize = 0;
     while (pi < pat.len) {
@@ -53,7 +57,7 @@ fn matchHere(pat: []const u8, text: []const u8, depth: usize) bool {
                 const rest = pat[pi + (if (double) @as(usize, 2) else 1) ..];
                 var k = ti;
                 while (true) {
-                    if (matchHere(rest, text[k..], depth + 1)) return true;
+                    if (matchHere(rest, text[k..], depth + 1, budget)) return true;
                     if (k >= text.len) return false;
                     if (!double and text[k] == '/') return false;
                     k += 1;
@@ -108,7 +112,7 @@ fn matchHere(pat: []const u8, text: []const u8, depth: usize) bool {
                         while (n <= hi.? and n -| lo.? <= 1000) : (n += 1) {
                             var nb: [24]u8 = undefined;
                             const s = std.fmt.bufPrint(&nb, "{d}", .{n}) catch continue;
-                            if (std.mem.startsWith(u8, text[ti..], s) and matchHere(after, text[ti + s.len ..], depth + 1)) return true;
+                            if (std.mem.startsWith(u8, text[ti..], s) and matchHere(after, text[ti + s.len ..], depth + 1, budget)) return true;
                             if (n == hi.?) break;
                         }
                         return false;
@@ -129,7 +133,7 @@ fn matchHere(pat: []const u8, text: []const u8, depth: usize) bool {
                         if (alt.len + after.len <= joined.len) {
                             @memcpy(joined[0..alt.len], alt);
                             @memcpy(joined[alt.len .. alt.len + after.len], after);
-                            if (matchHere(joined[0 .. alt.len + after.len], text[ti..], depth + 1)) return true;
+                            if (matchHere(joined[0 .. alt.len + after.len], text[ti..], depth + 1, budget)) return true;
                         }
                         alt_start = i + 1;
                     }
@@ -305,6 +309,8 @@ test "globs" {
     try std.testing.expect(!globMatches("f{1..3}.x", "f4.x"));
     try std.testing.expect(globMatches("{a,b{c,d}}.x", "bd.x"));
     try std.testing.expect(globMatches("[", "["));
+    // Gives up instead of taking for ever.
+    try std.testing.expect(!globMatches("*a*a*a*a*a*a*a*b", &@as([200]u8, @splat('a'))));
 }
 
 test "a file's sections apply in order and root is noticed" {

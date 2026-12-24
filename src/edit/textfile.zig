@@ -350,3 +350,18 @@ test "files full of control characters are not text, escape codes and quirks are
     defer gpa.free(accents.text);
     try std.testing.expectEqual(Encoding.windows1252, accents.format.encoding);
 }
+
+/// The start of `s`, at most `max` bytes, not ending inside a UTF-8 character.
+pub fn cut(s: []const u8, max: usize) []const u8 {
+    if (s.len <= max) return s;
+    var end = max;
+    while (end > 0 and s[end] & 0xC0 == 0x80) end -= 1;
+    return s[0..end];
+}
+
+test "text is not cut inside a character" {
+    try std.testing.expectEqualStrings("ab", cut("ab\u{20ac}c", 3));
+    try std.testing.expectEqualStrings("ab", cut("ab\u{20ac}c", 4));
+    try std.testing.expectEqualStrings("ab\u{20ac}", cut("ab\u{20ac}c", 5));
+    try std.testing.expectEqualStrings("ab", cut("ab", 9));
+}
