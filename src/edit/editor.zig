@@ -574,7 +574,7 @@ pub const Editor = struct {
                 mb.check(tr("_Restore Tabs at Start"), "restore-session", self.restore_session),
                 mb.check(tr("_Open Files in This Window"), "open-in-tabs", self.open_in_tabs),
                 .separator,
-                mb.check(tr("_Record Macro"), "macro-record", false),
+                mb.checkKey(tr("_Record Macro"), "macro-record", false, "<Control><Alt>r"),
                 mb.item(tr("_Play Macro"), "macro-play", "<Control><Alt>p"),
                 mb.item(tr("Play Macro to _End of File"), "macro-play-end", null),
                 .separator,
@@ -787,7 +787,7 @@ pub const Editor = struct {
         }
         // File.
         if (eql(u8, action, "new")) return self.newDocument();
-        if (eql(u8, action, "open")) return self.proceed(.open_file);
+        if (eql(u8, action, "open")) return self.proceed(.open_file, doc);
         if (eql(u8, action, "save")) return self.save(doc);
         if (eql(u8, action, "save-as")) return self.saveAsDialog(doc);
         if (eql(u8, action, "save-all")) return self.saveAll(false);
@@ -1441,7 +1441,13 @@ pub const Editor = struct {
         const doc = target orelse self.blankOrNew() orelse return null;
         doc.setPath(path);
         doc.format = decoded.format;
+        // Read again: folds would be left on the wrong text; bookmarks go back to their lines.
+        const marked = extras.bookmarkLines(doc, self.allocator);
+        defer self.allocator.free(marked);
+        folding.clearFolds(doc);
+        extras.clearBookmarksIn(doc);
         doc.setText(decoded.text);
+        for (marked) |line| extras.addBookmark(doc, line);
         doc.disk = seen orelse Doc.statDisk(path);
         if (!doc.language_chosen) doc.guessLanguage(bytes[0..@min(bytes.len, 4096)]);
         self.afterLoad(doc);
@@ -1537,7 +1543,7 @@ pub const Editor = struct {
     /// Runs `pending` for `doc` once its unsaved changes are saved or dropped.
     fn confirmDiscard(self: *Editor, doc: *Doc, pending: Pending) void {
         self.showDoc(doc);
-        if (!doc.modified()) return self.proceed(pending);
+        if (!doc.modified()) return self.proceed(pending, doc);
         const ctx = std.heap.c_allocator.create(DiscardCtx) catch return;
         ctx.* = .{ .editor = self, .doc = doc, .pending = pending };
         var buf: [300]u8 = undefined;
@@ -1554,7 +1560,7 @@ pub const Editor = struct {
         switch (index) {
             1 => {
                 ctx.doc.buffer.setModified(0);
-                self.proceed(ctx.pending);
+                self.proceed(ctx.pending, ctx.doc);
             },
             2 => {
                 if (ctx.doc.path == null) {
@@ -1563,13 +1569,14 @@ pub const Editor = struct {
                     return self.saveAsDialog(ctx.doc);
                 }
                 self.save(ctx.doc);
-                if (!ctx.doc.modified()) self.proceed(ctx.pending);
+                if (!ctx.doc.modified()) self.proceed(ctx.pending, ctx.doc);
             },
             else => {},
         }
     }
 
-    fn proceed(self: *Editor, pending: Pending) void {
+    /// `asked`: the tab the question was about, which need not be the one shown by now.
+    fn proceed(self: *Editor, pending: Pending, asked: *Doc) void {
         switch (pending) {
             .open_file => {
                 const dialog = gtk.FileDialog.new();
@@ -1588,11 +1595,24 @@ pub const Editor = struct {
                 self.window.as(gtk.Window).close();
             },
             .close_tab => {
-                const doc = self.cur;
+                self.showDoc(asked);
+                const doc = asked;
                 self.rememberPlace(doc);
                 if (self.docs.items.len == 1) {
                     // The last tab is emptied, not closed.
                     extras.noteClosed(self, doc);
+                    // Nothing of the old file stays with the emptied tab.
+                    lspui.drop(doc);
+                    snippetui.endSession(doc);
+                    folding.clearFolds(doc);
+                    extras.clearBookmarksIn(doc);
+                    preview.show(self, doc, false);
+                    common.menubar.setChecked(self.window, "md-preview", false);
+                    gitgutter.clear(doc);
+                    gitgutter.showBranch(self);
+                    doc.ec = .{};
+                    doc.symbols_stale = true;
+                    self.applyEditorConfig(doc);
                     doc.setPath(null);
                     doc.stopWatching();
                     doc.setText("");
@@ -1758,12 +1778,14 @@ pub const Editor = struct {
         defer self.allocator.free(path_z);
         if (self.writeDoc(doc, path_z, true) != .written) return;
         if (waiting) |a| {
-            if (a.doc == doc and !doc.modified()) self.proceed(a.pending);
+            if (a.doc == doc and !doc.modified()) self.proceed(a.pending, doc);
         }
     }
 
     /// The tab takes the name a Save As gave it.
     fn renamed(self: *Editor, doc: *Doc, path: [:0]const u8) void {
+        const moved = if (doc.path) |old| !std.mem.eql(u8, old, path) else true;
+        if (moved) lspui.drop(doc);
         doc.setPath(path);
         if (!doc.language_chosen) {
             // The first lines tell a script with no extension what it is.
@@ -1771,6 +1793,7 @@ pub const Editor = struct {
             defer if (text) |t| self.allocator.free(t);
             doc.guessLanguage(if (text) |t| t[0..@min(t.len, 4096)] else "");
         }
+        lspui.attach(self, doc);
         doc.watch();
         self.noteRecent(path);
     }
@@ -1954,7 +1977,7 @@ pub const Editor = struct {
         defer std.heap.c_allocator.destroy(ctx);
         const self = ctx.editor;
         switch (index) {
-            1 => self.proceed(.close_window),
+            1 => self.proceed(.close_window, self.cur),
             2 => self.saveAll(true),
             else => {},
         }
@@ -3388,6 +3411,7 @@ pub const Editor = struct {
     }
 
     fn onBufferChanged(_: *gtk.TextBuffer, doc: *Doc) callconv(.c) void {
+        doc.composing = false;
         if (doc.editor.indent_guides or doc.git_hunks.len > 0) doc.cursor_area.as(gtk.Widget).queueDraw();
         preview.changed(doc);
         preview.stickySoon(doc, true);

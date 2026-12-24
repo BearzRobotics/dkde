@@ -105,6 +105,8 @@ pub fn selectOccurrences(self: *Editor) void {
     const word = needle(doc, &s, &e) orelse return;
     defer glib.free(word);
     self.openFind(true);
+    // The selected text is what is meant, not a pattern.
+    self.regex_check.setActive(0);
     self.find_entry.as(gtk.Editable).setText(word);
 }
 
@@ -192,9 +194,27 @@ pub fn toggleBookmark(self: *Editor) void {
         _ = doc.bookmarks.orderedRemove(i);
         return;
     };
+    addBookmark(doc, line);
+}
+
+/// Marks `line`, when the text has that many and it is not marked yet.
+pub fn addBookmark(doc: *Doc, line: c_int) void {
+    const buffer = doc.buffer;
+    if (line >= buffer.getLineCount()) return;
+    for (doc.bookmarks.items) |m| if (markLine(buffer, m) == line) return;
+    var s: gtk.TextIter = undefined;
+    var e: gtk.TextIter = undefined;
+    lineBounds(buffer, line, &s, &e);
     const mark = buffer.createMark(null, &s, 1);
-    doc.bookmarks.append(self.allocator, mark) catch return;
+    doc.bookmarks.append(doc.editor.allocator, mark) catch return buffer.deleteMark(mark);
     buffer.applyTagByName(bookmark_tag, &s, &e);
+}
+
+/// The bookmarked lines; the caller frees them (empty when out of memory).
+pub fn bookmarkLines(doc: *Doc, gpa: std.mem.Allocator) []c_int {
+    const lines = gpa.alloc(c_int, doc.bookmarks.items.len) catch return &.{};
+    for (doc.bookmarks.items, lines) |m, *l| l.* = markLine(doc.buffer, m);
+    return lines;
 }
 
 /// F2 / Shift+F2: the next or previous bookmark, wrapping around.
@@ -225,7 +245,10 @@ pub fn stepBookmark(self: *Editor, forward: bool) void {
 }
 
 pub fn clearBookmarks(self: *Editor) void {
-    const doc = self.cur;
+    clearBookmarksIn(self.cur);
+}
+
+pub fn clearBookmarksIn(doc: *Doc) void {
     var s: gtk.TextIter = undefined;
     var e: gtk.TextIter = undefined;
     doc.buffer.getBounds(&s, &e);

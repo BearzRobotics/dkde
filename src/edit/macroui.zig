@@ -162,8 +162,9 @@ pub fn play(self: *Editor, times: usize, to_end: bool) void {
             var cur: gtk.TextIter = undefined;
             doc.buffer.getIterAtMark(&cur, doc.buffer.getInsert());
             if (cur.compare(&end) >= 0) break;
-            // No progress: the cursor stays and the text is as long: stop rather than loop for ever.
-            if (cursorOffset(doc) == before_off and doc.buffer.getCharCount() == before_chars) break;
+            // No nearer to the end than before (a macro that only types, or goes nowhere): stop rather
+            // than loop for ever.
+            if (!macro.nearerEnd(before_chars - before_off, doc.buffer.getCharCount() - cursorOffset(doc))) break;
         }
     }
 }

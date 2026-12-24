@@ -40,6 +40,8 @@ pub const Doc = struct {
     banner_kind: Banner = .none,
     /// The person picked the language from the status bar: reloading or saving under another name keeps it.
     language_chosen: bool = false,
+    /// Compose or a dead key was pressed and no text has arrived: the next quote belongs to the input method.
+    composing: bool = false,
     /// The text changed since its draft was written, and whether a draft file of it exists at all.
     draft_dirty: bool = true,
     draft_written: bool = false,
@@ -621,6 +623,7 @@ pub const Doc = struct {
 
     fn onCursorKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, doc: *Doc) callconv(.c) c_int {
         if (doc.editor.recording and !doc.editor.playing) @import("macroui.zig").noteKey(doc.editor, keyval, state);
+        if (startsSequence(keyval)) doc.composing = true;
         if (keyval == gdk.KEY_Tab and !state.control_mask and !state.alt_mask and !state.shift_mask and !doc.hasCursors() and !doc.readonly) {
             if (@import("snippetui.zig").onTab(doc)) return 1;
         }
@@ -674,10 +677,14 @@ pub const Doc = struct {
         return 1;
     }
 
+    fn startsSequence(keyval: c_uint) bool {
+        return keyval == gdk.KEY_Multi_key or (keyval >= 0xfe50 and keyval <= 0xfe9f); // XK_dead_*
+    }
+
     /// Closing brackets and quotes as they are typed: "(" gives "()" with the cursor between, ")" before a ")" steps
     /// over it, Backspace between a pair removes both, and a selection is wrapped. Returns 1 when it handled the key.
     fn autoClose(doc: *Doc, keyval: c_uint, state: gdk.ModifierType) c_int {
-        if (!doc.editor.auto_close or doc.readonly) return 0;
+        if (!doc.editor.auto_close or doc.readonly or doc.composing) return 0;
         if (state.control_mask or state.alt_mask) return 0;
         const buffer = doc.buffer;
         var s: gtk.TextIter = undefined;

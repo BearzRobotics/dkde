@@ -137,3 +137,14 @@ test "a recording is bounded and some commands are not recorded" {
     try std.testing.expect(recordable("upper"));
     try std.testing.expect(!recordable("save"));
 }
+
+/// Whether a round of "play to the end of the file" got on: less text is left after the cursor.
+pub fn nearerEnd(left_before: i64, left_after: i64) bool {
+    return left_after < left_before;
+}
+
+test "playing to the end goes on only while less is left after the cursor" {
+    try std.testing.expect(nearerEnd(40, 30)); // moved on, or deleted ahead
+    try std.testing.expect(!nearerEnd(40, 40)); // only typed, or did not move
+    try std.testing.expect(!nearerEnd(40, 41));
+}

@@ -154,12 +154,32 @@ pub fn foldAll(self: *Editor) void {
         if (@as(i64, r.head) <= last_end) continue;
         if (foldLine(doc, lines.items, r.head, md)) last_end = r.last;
     }
+    cursorOutOfFolds(doc);
     doc.cursor_area.as(gtk.Widget).queueDraw();
 }
 
 pub fn unfoldAll(self: *Editor) void {
-    const doc = self.cur;
+    clearFolds(self.cur);
+}
+
+pub fn clearFolds(doc: *Doc) void {
     while (doc.folds.items.len > 0) unfoldAt(doc, doc.folds.items.len - 1);
+}
+
+/// A cursor left in hidden text goes to the end of the fold's head line, so that typing is seen.
+fn cursorOutOfFolds(doc: *Doc) void {
+    var cur: gtk.TextIter = undefined;
+    doc.buffer.getIterAtMark(&cur, doc.buffer.getInsert());
+    for (doc.folds.items) |f| {
+        var s: gtk.TextIter = undefined;
+        var e: gtk.TextIter = undefined;
+        doc.buffer.getIterAtMark(&s, f.start);
+        doc.buffer.getIterAtMark(&e, f.end);
+        if (cur.compare(&s) >= 0 and (cur.compare(&e) < 0 or cur.isEnd() != 0)) {
+            _ = s.backwardChar();
+            return doc.buffer.placeCursor(&s);
+        }
+    }
 }
 
 /// The cursor moved: a fold that holds it opens.

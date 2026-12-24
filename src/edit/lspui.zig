@@ -112,9 +112,12 @@ fn splitCommand(gpa: std.mem.Allocator, cmd: []const u8) !struct { strings: [][:
 
 /// A document was loaded (or its language changed): connect it to its server, starting that if need be.
 pub fn attach(self: *Editor, doc: *Doc) void {
-    const path = doc.path orelse return;
-    _ = path;
-    if (doc.lsp_client != null) return;
+    // A tab whose language changed leaves the server of the old one.
+    if (doc.lsp_client) |c| {
+        const now: []const u8 = if (source.language(doc.buffer)) |l| source.languageId(l) else "";
+        if (!std.mem.eql(u8, c.language, now)) drop(doc);
+    }
+    if (doc.path == null or doc.lsp_client != null) return;
     const lang_obj = source.language(doc.buffer) orelse return;
     const lang = source.languageId(lang_obj);
     const cmd = configured(self, lang) orelse return;
@@ -372,6 +375,13 @@ pub fn detach(doc: *Doc) void {
     doc.lsp_client = null;
     doc.lsp_opened = false;
     freeDiagnostics(doc);
+}
+
+/// The tab is taking another name or language, or is being emptied: closes the document at the server
+/// (while the tab still has the old path) and removes what the server reported.
+pub fn drop(doc: *Doc) void {
+    detach(doc);
+    clearDiagnostics(doc);
 }
 
 /// The editor is closing: the servers are told to exit and stopped.
