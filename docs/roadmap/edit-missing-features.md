@@ -6,6 +6,10 @@ A read of `src/edit` and `dkde-edit(1)` against Kate, gedit/GNOME Text Editor, N
 
 Tabs (reorderable), sessions and crash drafts, encodings and line endings kept, find and replace with regular expressions, Find in Files, go to line, line commands (duplicate, delete, move, join, sort, case, comment, indent), multiple cursors, split view, folder tree (F9), terminal panel, syntax colours and an overview map (GtkSourceView 5), spell check, word completion, recent files, trim on save, a banner when a file changes on disk, printing, zoom, a read-only mode.
 
+## Status (2026-12-23)
+
+All twelve are built. Language server support (item 12) is optional: it starts a server only for a language with an `lsp-<language-id>` key in `edit.toml`, and offers diagnostics, hover and go to definition (completion is not done). Replace in Files, compare, snippets, macros, the Markdown preview and the git gutter are covered by unit tests but only partly checked in a running window.
+
 ## Missing, most useful first
 
 1. **Replace in Files** (Find in Files only finds). Needs a preview of every change and an undo-friendly write.

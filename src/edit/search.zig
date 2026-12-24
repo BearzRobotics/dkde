@@ -201,6 +201,36 @@ pub fn replacementAt(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.
 
 const Change = struct { at: Match, text: []u8 };
 
+/// `text` with every match of `re` replaced (the same rules as Replace All in a buffer), and how many there were.
+/// The text is the caller's to free. For files that are not open.
+pub fn replaceText(gpa: std.mem.Allocator, re: *glib.Regex, text: []const u8, replacement: []const u8, opts: Options) !struct { text: []u8, count: usize } {
+    const repl_z = try gpa.dupeSentinel(u8, replacement, 0);
+    defer gpa.free(repl_z);
+    const z = try gpa.dupeSentinel(u8, text, 0);
+    defer gpa.free(z);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    var count: usize = 0;
+    var last: usize = 0;
+    var info: *glib.MatchInfo = undefined;
+    _ = re.matchFull(@ptrCast(z.ptr), @intCast(z.len), 0, .{}, &info, null);
+    defer info.free();
+    while (info.matches() != 0) {
+        var s: c_int = 0;
+        var e: c_int = 0;
+        if (info.fetchPos(0, &s, &e) == 0) break;
+        const new = try expanded(gpa, info, repl_z, opts);
+        defer gpa.free(new);
+        try out.appendSlice(gpa, text[last..@intCast(s)]);
+        try out.appendSlice(gpa, new);
+        last = @intCast(e);
+        count += 1;
+        if (info.next(null) == 0) break;
+    }
+    try out.appendSlice(gpa, text[last..]);
+    return .{ .text = try out.toOwnedSlice(gpa), .count = count };
+}
+
 /// Replaces every match in one undoable step; returns how many.
 pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex, replacement: []const u8, opts: Options) !usize {
     const repl_z = try gpa.dupeSentinel(u8, replacement, 0);
@@ -361,4 +391,21 @@ test "whole words work for text that ends in a symbol" {
     const r3 = try replaced("été étés", "été", "Z", .{ .whole_word = true });
     defer a.free(r3);
     try std.testing.expectEqualStrings("Z étés", r3);
+}
+
+test "replacing in plain text" {
+    const a = std.testing.allocator;
+    var why: [200]u8 = undefined;
+    var why_len: usize = 0;
+    const opts: Options = .{ .regex = true };
+    const re = (try compile("(\\w+)@(\\w+)", opts, &why, &why_len)).?;
+    defer re.unref();
+    const r = try replaceText(a, re, "a@b and été@c.\n", "\\2 at \\1", opts);
+    defer a.free(r.text);
+    try std.testing.expectEqual(@as(usize, 2), r.count);
+    try std.testing.expectEqualStrings("b at a and c at été.\n", r.text);
+    const none = try replaceText(a, re, "nothing", "x", opts);
+    defer a.free(none.text);
+    try std.testing.expectEqual(@as(usize, 0), none.count);
+    try std.testing.expectEqualStrings("nothing", none.text);
 }

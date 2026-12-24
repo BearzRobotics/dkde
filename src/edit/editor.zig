@@ -20,6 +20,17 @@ const search = @import("search.zig");
 const memory = @import("memory.zig");
 const sessions = @import("sessions.zig");
 const panels = @import("panels.zig");
+const extras = @import("extras.zig");
+const uiextras = @import("uiextras.zig");
+const gitgutter = @import("gitgutter.zig");
+const folding = @import("folding.zig");
+const snippetui = @import("snippetui.zig");
+const macroui = @import("macroui.zig");
+const preview = @import("preview.zig");
+const lspui = @import("lspui.zig");
+const macro = @import("macro.zig");
+const transforms = @import("transforms.zig");
+const editorconfig = @import("editorconfig.zig");
 const Doc = @import("doc.zig").Doc;
 const DiskState = @import("doc.zig").DiskState;
 
@@ -39,6 +50,8 @@ pub const Editor = struct {
 
     // View and format options (remembered in edit.toml).
     opts: source.ViewOptions = .{},
+    /// The person's own indent options; `opts` is these with the current file's .editorconfig on top.
+    base_opts: source.ViewOptions = .{},
     wrap: bool = true,
     syntax: bool = true,
     map_on: bool = false,
@@ -79,6 +92,16 @@ pub const Editor = struct {
 
     // Status bar.
     pos_button: *gtk.MenuButton,
+    /// The recorded macro, and whether one is being recorded or played.
+    macro: macro.Recording,
+    recording: bool = false,
+    playing: bool = false,
+    /// Name the function or section the top line is in, above the text.
+    sticky: bool = true,
+    /// The git branch of the file (hidden when there is none).
+    branch_label: *gtk.Label,
+    /// Ask git about the file: branch and changed lines.
+    git_on: bool = true,
     goto_entry: *gtk.Entry,
     mode_label: *gtk.Label,
     lang_button: *gtk.MenuButton,
@@ -100,6 +123,16 @@ pub const Editor = struct {
     grep_panel: *panels.GrepPanel,
 
     recent: std.ArrayList([:0]u8) = .empty,
+    /// Paths of closed tabs, the latest last (Reopen Closed Tab).
+    closed: std.ArrayList([:0]u8) = .empty,
+    /// Language servers started for this window.
+    lsp_clients: std.ArrayList(*lspui.Client) = .empty,
+    /// Every menu command, for the command palette.
+    palette: std.ArrayList(uiextras.PaletteEntry) = .empty,
+    /// Close a bracket or quote when it is typed (and the quote pairs).
+    auto_close: bool = true,
+    /// Thin vertical lines at each indent step.
+    indent_guides: bool = true,
     recent_handler: c_ulong = 0,
     dark_handler: c_ulong = 0,
     autosave_source: c_uint = 0,
@@ -139,6 +172,8 @@ pub const Editor = struct {
             .regex_check = gtk.CheckButton.newWithMnemonic(tr("Regular E_xpression")),
             .match_label = gtk.Label.new(""),
             .pos_button = gtk.MenuButton.new(),
+            .branch_label = gtk.Label.new(""),
+            .macro = macro.Recording.init(allocator),
             .goto_entry = gtk.Entry.new(),
             .mode_label = gtk.Label.new("INS"),
             .lang_button = gtk.MenuButton.new(),
@@ -251,6 +286,12 @@ pub const Editor = struct {
         self.docs.deinit(self.allocator);
         for (self.recent.items) |p| self.allocator.free(p);
         self.recent.deinit(self.allocator);
+        for (self.closed.items) |p| self.allocator.free(p);
+        self.closed.deinit(self.allocator);
+        uiextras.freePalette(self);
+        lspui.shutdownAll(self);
+        self.lsp_clients.deinit(self.allocator);
+        self.macro.deinit();
         if (self.session) |*store| store.close();
         for (self.unopened.items) |t| {
             self.allocator.free(t.path);
@@ -278,6 +319,10 @@ pub const Editor = struct {
         self.completion = c.getBool("edit", "word-completion", true);
         self.restore_session = c.getBool("edit", "restore-session", true);
         self.open_in_tabs = c.getBool("edit", "open-in-tabs", false);
+        self.auto_close = c.getBool("edit", "auto-close-brackets", true);
+        self.git_on = c.getBool("edit", "git-integration", true);
+        self.sticky = c.getBool("edit", "sticky-scroll", true);
+        self.indent_guides = c.getBool("edit", "indent-guides", true);
         self.opts = .{
             .line_numbers = c.getBool("edit", "line-numbers", true),
             .highlight_line = c.getBool("edit", "highlight-current-line", true),
@@ -288,6 +333,7 @@ pub const Editor = struct {
             .auto_indent = c.getBool("edit", "auto-indent", true),
             .show_whitespace = c.getBool("edit", "show-whitespace", false),
         };
+        self.base_opts = self.opts;
         const scheme = c.getString(self.allocator, "edit", "color-scheme", "") catch null;
         defer if (scheme) |s| self.allocator.free(s);
         self.setSchemeName(scheme orelse "");
@@ -334,10 +380,11 @@ pub const Editor = struct {
     }
 
     fn applyFont(self: *Editor) void {
-        var buf: [512]u8 = undefined;
+        var buf: [768]u8 = undefined;
         const css = std.fmt.bufPrintSentinel(&buf,
             \\textview.dkde-edit-text {{ font-family: "{s}"; font-size: {d:.1}pt; font-weight: {d}; font-style: {s}; }}
             \\.dkde-edit-banner {{ padding: 6px 10px; background: alpha(@accent_bg_color, 0.18); border-bottom: 1px solid alpha(currentColor, 0.15); }}
+            \\.dkde-sticky {{ padding: 2px 10px; background: alpha(@window_bg_color, 0.92); border-bottom: 1px solid alpha(currentColor, 0.15); font-weight: 600; }}
         , .{ self.font_family[0..self.font_family_len], self.font_size * self.zoom, self.font_weight, switch (self.font_italic) {
             1 => "oblique",
             2 => "italic",
@@ -423,6 +470,7 @@ pub const Editor = struct {
                 mb.item(tr("Save _As…"), "save-as", "<Control><Shift>s"),
                 mb.item(tr("Save A_ll"), "save-all", "<Control><Alt>s"),
                 mb.item(tr("Re_load"), "reload", null),
+                mb.item(tr("Reopen Closed _Tab"), "reopen-tab", "<Control><Shift>t"),
                 .separator,
                 mb.item(tr("_Print…"), "print", "<Control>p"),
                 .separator,
@@ -454,6 +502,15 @@ pub const Editor = struct {
                 .separator,
                 mb.item(tr("Add Cursor A_bove"), "cursor-up", "<Control><Alt>Up"),
                 mb.item(tr("Add Cursor Be_low"), "cursor-down", "<Control><Alt>Down"),
+                mb.item(tr("Select Next Occurre_nce"), "select-next", "<Control>d"),
+                mb.item(tr("Select All Occurrences…"), "select-occurrences", "<Control><Shift>l"),
+                .separator,
+                mb.dynamic("Trans_form Selection", "transforms"),
+                mb.item(tr("Insert Current _Date"), "insert-date", null),
+                mb.item(tr("Insert Current Date and _Time"), "insert-datetime", "<Control><Shift>semicolon"),
+                .separator,
+                mb.item(tr("Compare with Saved _File"), "compare", null),
+                mb.item(tr("Compare with Another Ta_b…"), "compare-tab", null),
             } },
             .{ .label = "_Search", .entries = &.{
                 mb.item(tr("_Find…"), "find", "<Control>f"),
@@ -463,6 +520,13 @@ pub const Editor = struct {
                 .separator,
                 mb.item(tr("_Go to Line…"), "goto", "<Control>i"),
                 mb.item(tr("Find in F_iles…"), "grep", "<Control><Shift>f"),
+                .separator,
+                mb.item(tr("Go to _Symbol…"), "symbols", "<Control><Shift>o"),
+                mb.item(tr("Go to Matching _Bracket"), "goto-bracket", "<Control><Shift>backslash"),
+                mb.item(tr("Toggle _Bookmark"), "bookmark", "<Control>F2"),
+                mb.item(tr("Next Bookmar_k"), "bookmark-next", "F2"),
+                mb.item(tr("Previous Boo_kmark"), "bookmark-prev", "<Shift>F2"),
+                mb.item(tr("Clear All Bookmarks"), "bookmark-clear", null),
             } },
             .{ .label = "_View", .entries = &.{
                 mb.checkKey(tr("_File Panel"), "file-panel", false, "F9"),
@@ -476,6 +540,15 @@ pub const Editor = struct {
                 mb.check(tr("_Right Margin"), "right-margin", self.opts.right_margin),
                 mb.check(tr("Show _Whitespace"), "whitespace", self.opts.show_whitespace),
                 mb.check(tr("S_yntax Highlighting"), "syntax", self.syntax),
+                mb.check(tr("Sticky Scroll _Header"), "sticky", self.sticky),
+                mb.check(tr("_Markdown Preview"), "md-preview", false),
+                .separator,
+                mb.item(tr("_Fold at Cursor"), "fold", "<Control><Shift>bracketleft"),
+                mb.item(tr("_Unfold at Cursor"), "unfold", "<Control><Shift>bracketright"),
+                mb.item(tr("Fold _All"), "fold-all", null),
+                mb.item(tr("Unfold All"), "unfold-all", null),
+                .separator,
+                mb.check(tr("Git Changes in the _Margin"), "git", self.git_on),
                 mb.dynamic("_Colour Scheme", "schemes"),
                 .separator,
                 mb.item(tr("Zoom _In"), "zoom-in", "<Control>plus"),
@@ -488,6 +561,8 @@ pub const Editor = struct {
             .{ .label = "F_ormat", .entries = &.{
                 mb.check(tr("_Word Wrap"), "word-wrap", self.wrap),
                 mb.check(tr("_Auto Indent"), "auto-indent", self.opts.auto_indent),
+                mb.check(tr("Auto-_close Brackets and Quotes"), "auto-close", self.auto_close),
+                mb.check(tr("Indent _Guides"), "indent-guides", self.indent_guides),
                 mb.check(tr("Insert _Spaces Instead of Tabs"), "spaces", self.opts.spaces),
                 mb.dynamic("_Tab Width", "tab-widths"),
                 .separator,
@@ -498,9 +573,23 @@ pub const Editor = struct {
                 mb.check(tr("_Word Completion"), "completion", self.completion),
                 mb.check(tr("_Restore Tabs at Start"), "restore-session", self.restore_session),
                 mb.check(tr("_Open Files in This Window"), "open-in-tabs", self.open_in_tabs),
+                .separator,
+                mb.check(tr("_Record Macro"), "macro-record", false),
+                mb.item(tr("_Play Macro"), "macro-play", "<Control><Alt>p"),
+                mb.item(tr("Play Macro to _End of File"), "macro-play-end", null),
+                .separator,
+                mb.item(tr("_Documentation at Cursor"), "lsp-hover", "<Control><Alt>k"),
+                mb.item(tr("Go to _Definition"), "lsp-definition", "F12"),
+                mb.item(tr("_Next Problem"), "lsp-next", "F8"),
+                .separator,
+                mb.item(tr("_Command Palette…"), "palette", "<Control><Shift>p"),
             } },
         };
         const bar = mb.build(app, self.window, &menus, Editor, onMenuAction, self);
+        for (menus) |m| for (m.entries) |e| switch (e) {
+            .item => |it| uiextras.addPalette(self, m.label, it.label, it.action, it.accel),
+            else => {},
+        };
 
         // Items that carry a value: a recent file, a scheme, a tab width.
         const string_type = glib.VariantType.new("s");
@@ -508,6 +597,12 @@ pub const Editor = struct {
         self.valueAction("open-recent", string_type, onOpenRecent);
         self.valueAction("set-scheme", string_type, onSetScheme);
         self.valueAction("set-tab-width", string_type, onSetTabWidth);
+        self.valueAction("transform", string_type, onTransform);
+        if (mb.submenu(self.window, "transforms")) |menu| {
+            inline for (comptime std.enums.values(transforms.Transform)) |t| {
+                appendValueItem(menu, tr(t.label()), "win.transform", @tagName(t));
+            }
+        }
         if (mb.submenu(self.window, "schemes")) |menu| {
             appendValueItem(menu, "Automatic (Light or Dark)", "win.set-scheme", "");
             for (source.schemeIds()) |id_opt| {
@@ -557,6 +652,8 @@ pub const Editor = struct {
     /// Second keys for some actions, as other editors use them.
     const shortcuts = [_]Shortcut{
         .{ .trigger = "<Control>t", .action = "new" },
+        .{ .trigger = "F1", .action = "palette" },
+        .{ .trigger = "<Control><Alt>o", .action = "symbols" },
         .{ .trigger = "<Control>y", .action = "redo" },
         .{ .trigger = "<Control>l", .action = "goto" },
         .{ .trigger = "<Control>g", .action = "find-next" },
@@ -669,10 +766,25 @@ pub const Editor = struct {
         return state.getBoolean() != 0;
     }
 
-    fn perform(self: *Editor, action: []const u8) void {
+    pub fn perform(self: *Editor, action: []const u8) void {
         const eql = std.mem.eql;
         const doc = self.cur;
         const buffer = doc.buffer;
+        if (self.recording and !self.playing) macroui.noteCommand(self, action);
+        if (eql(u8, action, "macro-record")) return macroui.toggleRecording(self);
+        if (eql(u8, action, "macro-play")) return macroui.play(self, 1, false);
+        if (eql(u8, action, "macro-play-end")) return macroui.play(self, 1, true);
+        if (eql(u8, action, "fold")) return folding.foldHere(self);
+        if (eql(u8, action, "unfold")) return folding.unfoldHere(self);
+        if (eql(u8, action, "fold-all")) return folding.foldAll(self);
+        if (eql(u8, action, "unfold-all")) return folding.unfoldAll(self);
+        if (eql(u8, action, "md-preview")) return preview.show(self, doc, self.checked("md-preview"));
+        if (eql(u8, action, "sticky")) {
+            self.sticky = self.checked("sticky");
+            self.saveBool("sticky-scroll", self.sticky);
+            for (self.docs.items) |d| preview.updateSticky(d);
+            return;
+        }
         // File.
         if (eql(u8, action, "new")) return self.newDocument();
         if (eql(u8, action, "open")) return self.proceed(.open_file);
@@ -713,6 +825,23 @@ pub const Editor = struct {
         if (eql(u8, action, "join")) return self.joinLines(doc);
         if (eql(u8, action, "cursor-up")) return doc.addCursorVertical(true);
         if (eql(u8, action, "cursor-down")) return doc.addCursorVertical(false);
+        if (eql(u8, action, "lsp-hover")) return lspui.hover(self);
+        if (eql(u8, action, "lsp-definition")) return lspui.definition(self);
+        if (eql(u8, action, "lsp-next")) return lspui.nextProblem(self);
+        if (eql(u8, action, "palette")) return uiextras.openPalette(self);
+        if (eql(u8, action, "symbols")) return uiextras.openSymbols(self);
+        if (eql(u8, action, "compare")) return uiextras.compareSaved(self);
+        if (eql(u8, action, "compare-tab")) return uiextras.compareTab(self);
+        if (eql(u8, action, "select-next")) return extras.selectNext(self);
+        if (eql(u8, action, "select-occurrences")) return extras.selectOccurrences(self);
+        if (eql(u8, action, "insert-date")) return extras.insertDateTime(self, false);
+        if (eql(u8, action, "insert-datetime")) return extras.insertDateTime(self, true);
+        if (eql(u8, action, "reopen-tab")) return extras.reopenClosed(self);
+        if (eql(u8, action, "goto-bracket")) return extras.gotoBracket(self);
+        if (eql(u8, action, "bookmark")) return extras.toggleBookmark(self);
+        if (eql(u8, action, "bookmark-next")) return extras.stepBookmark(self, true);
+        if (eql(u8, action, "bookmark-prev")) return extras.stepBookmark(self, false);
+        if (eql(u8, action, "bookmark-clear")) return extras.clearBookmarks(self);
         // Search.
         if (eql(u8, action, "find")) return self.openFind(false);
         if (eql(u8, action, "replace")) return self.openFind(true);
@@ -773,6 +902,25 @@ pub const Editor = struct {
             self.saveBool("word-wrap", self.wrap);
             return self.refreshViews();
         }
+        if (eql(u8, action, "auto-close")) {
+            self.auto_close = self.checked("auto-close");
+            return self.saveBool("auto-close-brackets", self.auto_close);
+        }
+        if (eql(u8, action, "git")) {
+            self.git_on = self.checked("git");
+            self.saveBool("git-integration", self.git_on);
+            for (self.docs.items) |d| {
+                if (self.git_on) gitgutter.refresh(self, d) else gitgutter.clear(d);
+                d.cursor_area.as(gtk.Widget).queueDraw();
+            }
+            return gitgutter.showBranch(self);
+        }
+        if (eql(u8, action, "indent-guides")) {
+            self.indent_guides = self.checked("indent-guides");
+            self.saveBool("indent-guides", self.indent_guides);
+            for (self.docs.items) |d| d.cursor_area.as(gtk.Widget).queueDraw();
+            return;
+        }
         if (eql(u8, action, "font")) return self.chooseFont();
         // Tools.
         if (eql(u8, action, "spell")) {
@@ -815,7 +963,7 @@ pub const Editor = struct {
         self.file_panel.widget().setVisible(@intFromBool(on));
     }
 
-    fn openGrep(self: *Editor) void {
+    pub fn openGrep(self: *Editor) void {
         var buf: [4096]u8 = undefined;
         const folder = self.file_panel.rootPath(&buf) orelse if (self.cur.path) |p| std.fs.path.dirname(p) orelse "/" else std.mem.span(glib.getHomeDir());
         // The selection, if any, is what to look for.
@@ -1088,7 +1236,7 @@ pub const Editor = struct {
     }
 
     /// Replaces `start`..`end` with `s` and selects the new text.
-    fn replaceRange(self: *Editor, doc: *Doc, start: *gtk.TextIter, end: *gtk.TextIter, s: []const u8) void {
+    pub fn replaceRange(self: *Editor, doc: *Doc, start: *gtk.TextIter, end: *gtk.TextIter, s: []const u8) void {
         _ = self;
         const buffer = doc.buffer;
         const from = start.getOffset();
@@ -1214,7 +1362,7 @@ pub const Editor = struct {
     }
 
     /// The tab holding the file at `path`: the same name, or the same file under another name.
-    fn docFor(self: *Editor, path: []const u8) ?*Doc {
+    pub fn docFor(self: *Editor, path: []const u8) ?*Doc {
         for (self.docs.items) |d| if (d.path) |p| if (std.mem.eql(u8, p, path)) return d;
         const mine = fileIdentity(path) orelse return null;
         for (self.docs.items) |d| if (d.path) |p| {
@@ -1297,7 +1445,28 @@ pub const Editor = struct {
         return doc;
     }
 
+    /// Reads the .editorconfig files above the document's file.
+    fn readEditorConfig(self: *Editor, doc: *Doc) void {
+        doc.ec = if (doc.path) |p| editorconfig.forPath(self.allocator, p) else .{};
+        if (doc == self.cur) self.applyEditorConfig(doc);
+    }
+
+    /// Puts the document's EditorConfig indent rules over the person's own options (for every tab: they are those
+    /// of the tab being shown).
+    fn applyEditorConfig(self: *Editor, doc: *Doc) void {
+        var o = self.base_opts;
+        if (doc.ec.indentWidth()) |w| o.tab_width = w;
+        if (doc.ec.indent_style) |st| o.spaces = st == .space;
+        if (o.tab_width == self.opts.tab_width and o.spaces == self.opts.spaces) return;
+        self.opts = o;
+        self.refreshViews();
+        common.menubar.setChecked(self.window, "spaces", o.spaces);
+    }
+
     fn afterLoad(self: *Editor, doc: *Doc) void {
+        self.readEditorConfig(doc);
+        gitgutter.refresh(self, doc);
+        lspui.attach(self, doc);
         doc.watch();
         doc.showBanner(.none);
         source.applyBuffer(doc.buffer, self.syntax);
@@ -1420,6 +1589,7 @@ pub const Editor = struct {
                 self.rememberPlace(doc);
                 if (self.docs.items.len == 1) {
                     // The last tab is emptied, not closed.
+                    extras.noteClosed(self, doc);
                     doc.setPath(null);
                     doc.stopWatching();
                     doc.setText("");
@@ -1609,6 +1779,9 @@ pub const Editor = struct {
     /// answer finishes the job). With `rename` the tab takes `path` as its name once the file is written.
     fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8, rename: bool) SaveResult {
         const win = self.window.as(gtk.Window);
+        // The project's .editorconfig for the place it is going to (a Save As may move it into another project).
+        if (rename) doc.ec = editorconfig.forPath(self.allocator, path);
+        extras.applySaveRules(self, doc);
         const text = doc.text(self.allocator) catch return .failed;
         defer self.allocator.free(text);
         const bytes = textfile.encode(self.allocator, text, doc.format) catch |e| switch (e) {
@@ -1685,6 +1858,7 @@ pub const Editor = struct {
         self.dropDraft(doc);
         self.refreshTab(doc);
         self.refresh();
+        gitgutter.refresh(self, doc);
         self.flash(tr("Saved."));
         self.scheduleAutosave();
     }
@@ -2289,6 +2463,14 @@ pub const Editor = struct {
         for (self.docs.items) |d| source.setScheme(d.buffer, id, isDark());
     }
 
+    fn onTransform(_: *gio.SimpleAction, param: ?*glib.Variant, self: *Editor) callconv(.c) void {
+        const v = param orelse return;
+        var len: usize = 0;
+        const name = v.getString(&len);
+        extras.transform(self, name[0..len]);
+        self.focusTextSoon();
+    }
+
     fn onSetTabWidth(_: *gio.SimpleAction, param: ?*glib.Variant, self: *Editor) callconv(.c) void {
         const v = param orelse return;
         var len: usize = 0;
@@ -2298,6 +2480,11 @@ pub const Editor = struct {
 
     fn setTabWidth(self: *Editor, w: u32) void {
         self.opts.tab_width = std.math.clamp(w, 1, 16);
+        self.base_opts.tab_width = self.opts.tab_width;
+        // A width chosen by hand wins over the project's file for this tab.
+        self.cur.ec.indent_size = null;
+        self.cur.ec.indent_size_is_tab = false;
+        self.cur.ec.tab_width = null;
         self.config.setInt("edit", "tab-width", @intCast(self.opts.tab_width)) catch {};
         self.refreshViews();
     }
@@ -2375,7 +2562,7 @@ pub const Editor = struct {
         _ = gobject.Object.signals.notify.connect(self.search_bar, *Editor, &onSearchMode, self, .{ .detail = "search-mode-enabled" });
     }
 
-    fn openFind(self: *Editor, with_replace: bool) void {
+    pub fn openFind(self: *Editor, with_replace: bool) void {
         self.replace_row.as(gtk.Widget).setVisible(@intFromBool(with_replace));
         // The selection (one line of it) is what to look for.
         var start: gtk.TextIter = undefined;
@@ -2701,6 +2888,10 @@ pub const Editor = struct {
         self.mode_label.as(gtk.Widget).setMarginStart(6);
         self.mode_label.as(gtk.Widget).setMarginEnd(6);
         self.mode_label.as(gtk.Widget).addCssClass("dim-label");
+        self.branch_label.as(gtk.Widget).addCssClass("dim-label");
+        self.branch_label.as(gtk.Widget).setMarginStart(10);
+        self.branch_label.as(gtk.Widget).setVisible(0);
+        bar.append(self.branch_label.as(gtk.Widget));
         bar.append(spacer.as(gtk.Widget));
         bar.append(self.pos_button.as(gtk.Widget));
         bar.append(self.mode_label.as(gtk.Widget));
@@ -2763,6 +2954,8 @@ pub const Editor = struct {
     fn onSpacesToggled(b: *gtk.CheckButton, self: *Editor) callconv(.c) void {
         if (self.syncing_status) return;
         self.opts.spaces = b.getActive() != 0;
+        self.base_opts.spaces = self.opts.spaces;
+        self.cur.ec.indent_style = null;
         self.saveBool("insert-spaces", self.opts.spaces);
         common.menubar.setChecked(self.window, "spaces", self.opts.spaces);
         self.refreshViews();
@@ -2848,7 +3041,7 @@ pub const Editor = struct {
     }
 
     /// The status bar shows the current tab: position, language, format.
-    fn syncStatus(self: *Editor) void {
+    pub fn syncStatus(self: *Editor) void {
         const doc = self.cur;
         var buf: [96]u8 = undefined;
         var it: gtk.TextIter = undefined;
@@ -2896,7 +3089,7 @@ pub const Editor = struct {
     }
 
     /// A short message in the status bar's place, for a few seconds.
-    fn flash(self: *Editor, text: [:0]const u8) void {
+    pub fn flash(self: *Editor, text: [:0]const u8) void {
         self.pos_button.setLabel(text);
         if (self.flash_source != 0) _ = glib.Source.remove(self.flash_source);
         self.flash_source = glib.timeoutAddSeconds(3, onFlashOver, self);
@@ -3071,6 +3264,7 @@ pub const Editor = struct {
 
     fn removeDoc(self: *Editor, doc: *Doc) void {
         const index = std.mem.indexOfScalar(*Doc, self.docs.items, doc) orelse return;
+        extras.noteClosed(self, doc);
         const page = self.notebook.pageNum(doc.page.as(gtk.Widget));
         _ = self.docs.orderedRemove(index);
         self.dropDraft(doc);
@@ -3097,7 +3291,10 @@ pub const Editor = struct {
         for (self.docs.items) |d| if (d.page.as(gtk.Widget) == page) {
             if (self.search_bar.getSearchMode() != 0) search.highlight(self.cur.buffer, &.{});
             self.cur = d;
+            self.applyEditorConfig(d);
+            gitgutter.showBranch(self);
             common.menubar.setChecked(self.window, "split", d.split != null);
+            common.menubar.setChecked(self.window, "md-preview", d.preview != null);
             self.refresh();
             if (self.search_bar.getSearchMode() != 0) self.refind(false);
             d.checkDisk();
@@ -3108,6 +3305,13 @@ pub const Editor = struct {
 
     /// Puts the keyboard in the text, unless it is in an entry (the find
     /// bar, Find in Files): after switching tabs, and at the start.
+    /// The recording grew too long: it stops.
+    pub fn stopRecordingFull(self: *Editor) void {
+        self.recording = false;
+        common.menubar.setChecked(self.window, "macro-record", false);
+        self.flash(tr("The macro got too long, so recording stopped."));
+    }
+
     pub fn focusTextSoon(self: *Editor) void {
         if (self.focus_source == 0) self.focus_source = glib.idleAdd(onFocusIdle, self);
     }
@@ -3181,6 +3385,10 @@ pub const Editor = struct {
     }
 
     fn onBufferChanged(_: *gtk.TextBuffer, doc: *Doc) callconv(.c) void {
+        if (doc.editor.indent_guides or doc.git_hunks.len > 0) doc.cursor_area.as(gtk.Widget).queueDraw();
+        preview.changed(doc);
+        preview.stickySoon(doc, true);
+        lspui.changed(doc);
         const self = doc.editor;
         doc.draft_dirty = true;
         if (self.bulk) return;
@@ -3205,11 +3413,14 @@ pub const Editor = struct {
         if (mark == doc.buffer.getInsert() or mark == doc.buffer.getSelectionBound()) {
             self.syncStatus();
             if (self.search_bar.getSearchMode() != 0) self.updateMatchLabel();
+            folding.revealCursor(doc);
         }
         doc.cursorsMoved();
     }
 
     fn onLanguageChanged(_: *gtk.TextBuffer, _: *gobject.ParamSpec, doc: *Doc) callconv(.c) void {
+        preview.stickySoon(doc, true);
+        lspui.attach(doc.editor, doc);
         if (doc == doc.editor.cur) doc.editor.syncStatus();
     }
 };

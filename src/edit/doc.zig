@@ -15,6 +15,7 @@ const common = @import("common");
 const source = @import("source.zig");
 const textfile = @import("textfile.zig");
 const search = @import("search.zig");
+const brackets = @import("brackets.zig");
 const Editor = @import("editor.zig").Editor;
 
 /// What the file on disk looked like when it was last read or written.
@@ -65,6 +66,30 @@ pub const Doc = struct {
     scroll_source: c_uint = 0,
     /// Extra cursors (Ctrl+Alt+Up/Down, Alt+click); typing goes to all.
     extra: std.ArrayList(*gtk.TextMark) = .empty,
+    /// Lines with a bookmark (F2 steps through them).
+    bookmarks: std.ArrayList(*gtk.TextMark) = .empty,
+    /// What the .editorconfig files above the file say about it.
+    ec: @import("editorconfig.zig").Settings = .{},
+    /// Lines that differ from the last commit, and the branch (from git).
+    git_hunks: []@import("diff.zig").Hunk = &.{},
+    git_branch: ?[]u8 = null,
+    /// Folded blocks, a snippet being filled in, the Markdown preview and the sticky header's symbols.
+    folds: std.ArrayList(@import("folding.zig").Fold) = .empty,
+    snippet: ?@import("snippetui.zig").Session = null,
+    preview: ?*@import("preview.zig").Preview = null,
+    sticky_label: *gtk.Label,
+    sticky_timer: c_uint = 0,
+    symbols: []@import("outline.zig").Symbol = &.{},
+    symbols_text: ?[]u8 = null,
+    symbols_stale: bool = true,
+    /// The language server: its connection, whether the text was sent, and what it found.
+    lsp_client: ?*@import("lspui.zig").Client = null,
+    lsp_opened: bool = false,
+    lsp_version: u32 = 0,
+    lsp_timer: c_uint = 0,
+    diags: []@import("lspui.zig").Diag = &.{},
+    diag_errors: u32 = 0,
+    diag_warnings: u32 = 0,
     /// Ends the clipboard reads that would answer to this tab.
     pasting: ?*gio.Cancellable = null,
 
@@ -78,6 +103,10 @@ pub const Doc = struct {
         tag.as(gobject.Object).set("background", "rgba(246,211,45,0.55)", @as(?*anyopaque, null));
         _ = buffer.getTagTable().add(tag);
         tag.as(gobject.Object).unref();
+        const bookmark = gtk.TextTag.new("dkde-bookmark");
+        bookmark.as(gobject.Object).set("paragraph-background", "rgba(53,132,228,0.28)", @as(?*anyopaque, null));
+        _ = buffer.getTagTable().add(bookmark);
+        bookmark.as(gobject.Object).unref();
 
         const label = gtk.Label.new(common.tr("Untitled"));
         label.setEllipsize(.end);
@@ -98,6 +127,7 @@ pub const Doc = struct {
             .overlay = gtk.Overlay.new(),
             .scroller = gtk.ScrolledWindow.new(),
             .cursor_area = gtk.DrawingArea.new(),
+            .sticky_label = gtk.Label.new(""),
             .label = label,
         };
         doc.view = editor.makeView(doc);
@@ -124,6 +154,17 @@ pub const Doc = struct {
         doc.cursor_area.as(gtk.Widget).setCanTarget(0);
         doc.cursor_area.setDrawFunc(onDrawCursors, doc, null);
         doc.overlay.addOverlay(doc.cursor_area.as(gtk.Widget));
+        // The sticky header: the function or section the top line is in.
+        doc.sticky_label.as(gtk.Widget).addCssClass("dkde-sticky");
+        doc.sticky_label.as(gtk.Widget).setValign(.start);
+        doc.sticky_label.as(gtk.Widget).setHalign(.fill);
+        doc.sticky_label.setXalign(0);
+        doc.sticky_label.setEllipsize(.end);
+        doc.sticky_label.as(gtk.Widget).setCanTarget(0);
+        doc.sticky_label.as(gtk.Widget).setVisible(0);
+        doc.overlay.addOverlay(doc.sticky_label.as(gtk.Widget));
+        @import("folding.zig").createTag(doc.buffer);
+        @import("lspui.zig").createTags(doc.buffer);
         doc.overlay.as(gtk.Widget).setHexpand(1);
         doc.views_box.append(doc.overlay.as(gtk.Widget));
         doc.views_box.as(gtk.Widget).setVexpand(1);
@@ -154,6 +195,13 @@ pub const Doc = struct {
         if (doc.scroll_source != 0) _ = glib.Source.remove(doc.scroll_source);
         // The widgets are already gone when the window is destroyed: only free the marks.
         doc.extra.deinit(gpa);
+        doc.bookmarks.deinit(gpa);
+        doc.folds.deinit(gpa);
+        @import("snippetui.zig").endSession(doc);
+        @import("preview.zig").dispose(doc);
+        @import("lspui.zig").detach(doc);
+        gpa.free(doc.git_hunks);
+        if (doc.git_branch) |b| gpa.free(b);
         if (doc.pasting) |c| {
             c.cancel();
             c.as(gobject.Object).unref();
@@ -572,7 +620,12 @@ pub const Doc = struct {
     }
 
     fn onCursorKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, doc: *Doc) callconv(.c) c_int {
-        if (!doc.hasCursors()) return 0;
+        if (doc.editor.recording and !doc.editor.playing) @import("macroui.zig").noteKey(doc.editor, keyval, state);
+        if (keyval == gdk.KEY_Tab and !state.control_mask and !state.alt_mask and !state.shift_mask and !doc.hasCursors() and !doc.readonly) {
+            if (@import("snippetui.zig").onTab(doc)) return 1;
+        }
+        if (keyval == gdk.KEY_Escape and doc.snippet != null) @import("snippetui.zig").endSession(doc);
+        if (!doc.hasCursors()) return doc.autoClose(keyval, state);
         const ctrl = state.control_mask;
         const alt = state.alt_mask;
         switch (keyval) {
@@ -621,6 +674,90 @@ pub const Doc = struct {
         return 1;
     }
 
+    /// Closing brackets and quotes as they are typed: "(" gives "()" with the cursor between, ")" before a ")" steps
+    /// over it, Backspace between a pair removes both, and a selection is wrapped. Returns 1 when it handled the key.
+    fn autoClose(doc: *Doc, keyval: c_uint, state: gdk.ModifierType) c_int {
+        if (!doc.editor.auto_close or doc.readonly) return 0;
+        if (state.control_mask or state.alt_mask) return 0;
+        const buffer = doc.buffer;
+        var s: gtk.TextIter = undefined;
+        var e: gtk.TextIter = undefined;
+        const has_sel = buffer.getSelectionBounds(&s, &e) != 0;
+        if (keyval == gdk.KEY_BackSpace) {
+            if (has_sel) return 0;
+            var cur: gtk.TextIter = undefined;
+            buffer.getIterAtMark(&cur, buffer.getInsert());
+            if (cur.isStart() != 0 or cur.isEnd() != 0) return 0;
+            var prev = cur;
+            _ = prev.backwardChar();
+            const a = prev.getChar();
+            const b = cur.getChar();
+            if (a > 0x7f or b > 0x7f) return 0;
+            const closer = brackets.closerOf(@intCast(a)) orelse (if (a == '"' or a == '\'' or a == '`') @as(u8, @intCast(a)) else return 0);
+            if (b != closer) return 0;
+            var after = cur;
+            _ = after.forwardChar();
+            buffer.beginUserAction();
+            buffer.delete(&prev, &after);
+            buffer.endUserAction();
+            return 1;
+        }
+        const ch = gdk.keyvalToUnicode(keyval);
+        if (ch == 0 or ch > 0x7f) return 0;
+        const c: u8 = @intCast(ch);
+        const is_open = brackets.closerOf(c) != null;
+        const is_quote = c == '"' or c == '\'' or c == '`';
+        if (!is_open and !is_quote and brackets.openerOf(c) == null) return 0;
+        if (has_sel) {
+            // Wrap the selection, and keep it selected.
+            if (!is_open and !is_quote) return 0;
+            const closer: u8 = brackets.closerOf(c) orelse c;
+            const from = s.getOffset();
+            const to = e.getOffset();
+            buffer.beginUserAction();
+            buffer.insert(&e, @ptrCast(&closer), 1);
+            buffer.getIterAtOffset(&s, from);
+            buffer.insert(&s, @ptrCast(&c), 1);
+            buffer.endUserAction();
+            var a: gtk.TextIter = undefined;
+            var b: gtk.TextIter = undefined;
+            buffer.getIterAtOffset(&a, from + 1);
+            buffer.getIterAtOffset(&b, to + 1);
+            buffer.selectRange(&a, &b);
+            return 1;
+        }
+        var cur: gtk.TextIter = undefined;
+        buffer.getIterAtMark(&cur, buffer.getInsert());
+        // The text of the line before and after the cursor, a few characters of it.
+        var ls = cur;
+        _ = ls.setLineOffset(0);
+        var le = cur;
+        if (le.endsLine() == 0) _ = le.forwardToLineEnd();
+        const before_c = buffer.getText(&ls, &cur, 0);
+        defer glib.free(before_c);
+        const after_c = buffer.getText(&cur, &le, 0);
+        defer glib.free(after_c);
+        switch (brackets.typed(c, std.mem.span(before_c), std.mem.span(after_c))) {
+            .plain => return 0,
+            .skip => {
+                _ = cur.forwardChar();
+                buffer.placeCursor(&cur);
+                return 1;
+            },
+            .pair => {
+                const pair = [2]u8{ c, brackets.closerOf(c) orelse c };
+                // A closer typed with no opener behind it is just a character.
+                if (!is_open and !is_quote) return 0;
+                buffer.beginUserAction();
+                buffer.insert(&cur, @ptrCast(&pair), 2);
+                buffer.endUserAction();
+                _ = cur.backwardChar();
+                buffer.placeCursor(&cur);
+                return 1;
+            },
+        }
+    }
+
     pub fn pasteAtCursors(doc: *Doc) void {
         if (doc.pasting == null) doc.pasting = gio.Cancellable.new();
         doc.view.as(gtk.Widget).getClipboard().readTextAsync(doc.pasting, onPasteText, doc);
@@ -637,6 +774,10 @@ pub const Doc = struct {
 
     fn onCursorClick(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, doc: *Doc) callconv(.c) void {
         const state = gesture.as(gtk.EventController).getCurrentEventState();
+        if (@import("folding.zig").clickAt(doc, x, y)) {
+            _ = gesture.as(gtk.Gesture).setState(.claimed);
+            return;
+        }
         if (!state.alt_mask) {
             if (doc.hasCursors()) doc.clearCursors();
             return;
@@ -652,15 +793,70 @@ pub const Doc = struct {
     }
 
     fn onScrolled(_: *gtk.Adjustment, doc: *Doc) callconv(.c) void {
-        if (doc.hasCursors()) doc.cursor_area.as(gtk.Widget).queueDraw();
+        @import("preview.zig").stickySoon(doc, false);
+        if (doc.hasCursors() or doc.editor.indent_guides or doc.git_hunks.len > 0 or doc.folds.items.len > 0) doc.cursor_area.as(gtk.Widget).queueDraw();
     }
 
     pub fn cursorsMoved(doc: *Doc) void {
         if (doc.hasCursors()) doc.cursor_area.as(gtk.Widget).queueDraw();
     }
 
+    /// Thin vertical lines at each indent step of the lines on screen.
+    fn drawGuides(doc: *Doc, cr: *cairo.Context) void {
+        var rect: gdk.Rectangle = undefined;
+        doc.view.getVisibleRect(&rect);
+        var it: gtk.TextIter = undefined;
+        _ = doc.view.getIterAtLocation(&it, rect.f_x, rect.f_y);
+        _ = it.setLineOffset(0);
+        const step: c_int = @intCast(@max(1, doc.editor.opts.tab_width));
+        const fg = common.style.accentOf(doc.view.as(gtk.Widget));
+        cr.setSourceRgba(fg.f_red, fg.f_green, fg.f_blue, 0.16);
+        cr.setLineWidth(1);
+        var shown: usize = 0;
+        while (shown < 400) : (shown += 1) {
+            var lr: gdk.Rectangle = undefined;
+            doc.view.getIterLocation(&it, &lr);
+            if (lr.f_y > rect.f_y + rect.f_height) break;
+            // The leading whitespace, in columns.
+            var col: c_int = 0;
+            var probe = it;
+            var chars: c_int = 0;
+            while (probe.endsLine() == 0 and chars < 120) {
+                const c = probe.getChar();
+                if (c == ' ') col += 1 else if (c == '\t') col += step - @mod(col, step) else break;
+                chars += 1;
+                _ = probe.forwardChar();
+            }
+            if (probe.endsLine() == 0 and col >= step) {
+                // A guide at the start of each full step: the character where that column begins.
+                var c2: c_int = 0;
+                var at = it;
+                var k: c_int = 0;
+                while (k < chars) : (k += 1) {
+                    const ch = at.getChar();
+                    if (@mod(c2, step) == 0 and c2 > 0 and c2 < col) {
+                        var r: gdk.Rectangle = undefined;
+                        doc.view.getIterLocation(&at, &r);
+                        var wx: c_int = 0;
+                        var wy: c_int = 0;
+                        doc.view.bufferToWindowCoords(.widget, r.f_x, r.f_y, &wx, &wy);
+                        cr.moveTo(@as(f64, @floatFromInt(wx)) + 0.5, @floatFromInt(wy));
+                        cr.lineTo(@as(f64, @floatFromInt(wx)) + 0.5, @floatFromInt(wy + r.f_height));
+                        cr.stroke();
+                    }
+                    if (ch == '\t') c2 += step - @mod(c2, step) else c2 += 1;
+                    _ = at.forwardChar();
+                }
+            }
+            if (it.forwardLine() == 0) break;
+        }
+    }
+
     fn onDrawCursors(_: *gtk.DrawingArea, cr: *cairo.Context, _: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
         const doc: *Doc = @ptrCast(@alignCast(data.?));
+        @import("gitgutter.zig").draw(doc, cr);
+        @import("folding.zig").draw(doc, cr);
+        if (doc.editor.indent_guides) doc.drawGuides(cr);
         if (!doc.hasCursors()) return;
         const accent = common.style.accentOf(doc.view.as(gtk.Widget));
         cr.setSourceRgb(accent.f_red, accent.f_green, accent.f_blue);

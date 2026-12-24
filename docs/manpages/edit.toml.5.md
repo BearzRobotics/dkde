@@ -36,6 +36,11 @@ Keys missing from your file take the system value and then the default below. A 
 | insert-spaces | boolean | false | Tab key inserts spaces instead of a tab character. |
 | auto-indent | boolean | true | New lines keep the indentation. |
 | show-whitespace | boolean | false | Show spaces and tabs. |
+| auto-close-brackets | boolean | true | Typing a bracket or quote types its partner; a typed closer steps over one already there; a selection is wrapped. |
+| indent-guides | boolean | true | Thin vertical lines at each indent step. |
+| git-integration | boolean | true | Show the git branch in the status bar and bars in the margin beside lines changed since the last commit (runs `git` in the file's folder). |
+| sticky-scroll | boolean | true | A line above the text naming the function, type or section the first visible line is in. |
+| lsp-LANGUAGE | string | (none) | Command of a language server for that GtkSourceView language id, for example `lsp-zig = "zls"`. Split on blanks. None is started unless set. |
 | overview-map | boolean | false | Mini map of the whole file beside the text. |
 | spell-check | boolean | false | Check spelling while typing (needs libspelling). |
 | word-completion | boolean | true | Offer words from the text while typing. |

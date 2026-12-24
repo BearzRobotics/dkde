@@ -153,4 +153,20 @@ test {
     _ = @import("outline.zig");
     _ = @import("transforms.zig");
     _ = @import("diff.zig");
+    _ = @import("replacefiles.zig");
+    _ = @import("extras.zig");
+    _ = @import("fuzzy.zig");
+    _ = @import("fold.zig");
+    _ = @import("snippets.zig");
+    _ = @import("macro.zig");
+    _ = @import("markdown.zig");
+    _ = @import("uiextras.zig");
+    _ = @import("quickpick.zig");
+    _ = @import("gitgutter.zig");
+    _ = @import("folding.zig");
+    _ = @import("snippetui.zig");
+    _ = @import("macroui.zig");
+    _ = @import("preview.zig");
+    _ = @import("lsp.zig");
+    _ = @import("lspui.zig");
 }

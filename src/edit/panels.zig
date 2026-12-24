@@ -9,6 +9,8 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const common = @import("common");
 const textfile = @import("textfile.zig");
+const search = @import("search.zig");
+const replacefiles = @import("replacefiles.zig");
 
 /// The command line of one Find in Files search. Every piece it allocated is released by `deinit`.
 const GrepArgs = struct {
@@ -275,6 +277,8 @@ pub const GrepPanel = struct {
     regex_check: *gtk.CheckButton,
     status: *gtk.Label,
     list: *gtk.ListBox,
+    replace_entry: *gtk.Entry,
+    replace_row: *gtk.Box,
     folder: ?[:0]u8 = null,
     results: std.ArrayList(Hit) = .empty,
     job: ?*Job = null,
@@ -303,6 +307,8 @@ pub const GrepPanel = struct {
             .regex_check = gtk.CheckButton.newWithMnemonic(common.tr("Regular E_xpression")),
             .status = gtk.Label.new(""),
             .list = gtk.ListBox.new(),
+            .replace_entry = gtk.Entry.new(),
+            .replace_row = gtk.Box.new(.horizontal, 6),
         };
         const bar = gtk.Box.new(.horizontal, 6);
         bar.as(gtk.Widget).setMarginStart(6);
@@ -339,7 +345,19 @@ pub const GrepPanel = struct {
         const scroller = gtk.ScrolledWindow.new();
         scroller.setChild(self.list.as(gtk.Widget));
         scroller.as(gtk.Widget).setVexpand(1);
+        // The second row: what to replace the matches with, shown for a preview first.
+        self.replace_entry.setPlaceholderText(common.tr("Replace with"));
+        self.replace_entry.as(gtk.Widget).setSizeRequest(200, -1);
+        const replace_button = gtk.Button.newWithLabel(common.tr("Replace in Files\u{2026}"));
+        replace_button.as(gtk.Widget).setTooltipText(common.tr("Shows every change before anything is written"));
+        self.replace_row.as(gtk.Widget).setMarginStart(6);
+        self.replace_row.as(gtk.Widget).setMarginEnd(6);
+        self.replace_row.append(self.replace_entry.as(gtk.Widget));
+        self.replace_row.append(replace_button.as(gtk.Widget));
+        _ = gtk.Button.signals.clicked.connect(replace_button, *GrepPanel, &onReplaceFiles, self, .{});
+        _ = gtk.Entry.signals.activate.connect(self.replace_entry, *GrepPanel, &onReplaceEntry, self, .{});
         self.box.append(bar.as(gtk.Widget));
+        self.box.append(self.replace_row.as(gtk.Widget));
         self.box.append(scroller.as(gtk.Widget));
         self.box.as(gtk.Widget).setSizeRequest(-1, 180);
         self.box.as(gtk.Widget).setVisible(0);
@@ -522,6 +540,137 @@ pub const GrepPanel = struct {
         label.setEllipsize(.end);
         label.as(gtk.Widget).addCssClass("monospace");
         self.list.append(label.as(gtk.Widget));
+    }
+
+    fn onReplaceEntry(_: *gtk.Entry, self: *GrepPanel) callconv(.c) void {
+        self.replaceInFiles();
+    }
+
+    fn onReplaceFiles(_: *gtk.Button, self: *GrepPanel) callconv(.c) void {
+        self.replaceInFiles();
+    }
+
+    /// What the dialog that shows the change holds until it is closed.
+    const Review = struct {
+        panel: *GrepPanel,
+        plan: replacefiles.Plan,
+        window: *gtk.Window,
+    };
+
+    fn replaceInFiles(self: *GrepPanel) void {
+        const gpa = self.editor.allocator;
+        if (self.job != null) return self.status.setText(common.tr("Wait for the search to finish."));
+        if (self.results.items.len == 0) return self.status.setText(common.tr("Search first: the files found are the ones changed."));
+        if (self.results.items.len >= max_hits) return self.status.setText(common.tr("Too many matches to be sure of: narrow the search."));
+        const needle = std.mem.span(self.entry.as(gtk.Editable).getText());
+        const replacement = std.mem.span(self.replace_entry.as(gtk.Editable).getText());
+        const opts: search.Options = .{
+            .case_sensitive = self.case_check.getActive() != 0,
+            .whole_word = self.word_check.getActive() != 0,
+            .regex = self.regex_check.getActive() != 0,
+        };
+        var why: [200]u8 = undefined;
+        var why_len: usize = 0;
+        const re = (search.compile(needle, opts, &why, &why_len) catch return self.status.setText(common.tr("That is not a valid pattern."))) orelse return;
+        defer re.unref();
+        if (search.replacementProblem(replacement, opts, &why)) |_| return self.status.setText(common.tr("The replacement has a bad escape."));
+        // Each file once.
+        var seen: std.StringHashMapUnmanaged(void) = .empty;
+        defer seen.deinit(gpa);
+        var paths: std.ArrayList([]const u8) = .empty;
+        defer paths.deinit(gpa);
+        for (self.results.items) |h| {
+            const e = seen.getOrPut(gpa, h.path) catch return;
+            if (!e.found_existing) paths.append(gpa, h.path) catch return;
+        }
+        const plan = replacefiles.plan(gpa, paths.items, re, replacement, opts) catch return self.status.setText(common.tr("Out of memory."));
+        if (plan.changes.len == 0) {
+            plan.deinit(gpa);
+            return self.status.setText(common.tr("Nothing to replace."));
+        }
+        self.showReview(plan);
+    }
+
+    fn showReview(self: *GrepPanel, plan: replacefiles.Plan) void {
+        const gpa = self.editor.allocator;
+        const folder = self.folder orelse "";
+        const text = replacefiles.preview(gpa, plan, folder, 400 * 1024) catch {
+            plan.deinit(gpa);
+            return;
+        };
+        defer gpa.free(text);
+        const review = gpa.create(Review) catch {
+            plan.deinit(gpa);
+            return;
+        };
+        const window = gtk.Window.new();
+        review.* = .{ .panel = self, .plan = plan, .window = window };
+        window.setTitle(common.tr("Replace in Files"));
+        window.setModal(1);
+        window.setTransientFor(self.editor.window.as(gtk.Window));
+        window.setDefaultSize(820, 560);
+        const box = gtk.Box.new(.vertical, 8);
+        box.as(gtk.Widget).setMarginTop(12);
+        box.as(gtk.Widget).setMarginBottom(12);
+        box.as(gtk.Widget).setMarginStart(12);
+        box.as(gtk.Widget).setMarginEnd(12);
+        var buf: [200]u8 = undefined;
+        const summary = std.fmt.bufPrintSentinel(&buf, "{d} replacements in {d} files. Nothing is written until you agree.", .{ plan.total(), plan.changes.len }, 0) catch "";
+        const label = gtk.Label.new(summary);
+        label.setXalign(0);
+        box.append(label.as(gtk.Widget));
+        const view = gtk.TextView.new();
+        view.setEditable(0);
+        view.setMonospace(1);
+        view.setCursorVisible(0);
+        view.getBuffer().setText(@ptrCast(text.ptr), @intCast(text.len));
+        const scroller = gtk.ScrolledWindow.new();
+        scroller.setChild(view.as(gtk.Widget));
+        scroller.as(gtk.Widget).setVexpand(1);
+        box.append(scroller.as(gtk.Widget));
+        const buttons = gtk.Box.new(.horizontal, 8);
+        buttons.as(gtk.Widget).setHalign(.end);
+        const cancel = gtk.Button.newWithLabel(common.tr("Cancel"));
+        const accept = gtk.Button.newWithLabel(common.tr("Replace"));
+        accept.as(gtk.Widget).addCssClass("suggested-action");
+        buttons.append(cancel.as(gtk.Widget));
+        buttons.append(accept.as(gtk.Widget));
+        box.append(buttons.as(gtk.Widget));
+        window.setChild(box.as(gtk.Widget));
+        _ = gtk.Button.signals.clicked.connect(cancel, *Review, &onReviewCancel, review, .{});
+        _ = gtk.Button.signals.clicked.connect(accept, *Review, &onReviewAccept, review, .{});
+        _ = gtk.Widget.signals.destroy.connect(window, *Review, &onReviewDestroy, review, .{});
+        window.present();
+    }
+
+    fn onReviewCancel(_: *gtk.Button, review: *Review) callconv(.c) void {
+        review.window.destroy();
+    }
+
+    fn onReviewDestroy(_: *gtk.Window, review: *Review) callconv(.c) void {
+        const gpa = review.panel.editor.allocator;
+        review.plan.deinit(gpa);
+        gpa.destroy(review);
+    }
+
+    fn busyPath(self: *GrepPanel, path: []const u8) bool {
+        const doc = self.editor.docFor(path) orelse return false;
+        return doc.buffer.getModified() != 0;
+    }
+
+    fn wrotePath(self: *GrepPanel, path: []const u8) void {
+        if (self.editor.docFor(path)) |doc| self.editor.reloadDoc(doc, null);
+    }
+
+    fn onReviewAccept(_: *gtk.Button, review: *Review) callconv(.c) void {
+        const self = review.panel;
+        const o = replacefiles.apply(review.plan, self, busyPath, wrotePath);
+        var buf: [256]u8 = undefined;
+        const msg = std.fmt.bufPrintSentinel(&buf, "Changed {d} files. Skipped: {d} open with unsaved changes, {d} changed on disk meanwhile, {d} failed.", .{ o.written, o.left_open, o.changed_since, o.failed }, 0) catch "";
+        self.status.setText(msg);
+        review.window.destroy();
+        // The results are stale now.
+        self.clear();
     }
 
     fn onRow(_: *gtk.ListBox, row: *gtk.ListBoxRow, self: *GrepPanel) callconv(.c) void {

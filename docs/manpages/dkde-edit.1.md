@@ -21,6 +21,14 @@ Find (**Ctrl+F**) and Find and Replace (**Ctrl+H**) highlight every match and co
 
 Line commands: duplicate (**Ctrl+Shift+D**), delete (**Ctrl+Shift+K**), move up or down (**Alt+Up**, **Alt+Down**), comment or uncomment (**Ctrl+/**), indent (**Ctrl+]**, **Ctrl+[**), join (**Ctrl+J**), sort, and change case. **Ctrl+Alt+Up** and **Ctrl+Alt+Down** add cursors above and below, and **Alt+click** adds one anywhere; typing, deleting and pasting then happen at every cursor until **Escape**.
 
+Writing helpers: typing **(**, **[**, **{**, a quote or a backtick types its partner too and leaves the cursor between them; typing the closing one in front of it steps over it, Backspace between a pair removes both, and with text selected a typed bracket or quote wraps it. Thin lines show each indent step, a line above the text names the function, type or Markdown section the first visible line is in, and the matching bracket is highlighted (**Ctrl+Shift+\\** jumps to it). The **Edit > Transform Selection** menu converts the selection (or the whole text) to or from Base64, URL coding, string escapes and HTML entities, changes the indentation between tabs and spaces, and trims trailing spaces, reverses lines or removes duplicate lines. **Edit > Compare** shows what changed against the file on disk, or against another tab, as a diff in a new tab.
+
+**Find in Files** has a second row: type a replacement and press **Replace in Files…** to see every change as a diff first. Nothing is written until you press Replace; a file that has changed on disk since the search, or that is open with unsaved changes, is left alone and counted in the message. Open files that were written are reloaded.
+
+**Code folding**: **View > Fold at Cursor** hides the more-indented lines under a line (for Markdown, the section under a heading) and leaves a small box that opens it again when clicked; the cursor moving into hidden text opens it. **Bookmarks** (**Search** menu) mark lines to step between. **Snippets**: the built-in ones (fn, if, for, while, test, main, todo, lorem, shebang) work in files with a language set; write your own in **~/.config/dkde/edit-snippets.txt** as blocks headed **[trigger]**, with **${1:default}** or **$1** for places to fill in, **$0** for where the cursor ends and **$$** for a dollar sign. A **macro** records the keys typed and the menu commands used (Tools > Record Macro), plays them again (Play Macro), or plays them down the rest of the file. **View > Markdown Preview** shows the rendered text beside a Markdown file (headings, lists, quotes, code, bold, italic, links; not tables). **Git**: the branch shows in the status bar and bars in the margin mark lines added, changed or removed since the last commit, when the file is in a git repository (git must be installed; **View > Git Changes in the Margin** turns it off).
+
+**.editorconfig** files are read for each file (from its folder upward, until one says **root = true**): **indent_style**, **indent_size**, **tab_width**, **end_of_line**, **trim_trailing_whitespace** and **insert_final_newline** apply to that tab; the line ending, trimming and final newline are applied when the file is saved. Choosing a width or tabs/spaces by hand in the status bar wins for that tab.
+
 **F9** shows a folder tree beside the text. View > Split View shows the file twice. **Ctrl+`** shows a terminal below the text (the same terminal as dkde-term), started in the folder of the open file. **Ctrl+PageUp** and **Ctrl+PageDown** switch tabs. Files can be dropped on the window to open them, and File > Open Recent lists the ones opened lately; each opens where its cursor was left.
 
 Unsaved text is kept in a draft every few seconds, so after a crash it comes back on the next start. Several editors can run at once. Each keeps its own session, and a new one takes over only those of editors that have ended: all their unsaved text, and the files of the one that wrote last.
@@ -64,6 +72,18 @@ FILE...
 | Ctrl+], Ctrl+[ | indent, unindent |
 | Ctrl+J | join lines |
 | Ctrl+Alt+Up, Ctrl+Alt+Down, Alt+click | add a cursor; Escape ends |
+| Ctrl+D | select the next occurrence of the selected text (or the word at the cursor), wrapping around |
+| Ctrl+Shift+L | select all occurrences: opens Find and Replace with the word in it, every match marked |
+| Ctrl+Shift+O | go to symbol (function, type, heading or section of the file) |
+| Ctrl+Shift+P | command palette: every menu command, found by typing a few of its letters |
+| Ctrl+Shift+\\ | go to the matching bracket |
+| Ctrl+Shift+T | reopen the last closed tab |
+| Ctrl+F2, F2, Shift+F2 | toggle a bookmark on the line, next, previous bookmark |
+| Ctrl+Shift+[, Ctrl+Shift+] | fold, unfold the block at the cursor |
+| Tab | after a snippet word (fn, if, for, ...): expand it; Tab again moves to the next place to fill in |
+| Ctrl+Alt+P | play the recorded macro (record from the Tools menu) |
+| Ctrl+Shift+; | insert the date and time |
+| F12, Ctrl+Alt+K, F8 | language server: go to definition, documentation at the cursor, next problem |
 | F9 | file (folder) panel |
 | Ctrl+` | terminal panel |
 | Ctrl++ or Ctrl+=, Ctrl+-, Ctrl+0 | zoom in, out, normal |
@@ -246,3 +266,8 @@ Files are never interpreted as shell text. Save as Administrator passes your pas
 
 # VERSION
 Describes dkde-edit from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+
+Language servers are optional. For a language with a key `lsp-LANGUAGE` in the `[edit]` group of **edit.toml**(5), for
+example `lsp-zig = "zls"` (LANGUAGE is the GtkSourceView language id), the editor starts that program when such a file
+is opened and shows its errors and warnings as wavy underlines with a count in the status bar. Nothing is started unless
+a key is set.

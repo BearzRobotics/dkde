@@ -230,7 +230,7 @@ pub const Transform = enum {
     reverse_lines,
     unique_lines,
 
-    pub fn label(self: Transform) []const u8 {
+    pub fn label(self: Transform) [:0]const u8 {
         return switch (self) {
             .base64_encode => "Base64 Encode",
             .base64_decode => "Base64 Decode",

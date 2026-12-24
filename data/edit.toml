@@ -12,6 +12,14 @@ right-margin-column = 80
 tab-width = 4
 insert-spaces = false
 auto-indent = true
+# Type "(" and get "()", step over a typed ")", wrap a selection in a typed bracket or quote.
+auto-close-brackets = true
+# Thin vertical lines at each indent step.
+indent-guides = true
+# The git branch in the status bar and bars in the margin beside lines changed since the last commit.
+git-integration = true
+# A line above the text naming the function, type or section the first visible line is in.
+sticky-scroll = true
 show-whitespace = false
 overview-map = false
 spell-check = false
