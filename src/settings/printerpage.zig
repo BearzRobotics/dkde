@@ -117,6 +117,9 @@ pub const PrintersPage = struct {
     /// The printer being added, for the driver question if adding fails.
     adding_uri: ?[]u8 = null,
     adding_title: ?[]u8 = null,
+    adding_name: ?[]u8 = null,
+    /// One printer is added at a time: the two slots above belong to it.
+    adding: bool = false,
 
     pub fn build(window: *win.SettingsWindow) *gtk.Box {
         const page = win.SettingsWindow.newPage(common.tr("Printers"));
@@ -188,7 +191,7 @@ pub const PrintersPage = struct {
 
     fn freeSelf(data: *anyopaque) void {
         const self: *PrintersPage = @ptrCast(@alignCast(data));
-        for ([_]?[]u8{ self.net_out, self.local_out, self.queues_out, self.adding_uri, self.adding_title }) |o| if (o) |m| gpa.free(m);
+        for ([_]?[]u8{ self.net_out, self.local_out, self.queues_out, self.adding_uri, self.adding_title, self.adding_name }) |o| if (o) |m| gpa.free(m);
         self.search_arena.deinit();
         if (self.long_out) |o| gpa.free(o);
         if (self.default_out) |o| gpa.free(o);
@@ -704,14 +707,18 @@ pub const PrintersPage = struct {
 
     /// "everywhere" is driverless IPP, which most printers made in the last decade speak.
     fn add(self: *PrintersPage, uri: []const u8, title: []const u8) void {
+        if (self.adding) return hwp.showError(self.window.window.as(gtk.Window), common.tr("A printer is being added"), "Wait until it is done, then add the next one.");
+        self.adding = true;
         keep(&self.adding_uri, uri);
         keep(&self.adding_title, title);
         var name_buf: [64]u8 = undefined;
         const name = pp.freeQueueName(&name_buf, title, self.probe_names.items);
+        keep(&self.adding_name, name);
         common.elevate.run(self.window.window.as(gtk.Window), common.tr("Add a printer."), &.{ "lpadmin", "-p", name, "-E", "-v", uri, "-m", "everywhere", "-D", title }, "", PrintersPage, onAdded, self);
     }
 
     fn onAdded(self: *PrintersPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        self.adding = false;
         if (self.closed) return;
         const window = self.window.window.as(gtk.Window);
         if (outcome == .failed) {
@@ -721,6 +728,15 @@ pub const PrintersPage = struct {
             return;
         }
         if (outcome != .ok) return;
+        // Taken from now, also before the list of queues has been read again.
+        if (self.adding_name) |n| {
+            const name = gpa.dupe(u8, n) catch null;
+            const description = gpa.dupe(u8, "") catch null;
+            if (name != null and description != null) {
+                self.probe_names.append(gpa, name.?) catch gpa.free(name.?);
+                self.probe_descriptions.append(gpa, description.?) catch gpa.free(description.?);
+            }
+        }
         self.address.as(gtk.Editable).setText("");
         self.refresh();
         self.search();
