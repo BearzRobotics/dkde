@@ -80,7 +80,10 @@ class Client:
     def roundtrip(self):
         """Reads events until the compositor has answered everything sent so far."""
         done = self.new_id()
-        self.request(1, 0, struct.pack("=I", done))  # wl_display.sync
+        try:
+            self.request(1, 0, struct.pack("=I", done))  # wl_display.sync
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # an earlier request already got us put out; the error saying why is still to be read
         while True:
             while len(self.pending) >= 8:
                 target, word = struct.unpack_from("=II", self.pending)

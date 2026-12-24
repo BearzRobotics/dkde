@@ -326,7 +326,7 @@ else
 fi
 
 # dkde-run never removes its runtime folder while something is mounted in it: rm would delete what the mount shows.
-sed -n '/^fn mountedUnder(dir, table) {$/,/^}$/p' "$root/scripts/dkde-run" > "$T/mounted.dksh"
+sed -n '/^fn mountedUnder(dir, mounts) {$/,/^}$/p' "$root/scripts/dkde-run" > "$T/mounted.dksh"
 mkdir -p "$T/run dir/gvfs"
 spaced=$(readlink -f "$T/run dir" | sed 's/ /\\040/g')
 printf 'x %s/gvfs fuse rw 0 0\n' "$spaced" > "$T/mounts.in"

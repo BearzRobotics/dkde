@@ -10,6 +10,10 @@
 const root = path.abs("${sys.scriptDir()}/..")
 const work = $(mktemp -d)
 trap("EXIT", fn(sig) { rm -rf $work })
+# The EXIT trap alone does not run when a signal ends the script.
+trap("INT", fn(sig) { exit(130) })
+trap("TERM", fn(sig) { exit(143) })
+trap("HUP", fn(sig) { exit(143) })
 
 # Desktop entries so the pinned apps resolve without installing.
 mkdir -p ${work}/data/applications

@@ -415,12 +415,12 @@ if (made.status != 0) { exit(1) }
 const statusFile = made.out
 var audio = []
 
-# True when something is mounted below `dir`, going by `table` (/proc/self/mounts).
-fn mountedUnder(dir, table) {
-	if (!isFile(table)) { return false }
+# True when something is mounted below `dir`, going by `mounts` (/proc/self/mounts).
+fn mountedUnder(dir, mounts) {
+	if (!isFile(mounts)) { return false }
 	const real = capture(readlink -f $dir)
 	const prefix = text.replace(real.status == 0 ? real.out : dir, " ", "\\040") + "/"
-	for (line in file.lines(table)) {
+	for (line in file.lines(mounts)) {
 		const fields = text.split(line, " ")
 		if (len(fields) > 1 && text.startsWith(fields[1], prefix)) { return true }
 	}

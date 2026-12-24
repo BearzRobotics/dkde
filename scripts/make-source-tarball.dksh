@@ -24,6 +24,10 @@ if (capture(git status --porcelain --untracked-files=no).out != "") {
 
 const stage = $(mktemp -d)
 trap("EXIT", fn(sig) { rm -rf $stage })
+# The EXIT trap alone does not run when a signal ends the script.
+trap("INT", fn(sig) { exit(130) })
+trap("TERM", fn(sig) { exit(143) })
+trap("HUP", fn(sig) { exit(143) })
 mkdir -p $out
 
 git archive --format=tar --prefix="${name}/" HEAD | tar -x -p -C $stage
