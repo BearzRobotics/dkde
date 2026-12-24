@@ -67,6 +67,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | Network & devices | shortcuts | Keyboard shortcuts | Re-bind DKDE's shortcuts | compositor.toml [keys]; or labwc rc.xml | no |
 | Apps | defaults | Default apps | Web browser, file manager, text editor, image viewer, PDF viewer, terminal | ~/.config/mimeapps.list; dkde.toml [default-apps] | no |
 | Apps | files | Files | Hidden files, view, sort, EFI and recovery partitions, sidebar folders, right-click menu and own commands | files.toml; written at once | no |
+| Apps | editor | Text editor | Language servers for dkde-edit: the command per language, whether it is found, fill in the ones installed, other languages | edit.toml [edit] lsp-LANGUAGE; written at once | no |
 | Apps | terminal | Terminal | dkde-term default profile, scrollback, profiles (command, size, font, colours, cursor, opacity, clipboard) | term.toml; staged | no |
 | Apps | sources | Software sources | apk repositories, Flatpak remotes | /etc/apk/repositories; flatpak remote-add and remote-delete | yes |
 | Time & language | datetime | Date & time | Taskbar clock style and calendar, time zone, network time on or off, system date and time (setting it switches network time off) | panel.toml [panel] (staged); /etc/localtime and /etc/timezone, the chronyd service (dinit, OpenRC) or timedatectl, date -s and hwclock -w (immediate) | time zone and clock |

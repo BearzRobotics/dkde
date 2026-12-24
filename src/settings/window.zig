@@ -25,6 +25,7 @@ const aboutpage = @import("aboutpage.zig");
 const developerpage = @import("developerpage.zig");
 const regionpage = @import("regionpage.zig");
 const onlinepage = @import("onlinepage.zig");
+const editorpage = @import("editorpage.zig");
 const loginpage = @import("loginpage.zig");
 const sourcespage = @import("sourcespage.zig");
 const freezepage = @import("freezepage.zig");
@@ -65,6 +66,7 @@ const pages = [_]Page{
     .{ .id = "shortcuts", .title = "Keyboard shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 2, .desc = "Keys that open apps and manage windows" },
     .{ .id = "defaults", .title = "Default apps", .icon = "preferences-other-symbolic", .category = 3, .desc = "Which app opens which kind of file" },
     .{ .id = "files", .title = "Files", .icon = "system-file-manager-symbolic", .category = 3, .desc = "The file manager: view, sort, sidebar and right-click menu" },
+    .{ .id = "editor", .title = "Text editor", .icon = "accessories-text-editor-symbolic", .category = 3, .desc = "dkde-edit: language servers for errors, documentation and go to definition" },
     .{ .id = "terminal", .title = "Terminal", .icon = "utilities-terminal-symbolic", .category = 3, .desc = "The terminal window you open on the desktop (dkde-term). Your own settings, with profiles" },
     .{ .id = "sources", .title = "Software sources", .icon = "system-software-install-symbolic", .category = 3, .desc = "Where Software gets apps: apk repositories and Flatpak remotes (administrator)" },
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
@@ -680,6 +682,8 @@ pub const SettingsWindow = struct {
                 developerpage.DeveloperPage.build(self)
             else if (std.mem.eql(u8, id, "region"))
                 regionpage.RegionPage.build(self)
+            else if (std.mem.eql(u8, id, "editor"))
+                editorpage.EditorPage.build(self)
             else if (std.mem.eql(u8, id, "online"))
                 onlinepage.OnlinePage.build(self)
             else if (std.mem.eql(u8, id, "loginscreen"))

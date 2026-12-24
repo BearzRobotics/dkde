@@ -62,6 +62,8 @@ pub fn createTags(buffer: *gtk.TextBuffer) void {
 }
 
 fn configured(self: *Editor, language: []const u8) ?[]u8 {
+    // The Text editor page of Settings may have changed it since the editor started.
+    self.config.reload() catch {};
     var key_buf: [96]u8 = undefined;
     const key = std.fmt.bufPrintSentinel(&key_buf, "lsp-{s}", .{language}, 0) catch return null;
     const cmd = self.config.getString(self.allocator, "edit", key, "") catch return null;

@@ -88,6 +88,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("editorpage.zig");
     _ = @import("developerpage.zig");
     _ = @import("sysinfo.zig");
     _ = @import("hardware.zig");
