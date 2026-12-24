@@ -59,9 +59,15 @@ pub fn applyKeymap(keyboard: *c.wlr_keyboard) void {
     if (xkb_options) |v| names.options = v.ptr;
     const context = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS);
     defer c.xkb_context_unref(context);
-    const keymap = c.xkb_keymap_new_from_names(context, &names, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse {
-        c._wlr_log(c.WLR_ERROR, "the keyboard layout in compositor.toml is not valid; keeping the current one");
-        return;
+    const keymap = c.xkb_keymap_new_from_names(context, &names, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse fallback: {
+        c._wlr_log(c.WLR_ERROR, "the keyboard layout (compositor.toml, or XKB_DEFAULT_LAYOUT) is not valid");
+        // A keyboard just plugged in has none to keep, and must not be left without one.
+        if (keyboard.keymap != null) return;
+        names = std.mem.zeroes(c.xkb_rule_names);
+        names.layout = "us";
+        names.variant = "";
+        names.options = "";
+        break :fallback c.xkb_keymap_new_from_names(context, &names, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse return;
     };
     defer c.xkb_keymap_unref(keymap);
     _ = c.wlr_keyboard_set_keymap(keyboard, keymap);

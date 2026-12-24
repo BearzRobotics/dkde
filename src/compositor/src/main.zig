@@ -2751,7 +2751,9 @@ fn showDesktop() void {
 }
 
 pub fn focus(t: *Toplevel) void {
-    if (server.locked or t.unmanaged()) return;
+    // Not listed: a window that was a menu when it appeared. Focusing it would put it in a list that
+    // unmapping never takes it out of.
+    if (server.locked or t.unmanaged() or !t.listed) return;
     if (t.shelved) {
         t.shelved = false;
         showIfVisible(t);
@@ -3303,6 +3305,9 @@ pub const Keyboard = struct {
         const self: *Keyboard = @fieldParentPtr("key", listener.?);
         const event: *c.wlr_keyboard_key_event = @ptrCast(@alignCast(data));
         noteActivity();
+
+        // Without a keymap (none could be built) a key means nothing.
+        if (self.keyboard.*.keymap == null or self.keyboard.*.xkb_state == null) return;
 
         // Translate the evdev keycode to an xkb one and look up what the key is without Shift
         // (level 0), so "S-1" matches the 1 key whatever the layout makes of Shift.
