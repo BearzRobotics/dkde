@@ -381,7 +381,12 @@ const Entry = struct {
         }
         if (self.plan) |plan| {
             self.plan = null;
-            if (!cancelled and final.failed == 0 and final.skipped == 0) {
+            if (final.mode == .move and final.by_copy) {
+                // Not undoable (another drive). An entry with nothing in it says to forget the earlier
+                // ones too, so that Ctrl+Z does not take back something older than what was just done.
+                plan.deinit(allocator);
+                if (self.indicator.when_done) |done| done.call(done.data, .{ .kind = .move, .pairs = &.{} });
+            } else if (!cancelled and final.failed == 0 and final.skipped == 0) {
                 if (self.indicator.when_done) |done| done.call(done.data, plan) else plan.deinit(allocator);
             } else plan.deinit(allocator);
         }

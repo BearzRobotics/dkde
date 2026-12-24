@@ -140,6 +140,7 @@ pub fn onManyRenamed(data: *anyopaque, old_paths: []const []const u8, new_paths:
 
 pub fn onJobDone(data: *anyopaque, entry: undo.Entry) void {
     const self: *FilesWindow = @ptrCast(@alignCast(data));
+    if (entry.pairs.len == 0) return self.journal.clear();
     self.journal.record(entry);
 }
 
@@ -152,24 +153,33 @@ pub fn undoTrash(ctx: *anyopaque, path: []const u8) bool {
     return file.trash(null, null) != 0;
 }
 
+/// What one undo or redo needs: the window, and the Trash's records once something has asked for them.
+const UndoRun = struct {
+    window: *FilesWindow,
+    index: ?trashcan.Index = null,
+};
+
 pub fn undoUntrash(ctx: *anyopaque, original: []const u8) bool {
-    const self: *FilesWindow = @ptrCast(@alignCast(ctx));
+    const run: *UndoRun = @ptrCast(@alignCast(ctx));
+    const self = run.window;
     const a = std.heap.c_allocator;
-    self.readTrashPlaces();
-    for (self.trash_places.items) |place| {
-        const found = (trashcan.findTrashed(a, place, original) catch continue) orelse continue;
-        defer a.free(found);
-        const item = gio.File.newForPath(found);
-        defer item.as(gobject.Object).unref();
-        if (trashcan.restore(a, place, item, null)) |_| return true else |_| {}
+    if (run.index == null) {
+        self.readTrashPlaces();
+        run.index = trashcan.Index.init(a);
+        for (self.trash_places.items) |place| run.index.?.add(place) catch return false;
     }
-    return false;
+    const found = run.index.?.take(original) orelse return false;
+    const item = gio.File.newForPath(found.item);
+    defer item.as(gobject.Object).unref();
+    if (trashcan.restore(a, self.trash_places.items[found.place], item, null)) |_| return true else |_| return false;
 }
 
 /// Ctrl+Z and Ctrl+Shift+Z: takes back (or does again) the last rename, move, copy, move to Trash or
 /// creation made here. Never overwrites anything, and never deletes: what a copy made goes to the Trash.
 pub fn undoOrRedo(self: *FilesWindow, undoing: bool) void {
-    const backend: undo.Backend = .{ .ctx = self, .trash = undoTrash, .untrash = undoUntrash };
+    var run: UndoRun = .{ .window = self };
+    defer if (run.index) |*index| index.deinit();
+    const backend: undo.Backend = .{ .ctx = &run, .trash = undoTrash, .untrash = undoUntrash };
     var label_buf: [96]u8 = undefined;
     const what = if (undoing) self.journal.undoLabel(&label_buf) else self.journal.redoLabel(&label_buf);
     var done_buf: [320]u8 = undefined;

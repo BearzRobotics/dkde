@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Drag and drop in the file list and sidebar.
 
+const archiveui = @import("archiveui.zig");
 const wnd = @import("window.zig");
 const FilesWindow = wnd.FilesWindow;
 const gdk = wnd.gdk;
@@ -79,6 +80,17 @@ pub fn onDropAccept(_: *gtk.DropTarget, _: *gdk.Drop, ctx: *DropCtx) callconv(.c
     return 1;
 }
 
+fn fromArchive(files: []const *gio.File) bool {
+    for (files) |f| {
+        const path = f.getPath() orelse continue;
+        defer glib.free(path);
+        const found = archiveui.archiveRoot(std.heap.c_allocator, std.mem.span(path)) orelse continue;
+        found.free(std.heap.c_allocator);
+        return true;
+    }
+    return false;
+}
+
 pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, ctx: *DropCtx) callconv(.c) c_int {
     const self = ctx.window;
     if (ctx.dest == .bookmarks) return @intFromBool(self.dropBookmarks(value));
@@ -107,7 +119,8 @@ pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f6
             if (self.window.as(gtk.Widget).getDisplay().getDefaultSeat()) |seat| {
                 if (seat.getKeyboard()) |kb| ctrl = kb.getModifierState().control_mask;
             }
-            mode = if (ctrl) .copy else .move;
+            // Moving out of an opened archive would only take from its unpacked copy.
+            mode = if (ctrl or fromArchive(files.items)) .copy else .move;
         } else {
             const actions = d.getActions();
             if (actions.move and !actions.copy) mode = .move;

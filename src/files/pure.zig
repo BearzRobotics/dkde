@@ -1214,12 +1214,12 @@ test "trashinfo path is percent-decoded" {
 /// itself: those are left out there, as the menu already does, because a
 /// renamed, pasted or cut item no longer matches its .trashinfo note.
 pub fn changesTrashFolder(action: []const u8) bool {
-    for ([_][]const u8{ "rename", "cut", "paste", "new-folder", "trash" }) |a| if (std.mem.eql(u8, action, a)) return true;
-    return false;
+    for ([_][]const u8{ "rename", "rename-many", "cut", "paste", "new-folder", "new-file", "link", "trash" }) |a| if (std.mem.eql(u8, action, a)) return true;
+    return std.mem.startsWith(u8, action, "template:");
 }
 
-test "the Trash folder is not renamed, cut into, pasted into, given folders or trashed again" {
-    for ([_][]const u8{ "rename", "cut", "paste", "new-folder", "trash" }) |a| try std.testing.expect(changesTrashFolder(a));
+test "the Trash folder is not renamed, cut into, pasted into, given new items or trashed again" {
+    for ([_][]const u8{ "rename", "rename-many", "cut", "paste", "new-folder", "new-file", "link", "template:Letter.odt", "trash" }) |a| try std.testing.expect(changesTrashFolder(a));
     for ([_][]const u8{ "copy", "restore", "open", "delete-permanent", "empty-trash" }) |a| try std.testing.expect(!changesTrashFolder(a));
 }
 

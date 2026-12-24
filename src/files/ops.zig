@@ -71,9 +71,10 @@ extern fn closedir(dir: *anyopaque) c_int;
 extern fn close(fd: c_int) c_int;
 extern fn strerror(code: c_int) [*:0]const u8;
 
-const o_directory: c_int = 0o200000;
-const o_nofollow: c_int = 0o400000;
-const o_cloexec: c_int = 0o2000000;
+// The numbers differ between processor families, so they come from the target's own flags.
+const o_directory: c_int = @bitCast(std.posix.O{ .DIRECTORY = true });
+const o_nofollow: c_int = @bitCast(std.posix.O{ .NOFOLLOW = true });
+const o_cloexec: c_int = @bitCast(std.posix.O{ .CLOEXEC = true });
 const at_removedir: c_int = 0x200;
 
 fn errnoText() []const u8 {
@@ -108,8 +109,8 @@ fn removeAt(dirfd: c_int, name: [*:0]const u8, shown: []const u8, failures: *Fai
     const first = std.c._errno().*;
     const e = std.posix.E;
     // A folder says EISDIR (Linux) or EPERM (other systems) to unlink; anything else is the answer.
-    if (first != @intFromEnum(e.ISDIR) and first != @intFromEnum(e.PERM)) {
-        if (first == @intFromEnum(e.NOENT)) return;
+    if (first != @backingInt(e.ISDIR) and first != @backingInt(e.PERM)) {
+        if (first == @backingInt(e.NOENT)) return;
         return failures.note(shown, errnoText());
     }
     const fd = openat(dirfd, name, 0 | o_directory | o_nofollow | o_cloexec);
@@ -358,6 +359,8 @@ pub const Status = struct {
     /// Items that could not be copied or moved, and ones the person had skipped.
     failed: u64 = 0,
     skipped: u64 = 0,
+    /// A move had to copy (another drive): it cannot be undone.
+    by_copy: bool = false,
     bytes_done: u64,
     bytes_total: u64,
     /// Microseconds since the job started copying (after counting).
@@ -465,6 +468,7 @@ pub const Job = struct {
     phase: Phase = .working,
     /// The files were counted before the work began, so what a rename moves is counted as done.
     counted: bool = false,
+    by_copy: bool = false,
     /// Sources still to count (local jobs count files and bytes first, so
     /// progress can say how much is left).
     count_stack: std.ArrayList(*gio.File) = .empty,
@@ -545,6 +549,7 @@ pub const Job = struct {
         return .{
             .mode = self.mode,
             .phase = self.phase,
+            .by_copy = self.by_copy,
             .files_done = self.files_done,
             .files_total = self.files_total,
             .failed = self.failed,
@@ -816,6 +821,7 @@ pub const Job = struct {
             });
         }
         if (self.mode == .move) {
+            self.by_copy = true;
             try self.leftover_dirs.append(self.allocator, @ptrCast(item.src.as(gobject.Object).ref()));
         }
     }
@@ -898,6 +904,7 @@ pub const Job = struct {
     /// go (its folder is read-only, say), the item is reported, not counted as
     /// moved, and the job goes on; false then means that is already done.
     fn removeSource(self: *Job, item: Item) bool {
+        self.by_copy = true;
         var err: ?*glib.Error = null;
         if (item.src.delete(null, &err) != 0) return true;
         defer if (err) |e| e.free();
@@ -987,7 +994,8 @@ pub const Job = struct {
             message,
             common.tr("Replace it, keep both files, or skip this one?"),
             &.{ "Skip", "Keep Both", "Replace", "Replace All", "Skip All", "Cancel" },
-            5, 0,
+            5,
+            0,
             Job,
             onAnswer,
             self,

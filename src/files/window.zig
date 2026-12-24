@@ -546,6 +546,7 @@ pub const FilesWindow = struct {
         // Hidden files may have been turned on or off since this tab searched.
         self.applySearch();
         self.updateStatus();
+        self.refreshFreeSpace();
     }
 
     pub fn onSwitchPage(_: *gtk.Notebook, page: *gtk.Widget, _: c_uint, self: *FilesWindow) callconv(.c) void {

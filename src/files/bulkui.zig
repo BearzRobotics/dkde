@@ -274,7 +274,8 @@ fn onOk(_: *gtk.Button, d: *Dialog) callconv(.c) void {
     if (!ops.renameAll(a, current, @ptrCast(d.names), @ptrCast(p.new_names), &why, &left)) {
         var buf: [1100]u8 = undefined;
         const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ why.reason(), if (left.reason().len > 0) "\nLeft under another name: " else "\nNothing was changed.", left.reason() }, 0) catch "could not rename";
-        common.dialogs.showError(d.window, common.tr("Not all could be renamed"), text);
+        // Not to the dialog, which closes now and would take the message with it.
+        common.dialogs.showError(d.window.getTransientFor(), common.tr("Not all could be renamed"), text);
     } else if (local) {
         var renamed: std.ArrayList(usize) = .empty;
         defer renamed.deinit(a);

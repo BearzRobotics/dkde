@@ -186,51 +186,81 @@ pub fn restore(a: std.mem.Allocator, place: Place, item: *gio.File, why: ?*?*gli
     _ = info_file.delete(null, null);
 }
 
+/// Where each trashed file came from, read once from the records, so that taking back many items does not
+/// read the whole Trash once for each.
+pub const Index = struct {
+    const Hit = struct { item: [:0]u8, date: [32]u8, len: usize, place: usize };
+
+    arena: std.heap.ArenaAllocator,
+    by_original: std.StringHashMapUnmanaged(Hit) = .empty,
+    places: usize = 0,
+
+    pub fn init(a: std.mem.Allocator) Index {
+        return .{ .arena = std.heap.ArenaAllocator.init(a) };
+    }
+
+    pub fn deinit(self: *Index) void {
+        self.arena.deinit();
+    }
+
+    /// Reads the records of `place`. A place added earlier wins over a later one; within a place the
+    /// newest item wins.
+    pub fn add(self: *Index, place: Place) error{OutOfMemory}!void {
+        const a = self.arena.allocator();
+        const number = self.places;
+        self.places += 1;
+        const info_dir = try std.fmt.allocPrintSentinel(a, "{s}/info", .{place.dir}, 0);
+        const dir = gio.File.newForPath(info_dir);
+        defer dir.as(gobject.Object).unref();
+        const children = dir.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null) orelse return;
+        defer children.as(gobject.Object).unref();
+        while (children.nextFile(null, null)) |child| {
+            defer child.as(gobject.Object).unref();
+            const name = std.mem.span(child.getName());
+            if (!std.mem.endsWith(u8, name, ".trashinfo")) continue;
+            const record = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ info_dir, name }, 0);
+            var contents: [*]u8 = undefined;
+            var length: usize = 0;
+            if (glib.fileGetContents(record, &contents, &length, null) == 0) continue;
+            defer glib.free(contents);
+            const text = contents[0..length];
+            const came = (pure.trashOriginalPath(a, text) catch continue) orelse continue;
+            const joined: ?[:0]u8 = if (place.top) |top| volumeDestination(a, top, came) catch null else null;
+            const full: []const u8 = if (joined) |j| j else came;
+            // DeletionDate is local time as YYYY-MM-DDThh:mm:ss: it sorts as text.
+            var date: []const u8 = "";
+            var lines = std.mem.splitScalar(u8, text, '\n');
+            while (lines.next()) |line| if (std.mem.startsWith(u8, line, "DeletionDate=")) {
+                date = std.mem.trim(u8, line["DeletionDate=".len..], " \r");
+            };
+            var hit: Hit = .{ .item = undefined, .date = undefined, .len = @min(date.len, 32), .place = number };
+            @memcpy(hit.date[0..hit.len], date[0..hit.len]);
+            const slot = try self.by_original.getOrPut(a, full);
+            if (slot.found_existing) {
+                const old = slot.value_ptr;
+                if (old.place != number) continue;
+                if (std.mem.order(u8, hit.date[0..hit.len], old.date[0..old.len]) == .lt) continue;
+            } else slot.key_ptr.* = try a.dupe(u8, full);
+            hit.item = try std.fmt.allocPrintSentinel(a, "{s}/files/{s}", .{ place.dir, name[0 .. name.len - ".trashinfo".len] }, 0);
+            slot.value_ptr.* = hit;
+        }
+    }
+
+    /// The trashed item and the number of its place (in the order added); it is handed out once.
+    pub fn take(self: *Index, original: []const u8) ?struct { item: [:0]const u8, place: usize } {
+        const kv = self.by_original.fetchRemove(original) orelse return null;
+        return .{ .item = kv.value.item, .place = kv.value.place };
+    }
+};
+
 /// The item in `place`'s `files/` that was trashed from `original` (the newest, when several were),
 /// or null. Only the records are read.
 pub fn findTrashed(a: std.mem.Allocator, place: Place, original: []const u8) error{OutOfMemory}!?[:0]u8 {
-    const info_dir = try std.fmt.allocPrintSentinel(a, "{s}/info", .{place.dir}, 0);
-    defer a.free(info_dir);
-    const dir = gio.File.newForPath(info_dir);
-    defer dir.as(gobject.Object).unref();
-    const children = dir.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null) orelse return null;
-    defer children.as(gobject.Object).unref();
-    var best: ?[:0]u8 = null;
-    var best_date: [32]u8 = undefined;
-    var best_len: usize = 0;
-    errdefer if (best) |b| a.free(b);
-    while (children.nextFile(null, null)) |child| {
-        defer child.as(gobject.Object).unref();
-        const name = std.mem.span(child.getName());
-        if (!std.mem.endsWith(u8, name, ".trashinfo")) continue;
-        const record = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ info_dir, name }, 0);
-        defer a.free(record);
-        var contents: [*]u8 = undefined;
-        var length: usize = 0;
-        if (glib.fileGetContents(record, &contents, &length, null) == 0) continue;
-        defer glib.free(contents);
-        const text = contents[0..length];
-        const came = (pure.trashOriginalPath(a, text) catch continue) orelse continue;
-        defer a.free(came);
-        const joined: ?[:0]u8 = if (place.top) |top| volumeDestination(a, top, came) catch null else null;
-        defer if (joined) |j| a.free(j);
-        const full: []const u8 = if (joined) |j| j else came;
-        if (!std.mem.eql(u8, full, original)) continue;
-        // DeletionDate is local time as YYYY-MM-DDThh:mm:ss: it sorts as text.
-        var date: []const u8 = "";
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "DeletionDate=")) {
-            date = std.mem.trim(u8, line["DeletionDate=".len..], " \r");
-        };
-        if (best != null and std.mem.order(u8, date[0..@min(date.len, 32)], best_date[0..best_len]) == .lt) continue;
-        const item = name[0 .. name.len - ".trashinfo".len];
-        const found = try std.fmt.allocPrintSentinel(a, "{s}/files/{s}", .{ place.dir, item }, 0);
-        if (best) |b| a.free(b);
-        best = found;
-        best_len = @min(date.len, 32);
-        @memcpy(best_date[0..best_len], date[0..best_len]);
-    }
-    return best;
+    var index = Index.init(a);
+    defer index.deinit();
+    try index.add(place);
+    const found = index.take(original) orelse return null;
+    return try a.dupeSentinel(u8, found.item, 0);
 }
 
 /// Deletes everything in the Trash, links as links, noting what would not go.
