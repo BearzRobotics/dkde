@@ -715,12 +715,21 @@ pub const Page = struct {
         } else common.elevate.run(self.window, reason, &.{ tool, verb, name }, "", Page, onElevated, self);
     }
 
+    fn forgetStates(self: *Page) void {
+        if (self.sys_states) |x| self.gpa.free(x);
+        self.sys_states = null;
+    }
+
     fn onControlled(self: *Page, ok: bool, _: []const u8) void {
+        // The states read with the password are from before the change.
+        self.forgetStates();
         if (!ok) common.dialogs.showError(self.window, t("The service could not be changed"), t("The service manager reported a problem. The service's details and logs may say why."));
         self.reload();
     }
 
     fn onElevated(self: *Page, outcome: common.elevate.Outcome, message: []const u8) void {
+        // The states read with the password are from before the change.
+        self.forgetStates();
         if (outcome == .failed) {
             var b: [400]u8 = undefined;
             common.dialogs.showError(self.window, t("The service could not be changed"), std.fmt.bufPrintSentinel(&b, "{s}", .{message[0..@min(message.len, 390)]}, 0) catch null);
