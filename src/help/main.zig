@@ -444,7 +444,9 @@ const Help = struct {
         _ = gesture;
         const self = help_instance orelse return;
         const row = expander.getListRow() orelse return;
-        const what = itemOf(row.getItem() orelse return) orelse return;
+        const obj = row.getItem() orelse return;
+        defer obj.unref();
+        const what = itemOf(obj) orelse return;
         if (what != .entry or what.entry >= self.entries.len) return;
         const popover = gtk.Popover.new();
         popover.setHasArrow(0);
@@ -477,7 +479,9 @@ const Help = struct {
         const expander: *gtk.TreeExpander = @ptrCast(@alignCast(item.getChild() orelse return));
         expander.setListRow(row);
         const label: *gtk.Label = @ptrCast(@alignCast(expander.getChild() orelse return));
-        const what = itemOf(row.getItem() orelse return) orelse return;
+        const obj_item = row.getItem() orelse return;
+        defer obj_item.unref();
+        const what = itemOf(obj_item) orelse return;
         var buf: [300]u8 = undefined;
         switch (what) {
             .group => |g| {
@@ -507,7 +511,9 @@ const Help = struct {
         const single: *gtk.SingleSelection = @ptrCast(@alignCast(sel));
         const obj = single.getSelectedItem() orelse return;
         const row: *gtk.TreeListRow = @ptrCast(@alignCast(obj));
-        const what = itemOf(row.getItem() orelse return) orelse return;
+        const obj_item = row.getItem() orelse return;
+        defer obj_item.unref();
+        const what = itemOf(obj_item) orelse return;
         switch (what) {
             .entry => |e| if (e < self.entries.len) self.openEntry(e),
             .group => {
@@ -521,7 +527,9 @@ const Help = struct {
     fn onListActivate(_: *gtk.ListView, position: c_uint, self: *Help) callconv(.c) void {
         const row = self.rowAt(position) orelse return;
         defer row.as(gobject.Object).unref();
-        const what = itemOf(row.getItem() orelse return) orelse return;
+        const obj = row.getItem() orelse return;
+        defer obj.unref();
+        const what = itemOf(obj) orelse return;
         if (what != .entry or what.entry >= self.entries.len) return;
         _ = self.newTab();
         self.openEntry(what.entry);
