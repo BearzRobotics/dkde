@@ -284,9 +284,11 @@ const Editor = struct {
     completed: ?Date,
 };
 
-fn setText(e: *gtk.Entry, text: []const u8) void {
-    var buf: [600]u8 = undefined;
-    e.as(gtk.Editable).setText(zstr(&buf, "{s}", .{text}));
+/// `text` whole: a box shown empty because the text was long would be saved empty.
+fn setText(a: std.mem.Allocator, e: *gtk.Entry, text: []const u8) !void {
+    const z = try a.dupeSentinel(u8, text, 0);
+    defer a.free(z);
+    e.as(gtk.Editable).setText(z);
 }
 
 pub fn openEditor(app: *App, existing: ?*const todos.Todo) void {
@@ -378,16 +380,19 @@ pub fn openEditor(app: *App, existing: ?*const todos.Todo) void {
     _ = gtk.Widget.signals.destroy.connect(w.as(gtk.Widget), *Editor, &onDestroy, self, .{});
 
     if (existing) |t| {
-        setText(self.title, t.title);
+        setText(a, self.title, t.title) catch return w.destroy();
         var db: [16]u8 = undefined;
-        if (t.due) |d| setText(self.due, events.formatDate(&db, d));
+        if (t.due) |d| setText(a, self.due, events.formatDate(&db, d)) catch return w.destroy();
         var tb: [8]u8 = undefined;
-        if (t.due_time) |m| setText(self.time, events.formatTime(&tb, m));
-        setText(self.categories, t.categories);
+        if (t.due_time) |m| setText(a, self.time, events.formatTime(&tb, m)) catch return w.destroy();
+        setText(a, self.categories, t.categories) catch return w.destroy();
         for (priorities, 0..) |p, i| if (p.value == t.priority) self.priority.setSelected(@intCast(i));
         for (app.cals.items, 0..) |c, i| if (std.mem.eql(u8, c.id, t.calendar)) self.calendar.setSelected(@intCast(i + 1));
-        var nb: [2000]u8 = undefined;
-        self.notes.getBuffer().setText(zstr(&nb, "{s}", .{t.notes}), -1);
+        {
+            const z = a.dupeSentinel(u8, t.notes, 0) catch return w.destroy();
+            defer a.free(z);
+            self.notes.getBuffer().setText(z, -1);
+        }
     }
     w.setChild(grid.as(gtk.Widget));
     w.present();
@@ -436,7 +441,7 @@ fn saveTask(self: *Editor) void {
 
     var idb: [24]u8 = undefined;
     const id: []const u8 = if (self.id) |x| x else newId(&idb);
-    var label_buf: [240]u8 = undefined;
+    var label_buf: [4096]u8 = undefined;
     const pick = self.calendar.getSelected();
     var t: todos.Todo = .{
         .id = id,
