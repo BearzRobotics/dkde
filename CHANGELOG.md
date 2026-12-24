@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-help: a **Folders** button adds your own folders of manual pages, Markdown, text and reST files to the list (help.toml).
+- Fixes from a full audit. Data loss and crashes: CalDAV `https` sync crashed, and a lost calendar file could empty the server; saving a task cut long notes; three ways Files could lose files; the editor ran a repository's git commands on open and could delete folded text; crashes in the terminal, dkde-snap, dkde-osk and the compositor. Many smaller fixes across the desktop; see the commit log.
+- Known: editing a synced calendar item still drops attendees and links on the server (a copy of the old one is kept first).
 - dkde-compositor: **X11 programs have title bars** (VLC, xterm and others that run through Xwayland): title, minimize, maximize/restore and close; drag to move, double-click to maximize, resize from the edges. Programs that decorate themselves, menus, splash screens and fullscreen windows get none. Needs pango and cairo to build. Fixed: **Super+Shift+R on an X11 window ended the compositor** (and with it the session).
 
 ## 0.3.9-rc27 (2026-12-23)
