@@ -10,6 +10,13 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## Start here (v0.3.9-rc28 released 2026-12-24)
 
+**On `master` since rc28, not released** (`CHANGELOG.md` lists them): dkde-help indentation and code colouring; X11 edge
+resize (`_GTK_FRAME_EXTENTS`; dkde-xcomp owns `_NET_WM_CM_Sn` only while compositing); shake to find fixed on Wayland and
+added to dkde-wm; root programs on XWayland; pointer theme and size for the session and in themes; Flatpak Steam games in
+the Start menu; the on-screen keyboard follows the real layout; a layout chooser on the login screen. **dkde-wm now needs
+libxcb-shape, -xfixes and -xinput**: tell dkbuild before the next release. None of it has been tried on a real machine.
+Known and not fixed: dkde-wm ignores `[windows] snap-layout-choices`; Reduce motion does not reach window animations.
+
 **rc28** is a pre-release (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc28): source tarball with the Zig
 dependencies plus `.sha256` (no `.deb` attached; `packaging/build-deb.sh` makes one). Before tagging, `tests/all.sh` passed
 (it skips `build-isolation.sh` and `runtime-independence.sh`) and the tarball built and installed offline. dkbuild was

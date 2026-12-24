@@ -12,6 +12,7 @@
 const std = @import("std");
 const c = @import("c");
 const shared = @import("shared");
+const shaker = @import("shake.zig");
 const deco = @import("frame.zig");
 const look_mod = @import("look.zig");
 
@@ -2997,6 +2998,7 @@ fn applyInput() void {
 fn reloadConfig() void {
     const before_policy = cfg.policy;
     loadConfig();
+    shaker.configure(cfg.input.shake_to_find, cfg.input.shake_size);
     ws_count = std.math.clamp(cfg.workspaces, 1, 9);
     if (cfg.policy != before_policy) @memset(&ws_policy, cfg.policy);
     if (ws_current >= ws_count) ws_current = @intCast(ws_count - 1);
@@ -3376,6 +3378,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (std.fmt.bufPrintSentinel(&pid_buf, "{d}", .{c.getpid()}, 0)) |pid| _ = c.setenv("DKDE_SESSION_PID", pid.ptr, 1) else |_| {}
     internAtoms();
     loadConfig();
+    shaker.init(conn, screen);
+    shaker.configure(cfg.input.shake_to_find, cfg.input.shake_size);
     ws_count = std.math.clamp(cfg.workspaces, 1, 9);
     @memset(&ws_policy, cfg.policy);
     loadKeyboard();
@@ -3418,7 +3422,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     while (running) {
         while (c.xcb_poll_for_event(conn)) |ev| {
             defer std.c.free(ev);
-            handle(ev);
+            if (!shaker.handle(ev, monotonicMs())) handle(ev);
         }
         if (c.xcb_connection_has_error(conn) != 0) break;
         _ = c.xcb_flush(conn);
@@ -3426,7 +3430,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         // the list is ignored by poll.)
         if (!running) break;
         // With hot corners set the loop wakes a few times a second to look where the pointer is.
-        if (!reload_requested) _ = c.poll(&fds, 3, if (cfg.corners.len > 0) corner_poll_ms else -1);
+        var sleep_ms: c_int = if (cfg.corners.len > 0) corner_poll_ms else -1;
+        if (shaker.timeout() >= 0) sleep_ms = shaker.timeout();
+        if (!reload_requested) _ = c.poll(&fds, 3, sleep_ms);
+        shaker.tick(monotonicMs());
         if (cfg.corners.len > 0) cornerPoll();
         if (fds[2].revents & c.POLLIN != 0) {
             var drain: [64]u8 = undefined;

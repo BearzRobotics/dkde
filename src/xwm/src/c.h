@@ -11,6 +11,9 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <xcb/randr.h>
+#include <xcb/shape.h>
+#include <xcb/xfixes.h>
+#include <xcb/xinput.h>
 #include <cairo/cairo.h>
 #include <cairo/cairo-xcb.h>
 #include <pango/pangocairo.h>

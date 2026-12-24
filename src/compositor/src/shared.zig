@@ -19,3 +19,4 @@ pub const snow = @import("snow.zig");
 pub const nightlight = @import("nightlight.zig");
 pub const zoomfit = @import("zoomfit.zig");
 pub const corners = @import("corners.zig");
+pub const shake = @import("shake.zig");

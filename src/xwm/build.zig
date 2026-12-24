@@ -6,7 +6,7 @@
 //!   zig build        the window manager
 //!   zig build test   its tests
 //!
-//! Needs libxcb, libxcb-randr and libxkbcommon (and their -dev files). Layout, shortcuts and
+//! Needs libxcb with randr, shape, xfixes and xinput, and libxkbcommon (and their -dev files). Layout, shortcuts and
 //! settings come from the compositor's source, which is shared.
 
 const std = @import("std");
@@ -38,6 +38,8 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("xcb", .{});
     if (randr_prefix) |prefix| root.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/lib", .{prefix}) });
     root.linkSystemLibrary("xcb-randr", .{});
+    // Shake to find the pointer.
+    for ([_][]const u8{ "xcb-shape", "xcb-xfixes", "xcb-xinput" }) |lib| root.linkSystemLibrary(lib, .{});
     root.linkSystemLibrary("xkbcommon", .{});
     root.linkSystemLibrary("pangocairo", .{});
     root.linkSystemLibrary("cairo", .{});
@@ -53,6 +55,7 @@ pub fn build(b: *std.Build) void {
     test_mod.linkSystemLibrary("xcb", .{});
     if (randr_prefix) |prefix| test_mod.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/lib", .{prefix}) });
     test_mod.linkSystemLibrary("xcb-randr", .{});
+    for ([_][]const u8{ "xcb-shape", "xcb-xfixes", "xcb-xinput" }) |lib| test_mod.linkSystemLibrary(lib, .{});
     test_mod.linkSystemLibrary("xkbcommon", .{});
     test_mod.linkSystemLibrary("pangocairo", .{});
     test_mod.linkSystemLibrary("cairo", .{});

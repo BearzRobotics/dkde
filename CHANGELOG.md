@@ -10,6 +10,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - **Pointer theme and size** (Settings, Accessibility): pick any installed pointer theme or add one from a folder, at any size up to 96. It now applies to the whole session, not only DKDE's programs, and a DKDE theme can carry one (`cursor-theme` in `theme.toml`; `dkde-theme` knows the key).\n- **Steam games in the Start menu** when Steam is the Flatpak: DKDE makes a shortcut for each game Steam made one for, and removes it when Steam's goes.
 - **Login screen: a keyboard layout chooser** next to the on-screen keyboard button. It starts on the system's layout and remembers each account's choice.
 - The on-screen keyboard follows the layouts the real keyboard is set to, unless you list your own (it always started on `us`).
+- **Shake to find the pointer on X11** too (dkde-wm; needs libxcb-shape, -xfixes and -xinput).
 - dkde-help: a **Colour code blocks** tick box (`[view] highlight` in help.toml), and dksh code is coloured by its own keywords.
 - dkde-help: pages are laid out like manual pages: headings at the margin and the text set in under them, Markdown and man pages alike.
 

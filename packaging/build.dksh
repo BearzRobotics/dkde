@@ -105,7 +105,7 @@ fn check() {
 	if (xcbRandrPrefix == "" && !hasModule("xcb-randr")) { missing += " xcb-randr" }
 	if (missing != "") { die("missing development files for:${missing} (XCB_RANDR_PREFIX=DIR for a private libxcb-randr)") }
 	if (withWm == "yes") {
-		missing = missingModules(["xkbcommon", "pangocairo", "cairo"])
+		missing = missingModules(["xkbcommon", "pangocairo", "cairo", "xcb-shape", "xcb-xfixes", "xcb-xinput"])
 		if (missing != "") { die("dkde-wm: missing development files for:${missing} (or WM=no)") }
 	}
 	if (withXcomp == "yes") {

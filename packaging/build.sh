@@ -94,7 +94,7 @@ check() {
     [ -z "$missing" ] || die "missing development files for:$missing (XCB_RANDR_PREFIX=DIR for a private libxcb-randr)"
     if [ "$WM" = yes ]; then
         missing=""
-        for m in xkbcommon pangocairo cairo; do
+        for m in xkbcommon pangocairo cairo xcb-shape xcb-xfixes xcb-xinput; do
             pkg-config --exists "$m" 2>/dev/null || missing="$missing $m"
         done
         [ -z "$missing" ] || die "dkde-wm: missing development files for:$missing (or WM=no)"

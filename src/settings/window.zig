@@ -3564,6 +3564,12 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             note.setXalign(0);
             note.as(gtk.Widget).addCssClass("dim-label");
             page.append(note.as(gtk.Widget));
+            const cfg = self.compositorConfig();
+            defer shared.config.free(self.allocator, cfg);
+            const shake = gtk.Switch.new();
+            shake.setActive(@intFromBool(cfg.input.shake_to_find));
+            _ = gtk.Switch.signals.state_set.connect(shake, *SettingsWindow, &onShake, self, .{});
+            addRowDesc(page, common.tr("Shake to find the pointer"), common.tr("Shake the mouse hard and the pointer grows so it is easy to see; it shrinks back when you stop."), shake.as(gtk.Widget));
             return page;
         }
         const rc = self.readLabwcFile("rc.xml") catch null;

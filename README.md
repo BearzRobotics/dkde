@@ -83,7 +83,7 @@ Ubuntu 26.04 package names:
 sudo apt install libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev libxcb1-dev \
     libarchive-dev wayland-protocols pkg-config git curl \
     libwlroots-0.19-dev libwayland-bin libxkbcommon-dev libpixman-1-dev libinput-dev \
-    libgles-dev libegl-dev libxcb-randr0-dev libpango1.0-dev
+    libgles-dev libegl-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev libpango1.0-dev
 ```
 
 | Library | Used for |
@@ -92,7 +92,7 @@ sudo apt install libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev libxcb1-dev
 | gtk4-layer-shell | Panel, start menu, wallpaper surfaces |
 | wayland-client, wayland-protocols | Taskbar, screenshots |
 | wlroots 0.19 or 0.20, wayland-scanner, xkbcommon, pixman, libinput, GLESv2, EGL | dkde-compositor (leave it out with `-Dcompositor=false`) |
-| libxcb-randr, xkbcommon, cairo, pango | dkde-wm, the X11 window manager (leave it out with `-Dwm=false`) |
+| libxcb (randr, shape, xfixes, xinput), xkbcommon, cairo, pango | dkde-wm, the X11 window manager (leave it out with `-Dwm=false`) |
 | fontconfig, HarfBuzz | dkde-pdf: finding a font to embed, and shaping Hebrew, Arabic and the like in ebooks (GTK uses both too, and its development package brings these files) |
 | libarchive (3.x) | Archives in the file manager: browsing, extracting and creating zip, tar, 7z, rar, iso and more. At run time it needs the library (`libarchive13`) and, for each format, its compression libraries, which a normal libarchive package already depends on |
 
