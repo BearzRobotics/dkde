@@ -38,6 +38,7 @@ NOT_SETTINGS = {
     ("display", "primary"),             # a choice of this machine's screens, saved by the Display page
     ("security", "unlock-minutes"),     # documented in dkde.toml(5) as not listed
     ("windows", "snap-layout-choices"), # compositor.toml
+    ("view", "freedom"),                # store.toml, written by the Software drop-down; no default copy is installed
 }
 
 GETTER = (r'\bget(?:Bool|BoolOrText|Int|IntOrText|Float|String|IntList|StringList)\(\s*(?:[\w.]+,\s*)?'

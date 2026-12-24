@@ -4,3 +4,4 @@ zig-pkg/
 dist/
 docs/bugs/
 data/term-shell/zsh/.zcompdump*
+__pycache__/
