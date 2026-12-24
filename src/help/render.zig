@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const md = @import("dkman").md;
+const highlight = @import("highlight.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Style = enum {
@@ -23,6 +24,11 @@ pub const Style = enum {
     link,
     strike,
     term,
+    /// Colours inside a code block (see highlight.zig).
+    syn_keyword,
+    syn_string,
+    syn_comment,
+    syn_number,
     /// A table, laid out in columns (needs a fixed-width font).
     table,
 };
@@ -59,6 +65,29 @@ const Builder = struct {
 
     fn span(self: *Builder, start: u32, style: Style) Allocator.Error!void {
         if (self.chars > start) try self.spans.append(self.gpa, .{ .start = start, .end = self.chars, .style = style });
+    }
+
+    /// Colours the code of a block that starts at character `start` and was written in the language `info` names (or a
+    /// shell session, when it begins with a prompt). A language not known is left plain.
+    fn colour(self: *Builder, start: u32, info: []const u8, code: []const u8) Allocator.Error!void {
+        const lang = if (info.len == 0 and std.mem.startsWith(u8, code, "$ ")) "sh" else info;
+        const toks = try highlight.tokens(self.gpa, lang, code);
+        defer self.gpa.free(toks);
+        // Bytes to characters, walking forward once.
+        var byte: usize = 0;
+        var chars: u32 = start;
+        for (toks) |t| {
+            chars += @intCast(std.unicode.utf8CountCodepoints(code[byte..t.start]) catch t.start - byte);
+            const from = chars;
+            chars += @intCast(std.unicode.utf8CountCodepoints(code[t.start..t.end]) catch t.end - t.start);
+            byte = t.end;
+            try self.spans.append(self.gpa, .{ .start = from, .end = chars, .style = switch (t.kind) {
+                .keyword => .syn_keyword,
+                .string => .syn_string,
+                .comment => .syn_comment,
+                .number => .syn_number,
+            } });
+        }
     }
 
     /// Ends a block with a blank line, without stacking blank lines.
@@ -125,6 +154,7 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
                     const s = b.chars;
                     try b.put(node.literal);
                     try b.span(s, .code_block);
+                    try b.colour(s, node.title, node.literal);
                     try b.blankLine();
                 },
                 .thematic_break => {
@@ -379,4 +409,33 @@ test "a long numbered list is numbered right, and starts where it says" {
     const r2 = try render(t.allocator, &doc2);
     defer r2.deinit(t.allocator);
     try t.expect(std.mem.indexOf(u8, r2.text, "1. c") != null);
+}
+
+test "code blocks get colours by their language, counted in characters" {
+    const t = std.testing;
+    var doc = try parseForTest(t.allocator, "```zig\nconst x = 1; // caf\u{e9}\n```\n");
+    defer doc.deinit();
+    const r = try render(t.allocator, &doc);
+    defer r.deinit(t.allocator);
+    try t.expect(hasSpan(r, .syn_keyword, "const"));
+    try t.expect(hasSpan(r, .syn_number, "1"));
+    // "// caf\u{e9}" is seven characters but eight bytes: spans count characters.
+    const comment = for (r.spans) |s| {
+        if (s.style == .syn_comment) break s;
+    } else return error.TestUnexpectedResult;
+    try t.expectEqual(@as(u32, 7), comment.end - comment.start);
+}
+
+test "a block without a language is plain, a shell prompt makes it shell" {
+    const t = std.testing;
+    var plain = try parseForTest(t.allocator, "```\nif x then 1\n```\n");
+    defer plain.deinit();
+    const r1 = try render(t.allocator, &plain);
+    defer r1.deinit(t.allocator);
+    try t.expect(!hasSpan(r1, .syn_keyword, "if"));
+    var shell = try parseForTest(t.allocator, "```\n$ echo hi # note\n```\n");
+    defer shell.deinit();
+    const r2 = try render(t.allocator, &shell);
+    defer r2.deinit(t.allocator);
+    try t.expect(hasSpan(r2, .syn_comment, "# note"));
 }

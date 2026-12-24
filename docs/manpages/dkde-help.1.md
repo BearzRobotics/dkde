@@ -64,12 +64,18 @@ FILE
 
 With no operand the first page of the list is opened. Operands beyond the second are ignored. If nothing matches, the window opens with the message "No help found for that name." and the list stays usable.
 
+# CODE BLOCKS
+A fenced code block in a Markdown page that names a language (`zig`, `c`, `cpp`, `rust`, `go`, `python`, `js`, `sh`, `lua`, `toml`, `json` and a few aliases) is coloured: keywords, strings, numbers and comments. A block with no language is left plain, except one that starts with a `$ ` prompt, which is taken for shell. The colours are fixed mid-tones that read on a light or a dark theme.
+
 # KEYBOARD
 Ctrl+T
 : Open a new, empty tab.
 
 Ctrl+W
 : Close the current tab.
+
+Ctrl+F
+: Find in the page shown. A bar opens over the page; every match is marked, the current one is selected, and the bar says which it is ("3 / 12"). Case is ignored. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, wrapping round at the ends; Esc closes the bar and clears the marks. At most 5000 matches are marked on a page.
 
 Enter (in the search box)
 : Open the first page whose name matches the search text.

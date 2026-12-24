@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-help: **find in the page** (Ctrl+F; Enter/F3 next, Shift+Enter/Shift+F3 previous, Esc closes) with every match marked and a "3 / 12" count, and **syntax highlighting** of fenced code blocks that name a language.
+
+- Architecture clean-up: `common.widgets` (clear, margins) replaces 49 copies of the same GTK loops; `compositor/main.zig` and `files/window.zig` are split into modules (screen lock, pointer, animations, Scale/Expo/switcher, applying settings; open with, drag and drop, archives, context menu, undo, partitions); `tests/gui-smoke.py` starts 14 window programs headless and checks each draws and stays up; dkde-snip gets `snip.toml` (delay, save-folder); the compositor's keys are checked against `compositor.toml(5)`; two test files that never ran (calendar editor, pointer input) now run.
+
 - dkde-settings, Online accounts: **Find my calendars** for CalDAV servers. Enter the server's address, user and password and it lists the user's calendars (principal and calendar-home-set discovery, RFC 4791 and 6764), so a full calendar address is no longer needed. Tested against the in-process test server; other real servers are untried.
 
 - dkde-compositor and dkde-wm: **more tiling layouts and keyboard control**. `[windows] tile_layout` (master-stack, columns, rows, bottom-stack, grid, monocle; also in Settings > Windows); Super+Shift+T cycles layouts; Super+H/J/K/L moves focus between tiles, with Shift swaps places; Super+Shift+Return makes a window the master; Super+Ctrl+H/L resizes it.

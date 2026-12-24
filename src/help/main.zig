@@ -17,6 +17,7 @@ const common = @import("common");
 
 const index = @import("index.zig");
 const render = @import("render.zig");
+const find_mod = @import("find.zig");
 const work = @import("work.zig");
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
@@ -41,6 +42,8 @@ const Help = struct {
     list: *gtk.ListView,
     selection: ?*gtk.SingleSelection = null,
     tabs: *gtk.Notebook,
+    /// Ctrl+F: the bar over the pages.
+    find: *find_mod.Bar = undefined,
     tag_table: *gtk.TextTagTable,
     /// One per notebook page, in page order (tabs are not reorderable).
     pages: std.ArrayList(Page) = .empty,
@@ -112,11 +115,19 @@ const Help = struct {
         const keys = gtk.ShortcutController.new();
         addShortcut(keys, "<Control>t", keyNewTab, self);
         addShortcut(keys, "<Control>w", keyCloseTab, self);
+        addShortcut(keys, "<Control>f", keyFind, self);
+        addShortcut(keys, "F3", keyFindNext, self);
+        addShortcut(keys, "<Shift>F3", keyFindPrev, self);
         window.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
         const paned = gtk.Paned.new(.horizontal);
         paned.setStartChild(side.as(gtk.Widget));
-        paned.setEndChild(self.tabs.as(gtk.Widget));
+        self.find = find_mod.Bar.create(self, &findChanged, &findStep, &findClose);
+        const right = gtk.Box.new(.vertical, 0);
+        right.append(self.find.widget());
+        right.append(self.tabs.as(gtk.Widget));
+        self.tabs.as(gtk.Widget).setVexpand(1);
+        paned.setEndChild(right.as(gtk.Widget));
         paned.setPosition(270);
         paned.setShrinkStartChild(0);
         window.setChild(paned.as(gtk.Widget));
@@ -265,9 +276,72 @@ const Help = struct {
         return 1;
     }
 
+    fn keyFind(_: *gtk.Widget, _: ?*glib.Variant, self: *Help) callconv(.c) c_int {
+        self.find.open();
+        self.findRefresh(self.currentView(), false);
+        return 1;
+    }
+
+    fn keyFindNext(_: *gtk.Widget, _: ?*glib.Variant, self: *Help) callconv(.c) c_int {
+        if (!self.find.visible()) self.find.open();
+        findStep(self, true);
+        return 1;
+    }
+
+    fn keyFindPrev(_: *gtk.Widget, _: ?*glib.Variant, self: *Help) callconv(.c) c_int {
+        if (!self.find.visible()) self.find.open();
+        findStep(self, false);
+        return 1;
+    }
+
+    /// Marks the matches in `view` again (the text or the page changed); `go` also moves to the first at or after the cursor.
+    fn findRefresh(self: *Help, view_opt: ?*gtk.TextView, go: bool) void {
+        const view = view_opt orelse return;
+        if (!self.find.visible()) return;
+        const q = self.find.query();
+        if (go and q.len > 0) {
+            // Typing more of the same word stays on the match it began.
+            const buffer = view.getBuffer();
+            var a: gtk.TextIter = undefined;
+            var b: gtk.TextIter = undefined;
+            _ = buffer.getSelectionBounds(&a, &b);
+            buffer.placeCursor(&a);
+            const r = find_mod.step(view, q, true);
+            self.find.setCount(r[0], r[1], r[2]);
+            return;
+        }
+        const r = find_mod.markAll(view, q);
+        self.find.setCount(0, r[0], r[1]);
+    }
+
+    fn findChanged(ctx: *anyopaque) void {
+        const self: *Help = @ptrCast(@alignCast(ctx));
+        self.findRefresh(self.currentView(), true);
+    }
+
+    fn findStep(ctx: *anyopaque, forward: bool) void {
+        const self: *Help = @ptrCast(@alignCast(ctx));
+        const view = self.currentView();
+        const r = find_mod.step(view, self.find.query(), forward);
+        self.find.setCount(r[0], r[1], r[2]);
+    }
+
+    fn findClose(ctx: *anyopaque) void {
+        const self: *Help = @ptrCast(@alignCast(ctx));
+        self.find.hide();
+        for (self.pages.items) |pg| _ = find_mod.markAll(pg.view, "");
+        _ = self.currentView().as(gtk.Widget).grabFocus();
+    }
+
     /// Switching tabs keeps the window title in step with the page shown.
     fn onSwitchPage(_: *gtk.Notebook, _: *gtk.Widget, n: c_uint, self: *Help) callconv(.c) void {
         if (n >= self.pages.items.len) return;
+        if (self.find.visible()) {
+            for (self.pages.items, 0..) |pg, i| {
+                if (i != n) _ = find_mod.markAll(pg.view, "");
+            }
+            self.findRefresh(self.pages.items[n].view, false);
+        }
         const text = std.mem.span(self.pages.items[n].label.getText());
         self.setWindowTitle(text);
     }
@@ -635,6 +709,7 @@ const Help = struct {
         // Back to the top of the new page.
         buffer.getStartIter(&start);
         _ = view.scrollToIter(&start, 0, 0, 0, 0);
+        if (self.find.visible() and self.currentView() == view) self.findRefresh(view, false);
     }
 
     /// Typing lists the matches without groups; an empty box shows the groups again.
@@ -719,6 +794,11 @@ fn addTags(table: *gtk.TextTagTable) void {
     addTag(table, "italic", .{.{ "style", pango.Style.italic }});
     addTag(table, "code", .{.{ "family", @as([*:0]const u8, "monospace") }});
     addTag(table, "code_block", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 36) } });
+    // Mid-tones, legible on a light and on a dark theme.
+    addTag(table, "syn_keyword", .{ .{ "foreground", @as([*:0]const u8, "#b25cc2") }, .{ "weight", @as(c_int, 600) } });
+    addTag(table, "syn_string", .{.{ "foreground", @as([*:0]const u8, "#3f9a5a") }});
+    addTag(table, "syn_comment", .{ .{ "foreground", @as([*:0]const u8, "#7f8a96") }, .{ "style", pango.Style.italic } });
+    addTag(table, "syn_number", .{.{ "foreground", @as([*:0]const u8, "#d08235") }});
     addTag(table, "quote", .{.{ "left-margin", @as(c_int, 40) }});
     addTag(table, "link", .{ .{ "foreground", @as([*:0]const u8, "#2a6ebb") }, .{ "underline", pango.Underline.single } });
     addTag(table, "strike", .{.{ "strikethrough", true }});
@@ -726,6 +806,9 @@ fn addTags(table: *gtk.TextTagTable) void {
     // Columns line up only in a fixed-width font.
     // Not wrapped either: a wide table scrolls sideways instead.
     addTag(table, "table", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 12) }, .{ "wrap-mode", gtk.WrapMode.none } });
+    // Created last: a later tag wins where tags overlap, and a match shows over every colour.
+    addTag(table, "find", .{ .{ "background", @as([*:0]const u8, "#f2d95a") }, .{ "foreground", @as([*:0]const u8, "#1c1c1c") } });
+    addTag(table, "find_current", .{ .{ "background", @as([*:0]const u8, "#ff9d3a") }, .{ "foreground", @as([*:0]const u8, "#000000") } });
 }
 
 fn addTag(table: *gtk.TextTagTable, comptime name: [:0]const u8, props: anytype) void {
@@ -772,5 +855,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("work.zig");
     _ = @import("render.zig");
+    _ = @import("highlight.zig");
+    _ = @import("find.zig");
     _ = @import("index.zig");
 }
