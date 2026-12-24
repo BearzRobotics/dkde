@@ -1944,7 +1944,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         const kind_drop = gtk.DropDown.newFromStrings(@ptrCast(&kinds));
         kind_drop.setSelected(@intFromEnum(cfg.options.kind));
         _ = gobject.Object.signals.notify.connect(kind_drop, *SettingsWindow, &onTileKindPicked, self, .{ .detail = "selected" });
-        addRowDesc(page, common.tr("How tiled windows are arranged"), common.tr("Super+Shift+T switches between these while you work; Super+H, J, K, L moves focus, with Shift swaps places, Super+Return makes a window the main one, Super+Ctrl+H and L resize it."), kind_drop.as(gtk.Widget));
+        addRowDesc(page, common.tr("How tiled windows are arranged"), common.tr("Super+Shift+T switches between these while you work; Super+H, J, K, L moves focus, with Shift swaps places, Super+Shift+Return makes a window the main one, Super+Ctrl+H and L resize it."), kind_drop.as(gtk.Widget));
 
         const gap = gtk.SpinButton.newWithRange(0, 100, 1);
         gap.setValue(@floatFromInt(cfg.options.gap));

@@ -17,6 +17,10 @@ pub const Item = struct {
     is_collection: bool = false,
     /// Has `<calendar/>` in its resourcetype (a calendar collection).
     is_calendar: bool = false,
+    /// The address of the user's principal (`current-user-principal`), and of the folder holding their calendars
+    /// (`calendar-home-set`), when the answer has them.
+    principal: []const u8 = "",
+    home_set: []const u8 = "",
     /// The `<calendar-data>` of a REPORT answer.
     calendar_data: []const u8 = "",
     /// The status line of the whole response (for a deleted resource in a sync report), if it has one.
@@ -94,6 +98,10 @@ pub fn parseMultistatus(allocator: std.mem.Allocator, bytes: []const u8) !Multis
                 } else if (p.name.is(caldav_ns, "calendar-data")) {
                     const raw = try p.textContent(a);
                     item.calendar_data = try a.dupe(u8, std.mem.trim(u8, raw, "\r\n"));
+                } else if (p.name.is(dav_ns, "current-user-principal")) {
+                    if (p.childNs(dav_ns, "href")) |h| item.principal = try a.dupe(u8, try textOf(a, h));
+                } else if (p.name.is(caldav_ns, "calendar-home-set")) {
+                    if (p.childNs(dav_ns, "href")) |h| item.home_set = try a.dupe(u8, try textOf(a, h));
                 } else if (p.name.is(dav_ns, "resourcetype")) {
                     item.is_collection = p.childNs(dav_ns, "collection") != null;
                     item.is_calendar = p.childNs(caldav_ns, "calendar") != null;
@@ -114,6 +122,12 @@ pub const propfind_collection =
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>" ++
     "<d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:cs=\"http://calendarserver.org/ns/\">" ++
     "<d:prop><d:getetag/><d:resourcetype/><d:displayname/><cs:getctag/></d:prop></d:propfind>";
+
+/// PROPFIND (Depth: 0) asking where the user's principal and calendars are, and whether this is a calendar.
+pub const propfind_discover =
+    "<?xml version=\"1.0\" encoding=\"utf-8\"?>" ++
+    "<d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">" ++
+    "<d:prop><d:current-user-principal/><c:calendar-home-set/><d:resourcetype/><d:displayname/></d:prop></d:propfind>";
 
 /// A calendar-query REPORT for the etags of every VEVENT and VTODO of a collection.
 pub const report_etags =
@@ -144,6 +158,16 @@ test "a multistatus with different prefixes, entities and a failed property" {
     try std.testing.expectEqualStrings("\"e1\"", m.items[1].etag);
     try std.testing.expect(!m.items[1].is_collection);
     try std.testing.expectEqual(@as(u16, 404), m.items[2].status);
+}
+
+test "principal and calendar home are read" {
+    const a = std.testing.allocator;
+    var m = try parseMultistatus(a, "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/</d:href><d:propstat><d:prop>" ++
+        "<d:current-user-principal><d:href>/principals/ann/</d:href></d:current-user-principal>" ++
+        "<c:calendar-home-set><d:href>/home/ann/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>");
+    defer m.deinit();
+    try std.testing.expectEqualStrings("/principals/ann/", m.items[0].principal);
+    try std.testing.expectEqualStrings("/home/ann/", m.items[0].home_set);
 }
 
 test "calendar-data in CDATA and with entities" {

@@ -183,7 +183,7 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Super+Shift+T | cycle-tile-layout |
 | Super+H, J, K, L | focus-left, focus-down, focus-up, focus-right |
 | Super+Shift+H, J, K, L | swap-left, swap-down, swap-up, swap-right |
-| Super+Return | swap-master |
+| Super+Shift+Return | swap-master |
 | Super+Ctrl+H, Super+Ctrl+L | tile-shrink, tile-grow |
 | Super+D | show-desktop |
 | Super+W | scale |

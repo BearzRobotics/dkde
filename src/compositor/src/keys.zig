@@ -274,7 +274,7 @@ pub const defaults = [_]Entry{
     .{ .key = "W-S-j", .action = "swap-down" },
     .{ .key = "W-S-k", .action = "swap-up" },
     .{ .key = "W-S-l", .action = "swap-right" },
-    .{ .key = "W-Return", .action = "swap-master" },
+    .{ .key = "W-S-Return", .action = "swap-master" },
     .{ .key = "W-C-h", .action = "tile-shrink" },
     .{ .key = "W-C-l", .action = "tile-grow" },
     .{ .key = "W-d", .action = "show-desktop" },

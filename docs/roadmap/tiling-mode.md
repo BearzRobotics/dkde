@@ -10,7 +10,7 @@ Asked 2026-12-23. **It already exists** (found the same day; the first version o
 
 ## Built 2026-12-23
 
-More layouts (`[windows] tile_layout`: master-stack, columns, rows, bottom-stack, grid, monocle; Super+Shift+T cycles), keyboard focus and swap by direction (Super+H/J/K/L, with Shift), swap with the master (Super+Return) and resize the master (Super+Ctrl+H/L), in both dkde-compositor and dkde-wm; the choice is also in Settings > Windows. All of the geometry is in `layout.zig` with property tests (no overlap, inside the area, for 1 to 40 windows).
+More layouts (`[windows] tile_layout`: master-stack, columns, rows, bottom-stack, grid, monocle; Super+Shift+T cycles), keyboard focus and swap by direction (Super+H/J/K/L, with Shift), swap with the master (Super+Shift+Return) and resize the master (Super+Ctrl+H/L), in both dkde-compositor and dkde-wm; the choice is also in Settings > Windows. All of the geometry is in `layout.zig` with property tests (no overlap, inside the area, for 1 to 40 windows).
 
 ## What is still missing (to build)
 

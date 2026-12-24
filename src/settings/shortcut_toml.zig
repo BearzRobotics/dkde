@@ -118,15 +118,15 @@ test "rebinding writes the new key and turns the old one off" {
     const text = "[windows]\nlayout = \"tiling\"\n";
     const cfg = try parseUser(a, text);
     defer shared.config.free(a, cfg);
-    const out = try rebind(a, text, cfg.keys, "exec dkde-term", "C-A-t", "W-Return");
+    const out = try rebind(a, text, cfg.keys, "exec dkde-term", "C-A-t", "W-F10");
     defer a.free(out);
     try std.testing.expect(std.mem.indexOf(u8, out, "layout = \"tiling\"") != null);
 
     const after = try parseUser(a, out);
     defer shared.config.free(a, after);
-    try std.testing.expectEqualStrings("W-Return", keyFor(after.keys, "exec dkde-term", "C-A-t").?);
+    try std.testing.expectEqualStrings("W-F10", keyFor(after.keys, "exec dkde-term", "C-A-t").?);
     try std.testing.expect(ownerOf(after.keys, "C-A-t") == null);
-    try std.testing.expectEqualStrings("exec dkde-term", ownerOf(after.keys, "W-Return").?);
+    try std.testing.expectEqualStrings("exec dkde-term", ownerOf(after.keys, "W-F10").?);
 
     // Back to the built-in key removes both lines.
     const back = try rebind(a, out, after.keys, "exec dkde-term", "C-A-t", "C-A-t");
@@ -134,7 +134,7 @@ test "rebinding writes the new key and turns the old one off" {
     const again = try parseUser(a, back);
     defer shared.config.free(a, again);
     try std.testing.expectEqualStrings("C-A-t", keyFor(again.keys, "exec dkde-term", "C-A-t").?);
-    try std.testing.expect(ownerOf(again.keys, "W-Return") == null);
+    try std.testing.expect(ownerOf(again.keys, "W-F10") == null);
 }
 
 test "moving a shortcut twice leaves one binding" {

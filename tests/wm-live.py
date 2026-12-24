@@ -213,12 +213,12 @@ def tiling(x):
     require(a[1] < b[1] < c[1] and a[0] == b[0] == c[0], f"not three rows: {a} {b} {c}")
     print("ok   wm: Super+Shift+T cycles to columns and rows")
 
-    x.keys(super_, ret)  # the focused (last) window becomes the master
+    x.keys(super_, shift, ret)  # the focused (last) window becomes the master
     time.sleep(0.5)
     a, b, c = spots()
     require(c[1] < b[1] < a[1] or c[1] < a[1], f"the focused window did not become the master: {a} {b} {c}")
     require(c[1] == min(a[1], b[1], c[1]), "the master is not on top")
-    print("ok   wm: Super+Return makes the focused window the master")
+    print("ok   wm: Super+Shift+Return makes the focused window the master")
 
     x.keys(super_, 0x6a)  # Super+J: focus down
     time.sleep(0.4)

@@ -165,6 +165,23 @@ fn handle(self: *Server, stream: std.Io.net.Stream) !void {
         try respond(w, 401, "Unauthorized", "", "");
         return;
     }
+    // Discovery: the root names the principal, the principal names the calendar folder, which holds two calendars
+    // and an ordinary folder.
+    if (std.mem.eql(u8, req.method, "PROPFIND") and (std.mem.eql(u8, req.path, "/") or std.mem.eql(u8, req.path, "/principals/ann/") or std.mem.startsWith(u8, req.path, "/home/"))) {
+        const ns = "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">";
+        const ok = "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>";
+        const body_xml = if (std.mem.eql(u8, req.path, "/"))
+            ns ++ "<D:response><D:href>/</D:href><D:propstat><D:prop><D:current-user-principal><D:href>/principals/ann/</D:href></D:current-user-principal><D:resourcetype><D:collection/></D:resourcetype></D:prop>" ++ ok ++ "</D:multistatus>"
+        else if (std.mem.eql(u8, req.path, "/principals/ann/"))
+            ns ++ "<D:response><D:href>/principals/ann/</D:href><D:propstat><D:prop><C:calendar-home-set><D:href>/home/</D:href></C:calendar-home-set></D:prop>" ++ ok ++ "</D:multistatus>"
+        else
+            ns ++ "<D:response><D:href>/home/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>" ++ ok ++
+                "<D:response><D:href>/home/work/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>Work</D:displayname></D:prop>" ++ ok ++
+                "<D:response><D:href>/home/personal/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop>" ++ ok ++
+                "<D:response><D:href>/home/inbox/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop>" ++ ok ++ "</D:multistatus>";
+        try respond(w, 207, "Multi-Status", "Content-Type: application/xml\r\n", body_xml);
+        return;
+    }
     const prefix = "/cal/";
     if (!std.mem.startsWith(u8, req.path, prefix)) {
         try respond(w, 404, "Not Found", "", "");

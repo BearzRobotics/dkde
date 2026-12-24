@@ -28,6 +28,11 @@ pub const Section = struct {
     url_entry: *gtk.Entry,
     user_entry: *gtk.Entry,
     pass_entry: *gtk.PasswordEntry,
+    /// Calendars the last "Find" turned up, as buttons.
+    found_box: *gtk.Box,
+    find_button: *gtk.Button,
+    /// The search in progress, if any.
+    searching: ?*Find = null,
 
     /// Builds the section at the end of `page`. The section frees itself with the page.
     pub fn build(page: *gtk.Box) void {
@@ -39,6 +44,8 @@ pub const Section = struct {
             .url_entry = gtk.Entry.new(),
             .user_entry = gtk.Entry.new(),
             .pass_entry = gtk.PasswordEntry.new(),
+            .found_box = gtk.Box.new(.vertical, 4),
+            .find_button = gtk.Button.newWithLabel(common.tr("Find my calendars")),
         };
         _ = gtk.Widget.signals.destroy.connect(page, *Section, &onDestroy, self, .{});
 
@@ -72,9 +79,15 @@ pub const Section = struct {
 
         const add_button = gtk.Button.newWithLabel(common.tr("Add calendar server"));
         add_button.as(gtk.Widget).addCssClass("suggested-action");
-        add_button.as(gtk.Widget).setHalign(.start);
         _ = gtk.Button.signals.clicked.connect(add_button, *Section, &onAdd, self, .{});
-        page.append(add_button.as(gtk.Widget));
+        self.find_button.as(gtk.Widget).setTooltipText(common.tr("Asks the server (once, now) which calendars this user has, so you only need the server's address. Fill in the address, user name and password first."));
+        _ = gtk.Button.signals.clicked.connect(self.find_button, *Section, &onFind, self, .{});
+        const buttons = gtk.Box.new(.horizontal, 8);
+        buttons.append(self.find_button.as(gtk.Widget));
+        buttons.append(add_button.as(gtk.Widget));
+        buttons.as(gtk.Widget).setHalign(.start);
+        page.append(buttons.as(gtk.Widget));
+        page.append(self.found_box.as(gtk.Widget));
 
         self.status.setXalign(0);
         self.status.setWrap(1);
@@ -84,7 +97,123 @@ pub const Section = struct {
     }
 
     fn onDestroy(_: *gtk.Box, self: *Section) callconv(.c) void {
+        // A search still running finishes by freeing itself, touching nothing of the page.
+        if (self.searching) |f| f.job.abandoned = true;
         gpa.destroy(self);
+    }
+
+    // ---- finding the calendars of an address --------------------------------------------------------
+
+    /// One search, run away from the window (it waits for the network). It owns copies of what it needs.
+    const Find = struct {
+        job: common.background.Job = .{ .work = work, .finish = finish },
+        page: *Section,
+        url: [:0]u8,
+        user: [:0]u8,
+        password: [:0]u8,
+        found: ?[]common.davdiscover.Found = null,
+        err: ?anyerror = null,
+
+        fn work(job: *common.background.Job) void {
+            const f: *Find = @fieldParentPtr("job", job);
+            var threaded = std.Io.Threaded.init(gpa, .{});
+            defer threaded.deinit();
+            if (common.davdiscover.find(gpa, threaded.io(), f.url, .{ .user = f.user, .password = f.password })) |list| {
+                f.found = list;
+            } else |e| f.err = e;
+        }
+
+        fn release(f: *Find) void {
+            std.crypto.secureZero(u8, f.password);
+            gpa.free(f.password);
+            gpa.free(f.user);
+            gpa.free(f.url);
+            if (f.found) |l| common.davdiscover.freeFound(gpa, l);
+            gpa.destroy(f);
+        }
+
+        fn finish(job: *common.background.Job) void {
+            const f: *Find = @fieldParentPtr("job", job);
+            defer f.release();
+            if (job.abandoned) return;
+            const page = f.page;
+            page.searching = null;
+            page.find_button.as(gtk.Widget).setSensitive(1);
+            if (f.found) |list| {
+                page.showFound(list);
+            } else page.say(describeFind(f.err orelse error.ServerError));
+        }
+    };
+
+    fn describeFind(err: anyerror) []const u8 {
+        return switch (err) {
+            error.AuthFailed => "The server refused the user name or password.",
+            error.NoCalendars => "The server answered, but this user has no calendars there.",
+            error.NotHttps => "Use an https:// address (http is only accepted for this computer).",
+            error.TimedOut => "The server did not answer in time.",
+            error.BadUrl => "That is not a usable address.",
+            else => "The server did not give a list of calendars. Try the address of one calendar instead.",
+        };
+    }
+
+    fn onFind(_: *gtk.Button, self: *Section) callconv(.c) void {
+        if (self.searching != null) return;
+        const url = (caldav.normalizeUrl(gpa, std.mem.span(self.url_entry.as(gtk.Editable).getText())) catch null) orelse
+            return self.say("Enter the server's address, starting with https://");
+        defer gpa.free(url);
+        const user = std.mem.trim(u8, std.mem.span(self.user_entry.as(gtk.Editable).getText()), " \t");
+        if (user.len == 0) return self.say("Enter the user name.");
+        const password = std.mem.span(self.pass_entry.as(gtk.Editable).getText());
+        if (password.len == 0) return self.say("Enter the password.");
+        const f = gpa.create(Find) catch return;
+        f.* = .{
+            .page = self,
+            .url = gpa.dupeSentinel(u8, url, 0) catch return gpa.destroy(f),
+            .user = gpa.dupeSentinel(u8, user, 0) catch return gpa.destroy(f),
+            .password = gpa.dupeSentinel(u8, password, 0) catch return gpa.destroy(f),
+        };
+        self.searching = f;
+        self.find_button.as(gtk.Widget).setSensitive(0);
+        self.clearFound();
+        self.say("Asking the server...");
+        if (f.job.start(300) == .finished) return; // finish has run and freed it
+    }
+
+    fn clearFound(self: *Section) void {
+        while (self.found_box.as(gtk.Widget).getFirstChild()) |c| self.found_box.remove(c);
+    }
+
+    const FoundCtx = struct { page: *Section, name: [:0]u8, url: [:0]u8 };
+
+    fn showFound(self: *Section, list: []common.davdiscover.Found) void {
+        self.clearFound();
+        self.say(if (list.len == 1) "Found 1 calendar. Choose it, then Add calendar server." else "Found these calendars. Choose one, then Add calendar server (add the others the same way).");
+        for (list) |item| {
+            const ctx = gpa.create(FoundCtx) catch return;
+            ctx.* = .{
+                .page = self,
+                .name = gpa.dupeSentinel(u8, item.name, 0) catch return gpa.destroy(ctx),
+                .url = gpa.dupeSentinel(u8, item.url, 0) catch return gpa.destroy(ctx),
+            };
+            var buf: [300]u8 = undefined;
+            const button = gtk.Button.newWithLabel(std.fmt.bufPrintSentinel(&buf, "{s}   {s}", .{ item.name, item.url }, 0) catch "calendar");
+            button.as(gtk.Widget).setHalign(.start);
+            _ = gtk.Widget.signals.destroy.connect(button, *FoundCtx, &onFoundDestroy, ctx, .{});
+            _ = gtk.Button.signals.clicked.connect(button, *FoundCtx, &onFoundPicked, ctx, .{});
+            self.found_box.append(button.as(gtk.Widget));
+        }
+    }
+
+    fn onFoundDestroy(_: *gtk.Button, ctx: *FoundCtx) callconv(.c) void {
+        gpa.free(ctx.name);
+        gpa.free(ctx.url);
+        gpa.destroy(ctx);
+    }
+
+    fn onFoundPicked(_: *gtk.Button, ctx: *FoundCtx) callconv(.c) void {
+        ctx.page.name_entry.as(gtk.Editable).setText(ctx.name);
+        ctx.page.url_entry.as(gtk.Editable).setText(ctx.url);
+        ctx.page.say("Chosen. Press Add calendar server to keep it.");
     }
 
     fn say(self: *Section, text: []const u8) void {

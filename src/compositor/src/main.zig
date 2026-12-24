@@ -1737,7 +1737,7 @@ fn swapTiledDir(dir: layout.Direction) void {
     if (layout.neighbor(cells, from, dir, server.layout_options.kind)) |j| swapTiled(tiled.items[from], tiled.items[j]);
 }
 
-/// Super+Return: the focused window becomes the master; the master itself swaps with the next window.
+/// Super+Shift+Return: the focused window becomes the master; the master itself swaps with the next window.
 fn swapWithMaster() void {
     if (server.policy != .tiling) return;
     var tiled: std.ArrayList(*Toplevel) = .empty;

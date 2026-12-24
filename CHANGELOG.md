@@ -4,7 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- dkde-compositor and dkde-wm: **more tiling layouts and keyboard control**. `[windows] tile_layout` (master-stack, columns, rows, bottom-stack, grid, monocle; also in Settings > Windows); Super+Shift+T cycles layouts; Super+H/J/K/L moves focus between tiles, with Shift swaps places; Super+Return makes a window the master; Super+Ctrl+H/L resizes it.
+- dkde-settings, Online accounts: **Find my calendars** for CalDAV servers. Enter the server's address, user and password and it lists the user's calendars (principal and calendar-home-set discovery, RFC 4791 and 6764), so a full calendar address is no longer needed. Tested against the in-process test server; other real servers are untried.
+
+- dkde-compositor and dkde-wm: **more tiling layouts and keyboard control**. `[windows] tile_layout` (master-stack, columns, rows, bottom-stack, grid, monocle; also in Settings > Windows); Super+Shift+T cycles layouts; Super+H/J/K/L moves focus between tiles, with Shift swaps places; Super+Shift+Return makes a window the master; Super+Ctrl+H/L resizes it.
 
 - dkde-settings: **Text editor page** (Apps) to set up language servers for dkde-edit: a command per language with a Found / Not installed check, a button that fills in the servers found in PATH, and rows for other languages. Written to `edit.toml` at once.
 
