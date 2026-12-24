@@ -110,6 +110,7 @@ pub fn build(b: *std.Build) void {
     const toml = b.dependency("toml", .{ .target = target, .optimize = optimize }).module("toml");
     root.addImport("toml", toml);
     root.linkSystemLibrary(wlroots, .{});
+    root.linkSystemLibrary("xcb", .{});
     root.linkSystemLibrary("wayland-server", .{});
     root.linkSystemLibrary("xkbcommon", .{});
     root.linkSystemLibrary("libinput", .{});

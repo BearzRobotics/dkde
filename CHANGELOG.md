@@ -6,6 +6,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 - dkde-wm: windows that draw their own shadow (`_GTK_FRAME_EXTENTS`) are supported, so GTK windows can be resized by their edges again while dkde-xcomp runs; dkde-xcomp adds no second shadow to them, and says it is compositing only while it is (idle, it made GTK windows impossible to resize by their edges).
 - dkde-compositor: shake to find the pointer works. The big pointer picture was never loaded, so it did nothing; and mice that report hundreds of times a second could not set it off.
+- dkde-compositor: programs that run as root (GParted from the menu) can open their windows. They ended right after the password prompt.
 - dkde-help: a **Colour code blocks** tick box (`[view] highlight` in help.toml), and dksh code is coloured by its own keywords.
 - dkde-help: pages are laid out like manual pages: headings at the margin and the text set in under them, Markdown and man pages alike.
 

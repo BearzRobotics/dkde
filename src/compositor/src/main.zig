@@ -287,6 +287,8 @@ const Server = struct {
     new_layer_surface: c.wl_listener = std.mem.zeroes(c.wl_listener),
     new_lock: c.wl_listener = std.mem.zeroes(c.wl_listener),
     new_x_surface: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_ready: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    xwayland: ?*c.wlr_xwayland = null,
     output_apply: c.wl_listener = std.mem.zeroes(c.wl_listener),
     output_test: c.wl_listener = std.mem.zeroes(c.wl_listener),
     output_power: c.wl_listener = std.mem.zeroes(c.wl_listener),
@@ -1808,6 +1810,18 @@ fn onNewToplevel(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 }
 
 // ---- X11 programs (Xwayland) -----------------------------------------------------------------------------------
+
+/// Xwayland is up. Programs run as root (GParted through pkexec) may use it: wlroots starts it without the key
+/// file that other desktops pass on to them. Root can already do anything this user can, so this gives it no
+/// new power.
+fn onXwaylandReady(_: [*c]c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    const xw = server.xwayland orelse return;
+    const conn = c.wlr_xwayland_get_xwm_connection(xw) orelse return;
+    // A server-interpreted entry is "type", a zero byte, "value".
+    const who = "localuser\x00root";
+    _ = c.xcb_change_hosts(conn, c.XCB_HOST_MODE_INSERT, c.XCB_FAMILY_SERVER_INTERPRETED, who.len, who);
+    _ = c.xcb_flush(conn);
+}
 
 fn onNewXSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const xs: *c.wlr_xwayland_surface = @ptrCast(@alignCast(data));
@@ -3947,6 +3961,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
         xwayland = c.wlr_xwayland_create(display, compositor, true);
         if (xwayland) |xw| {
             listen(&xw.events.new_surface, &server.new_x_surface, onNewXSurface);
+            server.xwayland = xw;
+            listen(&xw.events.ready, &server.x_ready, onXwaylandReady);
             c.wlr_xwayland_set_seat(xw, seat);
             _ = c.setenv("DISPLAY", xw.display_name, 1);
         }
@@ -3969,6 +3985,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     workspaces.deinit();
     if (xwayland) |xw| {
         unlisten(&server.new_x_surface);
+        unlisten(&server.x_ready);
         c.wlr_xwayland_destroy(xw);
     }
     // Detach the listeners first: wlroots asserts that none are left when it frees an object.
