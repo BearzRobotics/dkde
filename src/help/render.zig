@@ -24,6 +24,8 @@ pub const Style = enum {
     link,
     strike,
     term,
+    /// Everything that is not a heading: set in under the headings, as on a manual page.
+    body,
     /// Colours inside a code block (see highlight.zig).
     syn_keyword,
     syn_string,
@@ -88,6 +90,22 @@ const Builder = struct {
                 .number => .syn_number,
             } });
         }
+    }
+
+    /// Marks the text between the headings. Heading ranges are in order and do not overlap.
+    fn indentBody(self: *Builder) Allocator.Error!void {
+        var from: u32 = 0;
+        const found = self.spans.items.len;
+        for (0..found) |i| {
+            const s = self.spans.items[i];
+            switch (s.style) {
+                .h1, .h2, .h3 => {},
+                else => continue,
+            }
+            if (s.start > from) try self.spans.append(self.gpa, .{ .start = from, .end = s.start, .style = .body });
+            from = s.end;
+        }
+        try self.span(from, .body);
     }
 
     /// Ends a block with a blank line, without stacking blank lines.
@@ -217,6 +235,7 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
         b.chars -= 1;
     }
     for (b.spans.items) |*s| s.end = @min(s.end, b.chars);
+    try b.indentBody();
 
     const text = try b.text.toOwnedSlice(gpa);
     errdefer gpa.free(text);
@@ -329,6 +348,21 @@ test "headings, emphasis and code get ranges" {
     try t.expect(hasSpan(r, .italic, "slanted"));
     try t.expect(hasSpan(r, .bold, "heavy"));
     try t.expect(hasSpan(r, .code, "mono"));
+}
+
+test "text is set in under the headings, which stay at the margin" {
+    const t = std.testing;
+    var doc = try parseForTest(t.allocator, "# One\n\nfirst\n\n## Two\n\nsecond\n");
+    defer doc.deinit();
+    const r = try render(t.allocator, &doc);
+    defer r.deinit(t.allocator);
+    try t.expect(hasSpan(r, .body, "\n\nfirst\n\n"));
+    try t.expect(hasSpan(r, .body, "\n\nsecond\n"));
+    for (r.spans) |s| {
+        if (s.style != .body) continue;
+        try t.expect(std.mem.indexOf(u8, r.text[s.start..s.end], "One") == null);
+        try t.expect(std.mem.indexOf(u8, r.text[s.start..s.end], "Two") == null);
+    }
 }
 
 test "lists are numbered and nested" {

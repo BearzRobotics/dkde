@@ -964,25 +964,28 @@ fn addShortcut(keys: *gtk.ShortcutController, comptime accel: [:0]const u8, comp
 }
 
 fn addTags(table: *gtk.TextTagTable) void {
+    // Margins in pixels from the window's edge (the view's own is 20, where headings stay). First, so that
+    // the deeper margins of code, quotes and tables win over it.
+    addTag(table, "body", .{.{ "left-margin", @as(c_int, 70) }});
     addTag(table, "h1", .{ .{ "weight", @as(c_int, 700) }, .{ "scale", @as(f64, 1.6) }, .{ "pixels-below-lines", @as(c_int, 6) } });
     addTag(table, "h2", .{ .{ "weight", @as(c_int, 700) }, .{ "scale", @as(f64, 1.35) } });
     addTag(table, "h3", .{ .{ "weight", @as(c_int, 700) }, .{ "scale", @as(f64, 1.15) } });
     addTag(table, "bold", .{.{ "weight", @as(c_int, 700) }});
     addTag(table, "italic", .{.{ "style", pango.Style.italic }});
     addTag(table, "code", .{.{ "family", @as([*:0]const u8, "monospace") }});
-    addTag(table, "code_block", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 36) } });
+    addTag(table, "code_block", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 90) } });
     // Mid-tones, legible on a light and on a dark theme.
     addTag(table, "syn_keyword", .{ .{ "foreground", @as([*:0]const u8, "#b25cc2") }, .{ "weight", @as(c_int, 600) } });
     addTag(table, "syn_string", .{.{ "foreground", @as([*:0]const u8, "#3f9a5a") }});
     addTag(table, "syn_comment", .{ .{ "foreground", @as([*:0]const u8, "#7f8a96") }, .{ "style", pango.Style.italic } });
     addTag(table, "syn_number", .{.{ "foreground", @as([*:0]const u8, "#d08235") }});
-    addTag(table, "quote", .{.{ "left-margin", @as(c_int, 40) }});
+    addTag(table, "quote", .{.{ "left-margin", @as(c_int, 110) }});
     addTag(table, "link", .{ .{ "foreground", @as([*:0]const u8, "#2a6ebb") }, .{ "underline", pango.Underline.single } });
     addTag(table, "strike", .{.{ "strikethrough", true }});
     addTag(table, "term", .{.{ "weight", @as(c_int, 700) }});
     // Columns line up only in a fixed-width font.
     // Not wrapped either: a wide table scrolls sideways instead.
-    addTag(table, "table", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 12) }, .{ "wrap-mode", gtk.WrapMode.none } });
+    addTag(table, "table", .{ .{ "family", @as([*:0]const u8, "monospace") }, .{ "left-margin", @as(c_int, 70) }, .{ "wrap-mode", gtk.WrapMode.none } });
     // Created last: a later tag wins where tags overlap, and a match shows over every colour.
     addTag(table, "find", .{ .{ "background", @as([*:0]const u8, "#f2d95a") }, .{ "foreground", @as([*:0]const u8, "#1c1c1c") } });
     addTag(table, "find_current", .{ .{ "background", @as([*:0]const u8, "#ff9d3a") }, .{ "foreground", @as([*:0]const u8, "#000000") } });

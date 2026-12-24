@@ -64,6 +64,9 @@ FILE
 
 With no operand the first page of the list is opened. Operands beyond the second are ignored. If nothing matches, the window opens with the message "No help found for that name." and the list stays usable.
 
+# LAYOUT
+Headings stay at the left margin and the text under them is set in, as on a manual page. Code blocks, quotes and definitions are set in further. A file that is neither Markdown nor a manual page is shown as it is.
+
 # CODE BLOCKS
 A fenced code block in a Markdown page that names a language (`zig`, `c`, `cpp`, `rust`, `go`, `python`, `js`, `sh`, `lua`, `toml`, `json` and a few aliases) is coloured: keywords, strings, numbers and comments. A block with no language is left plain, except one that starts with a `$ ` prompt, which is taken for shell. The colours are fixed mid-tones that read on a light or a dark theme.
 
