@@ -285,6 +285,8 @@ pub const CalendarApp = struct {
     cells: [368]Cell = undefined,
     /// The week, day and agenda pages and the search, beside the month grid.
     views: *views_mod.Views = undefined,
+    /// The month is drawn once before the other views exist.
+    views_built: bool = false,
     cals_loaded: bool = false,
     todo_list: todos_mod.List = undefined,
     todo_loaded: bool = false,
@@ -601,6 +603,7 @@ pub const CalendarApp = struct {
             .fill_tasks = hostFillTasks,
             .move_event = hostMoveEvent,
         }, grid_scroll.as(gtk.Widget), self.month_label, views_mod.Mode.parse(mode_name));
+        self.views_built = true;
         const cal_box = gtk.Box.new(.vertical, 4);
         const cal_popover = gtk.Popover.new();
         cal_popover.setChild(cal_box.as(gtk.Widget));
@@ -1005,7 +1008,7 @@ pub const CalendarApp = struct {
     }
 
     fn rebuildVisible(self: *CalendarApp) void {
-        self.views.cancelDrag();
+        if (self.views_built) self.views.cancelDrag();
         self.allocator.free(self.visible);
         var out: std.ArrayList(events.Event) = .empty;
         for (self.list.items) |ev| {
@@ -2367,8 +2370,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .name = "dkde-calendar",
         .summary = "month calendar with events, notes and ten calendar systems",
         .options =
-        \\Opens one window. A FILE (.ics) is imported after a question; --date YYYY-MM-DD opens on
-        \\that day (a wrong date is ignored). The calendar system, the liturgical
+        \\Opens one window. A FILE (.ics) is imported after a question; --date
+        \\YYYY-MM-DD opens on that day (a wrong date is ignored). The calendar system,
+        \\the liturgical
         \\calendars (Novus Ordo, Traditional 1962, Russian Orthodox), the 12-hour clock,
         \\native scripts, the place for moon phases and the .ics sync file are chosen
         \\in the window and kept in ~/.config/dkde/calendar.toml, which also holds
@@ -2417,6 +2421,7 @@ test {
     _ = @import("native.zig");
     _ = @import("goto.zig");
     _ = @import("agenda.zig");
+    _ = @import("views.zig");
     _ = @import("repeat.zig");
     _ = @import("calendars.zig");
     _ = @import("tasksview.zig");
