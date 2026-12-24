@@ -15,6 +15,12 @@ pub fn claimsCalendars(types: ?[*]const ?[*:0]const u8) bool {
     return false;
 }
 
+/// Whether `command` can tell the program `exe` which day to show.
+pub fn takesDate(exe: []const u8) bool {
+    const name = std.fs.path.basename(exe);
+    return std.mem.eql(u8, name, "dkde-calendar") or std.mem.eql(u8, name, "gnome-calendar");
+}
+
 /// "2026-12-25". Empty for a date that is not a real calendar day.
 pub fn isoDate(buf: []u8, year: i32, month: u32, day: u32) []const u8 {
     if (year < 1 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31) return "";
@@ -23,9 +29,8 @@ pub fn isoDate(buf: []u8, year: i32, month: u32, day: u32) []const u8 {
 
 /// The command line that opens program `exe` (a name or a path) on `iso`. Slices point into the arguments.
 pub fn command(out: *[4][]const u8, exe: []const u8, iso: []const u8) []const []const u8 {
-    const name = std.fs.path.basename(exe);
     out[0] = exe;
-    if (iso.len == 10 and (std.mem.eql(u8, name, "dkde-calendar") or std.mem.eql(u8, name, "gnome-calendar"))) {
+    if (iso.len == 10 and takesDate(exe)) {
         out[1] = "--date";
         out[2] = iso;
         return out[0..3];

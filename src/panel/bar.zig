@@ -89,24 +89,45 @@ fn onOpenCalendar(_: *gtk.Button, calendar: *gtk.Calendar) callconv(.c) void {
     var iso_buf: [16]u8 = undefined;
     const iso = calapp.isoDate(&iso_buf, date.getYear(), @intCast(date.getMonth()), @intCast(date.getDayOfMonth()));
 
-    var exe: ?[]u8 = null;
-    defer if (exe) |e| a.free(e);
+    var out: [4][]const u8 = undefined;
     if (common.Config.load(a, "panel.toml")) |loaded| {
         var cfg = loaded;
         defer cfg.deinit();
         if (cfg.getString(a, "panel", "calendar-app", "")) |text| {
-            if (text.len > 0) exe = text else a.free(text);
+            defer a.free(text);
+            // A command line, so that "thunderbird -calendar" works.
+            if (text.len > 0) return startCalendarCommand(a, text, iso);
         } else |_| {}
     } else |_| {}
-    if (exe == null) {
-        if (gio.AppInfo.getDefaultForType("text/calendar", 0)) |app| {
-            defer app.as(gobject.Object).unref();
-            // A calendar file is also plain text, so with no calendar program the answer is the text editor.
-            if (calapp.claimsCalendars(app.getSupportedTypes())) exe = a.dupe(u8, std.mem.span(app.getExecutable())) catch null;
+    if (gio.AppInfo.getDefaultForType("text/calendar", 0)) |app| {
+        defer app.as(gobject.Object).unref();
+        // A calendar file is also plain text, so with no calendar program the answer is the text editor.
+        if (calapp.claimsCalendars(app.getSupportedTypes())) {
+            const exe = std.mem.span(app.getExecutable());
+            // Any other program is started by its whole entry: its command may be `flatpak run ...` or `env ...`.
+            return if (calapp.takesDate(exe)) common.appinfo.spawn(a, calapp.command(&out, exe, iso)) else common.appinfo.launch(a, app);
         }
     }
-    var out: [4][]const u8 = undefined;
-    common.appinfo.spawn(a, calapp.command(&out, exe orelse "dkde-calendar", iso));
+    common.appinfo.spawn(a, calapp.command(&out, "dkde-calendar", iso));
+}
+
+/// Starts `[panel] calendar-app`, with the day when the program is one that takes it.
+fn startCalendarCommand(a: std.mem.Allocator, line: []const u8, iso: []const u8) void {
+    const z = a.dupeSentinel(u8, line, 0) catch return;
+    defer a.free(z);
+    var argc: c_int = 0;
+    var argv: [*:null]?[*:0]u8 = undefined;
+    if (glib.shellParseArgv(z, &argc, &argv, null) == 0) {
+        std.log.warn("[panel] calendar-app is not a command line", .{});
+        return;
+    }
+    defer glib.strfreev(argv);
+    var out: std.ArrayList([]const u8) = .empty;
+    defer out.deinit(a);
+    for (argv[0..@intCast(argc)]) |arg| out.append(a, std.mem.span(arg.?)) catch return;
+    if (out.items.len == 0) return;
+    if (iso.len == 10 and calapp.takesDate(out.items[0])) out.appendSlice(a, &.{ "--date", iso }) catch return;
+    common.appinfo.spawn(a, out.items);
 }
 
 fn onCalendarClosed(_: *gtk.Popover, popover: *gtk.Popover) callconv(.c) void {
