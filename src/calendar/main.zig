@@ -627,10 +627,7 @@ pub const CalendarApp = struct {
         right.append(notes_scroller.as(gtk.Widget));
 
         const body = gtk.Box.new(.horizontal, 16);
-        body.as(gtk.Widget).setMarginTop(12);
-        body.as(gtk.Widget).setMarginBottom(12);
-        body.as(gtk.Widget).setMarginStart(12);
-        body.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(body.as(gtk.Widget), 12);
         body.append(month_box.as(gtk.Widget));
         body.append(right.as(gtk.Widget));
         // No Cancel: stopping partway would leave half an import.
@@ -961,7 +958,7 @@ pub const CalendarApp = struct {
 
     /// The "Calendars" drop-down: a check for each calendar and online calendar, and a way to manage them.
     fn fillCalendarMenu(self: *CalendarApp) void {
-        while (self.cal_box.as(gtk.Widget).getFirstChild()) |c| self.cal_box.remove(c);
+        common.widgets.clear(self.cal_box);
         const Entry = struct { id: []const u8, name: []const u8 };
         var entries: std.ArrayList(Entry) = .empty;
         defer entries.deinit(self.allocator);
@@ -1218,11 +1215,11 @@ pub const CalendarApp = struct {
     // ---- the grid --------------------------------------------------------------------------
 
     fn clearGrid(grid: *gtk.Grid) void {
-        while (grid.as(gtk.Widget).getFirstChild()) |child| grid.remove(child);
+        common.widgets.clear(grid);
     }
 
     fn clearBox(box: *gtk.Box) void {
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        common.widgets.clear(box);
     }
 
     fn rebuildGrid(self: *CalendarApp) void {

@@ -33,10 +33,7 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
     const grid = gtk.Grid.new();
     grid.setRowSpacing(8);
     grid.setColumnSpacing(16);
-    grid.as(gtk.Widget).setMarginTop(16);
-    grid.as(gtk.Widget).setMarginBottom(16);
-    grid.as(gtk.Widget).setMarginStart(16);
-    grid.as(gtk.Widget).setMarginEnd(16);
+    common.widgets.margins(grid.as(gtk.Widget), 16);
     window.setChild(grid.as(gtk.Widget));
 
     var row: c_int = 0;

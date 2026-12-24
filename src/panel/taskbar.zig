@@ -684,7 +684,7 @@ pub const Taskbar = struct {
     }
 
     fn showList(entry: *Entry) void {
-        while (entry.list_box.as(gtk.Widget).getFirstChild()) |child| entry.list_box.remove(child);
+        common.widgets.clear(entry.list_box);
         const a = entry.taskbar.allocator;
         for (entry.members.items) |t| {
             const title = a.dupeSentinel(u8, if (t.title.len > 0) t.title else t.app_id, 0) catch continue;

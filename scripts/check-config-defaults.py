@@ -55,6 +55,15 @@ for f in glob.glob(os.path.join(root, "src", "**", "*.zig"), recursive=True):
     for g, k in re.findall(GETTER, open(f).read()):
         if g not in groups and (g, k) not in NOT_SETTINGS:
             missing[g].add(k)
+# compositor.toml has no shipped copy by design (it is read as one file, never merged; see compositor.toml(5)), so
+# its keys are checked against the manual instead: every key config.zig reads must have a row there.
+code = open(os.path.join(root, "src", "compositor", "src", "config.zig")).read()
+man = open(os.path.join(root, "docs", "manpages", "compositor.toml.5.md")).read()
+documented = set(re.findall(r"^\|\s*([a-z][a-z0-9_-]*)(?: [A-Z]+)?\s*\|", man, re.M))
+read_keys = set(re.findall(r'\b\w+\.(?:get|getFloat|getString|getInt|getBool|getArray)\("([a-z][a-z0-9_-]*)"\)', code))
+groups_in_code = {"windows", "workspaces", "input", "keys", "effects", "corners", "gestures", "rules", "window-memory", "enabled"}
+for k in sorted(read_keys - documented - groups_in_code):
+    missing["compositor.toml (manual)"].add(k)
 for g in sorted(missing):
     print(f"[{g}] missing: {', '.join(sorted(missing[g]))}")
 sys.exit(1 if missing else 0)

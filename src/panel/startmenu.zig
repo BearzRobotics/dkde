@@ -489,7 +489,7 @@ pub const StartMenu = struct {
     // ---- search --------------------------------------------------------
 
     fn runSearch(self: *StartMenu, query: []const u8) void {
-        while (self.results.as(gtk.Widget).getFirstChild()) |child| self.results.remove(child);
+        common.widgets.clear(self.results);
         self.first_result = null;
 
         const Hit = struct { app: *AppEntry, rank: u8 };

@@ -964,10 +964,7 @@ pub const Page = struct {
         const grid = gtk.Grid.new();
         grid.setRowSpacing(10);
         grid.setColumnSpacing(12);
-        grid.as(gtk.Widget).setMarginTop(18);
-        grid.as(gtk.Widget).setMarginBottom(18);
-        grid.as(gtk.Widget).setMarginStart(18);
-        grid.as(gtk.Widget).setMarginEnd(18);
+        common.widgets.margins(grid.as(gtk.Widget), 18);
         dialog.setChild(grid.as(gtk.Widget));
 
         d.* = .{

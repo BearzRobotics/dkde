@@ -636,7 +636,7 @@ pub const TermWindow = struct {
     }
 
     fn rebuildProfileMenu(self: *TermWindow) void {
-        while (self.profile_menu.as(gtk.Widget).getFirstChild()) |child| self.profile_menu.remove(child);
+        common.widgets.clear(self.profile_menu);
         const names = self.config.groupsWithPrefix(self.allocator, "profile:") catch return;
         defer common.config.freeStringList(self.allocator, names);
 
@@ -699,7 +699,7 @@ pub const TermWindow = struct {
     /// Lists the toolbox and distrobox containers under the profiles, as
     /// Ptyxis does (read each time the menu opens; they come and go).
     fn onProfileMenuShown(_: *gtk.Popover, self: *TermWindow) callconv(.c) void {
-        while (self.container_menu.as(gtk.Widget).getFirstChild()) |child| self.container_menu.remove(child);
+        common.widgets.clear(self.container_menu);
         inline for (.{ .{ "distrobox", &[_][]const u8{ "distrobox", "list", "--no-color" } }, .{ "toolbox", &[_][]const u8{ "toolbox", "list", "--containers" } } }) |tool| {
             if (common.proc.hasProgram(tool[0])) self.listContainers(tool[0], tool[1]);
         }

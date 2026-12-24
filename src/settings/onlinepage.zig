@@ -364,7 +364,7 @@ pub const OnlinePage = struct {
             self.say(if (e == error.SignInNeeded) common.feeds.describe(e) else "Google did not return the calendar list.");
             return 0;
         }
-        while (d.ctx.box.as(gtk.Widget).getFirstChild()) |child| d.ctx.box.remove(child);
+        common.widgets.clear(d.ctx.box);
         self.cfg.reload() catch {};
         var current = feeds.loadAccounts(gpa, &self.cfg) catch return 0;
         defer current.deinit();
@@ -449,7 +449,7 @@ pub const OnlinePage = struct {
     const RowCtx = struct { page: *OnlinePage, id: [:0]u8, name: [:0]u8 };
 
     fn reload(self: *OnlinePage) void {
-        while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
+        common.widgets.clear(self.list);
         self.accounts.deinit();
         self.cfg.reload() catch {};
         self.accounts = feeds.loadAccounts(gpa, &self.cfg) catch .{ .arena = std.heap.ArenaAllocator.init(gpa), .items = &.{} };

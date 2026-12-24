@@ -350,7 +350,7 @@ const Assist = struct {
         self.signature = signature;
         for (self.zones[0..self.count]) |*z| {
             if (z.filled) continue;
-            while (z.list.as(gtk.Widget).getFirstChild()) |child| z.list.remove(child);
+            common.widgets.clear(z.list);
             var any = false;
             for (wins) |w| {
                 if (!w.ready or self.isPlaced(w) or w.title.len == 0 or std.mem.eql(u8, w.title, "dkde-snap")) continue;

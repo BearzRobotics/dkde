@@ -96,6 +96,7 @@ Keyboard and pointer devices. These are applied to real devices (virtual keyboar
 | repeat_delay | integer | 600 | Milliseconds before a held key repeats, 100 to 3000. |
 | natural_scrolling | boolean | unset | Scroll direction like a phone, for touchpads and mice that libinput reports as supporting it. Unset leaves the device's own setting. A string is reported and ignored. |
 | tap_to_click | boolean | unset | Tapping a touchpad clicks. Unset leaves the device's own setting. |
+| numlock | boolean | true | Num Lock is on when the session starts, so the number pad types digits. A string is reported and true is used. |
 | shake_to_find | boolean | true | Shaking the mouse hard makes the pointer grow, up to **shake_size** times its size, and shrink back a moment after the shaking stops. |
 | shake_size | integer | 6 | The most the shaken pointer grows, 2 to 12 times. Other values are reported and 6 is used. |
 | pointer_speed | number | unset (acts as 0.4) | libinput pointer acceleration from -1 (slowest) to 1 (fastest). If the key is missing, the compositor uses **0.4** (a little faster than libinput's own 0) on every pointer with acceleration. Out of range values are ignored (reported), which also means the 0.4 stays. |

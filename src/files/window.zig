@@ -1450,10 +1450,7 @@ pub const FilesWindow = struct {
         window.setDefaultSize(420, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
 
         const heading = gtk.Label.new(common.tr("Server address, for example sftp://host/path, ftp://host or smb://host/share:"));
@@ -1560,7 +1557,7 @@ pub const FilesWindow = struct {
             defer if (shown) |p| glib.free(p);
             bar.show(if (shown) |p| std.mem.span(p) else null);
         }
-        while (self.crumbs.as(gtk.Widget).getFirstChild()) |child| self.crumbs.remove(child);
+        common.widgets.clear(self.crumbs);
         for (self.crumb_ctxs.items) |ctx| {
             self.allocator.free(ctx.path);
             self.allocator.destroy(ctx);
@@ -3455,10 +3452,7 @@ pub const FilesWindow = struct {
         window.as(gtk.Widget).addCssClass("dkde");
 
         const box = gtk.Box.new(.vertical, 12);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         const entry = gtk.Entry.new();
         var buf: [512]u8 = undefined;
         entry.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{initial}, 0) catch "");
@@ -4543,10 +4537,7 @@ pub const FilesWindow = struct {
         window.setDefaultSize(380, 460);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
 
         const heading = gtk.Label.new(common.tr("Choose a program to open the selected files:"));

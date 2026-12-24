@@ -101,10 +101,7 @@ const Clock = struct {
 
     fn page() *gtk.Box {
         const box = gtk.Box.new(.vertical, 12);
-        box.as(gtk.Widget).setMarginTop(20);
-        box.as(gtk.Widget).setMarginBottom(20);
-        box.as(gtk.Widget).setMarginStart(20);
-        box.as(gtk.Widget).setMarginEnd(20);
+        common.widgets.margins(box.as(gtk.Widget), 20);
         return box;
     }
 
@@ -187,7 +184,7 @@ const Clock = struct {
         self.sw_laps_count = 0;
         self.sw_label.setText("00:00.00");
         self.sw_start_button.setLabel(common.tr("Start"));
-        while (self.sw_laps.as(gtk.Widget).getFirstChild()) |child| self.sw_laps.remove(child);
+        common.widgets.clear(self.sw_laps);
     }
 
     // ---- timer -------------------------------------------------------------------------------

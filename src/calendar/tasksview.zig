@@ -58,7 +58,7 @@ fn ctxGone(_: *gtk.Widget, c: *Ctx) callconv(.c) void {
 
 /// Fills `box` (cleared first) with the page. `query` narrows it to matching to-dos.
 pub fn fill(app: *App, box: *gtk.Box, query: []const u8) void {
-    while (box.as(gtk.Widget).getFirstChild()) |c| box.remove(c);
+    common.widgets.clear(box);
     box.as(gtk.Widget).setMarginTop(8);
     box.as(gtk.Widget).setMarginBottom(8);
 
@@ -320,10 +320,7 @@ pub fn openEditor(app: *App, existing: ?*const todos.Todo) void {
     const grid = gtk.Grid.new();
     grid.setRowSpacing(8);
     grid.setColumnSpacing(12);
-    grid.as(gtk.Widget).setMarginTop(14);
-    grid.as(gtk.Widget).setMarginBottom(14);
-    grid.as(gtk.Widget).setMarginStart(14);
-    grid.as(gtk.Widget).setMarginEnd(14);
+    common.widgets.margins(grid.as(gtk.Widget), 14);
     var row_n: c_int = 0;
     const L = struct {
         fn make(comptime text: [:0]const u8) *gtk.Widget {

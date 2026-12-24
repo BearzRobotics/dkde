@@ -90,10 +90,7 @@ pub fn show(parent: *gtk.Window, files: []const *gio.File, done: Done) void {
     const grid = gtk.Grid.new();
     grid.setRowSpacing(8);
     grid.setColumnSpacing(12);
-    grid.as(gtk.Widget).setMarginTop(16);
-    grid.as(gtk.Widget).setMarginBottom(16);
-    grid.as(gtk.Widget).setMarginStart(16);
-    grid.as(gtk.Widget).setMarginEnd(16);
+    common.widgets.margins(grid.as(gtk.Widget), 16);
     window.setChild(grid.as(gtk.Widget));
 
     const pattern = gtk.Entry.new();

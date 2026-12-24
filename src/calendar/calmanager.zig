@@ -77,7 +77,7 @@ fn colorIndex(c: events.Color) u32 {
 }
 
 fn fill(m: *Manager) void {
-    while (m.list.as(gtk.Widget).getFirstChild()) |c| m.list.remove(c);
+    common.widgets.clear(m.list);
     var names: [color_names.len + 1]?[*:0]const u8 = undefined;
     inline for (std.enums.values(events.Color), 0..) |c, i| names[i] = common.tr(colorLabel(c)).ptr;
     names[color_names.len] = null;

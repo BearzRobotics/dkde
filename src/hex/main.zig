@@ -977,10 +977,7 @@ const HexEditor = struct {
         dialog.setDefaultSize(360, -1);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         dialog.setChild(box.as(gtk.Widget));
 
         const label = gtk.Label.new(if (kind == .find) common.tr("Search for") else if (kind == .sector) common.tr("Sector number (LBA, decimal or hex with 0x)") else common.tr("Offset (decimal, or hex with 0x)"));
@@ -1648,10 +1645,7 @@ const HexEditor = struct {
         window.setDefaultSize(460, 520);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         picker.* = .{ .editor = self, .window = window, .search = gtk.SearchEntry.new(), .list = gtk.ListBox.new() };
         picker.search.setPlaceholderText(common.tr("Search formats"));
@@ -1750,10 +1744,7 @@ const HexEditor = struct {
         window.setDefaultSize(520, 560);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         const top = gtk.Box.new(.horizontal, 8);
         top.append(gtk.Label.new(common.tr("Shortest string")).as(gtk.Widget));
@@ -1856,10 +1847,7 @@ const HexEditor = struct {
         window.setDefaultSize(480, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         window.setChild(box.as(gtk.Widget));
 
         const intro = gtk.Label.new(src.intro);
@@ -2285,10 +2273,7 @@ const HexEditor = struct {
         window.setDefaultSize(560, 420);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         const intro = gtk.Label.new(if (clone) common.tr("Double-click the disk or partition to OVERWRITE with a copy of the open disk. Everything on it is lost. Mounted disks and the source itself are refused.") else common.tr("Double-click a disk or partition. It opens read-only; writing is a separate step."));
         intro.setXalign(0);
@@ -2479,10 +2464,7 @@ const HexEditor = struct {
         window.setDefaultSize(640, 460);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         const head = gtk.Box.new(.horizontal, 8);
         const back = gtk.Button.newWithLabel(common.tr("Back"));
@@ -2601,10 +2583,7 @@ const HexEditor = struct {
         window.setDefaultSize(640, 420);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         const label = gtk.Label.new(z);
         label.setSelectable(1);
@@ -2683,10 +2662,7 @@ const HexEditor = struct {
         window.setDefaultSize(720, 460);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 6);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         var nb: [200]u8 = undefined;
         const note = gtk.Label.new(std.fmt.bufPrintSentinel(&nb, "Top: entropy per {d}-byte block (0 to 8 bits per byte; near 8 is compressed or encrypted). Click to go there. Bottom: how often each byte value occurs.", .{map.block}, 0) catch "");
@@ -2899,10 +2875,7 @@ const HexEditor = struct {
         window.setDefaultSize(380, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         window.setChild(box.as(gtk.Widget));
         const label = gtk.Label.new(if (kind == .fill) common.tr("Bytes to repeat, in hex (for example 00 or de ad):") else common.tr("Key bytes in hex; they repeat over the selection (for example 5a or de ad be ef):"));
         label.setWrap(1);
@@ -3008,10 +2981,7 @@ const HexEditor = struct {
         window.setDefaultSize(360, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         window.setChild(box.as(gtk.Widget));
         box.append(gtk.Label.new(common.tr("Processor")).as(gtk.Widget));
         var names: [arches.len + 1]?[*:0]const u8 = @splat(null);
@@ -3182,10 +3152,7 @@ const HexEditor = struct {
         window.setDefaultSize(400, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         window.setChild(box.as(gtk.Widget));
         var rb: [96]u8 = undefined;
         const range = gtk.Label.new(std.fmt.bufPrintSentinel(&rb, "0x{X}, {d} byte{s}", .{ start, len, if (len == 1) "" else "s" }, 0) catch "");
@@ -3273,10 +3240,7 @@ const HexEditor = struct {
         window.setDefaultSize(520, 400);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         window.setChild(box.as(gtk.Widget));
         const list = gtk.ListBox.new();
         list.setActivateOnSingleClick(0);

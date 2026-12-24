@@ -75,10 +75,7 @@ pub const Indicator = struct {
         self.button.as(gtk.Widget).setTooltipText(common.tr("File operations"));
         self.button.as(gtk.Widget).setVisible(0);
 
-        self.list.as(gtk.Widget).setMarginTop(8);
-        self.list.as(gtk.Widget).setMarginBottom(8);
-        self.list.as(gtk.Widget).setMarginStart(8);
-        self.list.as(gtk.Widget).setMarginEnd(8);
+        common.widgets.margins(self.list.as(gtk.Widget), 8);
         self.list.as(gtk.Widget).setSizeRequest(340, -1);
         self.popover.setChild(self.list.as(gtk.Widget));
         self.button.setPopover(self.popover);

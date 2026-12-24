@@ -176,10 +176,7 @@ const Snip = struct {
         self.preview.setContentFit(.contain);
         self.preview.as(gtk.Widget).setVexpand(1);
         self.status.setWrap(1);
-        self.status.as(gtk.Widget).setMarginTop(8);
-        self.status.as(gtk.Widget).setMarginBottom(8);
-        self.status.as(gtk.Widget).setMarginStart(8);
-        self.status.as(gtk.Widget).setMarginEnd(8);
+        common.widgets.margins(self.status.as(gtk.Widget), 8);
         const root = gtk.Box.new(.vertical, 0);
         root.append(menu_bar.as(gtk.Widget));
         root.append(tools.as(gtk.Widget));
@@ -553,7 +550,16 @@ const Snip = struct {
 
     fn screenshotDir(self: *Snip) ?[:0]u8 {
         const pictures = glib.getUserSpecialDir(.directory_pictures) orelse glib.getHomeDir();
-        const dir = std.fmt.allocPrintSentinel(self.allocator, "{s}/Screenshots", .{std.mem.span(pictures)}, 0) catch return null;
+        var setting: []u8 = &.{};
+        if (common.Config.load(self.allocator, "snip.toml")) |loaded| {
+            var cfg = loaded;
+            defer cfg.deinit();
+            setting = cfg.getString(self.allocator, "snip", "save-folder", "") catch &.{};
+        } else |_| {}
+        defer if (setting.len > 0) self.allocator.free(setting);
+        const plain = pure.screenshotFolder(self.allocator, setting, std.mem.span(glib.getHomeDir()), std.mem.span(pictures)) catch return null;
+        defer self.allocator.free(plain);
+        const dir = self.allocator.dupeSentinel(u8, plain, 0) catch return null;
         if (glib.mkdirWithParents(dir, 0o700) != 0) {
             self.allocator.free(dir);
             return null;
@@ -987,6 +993,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var immediate: ?Mode = .gui;
     var preset: ?pure.Rect = null;
     var delay: u32 = 0;
+    if (common.Config.load(allocator, "snip.toml")) |loaded| {
+        var cfg = loaded;
+        defer cfg.deinit();
+        const d = cfg.getInt("snip", "delay", 0);
+        if (d > 0 and d <= 60) delay = @intCast(d);
+    } else |_| {}
     var area: ?pure.Rect = null;
     const args_it = init.args.vector[1..];
     var arg_index: usize = 0;

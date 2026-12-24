@@ -164,8 +164,11 @@ DKDE_EXIT_AFTER_MS
 **$XDG_DATA_DIRS/dkde/style.css**
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in **~/.config/dkde/style.css**.
 
+**~/.config/dkde/snip.toml**
+: The delay before a capture and the folder screenshots are saved in; see snip.toml(5).
+
 **~/.config/dkde/dkde.toml**
-: Shared appearance (dark mode, accent colour, font); see dkde.toml(5). dkde-snip has no settings of its own.
+: Shared appearance (dark mode, accent colour, font); see dkde.toml(5).
 
 # EXAMPLES
 Take the editor (what Print does), then copy the area with Enter:
@@ -242,7 +245,7 @@ The screenshot is missing: the file is in **Screenshots** under your Pictures fo
 I can paste the screenshot but not for long: dkde-snip must keep running on Wayland; wait until you have pasted.
 
 # SEE ALSO
-dkde-view(1), dkde-color(1), dkde-pointer(1), dkde-help(1), dkde.toml(5)
+dkde-view(1), dkde-color(1), dkde-pointer(1), dkde-help(1), dkde.toml(5), snip.toml(5)
 
 # AUTHOR
 DKDE project contributors.

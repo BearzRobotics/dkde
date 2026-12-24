@@ -369,10 +369,7 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
     buttons.append(save.as(gtk.Widget));
 
     const box = gtk.Box.new(.vertical, 10);
-    box.as(gtk.Widget).setMarginTop(14);
-    box.as(gtk.Widget).setMarginBottom(14);
-    box.as(gtk.Widget).setMarginStart(14);
-    box.as(gtk.Widget).setMarginEnd(14);
+    common.widgets.margins(box.as(gtk.Widget), 14);
     // The fields scroll when the screen is too short for all of them; Save and Cancel stay in view.
     const fields = gtk.Box.new(.vertical, 10);
     fields.append(grid.as(gtk.Widget));

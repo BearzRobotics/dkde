@@ -533,7 +533,7 @@ const Charmap = struct {
     }
 
     fn render(self: *Charmap) void {
-        while (self.grid.as(gtk.Widget).getFirstChild()) |child| self.grid.remove(child);
+        common.widgets.clear(self.grid);
         const pages = self.pageCount();
         if (self.page >= pages) self.page = pages - 1;
         const start = self.page * page_size;
@@ -594,7 +594,7 @@ const Charmap = struct {
         if (std.mem.indexOfScalar(u21, self.recent.items, cp)) |i| _ = self.recent.orderedRemove(i);
         self.recent.insert(self.allocator, 0, cp) catch return;
         if (self.recent.items.len > max_recent) self.recent.shrinkRetainingCapacity(max_recent);
-        while (self.recent_row.as(gtk.Widget).getFirstChild()) |child| self.recent_row.remove(child);
+        common.widgets.clear(self.recent_row);
         for (self.recent.items) |r| {
             const button = self.makeCell(r) orelse continue;
             self.recent_row.append(button.as(gtk.Widget));

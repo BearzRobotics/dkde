@@ -417,7 +417,7 @@ pub const Learn = struct {
     }
 
     fn fillList(self: *Learn) void {
-        while (self.list.as(gtk.Widget).getFirstChild()) |c| self.list.remove(c);
+        common.widgets.clear(self.list);
         self.listed.clearRetainingCapacity();
         const sel = self.books.getSelected();
         if (sel >= self.groups.items.len) return;
@@ -493,7 +493,7 @@ pub const Learn = struct {
         self.title.setText(std.fmt.bufPrintSentinel(&buf, "{s}  {s}", .{ lesson.id, lesson.title }, 0) catch "");
         var sbuf: [2048]u8 = undefined;
         self.statement.setText(std.fmt.bufPrintSentinel(&sbuf, "{s}", .{lesson.statement}, 0) catch "");
-        while (self.steps_box.as(gtk.Widget).getFirstChild()) |c| self.steps_box.remove(c);
+        common.widgets.clear(self.steps_box);
         for (lesson.steps, 0..) |step, i| {
             if (i >= self.shown) break;
             var tb: [2048]u8 = undefined;
@@ -577,7 +577,7 @@ pub const Learn = struct {
     };
 
     fn fillExercises(self: *Learn, lesson: figure.Lesson, done: bool) void {
-        while (self.exercise_box.as(gtk.Widget).getFirstChild()) |c| self.exercise_box.remove(c);
+        common.widgets.clear(self.exercise_box);
         const show = done and lesson.exercises.len > 0;
         self.exercise_box.as(gtk.Widget).setVisible(@intFromBool(show));
         if (!show) return;

@@ -482,10 +482,7 @@ pub const Bar = struct {
         const grid = gtk.Grid.new();
         grid.setRowSpacing(4);
         grid.setColumnSpacing(4);
-        grid.as(gtk.Widget).setMarginTop(8);
-        grid.as(gtk.Widget).setMarginBottom(8);
-        grid.as(gtk.Widget).setMarginStart(8);
-        grid.as(gtk.Widget).setMarginEnd(8);
+        common.widgets.margins(grid.as(gtk.Widget), 8);
         for (list, 0..) |item, i| {
             var buf: [16]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{i + 1}, 0) catch continue;

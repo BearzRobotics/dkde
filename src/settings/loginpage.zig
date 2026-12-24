@@ -101,7 +101,7 @@ pub const LoginPage = struct {
     // ---- the controls ----
 
     fn fill(self: *LoginPage) void {
-        while (self.body.as(gtk.Widget).getFirstChild()) |child| self.body.remove(child);
+        common.widgets.clear(self.body);
         const w = self.window;
         const body = self.body;
 

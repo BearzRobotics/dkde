@@ -137,7 +137,7 @@ pub const EditorPage = struct {
 
     /// Rebuilds the rows: the known languages, then any other `lsp-` key already in the file.
     fn fill(self: *EditorPage) void {
-        while (self.list.as(gtk.Widget).getFirstChild()) |c| self.list.remove(c);
+        common.widgets.clear(self.list);
         self.clearRows();
         self.cfg.reload() catch {};
         for (known) |k| self.addRow(k.id, k.name, k.command, false);

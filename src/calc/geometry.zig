@@ -748,7 +748,7 @@ pub const Geometry = struct {
     }
 
     fn fillResults(self: *Geometry) void {
-        while (self.results.as(gtk.Widget).getFirstChild()) |c| self.results.remove(c);
+        common.widgets.clear(self.results);
         var line: [256]u8 = undefined;
         var b1: [32]u8 = undefined;
         var b2: [32]u8 = undefined;

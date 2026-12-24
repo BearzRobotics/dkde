@@ -65,6 +65,7 @@ pub const header = @import("header.zig");
 pub const menubar = @import("menubar.zig");
 pub const runapp = @import("runapp.zig");
 pub const style = @import("style.zig");
+pub const widgets = @import("widgets.zig");
 
 pub const Config = core.Config;
 pub const tr = core.tr;

@@ -47,10 +47,7 @@ pub fn show(gpa: std.mem.Allocator, parent: *gtk.Window, title: [:0]const u8, la
     window.setTransientFor(parent);
     window.setDefaultSize(560, 420);
     const box = gtk.Box.new(.vertical, 6);
-    box.as(gtk.Widget).setMarginTop(8);
-    box.as(gtk.Widget).setMarginBottom(8);
-    box.as(gtk.Widget).setMarginStart(8);
-    box.as(gtk.Widget).setMarginEnd(8);
+    common.widgets.margins(box.as(gtk.Widget), 8);
     const entry = gtk.SearchEntry.new();
     entry.setPlaceholderText(title);
     const list = gtk.ListBox.new();

@@ -141,10 +141,7 @@ pub fn open(app: *App) void {
     _ = gtk.Widget.signals.destroy.connect(w, *Dialog, &onDestroy, d, .{});
 
     const box = gtk.Box.new(.vertical, 8);
-    box.as(gtk.Widget).setMarginTop(12);
-    box.as(gtk.Widget).setMarginBottom(12);
-    box.as(gtk.Widget).setMarginStart(12);
-    box.as(gtk.Widget).setMarginEnd(12);
+    common.widgets.margins(box.as(gtk.Widget), 12);
 
     // The civil date: the calendar has year buttons, so far dates are a few clicks.
     if (glib.DateTime.newLocal(sel.year, sel.month, sel.day, 0, 0, 0)) |dt| {

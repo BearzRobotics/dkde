@@ -341,10 +341,7 @@ fn buildDialog() void {
     window.setApplication(ui.app);
 
     const box = gtk.Box.new(.vertical, 10);
-    box.as(gtk.Widget).setMarginTop(16);
-    box.as(gtk.Widget).setMarginBottom(16);
-    box.as(gtk.Widget).setMarginStart(16);
-    box.as(gtk.Widget).setMarginEnd(16);
+    common.widgets.margins(box.as(gtk.Widget), 16);
     window.setChild(box.as(gtk.Widget));
 
     const top = gtk.Box.new(.horizontal, 12);

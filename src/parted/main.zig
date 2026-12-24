@@ -852,10 +852,7 @@ const Parted = struct {
         window.setDefaultSize(440, -1);
         window.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         window.setChild(box.as(gtk.Widget));
         const note = gtk.Label.new(message);
         note.setWrap(1);

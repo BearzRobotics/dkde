@@ -81,7 +81,7 @@ pub const Desktop = struct {
         self.list.setMonitored(0);
         // The icons go while what their destroy handlers use is still here.
         self.selected = null;
-        while (self.fixed.as(gtk.Widget).getFirstChild()) |child| self.fixed.remove(child);
+        common.widgets.clear(self.fixed);
         if (self.click) |click| self.fixed.as(gtk.Widget).removeController(click.as(gtk.EventController));
         self.model.as(gobject.Object).unref(); // with it the filter and the folder list
         self.positions.deinit();
@@ -183,7 +183,7 @@ pub const Desktop = struct {
 
     fn rebuild(self: *Desktop) void {
         self.selected = null;
-        while (self.fixed.as(gtk.Widget).getFirstChild()) |child| self.fixed.remove(child);
+        common.widgets.clear(self.fixed);
 
         var placed: std.ArrayList([2]f64) = .empty;
         defer placed.deinit(self.allocator);

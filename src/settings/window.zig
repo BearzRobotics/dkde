@@ -1342,7 +1342,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
 
     fn rebuildAccounts(self: *SettingsWindow) void {
         const list = self.accounts_list orelse return;
-        while (list.as(gtk.Widget).getFirstChild()) |child| list.remove(child);
+        common.widgets.clear(list);
         for (self.account_names.items) |n| self.allocator.free(n);
         self.account_names.clearRetainingCapacity();
         self.selected_account = null;
@@ -1559,7 +1559,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     /// A card under the account buttons, in place of a pop-up window. One form at a time.
     fn openInline(self: *SettingsWindow, title: []const u8) ?*gtk.Box {
         const slot = self.account_form orelse return null;
-        while (slot.as(gtk.Widget).getFirstChild()) |child| slot.remove(child);
+        common.widgets.clear(slot);
         const card = gtk.Box.new(.vertical, 8);
         card.as(gtk.Widget).addCssClass("dkde-setting-row");
         card.as(gtk.Widget).setMarginTop(8);
@@ -2765,7 +2765,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
 
     fn rebuildPinned(self: *SettingsWindow) void {
         const box = self.pinned_box orelse return;
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        common.widgets.clear(box);
         for (self.pinned.items, 0..) |id, i| {
             const row = gtk.Box.new(.horizontal, 6);
             var name_buf: [256]u8 = undefined;
@@ -2884,7 +2884,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
 
     fn rebuildProfiles(self: *SettingsWindow) void {
         const box = self.profile_box orelse return;
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        common.widgets.clear(box);
         for (self.term_previews.items) |p| p.destroy();
         self.term_previews.clearRetainingCapacity();
         const names = self.term.groupsWithPrefix(self.allocator, "profile:") catch return;
@@ -2896,10 +2896,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             const name: []const u8 = if (builtin) "dksh" else names[index];
             const frame = gtk.Frame.new(null);
             const inner = gtk.Box.new(.vertical, 6);
-            inner.as(gtk.Widget).setMarginTop(8);
-            inner.as(gtk.Widget).setMarginBottom(8);
-            inner.as(gtk.Widget).setMarginStart(8);
-            inner.as(gtk.Widget).setMarginEnd(8);
+            common.widgets.margins(inner.as(gtk.Widget), 8);
             frame.setChild(inner.as(gtk.Widget));
 
             const title = std.fmt.allocPrintSentinel(self.allocator, "{s}", .{name}, 0) catch continue;
@@ -3636,7 +3633,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn emptyBox(box: *gtk.Box) void {
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        common.widgets.clear(box);
     }
 
     fn fillBookmarks(self: *SettingsWindow) void {

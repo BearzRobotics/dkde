@@ -145,7 +145,7 @@ const Organiser = struct {
     fn fill(self: *Organiser, marked: ?[]const bool) void {
         self.updateWarning();
         self.filling = true;
-        while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
+        common.widgets.clear(self.list);
         for (self.items.items, 0..) |item, i| {
             var buf: [320]u8 = undefined;
             const turned: []const u8 = switch (item.turn) {

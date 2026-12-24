@@ -418,10 +418,7 @@ const Calc = struct {
         self.keypad.setHomogeneous(0);
 
         const left = gtk.Box.new(.vertical, 8);
-        left.as(gtk.Widget).setMarginTop(10);
-        left.as(gtk.Widget).setMarginBottom(10);
-        left.as(gtk.Widget).setMarginStart(10);
-        left.as(gtk.Widget).setMarginEnd(10);
+        common.widgets.margins(left.as(gtk.Widget), 10);
         left.as(gtk.Widget).setHexpand(1);
         self.left_box = left;
         left.append(display.as(gtk.Widget));
@@ -683,7 +680,7 @@ const Calc = struct {
 
     fn setMode(self: *Calc, mode: Mode) void {
         self.mode = mode;
-        while (self.keypad.as(gtk.Widget).getFirstChild()) |c| self.keypad.remove(c);
+        common.widgets.clear(self.keypad);
         for (self.keys.items) |key| self.gpa.destroy(key);
         self.keys.clearRetainingCapacity();
         // The memory row's keys were made before; keep them alive.
@@ -1409,7 +1406,7 @@ const Calc = struct {
     }
 
     fn clearBox(box: *gtk.Box) void {
-        while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+        common.widgets.clear(box);
     }
 
     fn updateEcho(self: *Calc) void {
@@ -3020,7 +3017,7 @@ const Calc = struct {
         self.dropGraphPlan();
         for (self.formula_fields.items) |f| self.gpa.free(f.name);
         self.formula_fields.clearRetainingCapacity();
-        while (self.formula_form.as(gtk.Widget).getFirstChild()) |c| self.formula_form.remove(c);
+        common.widgets.clear(self.formula_form);
     }
 
     fn showFormHint(self: *Calc) void {
@@ -3664,7 +3661,7 @@ const Calc = struct {
     }
 
     fn stepsMessage(self: *Calc, text: [:0]const u8) void {
-        while (self.steps_box.as(gtk.Widget).getFirstChild()) |c| self.steps_box.remove(c);
+        common.widgets.clear(self.steps_box);
         const label = gtk.Label.new(text);
         label.setXalign(0);
         label.setWrap(1);
@@ -3695,7 +3692,7 @@ const Calc = struct {
             else
                 t("No written-out steps for this kind of entry yet. They are written for arithmetic, fractions and roots, equations, expanding and factoring, derivatives and pairs of linear equations."));
         };
-        while (self.steps_box.as(gtk.Widget).getFirstChild()) |c| self.steps_box.remove(c);
+        common.widgets.clear(self.steps_box);
         // Written like a page of working: the lines of mathematics in a column, each with a short
         // note beside it saying what was done to reach it.
         const work = gtk.Grid.new();

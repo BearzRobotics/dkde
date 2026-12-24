@@ -451,7 +451,7 @@ pub const Notifications = struct {
     /// Replaces the buttons of a toast with the ones the program offers now.
     fn setActions(self: *Notifications, t: *Toast, flat: []const []const u8) void {
         _ = self;
-        while (t.buttons.as(gtk.Widget).getFirstChild()) |child| t.buttons.remove(child);
+        common.widgets.clear(t.buttons);
         freeBindings(t);
         var out: [log.max_actions]log.Action = undefined;
         const list = log.parseActions(flat, &out);
@@ -539,10 +539,7 @@ pub const Notifications = struct {
         const outer = gtk.Box.new(.vertical, 8);
         outer.as(gtk.Widget).addCssClass("dkde-centre");
         outer.as(gtk.Widget).setSizeRequest(380, -1);
-        outer.as(gtk.Widget).setMarginTop(16);
-        outer.as(gtk.Widget).setMarginBottom(16);
-        outer.as(gtk.Widget).setMarginStart(16);
-        outer.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(outer.as(gtk.Widget), 16);
 
         const head = gtk.Box.new(.horizontal, 8);
         const title = gtk.Label.new(common.tr("Notifications"));
@@ -605,7 +602,7 @@ pub const Notifications = struct {
 
     fn fillCentre(self: *Notifications) void {
         const list = self.centre_list orelse return;
-        while (list.as(gtk.Widget).getFirstChild()) |child| list.remove(child);
+        common.widgets.clear(list);
         if (self.history.items.items.len == 0) {
             const empty = gtk.Label.new(common.tr("No notifications"));
             empty.as(gtk.Widget).addCssClass("dim-label");

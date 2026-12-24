@@ -864,7 +864,7 @@ pub const Store = struct {
     }
 
     fn clearDetail(self: *Store) void {
-        while (self.detail.as(gtk.Widget).getFirstChild()) |child| self.detail.remove(child);
+        common.widgets.clear(self.detail);
     }
 
     fn showNothing(self: *Store) void {

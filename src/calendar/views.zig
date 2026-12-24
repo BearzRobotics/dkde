@@ -641,7 +641,7 @@ pub const Views = struct {
     // ---- the lists --------------------------------------------------------------------------------------
 
     fn clear(box: *gtk.Box) void {
-        while (box.as(gtk.Widget).getFirstChild()) |c| box.remove(c);
+        common.widgets.clear(box);
     }
 
     fn fillAgenda(self: *Views) void {

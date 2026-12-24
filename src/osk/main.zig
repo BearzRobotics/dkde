@@ -100,10 +100,7 @@ pub const Osk = struct {
             .keyboard_mode = .none, // the keys go to the program that has the focus, not to this window
         });
         const root = gtk.Box.new(.vertical, 4);
-        root.as(gtk.Widget).setMarginTop(6);
-        root.as(gtk.Widget).setMarginBottom(6);
-        root.as(gtk.Widget).setMarginStart(6);
-        root.as(gtk.Widget).setMarginEnd(6);
+        common.widgets.margins(root.as(gtk.Widget), 6);
         window.setChild(root.as(gtk.Widget));
         self.window = window;
         self.root = root;
@@ -151,7 +148,7 @@ pub const Osk = struct {
         for (self.keys.items) |k| self.allocator.destroy(k);
         self.keys.clearRetainingCapacity();
         const root = self.root.?;
-        while (root.as(gtk.Widget).getFirstChild()) |child| root.remove(child);
+        common.widgets.clear(root);
     }
 
     fn rebuild(self: *Osk) void {
@@ -500,10 +497,7 @@ pub const Osk = struct {
         popover.setPosition(.top);
         log.debug("layout chooser: {d} layouts", .{self.catalog.items.len});
         const box = gtk.Box.new(.vertical, 6);
-        box.as(gtk.Widget).setMarginTop(8);
-        box.as(gtk.Widget).setMarginBottom(8);
-        box.as(gtk.Widget).setMarginStart(8);
-        box.as(gtk.Widget).setMarginEnd(8);
+        common.widgets.margins(box.as(gtk.Widget), 8);
         const search = gtk.SearchEntry.new();
         _ = gtk.SearchEntry.signals.search_changed.connect(search, *Osk, &onSearch, self, .{});
         const list = gtk.Box.new(.vertical, 2);
@@ -538,7 +532,7 @@ pub const Osk = struct {
 
     fn fillChooser(self: *Osk, filter: []const u8) void {
         const list = self.chooser_list orelse return;
-        while (list.as(gtk.Widget).getFirstChild()) |child| list.remove(child);
+        common.widgets.clear(list);
         var shown: usize = 0;
         for (self.catalog.items, 0..) |entry, i| {
             if (shown >= 80) break;

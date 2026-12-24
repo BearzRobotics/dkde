@@ -180,7 +180,7 @@ pub const Section = struct {
     }
 
     fn clearFound(self: *Section) void {
-        while (self.found_box.as(gtk.Widget).getFirstChild()) |c| self.found_box.remove(c);
+        common.widgets.clear(self.found_box);
     }
 
     const FoundCtx = struct { page: *Section, name: [:0]u8, url: [:0]u8 };
@@ -224,7 +224,7 @@ pub const Section = struct {
     const RowCtx = struct { page: *Section, id: [:0]u8 };
 
     fn reload(self: *Section) void {
-        while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
+        common.widgets.clear(self.list);
         var cfg = common.Config.load(gpa, "dkde.toml") catch return;
         defer cfg.deinit();
         var accounts = caldav.loadAccounts(gpa, &cfg) catch return;

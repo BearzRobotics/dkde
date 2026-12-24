@@ -280,10 +280,7 @@ const DocView = struct {
         self.sidebar_list.setSelectionMode(.single);
         _ = gtk.ListBox.signals.row_activated.connect(self.sidebar_list, *DocView, &onRowActivated, self, .{});
         const side_buttons = gtk.Box.new(.horizontal, 4);
-        side_buttons.as(gtk.Widget).setMarginStart(4);
-        side_buttons.as(gtk.Widget).setMarginEnd(4);
-        side_buttons.as(gtk.Widget).setMarginTop(4);
-        side_buttons.as(gtk.Widget).setMarginBottom(4);
+        common.widgets.margins(side_buttons.as(gtk.Widget), 4);
         const add_bm = gtk.Button.newWithLabel(common.tr("Add"));
         add_bm.as(gtk.Widget).setTooltipText(common.tr("Bookmark the page you are looking at"));
         const remove_bm = gtk.Button.newWithLabel(common.tr("Remove"));
@@ -771,10 +768,7 @@ const DocView = struct {
         dialog.setDefaultSize(340, -1);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         dialog.setChild(box.as(gtk.Widget));
         const label = gtk.Label.new(common.tr("This document is protected. Enter its password."));
         label.setWrap(1);
@@ -1988,10 +1982,7 @@ const DocView = struct {
         dialog.setDefaultSize(380, 220);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         dialog.setChild(box.as(gtk.Widget));
 
         const view = gtk.TextView.new();
@@ -2563,7 +2554,7 @@ const DocView = struct {
     // ---- bookmarks ----------------------------------------------------------------------------------------
 
     fn rebuildSidebar(self: *DocView) void {
-        while (self.sidebar_list.as(gtk.Widget).getFirstChild()) |child| self.sidebar_list.remove(child);
+        common.widgets.clear(self.sidebar_list);
         self.rows.clearRetainingCapacity();
         if (self.outline_arena) |*a| a.deinit();
         self.outline_arena = null;
@@ -2673,10 +2664,7 @@ const DocView = struct {
         dialog.setDefaultSize(340, -1);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         dialog.setChild(box.as(gtk.Widget));
         const entry = gtk.Entry.new();
         // A starting title: the text at the top of the page, or "Page N".

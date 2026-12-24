@@ -209,3 +209,31 @@ test "a few animation artefacts do not break the match" {
     @memset(next[101 * 16 ..][0..16], 78);
     try std.testing.expectEqual(Scroll{ .moved = 40 }, try findScroll(a, prev, next, 4, 200));
 }
+
+/// The folder screenshots go to: the `save-folder` setting (a leading ~ is `home`; it must be an absolute path after
+/// that), else `pictures`/Screenshots. The caller makes it. Owned by the caller.
+pub fn screenshotFolder(allocator: std.mem.Allocator, setting: []const u8, home: []const u8, pictures: []const u8) ![]u8 {
+    const s = std.mem.trim(u8, setting, " \t");
+    if (s.len > 0) {
+        if (s[0] == '~' and (s.len == 1 or s[1] == '/')) return std.fmt.allocPrint(allocator, "{s}{s}", .{ std.mem.trimEnd(u8, home, "/"), s[1..] });
+        if (s[0] == '/') return allocator.dupe(u8, s);
+    }
+    return std.fmt.allocPrint(allocator, "{s}/Screenshots", .{std.mem.trimEnd(u8, pictures, "/")});
+}
+
+test "the screenshot folder follows the setting, and falls back" {
+    const a = std.testing.allocator;
+    const cases = [_][2][]const u8{
+        .{ "", "/home/a/Pictures/Screenshots" },
+        .{ "~/Shots", "/home/a/Shots" },
+        .{ "~", "/home/a" },
+        .{ "/srv/shots", "/srv/shots" },
+        .{ "relative/dir", "/home/a/Pictures/Screenshots" },
+        .{ "~other", "/home/a/Pictures/Screenshots" },
+    };
+    for (cases) |c| {
+        const got = try screenshotFolder(a, c[0], "/home/a", "/home/a/Pictures");
+        defer a.free(got);
+        try std.testing.expectEqualStrings(c[1], got);
+    }
+}

@@ -48,6 +48,7 @@ check "build.dksh" sh tests/build-dksh.sh
 check "config defaults" python3 -I scripts/check-config-defaults.py
 check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 check "window manager on Xvfb" python3 -I tests/wm-live.py
+check "window programs start and draw" python3 -I tests/gui-smoke.py
 
 # The compositor again with the socket tests look through, in a folder of its
 # own so that zig-out/bin stays as a release is built.

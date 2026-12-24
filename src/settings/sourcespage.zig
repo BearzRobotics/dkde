@@ -310,7 +310,7 @@ pub const SourcesPage = struct {
     }
 
     fn clear(list: *gtk.ListBox) void {
-        while (list.as(gtk.Widget).getFirstChild()) |child| list.remove(child);
+        common.widgets.clear(list);
     }
 
     // ---- apk ----

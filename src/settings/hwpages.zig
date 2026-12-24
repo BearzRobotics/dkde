@@ -34,7 +34,7 @@ const gpa = std.heap.c_allocator;
 // ---- shared widgets --------------------------------------------------------------------
 
 pub fn clear(box: *gtk.Box) void {
-    while (box.as(gtk.Widget).getFirstChild()) |child| box.remove(child);
+    common.widgets.clear(box);
 }
 
 pub fn note(box: *gtk.Box, text: [:0]const u8) *gtk.Label {
@@ -147,10 +147,7 @@ pub fn openForm(
     dialog.setDefaultSize(380, -1);
     dialog.as(gtk.Widget).addCssClass("dkde");
     const box = gtk.Box.new(.vertical, 8);
-    box.as(gtk.Widget).setMarginTop(16);
-    box.as(gtk.Widget).setMarginBottom(16);
-    box.as(gtk.Widget).setMarginStart(16);
-    box.as(gtk.Widget).setMarginEnd(16);
+    common.widgets.margins(box.as(gtk.Widget), 16);
     dialog.setChild(box.as(gtk.Widget));
 
     const form = gpa.create(F) catch return;
@@ -2504,10 +2501,7 @@ pub const ShortcutsPage = struct {
         dialog.setDefaultSize(380, 150);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(20);
-        box.as(gtk.Widget).setMarginBottom(20);
-        box.as(gtk.Widget).setMarginStart(20);
-        box.as(gtk.Widget).setMarginEnd(20);
+        common.widgets.margins(box.as(gtk.Widget), 20);
         dialog.setChild(box.as(gtk.Widget));
         var z: [128]u8 = undefined;
         const heading = gtk.Label.new(std.fmt.bufPrintSentinel(&z, "Press the new shortcut for \"{s}\"", .{labwc.dkde_keybinds[index].name}, 0) catch "");

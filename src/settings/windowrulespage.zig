@@ -82,7 +82,7 @@ pub const Panel = struct {
     }
 
     fn refresh(self: *Panel) void {
-        while (self.list.as(gtk.Widget).getFirstChild()) |child| self.list.remove(child);
+        common.widgets.clear(self.list);
         const cfg = self.window.compositorConfig();
         defer @import("shared").config.free(self.window.allocator, cfg);
         for (cfg.rules, 0..) |r, i| {

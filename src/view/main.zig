@@ -2140,7 +2140,7 @@ const Viewer = struct {
     fn fillProperties(self: *Viewer) void {
         if (self.side.as(gtk.Widget).getVisible() == 0) return;
         const grid = self.side_grid;
-        while (grid.as(gtk.Widget).getFirstChild()) |c| grid.remove(c);
+        common.widgets.clear(grid);
         var row: c_int = 0;
         if (self.index >= self.items.items.len) return;
         const it = self.items.items[self.index];
@@ -2292,10 +2292,7 @@ const RenameDialog = struct {
         win.setDefaultSize(380, -1);
         win.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginStart(14);
-        box.as(gtk.Widget).setMarginEnd(14);
-        box.as(gtk.Widget).setMarginTop(14);
-        box.as(gtk.Widget).setMarginBottom(14);
+        common.widgets.margins(box.as(gtk.Widget), 14);
         const label = gtk.Label.new(t("New name:"));
         label.setXalign(0);
         box.append(label.as(gtk.Widget));
@@ -2381,10 +2378,7 @@ const ResizeDialog = struct {
         const grid = gtk.Grid.new();
         grid.setRowSpacing(8);
         grid.setColumnSpacing(10);
-        grid.as(gtk.Widget).setMarginStart(14);
-        grid.as(gtk.Widget).setMarginEnd(14);
-        grid.as(gtk.Widget).setMarginTop(14);
-        grid.as(gtk.Widget).setMarginBottom(14);
+        common.widgets.margins(grid.as(gtk.Widget), 14);
         self.width.setValue(@floatFromInt(w));
         self.height.setValue(@floatFromInt(h));
         self.keep.setActive(1);

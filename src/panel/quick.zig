@@ -711,10 +711,7 @@ const Flyout = struct {
         self.guard = proc.Guard(Flyout).create(self);
 
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         box.as(gtk.Widget).setSizeRequest(320, -1);
         popover.setChild(box.as(gtk.Widget));
 

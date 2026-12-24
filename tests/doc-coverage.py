@@ -39,7 +39,7 @@ SECTION8 = {"dkde-greeter-session", "dkde-greeter-start", "dkde-seatd", "dkde-gu
 REQUIRED_SECTIONS = ["NAME", "SYNOPSIS", "DESCRIPTION", "OPTIONS", "EXIT STATUS", "FILES",
                      "EXAMPLES", "SEE ALSO"]
 CONFIG_PAGES = ["dkde.toml", "panel.toml", "term.toml", "compositor.toml", "greeter.toml",
-                "files.toml", "edit.toml", "hex.toml", "view.toml", "calc.toml", "calendar.toml"]
+                "files.toml", "edit.toml", "hex.toml", "view.toml", "calc.toml", "calendar.toml", "snip.toml"]
 
 failures = []
 

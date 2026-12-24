@@ -610,10 +610,7 @@ pub const GrepPanel = struct {
         window.setTransientFor(self.editor.window.as(gtk.Window));
         window.setDefaultSize(820, 560);
         const box = gtk.Box.new(.vertical, 8);
-        box.as(gtk.Widget).setMarginTop(12);
-        box.as(gtk.Widget).setMarginBottom(12);
-        box.as(gtk.Widget).setMarginStart(12);
-        box.as(gtk.Widget).setMarginEnd(12);
+        common.widgets.margins(box.as(gtk.Widget), 12);
         var buf: [200]u8 = undefined;
         const summary = std.fmt.bufPrintSentinel(&buf, "{d} replacements in {d} files. Nothing is written until you agree.", .{ plan.total(), plan.changes.len }, 0) catch "";
         const label = gtk.Label.new(summary);

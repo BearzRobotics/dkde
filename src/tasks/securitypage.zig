@@ -619,10 +619,7 @@ pub const Page = struct {
         dialog.setDefaultSize(640, 420);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         dialog.setChild(box.as(gtk.Widget));
         const label = gtk.Label.new(intro);
         label.setWrap(1);
@@ -681,10 +678,7 @@ pub const Page = struct {
         dialog.setDefaultSize(460, -1);
         dialog.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 10);
-        box.as(gtk.Widget).setMarginTop(16);
-        box.as(gtk.Widget).setMarginBottom(16);
-        box.as(gtk.Widget).setMarginStart(16);
-        box.as(gtk.Widget).setMarginEnd(16);
+        common.widgets.margins(box.as(gtk.Widget), 16);
         dialog.setChild(box.as(gtk.Widget));
         const l = gtk.Label.new(label);
         l.setWrap(1);

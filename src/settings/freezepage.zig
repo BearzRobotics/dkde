@@ -374,7 +374,7 @@ pub const FreezePage = struct {
         self.summary.setText(text);
         // The profile drop-down follows the setting.
         for (profiles, 0..) |p, i| if (std.mem.eql(u8, p, s.profile)) self.profile.setSelected(@intCast(i));
-        while (self.kept.as(gtk.Widget).getFirstChild()) |child| self.kept.remove(child);
+        common.widgets.clear(self.kept);
         for (s.persist) |path| self.addKept(path);
     }
 
