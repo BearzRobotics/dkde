@@ -339,12 +339,14 @@ pub const Observer = struct {
     finished: *const fn (data: *anyopaque, cancelled: bool, final: Status) void,
     /// Answers "this name is taken" and hears of failures. Null: the person is asked, and shown, in
     /// dialogs.
-    ask: ?*const fn (data: *anyopaque, name: []const u8) Answer = null,
+    ask: ?*const fn (data: *anyopaque, name: []const u8, clash: Clash) Answer = null,
     failed: ?*const fn (data: *anyopaque, text: []const u8) void = null,
 };
 
-/// What to do with an item whose destination exists. The numbers are the dialog's buttons.
-pub const Answer = enum(c_int) { skip = 0, keep_both = 1, replace = 2, replace_all = 3, skip_all = 4, cancel = 5, _ };
+const conflict = @import("conflict.zig");
+/// What to do with an item whose destination exists.
+pub const Answer = conflict.Answer;
+pub const Clash = conflict.Clash;
 
 pub const Phase = enum { counting, working };
 
@@ -370,11 +372,11 @@ pub const Status = struct {
 /// Between two progress notices, so a fast job does not redraw constantly.
 const notify_us = 100_000;
 
-const Policy = enum { ask, replace_all, skip_all };
-
 const Item = struct {
     src: *gio.File,
     dst: *gio.File,
+    /// Inside a folder that is being merged: folders below it merge without asking again.
+    merging: bool = false,
 };
 
 /// Takes out of a selection whatever is inside another file in it (search
@@ -446,7 +448,8 @@ pub const Job = struct {
     made_dirs: std.ArrayList(Item) = .empty,
     /// Source directories to remove once their contents have moved.
     leftover_dirs: std.ArrayList(*gio.File) = .empty,
-    policy: Policy = .ask,
+    /// The answer given for every clash of a kind, when one was.
+    remembered: std.EnumArray(Clash, ?conflict.Action) = .initFill(null),
     done: usize = 0,
     failed: u64 = 0,
     skipped: u64 = 0,
@@ -716,7 +719,28 @@ pub const Job = struct {
         self.current_is_file = info.getFileType() != .directory;
         self.current_size = @intCast(@max(info.getSize(), 0));
 
-        if (self.mode == .move and self.tryRename(item)) {
+        if (present(item.dst)) {
+            // A second source of a name this job has already written.
+            if (self.current_is_file and self.wrote(item.dst)) return self.keepBoth(item);
+            const clash = self.clashOf(item);
+            if (clash != .folder or !item.merging) {
+                if (self.remembered.get(clash)) |action| return self.apply(item, clash, .{ .action = action });
+                return self.askConflict(item, clash);
+            }
+        }
+        self.transfer(item, info, false);
+    }
+
+    fn clashOf(self: *Job, item: Item) Clash {
+        // A link to a folder is not a folder: merging into it would write somewhere else.
+        const folder_there = item.dst.queryFileType(.{ .nofollow_symlinks = true }, null) == .directory;
+        if (self.current_is_file) return if (folder_there) .mismatch else .file;
+        return if (folder_there) .folder else .mismatch;
+    }
+
+    /// Moves, merges or copies the current item; `overwrite` once "Replace" was chosen.
+    fn transfer(self: *Job, item: Item, info: *gio.FileInfo, overwrite: bool) void {
+        if (self.mode == .move and !overwrite and self.tryRename(item)) {
             // A folder moved whole: its files were counted at the start and now count as done.
             if (!self.current_is_file and self.counted) self.countMoved(item.dst);
             return self.advance();
@@ -733,7 +757,7 @@ pub const Job = struct {
         }
         self.current_small = !self.network and info.getFileType() == .regular and info.getSize() < small_file and
             item.src.isNative() != 0 and item.dst.isNative() != 0;
-        self.copyFile(item, false);
+        self.copyFile(item, overwrite);
     }
 
     /// Moves `item.current` off the slot and queues the next step.
@@ -787,6 +811,7 @@ pub const Job = struct {
 
     fn expandDirectory(self: *Job, item: Item) !void {
         var err: ?*glib.Error = null;
+        var merged = false;
         if (item.dst.makeDirectory(null, &err) == 0) {
             // Merging into an existing directory is fine; its permissions stay as they are.
             const exists = if (err) |e| e.matches(gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.exists)) != 0 else false;
@@ -795,6 +820,7 @@ pub const Job = struct {
             // Only a real folder: a link of that name, even to a folder, would
             // send what is copied somewhere else, and "Replace" would overwrite there.
             if (item.dst.queryFileType(.{ .nofollow_symlinks = true }, null) != .directory) return error.NotAFolderThere;
+            merged = true;
         } else {
             // Private while it is filled: the source may be a private folder.
             _ = item.dst.setAttributeUint32("unix::mode", 0o700, .{ .nofollow_symlinks = true }, null, null);
@@ -818,6 +844,7 @@ pub const Job = struct {
             try self.stack.append(self.allocator, .{
                 .src = item.src.getChild(name),
                 .dst = item.dst.getChild(name),
+                .merging = merged,
             });
         }
         if (self.mode == .move) {
@@ -844,13 +871,6 @@ pub const Job = struct {
         if (self.wrote(item.dst)) return self.keepBoth(item);
         if (overwrite and linkLeadsTo(item.src, item.dst))
             return self.fail(item, "this link points at the file it would replace, so the file was left alone");
-        if (!overwrite and present(item.dst)) {
-            switch (self.policy) {
-                .replace_all => return self.copyFile(item, true),
-                .skip_all => return self.skip(),
-                .ask => return self.askConflict(item),
-            }
-        }
         if (self.current_small) {
             var err: ?*glib.Error = null;
             if (item.src.copy(item.dst, .{ .overwrite = overwrite, .nofollow_symlinks = true, .all_metadata = self.mode == .move }, self.cancellable, null, null, &err) == 0) {
@@ -983,41 +1003,51 @@ pub const Job = struct {
 
     // ---- conflicts -------------------------------------------------------
 
-    fn askConflict(self: *Job, item: Item) void {
-        const name = item.dst.getBasename() orelse return self.advance();
-        defer glib.free(name);
-        if (self.observer) |o| if (o.ask) |ask| return self.onAnswer(@backingInt(ask(o.data, std.mem.span(name))));
-        var buf: [512]u8 = undefined;
-        const message = std.fmt.bufPrintSentinel(&buf, "\"{s}\" already exists here", .{std.mem.span(name)}, 0) catch "File already exists";
-        common.dialogs.chooseWithDefault(
-            self.parent,
-            message,
-            common.tr("Replace it, keep both files, or skip this one?"),
-            &.{ "Skip", "Keep Both", "Replace", "Replace All", "Skip All", "Cancel" },
-            5,
-            0,
-            Job,
-            onAnswer,
-            self,
-        );
+    fn askConflict(self: *Job, item: Item, clash: Clash) void {
+        if (self.observer) |o| if (o.ask) |ask| {
+            const name = item.dst.getBasename() orelse return self.advance();
+            defer glib.free(name);
+            return self.apply(item, clash, ask(o.data, std.mem.span(name), clash));
+        };
+        conflict.ask(self.parent, item.src, item.dst, clash, self, onAnswer);
     }
 
-    fn onAnswer(self: *Job, index: c_int) void {
+    fn onAnswer(data: *anyopaque, answer: Answer) void {
+        const self: *Job = @ptrCast(@alignCast(data));
         const item = self.current.?;
-        switch (@as(Answer, @fromBackingInt(@intCast(if (index < 0) 5 else index)))) {
+        if (self.cancellable.isCancelled() != 0) return self.finish(true);
+        self.apply(item, self.clashOf(item), answer);
+    }
+
+    fn apply(self: *Job, item: Item, clash: Clash, answer: Answer) void {
+        if (answer.all and answer.action != .rename) self.remembered.set(clash, answer.action);
+        switch (answer.action) {
+            .cancel => self.finish(true),
             .skip => self.skip(),
-            .skip_all => {
-                self.policy = .skip_all;
-                self.skip();
-            },
-            .replace => self.copyFile(item, true),
-            .replace_all => {
-                self.policy = .replace_all;
-                self.copyFile(item, true);
-            },
             .keep_both => self.keepBoth(item),
-            .cancel, _ => self.finish(true),
+            .rename => self.renameTo(item, answer.name),
+            .replace => {
+                if (clash == .mismatch) return self.fail(item, "a file, a link or a folder of this name is in the way");
+                const info = item.src.queryInfo("standard::type,standard::size", .{ .nofollow_symlinks = true }, self.cancellable, null) orelse
+                    return self.fail(item, "cannot read the source");
+                defer info.as(gobject.Object).unref();
+                self.transfer(item, info, clash == .file);
+            },
         }
+    }
+
+    /// Carries on with `name` in place of the taken one; a name that is taken too asks again.
+    fn renameTo(self: *Job, item: Item, name: []const u8) void {
+        if (!conflict.isName(name)) return self.fail(item, "that is not a file name");
+        const parent = item.dst.getParent() orelse return self.fail(item, "the destination has no folder");
+        defer parent.as(gobject.Object).unref();
+        const namez = self.allocator.dupeSentinel(u8, name, 0) catch return self.fail(item, "out of memory");
+        defer self.allocator.free(namez);
+        const dst = parent.getChild(namez);
+        item.dst.as(gobject.Object).unref();
+        self.current = .{ .src = item.src, .dst = dst };
+        if (sameFile(item.src, dst)) return self.keepBoth(self.current.?);
+        self.process(self.current.?);
     }
 
     fn keepBoth(self: *Job, item: Item) void {
@@ -1060,6 +1090,11 @@ const TestRun = struct {
     }
 };
 
+/// For tests that paste onto folders that are there: merge them; any other question is a mistake.
+fn mergeFolders(_: *anyopaque, _: []const u8, clash: Clash) Answer {
+    return .{ .action = if (clash == .folder) .replace else .cancel };
+}
+
 fn runJobStatus(mode: Mode, sources: []const *gio.File, dest: *gio.File) !Status {
     var run: TestRun = .{ .loop = glib.MainLoop.new(null, 0) };
     defer run.loop.unref();
@@ -1067,6 +1102,7 @@ fn runJobStatus(mode: Mode, sources: []const *gio.File, dest: *gio.File) !Status
         .data = &run,
         .progress = TestRun.progress,
         .finished = TestRun.finished,
+        .ask = mergeFolders,
     });
     run.loop.run();
     try std.testing.expect(!run.cancelled);
@@ -1095,16 +1131,24 @@ fn readFile(dir: []const u8, name: []const u8) ![]u8 {
     return std.testing.allocator.dupe(u8, contents[0..length]);
 }
 
+const skip: Answer = .{ .action = .skip };
+const skip_all: Answer = .{ .action = .skip, .all = true };
+const replace: Answer = .{ .action = .replace };
+const replace_all: Answer = .{ .action = .replace, .all = true };
+
 /// A job whose questions get `answer`, run to its end.
 const Answered = struct {
     run: TestRun,
     answer: Answer,
     asked: u32 = 0,
     failures: u32 = 0,
+    /// Folders that are there are merged, and `answer` is for the rest.
+    merge: bool = false,
 
-    fn onAsk(data: *anyopaque, _: []const u8) Answer {
+    fn onAsk(data: *anyopaque, _: []const u8, clash: Clash) Answer {
         const run: *TestRun = @ptrCast(@alignCast(data));
         const self: *Answered = @fieldParentPtr("run", run);
+        if (self.merge and clash == .folder) return replace;
         self.asked += 1;
         return self.answer;
     }
@@ -1116,7 +1160,11 @@ const Answered = struct {
     }
 
     fn go(mode: Mode, base: []const u8, sources: []const []const u8, dest: []const u8, answer: Answer) !Answered {
-        var self: Answered = .{ .run = .{ .loop = glib.MainLoop.new(null, 0) }, .answer = answer };
+        return goWith(mode, base, sources, dest, answer, false);
+    }
+
+    fn goWith(mode: Mode, base: []const u8, sources: []const []const u8, dest: []const u8, answer: Answer, merge: bool) !Answered {
+        var self: Answered = .{ .run = .{ .loop = glib.MainLoop.new(null, 0) }, .answer = answer, .merge = merge };
         defer self.run.loop.unref();
         var files: [4]*gio.File = undefined;
         for (sources, 0..) |name, i| files[i] = try fileAt(base, name);
@@ -1135,8 +1183,71 @@ const Answered = struct {
     }
 };
 
+/// "from/photos" (a new file, a clashing one, a folder in a folder) onto a "to/photos" that is there.
+fn twoFolders(base: []const u8) !void {
+    for ([_][]const u8{ "from", "from/photos", "from/photos/deep", "to", "to/photos", "to/photos/deep" }) |name| try makeFolder(base, name);
+    try writeFile(base, "from/photos/new", "new");
+    try writeFile(base, "from/photos/deep/one", "coming");
+    try writeFile(base, "to/photos/deep/one", "there");
+    try writeFile(base, "to/photos/kept", "kept");
+}
+
+test "a folder that is there is asked about once; merged, its files are still asked about" {
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try twoFolders(base);
+        const r = try Answered.go(mode, base, &.{"from/photos"}, "to", replace);
+        // The folder, then the file; not the folder inside.
+        try std.testing.expectEqual(@as(u32, 2), r.asked);
+        try expectContent(base, "to/photos/new", "new");
+        try expectContent(base, "to/photos/deep/one", "coming");
+        try expectContent(base, "to/photos/kept", "kept");
+    }
+}
+
+test "merging all folders does not answer for the files in them" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try twoFolders(base);
+    const r = try Answered.go(.copy, base, &.{"from/photos"}, "to", replace_all);
+    try std.testing.expectEqual(@as(u32, 2), r.asked);
+}
+
+test "a folder that is there can be skipped or kept beside the new one" {
+    for ([_]Answer{ skip, .{ .action = .keep_both } }) |answer| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try twoFolders(base);
+        const r = try Answered.go(.copy, base, &.{"from/photos"}, "to", answer);
+        try std.testing.expectEqual(@as(u32, 1), r.asked);
+        try expectContent(base, "to/photos/deep/one", "there");
+        if (answer.action == .keep_both) try expectContent(base, "to/photos (copy 1)/deep/one", "coming") else try expectGone(base, "to/photos/new");
+    }
+}
+
+test "a new name puts the item beside the one that is there, and a path is not a name" {
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try olderFiles(base);
+        const r = try Answered.go(mode, base, &.{"from/a"}, "to", .{ .action = .rename, .name = "c" });
+        try std.testing.expectEqual(@as(u32, 1), r.asked);
+        try expectContent(base, "to/a", "old a");
+        try expectContent(base, "to/c", "new a");
+        // Not a file name: that item fails, and nothing is replaced.
+        const again = try Answered.go(mode, base, &.{"from/b"}, "to", .{ .action = .rename, .name = "../out" });
+        try std.testing.expectEqual(@as(u32, 1), again.failures);
+        try expectContent(base, "to/b", "old b");
+    }
+}
+
 /// "from" with a and b, and "to" with older files of the same names.
-fn clash(base: []const u8) !void {
+fn olderFiles(base: []const u8) !void {
     try makeFolder(base, "from");
     try makeFolder(base, "to");
     try writeFile(base, "from/a", "new a");
@@ -1166,15 +1277,16 @@ test "what failed or was skipped is not counted as done" {
     const root = try scratch();
     defer removeScratch(root);
     const base = std.mem.span(root);
-    try clash(base);
+    try olderFiles(base);
     try writeFile(base, "from/c", "new c");
     try makeFolder(base, "from/d");
     try writeFile(base, "to/d", "a file in the way of a folder");
-    const r = try Answered.go(.copy, base, &.{ "from/a", "from/b", "from/c", "from/d" }, "to", .skip_all);
+    const r = try Answered.go(.copy, base, &.{ "from/a", "from/b", "from/c", "from/d" }, "to", skip_all);
     const final = r.run.final.?;
     try std.testing.expectEqual(@as(u64, 1), final.files_done);
-    try std.testing.expectEqual(@as(u64, 2), final.skipped);
-    try std.testing.expectEqual(@as(u64, 1), final.failed);
+    // The file in the way of the folder is asked about too.
+    try std.testing.expectEqual(@as(u64, 3), final.skipped);
+    try std.testing.expectEqual(@as(u64, 0), final.failed);
 }
 
 test "a folder is not merged through a link or onto a file of its name" {
@@ -1194,7 +1306,7 @@ test "a folder is not merged through a link or onto a file of its name" {
         defer std.testing.allocator.free(target);
         try std.testing.expect(link.makeSymbolicLink(target, null, null) != 0);
         errdefer std.debug.print("{t}\n", .{mode});
-        const r = try Answered.go(mode, base, &.{ "from/photos", "from/empty" }, "to", .replace_all);
+        const r = try Answered.go(mode, base, &.{ "from/photos", "from/empty" }, "to", replace_all);
         try std.testing.expectEqual(@as(u32, 2), r.failures);
         try expectContent(base, "elsewhere/one", "must stay");
         try expectContent(base, "to/empty", "a file where a folder would go");
@@ -1209,19 +1321,19 @@ test "a folder is not merged through a link or onto a file of its name" {
 test "an existing file is changed only as the answer says, copying or moving" {
     const Case = struct { answer: Answer, asked: u32, a: []const u8, b: []const u8, cancelled: bool = false };
     const cases = [_]Case{
-        .{ .answer = .skip, .asked = 2, .a = "old a", .b = "old b" },
-        .{ .answer = .skip_all, .asked = 1, .a = "old a", .b = "old b" },
-        .{ .answer = .replace, .asked = 2, .a = "new a", .b = "new b" },
-        .{ .answer = .replace_all, .asked = 1, .a = "new a", .b = "new b" },
-        .{ .answer = .keep_both, .asked = 2, .a = "old a", .b = "old b" },
-        .{ .answer = .cancel, .asked = 1, .a = "old a", .b = "old b", .cancelled = true },
+        .{ .answer = skip, .asked = 2, .a = "old a", .b = "old b" },
+        .{ .answer = skip_all, .asked = 1, .a = "old a", .b = "old b" },
+        .{ .answer = replace, .asked = 2, .a = "new a", .b = "new b" },
+        .{ .answer = replace_all, .asked = 1, .a = "new a", .b = "new b" },
+        .{ .answer = .{ .action = .keep_both }, .asked = 2, .a = "old a", .b = "old b" },
+        .{ .answer = .{ .action = .cancel }, .asked = 1, .a = "old a", .b = "old b", .cancelled = true },
     };
     for ([_]Mode{ .copy, .move }) |mode| for (cases) |case| {
         const root = try scratch();
         defer removeScratch(root);
         const base = std.mem.span(root);
-        try clash(base);
-        errdefer std.debug.print("{t} {t}\n", .{ mode, case.answer });
+        try olderFiles(base);
+        errdefer std.debug.print("{t} {t} all={}\n", .{ mode, case.answer.action, case.answer.all });
         const r = try Answered.go(mode, base, &.{ "from/a", "from/b" }, "to", case.answer);
         try std.testing.expectEqual(case.asked, r.asked);
         try std.testing.expectEqual(@as(u32, 0), r.failures);
@@ -1229,7 +1341,7 @@ test "an existing file is changed only as the answer says, copying or moving" {
         try expectContent(base, "to/a", case.a);
         try expectContent(base, "to/b", case.b);
         // A source goes only when it was moved: replaced, or kept under another name.
-        const taken = case.answer == .replace or case.answer == .replace_all or case.answer == .keep_both;
+        const taken = case.answer.action == .replace or case.answer.action == .keep_both;
         if (mode == .move and taken) {
             try expectGone(base, "from/a");
             try expectGone(base, "from/b");
@@ -1249,7 +1361,7 @@ test "a broken link in the way is a name taken: it is asked about, not replaced"
         try makeFolder(base, "to");
         try writeFile(base, "from/dang", "new");
         try makeLink(base, "nowhere", "to/dang");
-        const r = try Answered.go(mode, base, &.{"from/dang"}, "to", .skip);
+        const r = try Answered.go(mode, base, &.{"from/dang"}, "to", skip);
         try std.testing.expectEqual(@as(u32, 1), r.asked);
         const link = try fileAt(base, "to/dang");
         defer link.as(gobject.Object).unref();
@@ -1269,7 +1381,7 @@ test "replacing a file with a link to it keeps the content" {
         var buf: [512]u8 = undefined;
         const link = try std.fmt.bufPrintSentinel(&buf, "{s}/a/report", .{base}, 0);
         if (symlink("../b/report", link) != 0) return error.LinkFailed;
-        const got = try Answered.go(mode, base, &.{"a/report"}, "b", .replace);
+        const got = try Answered.go(mode, base, &.{"a/report"}, "b", replace);
         try std.testing.expectEqual(@as(u32, 1), got.failures);
         const text = try readFile(base, "b/report");
         defer std.testing.allocator.free(text);
@@ -1287,7 +1399,7 @@ test "two sources of one name do not overwrite each other" {
     try writeFile(base, "a/x", "old x");
     try writeFile(base, "to/x", "there");
     try writeFile(base, "b/x", "second");
-    _ = try Answered.go(.move, base, &.{ "a/x", "b/x" }, "to", .replace_all);
+    _ = try Answered.go(.move, base, &.{ "a/x", "b/x" }, "to", replace_all);
     const first = try readFile(base, "to/x");
     defer std.testing.allocator.free(first);
     try std.testing.expectEqualStrings("old x", first);
@@ -1377,7 +1489,7 @@ test "a move that skips a file keeps it, and the folder that holds it" {
     try writeFile(base, "from/dir/taken", "mine");
     try writeFile(base, "from/dir/free", "free");
     try writeFile(base, "to/dir/taken", "theirs");
-    _ = try Answered.go(.move, base, &.{"from/dir"}, "to", .skip);
+    _ = try Answered.goWith(.move, base, &.{"from/dir"}, "to", skip, true);
     try expectContent(base, "from/dir/taken", "mine");
     try expectContent(base, "to/dir/taken", "theirs");
     try expectContent(base, "to/dir/free", "free");
@@ -1400,7 +1512,7 @@ test "a copy or move that fails leaves the source" {
         defer std.testing.allocator.free(locked);
         _ = std.c.chmod(locked, 0o500);
         defer _ = std.c.chmod(locked, 0o700);
-        const r = try Answered.go(mode, base, &.{ "from/a", "from/dir" }, "locked", .replace_all);
+        const r = try Answered.go(mode, base, &.{ "from/a", "from/dir" }, "locked", replace_all);
         try std.testing.expectEqual(@as(u32, 2), r.failures);
         try expectContent(base, "from/a", "a");
         try expectContent(base, "from/dir/b", "b");
@@ -1573,7 +1685,7 @@ test "a move whose original cannot be removed is reported, not counted as moved"
     defer std.testing.allocator.free(locked);
     _ = std.c.chmod(locked, 0o500);
     defer _ = std.c.chmod(locked, 0o700);
-    const r = try Answered.go(.move, base, &.{"ro/f"}, "to", .replace_all);
+    const r = try Answered.go(.move, base, &.{"ro/f"}, "to", replace_all);
     try std.testing.expectEqual(@as(u32, 1), r.failures);
     try std.testing.expectEqual(@as(u64, 1), r.run.final.?.failed);
     try expectContent(base, "ro/f", "keep me");

@@ -86,7 +86,7 @@ The status bar under the list says how many items the folder holds (or how many 
 
 * **Delete** and the **Trash** button move files to the Trash (freedesktop trash, also on other drives) and can be undone with Restore, but a Trash on a drive that is full or read-only may refuse.
 * **Delete Permanently** (Shift+Delete, or in the Trash) and **Empty Trash** remove files for good. Each asks "Delete permanently?" or "Empty the Trash?" first and says it cannot be undone. Recovery needs a backup.
-* **Paste and drag and drop** that meet a file of the same name ask "already exists here": Skip, Keep Both, Replace, Replace All, Skip All or Cancel. **Replace** and **Replace All** overwrite the old file. A **cut** (move) removes the original after copying.
+* **Paste and drag and drop** that meet a name already taken open a window showing both, with their size (a folder: how many items) and when each changed. **Replace** overwrites the old file; for a folder the button is **Merge**, which adds what is new and still asks before replacing any file in it. **Keep Both** adds the new one as "name (copy 1)". Type another **Name** and choose **Rename** to use that. **Skip** leaves this one, **Cancel** stops the whole paste. **Do this for all** repeats the answer for the clashes of the same kind (files, or folders) that follow; merging all folders does not replace any file without asking. A file cannot replace a folder, or a folder a file. A **cut** (move) removes the original after copying.
 * **Run as Administrator**, **Open Folder as Administrator**, mounting and unmounting drives without udisks use the elevation helper (sudo, with a password dialog of dkde's own). Everything done in a window opened this way runs as root: take care.
 * **Extract Here** and **Extract To** create files; they stop at 16 GB or a million entries and do not overwrite outside the destination (see ARCHIVES).
 * Custom commands (**[context-commands]** in files.toml(5)) run any shell command you configured on the selection.
@@ -213,7 +213,7 @@ Checksum = "sha256sum %F | dkde-edit"
 
 Check the exit status in a script: 0 after a normal close, 2 for an unknown option such as `dkde-files --bogus`, with the message on standard error.
 
-**Warning:** **Shift+Delete** (and Empty Trash) removes files for good after one confirmation, and **Replace** in the "already exists here" dialog overwrites the old file. Anything started as administrator runs as root. See DESTRUCTIVE OPERATIONS.
+**Warning:** **Shift+Delete** (and Empty Trash) removes files for good after one confirmation, and **Replace** in the window that asks about a taken name overwrites the old file. Anything started as administrator runs as root. See DESTRUCTIVE OPERATIONS.
 
 # DIAGNOSTICS
 "cannot create the window: ERROR"

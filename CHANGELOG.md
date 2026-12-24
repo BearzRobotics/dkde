@@ -11,6 +11,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - Files could not open any archive, and the PDF viewer could not draw new documents, if they had been running since
   before a package upgrade.
 - `dkde-theme` follows `$HOME` for where it installs a theme.
+- Files: when a name is taken, a window compares the two and offers Replace or Merge, Keep Both, Rename, Skip and
+  "do this for all". Folders are no longer merged without asking.
 
 ## 0.3.9-rc29 (2026-12-24)
 
