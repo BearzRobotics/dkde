@@ -3236,7 +3236,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         addSection(page, common.tr("On-screen keyboard"));
         const osk_layouts = gtk.Entry.new();
         osk_layouts.as(gtk.Widget).setSizeRequest(260, -1);
-        osk_layouts.setPlaceholderText("us, de(nodeadkeys), custom:mine");
+        osk_layouts.setPlaceholderText(common.tr("Empty: the same as your keyboard"));
         if (self.shared.getStringList(self.allocator, "osk", "layouts") catch null) |list| {
             defer common.config.freeStringList(self.allocator, list);
             var joined: std.ArrayList(u8) = .empty;

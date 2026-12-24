@@ -31,7 +31,7 @@ Modifiers are latched, because a finger cannot hold one down. **Shift**, **Ctrl*
 A key goes down when pressed and up when let go, so the program's own key repeat works when a key is held.
 
 # LAYOUTS
-The layout button at the top left names the layout on screen and opens a list of them with a search box. The list shows, in this order, the layouts named in **[osk] layouts** of dkde.toml, your own layout files, and then every layout and variant the system's xkb data has (hundreds: **us**, **gb**, **de**, **fr**, **ru**, **de(nodeadkeys)**, **us(dvorak)**, **us(colemak)** and so on). Type in the search box to narrow it; the real keyboard types there while the list is open. Choosing one switches at once and is remembered as **[osk] layout**.
+The layout button at the top left names the layout on screen and opens a list of them with a search box. The list shows, in this order, the layouts named in **[osk] layouts** of dkde.toml (or, with none named, the ones your real keyboard is set to), your own layout files, and then every layout and variant the system's xkb data has (hundreds: **us**, **gb**, **de**, **fr**, **ru**, **de(nodeadkeys)**, **us(dvorak)**, **us(colemak)** and so on). Type in the search box to narrow it; the real keyboard types there while the list is open. Choosing one switches at once and is remembered as **[osk] layout**.
 
 A layout is named as xkb names it: **de**, or **de(nodeadkeys)** for a variant, or **custom:NAME** for your own file. Layouts you put in **~/.config/xkb** (see **xkeyboard-config**) work too, since the keymap is compiled by libxkbcommon. Dead keys are shown as the mark they add and work as on a real keyboard.
 
@@ -94,7 +94,7 @@ Nothing on standard output. Messages go to standard error and to the DKDE log.
 
 # FILES
 **~/.config/dkde/dkde.toml** (**[osk]**)
-: **layouts** (list; default **["us"]**), **layout** (the one on screen; set by the keyboard), **key-height** (pixels, 24 to 120; default 48) and **reserve-space** (keep other windows clear of the keyboard; default true). See **dkde.toml**(5).
+: **layouts** (list; default empty, meaning the real keyboard's), **layout** (the one on screen; set by the keyboard), **key-height** (pixels, 24 to 120; default 48) and **reserve-space** (keep other windows clear of the keyboard; default true). See **dkde.toml**(5).
 
 **~/.config/dkde/osk/NAME.layout**
 : Your own layouts.

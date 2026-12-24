@@ -33,6 +33,7 @@ const session_dirs = [_]struct { dir: []const u8, x11: bool }{
 
 /// Remembers the last session chosen, when the greeter's account may write it.
 const last_session_file = "/var/cache/dkde-greeter/last-session";
+const layouts = @import("layouts.zig");
 
 /// One account in the list style: its name, picture, and (when chosen) the sign-in box.
 const Row = struct {
@@ -83,6 +84,11 @@ const Greeter = struct {
     login_box: *gtk.Box = undefined,
     login_parent: ?*gtk.Box = null,
     session_button: ?*gtk.MenuButton = null,
+    /// The keyboard layout chooser; null when the compositor cannot be told.
+    layout_drop: ?*gtk.DropDown = null,
+    /// xkb's list of layouts (the entries point into its text, which is kept), filling `layout_count`.
+    layout_list: [256]layouts.Layout = undefined,
+    layout_count: usize = 0,
     session_parent: ?*gtk.Box = null,
 
     fn destroy(self: *Greeter) void {
@@ -199,7 +205,10 @@ const Greeter = struct {
                 placed_session = true;
                 bar.append(self.sessions_box.as(gtk.Widget));
             },
-            .keyboard => if (common.proc.hasProgram("dkde-osk")) bar.append(self.keyboardButton()),
+            .keyboard => {
+                if (self.layoutChooser()) |w| bar.append(w);
+                if (common.proc.hasProgram("dkde-osk")) bar.append(self.keyboardButton());
+            },
             .power => if (common.power.system_probe.has_logind(null)) bar.append(self.powerMenu()),
             .clock => {
                 self.clock = gtk.Label.new("");
@@ -210,6 +219,76 @@ const Greeter = struct {
             },
         };
         return bar.as(gtk.Widget);
+    }
+
+    /// The keyboard layout to type the password in. Choosing one rewrites the settings file that
+    /// dkde-greeter-session gave our compositor, which reads it again at once.
+    fn layoutChooser(self: *Greeter) ?*gtk.Widget {
+        if (self.layout_drop != null or glib.getenv("DKDE_COMPOSITOR_CONFIG") == null) return null;
+        const who = glib.getenv("DKDE_SESSION_COMPOSITOR") orelse return null;
+        if (!std.mem.eql(u8, std.mem.span(who), "dkde-compositor")) return null;
+        const root = if (glib.getenv("XKB_CONFIG_ROOT")) |r| std.mem.span(r) else "/usr/share/X11/xkb";
+        var path_buf: [600]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/rules/base.lst", .{root}, 0) catch return null;
+        var data: [*]u8 = undefined;
+        var len: usize = 0;
+        if (glib.fileGetContents(path.ptr, @ptrCast(&data), &len, null) == 0) return null;
+        self.layout_count = layouts.parseList(data[0..len], &self.layout_list).len;
+        if (self.layout_count == 0) return null;
+        const names = gtk.StringList.new(null);
+        var buf: [256]u8 = undefined;
+        const system = std.mem.span(glib.getenv("XKB_DEFAULT_LAYOUT") orelse "us");
+        if (std.fmt.bufPrintSentinel(&buf, "{s} ({s})", .{ common.tr("System"), system }, 0)) |label| names.append(label.ptr) else |_| names.append(common.tr("System"));
+        for (self.layout_list[0..self.layout_count]) |l| {
+            const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{l.name}, 0) catch continue;
+            names.append(name.ptr);
+        }
+        const drop = gtk.DropDown.new(names.as(gio.ListModel), null);
+        drop.setExpression(gtk.PropertyExpression.new(gtk.StringObject.getGObjectType(), null, "string").as(gtk.Expression));
+        drop.setEnableSearch(1);
+        drop.as(gtk.Widget).setTooltipText(common.tr("Keyboard layout"));
+        _ = gobject.Object.signals.notify.connect(drop, *Greeter, &onLayoutChosen, self, .{ .detail = "selected" });
+        self.layout_drop = drop;
+        return drop.as(gtk.Widget);
+    }
+
+    /// The code of the chosen layout; empty for the system's.
+    fn chosenLayout(self: *Greeter) []const u8 {
+        const drop = self.layout_drop orelse return "";
+        const i = drop.getSelected();
+        return if (i == 0 or i > self.layout_count) "" else self.layout_list[i - 1].code;
+    }
+
+    fn onLayoutChosen(_: *gtk.DropDown, _: *gobject.ParamSpec, self: *Greeter) callconv(.c) void {
+        const path = std.mem.span(glib.getenv("DKDE_COMPOSITOR_CONFIG") orelse return);
+        const code = self.chosenLayout();
+        const layout = if (code.len > 0) code else std.mem.span(glib.getenv("XKB_DEFAULT_LAYOUT") orelse "us");
+        const variant = if (code.len > 0) "" else if (glib.getenv("XKB_DEFAULT_VARIANT")) |v| std.mem.span(v) else "";
+        var buf: [400]u8 = undefined;
+        const text = layouts.config(&buf, layout, variant) orelse return;
+        common.fsio.writeFileAtomic(path, text) catch |err| std.log.warn("cannot set the keyboard layout: {s}", .{@errorName(err)});
+        _ = self.password.as(gtk.Widget).grabFocus();
+    }
+
+    /// The layout `user` last signed in with, beside their remembered session.
+    fn layoutFileOf(self: *Greeter, buf: []u8, user: []const u8) ?[:0]const u8 {
+        if (self.theme.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.layout", .{ self.theme.user_cache, user }, 0) catch null;
+    }
+
+    fn showLayoutFor(self: *Greeter, user: []const u8) void {
+        const drop = self.layout_drop orelse return;
+        var path_buf: [600]u8 = undefined;
+        var buf: [512]u8 = undefined;
+        var want: []const u8 = "";
+        if (self.layoutFileOf(&path_buf, user)) |path| if (readOwnFile(&buf, path)) |text| {
+            want = std.mem.trim(u8, text, " \n\r\t");
+        };
+        var selected: c_uint = 0;
+        for (self.layout_list[0..self.layout_count], 1..) |l, i| if (std.mem.eql(u8, l.code, want)) {
+            selected = @intCast(i);
+        };
+        drop.setSelected(selected);
     }
 
     /// Shows or hides the on-screen keyboard (dkde-osk), for a screen without a keyboard.
@@ -559,6 +638,7 @@ const Greeter = struct {
         const name: [:0]const u8 = if (index < self.names.items.len) self.names.items[index] else "";
         // The guest has no password: the box shows only the button.
         if (self.stage != .asking) self.password.as(gtk.Widget).setVisible(@intFromBool(!self.isGuest(index)));
+        if (name.len > 0) self.showLayoutFor(name);
         // Each account starts with the desktop it chose last time.
         if (name.len > 0 and self.sessions.items.len > 1) {
             self.sessions_box.setSelected(self.preferredSessionFor(name));
@@ -718,6 +798,10 @@ const Greeter = struct {
         const user = self.users.getSelected();
         if (user >= self.names.items.len) return;
         var buf: [600]u8 = undefined;
+        if (self.layout_drop != null) if (self.layoutFileOf(&buf, self.names.items[user])) |path| {
+            const code = self.chosenLayout();
+            common.fsio.writeFileAtomic(path, if (code.len > 0) code else "system") catch |err| std.log.warn("cannot remember the layout: {s}", .{@errorName(err)});
+        };
         if (self.sessionFileOf(&buf, self.names.items[user])) |path| common.fsio.writeFileAtomic(path, file) catch |err| std.log.warn("cannot remember the session: {s}", .{@errorName(err)});
     }
 
@@ -1107,6 +1191,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("layouts.zig");
     _ = @import("greetd.zig");
     _ = @import("theme.zig");
 }

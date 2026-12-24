@@ -18,6 +18,9 @@ const layout = @import("layout.zig");
 const state = @import("state.zig");
 const vk = @import("vk.zig");
 const xkb = @import("xkb.zig");
+const syslayouts = @import("system.zig");
+const toml = @import("toml");
+const x11 = @import("x11.zig");
 
 pub const std_options: std.Options = .{ .logFn = core.log.logFn, .log_level = .debug };
 
@@ -75,16 +78,69 @@ pub const Osk = struct {
         return self;
     }
 
-    /// The layout to start with: the one asked for on the command line, the last one used, else the first one configured.
+    /// The layouts of the real keyboard: the compositor's setting, the X server's, else XKB_DEFAULT_*.
+    fn systemLayouts(a: std.mem.Allocator, out: *std.ArrayList([]u8)) void {
+        if (glib.getenv("DKDE_SESSION_COMPOSITOR")) |who| if (std.mem.eql(u8, std.mem.span(who), "dkde-compositor")) {
+            compositorLayouts(a, out);
+            if (out.items.len > 0) return;
+        };
+        if (x11.active()) {
+            var buf: [1024]u8 = undefined;
+            const rules = syslayouts.rulesNames(x11.rulesProperty(&buf));
+            syslayouts.ids(a, rules.layout, rules.variant, out) catch {};
+            if (out.items.len > 0) return;
+        }
+        const layouts = std.mem.span(glib.getenv("XKB_DEFAULT_LAYOUT") orelse return);
+        const variants = if (glib.getenv("XKB_DEFAULT_VARIANT")) |v| std.mem.span(v) else "";
+        syslayouts.ids(a, layouts, variants, out) catch {};
+    }
+
+    /// compositor.toml's [input] layout and variant.
+    fn compositorLayouts(a: std.mem.Allocator, out: *std.ArrayList([]u8)) void {
+        const path = if (glib.getenv("DKDE_COMPOSITOR_CONFIG")) |p|
+            a.dupeSentinel(u8, std.mem.span(p), 0) catch return
+        else
+            std.fmt.allocPrintSentinel(a, "{s}/dkde/compositor.toml", .{std.mem.span(glib.getUserConfigDir())}, 0) catch return;
+        defer a.free(path);
+        var data: [*]u8 = undefined;
+        var len: usize = 0;
+        if (glib.fileGetContents(path.ptr, @ptrCast(&data), &len, null) == 0) return;
+        defer glib.free(data);
+        var doc = toml.Document.parse(a, data[0..len], .{}, null) catch return;
+        defer doc.deinit();
+        const input = doc.root.getTable("input") orelse return;
+        const layouts = input.get("layout") orelse return;
+        if (layouts != .string) return;
+        const variants = if (input.get("variant")) |v| (if (v == .string) v.string else "") else "";
+        syslayouts.ids(a, layouts.string, variants, out) catch {};
+    }
+
+    /// The layouts that are yours: the ones listed in dkde.toml, or with none listed the real keyboard's.
+    fn yourLayouts(a: std.mem.Allocator, cfg: *common.Config, out: *std.ArrayList([]u8)) void {
+        if (cfg.getStringList(a, "osk", "layouts") catch null) |list| {
+            defer common.config.freeStringList(a, list);
+            for (list) |name| {
+                if (layout.parseId(name) == null) continue;
+                const copy = a.dupe(u8, name) catch continue;
+                out.append(a, copy) catch a.free(copy);
+            }
+        }
+        if (out.items.len == 0) systemLayouts(a, out);
+    }
+
+    /// The layout to start with: the one asked for on the command line, the last one used, else the first of yours.
     fn firstLayout(allocator: std.mem.Allocator, cfg: *common.Config, wanted: ?[]const u8) ![]u8 {
         if (wanted) |w| if (layout.parseId(w) != null) return allocator.dupe(u8, w);
         const last = try cfg.getString(allocator, "osk", "layout", "");
         if (last.len > 0 and layout.parseId(last) != null) return last;
         allocator.free(last);
-        if (try cfg.getStringList(allocator, "osk", "layouts")) |list| {
-            defer common.config.freeStringList(allocator, list);
-            for (list) |name| if (layout.parseId(name) != null) return allocator.dupe(u8, name);
+        var yours: std.ArrayList([]u8) = .empty;
+        defer {
+            for (yours.items) |name| allocator.free(name);
+            yours.deinit(allocator);
         }
+        yourLayouts(allocator, cfg, &yours);
+        for (yours.items) |name| if (layout.parseId(name) != null) return allocator.dupe(u8, name);
         return allocator.dupe(u8, "us");
     }
 
@@ -468,10 +524,13 @@ pub const Osk = struct {
     fn loadCatalog(self: *Osk) void {
         if (self.catalog.items.len > 0) return;
         const a = self.allocator;
-        if (self.cfg.getStringList(a, "osk", "layouts") catch null) |list| {
-            defer common.config.freeStringList(a, list);
-            for (list) |id| if (layout.parseId(id) != null) self.addEntry(id, id);
+        var yours: std.ArrayList([]u8) = .empty;
+        defer {
+            for (yours.items) |id| a.free(id);
+            yours.deinit(a);
         }
+        yourLayouts(a, &self.cfg, &yours);
+        for (yours.items) |id| if (layout.parseId(id) != null) self.addEntry(id, id);
         var custom: std.ArrayList([]u8) = .empty;
         defer {
             for (custom.items) |c| a.free(c);
@@ -761,5 +820,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
 test {
     _ = @import("xkb.zig");
     _ = @import("layout.zig");
+    _ = @import("system.zig");
     _ = @import("state.zig");
 }

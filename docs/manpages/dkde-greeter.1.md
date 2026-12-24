@@ -11,7 +11,7 @@ dkde-greeter [-h | --help] [-V | --version]
 dkde-greeter
 
 # DESCRIPTION
-**dkde-greeter** is the login screen. greetd runs it as an unprivileged user under **dkde-compositor --kiosk** (or a kiosk **labwc**, the backup), through **dkde-greeter-session**(8) and **dkde-greeter-start**(8). It shows the local accounts, a password field and a choice of desktop session, and asks greetd to authenticate the chosen account and, on success, to start the chosen session (normally **dkde-session**(1)). The program does not check passwords itself; greetd and PAM do, and the password is sent to greetd over its private Unix socket (**GREETD_SOCK**) and wiped from the field after use. It takes no operands and is not meant to be started by hand: without greetd's socket it can only report "Could not talk to the login service (greetd)."
+**dkde-greeter** is the login screen. greetd runs it as an unprivileged user under **dkde-compositor --kiosk** (or a kiosk **labwc**, the backup), through **dkde-greeter-session**(8) and **dkde-greeter-start**(8). It shows the local accounts, a password field a choice of desktop session and of keyboard layout, and asks greetd to authenticate the chosen account and, on success, to start the chosen session (normally **dkde-session**(1)). The program does not check passwords itself; greetd and PAM do, and the password is sent to greetd over its private Unix socket (**GREETD_SOCK**) and wiped from the field after use. It takes no operands and is not meant to be started by hand: without greetd's socket it can only report "Could not talk to the login service (greetd)."
 
 It has no option for X11. X11 sessions are chosen in the session list like any other (see SESSIONS); the greeter itself is always a Wayland program.
 

@@ -183,6 +183,12 @@ if (env.XDG_RUNTIME_DIR == null || env.XDG_RUNTIME_DIR == "") {
 var compositor = (env.DKDE_GREETER_COMPOSITOR == null || env.DKDE_GREETER_COMPOSITOR == "") ? "dkde-compositor" : env.DKDE_GREETER_COMPOSITOR
 if (sys.which(compositor) == null) { compositor = "labwc" }
 var exitStatus = 0
+# The login screen's keyboard chooser writes the layout into a settings file of our own, which the compositor
+# reads again when it changes. An administrator's compositor.toml for this account is left in charge instead.
+if (compositor == "dkde-compositor" && (env.DKDE_COMPOSITOR_CONFIG orelse "") == "" && !isFile("${env.XDG_CONFIG_HOME orelse "${env.HOME orelse ""}/.config"}/dkde/compositor.toml")) {
+	rm -f ${env.XDG_RUNTIME_DIR}/compositor.toml
+	env.DKDE_COMPOSITOR_CONFIG = "${env.XDG_RUNTIME_DIR}/compositor.toml"
+}
 if (compositor == "dkde-compositor") {
 	const started = time.now().unix
 	exitStatus = status(dkde-compositor --kiosk dkde-greeter-start)

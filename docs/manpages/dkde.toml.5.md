@@ -126,7 +126,7 @@ Set on **Settings > Accessibility**. Changes apply to running programs at once.
 # [osk]
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| layouts | list of strings | ["us"] | The layouts the on-screen keyboard (**dkde-osk**(1)) lists first, by xkb name (**us**, **de(nodeadkeys)**) or **custom:NAME** for **~/.config/dkde/osk/NAME.layout**. |
+| layouts | list of strings | [] | The layouts the on-screen keyboard (**dkde-osk**(1)) lists first, by xkb name (**us**, **de(nodeadkeys)**) or **custom:NAME** for **~/.config/dkde/osk/NAME.layout**. Empty uses the layouts the real keyboard is set to. |
 | layout | string | "" | The layout on screen; set by the keyboard when you choose one. Empty uses the first of **layouts**. |
 | key-height | integer | 48 | Height of a key in pixels, 24 to 120. |
 | reserve-space | boolean | true | Other windows stay clear of the keyboard while it shows. |

@@ -12,6 +12,7 @@ pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);
     ctx.wayland(mod);
     mod.addImport("core", ctx.core);
+    mod.addImport("toml", ctx.b.dependency("toml", .{ .target = ctx.target, .optimize = ctx.optimize }).module("toml"));
     const xkb_c = ctx.b.addTranslateC(.{ .root_source_file = ctx.b.path("src/osk/c.h"), .target = ctx.target, .optimize = ctx.optimize });
     xkb_c.linkSystemLibrary("xkbcommon", .{});
     mod.addImport("xkbc", xkb_c.createModule());

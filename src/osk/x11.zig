@@ -29,6 +29,24 @@ fn display() ?*x.Display {
     return shared;
 }
 
+/// The root window's _XKB_RULES_NAMES, copied into `buf`; empty when there is none.
+pub fn rulesProperty(buf: []u8) []const u8 {
+    const d = display() orelse return "";
+    const name = x.XInternAtom(d, "_XKB_RULES_NAMES", 1);
+    if (name == 0) return "";
+    var kind: x.Atom = 0;
+    var format: c_int = 0;
+    var count: c_ulong = 0;
+    var left: c_ulong = 0;
+    var data: [*c]u8 = null;
+    if (x.XGetWindowProperty(d, x.XDefaultRootWindow(d), name, 0, 256, 0, x.XA_STRING, &kind, &format, &count, &left, &data) != 0 or data == null) return "";
+    defer _ = x.XFree(data);
+    if (format != 8) return "";
+    const n = @min(buf.len, count);
+    @memcpy(buf[0..n], data[0..n]);
+    return buf[0..n];
+}
+
 fn xidOf(window: *gtk.Window) c_ulong {
     const native: *gtk.Native = @ptrCast(window);
     const surf = native.getSurface() orelse return 0;

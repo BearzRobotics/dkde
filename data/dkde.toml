@@ -79,7 +79,8 @@ focus-ring = false
 [osk]
 # The on-screen keyboard (dkde-osk). Layouts you switch between, by xkb name:
 # "us", "de(nodeadkeys)", "ru", or "custom:NAME" for ~/.config/dkde/osk/NAME.layout.
-layouts = ["us"]
+# Empty: the layouts your real keyboard is set to.
+layouts = []
 # The one on screen; set by the keyboard itself when you choose another.
 layout = ""
 # Height of a key in pixels, 24 to 120.
