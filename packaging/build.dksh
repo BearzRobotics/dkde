@@ -269,10 +269,11 @@ fn installExtras() {
 	sed "s|/usr/bin/dkde-seatd|${prefix}/bin/dkde-seatd|g" data/dinit.d/seatd > ${made}/seatd.dinit
 	sed "s|/usr/bin/dkde-seatd|${prefix}/bin/dkde-seatd|g" data/sysvinit/seatd > ${made}/seatd.sysv
 	if (initSystem == "dinit") {
-		install -d ${etc}/dinit.d
+		# The packaged services live in /lib/dinit.d; /etc/dinit.d is left to the administrator's own and wins.
+		install -d ${destdir}/lib/dinit.d
 		for (entry in glob("data/dinit.d/*")) {
 			const name = path.base(entry)
-			installConfig(name == "seatd" ? "${made}/seatd.dinit" : entry, "${etc}/dinit.d/${name}", "644")
+			installConfig(name == "seatd" ? "${made}/seatd.dinit" : entry, "${destdir}/lib/dinit.d/${name}", "644")
 		}
 	} else if (initSystem == "systemd") {
 		# The distribution's own unit stays (the new one goes beside it), and ExecStart names the greetd that this
