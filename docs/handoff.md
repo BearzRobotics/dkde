@@ -1,4 +1,4 @@
-# Handoff, 2026-12-20
+# Handoff, 2026-12-23
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. The first section is current. Older dated handoffs
@@ -8,11 +8,55 @@ has them. The older `ai/HANDOFF.md` is superseded by this file.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## v0.3.9-rc27 (2026-12-23)
+## Start here (2026-12-23, v0.3.9-rc27 released)
 
-rc27 rolls up everything listed under that heading in CHANGELOG.md: dkde-files features, dkde-edit (12 features, optional LSP), tiling layouts, CalDAV discovery, dkde-help find and highlighting, and the architecture clean-up (module splits, `common.widgets`, `tests/gui-smoke.py`, `snip.toml`). The dinit files were checked on machine 157 in a private dinit instance only; `/lib/dinit.d` there was not touched.
+**rc27 is tagged and published** (pre-release, https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc27: source tarball
+with the Zig dependencies plus `.sha256`; no `.deb`, so build one with `packaging/build-deb.sh`). Before tagging: `zig build`,
+`zig build test`, `tests/doc-coverage.py`, `scripts/check-config-defaults.py` and `tests/cli-contract.sh` passed, and the tarball
+built offline with `packaging/build.sh` (`unshare -rn`, empty HOME). dkbuild (a peer session) was told. The CHANGELOG section
+"0.3.9-rc27" lists everything; the sections below it describe the audit run that led to it. Nothing newer is committed.
 
-## Start here (2026-12-23, audit run: what is built since rc26, what is left)
+Since rc26, in short:
+- dkde-files gap list (details in the section after the next one) and dkde-osk.
+- **dkde-edit**: 12 features (command palette F1, go to symbol, fold, snippets, macros, Markdown preview, EditorConfig, git gutter,
+  compare, replace in files, bracket tools, sticky header) and optional LSP. Code: `src/edit/` (`lsp.zig`, `lspui.zig` and the
+  other pure modules; the plan is `docs/roadmap/edit-missing-features.md`). Servers start only when `lsp-LANGUAGE` is set in
+  `edit.toml`; Settings > Text editor (`src/settings/editorpage.zig`) writes those keys.
+- **Tiling** on dkde-compositor and dkde-wm: pure `src/compositor/src/layout.zig` (master-stack, columns, rows, bottom-stack, grid,
+  monocle; focus/swap by direction), `[windows] tile_layout`, Settings > Windows, keys Super+Shift+T, Super+H/J/K/L,
+  Super+Shift+H/J/K/L, Super+Shift+Return, Super+Ctrl+H/L. Plan: `docs/roadmap/tiling-mode.md`.
+- **CalDAV "Find my calendars"** (`src/common/davdiscover.zig`, Settings > Online accounts); reminders hook for third-party tools.
+- **dkde-help**: Ctrl+F find bar (`src/help/find.zig`) and code-block colours (`src/help/highlight.zig`).
+- Store: the "Not free software" badge sits under the summary. `tests/greeter.py` always ends its session's process group (it
+  used to leak a dbus-daemon and at-spi).
+- Architecture clean-up: `compositor/main.zig` split (`screenlock`, `pointerinput`, `windowanim`, `overviewui`, `applyconfig`) and
+  `files/window.zig` split (`openwith`, `dragdrop`, `archiveui`, `contextmenu`, `undoui`, `partitions`); `common.widgets` for GTK
+  loops; `tests/gui-smoke.py` (14 programs start, draw and stay up; in `tests/all.sh`); `snip.toml`; the compositor's keys are
+  checked against `compositor.toml(5)`; two test files that never ran (calendar editor, pointer input) now run. How the splits were
+  done: moved declarations are `pub`, struct methods are `pub fn`, and a `var` that moved is used as `name.*` elsewhere; avoid module
+  names a local `const` would shadow (`lock`, `window`).
+
+Config decisions: `compositor.toml` is deliberately one file (first wins, never merged, no shipped copy). stream, pointer and notify
+are command-line tools with no config; charmap, color and clock have no settings (what charmap remembers is state, not config).
+There is no Settings page for `snip.toml`.
+
+**Not verified** (unit tests only, or compiled only): Replace in Files, compare, git gutter, snippets, macros, Markdown preview,
+EditorConfig and F12 navigation in dkde-edit; the diagnostic underline drawing; tiling live on dkde-compositor (dkde-wm was driven
+live with `tests/wm-live.py`); CalDAV discovery against any real server (only the loopback test server); Esc and tab switching in
+the help find bar. Cosmetic: GtkSourceView draws the line numbers of folded lines over the next line's number.
+
+**Machine 157** (FenrirOS, SELinux enforcing, a TV others use): its `/lib/dinit.d` holds the OS's own, richer service files (dbus,
+cupsd, greetd differ from `data/dinit.d`). They were not overwritten. The repo's six files were loaded in a private `dinit -u`
+instance as user `test`, and `dinit-check` reported no problems. A real install into `/lib/dinit.d` there would replace working
+login services, so ask the owner first. dinit support is otherwise untested on a real boot.
+
+**Next, in the owner's order:** accessibility settings (text size, cursor, reduce motion, sticky/slow keys, high contrast), store
+background update check, PDF vector print and multi-page selection, terminal hints/broadcast, window previews on the taskbar, OSK
+auto-show on text-field focus, recording, portal backend, then the smaller audit items; Windows builds of the PDF viewer, calc and
+hex editor use GTK4 like `/stuff/git/reio-studio` (the Win32 front ends in `src/calendar/win.zig` and `src/winui` are frozen). The
+remaining audit leftovers are listed below.
+
+## Earlier (2026-12-23, audit run, before rc27)
 
 The owner asked (after a comparison audit against Nautilus/Dolphin and the peers of every app) for all gaps to be built except
 translations (no real languages; a demonstration script-font "language" from the owner's uncle may come later, so keep the
@@ -31,9 +75,9 @@ RRULE, categories, several calendars, multiple reminders, CalDAV), store backgro
 multi-page selection, editor snippets/LSP/folding, terminal hints/broadcast, window previews on the taskbar,
 OSK auto-show on text-field focus (input-method v2), recording, portal backend, and the smaller items in the audit.
 
-## Start here (2026-12-23, after rc26: unreleased dkde-files work)
+## Earlier (2026-12-23, dkde-files work after rc26, now in rc27)
 
-Unreleased on master (nothing tagged since rc26; see CHANGELOG "Unreleased"): dkde-files gained New File and templates, Copy
+Built after rc26 and released in rc27 (see the CHANGELOG): dkde-files gained New File and templates, Copy
 Location, Create Link, icon zoom, folder size and free space, picture thumbnails (src/files/thumbs.zig), Undo/Redo
 (src/files/undo.zig, journal of rename/move/copy/trash/new; copies and creations undo to the Trash, nothing is overwritten),
 View > Sort by menu items, bookmark rename/move (sidebar menu; names in `[bookmarks] labels`), Checksums with a compare box,
