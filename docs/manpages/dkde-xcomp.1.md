@@ -119,7 +119,7 @@ The compositing manager sees the pixels of every window (it fetches them with Ge
 Idle: no GL, no redirection. Active: every window picture is fetched with GetImage when Damage reports a change (only the damaged rectangle after the first full fetch) and uploaded to a texture, so the cost grows with window size and the rate of change; frames are drawn at most every 8 ms and only when something changed or an animation runs. Not measured.
 
 # CONCURRENCY AND ATOMICITY
-Single-threaded. Only one compositing manager can own **_NET_WM_CM_S0**; two starting at once resolve in favour of the one the X server says owns it, and the other exits with status 1.
+**_NET_WM_CM_S0** is owned only while an effect needs compositing, so programs do not draw shadow margins that nothing would show; **_DKDE_XCOMP_S0** is owned for as long as the program runs, and **dkde-wm** sends its requests to it. Single-threaded. Only one compositing manager can own **_NET_WM_CM_S0**; two starting at once resolve in favour of the one the X server says owns it, and the other exits with status 1.
 
 # COMPATIBILITY
 Needs the Composite extension (0.2 or later), Damage, XFixes and an EGL with the XCB platform (Mesa has it). It works with any X server (Xvfb, software GL included), because window pictures are fetched with GetImage; on a real GPU a texture-from-pixmap path would be faster and is not written yet. Tested under Xvfb and on a real Xorg in a virtual machine (modesetting, software EGL); not tried on a real GPU, with several monitors, or with high-DPI scaling.

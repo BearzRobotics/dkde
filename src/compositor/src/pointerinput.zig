@@ -469,6 +469,8 @@ pub const shake_theme_scale = 4;
 
 pub fn shakeImage() ?*CursorBuf {
     if (server.shake_img) |b| return b;
+    // The manager only has the sizes it was asked to load; without this there is no big picture at all.
+    if (!c.wlr_xcursor_manager_load(server.cursor_mgr, shake_theme_scale)) return null;
     const xc = c.wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", shake_theme_scale) orelse return null;
     if (xc.*.image_count == 0) return null;
     const img = xc.*.images[0];
@@ -690,7 +692,7 @@ pub fn processCursorMotion(time: u32) void {
         syncConstraint(hit.surface);
         c.wlr_seat_pointer_notify_motion(server.seat, time, hit.sx, hit.sy);
     } else {
-        c.wlr_cursor_set_xcursor(cursor, server.cursor_mgr, "default");
+        if (!server.shake_hidden) c.wlr_cursor_set_xcursor(cursor, server.cursor_mgr, "default");
         c.wlr_seat_pointer_clear_focus(server.seat);
         syncConstraint(null);
     }

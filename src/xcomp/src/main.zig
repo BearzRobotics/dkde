@@ -71,6 +71,8 @@ const Win = struct {
     /// the server says the shape changed.
     shape: ?[]c.xcb_rectangle_t = null,
     shape_known: bool = false,
+    /// It, or the window inside its frame, draws its own shadow margin: it is not dressed again. Null: not asked yet.
+    own_shadow: ?bool = null,
 };
 
 /// A window that closed, still drawn while it fades: it owns its last picture.
@@ -93,6 +95,9 @@ var screen: *c.xcb_screen_t = undefined;
 var root: c.xcb_window_t = 0;
 var overlay: c.xcb_window_t = 0;
 var owner_window: c.xcb_window_t = 0;
+/// _NET_WM_CM_Sn: owned only while compositing. Programs draw their shadows into a margin round their windows
+/// when it is, and with nothing compositing that margin shows black.
+var a_compositing: c.xcb_atom_t = 0;
 var damage_event: u8 = 0;
 /// The first event number of the Shape extension (0: the server has none, windows are drawn as rectangles).
 var shape_event: u8 = 0;
@@ -116,6 +121,7 @@ var a_opacity: c.xcb_atom_t = 0;
 var a_current_desktop: c.xcb_atom_t = 0;
 var a_active_window: c.xcb_atom_t = 0;
 var a_transient_for: c.xcb_atom_t = 0;
+var a_gtk_frame_extents: c.xcb_atom_t = 0;
 var a_number_of_desktops: c.xcb_atom_t = 0;
 var a_rootpmap: c.xcb_atom_t = 0;
 var a_esetroot: c.xcb_atom_t = 0;
@@ -804,14 +810,25 @@ fn refreshFocus() void {
     if (up) |parent| dim_id = frameOf(parent);
 }
 
+/// Whether a window keeps a shadow margin of its own (_GTK_FRAME_EXTENTS with any side not zero).
+fn hasOwnShadow(id: c.xcb_window_t) bool {
+    const reply = c.xcb_get_property_reply(conn, c.xcb_get_property(conn, 0, id, a_gtk_frame_extents, c.XCB_ATOM_CARDINAL, 0, 4), null) orelse return false;
+    defer std.c.free(reply);
+    if (reply.*.format != 32 or c.xcb_get_property_value_length(reply) < 16) return false;
+    const v: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
+    return (v[0] | v[1] | v[2] | v[3]) != 0;
+}
+
 /// How this window is dressed: a soft shadow, rounded corners, a glow while it has the focus. A window that fills the
 /// screen (the desktop, a panel across it, a maximized window) stays square and has none.
-fn lookOf(w: *const Win, x: f32, y: f32, lw: f32, lh: f32) ?anim.Look {
+fn lookOf(w: *Win, x: f32, y: f32, lw: f32, lh: f32) ?anim.Look {
     const e = cfg.effects;
     if (e.shadow_size == 0 and e.corner_radius == 0 and !e.focus_glow) return null;
     const sw: f32 = @floatFromInt(screen_w);
     const sh: f32 = @floatFromInt(screen_h);
     if (lw >= sw - 1 or lh >= sh - 1) return null;
+    if (w.own_shadow == null) w.own_shadow = hasOwnShadow(w.id);
+    if (w.own_shadow.?) return null;
     var look: anim.Look = .{ .x = x, .y = y, .w = lw, .h = lh };
     look.radius = @floatFromInt(e.corner_radius);
     look.shadow_size = @floatFromInt(e.shadow_size);
@@ -1018,6 +1035,10 @@ fn handle(ev: *c.xcb_generic_event_t) void {
     // Another compositing manager has taken over: end whether or not compositing is on right now, so this
     // one never activates against it later.
     if (kind == c.XCB_SELECTION_CLEAR) {
+        // Letting go of the compositing selection ourselves is reported too; only another owner ends us.
+        const e: *c.xcb_selection_clear_event_t = @ptrCast(ev);
+        const now = selectionOwner(e.selection);
+        if (now == 0 or now == owner_window) return;
         warn("another compositing manager took over; ending", .{});
         if (active) deactivate();
         std.process.exit(0);
@@ -1116,6 +1137,11 @@ fn handle(ev: *c.xcb_generic_event_t) void {
                     need_paint = true;
                 }
                 if (e.atom == a_number_of_desktops) ws_count = std.math.clamp(cardinal(root, a_number_of_desktops) orelse 4, 1, 9);
+            } else if (e.atom == a_gtk_frame_extents) {
+                if (findWin(e.window)) |w| {
+                    w.own_shadow = null;
+                    need_paint = true;
+                }
             } else if (e.atom == a_opacity) {
                 if (findWin(e.window)) |w| {
                     readOpacity(w);
@@ -1257,6 +1283,12 @@ fn wanted() bool {
     return configWants() or runtimeWants();
 }
 
+fn selectionOwner(selection: c.xcb_atom_t) c.xcb_window_t {
+    const reply = c.xcb_get_selection_owner_reply(conn, c.xcb_get_selection_owner(conn, selection), null) orelse return 0;
+    defer std.c.free(reply);
+    return reply.*.owner;
+}
+
 fn activate() void {
     if (active or gl_failed) return;
     const comp_v = c.xcb_composite_query_version_reply(conn, c.xcb_composite_query_version(conn, 0, 4), null) orelse {
@@ -1301,6 +1333,7 @@ fn activate() void {
         return;
     };
     active = true;
+    _ = c.xcb_set_selection_owner(conn, owner_window, a_compositing, c.XCB_CURRENT_TIME);
     // Damage is watched before the windows are redirected: redirecting makes the clients paint again, and what
     // they paint in answer must not be missed.
     scanTree();
@@ -1338,6 +1371,7 @@ fn deactivate() void {
     renderer.destroy(gpa);
     _ = c.xcb_composite_unredirect_subwindows(conn, root, c.XCB_COMPOSITE_REDIRECT_MANUAL);
     _ = c.xcb_composite_release_overlay_window(conn, root);
+    _ = c.xcb_set_selection_owner(conn, 0, a_compositing, c.XCB_CURRENT_TIME);
     cube_turn = null;
     animating = false;
     need_paint = false;
@@ -1457,21 +1491,25 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var sel_buf: [32]u8 = undefined;
     const sel_name = std.fmt.bufPrint(&sel_buf, "_NET_WM_CM_S{d}", .{screen_num}) catch unreachable;
     const a_sel = intern(sel_name);
+    a_compositing = a_sel;
+    // Ours whether or not we are compositing: one of us per screen, and where dkde-wm sends its requests.
+    var own_buf: [32]u8 = undefined;
+    const a_own = intern(std.fmt.bufPrint(&own_buf, "_DKDE_XCOMP_S{d}", .{screen_num}) catch unreachable);
+    if (selectionOwner(a_own) != 0) fail("dkde-xcomp is already running", .{});
     const owner = c.xcb_get_selection_owner_reply(conn, c.xcb_get_selection_owner(conn, a_sel), null) orelse fail("cannot read the compositing selection", .{});
     const taken = owner.*.owner != 0;
     std.c.free(owner);
     if (taken) fail("another compositing manager is already running", .{});
     owner_window = c.xcb_generate_id(conn);
     _ = c.xcb_create_window(conn, c.XCB_COPY_FROM_PARENT, owner_window, root, -10, -10, 1, 1, 0, c.XCB_WINDOW_CLASS_INPUT_OUTPUT, c.XCB_COPY_FROM_PARENT, 0, null);
-    _ = c.xcb_set_selection_owner(conn, owner_window, a_sel, c.XCB_CURRENT_TIME);
+    _ = c.xcb_set_selection_owner(conn, owner_window, a_own, c.XCB_CURRENT_TIME);
     // Two starting at once: only the one the server says owns it goes on.
-    const now_owner = c.xcb_get_selection_owner_reply(conn, c.xcb_get_selection_owner(conn, a_sel), null) orelse fail("cannot read the compositing selection", .{});
-    if (now_owner.*.owner != owner_window) fail("another compositing manager took the screen", .{});
-    std.c.free(now_owner);
+    if (selectionOwner(a_own) != owner_window) fail("another dkde-xcomp took the screen", .{});
 
     a_opacity = intern("_NET_WM_WINDOW_OPACITY");
     a_current_desktop = intern("_NET_CURRENT_DESKTOP");
     a_active_window = intern("_NET_ACTIVE_WINDOW");
+    a_gtk_frame_extents = intern("_GTK_FRAME_EXTENTS");
     a_transient_for = intern("WM_TRANSIENT_FOR");
     a_number_of_desktops = intern("_NET_NUMBER_OF_DESKTOPS");
     a_rootpmap = intern("_XROOTPMAP_ID");

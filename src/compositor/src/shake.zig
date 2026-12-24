@@ -10,10 +10,13 @@ const window_ms: u32 = 450;
 /// Path length inside the window that counts as hard shaking, in pixels, and how many turns around it takes.
 const min_path: f32 = 500;
 const min_turns: u32 = 4;
+/// Reports closer together than this become one sample. A mouse may report a thousand times a second; the
+/// samples kept must still span `window_ms`.
+const sample_ms: u32 = 10;
 
 pub const Shake = struct {
     const Ev = struct { t: u32, x: f32, y: f32 };
-    events: [48]Ev = undefined,
+    events: [64]Ev = undefined,
     count: usize = 0,
     /// How big the pointer is now (1 = its own size).
     scale: f32 = 1,
@@ -35,6 +38,12 @@ pub const Shake = struct {
         if (keep > 0) {
             std.mem.copyForwards(Ev, self.events[0 .. self.count - keep], self.events[keep..self.count]);
             self.count -= keep;
+        }
+        if (self.count > 0 and now -% self.events[self.count - 1].t < sample_ms) {
+            // The sample keeps its time, so a steady stream of fast reports still starts new ones.
+            self.events[self.count - 1].x = x;
+            self.events[self.count - 1].y = y;
+            return;
         }
         if (self.count == self.events.len) {
             std.mem.copyForwards(Ev, self.events[0 .. self.count - 1], self.events[1..self.count]);
@@ -110,4 +119,27 @@ test "shaking grows the pointer and a calm stroke does not" {
     var now: u32 = 1600;
     while (now < 5000) : (now += 16) _ = s.step(now);
     try std.testing.expectEqual(@as(f32, 1), s.scale);
+}
+
+test "a mouse that reports a thousand times a second can be shaken too" {
+    var s: Shake = .{};
+    // The same hand movement as above, 7.5 px every millisecond, turning every 48 ms.
+    var x: f32 = 500;
+    var dir: f32 = 1;
+    var t: u32 = 1000;
+    while (t < 1600) : (t += 1) {
+        if (@mod(t, 48) == 0) dir = -dir;
+        x += dir * 2.5;
+        x += dir * 5;
+        s.motion(t, x, 100);
+    }
+    try std.testing.expect(s.scale > 2);
+    // Slower, the same: under 3 px an event, which is still 2500 px a second.
+    s.reset();
+    while (t < 2400) : (t += 1) {
+        if (@mod(t, 80) == 0) dir = -dir;
+        x += dir * 2.5;
+        s.motion(t, x, 100);
+    }
+    try std.testing.expect(s.scale > 2);
 }

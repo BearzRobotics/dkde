@@ -154,6 +154,9 @@ const Client = struct {
     fh: i32 = 0,
     /// Time of the last click on the title bar, to spot a double click.
     last_click: u32 = 0,
+    /// The invisible margin a client-drawn window keeps round itself for its shadow and resize edges
+    /// (_GTK_FRAME_EXTENTS). `x`, `y`, `w`, `h` are the window as seen, without it.
+    margin: Margin = .{},
     /// Width of the border WM draws: windows that draw their own frame get none.
     border: u8 = 0,
     takes_delete: bool = false,
@@ -164,6 +167,38 @@ const Client = struct {
     /// Struts of a dock: left, right, top, bottom.
     strut: [4]u32 = .{ 0, 0, 0, 0 },
 };
+
+const Margin = struct {
+    l: i32 = 0,
+    r: i32 = 0,
+    t: i32 = 0,
+    b: i32 = 0,
+
+    /// From _GTK_FRAME_EXTENTS (left, right, top, bottom); a number no shadow could be is cut down.
+    fn read(v: []const u32) Margin {
+        if (v.len < 4) return .{};
+        return .{ .l = @intCast(@min(v[0], 512)), .r = @intCast(@min(v[1], 512)), .t = @intCast(@min(v[2], 512)), .b = @intCast(@min(v[3], 512)) };
+    }
+
+    /// The X window that shows `r`.
+    fn around(m: Margin, r: layout.Rect) layout.Rect {
+        return .{ .x = r.x - m.l, .y = r.y - m.t, .w = r.w + m.l + m.r, .h = r.h + m.t + m.b };
+    }
+
+    /// What is seen of the X window `r`.
+    fn within(m: Margin, r: layout.Rect) layout.Rect {
+        return .{ .x = r.x + m.l, .y = r.y + m.t, .w = @max(1, r.w - m.l - m.r), .h = @max(1, r.h - m.t - m.b) };
+    }
+};
+
+test "a client's shadow margin is added for the X server and taken off again" {
+    const m = Margin.read(&.{ 14, 14, 12, 16 });
+    const seen: layout.Rect = .{ .x = 100, .y = 50, .w = 300, .h = 200 };
+    try std.testing.expectEqual(layout.Rect{ .x = 86, .y = 38, .w = 328, .h = 228 }, m.around(seen));
+    try std.testing.expectEqual(seen, m.within(m.around(seen)));
+    try std.testing.expectEqual(Margin{}, Margin.read(&.{ 1, 2 }));
+    try std.testing.expectEqual(@as(i32, 512), Margin.read(&.{ 4000000000, 0, 0, 0 }).l);
+}
 
 var conn: *c.xcb_connection_t = undefined;
 var screen: *c.xcb_screen_t = undefined;
@@ -442,11 +477,14 @@ fn configure(win: c.xcb_window_t, r: layout.Rect) void {
 /// The size a client accepts: `r` limited by its minimum and maximum.
 fn fit(cl: *const Client, r: layout.Rect) layout.Rect {
     var out = r;
-    if (cl.min_w > 0) out.w = @max(out.w, cl.min_w);
+    // A program's limits are for its whole window, shadow margin included.
+    const mw = cl.margin.l + cl.margin.r;
+    const mh = cl.margin.t + cl.margin.b;
+    if (cl.min_w > 0) out.w = @max(out.w, cl.min_w - mw);
     // A rolled up window is shorter than its program would let it be.
-    if (cl.min_h > 0 and !cl.rolled) out.h = @max(out.h, cl.min_h);
-    if (cl.max_w > 0) out.w = @min(out.w, cl.max_w);
-    if (cl.max_h > 0) out.h = @min(out.h, cl.max_h);
+    if (cl.min_h > 0 and !cl.rolled) out.h = @max(out.h, cl.min_h - mh);
+    if (cl.max_w > 0) out.w = @min(out.w, cl.max_w - mw);
+    if (cl.max_h > 0) out.h = @min(out.h, cl.max_h - mh);
     // A window the user sizes freely grows by its own steps (whole terminal cells). Tiled and maximized windows
     // fill their space instead: a gap at the edge is worse than a partial cell.
     if (cl.floating and !cl.maximized and !cl.fullscreen) {
@@ -509,9 +547,9 @@ fn place(cl: *Client, r0: layout.Rect) void {
         if (changed) redrawFrame(cl);
         return;
     }
-    var values = [_]u32{ @bitCast(outer.x), @bitCast(outer.y), clampSize(outer.w), clampSize(outer.h), 0 };
-    _ = c.xcb_configure_window(conn, cl.win, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_WIDTH | c.XCB_CONFIG_WINDOW_HEIGHT | c.XCB_CONFIG_WINDOW_BORDER_WIDTH, &values);
-    sendConfigureNotify(cl, outer);
+    const whole = cl.margin.around(outer);
+    configure(cl.win, whole);
+    sendConfigureNotify(cl, whole);
 }
 
 const border_focused: u32 = 0x3584e4;
@@ -1052,6 +1090,18 @@ fn readBorder(cl: *Client) void {
     };
 }
 
+/// Reads the shadow margin again; true when it changed. A window in our own frame has none.
+fn readMargin(cl: *Client) bool {
+    var now: Margin = .{};
+    if (cl.frame == 0) if (getProp(cl.win, atom(._GTK_FRAME_EXTENTS), c.XCB_ATOM_CARDINAL, 4)) |r| {
+        defer std.c.free(r);
+        now = Margin.read(propU32(r));
+    };
+    if (std.meta.eql(now, cl.margin)) return false;
+    cl.margin = now;
+    return true;
+}
+
 fn readStruts(cl: *Client) void {
     cl.strut = .{ 0, 0, 0, 0 };
     if (getProp(cl.win, atom(._NET_WM_STRUT_PARTIAL), c.XCB_ATOM_CARDINAL, 12)) |r| {
@@ -1211,6 +1261,12 @@ fn manage(win: c.xcb_window_t) void {
             readProtocols(cl);
             readSizeHints(cl);
             readBorder(cl);
+            if (cl.border == 0) {
+                _ = readMargin(cl);
+                const seen = cl.margin.within(.{ .x = 0, .y = 0, .w = cl.w, .h = cl.h });
+                cl.w = seen.w;
+                cl.h = seen.h;
+            }
             readInitialDesktop(cl);
             _ = c.xcb_change_window_attributes(conn, win, c.XCB_CW_EVENT_MASK, &[_]u32{clientEventMask()});
             grabClientButtons(win);
@@ -1736,7 +1792,7 @@ fn needsCompositor() void {
 /// Asks the compositing manager (dkde-xcomp) for an effect, with a ClientMessage on the root window (which it
 /// selects events on). Says so, once, when none is running.
 fn askCompositor(req: shared.fx.Request) void {
-    const sel_name = "_NET_WM_CM_S0";
+    const sel_name = "_DKDE_XCOMP_S0";
     const sel = c.xcb_intern_atom_reply(conn, c.xcb_intern_atom(conn, 0, sel_name.len, sel_name), null) orelse return;
     const sel_atom = sel.*.atom;
     std.c.free(sel);
@@ -2320,6 +2376,7 @@ fn untile(cl: *Client) void {
         if (geo) |g| {
             defer std.c.free(g);
             r = .{ .x = g.*.x, .y = g.*.y, .w = g.*.width, .h = g.*.height };
+            if (cl.frame == 0) r = cl.margin.within(r);
         }
         cl.x = r.x;
         cl.y = r.y;
@@ -2467,14 +2524,17 @@ fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
             const mask = ev.value_mask;
             // What the client asks for is the size of its own area; ours includes the frame around it.
             const ins = insetsOf(cl);
+            // A shadow margin is inside what it asks for and outside what we keep.
+            const seen_w = @max(1, @as(i32, ev.width) - cl.margin.l - cl.margin.r);
+            const seen_h = @max(1, @as(i32, ev.height) - cl.margin.t - cl.margin.b);
             if (cl.floating and !cl.maximized and !cl.fullscreen) {
-                if (mask & c.XCB_CONFIG_WINDOW_X != 0) cl.x = ev.x - ins.l;
-                if (mask & c.XCB_CONFIG_WINDOW_Y != 0) cl.y = ev.y - ins.t;
-                if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = ev.width + ins.l + ins.r;
-                if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = ev.height + ins.t + ins.b;
+                if (mask & c.XCB_CONFIG_WINDOW_X != 0) cl.x = ev.x - ins.l + cl.margin.l;
+                if (mask & c.XCB_CONFIG_WINDOW_Y != 0) cl.y = ev.y - ins.t + cl.margin.t;
+                if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = seen_w + ins.l + ins.r;
+                if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = seen_h + ins.t + ins.b;
             } else if (!cl.maximized and !cl.fullscreen and !tiledNow(cl)) {
-                if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = ev.width + ins.l + ins.r;
-                if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = ev.height + ins.t + ins.b;
+                if (mask & c.XCB_CONFIG_WINDOW_WIDTH != 0) cl.w = seen_w + ins.l + ins.r;
+                if (mask & c.XCB_CONFIG_WINDOW_HEIGHT != 0) cl.h = seen_h + ins.t + ins.b;
             }
             // What the client asked for may not be what it gets; the answer tells it either way. A window outside the
             // tiling is answered alone: arranging every window for one request costs a repaint of all frames.
@@ -2582,8 +2642,9 @@ fn onProperty(ev: *const c.xcb_property_notify_event_t) void {
         readSizeHints(cl);
         arrange();
     }
-    // _GTK_FRAME_EXTENTS / _MOTIF_WM_HINTS are read once, in manage(), where they decide whether the window
-    // gets a frame; a change after the map does not add or remove one (nothing used the re-read value).
+    // Whether a window gets a frame is decided once, in manage(). The size of its shadow margin changes while it
+    // runs (none when maximized), and the window is placed again so that what is seen stays where it was.
+    if (ev.atom == atom(._GTK_FRAME_EXTENTS) and cl.kind == .normal and readMargin(cl)) arrange();
     if (cl.kind == .dock and (ev.atom == atom(._NET_WM_STRUT) or ev.atom == atom(._NET_WM_STRUT_PARTIAL))) {
         readStruts(cl);
         arrange();
@@ -3094,7 +3155,7 @@ fn publishSupport() void {
         ._NET_WM_STATE_HIDDEN,            ._NET_WM_WINDOW_TYPE,          ._NET_WM_WINDOW_TYPE_DOCK,        ._NET_WM_WINDOW_TYPE_DESKTOP,
         ._NET_WM_WINDOW_TYPE_DIALOG,      ._NET_WM_STRUT,                ._NET_WM_STRUT_PARTIAL,           ._NET_CLOSE_WINDOW,
         ._NET_WM_NAME,                    ._NET_WM_STATE_SKIP_TASKBAR,   ._NET_WM_STATE_ABOVE,             ._NET_WM_MOVERESIZE,
-        ._NET_FRAME_EXTENTS,              ._NET_REQUEST_FRAME_EXTENTS,
+        ._NET_FRAME_EXTENTS,              ._NET_REQUEST_FRAME_EXTENTS,   ._GTK_FRAME_EXTENTS,
     };
     var list: [supported.len]u32 = undefined;
     for (supported, 0..) |a, i| list[i] = atom(a);

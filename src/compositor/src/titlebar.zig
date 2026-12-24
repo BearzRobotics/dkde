@@ -331,7 +331,7 @@ pub fn motion() bool {
     setHover(found.t, found.part);
     c.wlr_seat_pointer_clear_focus(server.seat);
     pointerinput.syncConstraint(null);
-    c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, if (found.part.edges() != 0) pointerinput.grabCursorName(.resize, found.part.edges()) else "default");
+    if (!server.shake_hidden) c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, if (found.part.edges() != 0) pointerinput.grabCursorName(.resize, found.part.edges()) else "default");
     return true;
 }
 
