@@ -163,7 +163,7 @@ index):
 
 ```
 sudo apt install \
-    labwc xwayland seatd dbus greetd swaylock \
+    labwc xwayland wl-clipboard seatd dbus greetd swaylock \
     shared-mime-info papirus-icon-theme webp-pixbuf-loader librsvg2-common \
     fonts-noto-core fonts-noto-color-emoji \
     pipewire pipewire-pulse pipewire-bin wireplumber pulseaudio-utils \
@@ -179,6 +179,7 @@ sudo apt install \
 | Feature | Packages | Without them |
 |---|---|---|
 | Desktop, session | `dkde-compositor` (or `dkde-wm` on X11; see below for building them), `xwayland` (X11 apps), `seatd` (device access without logind) | no desktop |
+| Clipboard for terminal programs | `wl-clipboard` (`wl-paste`, `wl-copy`) | programs that fetch the clipboard themselves may use an X11 tool, which dkde-compositor refuses unless an X11 window has the keyboard; a right click in Claude Code then pastes something other than what you copied |
 | Backup compositor (being phased out) | `labwc` | used if `dkde-compositor` is missing or fails to start |
 | Login screen | `greetd` (then see `data/greetd/`, `data/pam/` and "Init systems" below) | log in on a tty and run `dkde-session` |
 | One program without a desktop | `dkde-compositor`, then `dkde-run PROGRAM` on a console | not available |

@@ -56,7 +56,7 @@ Section: x11
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $shlibs, swaylock, dbus-daemon, shared-mime-info
-Recommends: papirus-icon-theme, fonts-noto-core, xwayland, librsvg2-common, webp-pixbuf-loader, wireplumber, udisks2
+Recommends: papirus-icon-theme, fonts-noto-core, xwayland, wl-clipboard, librsvg2-common, webp-pixbuf-loader, wireplumber, udisks2
 Suggests: labwc
 Homepage: https://github.com/BearzRobotics/dkde
 Description: small Wayland desktop with a classic taskbar layout
