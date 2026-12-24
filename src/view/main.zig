@@ -2202,6 +2202,7 @@ const Viewer = struct {
             var url_buf: [200]u8 = undefined;
             const url = std.fmt.bufPrintSentinel(&url_buf, "https://www.openstreetmap.org/?mlat={d:.6}&mlon={d:.6}#map=15/{d:.6}/{d:.6}", .{ lat, lon, lat, lon }, 0) catch return;
             const link = gtk.LinkButton.newWithLabel(url, t("Show on a Map"));
+            common.widgets.quietLink(link);
             link.as(gtk.Widget).setHalign(.start);
             grid.attach(link.as(gtk.Widget), 0, row, 2, 1);
             row += 1;

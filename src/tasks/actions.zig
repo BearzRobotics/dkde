@@ -626,9 +626,9 @@ pub const Actions = struct {
         if (n == 1 and !as_admin and program == null and common.fsio.exists(first)) {
             const file = gio.File.newForCommandlineArg(argv.?[0].?);
             defer file.as(gobject.Object).unref();
-            const launcher = gtk.FileLauncher.new(file);
-            defer launcher.as(gobject.Object).unref();
-            launcher.launch(actions.window, null, null, null);
+            const uri = file.getUri();
+            defer glib.free(uri);
+            common.appinfo.openUri(uri);
             st.window.destroy();
             return;
         }

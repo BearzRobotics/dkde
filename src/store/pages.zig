@@ -426,6 +426,7 @@ fn licenceSection(box: *gtk.Box, a: backend.App) void {
         var url_buf: [200]u8 = undefined;
         if (!std.mem.startsWith(u8, id, "custom:")) {
             const link = gtk.LinkButton.newWithLabel(backend.fitPrintZ(&url_buf, "{s}", .{licenses.fullTextUrl(&buf, id)}), common.tr("Full text of the licence"));
+            common.widgets.quietLink(link);
             link.as(gtk.Widget).setHalign(.start);
             box.append(link.as(gtk.Widget));
         }
@@ -527,6 +528,7 @@ pub fn detail(store: *Store, box: *gtk.Box, index: usize) void {
 
     if (std.mem.startsWith(u8, a.homepage, "https://") or std.mem.startsWith(u8, a.homepage, "http://")) {
         const link = gtk.LinkButton.newWithLabel(backend.fitPrintZ(&buf, "{s}", .{a.homepage}), common.tr("Website"));
+        common.widgets.quietLink(link);
         link.as(gtk.Widget).setHalign(.start);
         link.as(gtk.Widget).setTooltipText(backend.fitPrintZ(&buf, "{s}", .{a.homepage}));
         box.append(link.as(gtk.Widget));

@@ -273,14 +273,31 @@ pub const Hush = struct {
 extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 const f_dupfd_cloexec = 1030;
 
-/// dkde's own programs write their own logs.
+/// dkde's own programs write their own logs. dkde-run is not one of them: it becomes another program.
 pub fn isOurs(program: []const u8) bool {
-    return std.mem.startsWith(u8, std.fs.path.basename(program), "dkde-");
+    const name = std.fs.path.basename(program);
+    return std.mem.startsWith(u8, name, "dkde-") and !std.mem.eql(u8, name, "dkde-run");
+}
+
+/// Opens `uri` with its usual program, which does not get our log as its output.
+pub fn openUri(uri: [*:0]const u8) void {
+    var err: ?*glib.Error = null;
+    const hush = Hush.begin();
+    const started = gio.AppInfo.launchDefaultForUri(uri, null, &err);
+    hush.end();
+    if (started == 0) {
+        if (err) |e| {
+            // The address is not logged: it may hold what the user was looking at.
+            std.log.warn("cannot open a link: {s}", .{e.f_message orelse "unknown error"});
+            e.free();
+        }
+    }
 }
 
 test "only dkde's programs keep our log" {
     try std.testing.expect(isOurs("/usr/bin/dkde-files"));
     try std.testing.expect(!isOurs("firefox"));
+    try std.testing.expect(!isOurs("/usr/bin/dkde-run"));
     try std.testing.expect(!isOurs("/opt/x-dkde-y"));
 }
 

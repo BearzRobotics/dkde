@@ -1855,6 +1855,7 @@ const HexEditor = struct {
         intro.setXalign(0);
         box.append(intro.as(gtk.Widget));
         const link = gtk.LinkButton.newWithLabel(src.url, src.url);
+        common.widgets.quietLink(link);
         link.as(gtk.Widget).setHalign(.start);
         box.append(link.as(gtk.Widget));
 
