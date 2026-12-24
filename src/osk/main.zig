@@ -10,6 +10,7 @@ const common = @import("common");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gio = @import("gio2");
+const gdk = @import("gdk4");
 const gtk = @import("gtk4");
 
 const layer = @import("layer.zig");
@@ -235,7 +236,8 @@ pub const Osk = struct {
         click.as(gtk.GestureSingle).setTouchOnly(0);
         _ = gtk.GestureClick.signals.pressed.connect(click, *KeyView, &onKeyPressed, view, .{});
         _ = gtk.GestureClick.signals.released.connect(click, *KeyView, &onKeyReleased, view, .{});
-        _ = gtk.GestureClick.signals.stopped.connect(click, *KeyView, &onKeyStopped, view, .{});
+        // Not `stopped`: that only says the double-click time is over, with the button perhaps still held.
+        _ = gtk.Gesture.signals.cancel.connect(click.as(gtk.Gesture), *KeyView, &onKeyCancelled, view, .{});
         cell.as(gtk.Widget).addController(click.as(gtk.EventController));
         grid.attach(cell.as(gtk.Widget), col, row, w, 1);
         self.keys.append(self.allocator, view) catch {
@@ -403,7 +405,7 @@ pub const Osk = struct {
         view.app.releaseKey(view);
     }
 
-    fn onKeyStopped(_: *gtk.GestureClick, view: *KeyView) callconv(.c) void {
+    fn onKeyCancelled(_: *gtk.Gesture, _: ?*gdk.EventSequence, view: *KeyView) callconv(.c) void {
         // The press was taken away (a drag, the window hidden): do not leave the key down.
         if (view.down) view.app.releaseKey(view);
     }
