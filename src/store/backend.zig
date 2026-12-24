@@ -468,7 +468,7 @@ pub const sample = [_]App{
     .{ .id = "com.github.PintaProject.Pinta", .name = "Pinta", .summary = "Simple image editor", .source = .flatpak, .category = .graphics, .version = "3.0", .size_kb = 55000, .installed = true },
     .{ .id = "firefox", .name = "Firefox", .summary = "Web browser", .source = .apk, .category = .internet, .version = "150.0", .license = "MPL-2.0", .size_kb = 260000, .installed = true, .update_available = true },
     .{ .id = "libreoffice", .name = "LibreOffice", .summary = "Office suite", .source = .apk, .category = .office, .version = "26.2", .license = "MPL-2.0", .size_kb = 900000 },
-    .{ .id = "com.valvesoftware.Steam", .name = "Steam", .summary = "Game store and launcher", .source = .flatpak, .category = .games, .installed = true },
+    .{ .id = "com.valvesoftware.Steam", .name = "Steam", .summary = "Game store and launcher", .source = .flatpak, .category = .games, .installed = true, .license = "LicenseRef-Proprietary", .freedom = .nonfree, .free_reason = "The client is proprietary software." },
     .{ .id = "mpv", .name = "mpv", .summary = "Video player", .source = .apk, .category = .media, .version = "0.40", .license = "GPL-2.0-or-later", .size_kb = 4000 },
 };
 

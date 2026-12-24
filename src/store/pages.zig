@@ -172,13 +172,15 @@ pub fn row(app: backend.App) *gtk.Widget {
     words.append(cut(backend.fitPrintZ(&nb, "{s}", .{app.name}), "heading", 20).as(gtk.Widget));
     var sb: [200]u8 = undefined;
     words.append(cut(backend.fitPrintZ(&sb, "{s}", .{app.summary}), "dim-label", 20).as(gtk.Widget));
-    outer.append(words.as(gtk.Widget));
+    // The warning goes under the summary: beside the name it left the name no room in a narrow list.
     if (app.freedom == .nonfree) {
         const nf = badge(common.tr("Not free software"), "dkde-badge-nonfree");
         var tip: [300]u8 = undefined;
         nf.setTooltipText(backend.fitPrintZ(&tip, "{s}", .{if (app.free_reason.len > 0) app.free_reason else "The repository marks this package as not free software."}));
-        outer.append(nf);
+        nf.setHalign(.start);
+        words.append(nf);
     }
+    outer.append(words.as(gtk.Widget));
     outer.append(if (app.update_available)
         badge(common.tr("Update"), "dkde-badge-update")
     else if (app.installed)
