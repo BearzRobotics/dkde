@@ -42,6 +42,8 @@ pub const Result = struct {
     conflicts: usize = 0,
     /// Resources that could not be read as a calendar (left as they are).
     skipped: usize = 0,
+    /// Items fetched again instead of being deleted on the server, because so much was missing here.
+    restored: usize = 0,
 };
 
 pub const Error = error{
@@ -287,6 +289,7 @@ pub fn run(
     const creds: dav.Creds = .{ .user = acct.user, .password = password };
 
     cfg.reload() catch return error.MalformedConfig;
+    const had_file = cfg.userFileExists() catch return error.MalformedConfig;
     if (cfg.user_malformed) return error.MalformedConfig;
 
     var remote = try listRemote(a, io, acct, creds);
@@ -388,6 +391,17 @@ pub fn run(
     {
         var it = state.iterator();
         while (it.next()) |e| if (!groups.contains(e.key_ptr.*)) try gone_here.append(a, e.key_ptr.*);
+    }
+    // Losing the whole file, or most of the calendar at once, looks like a reset or a lost file, not like
+    // someone deleting events: forget what was synced, so the server's copies come back.
+    const lost = gone_here.items.len > 0 and
+        (!had_file or (gone_here.items.len >= 3 and gone_here.items.len * 2 > state.count()));
+    if (lost) {
+        for (gone_here.items) |uid| {
+            if (remote.contains(state.get(uid).?.href)) result.restored += 1;
+            _ = state.remove(uid);
+        }
+        gone_here.clearRetainingCapacity();
     }
     for (gone_here.items) |uid| {
         const s = state.get(uid).?;
@@ -713,6 +727,28 @@ test "deletions travel both ways" {
     const r2 = try f.sync();
     try testing.expectEqual(@as(usize, 1), r2.deleted_local);
     try testing.expectEqual(@as(usize, 0), try f.eventCount());
+}
+
+test "a lost or emptied calendar file does not empty the server" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.addEvent("a1", "One");
+    try f.addEvent("a2", "Two");
+    try f.addEvent("a3", "Three");
+    _ = try f.sync();
+    for ([_][]const u8{ "a1", "a2", "a3" }) |id| try events.remove(testing.allocator, &f.cfg, id);
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r.deleted_remote);
+    try testing.expectEqual(@as(usize, 3), r.restored);
+    try testing.expectEqual(@as(usize, 3), f.server.store.count());
+    try testing.expectEqual(@as(usize, 3), try f.eventCount());
+
+    // The whole file gone.
+    _ = std.c.unlink(f.cfg.user_path_override.?);
+    const r2 = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r2.deleted_remote);
+    try testing.expectEqual(@as(usize, 3), f.server.store.count());
+    try testing.expectEqual(@as(usize, 3), try f.eventCount());
 }
 
 test "an event deleted here but changed there comes back" {

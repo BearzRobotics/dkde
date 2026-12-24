@@ -142,6 +142,13 @@ pub const Config = struct {
     }
 
     /// Re-reads the system defaults and then the user's file on top of them.
+    /// Whether the person's own file is there. A program must not take a missing file for "they removed everything".
+    pub fn userFileExists(self: *Config) !bool {
+        const path = try self.userPath();
+        defer self.allocator.free(path);
+        return std.c.access(path, 0) == 0;
+    }
+
     pub fn reload(self: *Config) !void {
         var fresh = try toml.Document.init(self.allocator);
         errdefer fresh.deinit();
