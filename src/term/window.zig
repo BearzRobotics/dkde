@@ -957,6 +957,8 @@ pub const TermWindow = struct {
 
     /// Dropped where nothing takes it (outside every window): its own window.
     fn onTabDragCancel(_: *gtk.DragSource, _: *gdk.Drag, reason: gdk.DragCancelReason, tab: *Tab) callconv(.c) c_int {
+        // A shell that exits while its tab is dragged frees the tab, and clears `dragged_tab`.
+        if (dragged_tab != tab) return 0;
         defer dragged_tab = null;
         if (reason != .no_target) return 0;
         tab.window.detachTab(tab);
@@ -993,7 +995,7 @@ pub const TermWindow = struct {
     /// Asks for a name for `tab` (an empty one follows the program again).
     fn renameTab(self: *TermWindow, tab: *Tab) void {
         const pop = gtk.Popover.new();
-        pop.as(gtk.Widget).setParent(tab.button.as(gtk.Widget));
+        common.contextmenu.attach(pop, tab.button.as(gtk.Widget));
         const box = gtk.Box.new(.vertical, 6);
         const label = gtk.Label.new(common.tr("Tab name (empty: the program's title)"));
         label.setXalign(0);
@@ -1007,6 +1009,8 @@ pub const TermWindow = struct {
         ctx.* = .{ .gpa = self.allocator, .tab = tab, .popover = pop, .entry = entry };
         _ = gtk.Entry.signals.activate.connect(entry, *RenameCtx, &onRenameActivate, ctx, .{});
         _ = gtk.Popover.signals.closed.connect(pop, *RenameCtx, &onRenameClosed, ctx, .{});
+        // A tab that exits takes the popover with it, and `closed` may not be sent then.
+        _ = gtk.Widget.signals.destroy.connect(pop, *RenameCtx, &onRenameGone, ctx, .{});
         pop.popup();
         _ = entry.as(gtk.Widget).grabFocus();
     }
@@ -1026,10 +1030,12 @@ pub const TermWindow = struct {
     }
 
     fn onRenameClosed(pop: *gtk.Popover, ctx: *RenameCtx) callconv(.c) void {
-        const tab = ctx.tab;
+        if (windowOfTab(ctx.tab) != null) ctx.tab.active.view.grabFocus();
+        common.contextmenu.detachLater(pop);
+    }
+
+    fn onRenameGone(_: *gtk.Popover, ctx: *RenameCtx) callconv(.c) void {
         ctx.gpa.destroy(ctx);
-        pop.as(gtk.Widget).unparent();
-        if (windowOfTab(tab) != null) tab.active.view.grabFocus();
     }
 
     // ---- panes ----------------------------------------------------------------
@@ -1742,6 +1748,25 @@ pub const TermWindow = struct {
         return error.Broken;
     }
 
+    /// Destroys the panes of a tab whose splits were only partly built: each is under the outermost split
+    /// that was made for it, or under nothing.
+    fn discardPanes(self: *TermWindow, tab: *Tab) void {
+        var tops: std.ArrayList(*gtk.Widget) = .empty;
+        defer tops.deinit(self.allocator);
+        for (tab.panes.items) |p| {
+            var top = p.frame.as(gtk.Widget);
+            while (top.getParent()) |parent| top = parent;
+            if (std.mem.indexOfScalar(*gtk.Widget, tops.items, top) == null) tops.append(self.allocator, top) catch return;
+        }
+        for (tops.items) |top| discard(top);
+    }
+
+    /// Destroys a widget that was never put anywhere.
+    fn discard(widget: *gtk.Widget) void {
+        _ = widget.as(gobject.Object).refSink();
+        widget.as(gobject.Object).unref();
+    }
+
     /// Opens the tabs of the last session in this (empty) window; false
     /// when there were none.
     pub fn restoreSession(self: *TermWindow) bool {
@@ -1757,7 +1782,10 @@ pub const TermWindow = struct {
             const tab = self.makeTab() catch continue;
             tab.custom_title = if (t.title.len > 0) gpa.dupe(u8, t.title) catch null else null;
             const built = self.buildNode(tab, parsed.nodes, t.first) catch {
-                for (tab.panes.items) |p| p.view.shutdown();
+                // Destroying a pane's widgets is what ends its shell and frees it.
+                self.discardPanes(tab);
+                discard(tab.root.as(gtk.Widget));
+                discard(tab.button.as(gtk.Widget));
                 freeTab(gpa, tab);
                 continue;
             };
