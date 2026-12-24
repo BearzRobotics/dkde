@@ -149,6 +149,8 @@ pub const TaskManager = struct {
     syncing: bool = false,
     speed_dropdown: ?*gtk.DropDown = null,
     start_dropdown: ?*gtk.DropDown = null,
+    /// The start page list is being refilled: its selection changes are not the person's.
+    filling_start: bool = false,
 
     fn create(gpa: std.mem.Allocator, app: *gtk.Application) !*TaskManager {
         const self = try gpa.create(TaskManager);
@@ -279,8 +281,11 @@ pub const TaskManager = struct {
         if (self.start_dropdown) |dd| {
             const names = gtk.StringList.new(null);
             for (rail_pages) |p| names.append(p.title());
-            dd.setModel(names.as(gio.ListModel));
+            // Read first: setting the model selects the first entry.
             const current = parsePage(self.configString("start-page", "processes")) orelse .processes;
+            self.filling_start = true;
+            defer self.filling_start = false;
+            dd.setModel(names.as(gio.ListModel));
             dd.setSelected(@intCast(std.mem.indexOfScalar(PageId, rail_pages, current) orelse 0));
         }
     }
@@ -604,6 +609,7 @@ pub const TaskManager = struct {
     }
 
     fn onStartChosen(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *TaskManager) callconv(.c) void {
+        if (self.filling_start) return;
         const i = dd.getSelected();
         if (i >= rail_pages.len) return;
         self.config.setString("tasks", "start-page", @tagName(rail_pages[i])) catch {};
@@ -633,6 +639,8 @@ pub const TaskManager = struct {
 
     fn refresh(self: *TaskManager) void {
         self.sampler.refresh();
+        // Helper programs are only run while their figures are on screen.
+        self.perf.helpers_wanted = self.page == .performance and !self.minimized();
         self.perf.update(&self.sampler);
         // Lists nobody sees are not touched: GTK's work on them would be most
         // of this program's CPU. They catch up when shown.

@@ -991,7 +991,10 @@ pub const Page = struct {
 
     fn applyLabel(self: *Page, type_name: []const u8) void {
         if (!edit.validType(type_name)) return self.fail("A type has letters, digits and underscores only.");
-        self.runArgs("Give a path an SELinux label", &.{ "sh", "-c", "semanage fcontext -a -t \"$1\" \"$2(/.*)?\" && restorecon -Rv \"$2\"", "sh", type_name, self.edit_file }, "");
+        var buf: [900]u8 = undefined;
+        const label = edit.labelPath(&buf, self.edit_file) orelse return self.fail("The whole system cannot be given one label.");
+        // -a refuses a path that already has a local rule; -m changes it.
+        self.runArgs("Give a path an SELinux label", &.{ "sh", "-c", "{ semanage fcontext -a -t \"$1\" \"$3(/.*)?\" || semanage fcontext -m -t \"$1\" \"$3(/.*)?\"; } && restorecon -Rv \"$2\"", "sh", type_name, label.path, label.pattern }, "");
     }
 
     fn fillTable(tb: *Table, rows: [][3][]const u8) void {

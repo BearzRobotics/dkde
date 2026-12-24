@@ -51,14 +51,14 @@ pub fn hasContent(text: []const u8) bool {
 /// when there is one that cannot be read.
 pub const read_system_script = "f=\"/etc/systemd/system/$1.d/override.conf\"; if [ -e \"$f\" ]; then cat \"$f\"; fi";
 
-/// What a command run as root can hand back; a longer file arrives without its beginning.
+/// The longest unit file the editor takes.
 pub const read_limit = 1024 * 1024;
 
 /// Why `body` must not be put in an editor, or null. A text box refuses what is
 /// not UTF-8 and cuts at a zero byte, showing nothing or part of the file, and
 /// Save would then write that over it: an empty override is even removed.
 pub fn editRefusal(body: []const u8) ?[:0]const u8 {
-    if (body.len >= read_limit) return "The file is too large to edit here: only its end could be read.";
+    if (body.len >= read_limit) return "The file is too large to edit here.";
     if (std.mem.indexOfScalar(u8, body, 0) != null) return "The file holds zero bytes, so it cannot be edited as text here.";
     if (!std.unicode.utf8ValidateSlice(body)) return "The file is not UTF-8 text (an older encoding, perhaps), so it cannot be edited here without damaging it.";
     return null;

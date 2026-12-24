@@ -31,6 +31,33 @@ pub fn validPath(path: []const u8) bool {
     return std.mem.indexOf(u8, path, "..") == null;
 }
 
+/// `path` without trailing slashes, and the same as the regular expression `semanage fcontext` takes (which
+/// otherwise reads "." "+" "|" "(" ")" as its own). Null for the root folder.
+pub fn labelPath(buf: []u8, path: []const u8) ?struct { path: []const u8, pattern: []const u8 } {
+    const plain = std.mem.trimEnd(u8, path, "/");
+    if (plain.len == 0) return null;
+    var n: usize = 0;
+    for (plain) |c| {
+        if (std.mem.indexOfScalar(u8, ".+|()^", c) != null) {
+            if (n >= buf.len) return null;
+            buf[n] = '\\';
+            n += 1;
+        }
+        if (n >= buf.len) return null;
+        buf[n] = c;
+        n += 1;
+    }
+    return .{ .path = plain, .pattern = buf[0..n] };
+}
+
+test "a label path loses its slash and is escaped" {
+    var buf: [64]u8 = undefined;
+    const l = labelPath(&buf, "/srv/www.old//").?;
+    try std.testing.expectEqualStrings("/srv/www.old", l.path);
+    try std.testing.expectEqualStrings("/srv/www\\.old", l.pattern);
+    try std.testing.expect(labelPath(&buf, "//") == null);
+}
+
 // ---- AppArmor --------------------------------------------------------------------------------
 
 /// "/usr/bin/evince" -> "usr.bin.evince" (the file name AppArmor gives a profile); a plain name stays.

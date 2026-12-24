@@ -367,6 +367,12 @@ pub const Perf = struct {
     list: *gtk.ListBox,
     stack: *gtk.Stack,
     resources: std.ArrayList(*Resource) = .empty,
+    /// Whether the Performance page is on screen (set by the window).
+    helpers_wanted: bool = true,
+    /// wpa_cli failed: not asked again until another adapter appears.
+    wifi_failed: bool = false,
+    wifi_asked: ?*Resource = null,
+    wifi_next: usize = 0,
     graphs: std.ArrayList(*Graph) = .empty,
     details: std.ArrayList(*Detail) = .empty,
     mem_bars: std.ArrayList(*MemBar) = .empty,
@@ -1027,6 +1033,7 @@ pub const Perf = struct {
             var pb: [64]u8 = undefined;
             setSlice(d.info[4 + o].?, readSmall(std.fmt.bufPrint(&pb, "/sys/class/net/{s}/address", .{name}) catch "", &mac) orelse "—");
             if (wifi) self.wifi_guard = self.wifi_guard orelse common.proc.Guard(Perf).create(self);
+            if (wifi) self.wifi_failed = false;
         }
     }
 
@@ -1164,11 +1171,11 @@ pub const Perf = struct {
             .ethernet, .wifi => self.updateNet(r, dt),
             .gpu => self.updateGpu(r, sampler),
         };
-        if (self.smi_guard) |g| if (!self.smi_busy) {
+        if (self.smi_guard) |g| if (self.helpers_wanted and !self.smi_busy) {
             self.smi_busy = true;
             common.proc.run(Perf, g, &.{ "nvidia-smi", "--query-gpu=pci.bus_id,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr", "--format=csv,noheader,nounits" }, onSmi);
         };
-        if (self.wifi_guard != null and self.tick % 20 == 0) self.askSsid();
+        if (self.helpers_wanted and !self.wifi_failed and self.tick % 20 == 0) self.askSsid();
     }
 
     fn updateCpu(self: *Perf, r: *Resource, processes: usize, threads: usize) void {
@@ -1428,15 +1435,26 @@ pub const Perf = struct {
     fn askSsid(self: *Perf) void {
         const guard = self.wifi_guard orelse return;
         if (!common.proc.hasProgram("wpa_cli")) return;
-        common.proc.run(Perf, guard, &.{ "wpa_cli", "status" }, onSsid);
+        // One wireless adapter at a time, each in turn.
+        const total = self.resources.items.len;
+        for (0..total) |step| {
+            const i = (self.wifi_next + step) % total;
+            const r = self.resources.items[i];
+            if (r.kind != .wifi or !r.present) continue;
+            self.wifi_next = i + 1;
+            self.wifi_asked = r;
+            common.proc.run(Perf, guard, &.{ "wpa_cli", "-i", r.id(), "status" }, onSsid);
+            return;
+        }
     }
 
     fn onSsid(self: *Perf, ok: bool, out: []const u8) void {
-        if (!ok) return;
-        for (self.resources.items) |r| {
-            if (r.kind != .wifi) continue;
-            r.ssid_len = if (perf.parseWpaSsid(out, &r.ssid)) |s| s.len else 0;
+        if (!ok) {
+            self.wifi_failed = true;
+            return;
         }
+        const r = self.wifi_asked orelse return;
+        r.ssid_len = if (perf.parseWpaSsid(out, &r.ssid)) |s| s.len else 0;
     }
 };
 
