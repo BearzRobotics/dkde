@@ -6,7 +6,6 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 - dkde-term: the log says what asked for each paste, when a right or middle click went to the program in the terminal, and when a program set the clipboard. No text is logged.
 - Built against dkman 0.7.7.
-
 - dkde-compositor: clicking a window no longer puts it over its own dialog ("save before closing?", "close all tabs?").
 - dkde-compositor: maximized and fullscreen windows follow a monitor that goes or changes; the Alt+Tab switcher no longer leaves another window over the one with the keyboard; scrolling and gestures count as activity; a video behind the lock no longer keeps the screen on; night light also applies while effects draw the screen; the log stays small; smaller fixes to roll-up, tiling and Super.
 - dkde-help: a **Folders** button adds your own folders of manual pages, Markdown, text and reST files to the list (help.toml).
