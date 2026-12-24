@@ -23,6 +23,7 @@ const audio = common.audio;
 const linewatch = @import("linewatch.zig");
 const LineWatch = linewatch.LineWatch;
 const sysevents = @import("sysevents.zig");
+const powerwatch = @import("powerwatch.zig");
 const Osd = @import("osd.zig").Osd;
 
 pub const Kind = enum { network, bluetooth, airplane, sound, brightness, battery };
@@ -85,11 +86,6 @@ pub fn parseRfkill(text: []const u8) ?bool {
 
 pub const Battery = struct { percent: u32, charging: bool };
 
-pub fn parseBattery(capacity: []const u8, status: []const u8) ?Battery {
-    const percent = std.fmt.parseInt(u32, std.mem.trim(u8, capacity, " \r\n"), 10) catch return null;
-    return .{ .percent = @min(percent, 100), .charging = std.mem.eql(u8, std.mem.trim(u8, status, " \r\n"), "Charging") };
-}
-
 pub fn batteryIcon(buf: []u8, b: Battery) []const u8 {
     const level = (b.percent + 5) / 10 * 10;
     return std.fmt.bufPrint(buf, "battery-level-{d}{s}-symbolic", .{ @min(level, 100), if (b.charging) "-charging" else "" }) catch "battery-symbolic";
@@ -122,14 +118,10 @@ test "rfkill" {
 }
 
 test "battery" {
-    const b = parseBattery("78\n", "Charging\n").?;
-    try std.testing.expectEqual(@as(u32, 78), b.percent);
-    try std.testing.expect(b.charging);
     var buf: [48]u8 = undefined;
-    try std.testing.expectEqualStrings("battery-level-80-charging-symbolic", batteryIcon(&buf, b));
+    try std.testing.expectEqualStrings("battery-level-80-charging-symbolic", batteryIcon(&buf, .{ .percent = 78, .charging = true }));
     try std.testing.expectEqualStrings("battery-level-100-symbolic", batteryIcon(&buf, .{ .percent = 99, .charging = false }));
     try std.testing.expectEqualStrings("battery-level-0-symbolic", batteryIcon(&buf, .{ .percent = 3, .charging = false }));
-    try std.testing.expect(parseBattery("x", "Full") == null);
 }
 
 test "sound icon and brightness" {
@@ -156,19 +148,10 @@ fn sysfsRoot() []const u8 {
     return if (glib.getenv("DKDE_SYSFS_ROOT")) |r| std.mem.span(r) else "/sys";
 }
 
-/// The first `BAT*` supply that reports a level.
+/// All the machine's batteries as one, as the low-battery warnings see them.
 fn readBattery(allocator: std.mem.Allocator) ?Battery {
-    var n: u8 = 0;
-    while (n < 4) : (n += 1) {
-        var capacity_path: [192]u8 = undefined;
-        var status_path: [192]u8 = undefined;
-        const cap = readSmall(allocator, std.fmt.bufPrint(&capacity_path, "{s}/class/power_supply/BAT{d}/capacity", .{ sysfsRoot(), n }) catch continue) orelse continue;
-        defer allocator.free(cap);
-        const status = readSmall(allocator, std.fmt.bufPrint(&status_path, "{s}/class/power_supply/BAT{d}/status", .{ sysfsRoot(), n }) catch continue) orelse "";
-        defer if (status.len > 0) allocator.free(status);
-        return parseBattery(cap, status);
-    }
-    return null;
+    const r = powerwatch.readBattery(allocator) orelse return null;
+    return .{ .percent = r.percent, .charging = r.charging };
 }
 
 extern fn g_dir_read_name(dir: *glib.Dir) ?[*:0]const u8;
@@ -541,16 +524,24 @@ pub const Quick = struct {
 
     fn onWpctl(self: *Quick, ok: bool, out: []const u8) void {
         const volume = if (ok) audio.parseWpctl(out) else null;
-        if (ok) self.volume = volume;
+        // No answer (no sound device left): the old level is not shown as the current one.
+        self.volume = volume;
         for (self.bars.items) |bar| self.updateBar(bar);
         self.takeNudge(volume != null);
         if (self.flyout) |f| f.showLevels();
     }
 
     fn onPactlVolume(self: *Quick, ok: bool, out: []const u8) void {
-        if (!ok) return self.takeNudge(false);
+        if (!ok) return self.soundGone();
         self.pactl_volume = audio.parsePactlVolume(out);
         proc.run(Quick, self.guard, &.{ "pactl", "get-sink-mute", "@DEFAULT_SINK@" }, onPactlMute);
+    }
+
+    fn soundGone(self: *Quick) void {
+        self.volume = null;
+        for (self.bars.items) |bar| self.updateBar(bar);
+        self.takeNudge(false);
+        if (self.flyout) |f| f.showLevels();
     }
 
     fn onPactlMute(self: *Quick, ok: bool, out: []const u8) void {
@@ -700,6 +691,7 @@ const Flyout = struct {
     backlight_dir: ?[]u8 = null,
     volume_source: c_uint = 0,
     brightness_source: c_uint = 0,
+    closing: bool = false,
 
     fn open(quick: *Quick, parent: *gtk.Widget) void {
         const a = quick.allocator;
@@ -707,6 +699,9 @@ const Flyout = struct {
         const popover = gtk.Popover.new();
         popover.as(gtk.Widget).addCssClass("dkde-quick-flyout");
         common.contextmenu.attach(popover, parent);
+        // Held until `dispose`: a bar rebuilt while the flyout is open takes the popover off it.
+        _ = popover.as(gobject.Object).ref();
+        _ = gtk.Widget.signals.unrealize.connect(popover, *Flyout, &onGone, self, .{});
         self.* = .{ .quick = quick, .popover = popover, .battery = gtk.Label.new(""), .status = gtk.Label.new("") };
         self.guard = proc.Guard(Flyout).create(self);
 
@@ -809,6 +804,17 @@ const Flyout = struct {
 
     /// The popover is thrown away when it closes; its state goes with it.
     fn onClosed(_: *gtk.Popover, self: *Flyout) callconv(.c) void {
+        self.close();
+    }
+
+    /// The popover was taken off its bar, perhaps without ever being `closed`.
+    fn onGone(_: *gtk.Popover, self: *Flyout) callconv(.c) void {
+        self.close();
+    }
+
+    fn close(self: *Flyout) void {
+        if (self.closing) return;
+        self.closing = true;
         if (self.quick.flyout == self) self.quick.flyout = null;
         _ = glib.idleAdd(dispose, self);
     }
@@ -820,6 +826,7 @@ const Flyout = struct {
         if (self.brightness_source != 0) _ = glib.Source.remove(self.brightness_source);
         self.guard.kill();
         if (self.popover.as(gtk.Widget).getParent() != null) self.popover.as(gtk.Widget).unparent();
+        self.popover.as(gobject.Object).unref();
         if (self.backlight_dir) |d| a.free(d);
         a.destroy(self);
         return 0;

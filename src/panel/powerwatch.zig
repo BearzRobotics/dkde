@@ -3,7 +3,7 @@
 //! watches the battery itself: no daemon, no init-system timer. On the way down
 //! it warns at the low level, warns again at the critical level, and, unless
 //! plugged in within a short grace period, runs the configured action
-//! (sleep by default). Nothing runs on a desktop without a battery.
+//! (power off by default). Nothing runs on a desktop without a battery.
 
 const std = @import("std");
 const gio = @import("gio2");
@@ -40,6 +40,8 @@ pub const Reading = struct {
     /// Running on the battery: "Discharging". Charging, full and "not
     /// charging" (plugged in, held at a limit) are all on mains power.
     discharging: bool,
+    /// Set by `combine`: one of the batteries is being charged.
+    charging: bool = false,
 };
 
 pub fn parseReading(capacity: []const u8, status: []const u8) ?Reading {
@@ -75,7 +77,7 @@ pub fn combine(cells: []const Cell) ?Reading {
         discharging = discharging or c.reading.discharging;
         charging = charging or c.charging;
     }
-    return .{ .percent = @intCast((sum + total / 2) / total), .discharging = discharging and !charging };
+    return .{ .percent = @intCast((sum + total / 2) / total), .discharging = discharging and !charging, .charging = charging };
 }
 
 test "two batteries are judged together" {
@@ -188,7 +190,7 @@ fn readSmall(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
 }
 
 /// The batteries that report a level, as one.
-fn readBattery(allocator: std.mem.Allocator) ?Reading {
+pub fn readBattery(allocator: std.mem.Allocator) ?Reading {
     var cells: [4]Cell = undefined;
     var count: usize = 0;
     var n: u8 = 0;

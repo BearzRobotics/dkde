@@ -299,6 +299,8 @@ pub const Notifications = struct {
         };
         if (toast == null) {
             toast = self.addToast() orelse return 0;
+            // A replaced notification keeps its number, also when its toast had already gone.
+            if (replaces != 0) toast.?.id = replaces;
         }
         const t = toast.?;
         self.setActions(t, flat.items);
