@@ -512,6 +512,7 @@ pub fn detail(store: *Store, box: *gtk.Box, index: usize) void {
     }
 
     const facts = flow(4);
+    if (a.source == .apk) fact(facts, common.tr("Package"), backend.fitPrintZ(&buf, "{s}", .{a.id}));
     if (a.version.len > 0) fact(facts, common.tr("Version"), backend.fitPrintZ(&buf, "{s}", .{a.version}));
     if (a.size_kb > 0) fact(facts, common.tr("Size"), sizeText(&buf, a.size_kb));
     if (a.license.len > 0) fact(facts, common.tr("License"), backend.fitPrintZ(&buf, "{s}", .{a.license}));

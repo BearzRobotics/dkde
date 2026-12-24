@@ -43,7 +43,7 @@ it to `providers` in `src/store/main.zig`; the window does not change. Settings 
   per package that ships a desktop entry (categories are the entry's freedesktop.org categories). With it the list is
   exactly the apps, with proper names, summaries and categories. Without it `looksLikeApp` guesses (a
   command provided and a GTK, Qt, SDL, X11 or Wayland library needed) and the list is noisy (dbus, ffmpeg
-  and gcr appear); "Show everything" lists the rest either way.
+  and gcr appear); "Show libraries and tools" lists the rest either way.
   **Request for the repository builder (dkbuild):** generate this file from the desktop entries in the built packages
   and publish it next to `Packages.adb` in every repository (and the repository ISO).
 - Writing: `apk add|del|upgrade` run through `common.elevate` (sudo with the dkde password dialog). No

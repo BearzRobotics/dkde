@@ -180,6 +180,10 @@ pub const Store = struct {
     /// The app to show once the click that asked for it is over, and the idle source that will.
     later_index: usize = 0,
     later_source: c_uint = 0,
+    nav_source: c_uint = 0,
+    nav_want: backend.View = .installed,
+    /// A removal preview is being worked out: a second Remove would get the first one's answer.
+    preview_pending: bool = false,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*Store {
         const self = try allocator.create(Store);
@@ -363,6 +367,7 @@ pub const Store = struct {
         if (self.pulse != 0) _ = glib.Source.remove(self.pulse);
         self.pulse = 0;
         if (self.later_source != 0) _ = glib.Source.remove(self.later_source);
+        if (self.nav_source != 0) _ = glib.Source.remove(self.nav_source);
         self.closed = true;
         self.guard.kill();
         // An install may still be running with its callback pointing here: free once none waits.
@@ -640,8 +645,21 @@ pub const Store = struct {
         return 0;
     }
 
-    /// Picks the sidebar row for a category (by its number), Installed or Updates.
+    /// Picks the sidebar row for a category (by its number), Installed or Updates, once the click that asked
+    /// is over: showing it removes the button that was clicked.
     fn showNav(self: *Store, want: backend.View) void {
+        self.nav_want = want;
+        if (self.nav_source == 0) self.nav_source = glib.idleAdd(onNav, self);
+    }
+
+    fn onNav(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Store = @ptrCast(@alignCast(data.?));
+        self.nav_source = 0;
+        self.selectNav(self.nav_want);
+        return 0;
+    }
+
+    fn selectNav(self: *Store, want: backend.View) void {
         for (self.nav, 0..) |n, i| if (n == .view and std.meta.eql(n.view, want)) {
             self.sidebar.selectRow(self.sidebar.getRowAtIndex(@intCast(i)));
             return;
@@ -979,7 +997,10 @@ pub const Store = struct {
     pub fn act(self: *Store, index: usize, action: backend.Action) void {
         if (self.busy or index >= self.apps.len) return;
         const app = self.apps[index];
+        var name_buf: [200]u8 = undefined;
+        const name = shownName(&name_buf, app);
         if (action == .remove) {
+            if (self.preview_pending) return;
             // Removing takes along what depends on it (a package manager removes the programs that need it): ask.
             const id = self.allocator.dupe(u8, app.id) catch return;
             self.allocator.free(self.remove_id);
@@ -991,13 +1012,21 @@ pub const Store = struct {
                 defer arena.deinit();
                 const argv = preview(arena.allocator(), app.id) catch return;
                 self.logCommand(argv);
+                self.preview_pending = true;
                 common.proc.run(Store, self.guard, argv, onPreview);
                 return;
             }
-            self.askRemove(app.name, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."));
+            self.askRemove(name, common.tr("Programs that need it may be removed with it. You are asked for the administrator password next."));
             return;
         }
-        self.startChange(app.source, action, app.id, app.name);
+        self.startChange(app.source, action, app.id, name);
+    }
+
+    /// The name, with the package's own name for apk: the catalog that gives names is not signed, so what is
+    /// really changed must be visible.
+    fn shownName(buf: []u8, app: backend.App) []const u8 {
+        if (app.source != .apk or std.mem.eql(u8, app.name, app.id)) return app.name;
+        return std.fmt.bufPrint(buf, "{s} ({s})", .{ app.name, app.id }) catch app.id;
     }
 
     fn askRemove(self: *Store, name: []const u8, detail: [:0]const u8) void {
@@ -1006,8 +1035,9 @@ pub const Store = struct {
         common.dialogs.choose(self.window.as(gtk.Window), title, detail, &.{ common.tr("Cancel"), common.tr("Remove") }, 0, Store, onRemoveAnswer, self);
     }
 
-    /// The question names every package the removal takes, so nothing goes unseen.
+    /// The question names the packages the removal takes (the first 20, and how many more).
     fn onPreview(self: *Store, ok: bool, out: []const u8) void {
+        self.preview_pending = false;
         if (self.busy) return;
         const index = backend.installedIndex(self.apps, self.remove_source, self.remove_id) orelse return;
         if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not work out what would be removed"), common.proc.lastErrorDetail());
@@ -1020,7 +1050,8 @@ pub const Store = struct {
         // The list may have been read again while the question was up: only the app it named is removed.
         const index = backend.installedIndex(self.apps, self.remove_source, self.remove_id) orelse return;
         const app = self.apps[index];
-        self.startChange(app.source, .remove, app.id, app.name);
+        var name_buf: [200]u8 = undefined;
+        self.startChange(app.source, .remove, app.id, shownName(&name_buf, app));
         self.showApp(index);
     }
 
@@ -1163,14 +1194,16 @@ pub const Store = struct {
             .cancelled => self.upgrade_from = providers.len,
             .failed => self.upgrade_from = providers.len,
             .ok => {
+                // apk ends well also when it keeps a package because others need it.
+                const kept = action == .remove and changing.source == .apk and std.mem.indexOf(u8, message, "not removed due to") != null;
                 // The page says so at once; reading the lists again takes a while.
-                if (self.indexOf(changing.source, changing.id)) |i| {
+                if (kept) {} else if (self.indexOf(changing.source, changing.id)) |i| {
                     self.builder.apps.items[i].installed = action != .remove;
                     self.builder.apps.items[i].update_available = false;
                 }
                 result = std.fmt.bufPrintSentinel(&text_buf, "{s}: {s}", .{ name, switch (action) {
                     .install => common.tr("installed"),
-                    .remove => common.tr("removed"),
+                    .remove => if (kept) common.tr("not removed: other packages still need it") else common.tr("removed"),
                     .upgrade => common.tr("updated"),
                     .upgrade_all => common.tr("done"),
                 } }, 0) catch common.tr("Done");
@@ -1215,7 +1248,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\  flatpak   Flathub; changes are authorised through polkit
         \\
         \\In the window: Home, categories, Installed and Updates in the sidebar,
-        \\search (every word must match name, summary or ID), "Show everything"
+        \\search (every word must match name, summary or ID), "Show libraries and tools"
         \\for libraries and tools, Output for the commands' messages.
         \\Firmware (when fwupdmgr is installed) lists and installs updates.
         \\

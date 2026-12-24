@@ -121,13 +121,8 @@ fn siblingArgv(a: std.mem.Allocator, repository: []const u8, name: []const u8) !
     const dir = if (std.mem.endsWith(u8, repository, index)) repository[0 .. repository.len - index.len] else return null;
     const whole = try std.fmt.allocPrint(a, "{s}{s}", .{ dir, name });
     if (std.mem.startsWith(u8, repository, "http://") or std.mem.startsWith(u8, repository, "https://")) {
-        const argv = try a.alloc([]const u8, 5);
-        argv[0] = "curl";
-        argv[1] = "-fsSL";
-        argv[2] = "--max-time";
-        argv[3] = "20";
-        argv[4] = whole;
-        return argv;
+        // Limits: the answer is read whole, and a redirect must not lead to another protocol.
+        return try a.dupe([]const u8, &.{ "curl", "-fsSL", "--max-time", "20", "--max-filesize", "33554432", "--proto", "=http,https", whole });
     }
     const argv = try a.alloc([]const u8, 2);
     argv[0] = "cat";
@@ -481,10 +476,10 @@ test "one catalog per repository, and exact mode only when every one was read" {
     const s = try stepsFor(a, &two, &two);
     // Three reads, a catalog for each repository, then for each its licence signature and licences.
     try std.testing.expectEqual(@as(usize, 9), s.len);
-    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[3].argv[4]);
-    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[4].argv[4]);
-    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json.sig", s[5].argv[4]);
-    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json", s[6].argv[4]);
+    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[3].argv[s[3].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[4].argv[s[4].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json.sig", s[5].argv[s[5].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json", s[6].argv[s[6].argv.len - 1]);
     try std.testing.expectEqual(@as(usize, 2), catalogs_expected);
 
     var b = backend.Builder.init(std.testing.allocator);
@@ -523,9 +518,9 @@ test "the commands" {
     try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[4]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[4].argv[4]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json", s[5].argv[4]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[s[3].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[4].argv[s[4].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json", s[5].argv[s[5].argv.len - 1]);
     // No repository given and the system's list not read here: no catalog to look for.
     const plain = try stepsFor(a, &.{}, &.{});
     try std.testing.expectEqual(@as(usize, 3), plain.len);

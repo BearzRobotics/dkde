@@ -118,7 +118,9 @@ fn plain(a: std.mem.Allocator, xml: []const u8) ![]const u8 {
 
 fn simple(a: std.mem.Allocator, text: []const u8, max: usize) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
-    try appendText(&out, a, text[0..@min(text.len, max)]);
+    var n = @min(text.len, max);
+    while (n > 0 and n < text.len and (text[n] & 0xC0) == 0x80) n -= 1;
+    try appendText(&out, a, text[0..n]);
     return std.mem.trim(u8, out.items, " ");
 }
 

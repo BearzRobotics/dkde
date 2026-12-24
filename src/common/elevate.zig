@@ -375,7 +375,7 @@ pub fn runAsked(
 }
 
 /// Like `run`, for a command whose output is wanted (a list, a log): on
-/// `.ok`, `message` is what it printed (at most a megabyte).
+/// `.ok`, `message` is what it printed (at most 32 MiB).
 pub fn runCapture(
     parent: ?*gtk.Window,
     reason: []const u8,

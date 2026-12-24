@@ -370,11 +370,44 @@ pub fn runInput(
         }
     }
     // GIO copies nothing it keeps beyond the call; the buffer is wiped and freed after queuing.
-    proc.communicateUtf8Async(if (stdin_z) |zz| @as([*:0]const u8, @ptrCast(zz.ptr)) else null, null, &onDone, job);
+    const stdin_bytes: ?*glib.Bytes = if (stdin_z) |zz| glib.Bytes.new(zz.ptr, zz.len - 1) else null;
+    // Bytes, not text: one byte that is not UTF-8 would fail the whole call and lose all of the output.
+    proc.communicateAsync(stdin_bytes, null, &onDone, job);
+    if (stdin_bytes) |bytes| bytes.unref();
     if (stdin_z) |zz| {
         std.crypto.secureZero(u8, zz);
         a.free(zz);
     }
+}
+
+/// What a program printed, as text: a byte that is not valid UTF-8 (or a NUL) becomes '?'. From the C
+/// allocator.
+fn asText(bytes: []const u8) std.mem.Allocator.Error![:0]u8 {
+    const out = try std.heap.c_allocator.dupeSentinel(u8, bytes, 0);
+    var i: usize = 0;
+    while (i < out.len) {
+        const n: usize = std.unicode.utf8ByteSequenceLength(out[i]) catch 0;
+        if (n > 0 and out[i] != 0 and i + n <= out.len and std.unicode.utf8ValidateSlice(out[i .. i + n])) {
+            i += n;
+        } else {
+            out[i] = '?';
+            i += 1;
+        }
+    }
+    return out;
+}
+
+fn textOf(bytes: ?*glib.Bytes) ?[:0]u8 {
+    const b = bytes orelse return null;
+    var len: usize = 0;
+    const data: ?[*]const u8 = @ptrCast(b.getData(&len));
+    return asText(if (data) |d| d[0..len] else "") catch null;
+}
+
+test "one bad byte does not lose a program's output" {
+    const got = try asText("ok \xe9 x\x00y \xc3\xa9");
+    defer std.heap.c_allocator.free(got);
+    try std.testing.expectEqualStrings("ok ? x?y \u{e9}", got);
 }
 
 fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
@@ -384,11 +417,14 @@ fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque)
         proc.as(gobject.Object).unref();
         std.heap.c_allocator.destroy(job);
     }
-    var buf: [*:0]u8 = undefined;
+    var out_bytes: ?*glib.Bytes = null;
+    var err_bytes: ?*glib.Bytes = null;
     var err: ?*glib.Error = null;
-    var err_text: ?[*:0]u8 = null;
-    const finished = proc.communicateUtf8Finish(result, &buf, @ptrCast(&err_text), &err) != 0;
-    defer if (err_text) |e| glib.free(e);
+    const finished = proc.communicateFinish(result, @ptrCast(&out_bytes), @ptrCast(&err_bytes), &err) != 0;
+    defer if (out_bytes) |b| b.unref();
+    defer if (err_bytes) |b| b.unref();
+    const err_text = textOf(err_bytes);
+    defer if (err_text) |e| std.heap.c_allocator.free(e);
     if (err) |e| e.free();
     defer {
         for (job.secrets) |word| {
@@ -398,19 +434,19 @@ fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque)
         if (job.secrets.len > 0) std.heap.c_allocator.free(job.secrets);
     }
     // A command that was given a password may print it back in an error: nothing downstream sees it.
-    const said: []const u8 = if (err_text) |e| std.mem.span(e) else "";
-    if (err_text) |e| scrubSecrets(std.mem.span(e), job.secrets);
+    const said: []const u8 = if (err_text) |e| e else "";
+    if (err_text) |e| scrubSecrets(e, job.secrets);
     rememberError(said);
     if (said.len > 0) log.debug("stderr of {s}: {s}", .{ job.line, std.mem.trim(u8, said, " \r\n") });
-    const out: ?[*:0]u8 = if (finished) buf else null;
-    defer if (out) |o| glib.free(o);
-    if (out) |o| scrubSecrets(std.mem.span(o), job.secrets);
+    const out: ?[:0]u8 = if (finished) textOf(out_bytes) else null;
+    defer if (out) |o| std.heap.c_allocator.free(o);
+    if (out) |o| scrubSecrets(o, job.secrets);
     const exited = finished and proc.getIfExited() != 0;
     const ok = exited and proc.getExitStatus() == 0;
     noteResult(job.line, ok, if (exited) proc.getExitStatus() else -1, lastError());
     std.heap.c_allocator.free(job.line);
     const dead = job.alive.*;
-    const text: []const u8 = if (out) |o| std.mem.span(o) else "";
+    const text: []const u8 = if (out) |o| o else "";
     if (!dead) job.callback(job.data, job.target, ok, text);
     job.release(job.data);
 }
@@ -460,4 +496,28 @@ test "the reason a command failed is the last line it said, without Error:" {
     try std.testing.expectEqualStrings("Could not read", explainWith(&buf, "Could not read", " \n"));
     try std.testing.expectEqualStrings("sudo: no tty", reasonDetail(&buf, "Error: sudo: no tty\n").?);
     try std.testing.expect(reasonDetail(&buf, "") == null);
+}
+
+test "a command's output arrives, bad bytes and all, and its input is passed on" {
+    const Page = struct {
+        done: bool = false,
+        ok: bool = false,
+        got: [32]u8 = undefined,
+        len: usize = 0,
+
+        fn finished(self: *@This(), ok: bool, out: []const u8) void {
+            self.done = true;
+            self.ok = ok;
+            self.len = @min(out.len, self.got.len);
+            @memcpy(self.got[0..self.len], out[0..self.len]);
+        }
+    };
+    var page: Page = .{};
+    const guard = Guard(Page).create(&page);
+    defer guard.kill();
+    runInput(Page, guard, &.{ "sh", "-c", "cat; printf ' \\351'" }, "hi\nho", Page.finished);
+    while (!page.done) _ = glib.MainContext.default().iteration(1);
+    try std.testing.expect(page.ok);
+    // Two lines: a single one is taken for a password and starred out.
+    try std.testing.expectEqualStrings("hi\nho ?", page.got[0..page.len]);
 }
