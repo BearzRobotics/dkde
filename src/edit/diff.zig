@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Line differences: between two texts (Compare), and the hunks `git diff` reports (the gutter). Plain functions.
+//! Line differences: between two texts (Compare and the gutter). Plain functions.
 
 const std = @import("std");
 
@@ -8,41 +8,6 @@ pub const Kind = enum { added, changed, removed };
 /// A run of lines in the NEW text. A removal has `count = 0` and `line` is the line after which text vanished (the
 /// line it sits above; `removed` hunks mark the gap).
 pub const Hunk = struct { kind: Kind, line: u32, count: u32 };
-
-/// The hunks of a `git diff -U0` output for one file: from each `@@ -a,b +c,d @@` header.
-pub fn parseGitHunks(gpa: std.mem.Allocator, diff_text: []const u8, max: usize) ![]Hunk {
-    var out: std.ArrayList(Hunk) = .empty;
-    errdefer out.deinit(gpa);
-    var lines = std.mem.splitScalar(u8, diff_text, '\n');
-    while (lines.next()) |l| {
-        if (out.items.len >= max) break;
-        if (!std.mem.startsWith(u8, l, "@@ -")) continue;
-        const end = std.mem.indexOf(u8, l[3..], " @@") orelse continue;
-        const body = l[3 .. 3 + end];
-        const plus = std.mem.indexOf(u8, body, " +") orelse continue;
-        const old = body[1..plus];
-        const new = body[plus + 2 ..];
-        const old_n = rangeCount(old) orelse continue;
-        const new_start = rangeStart(new) orelse continue;
-        const new_n = rangeCount(new) orelse continue;
-        if (new_n == 0) {
-            try out.append(gpa, .{ .kind = .removed, .line = new_start, .count = 0 });
-        } else {
-            try out.append(gpa, .{ .kind = if (old_n == 0) .added else .changed, .line = if (new_start > 0) new_start - 1 else 0, .count = new_n });
-        }
-    }
-    return out.toOwnedSlice(gpa);
-}
-
-fn rangeStart(s: []const u8) ?u32 {
-    const comma = std.mem.indexOfScalar(u8, s, ',') orelse s.len;
-    return std.fmt.parseInt(u32, s[0..comma], 10) catch null;
-}
-
-fn rangeCount(s: []const u8) ?u32 {
-    const comma = std.mem.indexOfScalar(u8, s, ',') orelse return 1;
-    return std.fmt.parseInt(u32, s[comma + 1 ..], 10) catch null;
-}
 
 pub const max_lines = 20_000;
 
@@ -111,6 +76,29 @@ pub fn lineDiff(gpa: std.mem.Allocator, old: []const u8, new: []const u8) ![]Lin
     return out.toOwnedSlice(gpa);
 }
 
+/// The runs of changed lines of a line diff, for the gutter.
+pub fn hunks(gpa: std.mem.Allocator, lines: []const Line, max: usize) ![]Hunk {
+    var out: std.ArrayList(Hunk) = .empty;
+    errdefer out.deinit(gpa);
+    var at: u32 = 0; // lines of the new text before the current one
+    var i: usize = 0;
+    while (i < lines.len and out.items.len < max) {
+        if (lines[i].op == .same) {
+            at += 1;
+            i += 1;
+            continue;
+        }
+        const start = at;
+        var removed: u32 = 0;
+        while (i < lines.len and lines[i].op != .same) : (i += 1) {
+            if (lines[i].op == .add) at += 1 else removed += 1;
+        }
+        const added = at - start;
+        try out.append(gpa, .{ .kind = if (added == 0) .removed else if (removed == 0) .added else .changed, .line = start, .count = added });
+    }
+    return out.toOwnedSlice(gpa);
+}
+
 /// A unified diff (3 lines of context) of old and new, headed by the two names; empty when they are equal.
 pub fn unified(gpa: std.mem.Allocator, old_name: []const u8, new_name: []const u8, old: []const u8, new: []const u8) ![]u8 {
     const lines = try lineDiff(gpa, old, new);
@@ -174,34 +162,16 @@ pub fn unified(gpa: std.mem.Allocator, old_name: []const u8, new_name: []const u
     return out.toOwnedSlice(gpa);
 }
 
-test "git hunks" {
+test "gutter hunks" {
     const a = std.testing.allocator;
-    const t =
-        \\diff --git a/x b/x
-        \\--- a/x
-        \\+++ b/x
-        \\@@ -3,0 +4,2 @@ fn
-        \\+a
-        \\+b
-        \\@@ -10 +11 @@
-        \\-old
-        \\+new
-        \\@@ -20,3 +21,0 @@
-        \\-gone
-    ;
-    const h = try parseGitHunks(a, t, 100);
+    const lines = try lineDiff(a, "a\nb\nc\nd\ne", "a\nB\nc\ne\nf");
+    defer a.free(lines);
+    const h = try hunks(a, lines, 100);
     defer a.free(h);
     try std.testing.expectEqual(@as(usize, 3), h.len);
-    try std.testing.expectEqual(Kind.added, h[0].kind);
-    try std.testing.expectEqual(@as(u32, 3), h[0].line);
-    try std.testing.expectEqual(@as(u32, 2), h[0].count);
-    try std.testing.expectEqual(Kind.changed, h[1].kind);
-    try std.testing.expectEqual(@as(u32, 10), h[1].line);
-    try std.testing.expectEqual(Kind.removed, h[2].kind);
-    try std.testing.expectEqual(@as(u32, 21), h[2].line);
-    const none = try parseGitHunks(a, "@@ -x +y @@\n@@ -1 +\n@@", 10);
-    defer a.free(none);
-    try std.testing.expectEqual(@as(usize, 0), none.len);
+    try std.testing.expectEqual(Hunk{ .kind = .changed, .line = 1, .count = 1 }, h[0]);
+    try std.testing.expectEqual(Hunk{ .kind = .removed, .line = 3, .count = 0 }, h[1]);
+    try std.testing.expectEqual(Hunk{ .kind = .added, .line = 4, .count = 1 }, h[2]);
 }
 
 test "line diff finds the smallest edit" {

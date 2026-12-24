@@ -115,7 +115,7 @@ pub fn gotoBracket(self: *Editor) void {
     var start: gtk.TextIter = undefined;
     var end: gtk.TextIter = undefined;
     buffer.getBounds(&start, &end);
-    const all = buffer.getText(&start, &end, 0);
+    const all = buffer.getText(&start, &end, 1);
     defer glib.free(all);
     const text = std.mem.span(all);
     var cur: gtk.TextIter = undefined;
@@ -245,7 +245,8 @@ pub fn transform(self: *Editor, name: []const u8) void {
     var s: gtk.TextIter = undefined;
     var e: gtk.TextIter = undefined;
     if (doc.buffer.getSelectionBounds(&s, &e) == 0) doc.buffer.getBounds(&s, &e);
-    const raw = doc.buffer.getText(&s, &e, 0);
+    // Hidden (folded) text too: the whole range is replaced by the result.
+    const raw = doc.buffer.getText(&s, &e, 1);
     defer glib.free(raw);
     const out = transforms.apply(self.allocator, which, std.mem.span(raw), @intCast(@min(self.opts.tab_width, 16))) catch |err| {
         return self.flash(if (err == error.OutOfMemory) tr("Out of memory.") else tr("That text cannot be changed that way."));

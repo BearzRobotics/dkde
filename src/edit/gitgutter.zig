@@ -30,8 +30,12 @@ pub fn refresh(self: *Editor, doc: *Doc) void {
     if (!self.git_on) return;
     const dir = std.fs.path.dirname(path) orelse return;
     const base = std.fs.path.basename(path);
-    ask(self, doc, .hunks, dir, &.{ "git", "--no-optional-locks", "-C", dir, "diff", "-U0", "--no-color", "--no-ext-diff", "--", base });
-    ask(self, doc, .branch, dir, &.{ "git", "--no-optional-locks", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" });
+    // A repository's own config can name programs for git to run (fsmonitor, filters, diff drivers), and the
+    // file may be from a download. So git only hands over the staged copy, and the comparing is done here.
+    var spec_buf: [600]u8 = undefined;
+    const spec = std.fmt.bufPrint(&spec_buf, ":./{s}", .{base}) catch return;
+    ask(self, doc, .hunks, &.{ "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir, "show", "--no-textconv", spec });
+    ask(self, doc, .branch, &.{ "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" });
 }
 
 pub fn clear(doc: *Doc) void {
@@ -41,9 +45,8 @@ pub fn clear(doc: *Doc) void {
     doc.git_branch = null;
 }
 
-fn ask(self: *Editor, doc: *Doc, kind: @FieldType(Job, "kind"), dir: []const u8, argv: []const []const u8) void {
+fn ask(self: *Editor, doc: *Doc, kind: @FieldType(Job, "kind"), argv: []const []const u8) void {
     const gpa = self.allocator;
-    _ = dir;
     var z: [12]?[*:0]const u8 = @splat(null);
     var owned: [11][:0]u8 = undefined;
     var n: usize = 0;
@@ -55,7 +58,12 @@ fn ask(self: *Editor, doc: *Doc, kind: @FieldType(Job, "kind"), dir: []const u8,
         n += 1;
     }
     var err: ?*glib.Error = null;
-    const sub = gio.Subprocess.newv(@ptrCast(&z), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
+    const launcher = gio.SubprocessLauncher.new(.{ .stdout_pipe = true, .stderr_silence = true });
+    defer launcher.as(gobject.Object).unref();
+    // A partial clone must not reach out (through a command of the repository's choosing) for a missing object.
+    launcher.setenv("GIT_NO_LAZY_FETCH", "1", 1);
+    launcher.setenv("GIT_ALLOW_PROTOCOL", "none", 1);
+    const sub = launcher.spawnv(@ptrCast(&z), &err) orelse {
         if (err) |e| e.free();
         return;
     };
@@ -89,7 +97,21 @@ fn onDone(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopa
     const ok = sub.getIfExited() != 0 and sub.getExitStatus() == 0;
     switch (job.kind) {
         .hunks => {
-            const hunks = diff.parseGitHunks(self.allocator, text, max_hunks) catch return;
+            var hunks: []diff.Hunk = &.{};
+            if (ok) {
+                var s: gtk.TextIter = undefined;
+                var e: gtk.TextIter = undefined;
+                doc.buffer.getBounds(&s, &e);
+                const now = doc.buffer.getText(&s, &e, 1);
+                defer glib.free(now);
+                // The buffer holds "\n" line ends and no byte-order mark, whatever the file has.
+                const staged = if (std.mem.startsWith(u8, text, "\xEF\xBB\xBF")) text[3..] else text;
+                const old = std.mem.replaceOwned(u8, self.allocator, staged, "\r\n", "\n") catch return;
+                defer self.allocator.free(old);
+                const lines = diff.lineDiff(self.allocator, old, std.mem.span(now)) catch return;
+                defer self.allocator.free(lines);
+                hunks = diff.hunks(self.allocator, lines, max_hunks) catch return;
+            }
             self.allocator.free(doc.git_hunks);
             doc.git_hunks = hunks;
             doc.cursor_area.as(gtk.Widget).queueDraw();

@@ -105,10 +105,11 @@ fn matchHere(pat: []const u8, text: []const u8, depth: usize) bool {
                     const hi = std.fmt.parseInt(i64, body[dots + 2 ..], 10) catch null;
                     if (lo != null and hi != null) {
                         var n = lo.?;
-                        while (n <= hi.? and n - lo.? <= 1000) : (n += 1) {
+                        while (n <= hi.? and n -| lo.? <= 1000) : (n += 1) {
                             var nb: [24]u8 = undefined;
                             const s = std.fmt.bufPrint(&nb, "{d}", .{n}) catch continue;
                             if (std.mem.startsWith(u8, text[ti..], s) and matchHere(after, text[ti + s.len ..], depth + 1)) return true;
+                            if (n == hi.?) break;
                         }
                         return false;
                     }

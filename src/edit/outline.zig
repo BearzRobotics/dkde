@@ -226,7 +226,7 @@ pub fn symbols(gpa: std.mem.Allocator, text: []const u8, lang: Language, max: us
         if (out.items.len >= max) break;
         const line = std.mem.trimEnd(u8, raw, "\r");
         if (lang == .markdown) {
-            const t = std.mem.trimStart(u8, line, " ");
+            const t = std.mem.trimStart(u8, line, " \t");
             if (std.mem.startsWith(u8, t, "```") or std.mem.startsWith(u8, t, "~~~")) {
                 fence = !fence;
                 continue;
@@ -237,9 +237,9 @@ pub fn symbols(gpa: std.mem.Allocator, text: []const u8, lang: Language, max: us
         var depth: u8 = @intCast(@min(indentOf(line) / 4, 20));
         if (lang == .markdown) {
             var n: u8 = 0;
-            const t = std.mem.trimStart(u8, line, " ");
-            while (n < t.len and t[n] == '#') n += 1;
-            depth = n - 1;
+            const t = std.mem.trimStart(u8, line, " \t");
+            while (n < @min(t.len, 20) and t[n] == '#') n += 1;
+            depth = n -| 1;
         }
         try out.append(gpa, .{ .name = s.name, .line = line_no, .kind = s.kind, .depth = depth });
     }
@@ -363,4 +363,10 @@ test "fuzz: outline never crashes" {
             }
         }
     }.run, .{ .corpus = &.{ "", "fn", "pub fn (", "# ", "[", "class", "func (", "const x = " } });
+}
+
+test "a tab-indented heading does not crash" {
+    const got = try symbols(std.testing.allocator, "\t# x\n  ## y\n", .markdown, 10);
+    defer std.testing.allocator.free(got);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
 }
