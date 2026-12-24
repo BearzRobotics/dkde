@@ -373,6 +373,8 @@ pub const TerminalView = struct {
     search_opts: finder_mod.Options = .{},
     /// Output arrived while a search is open: find again shortly.
     search_stale: bool = false,
+    /// How long the last re-read of the scrollback took.
+    search_ms: u32 = 0,
     search_source: c_uint = 0,
     /// The screen row at the top of the view, for the highlights.
     view_top: u32 = 0,
@@ -1789,7 +1791,8 @@ pub const TerminalView = struct {
             cr.setSourceSurface(surface, 0, 0);
             cr.paint();
         }
-        if (!self.image_cache.empty()) self.image_cache.draw(self.allocator, cr, &self.term, self.padX(), self.padY(), self.cell_w, self.cell_h);
+        // Also with none left to show, so that deleted pictures' surfaces are freed.
+        if (!self.image_cache.empty() or self.image_cache.map.count() > 0) self.image_cache.draw(self.allocator, cr, &self.term, self.padX(), self.padY(), self.cell_w, self.cell_h);
         if (self.look == null) self.drawCursor(cr);
         self.updateImCursor();
         self.drawPreedit(cr);
@@ -2588,6 +2591,8 @@ pub const TerminalView = struct {
             next = .{ .row = cell.row, .x0 = cell.col, .x1 = cell.col };
         } else if (self.urlAt(cell.col, cell.row)) |hit| {
             self.allocator.free(hit.uri);
+            // Not the target of a link the pointer has just left.
+            self.area.as(gtk.Widget).setTooltipText(null);
             next = .{ .row = cell.row, .x0 = hit.x0, .x1 = hit.x1 };
         }
         if (std.meta.eql(next, self.hover)) return;
@@ -2946,15 +2951,29 @@ pub const TerminalView = struct {
         };
     }
 
+    /// Milliseconds before the matches are looked for again after new output: a long scrollback is read
+    /// less often, so that searching never takes more than about a tenth of the time.
+    fn rescanDelay(last_ms: u32) c_uint {
+        return std.math.clamp(last_ms *| 10, 400, 10_000);
+    }
+
+    test "a slow search is repeated less often" {
+        try std.testing.expectEqual(@as(c_uint, 400), rescanDelay(3));
+        try std.testing.expectEqual(@as(c_uint, 2000), rescanDelay(200));
+        try std.testing.expectEqual(@as(c_uint, 10_000), rescanDelay(std.math.maxInt(u32)));
+    }
+
     fn markSearchStale(self: *TerminalView) void {
-        if (!self.dead and self.search_source == 0) self.search_source = glib.timeoutAdd(400, onSearchStale, self);
+        if (!self.dead and self.search_source == 0) self.search_source = glib.timeoutAdd(rescanDelay(self.search_ms), onSearchStale, self);
     }
 
     fn onSearchStale(data: ?*anyopaque) callconv(.c) c_int {
         const self: *TerminalView = @ptrCast(@alignCast(data.?));
         self.search_source = 0;
         if (self.search_needle) |n| {
+            const began = glib.getMonotonicTime();
             self.finder.run(self.allocator, self.term.screens.active, n, self.search_opts) catch {};
+            self.search_ms = std.math.cast(u32, @divTrunc(glib.getMonotonicTime() - began, 1000)) orelse 0;
             self.needs_full_repaint = true;
             self.scheduleRefresh();
         }
