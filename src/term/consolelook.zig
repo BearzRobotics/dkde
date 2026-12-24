@@ -150,6 +150,9 @@ const Console = struct {
             },
             .color = c.color,
         } else null;
+        // A row can be drawn on a resized surface before `prepare` has run: the picture must be its size.
+        self.updateBackdrop(out.width, out.height);
+        self.renderer.backdrop = self.backdrop.behind(&buf, ui.render.pack(state.colors.background));
         self.renderer.drawRow(&buf, self.layout.origin_x, self.layout.origin_y, state, y, shown);
     }
 

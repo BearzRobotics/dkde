@@ -588,6 +588,7 @@ pub const TerminalView = struct {
         // Last, when nothing can fail any more: a timer left behind by a failed
         // spawn would run on freed memory (R3-TRM-002).
         if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
+        self.watchClipboards();
         return self;
     }
 
@@ -1873,6 +1874,18 @@ pub const TerminalView = struct {
 
     // ---- input ---------------------------------------------------------------
 
+    /// Always watched, for the log; the text is cached only for programs that may read it (OSC 52). The
+    /// clipboards outlive the view, so this is for after the last step of starting that can fail.
+    fn watchClipboards(self: *TerminalView) void {
+        const widget_ = self.area.as(gtk.Widget);
+        const clips = [2]*gdk.Clipboard{ widget_.getClipboard(), widget_.getPrimaryClipboard() };
+        for (clips, 0..) |c, i| {
+            self.clip_objs[i] = c;
+            self.clip_handlers[i] = gdk.Clipboard.signals.changed.connect(c, *TerminalView, &onClipboardChanged, self, .{});
+            if (self.profile.osc52_read) self.refreshClipCache(c);
+        }
+    }
+
     fn installControllers(self: *TerminalView) void {
         const widget_ = self.area.as(gtk.Widget);
 
@@ -1924,16 +1937,6 @@ pub const TerminalView = struct {
         _ = gtk.DropTarget.signals.motion.connect(drop, *TerminalView, &onDragMove, self, .{});
         _ = gtk.DropTarget.signals.leave.connect(drop, *TerminalView, &onDragLeave, self, .{});
         widget_.addController(drop.as(gtk.EventController));
-
-        // Always watched, for the log; the text is cached only for programs that may read it (OSC 52).
-        {
-            const clips = [2]*gdk.Clipboard{ widget_.getClipboard(), widget_.getPrimaryClipboard() };
-            for (clips, 0..) |c, i| {
-                self.clip_objs[i] = c;
-                self.clip_handlers[i] = gdk.Clipboard.signals.changed.connect(c, *TerminalView, &onClipboardChanged, self, .{});
-                if (self.profile.osc52_read) self.refreshClipCache(c);
-            }
-        }
 
         const scroll = gtk.EventControllerScroll.new(.{ .vertical = true });
         _ = gtk.EventControllerScroll.signals.scroll.connect(scroll, *TerminalView, &onScroll, self, .{});
@@ -2413,17 +2416,11 @@ pub const TerminalView = struct {
         const cell = self.cellAt(x, y);
         const screen = self.term.screens.active;
         const pin = screen.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } }) orelse return;
-        // For a selection that starts in the wrong place: where the pointer was, and which cell that is.
+        // For a selection that starts in the wrong place: where the pointer was, and which cell that is. Never
+        // the text: a click is how a password gets copied, and logs get attached to bug reports.
         if (n_press == 1) {
-            // What the terminal holds from that cell on: if it is not the text under the pointer, the picture is stale or shifted.
-            var owned: ?[:0]const u8 = null;
-            if (screen.pages.pin(.{ .viewport = .{ .x = @min(self.cols - 1, cell.col + 11), .y = cell.row } })) |end| {
-                owned = screen.selectionString(self.allocator, .{ .sel = vt.Selection.init(pin, end, false) }) catch null;
-            }
-            defer if (owned) |o| self.allocator.free(o);
-            const here: []const u8 = owned orelse "";
-            std.log.info("click at {d:.1},{d:.1}: column {d}, row {d}, cells from there: \"{s}\" (cell {d:.2} x {d:.1} px, padding {d:.1} px, {d} columns, widget {d} px wide)", .{
-                x, y, cell.col, cell.row, here, self.cell_w, self.cell_h, self.padX(), self.cols, self.area.as(gtk.Widget).getWidth(),
+            std.log.info("click at {d:.1},{d:.1}: column {d}, row {d} (cell {d:.2} x {d:.1} px, padding {d:.1} px, {d} columns, widget {d} px wide)", .{
+                x, y, cell.col, cell.row, self.cell_w, self.cell_h, self.padX(), self.cols, self.area.as(gtk.Widget).getWidth(),
             });
         }
         self.selecting = true;
@@ -2460,7 +2457,7 @@ pub const TerminalView = struct {
         if (screen.selection) |selection| {
             const text = screen.selectionString(self.allocator, .{ .sel = selection }) catch return;
             defer self.allocator.free(text);
-            std.log.info("selected {d} bytes at release (pointer {d:.1},{d:.1}), starting: \"{s}\"", .{ text.len, x, y, text[0..@min(text.len, 60)] });
+            std.log.info("selected {d} bytes at release (pointer {d:.1},{d:.1})", .{ text.len, x, y });
             self.area.as(gtk.Widget).getPrimaryClipboard().setText(text);
             // Like Windows Terminal's "copy on select": also the regular clipboard.
             if (self.profile.copy_on_select and text.len > 0) self.area.as(gtk.Widget).getClipboard().setText(text);
