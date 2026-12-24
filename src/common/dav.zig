@@ -195,6 +195,15 @@ fn exchange(allocator: std.mem.Allocator, io: std.Io, req: Request) Error!Respon
     var client: std.http.Client = .{ .allocator = allocator, .io = io };
     defer client.deinit();
     const host = std.Io.net.HostName.init(t.host) catch return error.BadUrl;
+    // `Client.request` loads the certificates and the time on first use; `connect` does not, and needs both for TLS.
+    if (t.tls) {
+        const now = std.Io.Clock.real.now(io);
+        client.ca_bundle.rescan(allocator, io, now) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.BadResponse,
+        };
+        client.now = now;
+    }
     const conn = client.connect(host, t.port, if (t.tls) .tls else .plain) catch return error.BadResponse;
     // One request on this connection; it is closed rather than kept.
     conn.closing = true;
@@ -291,6 +300,25 @@ test "request head: auth, depth, conditions, and refused line breaks" {
     const dep = try requestHead(a, .{ .method = "PROPFIND", .url = "", .depth = 1, .body = "<x/>" }, t);
     defer a.free(dep);
     try std.testing.expect(std.mem.indexOf(u8, dep, "Depth: 1\r\n") != null);
+}
+
+fn hangUp(server: *std.Io.net.Server, io: std.Io) void {
+    const stream = server.accept(io) catch return;
+    stream.close(io);
+}
+
+test "an https request reaches the TLS handshake instead of crashing" {
+    var threaded: std.Io.Threaded = .init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+    const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+    const thread = try std.Thread.spawn(.{}, hangUp, .{ &server, io });
+    defer thread.join();
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "https://127.0.0.1:{d}/", .{server.socket.address.ip4.port});
+    try std.testing.expectError(error.BadResponse, send(std.testing.allocator, io, .{ .method = "GET", .url = url }));
 }
 
 test "response head" {
