@@ -58,14 +58,18 @@ const App = struct {
 pub const std_options: std.Options = .{ .logFn = termLog, .log_level = .debug };
 
 var stream_warnings: u32 = 0;
+var picture_warnings: u32 = 0;
 
 /// The log, except that the terminal library's complaints about the bytes it is fed (binary output sends
-/// hundreds a second) stop after twenty, so a stray `cat` of a binary file does not fill the log.
+/// hundreds a second) stop after twenty of each kind, so a stray `cat` of a binary file does not fill the log.
+/// Its debug line for every picture command (thousands for one large picture) is never written.
 fn termLog(comptime level: std.log.Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
-    if (scope == .stream and level == .warn) {
-        stream_warnings +|= 1;
-        if (stream_warnings > 20) return;
-        if (stream_warnings == 20) return common.log.logFn(level, scope, "further warnings from the input stream are not logged (binary data on the screen?)", .{});
+    if (scope == .kitty_gfx and level == .debug) return;
+    if ((scope == .stream or scope == .kitty_gfx) and level == .warn) {
+        const count = if (scope == .stream) &stream_warnings else &picture_warnings;
+        count.* +|= 1;
+        if (count.* > 20) return;
+        if (count.* == 20) return common.log.logFn(level, scope, "further warnings of this kind are not logged (binary data on the screen?)", .{});
     }
     common.log.logFn(level, scope, format, args);
 }
