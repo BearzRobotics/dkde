@@ -11,7 +11,7 @@ help.toml - configuration of the DKDE help viewer (dkde-help)
 $XDG_DATA_DIRS/dkde/help.toml (system defaults)
 
 # DESCRIPTION
-help.toml holds the folders **dkde-help**(1) searches besides the system's manual pages. The **Folders** button in the window writes it. Search terms: custom search directory, own manual pages, search my notes, Markdown folder.
+help.toml holds the folders **dkde-help**(1) searches besides the system's manual pages. The **Folders** button and the **Colour code blocks** tick box in the window write it. Search terms: custom search directory, own manual pages, search my notes, Markdown folder.
 
 # FILE LOCATION AND PRECEDENCE
 ```text
@@ -19,6 +19,11 @@ help.toml holds the folders **dkde-help**(1) searches besides the system's manua
                      or first $XDG_DATA_DIRS/dkde) < ~/.config/dkde/help.toml
 ```
 Your list replaces the system one. Changes made by hand are read at the next start.
+
+# [view]
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| highlight | boolean | true | Colour fenced code blocks that name a language. |
 
 # [search]
 | Key | Type | Default | Meaning |

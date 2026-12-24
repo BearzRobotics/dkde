@@ -1,5 +1,9 @@
 # dkde-help: the help viewer. The Folders button writes this; see dkde-help(1).
 
+[view]
+# Colour the code blocks that name a language. The tick box in the window writes this.
+# highlight = true
+
 [search]
 # Your own folders of manual pages and .md, .txt and .rst files, searched with
 # their subfolders. Paths must be absolute or start with ~.

@@ -68,7 +68,7 @@ With no operand the first page of the list is opened. Operands beyond the second
 Headings stay at the left margin and the text under them is set in, as on a manual page. Code blocks, quotes and definitions are set in further. A file that is neither Markdown nor a manual page is shown as it is.
 
 # CODE BLOCKS
-A fenced code block in a Markdown page that names a language (`zig`, `c`, `cpp`, `rust`, `go`, `python`, `js`, `sh`, `lua`, `toml`, `json` and a few aliases) is coloured: keywords, strings, numbers and comments. A block with no language is left plain, except one that starts with a `$ ` prompt, which is taken for shell. The colours are fixed mid-tones that read on a light or a dark theme.
+A fenced code block in a Markdown page that names a language (`zig`, `c`, `cpp`, `rust`, `go`, `dksh`, `python`, `js`, `sh`, `lua`, `toml`, `json` and a few aliases) is coloured: keywords, strings, numbers and comments. A block with no language is left plain, except one that starts with a `$ ` prompt, which is taken for shell. The colours are fixed mid-tones that read on a light or a dark theme. The **Colour code blocks** tick box turns them off (**highlight** in **help.toml**(5)). Indented code has no language and is not coloured.
 
 # KEYBOARD
 Ctrl+T

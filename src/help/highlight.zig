@@ -31,6 +31,7 @@ const go_words = [_][]const u8{ "func", "package", "import", "var", "const", "ty
 const py_words = [_][]const u8{ "def", "class", "import", "from", "as", "if", "elif", "else", "for", "while", "return", "yield", "try", "except", "finally", "raise", "with", "pass", "break", "continue", "lambda", "and", "or", "not", "in", "is", "None", "True", "False", "global", "nonlocal", "async", "await" };
 const js_words = [_][]const u8{ "function", "var", "let", "const", "if", "else", "for", "while", "do", "switch", "case", "default", "return", "break", "continue", "class", "extends", "new", "this", "try", "catch", "finally", "throw", "import", "export", "from", "async", "await", "null", "undefined", "true", "false", "typeof", "in", "of" };
 const sh_words = [_][]const u8{ "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "return", "exit", "export", "local", "readonly", "set", "unset", "source", "echo", "cd", "sudo", "true", "false" };
+const dksh_words = [_][]const u8{ "const", "pub", "var", "null", "true", "false", "continue", "finally", "orelse", "return", "switch", "break", "catch", "defer", "while", "yield", "else", "for", "try", "if", "in", "subshell", "extends", "import", "struct", "class", "enum", "as", "fn", "test" };
 const lua_words = [_][]const u8{ "function", "local", "end", "if", "then", "else", "elseif", "for", "while", "do", "repeat", "until", "return", "break", "nil", "true", "false", "and", "or", "not", "in" };
 const toml_words = [_][]const u8{ "true", "false" };
 
@@ -53,7 +54,8 @@ fn lookup(info: []const u8) ?Lang {
     if (is(name, &.{ "go", "golang" })) return .{ .line = &.{"//"}, .block = .{ "/*", "*/" }, .keywords = &go_words, .quotes = "\"'`" };
     if (is(name, &.{ "python", "py", "python3" })) return .{ .line = &.{"#"}, .keywords = &py_words };
     if (is(name, &.{ "js", "javascript", "ts", "typescript", "json5", "jsx", "tsx" })) return .{ .line = &.{"//"}, .block = .{ "/*", "*/" }, .keywords = &js_words, .quotes = "\"'`" };
-    if (is(name, &.{ "sh", "bash", "shell", "zsh", "dksh", "console", "shell-session", "fish", "ksh" })) return .{ .line = &.{"#"}, .keywords = &sh_words };
+    if (is(name, &.{ "sh", "bash", "shell", "zsh", "console", "shell-session", "fish", "ksh" })) return .{ .line = &.{"#"}, .keywords = &sh_words };
+    if (is(name, &.{"dksh"})) return .{ .line = &.{"#"}, .keywords = &dksh_words };
     if (is(name, &.{ "lua" })) return .{ .line = &.{"--"}, .keywords = &lua_words };
     if (is(name, &.{ "toml", "ini", "conf", "cfg", "yaml", "yml" })) return .{ .line = &.{ "#", ";" }, .keywords = &toml_words };
     if (is(name, &.{"json"})) return .{ .keywords = &.{ "true", "false", "null" }, .quotes = "\"" };
@@ -214,4 +216,15 @@ test "fuzz: tokens are ordered and inside the text" {
             }
         }
     }.run, .{});
+}
+
+test "dksh has its own words" {
+    const t = std.testing;
+    const src = "var x = 1 # note\nfn f() {}";
+    const got = try tokens(t.allocator, "dksh run", src);
+    defer t.allocator.free(got);
+    try t.expectEqualStrings("var", src[got[0].start..got[0].end]);
+    try t.expectEqual(Kind.keyword, got[0].kind);
+    try t.expectEqual(Kind.comment, got[2].kind);
+    try t.expectEqualStrings("fn", src[got[3].start..got[3].end]);
 }

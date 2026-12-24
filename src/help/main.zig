@@ -118,9 +118,16 @@ const Help = struct {
         inline for (.{ "setMarginStart", "setMarginEnd", "setMarginBottom" }) |m| @field(gtk.Widget, m)(self.folder_menu.as(gtk.Widget), 8);
         side.append(self.folder_menu.as(gtk.Widget));
         self.listFolders();
+        const colour = gtk.CheckButton.newWithLabel(common.tr("Colour code blocks"));
+        const coloured = if (self.cfg) |*c| c.getBool("view", "highlight", true) else true;
+        colour.setActive(@intFromBool(coloured));
+        inline for (.{ "setMarginStart", "setMarginEnd", "setMarginBottom" }) |f| @field(gtk.Widget, f)(colour.as(gtk.Widget), 8);
+        _ = gtk.CheckButton.signals.toggled.connect(colour, *Help, &onColourToggled, self, .{});
+        side.append(colour.as(gtk.Widget));
         side.append(list_scroller.as(gtk.Widget));
 
         addTags(self.tag_table);
+        setColours(self.tag_table, coloured);
         self.tabs.setScrollable(1);
         self.tabs.as(gtk.Widget).setHexpand(1);
         _ = gtk.Widget.signals.destroy.connect(self.window, *Help, &onDestroy, self, .{});
@@ -582,6 +589,14 @@ const Help = struct {
     /// How long the window waits before it shows that something is loading.
     const quick_ms = 150;
 
+    /// Takes effect on every open page at once: the tags are shared. Saved in help.toml.
+    fn onColourToggled(button: *gtk.CheckButton, self: *Help) callconv(.c) void {
+        const on = button.getActive() != 0;
+        setColours(self.tag_table, on);
+        const cfg = if (self.cfg) |*c| c else return;
+        cfg.setBool("view", "highlight", on) catch |err| std.log.warn("cannot save help.toml: {s}", .{@errorName(err)});
+    }
+
     // ---- the user's folders -------------------------------------------------------------------
 
     /// The folders as help.toml has them (the caller frees with `freeStringList`).
@@ -989,6 +1004,27 @@ fn addTags(table: *gtk.TextTagTable) void {
     // Created last: a later tag wins where tags overlap, and a match shows over every colour.
     addTag(table, "find", .{ .{ "background", @as([*:0]const u8, "#f2d95a") }, .{ "foreground", @as([*:0]const u8, "#1c1c1c") } });
     addTag(table, "find_current", .{ .{ "background", @as([*:0]const u8, "#ff9d3a") }, .{ "foreground", @as([*:0]const u8, "#000000") } });
+}
+
+/// Turns the code colours on or off without forgetting what they are.
+fn setColours(table: *gtk.TextTagTable, on: bool) void {
+    for ([_][*:0]const u8{ "syn_keyword", "syn_string", "syn_comment", "syn_number" }) |name| {
+        const tag = table.lookup(name) orelse continue;
+        for ([_][*:0]const u8{ "foreground-set", "weight-set", "style-set" }) |prop| {
+            var v = gobject.ext.Value.newFrom(on and hasStyle(name, prop));
+            defer v.unset();
+            tag.as(gobject.Object).setProperty(prop, &v);
+        }
+    }
+}
+
+/// Which of the three each colour tag sets (see addTags).
+fn hasStyle(name: [*:0]const u8, prop: [*:0]const u8) bool {
+    const n = std.mem.span(name);
+    const p = std.mem.span(prop);
+    if (std.mem.eql(u8, p, "weight-set")) return std.mem.eql(u8, n, "syn_keyword");
+    if (std.mem.eql(u8, p, "style-set")) return std.mem.eql(u8, n, "syn_comment");
+    return true;
 }
 
 fn addTag(table: *gtk.TextTagTable, comptime name: [:0]const u8, props: anytype) void {

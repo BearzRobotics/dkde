@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-help: a **Colour code blocks** tick box (`[view] highlight` in help.toml), and dksh code is coloured by its own keywords.
 - dkde-help: pages are laid out like manual pages: headings at the margin and the text set in under them, Markdown and man pages alike.
 
 ## 0.3.9-rc28 (2026-12-24)
