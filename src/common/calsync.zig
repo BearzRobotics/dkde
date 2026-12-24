@@ -221,7 +221,11 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
             fsio.writePrivateFile(kept_path, kept) catch return error.BackupFailed;
         }
         if (changes.save.len > 0) try events.saveMany(gpa, cfg, changes.save);
-        for (changes.remove) |ev| try events.remove(gpa, cfg, ev.id);
+        if (changes.remove.len > 0) {
+            var ids: std.ArrayList([]const u8) = .empty;
+            for (changes.remove) |ev| try ids.append(a, ev.id);
+            try events.removeMany(gpa, cfg, ids.items);
+        }
         // A save can leave a file too large to read back.
         if (cfg.user_malformed) return error.MalformedConfig;
     }
@@ -236,6 +240,11 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
             const backup = try std.fmt.allocPrint(a, "{s}.before-dkde", .{sync_path});
             if (!fsio.exists(backup)) fsio.writePrivateFile(backup, text) catch return error.BackupFailed;
         }
+        // The other program's own kinds of item are not written back, so a file that has any is kept each time.
+        if (holdsOtherItems(text)) {
+            const kept = try std.fmt.allocPrint(a, "{s}/calendar-replaced-by-sync-{s}.ics", .{ folder, stamp });
+            fsio.writePrivateFile(kept, text) catch return error.BackupFailed;
+        }
     }
     fsio.writeFileAtomic(sync_path, new_text) catch return error.WriteFailed;
 
@@ -246,6 +255,23 @@ pub fn run(gpa: std.mem.Allocator, cfg: *Config, sync_path: []const u8, utc_to_l
     fsio.writeFileAtomic(base_path, try writeBase(a, sync_path, written.events, mine)) catch {};
 
     return .{ .read = theirs.len, .removed = removed };
+}
+
+/// True when the file holds something a rewrite from dkde's events leaves out.
+fn holdsOtherItems(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |l| {
+        for ([_][]const u8{ "BEGIN:VTODO", "BEGIN:VJOURNAL", "ATTENDEE", "ORGANIZER", "ATTACH" }) |name| {
+            if (std.ascii.startsWithIgnoreCase(l, name)) return true;
+        }
+    }
+    return false;
+}
+
+test "what a rewrite would drop is noticed" {
+    try std.testing.expect(holdsOtherItems("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\n"));
+    try std.testing.expect(holdsOtherItems("ATTENDEE;CN=a:mailto:a@b\n"));
+    try std.testing.expect(!holdsOtherItems("BEGIN:VEVENT\r\nSUMMARY:ATTACH\r\n"));
 }
 
 // ---- tests ----------------------------------------------------------------------------------------

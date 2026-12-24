@@ -7,7 +7,7 @@
 //!
 //!   new here                    -> PUT (If-None-Match: *)
 //!   changed here, same ETag     -> PUT (If-Match: the ETag)
-//!   changed here and there      -> a conflict: the server's version is kept
+//!   changed here and there      -> a conflict: the server's version is kept (the local one is saved in a file)
 //!   new or changed there        -> GET, replacing the local copy
 //!   gone there, unchanged here  -> removed here
 //!   gone here                   -> DELETE (If-Match: the ETag), unless it changed there meanwhile (then it comes back)
@@ -44,6 +44,8 @@ pub const Result = struct {
     skipped: usize = 0,
     /// Items fetched again instead of being deleted on the server, because so much was missing here.
     restored: usize = 0,
+    /// Items the server refused to take, delete or give. They are tried again at the next sync.
+    failed: usize = 0,
 };
 
 pub const Error = error{
@@ -163,7 +165,13 @@ fn nameFor(a: std.mem.Allocator, uid: []const u8) ![]u8 {
 /// The UID that groups an event with the rest of its series (a changed occurrence is "UID#day").
 fn groupUid(a: std.mem.Allocator, ev: *const events.Event) ![]const u8 {
     if (ev.uid.len == 0) return std.fmt.allocPrint(a, "{s}@dkde", .{ev.id});
-    if (ev.recurrence.len > 0) if (std.mem.lastIndexOfScalar(u8, ev.uid, '#')) |i| return ev.uid[0..i];
+    if (ev.recurrence.len > 0) if (std.mem.lastIndexOfScalar(u8, ev.uid, '#')) |i| {
+        // Only the day number this program adds; a '#' can be part of a real UID.
+        const tail = ev.uid[i + 1 ..];
+        if (tail.len > 0 and for (tail) |c| {
+            if (!std.ascii.isDigit(c)) break false;
+        } else true) return ev.uid[0..i];
+    };
     return ev.uid;
 }
 
@@ -209,7 +217,8 @@ fn fingerprintOf(a: std.mem.Allocator, evs: []const events.Event, tds: []const t
 
 // ---- the state file ---------------------------------------------------------------------------------------
 
-const Seen = struct { href: []const u8, etag: []const u8, fp: u64 };
+/// `cancelled`: the resource holds only cancelled events, so there is no local copy of it, on purpose.
+const Seen = struct { href: []const u8, etag: []const u8, fp: u64, cancelled: bool = false };
 
 fn readState(a: std.mem.Allocator, path: []const u8) !std.StringHashMapUnmanaged(Seen) {
     var map: std.StringHashMapUnmanaged(Seen) = .empty;
@@ -222,8 +231,9 @@ fn readState(a: std.mem.Allocator, path: []const u8) !std.StringHashMapUnmanaged
         const etag = f.next() orelse continue;
         const fp_text = f.next() orelse continue;
         if (uid.len == 0 or href.len == 0) continue;
-        const fp = std.fmt.parseInt(u64, fp_text, 16) catch continue;
-        try map.put(a, uid, .{ .href = href, .etag = etag, .fp = fp });
+        const cancelled = std.mem.eql(u8, fp_text, "cancelled");
+        const fp = if (cancelled) 0 else std.fmt.parseInt(u64, fp_text, 16) catch continue;
+        try map.put(a, uid, .{ .href = href, .etag = etag, .fp = fp, .cancelled = cancelled });
     }
     return map;
 }
@@ -233,7 +243,8 @@ fn writeState(a: std.mem.Allocator, path: []const u8, map: *const std.StringHash
     var it = map.iterator();
     while (it.next()) |e| {
         if (hasControl(e.key_ptr.*) or hasControl(e.value_ptr.href) or hasControl(e.value_ptr.etag)) continue;
-        try out.print(a, "{s}\t{s}\t{s}\t{x}\n", .{ e.key_ptr.*, e.value_ptr.href, e.value_ptr.etag, e.value_ptr.fp });
+        try out.print(a, "{s}\t{s}\t{s}\t", .{ e.key_ptr.*, e.value_ptr.href, e.value_ptr.etag });
+        if (e.value_ptr.cancelled) try out.appendSlice(a, "cancelled\n") else try out.print(a, "{x}\n", .{e.value_ptr.fp});
     }
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     fsio.writePrivateFile(path, out.items) catch return error.StateUnreadable;
@@ -244,10 +255,25 @@ fn writeState(a: std.mem.Allocator, path: []const u8, map: *const std.StringHash
 fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Creds, state_path: []const u8, name: []const u8) !void {
     var res = try dav.send(a, io, .{ .method = "GET", .url = url, .creds = creds });
     defer res.deinit();
-    if (res.status != 200) return statusError(res.status);
+    if (res.status == 401) return error.AuthFailed;
+    if (res.status != 200) return error.Refused;
     const path = try std.fmt.allocPrint(a, "{s}.replaced-{s}", .{ state_path, name });
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     fsio.writePrivateFile(path, res.body) catch return error.StateUnreadable;
+}
+
+/// The local version of an item that is about to give way to the server's.
+fn keepLocal(a: std.mem.Allocator, state_path: []const u8, name: []const u8, body: []const u8) !void {
+    const path = try std.fmt.allocPrint(a, "{s}.conflict-{s}", .{ state_path, name });
+    if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
+    fsio.writePrivateFile(path, body) catch return error.StateUnreadable;
+}
+
+/// One item the server would not handle: counted, and the rest of the sync goes on. A sign-in that stopped
+/// working ends it.
+fn refused(status: u16, result: *Result) Error!void {
+    if (status == 401) return error.AuthFailed;
+    result.failed += 1;
 }
 
 // ---- the sync -----------------------------------------------------------------------------------------------
@@ -262,20 +288,38 @@ fn statusError(status: u16) Error {
     };
 }
 
-fn listRemote(a: std.mem.Allocator, io: std.Io, acct: Account, creds: dav.Creds) !std.StringArrayHashMapUnmanaged(Remote) {
+const Listing = struct {
+    map: std.StringArrayHashMapUnmanaged(Remote),
+    /// Something may be there that the map does not hold, so "not listed" does not mean "deleted".
+    incomplete: bool,
+};
+
+fn listRemote(a: std.mem.Allocator, io: std.Io, acct: Account, creds: dav.Creds) !Listing {
     var res = try dav.send(a, io, .{ .method = "PROPFIND", .url = acct.url, .creds = creds, .depth = 1, .body = davxml.propfind_collection, .content_type = "application/xml; charset=utf-8" });
     defer res.deinit();
     if (res.status != 207) return statusError(res.status);
     var ms = davxml.parseMultistatus(a, res.body) catch return error.ServerError;
     defer ms.deinit();
     var map: std.StringArrayHashMapUnmanaged(Remote) = .empty;
+    var incomplete = ms.items.len >= davxml.max_responses;
     for (ms.items) |item| {
-        if (item.is_collection or item.etag.len == 0) continue;
-        if (map.count() >= max_resources) break;
-        const decoded = (try resourcePath(a, acct.url, item.href)) orelse continue;
+        if (item.is_collection) continue;
+        if (item.etag.len == 0) {
+            incomplete = true;
+            continue;
+        }
+        if (map.count() >= max_resources) {
+            incomplete = true;
+            break;
+        }
+        const decoded = (try resourcePath(a, acct.url, item.href)) orelse {
+            // An item under another form of the address, not some other kind of file.
+            if (std.ascii.endsWithIgnoreCase(item.href, ".ics")) incomplete = true;
+            continue;
+        };
         try map.put(a, decoded, .{ .href = decoded, .etag = try a.dupe(u8, item.etag) });
     }
-    return map;
+    return .{ .map = map, .incomplete = incomplete };
 }
 
 /// Syncs the calendar `acct` with `cfg` (calendar.toml). `state_path` is where the state of this account is
@@ -303,7 +347,8 @@ pub fn run(
     const had_file = cfg.userFileExists() catch return error.MalformedConfig;
     if (cfg.user_malformed) return error.MalformedConfig;
 
-    var remote = try listRemote(a, io, acct, creds);
+    const listing = try listRemote(a, io, acct, creds);
+    var remote = listing.map;
     var state = try readState(a, state_path);
     // Whatever is done is remembered, also when a later step fails.
     defer writeState(a, state_path, &state) catch {};
@@ -367,7 +412,7 @@ pub fn run(
                 result.pushed += 1;
             } else if (res.status == 412) {
                 result.conflicts += 1;
-            } else return statusError(res.status);
+            } else try refused(res.status, &result);
             continue;
         }
         const s = seen.?;
@@ -375,13 +420,21 @@ pub fn run(
         const there = remote.get(s.href);
         if (there != null and !std.mem.eql(u8, there.?.etag, s.etag)) {
             // Changed on both sides: the server's version is kept.
+            try keepLocal(a, state_path, std.fs.path.basename(s.href), try bodyOf(a, ev_list.items, td_list.items, g, stamp));
             result.conflicts += 1;
             try to_pull.put(a, s.href, {});
             continue;
         }
         const body = try bodyOf(a, ev_list.items, td_list.items, g, stamp);
         const url = try urlFor(a, acct.url, s.href);
-        if (there != null) try keepReplaced(a, io, url, creds, state_path, std.fs.path.basename(s.href));
+        if (there != null) keepReplaced(a, io, url, creds, state_path, std.fs.path.basename(s.href)) catch |err| switch (err) {
+            // No copy, no overwrite.
+            error.Refused => {
+                result.failed += 1;
+                continue;
+            },
+            else => return err,
+        };
         var res = if (there != null)
             try dav.send(a, io, .{ .method = "PUT", .url = url, .creds = creds, .body = body, .content_type = "text/calendar; charset=utf-8", .if_match = s.etag })
         else
@@ -394,20 +447,23 @@ pub fn run(
             result.pushed += 1;
         } else if (res.status == 412) {
             result.conflicts += 1;
-            if (there != null) try to_pull.put(a, s.href, {});
-        } else return statusError(res.status);
+            if (there != null) {
+                try keepLocal(a, state_path, std.fs.path.basename(s.href), body);
+                try to_pull.put(a, s.href, {});
+            }
+        } else try refused(res.status, &result);
     }
 
     // -- deleted here -> delete there
     var gone_here: std.ArrayList([]const u8) = .empty;
     {
         var it = state.iterator();
-        while (it.next()) |e| if (!groups.contains(e.key_ptr.*)) try gone_here.append(a, e.key_ptr.*);
+        while (it.next()) |e| if (!e.value_ptr.cancelled and !groups.contains(e.key_ptr.*)) try gone_here.append(a, e.key_ptr.*);
     }
     // Losing the whole file, or most of the calendar at once, looks like a reset or a lost file, not like
     // someone deleting events: forget what was synced, so the server's copies come back.
     const lost = gone_here.items.len > 0 and
-        (!had_file or (gone_here.items.len >= 3 and gone_here.items.len * 2 > state.count()));
+        (!had_file or (gone_here.items.len >= 3 and gone_here.items.len * 2 > liveCount(&state)));
     if (lost) {
         for (gone_here.items) |uid| {
             if (remote.contains(state.get(uid).?.href)) result.restored += 1;
@@ -419,7 +475,7 @@ pub fn run(
         const s = state.get(uid).?;
         const there = remote.get(s.href);
         if (there == null) {
-            _ = state.remove(uid); // gone on both sides
+            if (!listing.incomplete) _ = state.remove(uid); // gone on both sides
             continue;
         }
         if (!std.mem.eql(u8, there.?.etag, s.etag)) {
@@ -440,7 +496,7 @@ pub fn run(
             result.conflicts += 1;
             try to_pull.put(a, s.href, {});
             _ = state.remove(uid);
-        } else return statusError(res.status);
+        } else try refused(res.status, &result);
     }
 
     // -- there -> here: what is new there, changed there, or gone there
@@ -460,11 +516,18 @@ pub fn run(
         // Gone there while unchanged here: removed here.
         var gone: std.ArrayList([]const u8) = .empty;
         var it2 = state.iterator();
+        var forget: std.ArrayList([]const u8) = .empty;
         while (it2.next()) |e| {
+            if (listing.incomplete) break;
             if (remote.contains(e.value_ptr.href) or pushed_hrefs.contains(e.value_ptr.href)) continue;
+            if (e.value_ptr.cancelled) {
+                try forget.append(a, e.key_ptr.*);
+                continue;
+            }
             const g = groups.getPtr(e.key_ptr.*) orelse continue;
             if ((try fingerprintOf(a, ev_list.items, td_list.items, g)) == e.value_ptr.fp) try gone.append(a, e.key_ptr.*);
         }
+        for (forget.items) |uid| _ = state.remove(uid);
         for (gone.items) |uid| {
             const g = groups.getPtr(uid).?;
             try removeGroup(a, cfg, ev_list.items, td_list.items, g);
@@ -473,26 +536,36 @@ pub fn run(
         }
     }
 
+    var pending: Pending = .{ .gpa = gpa };
+    defer pending.deinit(a);
+    // What was fetched is written also when a later fetch fails; it is remembered only once it is written.
+    errdefer pending.flush(a, cfg, &state) catch {};
     for (to_pull.keys()) |href| {
         const url = try urlFor(a, acct.url, href);
         var res = try dav.send(a, io, .{ .method = "GET", .url = url, .creds = creds });
         defer res.deinit();
         if (res.status == 404) continue;
-        if (res.status != 200) return statusError(res.status);
-        const etag = if (res.etag.len > 0) try a.dupe(u8, res.etag) else (if (remote.get(href)) |r| r.etag else "");
-        if (!(try pullOne(a, gpa, cfg, acct, href, etag, res.body, utc_to_local, &state, &groups, ev_list.items, td_list.items))) {
-            result.skipped += 1;
+        if (res.status != 200) {
+            try refused(res.status, &result);
             continue;
         }
-        result.pulled += 1;
+        const etag = if (res.etag.len > 0) try a.dupe(u8, res.etag) else (if (remote.get(href)) |r| r.etag else "");
+        switch (try pullOne(a, gpa, cfg, acct, href, etag, res.body, utc_to_local, &state, &groups, ev_list.items, td_list.items, &pending)) {
+            .pulled => result.pulled += 1,
+            .cancelled => result.deleted_local += 1,
+            .unchanged => {},
+            .skipped => result.skipped += 1,
+        }
+        if (pending.items.items.len >= 200) try pending.flush(a, cfg, &state);
     }
+    try pending.flush(a, cfg, &state);
 
     // -- ETags the server did not give with its answers to PUT
     if (need_etag.items.len > 0) {
         var fresh = try listRemote(a, io, acct, creds);
         for (need_etag.items) |uid| {
             const s = state.get(uid) orelse continue;
-            if (fresh.get(s.href)) |r| try state.put(a, uid, .{ .href = s.href, .etag = r.etag, .fp = s.fp });
+            if (fresh.map.get(s.href)) |r| try state.put(a, uid, .{ .href = s.href, .etag = r.etag, .fp = s.fp });
         }
     }
     return result;
@@ -505,7 +578,71 @@ fn removeGroup(a: std.mem.Allocator, cfg: *Config, evs: []const events.Event, td
     for (g.td.items) |i| try todos.remove(a, cfg, tds[i].id);
 }
 
-/// Reads a resource fetched from the server and makes it the local copy. False when it is not a calendar with a UID.
+fn liveCount(state: *const std.StringHashMapUnmanaged(Seen)) usize {
+    var n: usize = 0;
+    var it = state.valueIterator();
+    while (it.next()) |s| {
+        if (!s.cancelled) n += 1;
+    }
+    return n;
+}
+
+/// Fetched items waiting to be written, so that calendar.toml is written once for many of them.
+const Pending = struct {
+    const Item = struct { events: ics.Parsed, todos: todos.ParsedList, uid: []const u8, seen: Seen };
+
+    gpa: std.mem.Allocator,
+    items: std.ArrayList(Item) = .empty,
+
+    fn deinit(self: *Pending, a: std.mem.Allocator) void {
+        for (self.items.items) |*it| {
+            it.events.deinit();
+            it.todos.deinit();
+        }
+        self.items.deinit(a);
+    }
+
+    fn flush(self: *Pending, a: std.mem.Allocator, cfg: *Config, state: *std.StringHashMapUnmanaged(Seen)) !void {
+        var evs: std.ArrayList(events.Event) = .empty;
+        var tds: std.ArrayList(todos.Todo) = .empty;
+        for (self.items.items) |*it| {
+            try evs.appendSlice(a, it.events.events);
+            try tds.appendSlice(a, it.todos.todos);
+        }
+        if (evs.items.len > 0) try events.saveMany(self.gpa, cfg, evs.items);
+        if (tds.items.len > 0) try todos.saveMany(self.gpa, cfg, tds.items);
+        for (self.items.items) |*it| {
+            try state.put(a, it.uid, it.seen);
+            it.events.deinit();
+            it.todos.deinit();
+        }
+        self.items.clearRetainingCapacity();
+    }
+};
+
+const Pulled = enum { pulled, cancelled, unchanged, skipped };
+
+/// The id for a server's item whose own id is taken by something outside this calendar.
+fn otherId(a: std.mem.Allocator, calendar: []const u8, key: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(a, "i{x}", .{std.hash.Wyhash.hash(std.hash.Wyhash.hash(0, calendar), key)});
+}
+
+/// True when the resource says nothing but that its events are off.
+fn onlyCancelled(text: []const u8) bool {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var total: usize = 0;
+    var off: usize = 0;
+    while (lines.next()) |raw| {
+        const l = std.mem.trimEnd(u8, raw, "\r");
+        if (std.ascii.eqlIgnoreCase(l, "BEGIN:VEVENT")) total += 1;
+        if (std.ascii.eqlIgnoreCase(l, "STATUS:CANCELLED")) off += 1;
+        if (std.ascii.eqlIgnoreCase(l, "BEGIN:VTODO")) return false;
+    }
+    return total > 0 and off >= total;
+}
+
+/// Reads a resource fetched from the server and queues it as the local copy. `skipped` when it is not a
+/// calendar with a UID.
 fn pullOne(
     a: std.mem.Allocator,
     gpa: std.mem.Allocator,
@@ -519,38 +656,73 @@ fn pullOne(
     groups: *std.StringArrayHashMapUnmanaged(Group),
     old_evs: []const events.Event,
     old_tds: []const todos.Todo,
-) !bool {
-    if (std.mem.indexOf(u8, text, "BEGIN:VCALENDAR") == null) return false;
-    var pe = ics.parse(gpa, text, utc_to_local) catch return false;
-    defer pe.deinit();
-    var pt = todos.parse(gpa, text, utc_to_local) catch return false;
-    defer pt.deinit();
-    if (pe.events.len == 0 and pt.todos.len == 0) return false;
+    pending: *Pending,
+) !Pulled {
+    if (std.mem.indexOf(u8, text, "BEGIN:VCALENDAR") == null) return .skipped;
+    var pe = ics.parse(gpa, text, utc_to_local) catch return .skipped;
+    var queued = false;
+    defer if (!queued) pe.deinit();
+    var pt = todos.parse(gpa, text, utc_to_local) catch return .skipped;
+    defer if (!queued) pt.deinit();
+
+    // The mark left for a resource that was cancelled and unknown until then.
+    const mark = try std.fmt.allocPrint(a, "!{s}", .{href});
+    if (pe.events.len == 0 and pt.todos.len == 0) {
+        if (!onlyCancelled(text)) return .skipped;
+        var key: []const u8 = mark;
+        var it = state.iterator();
+        while (it.next()) |e| if (std.mem.eql(u8, e.value_ptr.href, href)) {
+            key = e.key_ptr.*;
+        };
+        var removed = false;
+        if (groups.getPtr(key)) |g| {
+            try removeGroup(a, cfg, old_evs, old_tds, g);
+            removed = true;
+        }
+        try state.put(a, key, .{ .href = try a.dupe(u8, href), .etag = try a.dupe(u8, etag), .fp = 0, .cancelled = true });
+        return if (removed) .cancelled else .unchanged;
+    }
 
     const arena = pe.arena.allocator();
     for (pe.events) |*ev| {
-        if (ev.uid.len == 0) return false; // an event the server cannot tell from another
+        if (ev.uid.len == 0) return .skipped; // an event the server cannot tell from another
     }
     try ics.assignIds(arena, pe.events);
-    for (pe.events) |*ev| ev.calendar = try arena.dupe(u8, acct.id);
-    for (pt.todos) |*t| t.calendar = try pt.arena.allocator().dupe(u8, acct.id);
+    for (pe.events) |*ev| {
+        for (old_evs) |*old| {
+            if (std.mem.eql(u8, old.id, ev.id) and !std.mem.eql(u8, old.calendar, acct.id)) {
+                ev.id = try otherId(arena, acct.id, ev.id);
+                break;
+            }
+        }
+        ev.calendar = try arena.dupe(u8, acct.id);
+    }
+    for (pt.todos) |*t| {
+        for (old_tds) |*old| {
+            if (std.mem.eql(u8, old.id, t.id) and !std.mem.eql(u8, old.calendar, acct.id)) {
+                t.id = try otherId(pt.arena.allocator(), acct.id, t.id);
+                break;
+            }
+        }
+        t.calendar = try pt.arena.allocator().dupe(u8, acct.id);
+    }
 
     const uid: []const u8 = if (pe.events.len > 0) try groupUid(arena, &pe.events[0]) else pt.todos[0].uid;
-    if (uid.len == 0 or hasControl(uid)) return false;
+    if (uid.len == 0 or hasControl(uid)) return .skipped;
 
     // The old local copy goes first; the new one may reuse its ids.
     if (groups.getPtr(uid)) |g| try removeGroup(a, cfg, old_evs, old_tds, g);
-    // A to-do's id must not be taken by another calendar's: they come from the UID, so they are only ours.
-    if (pe.events.len > 0) try events.saveMany(gpa, cfg, pe.events);
-    if (pt.todos.len > 0) try todos.saveMany(gpa, cfg, pt.todos);
+    _ = state.remove(mark);
 
-    // The fingerprint of what is now local.
+    // The fingerprint of what will be local.
     var g: Group = .{ .uid = uid };
     for (pe.events, 0..) |_, i| try g.ev.append(a, i);
     for (pt.todos, 0..) |_, i| try g.td.append(a, i);
     const fp = try fingerprintOf(a, pe.events, pt.todos, &g);
-    try state.put(a, try a.dupe(u8, uid), .{ .href = try a.dupe(u8, href), .etag = try a.dupe(u8, etag), .fp = fp });
-    return true;
+    const seen: Seen = .{ .href = try a.dupe(u8, href), .etag = try a.dupe(u8, etag), .fp = fp };
+    try pending.items.append(a, .{ .events = pe, .todos = pt, .uid = try a.dupe(u8, uid), .seen = seen });
+    queued = true;
+    return .pulled;
 }
 
 // ---- tests -----------------------------------------------------------------------------------------------------
@@ -781,6 +953,57 @@ test "the server's copy is kept before it is overwritten" {
     const text = try fsio.readFile(testing.allocator, kept, 64 * 1024);
     defer testing.allocator.free(text.?);
     try testing.expect(std.mem.indexOf(u8, text.?, "PRODID:-//other//x//EN") != null);
+}
+
+test "one refused item does not stop the rest" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.addEvent("a1", "Mine");
+    try f.server.seed("remote-1.ics", remote_event);
+    f.server.put_status = 403;
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r.failed);
+    try testing.expectEqual(@as(usize, 1), r.pulled);
+    f.server.put_status = 0;
+    try testing.expectEqual(@as(usize, 1), (try f.sync()).pushed);
+}
+
+test "an item without an ETag in the listing does not delete the local copy" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.server.seed("remote-1.ics", remote_event);
+    _ = try f.sync();
+    f.server.omit_list_etag = true;
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r.deleted_local);
+    try testing.expectEqual(@as(usize, 1), try f.eventCount());
+}
+
+test "a server item with a personal event's id does not take it over" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try events.save(testing.allocator, &f.cfg, .{ .id = "ab12", .title = "Private", .date = Fixture.day(), .end_date = Fixture.day(), .calendar = "" });
+    try f.server.seed("x.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ab12@dkde\r\nSUMMARY:Server\r\nDTSTART:20261231T090000\r\nDTEND:20261231T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    _ = try f.sync();
+    try testing.expectEqual(@as(usize, 2), try f.eventCount());
+    const title = (try f.titleOf("ab12")).?;
+    defer testing.allocator.free(title);
+    try testing.expectEqualStrings("Private", title);
+}
+
+test "a cancelled event removes the local copy and is not fetched again" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.server.seed("remote-1.ics", remote_event);
+    _ = try f.sync();
+    try f.server.seed("remote-1.ics", "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:remote-1@other\r\nSTATUS:CANCELLED\r\nDTSTART:20261231T090000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    try testing.expectEqual(@as(usize, 1), (try f.sync()).deleted_local);
+    try testing.expectEqual(@as(usize, 0), try f.eventCount());
+    const gets = f.server.gets;
+    const r = try f.sync();
+    try testing.expectEqual(gets, f.server.gets);
+    try testing.expectEqual(@as(usize, 0), r.deleted_remote);
+    try testing.expectEqual(@as(usize, 1), f.server.store.count());
 }
 
 test "an event deleted here but changed there comes back" {

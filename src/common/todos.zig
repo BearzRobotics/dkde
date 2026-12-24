@@ -344,10 +344,12 @@ fn stampTime(text: []const u8) ?u16 {
 
 /// The VTODOs of an .ics text. A due time in UTC ("...Z") is taken to the computer's clock with `utc_to_local`
 /// (wall minutes in, wall minutes out; null keeps it as written).
-pub fn parse(allocator: std.mem.Allocator, text: []const u8, utc_to_local: ?*const fn (i64) i64) !Parsed {
+pub fn parse(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?*const fn (i64) i64) !Parsed {
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
+    // calendar.toml wants UTF-8: a Latin-1 file must not make the save fail.
+    const text = if (std.unicode.utf8ValidateSlice(text_in)) text_in else try @import("ics.zig").validUtf8(a, text_in);
 
     var unfolded: std.ArrayList(u8) = .empty;
     var raw = std.mem.splitScalar(u8, text, '\n');
@@ -607,4 +609,10 @@ test "to-dos ring once at their due time, and only when open and timed" {
     try std.testing.expectEqual(@as(?i64, base + 540), nextDue(&list, base));
     try std.testing.expectEqual(@as(?i64, base + 600), nextDue(&list, base + 540));
     try std.testing.expectEqual(@as(?i64, null), nextDue(&list, base + 600));
+}
+
+test "a to-do that is not UTF-8 is repaired" {
+    var p = try parse(std.testing.allocator, "BEGIN:VTODO\r\nSUMMARY:caf\xe9\r\nEND:VTODO\r\n", null);
+    defer p.deinit();
+    try std.testing.expect(std.unicode.utf8ValidateSlice(p.todos[0].title));
 }

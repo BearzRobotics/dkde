@@ -161,6 +161,7 @@ fn digits(s: []const u8, from: usize, n: usize) ?i64 {
 fn utcFromRfc3339(buf: *[16]u8, s: []const u8) ?[]const u8 {
     if (s.len < 20 or s[4] != '-' or s[7] != '-' or (s[10] != 'T' and s[10] != 't') or s[13] != ':' or s[16] != ':') return null;
     const y = digits(s, 0, 4) orelse return null;
+    if (y < 1) return null;
     const mo = digits(s, 5, 2) orelse return null;
     const d = digits(s, 8, 2) orelse return null;
     const h = digits(s, 11, 2) orelse return null;
@@ -279,6 +280,7 @@ test "times: offsets become UTC, dates stay dates" {
     try testing.expectEqualStrings("20261231T233000Z", utcFromRfc3339(&b, "2027-01-01T01:30:00.250+02:00").?);
     try testing.expectEqualStrings("20260301T000000Z", utcFromRfc3339(&b, "2026-03-01T00:00:00Z").?);
     try testing.expect(utcFromRfc3339(&b, "yesterday") == null);
+    try testing.expect(utcFromRfc3339(&b, "0000-01-01T00:00:00+05:00") == null);
     try testing.expect(utcFromRfc3339(&b, "2026-11-12T10:30:00") == null);
 }
 

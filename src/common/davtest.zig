@@ -21,6 +21,10 @@ pub const Server = struct {
     omit_put_etag: bool = false,
     /// Answers to PROPFIND with this status instead (0 = normal).
     propfind_status: u16 = 0,
+    /// Refuses every PUT with this status (0 = normal).
+    put_status: u16 = 0,
+    /// Lists items without their ETags.
+    omit_list_etag: bool = false,
     requests: usize = 0,
     puts: usize = 0,
     gets: usize = 0,
@@ -199,6 +203,10 @@ fn handle(self: *Server, stream: std.Io.net.Stream) !void {
         try xml.appendSlice(a, "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\" xmlns:C=\"urn:ietf:params:xml:ns:caldav\">");
         try xml.appendSlice(a, "<D:response><D:href>/cal/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>");
         for (self.store.keys(), self.store.values()) |k, v| {
+            if (self.omit_list_etag) {
+                try xml.print(a, "<D:response><D:href>/cal/{s}</D:href><D:propstat><D:prop><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", .{k});
+                continue;
+            }
             try xml.print(a, "<D:response><D:href>/cal/{s}</D:href><D:propstat><D:prop><D:getetag>\"{d}\"</D:getetag><D:resourcetype/></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", .{ k, v.etag });
         }
         try xml.appendSlice(a, "</D:multistatus>");
@@ -210,6 +218,7 @@ fn handle(self: *Server, stream: std.Io.net.Stream) !void {
         try respond(w, 200, "OK", try std.fmt.bufPrint(&h, "ETag: \"{d}\"\r\n", .{e.etag}), e.body);
     } else if (std.mem.eql(u8, req.method, "PUT")) {
         self.puts += 1;
+        if (self.put_status != 0) return respond(w, self.put_status, "Refused", "", "");
         const existing = self.store.get(name);
         if (std.mem.eql(u8, req.if_none_match, "*") and existing != null) return respond(w, 412, "Precondition Failed", "", "");
         if (req.if_match.len > 0) {

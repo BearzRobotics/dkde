@@ -90,6 +90,7 @@ pub const Work = struct {
             if (!acct.enabled) continue;
             if (common.caldav.syncAccount(gpa, cfg, acct, self.utc_to_local)) |r| {
                 self.dav_ok += 1;
+                if (r.failed > 0) self.addNote("{s}: the server refused {d} item(s). ", .{ acct.name, r.failed });
                 self.addNote("{s}: {d} sent, {d} received{s}{s}. ", .{ acct.name, r.pushed, r.pulled, if (r.conflicts > 0) ", the server's version kept in some conflicts" else "", if (r.restored > 0) ", much was missing here so it was fetched again instead of deleted on the server" else "" });
             } else |err| {
                 self.dav_failed += 1;

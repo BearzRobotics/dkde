@@ -240,7 +240,7 @@ const Converters = struct {
 };
 
 /// `text` with every byte that is not part of UTF-8 replaced by U+FFFD.
-fn validUtf8(a: std.mem.Allocator, text: []const u8) ![]const u8 {
+pub fn validUtf8(a: std.mem.Allocator, text: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
     while (i < text.len) {
@@ -420,6 +420,7 @@ const Draft = struct {
     rrule: []const u8 = "",
     /// Days (since 1970-01-01) that an EXDATE removes from the repeat: in
     /// local time, and as written (on the series' own clock).
+    category_list: std.ArrayList(u8) = .empty,
     exdates: std.ArrayList(i64) = .empty,
     written_exdates: std.ArrayList(i64) = .empty,
     /// Set on an event that replaces one occurrence of another event of the same UID.
@@ -447,6 +448,9 @@ pub const Window = struct { from: Date, to: Date };
 /// The most events one calendar yields. A few kilobytes of daily repeats can
 /// ask for millions, gigabytes of them, again at every reload.
 pub const max_events = 50_000;
+/// The most days a series can have taken out of it, and the most text its categories can be.
+const max_skipped_days = 4000;
+const max_categories_bytes = 4096;
 
 /// Which occurrences of which series are given anew by an event of their own.
 /// Looked up for every day of every repeat, so not by going through the events.
@@ -661,7 +665,9 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             draft.rrule = try a.dupe(u8, value);
         } else if (std.ascii.eqlIgnoreCase(name, "EXDATE")) {
             var each = std.mem.splitScalar(u8, value, ',');
-            while (each.next()) |one| if (parseStamp(one, zoneOf(head), convert)) |st| {
+            while (each.next()) |one| if (draft.exdates.items.len >= max_skipped_days) {
+                break;
+            } else if (parseStamp(one, zoneOf(head), convert)) |st| {
                 try draft.exdates.append(a, st.date.days());
                 try draft.written_exdates.append(a, st.written_date.days());
             };
@@ -674,9 +680,10 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
         } else if (std.ascii.eqlIgnoreCase(name, "CATEGORIES")) {
             // Several lines add up; each is a comma list.
             var parts = std.mem.splitScalar(u8, value, ',');
-            var joined: std.ArrayList(u8) = .empty;
-            try joined.appendSlice(a, draft.categories);
+            // Added to in place: a copy of the whole list for every line would be quadratic.
+            const joined = &draft.category_list;
             while (parts.next()) |c| {
+                if (joined.items.len >= max_categories_bytes) break;
                 const word = std.mem.trim(u8, try unescape(a, c), " ");
                 if (word.len == 0 or std.mem.indexOfScalar(u8, word, ',') != null) continue;
                 if (joined.items.len > 0) try joined.append(a, ',');
@@ -718,9 +725,14 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
             const rule = rrule.parse(text);
             if (rule == null or !rule.?.isPlain()) ev.rrule = text;
             // Skipped days: the removed ones, and those a changed or cancelled occurrence stands for.
+            var days_out: std.AutoArrayHashMapUnmanaged(i64, void) = .empty;
+            for (r.exdates) |day| try days_out.put(a, day, {});
+            if (overrides.by_uid.get(r.ev.uid)) |days| for (days.keys()) |day| {
+                if (days_out.count() >= max_skipped_days) break;
+                try days_out.put(a, day, {});
+            };
             var skipped: std.ArrayList(u8) = .empty;
-            for (r.exdates) |day| try addDay(a, &skipped, day);
-            if (overrides.by_uid.get(r.ev.uid)) |days| for (days.keys()) |day| try addDay(a, &skipped, day);
+            for (days_out.keys()) |day| try addDay(&skipped, a, day);
             ev.except = skipped.items;
         }
         try result.append(a, ev);
@@ -728,10 +740,9 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
     return false;
 }
 
-fn addDay(a: std.mem.Allocator, list: *std.ArrayList(u8), day: i64) !void {
+fn addDay(list: *std.ArrayList(u8), a: std.mem.Allocator, day: i64) !void {
     var buf: [16]u8 = undefined;
     const text = events.formatDate(&buf, Date.fromDays(day));
-    if (std.mem.indexOf(u8, list.items, text) != null) return;
     if (list.items.len > 0) try list.append(a, ',');
     try list.appendSlice(a, text);
 }

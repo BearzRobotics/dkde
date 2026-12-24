@@ -296,7 +296,8 @@ pub fn describe(err: anyerror) []const u8 {
     };
 }
 
-/// Makes sure the local calendar of the account exists (name and colour as in the account).
+/// Makes sure the local calendar of the account exists. The account's name and colour are applied when they are
+/// new to it, not at every sync: a change made in Manage calendars stays.
 fn ensureCalendar(allocator: std.mem.Allocator, cal_cfg: *config_mod.Config, acct: Account) !void {
     const group = try std.fmt.allocPrintSentinel(allocator, "cal.{s}", .{acct.id}, 0);
     defer allocator.free(group);
@@ -304,8 +305,20 @@ fn ensureCalendar(allocator: std.mem.Allocator, cal_cfg: *config_mod.Config, acc
     defer allocator.free(name);
     const color = try allocator.dupeSentinel(u8, acct.color.name(), 0);
     defer allocator.free(color);
-    try cal_cfg.setString(group, "name", name);
-    try cal_cfg.setString(group, "color", color);
+    const pairs = [_]struct { key: [:0]const u8, applied: [:0]const u8, value: [:0]const u8 }{
+        .{ .key = "name", .applied = "account-name", .value = name },
+        .{ .key = "color", .applied = "account-color", .value = color },
+    };
+    for (pairs) |pair| {
+        const before = try cal_cfg.getString(allocator, group, pair.applied, "");
+        defer allocator.free(before);
+        if (std.mem.eql(u8, before, pair.value)) continue;
+        const current = try cal_cfg.getString(allocator, group, pair.key, "");
+        defer allocator.free(current);
+        // A calendar from before this was remembered keeps what it has.
+        if (current.len == 0 or before.len > 0) try cal_cfg.setString(group, pair.key, pair.value);
+        try cal_cfg.setString(group, pair.applied, pair.value);
+    }
 }
 
 /// Syncs one account into `cal_cfg` (calendar.toml). Run it away from the window: it waits for the network.

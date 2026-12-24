@@ -12,7 +12,7 @@ pub const max_found = 100;
 
 pub const Found = struct { url: []u8, name: []u8 };
 
-pub const Error = error{ AuthFailed, ServerError, NoCalendars } || dav.Error;
+pub const Error = error{ AuthFailed, ServerError, NoCalendars, OtherServer } || dav.Error;
 
 pub fn freeFound(allocator: std.mem.Allocator, list: []Found) void {
     for (list) |f| {
@@ -39,11 +39,14 @@ fn origin(allocator: std.mem.Allocator, url: []const u8) Error![]u8 {
 }
 
 /// The full address of what `href` names, as seen from `base_url`: an absolute path joins the server's origin; a
-/// full address is kept (and must still be https, or loopback); a relative one joins the base's folder.
+/// full address is kept only when it names that same server, because the password goes to it; a relative one
+/// joins the base's folder.
 fn resolve(allocator: std.mem.Allocator, base_url: []const u8, href: []const u8) Error![]u8 {
     if (href.len == 0) return error.ServerError;
     if (std.mem.indexOf(u8, href, "://") != null) {
-        _ = try dav.target(href);
+        const there = try dav.target(href);
+        const here = try dav.target(base_url);
+        if (there.tls != here.tls or there.port != here.port or !std.ascii.eqlIgnoreCase(there.host, here.host)) return error.OtherServer;
         return allocator.dupe(u8, href);
     }
     const o = try origin(allocator, base_url);
@@ -143,9 +146,10 @@ test "addresses are resolved against where they came from" {
     const y = try resolve(a, "https://h.example:8443/dav/x", "work/");
     defer a.free(y);
     try std.testing.expectEqualStrings("https://h.example:8443/dav/work/", y);
-    const z = try resolve(a, "https://h.example/", "https://other.example/c/");
+    const z = try resolve(a, "https://h.example/", "https://H.example:443/c/");
     defer a.free(z);
-    try std.testing.expectEqualStrings("https://other.example/c/", z);
+    try std.testing.expectEqualStrings("https://H.example:443/c/", z);
+    try std.testing.expectError(error.OtherServer, resolve(a, "https://h.example/", "https://other.example/c/"));
     try std.testing.expectError(error.NotHttps, resolve(a, "https://h.example/", "http://other.example/c/"));
     try std.testing.expectError(error.ServerError, resolve(a, "https://h.example/", ""));
 }

@@ -236,7 +236,7 @@ fn exchange(allocator: std.mem.Allocator, io: std.Io, req: Request) Error!Respon
             const hex = std.mem.trim(u8, size_line[0 .. std.mem.indexOfScalar(u8, size_line, ';') orelse size_line.len], " \r\n");
             const n = std.fmt.parseInt(usize, hex, 16) catch return error.BadResponse;
             if (n == 0) break;
-            if (body.items.len + n > max_body_bytes) return error.TooLarge;
+            if (n > max_body_bytes - body.items.len) return error.TooLarge;
             const chunk = r.readAlloc(allocator, n) catch return error.BadResponse;
             defer allocator.free(chunk);
             try body.appendSlice(allocator, chunk);
