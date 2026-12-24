@@ -234,8 +234,8 @@ pub var pressed_on: ?*Toplevel = null;
 pub var button_held = false;
 
 pub fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
-    // An unmapped window is in none of the lists that forget a grab on it.
-    if (!t.listed) return;
+    // An unmapped window is in none of the lists that forget a grab on it. Under the lock nothing is dragged.
+    if (!t.listed or server.locked) return;
     // Only the window that has the pointer may start a grab: the one under it, or the one the button was
     // pressed on. A pointer thrown out of the window in one movement has left it by the time the client
     // asks to be moved, and the drag still belongs to that window.
@@ -737,6 +737,8 @@ pub fn onCursorButton(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 
 /// A button of the pointer, or a pen standing in for one.
 pub fn pointerButton(event: *const c.wlr_pointer_button_event) void {
+    // Super held for a click or a drag is not a tap of Super.
+    if (event.state == c.WL_POINTER_BUTTON_STATE_PRESSED) server.super_pending = false;
     if (server.locked) {
         // Only the lock screen is told of the click. It also gives the clicked lock surface the keyboard.
         if (event.state == c.WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -835,6 +837,8 @@ pub fn pointerButton(event: *const c.wlr_pointer_button_event) void {
 }
 
 pub fn onCursorAxis(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    noteActivity();
+    server.super_pending = false;
     if (server.overview != null or server.paint_on) return;
     const event: *c.wlr_pointer_axis_event = @ptrCast(@alignCast(data));
     if (heldBack(event.pointer)) return;

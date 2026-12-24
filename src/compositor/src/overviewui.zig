@@ -273,8 +273,10 @@ pub fn destroyOverview() void {
     c.wlr_scene_node_destroy(&ov.bg.*.node);
     ov.entries.deinit(gpa);
     ov.tile_rects.deinit(gpa);
+    const was_switcher = ov.switcher != .off;
     server.overview = null;
     gpa.destroy(ov);
+    if (was_switcher) main.restoreStacking();
     // The scene output redraws everything when the normal path takes over again.
     wakeOutputs();
 }

@@ -46,6 +46,9 @@ pub var xkb_variant: ?[:0]u8 = null;
 pub var xkb_options: ?[:0]u8 = null;
 pub var input_settings: config.Input = .{};
 
+/// What the settings file last said for the things that can also be changed while running.
+var from_file: ?struct { policy: layout.Policy, options: layout.Options, filter: @TypeOf(main.server.filter) } = null;
+
 pub fn replaceString(slot: *?[:0]u8, value: ?[]const u8) void {
     if (slot.*) |old| gpa.free(old);
     slot.* = if (value) |v| gpa.dupeSentinel(u8, v, 0) catch null else null;
@@ -506,7 +509,11 @@ pub fn loadConfig() void {
             showIfVisible(t);
         }
     }
-    server.filter = cfg.effects.filter;
+    // What can also be chosen while running (tiling, its layout, the colour filter) is taken from the file
+    // only when the file says something new, so that a reload for another setting does not undo it.
+    const before = from_file;
+    from_file = .{ .policy = cfg.policy, .options = cfg.options, .filter = cfg.effects.filter };
+    if (before == null or before.?.filter != cfg.effects.filter) server.filter = cfg.effects.filter;
     if (!cfg.effects.zoom) server.zoom_target = 1;
     if (server.overview != null and !(cfg.effects.scale or cfg.effects.expo or cfg.effects.switcher != .off)) closeOverview(null);
     config.free(gpa, cfg);
@@ -529,8 +536,13 @@ pub fn loadConfig() void {
         } else switchWorkspace(server.ws.count - 1);
     }
     workspaces.refresh();
-    server.policy = cfg.policy;
-    server.layout_options = cfg.options;
+    if (before == null or before.?.policy != cfg.policy) server.policy = cfg.policy;
+    var options = cfg.options;
+    if (before) |b| {
+        if (b.options.kind == cfg.options.kind) options.kind = server.layout_options.kind;
+        if (b.options.master_ratio == cfg.options.master_ratio) options.master_ratio = server.layout_options.master_ratio;
+    }
+    server.layout_options = options;
     server.edge_snap = cfg.edge_snap;
     server.snap_layouts = cfg.snap_layouts;
     layout.choices = cfg.snap_layout_choices;
@@ -542,8 +554,8 @@ pub fn loadConfig() void {
     }
     if (!cfg.edge_snap or !cfg.snap_layouts) hideSnapPreview();
     // The policy changed: put windows where it says (or back where they were).
-    if (was != cfg.policy) {
-        if (cfg.policy == .floating) {
+    if (was != server.policy) {
+        if (server.policy == .floating) {
             for (server.managed.items) |t| restore(t);
         }
     }

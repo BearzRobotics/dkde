@@ -1004,11 +1004,7 @@ pub const Toplevel = struct {
         const had_keyboard = holdsKeyboard(self);
         self.unlist();
         titlebar.remove(self);
-        if (self.xs != null) {
-            self.rolled = false;
-            self.rolling = false;
-            if (self.x_scene) |scene| c.wlr_scene_node_set_enabled(&scene.*.buffer.*.node, true);
-        }
+        unroll(self);
         // A window that maps again starts afresh: the old flags would make the next maximize or fullscreen
         // request look done already, and a minimized one would take the keyboard unseen.
         if (!app_mode) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
@@ -1320,6 +1316,7 @@ pub fn setMaximized(t: *Toplevel, on: bool) void {
         t.reconfigure();
         return;
     }
+    unroll(t);
     t.maximized = on;
     t.setMaxFlag(on);
     if (on) {
@@ -1340,6 +1337,7 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
         t.reconfigure();
         return;
     }
+    unroll(t);
     // Taken before the flag: a fullscreen window has no title bar.
     if (on and t.before == null) t.before = geometryOf(t);
     t.fullscreen = on;
@@ -1424,9 +1422,20 @@ pub fn showIfVisible(t: *Toplevel) void {
     extras.apply();
 }
 
+const log_check_ms = 60 * 1000;
+var log_timer: ?*c.wl_event_source = null;
+
+fn logTick(_: ?*anyopaque) callconv(.c) c_int {
+    developer.keepSmall();
+    if (log_timer) |timer| _ = c.wl_event_source_timer_update(timer, log_check_ms);
+    return 0;
+}
+
 /// For extras: false for a surface of a window that is minimized, behind another tab or on another workspace
 /// (a shelved one is still on the screen, small).
 fn surfaceSeen(surface: *c.wlr_surface) bool {
+    // Nothing is seen behind the lock: a video there must not keep the screen lit.
+    if (server.locked) return false;
     const root = c.wlr_surface_get_root_surface(surface);
     for (server.toplevels.items) |t| {
         if (t.surf() == @as(?*c.wlr_surface, root)) return !t.minimized and onActiveWorkspace(t) and groupShows(t);
@@ -1669,6 +1678,12 @@ fn togglePolicy() void {
 pub fn restore(t: *Toplevel) void {
     t.cell = null;
     t.setTiledEdges(0);
+    // A maximized or fullscreen window stays that; the old place is where it goes when it is let out.
+    if (t.maximized or t.fullscreen) {
+        if (t.saved) |r| t.before = r;
+        t.saved = null;
+        return;
+    }
     if (t.saved) |r| {
         place(t, r);
         t.saved = null;
@@ -1730,26 +1745,42 @@ fn onLayoutChange(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
 }
 
 /// A screen that went away (an undocked laptop, a switched-off monitor) takes its windows' places with it: a
-/// window whose middle is on no screen any more is brought onto the nearest one, whole if it fits.
+/// window whose middle is on no screen any more is brought onto the nearest one, whole if it fits. A maximized
+/// or fullscreen window is fitted to its screen again, whether that screen left or changed its size.
 fn rescueStranded() void {
     const center = c.wlr_output_layout_get_center_output(server.output_layout) orelse return;
     for (server.managed.items) |t| {
-        if (t.cell != null or t.maximized or t.fullscreen) continue;
+        if (t.fullscreen or t.maximized) {
+            if (!t.ready()) continue;
+            // The place to go back to may have left with the screen as well.
+            if (t.before) |r| t.before = ontoScreens(r, center);
+            place(t, if (t.fullscreen) screenAreaOf(outputOf(t)) else workAreaOf(outputOf(t)));
+            continue;
+        }
+        if (t.cell != null) continue;
         const g = geometryOf(t);
         const mx: f64 = @floatFromInt(g.x + @divTrunc(g.w, 2));
         const my: f64 = @floatFromInt(g.y + @divTrunc(g.h, 2));
         if (c.wlr_output_layout_output_at(server.output_layout, mx, my) != null) continue;
-        const area = workAreaOf(center);
-        if (area.w <= 0 or area.h <= 0) continue;
-        const w = @min(g.w, area.w);
-        const h = @min(g.h, area.h);
-        place(t, .{
-            .x = std.math.clamp(g.x, area.x, area.x + area.w - w),
-            .y = std.math.clamp(g.y, area.y, area.y + area.h - h),
-            .w = w,
-            .h = h,
-        });
+        place(t, ontoScreens(g, center));
     }
+}
+
+/// `r`, or when its middle is on no screen, `r` moved (and shrunk if need be) into `output`'s work area.
+fn ontoScreens(r: layout.Rect, output: *c.wlr_output) layout.Rect {
+    const mx: f64 = @floatFromInt(r.x + @divTrunc(r.w, 2));
+    const my: f64 = @floatFromInt(r.y + @divTrunc(r.h, 2));
+    if (c.wlr_output_layout_output_at(server.output_layout, mx, my) != null) return r;
+    const area = workAreaOf(output);
+    if (area.w <= 0 or area.h <= 0) return r;
+    const w = @min(r.w, area.w);
+    const h = @min(r.h, area.h);
+    return .{
+        .x = std.math.clamp(r.x, area.x, area.x + area.w - w),
+        .y = std.math.clamp(r.y, area.y, area.y + area.h - h),
+        .w = w,
+        .h = h,
+    };
 }
 
 fn onNewToplevel(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
@@ -2520,6 +2551,14 @@ fn placeNew(t: *Toplevel, rule: rules.Rule) void {
 }
 
 /// Windows kept above or below the rest go back to their layer after anything else was raised.
+/// Puts the window nodes back in the order the windows were used in, after something (the switcher) raised
+/// others over the one with the keyboard.
+pub fn restoreStacking() void {
+    for (server.toplevels.items) |t| c.wlr_scene_node_raise_to_top(&t.tree.*.node);
+    updateStacking();
+    restackFullscreen();
+}
+
 fn updateStacking() void {
     for (server.toplevels.items) |t| {
         if (t.below) c.wlr_scene_node_lower_to_bottom(&t.tree.*.node);
@@ -2636,6 +2675,17 @@ fn applyRollClip(t: *Toplevel, h: ?f32) void {
         box = .{ .x = 0, .y = 0, .width = t.contentSize().w, .height = @intFromFloat(@max(h_px, 1)) };
     }
     c.wlr_scene_subsurface_tree_set_clip(node, &box);
+}
+
+/// A rolled window shown whole again, at once.
+fn unroll(t: *Toplevel) void {
+    if (!t.rolled and !t.rolling) return;
+    t.rolled = false;
+    t.rolling = false;
+    if (t.xs != null) {
+        if (t.x_scene) |scene| c.wlr_scene_node_set_enabled(&scene.*.buffer.*.node, true);
+    } else applyRollClip(t, null);
+    titlebar.sync(t);
 }
 
 /// Rolls the window up to its title bar, or back down. A full-screen window is not rolled.
@@ -3061,7 +3111,7 @@ fn onTouchDown(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const hit = windowAt(lx, ly) orelse return;
     const slot = touchSlot(-1) orelse return;
     if (!server.locked) {
-        if (hit.toplevel) |t| if (!t.fullscreen) focus(t);
+        if (hit.toplevel) |t| focus(t);
         if (hit.layer) |ls| focusLayer(ls);
     }
     touch_ids[slot] = event.touch_id;
@@ -3837,12 +3887,15 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     extras.init(display, scene, seat, idle, cursor);
     extras.visible = surfaceSeen;
+    extras.activity = noteActivity;
     inputmethod.init(display, seat, output_layout, trees[4]);
     workspaces.init(display, &server.ws);
     server.gfx = gfx.Gfx.create(gpa, renderer);
     if (server.gfx == null) c._wlr_log(c.WLR_INFO, "effects: not using the GLES renderer; zoom and colour filters are off");
     loadConfig();
     _ = c.wl_event_loop_add_signal(c.wl_display_get_event_loop(display), c.SIGHUP, onReload, null);
+    log_timer = c.wl_event_loop_add_timer(c.wl_display_get_event_loop(display), logTick, null);
+    if (log_timer) |timer| _ = c.wl_event_source_timer_update(timer, log_check_ms);
     _ = c.wl_event_loop_add_signal(c.wl_display_get_event_loop(display), c.SIGTERM, onTerminate, display);
     _ = c.wl_event_loop_add_signal(c.wl_display_get_event_loop(display), c.SIGINT, onTerminate, display);
     watchConfigFile(display);

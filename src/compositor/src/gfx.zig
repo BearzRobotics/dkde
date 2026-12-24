@@ -8,6 +8,7 @@
 //! render pass add the software cursor, and commits.
 
 const std = @import("std");
+const extras = @import("extras.zig");
 const c = @import("c");
 const render = @import("render.zig");
 const anim = @import("anim.zig");
@@ -747,6 +748,7 @@ pub const Gfx = struct {
             if (!c.wlr_render_pass_submit(pass)) return false;
         }
         c.wlr_output_state_set_buffer(&state, buffer);
+        extras.applyGamma(output, &state);
         return c.wlr_output_commit_state(output, &state);
     }
 };

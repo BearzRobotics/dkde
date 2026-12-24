@@ -103,6 +103,9 @@ pub fn apply() void {
 
 // ---- touchpad gestures -------------------------------------------------------------------------
 
+/// Told of a touchpad gesture: it is somebody using the machine.
+pub var activity: ?*const fn () void = null;
+
 var swipe_begin: c.wl_listener = std.mem.zeroes(c.wl_listener);
 var swipe_update: c.wl_listener = std.mem.zeroes(c.wl_listener);
 var swipe_end: c.wl_listener = std.mem.zeroes(c.wl_listener);
@@ -113,11 +116,13 @@ var hold_begin: c.wl_listener = std.mem.zeroes(c.wl_listener);
 var hold_end: c.wl_listener = std.mem.zeroes(c.wl_listener);
 
 fn onSwipeBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    if (activity) |note| note();
     const e: *c.wlr_pointer_swipe_begin_event = @ptrCast(@alignCast(data));
     c.wlr_pointer_gestures_v1_send_swipe_begin(gestures, seat, e.time_msec, e.fingers);
 }
 
 fn onSwipeUpdate(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    if (activity) |note| note();
     const e: *c.wlr_pointer_swipe_update_event = @ptrCast(@alignCast(data));
     c.wlr_pointer_gestures_v1_send_swipe_update(gestures, seat, e.time_msec, e.dx, e.dy);
 }
@@ -128,11 +133,13 @@ fn onSwipeEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onPinchBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    if (activity) |note| note();
     const e: *c.wlr_pointer_pinch_begin_event = @ptrCast(@alignCast(data));
     c.wlr_pointer_gestures_v1_send_pinch_begin(gestures, seat, e.time_msec, e.fingers);
 }
 
 fn onPinchUpdate(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    if (activity) |note| note();
     const e: *c.wlr_pointer_pinch_update_event = @ptrCast(@alignCast(data));
     c.wlr_pointer_gestures_v1_send_pinch_update(gestures, seat, e.time_msec, e.dx, e.dy, e.scale, e.rotation);
 }
@@ -143,6 +150,7 @@ fn onPinchEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
 }
 
 fn onHoldBegin(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
+    if (activity) |note| note();
     const e: *c.wlr_pointer_hold_begin_event = @ptrCast(@alignCast(data));
     c.wlr_pointer_gestures_v1_send_hold_begin(gestures, seat, e.time_msec, e.fingers);
 }
@@ -152,6 +160,15 @@ fn onHoldEnd(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     c.wlr_pointer_gestures_v1_send_hold_end(gestures, seat, e.time_msec, e.cancelled);
 }
 
+var gamma: ?*c.wlr_gamma_control_manager_v1 = null;
+
+/// Puts the night light's colours (or their removal) into `state`, for a frame the scene does not draw.
+pub fn applyGamma(output: *c.wlr_output, state: *c.wlr_output_state) void {
+    const manager = gamma orelse return;
+    if (c.wlr_output_get_gamma_size(output) == 0) return;
+    _ = c.wlr_gamma_control_v1_apply(c.wlr_gamma_control_manager_v1_get_control(manager, output), state);
+}
+
 /// Offers the protocols above. Call once, after the scene, the seat and the cursor exist.
 pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, idle: *c.wlr_idle_notifier_v1, cursor: *c.wlr_cursor) void {
     seat = the_seat;
@@ -159,7 +176,10 @@ pub fn init(display: *c.wl_display, scene: *c.wlr_scene, the_seat: *c.wlr_seat, 
 
     _ = c.wlr_data_control_manager_v1_create(display);
     _ = c.wlr_ext_data_control_manager_v1_create(display, 1);
-    if (c.wlr_gamma_control_manager_v1_create(display)) |g| c.wlr_scene_set_gamma_control_manager_v1(scene, g);
+    if (c.wlr_gamma_control_manager_v1_create(display)) |g| {
+        c.wlr_scene_set_gamma_control_manager_v1(scene, g);
+        gamma = g;
+    }
 
     if (c.wlr_idle_inhibit_v1_create(display)) |m| {
         listen(&m.*.events.new_inhibitor, &inhibit_hook, onNewInhibitor);

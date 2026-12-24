@@ -130,7 +130,7 @@ Options are read left to right; **--help** or **--version** end processing at on
 : The built-in script, written under a new name at each start (the X's are made up by **mkstemp**; falls back to **/tmp** when XDG_RUNTIME_DIR is unset or has a quote in it) and removed when it has run. Nothing to edit: put your own script in *~/.config/dkde/autostart* to replace it.
 
 **~/.config/dkde/developer.toml**
-: **[developer]** **log-level** (**error, warn, info, debug**) and **log-files**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (rotated at 4 MiB to **.1**). Written by Settings > For developers.
+: **[developer]** **log-level** (**error, warn, info, debug**) and **log-files**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (at 4 MiB, checked every minute, the newest part goes to **.1** and the file is emptied). Written by Settings > For developers.
 
 **~/.local/state/dkde/window-geometry**
 : Remembered window sizes and places (see **[windows] remember-geometry**).

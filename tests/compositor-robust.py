@@ -397,6 +397,61 @@ def rotated_minimize(desktop):
     desktop.alive()
 
 
+@case("lock-inhibitor")
+def lock_inhibitor(desktop):
+    """R4-CMP-008: a video behind the lock must not keep the screen lit."""
+    client = desktop.client()
+    seat = client.global_("wl_seat", 5)
+    notifier = client.global_("ext_idle_notifier_v1", 1)
+    inhibit = client.global_("zwp_idle_inhibit_manager_v1", 1)
+    locker = client.global_("ext_session_lock_manager_v1", 1)
+    window = client.window("video")
+    client.make(inhibit, 1, u32(window["surface"]))
+    idle = client.make(notifier, 1, u32(200, seat))
+    client.sync(0.6)
+    require(not client.seen(idle, 0), "the shown window's inhibitor does not count")
+    client.make(locker, 1)
+    client.sync(0.6)
+    require(client.seen(idle, 0), "the window behind the lock still keeps the screen from going idle")
+    desktop.alive()
+
+
+@case("maximized-screen-gone", env={"WLR_HEADLESS_OUTPUTS": "2"})
+def maximized_screen_gone(desktop):
+    """R4-CMP-003: a maximized window on a screen that goes away is brought to one that is left."""
+    client = desktop.client()
+    window = client.window("app")
+    client.request(window["top"], 9)  # set_maximized
+    client.sync()
+    manager = client.global_("zwlr_output_manager_v1", 1)
+    client.sync()
+    heads = [struct.unpack("=I", body)[0] for body in client.seen(manager, 0)]
+    serial = client.seen(manager, 1)[-1]
+    at = desktop.windows()["app"]
+    screens = desktop.get("outputs")
+    holding = [o for o in screens if o["x"] <= at["x"] < o["x"] + o["width"]]
+    require(len(screens) == 2 and holding, f"not on a screen: {at} {screens}")
+    config = client.new_id()
+    client.request(manager, 0, u32(config) + serial)
+    names = []
+    for head in heads:
+        names.append(client.seen(head, 0)[-1][4:].split(b"\0")[0].decode())
+    for head, name in zip(heads, names):
+        if name == holding[0]["name"]:
+            client.request(config, 1, u32(head))  # disable_head
+        else:
+            client.request(config, 0, u32(client.new_id(), head))
+    client.request(config, 2)
+    client.sync(0.4)
+    require(client.seen(config, 0), "the screen could not be switched off")
+    left = [o for o in screens if o["name"] != holding[0]["name"]][0]
+    moved = desktop.windows()["app"]
+    now = [o for o in desktop.get("outputs") if o["name"] == left["name"]][0]
+    require(moved["maximized"] and now["x"] <= moved["x"] < now["x"] + now["width"],
+            f"left off the screen: {moved} {now}")
+    desktop.alive()
+
+
 class Hand:
     """A virtual pointer on a 1280 by 720 screen."""
 

@@ -15,6 +15,7 @@ extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
 extern fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
 extern fn lseek(fd: c_int, offset: i64, whence: c_int) i64;
 extern fn getpid() c_int;
+extern fn ftruncate(fd: c_int, length: i64) c_int;
 extern fn time(t: ?*i64) i64;
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
 extern fn localtime_r(t: *const i64, out: *Tm) ?*Tm;
@@ -53,6 +54,41 @@ fn rotate(path: [:0]const u8, limit: i64) void {
     var buf: [520]u8 = undefined;
     const old = std.fmt.bufPrintSentinel(&buf, "{s}.1", .{path}, 0) catch return;
     _ = rename(path.ptr, old.ptr);
+}
+
+/// The log being written, once stderr goes to it.
+var log_path: [500]u8 = undefined;
+var log_path_len: usize = 0;
+
+/// Keeps the log from growing for as long as the session lasts: past the limit its newest part goes to
+/// `path.1` and the file is emptied in place. It is not renamed, because programs started from here write to
+/// the same open file (it is in append mode, so they go on at the new end).
+pub fn keepSmall() void {
+    if (log_path_len == 0) return;
+    trim(log_path[0..log_path_len :0], rotate_bytes);
+}
+
+fn trim(path: [:0]const u8, limit: i64) void {
+    const fd = open(path.ptr, 0o2);
+    if (fd < 0) return;
+    defer _ = close(fd);
+    const size = lseek(fd, 0, 2);
+    if (size <= limit) return;
+    var buf: [520]u8 = undefined;
+    const old = std.fmt.bufPrintSentinel(&buf, "{s}.1", .{path}, 0) catch return;
+    const out = open(old.ptr, 0o1 | 0o100 | 0o1000, @as(c_uint, 0o644));
+    if (out >= 0) {
+        defer _ = close(out);
+        _ = lseek(fd, size - limit, 0);
+        var block: [16384]u8 = undefined;
+        var left = limit;
+        while (left > 0) {
+            const n = read(fd, &block, @intCast(@min(left, block.len)));
+            if (n <= 0 or write(out, &block, @intCast(n)) != n) break;
+            left -= n;
+        }
+    }
+    _ = ftruncate(fd, 0);
 }
 
 /// What a report needs to make sense of the rest of a run: when it was, and on what.
@@ -155,6 +191,8 @@ pub fn redirectStderr(dev: Developer, name: []const u8) void {
     const fd = open(path, 0o1 | 0o100 | 0o2000, @as(c_uint, 0o644));
     if (fd < 0) return;
     writeContext(fd, name);
+    @memcpy(log_path[0 .. path.len + 1], path.ptr[0 .. path.len + 1]);
+    log_path_len = path.len;
     _ = dup2(fd, 2);
     _ = close(fd);
 }
@@ -164,4 +202,17 @@ test "developer.toml" {
     try std.testing.expectEqual(Level.err, d.level);
     try std.testing.expect(d.files);
     try std.testing.expectEqual(Level.default, parse("").level);
+}
+
+test "a log that has grown too large is emptied, its end kept" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(t.io, .{ .sub_path = "x.log", .data = "old old old NEW" });
+    var buf: [200]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&buf, ".zig-cache/tmp/{s}/x.log", .{tmp.sub_path}, 0);
+    trim(path, 3);
+    var got: [32]u8 = undefined;
+    try t.expectEqualStrings("", try tmp.dir.readFile(t.io, "x.log", &got));
+    try t.expectEqualStrings("NEW", try tmp.dir.readFile(t.io, "x.log.1", &got));
 }

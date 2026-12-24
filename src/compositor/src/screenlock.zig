@@ -9,6 +9,8 @@ const listen = main.listen;
 const refocus = main.refocus;
 const resetCursorMode = main.resetCursorMode;
 const server = &main.server;
+const extras = @import("extras.zig");
+const pointerinput = @import("pointerinput.zig");
 const std = main.std;
 const syncConstraint = main.syncConstraint;
 const unlisten = main.unlisten;
@@ -56,6 +58,10 @@ pub fn onNewLock(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     }
     server.locked = true;
     server.lock = self;
+    extras.apply();
+    // A button held when the lock came begins no drag under it.
+    pointerinput.pressed_on = null;
+    pointerinput.button_held = false;
     // Nothing begun before the lock goes on under it: no drag, gesture,
     // painting, overview or turning cube.
     resetCursorMode();
@@ -213,6 +219,7 @@ pub fn Lock_onUnlock(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) voi
     _ = listener;
     c._wlr_log(c.WLR_INFO, "screen unlocked");
     server.locked = false;
+    extras.apply();
     if (server.lock_tree) |tree| c.wlr_scene_node_destroy(&tree.*.node);
     server.lock_tree = null;
     server.lock_covers = null;

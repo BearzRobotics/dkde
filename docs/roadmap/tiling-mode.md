@@ -2,7 +2,7 @@
 
 Asked 2026-12-23. **It already exists** (found the same day; the first version of this note wrongly said not started):
 
-- dkde-compositor and dkde-wm share `layout.zig`: floating or tiling per workspace, one master window on the left and
+- dkde-compositor and dkde-wm share `layout.zig`: floating or tiling (one choice for all workspaces; per workspace is not done), one master window on the left and
   the rest stacked on the right, a gap and a master width ratio (`[windows] layout`, `gap`, `master-ratio` in
   compositor.toml). Super+T switches, Alt+Shift+Space floats or tiles the focused window, dialogs and fixed-size
   windows always float, Settings > Windows has the choices. See COMPOSITOR-SPEC.md section 14 and

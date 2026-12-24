@@ -132,7 +132,7 @@ pub fn build(b: *std.Build) void {
     // The pieces with no wlroots in them (layout, settings) are tested on their own.
     const test_step = b.step("test", "Run the tests");
     inline for (.{ "src/layout.zig", "src/config.zig", "src/keys.zig", "src/place.zig", "src/rules.zig", "src/anim.zig", "src/overview.zig", "src/filters.zig", "src/wobble.zig", "src/cube.zig", "src/snow.zig", "src/fire.zig", "src/gesture.zig", "src/developer.zig", "src/protect.zig", "src/corners.zig", "src/geometry.zig", "src/decor.zig", "src/nightlight.zig", "src/shake.zig", "src/sparks.zig", "src/zoomfit.zig" }) |file| {
-        const test_mod = b.createModule(.{ .root_source_file = b.path(file), .target = target, .optimize = optimize });
+        const test_mod = b.createModule(.{ .root_source_file = b.path(file), .target = target, .optimize = optimize, .link_libc = true });
         test_mod.addImport("toml", toml);
         const t = b.addTest(.{ .root_module = test_mod });
         test_step.dependOn(&b.addRunArtifact(t).step);
