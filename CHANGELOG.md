@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-term: the log says what asked for each paste, when a right or middle click went to the program in the terminal, and when a program set the clipboard. No text is logged.
 - Built against dkman 0.7.7.
 
 - dkde-compositor: clicking a window no longer puts it over its own dialog ("save before closing?", "close all tabs?").

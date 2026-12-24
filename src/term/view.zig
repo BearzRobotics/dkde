@@ -1008,7 +1008,10 @@ pub const TerminalView = struct {
         // OSC 52 is allowed per profile (SPEC.md 5.3).
         // Only the terminal being looked at may change the clipboard: text
         // from a tab in the background would arrive unseen.
-        if (!self.profile.osc52 or !self.seen()) return;
+        if (!self.profile.osc52 or !self.seen()) {
+            std.log.info("a program's request to set the clipboard was refused: {s}", .{if (!self.profile.osc52) "osc52 is off in the profile" else "its terminal is not being looked at"});
+            return;
+        }
         const content = for (write.contents) |c| {
             if (std.mem.eql(u8, c.mime, "text/plain")) break c;
         } else return;
@@ -1025,6 +1028,7 @@ pub const TerminalView = struct {
             self.area.as(gtk.Widget).getPrimaryClipboard()
         else
             self.area.as(gtk.Widget).getClipboard();
+        std.log.info("a program set the {s}: {d} bytes", .{ if (write.location == .primary) "primary selection" else "clipboard", content.data.len });
         clipboard.setText(text);
     }
 
@@ -2077,7 +2081,7 @@ pub const TerminalView = struct {
                 self.copySelection();
                 l.vtable.endCopy(l.context, &self.term);
             },
-            .paste => self.pasteClipboard(false),
+            .paste => self.pasteClipboard(false, "the paste key"),
             .scroll => |to| {
                 const page: isize = @as(isize, self.rows) - 1;
                 self.term.scrollViewport(switch (to) {
@@ -2169,7 +2173,7 @@ pub const TerminalView = struct {
                     return true;
                 },
                 gdk.KEY_v => {
-                    self.pasteClipboard(false);
+                    self.pasteClipboard(false, "Ctrl+Shift+V");
                     return true;
                 },
                 // Jump between shell prompts (needs shell integration).
@@ -2195,7 +2199,7 @@ pub const TerminalView = struct {
                     return true;
                 },
                 gdk.KEY_Insert => {
-                    self.pasteClipboard(true);
+                    self.pasteClipboard(true, "Shift+Insert");
                     return true;
                 },
                 else => {},
@@ -2218,7 +2222,8 @@ pub const TerminalView = struct {
         self.area.as(gtk.Widget).getClipboard().setText(text);
     }
 
-    pub fn pasteClipboard(self: *TerminalView, primary: bool) void {
+    pub fn pasteClipboard(self: *TerminalView, primary: bool, by: []const u8) void {
+        std.log.info("paste from the {s} asked for by {s}", .{ if (primary) "primary selection" else "clipboard", by });
         const clipboard = if (primary) self.area.as(gtk.Widget).getPrimaryClipboard() else self.area.as(gtk.Widget).getClipboard();
         // The clipboard's owner decides when it answers, and the pane may be gone
         // by then (its program exits). The reference keeps the view in memory.
@@ -2407,11 +2412,13 @@ pub const TerminalView = struct {
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.read_only) return;
             self.selecting = true;
+            // The program may paste by itself on these, from wherever it likes: the log must show the click went to it.
+            if (button == 2 or button == 3) std.log.info("{s} click passed to the program in the terminal", .{if (button == 2) "middle" else "right"});
             self.sendMouse(.press, mouseButton(button), x, y, state);
             return;
         }
         if (button == 2) {
-            self.pasteClipboard(true);
+            self.pasteClipboard(true, "a middle click");
             return;
         }
         if (button != 1) return;
@@ -2692,7 +2699,7 @@ pub const TerminalView = struct {
         switch (item) {
             .copy => self.copySelection(),
             .copy_html => self.copySelectionHtml(),
-            .paste => self.pasteClipboard(false),
+            .paste => self.pasteClipboard(false, "the right-click menu"),
             .open_link => if (self.menu_link) |l| self.followLink(l, self.menu_cell[0], self.menu_cell[1]),
             .copy_link => if (self.menu_link) |l| self.area.as(gtk.Widget).getClipboard().setText(l),
             .select_all => self.selectAll(),

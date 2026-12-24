@@ -1536,7 +1536,7 @@ pub const TermWindow = struct {
         if (eql(u8, action, "save-output")) return self.saveOutput();
         if (eql(u8, action, "copy")) return if (view) |v| v.copySelection();
         if (eql(u8, action, "copy-html")) return if (view) |v| v.copySelectionHtml();
-        if (eql(u8, action, "paste")) return if (view) |v| v.pasteClipboard(false);
+        if (eql(u8, action, "paste")) return if (view) |v| v.pasteClipboard(false, "the window menu");
         if (eql(u8, action, "select-all")) return if (view) |v| v.selectAll();
         if (eql(u8, action, "clear-scrollback")) return if (view) |v| v.clearScrollback();
         if (eql(u8, action, "reset")) return if (view) |v| v.reset();

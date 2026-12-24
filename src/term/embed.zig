@@ -88,7 +88,7 @@ pub const Panel = struct {
 
     /// Pastes the clipboard into the shell (the host's Paste command, when the terminal has the focus).
     pub fn paste(self: *Panel) void {
-        if (self.view) |v| v.pasteClipboard(false);
+        if (self.view) |v| v.pasteClipboard(false, "the window's Paste command");
     }
 
     /// Types `cd -- '<directory>'` and Enter into the shell. Only call it when
