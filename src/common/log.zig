@@ -15,7 +15,7 @@
 //! With a log file, stderr itself is sent to it, so a crash trace and GTK's own warnings are kept too.
 //! Every start writes a header there whatever the level (messages of the `startup` scope), saying
 //! which version ran, when, and in what kind of session. A file past `rotate_bytes` is renamed to
-//! `<name>.log.1`, replacing the older one, before it is added to.
+//! `<name>.log.1`, replacing the older one, at start and every few hundred lines of our own after.
 //!
 //! Lines go to stderr (which is lost when the session starts a program, hence
 //! the file) as "HH:MM:SS level(scope) program[pid]: message". GLib and GTK
@@ -34,6 +34,7 @@ extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
 extern fn mkdir(path: [*:0]const u8, mode: c_uint) c_int;
 extern fn time(t: ?*i64) i64;
 extern fn rename(from: [*:0]const u8, to: [*:0]const u8) c_int;
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 extern fn lseek(fd: c_int, offset: i64, whence: c_int) i64;
 const Tm = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
 extern fn localtime_r(t: *const i64, out: *Tm) ?*Tm;
@@ -171,9 +172,39 @@ fn openLogFile(spec: []const u8) c_int {
         makeFolders(dir);
         break :blk std.fmt.bufPrintSentinel(&buf, "{s}/{s}.log", .{ dir, std.mem.span(program_invocation_short_name) }, 0) catch return -1;
     } else std.fmt.bufPrintSentinel(&buf, "{s}", .{spec}, 0) catch return -1;
+    if (path.len >= log_path.len) return -1;
+    @memcpy(log_path[0..path.len], path);
+    log_path[path.len] = 0;
+    log_path_len = path.len;
     rotate(path, rotate_bytes);
-    // O_WRONLY | O_CREAT | O_APPEND
-    return open(path, 0o1 | 0o100 | 0o2000, @as(c_uint, 0o600));
+    const fd = appendTo(path);
+    // Tighten a log an earlier version or the compositor left readable; not a file the user named.
+    if (fd >= 0 and std.mem.eql(u8, spec, "auto")) _ = std.c.fchmod(fd, 0o600);
+    return fd;
+}
+
+fn appendTo(path: [:0]const u8) c_int {
+    // O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC: programs started from here do not get the descriptor.
+    return open(path.ptr, 0o1 | 0o100 | 0o2000 | 0o2000000, @as(c_uint, 0o600));
+}
+
+/// The open log's path, to begin a new one while running.
+var log_path: [512]u8 = undefined;
+var log_path_len: usize = 0;
+var lines_written: u32 = 0;
+
+/// Begins a new file when the one open as `fd` has grown past `limit`, also for stderr when it is redirected.
+fn rotateWhileRunning(fd: c_int, path: [:0]const u8, limit: i64, redirected: bool) void {
+    if (lseek(fd, 0, 2) <= limit) return;
+    // Does nothing when another copy of the program has already begun a new file; either way reopen.
+    rotate(path, limit);
+    const new = appendTo(path);
+    if (new < 0) return;
+    defer _ = close(new);
+    // dup2 keeps the descriptors' numbers, so no other thread sees them closed.
+    _ = dup2(new, fd);
+    _ = fcntl(fd, 2, @as(c_int, 1)); // F_SETFD, FD_CLOEXEC, which dup2 does not copy
+    if (redirected) _ = dup2(new, 2);
 }
 
 /// How large a log may grow before a new one is begun.
@@ -254,6 +285,8 @@ pub fn logFn(
 
     std.debug.print("{s}", .{line});
     if (settings.fd >= 0 and !settings.redirected) _ = write(settings.fd, line.ptr, line.len);
+    if (settings.fd >= 0 and @atomicRmw(u32, &lines_written, .Add, 1, .monotonic) % 256 == 255)
+        rotateWhileRunning(settings.fd, log_path[0..log_path_len :0], rotate_bytes, settings.redirected);
 }
 
 /// Writes the message and its newline into `out` and returns how much was
@@ -326,6 +359,26 @@ test "a log past its limit is set aside, and a small one is not" {
     rotate(path, 9);
     try std.testing.expect(std.c.access(path.ptr, 0) != 0);
     try std.testing.expect(std.c.access(old.ptr, 0) == 0);
+}
+
+test "a log that grows past its limit while open is set aside" {
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buf, "/tmp/dkde-grow-test-{d}.log", .{getpid()}, 0);
+    var old_buf: [100]u8 = undefined;
+    const old = try std.fmt.bufPrintSentinel(&old_buf, "{s}.1", .{path}, 0);
+    defer _ = std.c.unlink(path.ptr);
+    defer _ = std.c.unlink(old.ptr);
+    const fd = appendTo(path);
+    try std.testing.expect(fd >= 0);
+    defer _ = close(fd);
+    _ = write(fd, "0123456789", 10);
+    rotateWhileRunning(fd, path, 10, false);
+    try std.testing.expect(std.c.access(old.ptr, 0) != 0);
+    rotateWhileRunning(fd, path, 9, false);
+    try std.testing.expect(std.c.access(old.ptr, 0) == 0);
+    // Writing goes on in the new file.
+    _ = write(fd, "x", 1);
+    try std.testing.expectEqual(@as(i64, 1), lseek(fd, 0, 2));
 }
 
 test "folders are made however many are missing" {

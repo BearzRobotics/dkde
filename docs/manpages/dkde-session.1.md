@@ -198,7 +198,7 @@ A program that looks at drives, such as **dkde-files**(1), can hang for a minute
 : This session's messages and the one before it. The state folder is created when missing. Only two generations are kept. The log is replaced at the start of a session, never added to (except by the second run of an X11 session).
 
 *~/.local/state/dkde/PROGRAM.log*
-: Per-program warnings and errors (**DKDE_LOG_FILE=auto**); a file over 4 MiB is renamed to *PROGRAM.log.1*.
+: Per-program warnings and errors (**DKDE_LOG_FILE=auto**); a file over 4 MiB is renamed to *PROGRAM.log.1*, when the program starts and while it runs.
 
 */etc/dksh/profile.dksh*, *~/.config/dksh/profile.dksh*
 : Sourced for **PATH**, **LANG** and other variables. A file that fails to load is reported in the log and skipped.
