@@ -3735,7 +3735,7 @@ pub fn snapTo(t: *Toplevel, region: keys.Region) void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc27";
+const version = "0.3.9-rc28";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++
