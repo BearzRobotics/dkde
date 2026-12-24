@@ -2563,6 +2563,10 @@ fn updateStacking() void {
     for (server.toplevels.items) |t| {
         if (t.below) c.wlr_scene_node_lower_to_bottom(&t.tree.*.node);
     }
+    // A window's dialogs stay over it: a click on the window must not hide the question it is waiting on.
+    if (server.toplevels.getLastOrNull()) |top| for (server.toplevels.items) |t| {
+        if (t != top and t.isDialogOf(top)) c.wlr_scene_node_raise_to_top(&t.tree.*.node);
+    };
     for (server.toplevels.items) |t| {
         if (t.above) c.wlr_scene_node_raise_to_top(&t.tree.*.node);
     }

@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-compositor: clicking a window no longer puts it over its own dialog ("save before closing?", "close all tabs?").
 - dkde-compositor: maximized and fullscreen windows follow a monitor that goes or changes; the Alt+Tab switcher no longer leaves another window over the one with the keyboard; scrolling and gestures count as activity; a video behind the lock no longer keeps the screen on; night light also applies while effects draw the screen; the log stays small; smaller fixes to roll-up, tiling and Super.
 - dkde-help: a **Folders** button adds your own folders of manual pages, Markdown, text and reST files to the list (help.toml).
 - Fixes from a full audit. Data loss and crashes: CalDAV `https` sync crashed, and a lost calendar file could empty the server; saving a task cut long notes; three ways Files could lose files; the editor ran a repository's git commands on open and could delete folded text; crashes in the terminal, dkde-snap, dkde-osk and the compositor. Many smaller fixes across the desktop; see the commit log.

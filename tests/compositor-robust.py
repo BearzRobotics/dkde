@@ -452,6 +452,27 @@ def maximized_screen_gone(desktop):
     desktop.alive()
 
 
+@case("dialog-stays-in-front")
+def dialog_stays_in_front(desktop):
+    """Clicking a window must not put it over its own dialog ("save before closing?")."""
+    client = desktop.client()
+    client.global_("wl_seat", 5)
+    hand = Hand(client)
+    parent = client.window("editor", 600, 400)
+    # The dialog is solid red, so that what is on top can be seen.
+    client.window("ask", 200, 100, b"\0\0\xff\0" * (200 * 100), parent=parent)
+    ask = desktop.windows()["ask"]
+    at = desktop.windows()["editor"]
+    hand.move(at["x"] + 5, at["y"] + 5)
+    hand.button(True)
+    hand.button(False)
+    windows = desktop.windows()
+    require(windows["editor"]["focused"], f"the click did not reach the window: {windows}")
+    pixel = shot(desktop, (ask["x"] + ask["width"] // 2, ask["y"] + ask["height"] // 2, 1, 1))[-3:]
+    require(pixel == b"\xff\0\0", f"the dialog went behind its window: {pixel}")
+    desktop.alive()
+
+
 class Hand:
     """A virtual pointer on a 1280 by 720 screen."""
 
