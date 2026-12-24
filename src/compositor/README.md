@@ -146,7 +146,7 @@ are a pointer flame and pointer ripples).
 
 ## Source map
 
-`src/main.zig` (the compositor), `layout.zig`, `config.zig`, `keys.zig`, `place.zig` (put, smart placement,
+`src/main.zig` (the compositor), `screenlock.zig`, `pointerinput.zig`, `windowanim.zig`, `overviewui.zig` and `applyconfig.zig` (parts of it split out), `layout.zig` (tiling), `config.zig`, `keys.zig`, `place.zig` (put, smart placement,
 magnetism), `rules.zig`, `anim.zig`, `overview.zig` (Scale and Expo layouts, switcher thumbnails), `wobble.zig`,
 `cube.zig`, `filters.zig`, `snow.zig`, `fire.zig`, `gesture.zig` (all pure and unit-tested), `render.zig` and `gfx.zig`
 (the composers). `shared.zig` exports the pure ones to dkde-wm and Settings.
