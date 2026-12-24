@@ -884,6 +884,9 @@ pub const Editor = struct {
         };
         inline for (toggles) |t| if (eql(u8, action, t[0])) {
             @field(self.opts, t[2]) = self.checked(t[0]);
+            // What the next tab switch builds on; a choice made by hand also wins over .editorconfig.
+            @field(self.base_opts, t[2]) = @field(self.opts, t[2]);
+            if (eql(u8, t[0], "spaces")) self.cur.ec.indent_style = null;
             self.saveBool(t[1], @field(self.opts, t[2]));
             return self.refreshViews();
         };
