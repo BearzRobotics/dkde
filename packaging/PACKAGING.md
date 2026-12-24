@@ -94,7 +94,7 @@ refuses to install without it).
 
 | Where | What |
 |---|---|
-| `$PREFIX/bin/` | `dkde-panel`, `dkde-session`, `dkde-greeter`, `dkde-greeter-session`, `dkde-greeter-start`, `dkde-setup`, `dkde-idle`, `dkde-pointer`, the apps (`dkde-term`, `-files`, `-settings`, `-edit`, `-calc`, `-calendar`, `-clock`, `-color`, `-charmap`, `-parted`, `-hex`, `-snip`, `-tasks`, `-view`) |
+| `$PREFIX/bin/` | `dkde-panel`, `dkde-session`, `dkde-greeter`, `dkde-greeter-session`, `dkde-greeter-start`, `dkde-setup`, `dkde-idle`, `dkde-pointer`, the apps (`dkde-term`, `-files`, `-settings`, `-edit`, `-calc`, `-calendar`, `-clock`, `-color`, `-charmap`, `-parted`, `-hex`, `-snip`, `-tasks`, `-view`, `-pdf`, `-help`, `-osk`, `-store`), `dkde-wm`, `dkde-xcomp`, `dkde-compositor` |
 | `$PREFIX/share/applications/` | the apps' `.desktop` files |
 | `$PREFIX/share/wayland-sessions/dkde.desktop`, `dkde-labwc.desktop` | the login-manager session entries (dkde on dkde-compositor; the labwc backup) |
 | `$PREFIX/share/xsessions/dkde-x11.desktop` | the X11 session entry (dkde-wm) |
