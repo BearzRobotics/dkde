@@ -101,14 +101,37 @@ fn pixbufRgba(gpa: std.mem.Allocator, pix: *gdkpixbuf.Pixbuf) ?imgproto.Picture 
 fn onSizePrepared(loader: *gdkpixbuf.PixbufLoader, w: c_int, h: c_int, refused: *bool) callconv(.c) void {
     if (w <= 0 or h <= 0 or w > imgproto.longest_side * 2 or h > imgproto.longest_side * 2 or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > most_pixels) {
         refused.* = true;
-        loader.setSize(1, 1);
+        // Zero makes the loader give up; 1x1 would still decode the whole picture first.
+        loader.setSize(0, 0);
     }
 }
 
-/// Decodes a picture of any format GDK knows (an iTerm2 inline image) and
+/// The gdk-pixbuf loader for the data's signature; null for any other format.
+fn inlineFormat(data: []const u8) ?[:0]const u8 {
+    const starts = std.mem.startsWith;
+    if (starts(u8, data, "\x89PNG\r\n\x1a\n")) return "png";
+    if (starts(u8, data, "\xff\xd8\xff")) return "jpeg";
+    if (starts(u8, data, "GIF87a") or starts(u8, data, "GIF89a")) return "gif";
+    if (data.len >= 12 and starts(u8, data, "RIFF") and std.mem.eql(u8, data[8..12], "WEBP")) return "webp";
+    if (starts(u8, data, "BM")) return "bmp";
+    return null;
+}
+
+test "only common picture formats are decoded inline" {
+    try std.testing.expectEqualStrings("png", inlineFormat("\x89PNG\r\n\x1a\n....").?);
+    try std.testing.expectEqualStrings("webp", inlineFormat("RIFF....WEBPVP8 ").?);
+    try std.testing.expect(inlineFormat("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") == null);
+    try std.testing.expect(inlineFormat("II*\x00") == null);
+    try std.testing.expect(inlineFormat("") == null);
+}
+
+/// Decodes an iTerm2 inline image (PNG, JPEG, GIF, WebP or BMP) and
 /// scales it as the sequence asked.
 pub fn decodeInline(gpa: std.mem.Allocator, data: []const u8, args: imgproto.ItermArgs, m: imgproto.Metrics) ?imgproto.Picture {
-    const loader = gdkpixbuf.PixbufLoader.new();
+    // Only the common picture formats: the sequence comes from any program's output, a remote one too.
+    const format = inlineFormat(data) orelse return null;
+    if (std.mem.eql(u8, format, "png") and !sensibleSize(data)) return null;
+    const loader = gdkpixbuf.PixbufLoader.newWithType(format.ptr, null) orelse return null;
     defer loader.as(gobject.Object).unref();
     var refused = false;
     _ = gdkpixbuf.PixbufLoader.signals.size_prepared.connect(loader, *bool, &onSizePrepared, &refused, .{});
