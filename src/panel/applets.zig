@@ -94,6 +94,9 @@ pub const Applets = struct {
     pub fn destroy(self: *Applets) void {
         self.stopAll();
         self.clearSlots();
+        // A cancelled read is still to be answered, and the answer reads this: left allocated, as this
+        // happens only when the panel exits.
+        if (self.runs.items.len > 0) return;
         self.boxes.deinit(self.allocator);
         self.slots.deinit(self.allocator);
         self.runs.deinit(self.allocator);
