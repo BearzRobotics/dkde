@@ -266,8 +266,14 @@ def inside(bindir):
             print(f"     | {line}")
         return 1
     finally:
-        if greeter.poll() is None:
+        # Everything the session started (its private bus, at-spi) shares the process group: end it all, also after
+        # a clean exit, or a bus and an accessibility service stay behind for every run.
+        try:
             os.killpg(greeter.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if greeter.poll() is None:
+            greeter.wait()
 
 
 if __name__ == "__main__":
