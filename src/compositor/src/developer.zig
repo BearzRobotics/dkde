@@ -117,9 +117,46 @@ fn writeContext(fd: c_int, name: []const u8) void {
 
 pub const Level = enum { default, err, warn, info, debug };
 
+/// The parts whose detailed messages can be turned on one at a time. common/log.zig has the same list.
+pub const Area = enum { pointer, keyboard, windows, compositing, startmenu, login };
+
+pub fn areaBits(list: []const u8) u32 {
+    var bits: u32 = 0;
+    var it = std.mem.tokenizeAny(u8, list, ", ");
+    while (it.next()) |name| if (std.meta.stringToEnum(Area, name)) |a| {
+        bits |= @as(u32, 1) << @intFromEnum(a);
+    };
+    return bits;
+}
+
+var areas_now: u32 = 0;
+var all_now = false;
+var checked: i64 = 0;
+
+/// Whether an area's detail is wanted: its switch, debug level, or DKDE_DEBUG. developer.toml is looked at
+/// again every couple of seconds, so a running program follows the switch.
+pub fn on(area: Area) bool {
+    const t = time(null);
+    if (t -% checked >= 2) {
+        checked = t;
+        const dev = read_file();
+        all_now = dev.debug();
+        areas_now = if (getenv("DKDE_DEBUG_AREAS")) |v| areaBits(std.mem.span(v)) else dev.areas;
+    }
+    return all_now or areas_now & (@as(u32, 1) << @intFromEnum(area)) != 0;
+}
+
+/// A line in the program's log when the area is on.
+pub fn log(area: Area, comptime program: []const u8, comptime fmt: []const u8, args: anytype) void {
+    if (!on(area)) return;
+    var time_buf: [8]u8 = undefined;
+    std.debug.print("{s} " ++ program ++ ": debug({s}): " ++ fmt ++ "\n", .{ stamp(&time_buf), @tagName(area) } ++ args);
+}
+
 pub const Developer = struct {
     level: Level = .default,
     files: bool = false,
+    areas: u32 = 0,
 
     pub fn debug(self: Developer) bool {
         return self.level == .debug or getenv("DKDE_DEBUG") != null;
@@ -143,6 +180,7 @@ pub fn parse(text: []const u8) Developer {
         const value = std.mem.trim(u8, std.mem.trim(u8, line[eq + 1 ..], " \t"), "\"");
         if (std.mem.eql(u8, key, "log-level")) out.level = std.meta.stringToEnum(Level, if (std.mem.eql(u8, value, "error")) "err" else value) orelse .default;
         if (std.mem.eql(u8, key, "log-files")) out.files = std.mem.eql(u8, value, "true");
+        if (std.mem.eql(u8, key, "debug-areas")) out.areas = areaBits(value);
     }
     return out;
 }

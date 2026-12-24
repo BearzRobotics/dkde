@@ -118,7 +118,7 @@ picture	string (path)	""	Picture for your account card in Settings, the Start me
 | text-scale | integer | 100 | Text size of every DKDE program in percent, 75 to 250 (GTK's font DPI). |
 | cursor-size | integer | 0 | Pointer size in pixels, 0 to 96. 0 keeps the system's. |
 | high-contrast | boolean | false | Black and white colours, strong outlines and a yellow or blue focus ring, over any theme. |
-| reduce-motion | boolean | false | Turns GTK animations off. |
+| reduce-motion | boolean | false | Turns animations off: GTK's in DKDE programs, and the window animations, wobble, workspace changes, motion blur, weather, ripples, pointer trail and click effect of **dkde-compositor** and **dkde-xcomp**, whatever **[effects]** says. |
 | focus-ring | boolean | false | Always draw a clear ring on the control the keyboard is on. |
 
 Set on **Settings > Accessibility**. Changes apply to running programs at once.
@@ -184,7 +184,7 @@ Several settings sometimes assumed to be shared live in the file of the program 
 Setting group	File	Page
 [session] startup-apps, input-method; [power] timeouts, battery thresholds, lock-before-sleep; [panel]; [menu]	panel.toml	panel.toml(5)
 [windows], [effects], [keys], [input], [workspaces]	compositor.toml	compositor.toml(5)
-[developer] log-level, log-files, glib-debug (Settings, For developers)	developer.toml	not documented separately
+[developer] log-level, log-files, glib-debug, debug-areas (Settings, For developers)	developer.toml	not documented separately
 Calendar view, location, events	calendar.toml	calendar.toml(5)
 The login screen's theme	/etc/dkde/greeter.toml	greeter.toml(5)
 
@@ -206,6 +206,9 @@ The login screen's theme	/etc/dkde/greeter.toml	greeter.toml(5)
 
 **DKDE_LOG**, **DKDE_LOG_FILE**
 : Where the warnings named above are written; see **dkde-session**(1).
+
+**DKDE_DEBUG_AREAS**
+: Detailed logging for parts of the desktop, separated by commas: **pointer**, **keyboard**, **windows**, **compositing**, **startmenu**, **login**. It wins over **[developer] debug-areas** in developer.toml (Settings, For developers), which running programs read again within a few seconds.
 
 # FILES
 *~/.config/dkde/dkde.toml*

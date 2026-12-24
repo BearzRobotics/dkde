@@ -7,6 +7,10 @@ const std = @import("std");
 const c = @import("c");
 const shared = @import("shared");
 
+fn log(comptime fmt: []const u8, args: anytype) void {
+    shared.developer.log(.pointer, "dkde-wm", "shake: " ++ fmt, args);
+}
+
 var shake: shared.shake.Shake = .{};
 var conn: *c.xcb_connection_t = undefined;
 var root: c.xcb_window_t = 0;
@@ -32,13 +36,17 @@ pub fn init(connection: *c.xcb_connection_t, screen: *c.xcb_screen_t) void {
     const input = c.xcb_get_extension_data(conn, &c.xcb_input_id) orelse return;
     const shape = c.xcb_get_extension_data(conn, &c.xcb_shape_id) orelse return;
     const fixes = c.xcb_get_extension_data(conn, &c.xcb_xfixes_id) orelse return;
-    if (input.*.present == 0 or shape.*.present == 0 or fixes.*.present == 0) return;
+    if (input.*.present == 0 or shape.*.present == 0 or fixes.*.present == 0) {
+        log("the X server lacks XInput, SHAPE or XFIXES", .{});
+        return;
+    }
     opcode = input.*.major_opcode;
     const xi = c.xcb_input_xi_query_version_reply(conn, c.xcb_input_xi_query_version(conn, 2, 1), null) orelse return;
     std.c.free(xi);
     const xf = c.xcb_xfixes_query_version_reply(conn, c.xcb_xfixes_query_version(conn, 4, 0), null) orelse return;
     std.c.free(xf);
     usable = true;
+    log("ready", .{});
 }
 
 /// [input] shake-to-find and shake-size.
@@ -46,6 +54,7 @@ pub fn configure(on: bool, size: u32) void {
     shake.max_scale = @floatFromInt(size);
     if (!usable or on == wanted) return;
     wanted = on;
+    log("{s}, up to {d} times", .{ if (on) "on" else "off", size });
     const Selection = extern struct { head: c.xcb_input_event_mask_t, mask: u32 };
     var selection: Selection = .{
         .head = .{ .deviceid = c.XCB_INPUT_DEVICE_ALL_MASTER, .mask_len = 1 },
@@ -94,7 +103,10 @@ fn draw(now: u32, at: [2]i16) void {
     if (scale <= 1) return hide();
     // One unit of the outline is a pixel of the ordinary pointer, near enough.
     const size: u32 = @intFromFloat(@round(scale * 20));
-    if (window == 0) create();
+    if (window == 0) {
+        log("shaken: showing the large pointer", .{});
+        create();
+    }
     if (size != shown_size) reshape(size);
     const place = [_]u32{ @bitCast(@as(i32, at[0])), @bitCast(@as(i32, at[1])), c.XCB_STACK_MODE_ABOVE };
     _ = c.xcb_configure_window(conn, window, c.XCB_CONFIG_WINDOW_X | c.XCB_CONFIG_WINDOW_Y | c.XCB_CONFIG_WINDOW_STACK_MODE, &place);
@@ -158,5 +170,6 @@ fn hide() void {
     _ = c.xcb_xfixes_show_cursor(conn, root);
     _ = c.xcb_flush(conn);
     window = 0;
+    log("large pointer put away", .{});
     shake.reset();
 }

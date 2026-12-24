@@ -8,14 +8,15 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (v0.3.9-rc28 released 2026-12-24)
+## Start here (v0.3.9-rc29 released 2026-12-24)
 
-**On `master` since rc28, not released** (`CHANGELOG.md` lists them): dkde-help indentation and code colouring; X11 edge
-resize (`_GTK_FRAME_EXTENTS`; dkde-xcomp owns `_NET_WM_CM_Sn` only while compositing); shake to find fixed on Wayland and
-added to dkde-wm; root programs on XWayland; pointer theme and size for the session and in themes; Flatpak Steam games in
-the Start menu; the on-screen keyboard follows the real layout; a layout chooser on the login screen. **dkde-wm now needs
-libxcb-shape, -xfixes and -xinput**: tell dkbuild before the next release. None of it has been tried on a real machine.
-Known and not fixed: dkde-wm ignores `[windows] snap-layout-choices`; Reduce motion does not reach window animations.
+**rc29** is a pre-release: `CHANGELOG.md` "0.3.9-rc29" lists it (dkde-help colouring and indentation, X11 edge resize,
+shake to find on both sessions, pointer theme and size, keyboard layout on the login screen and on-screen keyboard,
+per-part debug logging, `dkde-remote`, fixes). **dkde-wm now needs libxcb-shape, -xfixes and -xinput.** Put new
+diagnostics in a logging area (`debug-areas`), not in temporary prints. `dkde-xcomp` has its own build
+(`cd src/xcomp && zig build`): the main `zig build` does not rebuild it.
+
+None of it has been tried on a real machine; `dkde-remote` not over a real SSH link.
 
 **rc28** is a pre-release (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc28): source tarball with the Zig
 dependencies plus `.sha256` (no `.deb` attached; `packaging/build-deb.sh` makes one). Before tagging, `tests/all.sh` passed

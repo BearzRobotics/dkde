@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Applying compositor.toml and the input, settings and autostart parts of starting.
 
+const developer = @import("developer.zig");
 const main = @import("main.zig");
 const Keyboard = main.Keyboard;
 const addTablet = main.addTablet;
@@ -63,6 +64,7 @@ pub fn applyKeymap(keyboard: *c.wlr_keyboard) void {
     if (xkb_options) |v| names.options = v.ptr;
     const context = c.xkb_context_new(c.XKB_CONTEXT_NO_FLAGS);
     defer c.xkb_context_unref(context);
+    developer.log(.keyboard, "dkde-compositor", "keyboard layout '{s}', variant '{s}'", .{ std.mem.span(@as([*:0]const u8, names.layout orelse "")), std.mem.span(@as([*:0]const u8, names.variant orelse "")) });
     const keymap = c.xkb_keymap_new_from_names(context, &names, c.XKB_KEYMAP_COMPILE_NO_FLAGS) orelse fallback: {
         c._wlr_log(c.WLR_ERROR, "the keyboard layout (compositor.toml, or XKB_DEFAULT_LAYOUT) is not valid");
         // A keyboard just plugged in has none to keep, and must not be left without one.
@@ -454,6 +456,7 @@ pub fn applyPointer() void {
     c.wlr_xcursor_manager_destroy(server.cursor_mgr);
     server.cursor_mgr = manager;
     pointer_now = want;
+    developer.log(.pointer, "dkde-compositor", "pointer theme '{s}', size {d}", .{ want.theme(), want.size });
     if (name) |n| _ = c.setenv("XCURSOR_THEME", n, 1) else _ = c.unsetenv("XCURSOR_THEME");
     var size_buf: [12]u8 = undefined;
     if (std.fmt.bufPrintSentinel(&size_buf, "{d}", .{want.size}, 0)) |v| _ = c.setenv("XCURSOR_SIZE", v.ptr, 1) else |_| {}
@@ -479,6 +482,17 @@ pub fn applyWindowMemory() void {
 }
 
 /// Reads the settings file (a missing one is fine) and applies it.
+/// What [accessibility] reduce-motion said when the settings were last applied.
+var still = false;
+
+fn reducedMotionNow() bool {
+    var buf: [1024]u8 = undefined;
+    const path = dkdeTomlPath(&buf) orelse return false;
+    const text = readFile(path) orelse return false;
+    defer gpa.free(text);
+    return config.reducedMotion(gpa, text);
+}
+
 /// Set once a settings file has been applied (or the defaults at start): later failures to read keep it.
 pub var config_loaded = false;
 
@@ -543,6 +557,8 @@ pub fn loadConfig() void {
     const dimming_changed = server.inactive_opacity != cfg.inactive_opacity or server.effects.trailfocus != cfg.effects.trailfocus or server.effects.opacify != cfg.effects.opacify;
     server.inactive_opacity = cfg.inactive_opacity;
     server.effects = cfg.effects;
+    still = reducedMotionNow();
+    if (still) config.calm(&server.effects);
     if (server.gfx) |g| g.blur_passes = cfg.effects.blur_strength;
     nightUpdate();
     // An effect switched off by the reload must not leave its mode on: paint mode swallows the pointer, and
@@ -669,7 +685,9 @@ pub fn onConfigFileChanged(fd: c_int, _: u32, _: ?*anyopaque) callconv(.c) c_int
     if (changed) {
         c._wlr_log(c.WLR_INFO, "compositor.toml changed; reloading the settings");
         loadConfig();
-    } else if (switches) applyWindowMemory();
+    } else if (switches) {
+        if (reducedMotionNow() != still) loadConfig() else applyWindowMemory();
+    }
     return 0;
 }
 

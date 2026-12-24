@@ -26,10 +26,8 @@ const zoomfit = shared.zoomfit;
 const cube_mod = shared.cube;
 const fx = shared.fx;
 
-const version = "0.3.9-rc28";
+const version = "0.3.9-rc29";
 const gpa = std.heap.c_allocator;
-
-var debug_on = false;
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
     var time_buf: [8]u8 = undefined;
@@ -37,7 +35,7 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
 }
 
 fn debugLog(comptime fmt: []const u8, args: anytype) void {
-    if (debug_on) warn(fmt, args);
+    shared.developer.log(.compositing, "dkde-xcomp", fmt, args);
 }
 
 // ---- state ------------------------------------------------------------------------------------------------
@@ -1212,12 +1210,24 @@ fn loadConfig() void {
     config.free(gpa, cfg);
     cfg = fresh;
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
+    var dkde_buf: [1024]u8 = undefined;
+    if (dkdeToml(&dkde_buf)) |dkde_path| if (readFile(dkde_path)) |look| {
+        defer gpa.free(look);
+        if (config.reducedMotion(gpa, look)) config.calm(&cfg.effects);
+    };
     filter = cfg.effects.filter;
     if (!cfg.effects.zoom) zoom_target = 1;
     if (!cfg.effects.lens) lens_on = false;
     gl_failed = false;
     need_paint = true;
     if (a_request != 0) reconcile();
+}
+
+/// dkde.toml, for [accessibility] reduce-motion.
+fn dkdeToml(buf: []u8) ?[:0]const u8 {
+    if (std.c.getenv("XDG_CONFIG_HOME")) |d| return std.fmt.bufPrintSentinel(buf, "{s}/dkde/dkde.toml", .{std.mem.span(d)}, 0) catch null;
+    const home = std.c.getenv("HOME") orelse return null;
+    return std.fmt.bufPrintSentinel(buf, "{s}/.config/dkde/dkde.toml", .{std.mem.span(home)}, 0) catch null;
 }
 
 var config_fd: c_int = -1;
@@ -1242,6 +1252,13 @@ fn watchConfig() void {
         return;
     }
     config_fd = fd;
+    var look_buf: [1024]u8 = undefined;
+    if (dkdeToml(&look_buf)) |look| {
+        const end = std.mem.lastIndexOfScalar(u8, look, '/') orelse return;
+        var other_buf: [1024]u8 = undefined;
+        const other = std.fmt.bufPrintSentinel(&other_buf, "{s}", .{look[0..end]}, 0) catch return;
+        if (!std.mem.eql(u8, other, dir)) _ = c.inotify_add_watch(fd, other.ptr, c.IN_CLOSE_WRITE | c.IN_MOVED_TO | c.IN_DELETE | c.IN_MOVED_FROM);
+    }
 }
 
 fn configChanged() bool {
@@ -1255,6 +1272,7 @@ fn configChanged() bool {
             const ev: *const c.struct_inotify_event = @ptrCast(@alignCast(&buf[off]));
             const name_ptr: [*]const u8 = @ptrCast(&buf[off + @sizeOf(c.struct_inotify_event)]);
             if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), config_name)) changed = true;
+            if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), "dkde.toml")) changed = true;
             off += @sizeOf(c.struct_inotify_event) + ev.len;
         }
     }
@@ -1458,7 +1476,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
     const dev = shared.developer.read_file();
     shared.developer.redirectStderr(dev, "dkde-xcomp");
-    debug_on = dev.debug();
     warn("{s} starting (log level {s})", .{ version, @tagName(dev.level) });
 
     var screen_num: c_int = 0;

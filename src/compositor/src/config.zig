@@ -289,6 +289,39 @@ test "window memory is on unless dkde.toml says false" {
     try std.testing.expect(!windowMemory(gpa, "[window-memory]\nenabled = false\n"));
 }
 
+/// dkde.toml [accessibility] reduce-motion.
+pub fn reducedMotion(gpa: std.mem.Allocator, dkde_toml: []const u8) bool {
+    var doc = toml.Document.parse(gpa, dkde_toml, .{}, null) catch return false;
+    defer doc.deinit();
+    const table = doc.root.getTable("accessibility") orelse return false;
+    const value = table.get("reduce-motion") orelse return false;
+    return value == .boolean and value.boolean;
+}
+
+/// Reduce motion: nothing moves by itself or swings, whatever [effects] asks. What a key brings up (zoom, the
+/// switcher) stays, and so does shake to find, which has its own switch.
+pub fn calm(e: *Effects) void {
+    e.animations = false;
+    e.wobbly = false;
+    e.motion_blur = false;
+    e.cube = false;
+    e.workspace_switch = .none;
+    e.water = false;
+    e.snow = false;
+    e.weather = .none;
+    e.pointer_trail = .none;
+    e.click_effect = .none;
+}
+
+test "reduce motion stills the effects" {
+    const gpa = std.testing.allocator;
+    try std.testing.expect(!reducedMotion(gpa, ""));
+    try std.testing.expect(reducedMotion(gpa, "[accessibility]\nreduce-motion = true\n"));
+    var e: Effects = .{ .animations = true, .wobbly = true, .cube = true, .zoom = true };
+    calm(&e);
+    try std.testing.expect(!e.animations and !e.wobbly and !e.cube and e.zoom);
+}
+
 /// The mouse pointer: [appearance] cursor-theme (dkde.toml, or else the chosen DKDE theme) and
 /// [accessibility] cursor-size. An empty theme or a size of 0 leaves the system's.
 pub const Pointer = struct {

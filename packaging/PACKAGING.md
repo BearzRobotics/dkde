@@ -145,7 +145,8 @@ folder, owned by the greeter account).
 `README.md`, "Recommended software". The commands it looks for are `wpa_cli`
 (wpa_supplicant), `ip`, `bluetoothctl`, `rfkill`, `brightnessctl`, `wpctl` or `pactl`,
 `wlr-randr`, `lpadmin`/`lpstat` (CUPS),
-`parted` and the filesystem tools, `git`/`curl`.
+`parted` and the filesystem tools, `git`/`curl`, and `wayvnc`/`x11vnc`/`ssh` for `dkde-remote`
+(leave these out of default installs).
 
 **The partition tool (`dkde-parted`)** drives command-line programs and links no
 partitioning library (deliberately: libparted would mean vendoring it and its

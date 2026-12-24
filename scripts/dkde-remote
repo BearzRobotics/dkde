@@ -1,0 +1,205 @@
+#!/usr/bin/dksh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Reaching a whole dkde session from another machine, over SSH. Nothing listens on the network: the VNC
+# server gets a socket in this user's own runtime folder, which ssh forwards. The VNC servers (wayvnc,
+# x11vnc) are optional packages and nothing here runs unless the person asks.
+
+const helpText = """
+dkde-remote - reach the dkde desktop from another machine, through SSH
+
+Usage: dkde-remote share
+       dkde-remote new [--size WIDTHxHEIGHT]
+       dkde-remote -h | --help | -V | --version
+
+Run it on the machine to be reached (in an SSH login, or a terminal there).
+It prints the ssh command to type on the other machine, then serves until
+Ctrl+C.
+
+Commands:
+  share   The session on the screen: see and control what is there. Needs
+          wayvnc (Wayland) or x11vnc (X11).
+  new     A session of its own, with no screen, for a machine where nobody is
+          signed in. Wayland only; needs wayvnc. --size sets the screen
+          (1280x720 by default). It starts the panel and no other background
+          programs: no idle lock or suspend, no sound.
+
+No network port is opened and there is no password: only you can open the
+socket, and SSH is what lets you in.
+
+Exit status: 0 the server ended; 1 something needed is missing or it could not
+start; 2 unknown command or option.
+Manual: man dkde-remote
+"""
+
+fn die(message) {
+	printErr("dkde-remote: ${message}\n")
+	exit(1)
+}
+
+fn usageError(message) {
+	printErr("dkde-remote: ${message}\n")
+	printErr("Try 'dkde-remote --help'.\n")
+	exit(2)
+}
+
+fn need(program, what) {
+	if (sys.which(program) == null) { die("${program} is not installed. Install it to ${what}.") }
+}
+
+var command = ""
+var size = "1280x720"
+var i = 0
+while (i < len(args)) {
+	const a = args[i]
+	if (a == "-h" || a == "--help") {
+		print("${helpText}\n")
+		exit(0)
+	} else if (a == "-V" || a == "--version") {
+		print("dkde-remote @VERSION@\n")
+		exit(0)
+	} else if (a == "--size") {
+		i = i + 1
+		if (i >= len(args) || !(args[i] =~ '^[1-9][0-9]{2,4}x[1-9][0-9]{2,4}$')) { usageError("--size needs WIDTHxHEIGHT") }
+		size = args[i]
+	} else if (command == "" && (a == "share" || a == "new" || a == "__session")) {
+		command = a
+	} else {
+		usageError("unknown argument '${a}'")
+	}
+	i = i + 1
+}
+if (command == "") { usageError("say 'share' or 'new'") }
+
+fn blank(name) {
+	return env[name] == null || env[name] == ""
+}
+
+# The socket ssh forwards, in a folder only this user can enter.
+fn socketPath(name) {
+	const dir = env.XDG_RUNTIME_DIR
+	if (status(test -d $dir) != 0 || status(test -O $dir) != 0 || !text.startsWith(capture(ls -ld $dir).out, "drwx------")) {
+		die("${dir} is not a folder of yours alone")
+	}
+	const socket = "${dir}/${name}"
+	if (exists(socket)) {
+		if (sys.which("ss") != null && socket in capture(ss -xlH).out) { die("already serving on ${socket}") }
+		rm -f $socket
+	}
+	return socket
+}
+
+fn instructions(socket) {
+	const user = $(id -un)
+	const host = $(uname -n)
+	print("On the other machine:\n\n  ssh -L 5900:${socket} ${user}@${host}\n\nthen point a VNC viewer at localhost:5900. Ctrl+C here stops serving.\n")
+}
+
+# The panel of the session on the screen says where that session is: an SSH login does not know.
+const findSession = '
+for p in /proc/[0-9]*; do
+    [ -O "$p" ] && [ "$(cat "$p/comm" 2>/dev/null)" = dkde-panel ] || continue
+    e=$(tr "\0" "\n" <"$p/environ" 2>/dev/null) || continue
+    printf "%s\n" "$e" | grep -q "^DKDE_REMOTE=" && continue
+    printf "%s\n" "$e"
+    exit 0
+done
+exit 1
+'
+
+fn share() {
+	const found = capture(sh -c $findSession)
+	if (found.status == 0) {
+		# A forwarded display of this login is not the screen's: what the panel has wins.
+		env.WAYLAND_DISPLAY = null
+		env.DISPLAY = null
+		for (line in text.split(found.out, "\n")) {
+			const eq = list.indexOf(line, "=")
+			if (eq == null) { continue }
+			const name = text.slice(line, 0, eq)
+			if (name in ["WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR"]) { env[name] = text.slice(line, eq + 1) }
+		}
+	}
+	if (blank("XDG_RUNTIME_DIR") || (blank("WAYLAND_DISPLAY") && blank("DISPLAY"))) {
+		die("no dkde session of yours is running; try 'dkde-remote new'")
+	}
+	const wayland = !blank("WAYLAND_DISPLAY")
+	if (wayland) { need("wayvnc", "share a Wayland session") } else { need("x11vnc", "share an X11 session") }
+	const socket = socketPath("dkde-remote.sock")
+	trap("EXIT", sig => { rm -f $socket })
+	for (sig in ["INT", "TERM", "HUP"]) { trap(sig, s => exit(0)) }
+	instructions(socket)
+	var result = 0
+	if (wayland) {
+		result = status(wayvnc -C /dev/null -u $socket)
+	} else {
+		result = status(x11vnc -display ${env.DISPLAY} -rfbport 0 -no6 -unixsock $socket -nopw -forever -shared -quiet -noxdamage >/dev/null)
+	}
+	if (result != 0) { die("the VNC server ended with status ${result}") }
+}
+
+# Inside the new session's own D-Bus: compositor, panel, VNC server.
+fn session() {
+	const socket = socketPath("dkde-remote-new.sock")
+	const made = capture(mktemp ${env.XDG_RUNTIME_DIR}/dkde-remote-log.XXXXXX)
+	if (made.status != 0) { die("cannot write in ${env.XDG_RUNTIME_DIR}") }
+	const logFile = made.out
+	env.WLR_BACKENDS = "headless"
+	env.DKDE_NO_AUTOSTART = "1"
+	env.DKDE_REMOTE = "1"
+	env.DKDE_OUTPUT_SIZE = size
+	env.WAYLAND_DISPLAY = null
+	env.DISPLAY = null
+	var started = []
+	fn stop() {
+		for (pid in started) { kill -TERM $pid 2>/dev/null || true }
+		rm -f $socket $logFile
+	}
+	trap("EXIT", sig => stop())
+	for (sig in ["INT", "TERM", "HUP"]) { trap(sig, s => exit(0)) }
+	dkde-compositor >$logFile 2>&1 &
+	const compositor = text.trim(capture(jobs -p).out)
+	started = [compositor]
+	var display = ""
+	for (n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]) {
+		sleep 0.5
+		for (line in file.lines(logFile)) {
+			const at = text.split(line, "running on WAYLAND_DISPLAY=")
+			if (len(at) > 1) { display = text.trim(at[1]) }
+		}
+		if (display != "") { break }
+	}
+	if (display == "") {
+		for (line in file.lines(logFile)) { printErr("${line}\n") }
+		die("dkde-compositor did not start")
+	}
+	env.WAYLAND_DISPLAY = display
+	env.DKDE_SESSION_COMPOSITOR = "dkde-compositor"
+	env.DKDE_SESSION_PID = compositor
+	env.XDG_CURRENT_DESKTOP = "dkde"
+	env.XDG_SESSION_TYPE = "wayland"
+	dkde-panel >/dev/null 2>&1 &
+	started = text.split(text.trim(capture(jobs -p).out), "\n")
+	instructions(socket)
+	const result = status(wayvnc -C /dev/null -u $socket)
+	if (result != 0) { die("wayvnc ended with status ${result}") }
+}
+
+fn newSession() {
+	need("wayvnc", "serve a new session")
+	need("dkde-compositor", "run a new session")
+	need("dbus-run-session", "run a new session")
+	if (blank("XDG_RUNTIME_DIR")) {
+		const system = "/run/user/${sys.uid()}"
+		if (isDir(system) && status(test -O $system) == 0) {
+			env.XDG_RUNTIME_DIR = system
+		} else {
+			# Nobody is signed in and nothing made a runtime folder: a private one.
+			const made = capture(mktemp -d /tmp/dkde-remote-${sys.uid()}.XXXXXX)
+			if (made.status != 0) { die("cannot make a runtime folder in /tmp") }
+			env.XDG_RUNTIME_DIR = made.out
+		}
+	}
+	exec dbus-run-session -- ${sys.exe()} ${sys.scriptDir()}/dkde-remote __session --size $size
+}
+
+if (command == "share") { share() } else if (command == "new") { newSession() } else { session() }

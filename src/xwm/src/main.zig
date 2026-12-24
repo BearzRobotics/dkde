@@ -24,7 +24,7 @@ const gesture_mod = shared.gesture;
 const keys = shared.keys;
 const config = shared.config;
 
-const version = "0.3.9-rc28";
+const version = "0.3.9-rc29";
 const gpa = std.heap.c_allocator;
 
 // ---- atoms ----------------------------------------------------------------------------------------------------
@@ -258,11 +258,9 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
     std.debug.print("{s} " ++ log_prefix ++ fmt ++ "\n", .{shared.developer.stamp(&time_buf)} ++ args);
 }
 
-/// Only with log level "debug" (Settings > For developers, or DKDE_DEBUG): what the window manager is doing.
-var debug_on = false;
-
+/// What the window manager is doing: Settings > For developers ("Windows", or log level debug), or DKDE_DEBUG.
 fn debugLog(comptime fmt: []const u8, args: anytype) void {
-    if (debug_on) warn("debug: " ++ fmt, args);
+    shared.developer.log(.windows, "dkde-wm", fmt, args);
 }
 
 // ---- small helpers --------------------------------------------------------------------------------------------
@@ -2202,6 +2200,7 @@ fn destroyOverlay() void {
     if (overlay_card == 0) return;
     _ = c.xcb_destroy_window(conn, overlay_card);
     for (layout.snap_layouts, 0..) |l, i| {
+        if (!layout.isShown(i)) continue;
         _ = c.xcb_destroy_window(conn, overlay_cells[i]);
         for (l, 0..) |_, j| _ = c.xcb_destroy_window(conn, overlay_zones[i][j]);
     }
@@ -2214,6 +2213,7 @@ fn showOverlay(box: layout.Rect, hover: ?layout.ZoneIndex) void {
         const card = layout.overlayCard(box);
         overlay_card = newPlate(color_card, card);
         for (layout.snap_layouts, 0..) |l, i| {
+            if (!layout.isShown(i)) continue;
             overlay_cells[i] = newPlate(color_cell, layout.overlayCell(card, i));
             for (l, 0..) |_, j| overlay_zones[i][j] = newPlate(color_zone, layout.overlayZone(card, i, j));
         }
@@ -2224,6 +2224,7 @@ fn showOverlay(box: layout.Rect, hover: ?layout.ZoneIndex) void {
     _ = c.xcb_map_window(conn, overlay_card);
     raise(overlay_card);
     for (layout.snap_layouts, 0..) |l, i| {
+        if (!layout.isShown(i)) continue;
         _ = c.xcb_map_window(conn, overlay_cells[i]);
         raise(overlay_cells[i]);
         for (l, 0..) |_, j| {
@@ -2241,6 +2242,7 @@ fn hideOverlay() void {
     if (overlay_card == 0) return;
     _ = c.xcb_unmap_window(conn, overlay_card);
     for (layout.snap_layouts, 0..) |l, i| {
+        if (!layout.isShown(i)) continue;
         _ = c.xcb_unmap_window(conn, overlay_cells[i]);
         for (l, 0..) |_, j| _ = c.xcb_unmap_window(conn, overlay_zones[i][j]);
     }
@@ -2813,7 +2815,7 @@ fn onButtonPress(ev: *const c.xcb_button_press_event_t) void {
 }
 
 fn handle(ev: *c.xcb_generic_event_t) void {
-    if (debug_on) {
+    if (shared.developer.on(.windows)) {
         const kind = ev.response_type & 0x7f;
         switch (kind) {
             c.XCB_MAP_REQUEST => debugLog("map request window 0x{x}", .{@as(*const c.xcb_map_request_event_t, @ptrCast(ev)).window}),
@@ -3058,6 +3060,7 @@ fn applyPointer(dkde_toml: []const u8) void {
     const p = config.pointer(gpa, dkde_toml);
     if (p.size == pointer_applied.size and std.mem.eql(u8, p.theme(), pointer_applied.theme())) return;
     pointer_applied = p;
+    shared.developer.log(.pointer, "dkde-wm", "pointer theme '{s}', size {d}", .{ p.theme(), p.size });
     var current: []const u8 = "";
     const reply = getProp(root, c.XCB_ATOM_RESOURCE_MANAGER, c.XCB_ATOM_STRING, 16384);
     defer if (reply) |r| std.c.free(r);
@@ -3278,6 +3281,11 @@ fn loadConfig() void {
     config.free(gpa, cfg);
     cfg = fresh;
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
+    if (layout.choices != cfg.snap_layout_choices) {
+        // The card is built when first shown: a changed choice needs it built again.
+        destroyOverlay();
+        layout.choices = cfg.snap_layout_choices;
+    }
 }
 
 const wm_help =
@@ -3331,7 +3339,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
     // Settings > For developers: a log file, and a debug trace of the events handled.
     const dev = shared.developer.read_file();
     shared.developer.redirectStderr(dev, "dkde-wm");
-    debug_on = dev.debug();
     warn("{s} starting (log level {s})", .{ version, @tagName(dev.level) });
 
     var screen_num: c_int = 0;

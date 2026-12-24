@@ -1819,6 +1819,7 @@ fn onXwaylandReady(_: [*c]c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const conn = c.wlr_xwayland_get_xwm_connection(xw) orelse return;
     // A server-interpreted entry is "type", a zero byte, "value".
     const who = "localuser\x00root";
+    developer.log(.windows, "dkde-compositor", "XWayland ready; letting root's programs use it", .{});
     _ = c.xcb_change_hosts(conn, c.XCB_HOST_MODE_INSERT, c.XCB_FAMILY_SERVER_INTERPRETED, who.len, who);
     _ = c.xcb_flush(conn);
 }
@@ -3749,7 +3750,7 @@ pub fn snapTo(t: *Toplevel, region: keys.Region) void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc28";
+const version = "0.3.9-rc29";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

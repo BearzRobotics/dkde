@@ -4,12 +4,22 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+## 0.3.9-rc29 (2026-12-24)
+
+**Packagers:** dkde-wm now needs libxcb-shape, libxcb-xfixes and libxcb-xinput; `dkde-remote` is a new script (wayvnc and x11vnc are optional and should not be installed by default).
+
 - dkde-wm: windows that draw their own shadow (`_GTK_FRAME_EXTENTS`) are supported, so GTK windows can be resized by their edges again while dkde-xcomp runs; dkde-xcomp adds no second shadow to them, and says it is compositing only while it is (idle, it made GTK windows impossible to resize by their edges).
 - dkde-compositor: shake to find the pointer works. The big pointer picture was never loaded, so it did nothing; and mice that report hundreds of times a second could not set it off.
 - dkde-compositor: programs that run as root (GParted from the menu) can open their windows. They ended right after the password prompt.
-- **Pointer theme and size** (Settings, Accessibility): pick any installed pointer theme or add one from a folder, at any size up to 96. It now applies to the whole session, not only DKDE's programs, and a DKDE theme can carry one (`cursor-theme` in `theme.toml`; `dkde-theme` knows the key).\n- **Steam games in the Start menu** when Steam is the Flatpak: DKDE makes a shortcut for each game Steam made one for, and removes it when Steam's goes.
+- **Pointer theme and size** (Settings, Accessibility): pick any installed pointer theme or add one from a folder, at any size up to 96. It now applies to the whole session, not only DKDE's programs, and a DKDE theme can carry one (`cursor-theme` in `theme.toml`; `dkde-theme` knows the key).
+- **Steam games in the Start menu** when Steam is the Flatpak: DKDE makes a shortcut for each game Steam made one for, and removes it when Steam's goes.
 - **Login screen: a keyboard layout chooser** next to the on-screen keyboard button. It starts on the system's layout and remembers each account's choice.
 - The on-screen keyboard follows the layouts the real keyboard is set to, unless you list your own (it always started on `us`).
+- Files: the icons at the top of the right-click menu stay in place, greyed when they do not apply (Paste no longer stretches across the menu).
+- **dkde-remote**: the whole desktop from another machine over SSH (`share` the session on screen, or `new` one with no screen); needs the optional `wayvnc` or `x11vnc`. No network port is opened.
+- **Detailed logging per part** (Settings > For developers, `[developer] debug-areas`, `DKDE_DEBUG_AREAS`), followed by running programs.
+- **Reduce motion** now stills window animations and moving effects, on Wayland and X11.
+- X11: the layout card offers only the layouts chosen in Settings (`snap-layout-choices`).
 - **Shake to find the pointer on X11** too (dkde-wm; needs libxcb-shape, -xfixes and -xinput).
 - dkde-help: a **Colour code blocks** tick box (`[view] highlight` in help.toml), and dksh code is coloured by its own keywords.
 - dkde-help: pages are laid out like manual pages: headings at the margin and the text set in under them, Markdown and man pages alike.

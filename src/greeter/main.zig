@@ -266,6 +266,7 @@ const Greeter = struct {
         const variant = if (code.len > 0) "" else if (glib.getenv("XKB_DEFAULT_VARIANT")) |v| std.mem.span(v) else "";
         var buf: [400]u8 = undefined;
         const text = layouts.config(&buf, layout, variant) orelse return;
+        std.log.scoped(.greeter).debug("keyboard layout '{s}', variant '{s}' written to {s}", .{ layout, variant, path });
         common.fsio.writeFileAtomic(path, text) catch |err| std.log.warn("cannot set the keyboard layout: {s}", .{@errorName(err)});
         _ = self.password.as(gtk.Widget).grabFocus();
     }

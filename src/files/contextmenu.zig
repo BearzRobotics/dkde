@@ -43,7 +43,9 @@ pub fn showContextMenu(self: *FilesWindow, parent: *gtk.Widget, x: f64, y: f64, 
     row.as(gtk.Widget).setMarginBottom(1);
     var quick_count: usize = 0;
     for (quick.ids) |id| {
-        const entry = self.entryFor(id, &sel) orelse continue;
+        // The icons keep their places: one that does not apply here is greyed, or the row's only remaining
+        // button would be stretched across the whole menu.
+        const entry = self.entryFor(id, &sel) orelse greyed(id) orelse continue;
         defer if (entry.free_label) self.allocator.free(entry.label);
         self.quickButton(row, popover, id, entry);
         quick_count += 1;
@@ -165,6 +167,13 @@ pub fn describeSelection(self: *FilesWindow, on_item: bool) SelectionFacts {
 }
 
 pub const Entry = struct { label: [:0]const u8, enabled: bool = true, free_label: bool = false };
+
+/// The quick row's icons when they do not apply: shown, and not to be clicked.
+fn greyed(id: []const u8) ?Entry {
+    const names = [_]struct { []const u8, [:0]const u8 }{ .{ "cut", "Cut" }, .{ "copy", "Copy" }, .{ "paste", "Paste" }, .{ "rename", "Rename\u{2026}" }, .{ "trash", "Move to Trash" } };
+    inline for (names) |n| if (std.mem.eql(u8, n[0], id)) return .{ .label = common.tr(n[1]), .enabled = false };
+    return null;
+}
 
 /// The menu entry for `id`, or null when it does not apply here.
 pub fn entryFor(self: *FilesWindow, id: []const u8, sel: *const SelectionFacts) ?Entry {

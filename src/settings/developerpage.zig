@@ -19,6 +19,16 @@ const t = common.tr;
 
 const level_keys = [_][:0]const u8{ "default", "error", "warn", "info", "debug" };
 
+/// A row for each common.log.Area, in its order.
+const area_rows = [_][2][:0]const u8{
+    .{ "Pointer", "Shake to find, pointer theme and size." },
+    .{ "Keyboard layouts", "Which layouts the desktop and the on-screen keyboard use." },
+    .{ "Windows", "Placing, resizing and window requests (mostly X11)." },
+    .{ "Compositing (X11)", "Shadows and effects of dkde-xcomp." },
+    .{ "Start menu", "Entries made for games and other programs." },
+    .{ "Login screen", "Sessions, accounts and the keyboard layout chosen there." },
+};
+
 pub const DeveloperPage = struct {
     window: *SettingsWindow,
     config: common.Config,
@@ -64,6 +74,25 @@ pub const DeveloperPage = struct {
         _ = gtk.Switch.signals.state_set.connect(glib_debug, *DeveloperPage, &onGlibDebug, self, .{});
         SettingsWindow.addRowDesc(page, t("Show GTK and GLib debug messages"), t("Adds the toolkit's own diagnostics to the log (G_MESSAGES_DEBUG=all). Noisy."), glib_debug.as(gtk.Widget));
 
+        // One part at a time, for tracing a fault without the noise of everything else.
+        const heading = gtk.Label.new(t("Detailed logging for one part"));
+        heading.setXalign(0);
+        heading.as(gtk.Widget).addCssClass("heading");
+        page.append(heading.as(gtk.Widget));
+        const hint = gtk.Label.new(t("Running programs follow these within a few seconds. Turn on Keep log files first, so the lines are saved."));
+        hint.setWrap(1);
+        hint.setXalign(0);
+        hint.as(gtk.Widget).addCssClass("dim-label");
+        page.append(hint.as(gtk.Widget));
+        const bits = self.areaSetting();
+        inline for (area_rows, 0..) |row, i| {
+            const sw = gtk.Switch.new();
+            sw.setActive(@intFromBool(bits & (@as(u32, 1) << @intCast(i)) != 0));
+            sw.as(gobject.Object).setData("dkde-area", @ptrFromInt(i + 1));
+            _ = gtk.Switch.signals.state_set.connect(sw, *DeveloperPage, &onArea, self, .{});
+            SettingsWindow.addRowDesc(page, t(row[0]), t(row[1]), sw.as(gtk.Widget));
+        }
+
         // The inspector.
         if (inspectorSettings()) |settings| {
             const inspector = gtk.Switch.new();
@@ -95,6 +124,30 @@ pub const DeveloperPage = struct {
         self.status.as(gtk.Widget).addCssClass("dim-label");
         page.append(self.status.as(gtk.Widget));
         return page;
+    }
+
+    fn areaSetting(self: *DeveloperPage) u32 {
+        const list = self.config.getString(gpa, "developer", "debug-areas", "") catch return 0;
+        defer gpa.free(list);
+        return common.log.areaBits(list);
+    }
+
+    fn onArea(sw: *gtk.Switch, state: c_int, self: *DeveloperPage) callconv(.c) c_int {
+        const i = @intFromPtr(sw.as(gobject.Object).getData("dkde-area") orelse return 0) - 1;
+        var bits = self.areaSetting();
+        const bit = @as(u32, 1) << @intCast(i);
+        bits = if (state != 0) bits | bit else bits & ~bit;
+        var list: std.ArrayList(u8) = .empty;
+        defer list.deinit(gpa);
+        for (std.enums.values(common.log.Area), 0..) |a, k| {
+            if (bits & (@as(u32, 1) << @intCast(k)) == 0) continue;
+            if (list.items.len > 0) list.append(gpa, ',') catch return 0;
+            list.appendSlice(gpa, @tagName(a)) catch return 0;
+        }
+        const value = gpa.dupeSentinel(u8, list.items, 0) catch return 0;
+        defer gpa.free(value);
+        self.config.setString("developer", "debug-areas", value) catch {};
+        return 0;
     }
 
     fn logDir() []const u8 {

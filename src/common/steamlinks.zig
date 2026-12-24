@@ -59,6 +59,8 @@ pub fn sourceDir(a: std.mem.Allocator) ?[:0]u8 {
     return std.fmt.allocPrintSentinel(a, "{s}/.var/app/" ++ app ++ "/.local/share/applications", .{std.mem.span(glib.getHomeDir())}, 0) catch null;
 }
 
+const log = std.log.scoped(.startmenu);
+
 /// Makes the user's applications folder match Steam's shortcuts. Failures are left for the next run.
 pub fn sync(a: std.mem.Allocator) void {
     var arena: std.heap.ArenaAllocator = .init(a);
@@ -86,7 +88,10 @@ fn syncIn(a: std.mem.Allocator) !void {
             // Unchanged files are left alone: a write would make every menu read the programs again.
             if (read(a, path)) |old| if (std.mem.eql(u8, old, content)) continue;
             _ = glib.mkdirWithParents(dest.ptr, 0o700);
-            _ = glib.fileSetContents(path.ptr, content.ptr, @intCast(content.len), null);
+            if (glib.fileSetContents(path.ptr, content.ptr, @intCast(content.len), null) != 0)
+                log.debug("Steam game {s}: wrote {s}", .{ game.id, path })
+            else
+                log.warn("Steam game {s}: cannot write {s}", .{ game.id, path });
         }
     }
 
@@ -98,7 +103,10 @@ fn syncIn(a: std.mem.Allocator) !void {
         if (!std.mem.startsWith(u8, file, prefix) or wanted.contains(file)) continue;
         const path = try std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ dest, file }, 0);
         const old = read(a, path) orelse continue;
-        if (std.mem.endsWith(u8, old, mark)) _ = glib.unlink(path.ptr);
+        if (std.mem.endsWith(u8, old, mark)) {
+            log.debug("the game is gone: removing {s}", .{path});
+            _ = glib.unlink(path.ptr);
+        }
     }
 }
 

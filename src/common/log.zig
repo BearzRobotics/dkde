@@ -8,6 +8,7 @@
 //!     DKDE_LOG=debug|info|warn|error   default: warn (errors and warnings)
 //!     DKDE_LOG_FILE=/path/file.log     also append to this file
 //!     DKDE_LOG_FILE=auto               ... to $XDG_STATE_HOME/dkde/<program>.log
+//!     DKDE_DEBUG_AREAS=pointer,login   everything from those parts, whatever the level
 //!
 //! The Developer page of Settings writes the same choices to `developer.toml` ([developer] `log-level`,
 //! `log-files`, `glib-debug`), which programs started afterwards read when the environment names none.
@@ -59,11 +60,48 @@ fn levelFromName(name: []const u8) ?std.log.Level {
     return null;
 }
 
+/// The parts of the desktop whose detailed messages can be turned on one at a time (Settings > For developers;
+/// [developer] debug-areas, or DKDE_DEBUG_AREAS). compositor/src/developer.zig has the same list.
+pub const Area = enum { pointer, keyboard, windows, compositing, startmenu, login };
+
+/// The area a logging scope belongs to, when it belongs to one.
+fn areaOf(comptime scope: []const u8) ?Area {
+    if (std.mem.eql(u8, scope, "osk")) return .keyboard;
+    if (std.mem.eql(u8, scope, "greeter") or std.mem.eql(u8, scope, "greetersync")) return .login;
+    if (std.mem.eql(u8, scope, "taskbar_pins")) return .startmenu;
+    return std.meta.stringToEnum(Area, scope);
+}
+
+/// "pointer, keyboard" as one bit per area; unknown names are passed over.
+pub fn areaBits(list: []const u8) u32 {
+    var bits: u32 = 0;
+    var it = std.mem.tokenizeAny(u8, list, ", ");
+    while (it.next()) |name| if (std.meta.stringToEnum(Area, name)) |a| {
+        bits |= @as(u32, 1) << @intFromEnum(a);
+    };
+    return bits;
+}
+
+var areas: std.atomic.Value(u32) = .init(0);
+var areas_read: std.atomic.Value(i64) = .init(0);
+
+/// Whether an area is turned on. developer.toml is looked at again every couple of seconds, so a running
+/// program follows the switch.
+fn areaOn(area: Area) bool {
+    const now = time(null);
+    if (now -% areas_read.load(.monotonic) >= 2) {
+        areas_read.store(now, .monotonic);
+        areas.store(if (getenv("DKDE_DEBUG_AREAS")) |v| areaBits(std.mem.span(v)) else readDeveloper().areas, .monotonic);
+    }
+    return areas.load(.monotonic) & (@as(u32, 1) << @intFromEnum(area)) != 0;
+}
+
 /// What developer.toml asks for.
 pub const Developer = struct {
     level: ?std.log.Level = null,
     files: bool = false,
     glib_debug: bool = false,
+    areas: u32 = 0,
 };
 
 /// The line up to a `#` that starts a comment: one inside a quoted string is text.
@@ -95,6 +133,7 @@ pub fn parseDeveloper(text: []const u8) Developer {
         if (std.mem.eql(u8, key, "log-level")) out.level = levelFromName(value);
         if (std.mem.eql(u8, key, "log-files")) out.files = std.mem.eql(u8, value, "true");
         if (std.mem.eql(u8, key, "glib-debug")) out.glib_debug = std.mem.eql(u8, value, "true");
+        if (std.mem.eql(u8, key, "debug-areas")) out.areas = areaBits(value);
     }
     return out;
 }
@@ -265,7 +304,10 @@ pub fn logFn(
     if (!read_env) init();
     // A log file always says what started; a terminal is not told unless asked.
     const header = scope == startup_scope and settings.fd >= 0;
-    if (!header and @backingInt(level) > @backingInt(settings.level)) return;
+    if (!header and @backingInt(level) > @backingInt(settings.level)) {
+        const area = comptime areaOf(@tagName(scope));
+        if (area == null or !areaOn(area.?)) return;
+    }
 
     // Local time, as the clock on the desktop shows it.
     const now_s: i64 = time(null);
@@ -334,6 +376,13 @@ test "developer.toml accepts comments after headers and values" {
     // A # inside a quoted value is not a comment, and a commented-out group is not entered.
     const b = parseDeveloper("# [developer]\n[other] # x\nlog-level = \"debug\"\n");
     try std.testing.expect(b.level == null);
+}
+
+test "debug areas" {
+    try std.testing.expectEqual(@as(u32, 0b11), areaBits("pointer, keyboard,nonsense"));
+    try std.testing.expectEqual(areaBits("login"), parseDeveloper("[developer]\ndebug-areas = \"login\"\n").areas);
+    try std.testing.expectEqual(Area.keyboard, areaOf("osk").?);
+    try std.testing.expect(areaOf("files") == null);
 }
 
 test "level names" {

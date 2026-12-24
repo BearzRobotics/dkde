@@ -125,7 +125,9 @@ pub const Osk = struct {
                 out.append(a, copy) catch a.free(copy);
             }
         }
+        const own = out.items.len > 0;
         if (out.items.len == 0) systemLayouts(a, out);
+        for (out.items) |name| log.debug("layout {s} ({s})", .{ name, if (own) "[osk] layouts" else "the system's" });
     }
 
     /// The layout to start with: the one asked for on the command line, the last one used, else the first of yours.

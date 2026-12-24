@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The pointer: motion, buttons, constraints and shake to find.
 
+const developer = @import("developer.zig");
 const main = @import("main.zig");
 const CursorMode = main.CursorMode;
 const Toplevel = main.Toplevel;
@@ -470,7 +471,10 @@ pub const shake_theme_scale = 4;
 pub fn shakeImage() ?*CursorBuf {
     if (server.shake_img) |b| return b;
     // The manager only has the sizes it was asked to load; without this there is no big picture at all.
-    if (!c.wlr_xcursor_manager_load(server.cursor_mgr, shake_theme_scale)) return null;
+    if (!c.wlr_xcursor_manager_load(server.cursor_mgr, shake_theme_scale)) {
+        developer.log(.pointer, "dkde-compositor", "shake: the pointer theme has no large size", .{});
+        return null;
+    }
     const xc = c.wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", shake_theme_scale) orelse return null;
     if (xc.*.image_count == 0) return null;
     const img = xc.*.images[0];
@@ -522,6 +526,7 @@ pub fn shakeUpdate(now: u32) void {
     c.wlr_scene_node_raise_to_top(&node.*.node);
     if (!server.shake_hidden) {
         server.shake_hidden = true;
+        developer.log(.pointer, "dkde-compositor", "shake: showing the large pointer", .{});
         c.wlr_cursor_unset_image(server.cursor);
     }
     // Back again in a moment, to shrink it as time passes.
@@ -530,6 +535,7 @@ pub fn shakeUpdate(now: u32) void {
 }
 
 pub fn shakeEnd() void {
+    if (server.shake_hidden) developer.log(.pointer, "dkde-compositor", "shake: large pointer put away", .{});
     server.shake_hidden = false;
     if (server.shake_node) |n| c.wlr_scene_node_set_enabled(&n.*.node, false);
     c.wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
