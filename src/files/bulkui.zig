@@ -11,6 +11,7 @@ const gtk = @import("gtk4");
 const common = @import("common");
 
 const bulk = @import("bulk.zig");
+const ops = @import("ops.zig");
 
 /// Told what was renamed: old and new full paths of each (local files only). The pairs are the caller's to
 /// keep (copied) or drop.
@@ -247,7 +248,7 @@ fn onDestroy(_: *gtk.Window, d: *Dialog) callconv(.c) void {
     a.destroy(d);
 }
 
-/// Renames through temporary names where needed, in two steps, and stops at the first failure (saying so).
+/// Renames everything or nothing (ops.renameAll).
 fn onOk(_: *gtk.Button, d: *Dialog) callconv(.c) void {
     const p = d.plan orelse return;
     if (!p.ok(@ptrCast(d.names))) return;
@@ -268,46 +269,17 @@ fn onOk(_: *gtk.Button, d: *Dialog) callconv(.c) void {
     }
     const local = old_made == n;
 
-    var failure: ?[]const u8 = null;
-    var failure_buf: [400]u8 = undefined;
-    var renamed: std.ArrayList(usize) = .empty;
-    defer renamed.deinit(a);
-    // Step one: the ones that would run into another's old name move aside.
-    for (0..n) |i| {
-        if (!p.via_temp[i]) continue;
-        var tmp_buf: [64]u8 = undefined;
-        const tmp = std.fmt.bufPrintSentinel(&tmp_buf, ".dkde-rename-{d}-{d}", .{ std.c.getpid(), i }, 0) catch continue;
-        var err: ?*glib.Error = null;
-        const moved = current[i].setDisplayName(tmp, null, &err) orelse {
-            failure = std.fmt.bufPrint(&failure_buf, "{s}: {s}", .{ d.names[i], if (err) |e| std.mem.span(e.f_message orelse "?") else "?" }) catch "could not rename";
-            if (err) |e| e.free();
-            break;
-        };
-        current[i].as(gobject.Object).unref();
-        current[i] = moved;
-    }
-    // Step two: the final names. Nothing is replaced: a name that is there makes the step fail.
-    if (failure == null) for (0..n) |i| {
-        if (std.mem.eql(u8, p.new_names[i], d.names[i]) and !p.via_temp[i]) continue;
-        const target = a.dupeSentinel(u8, p.new_names[i], 0) catch continue;
-        defer a.free(target);
-        var err: ?*glib.Error = null;
-        const moved = current[i].setDisplayName(target, null, &err) orelse {
-            failure = std.fmt.bufPrint(&failure_buf, "{s}: {s}", .{ d.names[i], if (err) |e| std.mem.span(e.f_message orelse "?") else "?" }) catch "could not rename";
-            if (err) |e| e.free();
-            break;
-        };
-        current[i].as(gobject.Object).unref();
-        current[i] = moved;
-        renamed.append(a, i) catch {};
-    };
-
-    if (local and renamed.items.len > 0) record(d, p, old_paths[0..old_made], renamed.items);
-    if (failure) |text| {
-        failure_buf[@min(text.len, failure_buf.len - 1)] = 0;
-        common.dialogs.showError(d.window, common.tr("Not all could be renamed"), @ptrCast(failure_buf[0..text.len :0]));
-        // Files left under a temporary name stay so, and are named in the message above only when they were the
-        // failing one; the others keep their .dkde-rename names for the person to see.
+    var why: ops.Failures = .{};
+    var left: ops.Failures = .{};
+    if (!ops.renameAll(a, current, @ptrCast(d.names), @ptrCast(p.new_names), &why, &left)) {
+        var buf: [1100]u8 = undefined;
+        const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}{s}", .{ why.reason(), if (left.reason().len > 0) "\nLeft under another name: " else "\nNothing was changed.", left.reason() }, 0) catch "could not rename";
+        common.dialogs.showError(d.window, common.tr("Not all could be renamed"), text);
+    } else if (local) {
+        var renamed: std.ArrayList(usize) = .empty;
+        defer renamed.deinit(a);
+        for (0..n) |i| if (!std.mem.eql(u8, p.new_names[i], d.names[i])) renamed.append(a, i) catch {};
+        record(d, p, old_paths[0..old_made], renamed.items);
     }
     d.window.destroy();
 }

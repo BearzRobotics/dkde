@@ -234,6 +234,101 @@ fn insideItself(src: *gio.File, dst: *gio.File) bool {
     return false;
 }
 
+extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
+
+/// `path` with its folder's links resolved and its own name kept.
+fn inRealFolder(out: []u8, path: []const u8) ?[:0]u8 {
+    const dir = std.fs.path.dirname(path) orelse return null;
+    var z: [4096]u8 = undefined;
+    const dirz = std.fmt.bufPrintSentinel(&z, "{s}", .{dir}, 0) catch return null;
+    const real = realpath(dirz, null) orelse return null;
+    defer free(@ptrCast(real));
+    return std.fmt.bufPrintSentinel(out, "{s}/{s}", .{ std.mem.span(real), std.fs.path.basename(path) }, 0) catch null;
+}
+
+/// Whether `src` is a link that reaches its content through the entry `dst`. Putting it there would
+/// replace the content with a link to itself.
+fn linkLeadsTo(src: *gio.File, dst: *gio.File) bool {
+    const from = src.getPath() orelse return false;
+    defer glib.free(from);
+    const to = dst.getPath() orelse return false;
+    defer glib.free(to);
+    var target_buf: [4096]u8 = undefined;
+    const target = inRealFolder(&target_buf, std.mem.span(to)) orelse return false;
+    var at_buf: [4096]u8 = undefined;
+    var at = inRealFolder(&at_buf, std.mem.span(from)) orelse return false;
+    var hops: u32 = 0;
+    while (hops < 40) : (hops += 1) {
+        var link: [4096]u8 = undefined;
+        const n = readlink(at, &link, link.len);
+        if (n <= 0 or n >= link.len) return false;
+        const text = link[0..@intCast(n)];
+        var join: [8192]u8 = undefined;
+        const next = if (text[0] == '/') text else std.fmt.bufPrint(&join, "{s}/{s}", .{ std.fs.path.dirname(at) orelse return false, text }) catch return false;
+        var next_buf: [4096]u8 = undefined;
+        const real = inRealFolder(&next_buf, next) orelse return false;
+        if (std.mem.eql(u8, real, target)) return true;
+        at = std.fmt.bufPrintSentinel(&at_buf, "{s}", .{real}, 0) catch return false;
+    }
+    return false;
+}
+
+/// Gives each file its new name, all or nothing. Every file that changes name moves to a temporary one
+/// first, so names that are passed along (1 to 2, 2 to 3) never collide. On failure everything goes back;
+/// `left` then names whatever could not. `files` follow the renames.
+pub fn renameAll(a: std.mem.Allocator, files: []*gio.File, old: []const []const u8, new: []const []const u8, why: *Failures, left: *Failures) bool {
+    const state = a.alloc(enum { as_it_was, aside, renamed }, files.len) catch return false;
+    defer a.free(state);
+    @memset(state, .as_it_was);
+    const Step = struct {
+        fn to(al: std.mem.Allocator, file: **gio.File, name: []const u8, failures: *Failures, shown: []const u8) bool {
+            const z = al.dupeSentinel(u8, name, 0) catch return false;
+            defer al.free(z);
+            var err: ?*glib.Error = null;
+            const moved = file.*.setDisplayName(z, null, &err) orelse {
+                failures.note(shown, if (err) |e| std.mem.span(e.f_message orelse "could not rename") else "could not rename");
+                if (err) |e| e.free();
+                return false;
+            };
+            file.*.as(gobject.Object).unref();
+            file.* = moved;
+            return true;
+        }
+    };
+    var ok = true;
+    for (files, 0..) |*file, i| {
+        if (std.mem.eql(u8, old[i], new[i])) continue;
+        var tmp_buf: [64]u8 = undefined;
+        const tmp = std.fmt.bufPrint(&tmp_buf, ".dkde-rename-{d}-{d}", .{ std.c.getpid(), i }) catch unreachable;
+        ok = Step.to(a, file, tmp, why, old[i]);
+        if (!ok) break;
+        state[i] = .aside;
+    }
+    if (ok) for (files, 0..) |*file, i| {
+        if (state[i] != .aside) continue;
+        ok = Step.to(a, file, new[i], why, old[i]);
+        if (!ok) break;
+        state[i] = .renamed;
+    };
+    if (ok) return true;
+    // Back again: first everything off the new names, then every temporary to its old name.
+    for (files, 0..) |*file, i| {
+        if (state[i] != .renamed) continue;
+        var tmp_buf: [64]u8 = undefined;
+        const tmp = std.fmt.bufPrint(&tmp_buf, ".dkde-rename-{d}-{d}", .{ std.c.getpid(), i }) catch unreachable;
+        if (Step.to(a, file, tmp, left, new[i])) state[i] = .aside;
+    }
+    for (files, 0..) |*file, i| {
+        if (state[i] != .aside) continue;
+        var ignored: Failures = .{};
+        if (Step.to(a, file, old[i], &ignored, old[i])) continue;
+        const name = file.*.getBasename() orelse continue;
+        defer glib.free(name);
+        left.note(old[i], std.mem.span(name));
+    }
+    return false;
+}
+
 /// What the job reports to its window. All callbacks run on the main loop.
 pub const Observer = struct {
     data: *anyopaque,
@@ -342,6 +437,8 @@ pub const Job = struct {
     parent: ?*gtk.Window,
     cancellable: *gio.Cancellable,
     stack: std.ArrayList(Item) = .empty,
+    /// Where this job has put files: a second source of the same name must not replace the first.
+    written: std.StringHashMapUnmanaged(void) = .empty,
     /// Folders this job made: each gets its source's permissions and times once it has been filled.
     made_dirs: std.ArrayList(Item) = .empty,
     /// Source directories to remove once their contents have moved.
@@ -424,6 +521,7 @@ pub const Job = struct {
             if (mode == .move and local and src.isNative() != 0 and src.equal(dst) == 0 and
                 !present(dst) and src.move(dst, .{ .no_fallback_for_move = true, .nofollow_symlinks = true }, null, null, null, null) != 0)
             {
+                job.remember(dst);
                 dst.as(gobject.Object).unref();
                 job.files_done += 1;
                 job.files_total += 1;
@@ -515,6 +613,9 @@ pub const Job = struct {
         self.count_stack.deinit(self.allocator);
         for (self.stack.items) |item| releaseItem(item);
         self.stack.deinit(self.allocator);
+        var names = self.written.keyIterator();
+        while (names.next()) |k| self.allocator.free(k.*);
+        self.written.deinit(self.allocator);
         for (self.made_dirs.items) |item| releaseItem(item);
         self.made_dirs.deinit(self.allocator);
         for (self.leftover_dirs.items) |d| d.as(gobject.Object).unref();
@@ -632,7 +733,10 @@ pub const Job = struct {
 
     /// Moves `item.current` off the slot and queues the next step.
     fn advance(self: *Job) void {
-        if (self.current) |item| releaseItem(item);
+        if (self.current) |item| {
+            if (self.current_is_file) self.remember(item.dst);
+            releaseItem(item);
+        }
         self.current = null;
         self.done += 1;
         if (self.current_is_file) {
@@ -716,7 +820,24 @@ pub const Job = struct {
         }
     }
 
+    fn remember(self: *Job, dst: *gio.File) void {
+        const uri = dst.getUri();
+        defer glib.free(uri);
+        const key = self.allocator.dupe(u8, std.mem.span(uri)) catch return;
+        const gop = self.written.getOrPut(self.allocator, key) catch return self.allocator.free(key);
+        if (gop.found_existing) self.allocator.free(key);
+    }
+
+    fn wrote(self: *Job, dst: *gio.File) bool {
+        const uri = dst.getUri();
+        defer glib.free(uri);
+        return self.written.contains(std.mem.span(uri));
+    }
+
     fn copyFile(self: *Job, item: Item, overwrite: bool) void {
+        if (self.wrote(item.dst)) return self.keepBoth(item);
+        if (overwrite and linkLeadsTo(item.src, item.dst))
+            return self.fail(item, "this link points at the file it would replace, so the file was left alone");
         if (!overwrite and present(item.dst)) {
             switch (self.policy) {
                 .replace_all => return self.copyFile(item, true),
@@ -1127,6 +1248,74 @@ test "a broken link in the way is a name taken: it is asked about, not replaced"
         try std.testing.expectEqual(gio.FileType.symbolic_link, link.queryFileType(.{ .nofollow_symlinks = true }, null));
         try expectContent(base, "from/dang", "new");
     }
+}
+
+test "replacing a file with a link to it keeps the content" {
+    for ([_]Mode{ .copy, .move }) |mode| {
+        const root = try scratch();
+        defer removeScratch(root);
+        const base = std.mem.span(root);
+        try makeFolder(base, "a");
+        try makeFolder(base, "b");
+        try writeFile(base, "b/report", "content");
+        var buf: [512]u8 = undefined;
+        const link = try std.fmt.bufPrintSentinel(&buf, "{s}/a/report", .{base}, 0);
+        if (symlink("../b/report", link) != 0) return error.LinkFailed;
+        const got = try Answered.go(mode, base, &.{"a/report"}, "b", .replace);
+        try std.testing.expectEqual(@as(u32, 1), got.failures);
+        const text = try readFile(base, "b/report");
+        defer std.testing.allocator.free(text);
+        try std.testing.expectEqualStrings("content", text);
+    }
+}
+
+test "two sources of one name do not overwrite each other" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    try makeFolder(base, "a");
+    try makeFolder(base, "b");
+    try makeFolder(base, "to");
+    try writeFile(base, "a/x", "old x");
+    try writeFile(base, "to/x", "there");
+    try writeFile(base, "b/x", "second");
+    _ = try Answered.go(.move, base, &.{ "a/x", "b/x" }, "to", .replace_all);
+    const first = try readFile(base, "to/x");
+    defer std.testing.allocator.free(first);
+    try std.testing.expectEqualStrings("old x", first);
+    var names: usize = 0;
+    const to = try fileAt(base, "to");
+    defer to.as(gobject.Object).unref();
+    const list = to.enumerateChildren("standard::name", .{}, null, null) orelse return error.ListFailed;
+    defer list.as(gobject.Object).unref();
+    while (list.nextFile(null, null)) |info| {
+        defer info.as(gobject.Object).unref();
+        names += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), names);
+}
+
+test "rename numbers upward, and put everything back when one cannot be named" {
+    const root = try scratch();
+    defer removeScratch(root);
+    const base = std.mem.span(root);
+    for ([_][]const u8{ "f1", "f2", "f3", "taken" }) |n| try writeFile(base, n, n);
+    var files: [3]*gio.File = .{ try fileAt(base, "f1"), try fileAt(base, "f2"), try fileAt(base, "f3") };
+    defer for (files) |f| f.as(gobject.Object).unref();
+    var why: Failures = .{};
+    var left: Failures = .{};
+    const old = [_][]const u8{ "f1", "f2", "f3" };
+    try std.testing.expect(!renameAll(std.testing.allocator, &files, &old, &.{ "f2", "f3", "taken" }, &why, &left));
+    for (old) |n| {
+        const text = try readFile(base, n);
+        defer std.testing.allocator.free(text);
+        try std.testing.expectEqualStrings(n, text);
+    }
+    try std.testing.expect(renameAll(std.testing.allocator, &files, &old, &.{ "f2", "f3", "f4" }, &why, &left));
+    const last = try readFile(base, "f4");
+    defer std.testing.allocator.free(last);
+    try std.testing.expectEqualStrings("f3", last);
+    try expectGone(base, "f1");
 }
 
 test "two names of one file in different folders are two files" {
