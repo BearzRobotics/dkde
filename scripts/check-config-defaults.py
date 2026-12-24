@@ -62,6 +62,8 @@ man = open(os.path.join(root, "docs", "manpages", "compositor.toml.5.md")).read(
 documented = set(re.findall(r"^\|\s*([a-z][a-z0-9_-]*)(?: [A-Z]+)?\s*\|", man, re.M))
 read_keys = set(re.findall(r'\b\w+\.(?:get|getFloat|getString|getInt|getBool|getArray)\("([a-z][a-z0-9_-]*)"\)', code))
 groups_in_code = {"windows", "workspaces", "input", "keys", "effects", "corners", "gestures", "rules", "window-memory", "enabled"}
+# config.zig also reads these from dkde.toml, whose keys the check above covers.
+groups_in_code |= {"cursor-size", "cursor-theme"}
 for k in sorted(read_keys - documented - groups_in_code):
     missing["compositor.toml (manual)"].add(k)
 for g in sorted(missing):
