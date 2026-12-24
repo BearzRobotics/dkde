@@ -292,7 +292,7 @@ pub const PowerWatch = struct {
                 const body = std.fmt.bufPrintSentinel(&buf, "{d}% left. {s}", .{ reading.?.percent, what }, 0) catch "Save your work.";
                 log.warn("battery critical: {d}%; action {s}", .{ reading.?.percent, @tagName(l.action) });
                 // Stays until dismissed: the user may be looking away.
-                common.notify.sendTimed("Battery critically low", body, "battery-empty", 0);
+                common.notify.sendCritical("Battery critically low", body, "battery-empty");
                 if (l.action != .none and self.grace_timer == 0) self.grace_timer = glib.timeoutAddSeconds(grace_seconds, onGrace, self);
             },
         }
@@ -327,7 +327,7 @@ pub const PowerWatch = struct {
     }
 
     fn shutDownFailed(self: *PowerWatch) void {
-        common.notify.sendTimed("The computer could not shut down", "Save your work and plug in now. Set a working [menu] shutdown-command; it is being put to sleep instead.", "battery-empty", 0);
+        common.notify.sendCritical("The computer could not shut down", "Save your work and plug in now. Set a working [menu] shutdown-command; it is being put to sleep instead.", "battery-empty");
         if (!common.screenlock.sleep(self.allocator, self.config, .sleep_anyway)) log.warn("it could not be put to sleep either", .{});
     }
 

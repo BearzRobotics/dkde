@@ -220,7 +220,7 @@ fn tell(outcome: Outcome, consequence: []const u8) void {
     } catch "The screen could not be locked.";
     log.warn("{s}", .{body});
     // Stays until dismissed: nobody may be looking. A test must not reach a real desktop.
-    if (!builtin.is_test) notify.sendTimed("Screen not locked", body, "dialog-warning", 0);
+    if (!builtin.is_test) notify.sendCritical("Screen not locked", body, "dialog-warning");
 }
 
 /// For a suspend that cannot be stopped: says so when the screen stayed open.

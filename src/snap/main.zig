@@ -606,6 +606,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     for (argv[0..count], 0..) |a, i| plain[i] = a.?;
     reexecWithLayerShell(plain[0..count]);
 
+    common.perf.init(); // before GTK: it picks the renderer
     const gtk_app = gtk.Application.new("org.dkde.snap", .{});
     var app: App = .{ .app = gtk_app };
     // `--assist L,J,X,Y,W,H`: a window was just dropped in zone J of layout L; offer the other windows for the rest.

@@ -17,6 +17,11 @@ pub fn sendTimed(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, 
     _ = deliver(summary, body, icon, timeout_ms, false, .{});
 }
 
+/// For what must be seen even under Do Not Disturb: the battery about to run out, a screen left unlocked.
+pub fn sendCritical(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8) void {
+    _ = deliver(summary, body, icon, 0, false, .{ .urgency = 2 });
+}
+
 /// Like `sendTimed`, but waits for the notification daemon's answer (up to two seconds) and says
 /// whether it took the notification; for a command line tool whose caller wants to know.
 pub fn sendChecked(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeout_ms: i32) bool {

@@ -145,6 +145,16 @@ pub const Osk = struct {
     // ---- building the board ------------------------------------------------------------------------
 
     fn clearBoard(self: *Osk) void {
+        // The layout list hangs from a button of the board, so it goes first. It may be what was just
+        // clicked, so its last reference is dropped once the click is over.
+        if (self.chooser) |old| {
+            self.chooser = null;
+            self.chooser_list = null;
+            _ = old.as(gobject.Object).ref();
+            old.popdown();
+            old.as(gtk.Widget).unparent();
+            _ = glib.idleAdd(unrefLater, old);
+        }
         for (self.keys.items) |k| self.allocator.destroy(k);
         self.keys.clearRetainingCapacity();
         const root = self.root.?;
@@ -703,6 +713,12 @@ const Runner = struct {
     }
 };
 
+fn unrefLater(data: ?*anyopaque) callconv(.c) c_int {
+    const object: *gobject.Object = @ptrCast(@alignCast(data.?));
+    object.unref();
+    return 0;
+}
+
 pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{
         .name = "dkde-osk",
@@ -733,6 +749,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     });
     const allocator = std.heap.c_allocator;
     var runner: Runner = .{ .allocator = allocator };
+    common.perf.init(); // before GTK: it picks the renderer
     const app = gtk.Application.new("org.dkde.osk", .{ .handles_command_line = true });
     defer app.as(gobject.Object).unref();
     _ = gio.Application.signals.command_line.connect(app, *Runner, &Runner.onCommandLine, &runner, .{});
