@@ -1934,6 +1934,53 @@ fn cycle(forward: bool) void {
     }
 }
 
+/// The tiled windows on the focused window's monitor, in tiling order, with the cells they have now. Null
+/// when the focused window is not tiled.
+fn tileContext(tiled: *[128]*Client, cells: *[128]layout.Rect) ?struct { n: usize, from: usize } {
+    const f = focused orelse return null;
+    if (!tiledNow(f)) return null;
+    const mi = monitorFor(f);
+    var n: usize = 0;
+    for (clients.items) |cl| {
+        if (n < 128 and monitorFor(cl) == mi and tiledNow(cl)) {
+            tiled[n] = cl;
+            n += 1;
+        }
+    }
+    layout.tile(monitors[mi].work, n, cfg.options, cells[0..n]);
+    for (tiled[0..n], 0..) |t, i| if (t == f) return .{ .n = n, .from = i };
+    return null;
+}
+
+fn swapTiled(a: *Client, b: *Client) void {
+    var ia: ?usize = null;
+    var ib: ?usize = null;
+    for (clients.items, 0..) |cl, i| {
+        if (cl == a) ia = i;
+        if (cl == b) ib = i;
+    }
+    if (ia == null or ib == null) return;
+    clients.items[ia.?] = b;
+    clients.items[ib.?] = a;
+    arrange();
+}
+
+fn tileFocus(dir: layout.Direction, swap: bool) void {
+    var tiled: [128]*Client = undefined;
+    var cells: [128]layout.Rect = undefined;
+    const ctx = tileContext(&tiled, &cells) orelse return;
+    const j = layout.neighbor(cells[0..ctx.n], ctx.from, dir, cfg.options.kind) orelse return;
+    if (swap) swapTiled(tiled[ctx.from], tiled[j]) else focusClient(tiled[j]);
+}
+
+fn swapWithMaster() void {
+    var tiled: [128]*Client = undefined;
+    var cells: [128]layout.Rect = undefined;
+    const ctx = tileContext(&tiled, &cells) orelse return;
+    if (ctx.n < 2) return;
+    swapTiled(tiled[ctx.from], if (ctx.from == 0) tiled[1] else tiled[0]);
+}
+
 fn perform(action: keys.Action) void {
     switch (action) {
         .none => {},
@@ -1953,6 +2000,17 @@ fn perform(action: keys.Action) void {
         .float => if (focused) |f| toggleFloat(f),
         .toggle_layout => {
             ws_policy[ws_current] = ws_policy[ws_current].toggled();
+            arrange();
+        },
+        .cycle_tile_layout => {
+            cfg.options.kind = cfg.options.kind.next();
+            arrange();
+        },
+        .focus_dir => |d| tileFocus(d, false),
+        .swap_dir => |d| tileFocus(d, true),
+        .swap_master => swapWithMaster(),
+        .tile_grow, .tile_shrink => {
+            cfg.options.master_ratio = layout.ratioChanged(cfg.options.master_ratio, if (action == .tile_grow) 0.05 else -0.05);
             arrange();
         },
         .workspace => |n| switchWorkspace(n),

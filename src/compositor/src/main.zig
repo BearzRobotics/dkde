@@ -1657,14 +1657,19 @@ fn placeTiled(t: *Toplevel, r: layout.Rect) void {
     place(t, r);
 }
 
+/// The windows tiling covers on this workspace, in tiling order.
+fn tiledWindows(tiled: *std.ArrayList(*Toplevel)) void {
+    for (server.managed.items) |t| {
+        if (!t.floating and !t.minimized and !t.maximized and !t.fullscreen and !t.sticky and !t.shelved and groupShows(t) and t.workspace == server.ws.active) tiled.append(gpa, t) catch return;
+    }
+}
+
 /// Puts every window where the policy says. Floating windows stay put.
 fn arrange() void {
     if (server.policy != .tiling) return;
     var tiled: std.ArrayList(*Toplevel) = .empty;
     defer tiled.deinit(gpa);
-    for (server.managed.items) |t| {
-        if (!t.floating and !t.minimized and !t.maximized and !t.fullscreen and !t.sticky and !t.shelved and groupShows(t) and t.workspace == server.ws.active) tiled.append(gpa, t) catch return;
-    }
+    tiledWindows(&tiled);
     const cells = gpa.alloc(layout.Rect, tiled.items.len) catch return;
     defer gpa.free(cells);
     layout.tile(workArea(), tiled.items.len, server.layout_options, cells);
@@ -1672,6 +1677,76 @@ fn arrange() void {
         if (t.saved == null) t.saved = geometryOf(t);
         placeTiled(t, cell);
     }
+}
+
+/// Super+Shift+T: the next way of tiling.
+fn cycleTileLayout() void {
+    server.layout_options.kind = server.layout_options.kind.next();
+    arrange();
+}
+
+/// Super+Ctrl+H / L: the master wider or narrower.
+fn changeMasterRatio(delta: f32) void {
+    server.layout_options.master_ratio = layout.ratioChanged(server.layout_options.master_ratio, delta);
+    arrange();
+}
+
+/// The focused window's place among the tiled ones, with the cells they have now.
+fn tilePosition(tiled: []*Toplevel, cells: []layout.Rect) ?usize {
+    const top = topWindow() orelse return null;
+    layout.tile(workArea(), tiled.len, server.layout_options, cells);
+    for (tiled, 0..) |t, i| if (t == top) return i;
+    return null;
+}
+
+/// Super+H/J/K/L: focus the tiled window in that direction.
+fn focusTiled(dir: layout.Direction) void {
+    if (server.policy != .tiling) return;
+    var tiled: std.ArrayList(*Toplevel) = .empty;
+    defer tiled.deinit(gpa);
+    tiledWindows(&tiled);
+    const cells = gpa.alloc(layout.Rect, tiled.items.len) catch return;
+    defer gpa.free(cells);
+    const from = tilePosition(tiled.items, cells) orelse return;
+    if (layout.neighbor(cells, from, dir, server.layout_options.kind)) |j| focus(tiled.items[j]);
+}
+
+fn indexInManaged(t: *Toplevel) ?usize {
+    for (server.managed.items, 0..) |m, i| if (m == t) return i;
+    return null;
+}
+
+/// Swaps two tiled windows' places in the tiling order.
+fn swapTiled(a: *Toplevel, b: *Toplevel) void {
+    const i = indexInManaged(a) orelse return;
+    const j = indexInManaged(b) orelse return;
+    server.managed.items[i] = b;
+    server.managed.items[j] = a;
+    arrange();
+}
+
+/// Super+Shift+H/J/K/L: the focused window changes places with its neighbour that way.
+fn swapTiledDir(dir: layout.Direction) void {
+    if (server.policy != .tiling) return;
+    var tiled: std.ArrayList(*Toplevel) = .empty;
+    defer tiled.deinit(gpa);
+    tiledWindows(&tiled);
+    const cells = gpa.alloc(layout.Rect, tiled.items.len) catch return;
+    defer gpa.free(cells);
+    const from = tilePosition(tiled.items, cells) orelse return;
+    if (layout.neighbor(cells, from, dir, server.layout_options.kind)) |j| swapTiled(tiled.items[from], tiled.items[j]);
+}
+
+/// Super+Return: the focused window becomes the master; the master itself swaps with the next window.
+fn swapWithMaster() void {
+    if (server.policy != .tiling) return;
+    var tiled: std.ArrayList(*Toplevel) = .empty;
+    defer tiled.deinit(gpa);
+    tiledWindows(&tiled);
+    if (tiled.items.len < 2) return;
+    const top = topWindow() orelse return;
+    const other = if (tiled.items[0] == top) tiled.items[1] else tiled.items[0];
+    for (tiled.items) |t| if (t == top) return swapTiled(top, other);
 }
 
 /// Floating <-> tiling for the whole screen.
@@ -5246,6 +5321,12 @@ fn perform(action: keys.Action) void {
         .fullscreen => if (topWindow()) |t| setFullscreen(t, !t.fullscreen),
         .float => toggleWindowFloating(),
         .toggle_layout => togglePolicy(),
+        .cycle_tile_layout => cycleTileLayout(),
+        .focus_dir => |d| focusTiled(d),
+        .swap_dir => |d| swapTiledDir(d),
+        .swap_master => swapWithMaster(),
+        .tile_grow => changeMasterRatio(0.05),
+        .tile_shrink => changeMasterRatio(-0.05),
         .workspace => |n| switchWorkspace(n),
         .workspace_prev => switchWorkspace((server.ws.active + server.ws.count - 1) % server.ws.count),
         .workspace_next => switchWorkspace((server.ws.active + 1) % server.ws.count),

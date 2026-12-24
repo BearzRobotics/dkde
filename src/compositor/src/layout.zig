@@ -25,7 +25,45 @@ pub const Rect = struct {
     h: i32,
 };
 
+/// How tiled windows share the area.
+pub const Kind = enum {
+    /// One master window on the left, the rest stacked on the right.
+    master_stack,
+    /// Every window a column, side by side.
+    columns,
+    /// Every window a row, one under another.
+    rows,
+    /// One master on top, the rest side by side underneath.
+    bottom_stack,
+    /// As square a grid as the count allows.
+    grid,
+    /// Every window the whole area (the one in front shows).
+    monocle,
+
+    pub fn next(self: Kind) Kind {
+        const all = std.enums.values(Kind);
+        return all[(@intFromEnum(self) + 1) % all.len];
+    }
+
+    pub fn parse(name: []const u8) ?Kind {
+        for (std.enums.values(Kind)) |k| {
+            const tag = @tagName(k);
+            if (tag.len != name.len) continue;
+            var same = true;
+            for (tag, name) |x, y| {
+                if ((if (x == '_') '-' else x) != y) same = false;
+            }
+            if (same) return k;
+        }
+        return null;
+    }
+};
+
+pub const Direction = enum { left, right, up, down };
+
 pub const Options = struct {
+    /// How windows share the area.
+    kind: Kind = .master_stack,
     /// Space between windows and around the edge, in pixels.
     gap: i32 = 6,
     /// The master window's share of the width (0.1 … 0.9).
@@ -39,9 +77,16 @@ pub fn tile(area: Rect, n: usize, options: Options, out: []Rect) void {
     if (n == 0) return;
     const gap = options.gap;
     const inner = Rect{ .x = area.x + gap, .y = area.y + gap, .w = @max(1, area.w - 2 * gap), .h = @max(1, area.h - 2 * gap) };
-    if (n == 1) {
-        out[0] = inner;
+    if (n == 1 or options.kind == .monocle) {
+        for (out[0..n]) |*o| o.* = inner;
         return;
+    }
+    switch (options.kind) {
+        .master_stack, .monocle => {},
+        .columns => return split(inner, n, gap, true, out),
+        .rows => return split(inner, n, gap, false, out),
+        .bottom_stack => return bottomStack(inner, n, options, out),
+        .grid => return grid(inner, n, gap, out),
     }
     const ratio = std.math.clamp(options.master_ratio, 0.1, 0.9);
     const master_w: i32 = @max(1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(inner.w - gap)) * ratio)));
@@ -61,6 +106,98 @@ pub fn tile(area: Rect, n: usize, options: Options, out: []Rect) void {
         // The last row takes what rounding left over.
         if (i == n - 1) out[i].h = @max(1, inner.y + inner.h - y);
     }
+}
+
+/// `n` equal parts of `r` side by side (`across`) or one under another, `gap` between them; no part is less than a
+/// pixel, and the last takes what rounding left.
+fn split(r: Rect, n: usize, gap: i32, across: bool, out: []Rect) void {
+    const total: i32 = if (across) r.w else r.h;
+    const count: i32 = @intCast(n);
+    const g = @min(gap, @max(0, @divFloor(total - count, @max(1, count - 1))));
+    const each = @max(1, @divFloor(total - g * (count - 1), count));
+    for (0..n) |i| {
+        const k: i32 = @intCast(i);
+        const start = @min(k * (each + g), total - 1);
+        const len = if (i == n - 1) @max(1, total - start) else @min(each, total - start);
+        out[i] = if (across)
+            .{ .x = r.x + start, .y = r.y, .w = len, .h = r.h }
+        else
+            .{ .x = r.x, .y = r.y + start, .w = r.w, .h = len };
+    }
+}
+
+/// A master on top (its share is the ratio), the others side by side under it.
+fn bottomStack(inner: Rect, n: usize, options: Options, out: []Rect) void {
+    const gap = options.gap;
+    const ratio = std.math.clamp(options.master_ratio, 0.1, 0.9);
+    const master_h: i32 = @max(1, @as(i32, @intFromFloat(@as(f32, @floatFromInt(inner.h - gap)) * ratio)));
+    out[0] = .{ .x = inner.x, .y = inner.y, .w = inner.w, .h = @min(master_h, inner.h) };
+    const y = @min(inner.y + master_h + gap, inner.y + inner.h - 1);
+    const rest = Rect{ .x = inner.x, .y = y, .w = inner.w, .h = @max(1, inner.y + inner.h - y) };
+    split(rest, n - 1, gap, true, out[1..]);
+}
+
+/// A grid of the fewest columns that hold `n` squarely; the last row's windows share its full width.
+fn grid(inner: Rect, n: usize, gap: i32, out: []Rect) void {
+    var cols: usize = 1;
+    while (cols * cols < n) cols += 1;
+    const rows = (n + cols - 1) / cols;
+    // Rows first, then each row's windows side by side.
+    var rects: [256]Rect = undefined;
+    const row_count = @min(rows, rects.len);
+    split(inner, row_count, gap, false, rects[0..row_count]);
+    var i: usize = 0;
+    for (0..row_count) |r| {
+        const in_row = @min(cols, n - i);
+        split(rects[r], in_row, gap, true, out[i..][0..in_row]);
+        i += in_row;
+    }
+}
+
+/// The window to move to from `from` going `dir`: the nearest whose centre lies that way (more along the
+/// direction than across it counts as that way). Monocle has no sides, so left and up go to the previous window
+/// and right and down to the next. Null when there is nothing that way.
+pub fn neighbor(cells: []const Rect, from: usize, dir: Direction, kind: Kind) ?usize {
+    if (from >= cells.len or cells.len < 2) return null;
+    if (kind == .monocle) {
+        return switch (dir) {
+            .left, .up => (from + cells.len - 1) % cells.len,
+            .right, .down => (from + 1) % cells.len,
+        };
+    }
+    const a = cells[from];
+    const ax = a.x + @divFloor(a.w, 2);
+    const ay = a.y + @divFloor(a.h, 2);
+    var best: ?usize = null;
+    var best_score: i64 = 0;
+    for (cells, 0..) |b, i| {
+        if (i == from) continue;
+        const dx: i64 = (b.x + @divFloor(b.w, 2)) - ax;
+        const dy: i64 = (b.y + @divFloor(b.h, 2)) - ay;
+        const along: i64 = switch (dir) {
+            .left => -dx,
+            .right => dx,
+            .up => -dy,
+            .down => dy,
+        };
+        const across: i64 = switch (dir) {
+            .left, .right => dy,
+            .up, .down => dx,
+        };
+        if (along <= 0 or @abs(across) > along) continue;
+        const score = along * along + across * across;
+        // Near ties (a master with two windows beside it) go to the earlier window, the upper one.
+        if (best == null or score * 100 < best_score * 99) {
+            best_score = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/// The master ratio moved by `delta`, kept inside 0.1 to 0.9.
+pub fn ratioChanged(ratio: f32, delta: f32) f32 {
+    return std.math.clamp(ratio + delta, 0.1, 0.9);
 }
 
 /// Where the `index`th new floating window goes: down and to the right of
@@ -107,6 +244,80 @@ test "stacked windows do not overlap and fill the column" {
     tile(.{ .x = 0, .y = 0, .w = 1280, .h = 720 }, 5, .{}, &out);
     for (2..5) |i| try std.testing.expect(out[i].y >= out[i - 1].y + out[i - 1].h);
     try std.testing.expectEqual(@as(i32, 720 - 6), out[4].y + out[4].h);
+}
+
+test "layout kinds parse and cycle through all" {
+    try std.testing.expectEqual(Kind.bottom_stack, Kind.parse("bottom-stack").?);
+    try std.testing.expect(Kind.parse("dwindle") == null);
+    var k = Kind.master_stack;
+    var seen: usize = 0;
+    while (seen < 20) : (seen += 1) {
+        k = k.next();
+        if (k == .master_stack) break;
+    }
+    try std.testing.expectEqual(std.enums.values(Kind).len, seen + 1);
+}
+
+fn overlap(a: Rect, b: Rect) bool {
+    return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h;
+}
+
+test "every layout keeps windows inside the area and apart, for any count" {
+    const area = Rect{ .x = 100, .y = 50, .w = 1280, .h = 720 };
+    var out: [40]Rect = undefined;
+    for (std.enums.values(Kind)) |kind| {
+        for (1..41) |n| {
+            for ([_]i32{ 0, 6, 40 }) |gap| {
+                tile(area, n, .{ .kind = kind, .gap = gap }, &out);
+                for (out[0..n], 0..) |r, i| {
+                    try std.testing.expect(r.w >= 1 and r.h >= 1);
+                    try std.testing.expect(r.x >= area.x and r.y >= area.y);
+                    try std.testing.expect(r.x + r.w <= area.x + area.w and r.y + r.h <= area.y + area.h);
+                    if (kind == .monocle) continue;
+                    for (out[0..i]) |o| try std.testing.expect(!overlap(r, o));
+                }
+            }
+        }
+    }
+}
+
+test "columns, rows and grid shapes" {
+    var out: [6]Rect = undefined;
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 3, .{ .kind = .columns, .gap = 0 }, &out);
+    try std.testing.expect(out[0].x < out[1].x and out[1].x < out[2].x);
+    try std.testing.expectEqual(@as(i32, 600), out[1].h);
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 3, .{ .kind = .rows, .gap = 0 }, &out);
+    try std.testing.expect(out[0].y < out[1].y and out[1].y < out[2].y);
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 4, .{ .kind = .grid, .gap = 0 }, &out);
+    try std.testing.expectEqual(out[0].y, out[1].y);
+    try std.testing.expectEqual(out[2].y, out[3].y);
+    try std.testing.expect(out[2].y > out[0].y);
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 3, .{ .kind = .monocle, .gap = 0 }, &out);
+    try std.testing.expectEqual(out[0], out[2]);
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 3, .{ .kind = .bottom_stack, .gap = 0, .master_ratio = 0.5 }, &out);
+    try std.testing.expectEqual(@as(i32, 300), out[0].h);
+    try std.testing.expectEqual(@as(i32, 1000), out[0].w);
+    try std.testing.expectEqual(out[1].y, out[2].y);
+}
+
+test "neighbor finds the neighbour in a direction" {
+    var out: [3]Rect = undefined;
+    tile(.{ .x = 0, .y = 0, .w = 1000, .h = 600 }, 3, .{}, &out); // master left, two stacked right
+    try std.testing.expectEqual(@as(?usize, 1), neighbor(&out, 0, .right, .master_stack));
+    try std.testing.expectEqual(@as(?usize, 0), neighbor(&out, 1, .left, .master_stack));
+    try std.testing.expectEqual(@as(?usize, 2), neighbor(&out, 1, .down, .master_stack));
+    try std.testing.expectEqual(@as(?usize, 1), neighbor(&out, 2, .up, .master_stack));
+    try std.testing.expectEqual(@as(?usize, null), neighbor(&out, 0, .left, .master_stack));
+    try std.testing.expectEqual(@as(?usize, null), neighbor(&out, 0, .up, .master_stack));
+    // Monocle goes by order, wrapping.
+    try std.testing.expectEqual(@as(?usize, 2), neighbor(&out, 0, .left, .monocle));
+    try std.testing.expectEqual(@as(?usize, 1), neighbor(&out, 0, .down, .monocle));
+    try std.testing.expectEqual(@as(?usize, null), neighbor(out[0..1], 0, .right, .master_stack));
+}
+
+test "ratio stays in range" {
+    try std.testing.expectEqual(@as(f32, 0.9), ratioChanged(0.88, 0.05));
+    try std.testing.expectEqual(@as(f32, 0.1), ratioChanged(0.12, -0.05));
 }
 
 test "cascade steps and wraps" {

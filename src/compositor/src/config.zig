@@ -8,6 +8,7 @@
 //!   layout = "floating"      # or "tiling": how windows are placed
 //!   gap = 6                  # pixels between tiled windows and the screen edge
 //!   master_ratio = 0.55      # the master window's share of the width when tiling
+//!   tile_layout = "master-stack"   # or columns, rows, bottom-stack, grid, monocle
 //!   edge-snap = true         # dragging a window to a screen edge snaps it (halves, quarters, top = maximize)
 //!   snap-layout-choices = [1, 5, 6, 7]   # which of the eight layouts the card offers
 //!   snap-layouts = true      # the card of layouts shown at the top of the screen while dragging (needs edge-snap)
@@ -686,6 +687,11 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         },
         else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] gap: expected an integer; using the default")),
     };
+    if (windows.getString("tile_layout")) |name| {
+        if (layout.Kind.parse(name)) |k| config.options.kind = k else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] tile_layout = \"{s}\": expected master-stack, columns, rows, bottom-stack, grid or monocle; using master-stack", .{name}));
+    } else if (windows.get("tile_layout") != null) {
+        try warnings.append(gpa, try gpa.dupe(u8, "[windows] tile_layout: expected text; using master-stack"));
+    }
     if (windows.getFloat("master_ratio")) |r| {
         if (r < 0.1 or r > 0.9) {
             try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] master_ratio = {d}: expected 0.1 to 0.9; using {d}", .{ r, config.options.master_ratio }));
@@ -694,6 +700,20 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         try warnings.append(gpa, try gpa.dupe(u8, "[windows] master_ratio: expected a number; using the default"));
     }
     return config;
+}
+
+test "tile_layout is read, and a wrong name is reported" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const config = try parse(std.testing.allocator, "[windows]\ntile_layout = \"bottom-stack\"\n", &warnings);
+    try std.testing.expectEqual(layout.Kind.bottom_stack, config.options.kind);
+    try std.testing.expectEqual(@as(usize, 0), warnings.items.len);
+    const bad = try parse(std.testing.allocator, "[windows]\ntile_layout = \"spiral\"\n", &warnings);
+    try std.testing.expectEqual(layout.Kind.master_stack, bad.options.kind);
+    try std.testing.expectEqual(@as(usize, 1), warnings.items.len);
 }
 
 test "focus follows the mouse when asked, and bad values are reported" {

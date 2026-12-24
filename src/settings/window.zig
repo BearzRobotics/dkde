@@ -1940,6 +1940,12 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         _ = gobject.Object.signals.notify.connect(layout_drop, *SettingsWindow, &onWindowLayoutPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("Window layout"), common.tr("Floating keeps windows where you put them; tiling shares the screen between them (Super+T switches)."), layout_drop.as(gtk.Widget));
 
+        const kinds = [_]?[*:0]const u8{ "Main window and stack", "Columns", "Rows", "Main window on top", "Grid", "One at a time (monocle)", null };
+        const kind_drop = gtk.DropDown.newFromStrings(@ptrCast(&kinds));
+        kind_drop.setSelected(@intFromEnum(cfg.options.kind));
+        _ = gobject.Object.signals.notify.connect(kind_drop, *SettingsWindow, &onTileKindPicked, self, .{ .detail = "selected" });
+        addRowDesc(page, common.tr("How tiled windows are arranged"), common.tr("Super+Shift+T switches between these while you work; Super+H, J, K, L moves focus, with Shift swaps places, Super+Return makes a window the main one, Super+Ctrl+H and L resize it."), kind_drop.as(gtk.Widget));
+
         const gap = gtk.SpinButton.newWithRange(0, 100, 1);
         gap.setValue(@floatFromInt(cfg.options.gap));
         _ = gtk.SpinButton.signals.value_changed.connect(gap, *SettingsWindow, &onGapChanged, self, .{});
@@ -2051,6 +2057,14 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     fn onGapChanged(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {
         var buf: [32]u8 = undefined;
         self.setCompositorValue("windows", "gap", std.fmt.bufPrint(&buf, "gap = {d}", .{button.getValueAsInt()}) catch return);
+    }
+
+    fn onTileKindPicked(drop: *gtk.DropDown, _: *gobject.ParamSpec, self: *SettingsWindow) callconv(.c) void {
+        const names = [_][]const u8{ "master-stack", "columns", "rows", "bottom-stack", "grid", "monocle" };
+        const i = drop.getSelected();
+        if (i >= names.len) return;
+        var buf: [48]u8 = undefined;
+        self.setCompositorValue("windows", "tile_layout", std.fmt.bufPrint(&buf, "tile_layout = \"{s}\"", .{names[i]}) catch return);
     }
 
     fn onRatioChanged(button: *gtk.SpinButton, self: *SettingsWindow) callconv(.c) void {

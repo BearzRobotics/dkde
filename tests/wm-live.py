@@ -182,6 +182,53 @@ def tabs(x):
     print("ok   wm: closing the shown tab leaves the next one in its place")
 
 
+def tiling(x):
+    """Tiling layouts and the keys that move windows between tiles."""
+    active = lambda: x.get(x.root, "_NET_ACTIVE_WINDOW")[:1]
+    wins = []
+    for i in range(3):
+        w = x.window(50 + 30 * i, 50 + 30 * i, 300, 200)
+        x.map(w)
+        until("a window was not focused", lambda w=w: active() == [w])
+        wins.append(w)
+    time.sleep(0.2)
+    super_, shift, t, ret = 0xffeb, 0xffe1, 0x74, 0xff0d
+
+    def spots():
+        return [x.place(w) for w in wins]
+
+    x.keys(super_, t)  # Super+T: tile
+    time.sleep(0.5)
+    a, b, c = spots()
+    require(a[0] < b[0] and b[0] == c[0] and b[1] < c[1], f"master and stack not as expected: {a} {b} {c}")
+    print("ok   wm: Super+T tiles as a master and a stack")
+
+    x.keys(super_, shift, t)  # columns
+    time.sleep(0.5)
+    a, b, c = spots()
+    require(a[0] < b[0] < c[0] and a[1] == b[1] == c[1], f"not three columns: {a} {b} {c}")
+    x.keys(super_, shift, t)  # rows
+    time.sleep(0.5)
+    a, b, c = spots()
+    require(a[1] < b[1] < c[1] and a[0] == b[0] == c[0], f"not three rows: {a} {b} {c}")
+    print("ok   wm: Super+Shift+T cycles to columns and rows")
+
+    x.keys(super_, ret)  # the focused (last) window becomes the master
+    time.sleep(0.5)
+    a, b, c = spots()
+    require(c[1] < b[1] < a[1] or c[1] < a[1], f"the focused window did not become the master: {a} {b} {c}")
+    require(c[1] == min(a[1], b[1], c[1]), "the master is not on top")
+    print("ok   wm: Super+Return makes the focused window the master")
+
+    x.keys(super_, 0x6a)  # Super+J: focus down
+    time.sleep(0.4)
+    require(active() != [wins[2]], "Super+J did not move the focus")
+    for w in wins:
+        x.destroy(w)
+    time.sleep(0.3)
+    print("ok   wm: Super+J moves focus to the tile below")
+
+
 def main(bindir):
     wm = bindir / "dkde-wm"
     if not os.access(wm, os.X_OK):
@@ -212,6 +259,7 @@ def main(bindir):
                   lambda: x.get(x.root, "_NET_SUPPORTING_WM_CHECK"))
             asks_before_mapping(x)
             tabs(x)
+            tiling(x)
             require(manager.poll() is None, "dkde-wm ended")
             return 0
         except (Failed, OSError, StopIteration) as why:

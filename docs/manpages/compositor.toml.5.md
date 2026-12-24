@@ -66,6 +66,7 @@ Reading, watching and errors:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | layout | string | "floating" | How windows are arranged: **"floating"** (windows keep the size and place they have) or **"tiling"** (one master window on the left, the others stacked on the right). Super+T switches at run time. Anything else is reported and floating is used. |
+| tile_layout | string | "master-stack" | How tiled windows share the screen: **"master-stack"** (one master on the left, the rest stacked on the right), **"columns"**, **"rows"**, **"bottom-stack"** (master on top, the rest side by side under it), **"grid"** or **"monocle"** (every window fills the area; the one in front shows). Super+Shift+T cycles through them for the session. |
 | gap | integer | 6 | Pixels between tiled windows and between them and the screen edge. 0 to 200. |
 | master_ratio | number | 0.55 | The master window's share of the width when tiling. 0.1 to 0.9. An integer such as **1** is outside the range and reported; write **0.5**, not **.5** (TOML needs the leading zero). |
 | focus | string | "click" | **"click"** or **"follow"**. **"follow"** makes keyboard focus follow the mouse. Implemented in **dkde-wm** only; dkde-compositor always focuses on click and ignores the value (an invalid value is still reported by both). |
@@ -129,6 +130,11 @@ Keyboard shortcuts, added on top of the built-in set. The table maps a key to an
 | maximize, fullscreen | Toggle. |
 | float | Take the window out of the tiling, or put it back. |
 | toggle-layout | Switch between floating and tiling. |
+| cycle-tile-layout | Tiling: the next arrangement (master-stack, columns, rows, bottom-stack, grid, monocle). |
+| focus-left, focus-right, focus-up, focus-down | Tiling: move focus to the window in that direction (in monocle, to the previous or next window). |
+| swap-left, swap-right, swap-up, swap-down | Tiling: the focused window changes places with its neighbour in that direction. |
+| swap-master | Tiling: the focused window becomes the master; the master swaps with the next window. |
+| tile-grow, tile-shrink | Tiling: widen or narrow the master by 5 percent of the area. |
 | workspace N | Go to desktop N (1 to 9; **workspace 0** and above 9 are invalid). |
 | workspace-prev, workspace-next | Previous or next desktop, wrapping around. |
 | move-to-workspace N | Carry the window to desktop N (1 to 9). |
@@ -174,6 +180,11 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Super+Z | exec dkde-snap (the layout picker) |
 | Super+Ctrl+Alt+Shift+A to M | the regions that **dkde-snap**(1) presses through the virtual keyboard (A left-half, B right-half, C top-half, D bottom-half, E left-third, F middle-third, G right-third, H left-two-thirds, I right-two-thirds, J top-left, K top-right, L bottom-left, M bottom-right) |
 | Super+T | toggle-layout |
+| Super+Shift+T | cycle-tile-layout |
+| Super+H, J, K, L | focus-left, focus-down, focus-up, focus-right |
+| Super+Shift+H, J, K, L | swap-left, swap-down, swap-up, swap-right |
+| Super+Return | swap-master |
+| Super+Ctrl+H, Super+Ctrl+L | tile-shrink, tile-grow |
 | Super+D | show-desktop |
 | Super+W | scale |
 | Super+Shift+E | expo |
@@ -416,7 +427,7 @@ The same file is read by **dkde-compositor** (Wayland), **dkde-wm** and **dkde-x
 
 | Setting | dkde-compositor | dkde-wm | dkde-xcomp |
 |---|---|---|---|
-| [windows] layout, gap, master_ratio, placement, snap-windows, edge-snap, snap-layouts, snap-layout-choices, remember-geometry | yes | yes | no |
+| [windows] layout, tile_layout, gap, master_ratio, placement, snap-windows, edge-snap, snap-layouts, snap-layout-choices, remember-geometry | yes | yes | no |
 | [windows] focus = "follow" | no (always click) | yes | no |
 | [windows] inactive-opacity, [[rules]] opacity, trailfocus, opacify | yes | sets _NET_WM_WINDOW_OPACITY | applies it |
 | [workspaces], [keys], [[rules]], [gestures] | yes | yes | no |

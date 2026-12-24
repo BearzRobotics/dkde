@@ -16,6 +16,7 @@
 
 const std = @import("std");
 const place = @import("place.zig");
+const place_layout = @import("layout.zig");
 
 pub const Mod = struct {
     pub const shift: u8 = 1;
@@ -50,6 +51,16 @@ pub const Action = union(enum) {
     fullscreen,
     float,
     toggle_layout,
+    /// The next way of tiling (master and stack, columns, rows, ...).
+    cycle_tile_layout,
+    /// Tiled: move focus to the window in that direction, or swap places with it.
+    focus_dir: place_layout.Direction,
+    swap_dir: place_layout.Direction,
+    /// Tiled: the focused window becomes the master (or the master swaps with the next).
+    swap_master,
+    /// Tiled: widen or narrow the master.
+    tile_grow,
+    tile_shrink,
     workspace: u8,
     workspace_prev,
     workspace_next,
@@ -143,6 +154,18 @@ pub fn parseAction(text: []const u8) ?Action {
     if (eql(u8, t, "fullscreen")) return .fullscreen;
     if (eql(u8, t, "float")) return .float;
     if (eql(u8, t, "toggle-layout")) return .toggle_layout;
+    if (eql(u8, t, "cycle-tile-layout")) return .cycle_tile_layout;
+    if (eql(u8, t, "swap-master")) return .swap_master;
+    if (eql(u8, t, "tile-grow")) return .tile_grow;
+    if (eql(u8, t, "tile-shrink")) return .tile_shrink;
+    if (std.mem.startsWith(u8, t, "focus-")) {
+        const d = std.meta.stringToEnum(place_layout.Direction, t[6..]) orelse return null;
+        return .{ .focus_dir = d };
+    }
+    if (std.mem.startsWith(u8, t, "swap-")) {
+        const d = std.meta.stringToEnum(place_layout.Direction, t[5..]) orelse return null;
+        return .{ .swap_dir = d };
+    }
     if (eql(u8, t, "workspace-prev")) return .workspace_prev;
     if (eql(u8, t, "workspace-next")) return .workspace_next;
     if (eql(u8, t, "move-to-prev")) return .move_to_prev;
@@ -242,6 +265,18 @@ pub const defaults = [_]Entry{
     .{ .key = "W-C-A-S-m", .action = "snap bottom-right" },
     // The compositor's own.
     .{ .key = "W-t", .action = "toggle-layout" },
+    .{ .key = "W-S-t", .action = "cycle-tile-layout" },
+    .{ .key = "W-h", .action = "focus-left" },
+    .{ .key = "W-j", .action = "focus-down" },
+    .{ .key = "W-k", .action = "focus-up" },
+    .{ .key = "W-l", .action = "focus-right" },
+    .{ .key = "W-S-h", .action = "swap-left" },
+    .{ .key = "W-S-j", .action = "swap-down" },
+    .{ .key = "W-S-k", .action = "swap-up" },
+    .{ .key = "W-S-l", .action = "swap-right" },
+    .{ .key = "W-Return", .action = "swap-master" },
+    .{ .key = "W-C-h", .action = "tile-shrink" },
+    .{ .key = "W-C-l", .action = "tile-grow" },
     .{ .key = "W-d", .action = "show-desktop" },
     .{ .key = "W-w", .action = "scale" },
     .{ .key = "W-S-e", .action = "expo" },
@@ -314,6 +349,15 @@ test "keys parse" {
     try std.testing.expectEqualStrings("Tab", shifted.name);
     try std.testing.expect(parseKey("") == null);
     try std.testing.expect(parseKey("A-") == null);
+}
+
+test "tiling actions parse" {
+    try std.testing.expectEqual(Action.cycle_tile_layout, parseAction("cycle-tile-layout").?);
+    try std.testing.expectEqual(place_layout.Direction.left, parseAction("focus-left").?.focus_dir);
+    try std.testing.expectEqual(place_layout.Direction.down, parseAction("swap-down").?.swap_dir);
+    try std.testing.expectEqual(Action.swap_master, parseAction("swap-master").?);
+    try std.testing.expect(parseAction("focus-sideways") == null);
+    try std.testing.expect(parseAction("swap-") == null);
 }
 
 test "actions parse" {

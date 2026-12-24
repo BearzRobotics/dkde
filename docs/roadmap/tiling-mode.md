@@ -8,12 +8,13 @@ Asked 2026-12-23. **It already exists** (found the same day; the first version o
   windows always float, Settings > Windows has the choices. See COMPOSITOR-SPEC.md section 14 and
   dkde-compositor(1).
 
-## What is missing (to build)
+## Built 2026-12-23
 
-- More layouts: columns, rows, a bottom stack, a grid, monocle (one window full, the others behind). A setting
-  `[windows] tile-layout` and a key to cycle.
-- Keyboard control while tiled: move focus by direction, swap the focused window with its neighbour or with the master,
-  grow and shrink the master, move a window to another workspace.
+More layouts (`[windows] tile_layout`: master-stack, columns, rows, bottom-stack, grid, monocle; Super+Shift+T cycles), keyboard focus and swap by direction (Super+H/J/K/L, with Shift), swap with the master (Super+Return) and resize the master (Super+Ctrl+H/L), in both dkde-compositor and dkde-wm; the choice is also in Settings > Windows. All of the geometry is in `layout.zig` with property tests (no overlap, inside the area, for 1 to 40 windows).
+
+## What is still missing (to build)
+
+- Moving a tiled window to another workspace by key (the existing move-to-workspace keys already do).
 - Dragging the divider between tiles; a tile order that follows a drag.
 - Per-monitor layouts, and tiles that survive unplugging a monitor.
 - A tiling toggle in the panel's workspace indicator.
