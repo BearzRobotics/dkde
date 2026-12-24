@@ -58,9 +58,9 @@ pub fn xfOf(node: *c.wlr_scene_node) ?anim.Xf {
     if (result == null and t.shelved) result = shelfXf(t);
     if (result == null) {
         if (t.anim) |a| {
-            const size = t.contentSize();
+            const g = geometryOf(t);
             const screen = screenArea();
-            result = anim.atStyled(a, currentMs(), @floatFromInt(node.x), @floatFromInt(node.y), @floatFromInt(size.w), @floatFromInt(size.h), @floatFromInt(screen.y + screen.h), &t.deform);
+            result = anim.atStyled(a, currentMs(), @floatFromInt(g.x), @floatFromInt(g.y), @floatFromInt(g.w), @floatFromInt(g.h), @floatFromInt(screen.y + screen.h), &t.deform);
         }
     }
     if (t.wobble) |w| {

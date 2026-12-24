@@ -47,7 +47,12 @@ pub fn walk(painter: anytype, lookup: Lookup, node: *c.wlr_scene_node, px: f32, 
         },
         c.WLR_SCENE_NODE_BUFFER => {
             const sb: *c.wlr_scene_buffer = @fieldParentPtr("node", node);
-            const surface = c.wlr_scene_surface_try_from_buffer(sb) orelse return;
+            const surface = c.wlr_scene_surface_try_from_buffer(sb) orelse {
+                // A title bar (titlebar.zig): a picture of ours, its texture left on the node.
+                const own: *c.wlr_texture = @ptrCast(@alignCast(node.data orelse return));
+                painter.texture(sb, own, x, y, @floatFromInt(sb.dst_width), @floatFromInt(sb.dst_height), xf);
+                return;
+            };
             const texture = c.wlr_surface_get_texture(surface.*.surface) orelse return;
             const w: f32 = @floatFromInt(if (sb.dst_width > 0) sb.dst_width else @as(c_int, @intCast(texture.*.width)));
             const h: f32 = @floatFromInt(if (sb.dst_height > 0) sb.dst_height else @as(c_int, @intCast(texture.*.height)));

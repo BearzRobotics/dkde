@@ -4,6 +4,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-compositor: **X11 programs have title bars** (VLC, xterm and others that run through Xwayland): title, minimize, maximize/restore and close; drag to move, double-click to maximize, resize from the edges. Programs that decorate themselves, menus, splash screens and fullscreen windows get none. Needs pango and cairo to build. Fixed: **Super+Shift+R on an X11 window ended the compositor** (and with it the session).
+
 ## 0.3.9-rc27 (2026-12-23)
 
 - dkde-help: **find in the page** (Ctrl+F; Enter/F3 next, Shift+Enter/Shift+F3 previous, Esc closes) with every match marked and a "3 / 12" count, and **syntax highlighting** of fenced code blocks that name a language.

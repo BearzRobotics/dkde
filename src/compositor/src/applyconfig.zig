@@ -11,7 +11,9 @@ const c = main.c;
 const closeOverview = @import("overviewui.zig").closeOverview;
 const config = main.config;
 const focus = main.focus;
+const contentRect = main.contentRect;
 const geometryOf = main.geometryOf;
+const titlebar = @import("titlebar.zig");
 const gpa = main.gpa;
 const hideSnapPreview = @import("pointerinput.zig").hideSnapPreview;
 const isFocused = main.isFocused;
@@ -398,6 +400,7 @@ pub fn dkdeTomlPath(buf: []u8) ?[:0]const u8 {
 }
 
 pub fn applyWindowMemory() void {
+    titlebar.reloadLook();
     var buf: [1024]u8 = undefined;
     var on = true;
     if (dkdeTomlPath(&buf)) |path| if (readFile(path)) |text| {
@@ -669,7 +672,7 @@ pub fn testWrite(what: testipc.Host.What, out: *std.ArrayList(u8)) anyerror!void
         .windows => {
             try out.append(std.heap.c_allocator, '[');
             for (server.toplevels.items, 0..) |t, i| {
-                const g = geometryOf(t);
+                const g = contentRect(t);
                 try testValue(out, .{
                     .app_id = testText(t.appId()),
                     .title = testText(t.title()),

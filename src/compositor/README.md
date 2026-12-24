@@ -141,12 +141,12 @@ While something moves, frames are drawn by our own composer: with the GLES rende
 the scene graph, sharing wlroots' EGL context, rendering into the output's own swapchain and waiting for the GPU
 with glFinish), otherwise `src/render.zig` (a wlroots render pass: scale, shift and fade, no shaders). The rest of
 the time the normal scene output runs, with damage tracking and direct scanout. Not done: shading a window to its
-title bar (windows draw their own title bars), the cube's gears and Atlantis, fire/water as Compiz drew them (ours
+title bar (Wayland windows draw their own title bars; X11 windows with ours hide their content instead), the cube's gears and Atlantis, fire/water as Compiz drew them (ours
 are a pointer flame and pointer ripples).
 
 ## Source map
 
-`src/main.zig` (the compositor), `screenlock.zig`, `pointerinput.zig`, `windowanim.zig`, `overviewui.zig` and `applyconfig.zig` (parts of it split out), `layout.zig` (tiling), `config.zig`, `keys.zig`, `place.zig` (put, smart placement,
+`src/main.zig` (the compositor), `screenlock.zig`, `pointerinput.zig`, `windowanim.zig`, `overviewui.zig` and `applyconfig.zig` (parts of it split out), `titlebar.zig` and `decor.zig` (the title bars of X11 windows: drawing and input, and the pure geometry), `layout.zig` (tiling), `config.zig`, `keys.zig`, `place.zig` (put, smart placement,
 magnetism), `rules.zig`, `anim.zig`, `overview.zig` (Scale and Expo layouts, switcher thumbnails), `wobble.zig`,
 `cube.zig`, `filters.zig`, `snow.zig`, `fire.zig`, `gesture.zig` (all pure and unit-tested), `render.zig` and `gfx.zig`
 (the composers). `shared.zig` exports the pure ones to dkde-wm and Settings.

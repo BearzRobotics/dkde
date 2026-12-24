@@ -15,7 +15,7 @@ dkde-compositor - DKDE's own Wayland compositor: window manager, display server 
 **dkde-compositor** **--app** *COMMAND*
 
 # DESCRIPTION
-A Wayland compositor on wlroots, for the DKDE desktop. It draws the screen, arranges and decorates windows (client-side title bars: it never draws window frames), handles keyboard, mouse, touchpad and tablet input, and is the program every other graphical program of the session connects to. Search terms: window manager, display server, Wayland compositor, tiling, floating windows, snap to edge, virtual desktops, workspaces, screen lock host, Alt+Tab switcher, desktop effects, compiz.
+A Wayland compositor on wlroots, for the DKDE desktop. It draws the screen, arranges windows (Wayland programs draw their own title bars; X11 programs get one from the compositor, see **TITLE BARS OF X11 PROGRAMS**), handles keyboard, mouse, touchpad and tablet input, and is the program every other graphical program of the session connects to. Search terms: window manager, display server, Wayland compositor, tiling, floating windows, snap to edge, virtual desktops, workspaces, screen lock host, Alt+Tab switcher, desktop effects, compiz.
 
 It is a package of its own (**src/compositor**), built with the rest of DKDE or alone. It runs from a text console on DRM/KMS through seatd (or logind), nested inside another Wayland (or X11) session, or headless (**WLR_BACKENDS=headless**). It is the compositor that **dkde-session**(1) and the login screen run by default; **labwc** is the backup, used when this is not installed, fails as it starts, or is chosen. Ctrl+Alt+F1 to F12 switch consoles.
 
@@ -55,6 +55,13 @@ It then runs one shell script, either the built-in one or yours (see FILES), whi
 **dkde-session**(1) starts the compositor; the panel starts input methods and the freedesktop autostart apps itself (see **dkde-panel**(1)).
 
 Output settings (resolution, scale, rotation, position) chosen with **wlr-randr** or Settings > Display are remembered by screen (connector, make, model, serial) for as long as the compositor runs, so a screen that comes back after a switch to another console is restored. They are not stored on disk by the compositor; **~/.config/dkde/display.sh**, when it exists (the display settings of dkde-settings use it), is run at sign-in by the built-in autostart script.
+
+# TITLE BARS OF X11 PROGRAMS
+A program running through Xwayland (VLC, xterm and other older programs) expects the window manager to draw its title bar. The compositor draws one above the window: the title, then **minimize**, **maximize** or restore, and **close**. Its colours and font are the desktop's (**[appearance]** in **~/.config/dkde/dkde.toml**, as for **dkde-wm**(1)), and a change there applies at once.
+
+Dragging the bar moves the window (a maximized or tiled window is let out under the pointer); a double click maximizes or restores it. The window is resized by taking hold just outside its left, right or bottom edge, a bottom corner, or the top of the bar (nothing is drawn there; not while maximized). Alt+drag works on the bar as on the window. Maximizing, snapping, tiling and the placement of new windows count the bar, a new window never starts with its bar above the screen, and a window cannot be dragged there. **Super+Shift+R** hides the content and leaves the bar (at once, without the rolling animation Wayland windows have).
+
+There is no bar on: a program that asks for none (**_MOTIF_WM_HINTS**, as GTK programs with their own title bars do), menus, tooltips and other override-redirect windows, windows of type splash, dock, desktop, menu, notification, combo or drag-and-drop, a fullscreen window, and anything under **--app**. A Wayland window never gets one.
 
 # SANDBOXED PROGRAMS AND THE LOCK SCREEN
 A program connected through the security-context protocol (as a sandbox such as Flatpak does for its programs) is not offered screen capture (screencopy, ext-image-copy-capture), virtual keyboard or pointer, output management, window or workspace management, layer shell, session lock, data-control and gamma-control, input method, or the security-context protocol itself. Every other program is trusted with all of them: a program that runs unsandboxed under your account can record the screen and type into other windows.
@@ -248,10 +255,10 @@ Memory and CPU depend on the number and size of outputs and windows and on the e
 Single-threaded event loop. The settings file is re-read as a whole; windows already open keep the **[[rules]]** that applied when they opened. The remembered-geometry file is rewritten in place when a floating window closes and its geometry changed (not atomic; a crash during the write can leave it short, which only loses remembered sizes).
 
 # COMPATIBILITY
-Needs wlroots 0.19 or 0.20, libinput, xkbcommon, and for X11 programs Xwayland. Runs on Linux. Window decorations are always client-side (**xdg-decoration** is answered with client-side). The same **compositor.toml** also configures **dkde-wm**(1) for X11 sessions. Some effects are Wayland-only; see the table in **compositor.toml**(5).
+Needs wlroots 0.19 or 0.20, libinput, xkbcommon, pango and cairo (title bars of X11 programs), and for X11 programs Xwayland. Runs on Linux. Wayland window decorations are always client-side (**xdg-decoration** is answered with client-side). The same **compositor.toml** also configures **dkde-wm**(1) for X11 sessions. Some effects are Wayland-only; see the table in **compositor.toml**(5).
 
 # LIMITATIONS
-A touch screen works as the program under the finger sees it: a touch focuses and raises the window it lands on, and the movement and the lift go to that same surface (up to ten fingers); the compositor's own pointer gestures (moving a window by Alt-drag, the overview, hot corners, the shelf) are not driven by touch, and the touch device is taken to cover the whole layout. Nothing is stored for outputs on disk. No window frames of its own: a program without client-side title bars has none. No per-workspace or per-output settings.
+A touch screen works as the program under the finger sees it: a touch focuses and raises the window it lands on, and the movement and the lift go to that same surface (up to ten fingers); the compositor's own pointer gestures (moving a window by Alt-drag, the overview, hot corners, the shelf) are not driven by touch, and the touch device is taken to cover the whole layout. Nothing is stored for outputs on disk. No window frames for Wayland programs: one without client-side title bars has none. The title bar of an X11 window does not answer to touch, has no menu, and is not part of the closing animation; a right or middle click on it does nothing but focus. No per-workspace or per-output settings.
 
 # TROUBLESHOOTING
 **Black screen or nothing starts from a console**

@@ -33,7 +33,7 @@ Make one yourself from a clean checkout with `scripts/make-source-tarball.sh`.
 | Wayland client library | any | `wayland-client` | `libwayland-dev` |
 | wayland-protocols | any | | `wayland-protocols` |
 | pkg-config | any | | `pkg-config` |
-| wlroots, wayland-server, xkbcommon, pixman, libinput, GLESv2 and EGL, `wayland-scanner` (for **dkde-compositor**; skip with `COMPOSITOR=no`) | wlroots 0.19 or 0.20 | `wlroots-0.19` or `wlroots-0.20`, `glesv2`, `egl` | `libwlroots-0.19-dev` (or the distro's), `libxkbcommon-dev`, `libpixman-1-dev`, `libinput-dev`, `libgles-dev`, `libegl-dev`, `libwayland-bin` |
+| wlroots, wayland-server, xkbcommon, pixman, libinput, GLESv2, EGL, pango and cairo, `wayland-scanner` (for **dkde-compositor**; skip with `COMPOSITOR=no`) | wlroots 0.19 or 0.20 | `wlroots-0.19` or `wlroots-0.20`, `glesv2`, `egl`, `pangocairo` | `libwlroots-0.19-dev` (or the distro's), `libxkbcommon-dev`, `libpixman-1-dev`, `libinput-dev`, `libgles-dev`, `libegl-dev`, `libpango1.0-dev`, `libwayland-bin` |
 | libxcb, libxcb-randr (the panel and other programs on X11, and **dkde-wm**) | any | `xcb`, `xcb-randr` | `libxcb1-dev`, `libxcb-randr0-dev` |
 | libxkbcommon, cairo, pango (for **dkde-wm**; skip with `WM=no`) | any | `xkbcommon`, `pangocairo` | `libxkbcommon-dev`, `libpango1.0-dev` |
 | libxcb-composite, libxcb-damage, libxcb-xfixes, EGL and GLESv2 (for **dkde-xcomp**, the X11 compositing manager; skip with `XCOMP=no`) | any | `xcb-composite`, `xcb-damage`, `xcb-xfixes`, `egl`, `glesv2` | `libxcb-composite0-dev`, `libxcb-damage0-dev`, `libxcb-xfixes0-dev`, `libegl-dev`, `libgles-dev` |

@@ -25,6 +25,8 @@ pub const keys = @import("keys.zig");
 const developer = @import("developer.zig");
 pub const place_mod = @import("place.zig");
 const geometry_mod = @import("geometry.zig");
+pub const decor = @import("decor.zig");
+const titlebar = @import("titlebar.zig");
 const shake_mod = @import("shake.zig");
 pub const sparks_mod = @import("sparks.zig");
 pub const rules = @import("rules.zig");
@@ -106,6 +108,7 @@ pub const Pointer = applyconfig.Pointer;
 pub const heldBack = applyconfig.heldBack;
 pub const input_settings = &applyconfig.input_settings;
 pub const loadConfig = applyconfig.loadConfig;
+pub const dkdeTomlPath = applyconfig.dkdeTomlPath;
 pub const loadEnvironmentFile = applyconfig.loadEnvironmentFile;
 pub const moveDragIcon = applyconfig.moveDragIcon;
 pub const noteActivity = applyconfig.noteActivity;
@@ -316,7 +319,7 @@ pub var server: Server = undefined;
 pub var kiosk: ?[]const u8 = null;
 /// `--app COMMAND`, for dkde-run: a kiosk for one ordinary program. X11 programs work, its windows are
 /// maximized (full screen only when the program asks, as a video does; dialogs are not), and Alt+Tab and Alt+F4 are the only shortcuts.
-var app_mode = false;
+pub var app_mode = false;
 
 pub fn listen(signal: *c.wl_signal, listener: *c.wl_listener, notify: c.wl_notify_func_t) void {
     listener.notify = notify;
@@ -668,7 +671,6 @@ fn findMode(output: *c.wlr_output, s: *const SavedOutput) ?*c.wlr_output_mode {
     return null;
 }
 
-
 // ---- output management (wlr-randr, Settings > Display, screen off) ---------------------------------------------
 
 /// Tells output-management clients how the outputs are set up now.
@@ -766,6 +768,13 @@ pub const Toplevel = struct {
     x_associate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_dissociate: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_request_configure: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_commit: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_set_decorations: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_set_window_type: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    x_set_override_redirect: c.wl_listener = std.mem.zeroes(c.wl_listener),
+    /// The title bar of an X11 window that has one (titlebar.zig), and whether it is drawn as the active one.
+    deco: ?*titlebar.Deco = null,
+    active: bool = false,
     /// In the lists of windows: set at map and taken back at unmap. Whether an X11
     /// window is override-redirect may change while it is mapped, so it is this
     /// record, not that flag, that says what there is to undo.
@@ -831,7 +840,6 @@ pub const Toplevel = struct {
     request_minimize: c.wl_listener = std.mem.zeroes(c.wl_listener),
     x_request_activate: c.wl_listener = std.mem.zeroes(c.wl_listener),
 
-
     pub fn surf(self: *const Toplevel) ?*c.wlr_surface {
         if (self.xdg) |x| return x.base.*.surface;
         if (self.xs) |x| return x.surface;
@@ -858,6 +866,8 @@ pub const Toplevel = struct {
     pub fn activate(self: *Toplevel, on: bool) void {
         if (self.xdg) |x| _ = c.wlr_xdg_toplevel_set_activated(x, on);
         if (self.xs) |x| c.wlr_xwayland_surface_activate(x, on);
+        self.active = on;
+        titlebar.sync(self);
     }
 
     pub fn setTiledEdges(self: *Toplevel, edges: u32) void {
@@ -867,11 +877,13 @@ pub const Toplevel = struct {
     pub fn setMaxFlag(self: *Toplevel, on: bool) void {
         if (self.xdg) |x| _ = c.wlr_xdg_toplevel_set_maximized(x, on);
         if (self.xs) |x| c.wlr_xwayland_surface_set_maximized(x, on, on);
+        titlebar.sync(self);
     }
 
     pub fn setFullFlag(self: *Toplevel, on: bool) void {
         if (self.xdg) |x| _ = c.wlr_xdg_toplevel_set_fullscreen(x, on);
         if (self.xs) |x| c.wlr_xwayland_surface_set_fullscreen(x, on);
+        titlebar.sync(self);
     }
 
     /// Ready for configure requests (an X11 window always is).
@@ -981,6 +993,7 @@ pub const Toplevel = struct {
         if (rule.maximized orelse (self.wantsMaximized() or fills)) setMaximized(self, true);
         if (rule.fullscreen orelse self.wantsFullscreen()) setFullscreen(self, true);
         arrange();
+        titlebar.sync(self);
     }
 
     pub fn onUnmap(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
@@ -990,6 +1003,12 @@ pub const Toplevel = struct {
         rememberGeometry(self);
         const had_keyboard = holdsKeyboard(self);
         self.unlist();
+        titlebar.remove(self);
+        if (self.xs != null) {
+            self.rolled = false;
+            self.rolling = false;
+            if (self.x_scene) |scene| c.wlr_scene_node_set_enabled(&scene.*.buffer.*.node, true);
+        }
         // A window that maps again starts afresh: the old flags would make the next maximize or fullscreen
         // request look done already, and a minimized one would take the keyboard unseen.
         if (!app_mode) c.wlr_scene_node_reparent(&self.tree.*.node, server.trees[2]);
@@ -1010,6 +1029,7 @@ pub const Toplevel = struct {
         if (server.grabbed == self) resetCursorMode();
         if (pressed_on.* == self) pressed_on.* = null;
         overviewForget(self);
+        titlebar.forget(self);
         freeWobble(self);
         if (server.opacify_for == self) server.opacify_for = null;
         leaveGroup(self);
@@ -1071,6 +1091,8 @@ pub const Toplevel = struct {
         if (pressed_on.* == self) pressed_on.* = null;
         // Normally done at unmap; nothing may be left pointing at what is freed below.
         self.unlist();
+        titlebar.forget(self);
+        titlebar.remove(self);
         self.releaseSnap();
         unlisten(&self.map);
         unlisten(&self.unmap);
@@ -1086,6 +1108,10 @@ pub const Toplevel = struct {
         unlisten(&self.x_associate);
         unlisten(&self.x_dissociate);
         unlisten(&self.x_request_configure);
+        unlisten(&self.x_commit);
+        unlisten(&self.x_set_decorations);
+        unlisten(&self.x_set_window_type);
+        unlisten(&self.x_set_override_redirect);
         dropHandle(self);
         // The tree must not go on pointing at the window. An xdg window's tree goes with its xdg_surface,
         // which a program may keep; an X11 window's tree is ours to destroy.
@@ -1192,6 +1218,7 @@ fn dropHandle(t: *Toplevel) void {
 fn onSetTitle(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *Toplevel = @fieldParentPtr("set_title", listener.?);
     if (t.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_title(h, t.title());
+    titlebar.sync(t);
 }
 
 fn onSetAppId(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
@@ -1229,6 +1256,7 @@ pub fn setMinimized(t: *Toplevel, minimized: bool) void {
     if (t.minimized == minimized) return;
     const had_keyboard = holdsKeyboard(t);
     t.minimized = minimized;
+    if (t.xs) |x| c.wlr_xwayland_surface_set_minimized(x, minimized);
     if (server.effects.animations and onActiveWorkspace(t) and composable()) {
         // Minimizing: the window stays drawn until the animation ends (finishAnimation hides it).
         // Restoring: it is shown now and grows back.
@@ -1252,7 +1280,7 @@ pub fn outputAt(x: f64, y: f64) ?*c.wlr_output {
 }
 
 /// The screen a window is on: the one under its middle.
-fn outputOf(t: *Toplevel) ?*c.wlr_output {
+pub fn outputOf(t: *Toplevel) ?*c.wlr_output {
     const g = geometryOf(t);
     return outputAt(@floatFromInt(g.x + @divTrunc(g.w, 2)), @floatFromInt(g.y + @divTrunc(g.h, 2)));
 }
@@ -1312,10 +1340,11 @@ fn setFullscreen(t: *Toplevel, on: bool) void {
         t.reconfigure();
         return;
     }
+    // Taken before the flag: a fullscreen window has no title bar.
+    if (on and t.before == null) t.before = geometryOf(t);
     t.fullscreen = on;
     t.setFullFlag(on);
     if (on) {
-        if (t.before == null) t.before = geometryOf(t);
         // The screen the program asked for, if it named one (a screenshot
         // editor must open on the screen it pictured).
         const asked: ?*c.wlr_output = if (t.xdg) |x| x.requested.fullscreen_output else null;
@@ -1505,13 +1534,22 @@ pub fn workArea() layout.Rect {
     return .{ .x = box.x, .y = box.y, .w = box.width, .h = box.height };
 }
 
+/// The room a window takes: its content, and the title bar when it has one.
 pub fn geometryOf(t: *Toplevel) layout.Rect {
+    return decor.frame(contentRect(t), titlebar.barHeight(t));
+}
+
+/// What the program draws.
+pub fn contentRect(t: *const Toplevel) layout.Rect {
     // The scene puts the window's geometry (its content, without shadows) at the tree's position.
     const size = t.contentSize();
     return .{ .x = t.tree.*.node.x, .y = t.tree.*.node.y, .w = size.w, .h = size.h };
 }
 
-pub fn place(t: *Toplevel, r: layout.Rect) void {
+/// Puts a window, title bar included, in `frame`.
+pub fn place(t: *Toplevel, frame: layout.Rect) void {
+    const r = decor.content(frame, titlebar.barHeight(t));
+    defer titlebar.sync(t);
     c.wlr_scene_node_set_position(&t.tree.*.node, r.x, r.y);
     // A panel with a large exclusive zone can leave no room at all: a size below zero aborts wlroots.
     if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, @max(r.w, 0), @max(r.h, 0));
@@ -1686,6 +1724,8 @@ fn onLayoutChange(_: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     arrangeLayers();
     rescueStranded();
     arrange();
+    // A screen's scale may have changed: title bars are drawn at it.
+    for (server.toplevels.items) |t| titlebar.sync(t);
     publishOutputs();
 }
 
@@ -1758,6 +1798,9 @@ fn onNewXSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     listen(&xs.events.request_move, &t.request_move, Toplevel.onRequestMove);
     listen(&xs.events.request_resize, &t.request_resize, Toplevel.onRequestResize);
     listen(&xs.events.request_activate, &t.x_request_activate, Toplevel.onXRequestActivate);
+    listen(&xs.events.set_decorations, &t.x_set_decorations, onXSetDecorations);
+    listen(&xs.events.set_window_type, &t.x_set_window_type, onXSetWindowType);
+    listen(&xs.events.set_override_redirect, &t.x_set_override_redirect, onXSetOverrideRedirect);
     // Already associated with a surface (it can happen before we hear of it)?
     if (xs.surface != null) onXAssociate(&t.x_associate, null);
 }
@@ -1772,12 +1815,14 @@ fn onXAssociate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     if (t.x_scene) |scene| listen(&scene.*.buffer.*.node.events.destroy, &t.x_scene_destroy, onXSceneDestroy);
     listen(&surface.*.events.map, &t.map, Toplevel.onMap);
     listen(&surface.*.events.unmap, &t.unmap, Toplevel.onUnmap);
+    listen(&surface.*.events.commit, &t.x_commit, onXCommit);
 }
 
 fn onXDissociate(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     const t: *Toplevel = @fieldParentPtr("x_dissociate", listener.?);
     unlisten(&t.map);
     unlisten(&t.unmap);
+    unlisten(&t.x_commit);
     if (t.x_scene) |scene| c.wlr_scene_node_destroy(&scene.*.buffer.*.node);
     t.x_scene = null;
 }
@@ -1799,14 +1844,50 @@ fn onXRequestConfigure(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c
         c.wlr_xwayland_surface_configure(xs, xs.x, xs.y, xs.width, xs.height);
         return;
     }
+    const bar = titlebar.barHeight(t);
     if (t.cell) |cell| {
-        c.wlr_xwayland_surface_configure(xs, @intCast(cell.x), @intCast(cell.y), @intCast(@max(cell.w, 1)), @intCast(@max(cell.h, 1)));
+        const r = decor.content(cell, bar);
+        c.wlr_xwayland_surface_configure(xs, @intCast(r.x), @intCast(r.y), @intCast(@max(r.w, 1)), @intCast(@max(r.h, 1)));
         return;
     }
-    c.wlr_xwayland_surface_configure(xs, ev.x, ev.y, ev.width, ev.height);
+    // A program may ask for the top of the screen: its title bar stays below the panel.
+    var y: i16 = ev.y;
+    if (bar > 0) y = std.math.lossyCast(i16, decor.below(ev.y, bar, workAreaOf(outputAt(@floatFromInt(ev.x), @floatFromInt(ev.y))).y));
+    c.wlr_xwayland_surface_configure(xs, ev.x, y, ev.width, ev.height);
     // A menu or tooltip moves itself (a combo list, a popup placed again): it is not in any list, but it is
     // drawn where it last asked.
-    if (t.unmanaged() or t.handle != null) c.wlr_scene_node_set_position(&t.tree.*.node, ev.x, ev.y);
+    if (t.unmanaged() or t.handle != null) c.wlr_scene_node_set_position(&t.tree.*.node, ev.x, y);
+    titlebar.sync(t);
+}
+
+/// The program changed whether it wants a title bar (its hints, its window type, override-redirect):
+/// a window that is placed by us is placed again with or without one.
+fn xDecorationChanged(t: *Toplevel) void {
+    titlebar.sync(t);
+    if (!t.listed or t.unmanaged() or t.fullscreen) return;
+    if (t.maximized) return place(t, workAreaOf(outputOf(t)));
+    if (t.cell) |cell| return place(t, cell);
+    const bar = titlebar.barHeight(t);
+    if (bar == 0) return;
+    const r = contentRect(t);
+    const y = decor.below(r.y, bar, workAreaOf(outputOf(t)).y);
+    if (y != r.y) moveWindow(t, r.x, y);
+}
+
+fn onXSetDecorations(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    xDecorationChanged(@fieldParentPtr("x_set_decorations", listener.?));
+}
+
+fn onXSetWindowType(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    xDecorationChanged(@fieldParentPtr("x_set_window_type", listener.?));
+}
+
+fn onXSetOverrideRedirect(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    xDecorationChanged(@fieldParentPtr("x_set_override_redirect", listener.?));
+}
+
+fn onXCommit(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void {
+    titlebar.sync(@fieldParentPtr("x_commit", listener.?));
 }
 
 const Popup = struct {
@@ -1907,9 +1988,9 @@ pub fn shelfXf(t: *Toplevel) ?anim.Xf {
     return .{
         .scale = shelf_scale,
         .ax = @floatFromInt(node.x),
-        .ay = @floatFromInt(node.y),
+        .ay = @floatFromInt(geometryOf(t).y),
         .tx = @as(f32, @floatFromInt(slot.x - node.x)),
-        .ty = @as(f32, @floatFromInt(slot.y - node.y)),
+        .ty = @as(f32, @floatFromInt(slot.y - geometryOf(t).y)),
         .alpha = 0.95,
         .force = true,
     };
@@ -2333,7 +2414,7 @@ fn rememberGeometry(t: *Toplevel) void {
     const id = spanOrEmpty(t.appId());
     if (id.len == 0) return;
     _ = rememberedFor(id); // loads the file first
-    const g = geometryOf(t);
+    const g = contentRect(t); // the file holds sizes without any frame
     const changed = remembered.put(gpa, id, .{ .x = g.x, .y = g.y, .w = g.w, .h = g.h }) catch false;
     if (!changed) return;
     var buf: [1024]u8 = undefined;
@@ -2375,19 +2456,22 @@ pub fn moveWindow(t: *Toplevel, x: i32, y: i32) void {
     const xs = t.xs orelse return;
     if (t.unmanaged()) return;
     c.wlr_xwayland_surface_configure(xs, std.math.lossyCast(i16, x), std.math.lossyCast(i16, y), xs.width, xs.height);
+    titlebar.sync(t);
 }
 
 fn placeNew(t: *Toplevel, rule: rules.Rule) void {
     var r = rule;
+    // Positions here are the frame's, sizes in rules and in memory the content's.
+    const bar = titlebar.barHeight(t);
     // A rule that says nothing about size or place leaves it to what the program had last time.
     if (server.remember_geometry and !t.hasParent() and (server.policy == .floating or t.floating) and
         r.width == null and r.height == null and r.x == null and r.y == null and r.position == null)
     {
         if (rememberedFor(spanOrEmpty(t.appId()))) |e| {
             const a = workArea();
-            const fit = geometry_mod.fit(e, a.x, a.y, a.w, a.h);
+            const fit = geometry_mod.fit(e, a.x, a.y + bar, a.w, a.h - bar);
             r.x = fit.x;
-            r.y = fit.y;
+            r.y = fit.y - bar;
             r.width = fit.w;
             r.height = fit.h;
         }
@@ -2395,7 +2479,7 @@ fn placeNew(t: *Toplevel, rule: rules.Rule) void {
     const area = workArea();
     const size = t.contentSize();
     const w = r.width orelse (if (size.w > 0) size.w else 640);
-    const h = r.height orelse (if (size.h > 0) size.h else 420);
+    const h = (r.height orelse (if (size.h > 0) size.h else 420)) +| bar;
     var rect = layout.Rect{ .x = area.x, .y = area.y, .w = w, .h = h };
     if (r.x != null or r.y != null) {
         rect.x = r.x orelse area.x;
@@ -2422,8 +2506,17 @@ fn placeNew(t: *Toplevel, rule: rules.Rule) void {
             rect.y = std.math.clamp(@as(i32, @intFromFloat(server.cursor.*.y)) - @divTrunc(h, 2), area.y, @max(area.y, area.y + area.h - h));
         },
     }
-    moveWindow(t, rect.x, rect.y);
-    if (r.width != null or r.height != null) place(t, rect);
+    // With a title bar the window must not start above the screen, or be taller than it has room for.
+    var shrunk = false;
+    if (bar > 0) {
+        rect.y = @max(rect.y, area.y);
+        if (rect.h > area.h and area.h > bar) {
+            rect.h = area.h;
+            shrunk = true;
+        }
+    }
+    moveWindow(t, rect.x, rect.y + bar);
+    if (r.width != null or r.height != null or shrunk) place(t, rect);
 }
 
 /// Windows kept above or below the rest go back to their layer after anything else was raised.
@@ -2519,9 +2612,9 @@ fn putWindow(t: *Toplevel, pos: place_mod.Position) void {
     t.cell = null;
     t.saved = null;
     t.setTiledEdges(0);
-    const size = t.contentSize();
+    const size = geometryOf(t);
     const rect = place_mod.put(workAreaOf(outputOf(t)), size.w, size.h, pos);
-    moveWindow(t, rect.x, rect.y);
+    moveWindow(t, rect.x, rect.y + titlebar.barHeight(t));
     restackFullscreen();
     arrange();
 }
@@ -2548,6 +2641,18 @@ fn applyRollClip(t: *Toplevel, h: ?f32) void {
 /// Rolls the window up to its title bar, or back down. A full-screen window is not rolled.
 fn toggleRollup(t: *Toplevel) void {
     if (t.fullscreen or t.shelved) return;
+    if (t.xs != null) {
+        // An X11 window rolls up only to a title bar of ours, at once: its content is hidden.
+        const bar = titlebar.barHeight(t);
+        const content = t.x_scene orelse return;
+        if (bar == 0) return;
+        t.rolled = !t.rolled;
+        t.roll_h = @floatFromInt(bar);
+        c.wlr_scene_node_set_enabled(&content.*.buffer.*.node, !t.rolled);
+        titlebar.sync(t);
+        wakeOutputs();
+        return;
+    }
     const full: f32 = @floatFromInt(t.contentSize().h);
     if (full <= 0) return;
     const now = currentMs();

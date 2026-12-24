@@ -87,4 +87,5 @@
 #include <wlr/types/wlr_xdg_system_bell_v1.h>
 #include <wlr/types/wlr_xdg_toplevel_icon_v1.h>
 #include <wlr/xwayland.h>
+#include <pango/pangocairo.h>
 #include <wlr/util/log.h>

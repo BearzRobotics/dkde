@@ -97,7 +97,7 @@ fn check() {
 		}
 		if (wlroots == "") { die("dkde-compositor needs wlroots 0.19 or 0.20 development files (or COMPOSITOR=no).") }
 		if (sys.which("wayland-scanner") == null) { die("dkde-compositor needs wayland-scanner (or COMPOSITOR=no).") }
-		missing = missingModules(["wlroots-${wlroots}", "wayland-server", "xkbcommon", "pixman-1", "libinput", "glesv2", "egl"])
+		missing = missingModules(["wlroots-${wlroots}", "wayland-server", "xkbcommon", "pixman-1", "libinput", "glesv2", "egl", "pangocairo", "cairo"])
 		if (missing != "") { die("dkde-compositor: missing development files for:${missing} (or COMPOSITOR=no)") }
 	}
 	# The panel, idle, snip, color, snap and settings use these on X11, with or without dkde-wm.

@@ -6,7 +6,7 @@
 //!   zig build                      the compositor
 //!   zig build run                  run it (nested in a Wayland session, or headless)
 //!
-//! Needs wlroots-0.19 (and its -dev files), wayland-server, xkbcommon, pixman,
+//! Needs wlroots-0.19 (and its -dev files), wayland-server, xkbcommon, pixman, pango and cairo,
 //! wayland-scanner and the wayland-protocols XML files.
 
 const std = @import("std");
@@ -95,6 +95,9 @@ pub fn build(b: *std.Build) void {
     translate_c.linkSystemLibrary("pixman-1", .{});
     translate_c.linkSystemLibrary("glesv2", .{});
     translate_c.linkSystemLibrary("egl", .{});
+    // The title bars of X11 windows.
+    translate_c.linkSystemLibrary("pangocairo", .{});
+    translate_c.linkSystemLibrary("cairo", .{});
 
     const root = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -113,6 +116,10 @@ pub fn build(b: *std.Build) void {
     root.linkSystemLibrary("pixman-1", .{});
     root.linkSystemLibrary("glesv2", .{});
     root.linkSystemLibrary("egl", .{});
+    root.linkSystemLibrary("pangocairo", .{});
+    root.linkSystemLibrary("cairo", .{});
+    // The desktop's title bar colours, shared with dkde-wm.
+    root.addImport("look", b.createModule(.{ .root_source_file = b.path("../xwm/src/look.zig"), .target = target, .optimize = optimize, .imports = &.{.{ .name = "toml", .module = toml }} }));
 
     // A socket for tests to look through (src/testipc.zig). Not in a release.
     const options = b.addOptions();
@@ -124,7 +131,7 @@ pub fn build(b: *std.Build) void {
 
     // The pieces with no wlroots in them (layout, settings) are tested on their own.
     const test_step = b.step("test", "Run the tests");
-    inline for (.{ "src/layout.zig", "src/config.zig", "src/keys.zig", "src/place.zig", "src/rules.zig", "src/anim.zig", "src/overview.zig", "src/filters.zig", "src/wobble.zig", "src/cube.zig", "src/snow.zig", "src/fire.zig", "src/gesture.zig", "src/developer.zig", "src/protect.zig", "src/corners.zig", "src/geometry.zig", "src/nightlight.zig", "src/shake.zig", "src/sparks.zig", "src/zoomfit.zig" }) |file| {
+    inline for (.{ "src/layout.zig", "src/config.zig", "src/keys.zig", "src/place.zig", "src/rules.zig", "src/anim.zig", "src/overview.zig", "src/filters.zig", "src/wobble.zig", "src/cube.zig", "src/snow.zig", "src/fire.zig", "src/gesture.zig", "src/developer.zig", "src/protect.zig", "src/corners.zig", "src/geometry.zig", "src/decor.zig", "src/nightlight.zig", "src/shake.zig", "src/sparks.zig", "src/zoomfit.zig" }) |file| {
         const test_mod = b.createModule(.{ .root_source_file = b.path(file), .target = target, .optimize = optimize });
         test_mod.addImport("toml", toml);
         const t = b.addTest(.{ .root_module = test_mod });
@@ -134,7 +141,7 @@ pub fn build(b: *std.Build) void {
     const gfx_mod = b.createModule(.{ .root_source_file = b.path("src/gfx.zig"), .target = target, .optimize = optimize, .link_libc = true });
     gfx_mod.addImport("c", translate_c.createModule());
     gfx_mod.addImport("toml", toml);
-    for ([_][]const u8{ wlroots, "wayland-server", "xkbcommon", "libinput", "pixman-1", "glesv2", "egl" }) |library| gfx_mod.linkSystemLibrary(library, .{});
+    for ([_][]const u8{ wlroots, "wayland-server", "xkbcommon", "libinput", "pixman-1", "glesv2", "egl", "pangocairo", "cairo" }) |library| gfx_mod.linkSystemLibrary(library, .{});
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gfx_mod })).step);
     // And those of main.zig itself, which only a test of the whole program compiles.
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = root })).step);

@@ -32,6 +32,8 @@ const overviewButton = @import("overviewui.zig").overviewButton;
 const overviewMotion = @import("overviewui.zig").overviewMotion;
 const paintPoint = @import("windowanim.zig").paintPoint;
 const perform = main.perform;
+const screenArea = main.screenArea;
+const outputOf = main.outputOf;
 const place = main.place;
 const place_mod = main.place_mod;
 const rectF = @import("windowanim.zig").rectF;
@@ -44,6 +46,8 @@ const shelfAt = main.shelfAt;
 const snapTo = main.snapTo;
 const sparks_mod = main.sparks_mod;
 const std = main.std;
+const decor = main.decor;
+const titlebar = @import("titlebar.zig");
 const superHeld = main.superHeld;
 const toggleShelf = main.toggleShelf;
 const unlisten = main.unlisten;
@@ -219,6 +223,7 @@ pub fn unmaximizeUnderPointer(t: *Toplevel) layout.Rect {
         r.y = cy - @divTrunc(r.h, 2);
     }
     setMaximized(t, false);
+    if (titlebar.dragging and titlebar.barHeight(t) > 0) r = decor.underPointer(r, cx, cy);
     place(t, r);
     return r;
 }
@@ -242,7 +247,7 @@ pub fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     var size = t.contentSize();
     if (t.maximized) {
         const r = unmaximizeUnderPointer(t);
-        size = .{ .w = r.w, .h = r.h };
+        size = .{ .w = r.w, .h = r.h - titlebar.barHeight(t) };
     }
     server.grabbed = t;
     server.cursor_mode = mode;
@@ -255,7 +260,7 @@ pub fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
         if (server.effects.wobbly and server.gfx != null) {
             var g = geometryOf(t);
             g.w = size.w;
-            g.h = size.h;
+            g.h = size.h + titlebar.barHeight(t);
             if (t.wobble == null) {
                 if (gpa.create(wobble_mod.Wobble)) |w| {
                     const r = rectF(g);
@@ -583,6 +588,7 @@ pub fn processCursorMotion(time: u32) void {
         shakeUpdate(now);
     }
     if (server.zoom_now > 1.001) wakeOutputs();
+    if (server.locked or server.overview != null) titlebar.cancel();
     if (server.overview != null and !server.locked) {
         overviewMotion();
         return;
@@ -616,6 +622,7 @@ pub fn processCursorMotion(time: u32) void {
             wakeOutputs();
         }
     }
+    if (!server.locked and titlebar.motion()) return;
     switch (server.cursor_mode) {
         .move => {
             if (server.grabbed) |t| {
@@ -625,10 +632,13 @@ pub fn processCursorMotion(time: u32) void {
                     var others: [64]layout.Rect = undefined;
                     const n = otherWindows(t, &others);
                     const size = t.contentSize();
-                    const meet = place_mod.magnet(.{ .x = nx, .y = ny, .w = size.w, .h = size.h }, workArea(), others[0..n], 14);
+                    const bar = titlebar.barHeight(t);
+                    const meet = place_mod.magnet(decor.frame(.{ .x = nx, .y = ny, .w = size.w, .h = size.h }, bar), workArea(), others[0..n], 14);
                     nx = meet.x;
-                    ny = meet.y;
+                    ny = meet.y + bar;
                 }
+                // A title bar is never dragged off the top of the screens.
+                ny = decor.below(ny, titlebar.barHeight(t), screenArea().y);
                 c.wlr_scene_node_set_position(&t.tree.*.node, nx, ny);
                 updateSnapPreview();
             }
@@ -643,7 +653,7 @@ pub fn processCursorMotion(time: u32) void {
                 var new_top = server.grab_box.y;
                 var new_bottom = server.grab_box.y + server.grab_box.height;
                 if (server.resize_edges & c.WLR_EDGE_TOP != 0) {
-                    new_top = border_y;
+                    new_top = decor.below(border_y, titlebar.barHeight(t), workAreaOf(outputOf(t)).y);
                     if (new_top >= new_bottom) new_top = new_bottom - 1;
                 } else if (server.resize_edges & c.WLR_EDGE_BOTTOM != 0) {
                     new_bottom = border_y;
@@ -659,6 +669,7 @@ pub fn processCursorMotion(time: u32) void {
                 c.wlr_scene_node_set_position(&t.tree.*.node, new_left, new_top);
                 if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, new_right - new_left, new_bottom - new_top);
                 if (t.xs) |x| c.wlr_xwayland_surface_configure(x, @intCast(new_left), @intCast(new_top), @intCast(@max(new_right - new_left, 1)), @intCast(@max(new_bottom - new_top, 1)));
+                titlebar.sync(t);
             }
             return;
         },
@@ -737,9 +748,11 @@ pub fn pointerButton(event: *const c.wlr_pointer_button_event) void {
             pressed_on = null;
             button_held = false;
         }
+        titlebar.cancel();
         return;
     }
     if (server.overview != null) {
+        titlebar.cancel();
         _ = overviewButton(event.state == c.WL_POINTER_BUTTON_STATE_PRESSED);
         return;
     }
@@ -773,37 +786,40 @@ pub fn pointerButton(event: *const c.wlr_pointer_button_event) void {
         wakeOutputs();
     }
     c._wlr_log(c.WLR_DEBUG, "button %u state %d alt=%d keyboards=%d", event.button, @as(c_int, @intCast(event.state)), @as(c_int, @intFromBool(altHeld())), @as(c_int, @intCast(server.keyboards.items.len)));
+    if (!(altHeld() and event.state == c.WL_POINTER_BUTTON_STATE_PRESSED) and titlebar.button(event)) return;
     // Alt + left button drags the window under the pointer, Alt + right button resizes it from the nearest corner;
     // the client never sees these clicks.
     if (kiosk.* == null and event.state == c.WL_POINTER_BUTTON_STATE_PRESSED and altHeld()) {
         const BTN_LEFT = 0x110;
         const BTN_RIGHT = 0x111;
-        if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| {
-            if (hit.toplevel) |t| {
-                // A fullscreen window has nowhere else to go: the click is the program's.
-                if ((event.button == BTN_LEFT or event.button == BTN_RIGHT) and !t.fullscreen) {
-                    focus(t);
-                    // Moving or resizing a tiled window takes it out of the tiling.
-                    if (server.policy == .tiling and !t.floating) {
-                        t.floating = true;
-                        restore(t);
-                        arrange();
-                    }
-                    if (event.button == BTN_LEFT) {
-                        beginGrab(t, .move, 0);
-                    } else {
-                        const box = geometryOf(t);
-                        const mid_x = @as(f64, @floatFromInt(box.x)) + @as(f64, @floatFromInt(box.w)) / 2;
-                        const mid_y = @as(f64, @floatFromInt(box.y)) + @as(f64, @floatFromInt(box.h)) / 2;
-                        var edges: u32 = if (server.cursor.*.x < mid_x) c.WLR_EDGE_LEFT else c.WLR_EDGE_RIGHT;
-                        edges |= if (server.cursor.*.y < mid_y) c.WLR_EDGE_TOP else c.WLR_EDGE_BOTTOM;
-                        beginGrab(t, .resize, edges);
-                    }
-                    if (server.cursor_mode != .passthrough) return;
+        const under: ?*Toplevel = if (windowAt(server.cursor.*.x, server.cursor.*.y)) |hit| hit.toplevel else if (titlebar.at(server.cursor.*.x, server.cursor.*.y)) |found| found.t else null;
+        if (under) |t| {
+            // A fullscreen window has nowhere else to go: the click is the program's.
+            if ((event.button == BTN_LEFT or event.button == BTN_RIGHT) and !t.fullscreen) {
+                focus(t);
+                // The pointer is on a title bar, which no surface has: the grab is allowed by this.
+                pressed_on = t;
+                // Moving or resizing a tiled window takes it out of the tiling.
+                if (server.policy == .tiling and !t.floating) {
+                    t.floating = true;
+                    restore(t);
+                    arrange();
                 }
+                if (event.button == BTN_LEFT) {
+                    beginGrab(t, .move, 0);
+                } else {
+                    const box = geometryOf(t);
+                    const mid_x = @as(f64, @floatFromInt(box.x)) + @as(f64, @floatFromInt(box.w)) / 2;
+                    const mid_y = @as(f64, @floatFromInt(box.y)) + @as(f64, @floatFromInt(box.h)) / 2;
+                    var edges: u32 = if (server.cursor.*.x < mid_x) c.WLR_EDGE_LEFT else c.WLR_EDGE_RIGHT;
+                    edges |= if (server.cursor.*.y < mid_y) c.WLR_EDGE_TOP else c.WLR_EDGE_BOTTOM;
+                    beginGrab(t, .resize, edges);
+                }
+                if (server.cursor_mode != .passthrough) return;
             }
         }
     }
+
     _ = c.wlr_seat_pointer_notify_button(server.seat, event.time_msec, event.button, event.state);
     if (event.state == c.WL_POINTER_BUTTON_STATE_RELEASED) {
         pressed_on = null;
