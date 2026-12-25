@@ -125,6 +125,102 @@ test "a program is told the cell under the pointer when cells are a fraction of 
     };
 }
 
+/// The characters that end a word for double-click selection (libghostty-vt's own defaults: spaces, quotes,
+/// brackets and the separators of a command line; a path or an address stays one word).
+const word_boundaries = [_]u21{ 0, ' ', '\t', '\'', '"', 0x2502, '`', '|', ':', ';', ',', '(', ')', '[', ']', '{', '}', '<', '>', '$' };
+
+test "a double click selects a word, a triple click the line" {
+    const a = std.testing.allocator;
+    var tm: vt.Terminal = try .init(std.testing.io, a, .{ .cols = 30, .rows = 3 });
+    defer tm.deinit(a);
+    var stream = tm.vtStream();
+    defer stream.deinit();
+    stream.nextSlice("see /usr/bin/zig now");
+    var gesture: vt.SelectionGesture = .init;
+    defer gesture.deinit(&tm);
+    const pin = tm.screens.active.pages.pin(.{ .viewport = .{ .x = 6, .y = 0 } }).?;
+    var press: vt.SelectionGesture.Press = .{
+        .time = .{ .nanoseconds = 1_000_000_000 },
+        .pin = pin,
+        .xpos = 60,
+        .ypos = 5,
+        .max_distance = 8,
+        .repeat_interval = click_repeat_ns,
+        .word_boundary_codepoints = &word_boundaries,
+    };
+    // The first press clears the selection and starts a click sequence.
+    try std.testing.expect((try gesture.press(&tm, press)) == null);
+    press.time = .{ .nanoseconds = 1_100_000_000 };
+    const word = (try gesture.press(&tm, press)).?;
+    const word_text = try tm.screens.active.selectionString(a, .{ .sel = word });
+    defer a.free(word_text);
+    // A path is one word.
+    try std.testing.expectEqualStrings("/usr/bin/zig", word_text);
+    press.time = .{ .nanoseconds = 1_200_000_000 };
+    const line = (try gesture.press(&tm, press)).?;
+    const line_text = try tm.screens.active.selectionString(a, .{ .sel = line });
+    defer a.free(line_text);
+    try std.testing.expectEqualStrings("see /usr/bin/zig now", line_text);
+    // Too late: a new single click.
+    press.time = .{ .nanoseconds = 9_000_000_000 };
+    try std.testing.expect((try gesture.press(&tm, press)) == null);
+}
+
+/// The longest wait between two presses that make a double or triple click.
+const click_repeat_ns = 400 * std.time.ns_per_ms;
+
+/// The bytes a program in the alternate screen gets for `lines` of wheel movement (negative: up), as arrow
+/// keys, the way xterm's alternate-scroll mode (1007) does it: `less`, `man` and `vim` scroll with the wheel.
+fn altScrollKeys(buf: []u8, application_cursor: bool, lines: isize) []const u8 {
+    const key: []const u8 = if (lines < 0)
+        (if (application_cursor) "\x1bOA" else "\x1b[A")
+    else
+        (if (application_cursor) "\x1bOB" else "\x1b[B");
+    const n = @min(@abs(lines), buf.len / 3);
+    for (0..n) |i| @memcpy(buf[i * 3 ..][0..3], key);
+    return buf[0 .. n * 3];
+}
+
+test "the wheel in the alternate screen sends arrow keys" {
+    var buf: [96]u8 = undefined;
+    try std.testing.expectEqualStrings("\x1b[B\x1b[B\x1b[B", altScrollKeys(&buf, false, 3));
+    try std.testing.expectEqualStrings("\x1bOA", altScrollKeys(&buf, true, -1));
+    try std.testing.expectEqualStrings("", altScrollKeys(&buf, false, 0));
+    // Never more than the buffer holds.
+    try std.testing.expectEqual(@as(usize, 96), altScrollKeys(&buf, false, 1000).len);
+}
+
+/// The folder a new shell starts in: the one asked for (the pane being split, a restored session), else the
+/// profile's (a leading `~` is the home folder), else the home folder. One that is not there is skipped, so a
+/// missing folder does not stop the tab from opening. Null leaves the choice to the system.
+fn startDirectory(buf: []u8, wanted: ?[]const u8, profile_dir: []const u8, home: ?[]const u8, exists: *const fn ([]const u8) bool) ?[]const u8 {
+    if (wanted) |d| if (d.len > 0 and exists(d)) return d;
+    if (profile_dir.len > 0) {
+        const tilde = std.mem.eql(u8, profile_dir, "~") or std.mem.startsWith(u8, profile_dir, "~/");
+        const chosen: ?[]const u8 = if (!tilde) profile_dir else if (home) |h| (std.fmt.bufPrint(buf, "{s}{s}", .{ h, profile_dir[1..] }) catch null) else null;
+        if (chosen) |d| if (exists(d)) return d;
+    }
+    if (home) |h| if (h.len > 0 and exists(h)) return h;
+    return null;
+}
+
+fn existsInList(path: []const u8) bool {
+    for ([_][]const u8{ "/home/u", "/home/u/src", "/srv" }) |known| if (std.mem.eql(u8, path, known)) return true;
+    return false;
+}
+
+test "a folder that is not there does not stop the shell" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("/srv", startDirectory(&buf, "/srv", "/gone", "/home/u", existsInList).?);
+    // The wanted folder is gone: the profile's.
+    try std.testing.expectEqualStrings("/srv", startDirectory(&buf, "/nowhere", "/srv", "/home/u", existsInList).?);
+    // Both gone: the home folder.
+    try std.testing.expectEqualStrings("/home/u", startDirectory(&buf, "/nowhere", "/gone", "/home/u", existsInList).?);
+    try std.testing.expectEqualStrings("/home/u/src", startDirectory(&buf, null, "~/src", "/home/u", existsInList).?);
+    try std.testing.expectEqualStrings("/home/u", startDirectory(&buf, null, "~/missing", "/home/u", existsInList).?);
+    try std.testing.expect(startDirectory(&buf, null, "", null, existsInList) == null);
+}
+
 /// What a click on the right-click menu does.
 const MenuItem = enum { copy, copy_html, paste, open_link, copy_link, select_all, find, clear, reset, read_only, save_output, split_right, split_down, close_pane };
 
@@ -454,7 +550,11 @@ pub const TerminalView = struct {
 
     // Selection and links.
     selecting: bool = false,
-    anchor: ?Anchor = null,
+    /// Presses, drags and releases of the left button as a selection (single, double and triple clicks,
+    /// by cell, word or line).
+    gesture: vt.SelectionGesture = .init,
+    /// Scrolls while a selection is dragged above or below the view.
+    autoscroll_source: c_uint = 0,
     last_clipboard_note: i64 = -3600 * std.time.us_per_s,
     last_read_note: i64 = -3600 * std.time.us_per_s,
     /// The clipboard's text (standard, primary) kept for programs that read it: the library wants an
@@ -613,7 +713,11 @@ pub const TerminalView = struct {
             }
             break :blk argv;
         };
-        const cwd: ?[]const u8 = if (directory) |d| d else if (profile.directory.len > 0) profile.directory else null;
+        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const home: ?[]const u8 = if (glib.getenv("HOME")) |h| std.mem.span(h) else null;
+        const cwd = startDirectory(&dir_buf, directory, profile.directory, home, common.fsio.exists);
+        if (cwd == null or (directory != null and !std.mem.eql(u8, directory.?, cwd.?)))
+            log.warn("the folder for the new shell is not there; it starts in {s}", .{cwd orelse "the program's own folder"});
         var env_list: std.ArrayList([]const u8) = .empty;
         defer env_list.deinit(allocator);
         if (integration_env) |e| {
@@ -659,6 +763,7 @@ pub const TerminalView = struct {
             // as a zombie.
             _ = glib.childWatchAdd(self.pty.pid, onAbandonedChild, null);
         }
+        self.stopAutoscroll();
         if (self.refresh_source != 0) _ = glib.Source.remove(self.refresh_source);
         if (self.animation_source != 0) _ = glib.Source.remove(self.animation_source);
         self.animation_source = 0;
@@ -701,6 +806,7 @@ pub const TerminalView = struct {
             self.allocator.free(p);
         }
         self.pty.deinit();
+        self.gesture.deinit(&self.term);
         self.stream.deinit();
         self.render.deinit(self.allocator);
         self.term.deinit(self.allocator);
@@ -786,7 +892,9 @@ pub const TerminalView = struct {
 
     fn fromHandler(handler: *vt.TerminalStream.Handler) *TerminalView {
         const stream: *vt.TerminalStream = @fieldParentPtr("handler", handler);
-        return @fieldParentPtr("stream", stream);
+        // The view's alignment is that of its widest field (the selection gesture holds a 16-byte
+        // timestamp); `stream` is only 8-aligned, but the view it lives in was allocated with the larger one.
+        return @alignCast(@fieldParentPtr("stream", stream));
     }
 
     fn onWritePty(handler: *vt.TerminalStream.Handler, data: []const u8) void {
@@ -2326,33 +2434,6 @@ pub const TerminalView = struct {
         self.pasteNow(text);
     }
 
-    /// Where a selection being dragged began. The terminal keeps the pin on
-    /// its text while output moves it; `generation` tells whether the screen
-    /// it is on still exists.
-    const Anchor = struct { screen: @FieldType(vt.ScreenSet, "active_key"), generation: usize, pin: *vt.Pin };
-
-    fn dropAnchor(self: *TerminalView) void {
-        const a = self.anchor orelse return;
-        self.anchor = null;
-        if (self.term.screens.generation(a.screen) != a.generation) return; // gone, the pin with it
-        const screen = self.term.screens.get(a.screen) orelse return;
-        screen.pages.untrackPin(a.pin);
-    }
-
-    fn setAnchor(self: *TerminalView, pin: vt.Pin) void {
-        self.dropAnchor();
-        const key = self.term.screens.active_key;
-        const tracked = self.term.screens.active.pages.trackPin(pin) catch return;
-        self.anchor = .{ .screen = key, .generation = self.term.screens.generation(key), .pin = tracked };
-    }
-
-    /// The anchor, while the screen it is on is the one shown.
-    fn anchorPin(self: *TerminalView) ?vt.Pin {
-        const a = self.anchor orelse return null;
-        if (a.screen != self.term.screens.active_key or self.term.screens.generation(a.screen) != a.generation) return null;
-        return a.pin.*;
-    }
-
     fn onPasteAnswer(self: *TerminalView, choice: c_int) void {
         // Held since the question was put; releasing it may free the view.
         const area = self.area;
@@ -2453,6 +2534,7 @@ pub const TerminalView = struct {
         // Shift forces selection even when the program tracks the mouse.
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.read_only) return;
+            self.gesture.reset(&self.term);
             self.selecting = true;
             // The program may paste by itself on these, from wherever it likes: the log must show the click went to it.
             if (button == 2 or button == 3) std.log.info("{s} click passed to the program in the terminal", .{if (button == 2) "middle" else "right"});
@@ -2476,16 +2558,58 @@ pub const TerminalView = struct {
             });
         }
         self.selecting = true;
-        self.setAnchor(pin);
-        if (n_press == 1) {
-            screen.clearSelection();
-        } else {
-            // Double click selects the whole row's word region; triple, the line.
-            const left = screen.pages.pin(.{ .viewport = .{ .x = 0, .y = cell.row } }) orelse return;
-            const right = screen.pages.pin(.{ .viewport = .{ .x = self.cols - 1, .y = cell.row } }) orelse return;
-            screen.select(vt.Selection.init(if (n_press >= 3) left else pin, if (n_press >= 3) right else pin, false)) catch {};
-        }
+        // The gesture counts the presses itself (a double click is a word, a triple click a line) and
+        // returns nothing for a single one: that clears the old selection.
+        const picked = self.gesture.press(&self.term, .{
+            .time = .{ .nanoseconds = @as(i96, glib.getMonotonicTime()) * std.time.ns_per_us },
+            .pin = pin,
+            .xpos = x,
+            .ypos = y,
+            .max_distance = self.cell_w,
+            .repeat_interval = click_repeat_ns,
+            .word_boundary_codepoints = &word_boundaries,
+        }) catch null;
+        if (picked) |sel| screen.select(sel) catch {} else screen.clearSelection();
         self.scheduleRefresh();
+    }
+
+    fn dragGeometry(self: *const TerminalView) vt.SelectionGesture.Drag.Geometry {
+        return .{
+            .columns = self.cols,
+            .cell_width = @intFromFloat(@max(1, self.cell_w)),
+            .padding_left = @intFromFloat(@max(0, self.padX())),
+            .screen_height = @intCast(@max(1, self.surface_h)),
+        };
+    }
+
+    /// Keeps the autoscroll timer running while a drag is above or below the view, and only then.
+    fn updateAutoscroll(self: *TerminalView) void {
+        if (self.gesture.left_drag_autoscroll == .none) return self.stopAutoscroll();
+        if (self.autoscroll_source == 0) self.autoscroll_source = glib.timeoutAdd(20, onAutoscroll, self);
+    }
+
+    fn stopAutoscroll(self: *TerminalView) void {
+        if (self.autoscroll_source != 0) _ = glib.Source.remove(self.autoscroll_source);
+        self.autoscroll_source = 0;
+    }
+
+    fn onAutoscroll(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *TerminalView = @ptrCast(@alignCast(data.?));
+        if (self.dead or !self.selecting or self.gesture.left_drag_autoscroll == .none) {
+            self.autoscroll_source = 0;
+            return 0;
+        }
+        const cell = self.cellAt(self.pointer_x, self.pointer_y);
+        if (self.gesture.autoscrollTick(&self.term, .{
+            .viewport = .{ .x = cell.col, .y = cell.row },
+            .xpos = self.pointer_x,
+            .ypos = self.pointer_y,
+            .rectangle = false,
+            .word_boundary_codepoints = &word_boundaries,
+            .geometry = self.dragGeometry(),
+        })) |sel| self.term.screens.active.select(sel) catch {};
+        self.scheduleRefresh();
+        return 1;
     }
 
     fn onReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *TerminalView) callconv(.c) void {
@@ -2498,6 +2622,12 @@ pub const TerminalView = struct {
         const was_tracking = self.selecting and self.mouseTracking() and !state.shift_mask;
         const was_selecting = self.selecting;
         self.selecting = false;
+        self.stopAutoscroll();
+        if (was_selecting and !was_tracking and button == 1) {
+            const cell = self.cellAt(x, y);
+            const at = self.term.screens.active.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } });
+            self.gesture.release(&self.term, .{ .pin = at });
+        }
         if (was_tracking) {
             self.sendMouse(.release, mouseButton(button), x, y, state);
             return;
@@ -2532,11 +2662,18 @@ pub const TerminalView = struct {
             return;
         }
         if (!self.selecting) return;
-        const anchor = self.anchorPin() orelse return;
         const cell = self.cellAt(x, y);
         const screen = self.term.screens.active;
         const pin = screen.pages.pin(.{ .viewport = .{ .x = cell.col, .y = cell.row } }) orelse return;
-        screen.select(vt.Selection.init(anchor, pin, state.alt_mask)) catch return;
+        if (self.gesture.drag(&self.term, .{
+            .pin = pin,
+            .xpos = x,
+            .ypos = y,
+            .rectangle = state.alt_mask,
+            .word_boundary_codepoints = &word_boundaries,
+            .geometry = self.dragGeometry(),
+        })) |sel| screen.select(sel) catch return;
+        self.updateAutoscroll();
         self.scheduleRefresh();
     }
 
@@ -2550,6 +2687,14 @@ pub const TerminalView = struct {
             return 1;
         }
         self.scroll_accum += dy * 3;
+        // A full-screen program that does not track the mouse (less, man, vim) gets arrow keys.
+        if (self.term.screens.active_key == .alternate and self.term.modes.get(.mouse_alternate_scroll)) {
+            const keys: isize = @intFromFloat(@trunc(std.math.clamp(self.scroll_accum, -30, 30)));
+            self.scroll_accum -= @floatFromInt(keys);
+            var buf: [96]u8 = undefined;
+            if (keys != 0 and !self.read_only) self.pty.send(altScrollKeys(&buf, self.term.modes.get(.cursor_keys), keys));
+            return 1;
+        }
         const lines: isize = @intFromFloat(self.scroll_accum);
         if (lines != 0) {
             self.scroll_accum -= @floatFromInt(lines);
@@ -2712,7 +2857,7 @@ pub const TerminalView = struct {
         var n: usize = 0;
         const add = struct {
             fn f(list: []common.contextmenu.Item, count: *usize, label: [:0]const u8, item: MenuItem, enabled: bool) void {
-                list[count.*] = .{ .label = label, .id = @intFromEnum(item), .enabled = enabled };
+                list[count.*] = .{ .label = label, .id = @backingInt(item), .enabled = enabled };
                 count.* += 1;
             }
         }.f;
@@ -2737,7 +2882,7 @@ pub const TerminalView = struct {
     }
 
     fn onMenuChosen(self: *TerminalView, id: usize) void {
-        const item: MenuItem = @enumFromInt(id);
+        const item: MenuItem = @fromBackingInt(@intCast(id));
         switch (item) {
             .copy => self.copySelection(),
             .copy_html => self.copySelectionHtml(),
@@ -2784,6 +2929,7 @@ pub const TerminalView = struct {
     /// for when a program left it in a strange state.
     pub fn reset(self: *TerminalView) void {
         self.term.fullReset();
+        self.gesture.reset(&self.term);
         self.needs_full_repaint = true;
         self.scheduleRefresh();
     }

@@ -100,6 +100,59 @@ fn windowOfTab(tab: *Tab) ?*TermWindow {
     for (all_windows.items) |w| if (std.mem.indexOfScalar(*Tab, w.tabs.items, tab) != null) return w;
     return null;
 }
+/// Writes every window's tabs, their splits and each pane's folder, to open again at the next start
+/// (term.toml: restore-session). `exclude` is a window that is closing and is left out. Nothing is written
+/// by an instance run for a command, by the drop-down terminal, or once the program is ending on a signal.
+fn writeSession(config: *common.Config, exclude: ?*TermWindow) void {
+    if (started_with_command or session_frozen) return;
+    for (all_windows.items) |w| if (w.dropdown) return;
+    const gpa = config.allocator;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    if (config.getBool("terminal", "restore-session", false)) {
+        for (all_windows.items) |w| {
+            if (w == exclude or w.tabs.items.len == 0) continue;
+            out.writer.writeAll("W\t\n") catch return;
+            for (w.tabs.items) |tab| {
+                out.writer.print("T\t{s}\t{s}\n", .{ session.field(tab.profileName()), session.field(tab.custom_title orelse "") }) catch return;
+                w.writeTree(&out.writer, tab, tab.root.as(gtk.Widget).getFirstChild() orelse continue) catch return;
+            }
+        }
+    }
+    const file = common.paths.userStateFile(gpa, "term-session") catch return;
+    defer gpa.free(file);
+    if (std.fs.path.dirname(file)) |dir| common.fsio.makePath(dir) catch {};
+    common.fsio.writeFileAtomic(file, out.written()) catch {};
+}
+
+/// Writes the session a few seconds after the last change (tabs and splits come and go in bursts), so a
+/// crash or a killed session loses little. Only when the session is kept at all.
+fn scheduleSessionSave() void {
+    if (session_save_source != 0 or session_frozen or started_with_command or all_windows.items.len == 0) return;
+    if (!all_windows.items[0].config.getBool("terminal", "restore-session", false)) return;
+    session_save_source = glib.timeoutAddSeconds(3, TermWindow.onSaveDue, null);
+}
+
+extern fn g_unix_signal_add(signum: c_int, handler: *const fn (?*anyopaque) callconv(.c) c_int, data: ?*anyopaque) c_uint;
+
+/// SIGTERM and SIGHUP (the session ending, a terminal closed under us) save the session and end the program
+/// in the ordinary way, instead of dying with the tabs unwritten.
+pub fn installSignalHandlers(app: *gtk.Application) void {
+    signal_app = app;
+    _ = g_unix_signal_add(15, onEndSignal, null);
+    _ = g_unix_signal_add(1, onEndSignal, null);
+}
+
+fn onEndSignal(_: ?*anyopaque) callconv(.c) c_int {
+    if (all_windows.items.len > 0) writeSession(all_windows.items[0].config, null);
+    // The windows that close from here on must not write the session again.
+    session_frozen = true;
+    // The windows go the ordinary way (their shells end, their memory is freed), then the program.
+    while (all_windows.items.len > 0) all_windows.items[all_windows.items.len - 1].window.as(gtk.Window).destroy();
+    if (signal_app) |a| a.as(gio.Application).quit();
+    return 0;
+}
+
 /// The pane being dragged by its title bar.
 var dragged_pane: ?*Pane = null;
 /// Every open window, so a dragged tab can join another and the session is
@@ -108,6 +161,12 @@ var all_windows: std.ArrayList(*TermWindow) = .empty;
 /// An instance run for a command (`-e`) restores no session, so it must not
 /// write over the saved one either (R3-TRM-004).
 pub var started_with_command = false;
+/// After SIGTERM or SIGHUP the session is final: windows that close while the program ends write nothing.
+var session_frozen = false;
+/// The timer that writes the session a few seconds after the tabs or splits changed.
+var session_save_source: c_uint = 0;
+/// The application, for the signal handlers.
+var signal_app: ?*gtk.Application = null;
 
 /// Every window action with its default shortcut; term.toml's [shortcuts]
 /// group can give any of them another (or none, with "").
@@ -185,6 +244,9 @@ pub const TermWindow = struct {
     closing: bool = false,
     /// The user agreed to close although programs were running.
     close_confirmed: bool = false,
+    /// The session was saved, this window's last tab in it, just before that tab went: closing the
+    /// empty window must not write it again (see `session.onWindowClose`).
+    keep_session: bool = false,
     menu_bar: ?*gtk.PopoverMenuBar = null,
     zoom: f64 = 1.0,
     /// The drop-down terminal (dkde-term --dropdown): no menu bar, shown and
@@ -626,7 +688,17 @@ pub const TermWindow = struct {
         if (!self.dropdown and self.window.as(gtk.Window).isMaximized() == 0 and self.window.as(gtk.Window).isFullscreen() == 0 and w.getWidth() > 0) {
             common.winmemory.save(self.config.allocator, .term, w.getWidth(), w.getHeight(), null);
         }
-        if (all_windows.items.len <= 1 and !self.dropdown and !started_with_command) self.saveSession();
+        const save = session.onWindowClose(.{
+            .windows = all_windows.items.len,
+            .empty = self.tabs.items.len == 0,
+            .saved_before_empty = self.keep_session,
+            .transient = self.dropdown or started_with_command,
+        });
+        switch (save) {
+            .keep => {},
+            .all_windows => writeSession(self.config, null),
+            .others => writeSession(self.config, self),
+        }
     }
 
     // ---- profiles and containers -----------------------------------------------
@@ -897,6 +969,7 @@ pub const TermWindow = struct {
         tab.refreshLabel();
         self.select(tab);
         self.updateTransparency();
+        scheduleSessionSave();
     }
 
     /// Takes `tab` out of this window without stopping its panes (it is
@@ -1027,6 +1100,7 @@ pub const TermWindow = struct {
         tab.refreshLabel();
         tab.window.updateWindowTitle();
         ctx.popover.popdown();
+        scheduleSessionSave();
     }
 
     fn onRenameClosed(pop: *gtk.Popover, ctx: *RenameCtx) callconv(.c) void {
@@ -1071,6 +1145,7 @@ pub const TermWindow = struct {
         self.refreshHeaders(tab);
         self.updateTransparency();
         pane.view.grabFocus();
+        scheduleSessionSave();
     }
 
     /// Replaces `old` with a split holding `old` first and `new` second.
@@ -1135,6 +1210,7 @@ pub const TermWindow = struct {
         }
         self.refreshHeaders(tab);
         self.updateTransparency();
+        scheduleSessionSave();
     }
 
     /// Pane title bars show while the tab is split (a setting can hide them).
@@ -1442,6 +1518,11 @@ pub const TermWindow = struct {
     fn closeTab(self: *TermWindow, tab: *Tab) void {
         if (self.closing) return;
         const index = std.mem.indexOfScalar(*Tab, self.tabs.items, tab) orelse return;
+        // The last tab of the last window: the session keeps it (typing `exit` is the commonest way to leave).
+        if (self.tabs.items.len == 1 and all_windows.items.len == 1 and !self.dropdown and !started_with_command) {
+            writeSession(self.config, null);
+            self.keep_session = true;
+        }
         _ = self.tabs.orderedRemove(index);
 
         if (self.group_leader == tab.button) self.group_leader = if (self.tabs.items.len > 0) self.tabs.items[0].button else null;
@@ -1459,6 +1540,7 @@ pub const TermWindow = struct {
         }
         self.select(self.tabs.items[@min(index, self.tabs.items.len - 1)]);
         self.updateTransparency();
+        scheduleSessionSave();
     }
 
     fn updateWindowTitle(self: *TermWindow) void {
@@ -1710,22 +1792,10 @@ pub const TermWindow = struct {
 
     // ---- the session ------------------------------------------------------------
 
-    /// Writes the tabs, their splits and each pane's folder, to open again
-    /// at the next start (term.toml: restore-session).
-    fn saveSession(self: *TermWindow) void {
-        const gpa = self.allocator;
-        var out: std.Io.Writer.Allocating = .init(gpa);
-        defer out.deinit();
-        if (self.config.getBool("terminal", "restore-session", false)) {
-            for (self.tabs.items) |tab| {
-                out.writer.print("T\t{s}\t{s}\n", .{ session.field(tab.profileName()), session.field(tab.custom_title orelse "") }) catch return;
-                self.writeTree(&out.writer, tab, tab.root.as(gtk.Widget).getFirstChild() orelse continue) catch return;
-            }
-        }
-        const file = common.paths.userStateFile(gpa, "term-session") catch return;
-        defer gpa.free(file);
-        if (std.fs.path.dirname(file)) |dir| common.fsio.makePath(dir) catch {};
-        common.fsio.writeFileAtomic(file, out.written()) catch {};
+    fn onSaveDue(_: ?*anyopaque) callconv(.c) c_int {
+        session_save_source = 0;
+        if (all_windows.items.len > 0) writeSession(all_windows.items[0].config, null);
+        return 0;
     }
 
     fn writeTree(self: *TermWindow, w: *std.Io.Writer, tab: *Tab, node: *gtk.Widget) !void {
@@ -1767,8 +1837,7 @@ pub const TermWindow = struct {
         widget.as(gobject.Object).unref();
     }
 
-    /// Opens the tabs of the last session in this (empty) window; false
-    /// when there were none.
+    /// Opens the windows of the last session, the first in this (empty) one; false when there were none.
     pub fn restoreSession(self: *TermWindow) bool {
         if (!self.config.getBool("terminal", "restore-session", false)) return false;
         const gpa = self.allocator;
@@ -1778,7 +1847,26 @@ pub const TermWindow = struct {
         defer gpa.free(text);
         var parsed = session.parse(gpa, text) catch return false;
         defer parsed.deinit(gpa);
+        var first = true;
+        var index: u16 = 0;
+        while (index < session.windowCount(parsed)) : (index += 1) {
+            const target = if (first) self else createEmpty(gpa, self.app, self.config) catch continue;
+            if (!target.restoreWindow(parsed, index)) {
+                // Nothing of this window came back: a window made for it is not left empty.
+                if (!first) target.window.as(gtk.Window).destroy();
+                continue;
+            }
+            if (!first) target.present();
+            first = false;
+        }
+        return !first;
+    }
+
+    /// Opens the tabs of window `index` of `parsed` in this (empty) window; false when none opened.
+    fn restoreWindow(self: *TermWindow, parsed: session.Session, index: u16) bool {
+        const gpa = self.allocator;
         for (parsed.tabs) |t| {
+            if (t.window != index) continue;
             const tab = self.makeTab() catch continue;
             tab.custom_title = if (t.title.len > 0) gpa.dupe(u8, t.title) catch null else null;
             const built = self.buildNode(tab, parsed.nodes, t.first) catch {
@@ -1822,9 +1910,8 @@ pub const TermWindow = struct {
                 paned.setResizeEndChild(1);
                 paned.setShrinkStartChild(0);
                 paned.setShrinkEndChild(0);
+                // A visible splitter, apart from the panes' title bars (as in Konsole).
                 paned.setWideHandle(1);
-        // A visible splitter, apart from the panes' title bars (as in Konsole).
-        paned.setWideHandle(1);
                 paned.as(gtk.Widget).setHexpand(1);
                 paned.as(gtk.Widget).setVexpand(1);
                 paned.setStartChild(a.widget);

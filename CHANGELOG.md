@@ -2,6 +2,17 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
+## Unreleased
+
+- Terminal: the session (windows, tabs, splits) is written a few seconds after it changes and when dkde-term gets
+  SIGTERM or SIGHUP, so a logout no longer loses it. Every window comes back, not only the last one, and the last tab
+  stays in the session when its shell ends (typing `exit`). A damaged session file cannot start more than 8 windows,
+  32 tabs in each, 16 panes in a tab.
+- Terminal: double-click selects a word and triple-click a line; dragging a selection above or below the text scrolls
+  it; the mouse wheel scrolls `less`, `man` and `vim` (arrow keys, as xterm's alternate scroll).
+- Terminal: a starting folder that is gone no longer stops a tab from opening (the home folder is used); `~` works in
+  a profile's `directory`. Container names that start with `-` are not offered.
+
 ## 0.3.9-rc30 (2026-12-24)
 
 - Shake to find: the pointer keeps growing while you shake, up to a third of the screen's height. Settings > Mouse has

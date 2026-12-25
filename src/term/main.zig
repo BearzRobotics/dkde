@@ -30,6 +30,7 @@ const App = struct {
             std.log.warn("stylesheet not loaded: {s}", .{@errorName(err)});
         self.appearance = common.style.Appearance.create(self.allocator) catch null;
 
+        window_mod.installSignalHandlers(app);
         // Without a command, the tabs of the last session come back.
         if (self.command != null) window_mod.started_with_command = true;
         const window = (if (self.command == null and !self.dropdown) blk: {

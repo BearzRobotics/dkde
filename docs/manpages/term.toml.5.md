@@ -34,7 +34,7 @@ Validation: a value of the wrong type is ignored with a warning in the log ("ter
 | default-profile | string | "dksh" | Profile of new tabs and windows. |
 | scrollback-lines | integer | 10000 | Lines of history per terminal; negative counts as 0. Settings allows 0 to 1 000 000. Also used by embedded terminal panels. |
 | menu-mnemonics | boolean | false | When true, the menu titles have Alt mnemonics (Alt+F File, Alt+E Edit, Alt+V View, Alt+P Panes, Alt+T Tabs) and those keys open the menus instead of reaching the program. Read when a window opens; Settings > Terminal > Alt menu shortcuts. |
-| restore-session | boolean | false | Reopen the tabs, splits and folders of the last session when started without a command; when false the saved session is emptied. An instance started with **-e** neither restores nor writes it. |
+| restore-session | boolean | false | Reopen the windows, tabs, splits and folders of the last session when started without a command (at most 8 windows, 32 tabs per window, 16 panes per tab); when false the saved session is emptied. An instance started with **-e** neither restores nor writes it. |
 | pane-headers | boolean | true | Title bar on each pane of a split tab. |
 | dropdown-height | integer | 45 | Height of the drop-down terminal in percent of the screen, clamped to 10-95. |
 | width, height | integer | 900, 560 | Size of a new window in pixels (at least 300 by 200). The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). A profile's columns and rows override them. |
@@ -70,7 +70,7 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | command | string | "" | Program and arguments, split as a shell would (quotes allowed): "ssh myserver". Empty runs $SHELL (/bin/sh if unset). If the text cannot be split it is run as one program name. |
-| directory | string | "" | Starting folder; empty is the working directory of the caller of dkde-term (usually home). New tabs and splits made from a tab use that tab's current folder instead. |
+| directory | string | "" | Starting folder; a leading `~` is the home folder. Empty is the home folder; a folder that does not exist is replaced by it, with a line in the log. New tabs and splits made from a tab use that tab's current folder instead. |
 | mode | string | "normal" | "normal", or "dkconsole" to look and work as dkconsole(1) does (its own settings files); any other text means normal. |
 | font | string | "Monospace 11" | Pango font description. |
 | color-scheme | string | "linux" | linux, campbell, one-half-dark, one-half-light, solarized-dark, solarized-light, tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord, monokai, tomorrow-night, catppuccin-mocha. Case-insensitive; an unknown name gives linux. |
