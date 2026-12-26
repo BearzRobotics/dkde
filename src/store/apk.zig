@@ -72,10 +72,14 @@ fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sour
     try upgrade_argv.appendSlice(a, &.{ "list", "--upgradable" });
     try out.append(a, .{ .argv = try upgrade_argv.toOwnedSlice(a), .parse = parseUpgradable, .optional = true });
 
-    // 4. The catalog beside each repository's index. Each is optional: one that is missing is not an error.
+    // 4. The catalog beside each repository's index, and the signature that vouches for it (read first and kept for
+    // the catalog's step). Each is optional: one that is missing is not an error.
     catalogs_expected = 0;
     for (catalog_sources) |r| {
         if (catalogArgv(a, r) catch null) |argv| {
+            if (siblingArgv(a, r, catalog_name ++ ".sig") catch null) |sig_argv| {
+                try out.append(a, .{ .argv = sig_argv, .parse = parseCatalogSignature, .optional = true });
+            }
             try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true });
             catalogs_expected += 1;
         }
@@ -215,8 +219,41 @@ const CatalogEntry = struct {
     icon: []const u8 = "",
 };
 
+/// With this set (store.toml `[apk] require-signed-catalog = true`) a catalog with no signature is ignored, as one with
+/// a wrong signature always is. Off by default: a repository that does not sign its catalog yet keeps working.
+pub var require_signed_catalog = false;
+
+/// The signature read by the step before `parseCatalog` (empty: there was none).
+var pending_catalog_signature: [2048]u8 = undefined;
+var pending_catalog_signature_len: usize = 0;
+
+fn parseCatalogSignature(_: *backend.Builder, text: []const u8) void {
+    const t = std.mem.trim(u8, text, " \t\r\n");
+    pending_catalog_signature_len = if (t.len <= pending_catalog_signature.len) t.len else 0;
+    @memcpy(pending_catalog_signature[0..pending_catalog_signature_len], t[0..pending_catalog_signature_len]);
+}
+
+/// Whether a catalog may be used: signed by a key apk trusts, or (unless signing is required) not signed at all.
+/// A signature that does not match is never accepted: it means the file is not what the repository published.
+fn catalogTrusted(gpa: std.mem.Allocator, text: []const u8, sig: []const u8, keys: []const u8) bool {
+    if (sig.len == 0) {
+        if (require_signed_catalog) {
+            log.warn("catalog.json is ignored: it has no signature and store.toml asks for one", .{});
+            return false;
+        }
+        log.info("catalog.json has no signature (the repository does not sign it); using it", .{});
+        return true;
+    }
+    if (licenses.verifyAgainstKeys(gpa, keys, text, sig)) return true;
+    log.warn("catalog.json is ignored: its signature is not by a key apk trusts", .{});
+    return false;
+}
+
 fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
+    const sig = pending_catalog_signature[0..pending_catalog_signature_len];
+    defer pending_catalog_signature_len = 0;
+    if (!catalogTrusted(gpa, text, sig, key_dir)) return;
     const clean = backend.withoutBadUtf8(gpa, text) catch null;
     defer if (clean) |c| gpa.free(c);
     const parsed = std.json.parseFromSlice([]const CatalogEntry, gpa, clean orelse text, .{ .ignore_unknown_fields = true }) catch |err| {
@@ -474,12 +511,14 @@ test "one catalog per repository, and exact mode only when every one was read" {
     const a = arena.allocator();
     const two = [_][]const u8{ "http://a/x86_64/Packages.adb", "http://b/x86_64/Packages.adb" };
     const s = try stepsFor(a, &two, &two);
-    // Three reads, a catalog for each repository, then for each its licence signature and licences.
-    try std.testing.expectEqual(@as(usize, 9), s.len);
-    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[3].argv[s[3].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[4].argv[s[4].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json.sig", s[5].argv[s[5].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json", s[6].argv[s[6].argv.len - 1]);
+    // Three reads, for each repository a catalog signature and its catalog, then for each its licence signature and licences.
+    try std.testing.expectEqual(@as(usize, 11), s.len);
+    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json.sig", s[3].argv[s[3].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://a/x86_64/catalog.json", s[4].argv[s[4].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json.sig", s[5].argv[s[5].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://b/x86_64/catalog.json", s[6].argv[s[6].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json.sig", s[7].argv[s[7].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://a/x86_64/licenses.json", s[8].argv[s[8].argv.len - 1]);
     try std.testing.expectEqual(@as(usize, 2), catalogs_expected);
 
     var b = backend.Builder.init(std.testing.allocator);
@@ -502,6 +541,42 @@ test "one catalog per repository, and exact mode only when every one was read" {
     try std.testing.expect(!b.find(.apk, "lib").?.is_app);
 }
 
+test "a catalog counts when signed by a trusted key, or unsigned unless signing is required" {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const keys = try std.fmt.allocPrint(gpa, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer gpa.free(keys);
+    try tmp.dir.writeFile(common.fsio.io(), .{ .sub_path = "test.rsa.pub", .data = licenses.test_pem });
+    const saved = require_signed_catalog;
+    defer require_signed_catalog = saved;
+
+    require_signed_catalog = false;
+    // A good signature, none (a repository that does not sign yet), and a wrong one.
+    try std.testing.expect(catalogTrusted(gpa, licenses.test_data, licenses.test_sig, keys));
+    try std.testing.expect(catalogTrusted(gpa, licenses.test_data, "", keys));
+    try std.testing.expect(!catalogTrusted(gpa, "[{\"package\":\"evil\"}]", licenses.test_sig, keys));
+    try std.testing.expect(!catalogTrusted(gpa, licenses.test_data, "AAAA", keys));
+    // No trusted key at all: a signature cannot be checked, so it does not count.
+    try std.testing.expect(!catalogTrusted(gpa, licenses.test_data, licenses.test_sig, ".zig-cache/no-such-key-folder"));
+    // Required: unsigned is refused too; a good one still counts.
+    require_signed_catalog = true;
+    try std.testing.expect(!catalogTrusted(gpa, licenses.test_data, "", keys));
+    try std.testing.expect(catalogTrusted(gpa, licenses.test_data, licenses.test_sig, keys));
+
+    // parseCatalog goes through the same check: a catalog with a bad signature adds nothing.
+    require_signed_catalog = false;
+    var b = backend.Builder.init(gpa);
+    defer b.deinit();
+    parseAvailable(&b, "[{\"name\":\"mpv\",\"version\":\"1\"}]");
+    const sig = "AAAA";
+    @memcpy(pending_catalog_signature[0..sig.len], sig);
+    pending_catalog_signature_len = sig.len;
+    parseCatalog(&b, "[{\"package\":\"mpv\",\"name\":\"Hijacked\"}]");
+    try std.testing.expect(!b.have_catalog);
+    try std.testing.expectEqual(@as(usize, 0), pending_catalog_signature_len);
+}
+
 test "package names from apk's name-version-release" {
     try std.testing.expectEqualStrings("firefox", packageName("firefox-161.0-r8"));
     try std.testing.expectEqualStrings("gtk+3", packageName("gtk+3-3.24.43-r2"));
@@ -514,19 +589,21 @@ test "the commands" {
     const a = arena.allocator();
     const repos = [_][]const u8{"http://192.168.0.160:8080/x86_64/Packages.adb"};
     const s = try steps(a, &repos);
-    try std.testing.expectEqual(@as(usize, 6), s.len);
+    try std.testing.expectEqual(@as(usize, 7), s.len);
     try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[3].argv[s[3].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[4].argv[s[4].argv.len - 1]);
-    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json", s[5].argv[s[5].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json.sig", s[3].argv[s[3].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[4].argv[s[4].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[5].argv[s[5].argv.len - 1]);
+    try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json", s[6].argv[s[6].argv.len - 1]);
     // No repository given and the system's list not read here: no catalog to look for.
     const plain = try stepsFor(a, &.{}, &.{});
     try std.testing.expectEqual(@as(usize, 3), plain.len);
     // A repository that is a file.
     const local = try steps(a, &.{"/srv/repo/x86_64/Packages.adb"});
     try std.testing.expectEqualStrings("cat", local[3].argv[0]);
+    try std.testing.expectEqualStrings("cat", local[4].argv[0]);
 
     const add = try change(a, &repos, .install, "mpv");
     try std.testing.expect(add.needs_root);

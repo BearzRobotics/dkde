@@ -8,6 +8,7 @@
 //! `~/.config/dkde/store.toml` can name repositories, for a system whose own list is not the one to use:
 //!     [apk]
 //!     repositories = ["http://host:8080/x86_64/Packages.adb"]
+//!     require-signed-catalog = true     (refuse a catalog.json that has no catalog.json.sig by a key in /etc/apk/keys)
 //! `DKDE_STORE_SELECT=id` and `DKDE_STORE_ACTION=1` select an app and press its button (for tests).
 //! `DKDE_STORE_OUTPUT=1` starts maximized with the output shown (for tests).
 //! `DKDE_STORE_SEARCH=text` starts with that typed in the search box (for tests).
@@ -419,6 +420,7 @@ pub const Store = struct {
     fn repositoriesFor(a: std.mem.Allocator, provider: [:0]const u8) []const []const u8 {
         var cfg = common.Config.load(a, "store.toml") catch return &.{};
         defer cfg.deinit();
+        if (std.mem.eql(u8, provider, "apk")) apk.require_signed_catalog = cfg.getBool("apk", "require-signed-catalog", false);
         const maybe = cfg.getStringList(a, provider, "repositories") catch return &.{};
         const list = maybe orelse return &.{};
         return @ptrCast(list);

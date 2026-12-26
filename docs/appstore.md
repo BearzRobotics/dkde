@@ -45,7 +45,9 @@ it to `providers` in `src/store/main.zig`; the window does not change. Settings 
   command provided and a GTK, Qt, SDL, X11 or Wayland library needed) and the list is noisy (dbus, ffmpeg
   and gcr appear); "Show libraries and tools" lists the rest either way.
   **Request for the repository builder (dkbuild):** generate this file from the desktop entries in the built packages
-  and publish it next to `Packages.adb` in every repository (and the repository ISO).
+  and publish it next to `Packages.adb` in every repository (and the repository ISO), and sign it as `licenses.json` is:
+  `catalog.json.sig`, the base64 of an RSA SHA-256 signature with the key in `/etc/apk/keys`. The store ignores a catalog
+  whose signature is wrong, and with `require-signed-catalog = true` in store.toml also one with none.
 - Writing: `apk add|del|upgrade` run through `common.elevate` (sudo with the dkde password dialog). No
   separate root helper: apk checks its own arguments, and the package names come from the repository's list.
   The repositories of store.toml are passed on the command line, so an install uses the same ones the list did.

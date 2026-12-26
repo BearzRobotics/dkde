@@ -254,7 +254,7 @@ pub fn fullTextUrl(buf: []u8, id: []const u8) []const u8 {
 // ---- tests -------------------------------------------------------------------------------------------------
 
 
-const test_pem =
+pub const test_pem =
     \\-----BEGIN PUBLIC KEY-----
     \\MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr9b7k2SeNy+DH9Rl+y8K
     \\MzY2LpnI4t/p6Kqo9pSxOJGrO3eK1dTpy92mi47G7ZcfJiIvUCtRACsk9XgXXtX+
@@ -265,8 +265,8 @@ const test_pem =
     \\HwIDAQAB
     \\-----END PUBLIC KEY-----
 ;
-const test_data = "[{\"package\":\"a\"}]";
-const test_sig = "ZPwrN6X5jgQ9rqpcimX6p588dGeq69PxRQL8C7XaYjXPmLOJzuFDQE71Pbi4RXnH2JvMxV3lBLOKSvf1DKSVEgHldVKWWqIkxcD4eG9lMGCNmOinNy13VsttGMTID2scRkduV9A7Eafk5UWbhEl3tm2f2Bb7LvUCUF4/9kGWgssZW8wlpzFlUMFg1mRkeep/MsIO4sDfKTK2FBlwvm4nOS9x/g43CBkX2VT20f8gV5aAjs9Mc4K+LpxkMZD8qbSnt9uVp3pclUmYZ08oeXUnhFRzfi34cim/BSOhr22veS8cjOWzg5NnlHjWpkxoZ7sh8ir8/xn2tDcsfzESA+ZfDg==";
+pub const test_data = "[{\"package\":\"a\"}]";
+pub const test_sig = "ZPwrN6X5jgQ9rqpcimX6p588dGeq69PxRQL8C7XaYjXPmLOJzuFDQE71Pbi4RXnH2JvMxV3lBLOKSvf1DKSVEgHldVKWWqIkxcD4eG9lMGCNmOinNy13VsttGMTID2scRkduV9A7Eafk5UWbhEl3tm2f2Bb7LvUCUF4/9kGWgssZW8wlpzFlUMFg1mRkeep/MsIO4sDfKTK2FBlwvm4nOS9x/g43CBkX2VT20f8gV5aAjs9Mc4K+LpxkMZD8qbSnt9uVp3pclUmYZ08oeXUnhFRzfi34cim/BSOhr22veS8cjOWzg5NnlHjWpkxoZ7sh8ir8/xn2tDcsfzESA+ZfDg==";
 
 test "a signature made with the key verifies, and nothing else does" {
     try verifyWith(test_pem, test_data, test_sig);
