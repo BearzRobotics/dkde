@@ -221,6 +221,7 @@ directory = "/srv"
 # LIMITATIONS
 * Not unique: every start creates a window (no D-Bus service).
 * Fonts and colour schemes apply to new tabs; opacity and the background picture change in open tabs at once.
+* **Copy mode** (Ctrl+Shift+Space, or **copy-mode** in `[shortcuts]`): select and copy with the keyboard alone. A cursor appears where the program's cursor is. The arrows or **h j k l** move it (at the top or bottom of the screen they scroll the history), **w** and **b** go by words, **0** or Home and **$** or End to the start and end of the row, **g** and **G** to the top and bottom of the history, PageUp and PageDown by a screen. **v** or Space starts a selection (and ends it when pressed again), **V** selects whole lines, and **y** or Enter copies it and leaves; Esc or **q** leaves without copying. The letters are the ones the keys type, so they follow your layout. A mouse click or a change of the window's size also ends copy mode. Keys with Ctrl or Alt are not taken by it.
 * **Background picture:** Settings, Terminal, Appearance has **Background picture** (a path), **Picture fit** (cover, contain, stretch, center, tile) and **Picture strength**. The picture is drawn over the background colour and under the text; it is not drawn in dkconsole mode. See `background-image` in term.toml(5).
 * Not verified: behaviour with more than one monitor for the drop-down (the first monitor is used).
 * The terminal emulation is provided by libghostty-vt; features it lacks are lacking here.

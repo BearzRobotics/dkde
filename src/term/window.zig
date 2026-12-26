@@ -1633,6 +1633,7 @@ pub const TermWindow = struct {
             if (view) |v| v.setMonitors(self.checked("monitor-activity"), self.checked("monitor-silence"));
             return;
         }
+        if (eql(u8, action, "copy-mode")) return if (view) |v| v.startCopyMode();
         if (eql(u8, action, "find")) {
             self.search_bar.setSearchMode(1);
             _ = self.search_entry.as(gtk.Widget).grabFocus();

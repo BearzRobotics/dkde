@@ -63,11 +63,11 @@ Validation: a value of the wrong type is ignored with a warning in the log ("ter
 | zoom-out | Ctrl+- | zoom-reset | Ctrl+0 |
 | prompt-previous | Ctrl+Shift+Up | prompt-next | Ctrl+Shift+Down |
 | page-up | Shift+PageUp | page-down | Shift+PageDown |
-| paste-selection | Shift+Insert | | |
+| paste-selection | Shift+Insert | copy-mode | Ctrl+Shift+Space |
 
 Older keys stay valid in addition: Alt+Shift++ (split-right), Alt+Shift+- (split-down), Ctrl+= , Ctrl+keypad-plus (zoom-in), Ctrl+keypad-minus (zoom-out). They apply only while the action has no entry of its own in [shortcuts]; giving it one, even "", ends them. prompt-previous, prompt-next, page-up, page-down and paste-selection act only while the terminal itself has the focus.
 
-**Keys that programs in the terminal also want.** A shortcut here is caught before the program sees it. The ones most often missed are Ctrl+PageUp and Ctrl+PageDown (next-tab, prev-tab; some editors and tmux setups use them), Ctrl+0, Ctrl+- and Ctrl++ (zoom; Ctrl+- is also undo in some editors), Shift+PageUp, Shift+PageDown and Shift+Insert, and Ctrl+Shift+arrows. To give one back to the program, set its action to "" (for example **next-tab = ""**). The terminal panel in dkde-files and dkde-edit has no [shortcuts] table; it keeps Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+Up and Down, Shift+PageUp and PageDown and Shift+Insert.
+**Keys that programs in the terminal also want.** A shortcut here is caught before the program sees it. The ones most often missed are Ctrl+PageUp and Ctrl+PageDown (next-tab, prev-tab; some editors and tmux setups use them), Ctrl+0, Ctrl+- and Ctrl++ (zoom; Ctrl+- is also undo in some editors), Shift+PageUp, Shift+PageDown and Shift+Insert, and Ctrl+Shift+arrows. To give one back to the program, set its action to "" (for example **next-tab = ""**). The terminal panel in dkde-files and dkde-edit has no [shortcuts] table; it keeps Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+Space (copy mode), Ctrl+Shift+Up and Down, Shift+PageUp and PageDown and Shift+Insert.
 
 # ["profile:NAME"]
 NAME is shown in the profile menu. Keys left out use the defaults.

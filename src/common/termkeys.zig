@@ -30,6 +30,7 @@ pub const actions = [_]Action{
     .{ .name = "paste-selection", .label = "Paste selection", .accel = "<Shift>Insert" },
     .{ .name = "select-all", .label = "Select all", .accel = "<Control><Shift>a" },
     .{ .name = "find", .label = "Find", .accel = "<Control><Shift>f" },
+    .{ .name = "copy-mode", .label = "Copy mode (select with the keyboard)", .accel = "<Control><Shift>space" },
     .{ .name = "clear-scrollback", .label = "Clear scrollback", .accel = "<Control><Shift>k" },
     .{ .name = "reset", .label = "Reset terminal", .accel = null },
     .{ .name = "read-only", .label = "Read-only", .accel = null },

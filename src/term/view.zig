@@ -28,6 +28,7 @@ const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
 const images = @import("images.zig");
 const background = @import("background.zig");
+const copymode = @import("copymode.zig");
 const imgproto = @import("imgproto.zig");
 const status_mod = @import("status.zig");
 const Pty = @import("pty.zig").Pty;
@@ -575,6 +576,8 @@ pub const TerminalView = struct {
     surface: ?*cairo.Surface = null,
     /// The picture behind the text, when the profile names one.
     backdrop: background.Backdrop = .{},
+    /// The keyboard's copy mode (a cursor the keys move, and a selection made with them).
+    copy: copymode.CopyMode = .{},
     surface_w: c_int = 0,
     surface_h: c_int = 0,
     needs_full_repaint: bool = true,
@@ -905,6 +908,7 @@ pub const TerminalView = struct {
         rebalancePictures();
         self.image_cache.deinit(self.allocator);
         self.backdrop.deinit(self.allocator);
+        self.copy.end(&self.term);
         self.pictures.deinit();
         for (self.clip_objs, 0..) |c, i| if (c) |clip| if (self.clip_handlers[i] != 0) gobject.signalHandlerDisconnect(clip.as(gobject.Object), self.clip_handlers[i]);
         for (self.clip_cache) |t| if (t) |bytes| self.allocator.free(bytes);
@@ -1501,6 +1505,8 @@ pub const TerminalView = struct {
         }) catch |err| log.warn("resize failed: {s}", .{@errorName(err)});
         self.pty.resize(self.ptySize());
 
+        // The cells mean something else now.
+        self.endCopyMode();
         if (self.surface) |s| s.destroy();
         self.surface_w = width;
         self.surface_h = height;
@@ -2146,6 +2152,7 @@ pub const TerminalView = struct {
         // Also with none left to show, so that deleted pictures' surfaces are freed.
         if (!self.image_cache.empty() or self.image_cache.map.count() > 0) self.image_cache.draw(self.allocator, cr, &self.term, self.padX(), self.padY(), self.cell_w, self.cell_h);
         if (self.look == null) self.drawCursor(cr);
+        if (self.copy.active) self.drawCopyCursor(cr);
         self.updateImCursor();
         self.drawPreedit(cr);
         self.drawOverlays(cr);
@@ -2256,6 +2263,14 @@ pub const TerminalView = struct {
             first.as(gtk.EventController).setPropagationPhase(.capture);
             _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onLookKey, self, .{});
             _ = gtk.EventControllerKey.signals.key_released.connect(first, *TerminalView, &onLookKeyReleased, self, .{});
+            widget_.addController(first.as(gtk.EventController));
+        }
+
+        // Copy mode takes the keys before the input method: its letters are not text to be typed.
+        if (self.look == null) {
+            const first = gtk.EventControllerKey.new();
+            first.as(gtk.EventController).setPropagationPhase(.capture);
+            _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onCopyKey, self, .{});
             widget_.addController(first.as(gtk.EventController));
         }
 
@@ -2417,6 +2432,50 @@ pub const TerminalView = struct {
         return @intFromBool(self.sendKey(.press, keyval, keycode, state));
     }
 
+    /// Copy mode: every key is its own while it lasts (modifiers alone, and keys with Ctrl or Alt, are let through).
+    fn onCopyKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) c_int {
+        if (!self.copy.active) return 0;
+        if (keyval >= 0xffe1 and keyval <= 0xffee) return 0; // Shift, Control, Alt, Meta, Super, Caps Lock...
+        if (state.control_mask or state.alt_mask) return 0;
+        const k = copymode.keyOf(keyval) orelse return 1;
+        switch (self.copy.key(&self.term, k)) {
+            .stay => {},
+            .copy => {
+                self.copySelection();
+                self.endCopyMode();
+            },
+            .leave => self.endCopyMode(),
+        }
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+        self.area.as(gtk.Widget).queueDraw();
+        return 1;
+    }
+
+    /// Starts copy mode at the program's cursor (when it is in view), else at the bottom left.
+    pub fn startCopyMode(self: *TerminalView) void {
+        if (self.look != null or self.copy.active) return;
+        self.copy.start(&self.term, if (self.render.cursor.viewport) |pos| .{ .x = pos.x, .y = pos.y } else null);
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+        self.area.as(gtk.Widget).queueDraw();
+    }
+
+    pub fn endCopyMode(self: *TerminalView) void {
+        if (!self.copy.active) return;
+        self.copy.end(&self.term);
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+        self.area.as(gtk.Widget).queueDraw();
+    }
+
+    fn drawCopyCursor(self: *TerminalView, cr: *cairo.Context) void {
+        const color = self.render.colors.palette[11];
+        cr.setSourceRgba(@as(f64, @floatFromInt(color.r)) / 255.0, @as(f64, @floatFromInt(color.g)) / 255.0, @as(f64, @floatFromInt(color.b)) / 255.0, 0.7);
+        cr.rectangle(self.padX() + @as(f64, @floatFromInt(self.copy.x)) * self.cell_w, self.padY() + @as(f64, @floatFromInt(self.copy.y)) * self.cell_h, self.cell_w, self.cell_h);
+        cr.fill();
+    }
+
     /// The keys of dkconsole mode: its commands, help, copy mode and bindings.
     fn onLookKey(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) c_int {
         const l = self.look orelse return 0;
@@ -2533,6 +2592,10 @@ pub const TerminalView = struct {
                 },
                 gdk.KEY_v => {
                     self.pasteClipboard(false, "Ctrl+Shift+V");
+                    return true;
+                },
+                gdk.KEY_space => {
+                    self.startCopyMode();
                     return true;
                 },
                 // Jump between shell prompts (needs shell integration).
@@ -2730,6 +2793,7 @@ pub const TerminalView = struct {
 
     fn onPressed(gesture: *gtk.GestureClick, n_press: c_int, x: f64, y: f64, self: *TerminalView) callconv(.c) void {
         _ = self.area.as(gtk.Widget).grabFocus();
+        self.endCopyMode();
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
 
