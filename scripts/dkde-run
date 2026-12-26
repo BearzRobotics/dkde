@@ -357,6 +357,12 @@ fn logindSeat() {
 }
 if (!inline && blank("WAYLAND_DISPLAY") && blank("DISPLAY") && (blank("LIBSEAT_BACKEND") || env.LIBSEAT_BACKEND == "seatd") && !logindSeat()) {
 	const sock = blank("SEATD_SOCK") ? "/run/seatd.sock" : env.SEATD_SOCK
+	if (status(test -S $sock) != 0 && isDir("/run/systemd/seats")) {
+		# logind or elogind runs and there is no seatd: this login simply has no seat, which
+		# only a login on a virtual terminal gets (not a terminal window, ssh or dkconsole).
+		printErr("dkde-run: this login has no seat, so there is no display to draw on.\n")
+		fail(1, "run it with --inline to draw inside this terminal, or log in on a text console (Ctrl+Alt+F1) and run it there.")
+	}
 	if (status(test -S $sock) != 0) {
 		printErr("dkde-run: ${sock} does not exist, so seatd is not running.\n")
 		fail(1, "start and enable seatd (dinit: dinitctl start seatd; systemd: systemctl enable --now seatd; SysV: the seatd script), then run this again.")

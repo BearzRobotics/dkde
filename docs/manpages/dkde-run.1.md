@@ -81,6 +81,8 @@ Any other first argument beginning with a dash: "dkde-run: unknown option '*ARG*
 # SEATS
 Without **--inline**, when neither **WAYLAND_DISPLAY** nor **DISPLAY** is set, **LIBSEAT_BACKEND** is empty or **seatd**, and the login has no logind seat (**loginctl show-session $XDG_SESSION_ID -p Seat** is empty or unavailable), the script needs seatd's socket (*$SEATD_SOCK*, default */run/seatd.sock*):
 
+: "dkde-run: this login has no seat, so there is no display to draw on." and "run it with --inline to draw inside this terminal, or log in on a text console (Ctrl+Alt+F1) and run it there." (logind or elogind is running and this login is not on a virtual terminal). Exit 1.
+
 : "dkde-run: *SOCKET* does not exist, so seatd is not running." and "start and enable seatd (dinit: dinitctl start seatd; systemd: systemctl enable --now seatd; SysV: the seatd script), then run this again." Exit 1.
 
 : "dkde-run: *SOCKET* exists but *USER* cannot use it." and "add the user to the socket's group (usually video): sudo usermod -aG video *USER*, then sign in again." Exit 1.
