@@ -140,6 +140,10 @@ One stylesheet and shared theme variables; CSS-based customization remains suppo
 ### 10.4 Accessibility
 Keyboard navigation, readable scaling and contrast are design requirements; specify supported accessibility APIs before declaring conformance.
 
+**Supported accessibility API (2026-12-26, decided by the owner).** The API is AT-SPI2, which GTK4 exposes for its widgets over the accessibility bus (`org.a11y.Bus`, started on demand by the session bus). A screen reader such as Orca is the intended client of the GTK programs (settings, files, edit, term and the rest). Not covered, and not claimed: what dkde draws itself and does not give to GTK (the compositor's overlays, the snap layouts card, the on-screen keyboard's own drawing, the login screen's drawing, the PDF and image canvases), and the terminal's text as a stream. The aids that need no API are supported: text size, pointer size, high contrast, reduced motion and the focus ring (Settings > Accessibility), keyboard operation, and the on-screen keyboard.
+
+**Conformance is not declared.** It has not been tested with a screen reader. Known obstacles: the setup notes record that the session sets `NO_AT_BRIDGE=1` (dkde-setup writes it to the labwc environment), and `org.a11y.Bus` was refused on the FenrirOS test image. Before conformance is claimed: run Orca (or `accerciser`) against each program on the reference system and record what it announces, then decide whether `NO_AT_BRIDGE` stays.
+
 ## 11. Configuration and settings
 
 ### 11.1 Persistence

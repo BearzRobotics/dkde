@@ -65,6 +65,8 @@ mouse.
 0.16.0-alpha.7 skips an EXIT trap when a signal trap calls `exit()` during a script's last command: reported to the
 dksh session, worked around in `scripts/dev-session.dksh`.
 
+**Accessibility (2026-12-26):** spec 10.4 names AT-SPI2 via GTK4 and claims no conformance; the first job is to run Orca against each program with `NO_AT_BRIDGE` removed and write down what it says.
+
 **Next, in the owner's order:** accessibility settings (text size, cursor, reduce motion, sticky/slow keys, high
 contrast), store background update check, PDF vector print and multi-page selection, terminal hints/broadcast, window
 previews on the taskbar, OSK auto-show on text-field focus, recording, portal backend, then the smaller audit items.

@@ -106,8 +106,11 @@ Work in dkde itself, in the order that matters most:
    still has to start an input method (`fcitx5`, or `ibus-daemon` with `ibus-ui-gtk3 -i`)
    and set no `GTK_IM_MODULE`; dkde-edit and dkde-term then use it. X11 programs
    under Xwayland need XIM and are not covered.
-7. **Accessibility:** the session sets `NO_AT_BRIDGE=1`, so screen readers
-   cannot see dkde apps.
+7. **Accessibility:** the supported API is AT-SPI2 through GTK4 (`ai/DKDE-SPEC.md`
+   10.4). The session sets `NO_AT_BRIDGE=1` (it stops warnings where no accessibility
+   bus exists), and that may keep screen readers from seeing the apps; no screen reader
+   has been tried with dkde yet. To try one: install `at-spi2-core` and `orca`, remove
+   `NO_AT_BRIDGE` from `~/.config/labwc/environment`, log in again.
 
 ## 6. Autostart, in one place
 
