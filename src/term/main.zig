@@ -174,6 +174,7 @@ test {
     _ = @import("safety.zig");
     _ = @import("consolelook.zig");
     _ = @import("session.zig");
+    _ = @import("arrange.zig");
     _ = @import("dropdown.zig");
     _ = @import("schemes.zig");
 }

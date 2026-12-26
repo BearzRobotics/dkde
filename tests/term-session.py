@@ -8,7 +8,11 @@ Checked, each with a throwaway HOME and runtime folder and a private labwc on th
   3. When the last shell ends, the tab is still in the saved session ("Reopen last tabs" after `exit`).
   4. A file with two windows opens two windows; an older file without `W` lines still opens.
   5. A file with more tabs than the cap (32 in a window) opens only the cap.
-  6. A profile whose program does not exist: the program ends (no empty window) without a leak report.
+  6. A tab split into three panes starts three shells; when one shell ends only its pane closes and the saved
+     session then has two panes.
+  7. The keys a person presses, typed with `dkde-osk type`: split right, split down, new tab, detach (bound in the
+     test's term.toml), close the pane. The shells and the saved session are counted after each.
+  8. A profile whose program does not exist: the program ends (no empty window) without a leak report.
 
     tests/term-session.py [BINDIR]        (default zig-out/bin)
 
@@ -38,7 +42,14 @@ run() {{
     sleep {settle}
     echo "$1 shells=$(pgrep -P $APP | wc -l)" >> "$OUT"
     ps --ppid $APP -o pid,stat,args >> "{work}/children-$1" 2>/dev/null
-    if [ "$2" = kill-shells ]; then
+    if [ "$2" = kill-one ]; then
+        # One pane's shell ends: that pane closes, the others stay (the close-a-pane path, with its take-over).
+        pkill -KILL -n -P $APP
+        sleep 3
+        echo "$1 shells-after=$(pgrep -P $APP | wc -l)" >> "$OUT"
+        if kill -0 $APP 2>/dev/null; then echo "$1 alive=yes" >> "$OUT"; else echo "$1 alive=no" >> "$OUT"; fi
+        kill -TERM $APP 2>/dev/null
+    elif [ "$2" = kill-shells ]; then
         pkill -KILL -P $APP
         sleep 2
         if kill -0 $APP 2>/dev/null; then echo "$1 alive-after-shells-ended=yes" >> "$OUT"; else echo "$1 alive-after-shells-ended=no" >> "$OUT"; fi
@@ -65,10 +76,37 @@ python3 -c "
 print('W\\t')
 for i in range(40): print('T\\tdksh\\tt%d\\nV\\tdksh\\t/' % i)" > "$STATE"
 run toomany
+# One tab split into three panes (left | top over bottom): all three start, and closing one leaves two.
+printf 'W\\t\\nT\\tdksh\\tsplit\\nS\\th\\t500\\nV\\tdksh\\t/\\nS\\tv\\t500\\nV\\tdksh\\t/\\nV\\tdksh\\t/\\n' > "$STATE"
+run splits
+printf 'W\\t\\nT\\tdksh\\tsplit\\nS\\th\\t500\\nV\\tdksh\\t/\\nS\\tv\\t500\\nV\\tdksh\\t/\\nV\\tdksh\\t/\\n' > "$STATE"
+run closepane kill-one
+cp "$STATE" "{work}/saved-after-closepane" 2>/dev/null
 # A profile whose program does not exist: no tab can open, so the program says so and ends, and leaks nothing.
 cp "$XDG_CONFIG_HOME/dkde/term.toml" "{work}/term-good.toml"
 cp "{work}/term-bad.toml" "$XDG_CONFIG_HOME/dkde/term.toml"
 run badcommand
+cp "{work}/term-good.toml" "$XDG_CONFIG_HOME/dkde/term.toml"
+
+# The keys a person presses (through a virtual keyboard): split twice, open a tab, detach it, close its pane.
+printf '[terminal]\\nrestore-session = true\\n[shortcuts]\\ndetach-tab = "<Control><Shift>d"\\n' > "$XDG_CONFIG_HOME/dkde/term.toml"
+rm -f "$STATE"
+dkde-term 2>>"{work}/err" &
+APP=$!
+sleep {settle}
+VK="dkde-osk type"
+count() {{ echo "keys $1=$(pgrep -P $APP | wc -l)" >> "$OUT"; }}
+count start
+$VK ctrl+shift+9 >> "{work}/vkeys.log" 2>&1; sleep 2; count split-right
+$VK ctrl+shift+0 >> "{work}/vkeys.log" 2>&1; sleep 2; count split-down
+$VK ctrl+shift+t >> "{work}/vkeys.log" 2>&1; sleep 2; count new-tab
+$VK ctrl+shift+d >> "{work}/vkeys.log" 2>&1; sleep 3; count detach
+$VK ctrl+shift+w >> "{work}/vkeys.log" 2>&1; sleep 3; count close-pane
+kill -TERM $APP
+sleep 1
+cp "$STATE" "{work}/saved-keys-detached"
+n=0; while kill -0 $APP 2>/dev/null && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done
+if kill -0 $APP 2>/dev/null; then echo "keys ended=no" >> "$OUT"; kill -KILL $APP; else echo "keys ended=yes" >> "$OUT"; fi
 cp "{work}/term-good.toml" "$XDG_CONFIG_HOME/dkde/term.toml"
 kill $LABWC_PID
 """
@@ -86,7 +124,7 @@ def run(bindir):
         (work / "term-bad.toml").write_text('[terminal]\ndefault-profile = "bad"\n["profile:bad"]\ncommand = "/nonexistent/program"\n')
         out = tmp / "out"
         script = tmp / "run.sh"
-        script.write_text(SCRIPT.format(bindir=bindir, out=out, work=work, settle=6))
+        script.write_text(SCRIPT.format(bindir=bindir, out=out, work=work, settle=6, root=ROOT))
         script.chmod(0o755)
         env = {
             "PATH": os.environ["PATH"], "HOME": str(home), "XDG_DATA_HOME": str(home / "data"),
@@ -112,6 +150,11 @@ def run(bindir):
                      (out.read_text().splitlines() if out.exists() else []))
         saved1 = (work / "saved-after-term").read_text() if (work / "saved-after-term").exists() else ""
         saved2 = (work / "saved-after-exit").read_text() if (work / "saved-after-exit").exists() else ""
+        keys = (work / "saved-keys-detached").read_text() if (work / "saved-keys-detached").exists() else ""
+        for letter, name in (("W", "windows"), ("T", "tabs"), ("V", "panes")):
+            facts[f"keys-file {name}"] = str(sum(1 for line in keys.splitlines() if line.startswith(letter + "\t")))
+        closed = (work / "saved-after-closepane").read_text() if (work / "saved-after-closepane").exists() else ""
+        facts["closed-file-panes"] = str(closed.count("\nV\t") + closed.startswith("V\t"))
         err = (work / "err").read_text(errors="replace") if (work / "err").exists() else ""
         if os.environ.get("TERM_SESSION_VERBOSE") and (work / "children-badcommand").exists(): print("children:", (work / "children-badcommand").read_text())
         return facts, saved1, saved2, err
@@ -125,6 +168,9 @@ def main():
             return 0
     if not (bindir / "dkde-term").exists():
         print(f"term-session: {bindir}/dkde-term is missing (zig build -Dapp=term)")
+        return 1
+    if not (bindir / "dkde-osk").exists():
+        print(f"term-session: {bindir}/dkde-osk is missing (zig build -Dapp=term,osk); it types the keys")
         return 1
     facts, saved1, saved2, err = run(bindir)
     if os.environ.get("TERM_SESSION_VERBOSE"):
@@ -148,6 +194,21 @@ def main():
     want("twowindows shells", "3")
     want("oldfile shells", "1")
     want("toomany shells", "32")
+    want("splits shells", "3")
+    want("closepane shells", "3")
+    want("closepane shells-after", "2")
+    want("closepane alive", "yes")
+    want("closed-file-panes", "2")
+    want("keys start", "1")
+    want("keys split-right", "2")
+    want("keys split-down", "3")
+    want("keys new-tab", "4")
+    want("keys detach", "4")
+    want("keys close-pane", "3")
+    want("keys ended", "yes")
+    want("keys-file windows", "1")
+    want("keys-file tabs", "1")
+    want("keys-file panes", "3")
     want("badcommand shells", "0")
     want("badcommand ended", "yes")
     for line in err.splitlines():

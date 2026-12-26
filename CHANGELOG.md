@@ -28,6 +28,8 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 - Terminal: curly, dotted, dashed and double underlines and the underline colour (SGR 58) are drawn; blinking text
   (SGR 5) blinks, unless animations are off (Reduce motion). The block cursor covers a wide character whole and uses
   its bold or italic font. Addresses are found however many there are in one row.
+- `dkde-osk type CHORD...` types key chords such as `ctrl+shift+t` through the virtual keyboard without showing the
+  keyboard (for scripts and tests).
 - Terminal: when the first tab cannot start (a profile whose program does not exist) dkde-term says why and ends,
   instead of leaving an empty window, and it no longer leaks what it had made. The terminal panel in Files and Edit
   no longer closes itself on freed memory if its window goes at the moment the shell ends.

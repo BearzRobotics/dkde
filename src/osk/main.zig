@@ -18,6 +18,7 @@ const layout = @import("layout.zig");
 const state = @import("state.zig");
 const vk = @import("vk.zig");
 const xkb = @import("xkb.zig");
+const typecli = @import("typecli.zig");
 const syslayouts = @import("system.zig");
 const toml = @import("toml");
 const x11 = @import("x11.zig");
@@ -635,7 +636,6 @@ pub const Osk = struct {
     }
 };
 
-
 /// Where custom layouts live: `~/.config/dkde/osk/NAME.layout`, then `osk/NAME.layout` in the data folders.
 fn readCustomFile(allocator: std.mem.Allocator, name: []const u8) ?[]u8 {
     if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
@@ -782,11 +782,49 @@ fn unrefLater(data: ?*anyopaque) callconv(.c) c_int {
     return 0;
 }
 
+/// `dkde-osk type`: opens the virtual keyboard with a US keymap, types each chord, closes it. Returns the exit status.
+fn typeChords(chords: []const [*:0]const u8) u8 {
+    var events: [typecli.max_events]state.Event = undefined;
+    if (chords.len == 0) {
+        std.debug.print("usage: dkde-osk type CHORD...\n", .{});
+        return 2;
+    }
+    // Every name is checked before anything is typed.
+    for (chords) |c| if (typecli.chord(std.mem.span(c), &events) == null) {
+        std.debug.print("dkde-osk: not a key chord: {s}\n", .{c});
+        return 2;
+    };
+    var keyboard = vk.Keyboard.open() catch |err| {
+        std.debug.print("dkde-osk: cannot type: {s}\n", .{@errorName(err)});
+        return 1;
+    };
+    defer keyboard.close();
+    var kmap = xkb.Keymap.fromNames(.{ .layout = "us" }) orelse {
+        std.debug.print("dkde-osk: cannot make the US keymap\n", .{});
+        return 1;
+    };
+    defer kmap.deinit();
+    const text = kmap.asText() orelse return 1;
+    defer xkb.Keymap.freeText(text);
+    if (!keyboard.setKeymap(text)) {
+        std.debug.print("dkde-osk: the compositor did not take the keymap\n", .{});
+        return 1;
+    }
+    // The program with the focus takes the new keymap before it is given keys that mean something in it.
+    std.Io.sleep(common.fsio.io(), .fromMilliseconds(300), .awake) catch {};
+    for (chords) |c| {
+        keyboard.send(typecli.chord(std.mem.span(c), &events).?);
+        // A moment between chords, so a program sees one key at a time.
+        std.Io.sleep(common.fsio.io(), .fromMilliseconds(300), .awake) catch {};
+    }
+    return 0;
+}
+
 pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{
         .name = "dkde-osk",
         .summary = "On-screen keyboard for the login screen and the desktop",
-        .usage = "[toggle|show|hide] [--layout ID]",
+        .usage = "[toggle|show|hide] [--layout ID] | type CHORD...",
         .options =
         \\A keyboard on the screen that types into whatever has the focus. On
         \\Wayland it needs the virtual keyboard protocol (dkde-compositor and
@@ -806,11 +844,21 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\EXAMPLES:
         \\  dkde-osk toggle
         \\  dkde-osk show --layout "de(nodeadkeys)"
+        \\  dkde-osk type ctrl+shift+t
+        \\  type CHORD... type key chords through the virtual keyboard, without
+        \\                showing the keyboard: modifiers and a key joined by +,
+        \\                such as ctrl+shift+9 or Return, the key named by its place
+        \\                on a US keyboard. Needs a compositor with the virtual
+        \\                keyboard protocol (or X11 with XTEST). Exit 1 when it
+        \\                cannot type, 2 for a name it does not know.
+        \\
         \\Manual: man dkde-osk
         ,
         .value_options = &.{"--layout"},
     });
     const allocator = std.heap.c_allocator;
+    if (init.args.vector.len >= 2 and std.mem.eql(u8, std.mem.span(init.args.vector[1]), "type"))
+        std.process.exit(typeChords(init.args.vector[2..]));
     var runner: Runner = .{ .allocator = allocator };
     common.perf.init(); // before GTK: it picks the renderer
     const app = gtk.Application.new("org.dkde.osk", .{ .handles_command_line = true });
@@ -820,6 +868,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
 }
 
 test {
+    _ = @import("typecli.zig");
     _ = @import("xkb.zig");
     _ = @import("layout.zig");
     _ = @import("system.zig");

@@ -180,6 +180,23 @@ the whole project).
   curly test) are now at file level. Any other `test` inside a struct has the same problem; `grep -n "^    test"`
   found none left in `src/term`.
 
+## Phase 6 status
+
+Done in the working tree (82 term tests, `tests/term-session.py` passes).
+- 6.1 `src/term/arrange.zig` holds the GTK-free decisions: tab reorder and move-left/right slots, tab cycling, the
+  focus target by rectangles, which pane takes over after a close, and whether the session is written. `window.zig`
+  calls them; 7 tests. Not extracted: the pane-tree shape itself (it lives in GTK paned widgets; `session.zig`
+  already covers the saved tree).
+- 6.2 done: `tests/term-session.py` presses real keys. `dkde-osk type CHORD...` (new; uses the on-screen keyboard's
+  own virtual keyboard code, no window shown) types into the private labwc, and the scenario splits right, splits
+  down, opens a tab, detaches it (the test binds `detach-tab` in its own term.toml) and closes the pane, counting
+  shells after each key and the windows, tabs and panes in the saved session. Also a three-pane split restored
+  from a file with one pane's shell ended. Found while writing it: the first chord after the keymap was lost, so
+  `type` now waits 0.3 s after sending the keymap.
+- 6.3 the GPA leak report (already on in this build) is checked by every scenario: a failed first tab, closing a
+  pane, shells ending, SIGTERM. Not covered: the embedded panel in Files and Edit, and the 2.1 race. No valgrind.
+- 6.4 `arrange.zig` is in the test list in `main.zig`.
+
 ## Phase 6: tests (alongside every phase, not after)
 
 - **6.1** Pull the pure decisions out of `window.zig` into GTK-free code with tests: session-write policy, pane-tree shape and next-active choice after a close, tab reorder indexes (`moveTab` arithmetic), focus-direction choice from rectangles.

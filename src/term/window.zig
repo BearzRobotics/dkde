@@ -26,6 +26,7 @@ const finder_mod = @import("finder.zig");
 const TerminalView = @import("view.zig").TerminalView;
 const session = @import("session.zig");
 const safety = @import("safety.zig");
+const arrange = @import("arrange.zig");
 
 const log = std.log.scoped(.term);
 
@@ -102,8 +103,9 @@ fn windowOfTab(tab: *Tab) ?*TermWindow {
 /// (term.toml: restore-session). `exclude` is a window that is closing and is left out. Nothing is written
 /// by an instance run for a command, by the drop-down terminal, or once the program is ending on a signal.
 fn writeSession(config: *common.Config, exclude: ?*TermWindow) void {
-    if (started_with_command or session_frozen) return;
-    for (all_windows.items) |w| if (w.dropdown) return;
+    var any_dropdown = false;
+    for (all_windows.items) |w| any_dropdown = any_dropdown or w.dropdown;
+    if (!arrange.writesSession(started_with_command, session_frozen, any_dropdown)) return;
     const gpa = config.allocator;
     var out: std.Io.Writer.Allocating = .init(gpa);
     defer out.deinit();
@@ -1033,10 +1035,8 @@ pub const TermWindow = struct {
     fn moveTab(self: *TermWindow, tab: *Tab, to: *TermWindow, index: ?usize) void {
         if (to == self) {
             const from = std.mem.indexOfScalar(*Tab, self.tabs.items, tab) orelse return;
-            var at = @min(index orelse self.tabs.items.len, self.tabs.items.len);
-            if (at == from or at == from + 1) return;
+            const at = arrange.reorder(self.tabs.items.len, from, index orelse self.tabs.items.len) orelse return;
             _ = self.tabs.orderedRemove(from);
-            if (at > from) at -= 1;
             self.tabs.insert(self.allocator, at, tab) catch return;
             if (at == 0) self.strip.reorderChildAfter(tab.button.as(gtk.Widget), null) else self.strip.reorderChildAfter(tab.button.as(gtk.Widget), self.tabs.items[at - 1].button.as(gtk.Widget));
             return;
@@ -1245,12 +1245,10 @@ pub const TermWindow = struct {
 
         // The pane that takes over, if the closed one was the active one.
         if (tab.active == pane) {
-            for (tab.panes.items) |p| {
-                if (p.frame.as(gtk.Widget) == sibling or p.frame.as(gtk.Widget).isAncestor(sibling) != 0) {
-                    tab.active = p;
-                    break;
-                }
-            } else tab.active = tab.panes.items[0];
+            var in_sibling: [session.most_nodes]bool = undefined;
+            const count = @min(tab.panes.items.len, in_sibling.len);
+            for (tab.panes.items[0..count], 0..) |p, i| in_sibling[i] = p.frame.as(gtk.Widget) == sibling or p.frame.as(gtk.Widget).isAncestor(sibling) != 0;
+            tab.active = tab.panes.items[arrange.takeOver(in_sibling[0..count])];
             tab.active.view.grabFocus();
             tab.refreshLabel();
             self.updateWindowTitle();
@@ -1355,7 +1353,7 @@ pub const TermWindow = struct {
         }
     }
 
-    const Direction = enum { left, right, up, down };
+    const Direction = arrange.Direction;
 
     /// Moves the focus to the nearest pane on that side, as Konsole's
     /// "focus left/right/above/below" do.
@@ -1365,30 +1363,20 @@ pub const TermWindow = struct {
         const root = tab.root.as(gtk.Widget);
         var from: graphene.Rect = undefined;
         if (tab.active.frame.as(gtk.Widget).computeBounds(root, &from) == 0) return;
-        const fx = from.f_origin.f_x + from.f_size.f_width / 2;
-        const fy = from.f_origin.f_y + from.f_size.f_height / 2;
-        var best: ?*Pane = null;
-        var best_d: f32 = std.math.floatMax(f32);
+        // The other panes' places, in a list that lines up with `others`.
+        var rects: [session.most_nodes]arrange.Rect = undefined;
+        var others: [session.most_nodes]*Pane = undefined;
+        var n: usize = 0;
         for (tab.panes.items) |p| {
-            if (p == tab.active or p.frame.as(gtk.Widget).isVisible() == 0) continue;
+            if (p == tab.active or n == rects.len) continue;
             var r: graphene.Rect = undefined;
             if (p.frame.as(gtk.Widget).computeBounds(root, &r) == 0) continue;
-            const cx = r.f_origin.f_x + r.f_size.f_width / 2;
-            const cy = r.f_origin.f_y + r.f_size.f_height / 2;
-            const ok = switch (dir) {
-                .left => r.f_origin.f_x + r.f_size.f_width <= from.f_origin.f_x + 1,
-                .right => r.f_origin.f_x >= from.f_origin.f_x + from.f_size.f_width - 1,
-                .up => r.f_origin.f_y + r.f_size.f_height <= from.f_origin.f_y + 1,
-                .down => r.f_origin.f_y >= from.f_origin.f_y + from.f_size.f_height - 1,
-            };
-            if (!ok) continue;
-            const d = (cx - fx) * (cx - fx) + (cy - fy) * (cy - fy);
-            if (d < best_d) {
-                best_d = d;
-                best = p;
-            }
+            rects[n] = .{ .x = r.f_origin.f_x, .y = r.f_origin.f_y, .w = r.f_size.f_width, .h = r.f_size.f_height, .visible = p.frame.as(gtk.Widget).isVisible() != 0 };
+            others[n] = p;
+            n += 1;
         }
-        if (best) |p| p.view.grabFocus();
+        const here: arrange.Rect = .{ .x = from.f_origin.f_x, .y = from.f_origin.f_y, .w = from.f_size.f_width, .h = from.f_size.f_height };
+        if (arrange.focusTarget(dir, here, rects[0..n])) |i| others[i].view.grabFocus();
     }
 
     /// Puts the two panes in each other's place.
@@ -1721,9 +1709,7 @@ pub const TermWindow = struct {
         if (eql(u8, action, "move-tab-left") or eql(u8, action, "move-tab-right")) {
             const t = tab orelse return;
             const i = std.mem.indexOfScalar(*Tab, self.tabs.items, t) orelse return;
-            if (eql(u8, action, "move-tab-left")) {
-                if (i > 0) self.moveTab(t, self, i - 1);
-            } else if (i + 1 < self.tabs.items.len) self.moveTab(t, self, i + 2);
+            if (arrange.neighbourSlot(self.tabs.items.len, i, eql(u8, action, "move-tab-left"))) |slot| self.moveTab(t, self, slot);
             return;
         }
         if (eql(u8, action, "next-tab")) return self.cycle(true);
@@ -1854,7 +1840,7 @@ pub const TermWindow = struct {
         const current = self.currentTab() orelse return;
         const index = std.mem.indexOfScalar(*Tab, self.tabs.items, current) orelse return;
         const n = self.tabs.items.len;
-        self.select(self.tabs.items[if (forward) (index + 1) % n else (index + n - 1) % n]);
+        self.select(self.tabs.items[arrange.cycle(n, index, forward)]);
     }
 
     // ---- the session ------------------------------------------------------------

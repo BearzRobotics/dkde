@@ -8,6 +8,8 @@ dkde-osk - on-screen keyboard for the login screen and the desktop (virtual keyb
 # SYNOPSIS
 dkde-osk [**toggle** | **show** | **hide**] [**--layout** *ID*]
 
+dkde-osk **type** *CHORD*...
+
 dkde-osk [-h | --help] [-V | --version]
 
 # DESCRIPTION
@@ -66,11 +68,14 @@ The keyboard builds a keymap of its own for such a file, so the characters are t
 **show**, **hide**
 : Show or hide it.
 
+**type** *CHORD*...
+: Type key chords through the virtual keyboard and exit, without showing the keyboard or touching a running one. A chord is modifiers and one key joined by **+**: **ctrl**, **shift**, **alt**, **super**, then a letter, a digit, **F1** to **F12**, or one of **Return**, **Escape**, **Tab**, **space**, **BackSpace**, **Insert**, **Delete**, **Home**, **End**, **PageUp**, **PageDown**, **Up**, **Down**, **Left**, **Right**, **comma**, **period**, **slash**, **minus**, **equal**. The key is named by its place on a US keyboard (the keymap sent is **us**), so **ctrl+shift+9** is the key that prints 9, with Shift. The window that has the keyboard focus gets the keys, one chord every 0.3 seconds. For scripts and tests that must press the keys a person would. Every chord is checked before anything is typed.
+
 **--layout** *ID*, **--layout=***ID*
 : Use this layout: an xkb name such as **us**, **de** or **de(nodeadkeys)**, or **custom:NAME**. On a running keyboard it switches layout. A name that is not a layout name is ignored.
 
 # OPERANDS
-The words **toggle**, **show** and **hide** only. Any other operand, or two of them, is a usage error.
+The words **toggle**, **show** and **hide** (one of them), or **type** followed by chords. Any other operand is a usage error.
 
 # OUTPUT
 Nothing on standard output. Messages go to standard error and to the DKDE log.
@@ -79,8 +84,8 @@ Nothing on standard output. Messages go to standard error and to the DKDE log.
 | Status | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | The keyboard could not start. |
-| 2 | An option or operand is not recognised. |
+| 1 | The keyboard could not start, or **type** found no virtual keyboard to type with. |
+| 2 | An option or operand is not recognised, or a chord of **type** is not a key chord. |
 
 # ENVIRONMENT
 **WAYLAND_DISPLAY**, **DISPLAY**
@@ -103,6 +108,10 @@ Nothing on standard output. Messages go to standard error and to the DKDE log.
 Show the keyboard, or hide it:
 
     dkde-osk toggle
+
+Press Ctrl+Shift+T in the focused window (this types into whatever has the focus):
+
+    dkde-osk type ctrl+shift+t
 
 Start on the Dvorak layout:
 
