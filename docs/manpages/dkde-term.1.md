@@ -220,7 +220,8 @@ directory = "/srv"
 
 # LIMITATIONS
 * Not unique: every start creates a window (no D-Bus service).
-* Fonts and colour schemes apply to new tabs; opacity changes in open tabs at once.
+* Fonts and colour schemes apply to new tabs; opacity and the background picture change in open tabs at once.
+* **Background picture:** Settings, Terminal, Appearance has **Background picture** (a path), **Picture fit** (cover, contain, stretch, center, tile) and **Picture strength**. The picture is drawn over the background colour and under the text; it is not drawn in dkconsole mode. See `background-image` in term.toml(5).
 * Not verified: behaviour with more than one monitor for the drop-down (the first monitor is used).
 * The terminal emulation is provided by libghostty-vt; features it lacks are lacking here.
 * A web address that runs to the last column of a row is not opened by Ctrl+click without asking, because the screen may have wrapped it and only the row is read; the question shows the address as read so it can be checked.

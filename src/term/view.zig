@@ -27,6 +27,7 @@ const urls = @import("urls.zig");
 const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
 const images = @import("images.zig");
+const background = @import("background.zig");
 const imgproto = @import("imgproto.zig");
 const status_mod = @import("status.zig");
 const Pty = @import("pty.zig").Pty;
@@ -572,6 +573,8 @@ pub const TerminalView = struct {
     layout: *pango.Layout,
 
     surface: ?*cairo.Surface = null,
+    /// The picture behind the text, when the profile names one.
+    backdrop: background.Backdrop = .{},
     surface_w: c_int = 0,
     surface_h: c_int = 0,
     needs_full_repaint: bool = true,
@@ -901,6 +904,7 @@ pub const TerminalView = struct {
         };
         rebalancePictures();
         self.image_cache.deinit(self.allocator);
+        self.backdrop.deinit(self.allocator);
         self.pictures.deinit();
         for (self.clip_objs, 0..) |c, i| if (c) |clip| if (self.clip_handlers[i] != 0) gobject.signalHandlerDisconnect(clip.as(gobject.Object), self.clip_handlers[i]);
         for (self.clip_cache) |t| if (t) |bytes| self.allocator.free(bytes);
@@ -1604,6 +1608,36 @@ pub const TerminalView = struct {
         self.scheduleRefresh();
     }
 
+    /// The profile's background picture, fitted to the pane (null: none, or not readable).
+    fn backgroundPicture(self: *TerminalView) ?*cairo.Surface {
+        if (self.look != null) return null;
+        return self.backdrop.get(self.allocator, self.profile.background_image, self.profile.background_fit, self.surface_w, self.surface_h);
+    }
+
+    /// Paints the background picture over `rect` of what is drawn now (the default background is under it).
+    fn paintBackgroundPicture(self: *TerminalView, cr: *cairo.Context, picture: *cairo.Surface, x: f64, y: f64, w: f64, h: f64) void {
+        cr.save();
+        cr.rectangle(x, y, w, h);
+        cr.clip();
+        cr.setSourceSurface(picture, 0, 0);
+        cr.paintWithAlpha(@as(f64, self.profile.background_image_opacity) * @as(f64, self.profile.opacity));
+        cr.restore();
+    }
+
+    /// Applies a changed background picture (the path, how it is fitted, how strongly it shows) and repaints.
+    pub fn setBackgroundPicture(self: *TerminalView, path: []const u8, fit: background.Fit, strength: f32) void {
+        if (std.mem.eql(u8, self.profile.background_image, path) and self.profile.background_fit == fit and self.profile.background_image_opacity == strength) return;
+        if (!std.mem.eql(u8, self.profile.background_image, path)) {
+            const kept = self.allocator.dupe(u8, path) catch return;
+            self.allocator.free(self.profile.background_image);
+            self.profile.background_image = kept;
+        }
+        self.profile.background_fit = fit;
+        self.profile.background_image_opacity = strength;
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+    }
+
     /// Applies a changed background opacity and repaints everything.
     pub fn setOpacity(self: *TerminalView, opacity: f32) void {
         if (self.profile.opacity == opacity) return;
@@ -1648,6 +1682,9 @@ pub const TerminalView = struct {
             );
             cr.paint();
             cr.setOperator(.over);
+            if (self.backgroundPicture()) |picture| {
+                self.paintBackgroundPicture(cr, picture, 0, 0, @floatFromInt(self.surface_w), @floatFromInt(self.surface_h));
+            }
         }
         if (full) self.saw_blink = false;
         if (self.look == null) for (0..self.render.rows) |y| {
@@ -1818,6 +1855,9 @@ pub const TerminalView = struct {
         cr.rectangle(0, top, @floatFromInt(self.surface_w), self.cell_h);
         cr.fill();
         cr.setOperator(.over);
+        if (self.backgroundPicture()) |picture| {
+            self.paintBackgroundPicture(cr, picture, 0, top, @floatFromInt(self.surface_w), self.cell_h);
+        }
 
         const raws = cells.items(.raw);
         const styles = cells.items(.style);

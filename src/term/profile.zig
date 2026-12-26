@@ -6,6 +6,7 @@ const std = @import("std");
 const common = @import("common");
 const termcore = @import("termcore");
 const schemes = @import("schemes.zig");
+const background = @import("background.zig");
 
 pub const CursorStyle = enum { block, bar, underline };
 pub const Mode = enum { normal, dkconsole };
@@ -49,6 +50,10 @@ pub const Profile = struct {
     images_extra_formats: bool = false,
     /// 0.2 to 1.0; below 1 the terminal background is see-through.
     opacity: f32,
+    /// A picture behind the text (owned; empty for none), how it is fitted, and how strongly it shows (0 to 1).
+    background_image: []u8 = &.{},
+    background_fit: background.Fit = .cover,
+    background_image_opacity: f32 = 0.4,
     /// Fixed tab title; empty follows the program's title.
     title: []u8,
     /// Icon name or image path shown on the tab.
@@ -86,6 +91,7 @@ pub const Profile = struct {
         allocator.free(self.directory);
         allocator.free(self.font);
         allocator.free(self.scheme_name);
+        allocator.free(self.background_image);
         allocator.free(self.title);
         allocator.free(self.icon);
         allocator.free(self.tab_color);
@@ -153,6 +159,10 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         defer allocator.free(v);
         schemes.applyOverride(&colors, i, v);
     }
+    const background_image = try cfg.getString(allocator, group, "background-image", "");
+    errdefer allocator.free(background_image);
+    const fit_text = try cfg.getString(allocator, group, "background-image-fit", "cover");
+    defer allocator.free(fit_text);
     const cursor_text = try cfg.getString(allocator, group, "cursor-style", "block");
     defer allocator.free(cursor_text);
     const title = try cfg.getString(allocator, group, "title", "");
@@ -183,6 +193,9 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .images = cfg.getBool(group, "images", true),
         .images_extra_formats = cfg.getBool(group, "images-extra-formats", false),
         .opacity = opacityFromPercent(cfg.getInt(group, "opacity", 100)),
+        .background_image = background_image,
+        .background_fit = background.parseFit(fit_text),
+        .background_image_opacity = @as(f32, @floatFromInt(std.math.clamp(cfg.getInt(group, "background-image-opacity", 40), 0, 100))) / 100.0,
         .title = title,
         .icon = icon,
         .tab_color = tab_color,

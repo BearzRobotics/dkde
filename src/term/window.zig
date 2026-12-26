@@ -513,6 +513,7 @@ pub const TermWindow = struct {
                 var fresh = profile_mod.load(self.allocator, self.config, p.view.profile.name) catch continue;
                 defer fresh.deinit(self.allocator);
                 p.view.setOpacity(fresh.opacity);
+                p.view.setBackgroundPicture(fresh.background_image, fresh.background_fit, fresh.background_image_opacity);
                 p.view.setColors(fresh.colors);
             }
         }

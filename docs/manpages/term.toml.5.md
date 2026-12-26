@@ -96,6 +96,9 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | osc52-read | boolean | false | Programs may read the clipboard (OSC 52 "?", Kitty OSC 5522), only while the pane is in view, with a notice each time. |
 | allow-resize-requests | boolean | false | Programs may resize the window (CSI 8 ; rows ; columns t). |
 | opacity | integer | 100 | Percent, clamped to 20-100; below 100 the background is see-through. |
+| background-image | string | "" | A picture (PNG, JPEG or anything gdk-pixbuf reads; `~/` is the home folder) drawn behind the text, over the background colour. Empty: none. A picture that cannot be read is left out, with a line in the log; the file must be a regular file of at most 64 MiB, and is decoded no larger than 3840 pixels on a side. Not drawn in dkconsole mode (which has its own `background-image`). |
+| background-image-fit | string | "cover" | How the picture fills the pane: **cover** (fills it, the overflow is cut), **contain** (all of it, bars at the sides), **stretch**, **center** (its own size) or **tile**. Anything else is cover. |
+| background-image-opacity | integer | 40 | Percent, clamped to 0-100: how strongly the picture shows over the background colour. Multiplied by `opacity`, so a see-through terminal shows the picture see-through too. |
 | columns, rows | integer | 0 | Start size in character cells (clamped 0-500 and 0-300); both must be above 0 to apply. |
 | padding | integer | 4 | Pixels around the text, clamped to 0-40. |
 | copy-on-select | boolean | false | Selecting text copies it to the clipboard (replacing what was there), not only the primary selection. Off by default: a highlight then never replaces what you copied in another window; copy with Ctrl+Shift+C. |

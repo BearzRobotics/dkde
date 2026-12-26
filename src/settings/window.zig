@@ -3048,6 +3048,9 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             addRowDesc(inner, common.tr("Mode"), "dkconsole looks and works like the console, from dkconsole's settings; new tabs use it", self.choice(&self.term, group, "mode", &.{ "normal", "dkconsole" }, "normal").as(gtk.Widget));
             addRow(inner, common.tr("Cursor"), self.choice(&self.term, group, "cursor-style", &.{ "block", "bar", "underline" }, "block").as(gtk.Widget));
             addRow(inner, common.tr("Background opacity (%)"), self.spin(&self.term, group, "opacity", 20, 100, 100).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Background picture"), common.tr("The path of a picture (PNG, JPEG and others) shown behind the text; empty for none"), self.textEntry(&self.term, group, "background-image", "").as(gtk.Widget));
+            addRow(inner, common.tr("Picture fit"), self.choice(&self.term, group, "background-image-fit", &.{ "cover", "contain", "stretch", "center", "tile" }, "cover").as(gtk.Widget));
+            addRowDesc(inner, common.tr("Picture strength (%)"), common.tr("How strongly the picture shows through the background colour; lower is easier to read"), self.spin(&self.term, group, "background-image-opacity", 0, 100, 40).as(gtk.Widget));
             addRow(inner, common.tr("Padding (pixels)"), self.spin(&self.term, group, "padding", 0, 40, 4).as(gtk.Widget));
 
             sub.section(inner, common.tr("Behaviour"));
