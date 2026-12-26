@@ -188,7 +188,9 @@ a D-Bus library, cron or any init-system timers. Calendar reminders run inside
   `netdev`, `plugdev`, `bluetooth`, `lpadmin`. `dkde-setup` checks and prints
   the single `usermod` command that adds the missing ones.
 - Enable services: `dinitctl enable seatd dbus greetd` (and `wpa_supplicant`,
-  `bluetooth`, `cupsd` if installed). greetd takes over the VT in
+  `bluetooth`, `cupsd` if installed). With elogind (`SEAT=logind`, chosen automatically where
+  elogind is installed) there is no seatd service and greetd does not depend on it: do not run
+  seatd beside elogind. greetd takes over the VT in
   `/etc/greetd/config.toml` (`vt = 1`): do not also run a getty there.
 - Set `XDG_RUNTIME_DIR` (`dkde-session` creates `/run/user/$UID` or a private
   directory if nothing else does).

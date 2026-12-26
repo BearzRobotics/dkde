@@ -157,12 +157,21 @@ for init in dinit:lib/dinit.d/seatd sysvinit:etc/rc.d/rc.seatd; do
     where="$T/prefix-${init%%:*}"
     mkdir -p "$where/etc/pam.d"
     echo x > "$where/etc/pam.d/system-auth"
-    (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$where" PREFIX=/opt/dkde INIT="${init%%:*}" PAM_DIR=/nonexistent \
+    (cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$where" PREFIX=/opt/dkde SEAT=seatd INIT="${init%%:*}" PAM_DIR=/nonexistent \
         sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/prefix.log" 2>&1 ||
         fail "install_extras with another prefix failed: $(tail -3 "$T/prefix.log")"
     grep -q /opt/dkde/bin/dkde-seatd "$where/${init#*:}" && ! grep -q /usr/bin/dkde-seatd "$where/${init#*:}" ||
         fail "the ${init%%:*} seatd service does not name the installed dkde-seatd"
 done
+# SEAT=logind: greetd does not depend on seatd, and no seatd service is installed.
+lg="$T/prefix-logind"
+mkdir -p "$lg/etc/pam.d"
+echo x > "$lg/etc/pam.d/system-auth"
+(cd "$root" && DKDE_FUNCTIONS_ONLY=1 DESTDIR="$lg" PREFIX=/usr SEAT=logind INIT=dinit PAM_DIR=/nonexistent \
+    sh -c '. ./packaging/build.sh; install_extras' packaging/build.sh) > "$T/logind.log" 2>&1 ||
+    fail "install_extras with SEAT=logind failed: $(tail -3 "$T/logind.log")"
+[ -s "$lg/lib/dinit.d/greetd" ] && ! grep -q '^depends-on.*seatd' "$lg/lib/dinit.d/greetd" || fail "greetd still depends on seatd under SEAT=logind"
+[ ! -e "$lg/lib/dinit.d/seatd" ] || fail "the seatd service was installed under SEAT=logind"
 # The systemd unit: a unit the distribution ships is kept, and ExecStart names the greetd given.
 sd="$T/stage-systemd"
 mkdir -p "$sd/etc/pam.d" "$sd/usr/lib/systemd/system"

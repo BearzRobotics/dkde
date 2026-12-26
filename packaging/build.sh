@@ -52,6 +52,16 @@ FLAGS=${FLAGS:-}
 PAM_FORM=${PAM_FORM:-auto}
 INIT=${INIT:-dinit}
 GREETD_USER=${GREETD_USER:-_greetd}
+# Where the session gets its seat: seatd, or logind (elogind or systemd). auto picks logind when elogind is
+# installed. On a logind system greetd must not depend on seatd, and seatd must not run beside elogind: two
+# programs then fight over the virtual terminal.
+SEAT=${SEAT:-auto}
+if [ "$SEAT" = auto ]; then
+    SEAT=seatd
+    for e in /usr/lib/elogind/elogind /usr/libexec/elogind /lib/elogind/elogind /usr/lib/systemd/systemd-logind; do
+        [ ! -x "$e" ] || SEAT=logind
+    done
+fi
 COMPOSITOR=${COMPOSITOR:-yes}
 WM=${WM:-yes}
 XCOMP=${XCOMP:-$WM}
@@ -249,6 +259,13 @@ PAM
         for f in data/dinit.d/*; do
             name=$(basename "$f")
             [ "$name" != seatd ] || f=$made/seatd.dinit
+            if [ "$SEAT" = logind ]; then
+                [ "$name" != seatd ] || continue
+                if [ "$name" = greetd ]; then
+                    grep -v '^depends-on *= *seatd$' "$f" > "$made/greetd.dinit"
+                    f=$made/greetd.dinit
+                fi
+            fi
             install_config "$f" "$DESTDIR/lib/dinit.d/$name" 644
         done
         ;;
@@ -264,7 +281,7 @@ PAM
     sysvinit)
         install -d "$etc/rc.d"
         install_config data/sysvinit/greetd "$etc/rc.d/rc.greetd" 755
-        install_config "$made/seatd.sysv" "$etc/rc.d/rc.seatd" 755
+        [ "$SEAT" = logind ] || install_config "$made/seatd.sysv" "$etc/rc.d/rc.seatd" 755
         ;;
     none) ;;
     *) rm -rf "$made"; die "unknown INIT=$INIT" ;;

@@ -9,7 +9,8 @@ restart         = true
 smooth-recovery = true
 # The login screen and the session both need a seat. Without logind that is
 # seatd, so greetd starts only after it is ready (see the seatd service). Under
-# elogind or systemd there is no seatd service: remove the next line.
+# elogind or systemd there is no seatd service and this line must go (packaging/build.sh
+# does that when SEAT=logind, the default where elogind is installed).
 depends-on      = seatd
 # dbus (the system bus) is not needed by greetd itself; list it in your boot
 # service's waits-for for NetworkManager and the rest.
