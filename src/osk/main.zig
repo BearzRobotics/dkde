@@ -794,6 +794,19 @@ fn typeChords(chords: []const [*:0]const u8) u8 {
         std.debug.print("dkde-osk: not a key chord: {s}\n", .{c});
         return 2;
     };
+    // Wayland when there is a compositor to talk to (also for programs on Xwayland), else X11. GTK is not
+    // started here, so it cannot be asked which.
+    const wayland = std.c.getenv("WAYLAND_DISPLAY") != null;
+    if (!wayland and std.c.getenv("DISPLAY") != null) {
+        for (chords, 0..) |c, i| {
+            if (i > 0) std.Io.sleep(common.fsio.io(), .fromMilliseconds(300), .awake) catch {};
+            x11.typeRaw(typecli.chord(std.mem.span(c), &events).?) catch |err| {
+                std.debug.print("dkde-osk: cannot type: {s}\n", .{@errorName(err)});
+                return 1;
+            };
+        }
+        return 0;
+    }
     var keyboard = vk.Keyboard.open() catch |err| {
         std.debug.print("dkde-osk: cannot type: {s}\n", .{@errorName(err)});
         return 1;

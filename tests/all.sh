@@ -51,6 +51,7 @@ check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 check "window manager on Xvfb" python3 -I tests/wm-live.py
 check "window programs start and draw" python3 -I tests/gui-smoke.py
 check "terminal session saved and restored" python3 -I tests/term-session.py
+check "dkde-osk type on X11" python3 -I tests/osk-type.py
 
 # The compositor again with the socket tests look through, in a folder of its
 # own so that zig-out/bin stays as a release is built.

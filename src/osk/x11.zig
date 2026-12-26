@@ -237,6 +237,25 @@ pub const Typer = struct {
     }
 };
 
+/// Presses the keys of `events` as the server's own keys (`dkde-osk type`): the key named by its place on a US
+/// keyboard is X keycode evdev + 8, and the modifiers are pressed keys, so a program sees Control and Shift held
+/// as it does for a person. (The keyboard on the screen sends keysyms instead, which loses Shift.) The `.mods`
+/// events are the Wayland keyboard's and are not needed here.
+pub fn typeRaw(events: []const state.Event) error{ NoDisplay, NoXTest }!void {
+    const d = display() orelse return error.NoDisplay;
+    var ev: c_int = 0;
+    var er: c_int = 0;
+    var maj: c_int = 0;
+    var min: c_int = 0;
+    if (x.XTestQueryExtension(d, &ev, &er, &maj, &min) == 0) return error.NoXTest;
+    for (events) |e| switch (e) {
+        .mods => {},
+        .down => |code| _ = x.XTestFakeKeyEvent(d, @intCast(code + 8), 1, 0),
+        .up => |code| _ = x.XTestFakeKeyEvent(d, @intCast(code + 8), 0, 0),
+    };
+    _ = x.XSync(d, 0);
+}
+
 /// While the layout list's search box is open it needs the real keyboard.
 pub fn setInput(on: bool) void {
     const d = display() orelse return;
