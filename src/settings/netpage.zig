@@ -57,6 +57,8 @@ pub const NmPage = struct {
     dev_arena: std.heap.ArenaAllocator,
     /// The Wi-Fi interface (for Disconnect), from the device list.
     wifi_device: ?[]const u8 = null,
+    /// The first wired interface, for "Add wired profile".
+    eth_device: ?[]const u8 = null,
     pending_ssid: ?[]u8 = null,
     /// An attempt has not answered yet. Another Connect is ignored until it does, so that a password
     /// asked for afterwards belongs to the network it is typed for.
@@ -110,6 +112,9 @@ pub const NmPage = struct {
         const rescan = hp.button(NmPage, self, common.tr("Refresh networks"), onRescan, "", "");
         rescan.as(gtk.Widget).setHalign(.start);
         page.append(rescan.as(gtk.Widget));
+        const hidden = hp.button(NmPage, self, common.tr("Connect to a hidden network\u{2026}"), onHidden, "", "");
+        hidden.as(gtk.Widget).setHalign(.start);
+        page.append(hidden.as(gtk.Widget));
         page.append(heading(common.tr("Wi-Fi networks")).as(gtk.Widget));
         page.append(self.wifi_box.as(gtk.Widget));
         page.append(heading(common.tr("Saved connections")).as(gtk.Widget));
@@ -119,6 +124,9 @@ pub const NmPage = struct {
         hint.as(gtk.Widget).addCssClass("dim-label");
         page.append(hint.as(gtk.Widget));
         page.append(self.saved_box.as(gtk.Widget));
+        const wired = hp.button(NmPage, self, common.tr("Add wired profile\u{2026}"), onAddWired, "", "");
+        wired.as(gtk.Widget).setHalign(.start);
+        page.append(wired.as(gtk.Widget));
         page.append(heading(common.tr("VPN")).as(gtk.Widget));
         const vpn_hint = gtk.Label.new(common.tr("Import a WireGuard (.conf) or OpenVPN (.ovpn) file; NetworkManager keeps the profile and its password. OpenVPN needs the NetworkManager OpenVPN plug-in installed."));
         vpn_hint.setXalign(0);
@@ -237,10 +245,12 @@ pub const NmPage = struct {
         const a = self.dev_arena.allocator();
         const devs = np.parseDevices(a, out) catch return;
         self.wifi_device = null;
+        self.eth_device = null;
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
         for (devs) |d| {
             if (std.mem.eql(u8, d.kind, "wifi") and self.wifi_device == null) self.wifi_device = d.name;
+            if (std.mem.eql(u8, d.kind, "ethernet") and self.eth_device == null) self.eth_device = d.name;
             text.print(gpa, "{s} ({s}): {s}{s}{s}\n", .{ d.name, np.kindName(d.kind), d.state, if (d.connection.len > 0) " \u{2014} " else "", d.connection }) catch return;
         }
         self.say(std.mem.trim(u8, text.items, "\n"));
@@ -338,6 +348,45 @@ pub const NmPage = struct {
         line[values[0].len] = '\n';
         self.wifi_connecting = true;
         hw.runInput(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "--ask", "device", "wifi", "connect", ssid }), line, onPasswordTried);
+    }
+
+    /// A network that does not announce its name: the name is typed, and `hidden yes` makes NetworkManager
+    /// probe for it. The password goes through standard input as above; an open network never asks for it.
+    fn onHidden(self: *NmPage, _: []const u8, _: []const u8) void {
+        if (self.wifi_device == null) return self.tell(common.tr("There is no Wi-Fi adapter."));
+        hp.openForm(NmPage, self.window.window.as(gtk.Window), self, common.tr("Hidden network"), common.tr("Connect"), &.{
+            .{ .label = common.tr("Network name") },
+            .{ .label = common.tr("Password (leave empty for an open network)"), .secret = true },
+        }, onHiddenForm);
+    }
+
+    fn onHiddenForm(self: *NmPage, values: []const []const u8) void {
+        if (self.wifi_connecting) return;
+        const ssid = values[0];
+        np.checkName(ssid) catch |e| return self.tell(np.describeName(e));
+        const line = gpa.alloc(u8, values[1].len + 1) catch return;
+        defer {
+            std.crypto.secureZero(u8, line);
+            gpa.free(line);
+        }
+        @memcpy(line[0..values[1].len], values[1]);
+        line[values[1].len] = '\n';
+        self.tell(common.tr("Connecting\u{2026}"));
+        self.wifi_connecting = true;
+        hw.runInput(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "--ask", "device", "wifi", "connect", ssid, "hidden", "yes" }), line, onPasswordTried);
+    }
+
+    /// A wired interface with no profile has none to Edit: NetworkManager makes "Wired connection 1" itself
+    /// only when the cable is plugged in, so one can be made by hand here, to give it a fixed address.
+    fn onAddWired(self: *NmPage, _: []const u8, _: []const u8) void {
+        if (self.eth_device == null) return self.tell(common.tr("There is no wired adapter."));
+        hp.openForm(NmPage, self.window.window.as(gtk.Window), self, common.tr("Wired profile"), common.tr("Add"), &.{.{ .label = common.tr("Name") }}, onAddWiredForm);
+    }
+
+    fn onAddWiredForm(self: *NmPage, values: []const []const u8) void {
+        const dev = self.eth_device orelse return;
+        np.checkName(values[0]) catch |e| return self.tell(np.describeName(e));
+        hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "connection", "add", "type", "ethernet", "ifname", dev, "con-name", values[0] }), onChanged);
     }
 
     fn onPasswordTried(self: *NmPage, ok: bool, out: []const u8) void {

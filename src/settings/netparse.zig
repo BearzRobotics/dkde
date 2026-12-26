@@ -597,3 +597,32 @@ test "the user name of an OpenVPN profile is read, checked and written" {
     try testing.expectError(error.BadUserName, checkUserName("a,b=c"));
     try testing.expectError(error.BadUserName, checkUserName("a\nb"));
 }
+
+pub const NameError = error{ Empty, TooLong, BadChar };
+
+/// A Wi-Fi name typed by hand (a hidden network), or the name of a new wired profile. It goes to nmcli as
+/// one argument, so a leading '-' (read as an option) and control characters are refused; an SSID is at
+/// most 32 bytes (IEEE 802.11), a profile name is held to the same.
+pub fn checkName(name: []const u8) NameError!void {
+    if (name.len == 0) return error.Empty;
+    if (name.len > 32) return error.TooLong;
+    if (name[0] == '-') return error.BadChar;
+    for (name) |c| if (c < 0x20 or c == 0x7f) return error.BadChar;
+}
+
+pub fn describeName(e: NameError) []const u8 {
+    return switch (e) {
+        error.Empty => "Type a name.",
+        error.TooLong => "The name can be at most 32 characters.",
+        error.BadChar => "The name cannot start with a dash or contain control characters.",
+    };
+}
+
+test "names typed by hand" {
+    try checkName("Cafe Wi-Fi");
+    try checkName("h\u{00e4}us");
+    try testing.expectError(error.Empty, checkName(""));
+    try testing.expectError(error.BadChar, checkName("-evil"));
+    try testing.expectError(error.BadChar, checkName("a\nb"));
+    try testing.expectError(error.TooLong, checkName("0123456789012345678901234567890123"));
+}
