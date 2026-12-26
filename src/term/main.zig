@@ -35,7 +35,11 @@ const App = struct {
         if (self.command != null) window_mod.started_with_command = true;
         const window = (if (self.command == null and !self.dropdown) blk: {
             const w = TermWindow.createEmpty(self.allocator, app, &self.config) catch |err| break :blk err;
-            if (!w.restoreSession()) w.newDefaultTab();
+            if (!w.restoreSession()) w.newDefaultTab() catch |err| {
+                // A window with no tab shows nothing to work with: say why, as for any other failure.
+                w.window.as(gtk.Window).destroy();
+                break :blk err;
+            };
             break :blk w;
         } else TermWindow.create(self.allocator, app, &self.config, self.command)) catch |err| {
             std.log.err("cannot create the window: {s}", .{@errorName(err)});

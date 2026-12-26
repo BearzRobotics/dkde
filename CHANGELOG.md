@@ -10,6 +10,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
   32 tabs in each, 16 panes in a tab.
 - Terminal: double-click selects a word and triple-click a line; dragging a selection above or below the text scrolls
   it; the mouse wheel scrolls `less`, `man` and `vim` (arrow keys, as xterm's alternate scroll).
+- Terminal: when the first tab cannot start (a profile whose program does not exist) dkde-term says why and ends,
+  instead of leaving an empty window, and it no longer leaks what it had made. The terminal panel in Files and Edit
+  no longer closes itself on freed memory if its window goes at the moment the shell ends.
 - Terminal: a starting folder that is gone no longer stops a tab from opening (the home folder is used); `~` works in
   a profile's `directory`. Container names that start with `-` are not offered.
 

@@ -539,8 +539,10 @@ pub const TermWindow = struct {
         self.rebuildProfileMenu();
     }
 
-    pub fn newDefaultTab(self: *TermWindow) void {
-        self.newTab(null, null, null) catch |err| log.err("cannot open a tab: {s}", .{@errorName(err)});
+    /// Opens the first tab with the default profile. When it cannot start, the error is the caller's to say
+    /// (a window with no tab is of no use).
+    pub fn newDefaultTab(self: *TermWindow) !void {
+        try self.newTab(null, null, null);
         self.applyProfileWindow();
         self.updateTransparency();
     }
@@ -567,10 +569,18 @@ pub const TermWindow = struct {
     fn onDestroy(_: *gtk.ApplicationWindow, self: *TermWindow) callconv(.c) void {
         self.closing = true;
         if (std.mem.indexOfScalar(*TermWindow, all_windows.items, self)) |i| _ = all_windows.swapRemove(i);
-        // The views free themselves when GTK destroys their widgets.
+        // The views are already gone: GTK destroys a window's children before it runs this handler (calling
+        // `shutdown` on them here crashed, 2026-12). So nothing can call back into the tabs freed here.
         for (self.tabs.items) |tab| freeTab(self.allocator, tab);
         self.tabs.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    /// Ends a tab that never got into a window: its widgets (and with them the shells), then the tab.
+    fn discardTab(gpa: std.mem.Allocator, tab: *Tab) void {
+        discard(tab.root.as(gtk.Widget));
+        discard(tab.button.as(gtk.Widget));
+        freeTab(gpa, tab);
     }
 
     fn freeTab(gpa: std.mem.Allocator, tab: *Tab) void {
@@ -780,11 +790,11 @@ pub const TermWindow = struct {
     const ContainerJob = struct { window: *TermWindow, tool: []const u8 };
 
     fn listContainers(self: *TermWindow, tool: []const u8, argv: []const []const u8) void {
-        const job = std.heap.c_allocator.create(ContainerJob) catch return;
-        job.* = .{ .window = self, .tool = tool };
         var z: [8]?[*:0]const u8 = @splat(null);
         var bufs: [8][64]u8 = undefined;
         for (argv, 0..) |a, i| z[i] = (std.fmt.bufPrintSentinel(&bufs[i], "{s}", .{a}, 0) catch return).ptr;
+        const job = std.heap.c_allocator.create(ContainerJob) catch return;
+        job.* = .{ .window = self, .tool = tool };
         var err: ?*glib.Error = null;
         const sub = gio.Subprocess.newv(@ptrCast(&z), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
             if (err) |e| e.free();
@@ -905,11 +915,15 @@ pub const TermWindow = struct {
         const name = if (profile_name) |n| try self.allocator.dupe(u8, n) else try self.defaultProfileName();
         defer self.allocator.free(name);
         const tab = try self.makeTab();
-        errdefer freeTab(self.allocator, tab);
+        // Until the tab is in the window it is only widgets nobody holds: discarding them ends the shell.
+        errdefer discardTab(self.allocator, tab);
         const pane = try self.createPane(tab, name, command, directory);
-        try tab.panes.append(self.allocator, pane);
-        tab.active = pane;
         tab.root.append(pane.frame.as(gtk.Widget));
+        tab.panes.append(self.allocator, pane) catch |err| {
+            self.allocator.destroy(pane);
+            return err;
+        };
+        tab.active = pane;
         try self.addTab(tab, null);
     }
 
@@ -956,13 +970,14 @@ pub const TermWindow = struct {
 
     /// Puts `tab` (with its panes) in this window, at `index` or at the end.
     fn addTab(self: *TermWindow, tab: *Tab, index: ?usize) !void {
+        const at = @min(index orelse self.tabs.items.len, self.tabs.items.len);
+        // First: when this fails, nothing of the tab has been put in the window yet.
+        try self.tabs.insert(self.allocator, at, tab);
         tab.window = self;
         const view = tab.panes.items[0].view;
         if (view.profile.tab_color.len > 0) tabColor(self.allocator, tab.button.as(gtk.Widget), view.profile.tab_color);
         tab.button.setGroup(null);
         if (self.group_leader) |leader| tab.button.setGroup(leader) else self.group_leader = tab.button;
-        const at = @min(index orelse self.tabs.items.len, self.tabs.items.len);
-        try self.tabs.insert(self.allocator, at, tab);
         if (at == 0) self.strip.prepend(tab.button.as(gtk.Widget)) else self.strip.insertChildAfter(tab.button.as(gtk.Widget), self.tabs.items[at - 1].button.as(gtk.Widget));
         _ = self.stack.addChild(tab.root.as(gtk.Widget));
         self.refreshHeaders(tab);
@@ -1006,7 +1021,12 @@ pub const TermWindow = struct {
         defer tab.button.as(gobject.Object).unref();
         defer tab.root.as(gobject.Object).unref();
         self.removeTab(tab);
-        to.addTab(tab, index) catch return;
+        to.addTab(tab, index) catch {
+            // Out of memory: the tab is in no window now, so it ends rather than run with nothing to show it.
+            for (tab.panes.items) |p| p.view.shutdown();
+            freeTab(self.allocator, tab);
+            return;
+        };
         // The panes keep their zoom; the new window may differ.
         to.window.as(gtk.Window).present();
     }
@@ -1016,6 +1036,7 @@ pub const TermWindow = struct {
         if (self.tabs.items.len < 2) return;
         const win = createEmpty(self.allocator, self.app, self.config) catch return;
         self.moveTab(tab, win, null);
+        if (win.tabs.items.len == 0) return win.window.as(gtk.Window).destroy();
         win.present();
     }
 
@@ -1138,7 +1159,8 @@ pub const TermWindow = struct {
             return;
         };
         tab.panes.append(self.allocator, pane) catch {
-            pane.view.shutdown();
+            discard(pane.frame.as(gtk.Widget));
+            self.allocator.destroy(pane);
             return;
         };
         self.placeSplit(tab, old.frame.as(gtk.Widget), pane.frame.as(gtk.Widget), orientation, null);
@@ -1687,13 +1709,16 @@ pub const TermWindow = struct {
     fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const self: *TermWindow = @ptrCast(@alignCast(data.?));
         const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse return;
+        const chosen = dialog.saveFinish(result, null);
+        // Whatever the answer, the question is over (a cancelled one must not leave a tab pointer behind).
+        const asked_tab = if (windowAlive(self)) self.save_tab else null;
+        if (windowAlive(self)) self.save_tab = null;
+        const file = chosen orelse return;
         defer file.as(gobject.Object).unref();
         if (!windowAlive(self)) return;
         const path = file.getPath() orelse return;
         defer glib.free(path);
-        const tab = self.save_tab orelse self.currentTab() orelse return;
-        self.save_tab = null;
+        const tab = asked_tab orelse self.currentTab() orelse return;
         // A tab closed while the dialog was open is not saved from.
         var still_open = false;
         for (self.tabs.items) |t| if (t == tab) {

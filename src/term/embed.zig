@@ -30,6 +30,8 @@ pub const Panel = struct {
     on_closed_data: ?*anyopaque = null,
     /// The idle that moves the focus into the terminal once the panel is on screen.
     focus_source: c_uint = 0,
+    /// The idle that closes the panel after the shell ended; it holds the panel, so `destroy` must end it.
+    close_source: c_uint = 0,
 
     pub fn create(allocator: std.mem.Allocator) !*Panel {
         const self = try allocator.create(Panel);
@@ -46,6 +48,8 @@ pub const Panel = struct {
     /// itself and stops its timers when its widget goes.
     pub fn destroy(self: *Panel) void {
         if (self.focus_source != 0) _ = glib.Source.remove(self.focus_source);
+        // The shell may have ended just before the host window went: the idle must not find a freed panel.
+        if (self.close_source != 0) _ = glib.Source.remove(self.close_source);
         if (self.config) |*c| c.deinit();
         self.allocator.destroy(self);
     }
@@ -127,11 +131,13 @@ pub const Panel = struct {
 
     fn onExited(data: *anyopaque, _: *TerminalView) void {
         // The view cannot be freed from inside its own child-watch callback.
-        _ = glib.idleAdd(closeIdle, data);
+        const self: *Panel = @ptrCast(@alignCast(data));
+        if (self.close_source == 0) self.close_source = glib.idleAdd(closeIdle, self);
     }
 
     fn closeIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Panel = @ptrCast(@alignCast(data.?));
+        self.close_source = 0;
         const view = self.view orelse return 0;
         self.view = null;
         view.shutdown();

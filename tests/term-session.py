@@ -8,6 +8,7 @@ Checked, each with a throwaway HOME and runtime folder and a private labwc on th
   3. When the last shell ends, the tab is still in the saved session ("Reopen last tabs" after `exit`).
   4. A file with two windows opens two windows; an older file without `W` lines still opens.
   5. A file with more tabs than the cap (32 in a window) opens only the cap.
+  6. A profile whose program does not exist: the program ends (no empty window) without a leak report.
 
     tests/term-session.py [BINDIR]        (default zig-out/bin)
 
@@ -36,6 +37,7 @@ run() {{
     APP=$!
     sleep {settle}
     echo "$1 shells=$(pgrep -P $APP | wc -l)" >> "$OUT"
+    ps --ppid $APP -o pid,stat,args >> "{work}/children-$1" 2>/dev/null
     if [ "$2" = kill-shells ]; then
         pkill -KILL -P $APP
         sleep 2
@@ -63,6 +65,11 @@ python3 -c "
 print('W\\t')
 for i in range(40): print('T\\tdksh\\tt%d\\nV\\tdksh\\t/' % i)" > "$STATE"
 run toomany
+# A profile whose program does not exist: no tab can open, so the program says so and ends, and leaks nothing.
+cp "$XDG_CONFIG_HOME/dkde/term.toml" "{work}/term-good.toml"
+cp "{work}/term-bad.toml" "$XDG_CONFIG_HOME/dkde/term.toml"
+run badcommand
+cp "{work}/term-good.toml" "$XDG_CONFIG_HOME/dkde/term.toml"
 kill $LABWC_PID
 """
 
@@ -76,6 +83,7 @@ def run(bindir):
             (home / d).mkdir(parents=True, exist_ok=True)
         (home / "rc" / "rc.xml").write_text("<labwc_config/>\n")
         (home / "cfg" / "dkde" / "term.toml").write_text("[terminal]\nrestore-session = true\n")
+        (work / "term-bad.toml").write_text('[terminal]\ndefault-profile = "bad"\n["profile:bad"]\ncommand = "/nonexistent/program"\n')
         out = tmp / "out"
         script = tmp / "run.sh"
         script.write_text(SCRIPT.format(bindir=bindir, out=out, work=work, settle=6))
@@ -105,6 +113,7 @@ def run(bindir):
         saved1 = (work / "saved-after-term").read_text() if (work / "saved-after-term").exists() else ""
         saved2 = (work / "saved-after-exit").read_text() if (work / "saved-after-exit").exists() else ""
         err = (work / "err").read_text(errors="replace") if (work / "err").exists() else ""
+        if os.environ.get("TERM_SESSION_VERBOSE") and (work / "children-badcommand").exists(): print("children:", (work / "children-badcommand").read_text())
         return facts, saved1, saved2, err
 
 
@@ -139,6 +148,8 @@ def main():
     want("twowindows shells", "3")
     want("oldfile shells", "1")
     want("toomany shells", "32")
+    want("badcommand shells", "0")
+    want("badcommand ended", "yes")
     for line in err.splitlines():
         if "panic" in line.lower() or "DebugAllocator" in line or "Gtk-CRITICAL" in line or "GLib-CRITICAL" in line:
             problems.append("output: " + line.strip()[:160])

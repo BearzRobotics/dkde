@@ -236,7 +236,15 @@ pub const Pty = struct {
 };
 
 fn winsize(size: Pty.Size) Winsize {
-    return .{ .ws_row = size.rows, .ws_col = size.cols, .ws_xpixel = size.cols * size.cell_w, .ws_ypixel = size.rows * size.cell_h };
+    // Saturating: a very wide grid of large cells must not overflow the 16 bits the kernel keeps.
+    return .{ .ws_row = size.rows, .ws_col = size.cols, .ws_xpixel = size.cols *| size.cell_w, .ws_ypixel = size.rows *| size.cell_h };
+}
+
+test "the window size in pixels saturates instead of overflowing" {
+    const ws = winsize(.{ .cols = 1000, .rows = 24, .cell_w = 100, .cell_h = 20 });
+    try std.testing.expectEqual(@as(u16, 65535), ws.ws_xpixel);
+    try std.testing.expectEqual(@as(u16, 480), ws.ws_ypixel);
+    try std.testing.expectEqual(@as(u16, 1000), ws.ws_col);
 }
 
 /// Reads from the pty until the child closes it or `needle` appears.

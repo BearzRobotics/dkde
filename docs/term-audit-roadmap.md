@@ -58,6 +58,24 @@ Notes on how the items were done:
 
 ## Phase 2: memory safety and lifetimes
 
+**Status: done in the working tree.** 65 term tests pass; `zig build -Dapp=term,files,edit` builds;
+`tests/term-session.py` has a new scenario (a profile whose program does not exist) that fails on the old code
+with DebugAllocator leak reports and passes now.
+
+- 2.1 fixed by reading, **not reproduced**: `embed.Panel` now remembers its close idle and `destroy` removes it. A
+  reproduction needs a host window closed in the same main-loop turn as the shell exit; try it in `dkde-files`.
+- 2.2 **was not a bug.** The audit guessed GTK frees a window's tabs before its views; it is the other way round: a
+  trial `shutdown()` from the window's destroy handler crashed because the views were already freed. Reverted, with a
+  comment saying so. What stays: `shutdown()` now points the view's callbacks at no-ops, so a view that is shut down
+  can never call a closed pane or tab.
+- 2.3 view creation: the view owns its profile even when it fails; the child now starts before any widget is made,
+  so a failed start has nothing of GTK to take apart; `newTab` discards a tab that never got into the window (its
+  widgets, and with them the shell). `newDefaultTab` returns its error, and `activate` no longer leaves an empty
+  window when the first tab cannot start: it says why and ends.
+- 2.4 `moveTab` ends a tab it cannot place; `addTab` does its only fallible step first; `detachTab` closes its empty
+  window; `splitPane` discards a pane it cannot list; `listContainers` no longer leaks its job.
+- 2.5 `winsize` saturates (tested). 2.6 the save dialog clears its tab on every answer.
+
 | ID | Item | Where | Approach | Test | Size |
 |----|------|-------|----------|------|------|
 | 2.1 | `embed.Panel` idle can run after the host is gone **(unverified)** | `embed.zig` `onExited`, `closeIdle`, `destroy` | Keep the idle's source id in the panel and remove it in `destroy`; clear `self.view` when the view's widget is destroyed. | Reproduce in `dkde-files` or `dkde-edit`: close the window in the same main-loop turn as the shell exit. | S |

@@ -61,6 +61,16 @@ fn freeArgv(allocator: std.mem.Allocator, list: [][]u8) void {
     allocator.free(list);
 }
 
+fn ignoreEvent(_: *anyopaque, _: *TerminalView) void {}
+var detached_marker: u8 = 0;
+/// What a view that was shut down calls instead of its owner.
+const detached: Callbacks = .{
+    .data = &detached_marker,
+    .title_changed = ignoreEvent,
+    .exited = ignoreEvent,
+    .focused = ignoreEvent,
+};
+
 pub const Callbacks = struct {
     data: *anyopaque,
     /// The tab title changed (OSC 0/2) or the child's name is now known.
@@ -592,6 +602,11 @@ pub const TerminalView = struct {
         scrollback_lines: usize,
         callbacks: Callbacks,
     ) !*TerminalView {
+        // The view owns `profile` from here on, also when it cannot be made.
+        errdefer {
+            var owned = profile;
+            owned.deinit(allocator);
+        }
         const self = try allocator.create(TerminalView);
         errdefer allocator.destroy(self);
 
@@ -639,33 +654,11 @@ pub const TerminalView = struct {
         self.stream.handler.effects = effects;
         self.pictures = .{ .gpa = allocator, .sink_ctx = self, .sink = feedStream, .decode = images.decodeInline };
         self.pictures.metrics = self.pictureMetrics();
+        errdefer self.stream.deinit();
+        errdefer self.pictures.deinit();
 
-        self.setupFonts();
-        self.measureCells();
-        // Until the first resize the terminal has no pixel size, and a picture
-        // from a program that starts printing at once would be sized wrongly.
-        self.stream.handler.resize(.{
-            .cols = self.cols,
-            .rows = self.rows,
-            .cell_size_px = .{ .width = @intFromFloat(self.cell_w), .height = @intFromFloat(self.cell_h) },
-        }) catch |err| log.warn("initial size not set: {s}", .{@errorName(err)});
-
-        const area_widget = self.area.as(gtk.Widget);
-        area_widget.setFocusable(1);
-        area_widget.setCanFocus(1);
-        area_widget.setHexpand(1);
-        area_widget.setVexpand(1);
-        area_widget.addCssClass("dkde-terminal");
-        self.scrollbar = gtk.Scrollbar.new(.vertical, self.adjustment);
-        _ = gtk.Adjustment.signals.value_changed.connect(self.adjustment, *TerminalView, &onScrollbarMoved, self, .{});
-        self.box.append(area_widget);
-        self.box.append(self.scrollbar.as(gtk.Widget));
-        self.area.setDrawFunc(onDraw, self, null);
-        _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
-        if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
-        self.installControllers();
-        _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
-
+        // The child starts before any widget exists: when it cannot start (no such program, no such folder),
+        // nothing of GTK has to be taken apart again. Its size in pixels is set by the first resize.
         // Start the child.
         var default_command: [1][]const u8 = undefined;
         // A profile's command may carry arguments ("ssh host", "wsl -d Ubuntu"),
@@ -732,6 +725,32 @@ pub const TerminalView = struct {
         self.pty = try Pty.spawn(allocator, .{ .argv = final_argv, .cwd = cwd, .env = env_list.items, .size = self.ptySize() });
         errdefer self.pty.deinit();
 
+        self.setupFonts();
+        self.measureCells();
+        // Until the first resize the terminal has no pixel size, and a picture
+        // from a program that starts printing at once would be sized wrongly.
+        self.stream.handler.resize(.{
+            .cols = self.cols,
+            .rows = self.rows,
+            .cell_size_px = .{ .width = @intFromFloat(self.cell_w), .height = @intFromFloat(self.cell_h) },
+        }) catch |err| log.warn("initial size not set: {s}", .{@errorName(err)});
+
+        const area_widget = self.area.as(gtk.Widget);
+        area_widget.setFocusable(1);
+        area_widget.setCanFocus(1);
+        area_widget.setHexpand(1);
+        area_widget.setVexpand(1);
+        area_widget.addCssClass("dkde-terminal");
+        self.scrollbar = gtk.Scrollbar.new(.vertical, self.adjustment);
+        _ = gtk.Adjustment.signals.value_changed.connect(self.adjustment, *TerminalView, &onScrollbarMoved, self, .{});
+        self.box.append(area_widget);
+        self.box.append(self.scrollbar.as(gtk.Widget));
+        self.area.setDrawFunc(onDraw, self, null);
+        _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
+        if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
+        self.installControllers();
+        _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
+
         const channel = glib.IOChannel.unixNew(self.pty.master);
         defer channel.unref();
         _ = channel.setEncoding(null, null);
@@ -749,6 +768,9 @@ pub const TerminalView = struct {
     /// (a focus-leave while the widget is torn down, for instance).
     pub fn shutdown(self: *TerminalView) void {
         self.dead = true;
+        // The window, tab or panel that made the view may be freed before the widgets are: nothing it
+        // gave as a callback may be called from here on.
+        self.callbacks = detached;
         self.stopLookCommands();
         if (self.search_source != 0) _ = glib.Source.remove(self.search_source);
         if (self.bell_source != 0) _ = glib.Source.remove(self.bell_source);
