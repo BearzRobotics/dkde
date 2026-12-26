@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Settings: Default apps has an **Email** role (the program for `mailto:`, such as Thunderbird), and an Online accounts entry that offers mail or contacts has **Open in your mail program**. dkde has no mail or contacts program; Thunderbird does both.
 - Windows 11 style snapping, in dkde-compositor and dkde-wm: **Super+arrow now steps** (new action `snap-step left|right|up|down`): left or right half, Up maximizes, from a half Up and Down reach the quarters, Down on a maximized window or a bottom quarter gives back the size before snapping. A snapped window dragged away by its title gets its earlier size back under the pointer. Super+arrow used to snap straight to a half (`snap left-half` and the rest are unchanged and can still be bound in `[keys]`). dkde-wm and the new logic are built and tested; the compositor change is **not compiled** (wlroots is missing on this machine).
 - dkde-wm: a window snapped to a region (by a shortcut or by dragging to an edge) is remembered at the size and place it had before it was snapped, not at the snapped size. Compiles; not tried on an X11 session.
 - dkde-run: `--inline` gives the programs `DKDE_LOG_FILE` (the inline log), so the log rotates at 4 MiB while running instead of growing without end. Not run against a compositor here.

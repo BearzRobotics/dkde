@@ -15,3 +15,4 @@ CalDAV needs PROPFIND and REPORT, which Zig's `std.http` cannot send (`std.http.
 - Repeating events keep their own clock time (like TZID times in the .ics reader): right when the event's time zone is yours, shifted when it is not. Single events are converted exactly.
 - Events 3 years back to 5 ahead, at most 20 pages of 2500 events per calendar.
 - Tested: URL/time conversion, calendar-list and event parsing, the reader accepting the result, the GOA account parser. **Not tested by unit tests:** a real Google response (the calendar list was fetched once by hand with the owner's permission; event fetching through the app is for the owner to try).
+- Decided 2026-12-26: no DKDE mail or contacts program. Thunderbird does both (and its own CardDAV), so contacts and mail from an account are not read by dkde; the Online accounts page only offers to open the default email program.

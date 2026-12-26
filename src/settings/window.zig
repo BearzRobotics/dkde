@@ -3802,6 +3802,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     const Role = struct { label: [:0]const u8, mime: []const [:0]const u8, category: ?[]const u8 };
     const roles = [_]Role{
         .{ .label = "Web browser", .mime = &.{ "x-scheme-handler/http", "x-scheme-handler/https", "text/html" }, .category = "WebBrowser" },
+        .{ .label = "Email", .mime = &.{"x-scheme-handler/mailto"}, .category = "Email" },
         .{ .label = "File manager", .mime = &.{"inode/directory"}, .category = "FileManager" },
         .{ .label = "Text editor", .mime = &.{"text/plain"}, .category = "TextEditor" },
         .{ .label = "Image viewer", .mime = &.{ "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml" }, .category = "Viewer" },

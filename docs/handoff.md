@@ -132,7 +132,7 @@ no Settings page for `snip.toml`.
   parts of the Network page exist. Changed, not tried on a real session: a snapped window is remembered at its pre-snap
   size (dkde-wm); `dkde-run --inline` rotates its log; Files lists unmounted online accounts under "Online accounts".
   Still open: the quick-settings flyout overlap (no reproduction here), IPv6 on the dhcpcd path, GOA contacts and mail
-  (no contacts or mail app exists; the owner chose Files first).
+  (decided 2026-12-26: not planned. No dkde mail or contacts program: Thunderbird, which the owner builds, does both; Settings only hands off to the default email program).
 - dkconsole mode in dkde-term: the owner has used it on every boot of the test machine (2026-12-26).
 - Real-printer paper and maintenance output is unchecked.
 - Open against pdfrender-zig when last looked at: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.

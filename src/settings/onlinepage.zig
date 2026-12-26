@@ -183,6 +183,17 @@ pub const OnlinePage = struct {
         }
     }
 
+    /// Starts the program that is the default for email (Settings > Default apps > Email), without a message to write.
+    fn onOpenMail(_: *gtk.Button, self: *OnlinePage) callconv(.c) void {
+        const app = gio.AppInfo.getDefaultForType("x-scheme-handler/mailto", 0) orelse {
+            self.say("No mail program is set. Choose one under Default apps > Email.");
+            return;
+        };
+        defer app.as(gobject.Object).unref();
+        self.say("");
+        common.appinfo.launch(gpa, app);
+    }
+
     /// The accounts GOA has arrived (or it is not running). Runs on the main loop; the page
     /// may be gone, which a destroyed list tells us.
     fn onGoa(result: common.goa.Result, user: ?*anyopaque) void {
@@ -246,6 +257,16 @@ pub const OnlinePage = struct {
         sub.setEllipsize(.end);
         sub.as(gtk.Widget).addCssClass("dkde-setting-desc");
         row.append(sub.as(gtk.Widget));
+
+        // Mail and contacts are not dkde's to show: the program the person chose for email (Thunderbird, say)
+        // reads them from the same account.
+        if (acct.offers(.mail) or acct.offers(.contacts)) {
+            const mail = gtk.Button.newWithLabel(common.tr("Open in your mail program"));
+            mail.as(gtk.Widget).setHalign(.start);
+            mail.as(gtk.Widget).setMarginTop(4);
+            _ = gtk.Button.signals.clicked.connect(mail, *OnlinePage, &onOpenMail, self, .{});
+            row.append(mail.as(gtk.Widget));
+        }
 
         if (canChooseCalendars(acct)) {
             const button = gtk.Button.newWithLabel(common.tr("Choose calendars…"));
