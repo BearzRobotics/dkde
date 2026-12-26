@@ -1185,7 +1185,7 @@ pub const FilesWindow = struct {
                     self.addSidebarHeading(common.tr("Phones and cameras"));
                     heading_shown = true;
                 }
-                self.addSidebarRow(std.mem.span(name), "phone-symbolic", std.mem.span(uri), false);
+                self.addSidebarRowWith(std.mem.span(name), "phone-symbolic", std.mem.span(uri), false, .disconnect);
             }
             // Plugged in, not mounted: a click mounts it (the phone must be unlocked and set to file transfer).
             const volumes = monitor.getVolumes();
@@ -1224,7 +1224,7 @@ pub const FilesWindow = struct {
                     const label = if (std.mem.eql(u8, m.mount_point, "/")) "File System" else std.fs.path.basename(m.mount_point);
                     var buf: [256]u8 = undefined;
                     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{label}, 0) catch continue;
-                    self.addSidebarRow(z, "drive-harddisk-symbolic", m.mount_point, false);
+                    self.addSidebarRowWith(z, "drive-harddisk-symbolic", m.mount_point, false, if (isRemovableMountPoint(m.mount_point)) .unmount else .none);
                 }
                 // Not mounted: a click mounts it.
                 for (self.volumes.items) |v| {
@@ -1251,6 +1251,18 @@ pub const FilesWindow = struct {
     }
 
     pub fn addSidebarRow(self: *FilesWindow, label: [:0]const u8, icon: [:0]const u8, path: []const u8, bookmark: bool) void {
+        self.addSidebarRowWith(label, icon, path, bookmark, .none);
+    }
+
+    /// What the eject button of a mounted drive does.
+    const Eject = enum { none, unmount, disconnect };
+
+    /// Whether a mounted folder is one a person plugged in (the same places the context menu's Unmount is for).
+    pub fn isRemovableMountPoint(path: []const u8) bool {
+        return std.mem.startsWith(u8, path, "/media/") or std.mem.startsWith(u8, path, "/mnt/") or std.mem.startsWith(u8, path, "/run/media/");
+    }
+
+    pub fn addSidebarRowWith(self: *FilesWindow, label: [:0]const u8, icon: [:0]const u8, path: []const u8, bookmark: bool, eject: Eject) void {
         const target = self.allocator.dupeSentinel(u8, path, 0) catch return;
         self.sidebar_paths.append(self.allocator, target) catch return;
         self.sidebar_bookmark.append(self.allocator, bookmark) catch return;
@@ -1264,11 +1276,31 @@ pub const FilesWindow = struct {
         text.as(gtk.Widget).setHexpand(1);
         row.as(gtk.Widget).setTooltipText(label);
         row.append(text.as(gtk.Widget));
+        if (eject != .none) {
+            // A mounted drive: the way out is next to its name. The path is the row's own (freed when the
+            // sidebar is rebuilt, which also destroys this button).
+            const button = gtk.Button.newFromIconName("media-eject-symbolic");
+            button.setHasFrame(0);
+            button.as(gtk.Widget).setValign(.center);
+            button.as(gtk.Widget).setTooltipText(if (eject == .unmount) common.tr("Unmount") else common.tr("Disconnect"));
+            button.as(gtk.Widget).addCssClass("flat");
+            button.as(gobject.Object).setData("dkde-eject-path", target.ptr);
+            button.as(gobject.Object).setData("dkde-eject-disconnect", if (eject == .disconnect) @as(?*anyopaque, @ptrFromInt(1)) else null);
+            _ = gtk.Button.signals.clicked.connect(button, *FilesWindow, &onEjectButton, self, .{});
+            row.append(button.as(gtk.Widget));
+        }
         self.sidebar.append(row.as(gtk.Widget));
         // Only a place that is a folder can take a drop: not "Connect to Server" or a partition that is not mounted.
         if (std.mem.eql(u8, path, connect_row) or std.mem.startsWith(u8, path, volume_prefix)) return;
         if (path.len == 0 or (path[0] != '/' and std.mem.indexOf(u8, path, "://") == null)) return;
         if (self.allocator.dupeSentinel(u8, path, 0)) |p| self.attachDrop(row.as(gtk.Widget), .{ .path = p }) else |_| {}
+    }
+
+    pub fn onEjectButton(button: *gtk.Button, self: *FilesWindow) callconv(.c) void {
+        const object = button.as(gobject.Object);
+        const path_ptr: [*:0]const u8 = @ptrCast(object.getData("dkde-eject-path") orelse return);
+        const path = std.mem.span(path_ptr);
+        if (object.getData("dkde-eject-disconnect") != null) self.ejectDevice(path) else self.unmountPath(path);
     }
 
     pub fn addSidebarHeading(self: *FilesWindow, label: [:0]const u8) void {

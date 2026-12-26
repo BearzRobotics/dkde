@@ -1822,6 +1822,8 @@ fn onXwaylandReady(_: [*c]c.wl_listener, _: ?*anyopaque) callconv(.c) void {
     developer.log(.windows, "dkde-compositor", "XWayland ready; letting root's programs use it", .{});
     _ = c.xcb_change_hosts(conn, c.XCB_HOST_MODE_INSERT, c.XCB_FAMILY_SERVER_INTERPRETED, who.len, who);
     _ = c.xcb_flush(conn);
+    // Programs that set no pointer of their own get the default one.
+    pointerinput.setXwaylandCursor();
 }
 
 fn onNewXSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {

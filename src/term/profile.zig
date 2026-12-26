@@ -193,7 +193,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .close_on_exit = parseCloseOnExit(close_text),
         .mode = parseMode(mode_text),
         .padding = @intCast(std.math.clamp(cfg.getInt(group, "padding", 4), 0, 40)),
-        .copy_on_select = cfg.getBool(group, "copy-on-select", true),
+        .copy_on_select = cfg.getBool(group, "copy-on-select", false),
         .paste_warning = cfg.getBool(group, "paste-warning", true),
         .osc52_read = cfg.getBool(group, "osc52-read", false),
         .resize_requests = cfg.getBool(group, "allow-resize-requests", false),

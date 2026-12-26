@@ -2821,9 +2821,11 @@ pub const TerminalView = struct {
             const text = screen.selectionString(self.allocator, .{ .sel = selection }) catch return;
             defer self.allocator.free(text);
             std.log.info("selected {d} bytes at release (pointer {d:.1},{d:.1})", .{ text.len, x, y });
+            // A click that selected nothing must not take the selections over with empty text.
+            if (text.len == 0) return;
             self.area.as(gtk.Widget).getPrimaryClipboard().setText(text);
             // Like Windows Terminal's "copy on select": also the regular clipboard.
-            if (self.profile.copy_on_select and text.len > 0) self.area.as(gtk.Widget).getClipboard().setText(text);
+            if (self.profile.copy_on_select) self.area.as(gtk.Widget).getClipboard().setText(text);
         }
     }
 

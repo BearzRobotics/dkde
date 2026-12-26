@@ -1100,6 +1100,7 @@ test {
 test {
     _ = @import("quick.zig");
     _ = @import("taskbar_pins.zig");
+    _ = @import("pick.zig");
 }
 
 test "clock formats with seconds are found" {

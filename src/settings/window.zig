@@ -3038,7 +3038,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             addRow(inner, common.tr("Padding (pixels)"), self.spin(&self.term, group, "padding", 0, 40, 4).as(gtk.Widget));
 
             sub.section(inner, common.tr("Behaviour"));
-            addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", false).as(gtk.Widget));
             addRow(inner, common.tr("Allow programs to set the clipboard"), self.toggle(&self.term, group, "osc52", true).as(gtk.Widget));
             addRow(inner, common.tr("Tell me when they do"), self.toggle(&self.term, group, "osc52-notice", true).as(gtk.Widget));
             addRowDesc(inner, common.tr("Show pictures"), common.tr("Kitty, sixel and iTerm2 pictures from programs in the terminal"), self.toggle(&self.term, group, "images", true).as(gtk.Widget));

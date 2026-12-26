@@ -412,7 +412,7 @@ timer) are their own explicit actions and are not held back.
   `rows` (size of a new window in cells; 0 keeps the default), `startup`
   (`windowed`, `maximized`, `fullscreen`), `close-on-exit` (`always`,
   `success` or `never`; a tab that stays open prints the exit code),
-  `padding` (pixels, 0 to 40, default 4), `copy-on-select` (default true) and
+  `padding` (pixels, 0 to 40, default 4), `copy-on-select` (default false) and
   `opacity`. `command` is split like a shell command line, so it may carry
   arguments. The terminal reloads `term.conf` while running: open tabs follow
   opacity changes; other settings apply to new tabs.

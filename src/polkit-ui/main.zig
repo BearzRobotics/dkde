@@ -336,21 +336,23 @@ fn buildDialog() void {
     const window = gtk.Window.new();
     window.setTitle(tr("Authentication required"));
     window.setResizable(0);
-    window.setDefaultSize(420, -1);
+    window.setDefaultSize(380, -1);
     window.as(gtk.Widget).addCssClass("dkde");
     window.setApplication(ui.app);
 
-    const box = gtk.Box.new(.vertical, 10);
-    common.widgets.margins(box.as(gtk.Widget), 16);
+    const box = gtk.Box.new(.vertical, 8);
+    common.widgets.margins(box.as(gtk.Widget), 12);
     window.setChild(box.as(gtk.Widget));
 
-    const top = gtk.Box.new(.horizontal, 12);
+    const top = gtk.Box.new(.horizontal, 10);
     const icon = gtk.Image.newFromIconName(if (ui.icon.len > 0) ui.icon.ptr else "dialog-password-symbolic");
-    icon.setPixelSize(48);
+    icon.setPixelSize(32);
     icon.as(gtk.Widget).setValign(.start);
     top.append(icon.as(gtk.Widget));
-    const texts = gtk.Box.new(.vertical, 6);
+    const texts = gtk.Box.new(.vertical, 3);
     texts.as(gtk.Widget).setHexpand(1);
+    // What is being asked for, in the program's own words (polkit's message), under a short heading. The
+    // window's title already says "Authentication required"; the heading says what for.
     const heading = gtk.Label.new(tr("Authentication required"));
     heading.setXalign(0);
     heading.as(gtk.Widget).addCssClass("heading");
@@ -358,13 +360,17 @@ fn buildDialog() void {
     const message = gtk.Label.new(ui.message);
     message.setXalign(0);
     message.setWrap(1);
+    // A long paragraph stays a narrow column and is cut by lines, not stretched across the dialog.
+    message.setMaxWidthChars(46);
+    message.setSelectable(0);
     texts.append(message.as(gtk.Widget));
     if (ui.program.len > 0) {
         const program = gtk.Label.new(ui.program);
         program.setXalign(0);
-        program.setWrap(1);
         program.setEllipsize(.middle);
+        program.setMaxWidthChars(46);
         program.as(gtk.Widget).addCssClass("dim-label");
+        program.as(gtk.Widget).addCssClass("caption");
         texts.append(program.as(gtk.Widget));
     }
     top.append(texts.as(gtk.Widget));
@@ -393,6 +399,7 @@ fn buildDialog() void {
         const l = gtk.Label.new(who);
         l.setXalign(0);
         l.as(gtk.Widget).addCssClass("dim-label");
+        l.as(gtk.Widget).addCssClass("caption");
         box.append(l.as(gtk.Widget));
     }
 
@@ -409,6 +416,7 @@ fn buildDialog() void {
     const status = gtk.Label.new("");
     status.setXalign(0);
     status.setWrap(1);
+    status.setMaxWidthChars(46);
     box.append(status.as(gtk.Widget));
 
     const buttons = gtk.Box.new(.horizontal, 8);

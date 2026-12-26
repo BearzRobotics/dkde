@@ -4,6 +4,7 @@
 //! opens a list of its windows; icon-only mode hides the titles.
 
 const std = @import("std");
+const pick = @import("pick.zig");
 const gdk = @import("gdk4");
 const gio = @import("gio2");
 const glib = @import("glib2");
@@ -54,6 +55,8 @@ pub const Taskbar = struct {
         members: std.ArrayList(*Toplevel) = .empty,
         /// The window that clicks and the menu act on; null for a pinned app that is not running.
         toplevel: ?*Toplevel,
+        /// The window of this button that was in front most recently (checked against `members` before use).
+        last: ?*Toplevel = null,
         /// The desktop file ID when this button is a pinned app.
         pin_id: ?[]u8 = null,
         open_item: *gtk.Button,
@@ -559,7 +562,10 @@ pub const Taskbar = struct {
         var any_active = false;
         var all_minimized = true;
         for (entry.members.items) |t| {
-            if (t.activated) any_active = true;
+            if (t.activated) {
+                any_active = true;
+                entry.last = t;
+            }
             if (!t.minimized) all_minimized = false;
         }
         setClass(widget, "active", any_active);
@@ -599,7 +605,18 @@ pub const Taskbar = struct {
     // Left click: activate; if already active, minimize. A stack lists its windows.
     fn onClicked(_: *gtk.Button, entry: *Entry) callconv(.c) void {
         if (entry.members.items.len == 0) return launch(entry);
-        if (entry.members.items.len > 1) return showList(entry);
+        if (entry.members.items.len > 1) {
+            // No choosing: the window used last comes back (or, with one in front, the next). The hover list
+            // is for picking a particular one.
+            var active: ?usize = null;
+            var last: ?usize = null;
+            for (entry.members.items, 0..) |m, i| {
+                if (m.activated and !m.minimized) active = i;
+                if (entry.last == m) last = i;
+            }
+            entry.members.items[pick.window(entry.members.items.len, active, last)].activate();
+            return;
+        }
         const t = entry.toplevel orelse return;
         if (t.activated and !t.minimized) t.setMinimized(true) else t.activate();
     }

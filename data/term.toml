@@ -75,7 +75,7 @@ dropdown-height = 45
 #columns = 0
 #rows = 0
 #padding = 4
-#copy-on-select = true
+#copy-on-select = false
 ## Ask before a paste that would run commands by itself (several lines,
 ## sudo, control characters).
 #paste-warning = true

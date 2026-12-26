@@ -4,6 +4,13 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Files: a mounted removable drive in the sidebar has an eject button (Unmount); a mounted phone or camera has one too (Disconnect).
+- Taskbar: clicking the button of a program with several windows brings back the one used last (the next one if it is already in front), instead of making you choose; the hover list still picks a particular window.
+- Panel: a "Network disconnected" notice comes only when the network stays gone for 20 seconds, so a Wi-Fi drop that returns at once says nothing (it and the "connected" notice used to appear in pairs).
+- Compositor: Xwayland is given the default pointer, so X programs that set none no longer show no pointer.
+- Polkit: the authentication dialog is smaller and tidier (narrower, smaller icon, long text wrapped, the program name shortened in the middle).
+- Terminal: **copy-on-select is now off by default.** Highlighting text only sets the primary selection (middle-click paste), so it no longer replaces what you copied in another window; turn it on in Settings, Terminal, "Copy on select". A mouse release that selected nothing no longer empties the primary selection.
+
 - Terminal: the session (windows, tabs, splits) is written a few seconds after it changes and when dkde-term gets
   SIGTERM or SIGHUP, so a logout no longer loses it. Every window comes back, not only the last one, and the last tab
   stays in the session when its shell ends (typing `exit`). A damaged session file cannot start more than 8 windows,

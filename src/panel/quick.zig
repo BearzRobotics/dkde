@@ -393,6 +393,10 @@ pub const Quick = struct {
         for (self.bars.items) |bar| self.updateBar(bar);
     }
 
+    /// How long the network must stay gone before that is announced. Wi-Fi drops for four or five seconds now and
+    /// then (the supplicant goes disconnected, scanning, then back); announcing each one, and the return, was noise.
+    const offline_grace_s = 20;
+
     /// Notifies when the computer gets onto a network or loses all of them. Moving
     /// from Wi-Fi to a cable (or back) is not news. Off with `[panel] network-notifications = false`.
     fn announceNet(self: *Quick, before: Net, now: Net) void {
@@ -409,7 +413,7 @@ pub const Quick = struct {
             if (!self.config.getBool("panel", "network-notifications", true)) return;
             common.notify.send(common.tr("Network connected"), if (now.wired) common.tr("Wired connection") else common.tr("Wi-Fi"), if (now.wired) "network-wired" else "network-wireless");
         } else if (self.offline_source == 0) {
-            self.offline_source = glib.timeoutAddSeconds(4, onOfflineConfirmed, self);
+            self.offline_source = glib.timeoutAddSeconds(offline_grace_s, onOfflineConfirmed, self);
         }
     }
 

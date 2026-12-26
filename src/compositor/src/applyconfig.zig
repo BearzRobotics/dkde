@@ -455,6 +455,7 @@ pub fn applyPointer() void {
     c.wlr_cursor_set_xcursor(server.cursor, manager, "default");
     c.wlr_xcursor_manager_destroy(server.cursor_mgr);
     server.cursor_mgr = manager;
+    pointerinput.setXwaylandCursor();
     pointer_now = want;
     developer.log(.pointer, "dkde-compositor", "pointer theme '{s}', size {d}", .{ want.theme(), want.size });
     if (name) |n| _ = c.setenv("XCURSOR_THEME", n, 1) else _ = c.unsetenv("XCURSOR_THEME");

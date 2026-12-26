@@ -492,6 +492,35 @@ pub fn shakeImage() ?*CursorBuf {
     return buf;
 }
 
+/// wlroots 0.20 takes the pointer's picture as a buffer; 0.19 takes its pixels.
+const xwayland_cursor_takes_buffer = @typeInfo(@TypeOf(c.wlr_xwayland_set_cursor)).@"fn".param_types.len == 4;
+
+/// Gives Xwayland the default pointer. An X program that sets no pointer of its own (many do not) shows the
+/// root window's, and with nothing set there that is no pointer at all over its window.
+pub fn setXwaylandCursor() void {
+    const xw = server.xwayland orelse return;
+    const xc = c.wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", 1) orelse return;
+    if (xc.*.image_count == 0) return;
+    const img = xc.*.images[0];
+    const w: usize = img.*.width;
+    const h: usize = img.*.height;
+    if (w == 0 or h == 0) return;
+    if (comptime xwayland_cursor_takes_buffer) {
+        const buf = gpa.create(CursorBuf) catch return;
+        const pixels = gpa.dupe(u8, img.*.buffer[0 .. w * h * 4]) catch {
+            gpa.destroy(buf);
+            return;
+        };
+        buf.* = .{ .base = undefined, .pixels = pixels, .stride = w * 4, .hot_x = @floatFromInt(img.*.hotspot_x), .hot_y = @floatFromInt(img.*.hotspot_y) };
+        c.wlr_buffer_init(&buf.base, &cursor_buf_impl, @intCast(w), @intCast(h));
+        // Xwayland copies it; the buffer is ours to let go.
+        c.wlr_xwayland_set_cursor(xw, &buf.base, @intCast(img.*.hotspot_x), @intCast(img.*.hotspot_y));
+        c.wlr_buffer_drop(&buf.base);
+    } else {
+        c.wlr_xwayland_set_cursor(xw, img.*.buffer, @intCast(w * 4), @intCast(w), @intCast(h), @intCast(img.*.hotspot_x), @intCast(img.*.hotspot_y));
+    }
+}
+
 pub fn neverAcceptsInput(_: [*c]c.wlr_scene_buffer, _: [*c]f64, _: [*c]f64) callconv(.c) bool {
     return false;
 }
