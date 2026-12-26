@@ -37,8 +37,9 @@ if (compositor != "" && env.DKDE_DEV_LABWC != "1") {
 	mkdir -p ${work}/config/dkde
 	file.write("${work}/config/dkde/autostart", "dkde-panel\n")
 	env.XDG_CONFIG_HOME = "${work}/config"
-	# Not `exit(status(...))`: when a signal arrives during a script's last command, dksh 0.16.0-alpha.7 skips
-	# the EXIT trap if the signal's trap calls exit().
+	# Kept as two statements. A signal's trap runs only between statements, so TERM waits for this command to end
+	# (a caller that kills the script first never sees the folder removed). An earlier note blamed dksh for skipping
+	# the EXIT trap here; on alpha.9 that did not reproduce (the dksh maintainers could not either).
 	const rc = status($compositor)
 	exit(rc)
 }

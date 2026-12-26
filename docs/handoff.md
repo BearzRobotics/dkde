@@ -62,8 +62,8 @@ mouse.
 - The compositor test `locked-after-black` fails now and then (about 1 run in 12, before and after the audit): not looked into.
 
 **Other open reports:** Brave's submenu placement (not reproduced headless; needs a screenshot from the owner). dksh
-0.16.0-alpha.7 skips an EXIT trap when a signal trap calls `exit()` during a script's last command: reported to the
-dksh session, worked around in `scripts/dev-session.dksh`.
+a dksh signal trap runs only between statements, so a TERM sent during a script's last command waits for it; a caller that kills the
+script first never sees the EXIT trap run. An earlier note called this a dksh bug (alpha.7); it did not reproduce on alpha.9, and the report was withdrawn.
 
 **Accessibility (2026-12-26):** spec 10.4 names AT-SPI2 via GTK4 and claims no conformance; the first job is to run Orca against each program with `NO_AT_BRIDGE` removed and write down what it says.
 
