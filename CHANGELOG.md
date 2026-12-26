@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-run: `--inline` gives the programs `DKDE_LOG_FILE` (the inline log), so the log rotates at 4 MiB while running instead of growing without end. Not run against a compositor here.
 - Files: an online account with files (Nextcloud, Google Drive, OneDrive through GNOME Online Accounts) is listed in the sidebar under **Online accounts** before it is mounted; a click mounts it. Not yet tried against a real account.
 - Settings, Network: **Connect to a hidden network...** (name and password) and **Add wired profile...** (an Ethernet profile for the first wired adapter, to edit for a fixed address). Names are checked before they reach nmcli.
 - Settings: **Terminal shortcuts** page (Apps, and a button on the Terminal page) lists every dkde-term shortcut. Change a key by pressing the new one, switch it off to give it back to the program in the terminal (vim, tmux, macros), or reset it; a key another action already has is refused. Written to term.toml `[shortcuts]` by Apply, read by terminal windows opened afterwards. The list of actions and defaults is now one table (`common.termkeys`) shared by dkde-term and Settings.

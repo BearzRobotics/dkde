@@ -525,6 +525,10 @@ if (inline) {
 		try { file.write(logFile, "") } catch (e) { logFile = "/dev/null" }
 	}
 	env.DKDE_RUN_LOG = logFile
+	# The programs rotate a log of their own (4 MiB, then the old one is kept as .1) and take over what they
+	# print on stderr; the shell's redirection below could not cap it. A /dev/null log, or one the user chose
+	# with DKDE_LOG_FILE, is left as it is.
+	if (logFile != "/dev/null" && blank("DKDE_LOG_FILE")) { env.DKDE_LOG_FILE = logFile }
 	# What dkde-stream says on its error output: beside the log, or nowhere when there is no log.
 	env.DKDE_RUN_ERRLOG = logFile == "/dev/null" ? "/dev/null" : "${logFile}.err"
 	if (logFile != "/dev/null") { rm -f ${env.DKDE_RUN_ERRLOG} }
