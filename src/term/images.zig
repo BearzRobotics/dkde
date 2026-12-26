@@ -167,7 +167,20 @@ pub fn decodeInline(gpa: std.mem.Allocator, data: []const u8, args: imgproto.Ite
 }
 
 /// One image ready to draw, kept until its pixels change.
-const Entry = struct { generation: u64, surface: *cairo.Surface };
+const Entry = struct { generation: u64, surface: *cairo.Surface, bytes: usize };
+
+/// Surfaces kept for pictures that are not on screen (scrolled away), so scrolling back does not convert them
+/// again: beyond this much, the ones not shown are dropped. The pictures themselves stay in the terminal's store.
+const idle_surface_budget: usize = 48 * 1000 * 1000;
+
+test "surfaces of pictures out of view are dropped past the budget" {
+    try std.testing.expect(!overBudget(10 * 1000 * 1000));
+    try std.testing.expect(overBudget(idle_surface_budget + 1));
+}
+
+fn overBudget(total: usize) bool {
+    return total > idle_surface_budget;
+}
 
 pub const Cache = struct {
     map: std.AutoHashMapUnmanaged(u32, Entry) = .empty,
@@ -221,6 +234,29 @@ pub const Cache = struct {
             cr.restore();
         }
         self.forgetGone(term);
+        self.trim();
+    }
+
+    /// Frees the surfaces of pictures not placed on screen, once the surfaces held pass `idle_surface_budget`.
+    fn trim(self: *Cache) void {
+        var total: usize = 0;
+        var it = self.map.valueIterator();
+        while (it.next()) |e| total += e.bytes;
+        if (!overBudget(total)) return;
+        var gone: [16]u32 = undefined;
+        var n: usize = 0;
+        var keys = self.map.iterator();
+        while (keys.next()) |e| {
+            if (n == gone.len) break;
+            const shown = for (self.placements.items) |p| {
+                if (p.image_id == e.key_ptr.*) break true;
+            } else false;
+            if (!shown) {
+                gone[n] = e.key_ptr.*;
+                n += 1;
+            }
+        }
+        for (gone[0..n]) |id| if (self.map.fetchRemove(id)) |kv| kv.value.surface.destroy();
     }
 
     fn surfaceFor(self: *Cache, gpa: std.mem.Allocator, term: *vt.Terminal, id: u32, generation: u64) ?*cairo.Surface {
@@ -232,7 +268,7 @@ pub const Cache = struct {
         const image = term.screens.active.kitty_images.imageById(id) orelse return null;
         const bytes = image.renderData().bytes() orelse return null;
         const surface = toSurface(image.width, image.height, image.format, bytes) orelse return null;
-        self.map.put(gpa, id, .{ .generation = generation, .surface = surface }) catch {
+        self.map.put(gpa, id, .{ .generation = generation, .surface = surface, .bytes = @as(usize, image.width) * image.height * 4 }) catch {
             surface.destroy();
             return null;
         };

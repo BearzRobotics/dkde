@@ -111,6 +111,35 @@ Done in the working tree: 67 term tests pass, `zig build -Dapp=term,settings` bu
 
 ## Phase 4: resources and performance
 
+**Status: done in the working tree** (72 term tests pass, binary builds, `tests/term-session.py` passes), except 4.6.
+
+Baseline, taken before any change (headless labwc, pixman, `dd` of a file into a pane; script not kept in the repo):
+
+| | before | after 4.3-4.7 |
+|---|---|---|
+| 10 000 lines (49 KB) | 0.04 s | 0.04 s |
+| 100 MB of text | 5.26 s (19 MB/s) | 5.40 s |
+| idle wakeups per second | 0.3 | 0.2 |
+| idle CPU, 20 s | 0-1 ticks | 1 tick |
+| resident memory | 80 MB | 80 MB |
+
+The output path was not changed by these items, so no change was expected there. What was *not* measured: paste
+throughput (needs injected input), search time on a million lines, picture memory with many panes, the drop-down
+on a second monitor. Those are checked by reading and by unit tests of the pure parts only.
+
+- 4.1 `pictureShare`: the 256 MB budget is divided among panes with pictures on (8 MB minimum each, so many
+  panes can pass the budget); idle surfaces are freed past 48 MB. Not measured with real pictures.
+- 4.2 GtkSearchEntry already waits 150 ms before `search-changed`, so no extra debounce was added. The search now
+  reads at most the newest 50 000 rows and the count says so. Not done: searching in chunks from an idle callback
+  (a search of 50 000 rows can still stall the window for a moment).
+- 4.3 `profile.scrollbackLines`, used by the window and the panel. 4.5 hover: one row lookup, and nothing when
+  the pointer stays in the same cell with the same text.
+- 4.4 the pty outbox waits on the fd (`G_IO_OUT`) instead of a 10 ms timer and drains by a head index.
+- 4.6 **not done, on purpose**: a baseline of 19 MB/s with no measured problem does not justify rewriting
+  `paintRow`. Revisit if a profile shows it.
+- 4.7 library found with `dlopen`, then the usual folders; the full argv is kept (refused above 255); the height
+  follows the monitor the surface is mapped on.
+
 Measure first, as `ai/AGENTS.md` 6 requires: record a baseline (scroll a 10 000-line file, `cat` a 100 MB file, idle wakeups with `powertop` or `perf`) before changing anything, and after each item.
 
 | ID | Item | Where | Approach | Size |

@@ -15,6 +15,12 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
   there within 10 seconds; pasted text is wiped from memory after use; new profile keys `images` (turn pictures off,
   also in Settings) and `images-extra-formats`. iTerm2 inline images are PNG and JPEG unless `images-extra-formats`
   is set (GIF, WebP and BMP go through gdk-pixbuf's loaders); Kitty and sixel pictures are not affected.
+- Terminal: pictures share about 256 MB for the whole program instead of 128 MB for every pane (and each of its two
+  screens); the surfaces of pictures scrolled out of view are freed past 48 MB. A search reads at most the newest
+  50 000 lines (the count says so); `scrollback-lines` is limited to 1 000 000 everywhere. A large paste no longer
+  slows down as it is sent, and the terminal no longer wakes every 10 ms while one is waiting to be taken. The
+  pointer moving over text does less work. The drop-down terminal finds gtk4-layer-shell wherever the system loader
+  does, keeps the whole command line when it restarts itself, and is sized for the monitor it appears on.
 - Terminal: when the first tab cannot start (a profile whose program does not exist) dkde-term says why and ends,
   instead of leaving an empty window, and it no longer leaks what it had made. The terminal panel in Files and Edit
   no longer closes itself on freed memory if its window goes at the moment the shell ends.

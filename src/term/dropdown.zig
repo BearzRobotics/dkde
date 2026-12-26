@@ -19,6 +19,8 @@ const gtk = @import("gtk4");
 const log = std.log.scoped(.term);
 
 extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
+extern fn dlopen(name: [*:0]const u8, flags: c_int) ?*anyopaque;
+extern fn dlclose(handle: *anyopaque) c_int;
 extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
 extern fn execv(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
@@ -151,17 +153,31 @@ test "the environment is as before once the drop-down has started" {
     try std.testing.expect(glib.getenv("LD_PRELOAD") == null);
 }
 
+/// Can the loader find gtk4-layer-shell? It is asked first (its cache and search path know every place a
+/// distribution puts libraries); the usual folders are the fallback for a loader without a cache.
+fn layerLibraryPresent() bool {
+    if (dlopen(layer_lib, 1)) |h| { // RTLD_LAZY
+        _ = dlclose(h);
+        return true;
+    }
+    for ([_][]const u8{ "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib", "/usr/lib/aarch64-linux-gnu", "/lib", "/lib64" }) |dir| {
+        var pbuf: [256]u8 = undefined;
+        const p = std.fmt.bufPrintSentinel(&pbuf, "{s}/{s}", .{ dir, layer_lib }, 0) catch continue;
+        if (std.c.access(p.ptr, std.c.F_OK) == 0) return true;
+    }
+    return false;
+}
+
+/// How many arguments the program is started again with.
+const most_args = 256;
+
 /// Starts this program again with gtk4-layer-shell preloaded, unless it
 /// already is (or the library is missing: then the window is ordinary).
 pub fn reexecWithLayerShell(argv: []const [*:0]const u8) void {
     if (glib.getenv("DKDE_TERM_DROPDOWN_CHILD") != null) return;
-    var found = false;
-    for ([_][]const u8{ "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib", "/usr/lib/aarch64-linux-gnu" }) |dir| {
-        var pbuf: [256]u8 = undefined;
-        const p = std.fmt.bufPrintSentinel(&pbuf, "{s}/{s}", .{ dir, layer_lib }, 0) catch continue;
-        if (std.c.access(p.ptr, std.c.F_OK) == 0) found = true;
-    }
-    if (!found) return;
+    if (!layerLibraryPresent()) return;
+    // The whole command line or none of it: a cut one would start a different program.
+    if (argv.len >= most_args) return;
     var pre: [1024]u8 = undefined;
     const old = if (glib.getenv("LD_PRELOAD")) |v| std.mem.span(v) else "";
     const value = (if (old.len > 0) std.fmt.bufPrintSentinel(&pre, "{s} {s}", .{ layer_lib, old }, 0) else std.fmt.bufPrintSentinel(&pre, "{s}", .{layer_lib}, 0)) catch return;
@@ -175,8 +191,8 @@ pub fn reexecWithLayerShell(argv: []const [*:0]const u8) void {
     if (len <= 0) return;
     const n = exe[0..@intCast(len)];
     exe[n.len] = 0;
-    var args: [64:null]?[*:0]const u8 = @splat(null);
-    for (argv[0..@min(argv.len, 63)], 0..) |a, i| args[i] = a;
+    var args: [most_args:null]?[*:0]const u8 = @splat(null);
+    for (argv, 0..) |a, i| args[i] = a;
     _ = execv(@ptrCast(exe[0..n.len :0].ptr), &args);
     log.warn("cannot restart with gtk4-layer-shell; the drop-down terminal is an ordinary window", .{});
 }
@@ -222,7 +238,7 @@ pub fn setUp(window: *gtk.Window, percent: u32) void {
             const mon: *gdk.Monitor = @ptrCast(@alignCast(item));
             var geo: gdk.Rectangle = undefined;
             mon.getGeometry(&geo);
-            height = @divTrunc(geo.f_height * @as(c_int, @intCast(@min(percent, 95))), 100);
+            height = heightFor(geo.f_height, percent);
             window.setDefaultSize(geo.f_width, height);
         }
     }
@@ -236,7 +252,31 @@ pub fn setUp(window: *gtk.Window, percent: u32) void {
         l.set_anchor(window, 1, 1); // right
         l.set_keyboard_mode(window, 2); // on demand
         window.as(gtk.Widget).setSizeRequest(-1, height);
+        // The compositor puts the surface on an output of its own choosing (the focused one): size by that one.
+        drop_percent = @min(percent, 95);
+        _ = gtk.Widget.signals.map.connect(window.as(gtk.Widget), *gtk.Window, &onMap, window, .{});
     }
+}
+
+var drop_percent: u32 = 40;
+
+/// The height for a monitor `monitor_height` pixels high, when the window is `percent` of it.
+fn heightFor(monitor_height: c_int, percent: u32) c_int {
+    return @divTrunc(monitor_height * @as(c_int, @intCast(@min(percent, 95))), 100);
+}
+
+test "the drop-down is a share of the monitor it is shown on" {
+    try std.testing.expectEqual(@as(c_int, 432), heightFor(1080, 40));
+    try std.testing.expectEqual(@as(c_int, 1026), heightFor(1080, 200));
+}
+
+fn onMap(_: *gtk.Widget, window: *gtk.Window) callconv(.c) void {
+    const display = gdk.Display.getDefault() orelse return;
+    const surface = window.as(gtk.Native).getSurface() orelse return;
+    const mon = display.getMonitorAtSurface(surface) orelse return;
+    var geo: gdk.Rectangle = undefined;
+    mon.getGeometry(&geo);
+    window.as(gtk.Widget).setSizeRequest(-1, heightFor(geo.f_height, drop_percent));
 }
 
 /// Listens for "toggle" from later `--dropdown` runs.

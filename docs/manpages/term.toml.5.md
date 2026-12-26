@@ -32,7 +32,7 @@ Validation: a value of the wrong type is ignored with a warning in the log ("ter
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | default-profile | string | "dksh" | Profile of new tabs and windows. |
-| scrollback-lines | integer | 10000 | Lines of history per terminal; negative counts as 0. Settings allows 0 to 1 000 000. Also used by embedded terminal panels. |
+| scrollback-lines | integer | 10000 | Lines of history per terminal; values outside 0 to 1 000 000 are brought into that range. Also used by embedded terminal panels. |
 | menu-mnemonics | boolean | false | When true, the menu titles have Alt mnemonics (Alt+F File, Alt+E Edit, Alt+V View, Alt+P Panes, Alt+T Tabs) and those keys open the menus instead of reaching the program. Read when a window opens; Settings > Terminal > Alt menu shortcuts. |
 | restore-session | boolean | false | Reopen the windows, tabs, splits and folders of the last session when started without a command (at most 8 windows, 32 tabs per window, 16 panes per tab); when false the saved session is emptied. An instance started with **-e** neither restores nor writes it. |
 | pane-headers | boolean | true | Title bar on each pane of a split tab. |

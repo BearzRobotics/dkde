@@ -443,6 +443,33 @@ test "a second, different clipboard overwrite is announced at once" {
     try std.testing.expect(clipboardNoticeDue(100 * s, 7, 111 * s, 7));
 }
 
+/// What all the terminals of a process may keep of pictures (Kitty graphics), shared between them (decision D4:
+/// before, every pane could hold 128 MB for each of its two screens).
+const picture_budget: usize = 256 * 1000 * 1000;
+const picture_share_least: usize = 8 * 1000 * 1000;
+const picture_share_most: usize = 128 * 1000 * 1000;
+
+/// One screen's share when `views` terminals show pictures (each has a normal and an alternate screen).
+fn pictureShare(views: usize) usize {
+    return std.math.clamp(picture_budget / (@max(views, 1) * 2), picture_share_least, picture_share_most);
+}
+
+test "pictures share the process's budget" {
+    try std.testing.expectEqual(@as(usize, 128 * 1000 * 1000), pictureShare(0));
+    try std.testing.expectEqual(@as(usize, 128 * 1000 * 1000), pictureShare(1));
+    try std.testing.expectEqual(@as(usize, 32 * 1000 * 1000), pictureShare(4));
+    // Many panes: each keeps something, so the total can pass the budget a little rather than switch pictures off.
+    try std.testing.expectEqual(@as(usize, 8 * 1000 * 1000), pictureShare(100));
+}
+
+/// The terminals of this process that show pictures.
+var picture_views: std.ArrayList(*TerminalView) = .empty;
+
+fn rebalancePictures() void {
+    const share = pictureShare(picture_views.items.len);
+    for (picture_views.items) |v| v.term.setKittyGraphicsSizeLimit(v.allocator, share);
+}
+
 /// Is a notice due, `interval_s` seconds after the last at `last_us` (microseconds, as glib's monotonic clock)?
 fn noteDue(last_us: i64, now_us: i64, interval_s: i64) bool {
     return now_us - last_us > interval_s * std.time.us_per_s;
@@ -551,6 +578,8 @@ pub const TerminalView = struct {
     /// The address under the mouse: underlined, opened with Ctrl+click.
     hover: ?struct { row: u16, x0: u16, x1: u16 } = null,
     hover_link: ?[:0]u8 = null,
+    /// The cell `updateHover` last looked at; cleared when the text under it may have changed.
+    hover_cell: ?struct { col: u16, row: u16 } = null,
     /// Keys, pastes and drops are refused (View > Read-Only).
     read_only: bool = false,
     /// The visual bell: the view flashes briefly.
@@ -778,6 +807,10 @@ pub const TerminalView = struct {
         // spawn would run on freed memory (R3-TRM-002).
         if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
         self.watchClipboards();
+        if (profile.images) {
+            // Nothing after this can fail, so a listed view is always taken off the list again.
+            if (picture_views.append(std.heap.c_allocator, self)) |_| rebalancePictures() else |_| {}
+        }
         return self;
     }
 
@@ -833,6 +866,11 @@ pub const TerminalView = struct {
         self.preedit = null;
         self.searchClose();
         self.finder.deinit(self.allocator);
+        for (picture_views.items, 0..) |v, i| if (v == self) {
+            _ = picture_views.swapRemove(i);
+            break;
+        };
+        rebalancePictures();
         self.image_cache.deinit(self.allocator);
         self.pictures.deinit();
         for (self.clip_objs, 0..) |c, i| if (c) |clip| if (self.clip_handlers[i] != 0) gobject.signalHandlerDisconnect(clip.as(gobject.Object), self.clip_handlers[i]);
@@ -1453,6 +1491,7 @@ pub const TerminalView = struct {
         while (rounds < 16) : (rounds += 1) {
             switch (self.pty.readSome(&buf)) {
                 .data => |n| {
+                    self.hover_cell = null;
                     self.pictures.metrics = self.pictureMetrics();
                     self.pictures.feed(buf[0..n]);
                     if (rounds == 0) self.noteActivity();
@@ -1697,6 +1736,7 @@ pub const TerminalView = struct {
 
     /// Mirrors the scrollback position into the scroll bar.
     fn syncScrollbar(self: *TerminalView) void {
+        self.hover_cell = null;
         const sb = self.term.screens.active.pages.scrollbar();
         self.syncing_scrollbar = true;
         defer self.syncing_scrollbar = false;
@@ -2799,8 +2839,10 @@ pub const TerminalView = struct {
         var len: usize = 0;
         var x: u16 = 0;
         var at: ?usize = null;
+        // The row is found once; its cells are then reached by column.
+        var pin = screen.pages.pin(.{ .viewport = .{ .x = 0, .y = row } }) orelse return null;
         while (x < self.cols) : (x += 1) {
-            const pin = screen.pages.pin(.{ .viewport = .{ .x = x, .y = row } }) orelse break;
+            pin.x = x;
             const c = pin.rowAndCell().cell;
             if (c.wide == .spacer_tail) continue;
             const cp: u21 = if (c.content_tag == .codepoint or c.content_tag == .codepoint_grapheme) c.content.codepoint.data else 0;
@@ -2826,6 +2868,9 @@ pub const TerminalView = struct {
     /// Underlines the address under the mouse and shows a hand pointer.
     fn updateHover(self: *TerminalView, x: f64, y: f64) void {
         const cell = self.cellAt(x, y);
+        // The same cell and the same text as last time: the answer is the same.
+        if (self.hover_cell) |h| if (h.col == cell.col and h.row == cell.row) return;
+        self.hover_cell = .{ .col = cell.col, .row = cell.row };
         var next: @TypeOf(self.hover) = null;
         if (self.osc8At(cell.col, cell.row)) |uri| {
             defer self.allocator.free(uri);
@@ -3187,8 +3232,9 @@ pub const TerminalView = struct {
     }
 
     /// "3 of 12", the matches and which one is selected (0 when none).
-    pub fn searchCount(self: *const TerminalView) struct { current: usize, total: usize, error_text: ?[]const u8 } {
+    pub fn searchCount(self: *const TerminalView) struct { current: usize, total: usize, error_text: ?[]const u8, truncated: bool } {
         return .{
+            .truncated = self.finder.truncated,
             .current = if (self.finder.current) |c| self.finder.matches.items.len - c else 0,
             .total = self.finder.matches.items.len,
             .error_text = self.finder.errorText(),

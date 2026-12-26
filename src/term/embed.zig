@@ -113,7 +113,7 @@ pub const Panel = struct {
         const name = try cfg.getString(self.allocator, "terminal", "default-profile", "dksh");
         defer self.allocator.free(name);
         const prof = try profile_mod.load(self.allocator, cfg, name);
-        const scrollback: usize = @intCast(@max(0, cfg.getInt("terminal", "scrollback-lines", 10_000)));
+        const scrollback = profile_mod.scrollbackLines(cfg);
         const view = try TerminalView.create(self.allocator, prof, null, directory, scrollback, .{
             .data = self,
             .title_changed = onTitle,

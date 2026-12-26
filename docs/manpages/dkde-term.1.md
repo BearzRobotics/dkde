@@ -21,7 +21,7 @@ Tabs: **Ctrl+Shift+T** opens one in the current folder; the arrow next to it lis
 
 Selecting: double-click selects a word (a path or an address is one word), triple-click a line; dragging above or below the text scrolls it. In a full-screen program that does not use the mouse (less, man, vim), the mouse wheel moves with the arrow keys.
 
-Text: addresses in the output are underlined under the mouse and open with **Ctrl+click**, as do links programs mark (OSC 8). The right-click menu copies, pastes, opens links and more. **Ctrl+Shift+F** finds text in the scrollback, optionally matching case, whole words or a regular expression, and highlights every match. Files dropped on the terminal are typed as quoted paths. **Ctrl+Shift+A** selects everything, **Ctrl+Shift+K** clears the scrollback, Edit > Reset fixes a terminal a program left in a strange state, and **Ctrl+Shift+S** saves the output (as an HTML page with its colours when the name ends in .html). Edit > Copy as HTML keeps the colours of the selection. **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** zoom.
+Text: addresses in the output are underlined under the mouse and open with **Ctrl+click**, as do links programs mark (OSC 8). The right-click menu copies, pastes, opens links and more. **Ctrl+Shift+F** finds text in the scrollback, optionally matching case, whole words or a regular expression, and highlights every match (in a very long scrollback, only the newest 50 000 lines are searched, and the count says so). Files dropped on the terminal are typed as quoted paths. **Ctrl+Shift+A** selects everything, **Ctrl+Shift+K** clears the scrollback, Edit > Reset fixes a terminal a program left in a strange state, and **Ctrl+Shift+S** saves the output (as an HTML page with its colours when the name ends in .html). Edit > Copy as HTML keeps the colours of the selection. **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** zoom.
 
 Pasting text that would run commands by itself (several lines without bracketed paste, sudo, control characters) asks first. View > Read-Only stops typing into a pane. View > Monitor for Activity and Monitor for Silence send a notification when a pane you are not looking at prints or goes quiet; programs can send notifications too (OSC 9, OSC 777); their title always starts with "Terminal" and the pane's name, and what the program called its notice is the first line of the text.
 
@@ -37,7 +37,7 @@ By default Shift+F1 or Ctrl+Alt+H shows the keys, and Ctrl+Shift+Space or Ctrl+S
 
 Zoom moves a bitmap font one size at a time. Not in this mode: dkconsole's screenshots, recording, screen blanking and its own drop-down terminal, which are the desktop's; right-to-left text; characters that neither its fonts nor dkconsole can draw show as boxes. The mode applies to new tabs, and a tab falls back to normal mode, with a log line, if it cannot start. The terminal panel in other programs is always normal.
 
-**--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen (bound to **F12** in dkde's labwc settings).
+**--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen, as tall as its share of the monitor it appears on (bound to **F12** in dkde's labwc settings).
 
 Search terms: terminal, console, shell, command line, tty, tabs, split panes, Guake, Yakuake, Quake-style drop-down, tmux-like panes, colour scheme, Linux console colours.
 

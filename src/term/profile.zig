@@ -120,6 +120,12 @@ pub fn exitCode(status: c_int) c_int {
     return 128 + (status & 0x7f);
 }
 
+/// How many lines of history a terminal keeps (`scrollback-lines`): what Settings offers, 0 to 1 000 000. A
+/// hand-written file with a larger number would otherwise let one pane grow without end.
+pub fn scrollbackLines(cfg: *const common.Config) usize {
+    return @intCast(std.math.clamp(cfg.getInt("terminal", "scrollback-lines", 10_000), 0, 1_000_000));
+}
+
 /// Reads profile `name` from `cfg`. Missing keys take their defaults, so a
 /// profile that does not exist is simply the default profile.
 pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []const u8) !Profile {

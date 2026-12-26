@@ -33,6 +33,21 @@ pub const Match = struct {
 
 pub const max_matches = 20_000;
 
+/// The most rows a search reads, counted from the newest. Reading the text of a screen builds a table with an
+/// entry for every byte, so a scrollback of a million lines would need gigabytes and block the window.
+pub const max_rows = 50_000;
+
+/// The first row (counted from the top of the scrollback) a search of `total` rows starts at.
+pub fn firstRow(total: u32) u32 {
+    return total -| max_rows;
+}
+
+test "a long scrollback is searched from its newest rows" {
+    try std.testing.expectEqual(@as(u32, 0), firstRow(10));
+    try std.testing.expectEqual(@as(u32, 0), firstRow(max_rows));
+    try std.testing.expectEqual(@as(u32, 950_000), firstRow(1_000_000));
+}
+
 pub const Finder = struct {
     matches: std.ArrayList(Match) = .empty,
     /// The match that is selected, if any.
@@ -40,6 +55,8 @@ pub const Finder = struct {
     /// Why the pattern is not valid, when it is not.
     error_text: [160]u8 = undefined,
     error_len: usize = 0,
+    /// The last search left out the oldest rows (see `max_rows`).
+    truncated: bool = false,
 
     pub fn deinit(self: *Finder, gpa: std.mem.Allocator) void {
         self.matches.deinit(gpa);
@@ -49,6 +66,7 @@ pub const Finder = struct {
         self.matches.clearRetainingCapacity();
         self.current = null;
         self.error_len = 0;
+        self.truncated = false;
     }
 
     pub fn errorText(self: *const Finder) ?[]const u8 {
@@ -64,8 +82,14 @@ pub const Finder = struct {
         const re = compile(needle, opts, &self.error_text, &self.error_len) orelse return;
         defer re.unref();
 
-        const tl = screen.pages.getTopLeft(.screen);
+        var tl = screen.pages.getTopLeft(.screen);
         const br = screen.pages.getBottomRight(.screen) orelse return;
+        const last = screen.pages.pointFromPin(.screen, br) orelse return;
+        const first = firstRow(last.screen.y + 1);
+        if (first > 0) {
+            tl = screen.pages.pin(.{ .screen = .{ .x = 0, .y = first } }) orelse tl;
+            self.truncated = true;
+        }
         const map = try screen.selectionStringMap(gpa, .{ .sel = vt.Selection.init(tl, br, false), .trim = false });
         defer map.deinit(gpa);
         const text = map.string;

@@ -53,12 +53,55 @@ test "a message that would overflow the outbox is refused whole" {
     try std.testing.expect(!fitsOutbox(1, 4 << 20));
 }
 
+/// Bytes waiting for the child to take them. The front moves by a head index, not by moving the rest down for
+/// every write (a large paste to a slow reader was quadratic).
+const Outbox = struct {
+    bytes: std.ArrayList(u8) = .empty,
+    head: usize = 0,
+
+    fn pending(self: *const Outbox) []const u8 {
+        return self.bytes.items[self.head..];
+    }
+
+    fn consume(self: *Outbox, n: usize) void {
+        self.head += n;
+        if (self.head >= self.bytes.items.len) self.clear();
+    }
+
+    /// Empty, and what was queued (maybe a pasted password) wiped.
+    fn clear(self: *Outbox) void {
+        // In this order: clearing a list fills what it held with a marker in safe builds.
+        self.bytes.clearRetainingCapacity();
+        std.crypto.secureZero(u8, self.bytes.allocatedSlice());
+        self.head = 0;
+    }
+
+    fn deinit(self: *Outbox, gpa: std.mem.Allocator) void {
+        std.crypto.secureZero(u8, self.bytes.allocatedSlice());
+        self.bytes.deinit(gpa);
+    }
+};
+
+test "the outbox hands out what is left, and wipes itself when empty" {
+    const gpa = std.testing.allocator;
+    var o: Outbox = .{};
+    defer o.deinit(gpa);
+    try o.bytes.appendSlice(gpa, "hunter2 and more");
+    o.consume(8);
+    try std.testing.expectEqualStrings("and more", o.pending());
+    o.consume(8);
+    try std.testing.expectEqual(@as(usize, 0), o.pending().len);
+    try std.testing.expectEqual(@as(usize, 0), o.head);
+    for (o.bytes.allocatedSlice()) |b| try std.testing.expectEqual(@as(u8, 0), b);
+}
+
 pub const Pty = struct {
     allocator: std.mem.Allocator,
     master: c_int,
     pid: glib.Pid = 0,
     /// Bytes waiting for the child to accept them.
-    outbox: std.ArrayList(u8) = .empty,
+    outbox: Outbox = .{},
+    /// The watch that waits for the child to take more (only while bytes are queued).
     out_watch: c_uint = 0,
 
     pub const Size = struct { cols: u16, rows: u16, cell_w: u16 = 0, cell_h: u16 = 0 };
@@ -158,7 +201,6 @@ pub const Pty = struct {
         if (self.out_watch != 0) _ = glib.Source.remove(self.out_watch);
         _ = close(self.master);
         if (self.pid != 0) glib.spawnClosePid(self.pid);
-        std.crypto.secureZero(u8, self.outbox.allocatedSlice());
         self.outbox.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -189,14 +231,14 @@ pub const Pty = struct {
     /// Would `len` more bytes be queued rather than dropped? (A caller sending one message in several
     /// parts asks first, so it never sends half of it.)
     pub fn canQueue(self: *const Pty, len: usize) bool {
-        return fitsOutbox(self.outbox.items.len, len);
+        return fitsOutbox(self.outbox.pending().len, len);
     }
 
     /// Sends bytes to the child, queueing what it will not take yet.
     pub fn send(self: *Pty, bytes: []const u8) void {
         if (bytes.len == 0) return;
         var rest = bytes;
-        if (self.outbox.items.len == 0) {
+        if (self.outbox.pending().len == 0) {
             while (rest.len > 0) {
                 const n = write(self.master, rest.ptr, rest.len);
                 if (n > 0) {
@@ -210,31 +252,35 @@ pub const Pty = struct {
         if (rest.len == 0) return;
         // A program that asks questions and never reads the answers would
         // otherwise have them kept without end.
-        if (self.outbox.items.len + rest.len > most_waiting) return;
-        self.outbox.appendSlice(self.allocator, rest) catch return;
-        if (self.out_watch == 0) self.out_watch = glib.timeoutAdd(10, flushTick, self);
+        if (!fitsOutbox(self.outbox.pending().len, rest.len)) return;
+        self.outbox.bytes.appendSlice(self.allocator, rest) catch return;
+        if (self.out_watch == 0) {
+            // Woken when the child can take more, not on a timer.
+            const channel = glib.IOChannel.unixNew(self.master);
+            defer channel.unref();
+            self.out_watch = glib.ioAddWatch(channel, .{ .out = true, .err = true, .hup = true }, onWritable, self);
+        }
     }
 
-    fn flushTick(data: ?*anyopaque) callconv(.c) c_int {
+    fn onWritable(_: *glib.IOChannel, _: glib.IOCondition, data: ?*anyopaque) callconv(.c) c_int {
         const self: *Pty = @ptrCast(@alignCast(data.?));
-        while (self.outbox.items.len > 0) {
-            const n = write(self.master, self.outbox.items.ptr, self.outbox.items.len);
+        while (self.outbox.pending().len > 0) {
+            const p = self.outbox.pending();
+            const n = write(self.master, p.ptr, p.len);
             if (n > 0) {
-                self.outbox.replaceRangeAssumeCapacity(0, @intCast(n), &.{});
+                self.outbox.consume(@intCast(n));
                 continue;
             }
             if (n < 0 and __errno_location().* == EINTR) continue;
             // Anything but "not just now" will not get better.
-            if (n < 0 and __errno_location().* != EAGAIN) self.outbox.clearRetainingCapacity();
+            if (n < 0 and __errno_location().* != EAGAIN) self.outbox.clear();
             break;
         }
-        if (self.outbox.items.len == 0) {
-            // What was queued may have been a pasted password: do not leave it in the buffer.
-            std.crypto.secureZero(u8, self.outbox.allocatedSlice());
+        if (self.outbox.pending().len == 0) {
             self.out_watch = 0;
             return 0; // done
         }
-        return 1; // try again shortly
+        return 1; // wait for the next time it can take more
     }
 };
 

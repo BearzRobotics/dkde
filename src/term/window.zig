@@ -29,8 +29,6 @@ const safety = @import("safety.zig");
 
 const log = std.log.scoped(.term);
 
-const default_scrollback_lines = 10_000;
-
 /// One terminal in a tab, with its title bar (shown when the tab is split).
 const Pane = struct {
     view: *TerminalView,
@@ -848,7 +846,7 @@ pub const TermWindow = struct {
     /// A pane for `tab` with the profile named `name`, not yet placed in the window.
     fn createPane(self: *TermWindow, tab: *Tab, name: []const u8, command: ?[]const []const u8, directory: ?[]const u8) !*Pane {
         const prof = try profile_mod.load(self.allocator, self.config, name);
-        const scrollback: usize = @intCast(@max(0, self.config.getInt("terminal", "scrollback-lines", default_scrollback_lines)));
+        const scrollback = profile_mod.scrollbackLines(self.config);
         const view = try TerminalView.create(self.allocator, prof, command, directory, scrollback, .{
             .data = tab,
             .title_changed = onTitleChanged,
@@ -1763,6 +1761,8 @@ pub const TermWindow = struct {
         }
         if (std.mem.span(self.search_entry.as(gtk.Editable).getText()).len == 0) return self.search_count.setText("");
         if (c.total == 0) return self.search_count.setText(common.tr("No results"));
+        // A long scrollback is searched from its newest lines only: say so rather than seem to have looked at all.
+        if (c.truncated) return self.search_count.setText(std.fmt.bufPrintSentinel(&buf, "{d} of {d} ({s} {d})", .{ c.current, c.total, common.tr("newest lines:"), finder_mod.max_rows }, 0) catch "");
         self.search_count.setText(std.fmt.bufPrintSentinel(&buf, "{d} of {d}", .{ c.current, c.total }, 0) catch "");
     }
 
