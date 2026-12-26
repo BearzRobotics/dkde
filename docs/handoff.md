@@ -53,7 +53,7 @@ mouse.
 
 **Open from the fourth audit** (reports `docs/bugs/R4-*.md`, git-ignored, only in the clone `~/dkde-audit`):
 
-- CAL-04: editing a synced item drops attendees and links on the server (a copy of the old one is kept first).
+- CAL-04: fixed 2026-12-26 for events (the server's attendees, links and the like are merged back into a push); to-do items (VTODO) still lose theirs.
 - CAL-05, in part: with the sync state lost, items are not matched by UID.
 - SET-02 (keyring calls on the UI thread), TRM-012, FIL-012.
 - Owner's decision: CAL-15 (discovery refuses other hosts, which likely breaks iCloud), signing the Store's

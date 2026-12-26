@@ -250,9 +250,10 @@ fn writeState(a: std.mem.Allocator, path: []const u8, map: *const std.StringHash
     fsio.writePrivateFile(path, out.items) catch return error.StateUnreadable;
 }
 
-/// Keeps the server's copy of what is about to be overwritten: a push writes the item as dkde knows it, and
-/// properties dkde does not model (attendees, links, time zones) are not in that. One copy per item.
-fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Creds, state_path: []const u8, name: []const u8) !void {
+/// Keeps the server's copy of what is about to be overwritten, and returns it so that what dkde does not model
+/// (attendees, the organizer, links) can be put back into the push (`ics.mergeUnmodeled`). The copy on disk is the
+/// way back if that goes wrong. One copy per item.
+fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Creds, state_path: []const u8, name: []const u8) ![]const u8 {
     var res = try dav.send(a, io, .{ .method = "GET", .url = url, .creds = creds });
     defer res.deinit();
     if (res.status == 401) return error.AuthFailed;
@@ -260,6 +261,7 @@ fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Cr
     const path = try std.fmt.allocPrint(a, "{s}.replaced-{s}", .{ state_path, name });
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     fsio.writePrivateFile(path, res.body) catch return error.StateUnreadable;
+    return try a.dupe(u8, res.body);
 }
 
 /// The local version of an item that is about to give way to the server's.
@@ -425,16 +427,20 @@ pub fn run(
             try to_pull.put(a, s.href, {});
             continue;
         }
-        const body = try bodyOf(a, ev_list.items, td_list.items, g, stamp);
+        var body = try bodyOf(a, ev_list.items, td_list.items, g, stamp);
         const url = try urlFor(a, acct.url, s.href);
-        if (there != null) keepReplaced(a, io, url, creds, state_path, std.fs.path.basename(s.href)) catch |err| switch (err) {
-            // No copy, no overwrite.
-            error.Refused => {
-                result.failed += 1;
-                continue;
-            },
-            else => return err,
-        };
+        if (there != null) {
+            const theirs = keepReplaced(a, io, url, creds, state_path, std.fs.path.basename(s.href)) catch |err| switch (err) {
+                // No copy, no overwrite.
+                error.Refused => {
+                    result.failed += 1;
+                    continue;
+                },
+                else => return err,
+            };
+            // What the server has of this item that dkde does not model goes back in with the edit.
+            body = ics.mergeUnmodeled(a, body, theirs) catch body;
+        }
         var res = if (there != null)
             try dav.send(a, io, .{ .method = "PUT", .url = url, .creds = creds, .body = body, .content_type = "text/calendar; charset=utf-8", .if_match = s.etag })
         else
@@ -953,6 +959,41 @@ test "the server's copy is kept before it is overwritten" {
     const text = try fsio.readFile(testing.allocator, kept, 64 * 1024);
     defer testing.allocator.free(text.?);
     try testing.expect(std.mem.indexOf(u8, text.?, "PRODID:-//other//x//EN") != null);
+}
+
+test "an edit keeps the attendees and the link the server has (CAL-04)" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    const with_people = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other//x//EN\r\nBEGIN:VEVENT\r\nUID:remote-1@other\r\nDTSTAMP:20261201T000000Z\r\nSUMMARY:From the server\r\n" ++
+        "DTSTART:20261231T090000\r\nDTEND:20261231T100000\r\nORGANIZER;CN=Ann:mailto:ann@example.org\r\nATTENDEE;CN=Bob:mailto:bob@example.org\r\nURL:https://example.org/room\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    try f.server.seed("remote-1.ics", with_people);
+    _ = try f.sync();
+    {
+        var l = try events.load(testing.allocator, &f.cfg);
+        defer l.deinit();
+        var ev = l.items[0];
+        ev.title = "Renamed here";
+        try events.save(testing.allocator, &f.cfg, ev);
+    }
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r.pushed);
+    const on_server = f.server.get("remote-1.ics").?;
+    try testing.expect(std.mem.indexOf(u8, on_server, "SUMMARY:Renamed here") != null);
+    try testing.expect(std.mem.indexOf(u8, on_server, "ATTENDEE;CN=Bob:mailto:bob@example.org") != null);
+    try testing.expect(std.mem.indexOf(u8, on_server, "ORGANIZER;CN=Ann:mailto:ann@example.org") != null);
+    try testing.expect(std.mem.indexOf(u8, on_server, "URL:https://example.org/room") != null);
+    // Once more: still there after a second edit, not doubled.
+    {
+        var l = try events.load(testing.allocator, &f.cfg);
+        defer l.deinit();
+        var ev = l.items[0];
+        ev.title = "Renamed again";
+        try events.save(testing.allocator, &f.cfg, ev);
+    }
+    _ = try f.sync();
+    const again = f.server.get("remote-1.ics").?;
+    try testing.expectEqual(@as(usize, 1), std.mem.count(u8, again, "ATTENDEE;CN=Bob"));
+    try testing.expect(std.mem.indexOf(u8, again, "SUMMARY:Renamed again") != null);
 }
 
 test "one refused item does not stop the rest" {

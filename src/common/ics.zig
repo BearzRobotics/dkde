@@ -88,6 +88,203 @@ fn trigger(buf: []u8, minutes: i32) []const u8 {
     return std.fmt.bufPrint(buf, "-PT{d}M", .{minutes}) catch "";
 }
 
+// ---- keeping what dkde does not model ---------------------------------------------------------------------
+
+/// Properties of a VEVENT that `write` produces from dkde's own fields. Anything else on the server's copy
+/// (ATTENDEE, ORGANIZER, URL, CONFERENCE, ATTACH, SEQUENCE, STATUS, TRANSP, CLASS, X-...) is dkde's to leave alone.
+/// DURATION is here too: `write` gives DTEND, and an event with both is invalid.
+const modeled = [_][]const u8{
+    "UID", "DTSTAMP", "SUMMARY", "DTSTART", "DTEND", "DURATION", "RRULE", "EXDATE", "RECURRENCE-ID",
+    "LOCATION", "DESCRIPTION", "COLOR", "CATEGORIES", "X-DKDE-CALENDAR",
+};
+
+fn isModeled(name: []const u8) bool {
+    for (modeled) |m| if (std.ascii.eqlIgnoreCase(m, name)) return true;
+    return false;
+}
+
+fn propName(line_text: []const u8) []const u8 {
+    const end = std.mem.indexOfAny(u8, line_text, ";:") orelse line_text.len;
+    return line_text[0..end];
+}
+
+fn propValue(line_text: []const u8) []const u8 {
+    const colon = std.mem.indexOfScalar(u8, line_text, ':') orelse return "";
+    return line_text[colon + 1 ..];
+}
+
+/// One VEVENT of a document: which one it is, and where its end is.
+const Block = struct {
+    /// "UID#day" of the RECURRENCE-ID, or "UID#" for a series or a single event.
+    key: []u8,
+    /// The lines (folded as they were, each ending CRLF) that dkde does not model.
+    extras: []u8,
+};
+
+/// Reads the VEVENTs of `text`. `with_extras` keeps their unmodeled lines (the server's copy); without it only the keys
+/// matter. Lines inside a VALARM are never kept: dkde writes its own reminders.
+fn readBlocks(a: std.mem.Allocator, text: []const u8) !std.ArrayList(Block) {
+    var blocks: std.ArrayList(Block) = .empty;
+    var uid: []const u8 = "";
+    var rec: []const u8 = "";
+    var extras: std.ArrayList(u8) = .empty;
+    var in_event = false;
+    var depth: usize = 0; // nesting inside the VEVENT (a VALARM)
+    var keep = false; // the current logical line goes to `extras`
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trimEnd(u8, raw, "\r");
+        if (l.len == 0) continue;
+        // A folded line goes with the line before it.
+        if (l[0] == ' ' or l[0] == '\t') {
+            if (in_event and depth == 0 and keep) {
+                try extras.appendSlice(a, l);
+                try extras.appendSlice(a, "\r\n");
+            }
+            continue;
+        }
+        keep = false;
+        if (!in_event) {
+            if (std.ascii.eqlIgnoreCase(l, "BEGIN:VEVENT")) {
+                in_event = true;
+                depth = 0;
+                uid = "";
+                rec = "";
+                extras = .empty;
+            }
+            continue;
+        }
+        if (std.ascii.startsWithIgnoreCase(l, "BEGIN:")) {
+            depth += 1;
+            continue;
+        }
+        if (std.ascii.startsWithIgnoreCase(l, "END:")) {
+            if (depth > 0) {
+                depth -= 1;
+                continue;
+            }
+            // END:VEVENT
+            const day = rec[0..@min(rec.len, 8)];
+            try blocks.append(a, .{ .key = try std.fmt.allocPrint(a, "{s}#{s}", .{ uid, day }), .extras = try extras.toOwnedSlice(a) });
+            in_event = false;
+            continue;
+        }
+        if (depth > 0) continue;
+        const name = propName(l);
+        if (std.ascii.eqlIgnoreCase(name, "UID")) uid = try a.dupe(u8, propValue(l));
+        if (std.ascii.eqlIgnoreCase(name, "RECURRENCE-ID")) rec = try a.dupe(u8, propValue(l));
+        if (!isModeled(name)) {
+            keep = true;
+            try extras.appendSlice(a, l);
+            try extras.appendSlice(a, "\r\n");
+        }
+    }
+    return blocks;
+}
+
+/// `local` is what dkde is about to PUT over an item; `remote` is what the server holds now. Returns `local` with, in
+/// each VEVENT that is also in `remote` (same UID and, for a changed occurrence, the same day), the lines dkde does not
+/// model added from the server's copy: attendees, links, the organizer. The properties dkde does model are `local`'s
+/// (that is the edit). A VEVENT that is new, or that cannot be matched, is left as it is; a VTODO is not merged.
+pub fn mergeUnmodeled(allocator: std.mem.Allocator, local: []const u8, remote: []const u8) ![]u8 {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const theirs = try readBlocks(a, remote);
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+
+    var uid: []const u8 = "";
+    var rec: []const u8 = "";
+    var in_event = false;
+    var depth: usize = 0;
+    var lines = std.mem.splitScalar(u8, local, '\n');
+    while (lines.next()) |raw| {
+        const l = std.mem.trimEnd(u8, raw, "\r");
+        if (in_event and depth == 0 and std.ascii.eqlIgnoreCase(l, "END:VEVENT")) {
+            const key = try std.fmt.allocPrint(a, "{s}#{s}", .{ uid, rec[0..@min(rec.len, 8)] });
+            for (theirs.items) |b| if (std.mem.eql(u8, b.key, key)) {
+                try out.appendSlice(allocator, b.extras);
+                break;
+            };
+            in_event = false;
+        } else if (!in_event and std.ascii.eqlIgnoreCase(l, "BEGIN:VEVENT")) {
+            in_event = true;
+            depth = 0;
+            uid = "";
+            rec = "";
+        } else if (in_event) {
+            if (std.ascii.startsWithIgnoreCase(l, "BEGIN:")) depth += 1;
+            if (std.ascii.startsWithIgnoreCase(l, "END:") and depth > 0) depth -= 1;
+            if (depth == 0 and l.len > 0 and l[0] != ' ') {
+                const name = propName(l);
+                if (std.ascii.eqlIgnoreCase(name, "UID")) uid = try a.dupe(u8, propValue(l));
+                if (std.ascii.eqlIgnoreCase(name, "RECURRENCE-ID")) rec = try a.dupe(u8, propValue(l));
+            }
+        }
+        // The last piece after a final newline is empty: nothing to write for it.
+        if (lines.peek() == null and raw.len == 0) break;
+        try out.appendSlice(allocator, raw);
+        try out.append(allocator, '\n');
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "a push keeps the attendees and link the server has, and takes the edit" {
+    const a = std.testing.allocator;
+    const local =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:meet-1\r\nDTSTAMP:20000101T000000Z\r\nSUMMARY:Planning (renamed)\r\n" ++
+        "DTSTART:20261105T100000\r\nDTEND:20261105T110000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const remote =
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:meet-1\r\nSUMMARY:Planning\r\nDTSTART:20261105T100000\r\nDURATION:PT1H\r\n" ++
+        "ORGANIZER;CN=Ann:mailto:ann@example.org\r\nATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.org\r\n" ++
+        "URL:https://example.org/\r\n meeting/long-link\r\nSEQUENCE:3\r\n" ++
+        "BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-P1D\r\nATTENDEE:mailto:inside-alarm@example.org\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const merged = try mergeUnmodeled(a, local, remote);
+    defer a.free(merged);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "SUMMARY:Planning (renamed)\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "ORGANIZER;CN=Ann:mailto:ann@example.org\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:bob@example.org\r\n") != null);
+    // A folded line stays folded and whole.
+    try std.testing.expect(std.mem.indexOf(u8, merged, "URL:https://example.org/\r\n meeting/long-link\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "SEQUENCE:3\r\n") != null);
+    // Not the server's DURATION (the local DTEND stands), nor anything of its alarm.
+    try std.testing.expect(std.mem.indexOf(u8, merged, "DURATION") == null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "inside-alarm") == null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "TRIGGER:-P1D") == null);
+    // Added inside the VEVENT, before its END.
+    try std.testing.expect(std.mem.indexOf(u8, merged, "ATTENDEE;CN=Bob").? < std.mem.indexOf(u8, merged, "END:VEVENT").?);
+    // The result is still one document that dkde reads.
+    var parsed = try parse(a, merged, null);
+    defer parsed.deinit();
+    try std.testing.expectEqual(@as(usize, 1), parsed.events.len);
+    try std.testing.expectEqualStrings("Planning (renamed)", parsed.events[0].title);
+}
+
+test "a changed occurrence takes only its own lines; a new item is untouched" {
+    const a = std.testing.allocator;
+    const local =
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Series\r\nDTSTART:20261103T100000\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261110T100000\r\nSUMMARY:One\r\nDTSTART:20261110T120000\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:fresh\r\nSUMMARY:New\r\nDTSTART:20261201T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const remote =
+        "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:s\r\nSUMMARY:Series\r\nATTENDEE:mailto:series@example.org\r\nEND:VEVENT\r\n" ++
+        "BEGIN:VEVENT\r\nUID:s\r\nRECURRENCE-ID:20261110T100000\r\nSUMMARY:One\r\nATTENDEE:mailto:once@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const merged = try mergeUnmodeled(a, local, remote);
+    defer a.free(merged);
+    const series_at = std.mem.indexOf(u8, merged, "series@example.org").?;
+    const once_at = std.mem.indexOf(u8, merged, "once@example.org").?;
+    try std.testing.expect(series_at < once_at);
+    // The occurrence's attendee sits in the occurrence (after its RECURRENCE-ID), the series' in the series.
+    try std.testing.expect(series_at < std.mem.indexOf(u8, merged, "RECURRENCE-ID").?);
+    try std.testing.expect(once_at > std.mem.indexOf(u8, merged, "RECURRENCE-ID").?);
+    try std.testing.expect(std.mem.indexOf(u8, merged[std.mem.indexOf(u8, merged, "UID:fresh").?..], "ATTENDEE") == null);
+    // Nothing on the server: the body is as it was.
+    const same = try mergeUnmodeled(a, local, "");
+    defer a.free(same);
+    try std.testing.expectEqualStrings(local, same);
+}
+
 /// The whole calendar as an iCalendar document. `stamp` is the current UTC
 /// time as "20261031T120000Z".
 pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u8) ![]u8 {
