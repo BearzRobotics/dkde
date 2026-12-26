@@ -108,6 +108,8 @@ for (dir in ["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/
 }
 # No seatd installed (libseat built with its own backend): nothing to wait for.
 const noLibseatBackend = env.LIBSEAT_BACKEND == null || env.LIBSEAT_BACKEND == ""
+# Same reason as in dkde-session: a seatd left running beside elogind must not win.
+if (isDir("/run/systemd/seats") && noLibseatBackend) { env.LIBSEAT_BACKEND = "logind" }
 if (!isDir("/run/systemd/seats") && noLibseatBackend && (haveSeatd || status(test -S /run/seatd.sock) == 0)) {
 	const sock = (env.SEATD_SOCK == null || env.SEATD_SOCK == "") ? "/run/seatd.sock" : env.SEATD_SOCK
 	var waited = 0

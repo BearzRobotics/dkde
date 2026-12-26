@@ -276,7 +276,13 @@ if (sys.which("dkde-setup") != null) {
 # compositor only reports that it found no seat.
 fn seatCheck() {
 	# DKDE_SEATS_DIR only exists so the tests can pretend there is no logind.
-	if (isDir(blank("DKDE_SEATS_DIR") ? "/run/systemd/seats" : env.DKDE_SEATS_DIR)) { return true }   # logind or elogind
+	if (isDir(blank("DKDE_SEATS_DIR") ? "/run/systemd/seats" : env.DKDE_SEATS_DIR)) {   # logind or elogind
+		# libseat prefers seatd whenever its socket exists. With a seatd left running beside
+		# elogind, two programs then fight over the virtual terminal: the compositor is told
+		# it has the seat but never becomes DRM master, and the console stays on screen.
+		if (blank("LIBSEAT_BACKEND")) { env.LIBSEAT_BACKEND = "logind" }
+		return true
+	}
 	if (!blank("LIBSEAT_BACKEND") && env.LIBSEAT_BACKEND != "seatd") { return true }
 	# No seatd installed: libseat is built to use its own backend (or this is a
 	# system that has no use for the check). Nothing to wait for or complain about.
