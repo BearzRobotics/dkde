@@ -55,7 +55,7 @@ mouse.
 
 - CAL-04: fixed 2026-12-26 for events (the server's attendees, links and the like are merged back into a push); to-do items (VTODO) still lose theirs.
 - CAL-05, in part: with the sync state lost, items are not matched by UID.
-- SET-02 (keyring calls on the UI thread), TRM-012, FIL-012.
+- SET-02: fixed 2026-12-26 for the calendar-server page (adding an account and forgetting its password run away from the window); other keyring callers were not looked for. TRM-012, FIL-012.
 - Owner's decision: CAL-15 (discovery refuses other hosts, which likely breaks iCloud), signing the Store's
   `catalog.json`, the design of FIL-005.
 - Most audit fixes were unit-tested or driven headless, not clicked through; most compositor medium findings were not

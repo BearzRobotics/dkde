@@ -102,6 +102,13 @@ pub fn saveAccount(allocator: std.mem.Allocator, cfg: *config_mod.Config, acct: 
 
 /// Removes the account, its sync state and its password. The events already synced stay in the calendar.
 pub fn removeAccount(allocator: std.mem.Allocator, cfg: *config_mod.Config, id: []const u8) !void {
+    try removeAccountKeepingPassword(allocator, cfg, id);
+    forgetPassword(id) catch {};
+}
+
+/// `removeAccount` without the keyring call, which can wait for a locked or slow keyring: a window runs
+/// `forgetPassword` away from itself afterwards.
+pub fn removeAccountKeepingPassword(allocator: std.mem.Allocator, cfg: *config_mod.Config, id: []const u8) !void {
     if (!validId(id)) return error.BadId;
     const group = try std.fmt.allocPrintSentinel(allocator, "{s}{s}", .{ group_prefix, id }, 0);
     defer allocator.free(group);
@@ -113,7 +120,6 @@ pub fn removeAccount(allocator: std.mem.Allocator, cfg: *config_mod.Config, id: 
             _ = std.c.unlink(z);
         } else |_| {}
     } else |_| {}
-    forgetPassword(id) catch {};
 }
 
 /// Where the state of an account is kept: not in the cache, which may be cleared at any time, and without it

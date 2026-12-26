@@ -31,8 +31,11 @@ pub const Section = struct {
     /// Calendars the last "Find" turned up, as buttons.
     found_box: *gtk.Box,
     find_button: *gtk.Button,
+    add_button: *gtk.Button,
     /// The search in progress, if any.
     searching: ?*Find = null,
+    /// The keyring call of an account being added, if one is under way.
+    keying: ?*KeyJob = null,
 
     /// Builds the section at the end of `page`. The section frees itself with the page.
     pub fn build(page: *gtk.Box) void {
@@ -46,6 +49,7 @@ pub const Section = struct {
             .pass_entry = gtk.PasswordEntry.new(),
             .found_box = gtk.Box.new(.vertical, 4),
             .find_button = gtk.Button.newWithLabel(common.tr("Find my calendars")),
+            .add_button = gtk.Button.newWithLabel(common.tr("Add calendar server")),
         };
         _ = gtk.Widget.signals.destroy.connect(page, *Section, &onDestroy, self, .{});
 
@@ -77,7 +81,7 @@ pub const Section = struct {
         page.append(self.user_entry.as(gtk.Widget));
         page.append(self.pass_entry.as(gtk.Widget));
 
-        const add_button = gtk.Button.newWithLabel(common.tr("Add calendar server"));
+        const add_button = self.add_button;
         add_button.as(gtk.Widget).addCssClass("suggested-action");
         _ = gtk.Button.signals.clicked.connect(add_button, *Section, &onAdd, self, .{});
         self.find_button.as(gtk.Widget).setTooltipText(common.tr("Asks the server (once, now) which calendars this user has, so you only need the server's address. Fill in the address, user name and password first."));
@@ -99,6 +103,7 @@ pub const Section = struct {
     fn onDestroy(_: *gtk.Box, self: *Section) callconv(.c) void {
         // A search still running finishes by freeing itself, touching nothing of the page.
         if (self.searching) |f| f.job.abandoned = true;
+        if (self.keying) |k| k.job.abandoned = true;
         gpa.destroy(self);
     }
 
@@ -144,6 +149,97 @@ pub const Section = struct {
             } else page.say(describeFind(f.err orelse error.ServerError));
         }
     };
+
+    /// One call to the keyring (Secret Service), run away from the window: a keyring that is locked, slow or gone
+    /// waits up to several seconds, and Settings must go on answering meanwhile.
+    const KeyJob = struct {
+        job: common.background.Job = .{ .work = work, .finish = finish },
+        /// Null for a job nobody waits for (a password forgotten after the account is gone).
+        page: ?*Section,
+        op: enum { store, forget },
+        id: [:0]u8,
+        password: [:0]u8,
+        name: [:0]u8,
+        url: [:0]u8,
+        user: [:0]u8,
+        err: ?caldav.KeyError = null,
+
+        fn make(page: ?*Section, op: @FieldType(KeyJob, "op"), id: []const u8, password: []const u8, name: []const u8, url: []const u8, user: []const u8) ?*KeyJob {
+            return create(page, op, id, password, name, url, user) catch null;
+        }
+
+        fn create(page: ?*Section, op: @FieldType(KeyJob, "op"), id: []const u8, password: []const u8, name: []const u8, url: []const u8, user: []const u8) !*KeyJob {
+            const k = try gpa.create(KeyJob);
+            errdefer gpa.destroy(k);
+            const id_z = try gpa.dupeSentinel(u8, id, 0);
+            errdefer gpa.free(id_z);
+            const password_z = try gpa.dupeSentinel(u8, password, 0);
+            errdefer gpa.free(password_z);
+            const name_z = try gpa.dupeSentinel(u8, name, 0);
+            errdefer gpa.free(name_z);
+            const url_z = try gpa.dupeSentinel(u8, url, 0);
+            errdefer gpa.free(url_z);
+            const user_z = try gpa.dupeSentinel(u8, user, 0);
+            k.* = .{ .page = page, .op = op, .id = id_z, .password = password_z, .name = name_z, .url = url_z, .user = user_z };
+            return k;
+        }
+
+        fn work(job: *common.background.Job) void {
+            const k: *KeyJob = @fieldParentPtr("job", job);
+            switch (k.op) {
+                .store => caldav.storePassword(gpa, k.id, k.password) catch |e| {
+                    k.err = e;
+                },
+                .forget => caldav.forgetPassword(k.id) catch {},
+            }
+        }
+
+        fn release(k: *KeyJob) void {
+            std.crypto.secureZero(u8, k.password);
+            gpa.free(k.password);
+            gpa.free(k.id);
+            gpa.free(k.name);
+            gpa.free(k.url);
+            gpa.free(k.user);
+            gpa.destroy(k);
+        }
+
+        fn finish(job: *common.background.Job) void {
+            const k: *KeyJob = @fieldParentPtr("job", job);
+            defer k.release();
+            if (k.op == .forget) return;
+            // The window has gone, or the page was left: the password was stored for an account that will not be added.
+            if (job.abandoned) {
+                if (k.err == null) forgetLater(k.id);
+                return;
+            }
+            const page = k.page.?;
+            page.keying = null;
+            page.add_button.as(gtk.Widget).setSensitive(1);
+            if (k.err) |e| return page.say(caldav.describeKey(e));
+            var cfg = common.Config.load(gpa, "dkde.toml") catch {
+                forgetLater(k.id);
+                return page.say("dkde.toml could not be read.");
+            };
+            defer cfg.deinit();
+            caldav.saveAccount(gpa, &cfg, .{ .id = k.id, .name = k.name, .url = k.url, .user = k.user }) catch |e| {
+                forgetLater(k.id);
+                return page.say(@errorName(e));
+            };
+            page.name_entry.as(gtk.Editable).setText("");
+            page.url_entry.as(gtk.Editable).setText("");
+            page.user_entry.as(gtk.Editable).setText("");
+            page.pass_entry.as(gtk.Editable).setText("");
+            page.say("Added. Open dkde-calendar and choose Sync now (Options menu) to bring its events in.");
+            page.reload();
+        }
+    };
+
+    /// Removes the stored password of `id` without waiting for the keyring.
+    fn forgetLater(id: []const u8) void {
+        const k = KeyJob.make(null, .forget, id, "", "", "", "") orelse return;
+        _ = k.job.start(0);
+    }
 
     fn describeFind(err: anyerror) []const u8 {
         return switch (err) {
@@ -308,7 +404,8 @@ pub const Section = struct {
                 if (index != 1) return;
                 var cfg = common.Config.load(gpa, "dkde.toml") catch return;
                 defer cfg.deinit();
-                caldav.removeAccount(gpa, &cfg, ask.id) catch |e| return ask.page.say(@errorName(e));
+                caldav.removeAccountKeepingPassword(gpa, &cfg, ask.id) catch |e| return ask.page.say(@errorName(e));
+                forgetLater(ask.id);
                 ask.page.say("Removed. The events already synced stay in your calendar; delete the calendar there to remove them.");
                 ask.page.reload();
             }
@@ -333,21 +430,15 @@ pub const Section = struct {
         var name: []const u8 = std.mem.trim(u8, std.mem.span(self.name_entry.as(gtk.Editable).getText()), " \t");
         if (name.len == 0) name = "Calendar server";
 
+        if (self.keying != null) return;
         var idbuf: [32]u8 = undefined;
         const id = common.events.newId(&idbuf, glib.getRealTime());
-        // The password first: an account that cannot be synced is not added.
-        caldav.storePassword(gpa, id, password) catch |e| return self.say(caldav.describeKey(e));
-        var cfg = common.Config.load(gpa, "dkde.toml") catch return self.say("dkde.toml could not be read.");
-        defer cfg.deinit();
-        caldav.saveAccount(gpa, &cfg, .{ .id = id, .name = name, .url = url, .user = user }) catch |e| {
-            caldav.forgetPassword(id) catch {};
-            return self.say(@errorName(e));
-        };
-        self.name_entry.as(gtk.Editable).setText("");
-        self.url_entry.as(gtk.Editable).setText("");
-        self.user_entry.as(gtk.Editable).setText("");
-        self.pass_entry.as(gtk.Editable).setText("");
-        self.say("Added. Open dkde-calendar and choose Sync now (Options menu) to bring its events in.");
-        self.reload();
+        // The password first: an account that cannot be synced is not added. The keyring is asked away from
+        // the window; `KeyJob.finish` saves the account when it answers.
+        const k = KeyJob.make(self, .store, id, password, name, url, user) orelse return self.say("Out of memory.");
+        self.keying = k;
+        self.add_button.as(gtk.Widget).setSensitive(0);
+        self.say("Saving the password in the keyring...");
+        if (k.job.start(300) == .finished) return; // finish has run and freed it
     }
 };
