@@ -66,6 +66,7 @@ Identifiers for **--page**, in the order of the sidebar. "Staged" means held unt
 | Network & devices | keyboard | Keyboard | Layouts, input method | compositor.toml [input]; labwc environment XKB_DEFAULT_LAYOUT; panel.toml [session] input-method | no |
 | Network & devices | shortcuts | Keyboard shortcuts | Re-bind DKDE's shortcuts | compositor.toml [keys]; or labwc rc.xml | no |
 | Apps | defaults | Default apps | Web browser, file manager, text editor, image viewer, PDF viewer, terminal | ~/.config/mimeapps.list; dkde.toml [default-apps] | no |
+| Apps | termkeys | Terminal shortcuts | Every dkde-term shortcut: change, switch off or reset; a key another action has is refused | term.toml [shortcuts]; held until Apply | no |
 | Apps | files | Files | Hidden files, view, sort, EFI and recovery partitions, sidebar folders, right-click menu and own commands | files.toml; written at once | no |
 | Apps | editor | Text editor | Language servers for dkde-edit: the command per language, whether it is found, fill in the ones installed, other languages | edit.toml [edit] lsp-LANGUAGE; written at once | no |
 | Apps | terminal | Terminal | dkde-term default profile, scrollback, profiles (command, size, font, colours, cursor, opacity, clipboard) | term.toml; staged | no |
@@ -154,6 +155,8 @@ Appearance: beside **Theme**, **Add folder…** installs a theme folder (such as
 Accessibility: **Text size** (75 to 250 percent), **Pointer size** (0 to 96 pixels; 0 keeps the system's), **High contrast**, **Reduce motion**, **Always show the focus ring** and a button for the on-screen keyboard (dkde-osk(1)): dkde.toml [accessibility]; DKDE programs follow at once. The keyboard page also has the on-screen keyboard's layouts, key height and a button that opens the folder for custom layouts.
 
 Mouse & touchpad: **Pointer speed** (-1 to 1; default 0.4), **Natural scrolling** (default off), **Tap to click** (default on), **Shake to find the pointer** (default on; compositor.toml only): compositor.toml [input] pointer_speed, natural_scrolling, tap_to_click; under labwc, the libinput entries of ~/.config/labwc/rc.xml (a one-time backup is kept and labwc is asked to reload). Under dkde-wm (X11) the page offers only **Shake to find the pointer** and says the other pointer settings belong to the X server.
+
+Terminal shortcuts (Apps; also the button under Terminal): one row per dkde-term action with its key. **Change...** then press the new keys (a key that types a character needs Ctrl, Alt or Super as well; function keys can stand alone; a key another terminal action has is refused), **Switch off** frees the key for the program in the terminal (writes `""`), **Reset** restores the default, **Reset all** restores every one. Changes are written to term.toml [shortcuts] by Apply and are read by terminal windows opened afterwards. See term.toml(5).
 
 Keyboard shortcuts: lists DKDE's shortcuts; **Change...** then press the new keys (a key already used by another entry is refused), **Reset** restores the default. In a DKDE session the changes go to compositor.toml [keys] and apply at once; under labwc to rc.xml, and a button takes over labwc's own shortcuts so they can be changed here.
 

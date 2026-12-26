@@ -35,6 +35,7 @@ pub const icons = core.icons;
 pub const ics = core.ics;
 pub const calsync = core.calsync;
 pub const labwc = core.labwc;
+pub const termkeys = core.termkeys;
 pub const settingspages = @import("settingspages.zig");
 pub const log = core.log;
 pub const migrate = core.migrate;

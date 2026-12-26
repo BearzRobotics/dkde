@@ -168,54 +168,9 @@ var session_save_source: c_uint = 0;
 /// The application, for the signal handlers.
 var signal_app: ?*gtk.Application = null;
 
-/// Every window action with its default shortcut; term.toml's [shortcuts]
-/// group can give any of them another (or none, with "").
-const actions = [_]struct { name: [:0]const u8, accel: ?[:0]const u8 }{
-    .{ .name = "new-tab", .accel = "<Control><Shift>t" },
-    .{ .name = "new-window", .accel = "<Control><Shift>n" },
-    .{ .name = "close-pane", .accel = "<Control><Shift>w" },
-    .{ .name = "close-tab", .accel = null },
-    .{ .name = "save-output", .accel = "<Control><Shift>s" },
-    .{ .name = "quit", .accel = "<Control><Shift>q" },
-    .{ .name = "copy", .accel = "<Control><Shift>c" },
-    .{ .name = "copy-html", .accel = null },
-    .{ .name = "paste", .accel = "<Control><Shift>v" },
-    .{ .name = "select-all", .accel = "<Control><Shift>a" },
-    .{ .name = "find", .accel = "<Control><Shift>f" },
-    .{ .name = "clear-scrollback", .accel = "<Control><Shift>k" },
-    .{ .name = "reset", .accel = null },
-    .{ .name = "read-only", .accel = null },
-    .{ .name = "preferences", .accel = "<Control>comma" },
-    .{ .name = "zoom-in", .accel = "<Control>plus" },
-    .{ .name = "zoom-out", .accel = "<Control>minus" },
-    .{ .name = "zoom-reset", .accel = "<Control>0" },
-    .{ .name = "fullscreen", .accel = "F11" },
-    .{ .name = "monitor-activity", .accel = null },
-    .{ .name = "monitor-silence", .accel = null },
-    .{ .name = "split-right", .accel = "<Control><Shift>parenleft" },
-    .{ .name = "split-down", .accel = "<Control><Shift>parenright" },
-    .{ .name = "maximize-pane", .accel = "<Control><Shift>e" },
-    .{ .name = "grow-pane", .accel = "<Control><Shift>bracketright" },
-    .{ .name = "shrink-pane", .accel = "<Control><Shift>bracketleft" },
-    .{ .name = "equal-panes", .accel = null },
-    // Ctrl+Alt+arrows switch desktops in labwc: Alt+Shift, as Windows Terminal.
-    .{ .name = "focus-left", .accel = "<Alt><Shift>Left" },
-    .{ .name = "focus-right", .accel = "<Alt><Shift>Right" },
-    .{ .name = "focus-up", .accel = "<Alt><Shift>Up" },
-    .{ .name = "focus-down", .accel = "<Alt><Shift>Down" },
-    .{ .name = "rename-tab", .accel = "<Control><Alt>s" },
-    .{ .name = "move-tab-left", .accel = "<Control><Shift>Page_Up" },
-    .{ .name = "move-tab-right", .accel = "<Control><Shift>Page_Down" },
-    .{ .name = "detach-tab", .accel = null },
-    .{ .name = "next-tab", .accel = "<Control>Page_Down" },
-    .{ .name = "prev-tab", .accel = "<Control>Page_Up" },
-    // What the view used to catch itself, where no setting could reach it.
-    .{ .name = "prompt-previous", .accel = "<Control><Shift>Up" },
-    .{ .name = "prompt-next", .accel = "<Control><Shift>Down" },
-    .{ .name = "page-up", .accel = "<Shift>Page_Up" },
-    .{ .name = "page-down", .accel = "<Shift>Page_Down" },
-    .{ .name = "paste-selection", .accel = "<Shift>Insert" },
-};
+/// Every window action with its default shortcut (the table is shared with Settings); term.toml's
+/// [shortcuts] group can give any of them another (or none, with "").
+const actions = common.termkeys.actions;
 
 /// Shortcuts kept from before, also accepted: unless the action has a shortcut of its own in [shortcuts]
 /// (any value, "" included), so that setting one to "" really frees the keys.

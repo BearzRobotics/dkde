@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Settings: **Terminal shortcuts** page (Apps, and a button on the Terminal page) lists every dkde-term shortcut. Change a key by pressing the new one, switch it off to give it back to the program in the terminal (vim, tmux, macros), or reset it; a key another action already has is refused. Written to term.toml `[shortcuts]` by Apply, read by terminal windows opened afterwards. The list of actions and defaults is now one table (`common.termkeys`) shared by dkde-term and Settings.
 - Session: `dkde-session --inline` draws the whole desktop inside a terminal that shows kitty graphics (kitty, dkconsole 0.7.0-rc5 or later), with no seat, display or input device needed: it works from a terminal window, ssh or dkconsole. Ctrl+Q leaves. Tested by `tests/inline-session.py`.
 - Session: with elogind (or systemd-logind) running, `dkde-session` and `dkde-greeter-session` now ask libseat for logind, so a seatd left running beside it can no longer take the seat and leave the compositor with a blank screen. A login with no seat (a terminal window, ssh) is told so, instead of failing in the compositor.
 - dkde-run: on a logind system, a login with no seat is told to use `--inline` or a text console, instead of being asked to start seatd.

@@ -36,6 +36,7 @@ pub const icons = @import("icons.zig");
 pub const ics = @import("ics.zig");
 pub const zones = @import("zones.zig");
 pub const labwc = @import("labwc.zig");
+pub const termkeys = @import("termkeys.zig");
 pub const log = @import("log.zig");
 pub const migrate = @import("migrate.zig");
 pub const notify = @import("notify.zig");

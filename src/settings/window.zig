@@ -26,6 +26,7 @@ const developerpage = @import("developerpage.zig");
 const regionpage = @import("regionpage.zig");
 const onlinepage = @import("onlinepage.zig");
 const editorpage = @import("editorpage.zig");
+const termkeyspage = @import("termkeyspage.zig");
 const loginpage = @import("loginpage.zig");
 const sourcespage = @import("sourcespage.zig");
 const freezepage = @import("freezepage.zig");
@@ -68,6 +69,7 @@ const pages = [_]Page{
     .{ .id = "files", .title = "Files", .icon = "system-file-manager-symbolic", .category = 3, .desc = "The file manager: view, sort, sidebar and right-click menu" },
     .{ .id = "editor", .title = "Text editor", .icon = "accessories-text-editor-symbolic", .category = 3, .desc = "dkde-edit: language servers for errors, documentation and go to definition" },
     .{ .id = "terminal", .title = "Terminal", .icon = "utilities-terminal-symbolic", .category = 3, .desc = "The terminal window you open on the desktop (dkde-term). Your own settings, with profiles" },
+    .{ .id = "termkeys", .title = "Terminal shortcuts", .icon = "preferences-desktop-keyboard-shortcuts-symbolic", .category = 3, .desc = "The keys dkde-term catches: change them, or switch them off to keep them for your programs and macros" },
     .{ .id = "sources", .title = "Software sources", .icon = "system-software-install-symbolic", .category = 3, .desc = "Where Software gets apps: apk repositories and Flatpak remotes (administrator)" },
     .{ .id = "datetime", .title = "Date & time", .icon = "preferences-system-time-symbolic", .category = 4, .desc = "Time zone, clock and calendar system" },
     .{ .id = "region", .title = "Language & region", .icon = "preferences-desktop-locale-symbolic", .category = 4, .desc = "Language, and how dates, numbers, currency and measurements are written" },
@@ -676,6 +678,8 @@ pub const SettingsWindow = struct {
                 hwpages.BluetoothPage.build(self)
             else if (std.mem.eql(u8, id, "shortcuts"))
                 hwpages.ShortcutsPage.build(self)
+            else if (std.mem.eql(u8, id, "termkeys"))
+                termkeyspage.TermKeysPage.build(self)
             else if (std.mem.eql(u8, id, "about"))
                 aboutpage.AboutPage.build(self)
             else if (std.mem.eql(u8, id, "developer"))
@@ -2920,6 +2924,11 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         addRowDesc(page, common.tr("Reopen last tabs"), common.tr("Start with the tabs, splits and folders of the last session. Each pane starts a new shell; its text is not kept"), self.toggle(&self.term, "terminal", "restore-session", false).as(gtk.Widget));
         addRowDesc(page, common.tr("Alt menu shortcuts"), common.tr("Alt+F, Alt+E, Alt+V, Alt+P and Alt+T open the terminal's menus. Off by default so these keys reach the program (vim, readline, emacs). Applies to new windows"), self.toggle(&self.term, "terminal", "menu-mnemonics", false).as(gtk.Widget));
 
+        const keys = gtk.Button.newWithLabel(common.tr("Terminal shortcuts\u{2026}"));
+        keys.as(gtk.Widget).setHalign(.start);
+        _ = gtk.Button.signals.clicked.connect(keys, *SettingsWindow, &onTermKeysClicked, self, .{});
+        addRowDesc(page, common.tr("Keyboard shortcuts"), common.tr("Change or switch off the keys the terminal catches, to keep them for your programs"), keys.as(gtk.Widget));
+
         const heading = gtk.Label.new(common.tr("Profiles"));
         heading.setXalign(0);
         heading.as(gtk.Widget).addCssClass("heading");
@@ -2942,6 +2951,10 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         add_row.append(add.as(gtk.Widget));
         page.append(add_row.as(gtk.Widget));
         return page;
+    }
+
+    fn onTermKeysClicked(_: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
+        self.showPage("termkeys");
     }
 
     const NewProfileCtx = struct { window: *SettingsWindow, entry: *gtk.Entry };

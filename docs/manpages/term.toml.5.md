@@ -40,7 +40,7 @@ Validation: a value of the wrong type is ignored with a warning in the log ("ter
 | width, height | integer | 900, 560 | Size of a new window in pixels (at least 300 by 200). The size to start at. Never written by the program; unset, the window opens as it was last left (**[window-memory]** in dkde.toml(5)). A profile's columns and rows override them. |
 
 # [shortcuts]
-Each key is an action name and each value a GTK accelerator string such as "<Control><Shift>d". An empty string "" removes the shortcut; a value that is not a valid accelerator is ignored with a warning and the default stays. Actions and their defaults:
+**dkde-settings**(1) edits this table: Settings > Apps > Terminal shortcuts. Each key is an action name and each value a GTK accelerator string such as "<Control><Shift>d". An empty string "" removes the shortcut; a value that is not a valid accelerator is ignored with a warning and the default stays. Actions and their defaults:
 
 | Action | Default | Action | Default |
 |---|---|---|---|
