@@ -445,6 +445,13 @@ if (sys.which(compositor) == null) {
 # (dkde-files) hang for a minute or more. Then they use the plain, kernel-based ones instead.
 # (These two are sh, for dbus-run-session -- sh -c; they hold no apostrophes.)
 const gioProbe = '
+# Where other logins (a text console, ssh) find this session bus and its keyring: programs like gh and git
+# credential helpers reach the keyring only through the bus, and without logind there is no /run/user to share.
+# (printf with double quotes only: this block is one single-quoted string.)
+if [ -n "$DBUS_SESSION_BUS_ADDRESS" ]; then
+    envdir="${XDG_STATE_HOME:-$HOME/.local/state}/dkde"
+    if (umask 077; mkdir -p "$envdir" && printf "export DBUS_SESSION_BUS_ADDRESS=\"%s\"\nexport XDG_RUNTIME_DIR=\"%s\"\n" "$DBUS_SESSION_BUS_ADDRESS" "$XDG_RUNTIME_DIR" > "$envdir/session.env.$$" && mv -f "$envdir/session.env.$$" "$envdir/session.env") 2>/dev/null; then :; fi
+fi
 if command -v dbus-send >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 && ! timeout 15 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.StartServiceByName string:org.gtk.vfs.Daemon uint32:0 >/dev/null 2>&1; then
     echo "dkde-session: gvfs did not start within 15 s; this session uses plain file access" >&2
     export GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix
@@ -569,6 +576,7 @@ if (x11Session) {
 	}
 }
 # Leaving the session.
+rm -f "${blank("XDG_STATE_HOME") ? env.HOME + "/.local/state" : env.XDG_STATE_HOME}/dkde/session.env" 2>/dev/null || true
 endLeftovers()
 say("${compositor} exited with status ${exitStatus} after ${time.now().unix - started} s")
 exit(exitStatus)

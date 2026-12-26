@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Session: dkde-session writes `~/.local/state/dkde/session.env` (the session bus address and runtime dir, mode 0600) and removes it at the end, so a text console or ssh login can `. ` it and reach the session's keyring (`gh`, git credential helpers) without a shared /run/user.
 - Compositor: snapping is smoother, as in Windows 11. With `[effects] animations` on (and GLES), a window that is snapped, stepped with Super+arrow, maximized, restored or pulled off a snapped place glides between the two rectangles over `animation-ms`, and the snap outline shown while dragging grows out of the window and eases to each new target. **Written without a wlroots build here: the compositor was syntax-checked and the glide's arithmetic unit-tested (`anim.zig`), but it has not been compiled or looked at on a screen.** Needs a build and a look on a machine with wlroots 0.19.
 - Spec 10.4 now names the accessibility API (AT-SPI2 through GTK4) and what is not covered, and says conformance is not claimed: no screen reader has been tried, and the session's `NO_AT_BRIDGE=1` may hide the apps from one.
 - Calendar: finding calendars from an iCloud or Fastmail address may now continue on another host of that provider's own domain (iCloud answers from numbered hosts such as p01-caldav.icloud.com), so iCloud can be added; any other server still has to be entered by its own address (CAL-15). Tested with look-alike hosts; not tried against a real iCloud account.
