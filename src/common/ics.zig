@@ -98,8 +98,16 @@ const modeled = [_][]const u8{
     "LOCATION", "DESCRIPTION", "COLOR", "CATEGORIES", "X-DKDE-CALENDAR",
 };
 
-fn isModeled(name: []const u8) bool {
-    for (modeled) |m| if (std.ascii.eqlIgnoreCase(m, name)) return true;
+/// What dkde writes for a to-do (anything else of the server's copy is kept). PERCENT-COMPLETE is dropped with
+/// them: dkde says done or not with STATUS, and a stale percentage would contradict it.
+const modeled_todo = [_][]const u8{
+    "UID", "DTSTAMP", "SUMMARY", "DESCRIPTION", "DUE", "PRIORITY", "STATUS", "COMPLETED", "PERCENT-COMPLETE",
+    "CATEGORIES", "X-DKDE-CALENDAR",
+};
+
+fn isModeled(component: []const u8, name: []const u8) bool {
+    const list: []const []const u8 = if (std.ascii.eqlIgnoreCase(component, "VTODO")) &modeled_todo else &modeled;
+    for (list) |m| if (std.ascii.eqlIgnoreCase(m, name)) return true;
     return false;
 }
 
@@ -113,7 +121,7 @@ fn propValue(line_text: []const u8) []const u8 {
     return line_text[colon + 1 ..];
 }
 
-/// One VEVENT of a document: which one it is, and where its end is.
+/// One VEVENT (or VTODO) of a document: which one it is, and where its end is.
 const Block = struct {
     /// "UID#day" of the RECURRENCE-ID, or "UID#" for a series or a single event.
     key: []u8,
@@ -121,9 +129,11 @@ const Block = struct {
     extras: []u8,
 };
 
-/// Reads the VEVENTs of `text`. `with_extras` keeps their unmodeled lines (the server's copy); without it only the keys
+/// Reads the `component`s (VEVENT or VTODO) of `text`. `with_extras` keeps their unmodeled lines (the server's copy); without it only the keys
 /// matter. Lines inside a VALARM are never kept: dkde writes its own reminders.
-fn readBlocks(a: std.mem.Allocator, text: []const u8) !std.ArrayList(Block) {
+fn readBlocks(a: std.mem.Allocator, text: []const u8, component: []const u8) !std.ArrayList(Block) {
+    var begin_buf: [16]u8 = undefined;
+    const begin = std.fmt.bufPrint(&begin_buf, "BEGIN:{s}", .{component}) catch return error.OutOfMemory;
     var blocks: std.ArrayList(Block) = .empty;
     var uid: []const u8 = "";
     var rec: []const u8 = "";
@@ -145,7 +155,7 @@ fn readBlocks(a: std.mem.Allocator, text: []const u8) !std.ArrayList(Block) {
         }
         keep = false;
         if (!in_event) {
-            if (std.ascii.eqlIgnoreCase(l, "BEGIN:VEVENT")) {
+            if (std.ascii.eqlIgnoreCase(l, begin)) {
                 in_event = true;
                 depth = 0;
                 uid = "";
@@ -173,7 +183,7 @@ fn readBlocks(a: std.mem.Allocator, text: []const u8) !std.ArrayList(Block) {
         const name = propName(l);
         if (std.ascii.eqlIgnoreCase(name, "UID")) uid = try a.dupe(u8, propValue(l));
         if (std.ascii.eqlIgnoreCase(name, "RECURRENCE-ID")) rec = try a.dupe(u8, propValue(l));
-        if (!isModeled(name)) {
+        if (!isModeled(component, name)) {
             keep = true;
             try extras.appendSlice(a, l);
             try extras.appendSlice(a, "\r\n");
@@ -185,12 +195,23 @@ fn readBlocks(a: std.mem.Allocator, text: []const u8) !std.ArrayList(Block) {
 /// `local` is what dkde is about to PUT over an item; `remote` is what the server holds now. Returns `local` with, in
 /// each VEVENT that is also in `remote` (same UID and, for a changed occurrence, the same day), the lines dkde does not
 /// model added from the server's copy: attendees, links, the organizer. The properties dkde does model are `local`'s
-/// (that is the edit). A VEVENT that is new, or that cannot be matched, is left as it is; a VTODO is not merged.
+/// (that is the edit). A VEVENT that is new, or that cannot be matched, is left as it is. The same is done for each
+/// VTODO (a to-do's links, subtask relations and the like).
 pub fn mergeUnmodeled(allocator: std.mem.Allocator, local: []const u8, remote: []const u8) ![]u8 {
+    const with_events = try mergeComponent(allocator, local, remote, "VEVENT");
+    defer allocator.free(with_events);
+    return mergeComponent(allocator, with_events, remote, "VTODO");
+}
+
+fn mergeComponent(allocator: std.mem.Allocator, local: []const u8, remote: []const u8, component: []const u8) ![]u8 {
+    var begin_buf: [16]u8 = undefined;
+    const begin = std.fmt.bufPrint(&begin_buf, "BEGIN:{s}", .{component}) catch return error.OutOfMemory;
+    var end_buf: [16]u8 = undefined;
+    const end = std.fmt.bufPrint(&end_buf, "END:{s}", .{component}) catch return error.OutOfMemory;
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const theirs = try readBlocks(a, remote);
+    const theirs = try readBlocks(a, remote, component);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
@@ -201,14 +222,14 @@ pub fn mergeUnmodeled(allocator: std.mem.Allocator, local: []const u8, remote: [
     var lines = std.mem.splitScalar(u8, local, '\n');
     while (lines.next()) |raw| {
         const l = std.mem.trimEnd(u8, raw, "\r");
-        if (in_event and depth == 0 and std.ascii.eqlIgnoreCase(l, "END:VEVENT")) {
+        if (in_event and depth == 0 and std.ascii.eqlIgnoreCase(l, end)) {
             const key = try std.fmt.allocPrint(a, "{s}#{s}", .{ uid, rec[0..@min(rec.len, 8)] });
             for (theirs.items) |b| if (std.mem.eql(u8, b.key, key)) {
                 try out.appendSlice(allocator, b.extras);
                 break;
             };
             in_event = false;
-        } else if (!in_event and std.ascii.eqlIgnoreCase(l, "BEGIN:VEVENT")) {
+        } else if (!in_event and std.ascii.eqlIgnoreCase(l, begin)) {
             in_event = true;
             depth = 0;
             uid = "";
@@ -259,6 +280,28 @@ test "a push keeps the attendees and link the server has, and takes the edit" {
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 1), parsed.events.len);
     try std.testing.expectEqualStrings("Planning (renamed)", parsed.events[0].title);
+}
+
+test "a to-do keeps the links and parent the server has, and takes the edit" {
+    const a = std.testing.allocator;
+    const local = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t1\r\nDTSTAMP:20000101T000000Z\r\nSUMMARY:Pay rent (done)\r\nSTATUS:COMPLETED\r\nEND:VTODO\r\n" ++
+        "BEGIN:VTODO\r\nUID:fresh\r\nSUMMARY:New\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    const remote = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Pay rent\r\nSTATUS:NEEDS-ACTION\r\nPERCENT-COMPLETE:40\r\n" ++
+        "RELATED-TO:parent-9\r\nURL:https://example.org/t\r\nATTENDEE:mailto:bob@example.org\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    const merged = try mergeUnmodeled(a, local, remote);
+    defer a.free(merged);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "SUMMARY:Pay rent (done)\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "RELATED-TO:parent-9\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "URL:https://example.org/t\r\n") != null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "ATTENDEE:mailto:bob@example.org\r\n") != null);
+    // What dkde writes is the edit's: no second STATUS, no stale percentage.
+    try std.testing.expect(std.mem.indexOf(u8, merged, "NEEDS-ACTION") == null);
+    try std.testing.expect(std.mem.indexOf(u8, merged, "PERCENT-COMPLETE") == null);
+    try std.testing.expect(std.mem.indexOf(u8, merged[std.mem.indexOf(u8, merged, "UID:fresh").?..], "RELATED-TO") == null);
+    // An event and a to-do with the same uid do not take each other's lines.
+    const both = try mergeUnmodeled(a, "BEGIN:VEVENT\r\nUID:x\r\nEND:VEVENT\r\n", "BEGIN:VTODO\r\nUID:x\r\nURL:u\r\nEND:VTODO\r\n");
+    defer a.free(both);
+    try std.testing.expect(std.mem.indexOf(u8, both, "URL") == null);
 }
 
 test "a changed occurrence takes only its own lines; a new item is untouched" {

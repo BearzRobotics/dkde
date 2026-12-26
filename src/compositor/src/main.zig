@@ -420,7 +420,10 @@ const Output = struct {
                 c.wlr_damage_ring_add_whole(&scene_output.*.damage_ring);
                 self.lock_wait = self.output.commit_seq +% 1;
             }
-            _ = c.wlr_scene_output_commit(scene_output, null);
+            const committed = c.wlr_scene_output_commit(scene_output, null);
+            // A commit that did not happen presents nothing, and no frame follows by itself: the lock waits on
+            // this screen's next frame, so ask for one (the lock's own time limit ends the asking).
+            if (!committed and self.lock_wait != null) c.wlr_output_schedule_frame(self.output);
             // Animations and the overview move on only from frames, and the scene alone may see no damage.
             const overview_pending = if (server.overview) |ov| ov.closing or overviewMoving() else false;
             if (server.animating > 0 or overview_pending) c.wlr_output_schedule_frame(self.output);
