@@ -785,6 +785,9 @@ pub const Toplevel = struct {
     floating: bool = false,
     /// Where it was before tiling took it, to put it back.
     saved: ?layout.Rect = null,
+    /// Where a floating window was before it was snapped, for Super+Down and for the size it gets back when it is
+    /// dragged away by its title. Dropped when it is moved or resized by hand.
+    unsnap: ?layout.Rect = null,
     minimized: bool = false,
     /// Visible on every workspace.
     sticky: bool = false,
@@ -3708,6 +3711,7 @@ pub fn perform(action: keys.Action) void {
         .move_to_prev => moveWindowToWorkspace((server.ws.active + server.ws.count - 1) % server.ws.count),
         .move_to_next => moveWindowToWorkspace((server.ws.active + 1) % server.ws.count),
         .snap => |region| if (topWindow()) |t| snapTo(t, region),
+        .snap_step => |step| if (topWindow()) |t| stepSnap(t, step),
         .put => |pos| if (topWindow()) |t| putWindow(t, pos),
         .sticky => if (topWindow()) |t| toggleSticky(t),
         .rollup => if (topWindow()) |t| toggleRollup(t),
@@ -3738,6 +3742,7 @@ pub fn perform(action: keys.Action) void {
 
 /// Puts a window in a part of the screen and keeps it out of the tiling.
 pub fn snapTo(t: *Toplevel, region: keys.Region) void {
+    if (t.unsnap == null and !t.maximized and (t.floating or server.policy == .floating)) t.unsnap = geometryOf(t);
     if (t.maximized) {
         t.maximized = false;
         t.setMaxFlag(false);
@@ -3748,6 +3753,27 @@ pub fn snapTo(t: *Toplevel, region: keys.Region) void {
     t.setTiledEdges(0);
     place(t, layout.regionRect(workAreaOf(outputOf(t)), region));
     arrange();
+}
+
+/// Super+arrow as in Windows 11 (`layout.snapStep` says what comes next).
+fn stepSnap(t: *Toplevel, step: layout.Step) void {
+    switch (layout.snapStep(workAreaOf(outputOf(t)), geometryOf(t), t.maximized, step)) {
+        .none => {},
+        .region => |region| snapTo(t, region),
+        .maximize => {
+            if (t.unsnap == null and !t.maximized and (t.floating or server.policy == .floating)) t.unsnap = geometryOf(t);
+            setMaximized(t, true);
+        },
+        .restore => {
+            if (t.maximized) {
+                setMaximized(t, false);
+            } else if (t.unsnap) |u| {
+                place(t, u);
+                t.unsnap = null;
+                arrange();
+            }
+        },
+    }
 }
 
 // ---- start ---------------------------------------------------------------------------------------------------

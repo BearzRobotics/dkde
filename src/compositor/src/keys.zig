@@ -68,6 +68,8 @@ pub const Action = union(enum) {
     move_to_prev,
     move_to_next,
     snap: Region,
+    /// Super+arrow as in Windows 11: the next half or quarter, maximize, or back to the size before snapping.
+    snap_step: place_layout.Step,
     /// Put the window at a corner, an edge or the centre, keeping its size.
     put: place.Position,
     sticky,
@@ -205,6 +207,11 @@ pub fn parseAction(text: []const u8) ?Action {
         const n = std.fmt.parseInt(u8, std.mem.trim(u8, t[18..], " "), 10) catch return null;
         return if (n >= 1 and n <= 9) .{ .move_to_workspace = n - 1 } else null;
     }
+    if (std.mem.startsWith(u8, t, "snap-step ")) {
+        const d = std.mem.trim(u8, t[10..], " ");
+        for (std.enums.values(place_layout.Step)) |st| if (eql(u8, d, @tagName(st))) return .{ .snap_step = st };
+        return null;
+    }
     if (std.mem.startsWith(u8, t, "snap ")) {
         const r = parseRegion(std.mem.trim(u8, t[5..], " ")) orelse return null;
         return .{ .snap = r };
@@ -244,10 +251,10 @@ pub const defaults = [_]Entry{
     .{ .key = "A-F4", .action = "close" },
     .{ .key = "W-a", .action = "maximize" },
     .{ .key = "W-f", .action = "fullscreen" },
-    .{ .key = "W-Left", .action = "snap left-half" },
-    .{ .key = "W-Right", .action = "snap right-half" },
-    .{ .key = "W-Up", .action = "snap top-half" },
-    .{ .key = "W-Down", .action = "snap bottom-half" },
+    .{ .key = "W-Left", .action = "snap-step left" },
+    .{ .key = "W-Right", .action = "snap-step right" },
+    .{ .key = "W-Up", .action = "snap-step up" },
+    .{ .key = "W-Down", .action = "snap-step down" },
     .{ .key = "W-z", .action = "exec dkde-snap" },
     // The regions dkde-snap's layouts use (it presses these through the virtual keyboard).
     .{ .key = "W-C-A-S-a", .action = "snap left-half" },
@@ -365,6 +372,8 @@ test "actions parse" {
     try std.testing.expectEqual(@as(u8, 2), parseAction("workspace 3").?.workspace);
     try std.testing.expectEqual(@as(u8, 0), parseAction("move-to-workspace 1").?.move_to_workspace);
     try std.testing.expectEqual(Region.left_two_thirds, parseAction("snap left-two-thirds").?.snap);
+    try std.testing.expectEqual(place_layout.Step.up, parseAction("snap-step up").?.snap_step);
+    try std.testing.expect(parseAction("snap-step sideways") == null);
     try std.testing.expectEqualStrings("dkde-term -e top", parseAction("exec dkde-term -e top").?.exec);
     try std.testing.expect(parseAction("workspace 12") == null);
     try std.testing.expect(parseAction("snap nowhere") == null);

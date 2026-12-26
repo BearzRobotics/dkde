@@ -85,8 +85,8 @@ pub fn ourAction(kb: common.labwc.Keybind, buf: []u8) ?[]const u8 {
     if (eql(u8, kb.action, "Close")) return "close";
     if (eql(u8, kb.action, "ToggleMaximize")) return "maximize";
     if (eql(u8, kb.action, "SnapToEdge")) {
-        const region = if (eql(u8, kb.to, "left")) "left-half" else if (eql(u8, kb.to, "right")) "right-half" else if (eql(u8, kb.to, "up")) "top-half" else "bottom-half";
-        return std.fmt.bufPrint(buf, "snap {s}", .{region}) catch null;
+        // Super+arrow steps through halves and quarters (as in Windows 11); see compositor.toml(5).
+        return std.fmt.bufPrint(buf, "snap-step {s}", .{kb.to}) catch null;
     }
     if (eql(u8, kb.action, "SnapToRegion")) return std.fmt.bufPrint(buf, "snap {s}", .{kb.to}) catch null;
     return null;

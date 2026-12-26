@@ -2108,6 +2108,7 @@ fn perform(action: keys.Action) void {
             f.fullscreen = false;
             arrange();
         },
+        .snap_step => |step| if (focused) |f| stepSnap(f, step),
         .put => |pos| if (focused) |f| {
             const r = place_mod.put(monitors[monitorFor(f)].work, f.w, f.h, pos);
             f.x = r.x;
@@ -2351,6 +2352,57 @@ fn finishDrag() void {
 }
 
 
+/// Super+arrow as in Windows 11 (`layout.snapStep` says what comes next).
+fn stepSnap(f: *Client, step: layout.Step) void {
+    const work = monitors[monitorFor(f)].work;
+    switch (layout.snapStep(work, .{ .x = f.x, .y = f.y, .w = f.w, .h = f.h }, f.maximized, step)) {
+        .none => {},
+        .region => |region| {
+            const r = layout.regionRect(work, region);
+            if (f.unsnapped == null and !f.maximized) f.unsnapped = .{ .x = f.x, .y = f.y, .w = f.w, .h = f.h };
+            f.x = r.x;
+            f.y = r.y;
+            f.w = r.w;
+            f.h = r.h;
+            f.floating = true;
+            f.maximized = false;
+            f.fullscreen = false;
+            arrange();
+        },
+        .maximize => {
+            if (f.unsnapped == null and !f.maximized) f.unsnapped = .{ .x = f.x, .y = f.y, .w = f.w, .h = f.h };
+            f.floating = true;
+            f.maximized = true;
+            f.fullscreen = false;
+            arrange();
+        },
+        .restore => {
+            if (f.maximized) {
+                f.maximized = false;
+            } else if (f.unsnapped) |u| {
+                f.x = u.x;
+                f.y = u.y;
+                f.w = u.w;
+                f.h = u.h;
+                f.unsnapped = null;
+            }
+            arrange();
+        },
+    }
+}
+
+/// A snapped window that is taken by its title gets back the size it had before, under the pointer where it was held
+/// (as in Windows), instead of staying half a screen wide.
+fn leaveSnap(cl: *Client, root_x: i32) void {
+    const u = cl.unsnapped orelse return;
+    cl.unsnapped = null;
+    if (cl.maximized or cl.w <= 0) return;
+    const held: f64 = @as(f64, @floatFromInt(root_x - cl.x)) / @as(f64, @floatFromInt(cl.w));
+    cl.w = u.w;
+    cl.h = u.h;
+    cl.x = root_x - @as(i32, @intFromFloat(held * @as(f64, @floatFromInt(u.w))));
+}
+
 /// Alt + button on a window: left moves, right resizes from the nearest corner.
 fn beginDrag(ev: *const c.xcb_button_press_event_t) void {
     const cl = findClient(ev.child) orelse return;
@@ -2372,6 +2424,7 @@ fn beginDrag(ev: *const c.xcb_button_press_event_t) void {
 fn startDrag(cl: *Client, root_x: i32, root_y: i32, resize: bool, sx: i32, sy: i32) void {
     focusClient(cl);
     untile(cl);
+    if (!resize) leaveSnap(cl, root_x);
     drag = .{ .client = cl, .resize = resize, .start_x = root_x, .start_y = root_y, .orig = .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h }, .sx = sx, .sy = sy };
 }
 
@@ -2441,6 +2494,7 @@ fn dragMotion(root_x: i32, root_y: i32) void {
     if (d.pending) {
         if (@abs(root_x - d.start_x) < 4 and @abs(root_y - d.start_y) < 4) return;
         untile(cl);
+        if (!d.resize) leaveSnap(cl, root_x);
         // The window now has its own place: the drag goes on from where the pointer is.
         d.pending = false;
         d.start_x = root_x;

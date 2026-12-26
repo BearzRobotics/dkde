@@ -358,6 +358,115 @@ pub fn regionRect(area: Rect, region: @import("keys.zig").Region) Rect {
     };
 }
 
+// ---- Super+arrow, as in Windows 11 ---------------------------------------------------------------------------
+
+/// A Super+arrow press.
+pub const Step = enum { left, right, up, down };
+
+/// What a Super+arrow press does to a window: the next place in the sequence (left half, then top-left and so on),
+/// the window maximized, or the window put back where it was before it was snapped or maximized.
+pub const StepResult = union(enum) { region: @import("keys.zig").Region, maximize, restore, none };
+
+/// Which half or quarter of `work` the frame `cur` fills, within `tol` pixels on each side; null for anything else
+/// (a window that was placed by hand, or snapped to thirds).
+pub fn regionOf(work: Rect, cur: Rect, tol: i32) ?@import("keys.zig").Region {
+    const candidates = [_]@import("keys.zig").Region{ .left_half, .right_half, .top_left, .top_right, .bottom_left, .bottom_right };
+    for (candidates) |r| {
+        const want = regionRect(work, r);
+        if (@abs(want.x - cur.x) <= tol and @abs(want.y - cur.y) <= tol and @abs(want.w - cur.w) <= tol and @abs(want.h - cur.h) <= tol) return r;
+    }
+    return null;
+}
+
+/// The Windows 11 sequence. A window that is neither maximized nor in a half or quarter is "loose": Left and Right
+/// snap it to a half, Up maximizes it, Down does nothing. From a half, Up and Down go to the quarters; from a quarter
+/// they go back to the half, or to the whole screen. A press that would leave the screen (Left on the left half)
+/// does nothing.
+pub fn snapStep(work: Rect, cur: Rect, maximized: bool, step: Step) StepResult {
+    const none: StepResult = .none;
+    if (maximized) return switch (step) {
+        .left => .{ .region = .left_half },
+        .right => .{ .region = .right_half },
+        .up => none,
+        .down => .restore,
+    };
+    const here = regionOf(work, cur, 2) orelse return switch (step) {
+        .left => .{ .region = .left_half },
+        .right => .{ .region = .right_half },
+        .up => .maximize,
+        .down => none,
+    };
+    return switch (here) {
+        .left_half => switch (step) {
+            .left => none,
+            .right => .restore,
+            .up => .{ .region = .top_left },
+            .down => .{ .region = .bottom_left },
+        },
+        .right_half => switch (step) {
+            .left => .restore,
+            .right => none,
+            .up => .{ .region = .top_right },
+            .down => .{ .region = .bottom_right },
+        },
+        .top_left => switch (step) {
+            .left => none,
+            .right => .{ .region = .top_right },
+            .up => .maximize,
+            .down => .{ .region = .left_half },
+        },
+        .top_right => switch (step) {
+            .left => .{ .region = .top_left },
+            .right => none,
+            .up => .maximize,
+            .down => .{ .region = .right_half },
+        },
+        .bottom_left => switch (step) {
+            .left => none,
+            .right => .{ .region = .bottom_right },
+            .up => .{ .region = .left_half },
+            .down => .restore,
+        },
+        .bottom_right => switch (step) {
+            .left => .{ .region = .bottom_left },
+            .right => none,
+            .up => .{ .region = .right_half },
+            .down => .restore,
+        },
+        else => none,
+    };
+}
+
+test "Super+arrow follows the Windows 11 sequence" {
+    const work = Rect{ .x = 0, .y = 0, .w = 1000, .h = 600 };
+    const loose = Rect{ .x = 120, .y = 90, .w = 400, .h = 300 };
+    try std.testing.expectEqual(StepResult{ .region = .left_half }, snapStep(work, loose, false, .left));
+    try std.testing.expectEqual(StepResult{ .region = .right_half }, snapStep(work, loose, false, .right));
+    try std.testing.expectEqual(StepResult.maximize, snapStep(work, loose, false, .up));
+    try std.testing.expectEqual(StepResult.none, snapStep(work, loose, false, .down));
+    // Maximized: Down gives the old size back, Left and Right snap, Up stays.
+    try std.testing.expectEqual(StepResult.restore, snapStep(work, work, true, .down));
+    try std.testing.expectEqual(StepResult{ .region = .right_half }, snapStep(work, work, true, .right));
+    try std.testing.expectEqual(StepResult.none, snapStep(work, work, true, .up));
+    // Left half: Up and Down reach the corners, Right gives the old size back, Left stays.
+    const left = regionRect(work, .left_half);
+    try std.testing.expectEqual(StepResult{ .region = .top_left }, snapStep(work, left, false, .up));
+    try std.testing.expectEqual(StepResult{ .region = .bottom_left }, snapStep(work, left, false, .down));
+    try std.testing.expectEqual(StepResult.restore, snapStep(work, left, false, .right));
+    try std.testing.expectEqual(StepResult.none, snapStep(work, left, false, .left));
+    // A quarter: sideways to the neighbour, Up to the half or the whole screen, Down to the half or out.
+    const tr = regionRect(work, .top_right);
+    try std.testing.expectEqual(StepResult{ .region = .top_left }, snapStep(work, tr, false, .left));
+    try std.testing.expectEqual(StepResult.maximize, snapStep(work, tr, false, .up));
+    try std.testing.expectEqual(StepResult{ .region = .right_half }, snapStep(work, tr, false, .down));
+    const bl = regionRect(work, .bottom_left);
+    try std.testing.expectEqual(StepResult{ .region = .left_half }, snapStep(work, bl, false, .up));
+    try std.testing.expectEqual(StepResult.restore, snapStep(work, bl, false, .down));
+    // A window one pixel off its half is still in it; a third is a loose window.
+    try std.testing.expectEqual(StepResult{ .region = .top_right }, snapStep(work, .{ .x = 501, .y = 0, .w = 499, .h = 600 }, false, .up));
+    try std.testing.expectEqual(StepResult{ .region = .left_half }, snapStep(work, regionRect(work, .left_third), false, .left));
+}
+
 /// Where a dragged window goes when the pointer is let go at the screen's edge (as in Windows): the left or
 /// right edge snaps to that half, a corner to that quarter, the top edge maximizes. The bottom edge does nothing.
 pub const EdgeZone = enum { maximize, left, right, top_left, top_right, bottom_left, bottom_right };

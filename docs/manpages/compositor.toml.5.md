@@ -70,7 +70,7 @@ Reading, watching and errors:
 | gap | integer | 6 | Pixels between tiled windows and between them and the screen edge. 0 to 200. |
 | master_ratio | number | 0.55 | The master window's share of the width when tiling. 0.1 to 0.9. An integer such as **1** is outside the range and reported; write **0.5**, not **.5** (TOML needs the leading zero). |
 | focus | string | "click" | **"click"** or **"follow"**. **"follow"** makes keyboard focus follow the mouse. Implemented in **dkde-wm** only; dkde-compositor always focuses on click and ignores the value (an invalid value is still reported by both). |
-| edge-snap | boolean | true | Dragging a window to a screen edge snaps it: left or right half, a corner quarter, the top edge maximizes. A preview shows where it will land. |
+| edge-snap | boolean | true | Dragging a window to a screen edge snaps it: left or right half, a corner quarter, the top edge maximizes. A preview shows where it will land. A snapped window dragged away by its title gets back the size it had before it was snapped, under the pointer. |
 | snap-layouts | boolean | true | While a window is dragged to the top of the screen, a card of more layouts (thirds, mixed) appears; dropping on it fills the zone and offers the other windows for the empty zones (snap assist). Needs **edge-snap**. When either is false the preview is hidden. |
 | snap-layout-choices | array of integers | [1, 5, 6, 7] | Which of the eight layouts the card offers, numbered 1 to 8 in reading order: 1 two halves, 2 two thirds and one third, 3 one third and two thirds, 4 three thirds, 5 four quarters, 6 a half and two quarters, 7 two quarters and a half, 8 top and bottom. **dkde-snap**(1) (Super+Z) shows the same ones. An empty list shows no card (the top edge then maximizes) and makes Super+Z show all eight; numbers outside 1 to 8 are skipped with a warning. Chosen in Settings, Personalization, Windows. |
 | snap-windows | boolean | true | Dragged windows meet (stick to) the edges of other windows and of the screen. |
@@ -141,6 +141,7 @@ Keyboard shortcuts, added on top of the built-in set. The table maps a key to an
 | move-to-workspace N | Carry the window to desktop N (1 to 9). |
 | move-to-prev, move-to-next | Carry the window to the neighbouring desktop. |
 | snap REGION | Put the window in a region of the screen and keep it out of the tiling. REGION: **left-half, right-half, top-half, bottom-half, left-third, middle-third, right-third, left-two-thirds, right-two-thirds, top-left, top-right, bottom-left, bottom-right**. |
+| snap-step DIRECTION | Super+arrow as in Windows 11. DIRECTION: **left, right, up, down**. A window that is not snapped goes to the left or right half (Up maximizes it); from a half, Up and Down go to the quarters; from a quarter, Up and Down go back to the half or to the whole screen, and Left and Right to the neighbouring quarter; Right on the left half (Left on the right half) gives the window back its size from before it was snapped; Down on a maximized window or a bottom quarter does the same. A press that would leave the screen does nothing. |
 | put POSITION | Move the window, keeping its size: **top-left, top, top-right, left, center, right, bottom-left, bottom, bottom-right**. |
 | sticky | On every desktop, or back to one. |
 | rollup | Roll the window up to its title bar, or back down (the Wayland compositor; **[windows] rollup-height** says how tall the bar is). |
@@ -177,7 +178,7 @@ The **built-in shortcuts** are in effect unless you remove or replace them. Cons
 | Alt+Tab, Alt+Shift+Tab | next-window, prev-window |
 | Alt+F4 | close |
 | Super+A, Super+F | maximize, fullscreen |
-| Super+Left, Right, Up, Down | snap left-half, right-half, top-half, bottom-half |
+| Super+Left, Right, Up, Down | snap-step left, right, up, down (as in Windows 11: halves, then quarters, maximize, and back) |
 | Super+Z | exec dkde-snap (the layout picker) |
 | Super+Ctrl+Alt+Shift+A to M | the regions that **dkde-snap**(1) presses through the virtual keyboard (A left-half, B right-half, C top-half, D bottom-half, E left-third, F middle-third, G right-third, H left-two-thirds, I right-two-thirds, J top-left, K top-right, L bottom-left, M bottom-right) |
 | Super+T | toggle-layout |

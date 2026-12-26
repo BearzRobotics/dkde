@@ -247,8 +247,23 @@ pub fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
     if (t.fullscreen) return;
     var size = t.contentSize();
     if (t.maximized) {
+        t.unsnap = null;
         const r = unmaximizeUnderPointer(t);
         size = .{ .w = r.w, .h = r.h - titlebar.barHeight(t) };
+    } else if (mode == .move and t.unsnap != null) {
+        // A snapped window taken by its title gets back the size it had, under the pointer where it was held.
+        const u = t.unsnap.?;
+        t.unsnap = null;
+        const g = geometryOf(t);
+        const cx = std.math.lossyCast(i32, server.cursor.*.x);
+        const held: f64 = if (g.w > 0) @as(f64, @floatFromInt(cx - g.x)) / @as(f64, @floatFromInt(g.w)) else 0.5;
+        var r = u;
+        r.x = cx - @as(i32, @intFromFloat(held * @as(f64, @floatFromInt(r.w))));
+        r.y = g.y;
+        place(t, r);
+        size = .{ .w = r.w, .h = r.h - titlebar.barHeight(t) };
+    } else if (mode != .move) {
+        t.unsnap = null;
     }
     server.grabbed = t;
     server.cursor_mode = mode;
