@@ -9,7 +9,7 @@
 const helpText = """
 dkde-session - start the DKDE desktop session
 
-Usage: dkde-session [--x11] [COMPOSITOR-ARGUMENT...]
+Usage: dkde-session [--x11 | --inline] [COMPOSITOR-ARGUMENT...]
        dkde-session -h | --help | -V | --version
 
 Prepares the environment, then runs the compositor (Wayland) or window
@@ -21,6 +21,11 @@ Options (only the first argument is read as an option):
   --x11          X11 session: dkde-wm, dkde-xcomp (when installed), the
                  panel, dkde-idle and dkde-polkit. With no X server yet
                  (DISPLAY unset) it runs startx and starts again inside it.
+  --inline       draw the whole desktop inside this terminal (kitty graphics:
+                 kitty, or dkconsole 0.7.0-rc5 or later; needs dkde-stream),
+                 with no seat, no display and no input devices needed: works
+                 from a terminal window, ssh or dkconsole. Ctrl+Q leaves. The
+                 session's messages go to ~/.local/state/dkde/session.log.
   -h, --help     show this help and exit
   -V, --version  show the version and exit
 Words after the option go to the Wayland compositor and are ignored on X11.
@@ -57,6 +62,7 @@ fn say(message) {
 
 var sessionType = blank("DKDE_SESSION_TYPE") ? "" : env.DKDE_SESSION_TYPE
 var passArgs = args
+var inline = false
 if (len(args) > 0) {
 	const first = args[0]
 	if (first == "-h" || first == "--help") {
@@ -68,6 +74,9 @@ if (len(args) > 0) {
 	} else if (first == "--x11") {
 		passArgs = text.slice(args, 1)
 		sessionType = "x11"
+	} else if (first == "--inline") {
+		passArgs = text.slice(args, 1)
+		inline = true
 	} else if (text.startsWith(first, "-")) {
 		printErr("dkde-session: unknown option '${first}'\n")
 		printErr("Try 'dkde-session --help'.\n")
@@ -92,6 +101,32 @@ fn readSetting(source, wanted) {
 	return found
 }
 
+# --inline: the terminal is measured now, while this still has it (the log takes the output below).
+if (inline) {
+	if (sessionType == "x11") {
+		printErr("dkde-session: --inline is for the Wayland session, not X11\n")
+		exit(2)
+	}
+	if (blank("DKDE_OUTPUT_SIZE")) {
+		if (sys.which("dkde-stream") == null) {
+			printErr("dkde-session: dkde-stream is not installed\n")
+			exit(127)
+		}
+		const tty = capture(tty)
+		env.DKDE_TTY = tty.status == 0 ? tty.out : "/dev/tty"
+		const measured = capture(dkde-stream --measure)
+		if (measured.status != 0) {
+			printErr("dkde-session: this terminal does not report its picture area (it must draw kitty graphics)\n")
+			exit(1)
+		}
+		env.DKDE_OUTPUT_SIZE = measured.out
+		printErr("dkde-session: drawing in this terminal at ${measured.out}; Ctrl+Q leaves\n")
+	}
+	env.WLR_BACKENDS = "headless"
+	env.WLR_LIBINPUT_NO_DEVICES = "1"
+	env.DKDE_SESSION_LOG = "1"
+}
+
 # DKDE_SESSION_TYPE=x11 (or --x11, or `type=x11` in ~/.config/dkde/session.conf) starts the X11 session instead.
 if (sessionType == "") {
 	sessionType = readSetting("${configHome}/dkde/session.conf", "type") orelse ""
@@ -111,6 +146,7 @@ mkdir -p $stateDir 2>/dev/null || true
 # The logs say what the session ran and with what: for this user only.
 chmod 700 $stateDir 2>/dev/null || true
 const sessionLog = "${stateDir}/session.log"
+if (inline) { env.DKDE_RUN_ERRLOG = "${stateDir}/session-stream.err" }
 var beganLog = false
 if (env.DKDE_SESSION_REEXEC == null) {
 	if (env.DKDE_SESSION_LOG == "1" || status(test -t 2) != 0) {
@@ -373,7 +409,7 @@ if (x11Session && blank("DISPLAY")) {
 	say("no X server (DISPLAY is not set) and startx is not installed")
 	exit(1)
 }
-if (!x11Session) {
+if (!x11Session && !inline) {
 	# Stop here, with the reason, instead of letting the compositor fail with "no seat".
 	if (!seatCheck()) {
 		say("no usable seat: the session cannot start")
@@ -469,7 +505,42 @@ fn endLeftovers() {
 		if (pid != me && pid != sys.pid()) { kill -TERM $pid 2>/dev/null || true }
 	}
 }
+# --inline: the compositor (headless) runs beside dkde-stream, which copies its output to this terminal and
+# sends the terminal's keys back. When the stream ends (Ctrl+Q) so does the session. The compositor makes
+# its socket without being told which, so the one that appears after the mark file is taken.
+# (sh, for dbus-run-session -- sh -c; no apostrophes.)
+const inlineBody = '
+mark=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/dkde-inline.XXXXXX") || exit 1
+"$0" "$@" &
+comp=$!
+n=0; sock=
+while [ $n -lt 150 ] && kill -0 "$comp" 2>/dev/null; do
+    for s in "${XDG_RUNTIME_DIR:-/tmp}"/wayland-[0-9]*; do
+        case "$s" in *.lock) continue ;; esac
+        if [ -S "$s" ] && [ "$s" -nt "$mark" ]; then sock=${s##*/}; fi
+    done
+    [ -n "$sock" ] && break
+    sleep 0.1; n=$((n + 1))
+done
+rm -f "$mark"
+if [ -n "$sock" ]; then
+    WAYLAND_DISPLAY=$sock dkde-stream 2>"${DKDE_RUN_ERRLOG:-/dev/null}"
+    st=$?
+else
+    echo "dkde-session: the compositor made no socket" >&2
+    st=1
+fi
+kill "$comp" 2>/dev/null
+wait "$comp" 2>/dev/null
+exit $st
+'
 fn runWayland() {
+	if (inline) {
+		if (blank("DBUS_SESSION_BUS_ADDRESS") && sys.which("dbus-run-session") != null) {
+			return status(dbus-run-session -- sh -c "${gioProbe}${inlineBody}" $compositor @passArgs)
+		}
+		return status(sh -c "${gioProbe}${inlineBody}" $compositor @passArgs)
+	}
 	if (blank("DBUS_SESSION_BUS_ADDRESS") && sys.which("dbus-run-session") != null) {
 		return status(dbus-run-session -- sh -c "${gioProbe}exec \"\$0\" \"\$@\"" $compositor @passArgs)
 	}
@@ -487,7 +558,7 @@ if (x11Session) {
 	# The backup: a dkde-compositor that fails as it starts would otherwise only bring the login
 	# screen back. One that has run for a while and then fails is not replaced. A crash counts as a failed start;
 	# being told to end (HUP, INT, TERM: the session is being closed) does not.
-	if (compositor == "dkde-compositor" && exitStatus != 0 && !(exitStatus in [129, 130, 143]) && time.now().unix - started < 10 && sys.which("labwc") != null) {
+	if (compositor == "dkde-compositor" && !inline && exitStatus != 0 && !(exitStatus in [129, 130, 143]) && time.now().unix - started < 10 && sys.which("labwc") != null) {
 		say("dkde-compositor failed with status ${exitStatus} as it started; using labwc")
 		endLeftovers()
 		compositor = "labwc"

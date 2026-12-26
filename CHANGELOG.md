@@ -4,6 +4,10 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Session: `dkde-session --inline` draws the whole desktop inside a terminal that shows kitty graphics (kitty, dkconsole 0.7.0-rc5 or later), with no seat, display or input device needed: it works from a terminal window, ssh or dkconsole. Ctrl+Q leaves. Tested by `tests/inline-session.py`.
+- Session: with elogind (or systemd-logind) running, `dkde-session` and `dkde-greeter-session` now ask libseat for logind, so a seatd left running beside it can no longer take the seat and leave the compositor with a blank screen. A login with no seat (a terminal window, ssh) is told so, instead of failing in the compositor.
+- dkde-run: on a logind system, a login with no seat is told to use `--inline` or a text console, instead of being asked to start seatd.
+- Packaging: `SEAT=seatd|logind|auto` (default auto: logind when elogind is installed). With logind the dinit greetd service does not depend on seatd and no seatd service is installed.
 - Files: a mounted removable drive in the sidebar has an eject button (Unmount); a mounted phone or camera has one too (Disconnect).
 - Taskbar: clicking the button of a program with several windows brings back the one used last (the next one if it is already in front), instead of making you choose; the hover list still picks a particular window.
 - Panel: a "Network disconnected" notice comes only when the network stays gone for 20 seconds, so a Wi-Fi drop that returns at once says nothing (it and the "connected" notice used to appear in pairs).

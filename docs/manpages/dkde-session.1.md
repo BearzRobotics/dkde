@@ -8,7 +8,7 @@ dkde-session - start the DKDE desktop session (Wayland or X11): environment, ses
 # SYNOPSIS
 dkde-session [-h | --help] [-V | --version]
 
-dkde-session [**--x11**] [*COMPOSITOR-ARGUMENT*...]
+dkde-session [**--x11** | **--inline**] [*COMPOSITOR-ARGUMENT*...]
 
 DKDE_COMPOSITOR=*NAME* dkde-session
 
@@ -36,6 +36,9 @@ Only the first command-line argument is examined as an option; see OPTIONS.
 
 **--x11**
 : Start an X11 session instead of a Wayland one: **dkde-wm**, **dkde-xcomp** (when installed), the panel and the other session programs. Same as **DKDE_SESSION_TYPE=x11** or a line **type=x11** in *session.conf*. When no X server is running yet (**DISPLAY** unset) the script runs **startx** and starts itself again inside the X server. It is only recognised as the first argument.
+
+**--inline**
+: Draw the whole desktop inside this terminal, as a picture, instead of on a screen of its own. The compositor runs on the headless backend (**WLR_BACKENDS=headless**, no input devices, an output as large as the terminal's picture area, **DKDE_OUTPUT_SIZE**), the panel, **dkde-idle** and **dkde-polkit** start as usual, and **dkde-stream**(1) copies each frame to the terminal with the kitty graphics protocol and sends the terminal's keys and mouse back. It needs no seat, no display and no input device, so it works from a terminal window, ssh or **dkconsole**, where a login has no seat. The terminal must draw kitty graphics from shared memory (kitty, or dkconsole 0.7.0-rc5 or later) and **dkde-stream** must be installed. **Ctrl+Q** leaves: the session ends and the terminal is restored. The session's messages go to *session.log* (as if **DKDE_SESSION_LOG=1**), and what **dkde-stream** says to *session-stream.err* beside it. The seat check is skipped, and the labwc fallback is not used. Only the first argument is read; it is refused with **DKDE_SESSION_TYPE=x11** ("dkde-session: --inline is for the Wayland session, not X11", exit 2). See **dkde-run**(1) **--inline** for one program instead of the desktop.
 
 Any other first argument that begins with a dash (including a compositor flag such as **--kiosk**) is an error: "dkde-session: unknown option '*ARG*'" and "Try 'dkde-session --help'." are written to standard error and the exit status is 2. Words after **--x11**, or all words when there is no option, are passed unchanged to the Wayland compositor (**dkde-session --x11** therefore forwards nothing on X11, where they are not used). A dash-prefixed argument in the second position is not checked by **dkde-session**; the compositor decides.
 
@@ -222,6 +225,10 @@ N	Any other status of the compositor or window manager (for labwc after the fall
 A missing compositor program that is also not **labwc** ends in the shell's own "not found" failure (normally 127; not verified).
 
 # EXAMPLES
+**Inside a terminal, with no seat.** From a login without a seat (a terminal window, ssh, dkconsole):
+
+    dkde-session --inline
+
 **From a login manager.** The session entries the package installs say how a manager runs it (in */usr/share/wayland-sessions/dkde.desktop*):
 
     [Desktop Entry]
@@ -327,6 +334,8 @@ The script installs no handlers (a SIGTERM or SIGHUP to it skips the cleanup of 
 Wayland sessions need **dkde-compositor** (or **labwc**, deprecated and kept as backup). X11 sessions need **dkde-wm**, an X server and **startx** (**xinit**) when no X server runs. A session bus (**dbus-run-session**), **seatd** or logind/elogind, **pipewire**, **pkexec**, **dbus-send** and **timeout** are optional or situational and are detected at run time. The script is written in **dksh**(1) (*/usr/bin/dksh*) and runs a few lines of POSIX **sh** (the profile, the autostart, the gvfs probe); it also uses **/proc** (cleanup) and **date**, **id**, **mkdir**, **mktemp**, **ls**, **tty**, **sleep**, **chmod**, **timeout** and **pgrep** where present.
 
 # LIMITATIONS
+**--inline**: the keyboard is the US layout only; the pointer is the terminal cell's position and is coarse; every changed frame goes through the terminal (30 a second at most), so turn effects off if it is slow. Shortcuts the terminal keeps for itself never reach the desktop (dkconsole keeps Shift+F1 to Shift+F5; **Shift+F8** opens the sound panel of **dkde-stream**). The picture is as large as the terminal was when the session started.
+
 Only the first argument is an option. *session.conf* is not parsed as TOML and has no comments, sections or spaces around **=**. The fallback to labwc applies only to the default compositor, and only for an early failure. On X11, idle locking by **dkde-idle** is started but depends on what the X server provides; X11 lock and idle behaviour are not verified here. Startx from a text console and a login manager's xsession were reported as not verified in the project's survey.
 
 # TROUBLESHOOTING

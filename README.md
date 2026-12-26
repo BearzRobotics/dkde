@@ -232,7 +232,8 @@ starting, and only for the features that use them.
 Which services you need:
 
 - **greetd** and **seatd** (or elogind/systemd-logind): only for a graphical
-  login. Without them, run `dkde-session` from a tty.
+  login. Without them, run `dkde-session` from a tty. From a terminal that draws kitty graphics
+  (kitty, dkconsole) and has no seat, `dkde-session --inline` draws the desktop inside the terminal.
 - **dbus system bus**: BlueZ needs it. dkde's own session
   bus comes from `dbus-run-session`, which `dkde-session` uses when present.
 - **NetworkManager (or wpa_supplicant and dhcpcd), bluetoothd, cupsd**: only for the Network, Bluetooth and
