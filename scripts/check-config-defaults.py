@@ -22,6 +22,8 @@ for f in glob.glob(os.path.join(root, "data", "*.toml")):
 
 # Pairs of strings that look like a group and a key and are not.
 NOT_SETTINGS = {
+    ("apk", "del"),         # apk's own sub-commands, in the store's command lines
+    ("apk", "query"),
     ("edit", "revert"),     # two of the Services page's actions
     ("files", "info"),      # a log level
     ("hex", "fraction"),    # two words the calculator converts to

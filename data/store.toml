@@ -1,0 +1,7 @@
+# dkde-store (Software). Copy a setting into ~/.config/dkde/store.toml to change it.
+
+[apk]
+# Repository index addresses; empty uses the system's own (/etc/apk/repositories).
+# repositories = ["http://host:8080/x86_64/Packages.adb"]
+# Ignore a catalog.json that has no catalog.json.sig signed by a key in /etc/apk/keys (a wrong signature is always ignored).
+require-signed-catalog = false
