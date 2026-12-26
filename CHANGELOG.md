@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- Calendar: finding calendars from an iCloud or Fastmail address may now continue on another host of that provider's own domain (iCloud answers from numbered hosts such as p01-caldav.icloud.com), so iCloud can be added; any other server still has to be entered by its own address (CAL-15). Tested with look-alike hosts; not tried against a real iCloud account.
 - Store: `catalog.json` is checked against `catalog.json.sig` when the repository publishes one (RSA SHA-256 by a key in /etc/apk/keys, as for `licenses.json`). A wrong signature is ignored; with `[apk] require-signed-catalog = true` so is a missing one. Off by default until dkbuild signs its catalogs. The catalog only names and classifies apps; apk still checks the packages themselves.
 - Settings: adding or removing a calendar server no longer waits for the keyring on the window's own thread (a locked or slow keyring used to freeze Settings for up to 8 seconds); the keyring call runs away from the window (SET-02). Compiles; not tried against a real keyring.
 - Calendar sync: changing an event here no longer strips what the server has of it that dkde does not model (attendees, organizer, links, attachments, sequence, status). They are copied from the server's current copy into what is sent (`ics.mergeUnmodeled`); to-do items are still sent with only what dkde keeps (CAL-04).

@@ -38,6 +38,24 @@ fn origin(allocator: std.mem.Allocator, url: []const u8) Error![]u8 {
     });
 }
 
+/// Providers whose own servers answer from several hostnames (iCloud's calendar for one account lives on a numbered
+/// host such as p01-caldav.icloud.com, reached from caldav.icloud.com). A server address on one of these may be
+/// followed to another host of the same domain, and only there: the password goes with it.
+const provider_domains = [_][]const u8{ "icloud.com", "fastmail.com" };
+
+fn inDomain(host: []const u8, domain: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(host, domain)) return true;
+    if (host.len <= domain.len + 1) return false;
+    const cut = host.len - domain.len;
+    return host[cut - 1] == '.' and std.ascii.eqlIgnoreCase(host[cut..], domain);
+}
+
+/// Whether both hosts belong to one of the known providers' own domains.
+fn sameProvider(here: []const u8, there: []const u8) bool {
+    for (provider_domains) |d| if (inDomain(here, d) and inDomain(there, d)) return true;
+    return false;
+}
+
 /// The full address of what `href` names, as seen from `base_url`: an absolute path joins the server's origin; a
 /// full address is kept only when it names that same server, because the password goes to it; a relative one
 /// joins the base's folder.
@@ -46,7 +64,9 @@ fn resolve(allocator: std.mem.Allocator, base_url: []const u8, href: []const u8)
     if (std.mem.indexOf(u8, href, "://") != null) {
         const there = try dav.target(href);
         const here = try dav.target(base_url);
-        if (there.tls != here.tls or there.port != here.port or !std.ascii.eqlIgnoreCase(there.host, here.host)) return error.OtherServer;
+        if (there.tls != here.tls or there.port != here.port) return error.OtherServer;
+        // The same host, or another host of a known provider's own domain (still https, same port).
+        if (!std.ascii.eqlIgnoreCase(there.host, here.host) and !(there.tls and sameProvider(here.host, there.host))) return error.OtherServer;
         return allocator.dupe(u8, href);
     }
     const o = try origin(allocator, base_url);
@@ -150,6 +170,15 @@ test "addresses are resolved against where they came from" {
     defer a.free(z);
     try std.testing.expectEqualStrings("https://H.example:443/c/", z);
     try std.testing.expectError(error.OtherServer, resolve(a, "https://h.example/", "https://other.example/c/"));
+    // iCloud answers from numbered hosts of its own domain; nothing else is followed, nor a look-alike.
+    const icloud = try resolve(a, "https://caldav.icloud.com/", "https://p01-caldav.icloud.com:443/12345/calendars/");
+    defer a.free(icloud);
+    try std.testing.expectEqualStrings("https://p01-caldav.icloud.com:443/12345/calendars/", icloud);
+    try std.testing.expectError(error.OtherServer, resolve(a, "https://caldav.icloud.com/", "https://p01-caldav.icloud.com.evil.example/c/"));
+    try std.testing.expectError(error.OtherServer, resolve(a, "https://caldav.icloud.com/", "https://evilicloud.com/c/"));
+    try std.testing.expectError(error.OtherServer, resolve(a, "https://caldav.icloud.com/", "https://p01-caldav.icloud.com:8443/c/"));
+    // The server the person typed must itself be the provider: another server cannot send them to iCloud.
+    try std.testing.expectError(error.OtherServer, resolve(a, "https://h.example/", "https://p01-caldav.icloud.com/c/"));
     try std.testing.expectError(error.NotHttps, resolve(a, "https://h.example/", "http://other.example/c/"));
     try std.testing.expectError(error.ServerError, resolve(a, "https://h.example/", ""));
 }
