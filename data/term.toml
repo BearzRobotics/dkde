@@ -65,6 +65,10 @@ dropdown-height = 45
 #close-on-exit = "always"
 ## Let programs set the clipboard (OSC 52).
 #osc52 = true
+## Show pictures programs send (Kitty, sixel, iTerm2). false ignores them.
+#images = true
+## Also decode GIF, WebP and BMP in iTerm2 pictures (PNG and JPEG always work).
+#images-extra-formats = false
 ## 20 to 100; below 100 the background is see-through.
 #opacity = 100
 ## Start size; 0 lets the window decide.

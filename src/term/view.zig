@@ -428,6 +428,21 @@ test "a right-to-left run is split where style or selection changes" {
     try std.testing.expectEqual(@as(usize, 1), rtlSegmentEnd(&raws, .{ 0, 0 }, 0, 5));
 }
 
+/// Should a clipboard change be announced? Yes when the last notice is old, and also at once when the text is not
+/// the one the last notice was about: a program that overwrites the clipboard twice in a row (the second time
+/// with something worse) must not hide behind the first notice. The same text again is not news.
+fn clipboardNoticeDue(last_us: i64, last_hash: u64, now_us: i64, hash: u64) bool {
+    return hash != last_hash or noteDue(last_us, now_us, 10);
+}
+
+test "a second, different clipboard overwrite is announced at once" {
+    const s = std.time.us_per_s;
+    try std.testing.expect(clipboardNoticeDue(-3600 * s, 0, 0, 7));
+    try std.testing.expect(!clipboardNoticeDue(100 * s, 7, 103 * s, 7));
+    try std.testing.expect(clipboardNoticeDue(100 * s, 7, 103 * s, 8));
+    try std.testing.expect(clipboardNoticeDue(100 * s, 7, 111 * s, 7));
+}
+
 /// Is a notice due, `interval_s` seconds after the last at `last_us` (microseconds, as glib's monotonic clock)?
 fn noteDue(last_us: i64, now_us: i64, interval_s: i64) bool {
     return now_us - last_us > interval_s * std.time.us_per_s;
@@ -566,6 +581,8 @@ pub const TerminalView = struct {
     /// Scrolls while a selection is dragged above or below the view.
     autoscroll_source: c_uint = 0,
     last_clipboard_note: i64 = -3600 * std.time.us_per_s,
+    /// A hash of the text the last clipboard notice was about.
+    last_clipboard_hash: u64 = 0,
     last_read_note: i64 = -3600 * std.time.us_per_s,
     /// The clipboard's text (standard, primary) kept for programs that read it: the library wants an
     /// answer at once and GTK only reads a clipboard later. Used only with `osc52-read`.
@@ -633,7 +650,8 @@ pub const TerminalView = struct {
         errdefer if (self.look) |l| l.deinit();
         self.term = try vt.Terminal.init(self.tiny_io.io(), allocator, .{
             // Room for the pictures programs show (the library's default is 10 MB).
-            .kitty_image_storage_limit = 128 * 1000 * 1000,
+            // Zero turns the protocol off (profile `images = false`).
+            .kitty_image_storage_limit = if (profile.images) 128 * 1000 * 1000 else 0,
             .cols = self.cols,
             .rows = self.rows,
             .max_scrollback_lines = if (self.look) |l| l.scrollback_lines else scrollback_lines,
@@ -652,7 +670,7 @@ pub const TerminalView = struct {
         errdefer self.term.deinit(allocator);
         self.stream = self.term.vtStream();
         self.stream.handler.effects = effects;
-        self.pictures = .{ .gpa = allocator, .sink_ctx = self, .sink = feedStream, .decode = images.decodeInline };
+        self.pictures = .{ .gpa = allocator, .sink_ctx = self, .sink = feedStream, .decode = images.decodeInline, .enabled = profile.images };
         self.pictures.metrics = self.pictureMetrics();
         errdefer self.stream.deinit();
         errdefer self.pictures.deinit();
@@ -958,14 +976,14 @@ pub const TerminalView = struct {
         self.cancelFinishNotice();
         if (self.seen()) return;
         var tbuf: [200]u8 = undefined;
-        var bbuf: [600]u8 = undefined;
-        // The pane's name comes first, so a notice can be told from another program's (and from one sent by a
-        // program running in the terminal that names itself something else).
+        var bbuf: [700]u8 = undefined;
+        // The title is "Terminal" and the pane's name; what the program called its notice is body text, so a
+        // program in the pane cannot pass its notice off as another application's (R3-TRM-007: cut between
+        // characters, or the check below drops the whole notice).
         const pane = self.title() orelse "Terminal";
-        const t = safety.notificationTitle(&tbuf, pane, n.title);
+        const t = safety.notificationTitle(&tbuf, pane);
         if (t.len == 0) return;
-        // Cut between characters, or the check below drops the whole notice (R3-TRM-007).
-        const b = std.fmt.bufPrintSentinel(&bbuf, "{s}", .{safety.cutUtf8(n.body, 590)}, 0) catch return;
+        const b = safety.notificationBody(&bbuf, n.title, n.body);
         if (!std.unicode.utf8ValidateSlice(t) or !std.unicode.utf8ValidateSlice(b)) return;
         // One at a time: a program (or a file shown with cat) can send thousands of these.
         const now = glib.getMonotonicTime();
@@ -1014,7 +1032,7 @@ pub const TerminalView = struct {
         self.last_desktop_note = now;
         var tbuf: [200]u8 = undefined;
         var bbuf: [300]u8 = undefined;
-        const t = safety.notificationTitle(&tbuf, self.title() orelse "Terminal", "Command finished");
+        const t = safety.notificationTitle(&tbuf, self.title() orelse "Terminal");
         if (t.len == 0 or !std.unicode.utf8ValidateSlice(t)) return 0;
         const text = status_mod.finishedText(&bbuf, self.cmd_text[0..self.cmd_len], self.finish_took, self.finish_exit);
         bbuf[text.len] = 0;
@@ -1196,8 +1214,10 @@ pub const TerminalView = struct {
         defer self.allocator.free(text);
         // Say so, though not for every one of a stream of copies.
         const now = glib.getMonotonicTime();
-        if (self.profile.osc52_notice and noteDue(self.last_clipboard_note, now, 10)) {
+        const hash = std.hash.Wyhash.hash(0, text);
+        if (self.profile.osc52_notice and clipboardNoticeDue(self.last_clipboard_note, self.last_clipboard_hash, now, hash)) {
             self.last_clipboard_note = now;
+            self.last_clipboard_hash = hash;
             common.notify.send(common.tr("Clipboard changed"), common.tr("A program in the terminal put text on the clipboard. Check it before pasting somewhere else."), "utilities-terminal");
         }
         const clipboard = if (write.location == .primary)
@@ -1225,7 +1245,7 @@ pub const TerminalView = struct {
     }
 
     fn pictureMetrics(self: *const TerminalView) imgproto.Metrics {
-        return .{ .cols = self.cols, .rows = self.rows, .cell_w = self.cell_w, .cell_h = self.cell_h };
+        return .{ .cols = self.cols, .rows = self.rows, .cell_w = self.cell_w, .cell_h = self.cell_h, .extra_formats = self.profile.images_extra_formats };
     }
 
     fn onSizeReport(handler: *vt.TerminalStream.Handler) ?vt.size_report.Size {
@@ -2423,7 +2443,10 @@ pub const TerminalView = struct {
             } else std.log.warn("paste from the {s}: it holds no text", .{which});
             return;
         };
-        defer glib.free(text);
+        defer {
+            std.crypto.secureZero(u8, std.mem.span(text));
+            glib.free(text);
+        }
         if (self.dead) return;
         // Where a paste came from, for telling the clipboard from the highlighted text.
         std.log.info("paste from the {s}: {d} bytes", .{ which, std.mem.span(text).len });
@@ -2478,7 +2501,11 @@ pub const TerminalView = struct {
 
     fn pasteNow(self: *TerminalView, text: []const u8) void {
         const full = self.allocator.dupe(u8, text) catch return;
-        defer self.allocator.free(full);
+        // A password pasted from a manager must not stay in freed memory.
+        defer {
+            std.crypto.secureZero(u8, full);
+            self.allocator.free(full);
+        }
         // Windows line ends (a web page, a document) become plain ones: each line end is one Enter, not two.
         var kept: usize = 0;
         var i: usize = 0;

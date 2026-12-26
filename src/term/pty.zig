@@ -158,6 +158,7 @@ pub const Pty = struct {
         if (self.out_watch != 0) _ = glib.Source.remove(self.out_watch);
         _ = close(self.master);
         if (self.pid != 0) glib.spawnClosePid(self.pid);
+        std.crypto.secureZero(u8, self.outbox.allocatedSlice());
         self.outbox.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -228,6 +229,8 @@ pub const Pty = struct {
             break;
         }
         if (self.outbox.items.len == 0) {
+            // What was queued may have been a pasted password: do not leave it in the buffer.
+            std.crypto.secureZero(u8, self.outbox.allocatedSlice());
             self.out_watch = 0;
             return 0; // done
         }

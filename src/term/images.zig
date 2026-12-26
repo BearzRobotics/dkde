@@ -107,10 +107,13 @@ fn onSizePrepared(loader: *gdkpixbuf.PixbufLoader, w: c_int, h: c_int, refused: 
 }
 
 /// The gdk-pixbuf loader for the data's signature; null for any other format.
-fn inlineFormat(data: []const u8) ?[:0]const u8 {
+fn inlineFormat(data: []const u8, extra: bool) ?[:0]const u8 {
     const starts = std.mem.startsWith;
     if (starts(u8, data, "\x89PNG\r\n\x1a\n")) return "png";
     if (starts(u8, data, "\xff\xd8\xff")) return "jpeg";
+    // gdk-pixbuf's other loaders (GIF, WebP, BMP) run on the UI thread over bytes any program's output can send:
+    // they are off unless the profile asks for them.
+    if (!extra) return null;
     if (starts(u8, data, "GIF87a") or starts(u8, data, "GIF89a")) return "gif";
     if (data.len >= 12 and starts(u8, data, "RIFF") and std.mem.eql(u8, data[8..12], "WEBP")) return "webp";
     if (starts(u8, data, "BM")) return "bmp";
@@ -118,18 +121,24 @@ fn inlineFormat(data: []const u8) ?[:0]const u8 {
 }
 
 test "only common picture formats are decoded inline" {
-    try std.testing.expectEqualStrings("png", inlineFormat("\x89PNG\r\n\x1a\n....").?);
-    try std.testing.expectEqualStrings("webp", inlineFormat("RIFF....WEBPVP8 ").?);
-    try std.testing.expect(inlineFormat("<svg xmlns=\"http://www.w3.org/2000/svg\"/>") == null);
-    try std.testing.expect(inlineFormat("II*\x00") == null);
-    try std.testing.expect(inlineFormat("") == null);
+    try std.testing.expectEqualStrings("png", inlineFormat("\x89PNG\r\n\x1a\n....", false).?);
+    try std.testing.expectEqualStrings("jpeg", inlineFormat("\xff\xd8\xff\xe0", false).?);
+    // GIF, WebP and BMP only when asked for.
+    try std.testing.expect(inlineFormat("RIFF....WEBPVP8 ", false) == null);
+    try std.testing.expect(inlineFormat("GIF89a..", false) == null);
+    try std.testing.expect(inlineFormat("BM....", false) == null);
+    try std.testing.expectEqualStrings("webp", inlineFormat("RIFF....WEBPVP8 ", true).?);
+    try std.testing.expectEqualStrings("gif", inlineFormat("GIF89a..", true).?);
+    try std.testing.expect(inlineFormat("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", true) == null);
+    try std.testing.expect(inlineFormat("II*\x00", true) == null);
+    try std.testing.expect(inlineFormat("", true) == null);
 }
 
-/// Decodes an iTerm2 inline image (PNG, JPEG, GIF, WebP or BMP) and
+/// Decodes an iTerm2 inline image (PNG and JPEG; GIF, WebP and BMP when `m.extra_formats`) and
 /// scales it as the sequence asked.
 pub fn decodeInline(gpa: std.mem.Allocator, data: []const u8, args: imgproto.ItermArgs, m: imgproto.Metrics) ?imgproto.Picture {
     // Only the common picture formats: the sequence comes from any program's output, a remote one too.
-    const format = inlineFormat(data) orelse return null;
+    const format = inlineFormat(data, m.extra_formats) orelse return null;
     if (std.mem.eql(u8, format, "png") and !sensibleSize(data)) return null;
     const loader = gdkpixbuf.PixbufLoader.newWithType(format.ptr, null) orelse return null;
     defer loader.as(gobject.Object).unref();
@@ -179,7 +188,7 @@ pub const Cache = struct {
         while (it.next()) |p| self.placements.append(gpa, p) catch break;
         std.mem.sort(vt.RenderState.ImagePlacement, self.placements.items, {}, struct {
             fn less(_: void, a: vt.RenderState.ImagePlacement, b: vt.RenderState.ImagePlacement) bool {
-                if (a.layer != b.layer) return @intFromEnum(a.layer) < @intFromEnum(b.layer);
+                if (a.layer != b.layer) return @backingInt(a.layer) < @backingInt(b.layer);
                 return a.z < b.z;
             }
         }.less);

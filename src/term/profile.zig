@@ -43,6 +43,10 @@ pub const Profile = struct {
     osc52: bool,
     /// Say so when a program sets the clipboard (on by default).
     osc52_notice: bool = true,
+    /// Show pictures (Kitty, sixel, iTerm2). Off: they are not decoded and the terminal keeps none.
+    images: bool = true,
+    /// Also decode GIF, WebP and BMP in iTerm2 pictures (gdk-pixbuf's loaders; off by default).
+    images_extra_formats: bool = false,
     /// 0.2 to 1.0; below 1 the terminal background is see-through.
     opacity: f32,
     /// Fixed tab title; empty follows the program's title.
@@ -170,6 +174,8 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .cursor = parseCursor(cursor_text),
         .osc52 = cfg.getBool(group, "osc52", true),
         .osc52_notice = cfg.getBool(group, "osc52-notice", true),
+        .images = cfg.getBool(group, "images", true),
+        .images_extra_formats = cfg.getBool(group, "images-extra-formats", false),
         .opacity = opacityFromPercent(cfg.getInt(group, "opacity", 100)),
         .title = title,
         .icon = icon,

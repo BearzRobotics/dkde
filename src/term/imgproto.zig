@@ -13,6 +13,8 @@ const std = @import("std");
 
 /// The terminal's size, which iTerm2's width and height arguments are measured in.
 pub const Metrics = struct {
+    /// GIF, WebP and BMP as well as PNG and JPEG in an iTerm2 picture (`images-extra-formats`).
+    extra_formats: bool = false,
     cols: u32 = 80,
     rows: u32 = 24,
     cell_w: f64 = 8,
@@ -363,6 +365,9 @@ pub const Filter = struct {
     /// Decodes and sizes an iTerm2 picture (any format the toolkit knows).
     decode: ?*const fn (gpa: std.mem.Allocator, data: []const u8, args: ItermArgs, m: Metrics) ?Picture = null,
     metrics: Metrics = .{},
+    /// False for a terminal that shows no pictures: everything goes to the parser as it came (which ignores a
+    /// sixel or an iTerm2 picture), and nothing is decoded.
+    enabled: bool = true,
 
     state: State = .ground,
     /// The start of a sequence that may or may not be ours, kept until we know.
@@ -411,6 +416,7 @@ pub const Filter = struct {
     }
 
     pub fn feed(self: *Filter, data: []const u8) void {
+        if (!self.enabled) return self.sink(self.sink_ctx, data);
         var i: usize = 0;
         while (i < data.len) {
             if (self.state == .ground) {
@@ -721,6 +727,21 @@ test "filter: a sixel becomes a kitty picture, split anywhere" {
         "before\x1b_Ga=T,f=32,s=1,v=6,q=2,m=0;/wAA//8AAP//AAD//wAA//8AAP//AAD/\x1b\\\r\nafter",
         out.list.items,
     );
+}
+
+test "filter: a raw Kitty picture passes through untouched, and with pictures off so does everything" {
+    var out: Collect = .{};
+    defer out.list.deinit(std.testing.allocator);
+    var f: Filter = .{ .gpa = std.testing.allocator, .sink_ctx = &out, .sink = Collect.put, .decode = fakeDecode };
+    defer f.deinit();
+    const kitty = "\x1b_Ga=T,f=32,s=1,v=1;AQIDBA==\x1b\\";
+    f.feed(kitty);
+    try std.testing.expectEqualStrings(kitty, out.list.items);
+    out.list.clearRetainingCapacity();
+    f.enabled = false;
+    // Nothing is decoded: the sequence reaches the parser, which ignores it.
+    f.feed("a\x1b]1337;File=inline=1:Zm9v\x07b");
+    try std.testing.expectEqualStrings("a\x1b]1337;File=inline=1:Zm9v\x07b", out.list.items);
 }
 
 test "filter: an iTerm2 picture, ended by BEL or ST; a download is ignored" {

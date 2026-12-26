@@ -3041,6 +3041,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             addRowDesc(inner, common.tr("Copy on select"), common.tr("Selecting text also copies it to the clipboard"), self.toggle(&self.term, group, "copy-on-select", true).as(gtk.Widget));
             addRow(inner, common.tr("Allow programs to set the clipboard"), self.toggle(&self.term, group, "osc52", true).as(gtk.Widget));
             addRow(inner, common.tr("Tell me when they do"), self.toggle(&self.term, group, "osc52-notice", true).as(gtk.Widget));
+            addRowDesc(inner, common.tr("Show pictures"), common.tr("Kitty, sixel and iTerm2 pictures from programs in the terminal"), self.toggle(&self.term, group, "images", true).as(gtk.Widget));
 
             if (!builtin) {
                 const remove = gtk.Button.newWithLabel(common.tr("Remove profile"));

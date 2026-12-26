@@ -10,6 +10,11 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
   32 tabs in each, 16 panes in a tab.
 - Terminal: double-click selects a word and triple-click a line; dragging a selection above or below the text scrolls
   it; the mouse wheel scrolls `less`, `man` and `vim` (arrow keys, as xterm's alternate scroll).
+- Terminal security: desktop notices from programs are titled "Terminal" and the pane's name, so a program cannot pass
+  one off as another application's; the clipboard-changed notice also appears when a second, different text is put
+  there within 10 seconds; pasted text is wiped from memory after use; new profile keys `images` (turn pictures off,
+  also in Settings) and `images-extra-formats`. iTerm2 inline images are PNG and JPEG unless `images-extra-formats`
+  is set (GIF, WebP and BMP go through gdk-pixbuf's loaders); Kitty and sixel pictures are not affected.
 - Terminal: when the first tab cannot start (a profile whose program does not exist) dkde-term says why and ends,
   instead of leaving an empty window, and it no longer leaks what it had made. The terminal panel in Files and Edit
   no longer closes itself on freed memory if its window goes at the moment the shell ends.

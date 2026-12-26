@@ -127,24 +127,38 @@ test "a title is cut between characters" {
     try std.testing.expectEqualStrings("ab", cutUtf8("ab\u{e9}", 3));
 }
 
-/// The title of a desktop notification that terminal output asked for: the pane it came from, then what the
-/// program said ("\u{201c}build\u{201d}: Done"). The sender cannot make it look like another program's.
-pub fn notificationTitle(buf: []u8, pane: []const u8, sender: []const u8) [:0]const u8 {
-    if (sender.len == 0) return std.fmt.bufPrintSentinel(buf, "\u{201c}{s}\u{201d}", .{cutUtf8(pane, 160)}, 0) catch buf[0..0 :0];
-    return std.fmt.bufPrintSentinel(buf, "\u{201c}{s}\u{201d}: {s}", .{ cutUtf8(pane, 60), cutUtf8(sender, 100) }, 0) catch buf[0..0 :0];
+/// The title of a desktop notification that terminal output asked for. It always starts with "Terminal", then
+/// the pane's name: both the pane's name and the notice's own title are set by the program in the pane, so
+/// neither may be the whole title (a program could call itself "Software Update"). What the program said is
+/// the body's first line (`notificationBody`).
+pub fn notificationTitle(buf: []u8, pane: []const u8) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, "Terminal \u{2013} \u{201c}{s}\u{201d}", .{cutUtf8(pane, 160)}, 0) catch buf[0..0 :0];
+}
+
+/// The body: what the program gave as its title (if anything), then its text.
+pub fn notificationBody(buf: []u8, sender: []const u8, text: []const u8) [:0]const u8 {
+    const t = cutUtf8(sender, 100);
+    const rest: usize = if (t.len > 0) 480 else 590;
+    if (t.len == 0) return std.fmt.bufPrintSentinel(buf, "{s}", .{cutUtf8(text, rest)}, 0) catch buf[0..0 :0];
+    return std.fmt.bufPrintSentinel(buf, "{s}\n{s}", .{ t, cutUtf8(text, rest) }, 0) catch buf[0..0 :0];
 }
 
 test "a notification names the pane it came from" {
     var b: [300]u8 = undefined;
-    try std.testing.expectEqualStrings("\u{201c}build\u{201d}: Done", notificationTitle(&b, "build", "Done"));
-    // Without a title of its own, the sender is shown under the pane name only.
-    try std.testing.expectEqualStrings("\u{201c}ssh host\u{201d}", notificationTitle(&b, "ssh host", ""));
+    try std.testing.expectEqualStrings("Terminal \u{2013} \u{201c}ssh host\u{201d}", notificationTitle(&b, "ssh host"));
+    // A program naming itself "Software Update" is still shown as the terminal's, and what it said is body text.
+    try std.testing.expectEqualStrings("Terminal \u{2013} \u{201c}Software Update\u{201d}", notificationTitle(&b, "Software Update"));
+    var body: [700]u8 = undefined;
+    try std.testing.expectEqualStrings("Done\nall built", notificationBody(&body, "Done", "all built"));
+    try std.testing.expectEqualStrings("all built", notificationBody(&body, "", "all built"));
     // Long names are cut between characters and still fit.
     var long: [400]u8 = undefined;
     @memset(&long, 0xe2);
     for (0..133) |i| @memcpy(long[i * 3 ..][0..3], "\u{20ac}");
-    const t = notificationTitle(&b, long[0..399], long[0..399]);
+    const t = notificationTitle(&b, long[0..399]);
     try std.testing.expect(t.len > 0 and std.unicode.utf8ValidateSlice(t));
+    const lb = notificationBody(&body, long[0..399], long[0..399]);
+    try std.testing.expect(lb.len > 0 and std.unicode.utf8ValidateSlice(lb));
 }
 
 test "a dropped file name with control characters is warned about despite its quotes" {

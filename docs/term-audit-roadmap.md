@@ -95,6 +95,20 @@ with DebugAllocator leak reports and passes now.
 | 3.4 | Pasted secrets stay in memory | `view.zig` `pasteNow`, `onPasteText` | `secureZero` the working copy and the GLib text before freeing. | Review. | S |
 | 3.5 | gdk-pixbuf decodes WebP, BMP and GIF from untrusted output on the UI thread | `images.decodeInline` | Short term: only PNG and JPEG by default, others behind `images-extra-formats`. Longer term: decode in a short-lived helper process. Record the decision in `docs/decisions/`. | `inlineFormat` test updated. | M (S for the short term) |
 
+## Phase 3 status
+
+Done in the working tree: 67 term tests pass, `zig build -Dapp=term,settings` builds.
+- 3.1 clipboard notice: `clipboardNoticeDue` also fires when the text differs from the last notice's (hash).
+- 3.2 titles: `Terminal – “pane”`; the program's own title is the body's first line. Note the pane name is itself
+  program-set (OSC 2), hence the fixed prefix.
+- 3.3 `images` per profile (also in Settings): `Filter.enabled` passes everything through undecoded, and the Kitty
+  store limit is 0 (libghostty's "off"). Test: raw Kitty passes through the filter untouched.
+- 3.4 paste: the working copy, GLib's text and the pty outbox are zeroed. Not covered: copies inside GTK's clipboard.
+- 3.5 short term only: PNG and JPEG unless `images-extra-formats`. The helper-process decode is not done; it is
+  still open (the PNG path has a size check first; JPEG is gdk-pixbuf too). No `docs/decisions/` note was written:
+  say if you want one.
+- Not tested at runtime: the Settings toggle and a real notification daemon.
+
 ## Phase 4: resources and performance
 
 Measure first, as `ai/AGENTS.md` 6 requires: record a baseline (scroll a 10 000-line file, `cat` a 100 MB file, idle wakeups with `powertop` or `perf`) before changing anything, and after each item.
