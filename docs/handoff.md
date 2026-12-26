@@ -127,6 +127,13 @@ no Settings page for `snip.toml`.
 - X11: the quick-settings flyout overlaps the taskbar by about 5 px; a snapped window is remembered at its snapped size;
   nothing caps `dkde-wm.log`.
 - Remembered window sizes and places were never tried on dkde-compositor.
+- (2026-12-26) Checked and no longer open: `dkde-wm.log` is capped (common.log rotates a program's log at 4 MiB while it
+  runs); `scripts/dkde-session`'s `seatCheck` handles an elogind login with no seat; the VPN, hidden Wi-Fi and wired-profile
+  parts of the Network page exist. Changed, not tried on a real session: a snapped window is remembered at its pre-snap
+  size (dkde-wm); `dkde-run --inline` rotates its log; Files lists unmounted online accounts under "Online accounts".
+  Still open: the quick-settings flyout overlap (no reproduction here), IPv6 on the dhcpcd path, GOA contacts and mail
+  (no contacts or mail app exists; the owner chose Files first).
+- dkconsole mode in dkde-term: the owner has used it on every boot of the test machine (2026-12-26).
 - Real-printer paper and maintenance output is unchecked.
 - Open against pdfrender-zig when last looked at: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.
 
