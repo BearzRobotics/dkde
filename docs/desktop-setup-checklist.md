@@ -112,6 +112,15 @@ Work in dkde itself, in the order that matters most:
    has been tried with dkde yet. To try one: install `at-spi2-core` and `orca`, remove
    `NO_AT_BRIDGE` from `~/.config/labwc/environment`, log in again.
 
+8. **Other logins (text console, ssh) and the keyring:** without logind there is no
+   /run/user to share, so a shell outside the session has no session bus and `gh`
+   or a git credential helper cannot reach the keyring ("token is invalid").
+   dkde-session writes `~/.local/state/dkde/session.env` (bus address and runtime
+   dir, mode 0600, removed when the session ends). Put this in the shell profile:
+   `[ -r ~/.local/state/dkde/session.env ] && . ~/.local/state/dkde/session.env`
+   (works for `--inline` too). Not logged in to any session: `gh auth login
+   --insecure-storage` or `GH_TOKEN`.
+
 ## 6. Autostart, in one place
 
 What `~/.config/labwc/autostart` would hold with everything above, in order
