@@ -1145,6 +1145,7 @@ pub const FilesWindow = struct {
         if (remote_ok or device_ok) {
             const monitor = gio.VolumeMonitor.get();
             var heading_shown = false; // "Phones and cameras"
+            var accounts_shown = false; // "Online accounts"
             if (remote_ok) {
                 self.addSidebarHeading(common.tr("Network"));
                 self.addSidebarRow(common.tr("Connect to Server\u{2026}"), "network-server-symbolic", connect_row, false);
@@ -1199,9 +1200,22 @@ pub const FilesWindow = struct {
                 if (root.isNative() != 0) continue;
                 const uri = root.getUri();
                 defer glib.free(uri);
-                if (!isDeviceScheme(pure.schemeOf(std.mem.span(uri)))) continue;
                 if (volume.getMount()) |m| {
                     m.as(gobject.Object).unref();
+                    continue;
+                }
+                const is_device = isDeviceScheme(pure.schemeOf(std.mem.span(uri)));
+                // Not a phone or camera: an account from Settings > Online accounts (gvfs's GOA monitor offers
+                // each one that has files, such as Nextcloud, Google Drive or OneDrive). A click mounts it.
+                if (!is_device) {
+                    if (!remote_ok) continue;
+                    const account = volume.getName();
+                    defer glib.free(account);
+                    if (!accounts_shown) {
+                        self.addSidebarHeading(common.tr("Online accounts"));
+                        accounts_shown = true;
+                    }
+                    self.addSidebarRow(std.mem.span(account), "folder-cloud-symbolic", std.mem.span(uri), false);
                     continue;
                 }
                 const name = volume.getName();
