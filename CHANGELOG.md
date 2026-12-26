@@ -4,6 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- dkde-wm: a window snapped to a region (by a shortcut or by dragging to an edge) is remembered at the size and place it had before it was snapped, not at the snapped size. Compiles; not tried on an X11 session.
 - dkde-run: `--inline` gives the programs `DKDE_LOG_FILE` (the inline log), so the log rotates at 4 MiB while running instead of growing without end. Not run against a compositor here.
 - Files: an online account with files (Nextcloud, Google Drive, OneDrive through GNOME Online Accounts) is listed in the sidebar under **Online accounts** before it is mounted; a click mounts it. Not yet tried against a real account.
 - Settings, Network: **Connect to a hidden network...** (name and password) and **Add wired profile...** (an Ethernet profile for the first wired adapter, to edit for a fixed address). Names are checked before they reach nmcli.

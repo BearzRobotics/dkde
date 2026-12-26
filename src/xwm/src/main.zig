@@ -135,6 +135,9 @@ const Client = struct {
     class: []u8 = &.{},
     /// Its size and place may be remembered for the next time the program opens (not a dialog).
     remember: bool = false,
+    /// Where a snapped window was before it was snapped, for what is remembered when it closes: a window
+    /// snapped to half the screen should not come back that size. Cleared when it is moved or resized by hand.
+    unsnapped: ?layout.Rect = null,
     mapped: bool = false,
     /// UnmapNotify events caused by our own unmap calls, which are not the client leaving.
     ignore_unmap: u8 = 0,
@@ -248,6 +251,8 @@ const Drag = struct {
     /// A press on the title or an edge: the window leaves the tiling only once the pointer really moves, so a
     /// plain click (to focus it) leaves it where it is.
     pending: bool = false,
+    /// The pointer has moved since the press: the window is being placed by hand.
+    moved: bool = false,
 };
 var drag: ?Drag = null;
 
@@ -1466,7 +1471,8 @@ fn rememberGeometry(cl: *const Client) void {
     if (cl.maximized or cl.fullscreen or cl.instance.len == 0) return;
     _ = rememberedFor(cl.instance); // loads the file first
     const ins = insetsOf(cl);
-    const changed = remembered.put(gpa, cl.instance, .{ .x = cl.x, .y = cl.y, .w = cl.w - ins.l - ins.r, .h = cl.h - ins.t - ins.b }) catch false;
+    const spot: layout.Rect = cl.unsnapped orelse .{ .x = cl.x, .y = cl.y, .w = cl.w, .h = cl.h };
+    const changed = remembered.put(gpa, cl.instance, .{ .x = spot.x, .y = spot.y, .w = spot.w - ins.l - ins.r, .h = spot.h - ins.t - ins.b }) catch false;
     if (!changed) return;
     var buf: [1024]u8 = undefined;
     const path = memoryPath(&buf) orelse return;
@@ -2092,6 +2098,7 @@ fn perform(action: keys.Action) void {
         .move_to_next => if (focused) |f| moveToWorkspace(f, f.ws + 1),
         .snap => |region| if (focused) |f| {
             const r = layout.regionRect(monitors[monitorFor(f)].work, region);
+            if (f.unsnapped == null and !f.maximized) f.unsnapped = .{ .x = f.x, .y = f.y, .w = f.w, .h = f.h };
             f.x = r.x;
             f.y = r.y;
             f.w = r.w;
@@ -2312,6 +2319,9 @@ fn finishDrag() void {
     const hit_mon = snap_hit_mon;
     defer hideSnapPreview();
     const d = drag orelse return;
+    // Where it was before any snapping, kept if it is snapped again; a hand-placed window forgets it.
+    const before: layout.Rect = d.client.unsnapped orelse d.orig;
+    if (d.moved) d.client.unsnapped = null;
     const target = snap_target orelse return;
     if (d.resize) return;
     const cl = d.client;
@@ -2319,6 +2329,7 @@ fn finishDrag() void {
     switch (target) {
         .region => {
             const r = targetRect(target, snap_target_mon);
+            if (!cl.maximized) cl.unsnapped = before;
             cl.x = r.x;
             cl.y = r.y;
             cl.w = r.w;
@@ -2439,6 +2450,10 @@ fn dragMotion(root_x: i32, root_y: i32) void {
     }
     const dx = root_x - d.start_x;
     const dy = root_y - d.start_y;
+    if (!d.moved and (dx != 0 or dy != 0)) {
+        d.moved = true;
+        drag = d;
+    }
     if (!d.resize) {
         cl.x = d.orig.x + dx;
         cl.y = d.orig.y + dy;
