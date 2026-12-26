@@ -36,9 +36,9 @@ pub const Warp = struct {
 
 /// How a window appears, goes away or is put aside (the open-style, minimize-style and close-effect keys). `zoom`
 /// is the plain grow and shrink; `fade` only fades; the rest bend the window while it goes.
-pub const Style = enum { zoom, fade, slide, tv, genie, dream, spin, flip, fall, accordion };
+pub const Style = enum { zoom, fade, slide, tv, genie, dream, spin, flip, fall, accordion, glide };
 
-/// The styles that `random` takes one of.
+/// The styles that `random` takes one of (`glide` is for moving a window, not for coming or going).
 pub const random_styles = [_]Style{ .zoom, .fade, .slide, .tv, .genie, .dream, .spin, .flip, .fall, .accordion };
 
 /// A window drawn bent: every point of it is moved by `map`. `a` is how far it has gone, 0 (as it is) to 1 (gone).
@@ -57,6 +57,8 @@ pub const Deform = struct {
     /// A window turned about its vertical axis, as in the cover-flow switcher: the angle in radians (0 = not turned).
     /// The edge that is nearer the viewer is larger. It works with any `style` and replaces it while it is not 0.
     tilt: f32 = 0,
+    /// For `glide`: the rectangle (x, y, w, h) the window moves from.
+    from: [4]f32 = .{ 0, 0, 1, 1 },
 
     fn lerp(from: f32, to: f32, t: f32) f32 {
         return from + (to - from) * t;
@@ -110,6 +112,8 @@ pub const Deform = struct {
                 return .{ self.x + dx * @cos(ang) - dy * @sin(ang), self.y + self.h + dx * @sin(ang) + dy * @cos(ang) + a * a * @max(self.screen_h - self.y, 0) };
             },
             .accordion => return .{ px + @sin(v * 8 * std.math.pi) * a * self.w * 0.05, cy + (py - cy) * (1 - 0.9 * a) },
+            // The window's point (u, v) is drawn where the same point of the old rectangle was, and goes to its own place.
+            .glide => return .{ lerp(px, self.from[0] + u * self.from[2], a), lerp(py, self.from[1] + v * self.from[3], a) },
         }
     }
 
@@ -122,6 +126,7 @@ pub const Deform = struct {
             .tv => 1 - std.math.clamp((a - 0.75) * 4, 0, 1),
             .genie => 1 - std.math.clamp((a - 0.85) * 6, 0, 1),
             .flip, .accordion => 1 - std.math.clamp(a * 2 - 1, 0, 1),
+            .glide => 1,
         };
     }
 
@@ -179,7 +184,7 @@ pub const Xf = struct {
     dim: f32 = 0,
 };
 
-pub const Kind = enum { open, restore, minimize };
+pub const Kind = enum { open, restore, minimize, glide };
 
 pub const Anim = struct {
     kind: Kind,
@@ -192,6 +197,8 @@ pub const Anim = struct {
     /// Where a minimized window shrinks to, relative to its centre.
     to_x: f32 = 0,
     to_y: f32 = 0,
+    /// A glide: where the window was (x, y, w, h, in layout coordinates).
+    from: [4]f32 = .{ 0, 0, 1, 1 },
 };
 
 /// How long a change between desktops takes, in milliseconds: twice the animation length (at least 400), shortened
@@ -234,6 +241,8 @@ pub fn at(a: Anim, now_ms: u32, cx: f32, cy: f32) Xf {
             xf.tx = a.to_x * p;
             xf.ty = a.to_y * p;
         },
+        // Moved by the composer's mesh (`atStyled`); with none, it is simply there.
+        .glide => {},
     }
     return xf;
 }
@@ -245,10 +254,10 @@ pub fn atStyled(a: Anim, now_ms: u32, x: f32, y: f32, w: f32, h: f32, screen_h: 
     const p = easeOut(fraction(a, now_ms));
     // 0 as the window is, 1 gone: coming in is the way out, backwards.
     const gone = switch (a.kind) {
-        .open, .restore => 1 - p,
+        .open, .restore, .glide => 1 - p,
         .minimize => p,
     };
-    deform.* = .{ .style = a.style, .a = gone, .x = x, .y = y, .w = w, .h = h, .tx = a.target_x, .ty = a.target_y, .screen_h = screen_h };
+    deform.* = .{ .style = a.style, .a = gone, .x = x, .y = y, .w = w, .h = h, .tx = a.target_x, .ty = a.target_y, .screen_h = screen_h, .from = a.from };
     var xf: Xf = .{ .ax = x + w / 2, .ay = y + h / 2, .alpha = deform.alpha() };
     if (a.style == .slide) xf.ty = gone * h * 0.6;
     if (deform.bends()) xf.deform = deform;
@@ -336,6 +345,28 @@ test "a styled animation is the plain one for zoom and bends for the rest" {
     const fade = atStyled(.{ .kind = .open, .style = .fade, .start_ms = 0, .duration_ms = 100 }, 0, 0, 0, 100, 100, 1080, &d);
     try std.testing.expect(fade.deform == null);
     try std.testing.expectEqual(@as(f32, 0), fade.alpha);
+}
+
+test "a glide starts where the window was and ends where it is" {
+    var d: Deform = .{};
+    const a = Anim{ .kind = .glide, .style = .glide, .start_ms = 0, .duration_ms = 100, .from = .{ 10, 20, 200, 100 } };
+    // The window is now at (300, 40), 400 by 300. At the start its corners are the old rectangle's corners.
+    const start = atStyled(a, 0, 300, 40, 400, 300, 1080, &d);
+    try std.testing.expect(start.deform != null);
+    try std.testing.expectEqual(@as(f32, 1), start.alpha);
+    const tl = d.map(300, 40);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), tl[0], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 20), tl[1], 0.01);
+    const br = d.map(700, 340);
+    try std.testing.expectApproxEqAbs(@as(f32, 210), br[0], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 120), br[1], 0.01);
+    // Halfway it is between, and at the end it is where it is.
+    _ = atStyled(a, 50, 300, 40, 400, 300, 1080, &d);
+    const mid = d.map(300, 40)[0];
+    try std.testing.expect(mid > 10 and mid < 300);
+    _ = atStyled(a, 100, 300, 40, 400, 300, 1080, &d);
+    try std.testing.expectEqual([2]f32{ 700, 340 }, d.map(700, 340));
+    try std.testing.expect(done(a, 100));
 }
 
 test "the speed of a desktop change" {

@@ -5,6 +5,8 @@ const developer = @import("developer.zig");
 const main = @import("main.zig");
 const CursorMode = main.CursorMode;
 const Toplevel = main.Toplevel;
+const windowanim = @import("windowanim.zig");
+const composable = main.composable;
 const addRipple = @import("windowanim.zig").addRipple;
 const arrange = main.arrange;
 const bringForward = main.bringForward;
@@ -185,11 +187,58 @@ pub fn updateSnapPreview() void {
         server.snap_preview = c.wlr_scene_rect_create(server.trees[3], rect.w, rect.h, &tint);
     }
     const preview = server.snap_preview orelse return;
-    c.wlr_scene_rect_set_size(preview, rect.w, rect.h);
-    c.wlr_scene_node_set_position(&preview.*.node, rect.x, rect.y);
+    const was_shown = preview.*.node.enabled;
+    server.snap_goal = rect;
+    if (server.effects.animations and composable()) {
+        // The outline grows out of the window being dragged and then follows the target, as in Windows 11.
+        if (!was_shown) {
+            server.snap_shown = if (server.grabbed) |g| rectF(geometryOf(g)) else rectF(rect);
+            server.snap_ms = currentMs();
+        }
+        if (!server.snap_gliding) {
+            server.snap_gliding = true;
+            server.animating += 1;
+        }
+        showSnapRect(preview, server.snap_shown);
+        windowanim.wakeOutputs();
+    } else {
+        showSnapRect(preview, rectF(rect));
+    }
     c.wlr_scene_node_set_enabled(&preview.*.node, true);
     c.wlr_scene_node_raise_to_top(&preview.*.node);
     if (server.overlay_tree) |t| if (drop.overlay) c.wlr_scene_node_raise_to_top(&t.node);
+}
+
+fn showSnapRect(preview: *c.wlr_scene_rect, r: [4]f32) void {
+    const w: i32 = @max(1, @as(i32, @intFromFloat(@round(r[2]))));
+    const h: i32 = @max(1, @as(i32, @intFromFloat(@round(r[3]))));
+    c.wlr_scene_rect_set_size(preview, w, h);
+    c.wlr_scene_node_set_position(&preview.*.node, @intFromFloat(@round(r[0])), @intFromFloat(@round(r[1])));
+}
+
+/// Called before each frame: moves the snap outline a part of the way to where a drop would go (ease-out, the
+/// same speed at any frame rate), and lets go of its hold on the frames once it has arrived or is not shown.
+pub fn stepSnapPreview(now: u32) void {
+    if (!server.snap_gliding) return;
+    const stop = blk: {
+        const preview = server.snap_preview orelse break :blk true;
+        if (server.snap_target == null or !preview.*.node.enabled) break :blk true;
+        const dt: f32 = @floatFromInt(@min(now -% server.snap_ms, 100));
+        server.snap_ms = now;
+        const k = 1 - @exp(-dt / 55.0);
+        const goal = rectF(server.snap_goal);
+        var settled = true;
+        for (&server.snap_shown, goal) |*v, g| {
+            v.* += (g - v.*) * k;
+            if (@abs(g - v.*) >= 1) settled = false else v.* = g;
+        }
+        showSnapRect(preview, server.snap_shown);
+        break :blk settled;
+    };
+    if (stop) {
+        server.snap_gliding = false;
+        if (server.animating > 0) server.animating -= 1;
+    }
 }
 
 /// The button was let go after a drag: a window dropped on a screen edge snaps there.
@@ -261,6 +310,7 @@ pub fn beginGrab(t: *Toplevel, mode: CursorMode, edges: u32) void {
         r.x = cx - @as(i32, @intFromFloat(held * @as(f64, @floatFromInt(r.w))));
         r.y = g.y;
         place(t, r);
+        windowanim.startGlide(t, g);
         size = .{ .w = r.w, .h = r.h - titlebar.barHeight(t) };
     } else if (mode != .move) {
         t.unsnap = null;

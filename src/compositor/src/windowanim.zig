@@ -492,6 +492,20 @@ pub fn startAnimation(t: *Toplevel, kind: anim.Kind) void {
     wakeOutputs();
 }
 
+/// The window moved or changed size at once (snapped, maximized, put back): draw it gliding from `from`, where it was,
+/// to where it is, for the length of an animation. The program redraws at its new size meanwhile; the glide is how
+/// the window is drawn, not where it is. Needs the GLES composer; without it the window just jumps.
+pub fn startGlide(t: *Toplevel, from: layout.Rect) void {
+    if (!server.effects.animations or !composable() or server.gfx == null) return;
+    if (t.anim != null or t.minimized or t.shelved or t.fullscreen or server.overview != null) return;
+    const now = geometryOf(t);
+    const near = @abs(from.x - now.x) <= 2 and @abs(from.y - now.y) <= 2 and @abs(from.w - now.w) <= 2 and @abs(from.h - now.h) <= 2;
+    if (near or from.w <= 0 or from.h <= 0) return;
+    server.animating += 1;
+    t.anim = .{ .kind = .glide, .style = .glide, .start_ms = currentMs(), .duration_ms = server.effects.animation_ms, .from = rectF(from) };
+    wakeOutputs();
+}
+
 pub fn finishAnimation(t: *Toplevel) void {
     if (t.anim == null) return;
     t.anim = null;
@@ -505,6 +519,7 @@ pub fn tickAnimations(now: u32) void {
         if (ov.closing and ov.finished()) destroyOverview();
     }
     if (server.animating == 0) return;
+    @import("pointerinput.zig").stepSnapPreview(now);
     for (server.toplevels.items) |t| {
         if (t.anim) |a| {
             if (anim.done(a, now)) finishAnimation(t);

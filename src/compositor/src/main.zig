@@ -265,6 +265,12 @@ const Server = struct {
     /// The overlay zone the drop landed on (layout, zone), for snap assist.
     snap_hit: ?layout.ZoneIndex = null,
     snap_preview: ?*c.wlr_scene_rect = null,
+    /// The outline glides to where a drop would go: where it is drawn now, and the time it was last moved. While it
+    /// is on its way it holds one of `animating`, so that frames keep coming.
+    snap_shown: [4]f32 = .{ 0, 0, 0, 0 },
+    snap_goal: layout.Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+    snap_ms: u32 = 0,
+    snap_gliding: bool = false,
     /// The layout card shown at the top of the screen while dragging (built from scene rectangles).
     overlay_on: bool = false,
     overlay_tree: ?*c.wlr_scene_tree = null,
@@ -1322,15 +1328,17 @@ pub fn setMaximized(t: *Toplevel, on: bool) void {
         return;
     }
     unroll(t);
+    const from = geometryOf(t);
     t.maximized = on;
     t.setMaxFlag(on);
     if (on) {
-        if (t.before == null) t.before = geometryOf(t);
+        if (t.before == null) t.before = from;
         place(t, workAreaOf(outputOf(t)));
     } else if (!t.fullscreen) {
         leaveBig(t);
     }
     arrange();
+    windowanim.startGlide(t, from);
 }
 
 fn setFullscreen(t: *Toplevel, on: bool) void {
@@ -3742,6 +3750,8 @@ pub fn perform(action: keys.Action) void {
 
 /// Puts a window in a part of the screen and keeps it out of the tiling.
 pub fn snapTo(t: *Toplevel, region: keys.Region) void {
+    const from = geometryOf(t);
+    defer windowanim.startGlide(t, from);
     if (t.unsnap == null and !t.maximized and (t.floating or server.policy == .floating)) t.unsnap = geometryOf(t);
     if (t.maximized) {
         t.maximized = false;
@@ -3768,9 +3778,11 @@ fn stepSnap(t: *Toplevel, step: layout.Step) void {
             if (t.maximized) {
                 setMaximized(t, false);
             } else if (t.unsnap) |u| {
+                const from = geometryOf(t);
                 place(t, u);
                 t.unsnap = null;
                 arrange();
+                windowanim.startGlide(t, from);
             }
         },
     }

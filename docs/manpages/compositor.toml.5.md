@@ -271,7 +271,7 @@ All effects are off by default. dkde-settings writes these keys on its Effects p
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| animations | boolean | false | Windows fade and grow when opened or restored, shrink when minimized, and fade when closed. Parts need GLES. |
+| animations | boolean | false | Windows fade and grow when opened or restored, shrink when minimized, and fade when closed. A window that is snapped, maximized or put back glides from its old rectangle to the new one, and the outline shown while a window is dragged to an edge grows out of the window and follows the target (the glide needs GLES; without it the window jumps). Parts need GLES. |
 | animation-ms | integer | 200 | Duration of those animations in milliseconds, 50 to 2000. |
 | scale | boolean | false | Enables the **scale** action (Super+W): every window of the desktop at once; click one or press Return to choose, Escape leaves. |
 | expo | boolean | false | Enables **expo** (Super+Shift+E): every desktop as a tile; click one, or drag a window onto another tile. |
