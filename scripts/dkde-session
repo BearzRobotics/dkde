@@ -281,6 +281,16 @@ fn seatCheck() {
 		# elogind, two programs then fight over the virtual terminal: the compositor is told
 		# it has the seat but never becomes DRM master, and the console stays on screen.
 		if (blank("LIBSEAT_BACKEND")) { env.LIBSEAT_BACKEND = "logind" }
+		# logind only gives a seat to a session on a virtual terminal. One started from a
+		# terminal window, ssh or su has none, and the compositor fails with "No data available".
+		if (blank("DKDE_SEATS_DIR") && !blank("XDG_SESSION_ID") && sys.which("loginctl") != null) {
+			const seat = capture(loginctl show-session ${env.XDG_SESSION_ID} -p Seat --value)
+			if (seat.status == 0 && text.trim(seat.out) == "") {
+				say("this login (session ${env.XDG_SESSION_ID}) has no seat, so it cannot take the display.")
+				say("switch to a text console (Ctrl+Alt+F1), log in there and run dkde-session again.")
+				return false
+			}
+		}
 		return true
 	}
 	if (!blank("LIBSEAT_BACKEND") && env.LIBSEAT_BACKEND != "seatd") { return true }
