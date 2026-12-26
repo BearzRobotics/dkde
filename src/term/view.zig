@@ -470,6 +470,30 @@ fn rebalancePictures() void {
     for (picture_views.items) |v| v.term.setKittyGraphicsSizeLimit(v.allocator, share);
 }
 
+/// How far a curly underline is from its middle line at `x` pixels along, one wave per cell: up to a pixel.
+fn curlyOffset(x: f64, cell_w: f64) f64 {
+    return 1.0 * @sin(x / @max(cell_w, 4) * 2.0 * std.math.pi);
+}
+
+test "a curly underline stays within a pixel of its line, one wave to the cell" {
+    try std.testing.expectApproxEqAbs(@as(f64, 0), curlyOffset(0, 8), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 1), curlyOffset(2, 8), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, -1), curlyOffset(6, 8), 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), curlyOffset(8, 8), 1e-9);
+}
+
+/// Milliseconds before the matches are looked for again after new output: a long scrollback is read
+/// less often, so that searching never takes more than about a tenth of the time.
+fn rescanDelay(last_ms: u32) c_uint {
+    return std.math.clamp(last_ms *| 10, 400, 10_000);
+}
+
+test "a slow search is repeated less often" {
+    try std.testing.expectEqual(@as(c_uint, 400), rescanDelay(3));
+    try std.testing.expectEqual(@as(c_uint, 2000), rescanDelay(200));
+    try std.testing.expectEqual(@as(c_uint, 10_000), rescanDelay(std.math.maxInt(u32)));
+}
+
 /// Is a notice due, `interval_s` seconds after the last at `last_us` (microseconds, as glib's monotonic clock)?
 fn noteDue(last_us: i64, now_us: i64, interval_s: i64) bool {
     return now_us - last_us > interval_s * std.time.us_per_s;
@@ -557,6 +581,8 @@ pub const TerminalView = struct {
     read_source: c_uint = 0,
     cursor_visible: bool = true,
     blink_source: c_uint = 0,
+    /// The last full repaint drew text that blinks (SGR 5), so the blink timer must redraw it.
+    saw_blink: bool = false,
     focused: bool = false,
     /// Shut down: nothing may be scheduled any more.
     dead: bool = false,
@@ -578,6 +604,9 @@ pub const TerminalView = struct {
     /// The address under the mouse: underlined, opened with Ctrl+click.
     hover: ?struct { row: u16, x0: u16, x1: u16 } = null,
     hover_link: ?[:0]u8 = null,
+    /// The terminal window has these keys in its [shortcuts] table (rebindable, removable with ""): the view
+    /// then leaves them alone. A terminal panel in another program has no such table and keeps its own.
+    keys_in_window: bool = false,
     /// The cell `updateHover` last looked at; cleared when the text under it may have changed.
     hover_cell: ?struct { col: u16, row: u16 } = null,
     /// Keys, pastes and drops are refused (View > Read-Only).
@@ -1620,6 +1649,7 @@ pub const TerminalView = struct {
             cr.paint();
             cr.setOperator(.over);
         }
+        if (full) self.saw_blink = false;
         if (self.look == null) for (0..self.render.rows) |y| {
             if (!full and !dirty[y]) continue;
             self.paintRow(cr, y, cells[y], selection[y]);
@@ -1838,6 +1868,12 @@ pub const TerminalView = struct {
             const left = self.padX() + @as(f64, @floatFromInt(x)) * self.cell_w;
 
             if (style.flags.invisible) continue;
+            if (style.flags.blink) {
+                self.saw_blink = true;
+                // Off half of the blink: the cell shows only its background. Not when animations are off
+                // (Reduce motion), nor in a pane that is not focused (its timer is not running).
+                if (!self.cursor_visible and self.focused and animationsOn()) continue;
+            }
             const text = cellText(&buf, raw, graphemes[x]) orelse continue;
             if (text.len == 0 or (text.len == 1 and text[0] == ' ')) {
                 self.decorations(cr, style, colors.fg, left, top, 1);
@@ -1930,15 +1966,43 @@ pub const TerminalView = struct {
 
     fn decorations(self: *TerminalView, cr: *cairo.Context, style: vt.Style, fg: vt.color.RGB, left: f64, top: f64, cells: f64) void {
         if (style.flags.underline == .none and !style.flags.strikethrough and !style.flags.overline) return;
-        setSource(cr, fg);
-        cr.setLineWidth(1);
         const width = cells * self.cell_w;
         if (style.flags.underline != .none) {
-            const yline = top + self.cell_h - 1.5;
-            cr.moveTo(left, yline);
-            cr.rectangle(left, yline, width, 1);
-            cr.fill();
+            // SGR 58 gives the line a colour of its own.
+            setSource(cr, style.underlineColor(&self.render.colors.palette) orelse fg);
+            const y = top + self.cell_h - 1.5;
+            switch (style.flags.underline) {
+                .none => {},
+                .single => {
+                    cr.rectangle(left, y, width, 1);
+                    cr.fill();
+                },
+                .double => {
+                    cr.rectangle(left, y - 2, width, 1);
+                    cr.rectangle(left, y, width, 1);
+                    cr.fill();
+                },
+                .dotted => {
+                    var x: f64 = 0;
+                    while (x < width) : (x += 2) cr.rectangle(left + x, y, 1, 1);
+                    cr.fill();
+                },
+                .dashed => {
+                    var x: f64 = 0;
+                    while (x < width) : (x += 6) cr.rectangle(left + x, y, @min(4, width - x), 1);
+                    cr.fill();
+                },
+                .curly => {
+                    // A wave a cell wide or so, one pixel thick, kept inside the cell.
+                    cr.setLineWidth(1);
+                    var x: f64 = 0;
+                    cr.moveTo(left, y + 0.5);
+                    while (x <= width) : (x += 1) cr.lineTo(left + x, y + 0.5 + curlyOffset(x, self.cell_w));
+                    cr.stroke();
+                },
+            }
         }
+        setSource(cr, fg);
         if (style.flags.strikethrough) {
             cr.rectangle(left, top + self.cell_h / 2, width, 1);
             cr.fill();
@@ -1947,6 +2011,14 @@ pub const TerminalView = struct {
             cr.rectangle(left, top, width, 1);
             cr.fill();
         }
+    }
+
+    /// Are the toolkit's animations on (Settings > Accessibility > Reduce motion turns them off)?
+    fn animationsOn() bool {
+        const settings = gtk.Settings.getDefault() orelse return true;
+        var on: c_int = 1;
+        settings.as(gobject.Object).get("gtk-enable-animations", &on, @as(?*anyopaque, null));
+        return on != 0;
     }
 
     /// The colour behind search matches (the current one is selected).
@@ -2088,16 +2160,21 @@ pub const TerminalView = struct {
         }
         switch (cursor.visual_style) {
             .block, .block_hollow => {
-                cr.rectangle(left, top, self.cell_w, self.cell_h);
-                cr.fill();
-                // Redraw the glyph in the background colour so it stays readable.
                 const row_data = self.render.row_data.slice();
                 const cells = row_data.items(.cells)[pos.y];
+                const raw = cells.items(.raw)[pos.x];
+                // A wide character is covered whole, and is drawn in the font its own style picks.
+                const wide = raw.wide == .wide;
+                cr.rectangle(left, top, if (wide) 2 * self.cell_w else self.cell_w, self.cell_h);
+                cr.fill();
+                // Redraw the glyph in the background colour so it stays readable.
                 var buf: [32]u8 = undefined;
-                if (cellText(&buf, cells.items(.raw)[pos.x], cells.items(.grapheme)[pos.x])) |text| {
+                if (cellText(&buf, raw, cells.items(.grapheme)[pos.x])) |text| {
                     if (text.len > 0 and text[0] != ' ') {
+                        const style = if (raw.style_id != 0) cells.items(.style)[pos.x] else vt.Style{};
                         setSource(cr, self.render.colors.background);
-                        self.layout.setFontDescription(self.fonts[0]);
+                        const font_index: usize = @as(usize, @intFromBool(style.flags.bold)) | (@as(usize, @intFromBool(style.flags.italic)) << 1);
+                        self.layout.setFontDescription(self.fonts[font_index]);
                         self.layout.setText(@ptrCast(text.ptr), @intCast(text.len));
                         cr.moveTo(left, top);
                         pangocairo.showLayout(cr, self.layout);
@@ -2274,6 +2351,11 @@ pub const TerminalView = struct {
         }
         self.cursor_visible = !self.cursor_visible;
         if (self.render.cursor.blinking) self.area.as(gtk.Widget).queueDraw();
+        // Blinking text is redrawn whole, whichever rows changed (it is rare, so this is cheap).
+        if (self.saw_blink) {
+            self.needs_full_repaint = true;
+            self.scheduleRefresh();
+        }
         return 1;
     }
 
@@ -2401,6 +2483,7 @@ pub const TerminalView = struct {
     /// Terminal-level shortcuts (SPEC.md 6.3). Plain Ctrl+letters belong to
     /// the program running in the terminal, so these use Ctrl+Shift.
     fn handleShortcut(self: *TerminalView, keyval: c_uint, state: gdk.ModifierType) bool {
+        if (self.keys_in_window) return false;
         const ctrl_shift = state.control_mask and state.shift_mask and !state.alt_mask;
         if (ctrl_shift) {
             switch (gdk.keyvalToLower(keyval)) {
@@ -2414,9 +2497,7 @@ pub const TerminalView = struct {
                 },
                 // Jump between shell prompts (needs shell integration).
                 gdk.KEY_Up, gdk.KEY_Down => {
-                    self.term.scrollViewport(.{ .delta_prompt = if (keyval == gdk.KEY_Up) -1 else 1 });
-                    self.needs_full_repaint = true;
-                    self.scheduleRefresh();
+                    self.jumpPrompt(if (keyval == gdk.KEY_Up) -1 else 1);
                     return true;
                 },
                 else => {},
@@ -2425,13 +2506,11 @@ pub const TerminalView = struct {
         if (state.shift_mask and !state.control_mask and !state.alt_mask) {
             switch (keyval) {
                 gdk.KEY_Page_Up => {
-                    self.term.scrollViewport(.{ .delta = -@as(isize, self.rows) + 1 });
-                    self.scheduleRefresh();
+                    self.scrollPage(-1);
                     return true;
                 },
                 gdk.KEY_Page_Down => {
-                    self.term.scrollViewport(.{ .delta = @as(isize, self.rows) - 1 });
-                    self.scheduleRefresh();
+                    self.scrollPage(1);
                     return true;
                 },
                 gdk.KEY_Insert => {
@@ -2442,6 +2521,19 @@ pub const TerminalView = struct {
             }
         }
         return false;
+    }
+
+    /// To the previous (-1) or next (1) shell prompt; needs shell integration.
+    pub fn jumpPrompt(self: *TerminalView, delta: isize) void {
+        self.term.scrollViewport(.{ .delta_prompt = delta });
+        self.needs_full_repaint = true;
+        self.scheduleRefresh();
+    }
+
+    /// A page up (-1) or down (1), keeping a line of overlap.
+    pub fn scrollPage(self: *TerminalView, direction: isize) void {
+        self.term.scrollViewport(.{ .delta = direction * (@as(isize, self.rows) - 1) });
+        self.scheduleRefresh();
     }
 
     fn scrollToBottom(self: *TerminalView) void {
@@ -2513,7 +2605,7 @@ pub const TerminalView = struct {
             var buf: [600]u8 = undefined;
             const detail = std.fmt.bufPrintSentinel(&buf, "{s} Paste it anyway?\n\n{s}", .{ why, preview(&shown_buf, text) }, 0) catch "";
             _ = self.area.as(gobject.Object).ref();
-            common.dialogs.choose(self.rootWindow(), common.tr("This paste may run commands"), detail, &.{ "Cancel", "Paste" }, 0, TerminalView, onPasteAnswer, self);
+            common.dialogs.choose(self.rootWindow(), common.tr("This paste may run commands"), detail, &.{ common.tr("Cancel"), common.tr("Paste") }, 0, TerminalView, onPasteAnswer, self);
             return;
         };
         self.pasteNow(text);
@@ -2911,7 +3003,7 @@ pub const TerminalView = struct {
         const shown = uri[0..shown_end];
         const detail = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ if (std.unicode.utf8ValidateSlice(shown)) shown else "(an address that is not text)", if (shown.len < uri.len) "\u{2026}" else "" }, 0) catch "";
         _ = self.area.as(gobject.Object).ref();
-        common.dialogs.choose(self.rootWindow(), common.tr("Open this link?"), detail, &.{ "Cancel", "Open" }, 0, TerminalView, onLinkAnswer, self);
+        common.dialogs.choose(self.rootWindow(), common.tr("Open this link?"), detail, &.{ common.tr("Cancel"), common.tr("Open") }, 0, TerminalView, onLinkAnswer, self);
     }
 
     fn onLinkAnswer(self: *TerminalView, choice: c_int) void {
@@ -3239,18 +3331,6 @@ pub const TerminalView = struct {
             .total = self.finder.matches.items.len,
             .error_text = self.finder.errorText(),
         };
-    }
-
-    /// Milliseconds before the matches are looked for again after new output: a long scrollback is read
-    /// less often, so that searching never takes more than about a tenth of the time.
-    fn rescanDelay(last_ms: u32) c_uint {
-        return std.math.clamp(last_ms *| 10, 400, 10_000);
-    }
-
-    test "a slow search is repeated less often" {
-        try std.testing.expectEqual(@as(c_uint, 400), rescanDelay(3));
-        try std.testing.expectEqual(@as(c_uint, 2000), rescanDelay(200));
-        try std.testing.expectEqual(@as(c_uint, 10_000), rescanDelay(std.math.maxInt(u32)));
     }
 
     fn markSearchStale(self: *TerminalView) void {

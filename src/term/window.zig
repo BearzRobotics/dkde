@@ -207,9 +207,16 @@ const actions = [_]struct { name: [:0]const u8, accel: ?[:0]const u8 }{
     .{ .name = "detach-tab", .accel = null },
     .{ .name = "next-tab", .accel = "<Control>Page_Down" },
     .{ .name = "prev-tab", .accel = "<Control>Page_Up" },
+    // What the view used to catch itself, where no setting could reach it.
+    .{ .name = "prompt-previous", .accel = "<Control><Shift>Up" },
+    .{ .name = "prompt-next", .accel = "<Control><Shift>Down" },
+    .{ .name = "page-up", .accel = "<Shift>Page_Up" },
+    .{ .name = "page-down", .accel = "<Shift>Page_Down" },
+    .{ .name = "paste-selection", .accel = "<Shift>Insert" },
 };
 
-/// Shortcuts kept from before, also accepted.
+/// Shortcuts kept from before, also accepted: unless the action has a shortcut of its own in [shortcuts]
+/// (any value, "" included), so that setting one to "" really frees the keys.
 const extra_keys = [_]struct { accel: [:0]const u8, action: [:0]const u8 }{
     .{ .accel = "<Alt><Shift>plus", .action = "split-right" },
     .{ .accel = "<Alt><Shift>minus", .action = "split-down" },
@@ -470,6 +477,12 @@ pub const TermWindow = struct {
         return bar;
     }
 
+    fn hasCustomShortcut(self: *TermWindow, action: [:0]const u8) bool {
+        const custom = self.config.getString(self.allocator, "shortcuts", action, "\x00") catch return false;
+        defer self.allocator.free(custom);
+        return !(custom.len == 1 and custom[0] == 0);
+    }
+
     /// The shortcut of `action`: term.toml's [shortcuts] entry, else the default.
     fn accelFor(self: *TermWindow, action: [:0]const u8, default: ?[:0]const u8, buf: []u8) ?[:0]const u8 {
         const custom = self.config.getString(self.allocator, "shortcuts", action, "\x00") catch return default;
@@ -485,6 +498,19 @@ pub const TermWindow = struct {
             return default;
         }
         return z;
+    }
+
+    /// How the pane is closed, for the notice that its program ended: the shortcut as the menu shows it, or the
+    /// menu entry when the shortcut was removed.
+    fn closePaneHow(self: *TermWindow, buf: []u8) []const u8 {
+        var accel_buf: [96]u8 = undefined;
+        const accel = self.accelFor("close-pane", "<Control><Shift>w", &accel_buf) orelse return common.tr("use the Close Pane menu entry");
+        var key: c_uint = 0;
+        var mods: gdk.ModifierType = .{};
+        if (gtk.acceleratorParse(accel, &key, &mods) == 0 or key == 0) return common.tr("use the Close Pane menu entry");
+        const label = gtk.acceleratorGetLabel(key, mods);
+        defer glib.free(label);
+        return std.fmt.bufPrint(buf, "{s}", .{std.mem.span(label)}) catch common.tr("use the Close Pane menu entry");
     }
 
     /// Size and startup mode from the profile of the first tab.
@@ -634,7 +660,7 @@ pub const TermWindow = struct {
             .tab => common.tr("Close this tab?"),
             .window => common.tr("Close this window?"),
         };
-        common.dialogs.choose(self.window.as(gtk.Window), title, detail, &.{ "Cancel", "Close" }, 0, CloseAsk, onCloseAnswer, ctx);
+        common.dialogs.choose(self.window.as(gtk.Window), title, detail, &.{ common.tr("Cancel"), common.tr("Close") }, 0, CloseAsk, onCloseAnswer, ctx);
     }
 
     const CloseAsk = struct { gpa: std.mem.Allocator, window: *TermWindow, what: Pending };
@@ -857,6 +883,7 @@ pub const TermWindow = struct {
             .menu = onViewMenu,
         });
         errdefer view.shutdown();
+        view.keys_in_window = true;
         if (self.zoom != 1.0) view.setZoom(self.zoom);
         const pane = try self.allocator.create(Pane);
         pane.* = .{
@@ -1515,9 +1542,13 @@ pub const TermWindow = struct {
         const tab: *Tab = @ptrCast(@alignCast(data));
         // "close-on-exit": a pane can stay open to show what the program printed.
         if (!profile_mod.closesTab(view.profile.close_on_exit, view.exit_status)) {
-            var buf: [96]u8 = undefined;
+            var buf: [200]u8 = undefined;
+            var key_buf: [64]u8 = undefined;
             const code = profile_mod.exitCode(view.exit_status);
-            view.printNotice(std.fmt.bufPrint(&buf, "[Process exited with code {d}. Close the pane with Ctrl+Shift+W.]", .{code}) catch "[Process exited]");
+            // The shortcut the pane really has (it can be changed or removed in [shortcuts]).
+            const window = windowOfTab(tab);
+            const how = if (window) |w| w.closePaneHow(&key_buf) else common.tr("Close Pane");
+            view.printNotice(std.fmt.bufPrint(&buf, "[{s} ({d}). {s}: {s}]", .{ common.tr("Process exited"), code, common.tr("To close the pane"), how }) catch "[Process exited]");
             return;
         }
         // Closing from inside the child-watch callback would free the view
@@ -1583,7 +1614,7 @@ pub const TermWindow = struct {
             const accel = self.accelFor(a.name, a.accel, &buf) orelse continue;
             addShortcut(controller, accel, a.name);
         }
-        for (extra_keys) |k| addShortcut(controller, k.accel, k.action);
+        for (extra_keys) |k| if (!self.hasCustomShortcut(k.action)) addShortcut(controller, k.accel, k.action);
         self.window.as(gtk.Widget).addController(controller.as(gtk.EventController));
         self.window.as(gobject.Object).setData("dkde-term-window", self);
     }
@@ -1603,6 +1634,12 @@ pub const TermWindow = struct {
         const obj: *gobject.Object = @ptrCast(@alignCast(widget));
         const self: *TermWindow = @ptrCast(@alignCast(obj.getData("dkde-term-window") orelse return 0));
         const action = std.mem.span(name);
+        // These keys are the terminal's own: with the focus in the find bar or a menu they belong to it.
+        for ([_][]const u8{ "paste-selection", "prompt-previous", "prompt-next", "page-up", "page-down" }) |k| if (std.mem.eql(u8, k, action)) {
+            const tab = self.currentTab() orelse return 0;
+            const focus = self.window.as(gtk.Window).getFocus();
+            if (focus == null or focus.? != tab.active.view.area.as(gtk.Widget)) return 0;
+        };
         // Check items: the menu's state flips first, as when clicked.
         for ([_][]const u8{ "read-only", "monitor-activity", "monitor-silence" }) |c| if (std.mem.eql(u8, c, action)) {
             const now = !self.checked(std.mem.span(name));
@@ -1639,6 +1676,11 @@ pub const TermWindow = struct {
         if (eql(u8, action, "copy")) return if (view) |v| v.copySelection();
         if (eql(u8, action, "copy-html")) return if (view) |v| v.copySelectionHtml();
         if (eql(u8, action, "paste")) return if (view) |v| v.pasteClipboard(false, "the window menu");
+        if (eql(u8, action, "paste-selection")) return if (view) |v| v.pasteClipboard(true, "its shortcut");
+        if (eql(u8, action, "prompt-previous")) return if (view) |v| v.jumpPrompt(-1);
+        if (eql(u8, action, "prompt-next")) return if (view) |v| v.jumpPrompt(1);
+        if (eql(u8, action, "page-up")) return if (view) |v| v.scrollPage(-1);
+        if (eql(u8, action, "page-down")) return if (view) |v| v.scrollPage(1);
         if (eql(u8, action, "select-all")) return if (view) |v| v.selectAll();
         if (eql(u8, action, "clear-scrollback")) return if (view) |v| v.clearScrollback();
         if (eql(u8, action, "reset")) return if (view) |v| v.reset();

@@ -21,6 +21,13 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
   slows down as it is sent, and the terminal no longer wakes every 10 ms while one is waiting to be taken. The
   pointer moving over text does less work. The drop-down terminal finds gtk4-layer-shell wherever the system loader
   does, keeps the whole command line when it restarts itself, and is sized for the monitor it appears on.
+- Terminal: every key the terminal takes is now in `[shortcuts]` and can be changed or freed with `""` (copy and paste,
+  prompt jumping, Shift+PageUp/Down, Shift+Insert); the old extra keys (Ctrl+=, Alt+Shift++ ...) end when their action is
+  given a shortcut of its own. The notice after a program ends names the pane's real close shortcut. The Cancel, Paste,
+  Open and Close buttons are translated.
+- Terminal: curly, dotted, dashed and double underlines and the underline colour (SGR 58) are drawn; blinking text
+  (SGR 5) blinks, unless animations are off (Reduce motion). The block cursor covers a wide character whole and uses
+  its bold or italic font. Addresses are found however many there are in one row.
 - Terminal: when the first tab cannot start (a profile whose program does not exist) dkde-term says why and ends,
   instead of leaving an empty window, and it no longer leaks what it had made. The terminal panel in Files and Edit
   no longer closes itself on freed memory if its window goes at the moment the shell ends.

@@ -77,10 +77,38 @@ pub fn all(line: []const u8, out: []Span) usize {
 
 /// The address covering byte `at` of `line`, if any.
 pub fn at(line: []const u8, byte: usize) ?Span {
-    var spans: [32]Span = undefined;
-    const n = all(line, &spans);
-    for (spans[0..n]) |s| if (byte >= s.start and byte < s.end) return s;
+    // Walks the line with no limit on how many addresses it holds (a table of short ones has hundreds), and
+    // stops at the first that reaches `byte`.
+    var i: usize = 0;
+    while (i <= byte and i < line.len) {
+        if (startsAt(line, i)) |plen| {
+            const end = urlEnd(line, i, plen);
+            if (end > i + plen) {
+                if (byte < end) return .{ .start = i, .end = end };
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
     return null;
+}
+
+test "an address is found however many come before it in the row" {
+    var line: [1000]u8 = undefined;
+    var n: usize = 0;
+    var count: usize = 0;
+    while (n + 9 <= line.len) : (count += 1) {
+        @memcpy(line[n..][0..9], "www.a.bc ");
+        n += 9;
+    }
+    try std.testing.expect(count > 100);
+    // The last one, far past what a fixed table of 32 would hold.
+    const last = n - 9;
+    const hit = at(line[0..n], last + 2).?;
+    try std.testing.expectEqual(last, hit.start);
+    try std.testing.expectEqual(last + 8, hit.end);
+    try std.testing.expect(at(line[0..n], last + 8) == null);
 }
 
 /// The address to open for `text`: "www." gets "http://" in front.

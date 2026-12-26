@@ -163,6 +163,23 @@ Measure first, as `ai/AGENTS.md` 6 requires: record a baseline (scroll a 10 000-
 | 5.5 | More than 32 links per row | `urls.at` | Take the span count from the line length, or find the one under the byte without a fixed array. | S |
 | 5.6 | Cosmetic | `window.zig:1825-1827` | Remove the duplicate `setWideHandle` and fix the comment; run `zig fmt`. | S |
 
+## Phase 5 status
+
+Done in the working tree (75 term tests pass, binary builds; `zig build -Dwlroots=0.20` and `zig build test` pass for
+the whole project).
+- 5.1 Hardcoded copy/paste/prompt/page/Shift+Insert keys are actions in the table (`keys_in_window` keeps them in
+  the view only for the embedded panel). Extra legacy keys end when the action is rebound. The "pass these keys to
+  the program" option is the existing `""` value; the manual lists the conflicts. Not tested at runtime (needs key
+  injection); the logic is GTK-bound.
+- 5.2 Buttons and the exit notice go through `tr()`; the notice reads the real shortcut. `po/dkde.pot` was **not**
+  regenerated: `tools/i18n.py extract` also adds hundreds of strings from other programs that were already missing
+  (about 2 700 lines of diff), which is its own change. Run it when you want that.
+- 5.3 curly/dotted/dashed/double underlines and SGR 58 colour; blink. Not seen on screen (no `grim`).
+- 5.4 block cursor over wide characters, bold/italic font. 5.5 `urls.at` has no limit (tested). 5.6 `zig fmt` clean.
+- Found on the way: tests written inside the `TerminalView` struct are never run by Zig. Two (`rescanDelay` and the new
+  curly test) are now at file level. Any other `test` inside a struct has the same problem; `grep -n "^    test"`
+  found none left in `src/term`.
+
 ## Phase 6: tests (alongside every phase, not after)
 
 - **6.1** Pull the pure decisions out of `window.zig` into GTK-free code with tests: session-write policy, pane-tree shape and next-active choice after a close, tab reorder indexes (`moveTab` arithmetic), focus-direction choice from rectangles.

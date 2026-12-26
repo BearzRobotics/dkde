@@ -74,8 +74,8 @@ test "paths are quoted for the shell" {
 test "every way a paste can run or act is noticed" {
     const risky = [_][]const u8{
         // A bare carriage return is Enter to a terminal.
-        "ls\r",       "ls\r\n",       "a\rb",              "true;sudo x\n",
-        "a && sudo b\n", "x|sudo tee y\n", "\tsudo ls\n",      "one\ntwo",
+        "ls\r",          "ls\r\n",         "a\rb",        "true;sudo x\n",
+        "a && sudo b\n", "x|sudo tee y\n", "\tsudo ls\n", "one\ntwo",
     };
     for (risky) |text| {
         errdefer std.debug.print("{any}\n", .{text});
