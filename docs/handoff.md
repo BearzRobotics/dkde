@@ -18,17 +18,15 @@ scheme"). `CHANGELOG.md` has them under `## Unreleased`. **Owner's decision (202
 heading, run `zig build test --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
 tag, `gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
 
-**Build machine (owner's note, 2026-12-27).** The FenrirOS package set is being rebuilt from scratch, so the
-`-devel` files this machine lacks (`wlroots-0.19` above all) cannot be installed until that is done. Until then:
-`dkde-compositor`, `dkde-xwm`-adjacent compositor code and the compositor-driven tests **do not compile here**; every
-`zig build` prints `unable to find dynamic system library "wlroots-0.19"` and reports one failed step (the known
-artefact; `StaticElfFile` warnings are noise). `zig ast-check` is syntax only. Changes in the new toolchain, to
-check once the rebuild lands: **mold is the default linker; the Zig bug that stopped it building C software is fixed;
-everything is built for a more generic x86_64** (broader compatibility, so a binary built before and after may differ
-in speed, not in behaviour). After the rebuild: install the wlroots dev package, run a full `zig build` and
-`zig build test --summary all`, and **compile the compositor for the first time since the snap work** (see below).
+**Build machine (updated 2026-12-27, later).** The rebuilt FenrirOS package set now has `wlroots0.20-devel` (0.20.3):
+`zig build -Dwlroots=0.20` builds the **whole desktop, the compositor included**, with no errors, and
+`zig build test -Dwlroots=0.20 --summary all` passes (exit 0; 1182 of 1193 tests, 11 skipped; the "failed command" lines are
+the known artefact). A plain `zig build` still asks for `wlroots-0.19`, which is not installed, and fails on that alone.
+Not yet done against 0.19. New toolchain facts: mold is the default linker, the Zig bug that stopped it building C software
+is fixed, everything is built for a more generic x86_64 (speed may differ, behaviour should not). Still to do before rc32:
+the audit, and looking at the compositor code below on a screen (it compiles now; it has never run).
 
-**Never compiled, never run (all compositor code):** the snap glide and the preview that grows from the grabbed window
+**Compiles since 2026-12-27 (with `-Dwlroots=0.20`), never run (all compositor code):** the snap glide and the preview that grows from the grabbed window
 (`anim.zig` `.glide`, `windowanim.zig` `startGlide`/`tickAnimations`, `pointerinput.zig` `stepSnapPreview`/`showSnapRect`,
 `main.zig` snap fields and `setMaximized`/`snapTo`/`stepSnap`); the lock-frame retry (`wlr_output_schedule_frame` when a
 commit fails while `lock_wait` is set; for the flaky `locked-after-black` test, unproven). If dkbuild's rc31 build
@@ -350,3 +348,15 @@ windows, and the panel's meter against a real microphone (it worked for the owne
   Testing there: no keyboard path from ssh, so inject commands with TIOCSTI into the shell on a VT
   (`/root/inject.py /dev/pts/N 'cmd\n'` after `chvt N`), `dinitctl stop|start seatd`, and send
   commands through `sh -s` (the login shell is not POSIX).
+
+## Added 2026-12-27 (later): drop menu and DKDE's own file picker
+
+- Files: a drag with the **right button** (or Alt held) asks Copy Here / Move Here / Cancel on drop (`src/files/dragdrop.zig`,
+  `askDropMode`); the plain drag still moves, Ctrl copies. Compiles; **not click-tested** (no way to drag headless here).
+- `src/common/filepicker.zig`: DKDE's own Open / Open several / Save / Select Folder window, to replace `gtk.FileDialog`
+  (about 30 call sites; `grep -rn "gtk.FileDialog" src`). API: `common.filepicker.show(options, Data, callback, data)`;
+  the callback gets the chosen files, an empty slice when cancelled. **Only dkde-edit (open, save as) is converted**; it
+  compiles, and has **never been seen on a screen**. The other callers still use GTK's dialog. Not done in the picker:
+  Files' bookmarks in the sidebar, mounted drives, type-ahead search, a path bar of buttons.
+- No `grim` or `wtype` on this machine. For a screenshot use the private X11 recipe under "How to work and test" (Xvfb,
+  `dkde-wm`, `xdotool`, `import`).

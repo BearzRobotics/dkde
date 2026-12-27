@@ -63,6 +63,7 @@ pub const busybar = @import("busybar.zig");
 pub const contextmenu = @import("contextmenu.zig");
 pub const dialogs = @import("dialogs.zig");
 pub const elevate = @import("elevate.zig");
+pub const filepicker = @import("filepicker.zig");
 pub const header = @import("header.zig");
 pub const menubar = @import("menubar.zig");
 pub const runapp = @import("runapp.zig");

@@ -366,8 +366,8 @@ pub const Editor = struct {
         // A size given in pixels ("Mono 14px") is converted: CSS below is in points.
         if (size > 0 and desc.getSizeIsAbsolute() != 0) points *= 0.75;
         self.font_size = std.math.clamp(points, 4, 96);
-        self.font_weight = @intFromEnum(desc.getWeight());
-        self.font_italic = @intCast(@intFromEnum(desc.getStyle()));
+        self.font_weight = @backingInt(desc.getWeight());
+        self.font_italic = @intCast(@backingInt(desc.getStyle()));
         const kept = @min(name.len, self.font_text.len);
         @memcpy(self.font_text[0..kept], name[0..kept]);
         self.font_text_len = kept;
@@ -700,8 +700,8 @@ pub const Editor = struct {
     /// Editing commands whose keys a terminal program uses itself: Ctrl+C interrupts, Ctrl+Z
     /// suspends, Ctrl+X, Ctrl+A, Ctrl+L, Ctrl+Y, Ctrl+[ (Esc), Ctrl+H, Ctrl+J, Ctrl+I…
     const terminal_keys = [_][]const u8{
-        "undo",     "redo",     "cut",      "copy",    "select-all", "dup-line",  "del-line", "line-up",
-        "line-down", "comment", "indent",   "unindent", "join",       "replace",   "goto",     "cursor-up",
+        "undo",        "redo",      "cut",       "copy",     "select-all", "dup-line", "del-line", "line-up",
+        "line-down",   "comment",   "indent",    "unindent", "join",       "replace",  "goto",     "cursor-up",
         "cursor-down", "find-next", "find-prev",
     };
 
@@ -1580,16 +1580,16 @@ pub const Editor = struct {
     fn proceed(self: *Editor, pending: Pending, asked: *Doc) void {
         switch (pending) {
             .open_file => {
-                const dialog = gtk.FileDialog.new();
-                defer dialog.as(gobject.Object).unref();
+                var opts: common.filepicker.Options = .{ .kind = .open_multiple, .parent = self.window.as(gtk.Window) };
+                var folder: ?*gio.File = null;
+                defer if (folder) |f| f.as(gobject.Object).unref();
                 if (self.cur.path) |p| if (std.fs.path.dirname(p)) |dir| {
                     var buf: [4096]u8 = undefined;
                     const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch "";
-                    const folder = gio.File.newForPath(z);
-                    defer folder.as(gobject.Object).unref();
-                    dialog.setInitialFolder(folder);
+                    folder = gio.File.newForPath(z);
+                    opts.initial_folder = folder;
                 };
-                dialog.openMultiple(self.window.as(gtk.Window), null, onOpenChosen, self);
+                common.filepicker.show(opts, Editor, onOpenChosen, self);
             },
             .close_window => {
                 for (self.docs.items) |doc| doc.buffer.setModified(0);
@@ -1631,17 +1631,8 @@ pub const Editor = struct {
         }
     }
 
-    fn onOpenChosen(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Editor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source_obj.?));
-        const files = dialog.openMultipleFinish(result, null) orelse return;
-        defer files.as(gobject.Object).unref();
-        var i: c_uint = 0;
-        while (i < files.getNItems()) : (i += 1) {
-            const obj: *gobject.Object = @ptrCast(@alignCast(files.getItem(i) orelse continue));
-            defer obj.unref();
-            self.openFile(@ptrCast(@alignCast(obj)), null);
-        }
+    fn onOpenChosen(self: *Editor, files: []const *gio.File) void {
+        for (files) |file| self.openFile(file, null);
     }
 
     fn save(self: *Editor, doc: *Doc) void {
@@ -1745,23 +1736,20 @@ pub const Editor = struct {
         self.showDoc(doc);
         const ctx = std.heap.c_allocator.create(SaveCtx) catch return;
         ctx.* = .{ .editor = self, .doc = doc };
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
+        var opts: common.filepicker.Options = .{ .kind = .save, .parent = self.window.as(gtk.Window), .initial_name = "Untitled.txt" };
+        var current: ?*gio.File = null;
+        defer if (current) |f| f.as(gobject.Object).unref();
         if (doc.path) |p| {
-            const file = gio.File.newForPath(p);
-            defer file.as(gobject.Object).unref();
-            dialog.setInitialFile(file);
-        } else dialog.setInitialName("Untitled.txt");
-        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, ctx);
+            current = gio.File.newForPath(p);
+            opts.initial_file = current;
+        }
+        common.filepicker.show(opts, SaveCtx, onSaveChosen, ctx);
     }
 
-    fn onSaveChosen(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const ctx: *SaveCtx = @ptrCast(@alignCast(data.?));
+    fn onSaveChosen(ctx: *SaveCtx, files: []const *gio.File) void {
         defer std.heap.c_allocator.destroy(ctx);
         const self = ctx.editor;
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source_obj.?));
-        const chosen = dialog.saveFinish(result, null);
-        defer if (chosen) |f| f.as(gobject.Object).unref();
+        const chosen: ?*gio.File = if (files.len > 0) files[0] else null;
         // What was waiting for this answer waits no longer, whatever it is.
         const waiting = self.after_save;
         self.after_save = null;
