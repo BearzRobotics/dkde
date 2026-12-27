@@ -76,7 +76,7 @@ pub fn rgbToHsv(r: f64, g: f64, b: f64) Hsv {
 }
 
 pub fn hsvToRgb(hsv: Hsv) [3]f64 {
-    const h = @mod(hsv.h, 360) / 60;
+    const h = if (std.math.isNan(hsv.h) or std.math.isInf(hsv.h)) 0 else @mod(hsv.h, 360) / 60;
     const c = hsv.v * hsv.s;
     const x = c * (1 - @abs(@mod(h, 2) - 1));
     const m = hsv.v - c;
@@ -92,6 +92,7 @@ pub fn hsvToRgb(hsv: Hsv) [3]f64 {
 }
 
 fn byte(v: f64) u8 {
+    if (std.math.isNan(v)) return 0;
     return @intFromFloat(std.math.clamp(v, 0, 1) * 255 + 0.5);
 }
 

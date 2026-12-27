@@ -370,7 +370,7 @@ pub const FreezePage = struct {
             if (s.maintenance_at.len > 0) " " else "",
             if (s.maintenance_at.len > 0) t("Daily maintenance at") else "",
             s.maintenance_at,
-        }, 0) catch return;
+        }, 0) catch t("The status is too long to show here.");
         self.summary.setText(text);
         // The profile drop-down follows the setting.
         for (profiles, 0..) |p, i| if (std.mem.eql(u8, p, s.profile)) self.profile.setSelected(@intCast(i));

@@ -75,12 +75,13 @@ fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sour
     // 4. The catalog beside each repository's index, and the signature that vouches for it (read first and kept for
     // the catalog's step). Each is optional: one that is missing is not an error.
     catalogs_expected = 0;
+    clearSignatures();
     for (catalog_sources) |r| {
         if (catalogArgv(a, r) catch null) |argv| {
             if (siblingArgv(a, r, catalog_name ++ ".sig") catch null) |sig_argv| {
-                try out.append(a, .{ .argv = sig_argv, .parse = parseCatalogSignature, .optional = true });
+                try out.append(a, .{ .argv = sig_argv, .parse = parseCatalogSignature, .optional = true, .on_fail = clearSignatures });
             }
-            try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true });
+            try out.append(a, .{ .argv = argv, .parse = parseCatalog, .optional = true, .on_fail = clearSignatures });
             catalogs_expected += 1;
         }
     }
@@ -89,8 +90,8 @@ fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sour
     for (catalog_sources) |r| {
         if (siblingArgv(a, r, licenses_name ++ ".sig") catch null) |sig_argv| {
             if (siblingArgv(a, r, licenses_name) catch null) |argv| {
-                try out.append(a, .{ .argv = sig_argv, .parse = parseLicenseSignature, .optional = true });
-                try out.append(a, .{ .argv = argv, .parse = parseLicenses, .optional = true });
+                try out.append(a, .{ .argv = sig_argv, .parse = parseLicenseSignature, .optional = true, .on_fail = clearSignatures });
+                try out.append(a, .{ .argv = argv, .parse = parseLicenses, .optional = true, .on_fail = clearSignatures });
             }
         }
     }
@@ -226,10 +227,21 @@ pub var require_signed_catalog = false;
 /// The signature read by the step before `parseCatalog` (empty: there was none).
 var pending_catalog_signature: [2048]u8 = undefined;
 var pending_catalog_signature_len: usize = 0;
+/// A signature was there but too long to be one: the catalog it belongs to is refused, not taken as unsigned.
+var pending_catalog_signature_bad = false;
+
+/// Forgets both signatures, so one repository's never vouches for (or against) another's file.
+fn clearSignatures() void {
+    pending_catalog_signature_len = 0;
+    pending_catalog_signature_bad = false;
+    pending_signature_len = 0;
+    pending_signature_bad = false;
+}
 
 fn parseCatalogSignature(_: *backend.Builder, text: []const u8) void {
     const t = std.mem.trim(u8, text, " \t\r\n");
-    pending_catalog_signature_len = if (t.len <= pending_catalog_signature.len) t.len else 0;
+    pending_catalog_signature_bad = t.len > pending_catalog_signature.len;
+    pending_catalog_signature_len = if (pending_catalog_signature_bad) 0 else t.len;
     @memcpy(pending_catalog_signature[0..pending_catalog_signature_len], t[0..pending_catalog_signature_len]);
 }
 
@@ -252,7 +264,12 @@ fn catalogTrusted(gpa: std.mem.Allocator, text: []const u8, sig: []const u8, key
 fn parseCatalog(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
     const sig = pending_catalog_signature[0..pending_catalog_signature_len];
-    defer pending_catalog_signature_len = 0;
+    const bad = pending_catalog_signature_bad;
+    defer clearSignatures();
+    if (bad) {
+        log.warn("catalog.json is ignored: its signature is not usable (too long)", .{});
+        return;
+    }
     if (!catalogTrusted(gpa, text, sig, key_dir)) return;
     const clean = backend.withoutBadUtf8(gpa, text) catch null;
     defer if (clean) |c| gpa.free(c);
@@ -308,17 +325,19 @@ const key_dir = "/etc/apk/keys";
 /// The signature read by the step before `parseLicenses` (empty: there was none).
 var pending_signature: [2048]u8 = undefined;
 var pending_signature_len: usize = 0;
+var pending_signature_bad = false;
 
 fn parseLicenseSignature(_: *backend.Builder, text: []const u8) void {
     const t = std.mem.trim(u8, text, " \t\r\n");
-    pending_signature_len = if (t.len <= pending_signature.len) t.len else 0;
+    pending_signature_bad = t.len > pending_signature.len;
+    pending_signature_len = if (pending_signature_bad) 0 else t.len;
     @memcpy(pending_signature[0..pending_signature_len], t[0..pending_signature_len]);
 }
 
 fn parseLicenses(b: *backend.Builder, text: []const u8) void {
     const gpa = std.heap.c_allocator;
     const sig = pending_signature[0..pending_signature_len];
-    defer pending_signature_len = 0;
+    defer clearSignatures();
     if (text.len > licenses.max_bytes) return;
     if (sig.len == 0 or !licenses.verifyAgainstKeys(gpa, key_dir, text, sig)) {
         log.warn("licenses.json is ignored: its signature is missing or is not by a key apk trusts", .{});
@@ -574,6 +593,17 @@ test "a catalog counts when signed by a trusted key, or unsigned unless signing 
     pending_catalog_signature_len = sig.len;
     parseCatalog(&b, "[{\"package\":\"mpv\",\"name\":\"Hijacked\"}]");
     try std.testing.expect(!b.have_catalog);
+    try std.testing.expectEqual(@as(usize, 0), pending_catalog_signature_len);
+
+    // A signature too long to keep is a bad signature, not "unsigned"; and a failed step clears what was kept.
+    const long: [3000]u8 = @splat('A');
+    parseCatalogSignature(&b, &long);
+    try std.testing.expect(pending_catalog_signature_bad);
+    parseCatalog(&b, "[{\"package\":\"mpv\",\"name\":\"Hijacked\"}]");
+    try std.testing.expect(!b.have_catalog);
+    try std.testing.expect(!pending_catalog_signature_bad);
+    pending_catalog_signature_len = 4;
+    clearSignatures();
     try std.testing.expectEqual(@as(usize, 0), pending_catalog_signature_len);
 }
 

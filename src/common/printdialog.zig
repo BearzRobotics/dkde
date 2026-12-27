@@ -94,6 +94,8 @@ const Dialog = struct {
     data: *anyopaque,
     options: Options,
     answered: bool = false,
+    /// The open "Save as PDF" question, so it is told when this window goes first.
+    file_ctx: ?*FileCtx = null,
     printer_names: std.ArrayList([:0]u8) = .empty,
     printer_labels: *gtk.StringList,
     printer: *gtk.DropDown,
@@ -335,6 +337,7 @@ const Dialog = struct {
 
     fn onDestroy(_: *gtk.Widget, self: *Dialog) callconv(.c) void {
         self.answer(null);
+        if (self.file_ctx) |c| c.dialog = null;
         if (self.feed.done) a.destroy(self.feed) else self.feed.dialog = null;
         for (self.printer_names.items) |n| a.free(n);
         self.printer_names.deinit(a);
@@ -384,6 +387,8 @@ const Dialog = struct {
         if (std.mem.eql(u8, self.printer_names.items[i], file_printer)) {
             // The PDF file is chosen now; the job runs after.
             const ctx = a.create(FileCtx) catch return;
+            if (self.file_ctx) |old| old.dialog = null;
+            self.file_ctx = ctx;
             ctx.* = .{ .dialog = self, .settings = @ptrCast(settings.as(gobject.Object).ref()), .setup = @ptrCast(setup.as(gobject.Object).ref()) };
             filepicker.show(.{ .kind = .save, .parent = self.window, .title = tr("Save as PDF"), .initial_name = self.options.file_name }, FileCtx, onFileChosen, ctx);
             return;
@@ -391,7 +396,7 @@ const Dialog = struct {
         self.finish(.{ .settings = settings, .page_setup = setup, .use_page_setup = self.options.page_setup });
     }
 
-    const FileCtx = struct { dialog: *Dialog, settings: *gtk.PrintSettings, setup: *gtk.PageSetup };
+    const FileCtx = struct { dialog: ?*Dialog, settings: *gtk.PrintSettings, setup: *gtk.PageSetup };
 
     fn onFileChosen(ctx: *FileCtx, files: []const *gio.File) void {
         defer {
@@ -399,15 +404,17 @@ const Dialog = struct {
             ctx.setup.as(gobject.Object).unref();
             a.destroy(ctx);
         }
+        const dialog = ctx.dialog orelse return; // the Print window went away while this was open
+        if (dialog.file_ctx == ctx) dialog.file_ctx = null;
         if (files.len == 0) return;
         const path = files[0].getPath() orelse {
-            dialogs.showError(ctx.dialog.window, tr("Cannot save the file"), tr("Choose a place on this computer, or in a folder mounted on it."));
+            dialogs.showError(dialog.window, tr("Cannot save the file"), tr("Choose a place on this computer, or in a folder mounted on it."));
             return;
         };
         defer glib.free(path);
         const owned = a.dupeSentinel(u8, std.mem.span(path), 0) catch return;
         defer a.free(owned);
-        ctx.dialog.finish(.{ .settings = ctx.settings, .page_setup = ctx.setup, .export_path = owned, .use_page_setup = ctx.dialog.options.page_setup });
+        dialog.finish(.{ .settings = ctx.settings, .page_setup = ctx.setup, .export_path = owned, .use_page_setup = dialog.options.page_setup });
     }
 
     fn finish(self: *Dialog, result: Answer) void {

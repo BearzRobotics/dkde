@@ -574,6 +574,12 @@ pub fn run(
             if ((try fingerprintOf(a, ev_list.items, td_list.items, g)) == e.value_ptr.fp) try gone.append(a, e.key_ptr.*);
         }
         for (forget.items) |uid| _ = state.remove(uid);
+        // The server losing most of the calendar at once (an empty or cut-off answer) looks like a fault there,
+        // not like deletions: keep the local copies, as the other direction does.
+        if (gone.items.len >= 3 and gone.items.len * 2 > liveCount(&state)) {
+            std.log.warn("dav: the server lists {d} of {d} synced items as gone; keeping the local copies", .{ gone.items.len, liveCount(&state) });
+            gone.clearRetainingCapacity();
+        }
         for (gone.items) |uid| {
             const g = groups.getPtr(uid).?;
             try removeGroup(a, cfg, ev_list.items, td_list.items, g);
@@ -998,6 +1004,20 @@ test "a lost or emptied calendar file does not empty the server" {
     const r2 = try f.sync();
     try testing.expectEqual(@as(usize, 0), r2.deleted_remote);
     try testing.expectEqual(@as(usize, 3), f.server.store.count());
+    try testing.expectEqual(@as(usize, 3), try f.eventCount());
+}
+
+test "the server losing most of the calendar does not empty it here" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.addEvent("a1", "One");
+    try f.addEvent("a2", "Two");
+    try f.addEvent("a3", "Three");
+    _ = try f.sync();
+    try testing.expectEqual(@as(usize, 3), f.server.store.count());
+    while (f.server.store.count() > 0) f.server.remove(f.server.store.keys()[0]);
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r.deleted_local);
     try testing.expectEqual(@as(usize, 3), try f.eventCount());
 }
 

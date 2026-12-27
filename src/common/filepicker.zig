@@ -89,6 +89,10 @@ const Picker = struct {
     filters: ?*gio.ListModel = null,
     note: *gtk.Label,
     answered: bool = false,
+    /// The window is gone: the model chain may still call back for a moment, and gets nothing.
+    dead: bool = false,
+    /// The open "Replace?" question, so it is told when this window goes first.
+    replace: ?*ReplaceCtx = null,
 
     fn create(o: Options, callback: Callback, data: *anyopaque) ?*Picker {
         const self = a.create(Picker) catch return null;
@@ -429,6 +433,7 @@ const Picker = struct {
     /// file filter allow; hidden ones only when asked.
     fn matchRow(item: *gobject.Object, data: ?*anyopaque) callconv(.c) c_int {
         const self: *Picker = @ptrCast(@alignCast(data.?));
+        if (self.dead) return 1;
         const info: *gio.FileInfo = @ptrCast(item);
         if (info.getIsHidden() != 0 or info.getIsBackup() != 0) {
             if (self.hidden.getActive() == 0) return 0;
@@ -559,6 +564,7 @@ const Picker = struct {
     }
 
     fn onSelectionChanged(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *Picker) callconv(.c) void {
+        if (self.dead) return;
         // Clicking a file in a Save window offers its name.
         if (self.kind == .save) {
             if (self.name) |n| {
@@ -687,13 +693,15 @@ const Picker = struct {
         }
     }
 
-    const ReplaceCtx = struct { picker: *Picker, file: *gio.File };
+    const ReplaceCtx = struct { picker: ?*Picker, file: *gio.File };
 
     /// A save over a file that exists asks first.
     fn askReplace(self: *Picker, file: *gio.File, name: [:0]const u8) void {
         _ = name;
         const ctx = a.create(ReplaceCtx) catch return;
         ctx.* = .{ .picker = self, .file = @ptrCast(file.as(gobject.Object).ref()) };
+        if (self.replace) |old| old.picker = null;
+        self.replace = ctx;
         dialogs.choose(self.window, tr("Replace the existing file?"), tr("A file with this name is already there. Saving replaces it."), &.{ "Cancel", "Replace" }, 0, ReplaceCtx, onReplaceAnswer, ctx);
     }
 
@@ -702,9 +710,11 @@ const Picker = struct {
             ctx.file.as(gobject.Object).unref();
             a.destroy(ctx);
         }
+        const picker = ctx.picker orelse return; // the picker went away while this was open
+        if (picker.replace == ctx) picker.replace = null;
         if (index != 1) return;
         const one = [_]*gio.File{ctx.file};
-        ctx.picker.finish(&one);
+        picker.finish(&one);
     }
 
     fn onCancel(_: *gtk.Button, self: *Picker) callconv(.c) void {
@@ -735,9 +745,19 @@ const Picker = struct {
     fn onDestroy(self: *Picker) void {
         // Closed by anything but a choice: the answer is "nothing chosen".
         self.answer(&.{});
+        if (self.replace) |c| c.picker = null;
+        // The widgets and the model chain are taken apart after this handler and may still call back: they get
+        // nothing (`dead`), and the struct is freed once that is over.
+        self.dead = true;
+        _ = glib.idleAdd(freeIdle, self);
+    }
+
+    fn freeIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Picker = @ptrCast(@alignCast(data.?));
         self.folder.as(gobject.Object).unref();
         if (self.filters) |f| f.as(gobject.Object).unref();
         a.destroy(self);
+        return 0;
     }
 };
 

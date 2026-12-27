@@ -609,7 +609,7 @@ fn sudoProgram() []const u8 {
     return "/usr/bin/sudo";
 }
 
-/// Between the password and a shell command's input: the shell discards
+/// Between the password and a command's input (any command with input, not only `sh`): the wrapping shell discards
 /// everything up to it, so a password sudo did not read goes no further.
 const input_marker = "dkde-input-6f1c3a9e5b2d4870";
 const skip_to_marker = "while IFS= read -r line; do [ \"$line\" = \"$0\" ] && break; done; exec \"$@\"";
@@ -659,7 +659,7 @@ fn scratchFile() c_int {
 fn spawnSudo(job: *Job) void {
     const a = std.heap.c_allocator;
     const password = job.secret orelse "";
-    const marked = !job.probing and !job.verifying and job.stdin_data.len > 0 and job.argv.len > 0 and std.mem.eql(u8, job.argv[0], "sh");
+    const marked = !job.probing and !job.verifying and job.stdin_data.len > 0 and job.argv.len > 0;
 
     var words: std.ArrayList([]const u8) = .empty;
     defer words.deinit(a);

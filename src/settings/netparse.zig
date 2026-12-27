@@ -237,7 +237,7 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
 
 // ---- values typed in the forms ------------------------------------------------------------------
 
-pub const CheckError = error{ BadAddress, BadPrefix, BadGateway, BadDns, AddressNeeded };
+pub const CheckError = error{ BadAddress, BadPrefix, BadGateway, BadDns, AddressNeeded, OneAddress };
 
 fn allDigits(s: []const u8) bool {
     if (s.len == 0) return false;
@@ -297,6 +297,16 @@ pub fn checkIp(ip: Ip, v6: bool) CheckError!void {
         try checkGateway(ip.gateway, v6);
     }
     try checkDns(ip.dns, v6);
+}
+
+/// `checkIp` for dhcpcd, which gets one `static ip_address=` value: several addresses are refused, not written.
+pub fn checkIpDhcpcd(ip: Ip) CheckError!void {
+    try checkIp(ip, false);
+    if (std.mem.eql(u8, ip.method, "manual")) {
+        var it = std.mem.tokenizeAny(u8, ip.address, " ,");
+        _ = it.next();
+        if (it.next() != null) return error.OneAddress;
+    }
 }
 
 /// One address or several, separated by commas or spaces.
@@ -393,6 +403,7 @@ pub fn describeCheck(e: CheckError) []const u8 {
         error.BadGateway => "The gateway is not a valid address.",
         error.BadDns => "A DNS server is not a valid address.",
         error.AddressNeeded => "A fixed address needs an address to use.",
+        error.OneAddress => "dhcpcd takes one fixed address per interface here; remove the others.",
     };
 }
 
@@ -404,6 +415,7 @@ pub fn describeCheck6(e: CheckError) []const u8 {
         error.BadGateway => "The gateway is not a valid address.",
         error.BadDns => "A DNS server is not a plain IPv6 address.",
         error.AddressNeeded => "A fixed address needs an address to use.",
+        error.OneAddress => "dhcpcd takes one fixed address per interface here; remove the others.",
     };
 }
 
@@ -638,6 +650,13 @@ test "dhcpcd block round trip and iface names" {
     try testing.expect(!validIface("a b"));
     try testing.expect(!validIface("../x"));
     try testing.expect(!validIface(""));
+}
+
+test "dhcpcd refuses several addresses" {
+    try checkIpDhcpcd(.{ .method = "manual", .address = "10.0.0.2/24" });
+    try testing.expectError(error.OneAddress, checkIpDhcpcd(.{ .method = "manual", .address = "10.0.0.2/24, 10.0.0.3/24" }));
+    try testing.expectError(error.OneAddress, checkIpDhcpcd(.{ .method = "manual", .address = "10.0.0.2/24 10.0.0.3/24" }));
+    try checkIpDhcpcd(.{ .method = "auto", .address = "10.0.0.2/24, 10.0.0.3/24" });
 }
 
 test "dhcpcd block with both families" {

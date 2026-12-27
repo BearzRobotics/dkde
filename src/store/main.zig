@@ -484,7 +484,12 @@ pub const Store = struct {
         } else {
             self.logText(std.fmt.bufPrint(&note_buf, "  failed{s}: {s}", .{ if (step.optional) " (optional)" else "", common.proc.lastError() }) catch "  failed");
         }
-        if (ok) step.parse(&job.builder, out) else if (!step.optional) job.note(common.proc.lastError());
+        if (ok) {
+            step.parse(&job.builder, out);
+        } else {
+            if (step.on_fail) |f| f();
+            if (!step.optional) job.note(common.proc.lastError());
+        }
         job.step += 1;
         self.nextStep();
     }

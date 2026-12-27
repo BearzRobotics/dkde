@@ -987,12 +987,16 @@ pub const NetworkPage = struct {
             .dns = std.mem.trim(u8, std.mem.span(self.dns6.as(gtk.Editable).getText()), " "),
         };
         var buf: [300]u8 = undefined;
-        np.checkIp(ip, false) catch |e| {
+        np.checkIpDhcpcd(ip) catch |e| {
             return self.static_msg.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{np.describeCheck(e)}, 0) catch "");
         };
         np.checkFixedV6(ip6) catch |e| {
             return self.static_msg.setText(std.fmt.bufPrintSentinel(&buf, "IPv6: {s}", .{np.describeCheck6(e)}, 0) catch "");
         };
+        // DNS is written only for a fixed family; a typed one for an automatic family would be dropped silently.
+        if ((manual or manual6) and ((!manual and ip.dns.len > 0) or (!manual6 and ip6.dns.len > 0))) {
+            return self.static_msg.setText(common.tr("DNS servers are only used for a family with a fixed address. Clear them, or choose a fixed address."));
+        }
         const block = if (manual or manual6) np.dhcpcdBlockBoth(gpa, iface, ip, ip6) catch return else gpa.dupe(u8, "") catch return;
         defer gpa.free(block);
         self.static_msg.setText(common.tr("Waiting for your password\u{2026}"));

@@ -367,6 +367,8 @@ pub const Step = struct {
     parse: *const fn (b: *Builder, text: []const u8) void,
     /// A step that may fail without the list being wrong (a catalog that is not there): its failure is not shown.
     optional: bool = false,
+    /// Runs when the command failed (so state kept between two steps, such as a signature, is not left for the next repository).
+    on_fail: ?*const fn () void = null,
 };
 
 pub const Provider = struct {

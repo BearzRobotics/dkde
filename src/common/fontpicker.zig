@@ -143,6 +143,8 @@ const Picker = struct {
     was_bold: bool = false,
     was_italic: bool = false,
     answered: bool = false,
+    /// The window is gone: the model chain may still call back for a moment, and gets nothing.
+    dead: bool = false,
 
     fn create(o: Options, callback: Callback, data: *anyopaque) ?*Picker {
         const self = a.create(Picker) catch return null;
@@ -385,12 +387,13 @@ const Picker = struct {
 
     fn filterRow(item: *gobject.Object, data: ?*anyopaque) callconv(.c) c_int {
         const self: *Picker = @ptrCast(@alignCast(data.?));
-        if (self.query.len == 0) return 1;
+        if (self.dead or self.query.len == 0) return 1;
         const object: *gtk.StringObject = @ptrCast(item);
         return @intFromBool(std.ascii.findIgnoreCase(std.mem.span(object.getString()), self.query) != null);
     }
 
     fn onSelectionChanged(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *Picker) callconv(.c) void {
+        if (self.dead) return;
         self.updatePreview();
     }
 
@@ -441,9 +444,18 @@ const Picker = struct {
 
     fn onDestroy(_: *gtk.Widget, self: *Picker) callconv(.c) void {
         self.answer(null);
+        // The widgets and the model chain are taken apart after this handler and may still call back: they get
+        // nothing (`dead`), and the struct is freed once that is over.
+        self.dead = true;
+        _ = glib.idleAdd(freeIdle, self);
+    }
+
+    fn freeIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Picker = @ptrCast(@alignCast(data.?));
         for (self.names.items) |n| a.free(n);
         self.names.deinit(a);
         a.free(self.query);
         a.destroy(self);
+        return 0;
     }
 };
