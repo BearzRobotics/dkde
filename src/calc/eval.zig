@@ -1174,6 +1174,8 @@ pub const Eval = struct {
     until_ns: ?i128 = null,
     /// User-function calls made by the float evaluator for the point being worked out (see `float`).
     float_calls: u32 = 0,
+    /// How many evaluations are open at once, across user-function calls (stack use).
+    nest: u32 = 0,
     ticks: u32 = 0,
 
     a: std.mem.Allocator,
@@ -1210,6 +1212,10 @@ pub const Eval = struct {
     }
 
     pub fn eval(self: *Eval, n: *const Node, b: ?*const Binding) Error!Number {
+        // The tree height (1500) and the call depth (64) are each safe alone; their product is not.
+        self.nest += 1;
+        defer self.nest -= 1;
+        if (self.nest > max_nest) return error.Recursion;
         const v = try self.evalRaw(n, b);
         if (self.mode.programmer) return self.wrapInt(v);
         return v;
@@ -1986,8 +1992,13 @@ pub const Eval = struct {
     /// Most user-function calls one float evaluation may make: f(n) = f(n-1) + f(n-1) doubles the work with
     /// every level, and a graph or a search asks for thousands of points.
     const max_float_calls = 100_000;
+    /// Most nested evaluations at once: more than one tallest tree (1500), far less than a stack's worth.
+    const max_nest = 3000;
 
     fn floatIn(self: *Eval, n: *const Node, x_name: []const u8, x: f64, b: ?*const FBind) Error!f64 {
+        self.nest += 1;
+        defer self.nest -= 1;
+        if (self.nest > max_nest) return error.Recursion;
         switch (n.*) {
             .number => |v| return v.toFloat(),
             .name => |nm| {
@@ -2029,6 +2040,30 @@ pub const Eval = struct {
                 };
             },
             .call => |c| {
+                // Forms that bind a name of their own are not worked out in floats.
+                const is = std.ascii.eqlIgnoreCase;
+                if (is(c.name, "diff") or is(c.name, "derivative") or is(c.name, "integral") or is(c.name, "integrate") or is(c.name, "limit")) return error.Domain;
+                if ((is(c.name, "sum") or is(c.name, "prod")) and c.args.len == 4 and c.args[1].* == .name and
+                    (is(c.name, "prod") or (!self.session.vars.contains(c.args[1].name.text) and calculus.uses(c.args[0], c.args[1].name.text))))
+                {
+                    const idx = c.args[1].name.text;
+                    const from = try self.floatIn(c.args[2], x_name, x, b);
+                    const to = try self.floatIn(c.args[3], x_name, x, b);
+                    if (!(from == @floor(from)) or !(to == @floor(to)) or @abs(from) > 1e15 or @abs(to) > 1e15) return error.NotInteger;
+                    if (to - from > 100_000) return error.TooLarge;
+                    const product = is(c.name, "prod");
+                    var acc: f64 = if (product) 1 else 0;
+                    var k = from;
+                    while (k <= to) : (k += 1) {
+                        self.float_calls += 1;
+                        if (self.float_calls > max_float_calls) return error.TooLarge;
+                        const bind = try self.a.create(FBind);
+                        bind.* = .{ .name = idx, .value = k, .next = b };
+                        const v = try self.floatIn(c.args[0], if (std.mem.eql(u8, idx, x_name)) "" else x_name, x, bind);
+                        acc = if (product) acc * v else acc + v;
+                    }
+                    return acc;
+                }
                 if (self.session.funcs.get(c.name)) |f| {
                     if (f.params.len != c.args.len) return error.WrongArguments;
                     self.depth += 1;
@@ -3607,4 +3642,37 @@ test "a sum of a million terms gives up when its time is up" {
         std.debug.print("the sum took {d} ms for a 200 ms limit\n", .{@divFloor(took, std.time.ns_per_ms)});
         return e;
     };
+}
+
+test "a recursive function with a tall body is refused, not run off the stack" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: Problem = .{};
+    var def: std.ArrayList(u8) = .empty;
+    try def.appendSlice(a, "f(x) = if(x<=0, 0, f(x-1)");
+    for (0..1400) |_| try def.appendSlice(a, "+1");
+    try def.appendSlice(a, ")");
+    _ = try run(a, &session, def.items, .{}, &problem);
+    try std.testing.expectError(error.Recursion, run(a, &session, "f(60)", .{}, &problem));
+}
+
+test "graphs evaluate sum and prod with their own index, and refuse integral and limit" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: Problem = .{};
+    var ev: Eval = .{ .a = a, .session = &session, .mode = .{}, .problem = &problem };
+    const constant = try parseExpr(a, "sum(x, x, 1, 4)", .{}, &problem);
+    try std.testing.expectEqual(@as(f64, 10), ev.float(constant, "x", 7));
+    const scaled = try parseExpr(a, "sum(k*x, k, 1, 3)", .{}, &problem);
+    try std.testing.expectEqual(@as(f64, 12), ev.float(scaled, "x", 2));
+    const product = try parseExpr(a, "prod(k, k, 1, 4) + x", .{}, &problem);
+    try std.testing.expectEqual(@as(f64, 25), ev.float(product, "x", 1));
+    const integ = try parseExpr(a, "integral(t, t, 0, x)", .{}, &problem);
+    try std.testing.expect(std.math.isNan(ev.float(integ, "x", 1)));
 }

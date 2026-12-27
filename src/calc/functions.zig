@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const num = @import("num.zig");
+const eval = @import("eval.zig");
 const Number = num.Number;
 const Error = num.Error;
 const Big = std.math.big.int.Managed;
@@ -538,10 +539,15 @@ fn sieve(a: std.mem.Allocator, limit: usize) Error![]bool {
     return s;
 }
 
+/// The largest sieve the window's own thread (the live preview) runs: a few milliseconds, not a second.
+/// The job thread, where Enter evaluates, has no such limit.
+const window_sieve_n = 5_000_000;
+
 fn nthprime(c: *const Ctx, a: []const Number) Error!Number {
     const n = try primeArg(a[0]);
     if (n < 1) return error.Domain;
     if (n > 3_000_000) return error.TooLarge;
+    if (eval.on_window_thread and n > window_sieve_n / 10) return error.TooLarge;
     const nf: f64 = @floatFromInt(n);
     const limit: usize = if (n < 6) 15 else @intFromFloat(nf * (@log(nf) + @log(@log(nf))) + 10);
     const s = try sieve(c.a, limit);
@@ -559,6 +565,7 @@ fn nthprime(c: *const Ctx, a: []const Number) Error!Number {
 fn primepi(c: *const Ctx, a: []const Number) Error!Number {
     const n = try primeArg(a[0]);
     if (n > 100_000_000) return error.TooLarge;
+    if (eval.on_window_thread and n > window_sieve_n) return error.TooLarge;
     const s = try sieve(c.a, @intCast(n));
     defer c.a.free(s);
     var count: i128 = 0;
