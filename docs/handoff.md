@@ -1,4 +1,4 @@
-# Handoff, 2026-12-24
+# Handoff, 2026-12-27
 
 Where dkde stands, what to do next, and the rules that govern the work. Written for
 whoever (person or AI) picks this up. Older dated handoffs were removed once what still
@@ -8,7 +8,69 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (v0.3.9-rc30 released 2026-12-24)
+## Start here (2026-12-27: rc31 released, rc32 half done)
+
+**State of the tree.** `v0.3.9-rc31` is tagged and published (pre-release, tarball + `.sha256`, built by
+`scripts/make-source-tarball.dksh`). Three commits sit on `master` after it and are **not pushed**: `adc65769`
+(tarball script retries a Zig fetch up to six times), `1f93e775` (dkterm 0.5.0), `49e52277` (Settings "Save as
+scheme"). `CHANGELOG.md` has them under `## Unreleased`. **rc32 is not cut.** To cut it: bump the version in
+`build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`, `src/xwm/src/main.zig`, rename the CHANGELOG
+heading, run `zig build test --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
+tag, `gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
+
+**Build machine (owner's note, 2026-12-27).** The FenrirOS package set is being rebuilt from scratch, so the
+`-devel` files this machine lacks (`wlroots-0.19` above all) cannot be installed until that is done. Until then:
+`dkde-compositor`, `dkde-xwm`-adjacent compositor code and the compositor-driven tests **do not compile here**; every
+`zig build` prints `unable to find dynamic system library "wlroots-0.19"` and reports one failed step (the known
+artefact; `StaticElfFile` warnings are noise). `zig ast-check` is syntax only. Changes in the new toolchain, to
+check once the rebuild lands: **mold is the default linker; the Zig bug that stopped it building C software is fixed;
+everything is built for a more generic x86_64** (broader compatibility, so a binary built before and after may differ
+in speed, not in behaviour). After the rebuild: install the wlroots dev package, run a full `zig build` and
+`zig build test --summary all`, and **compile the compositor for the first time since the snap work** (see below).
+
+**Never compiled, never run (all compositor code):** the snap glide and the preview that grows from the grabbed window
+(`anim.zig` `.glide`, `windowanim.zig` `startGlide`/`tickAnimations`, `pointerinput.zig` `stepSnapPreview`/`showSnapRect`,
+`main.zig` snap fields and `setMaximized`/`snapTo`/`stepSnap`); the lock-frame retry (`wlr_output_schedule_frame` when a
+commit fails while `lock_wait` is set; for the flaky `locked-after-black` test, unproven). If dkbuild's rc31 build
+fails in the compositor, the error is in this list: fix it and cut rc32. `anim.zig` has unit tests (11) that pass.
+
+**Built this stretch, tested headless or by unit tests, not seen on a screen** (look at each after a fresh login):
+
+- dkde-term: background picture (`src/term/background.zig`; keys `background-image`, `-fit`, `-opacity`), keyboard copy
+  mode (`copymode.zig`, Ctrl+Shift+Space), dkconsole mode **removed** (`docs/decisions/0004-no-dkconsole-mode-in-dkde-term.md`;
+  an old profile with `mode = "dkconsole"` logs a warning and loads normal), schemes from dkterm 0.5.0 and from files.
+- Settings > Terminal > Custom colours > **Save as scheme**: writes `~/.config/dkterm/schemes/NAME.toml` at once,
+  chooses it for the profile on Apply, drops the single-colour overrides; asks before replacing; the colour-scheme
+  drop-down lists the files. `schemeWithFiles` (reads `$HOME`/`$XDG_CONFIG_HOME`) has only been type-checked.
+- Store catalog signing (`catalog.json.sig`, `[apk] require-signed-catalog`, default off): **dkbuild must publish the
+  signature** before it is worth switching on. iCloud/Fastmail discovery allowlist (no iCloud account to test with).
+- `session.env` (`$XDG_STATE_HOME/dkde/session.env`, written by `dkde-session`): needs a fresh login; it is what
+  makes `gh` work in other ttys (the desktop has its own D-Bus session bus and keyring). Without a session use
+  `gh auth login --insecure-storage` or `GH_TOKEN`. In this clone, `gh`/`git push` here needed
+  `DBUS_SESSION_BUS_ADDRESS=unix:path=<the desktop's bus> XDG_RUNTIME_DIR=/tmp/dkde-runtime-1000` (the bus path changes
+  every login: read it from `/proc/<dkde-panel pid>/environ`).
+- `packaging/build.dksh` `SEAT=seatd|logind|auto` (the owner's change, in rc31): the logind path is untested.
+
+**Traps met this stretch**
+
+- The source-tarball script's Zig fetch of `zigimg` and `uucode` (`git+https`) fails with `HttpConnectionClosing` on the
+  first try; the retry loop fixes it (a real run needed one retry, 3½ minutes). If it fails six times, `zig fetch` the
+  GitHub archive URLs into a private `ZIG_GLOBAL_CACHE_DIR`, not the user's cache. Check the result by unpacking the
+  tarball and running `zig build` in it.
+- `/tmp` filled up once (0 MB free, 97% used afterwards): scratch folders from tarball tests are large. Clean them.
+- The ~14 stray `dbus-daemon`/`gnome-keyring-daemon` processes (parent PID 1) belong to the desktop session; the dksh
+  session asked that they are not killed without asking the owner.
+- dkterm cache: if a fetch reports a hash mismatch for dkterm, delete a stale `dkterm-0.5.0` entry from `~/.cache/zig/p`.
+
+**Waiting on others:** Orca is not packaged; the owner asked dkbuild. Then run it against each program with
+`NO_AT_BRIDGE` removed (spec 10.4). Release gates still open: DKDE-014 (clean-cache build isolation for two or more
+dissimilar apps) and DKDE-075 (classify legacy features). Also open: dhcpcd IPv6, quick-settings flyout overlap.
+
+**Next, in order:** (1) wait for the FenirOS rebuild, install the dev packages; (2) full build and test, compile the
+compositor; (3) push, cut rc32; (4) check the unseen list above on a screen; (5) the owner's list under "Next, in the
+owner's order" below.
+
+## Before that (v0.3.9-rc30 released 2026-12-24)
 
 **rc30** is a pre-release (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc30): the file conflict window
 (`src/files/conflict.zig`; `ops.zig` asks in `process`, before anything is renamed or merged), shake to find that keeps
