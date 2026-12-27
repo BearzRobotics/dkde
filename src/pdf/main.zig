@@ -611,8 +611,13 @@ const DocView = struct {
         self.closeDocument();
         self.session = session;
         const count = session.pageCount();
+        const points = self.allocator.alloc(layout_mod.Size, count) catch {
+            // The session is installed but would have no page table: close it again.
+            self.closeDocument();
+            return .failed;
+        };
         self.pages = count;
-        self.page_points = self.allocator.alloc(layout_mod.Size, count) catch return .failed;
+        self.page_points = points;
         for (0..count) |i| {
             const size = render.pageSize(session.doc, i);
             self.page_points[i] = if (size) |sz| layout_mod.usableSize(sz.w, sz.h) else .{ .w = 612, .h = 792 };
@@ -1048,7 +1053,7 @@ const DocView = struct {
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         const scale_ = @as(f64, @floatFromInt(width)) / @max(self.page_points[page].w, 1);
-        isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
+        _ = isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
         sf.flush();
         self.thumb_cache.put(self.allocator, page, sf) catch {
             sf.destroy();
@@ -1216,9 +1221,13 @@ const DocView = struct {
         // In the matrix, which the helper is given; a device scale is not.
         cr.scale(ratio, ratio);
         self.rotateContext(cr, index);
-        isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
+        const drawn = isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
         surface.setDeviceScale(ratio, ratio);
-        if (self.diag.incomplete) {
+        // The blank page stays cached on purpose: drawing it again at once would hang the same way.
+        if (!drawn) {
+            var buf: [96]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d} could not be drawn.", .{index + 1}, 0) catch "");
+        } else if (self.diag.incomplete) {
             var buf: [96]u8 = undefined;
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
         }
@@ -1738,11 +1747,20 @@ const DocView = struct {
     /// what is added goes after the signature, and checkers then report the
     /// file as changed after signing (a certified one may be called broken).
     fn askAboutSigned(self: *DocView) void {
+        self.askSigned(common.tr("Anything added is put after the signature. Programs that check signatures will then report that the file changed after it was signed, and a certified document may be called broken. Undo takes the changes out again until the file is saved.\n\nKeep the original, and save changes under another name. The change you just asked for was not made: ask for it again after allowing changes."));
+    }
+
+    /// The question for text recognition: it rewrites the whole file, so the signature does not survive.
+    fn askAboutSignedOcr(self: *DocView) void {
+        self.askSigned(common.tr("Recognising text rewrites the whole file, so its signature (and any certification) is lost from the result. Keep the original, and save the result under another name.\n\nNothing was changed: choose Recognise Text again after allowing changes."));
+    }
+
+    fn askSigned(self: *DocView, detail: [:0]const u8) void {
         const buttons = [_][*:0]const u8{ common.tr("Cancel"), common.tr("Allow Changes") };
         common.dialogs.choose(
             self.window.as(gtk.Window),
             common.tr("This file is signed"),
-            common.tr("Anything added is put after the signature. Programs that check signatures will then report that the file changed after it was signed, and a certified document may be called broken. Undo takes the changes out again until the file is saved.\n\nKeep the original, and save changes under another name. The change you just asked for was not made: ask for it again after allowing changes."),
+            detail,
             &buttons,
             0,
             Window,
@@ -1774,6 +1792,7 @@ const DocView = struct {
             return common.dialogs.showError(win, common.tr("Text recognition is not installed"), msg);
         };
         glib.free(prog);
+        if (!s.changes_allowed and s.isSigned()) return self.askAboutSignedOcr();
         if (s.doc.doc.crypt != null) return common.dialogs.showError(win, common.tr("Cannot recognise the text"), common.tr("This document is encrypted. Save an unencrypted copy first."));
 
         const job = self.allocator.create(OcrJob) catch return;
@@ -2873,7 +2892,7 @@ const DocView = struct {
         setup.setOrientation(if (size.w > size.h) .landscape else .portrait);
     }
 
-    fn onPrintPage(_: *gtk.PrintOperation, context: *gtk.PrintContext, page_nr: c_int, self: *DocView) callconv(.c) void {
+    fn onPrintPage(op: *gtk.PrintOperation, context: *gtk.PrintContext, page_nr: c_int, self: *DocView) callconv(.c) void {
         const s = self.session orelse return;
         const page: usize = @intCast(page_nr);
         if (page >= self.page_points.len) return;
@@ -2895,7 +2914,11 @@ const DocView = struct {
         defer pcr.destroy();
         pcr.setSourceRgb(1, 1, 1);
         pcr.paint();
-        isolate.renderPage(s.doc, page, pcr, fit * dots, &self.diag);
+        if (!isolate.renderPage(s.doc, page, pcr, fit * dots, &self.diag)) {
+            // Blank sheets are not printed as if they were the document.
+            op.cancel();
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Printing stopped"), common.tr("A page could not be drawn, so the print was cancelled."));
+        }
         sf.flush();
         cr.save();
         defer cr.restore();

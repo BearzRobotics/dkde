@@ -64,8 +64,9 @@ pub fn piecesOn(allocator: std.mem.Allocator, list: []const Event, date: Date) !
         // Where the occurrence that covers `date` began.
         const span: i64 = @max(0, ev.end_date.days() - ev.date.days());
         var back: i64 = 0;
-        var began = date;
-        while (back <= @min(span, max_back)) : (back += 1) {
+        // A single event began on its own date, however long it lasts.
+        var began = if (ev.repeat == .none) ev.date else date;
+        while (ev.repeat != .none and back <= @min(span, max_back)) : (back += 1) {
             if (events.startsOn(ev, date.addDays(-back))) {
                 began = date.addDays(-back);
                 break;
@@ -290,6 +291,16 @@ test "piecesOn: a long event is cut at midnight" {
     try std.testing.expect(!last[0].begins and last[0].ends);
     try std.testing.expectEqual(@as(u16, 0), last[0].start);
     try std.testing.expectEqual(@as(u16, 2 * 60), last[0].end);
+}
+
+test "piecesOn: an event longer than the look-back is not drawn as starting again" {
+    const a = std.testing.allocator;
+    var e = mk("long", d1, 22 * 60, 2 * 60);
+    e.end_date = d1.addDays(500);
+    const list = [_]Event{e};
+    const late = try piecesOn(a, &list, d1.addDays(450));
+    defer a.free(late);
+    try std.testing.expect(!late[0].begins and late[0].all_day);
 }
 
 test "piecesOn: a repeating event" {

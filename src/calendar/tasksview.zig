@@ -9,6 +9,7 @@ const gtk = @import("gtk4");
 const common = @import("common");
 const main = @import("main.zig");
 const editor = @import("editor.zig");
+const views_mod = @import("views.zig");
 
 const todos = common.todos;
 const events = common.events;
@@ -137,11 +138,13 @@ fn row(app: *App, box: *gtk.Box, t: *const todos.Todo, late: bool) void {
 
     const text = gtk.Box.new(.vertical, 0);
     text.as(gtk.Widget).setHexpand(1);
-    var tb: [600]u8 = undefined;
+    // A long title is cut (with an ellipsis), not dropped: the buffer holds the longest case.
+    var tb: [760]u8 = undefined;
+    const shown = shortTitle(t.title);
     const title = gtk.Label.new(if (t.done)
-        zstr(&tb, "<s>{s}</s>", .{escapeMarkup(t.title)})
+        zstr(&tb, "<s>{s}</s>{s}", .{ escapeMarkup(shown.text), if (shown.cut) "\u{2026}" else "" })
     else
-        zstr(&tb, "{s}", .{t.title}));
+        zstr(&tb, "{s}{s}", .{ shown.text, if (shown.cut) "\u{2026}" else "" }));
     if (t.done) title.setUseMarkup(1);
     title.setXalign(0);
     title.setWrap(1);
@@ -184,6 +187,14 @@ fn row(app: *App, box: *gtk.Box, t: *const todos.Todo, late: bool) void {
         _ = gtk.Widget.signals.destroy.connect(r.as(gtk.Widget), *Ctx, &ctxGone, c, .{});
     }
     box.append(r.as(gtk.Widget));
+}
+
+const Short = struct { text: []const u8, cut: bool };
+
+/// `title` cut to what a row can hold (between characters).
+fn shortTitle(title: []const u8) Short {
+    const text = views_mod.cut(title, 300);
+    return .{ .text = text, .cut = text.len < title.len };
 }
 
 /// `text` with the characters that are markup made harmless (in one of a few buffers that are reused).
@@ -462,4 +473,12 @@ fn saveTask(self: *Editor) void {
     todos.save(self.app.allocator, &self.app.cfg, t) catch return fail(self, "The task could not be saved.");
     self.app.todosChanged();
     self.window.destroy();
+}
+
+test "a long title is cut between characters, not dropped" {
+    var long: [800]u8 = undefined;
+    for (0..400) |i| @memcpy(long[i * 2 ..][0..2], "\u{e9}");
+    const s = shortTitle(&long);
+    try std.testing.expect(s.cut and s.text.len > 0 and s.text.len <= 300 and s.text.len % 2 == 0);
+    try std.testing.expect(!shortTitle("short").cut);
 }

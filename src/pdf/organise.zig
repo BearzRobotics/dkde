@@ -248,7 +248,7 @@ const Organiser = struct {
             3 => pcr.translate(0, size.w * scale),
         }
         pcr.rotate(@as(f64, @floatFromInt(item.turn)) * std.math.pi / 2.0);
-        isolate.renderPage(doc, item.page, pcr, scale, &self.diag);
+        _ = isolate.renderPage(doc, item.page, pcr, scale, &self.diag);
         sf.flush();
         cr.setSourceSurface(sf, 0, 0);
         cr.paint();

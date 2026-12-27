@@ -117,6 +117,23 @@ pub const Helper = struct {
     /// The document the helper holds, by its serial.
     loaded: u64 = 0,
     told: bool = false,
+    /// When the exchange under way must be over (`glib.getMonotonicTime`, microseconds), for the whole
+    /// of it: a helper that trickles bytes does not get a fresh wait each time (R5-PDF-001).
+    deadline: i64 = 0,
+    /// The last failure was the deadline: the page is not tried again, it would hang the same way.
+    timed_out: bool = false,
+
+    /// Starts the clock of one exchange.
+    fn arm(self: *Helper) void {
+        self.deadline = glib.getMonotonicTime() + @as(i64, page_timeout_ms) * 1000;
+        self.timed_out = false;
+    }
+
+    /// Milliseconds left to the deadline, 0 when it has passed.
+    fn left(self: *Helper) c_int {
+        const us = self.deadline - glib.getMonotonicTime();
+        return if (us <= 0) 0 else @intCast(@min(@divTrunc(us + 999, 1000), page_timeout_ms));
+    }
 
     pub fn alive(self: *const Helper) bool {
         return self.pid != 0;
@@ -156,8 +173,11 @@ pub const Helper = struct {
         var done: usize = 0;
         while (done < data.len) {
             var fds = [_]PollFd{.{ .fd = self.to, .events = 4, .revents = 0 }}; // POLLOUT
-            const ready = poll(&fds, 1, page_timeout_ms);
-            if (ready <= 0) return false;
+            const ready = poll(&fds, 1, self.left());
+            if (ready <= 0) {
+                self.timed_out = ready == 0;
+                return false;
+            }
             const n = write(self.to, data[done..].ptr, data.len - done);
             if (n <= 0) return false;
             done += @intCast(n);
@@ -169,8 +189,11 @@ pub const Helper = struct {
         var done: usize = 0;
         while (done < buf.len) {
             var fds = [_]PollFd{.{ .fd = self.from, .events = pollin, .revents = 0 }};
-            const ready = poll(&fds, 1, page_timeout_ms);
-            if (ready <= 0) return false;
+            const ready = poll(&fds, 1, self.left());
+            if (ready <= 0) {
+                self.timed_out = ready == 0;
+                return false;
+            }
             const n = read(self.from, buf[done..].ptr, buf.len - done);
             if (n <= 0) return false;
             done += @intCast(n);
@@ -180,7 +203,7 @@ pub const Helper = struct {
 
     fn give(self: *Helper, doc: *render.Document) bool {
         if (self.loaded == doc.serial) return true;
-        const req: Request = .{ .kind = @intFromEnum(Kind.open), .a = @intCast(doc.bytes.len), .b = @intCast(doc.password.len), .c = 0 };
+        const req: Request = .{ .kind = @backingInt(Kind.open), .a = @intCast(doc.bytes.len), .b = @intCast(doc.password.len), .c = 0 };
         if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(doc.bytes) or !self.sendAll(doc.password)) return false;
         var reply: Reply = undefined;
         if (!self.readAll(std.mem.asBytes(&reply))) return false;
@@ -192,7 +215,7 @@ pub const Helper = struct {
 
     fn giveBook(self: *Helper, b: *book.Book) bool {
         if (self.loaded == b.serial) return true;
-        const req: Request = .{ .kind = @intFromEnum(Kind.open_book), .a = @intCast(b.bytes.len), .b = 0, .c = 0 };
+        const req: Request = .{ .kind = @backingInt(Kind.open_book), .a = @intCast(b.bytes.len), .b = 0, .c = 0 };
         if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(b.bytes)) return false;
         var reply: Reply = undefined;
         if (!self.readAll(std.mem.asBytes(&reply))) return false;
@@ -209,10 +232,11 @@ pub const Helper = struct {
         const w = cairo_image_surface_get_width(target);
         const h = cairo_image_surface_get_height(target);
         if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) return false;
-        const req: Request = .{ .kind = @intFromEnum(Kind.render_book), .a = chapter, .b = @intCast(w), .c = @intCast(h) };
+        const req: Request = .{ .kind = @backingInt(Kind.render_book), .a = chapter, .b = @intCast(w), .c = @intCast(h) };
         const bp: BookPage = .{ .width = o.width, .height = o.height, .margin = o.margin, .font_size = o.font_size, .pixel_scale = o.pixel_scale, .page = page, .night = @intFromBool(night), .comic = @intFromBool(b.isComic()) };
         for (0..2) |_| {
             if (!self.alive() and !self.start()) return false;
+            self.arm();
             if (self.giveBook(b) and self.sendAll(std.mem.asBytes(&req)) and self.sendAll(std.mem.asBytes(&bp))) {
                 var reply: Reply = undefined;
                 if (self.readAll(std.mem.asBytes(&reply)) and reply.diag_len == 0) {
@@ -221,6 +245,7 @@ pub const Helper = struct {
                 }
             }
             self.stop();
+            if (self.timed_out) return false;
         }
         return false;
     }
@@ -276,8 +301,13 @@ pub const Helper = struct {
                 diag.note("helper-unavailable", "");
                 return false;
             }
+            self.arm();
             if (self.exchange(doc, index, scale, m, w, h, cr, diag)) return true;
             self.stop();
+            if (self.timed_out) {
+                diag.note("helper-failed", "");
+                return false;
+            }
             if (attempt == 1) diag.note("helper-failed", "");
         }
         return false;
@@ -285,7 +315,7 @@ pub const Helper = struct {
 
     fn exchange(self: *Helper, doc: *render.Document, index: usize, scale: f64, m: cairo.Matrix, w: c_int, h: c_int, cr: *cairo.Context, diag: *render.Diag) bool {
         if (!self.give(doc)) return false;
-        const req: Request = .{ .kind = @intFromEnum(Kind.render), .a = @intCast(index), .b = @intCast(w), .c = @intCast(h) };
+        const req: Request = .{ .kind = @backingInt(Kind.render), .a = @intCast(index), .b = @intCast(w), .c = @intCast(h) };
         const rr: Render = .{ .scale = scale, .xx = m.xx, .yx = m.yx, .xy = m.xy, .yy = m.yy, .x0 = m.x0, .y0 = m.y0 };
         if (!self.sendAll(std.mem.asBytes(&req)) or !self.sendAll(std.mem.asBytes(&rr))) return false;
         var reply: Reply = undefined;
@@ -323,10 +353,11 @@ pub fn shared() *Helper {
 /// Draws as `render.renderPage`, but in the helper. Where there is none to be
 /// had, the page is not drawn in the program's own process: it is left blank
 /// and noted.
-pub fn renderPage(doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag) void {
-    if (!shared().draw(doc, index, cr, scale, diag)) {
-        std.log.warn("page {d} not drawn: the page helper did not answer", .{index + 1});
-    }
+/// False when the page was not drawn, for the caller to say so.
+pub fn renderPage(doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag) bool {
+    if (shared().draw(doc, index, cr, scale, diag)) return true;
+    std.log.warn("page {d} not drawn: the page helper did not answer", .{index + 1});
+    return false;
 }
 
 // ---- the helper's side ------------------------------------------------------------------------
@@ -407,7 +438,7 @@ fn denySockets() bool {
     prog[4] = .{ .code = bpf_jge_k, .jt = 0, .jf = 1, .k = 0x40000000 };
     prog[5] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_kill_process };
     inline for (denied_syscalls, 0..) |sc, j| {
-        prog[6 + 2 * j] = .{ .code = bpf_jeq_k, .jt = 0, .jf = 1, .k = @intFromEnum(sc) };
+        prog[6 + 2 * j] = .{ .code = bpf_jeq_k, .jt = 0, .jf = 1, .k = @backingInt(sc) };
         prog[7 + 2 * j] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_errno };
     }
     prog[6 + 2 * n] = .{ .code = bpf_ret_k, .jt = 0, .jf = 0, .k = seccomp_ret_allow };
@@ -517,7 +548,7 @@ pub fn runHelper() u8 {
         var req: Request = undefined;
         if (!fdRead(std.mem.asBytes(&req))) return 0;
         switch (req.kind) {
-            @intFromEnum(Kind.open) => {
+            @backingInt(Kind.open) => {
                 if (doc) |d| d.close();
                 doc = null;
                 if (novel) |b| b.close();
@@ -535,7 +566,7 @@ pub fn runHelper() u8 {
                 const reply: Reply = .{ .status = status, .incomplete = 0, .diag_len = 0, .sandbox = level };
                 if (!fdWrite(std.mem.asBytes(&reply))) return 0;
             },
-            @intFromEnum(Kind.render) => {
+            @backingInt(Kind.render) => {
                 var rr: Render = undefined;
                 if (!fdRead(std.mem.asBytes(&rr))) return 0;
                 const w: usize = req.b;
@@ -571,7 +602,7 @@ pub fn runHelper() u8 {
                     for (0..h) |y| if (!fdWrite(data[y * stride ..][0 .. w * 4])) return 0;
                 }
             },
-            @intFromEnum(Kind.open_book) => {
+            @backingInt(Kind.open_book) => {
                 if (doc) |d| d.close();
                 doc = null;
                 if (novel) |b| b.close();
@@ -586,7 +617,7 @@ pub fn runHelper() u8 {
                 const reply: Reply = .{ .status = status, .incomplete = 0, .diag_len = 0, .sandbox = level };
                 if (!fdWrite(std.mem.asBytes(&reply))) return 0;
             },
-            @intFromEnum(Kind.render_book) => {
+            @backingInt(Kind.render_book) => {
                 var bp: BookPage = undefined;
                 if (!fdRead(std.mem.asBytes(&bp))) return 0;
                 const w: usize = req.b;
@@ -698,4 +729,12 @@ test "a page too large for the helper is drawn with fewer pixels, not left blank
         try std.testing.expect(r < c[2] and w <= max_side and h <= max_side and w * h <= max_pixels);
     }
     try std.testing.expectEqual(@as(f64, 2), fittingRatio(800, 1100, 2));
+}
+
+test "the helper's deadline covers the whole exchange" {
+    var h: Helper = .{};
+    h.arm();
+    try std.testing.expect(h.left() > 0 and h.left() <= page_timeout_ms);
+    h.deadline = glib.getMonotonicTime() - 1;
+    try std.testing.expectEqual(@as(c_int, 0), h.left());
 }

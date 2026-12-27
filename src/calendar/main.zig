@@ -313,6 +313,7 @@ pub const CalendarApp = struct {
     /// other work to end.
     open_ask: ?*OpenAsk = null,
     import_wanted: ?[:0]u8 = null,
+    count_job: ?*CountJob = null,
     /// The window was closed during a sync or import; it goes when that ends.
     close_after_work: bool = false,
     /// An import or a sync running away from the window.
@@ -722,10 +723,43 @@ pub const CalendarApp = struct {
 
     const OpenAsk = struct { app: ?*CalendarApp, path: [:0]u8 };
 
+    /// Counting what a file would bring in: the file is parsed off the window's thread.
+    const CountJob = struct {
+        job: common.background.Job = .{ .work = work, .finish = finish },
+        app: *CalendarApp,
+        path: [:0]u8,
+        found: anyerror!syncwork.Imported = error.ReadFailed,
+
+        fn work(job: *common.background.Job) void {
+            const self: *CountJob = @fieldParentPtr("job", job);
+            self.found = syncwork.countFile(std.heap.c_allocator, self.path, utcToLocal);
+        }
+
+        fn finish(job: *common.background.Job) void {
+            const self: *CountJob = @fieldParentPtr("job", job);
+            defer std.heap.c_allocator.destroy(self);
+            defer std.heap.c_allocator.free(self.path);
+            const app = self.app;
+            app.count_job = null;
+            // The window is closing.
+            if (job.abandoned) return;
+            app.askImportCounted(self.path, self.found);
+        }
+    };
+
     /// Asks before importing a file the program was started with: an import replaces events.
     fn askImport(self: *CalendarApp, path: [*:0]const u8) void {
-        const z = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
-        const found = syncwork.countFile(self.allocator, z, utcToLocal) catch {
+        if (self.count_job != null) return;
+        const z = std.heap.c_allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
+        const cj = std.heap.c_allocator.create(CountJob) catch return std.heap.c_allocator.free(z);
+        cj.* = .{ .app = self, .path = z };
+        self.count_job = cj;
+        _ = cj.job.start(200);
+    }
+
+    fn askImportCounted(self: *CalendarApp, path: [:0]const u8, counted: anyerror!syncwork.Imported) void {
+        const z = self.allocator.dupeSentinel(u8, path, 0) catch return;
+        const found = counted catch {
             self.allocator.free(z);
             common.dialogs.showError(self.window.as(gtk.Window), "The file could not be read as a calendar", "Files over 8 MB are not imported.");
             return;
@@ -751,6 +785,11 @@ pub const CalendarApp = struct {
         self.open_ask = null;
         if (index != 1) return self.allocator.free(ask.path);
         if (self.work != null) {
+            // One file waits at a time; the earlier one is still imported.
+            if (self.import_wanted != null) {
+                self.allocator.free(ask.path);
+                return self.say("Another import is already waiting. Try again when it is done.");
+            }
             self.import_wanted = ask.path;
             return;
         }
@@ -782,6 +821,10 @@ pub const CalendarApp = struct {
         }
         if (self.import_wanted) |path| self.allocator.free(path);
         self.import_wanted = null;
+        if (self.count_job) |cj| {
+            cj.job.abandoned = true;
+            cj.job.finishNow();
+        }
         // What is being written is finished, not cut off.
         if (self.work) |work| {
             work.job.abandoned = true;

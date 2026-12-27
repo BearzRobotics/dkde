@@ -588,7 +588,15 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .color = colors[@min(self.color.getSelected(), colors.len - 1)].value,
         .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
-    if (self.id) |existing| if (self.app.list.find(existing)) |old| events.carryOver(old, &ev);
+    if (self.id) |existing| if (self.app.list.find(existing)) |old| {
+        events.carryOver(old, &ev);
+        // Moving the first day keeps the rule and the skipped days (RFC 5545: DTSTART is only the
+        // first occurrence); carryOver drops them then, which would lose BYDAY, COUNT, UNTIL and EXDATE.
+        if (old.repeat == ev.repeat and !old.date.eql(ev.date)) {
+            ev.rrule = old.rrule;
+            ev.except = old.except;
+        }
+    };
     const cal_pick = self.calendar.getSelected();
     ev.calendar = if (cal_pick >= 1 and cal_pick - 1 < self.app.cals.items.len) self.app.cals.items[cal_pick - 1].id else "";
     // Labels: words between commas, each once, no commas inside.
