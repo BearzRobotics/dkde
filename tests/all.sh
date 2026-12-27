@@ -113,6 +113,10 @@ if [ -n "$quick" ]; then
 else
     prefix=$(mktemp -d) || exit 1
     check "install into an empty folder" zb --prefix "$prefix"
+    # dkde-xcomp is built apart; when it was, the two checks below look at it too.
+    if [ -x src/xcomp/zig-out/bin/dkde-xcomp ] && [ -d "$prefix/bin" ]; then
+        ln -sf "$PWD/src/xcomp/zig-out/bin/dkde-xcomp" "$prefix/bin/dkde-xcomp"
+    fi
     check "command-line contract" sh tests/cli-contract.sh "$prefix/bin"
     check "documentation covers every program" python3 -I tests/doc-coverage.py "$prefix/bin"
     if python3 -c 'import sympy, mpmath' 2>/dev/null; then

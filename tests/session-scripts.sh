@@ -291,10 +291,11 @@ cat > "$T/gu/bin/getent" <<'GETENT'
 #!/bin/sh
 case "$2" in
 guest) echo "guest:x:1500:1500:Guest:/home/guest:/bin/sh" ;;
-other) echo "other:x:1501:1501::/home/other:/bin/sh" ;;
-system) echo "system:x:999:999::/home/system:/bin/sh" ;;
-elsewhere) echo "elsewhere:x:1502:1502::/srv/elsewhere:/bin/sh" ;;
-grouped) echo "grouped:x:1503:1503::/home/grouped:/bin/sh" ;;
+other) echo "other:x:1501:1501:Guest:/home/other:/bin/sh" ;;
+system) echo "system:x:999:999:Guest:/home/system:/bin/sh" ;;
+elsewhere) echo "elsewhere:x:1502:1502:Guest:/srv/elsewhere:/bin/sh" ;;
+person) echo "person:x:1504:1504:A. Person:/home/person:/bin/sh" ;;
+grouped) echo "grouped:x:1503:1503:Guest:/home/grouped:/bin/sh" ;;
 *) exit 2 ;;
 esac
 GETENT
@@ -309,6 +310,7 @@ toml bad true ../x
 toml system true system
 toml elsewhere true elsewhere
 toml grouped true grouped
+toml person true person
 toml listed "true # on" grouped 'groups = ["wheel"]'
 # As root the script takes no configuration but the system's, so nothing here would be tested.
 if [ "$(id -u)" -ne 0 ]; then
@@ -323,6 +325,7 @@ if [ "$(id -u)" -ne 0 ]; then
     guest system greetd system && fail "guest: auth accepted a system account"
     guest elsewhere greetd elsewhere && fail "guest: auth accepted a home outside /home"
     guest grouped greetd grouped && fail "guest: auth accepted an account in groups greeter.toml does not list"
+    guest person greetd person && fail "guest: auth accepted a real person's account (not made by dkde-guest setup)"
     env PATH="$T/gu/bin:$PATH" DKDE_GUEST_CONFIG="$T/gu/none.toml" dksh "$G" status >/dev/null 2>&1 && fail "guest: status ready with no account"
 else
     echo "skip guest sign-in checks: run as root"

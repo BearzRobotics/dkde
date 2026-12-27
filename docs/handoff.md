@@ -402,3 +402,13 @@ dkbuild), TSK-001 (thread-id reuse in the root renice script), panel `Command` o
 title print ALIVE-ONLY. Lesson: the audit fix for the pickers (disconnecting the selection in `onDestroy`)
 crashed every file dialog because the model was already gone; `tests/dialogs-x11.py` caught it. Pickers now set
 `dead` and free in an idle. Not run for real: anything GUI beyond the dialogs script, the compositor on a screen.
+
+Second pass (same night): the plausible findings were worked through too; each report was re-read against the
+code, wrong ones left alone (CMP-010, CMP-011). Still open on purpose: R5-FIL-005 (stats and listing on the main
+loop), R5-HEX-004 (salvage reads), R5-PDF-001/002 (drawing and text off the GTK thread, sandbox for everything),
+R5-COM-009/015/024/028, R5-SES-006 (greeter decodes pictures in-process, now size-capped), R5-APP-008 (no SIGTERM
+handler for drafts), BLD-009/018, the `FileManager1` service and `.desktop` `Exec` bare names (BLD-010), titles for
+three dialogs-x11 scenarios. `events.carryOver` now keeps the rule when only the start moves; the editor's own
+workaround is redundant and can go. Unread parts (see each report): config.zig, gfx.zig GL internals, effect files,
+qemu/, protocols/, files window.zig (~2000 lines), labwc.zig, todos.zig, several settings pages, hex view.zig and
+hexpat/parse.zig. Nothing from this pass has been run on a real screen, a real greetd/polkit/dinit, or a printer.

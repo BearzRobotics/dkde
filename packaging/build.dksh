@@ -262,7 +262,7 @@ fn installExtras() {
 	const made = $(mktemp -d)
 	# greetd: the greeter session, and the PAM service it logs in through.
 	install -d ${etc}/greetd ${etc}/pam.d
-	sed "s|_greetd|${greetdUser}|" data/greetd/config.toml > ${made}/config.toml
+	sed -e "s|_greetd|${greetdUser}|" -e "s|^command = \"dkde-greeter-session\"|command = \"${prefix}/bin/dkde-greeter-session\"|" data/greetd/config.toml > ${made}/config.toml
 	installConfig("${made}/config.toml", "${etc}/greetd/config.toml", "644")
 	const pamBody = (pamForm == "debian" ? pamDebian : pamSystem)
 	# The guest's login rule comes first, so the guest is let in without a password; its home is made by the

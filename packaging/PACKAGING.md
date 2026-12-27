@@ -53,8 +53,11 @@ picks the wlroots version, `XCB_RANDR_PREFIX=DIR` a libxcb-randr that is not
 system-wide (`XCB_PREFIX=DIR` likewise for libxcb-composite, -damage and -xfixes).
 
 The Zig dependencies are pinned by hash in `build.zig.zon` and vendored in the
-tarball: zig-gobject (GTK bindings), zig-wayland, libghostty-vt (the terminal
-core, needs no C libraries), zigimg (in `third_party/`).
+tarball (the list and the versions are in `build.zig.zon`): zig-gobject (GTK
+bindings), zig-wayland, toml-zig, xml-zig, yaml-zig, dkman (with md-zig,
+gtroff-zig and regex-zig), pdf-zig, pdfrender-zig, ebook-zig, DKTermCore with
+libghostty-vt (the terminal core, needs no C libraries), and zigimg (in
+`third_party/`).
 
 ## 3. Building
 

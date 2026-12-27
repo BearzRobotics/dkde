@@ -140,13 +140,13 @@ fn plainSize(size) {
 	return true
 }
 
-# The account's line in /etc/passwd as [uid, gid, home, shell], or null.
+# The account's line in /etc/passwd as [uid, gid, home, shell, comment], or null.
 fn account(name) {
 	const found = capture(getent passwd $name)
 	if (found.status != 0) { return null }
 	const f = text.split(text.trim(found.out), ":")
 	if (len(f) < 7) { return null }
-	return [int(f[2]), int(f[3]), f[5], f[6]]
+	return [int(f[2]), int(f[3]), f[5], f[6], f[4]]
 }
 
 # Why the guest account must not be used, or "" when it is as it should be: an ordinary
@@ -158,6 +158,15 @@ fn problem(s) {
 	if (a == null) { return "there is no account ${s.name} (run: dkde-guest setup)" }
 	if (a[0] < 1000 || a[0] >= 60000) { return "${s.name} is not an ordinary account (user id ${a[0]})" }
 	if (a[2] != "/home/${s.name}") { return "its home is ${a[2]}, not /home/${s.name}" }
+	# Only the account that setup made: a person's own account named by mistake must not be signed in without
+	# a password (its home would be hidden under a tmpfs at every login).
+	if (a[4] != "Guest") { return "${s.name} was not made by dkde-guest setup (its comment is not Guest)" }
+	if (sys.uid() == 0) {
+		const shadow = capture(getent shadow $s.name)
+		const sf = text.split(text.trim(shadow.out), ":")
+		if (shadow.status != 0 || len(sf) < 2) { return "cannot read the password field of ${s.name}" }
+		if (!text.startsWith(sf[1], "!") && !text.startsWith(sf[1], "*")) { return "${s.name} has a password; the guest account must have none (passwd -l ${s.name})" }
+	}
 	const shown = capture(id -Gn $s.name)
 	if (shown.status != 0) { return "cannot read its groups" }
 	for (g in text.split(text.trim(shown.out), " ")) {

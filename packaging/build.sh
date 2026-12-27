@@ -221,7 +221,7 @@ install_extras() {
     made=$(mktemp -d) || die "cannot make a temporary folder"
     # greetd: the greeter session, and the PAM service it logs in through.
     install -d "$etc/greetd" "$etc/pam.d"
-    sed "s|_greetd|$GREETD_USER|" data/greetd/config.toml > "$made/config.toml"
+    sed -e "s|_greetd|$GREETD_USER|" -e "s|^command = \"dkde-greeter-session\"|command = \"$PREFIX/bin/dkde-greeter-session\"|" data/greetd/config.toml > "$made/config.toml"
     install_config "$made/config.toml" "$etc/greetd/config.toml" 644
     if [ "$PAM_FORM" = debian ]; then
         cat > "$made/greetd.pam" <<'PAM'

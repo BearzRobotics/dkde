@@ -398,6 +398,9 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("data/dkde-files.FileManager1.service"), .prefix, "share/dbus-1/services/dkde-files.FileManager1.service").step);
         // The Fluent icon theme goes where every toolkit looks for icon themes.
         b.installDirectory(.{ .source_dir = b.path("icons/Fluent"), .install_dir = .prefix, .install_subdir = "share/icons/Fluent" });
+        // The theme is derived from other icon sets: its licence text and the authors go with it.
+        b.installFile("icons/COPYING", "share/icons/Fluent/COPYING");
+        b.installFile("icons/AUTHORS", "share/icons/Fluent/AUTHORS");
         // Microsoft's Fluent UI System Icons for dkde's own controls; it inherits Fluent.
         b.installDirectory(.{ .source_dir = b.path("icons/dkde-ui"), .install_dir = .prefix, .install_subdir = "share/icons/dkde-ui" });
         // Its place icons (folders, home, trash), behind whatever icon theme is chosen.

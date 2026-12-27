@@ -33,6 +33,7 @@ const gpa = std.heap.c_allocator;
 extern fn dlsym(handle: ?*anyopaque, name: [*:0]const u8) ?*anyopaque;
 extern fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
 extern fn execv(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
+extern fn unsetenv(name: [*:0]const u8) c_int;
 extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 const RTLD_DEFAULT: ?*anyopaque = null;
 const layer_lib = "libgtk4-layer-shell.so.0";
@@ -237,6 +238,9 @@ const Assist = struct {
     free: usize = 0,
     /// The window that was just snapped (the active one when the list first arrives), and the ones placed since.
     excluded: ?*common.desktop.Window = null,
+    /// An excluded window was found (it may have closed since); none is picked a second time.
+    had_excluded: bool = false,
+    retries: u32 = 0,
     placed: std.ArrayList(*common.desktop.Window) = .empty,
     fixed: *gtk.Fixed,
     /// What the lists were last built from; they are rebuilt only when it changes, so a click is never lost to a
@@ -311,18 +315,21 @@ const Assist = struct {
 
     fn ignore(_: *anyopaque) void {}
 
-    var retries: u32 = 0;
-
     fn onRetry(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Assist = @ptrCast(@alignCast(data.?));
         self.refill();
-        retries += 1;
-        return if (retries < 6 and self.excluded == null) 1 else 0;
+        self.retries += 1;
+        return if (self.retries < 6 and !self.had_excluded) 1 else 0;
     }
 
     fn onWindows(data: *anyopaque) void {
         const self: *Assist = @ptrCast(@alignCast(data));
         self.refill();
+    }
+
+    fn containsWindow(wins: []const *common.desktop.Window, w: *common.desktop.Window) bool {
+        for (wins) |x| if (x == w) return true;
+        return false;
     }
 
     fn isPlaced(self: *Assist, w: *common.desktop.Window) bool {
@@ -334,9 +341,20 @@ const Assist = struct {
     /// Fills every empty zone's list with the windows still free to place.
     fn refill(self: *Assist) void {
         const wins = self.desktop.windows();
-        if (self.excluded == null) {
+        // A closed window's pointer must not stay in the lists: its address can be reused by another window.
+        if (self.excluded) |e| if (!containsWindow(wins, e)) {
+            self.excluded = null;
+        };
+        var kept: usize = 0;
+        for (self.placed.items) |p| if (containsWindow(wins, p)) {
+            self.placed.items[kept] = p;
+            kept += 1;
+        };
+        self.placed.shrinkRetainingCapacity(kept);
+        if (self.excluded == null and !self.had_excluded) {
             for (wins) |w| if (w.activated and w.ready) {
                 self.excluded = w;
+                self.had_excluded = true;
                 break;
             };
         }
@@ -461,6 +479,22 @@ fn layerShell() ?Layer {
     }
     if (l.is_supported() == 0) return null;
     return l;
+}
+
+/// The layer-shell library is loaded now; take it out of the environment again so programs started from
+/// here (dkde-pointer) do not inherit it. What the user had in LD_PRELOAD stays.
+fn restorePreload() void {
+    if (glib.getenv("DKDE_SNAP_CHILD") == null) return;
+    const now = if (glib.getenv("LD_PRELOAD")) |v| std.mem.span(v) else return;
+    if (!std.mem.startsWith(u8, now, layer_lib)) return;
+    const rest = std.mem.trimStart(u8, now[layer_lib.len..], " ");
+    if (rest.len == 0) {
+        _ = unsetenv("LD_PRELOAD");
+        return;
+    }
+    var buf: [1024]u8 = undefined;
+    const value = std.fmt.bufPrintSentinel(&buf, "{s}", .{rest}, 0) catch return;
+    _ = setenv("LD_PRELOAD", value.ptr, 1);
 }
 
 /// Starts this program again with gtk4-layer-shell preloaded, unless it already is.
@@ -606,6 +640,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var plain: [8][*:0]const u8 = undefined;
     for (argv[0..count], 0..) |a, i| plain[i] = a.?;
     reexecWithLayerShell(plain[0..count]);
+    restorePreload();
 
     common.perf.init(); // before GTK: it picks the renderer
     const gtk_app = gtk.Application.new("org.dkde.snap", .{});

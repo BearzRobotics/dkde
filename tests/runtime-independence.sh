@@ -36,7 +36,10 @@ case $WAYLAND_DISPLAY in
 esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+pid=
+# An interrupt or the end of the run stops the program that is still running, then clears the folder.
+trap '[ -z "$pid" ] || kill -KILL "$pid" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM
 status=0
 ran=0
 
@@ -85,7 +88,12 @@ for app in $apps; do
     sleep "$wait_s"
     if kill -0 "$pid" 2>/dev/null; then
         kill -TERM "$pid" 2>/dev/null
+        # A program that ignores SIGTERM (a stuck dialog) is given ten seconds, then killed: that is a failure.
+        n=0
+        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+        if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null; fi
         wait "$pid" 2>/dev/null; rc=$?
+        [ "$n" -lt 100 ] || rc=hang
         case $rc in
             0|143)
                 if grep -E 'panic|Segmentation fault|SafeAllocator|CRITICAL|leaked' "$log" >/dev/null; then
@@ -95,6 +103,7 @@ for app in $apps; do
                 else
                     echo "ok   $app"
                 fi ;;
+            hang) echo "FAIL $app: still running ten seconds after SIGTERM"; status=1 ;;
             *) echo "FAIL $app: running, but exit $rc after SIGTERM"; status=1 ;;
         esac
     else
@@ -103,6 +112,7 @@ for app in $apps; do
         sed 's/^/       /' "$log" | tail -n 5
         status=1
     fi
+    pid=
 done
 [ "$ran" -gt 0 ] || { echo "FAIL: nothing was run"; status=1; }
 exit $status
