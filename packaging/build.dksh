@@ -22,6 +22,8 @@
 #              (default auto: by which of system-auth and common-auth /etc/pam.d has)
 #   INIT       dinit | systemd | sysvinit | none   which service files to install (default dinit)
 #   GREETD_USER  the account greetd runs the greeter as           (default _greetd)
+#   SEAT       seatd | logind | auto   where the session gets its seat (default auto: logind when elogind is
+#              installed). With logind the dinit greetd service does not depend on seatd and no seatd service is installed
 #   COMPOSITOR yes | no   build and install dkde-compositor (wlroots)   (default yes)
 #   WM         yes | no   build and install dkde-wm (X11, XCB)          (default yes)
 #   XCOMP      yes | no   build and install dkde-xcomp (X11 compositing manager, EGL/GLES2)  (default: same as WM)
@@ -54,6 +56,14 @@ const flags = setting("FLAGS", "")
 var pamForm = setting("PAM_FORM", "auto")
 const initSystem = setting("INIT", "dinit")
 const greetdUser = setting("GREETD_USER", "_greetd")
+# logind (elogind or systemd) and seatd must not both run: two programs then fight over the virtual terminal.
+var seat = setting("SEAT", "auto")
+if (seat == "auto") {
+	seat = "seatd"
+	for (candidate in ["/usr/lib/elogind/elogind", "/usr/libexec/elogind", "/lib/elogind/elogind", "/usr/lib/systemd/systemd-logind"]) {
+		if (status(test -x $candidate) == 0) { seat = "logind" }
+	}
+}
 const withCompositor = setting("COMPOSITOR", "yes")
 const withWm = setting("WM", "yes")
 const withXcomp = setting("XCOMP", withWm)
@@ -273,7 +283,15 @@ fn installExtras() {
 		install -d ${destdir}/lib/dinit.d
 		for (entry in glob("data/dinit.d/*")) {
 			const name = path.base(entry)
-			installConfig(name == "seatd" ? "${made}/seatd.dinit" : entry, "${destdir}/lib/dinit.d/${name}", "644")
+			var source = name == "seatd" ? "${made}/seatd.dinit" : entry
+			if (seat == "logind") {
+				if (name == "seatd") { continue }
+				if (name == "greetd") {
+					grep -v "^depends-on *= *seatd" $entry > ${made}/greetd.dinit
+					source = "${made}/greetd.dinit"
+				}
+			}
+			installConfig(source, "${destdir}/lib/dinit.d/${name}", "644")
 		}
 	} else if (initSystem == "systemd") {
 		# The distribution's own unit stays (the new one goes beside it), and ExecStart names the greetd that this
@@ -286,7 +304,7 @@ fn installExtras() {
 	} else if (initSystem == "sysvinit") {
 		install -d ${etc}/rc.d
 		installConfig("data/sysvinit/greetd", "${etc}/rc.d/rc.greetd", "755")
-		installConfig("${made}/seatd.sysv", "${etc}/rc.d/rc.seatd", "755")
+		if (seat != "logind") { installConfig("${made}/seatd.sysv", "${etc}/rc.d/rc.seatd", "755") }
 	} else if (initSystem != "none") {
 		rm -rf $made
 		die("unknown INIT=${initSystem}")
