@@ -542,7 +542,15 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     c._wlr_log(c.WLR_INFO, "output %s added: %dx%d at %d mHz, scale %.2f%s%s", output.name, output.width, output.height, output.refresh, @as(f64, output.scale), @as([*:0]const u8, if (saved != null) ", settings restored" else ""), @as([*:0]const u8, if (shown) "" else ", COULD NOT BE TURNED ON"));
     c.wlr_output_state_finish(&state);
 
-    const out = gpa.create(Output) catch return;
+    const out = gpa.create(Output) catch {
+        // Lit but never drawn is worse than off.
+        var off: c.wlr_output_state = undefined;
+        c.wlr_output_state_init(&off);
+        c.wlr_output_state_set_enabled(&off, false);
+        _ = c.wlr_output_commit_state(output, &off);
+        c.wlr_output_state_finish(&off);
+        return;
+    };
     out.* = .{ .output = output };
     listen(&output.events.frame, &out.frame, Output.onFrame);
     listen(&output.events.request_state, &out.request_state, Output.onRequestState);
@@ -1160,7 +1168,7 @@ pub const Toplevel = struct {
         if (!self.listed or server.locked or !onActiveWorkspace(self)) return;
         if (server.seat.*.keyboard_state.focused_surface) |surface| {
             const same = for (server.toplevels.items) |t| {
-                if (t.surf() == @as(?*c.wlr_surface, surface)) break t.xs != null and t.xs.?.pid == x.pid;
+                if (t.surf() == @as(?*c.wlr_surface, surface)) break t.xs != null and x.pid != 0 and t.xs.?.pid == x.pid;
             } else false;
             if (!same) return;
         }
@@ -2176,6 +2184,11 @@ fn toggleGroup() void {
         }
     }
     const p = partner orelse return;
+    // The tab strip and the cycling hold at most this many tabs.
+    if (p.group != 0) {
+        var members: [32]*Toplevel = undefined;
+        if (groupMembers(p.group, &members) >= members.len) return;
+    }
     if (p.group == 0) {
         const id = server.next_group;
         server.next_group += 1;
@@ -2228,7 +2241,7 @@ fn updateTabUi() void {
         for (members[0..n], 0..) |m, k| {
             const color = if (m == t) [4]f32{ 0.21, 0.52, 0.89, 1 } else [4]f32{ 0.45, 0.47, 0.52, 1 };
             const box = layout.Rect{ .x = r.x + @as(i32, @intCast(k)) * (seg + 2), .y = r.y - 7, .w = seg, .h = 5 };
-            if (sceneRect(server.trees[4], box, color)) |rect| server.tab_rects.append(gpa, rect) catch {};
+            if (sceneRect(server.trees[4], box, color)) |rect| server.tab_rects.append(gpa, rect) catch c.wlr_scene_node_destroy(&rect.*.node);
         }
     }
 }
@@ -3001,8 +3014,9 @@ fn onNewLayerSurface(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     }
     const layer: usize = surface.pending.layer;
     const parent = server.trees[if (layer >= 2) layer + 1 else layer];
-    const scene = c.wlr_scene_layer_surface_v1_create(parent, surface) orelse return;
-    const self = gpa.create(LayerSurface) catch return;
+    // A surface that cannot be shown is refused, not left as a client that waits for a configure.
+    const scene = c.wlr_scene_layer_surface_v1_create(parent, surface) orelse return c.wlr_layer_surface_v1_destroy(surface);
+    const self = gpa.create(LayerSurface) catch return c.wlr_layer_surface_v1_destroy(surface);
     self.* = .{ .surface = surface, .scene = scene };
     // Not in the list, the hit test would take its data for a window's: refuse it.
     server.layer_surfaces.append(gpa, self) catch {

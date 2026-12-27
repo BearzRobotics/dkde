@@ -71,7 +71,8 @@ const Win = struct {
     /// the server says the shape changed.
     shape: ?[]c.xcb_rectangle_t = null,
     shape_known: bool = false,
-    /// It, or the window inside its frame, draws its own shadow margin: it is not dressed again. Null: not asked yet.
+    /// It draws its own shadow margin (read from the window itself, which dkde-wm leaves a direct child of the
+    /// root): it is not dressed again. Null: not asked yet.
     own_shadow: ?bool = null,
 };
 
@@ -113,7 +114,8 @@ var screen_index: c_int = 0;
 var wins: std.ArrayList(*Win) = .empty;
 var ghosts: std.ArrayList(Ghost) = .empty;
 var layers: std.ArrayList(gl.Layer) = .empty;
-var running = true;
+/// Cleared by the signal handler; read by the loop.
+var running = std.atomic.Value(bool).init(true);
 
 var cfg: config.Config = .{};
 
@@ -212,16 +214,6 @@ fn pixmapProp(win: c.xcb_window_t, prop: c.xcb_atom_t) ?u32 {
     if (reply.*.format != 32 or reply.*.value_len < 1) return null;
     const data: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
     return data[0];
-}
-
-fn cardinals(win: c.xcb_window_t, prop: c.xcb_atom_t, out: []u32) usize {
-    const reply = c.xcb_get_property_reply(conn, c.xcb_get_property(conn, 0, win, prop, c.XCB_ATOM_CARDINAL, 0, @intCast(out.len)), null) orelse return 0;
-    defer std.c.free(reply);
-    if (reply.*.format != 32) return 0;
-    const n = @min(out.len, reply.*.value_len);
-    const data: [*]const u32 = @ptrCast(@alignCast(c.xcb_get_property_value(reply)));
-    @memcpy(out[0..n], data[0..n]);
-    return n;
 }
 
 // ---- windows ----------------------------------------------------------------------------------------------
@@ -726,7 +718,8 @@ fn currentPost(now: u32) gl.Post {
         }
     }
     if (cfg.effects.motion_blur) {
-        if (anyAnimation()) motion_ms = now;
+        // Weather, ripples and the pointer finder run all the time; they are not movement to blur.
+        if (windowsMoving()) motion_ms = now;
         const since = now -% motion_ms;
         if (motion_ms != 0 and since < 180) p.motion = @as(f32, @floatFromInt(cfg.effects.motion_blur_amount)) / 100.0 * (1 - @as(f32, @floatFromInt(since)) / 180.0);
     }
@@ -828,7 +821,7 @@ fn refreshFocus() void {
     const client = windowProp(root, a_active_window) orelse return;
     active_id = frameOf(client);
     if (cfg.effects.dim_parent == 0) return;
-    // A dialog dims the window it belongs to (and that one's own parent, and so on, a few levels).
+    // A dialog dims the window it belongs to (one level: the frame's own transient-for, when the client has none).
     var up = windowProp(client, a_transient_for);
     if (up == null and active_id != client and active_id != 0) up = windowProp(active_id, a_transient_for);
     if (up) |parent| dim_id = frameOf(parent);
@@ -995,10 +988,15 @@ fn nightAmount(now: u32) f32 {
     return night_cached;
 }
 
-fn anyAnimation() bool {
-    if (ghosts.items.len > 0 or cube_turn != null or zoomMoving() or ripplesLive() or finder_ms != 0 or weatherKind() != null) return true;
+/// Something on the screen is moving because of windows or the desktop (not the continuous effects).
+fn windowsMoving() bool {
+    if (ghosts.items.len > 0 or cube_turn != null or zoomMoving()) return true;
     for (wins.items) |w| if (w.open != null) return true;
     return false;
+}
+
+fn anyAnimation() bool {
+    return windowsMoving() or ripplesLive() or finder_ms != 0 or weatherKind() != null;
 }
 
 fn paint() void {
@@ -1233,6 +1231,8 @@ fn loadConfig() void {
         warn("{s}: cannot be read; keeping the settings in use", .{path});
         return;
     };
+    // The filter the key stepped to stays unless the file's own choice changed (any write to a watched file comes here).
+    const old_filter = cfg.effects.filter;
     config.free(gpa, cfg);
     cfg = fresh;
     for (warnings.items) |w| warn("{s}: {s}", .{ path, w });
@@ -1241,7 +1241,7 @@ fn loadConfig() void {
         defer gpa.free(look);
         if (config.reducedMotion(gpa, look)) config.calm(&cfg.effects);
     };
-    filter = cfg.effects.filter;
+    if (cfg.effects.filter != old_filter) filter = cfg.effects.filter;
     if (!cfg.effects.zoom) zoom_target = 1;
     if (!cfg.effects.lens) lens_on = false;
     gl_failed = false;
@@ -1432,8 +1432,10 @@ fn reconcile() void {
     } else if (!active and wanted()) activate();
 }
 
+extern fn ppoll(fds: [*]c.struct_pollfd, n: c_ulong, timeout: ?*const std.c.timespec, mask: *const c.sigset_t) c_int;
+
 fn onSignal(_: c_int) callconv(.c) void {
-    running = false;
+    running.store(false, .release);
 }
 
 /// SIGUSR1: write the next frame to a picture (a test aid; the path is $DKDE_XCOMP_DUMP, or
@@ -1562,6 +1564,14 @@ pub fn main(init: std.process.Init.Minimal) !void {
     a_request = intern(fx.request_message);
 
     screen_index = screen_num;
+    // Blocked except inside ppoll, so a signal cannot arrive between the loop's test and the sleep and be missed.
+    var wait_mask: c.sigset_t = undefined;
+    var blocked: c.sigset_t = undefined;
+    _ = c.sigemptyset(&blocked);
+    _ = c.sigaddset(&blocked, c.SIGTERM);
+    _ = c.sigaddset(&blocked, c.SIGINT);
+    _ = c.sigaddset(&blocked, c.SIGUSR1);
+    _ = c.sigprocmask(c.SIG_BLOCK, &blocked, &wait_mask);
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
     _ = c.signal(c.SIGUSR1, onDumpSignal);
@@ -1583,7 +1593,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .{ .fd = config_fd, .events = c.POLLIN, .revents = 0 },
     };
     var water_ms: u32 = 0;
-    while (running) {
+    while (running.load(.acquire)) {
         while (c.xcb_poll_for_event(conn)) |ev| {
             defer std.c.free(ev);
             handle(ev);
@@ -1604,8 +1614,11 @@ pub fn main(init: std.process.Init.Minimal) !void {
         }
         if (dump_requested) {
             dump_requested = false;
-            gl.Renderer.dump_next = true;
-            need_paint = true;
+            // Only a frame that is being drawn now; a request made while compositing is off would dump a later one.
+            if (active) {
+                gl.Renderer.dump_next = true;
+                need_paint = true;
+            }
         }
         const frame_ms: u32 = 8;
         const since = now -% last_paint_ms;
@@ -1634,7 +1647,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
             const left: c_int = @intCast(@min(reseed_at -% nowMs(), 400));
             if (timeout < 0 or left < timeout) timeout = left;
         }
-        _ = c.poll(&fds, if (config_fd >= 0) 2 else 1, timeout);
+        var ts: std.c.timespec = .{ .sec = @divTrunc(timeout, 1000), .nsec = @rem(timeout, 1000) * 1_000_000 };
+        _ = ppoll(&fds, if (config_fd >= 0) 2 else 1, if (timeout < 0) null else &ts, &wait_mask);
         if (config_fd >= 0 and fds[1].revents & c.POLLIN != 0 and configChanged()) loadConfig();
     }
     if (active) deactivate();

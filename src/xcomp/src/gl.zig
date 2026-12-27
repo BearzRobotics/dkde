@@ -735,7 +735,6 @@ pub const Renderer = struct {
         return out;
     }
 
-    /// The cube: the old workspace's last picture and the live scene on faces, turned to `cb.pos`.
     /// A flat change between desktops: two pictures of the screen moved, scaled, turned or faded into each other.
     fn drawFlat(self: *Renderer, cb: Cube, target: c.GLuint) void {
         var faces: [2]cube_mod.Face = undefined;
@@ -760,6 +759,7 @@ pub const Renderer = struct {
         }
     }
 
+    /// The cube: the old workspace's last picture and the live scene on faces, turned to `cb.pos`.
     fn drawCube(self: *Renderer, cb: Cube, target: c.GLuint) void {
         if (cb.style != null) return self.drawFlat(cb, target);
         const fw: f32 = @floatFromInt(self.w);

@@ -112,8 +112,12 @@ pub const Manager = struct {
                 t.win.minimized = false;
                 t.win.activated = false;
                 t.win.fullscreen = false;
-                for (std.mem.bytesAsSlice(u32, e.state.slice(u8))) |state| {
-                    switch (@as(zwlr.ForeignToplevelHandleV1.State, @fromBackingInt(@intCast(state)))) {
+                // An array that is not a whole number of u32 loses its tail instead of asserting.
+                const bytes = e.state.slice(u8);
+                var at: usize = 0;
+                while (at + 4 <= bytes.len) : (at += 4) {
+                    const bits: u32 = @bitCast(bytes[at..][0..4].*);
+                    switch (@as(zwlr.ForeignToplevelHandleV1.State, @fromBackingInt(@bitCast(bits)))) {
                         .maximized => t.win.maximized = true,
                         .minimized => t.win.minimized = true,
                         .activated => t.win.activated = true,

@@ -231,9 +231,9 @@ pub fn openOverview(expo: bool) void {
         ov.hover_tile = server.ws.active;
     } else {
         const area = workArea();
-        const sizes = gpa.alloc(overview.Size, visible.items.len) catch return;
+        const sizes = gpa.alloc(overview.Size, visible.items.len) catch return destroyOverview();
         defer gpa.free(sizes);
-        const places = gpa.alloc(overview.Place, visible.items.len) catch return;
+        const places = gpa.alloc(overview.Place, visible.items.len) catch return destroyOverview();
         defer gpa.free(places);
         for (visible.items, 0..) |t, k| {
             const g = geometryOf(t);

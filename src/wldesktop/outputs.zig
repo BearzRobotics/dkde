@@ -16,6 +16,8 @@ const log = std.log.scoped(.outputs);
 const Mode = struct {
     handle: *zwlr.OutputModeV1,
     info: desktop.Mode = .{ .width = 0, .height = 0 },
+    /// The compositor withdrew this mode; it is dropped at the next `done`.
+    finished: bool = false,
 };
 
 const Head = struct {
@@ -35,6 +37,8 @@ const Head = struct {
 /// A wl_output with the name it announced, to match a head to the object power is set on.
 const Screen = struct {
     handle: *wl.Output,
+    /// The registry name of the global, to find this screen again on `global_remove`.
+    global: u32 = 0,
     name_buf: []u8 = &.{},
     /// The power object for this output, made on first use.
     power: ?*zwlr.OutputPowerV1 = null,
@@ -53,13 +57,16 @@ pub const Outputs = struct {
     /// `heads` as the neutral API sees it, rebuilt on every `done`.
     list: std.ArrayList(desktop.Output) = .empty,
     mode_store: std.ArrayList(desktop.Mode) = .empty,
+    /// Copies of the head names and descriptions that `list` points at; reset on every rebuild,
+    /// so a name event arriving between two `done`s cannot free what a caller still holds.
+    names: std.heap.ArenaAllocator,
     serial: u32 = 0,
     on_change: *const fn (*anyopaque) void,
     on_change_data: *anyopaque,
 
     pub fn create(allocator: std.mem.Allocator, on_change: *const fn (*anyopaque) void, data: *anyopaque) ?*Outputs {
         const self = allocator.create(Outputs) catch return null;
-        self.* = .{ .allocator = allocator, .on_change = on_change, .on_change_data = data };
+        self.* = .{ .allocator = allocator, .names = .init(allocator), .on_change = on_change, .on_change_data = data };
         return self;
     }
 
@@ -68,16 +75,28 @@ pub const Outputs = struct {
         self.heads.deinit(self.allocator);
         self.list.deinit(self.allocator);
         self.mode_store.deinit(self.allocator);
-        for (self.screens.items) |sc| {
-            if (sc.power) |p| p.destroy();
-            sc.handle.release();
-            self.allocator.free(sc.name_buf);
-            self.allocator.destroy(sc);
-        }
+        self.names.deinit();
+        for (self.screens.items) |sc| self.freeScreen(sc);
         self.screens.deinit(self.allocator);
         if (self.power_manager) |m| m.destroy();
         if (self.manager) |m| m.destroy();
         self.allocator.destroy(self);
+    }
+
+    fn freeScreen(self: *Outputs, sc: *Screen) void {
+        if (sc.power) |p| p.destroy();
+        sc.handle.release();
+        self.allocator.free(sc.name_buf);
+        self.allocator.destroy(sc);
+    }
+
+    /// A wl_output global went away (unplugged): forget its screen so a later one of the same name is matched.
+    pub fn onGlobalRemove(self: *Outputs, name: u32) void {
+        for (self.screens.items, 0..) |sc, i| if (sc.global == name) {
+            _ = self.screens.orderedRemove(i);
+            self.freeScreen(sc);
+            return;
+        };
     }
 
     pub fn onGlobal(self: *Outputs, registry: *wl.Registry, global: anytype) void {
@@ -89,7 +108,7 @@ pub const Outputs = struct {
         if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) == .eq and global.version >= 4) {
             const handle = registry.bind(global.name, wl.Output, 4) catch return;
             const sc = self.allocator.create(Screen) catch return handle.release();
-            sc.* = .{ .handle = handle, .owner = self };
+            sc.* = .{ .handle = handle, .global = global.name, .owner = self };
             self.screens.append(self.allocator, sc) catch {
                 self.allocator.destroy(sc);
                 return handle.release();
@@ -130,7 +149,13 @@ pub const Outputs = struct {
 
     fn screenOf(self: *Outputs, id: u64) ?*Screen {
         const head = self.headById(id) orelse return null;
-        for (self.screens.items) |sc| if (std.mem.eql(u8, sc.name_buf, head.name_buf)) return sc;
+        // The newest match: an unplugged output's screen is removed, but a replug can announce before the head does.
+        var i = self.screens.items.len;
+        while (i > 0) {
+            i -= 1;
+            const sc = self.screens.items[i];
+            if (std.mem.eql(u8, sc.name_buf, head.name_buf)) return sc;
+        }
         return null;
     }
 
@@ -222,7 +247,7 @@ pub const Outputs = struct {
             },
             .refresh => |e| m.info.refresh_mhz = @intCast(@max(e.refresh, 0)),
             .preferred => m.info.preferred = true,
-            .finished => {},
+            .finished => m.finished = true,
         }
     }
 
@@ -232,8 +257,23 @@ pub const Outputs = struct {
         while (i < self.heads.items.len) {
             if (self.heads.items[i].finished) self.freeHead(self.heads.orderedRemove(i)) else i += 1;
         }
+        for (self.heads.items) |h| {
+            var j: usize = 0;
+            while (j < h.modes.items.len) {
+                const m = h.modes.items[j];
+                if (!m.finished) {
+                    j += 1;
+                    continue;
+                }
+                if (h.current == m) h.current = null;
+                _ = h.modes.orderedRemove(j);
+                m.handle.release();
+                self.allocator.destroy(m);
+            }
+        }
         self.list.clearRetainingCapacity();
         self.mode_store.clearRetainingCapacity();
+        _ = self.names.reset(.retain_capacity);
         // The mode store must not move while slices into it are handed out,
         // so size it first.
         var total: usize = 0;
@@ -249,8 +289,8 @@ pub const Outputs = struct {
             const cur = if (h.current) |c| c.info else desktop.Mode{ .width = 0, .height = 0 };
             self.list.append(self.allocator, .{
                 .id = @intFromPtr(h),
-                .name = h.name_buf,
-                .description = h.desc_buf,
+                .name = self.names.allocator().dupe(u8, h.name_buf) catch "",
+                .description = self.names.allocator().dupe(u8, h.desc_buf) catch "",
                 .width = if (h.enabled) cur.width else 0,
                 .height = if (h.enabled) cur.height else 0,
                 .refresh_mhz = if (h.enabled) cur.refresh_mhz else 0,
@@ -286,7 +326,10 @@ pub const Outputs = struct {
     /// Applies the edits as one configuration; heads not named keep their state.
     pub fn configure(self: *Outputs, edits: []const desktop.OutputEdit, done: desktop.ConfigDone, ctx: ?*anyopaque) void {
         const manager = self.manager orelse return done(ctx, false);
-        for (edits) |e| if (self.headById(e.id) == null) return done(ctx, false);
+        for (edits) |e| {
+            const h = self.headById(e.id) orelse return done(ctx, false);
+            if (h.finished) return done(ctx, false);
+        }
 
         const config = manager.createConfiguration(self.serial) catch return done(ctx, false);
         const pending = self.allocator.create(Pending) catch {
@@ -296,6 +339,7 @@ pub const Outputs = struct {
         pending.* = .{ .outputs = self, .config = config, .done = done, .ctx = ctx };
 
         for (self.heads.items) |h| {
+            if (h.finished) continue;
             var change: desktop.OutputChange = .{};
             for (edits) |e| if (e.id == @intFromPtr(h)) {
                 change = e.change;
@@ -333,7 +377,7 @@ pub const Outputs = struct {
         // Exact refresh when given, otherwise the best refresh at that size.
         var best: ?*Mode = null;
         for (h.modes.items) |m| {
-            if (m.info.width != want.width or m.info.height != want.height) continue;
+            if (m.finished or m.info.width != want.width or m.info.height != want.height) continue;
             if (want.refresh_mhz != 0 and m.info.refresh_mhz == want.refresh_mhz) return m;
             if (best == null or m.info.refresh_mhz > best.?.info.refresh_mhz) best = m;
         }

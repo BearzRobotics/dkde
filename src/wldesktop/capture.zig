@@ -32,6 +32,8 @@ pub const Capturer = struct {
     manager: ?*zwlr.ScreencopyManagerV1 = null,
     shm: ?*wl.Shm = null,
     outputs: std.ArrayList(*OutputRef) = .empty,
+    /// Requests in flight, so `destroy` can cancel them instead of leaving callbacks on freed memory.
+    frames: std.ArrayList(*Frame) = .empty,
 
     pub fn create(allocator: std.mem.Allocator) !*Capturer {
         const self = try allocator.create(Capturer);
@@ -40,6 +42,9 @@ pub const Capturer = struct {
     }
 
     pub fn destroy(self: *Capturer) void {
+        // A pending request is dropped without its callback: the desktop is going away.
+        while (self.frames.pop()) |f| f.release();
+        self.frames.deinit(self.allocator);
         for (self.outputs.items) |o| {
             o.output.release();
             // Names come from the event handler's allocator (see below).
@@ -48,6 +53,7 @@ pub const Capturer = struct {
         }
         self.outputs.deinit(self.allocator);
         if (self.manager) |m| m.destroy();
+        if (self.shm) |m| m.destroy();
         self.allocator.destroy(self);
     }
 
@@ -123,6 +129,11 @@ pub const Capturer = struct {
             return done(ctx, error.OutOfMemory);
         };
         cap.* = .{ .capturer = self, .allocator = allocator, .frame = frame, .done = done, .ctx = ctx };
+        self.frames.append(self.allocator, cap) catch {
+            allocator.destroy(cap);
+            frame.destroy();
+            return done(ctx, error.OutOfMemory);
+        };
         frame.setListener(*Frame, Frame.onEvent, cap);
     }
 };
@@ -165,6 +176,9 @@ const Frame = struct {
 
     fn copy(self: *Frame) void {
         self.size = @as(usize, self.stride) * self.height;
+        // Sizes come from the compositor; refuse what does not fit the protocol's signed fields.
+        const limit: usize = std.math.maxInt(i32);
+        if (self.size > limit or self.width > limit or self.height > limit or self.stride > limit or self.stride < self.width *| 4) return self.finish(error.CaptureFailed);
         const fd = memfd_create("dkde-capture", 0);
         if (fd < 0 or ftruncate(fd, @intCast(self.size)) != 0) {
             if (fd >= 0) _ = close(fd);
@@ -197,14 +211,24 @@ const Frame = struct {
         self.finish(.{ .width = self.width, .height = self.height, .rgba = rgba });
     }
 
-    /// Reports the result once and frees the request.
-    fn finish(self: *Frame, result: desktop.Error!desktop.Image) void {
-        const done = self.done;
-        const ctx = self.ctx;
+    /// Frees the request's protocol objects and memory without reporting.
+    fn release(self: *Frame) void {
         if (self.buffer) |b| b.destroy();
         if (self.map) |m| _ = munmap(@ptrCast(m), self.size);
         self.frame.destroy();
         self.allocator.destroy(self);
+    }
+
+    /// Reports the result once and frees the request.
+    fn finish(self: *Frame, result: desktop.Error!desktop.Image) void {
+        const done = self.done;
+        const ctx = self.ctx;
+        const list = &self.capturer.frames;
+        for (list.items, 0..) |f, i| if (f == self) {
+            _ = list.swapRemove(i);
+            break;
+        };
+        self.release();
         done(ctx, result);
     }
 };

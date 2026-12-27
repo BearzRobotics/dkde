@@ -141,6 +141,7 @@ pub fn parse(gpa: std.mem.Allocator, root: *const toml.Table, warnings: *std.Arr
         if (t.getString("app_id")) |s| r.app_id = try gpa.dupe(u8, s);
         errdefer if (r.app_id) |a| gpa.free(a);
         if (t.getString("title")) |s| r.title = try gpa.dupe(u8, s);
+        errdefer if (r.title) |x| gpa.free(x);
         if (r.app_id == null and r.title == null) {
             try warnings.append(gpa, try gpa.dupe(u8, "[[rules]] needs an app_id or a title to match; ignored"));
             continue;

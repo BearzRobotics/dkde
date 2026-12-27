@@ -307,6 +307,7 @@ pub fn forget(t: *Toplevel) void {
     if (last_click) |l| if (l.t == t) {
         last_click = null;
     };
+    if (dragging and pointerinput.pressed_on == t) dragging = false;
 }
 
 /// The pointer moved, with no window being dragged. True when the bars have the pointer.
