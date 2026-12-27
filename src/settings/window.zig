@@ -3077,7 +3077,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         const button = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
         const name = self.term.getString(self.allocator, group, "color-scheme", termschemes.default_scheme) catch null;
         defer if (name) |n| self.allocator.free(n);
-        var shown = termschemes.scheme(name orelse termschemes.default_scheme);
+        var shown = termschemes.schemeWithFiles(self.allocator, common.fsio.io(), name orelse termschemes.default_scheme);
         const saved = self.term.getString(self.allocator, group, key, "") catch null;
         defer if (saved) |v| self.allocator.free(v);
         if (saved) |v| termschemes.applyOverride(&shown, index, v);

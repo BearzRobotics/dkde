@@ -144,7 +144,7 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
     defer allocator.free(theme_scheme);
     const scheme_name = try cfg.getString(allocator, group, "color-scheme", theme_scheme);
     errdefer allocator.free(scheme_name);
-    var colors = scheme(scheme_name);
+    var colors = schemes.schemeWithFiles(allocator, common.fsio.io(), scheme_name);
     for (schemes.override_keys, 0..) |key, i| {
         const themed = try cfg.getString(allocator, common.config.theme_group_terminal, key, "");
         defer allocator.free(themed);

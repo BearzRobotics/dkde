@@ -58,7 +58,7 @@ pub const TermPreview = struct {
         defer gpa.free(cursor);
         const opacity = std.math.clamp(self.config.getInt(self.group, "opacity", 100), 20, 100);
         const padding = std.math.clamp(self.config.getInt(self.group, "padding", 4), 0, 40);
-        var s = termschemes.scheme(scheme_name);
+        var s = termschemes.schemeWithFiles(gpa, common.fsio.io(), scheme_name);
         for (termschemes.override_keys, 0..) |key, i| {
             const v = self.config.getString(gpa, self.group, key, "") catch continue;
             defer gpa.free(v);

@@ -77,7 +77,7 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | command | string | "" | Program and arguments, split as a shell would (quotes allowed): "ssh myserver". Empty runs $SHELL (/bin/sh if unset). If the text cannot be split it is run as one program name. |
 | directory | string | "" | Starting folder; a leading `~` is the home folder. Empty is the home folder; a folder that does not exist is replaced by it, with a line in the log. New tabs and splits made from a tab use that tab's current folder instead. |
 | font | string | "Monospace 11" | Pango font description. |
-| color-scheme | string | "linux" | linux, campbell, one-half-dark, one-half-light, solarized-dark, solarized-light, tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord, monokai, tomorrow-night, catppuccin-mocha. Case-insensitive; an unknown name gives linux. |
+| color-scheme | string | "linux" | linux, campbell, one-half-dark, one-half-light, solarized-dark, solarized-light, tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord, monokai, tomorrow-night, catppuccin-mocha. Case-insensitive; an unknown name gives linux. A scheme file of your own (see SCHEME FILES) can be named here too. |
 | color-background | string | "" | Override of the scheme's background. |
 | color-foreground | string | "" | Override of the scheme's text colour. |
 | color-0 ... color-15 | string | "" | Override of ANSI colour N (0-7 normal: black, red, green, brown/yellow, blue, magenta, cyan, light grey; 8-15 their bright forms). |
@@ -116,6 +116,20 @@ Colour values are "#rrggbb" or "rgb(r, g, b)" with 0-255 components. Anything el
   background 000000, text AAAAAA
 ```
 Settings > Terminal > Custom colours edits these keys.
+
+## Scheme files
+A colour scheme of your own is a file `NAME.toml` in `~/.config/dkterm/schemes` (or `$XDG_CONFIG_HOME/dkterm/schemes`), `/etc/dkterm/schemes` or `/usr/share/dkterm/schemes`; name it in **color-scheme**. The user's directory wins over the system's, and a file named like a built-in scheme replaces it. A file over 4096 bytes, or one that does not follow this shape, is ignored whole:
+
+```toml
+name = "my-scheme"        # optional: the file's name without .toml is used when missing
+background = "#101010"
+foreground = "#d0d0d0"
+ansi = [                  # exactly 16: normal 0-7, then bright 8-15
+  "#000000", "#cc0000", "#00cc00", "#cccc00", "#0000cc", "#cc00cc", "#00cccc", "#cccccc",
+  "#555555", "#ff5555", "#55ff55", "#ffff55", "#5555ff", "#ff55ff", "#55ffff", "#ffffff",
+]
+```
+A scheme sets colours 0-15 only; the 256-colour palette stays xterm's. Settings lists only the built-in names; type a file scheme's name into the profile.
 
 # EXAMPLES
 A profile that starts a remote shell, in the console colours with red tweaked:
