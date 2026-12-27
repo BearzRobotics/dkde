@@ -70,8 +70,24 @@ class Client:
         self.last_id += 1
         return self.last_id
 
+    batch = None
+
+    def begin_batch(self):
+        """Holds back requests until the next `roundtrip`, which sends them in one write. The compositor then
+        reads them in one go, so nothing it does on a timer (a frame) can come between them: a test of "not yet,
+        before the next frame" does not depend on how fast this process runs."""
+        self.batch = bytearray()
+
+    def send_batch(self):
+        if self.batch is not None:
+            held, self.batch = bytes(self.batch), None
+            self.socket.sendall(held)
+
     def request(self, target, opcode, arguments=b"", fds=()):
         message = struct.pack("=II", target, (8 + len(arguments)) << 16 | opcode) + arguments
+        if self.batch is not None and not fds:
+            self.batch += message
+            return
         if fds:
             socket.send_fds(self.socket, [message], list(fds))
         else:
@@ -82,6 +98,7 @@ class Client:
         done = self.new_id()
         try:
             self.request(1, 0, struct.pack("=I", done))  # wl_display.sync
+            self.send_batch()
         except (BrokenPipeError, ConnectionResetError):
             pass  # an earlier request already got us put out; the error saying why is still to be read
         while True:

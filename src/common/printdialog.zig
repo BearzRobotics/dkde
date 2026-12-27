@@ -115,7 +115,9 @@ const Dialog = struct {
     /// Shared with the printer enumeration, which can outlive the window.
     feed: *Feed,
 
-    const Feed = struct { dialog: ?*Dialog };
+    /// Shared by the window and the background printer list, which end in either order: the one that ends
+    /// last frees it (`done`: the list has finished; `dialog` null: the window is gone).
+    const Feed = struct { dialog: ?*Dialog, done: bool = false };
 
     fn create(o: Options, callback: Callback, data: *anyopaque) ?*Dialog {
         const self = a.create(Dialog) catch return null;
@@ -291,8 +293,10 @@ const Dialog = struct {
 
     fn onEnumerated(data: ?*anyopaque) callconv(.c) void {
         const feed: *Feed = @ptrCast(@alignCast(data.?));
-        if (feed.dialog) |d| d.updateStatus();
-        a.destroy(feed);
+        if (feed.dialog) |d| {
+            feed.done = true;
+            d.updateStatus();
+        } else a.destroy(feed);
     }
 
     fn onPrinterChanged(_: *gobject.Object, _: *gobject.ParamSpec, self: *Dialog) callconv(.c) void {
@@ -331,7 +335,7 @@ const Dialog = struct {
 
     fn onDestroy(_: *gtk.Widget, self: *Dialog) callconv(.c) void {
         self.answer(null);
-        self.feed.dialog = null;
+        if (self.feed.done) a.destroy(self.feed) else self.feed.dialog = null;
         for (self.printer_names.items) |n| a.free(n);
         self.printer_names.deinit(a);
         if (self.wanted) |w| a.free(w);

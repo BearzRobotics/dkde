@@ -60,6 +60,7 @@ class Wayland(Client):
     def roundtrip(self):
         done = self.new_id()
         self.request(1, 0, u32(done))
+        self.send_batch()
         while True:
             while len(self.pending) >= 8:
                 target, word = struct.unpack_from("=II", self.pending)
@@ -357,6 +358,9 @@ def locked_after_black(desktop):
     client = desktop.client()
     manager = client.global_("ext_session_lock_manager_v1", 1)
     client.sync()
+    # The lock request and the round trip go out in one write (see Client.begin_batch): the compositor answers
+    # the round trip in the same pass that takes the lock, before any frame, however slow this process is.
+    client.begin_batch()
     held = client.make(manager, 1)
     client.roundtrip()
     require(not client.seen(held, 0), "`locked` was sent before any frame was drawn")
@@ -454,7 +458,10 @@ def maximized_screen_gone(desktop):
 
 @case("dialog-stays-in-front")
 def dialog_stays_in_front(desktop):
-    """Clicking a window must not put it over its own dialog ("save before closing?")."""
+    """Clicking a window must not put it over its own dialog ("save before closing?") (needs grim)."""
+    if not shutil.which("grim"):
+        print("     dialog-stays-in-front: grim is not installed, nothing compared")
+        return
     client = desktop.client()
     client.global_("wl_seat", 5)
     hand = Hand(client)

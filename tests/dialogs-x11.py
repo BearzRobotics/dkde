@@ -86,7 +86,7 @@ def run_one(name, program, steps, title, bindir, out, expect=None):
     gone = "xdotool search --onlyvisible --name '%s' >/dev/null 2>&1 || echo gone > %s/gone" % (title, work) if title else "true"
     script = f"""
 dkde-wm >{work}/wm.log 2>&1 & WM=$!
-{program} >{app_log} 2>&1 & AP=$!
+( {os.environ.get("DKDE_TEST_WRAP", "")} {program} >{app_log} 2>&1; echo $? > {work}/exit ) & AP=$!
 sleep 5
 {pre}
 sleep 3
@@ -112,7 +112,8 @@ sleep 1
     if title and not (work / "gone").exists():
         problems.append("Escape did not close it")
     if not (work / "alive").exists():
-        problems.append("the program ended")
+        code = (work / "exit").read_text().strip() if (work / "exit").exists() else "?"
+        problems.append("the program ended (exit status %s)" % code)
     if expect and not (home / expect).exists():
         problems.append("the file %s was not made" % expect)
     log = app_log.read_text(errors="replace") if app_log.exists() else ""
