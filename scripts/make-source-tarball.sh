@@ -40,8 +40,21 @@ echo "fetching the Zig dependencies..."
 # A cache of its own: an old entry in the user's global Zig cache can make a fetch report a hash
 # mismatch for a package that is fine.
 export ZIG_GLOBAL_CACHE_DIR="$stage/zig-global-cache"
-(cd "$stage/$name" && "$zig" build --fetch=all)
-(cd "$stage/$name/src/xcomp" && "$zig" build --fetch=all)
+# Zig fetches a git dependency (zigimg, uucode) with its own client, which can be slow or have the connection closed
+# ("HttpConnectionClosing"); what it already fetched is kept, so asking again goes on from there.
+fetch_all() {
+    n=1
+    while [ "$n" -le 6 ]; do
+        (cd "$1" && "$zig" build --fetch=all) && return 0
+        echo "make-source-tarball: the fetch failed (try $n of 6)" >&2
+        n=$((n + 1))
+        sleep 5
+    done
+    echo "make-source-tarball: the Zig dependencies could not be fetched" >&2
+    return 1
+}
+fetch_all "$stage/$name" || exit 1
+fetch_all "$stage/$name/src/xcomp" || exit 1
 if [ -d "$stage/$name/src/xcomp/zig-pkg" ]; then
     cp -a "$stage/$name/src/xcomp/zig-pkg/." "$stage/$name/zig-pkg/"
 fi

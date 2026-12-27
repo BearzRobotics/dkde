@@ -40,11 +40,22 @@ git archive --format=tar --prefix="${name}/" HEAD | tar -x -p -C $stage
 # A cache of its own: an old entry in the user's global Zig cache can make a fetch report a hash
 # mismatch for a package that is fine.
 env.ZIG_GLOBAL_CACHE_DIR = "${stage}/zig-global-cache"
+# Zig fetches a git dependency (zigimg, uucode) with its own client, which can be slow or have the connection closed
+# ("HttpConnectionClosing"); what it already fetched is kept, so asking again goes on from there.
+fn fetchAll() {
+	for (attempt in [1, 2, 3, 4, 5, 6]) {
+		if (status($zig build --fetch=all) == 0) { return }
+		printErr("make-source-tarball: the fetch failed (try ${attempt} of 6)\n")
+		sleep 5
+	}
+	printErr("make-source-tarball: the Zig dependencies could not be fetched\n")
+	exit(1)
+}
 print("fetching the Zig dependencies...\n")
 cd ${stage}/${name}
-$zig build --fetch=all
+fetchAll()
 cd ${stage}/${name}/src/xcomp
-$zig build --fetch=all
+fetchAll()
 cd $root
 if (isDir("${stage}/${name}/src/xcomp/zig-pkg")) {
 	cp -a ${stage}/${name}/src/xcomp/zig-pkg/. ${stage}/${name}/zig-pkg/
