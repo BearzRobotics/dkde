@@ -48,7 +48,10 @@ fn connection() ?*xc.xcb_connection_t {
     if (conn) |cn| return cn;
     var num: c_int = 0;
     const cn = xc.xcb_connect(null, &num) orelse return null;
-    if (xc.xcb_connection_has_error(cn) != 0) return null;
+    if (xc.xcb_connection_has_error(cn) != 0) {
+        xc.xcb_disconnect(cn);
+        return null;
+    }
     var it = xc.xcb_setup_roots_iterator(xc.xcb_get_setup(cn));
     var i: c_int = 0;
     while (i < num) : (i += 1) xc.xcb_screen_next(&it);

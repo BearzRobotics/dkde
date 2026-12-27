@@ -2,5 +2,8 @@
 # bus helpers need it. /run/dbus must exist; most dinit setups create it at
 # boot (mkdir -p /run/dbus).
 type    = process
-command = /usr/bin/dbus-daemon --system --nofork --nopidfile
+# dbus-daemon writes its address to file descriptor 3 once the socket exists, so services that depend on
+# this one (bluetooth) start after it, not as soon as the process has forked.
+command = /usr/bin/dbus-daemon --system --nofork --nopidfile --print-address=3
+ready-notification = pipefd:3
 restart = true

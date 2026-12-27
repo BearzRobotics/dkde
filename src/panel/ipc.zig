@@ -105,6 +105,9 @@ pub const Server = struct {
         cancel: *gio.Cancellable,
         /// The id of the timeout source, 0 once it has run.
         timer: c_uint,
+        /// What has arrived so far: a command split over several writes is read whole.
+        buf: [max_command]u8 = undefined,
+        len: usize = 0,
     };
 
     fn onTimeout(data: ?*anyopaque) callconv(.c) c_int {
@@ -117,13 +120,14 @@ pub const Server = struct {
     fn onLine(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const pending: *Pending = @ptrCast(@alignCast(data.?));
         const server = pending.server;
-        defer {
+        var again = false;
+        defer if (!again) {
             if (pending.timer != 0) _ = glib.Source.remove(pending.timer);
             _ = pending.conn.as(gio.IOStream).close(null, null);
             pending.cancel.as(gobject.Object).unref();
             pending.conn.as(gobject.Object).unref();
             server.allocator.destroy(pending);
-        }
+        };
 
         var err: ?*glib.Error = null;
         const bytes = pending.conn.as(gio.IOStream).getInputStream().readBytesFinish(result, &err) orelse {
@@ -133,11 +137,22 @@ pub const Server = struct {
         defer bytes.unref();
         var size: usize = 0;
         const data_ptr = bytes.getData(&size) orelse return;
-        const got = data_ptr[0..size];
-        // Nothing, or a command that fills the whole limit without ending: refused.
-        const end = std.mem.indexOfScalar(u8, got, '\n') orelse got.len;
-        if (end == 0 and got.len == 0) return;
-        if (end == got.len and got.len >= max_command) return;
+        if (size > pending.buf.len - pending.len) return;
+        @memcpy(pending.buf[pending.len..][0..size], data_ptr[0..size]);
+        pending.len += size;
+        const got = pending.buf[0..pending.len];
+        // The command ends at a newline or at the end of the stream. Without either, read on
+        // (the timer ends a client that never finishes); one that fills the limit is refused.
+        const end = std.mem.indexOfScalar(u8, got, '\n') orelse blk: {
+            if (size != 0) {
+                if (got.len >= max_command) return;
+                again = true;
+                pending.conn.as(gio.IOStream).getInputStream().readBytesAsync(max_command - got.len, glib.PRIORITY_DEFAULT, pending.cancel, onLine, pending);
+                return;
+            }
+            break :blk got.len;
+        };
+        if (got.len == 0) return;
 
         const command = std.mem.trim(u8, got[0..end], " \t\r");
         const reply = server.handler(server.data, command);
@@ -200,6 +215,47 @@ const Reply = struct {
     }
 };
 
+const Split = struct {
+    text: ?[]u8 = null,
+    done: std.atomic.Value(bool) = .init(false),
+
+    fn run(self: *Split, first: []const u8, second: []const u8) void {
+        self.text = sendSplit(first, second) catch null;
+        self.done.store(true, .release);
+    }
+};
+
+fn sendSplit(first: []const u8, second: []const u8) ![]u8 {
+    const a = std.testing.allocator;
+    const path = try socketPath(a);
+    defer a.free(path);
+    const client = gio.SocketClient.new();
+    defer client.as(gobject.Object).unref();
+    const address = gio.UnixSocketAddress.new(path);
+    defer address.as(gobject.Object).unref();
+    const conn = client.connect(address.as(gio.SocketConnectable), null, null) orelse return error.PanelNotRunning;
+    defer conn.as(gobject.Object).unref();
+    const out = conn.as(gio.IOStream).getOutputStream();
+    if (out.writeAll(@constCast(first.ptr), first.len, null, null, null) == 0) return error.WriteFailed;
+    glib.usleep(100_000);
+    if (out.writeAll(@constCast(second.ptr), second.len, null, null, null) == 0) return error.WriteFailed;
+    const input = gio.DataInputStream.new(conn.as(gio.IOStream).getInputStream());
+    defer input.as(gobject.Object).unref();
+    var length: usize = 0;
+    const reply = input.readLine(&length, null, null) orelse return error.NoReply;
+    defer glib.free(reply);
+    return a.dupe(u8, reply[0..length]);
+}
+
+fn askSplit(first: []const u8, second: []const u8) !?[]u8 {
+    var reply: Split = .{};
+    const thread = try std.Thread.spawn(.{}, Split.run, .{ &reply, first, second });
+    const context = glib.MainContext.default();
+    while (!reply.done.load(.acquire)) _ = context.iteration(0);
+    thread.join();
+    return reply.text;
+}
+
 fn ask(command: []const u8) !?[]u8 {
     var reply: Reply = .{};
     const thread = try std.Thread.spawn(.{}, Reply.run, .{ &reply, command });
@@ -230,6 +286,10 @@ test "a command is answered; one that never ends, or is too long, is not" {
     defer std.testing.allocator.free(long);
     @memset(long, 'a');
     try std.testing.expect((try ask(long)) == null);
+    // A command split over two writes arrives whole.
+    const split = (try askSplit("pi", "ng\n")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(split);
+    try std.testing.expectEqualStrings("pong", split);
     const again = (try ask("ping")) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(again);
     try std.testing.expectEqualStrings("pong", again);

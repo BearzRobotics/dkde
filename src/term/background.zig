@@ -38,6 +38,38 @@ pub fn placement(fit: Fit, sw: f64, sh: f64, w: f64, h: f64) Placement {
     return .{ .sx = s, .sy = s, .ox = (w - sw * s) / 2, .oy = (h - sh * s) / 2 };
 }
 
+/// The picture last read, shared by every pane of the process: each pane used to decode its own copy (tens of
+/// megabytes each) on its first draw. A pane holds a reference of its own; the entry is replaced when another
+/// path or a changed file is asked for. Everything runs on the GTK thread.
+const Shared = struct {
+    path: []u8,
+    stamp: ?common.fsio.Stamp,
+    /// Null when the file could not be used (that too is remembered, so each pane does not try again).
+    surface: ?*cairo.Surface,
+    w: f64,
+    h: f64,
+};
+var shared: ?Shared = null;
+
+fn sharedFor(path: []const u8) ?*const Shared {
+    const s = &(shared orelse return null);
+    if (!std.mem.eql(u8, s.path, path)) return null;
+    const now = common.fsio.stamp(path);
+    if ((now == null) != (s.stamp == null)) return null;
+    if (now) |n| if (!n.eql(s.stamp.?)) return null;
+    return s;
+}
+
+fn share(path: []const u8, surface: ?*cairo.Surface, w: f64, h: f64) void {
+    const gpa = std.heap.c_allocator;
+    const kept = gpa.dupe(u8, path) catch return;
+    if (shared) |old| {
+        if (old.surface) |sf| sf.destroy();
+        gpa.free(old.path);
+    }
+    shared = .{ .path = kept, .stamp = common.fsio.stamp(path), .surface = if (surface) |sf| sf.reference() else null, .w = w, .h = h };
+}
+
 pub const Backdrop = struct {
     /// The picture as read (premultiplied, as cairo wants), and the path it came from.
     source: ?*cairo.Surface = null,
@@ -69,14 +101,27 @@ pub const Backdrop = struct {
         if (self.source == null) {
             if (self.tried) return null;
             self.tried = true;
-            const picture = readPicture(allocator, path) catch |err| {
-                log.warn("background-image {s}: not used ({s})", .{ path, @errorName(err) });
-                return null;
-            };
-            defer allocator.free(picture.rgba);
-            self.source = surfaceOf(picture) orelse return null;
-            self.source_w = @floatFromInt(picture.width);
-            self.source_h = @floatFromInt(picture.height);
+            if (sharedFor(path)) |s| {
+                const sf = s.surface orelse return null;
+                self.source = sf.reference();
+                self.source_w = s.w;
+                self.source_h = s.h;
+            } else {
+                const picture = readPicture(allocator, path) catch |err| {
+                    log.warn("background-image {s}: not used ({s})", .{ path, @errorName(err) });
+                    share(path, null, 0, 0);
+                    return null;
+                };
+                defer allocator.free(picture.rgba);
+                const made = surfaceOf(picture) orelse {
+                    share(path, null, 0, 0);
+                    return null;
+                };
+                self.source = made;
+                self.source_w = @floatFromInt(picture.width);
+                self.source_h = @floatFromInt(picture.height);
+                share(path, made, self.source_w, self.source_h);
+            }
         }
         if (self.fitted != null and self.fitted_w == w and self.fitted_h == h and self.fitted_fit == fit) return self.fitted;
         if (self.fitted) |s| s.destroy();
@@ -234,6 +279,11 @@ test "a picture file is read, fitted and read again at another size" {
     try std.testing.expect(b.get(gpa, path, .stretch, 4, 2).? == surface);
     const other = b.get(gpa, path, .stretch, 6, 3).?;
     try std.testing.expectEqual(@as(c_int, 6), other.imageGetWidth());
+    // A second pane asking for the same picture shares the decoded copy.
+    var second: Backdrop = .{};
+    defer second.deinit(gpa);
+    _ = second.get(gpa, path, .stretch, 4, 2).?;
+    try std.testing.expect(second.source.? == b.source.?);
     // A file that is not there, or is not a picture, gives none (and is not asked again for).
     var missing: Backdrop = .{};
     defer missing.deinit(gpa);

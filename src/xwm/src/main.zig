@@ -1978,6 +1978,35 @@ fn grabBindings() void {
     _ = c.xcb_flush(conn);
 }
 
+/// Whether a mapping change of `count` keys from `first` (`request` as in MappingNotify) can change which key a
+/// shortcut is on.
+fn mappingMoves(request: u8, first: u8, count: u8) bool {
+    if (request == c.XCB_MAPPING_MODIFIER) return true;
+    if (@as(usize, count) * 2 >= @as(usize, max_keycode -| min_keycode) + 1) return true;
+    const end = @as(usize, first) + count;
+    for (bindings.items) |b| if (b.keycode >= first and b.keycode < end) return true;
+    return false;
+}
+
+test "one spare key changing does not move the shortcuts" {
+    const saved_min = min_keycode;
+    const saved_max = max_keycode;
+    defer {
+        min_keycode = saved_min;
+        max_keycode = saved_max;
+        bindings.clearRetainingCapacity();
+        bindings.deinit(gpa);
+        bindings = .empty;
+    }
+    min_keycode = 8;
+    max_keycode = 255;
+    try bindings.append(gpa, .{ .mods = 0, .sym = 0, .keycode = 133, .action = .none });
+    try std.testing.expect(!mappingMoves(c.XCB_MAPPING_KEYBOARD, 200, 1));
+    try std.testing.expect(mappingMoves(c.XCB_MAPPING_KEYBOARD, 133, 1));
+    try std.testing.expect(mappingMoves(c.XCB_MAPPING_KEYBOARD, 8, 248));
+    try std.testing.expect(mappingMoves(c.XCB_MAPPING_MODIFIER, 0, 0));
+}
+
 fn buildBindings(user: []const keys.Entry) void {
     clearBindings();
     for (keys.defaults) |d| addBinding(d.key, d.action);
@@ -2329,6 +2358,8 @@ fn finishDrag() void {
     if (d.moved) d.client.unsnapped = null;
     const target = snap_target orelse return;
     if (d.resize) return;
+    // A monitor unplugged during the drag: the outline pointed at one that is gone.
+    if (snap_target_mon >= monitor_count) return;
     const cl = d.client;
     cl.mon = @intCast(snap_target_mon);
     switch (target) {
@@ -2348,6 +2379,7 @@ fn finishDrag() void {
     arrange();
     // Dropped on a zone of the layout card: the other windows are offered for the zones still empty.
     if (hit) |h| {
+        if (hit_mon >= monitor_count) return;
         const m = monitors[hit_mon];
         var buf: [128]u8 = undefined;
         const line = std.fmt.bufPrint(&buf, "dkde-snap --assist {d},{d},{d},{d},{d},{d}", .{ h.i, h.j, m.work.x - m.rect.x, m.work.y - m.rect.y, m.work.w, m.work.h }) catch return;
@@ -2942,8 +2974,13 @@ fn handle(ev: *c.xcb_generic_event_t) void {
             } else dragMotion(m.root_x, m.root_y);
         },
         c.XCB_MAPPING_NOTIFY => {
-            loadKeyboard();
-            buildBindings(cfg.keys);
+            const m: *const c.xcb_mapping_notify_event_t = @ptrCast(ev);
+            // The on-screen keyboard changes one spare key for each new letter it types; the shortcuts are
+            // grabbed again only when a key they use was touched (or most of the keyboard changed).
+            if (m.request != c.XCB_MAPPING_POINTER) {
+                loadKeyboard();
+                if (mappingMoves(m.request, m.first_keycode, m.count)) buildBindings(cfg.keys);
+            }
         },
         else => if (randr_event_base) |base| {
             const t = ev.response_type & 0x7f;

@@ -542,7 +542,7 @@ pub const Filter = struct {
     fn finish(self: *Filter, _: bool) void {
         const was_sixel = self.state == .sixel or self.state == .sixel_esc;
         self.state = .ground;
-        defer self.body.clearRetainingCapacity();
+        defer releaseBuffer(self.gpa, &self.body);
         if (self.dropped) return;
         if (was_sixel) {
             var now: std.c.timespec = undefined;
@@ -559,6 +559,12 @@ pub const Filter = struct {
         } else {
             self.showIterm();
         }
+    }
+
+    /// Empties `list`; a buffer that grew for one big picture (up to 48 MiB) is given back, not kept for the
+    /// life of the pane.
+    fn releaseBuffer(gpa: std.mem.Allocator, list: *std.ArrayList(u8)) void {
+        if (list.capacity > 1 << 20) list.clearAndFree(gpa) else list.clearRetainingCapacity();
     }
 
     fn showIterm(self: *Filter) void {
@@ -587,7 +593,7 @@ pub const Filter = struct {
             .file_end => {
                 const args = self.multi_args orelse return;
                 self.multi_args = null;
-                defer self.multi.clearRetainingCapacity();
+                defer releaseBuffer(self.gpa, &self.multi);
                 if (self.multi_dropped) return;
                 self.showPicture(args, self.multi.items);
             },
@@ -778,4 +784,15 @@ test "filter: a cancelled or oversized picture shows nothing and does not wedge 
     defer f.deinit();
     f.feed("\x1bPq~~~\x18ok");
     try std.testing.expectEqualStrings("ok", out.list.items);
+}
+
+test "a buffer that grew for a big picture is given back" {
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(std.testing.allocator);
+    try list.appendNTimes(std.testing.allocator, 'x', 2 << 20);
+    Filter.releaseBuffer(std.testing.allocator, &list);
+    try std.testing.expectEqual(@as(usize, 0), list.capacity);
+    try list.appendNTimes(std.testing.allocator, 'x', 100);
+    Filter.releaseBuffer(std.testing.allocator, &list);
+    try std.testing.expect(list.capacity >= 100 and list.items.len == 0);
 }

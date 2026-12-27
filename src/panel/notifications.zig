@@ -407,6 +407,7 @@ pub const Notifications = struct {
         box.as(gtk.Widget).addController(click.as(gtk.EventController));
         self.stack.?.append(box.as(gtk.Widget));
         self.toasts.append(self.allocator, t) catch {
+            self.stack.?.remove(box.as(gtk.Widget));
             self.allocator.destroy(t);
             return null;
         };

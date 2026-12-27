@@ -548,6 +548,7 @@ pub const Osk = struct {
         if (glib.fileGetContents(path, &content, &length, null) == 0) return;
         defer glib.free(content);
         const text = a.dupe(u8, content[0..length]) catch return;
+        if (self.catalog_text) |old| a.free(old);
         self.catalog_text = text;
         var layouts: [512]xkb.Standard = undefined;
         for (xkb.parseLayoutList(text, &layouts)) |l| self.addEntry(l.code, l.name);

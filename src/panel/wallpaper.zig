@@ -19,6 +19,9 @@ pub const Wallpaper = struct {
     overlay: *gtk.Overlay,
     /// The icon layer, on one screen.
     desktop: ?*Desktop = null,
+    /// What was last asked for (path, fit and the file's stamp), so that a settings write that changed
+    /// nothing about the picture does not decode it again. Owned (c_allocator).
+    asked: ?[]u8 = null,
 
     pub fn create(monitor: *gdk.Monitor, image: ?[:0]const u8, fit: gtk.ContentFit, icons: ?*const common.Config) Wallpaper {
         const window = gtk.Window.new();
@@ -75,18 +78,35 @@ pub const Wallpaper = struct {
     pub fn destroy(self: *Wallpaper) void {
         if (self.desktop) |d| d.destroy();
         self.desktop = null;
+        if (self.asked) |a| std.heap.c_allocator.free(a);
+        self.asked = null;
         self.window.destroy();
+    }
+
+    fn forget(self: *Wallpaper) void {
+        if (self.asked) |a| std.heap.c_allocator.free(a);
+        self.asked = null;
     }
 
     /// Shows `image`, or just the colour from the stylesheet when null. The picture is decoded on another
     /// thread (a large one took long enough to freeze the bar and the desktop) and appears when it is ready;
     /// asking for another meanwhile makes the late one be dropped.
     pub fn setImage(self: *Wallpaper, image: ?[:0]const u8, fit: gtk.ContentFit) void {
-        const generation = nextGeneration(self.overlay);
         const path = image orelse {
+            _ = nextGeneration(self.overlay);
+            self.forget();
             self.overlay.setChild(null);
             return;
         };
+        {
+            var key_buf: [std.fs.max_path_bytes + 80]u8 = undefined;
+            if (askedKey(&key_buf, path, fit)) |key| {
+                if (self.asked) |a| if (std.mem.eql(u8, a, key)) return;
+                self.forget();
+                self.asked = std.heap.c_allocator.dupe(u8, key) catch null;
+            } else self.forget();
+        }
+        const generation = nextGeneration(self.overlay);
         // Only an ordinary file up to 256 MiB whose header says it is at most 150 million pixels is tried
         // (a screen is 8 million at 4K).
         var w: c_int = 0;
@@ -116,6 +136,21 @@ pub const Wallpaper = struct {
         thread.detach();
     }
 };
+
+/// The text that says "the same picture, shown the same way": the path, the fit and the file's stamp.
+fn askedKey(buf: []u8, path: []const u8, fit: gtk.ContentFit) ?[]const u8 {
+    const st = common.fsio.stamp(path) orelse return null;
+    return std.fmt.bufPrint(buf, "{d}|{d}|{d}|{s}", .{ @backingInt(fit), st.mtime, st.size, path }) catch null;
+}
+
+test "the same picture asked twice has the same key; another fit or file does not" {
+    var a: [std.fs.max_path_bytes + 80]u8 = undefined;
+    var b: [std.fs.max_path_bytes + 80]u8 = undefined;
+    const one = askedKey(&a, "/etc/hostname", .cover) orelse return error.SkipZigTest;
+    try std.testing.expectEqualStrings(one, askedKey(&b, "/etc/hostname", .cover).?);
+    try std.testing.expect(!std.mem.eql(u8, one, askedKey(&b, "/etc/hostname", .fill).?));
+    try std.testing.expect(askedKey(&b, "/no/such/dkde/file", .cover) == null);
+}
 
 const generation_key = "dkde-wallpaper-generation";
 

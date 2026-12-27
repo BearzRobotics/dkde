@@ -31,6 +31,27 @@ const colours = [_]Colour{
     .{ .key = "input", .css = "greeter_input", .default = "rgba(255, 255, 255, 0.12)" },
 };
 
+/// The largest file, and the most pixels, of a picture another account left in the shared folder (the
+/// copies the panel makes are at most 1920 wide).
+const shared_bytes_max = 8 << 20;
+const shared_pixels_max = 3840 * 2160;
+
+fn pictureSizeOk(size: u64) bool {
+    return size <= shared_bytes_max;
+}
+
+fn pixelsOk(w: c_int, h: c_int) bool {
+    return w > 0 and h > 0 and @as(i64, w) * h <= shared_pixels_max;
+}
+
+test "a picture another account left is small, or it is not decoded" {
+    try std.testing.expect(pictureSizeOk(1 << 20));
+    try std.testing.expect(!pictureSizeOk(16 << 20));
+    try std.testing.expect(pixelsOk(1920, 1080));
+    try std.testing.expect(!pixelsOk(6000, 6000));
+    try std.testing.expect(!pixelsOk(0, 100));
+}
+
 pub const Theme = struct {
     /// Picture files; empty is none.
     background: [:0]u8,
@@ -174,13 +195,14 @@ pub const Theme = struct {
         const rc = std.os.linux.statx(-100, path.ptr, 0x100, .{ .TYPE = true, .MODE = true, .UID = true, .NLINK = true, .SIZE = true }, &st); // AT_SYMLINK_NOFOLLOW
         if (std.os.linux.errno(rc) != .SUCCESS) return null;
         if (st.mode & 0o170000 != 0o100000) return null;
-        if (st.uid != owner.uid or st.nlink != 1 or st.size > 16 << 20) return null;
+        if (st.uid != owner.uid or st.nlink != 1 or !pictureSizeOk(st.size)) return null;
         if (std.c.access(path.ptr, std.c.R_OK) != 0) return null;
-        // The picture is decoded here, by the greeter: a small file can hold a huge picture. The panel
-        // shares pictures scaled to the screen, so anything bigger than 40 million pixels is not one.
+        // The picture is decoded here, by the greeter, and any account can put its own there: a small file
+        // can hold a huge picture. The panel shares copies scaled to 1920 pixels wide, so more than a screen's
+        // worth of pixels is not one of those.
         var w: c_int = 0;
         var h: c_int = 0;
-        if (@import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or @as(i64, w) * h > 40_000_000) return null;
+        if (@import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or !pixelsOk(w, h)) return null;
         return path;
     }
 };

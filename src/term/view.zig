@@ -1416,14 +1416,18 @@ pub const TerminalView = struct {
         const cols: u16 = @intFromFloat(@max(2, @floor((@as(f64, @floatFromInt(width)) - 2 * self.pad()) / self.cell_w)));
         const rows: u16 = @intFromFloat(@max(1, @floor((@as(f64, @floatFromInt(height)) - 2 * self.pad()) / self.cell_h)));
         if (!force and cols == self.cols and rows == self.rows and self.surface != null) return;
-        self.cols = cols;
-        self.rows = rows;
-
+        // The terminal is resized first: if that fails (out of memory) it keeps its old size, and so do
+        // the cell lookups that use `cols` and `rows`.
         self.stream.handler.resize(.{
             .cols = cols,
             .rows = rows,
             .cell_size_px = .{ .width = @intFromFloat(self.cell_w), .height = @intFromFloat(self.cell_h) },
-        }) catch |err| log.warn("resize failed: {s}", .{@errorName(err)});
+        }) catch |err| {
+            log.warn("resize failed: {s}", .{@errorName(err)});
+            return;
+        };
+        self.cols = cols;
+        self.rows = rows;
         self.pty.resize(self.ptySize());
 
         // The cells mean something else now.

@@ -217,6 +217,10 @@ pub const Tray = struct {
             path = service[slash..];
         }
         if (bus.len == 0) return;
+        // A unique name (":1.23") is the registrant's own or it is not accepted: a client may not
+        // make the panel click on someone else's connection. (A well-known name cannot be checked
+        // without a round trip to the bus; those stay as registered.)
+        if (bus[0] == ':' and sender.len > 0 and !std.mem.eql(u8, bus, sender)) return;
         // Anything on the session bus can register. A name or path that is none
         // would make an icon that never loads and never goes.
         if (self.items.items.len >= most_items) return;
@@ -229,13 +233,23 @@ pub const Tray = struct {
             if (std.mem.eql(u8, item.service, bus) and std.mem.eql(u8, item.path, path)) return;
         }
         const item = self.allocator.create(Item) catch return;
-        item.* = .{
-            .key = self.next_key,
-            .service = self.allocator.dupeSentinel(u8, bus, 0) catch return,
-            .path = self.allocator.dupeSentinel(u8, path, 0) catch return,
+        const service_copy = self.allocator.dupeSentinel(u8, bus, 0) catch {
+            self.allocator.destroy(item);
+            return;
+        };
+        const path_copy = self.allocator.dupeSentinel(u8, path, 0) catch {
+            self.allocator.free(service_copy);
+            self.allocator.destroy(item);
+            return;
+        };
+        item.* = .{ .key = self.next_key, .service = service_copy, .path = path_copy };
+        self.items.append(self.allocator, item) catch {
+            self.allocator.free(service_copy);
+            self.allocator.free(path_copy);
+            self.allocator.destroy(item);
+            return;
         };
         self.next_key += 1;
-        self.items.append(self.allocator, item) catch return;
 
         const connection = self.connection orelse return;
         const key_ptr: ?*anyopaque = @ptrFromInt(item.key);
