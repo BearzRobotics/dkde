@@ -13,6 +13,7 @@ const openwith = wnd.openwith;
 const ops = wnd.ops;
 const removal = wnd.removal;
 const std = wnd.std;
+const common = wnd.common;
 const ItemMenuCtx = FilesWindow.ItemMenuCtx;
 const fileOf = FilesWindow.fileOf;
 const freeFiles = FilesWindow.freeFiles;
@@ -91,7 +92,7 @@ fn fromArchive(files: []const *gio.File) bool {
     return false;
 }
 
-pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, ctx: *DropCtx) callconv(.c) c_int {
+pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, x: f64, y: f64, ctx: *DropCtx) callconv(.c) c_int {
     const self = ctx.window;
     if (ctx.dest == .bookmarks) return @intFromBool(self.dropBookmarks(value));
     const dest = self.dropFolder(ctx.dest) orelse return 0;
@@ -110,8 +111,15 @@ pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f6
 
     // Inside dkde a drag is a move, and a copy with Ctrl held. GTK reports a
     // copy for both, so the keyboard is asked. From other programs it is a
-    // copy unless only a move is offered.
+    // copy unless only a move is offered. A drag with the right button, or with
+    // Alt held, asks: Copy Here, Move Here, Cancel.
     const drop = target.getCurrentDrop();
+    if (drop) |d| {
+        if (d.getDrag() != null and (right_drag or altHeld(self))) {
+            right_drag = false;
+            return @intFromBool(askDropMode(self, target, files.items, dest, x, y));
+        }
+    }
     var mode: ops.Mode = .copy;
     if (drop) |d| {
         if (d.getDrag() != null) {
@@ -127,6 +135,104 @@ pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f6
         }
     }
     return @intFromBool(self.dropInto(files.items, dest, mode));
+}
+
+/// Set while the right mouse button drags files (all windows share one process, so a flag
+/// is enough); the drop then asks what to do instead of moving.
+var right_drag: bool = false;
+
+fn altHeld(self: *FilesWindow) bool {
+    const seat = self.window.as(gtk.Widget).getDisplay().getDefaultSeat() orelse return false;
+    const kb = seat.getKeyboard() orelse return false;
+    return kb.getModifierState().alt_mask;
+}
+
+/// What a drop that asked waits for: the files and the folder are kept (referenced) until the
+/// menu closes, whatever closes it.
+const PendingDrop = struct {
+    window: *FilesWindow,
+    files: std.ArrayList(*gio.File) = .empty,
+    dest: *gio.File,
+    choice: ?ops.Mode = null,
+
+    fn finish(self: *PendingDrop) void {
+        const a = std.heap.c_allocator;
+        for (self.files.items) |f| f.as(gobject.Object).unref();
+        self.files.deinit(a);
+        self.dest.as(gobject.Object).unref();
+        a.destroy(self);
+    }
+};
+
+/// Shows Copy Here / Move Here / Cancel where the files were let go. Returns false when the
+/// menu cannot be made, so the drop is refused.
+fn askDropMode(self: *FilesWindow, target: *gtk.DropTarget, files: []const *gio.File, dest: *gio.File, x: f64, y: f64) bool {
+    const widget = target.as(gtk.EventController).getWidget() orelse return false;
+    const a = std.heap.c_allocator;
+    const pending = a.create(PendingDrop) catch return false;
+    pending.* = .{ .window = self, .dest = @ptrCast(dest.as(gobject.Object).ref()) };
+    for (files) |f| {
+        pending.files.append(a, @ptrCast(f.as(gobject.Object).ref())) catch {
+            pending.finish();
+            return false;
+        };
+    }
+
+    const popover = gtk.Popover.new();
+    popover.as(gtk.Widget).addCssClass("dkde-context-menu");
+    common.contextmenu.attach(popover, widget);
+    popover.setHasArrow(0);
+    const rect: gdk.Rectangle = .{ .f_x = @intFromFloat(x), .f_y = @intFromFloat(y), .f_width = 1, .f_height = 1 };
+    popover.setPointingTo(&rect);
+    _ = gtk.Popover.signals.closed.connect(popover, *PendingDrop, &onDropMenuClosed, pending, .{});
+
+    const box = gtk.Box.new(.vertical, 0);
+    popover.setChild(box.as(gtk.Widget));
+    dropMenuButton(box, popover, pending, common.tr("Copy Here"), .copy);
+    dropMenuButton(box, popover, pending, common.tr("Move Here"), .move);
+    box.append(gtk.Separator.new(.horizontal).as(gtk.Widget));
+    dropMenuButton(box, popover, pending, common.tr("Cancel"), null);
+    popover.popup();
+    return true;
+}
+
+const DropChoice = struct { popover: *gtk.Popover, pending: *PendingDrop, mode: ?ops.Mode };
+
+fn dropMenuButton(box: *gtk.Box, popover: *gtk.Popover, pending: *PendingDrop, label: [:0]const u8, mode: ?ops.Mode) void {
+    const button = gtk.Button.newWithLabel(label);
+    button.setHasFrame(0);
+    if (button.getChild()) |child| {
+        const l: *gtk.Label = @ptrCast(@alignCast(child));
+        l.setXalign(0);
+    }
+    const ctx = std.heap.c_allocator.create(DropChoice) catch return;
+    ctx.* = .{ .popover = popover, .pending = pending, .mode = mode };
+    _ = gtk.Button.signals.clicked.connect(button, *DropChoice, &onDropChoice, ctx, .{});
+    _ = gtk.Widget.signals.destroy.connect(button, *DropChoice, &onDropChoiceDestroy, ctx, .{});
+    box.append(button.as(gtk.Widget));
+}
+
+fn onDropChoice(_: *gtk.Button, ctx: *DropChoice) callconv(.c) void {
+    ctx.pending.choice = ctx.mode;
+    ctx.popover.popdown();
+}
+
+fn onDropChoiceDestroy(_: *gtk.Button, ctx: *DropChoice) callconv(.c) void {
+    std.heap.c_allocator.destroy(ctx);
+}
+
+/// Closing is the one end of the menu (a choice, Escape, a click outside): do what was chosen,
+/// if anything, once the signal has finished, then let the references go.
+fn onDropMenuClosed(popover: *gtk.Popover, pending: *PendingDrop) callconv(.c) void {
+    common.contextmenu.detachLater(popover);
+    _ = glib.idleAdd(dropMenuIdle, pending);
+}
+
+fn dropMenuIdle(data: ?*anyopaque) callconv(.c) c_int {
+    const pending: *PendingDrop = @ptrCast(@alignCast(data.?));
+    if (pending.choice) |mode| _ = pending.window.dropInto(pending.files.items, pending.dest, mode);
+    pending.finish();
+    return 0;
 }
 
 /// Folders let go on the sidebar's free space become bookmarks; anything else is refused.
@@ -205,6 +311,28 @@ pub fn attachDrag(self: *FilesWindow, widget: *gtk.Widget, item: *gtk.ListItem) 
     _ = gtk.DragSource.signals.drag_begin.connect(source, *ItemMenuCtx, &onDragBegin, ctx, .{});
     _ = gtk.Widget.signals.destroy.connect(widget, *ItemMenuCtx, &onItemMenuDestroy, ctx, .{});
     widget.addController(source.as(gtk.EventController));
+
+    // The same drag with the right button: its drop asks Copy Here or Move Here. It shares the
+    // context (and so its lifetime, ended by the one destroy handler above).
+    const right = gtk.DragSource.new();
+    right.as(gtk.GestureSingle).setButton(gdk.BUTTON_SECONDARY);
+    right.setActions(.{ .copy = true, .move = true });
+    _ = gtk.DragSource.signals.prepare.connect(right, *ItemMenuCtx, &onRightDragPrepare, ctx, .{});
+    _ = gtk.DragSource.signals.drag_begin.connect(right, *ItemMenuCtx, &onDragBegin, ctx, .{});
+    _ = gtk.DragSource.signals.drag_end.connect(right, *ItemMenuCtx, &onRightDragEnd, ctx, .{});
+    widget.addController(right.as(gtk.EventController));
+}
+
+pub fn onRightDragPrepare(source: *gtk.DragSource, x: f64, y: f64, ctx: *ItemMenuCtx) callconv(.c) ?*gdk.ContentProvider {
+    const provider = onDragPrepare(source, x, y, ctx) orelse return null;
+    right_drag = true;
+    return provider;
+}
+
+/// A drag that ended anywhere but on a Files window must not leave the flag set for the next one.
+pub fn onRightDragEnd(_: *gtk.DragSource, _: *gdk.Drag, _: c_int, ctx: *ItemMenuCtx) callconv(.c) void {
+    _ = ctx;
+    right_drag = false;
 }
 
 pub fn onDragPrepare(_: *gtk.DragSource, _: f64, _: f64, ctx: *ItemMenuCtx) callconv(.c) ?*gdk.ContentProvider {
