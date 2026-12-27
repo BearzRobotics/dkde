@@ -334,6 +334,9 @@ pub fn pow(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
         if (e.bitCountAbs() > 31) {
             // Only 0, 1 and -1 stay small.
             if (x.isZero() or (isOne(x.exact.num) and isOne(x.exact.den))) return x;
+            // -1 is 1 or -1 by the parity of the exponent.
+            if (isOne(x.exact.den) and !x.exact.num.isPositive() and x.exact.num.len() == 1 and x.exact.num.limbs[0] == 1)
+                return if (e.isOdd()) x else fromInt(a, 1);
             return powBig(a, x, y);
         }
         const k: i64 = e.toInt(i64) catch return error.TooLarge;
@@ -690,7 +693,8 @@ fn formatFloat(a: std.mem.Allocator, f: f64, style: Style) Error![]u8 {
     // d.ddd×10^n; engineering keeps n a multiple of 3.
     var exp: i32 = @intFromFloat(@floor(std.math.log10(m)));
     if (style.notation == .engineering) exp = @divFloor(exp, 3) * 3;
-    var mant = f / std.math.pow(f64, 10, @floatFromInt(exp));
+    // 10^exp is 0 below 10^-323: the smallest floats are scaled up first.
+    var mant = if (exp < -300) (f * 1e300) / std.math.pow(f64, 10, @floatFromInt(exp + 300)) else f / std.math.pow(f64, 10, @floatFromInt(exp));
     // Rounding may make 9.9999 into 10.
     const sig = @min(style.decimals, 15);
     const rounded = @round(mant * std.math.pow(f64, 10, @floatFromInt(sig))) / std.math.pow(f64, 10, @floatFromInt(sig));
@@ -829,6 +833,8 @@ test "floats and scientific notation" {
     try std.testing.expectEqualStrings("1.5×10^20", try format(a, .{ .approx = 1.5e20 }, .{}));
     try std.testing.expectEqualStrings("12.5×10^3", try format(a, .{ .approx = 12500 }, .{ .notation = .engineering }));
     try std.testing.expectEqualStrings("1.25×10^4", try format(a, .{ .approx = 12500 }, .{ .notation = .scientific }));
+    // The smallest floats: 10^-324 underflows, so the mantissa is scaled in two steps.
+    try std.testing.expectEqualStrings("4.9407×10^-324", try format(a, .{ .approx = 5e-324 }, .{ .decimals = 4 }));
     const huge = try pow(a, try fromInt(a, 10), try fromInt(a, 40));
     try std.testing.expectEqualStrings("1×10^40", try format(a, huge, .{}));
     try std.testing.expectEqualStrings("1 234,5", try format(a, try parseDecimal(a, "1234.5"), .{ .grouping = true, .group_sep = " ", .point = "," }));

@@ -53,6 +53,9 @@ pub const Learn = struct {
     refresh_button: *gtk.Button,
     /// start() was called before the lessons were ready.
     want_start: bool = false,
+    /// The lesson load in flight, and the pop-out idle waiting to run; both are detached when the view is destroyed.
+    load_job: ?*Job = null,
+    pop_idle: c_uint = 0,
     books: *gtk.DropDown,
     list: *gtk.ListBox,
     title: *gtk.Label,
@@ -226,6 +229,9 @@ pub const Learn = struct {
     }
 
     pub fn destroy(self: *Learn) void {
+        // The load thread cannot be stopped: it finishes into nothing (see finishIdle).
+        if (self.load_job) |job| job.learn = null;
+        if (self.pop_idle != 0) _ = @import("glib2").Source.remove(self.pop_idle);
         self.listed.deinit(self.gpa);
         self.groups.deinit(self.gpa);
         self.session.deinit();
@@ -240,7 +246,8 @@ pub const Learn = struct {
     }
 
     const Job = struct {
-        learn: *Learn,
+        /// Null once the Learn view is gone.
+        learn: ?*Learn,
         dirs: []const []const u8,
         cache: []const u8,
         force: bool,
@@ -262,6 +269,7 @@ pub const Learn = struct {
         const job = a.create(Job) catch return;
         var dirs: std.ArrayList([]const u8) = .empty;
         lessonDirs(a, &dirs);
+        self.load_job = job;
         job.* = .{ .learn = self, .dirs = dirs.items, .cache = if (std.c.getenv("DKDE_LEARN_DIR") != null) "" else (cachePath(a) orelse ""), .force = force };
         const thread = std.Thread.spawn(.{}, loadThread, .{job}) catch {
             // No thread: read them here (the message does not show, but it works).
@@ -290,7 +298,10 @@ pub const Learn = struct {
     fn finishIdle(data: ?*anyopaque) callconv(.c) c_int {
         const job: *Job = @ptrCast(@alignCast(data.?));
         const a = std.heap.c_allocator;
-        job.learn.finish(job.result);
+        if (job.learn) |learn| {
+            learn.load_job = null;
+            learn.finish(job.result);
+        } else job.result.deinit();
         for (job.dirs) |d| a.free(d);
         a.free(job.dirs);
         if (job.cache.len > 0) a.free(job.cache);
@@ -335,11 +346,12 @@ pub const Learn = struct {
 
     fn onPop(_: *gtk.Button, self: *Learn) callconv(.c) void {
         // Not now: the button being clicked is about to move to another window, so wait until the click is done.
-        _ = @import("glib2").idleAdd(popIdle, self);
+        if (self.pop_idle == 0) self.pop_idle = @import("glib2").idleAdd(popIdle, self);
     }
 
     fn popIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Learn = @ptrCast(@alignCast(data.?));
+        self.pop_idle = 0;
         self.hooks.toggle_window(self.hooks.ctx);
         return 0; // G_SOURCE_REMOVE
     }

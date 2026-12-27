@@ -1126,13 +1126,13 @@ pub const Rich = struct {
     }
 
     /// A function of amounts with units: the shape-keeping ones; trigonometry of angles.
-    fn dateArg(v: Value) Error!i64 {
+    fn dateArg(a: std.mem.Allocator, v: Value) Error!i64 {
         const q = switch (v) {
             .quantity => |q| q,
             else => return error.Domain,
         };
         if (!quantity.isDate(q)) return error.Units;
-        return num.intValue(try num.floor(std.heap.page_allocator, q.value)) orelse error.TooLarge;
+        return num.intValue(try num.floor(a, q.value)) orelse error.TooLarge;
     }
 
     fn intArg(v: Value) Error!i64 {
@@ -1166,7 +1166,7 @@ pub const Rich = struct {
             if (m < 1 or m > 12) return error.Domain;
             return self.real(try num.fromInt(a, @as(i64, quantity.daysInMonth(try intArg(args[0]), @intCast(m)))));
         }
-        const days = try dateArg(args[0]);
+        const days = try dateArg(a, args[0]);
         const c = quantity.daysToCivil(days);
         if (eq(u8, f, "weekday")) return self.real(try num.fromInt(a, @as(i64, quantity.weekdayOf(days))));
         if (eq(u8, f, "dayofyear")) return self.real(try num.fromInt(a, @as(i64, quantity.dayOfYear(days))));
@@ -1174,7 +1174,7 @@ pub const Rich = struct {
         if (eq(u8, f, "year")) return self.real(try num.fromInt(a, c.y));
         if (eq(u8, f, "month")) return self.real(try num.fromInt(a, @as(i64, c.m)));
         if (eq(u8, f, "day")) return self.real(try num.fromInt(a, @as(i64, c.d)));
-        if (eq(u8, f, "days")) return self.real(try num.fromInt(a, try dateArg(args[1]) - days));
+        if (eq(u8, f, "days")) return self.real(try num.fromInt(a, try dateArg(a, args[1]) - days));
         const n = try intArg(args[1]);
         if (n < -quantity.max_days or n > quantity.max_days) return error.TooLarge;
         if (eq(u8, f, "adddays")) return .{ .quantity = try quantity.dateQuantity(a, days + n) };

@@ -66,6 +66,7 @@ fn expsEql(x: []const u16, y: []const u16) bool {
 fn tidy(a: std.mem.Allocator, items: []PTerm) Error![]const PTerm {
     var out: std.ArrayList(PTerm) = .empty;
     outer: for (items) |t| {
+        try eval.countStep();
         if (t.c.isZero()) continue;
         for (out.items) |*o| if (expsEql(o.exps, t.exps)) {
             o.c = try num.add(a, o.c, t.c);

@@ -69,6 +69,8 @@ pub const Mode = struct {
     time_ms: u32 = 8000,
     /// Set by another thread to give the calculation up.
     cancel: ?*const std.atomic.Value(bool) = null,
+    /// How many of solve(, expand(, factor( and simplify( this entry sits inside.
+    wrap: u8 = 0,
 };
 
 /// Set by the calculator's window on its own thread. What runs there holds the
@@ -934,6 +936,8 @@ pub const Stored = union(enum) {
         const d = t[slash + 1 ..];
         for (n, 0..) |c, i| if (!(std.ascii.isDigit(c) or (i == 0 and c == '-'))) return error.Domain;
         for (d) |c| if (!std.ascii.isDigit(c)) return error.Domain;
+        // No number the calculator could have made is longer than this.
+        if (n.len > num.max_bits / 3 or d.len > num.max_bits / 3) return error.Domain;
         // Nothing is divided by zero, whatever a file says.
         if (n.len == 0 or d.len == 0 or std.mem.allEqual(u8, d, '0')) return error.Domain;
         if (n.len == 0 or d.len == 0) return error.Domain;
@@ -1168,6 +1172,8 @@ pub const Binding = struct { name: []const u8, value: Number, next: ?*const Bind
 pub const Eval = struct {
     /// When this evaluation's time is up; set by the first thing that can run long.
     until_ns: ?i128 = null,
+    /// User-function calls made by the float evaluator for the point being worked out (see `float`).
+    float_calls: u32 = 0,
     ticks: u32 = 0,
 
     a: std.mem.Allocator,
@@ -1973,8 +1979,13 @@ pub const Eval = struct {
         // A calculation given up: nothing it finds will be used, so it may as
         // well end. (No time limit here: a search cut short would look finished.)
         if (self.mode.cancel) |cancel| if (cancel.load(.monotonic)) return std.math.nan(f64);
+        self.float_calls = 0;
         return self.floatIn(n, x_name, x, null) catch std.math.nan(f64);
     }
+
+    /// Most user-function calls one float evaluation may make: f(n) = f(n-1) + f(n-1) doubles the work with
+    /// every level, and a graph or a search asks for thousands of points.
+    const max_float_calls = 100_000;
 
     fn floatIn(self: *Eval, n: *const Node, x_name: []const u8, x: f64, b: ?*const FBind) Error!f64 {
         switch (n.*) {
@@ -2023,6 +2034,9 @@ pub const Eval = struct {
                     self.depth += 1;
                     defer self.depth -= 1;
                     if (self.depth > 64) return error.Recursion;
+                    self.float_calls += 1;
+                    if (self.float_calls > max_float_calls) return error.TooLarge;
+                    if (self.mode.cancel) |cancel| if (cancel.load(.monotonic)) return error.TooLarge;
                     var chain = b;
                     for (f.params, c.args) |p, an| {
                         const bind = try self.a.create(FBind);
@@ -2225,18 +2239,40 @@ pub fn mentionsAngles(text: []const u8) bool {
     return false;
 }
 
+/// Does `word` stand in `text` as a whole name (not part of a longer one)?
+fn hasWord(text: []const u8, word: []const u8) bool {
+    if (word.len == 0) return false;
+    var from: usize = 0;
+    while (std.mem.indexOfPos(u8, text, from, word)) |i| : (from = i + 1) {
+        const before = i == 0 or !(std.ascii.isAlphanumeric(text[i - 1]) or text[i - 1] == '_' or text[i - 1] >= 0x80);
+        const end = i + word.len;
+        const after = end >= text.len or !(std.ascii.isAlphanumeric(text[end]) or text[end] == '_' or text[end] >= 0x80);
+        if (before and after) return true;
+    }
+    return false;
+}
+
+/// How deep solve(, expand(, factor( and simplify( may be nested in one entry.
+const max_wrap = 16;
+
 pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode, problem: *Problem) Error!Outcome {
     if (on_window_thread and mode.time_ms > window_time_ms) {
         window_breaches += 1;
         std.log.warn("a calculation on the window's thread may take {d} ms", .{mode.time_ms});
     }
+    if (mode.wrap > max_wrap) return error.Syntax;
+    var inner_mode = mode;
+    inner_mode.wrap += 1;
     // solve(x^2 = 4, x) and solve(x^2 - 4): the equation itself. simplify(2x + 3x): the entry itself.
     if (!mode.programmer) {
         if (unwrapCall(text, "solve")) |inner| {
             const args = try splitTop(a, inner, ',');
             if (args.len < 1 or args.len > 2) return error.WrongArguments;
+            // solve(equation, y): the answer is for y, so y has to be in the equation.
+            if (args.len == 2 and !hasWord(args[0], std.mem.trim(u8, args[1], " "))) return error.WrongArguments;
             const eq = if (std.mem.indexOfScalar(u8, args[0], '=') == null) try std.fmt.allocPrint(a, "{s} = 0", .{args[0]}) else args[0];
-            return run(a, session, eq, .{ .angle = mode.angle, .solve_only = true }, problem);
+            inner_mode.solve_only = true;
+            return run(a, session, eq, inner_mode, problem);
         }
         // laplace(f, t) and ilaplace(F, s): transforms to and from the s-domain.
         inline for (.{ "laplace", "ilaplace", "invlaplace" }) |word| {
@@ -2292,9 +2328,13 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
             if (unwrapCall(text, word)) |inner| {
                 const n = try parseExpr(a, inner, mode, problem);
                 // factor(360): the prime factors of a whole number, as "360 to factors" gives them.
+                // That run is kept: when the entry is not a whole number it is also the answer, and running the
+                // inner entry twice at each level would double the work with every nested factor(.
+                var probe_problem: Problem = .{};
+                var probed: ?Error!Outcome = null;
                 if (comptime std.mem.eql(u8, word, "factor")) {
-                    var probe: Problem = .{};
-                    if (run(a, session, inner, mode, &probe)) |worked| {
+                    probed = run(a, session, inner, inner_mode, &probe_problem);
+                    if (probed.?) |worked| {
                         if (worked == .value and worked.value == .exact and num.isOne(worked.value.exact.den)) {
                             if (convert.apply(a, worked.value, .factors, .{})) |shown| {
                                 return .{ .simplified = shown.text };
@@ -2311,7 +2351,11 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
                     try algebra.cancel(ctx, n);
                 if (answer) |t| return .{ .simplified = t };
                 // Nothing to do beyond working it out (a number, an entry that is not a polynomial).
-                return run(a, session, inner, mode, problem);
+                if (probed) |p| {
+                    problem.* = probe_problem;
+                    return p;
+                }
+                return run(a, session, inner, inner_mode, problem);
             }
         }
         // x = 5; x * 2: the entries one after the other, the last one's answer (several
@@ -2489,8 +2533,31 @@ fn unknowns(a: std.mem.Allocator, n: *const Node, session: *Session, out: *std.A
             try unknowns(a, b.l, session, out);
             try unknowns(a, b.r, session, out);
         },
-        .call => |c| for (c.args) |x| try unknowns(a, x, session, out),
+        .call => |c| {
+            if (indexVariable(c)) |k| {
+                // sum(k^2, k, 1, n): k belongs to the sum, only n can be unknown.
+                var inner: std.ArrayList([]const u8) = .empty;
+                try unknowns(a, c.args[0], session, &inner);
+                outer: for (inner.items) |nm| {
+                    if (std.mem.eql(u8, nm, k)) continue;
+                    for (out.items) |o| if (std.mem.eql(u8, o, nm)) continue :outer;
+                    try out.append(a, nm);
+                }
+                for (c.args[2..]) |x| try unknowns(a, x, session, out);
+                return;
+            }
+            for (c.args) |x| try unknowns(a, x, session, out);
+        },
     }
+}
+
+/// The name that sum, prod, integral and limit bind in their first argument (their second one).
+fn indexVariable(c: anytype) ?[]const u8 {
+    if (c.args.len < 3 or c.args[1].* != .name) return null;
+    inline for (.{ "sum", "prod", "integral", "integrate", "limit" }) |w| {
+        if (std.ascii.eqlIgnoreCase(c.name, w)) return c.args[1].name.text;
+    }
+    return null;
 }
 
 fn checkNames(n: *const Node, session: *Session, params: []const []const u8, problem: *Problem) Error!void {
@@ -2507,7 +2574,19 @@ fn checkNames(n: *const Node, session: *Session, params: []const []const u8, pro
             try checkNames(b.l, session, params, problem);
             try checkNames(b.r, session, params, problem);
         },
-        .call => |c| for (c.args) |x| try checkNames(x, session, params, problem),
+        .call => |c| {
+            if (indexVariable(c)) |k| {
+                var buf: [33][]const u8 = undefined;
+                if (params.len < buf.len) {
+                    @memcpy(buf[0..params.len], params);
+                    buf[params.len] = k;
+                    try checkNames(c.args[0], session, buf[0 .. params.len + 1], problem);
+                    for (c.args[2..]) |x| try checkNames(x, session, params, problem);
+                    return;
+                }
+            }
+            for (c.args) |x| try checkNames(x, session, params, problem);
+        },
     }
 }
 
@@ -3164,6 +3243,31 @@ test "arithmetic, precedence and exactness" {
     try t.expect("512", "2^3^2");
     try t.expect("9", "3²");
     try t.expect("1267650600228229401496703205376", "2^100");
+}
+
+test "audit R5: sums bind their index in definitions, wrappers are bounded, big (-1) powers, solve names its variable" {
+    var t = Tester.init();
+    defer t.deinit();
+    try t.expect("55", "f(n) = sum(k, k, 1, n); f(10)");
+    try t.expect("15", "s = sum(k, k, 1, 5); s");
+    try t.expect("1", "(-1)^(10^10)");
+    try t.expect("-1", "(-1)^(10^10 + 1)");
+    // More than sixteen of solve(, expand(, factor( and simplify( inside each other is refused.
+    var deep: std.ArrayList(u8) = .empty;
+    for (0..30) |_| try deep.appendSlice(t.arena.allocator(), "factor(");
+    try deep.appendSlice(t.arena.allocator(), "x^2-1");
+    for (0..30) |_| try deep.append(t.arena.allocator(), ')');
+    var p: Problem = .{};
+    try std.testing.expectError(error.Syntax, run(t.arena.allocator(), &t.session, deep.items, .{}, &p));
+    // solve(equation, y): y has to be in it.
+    try std.testing.expectError(error.WrongArguments, run(t.arena.allocator(), &t.session, "solve(x^2 = 4, y)", .{}, &p));
+    _ = try run(t.arena.allocator(), &t.session, "solve(x^2 = 4, x)", .{}, &p);
+    // A function that calls itself twice, drawn at x = 40, gives up instead of making 2^40 calls.
+    _ = try run(t.arena.allocator(), &t.session, "g(n) = if(n<=0, 1, g(n-1) + g(n-1))", .{}, &p);
+    const node = try parseExpr(t.arena.allocator(), "g(x)", .{}, &p);
+    var ev: Eval = .{ .a = t.arena.allocator(), .session = &t.session, .mode = .{}, .problem = &p };
+    try std.testing.expect(std.math.isNan(ev.float(node, "x", 40)));
+    try std.testing.expectEqual(@as(f64, 1024), ev.float(node, "x", 10));
 }
 
 test "a copy of the variables shares nothing, and a cancelled calculation ends" {

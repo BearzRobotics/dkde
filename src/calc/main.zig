@@ -269,6 +269,8 @@ const Calc = struct {
     manual: std.ArrayList(quantity.Currency) = .empty,
     cur_manual: *gtk.Entry = undefined,
     updating: bool = false,
+    /// The rate fetch in flight; its owner is cleared when the window is destroyed.
+    rate_job: ?*RateJob = null,
     /// The Currency pane exists (rates can load before it is built).
     cur_ready: bool = false,
     // Date Calculation.
@@ -1513,6 +1515,8 @@ const Calc = struct {
             if (st != .expr) return self.preview.setText("");
             var ev: eval.Eval = .{ .a = a, .session = &self.session, .mode = self.evalMode(), .problem = &p };
             const v = ev.eval(st.expr, null) catch return self.preview.setText("");
+            // Trial division of a big number would hold the window up at every key: that waits for Enter.
+            if (req.kind == .factors and v == .exact and v.exact.num.bitCountAbs() > 40) return self.preview.setText("");
             const sh = convert.apply(a, v, req.kind, self.style) catch return self.preview.setText("");
             var buf: [512]u8 = undefined;
             return self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (sh.approx) "≈" else "=", sh.text }, 0) catch "");
@@ -2407,7 +2411,9 @@ const Calc = struct {
     }
 
     const RateJob = struct {
-        calc: *Calc,
+        /// Null once the window is gone: the fetch then finishes into nothing.
+        calc: ?*Calc,
+        gpa: std.mem.Allocator,
         got: std.ArrayList(quantity.Currency) = .empty,
         errors: u8 = 0,
         arena: std.heap.ArenaAllocator,
@@ -2416,13 +2422,14 @@ const Calc = struct {
     fn updateRates(self: *Calc) void {
         if (self.updating) return;
         const job = self.gpa.create(RateJob) catch return;
-        job.* = .{ .calc = self, .arena = std.heap.ArenaAllocator.init(self.gpa) };
+        job.* = .{ .calc = self, .gpa = self.gpa, .arena = std.heap.ArenaAllocator.init(self.gpa) };
         const thread = std.Thread.spawn(.{}, rateWorker, .{job}) catch {
             job.arena.deinit();
             self.gpa.destroy(job);
             return self.cur_status.setText(t("Could not start the update."));
         };
         thread.detach();
+        self.rate_job = job;
         self.updating = true;
         self.cur_button.as(gtk.Widget).setSensitive(0);
         self.cur_status.setText(t("Updating exchange rates…"));
@@ -2457,11 +2464,13 @@ const Calc = struct {
 
     fn rateDone(data: ?*anyopaque) callconv(.c) c_int {
         const job: *RateJob = @ptrCast(@alignCast(data.?));
-        const self = job.calc;
+        const gpa = job.gpa;
         defer {
             job.arena.deinit();
-            self.gpa.destroy(job);
+            gpa.destroy(job);
         }
+        const self = job.calc orelse return 0;
+        self.rate_job = null;
         self.updating = false;
         self.cur_button.as(gtk.Widget).setSensitive(1);
         if (job.got.items.len > 0) {
@@ -4393,7 +4402,9 @@ const Calc = struct {
 
     fn applyState(self: *Calc, text: []const u8) void {
         var lines = std.mem.splitScalar(u8, text, '\n');
-        while (lines.next()) |line| {
+        while (lines.next()) |raw_line| {
+            // A file edited on Windows ends its lines with \r\n.
+            const line = std.mem.trimEnd(u8, raw_line, "\r");
             var f = std.mem.splitScalar(u8, line, '\t');
             const kind = f.next() orelse continue;
             if (std.mem.eql(u8, kind, "h")) {
@@ -4449,6 +4460,7 @@ const Calc = struct {
                 const name = f.next() orelse continue;
                 const params_text = f.next() orelse continue;
                 const body = f.next() orelse continue;
+                if (params_text.len == 0 or body.len == 0) continue;
                 var params: [16][]const u8 = undefined;
                 var n: usize = 0;
                 var pit = std.mem.splitScalar(u8, params_text, ',');
@@ -4493,6 +4505,7 @@ const Calc = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Calc) callconv(.c) void {
+        if (self.rate_job) |job| job.calc = null;
         const still_running = self.jobs.items.len > 0;
         for (self.jobs.items) |job| {
             job.owner = null;

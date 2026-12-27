@@ -174,6 +174,10 @@ fn cmdEval(args: []const []const u8) u8 {
                 err("{s}: {s} is not a number from 0 to 255\n", .{ arg, args[i] });
                 return 2;
             };
+            if (std.mem.eql(u8, arg, "--bits") and n != 8 and n != 16 and n != 32 and n != 64) {
+                err("--bits: {d} is not 8, 16, 32 or 64\n", .{n});
+                return 2;
+            }
             if (std.mem.eql(u8, arg, "--base")) mode.base = n else if (std.mem.eql(u8, arg, "--bits")) mode.bits = n else decimals = n;
         } else {
             any = true;
@@ -279,7 +283,10 @@ fn cmdRender(args: []const []const u8) u8 {
         while (n <= lesson.steps.len) : (n += 1) {
             var name_buf: [512]u8 = undefined;
             const dot = std.mem.lastIndexOfScalar(u8, dest, '.') orelse dest.len;
-            const name = std.fmt.bufPrint(&name_buf, "{s}-{d}{s}", .{ dest[0..dot], n, dest[dot..] }) catch continue;
+            const name = std.fmt.bufPrint(&name_buf, "{s}-{d}{s}", .{ dest[0..dot], n, dest[dot..] }) catch {
+                err("render: the name for step {d} is too long\n", .{n});
+                return 1;
+            };
             if (!renderStep(a, lesson, n, name, size)) return 1;
         }
         return 0;
@@ -307,6 +314,7 @@ fn renderStep(a: std.mem.Allocator, lesson: figure.Lesson, upto: usize, dest: []
     var ok = true;
     if (!svg) ok = surface.writeToPng(dest_z.ptr) == .success;
     surface.finish();
+    if (svg) ok = surface.status() == .success;
     surface.destroy();
     if (ok) out("{s}\n", .{dest}) else err("render: could not write {s}\n", .{dest});
     return ok;

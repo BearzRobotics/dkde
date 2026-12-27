@@ -30,6 +30,11 @@ const Parser = struct {
     arena: Allocator,
     s: []const u8,
     i: usize = 0,
+    /// How many groups, calls and roots are open around the position.
+    depth: usize = 0,
+
+    /// Deeper than this is left as plain text: the tree is walked recursively when it is measured and drawn.
+    const max_depth = 100;
 
     fn peek(self: *Parser) ?u8 {
         return if (self.i < self.s.len) self.s[self.i] else null;
@@ -82,6 +87,13 @@ const Parser = struct {
     fn atom(self: *Parser) Allocator.Error!Atom {
         const c = self.peek().?;
         const start = self.i;
+        if (self.depth >= max_depth) {
+            // Too deep to draw as a tree (and to walk without overflowing the stack): this much stays plain text.
+            self.i = @min(self.i + seqLen(c), self.s.len);
+            return .{ .node = .{ .text = self.s[start..self.i] }, .kind = .other };
+        }
+        self.depth += 1;
+        defer self.depth -= 1;
         if (c == '(') {
             self.i += 1;
             const inner = try self.row(true);
@@ -181,8 +193,9 @@ const Parser = struct {
             if (self.atomStart()) {
                 try self.flush(&items, &plain_start, self.i);
                 var a = try self.atom();
+                var chain: usize = 0;
                 // a/b, then (a/b)/c: stacked, unless both are long names (a unit like km/h reads better in a line).
-                while (true) {
+                while (chain < max_depth) {
                     const save = self.i;
                     self.skipSpaces();
                     if (self.peek() != '/') {
@@ -196,6 +209,7 @@ const Parser = struct {
                         break;
                     }
                     const rhs_start = self.i;
+                    chain += 1;
                     const b = try self.atom();
                     const a_name = a.kind == .ident or a.kind == .single_letter;
                     const b_name = b.kind == .ident or b.kind == .single_letter;
@@ -364,4 +378,23 @@ test "a trailing slash or an odd paren does not crash" {
     _ = try shape(a, "");
     _ = try shape(a, "^");
     _ = try shape(a, "√");
+}
+
+test "a very long run of groups, roots, calls and slashes stays bounded" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const n = 200_000;
+    const open = try a.alloc(u8, n);
+    @memset(open, '(');
+    _ = try parse(a, open);
+    const roots = try a.alloc(u8, n * 3);
+    for (0..n) |k| @memcpy(roots[k * 3 ..][0..3], "√");
+    _ = try parse(a, roots);
+    const calls = try a.alloc(u8, n * 2);
+    for (0..n) |k| @memcpy(calls[k * 2 ..][0..2], "f(");
+    _ = try parse(a, calls);
+    const slashes = try a.alloc(u8, n * 2);
+    for (0..n) |k| @memcpy(slashes[k * 2 ..][0..2], "1/");
+    _ = try parse(a, slashes);
 }
