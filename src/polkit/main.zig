@@ -411,6 +411,15 @@ fn buildSubject(conn: *gio.DBusConnection) ?*glib.Variant {
     return subjectVariant("unix-process", &entries);
 }
 
+/// Tries again a few seconds after polkitd refused (it may still be starting); a bounded number of times.
+var register_tries: u32 = 0;
+const register_tries_max = 5;
+
+fn retryRegistration(data: ?*anyopaque) callconv(.c) c_int {
+    registerWithAuthority(@ptrCast(@alignCast(data.?)));
+    return 0;
+}
+
 fn registerWithAuthority(conn: *gio.DBusConnection) void {
     const locale = if (glib.getenv("LANG")) |l| std.mem.span(l) else "en_US.UTF-8";
     const locale_z = gpa.dupeSentinel(u8, locale, 0) catch return;
@@ -428,10 +437,15 @@ fn registerWithAuthority(conn: *gio.DBusConnection) void {
     var err: ?*glib.Error = null;
     if (conn.callSync(authority_name, authority_path, authority_interface, "RegisterAuthenticationAgent", glib.Variant.newTuple(&args, 3), null, .{}, 5000, null, &err)) |res| {
         res.unref();
+        register_tries = 0;
         log.info("registered as an authentication agent", .{});
     } else if (err) |e| {
         log.err("polkit refused the registration: {s}", .{e.f_message orelse "unknown"});
         e.free();
+        if (agent.owner_len != 0 and register_tries < register_tries_max) {
+            register_tries += 1;
+            _ = glib.timeoutAddSeconds(3, retryRegistration, conn);
+        }
     }
 }
 

@@ -1485,9 +1485,13 @@ fn rememberGeometry(cl: *const Client) void {
         dir[slash] = 0;
         _ = c.mkdir(@ptrCast(&dir), 0o755);
     }
-    const f = c.fopen(path.ptr, "wb") orelse return;
-    defer _ = c.fclose(f);
-    _ = c.fwrite(text.ptr, 1, text.len, f);
+    // Written beside the file and renamed over it: a stop or a full disk in between leaves the old list whole.
+    var tmp_buf: [1032]u8 = undefined;
+    const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.tmp", .{path}, 0) catch return;
+    const f = c.fopen(tmp.ptr, "wb") orelse return;
+    const written = c.fwrite(text.ptr, 1, text.len, f);
+    const closed = c.fclose(f);
+    if (written != text.len or closed != 0 or c.rename(tmp.ptr, path.ptr) != 0) _ = c.unlink(tmp.ptr);
 }
 
 fn unmanage(cl: *Client) void {
@@ -3131,8 +3135,13 @@ fn applyPointer(dkde_toml: []const u8) void {
     pointer_applied = p;
     shared.developer.log(.pointer, "dkde-wm", "pointer theme '{s}', size {d}", .{ p.theme(), p.size });
     var current: []const u8 = "";
-    const reply = getProp(root, c.XCB_ATOM_RESOURCE_MANAGER, c.XCB_ATOM_STRING, 16384);
+    // Up to 4 MiB; a database bigger than that is left alone rather than written back cut short.
+    const reply = getProp(root, c.XCB_ATOM_RESOURCE_MANAGER, c.XCB_ATOM_STRING, 1 << 20);
     defer if (reply) |r| std.c.free(r);
+    if (reply) |r| if (r.*.bytes_after != 0) {
+        shared.developer.log(.pointer, "dkde-wm", "RESOURCE_MANAGER is too big to merge; left as it is", .{});
+        return;
+    };
     if (reply) |r| if (c.xcb_get_property_value_length(r) > 0) {
         current = @as([*]const u8, @ptrCast(c.xcb_get_property_value(r)))[0..@intCast(c.xcb_get_property_value_length(r))];
     };

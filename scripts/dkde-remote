@@ -184,6 +184,20 @@ fn session() {
 	if (result != 0) { die("wayvnc ended with status ${result}") }
 }
 
+# The private runtime folder `new` made in /tmp, when it made one.
+var madeRuntime = ""
+
+# Removed only when nothing is mounted in it (rm would go into a FUSE mount and delete what it shows).
+fn cleanMadeRuntime() {
+	if (madeRuntime == "" || !text.startsWith(madeRuntime, "/tmp/dkde-remote-")) { return }
+	for (n in 0..10) {
+		const mounted = status(grep -qF -- ${madeRuntime}/ /proc/self/mounts) == 0
+		if (!mounted && status(rm -rf $madeRuntime 2>/dev/null) == 0) { return }
+		sleep(1)
+	}
+	printErr("dkde-remote: ${madeRuntime} is left behind.\n")
+}
+
 fn newSession() {
 	need("wayvnc", "serve a new session")
 	need("dkde-compositor", "run a new session")
@@ -197,9 +211,16 @@ fn newSession() {
 			const made = capture(mktemp -d /tmp/dkde-remote-${sys.uid()}.XXXXXX)
 			if (made.status != 0) { die("cannot make a runtime folder in /tmp") }
 			env.XDG_RUNTIME_DIR = made.out
+			madeRuntime = made.out
 		}
 	}
-	exec dbus-run-session -- ${sys.exe()} ${sys.scriptDir()}/dkde-remote __session --size $size
+	# Not `exec`: this process stays to remove the private folder once the bus and the session are gone.
+	if (madeRuntime != "") {
+		trap("EXIT", sig => cleanMadeRuntime())
+		for (sig in ["INT", "TERM", "HUP"]) { trap(sig, s => exit(0)) }
+	}
+	const result = status(dbus-run-session -- ${sys.exe()} ${sys.scriptDir()}/dkde-remote __session --size $size)
+	exit(result)
 }
 
 if (command == "share") { share() } else if (command == "new") { newSession() } else { session() }

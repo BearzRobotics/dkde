@@ -40,7 +40,10 @@ pub const Pointer = struct {
     pub fn open() ?Pointer {
         var num: c_int = 0;
         const conn = c.xcb_connect(null, &num) orelse return null;
-        if (c.xcb_connection_has_error(conn) != 0) return null;
+        if (c.xcb_connection_has_error(conn) != 0) {
+            c.xcb_disconnect(conn);
+            return null;
+        }
         const data = c.xcb_get_extension_data(conn, &xtest_ext);
         if (data == null or data.?.*.present == 0) {
             c.xcb_disconnect(conn);

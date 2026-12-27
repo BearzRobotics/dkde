@@ -10,7 +10,7 @@
 # The polkit authentication agent, for programs that ask polkit (GParted, pkexec,
 # NetworkManager). Only where polkit is installed; needs a logind or elogind
 # session (SPEC.md 5.12).
-command -v pkexec >/dev/null 2>&1 && dkde-polkit &
+command -v pkexec >/dev/null 2>&1 && (n=0; while [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; do t=$(date +%s); dkde-polkit; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; if [ $n -ge 5 ]; then sleep 30; else sleep 2; fi; done) &
 # Sound: the audio server, its session manager and the PulseAudio socket. Left alone when something else
 # already runs it (the socket is there); the other two wait for the socket of the first.
 if command -v pipewire >/dev/null 2>&1 && [ ! -S "${XDG_RUNTIME_DIR:-/nonexistent}/pipewire-0" ]; then

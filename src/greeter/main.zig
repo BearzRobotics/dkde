@@ -11,6 +11,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 const gdk = @import("gdk4");
 const common = @import("common");
+const safewrite = @import("safewrite.zig");
 
 const greetd = @import("greetd.zig");
 const theme_mod = @import("theme.zig");
@@ -64,6 +65,9 @@ const Greeter = struct {
     wallpaper: *gtk.Picture = undefined,
     clock: *gtk.Label = undefined,
     clock_timer: c_uint = 0,
+    /// The on-screen keyboard this screen started (0: none). There is no session bus here, so a second
+    /// `dkde-osk toggle` would be a second keyboard: the button ends this one instead.
+    osk_pid: glib.Pid = 0,
     sessions: std.ArrayList(Session) = .empty,
     password: *gtk.PasswordEntry,
     message: *gtk.Label,
@@ -301,7 +305,28 @@ const Greeter = struct {
     }
 
     fn onKeyboard(_: *gtk.Button, self: *Greeter) callconv(.c) void {
-        common.appinfo.spawn(self.allocator, &.{ "dkde-osk", "toggle" });
+        if (self.osk_pid != 0) {
+            _ = std.c.kill(self.osk_pid, .TERM);
+            return;
+        }
+        var argv: [3:null]?[*:0]const u8 = .{ "dkde-osk", "show", null };
+        var pid: glib.Pid = 0;
+        var err: ?*glib.Error = null;
+        if (glib.spawnAsync(null, @ptrCast(&argv), null, .{ .search_path = true, .do_not_reap_child = true }, null, null, &pid, &err) == 0) {
+            if (err) |e| {
+                std.log.warn("cannot start the on-screen keyboard: {s}", .{e.f_message orelse "unknown error"});
+                e.free();
+            }
+            return;
+        }
+        self.osk_pid = pid;
+        _ = glib.childWatchAdd(pid, onKeyboardEnded, self);
+    }
+
+    fn onKeyboardEnded(pid: glib.Pid, _: c_int, data: ?*anyopaque) callconv(.c) void {
+        const self: *Greeter = @ptrCast(@alignCast(data.?));
+        glib.spawnClosePid(pid);
+        self.osk_pid = 0;
     }
 
     fn powerMenu(self: *Greeter) *gtk.Widget {
@@ -404,7 +429,6 @@ const Greeter = struct {
         if (several) row.append(self.arrow("go-next-symbolic", common.tr("Next account"), &onNextUser));
         return row.as(gtk.Widget);
     }
-
 
     /// The list style: every account in a column, the chosen one open for its password, and a
     /// menu button on its right to pick the desktop when there is more than one.
@@ -795,15 +819,15 @@ const Greeter = struct {
 
     fn rememberSession(self: *Greeter, index: usize) void {
         const file = self.sessions.items[index].file;
-        common.fsio.writeFileAtomic(last_session_file, file) catch {};
+        safewrite.writeNoFollow(last_session_file, file) catch {};
         const user = self.users.getSelected();
         if (user >= self.names.items.len) return;
         var buf: [600]u8 = undefined;
         if (self.layout_drop != null) if (self.layoutFileOf(&buf, self.names.items[user])) |path| {
             const code = self.chosenLayout();
-            common.fsio.writeFileAtomic(path, if (code.len > 0) code else "system") catch |err| std.log.warn("cannot remember the layout: {s}", .{@errorName(err)});
+            safewrite.writeNoFollow(path, if (code.len > 0) code else "system") catch |err| std.log.warn("cannot remember the layout: {s}", .{@errorName(err)});
         };
-        if (self.sessionFileOf(&buf, self.names.items[user])) |path| common.fsio.writeFileAtomic(path, file) catch |err| std.log.warn("cannot remember the session: {s}", .{@errorName(err)});
+        if (self.sessionFileOf(&buf, self.names.items[user])) |path| safewrite.writeNoFollow(path, file) catch |err| std.log.warn("cannot remember the session: {s}", .{@errorName(err)});
     }
 
     fn onActivateEntry(_: *gtk.PasswordEntry, self: *Greeter) callconv(.c) void {
@@ -1195,6 +1219,7 @@ test {
     _ = @import("layouts.zig");
     _ = @import("greetd.zig");
     _ = @import("theme.zig");
+    _ = @import("safewrite.zig");
 }
 
 /// What a file the greeter wrote itself holds. The account folder is writable by everyone, so anything
