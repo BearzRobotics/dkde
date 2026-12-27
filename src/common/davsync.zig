@@ -250,6 +250,13 @@ fn writeState(a: std.mem.Allocator, path: []const u8, map: *const std.StringHash
     fsio.writePrivateFile(path, out.items) catch return error.StateUnreadable;
 }
 
+/// A resource name as part of a file name: a long one is cut and given a hash, so that the file can be written
+/// (a name over about 230 bytes would fail every sync).
+fn sidecarName(a: std.mem.Allocator, name: []const u8) ![]const u8 {
+    if (name.len <= 100) return name;
+    return std.fmt.allocPrint(a, "{s}-{x}", .{ name[0..64], std.hash.Wyhash.hash(0, name) });
+}
+
 /// Keeps the server's copy of what is about to be overwritten, and returns it so that what dkde does not model
 /// (attendees, the organizer, links) can be put back into the push (`ics.mergeUnmodeled`). The copy on disk is the
 /// way back if that goes wrong. One copy per item.
@@ -258,7 +265,7 @@ fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Cr
     defer res.deinit();
     if (res.status == 401) return error.AuthFailed;
     if (res.status != 200) return error.Refused;
-    const path = try std.fmt.allocPrint(a, "{s}.replaced-{s}", .{ state_path, name });
+    const path = try std.fmt.allocPrint(a, "{s}.replaced-{s}", .{ state_path, try sidecarName(a, name) });
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     fsio.writePrivateFile(path, res.body) catch return error.StateUnreadable;
     return try a.dupe(u8, res.body);
@@ -266,7 +273,7 @@ fn keepReplaced(a: std.mem.Allocator, io: std.Io, url: []const u8, creds: dav.Cr
 
 /// The local version of an item that is about to give way to the server's.
 fn keepLocal(a: std.mem.Allocator, state_path: []const u8, name: []const u8, body: []const u8) !void {
-    const path = try std.fmt.allocPrint(a, "{s}.conflict-{s}", .{ state_path, name });
+    const path = try std.fmt.allocPrint(a, "{s}.conflict-{s}", .{ state_path, try sidecarName(a, name) });
     if (std.fs.path.dirname(path)) |dir| fsio.makePath(dir) catch {};
     fsio.writePrivateFile(path, body) catch return error.StateUnreadable;
 }
@@ -353,7 +360,7 @@ pub fn run(
     var remote = listing.map;
     var state = try readState(a, state_path);
     // Whatever is done is remembered, also when a later step fails.
-    defer writeState(a, state_path, &state) catch {};
+    defer writeState(a, state_path, &state) catch |e| std.log.warn("dav: the sync state could not be written ({t}); the next sync may fetch some items again", .{e});
 
     var ev_list = events.load(gpa, cfg) catch return error.MalformedConfig;
     defer ev_list.deinit();
@@ -661,6 +668,11 @@ const Pending = struct {
             try evs.appendSlice(a, it.events.events);
             try tds.appendSlice(a, it.todos.todos);
         }
+        // The old local copies were removed when these were queued. If writing the new ones fails, forget that
+        // they were seen: the next sync then fetches them again, instead of taking them for deleted here.
+        errdefer for (self.items.items) |*it| {
+            _ = state.remove(it.uid);
+        };
         if (evs.items.len > 0) try events.saveMany(self.gpa, cfg, evs.items);
         if (tds.items.len > 0) try todos.saveMany(self.gpa, cfg, tds.items);
         for (self.items.items) |*it| {
@@ -1005,6 +1017,19 @@ test "a lost or emptied calendar file does not empty the server" {
     try testing.expectEqual(@as(usize, 0), r2.deleted_remote);
     try testing.expectEqual(@as(usize, 3), f.server.store.count());
     try testing.expectEqual(@as(usize, 3), try f.eventCount());
+}
+
+test "a long resource name does not make the sidecar file unwritable" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const long: [300]u8 = @splat('x');
+    var other = long;
+    other[299] = 'y';
+    const short = try sidecarName(a, &long);
+    try testing.expect(short.len < 100);
+    try testing.expectEqualStrings("item.ics", try sidecarName(a, "item.ics"));
+    try testing.expect(!std.mem.eql(u8, short, try sidecarName(a, &other)));
 }
 
 test "the server losing most of the calendar does not empty it here" {

@@ -614,6 +614,8 @@ pub const Button = struct {
         const c = chosen orelse return;
         self.swatch.colour = c;
         self.area.as(gtk.Widget).queueDraw();
+        // A button that left its window (the page was rebuilt or closed) has an owner that may be gone.
+        if (self.button.as(gtk.Widget).getRoot() == null) return;
         self.callback(self.data, c);
     }
 

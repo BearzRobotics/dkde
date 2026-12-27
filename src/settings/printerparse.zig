@@ -32,6 +32,8 @@ pub fn parsePrinters(allocator: std.mem.Allocator, text: []const u8) ![]Printer 
         if (std.mem.startsWith(u8, line, prefix)) {
             const rest = line[prefix.len..];
             const space = std.mem.indexOfScalar(u8, rest, ' ') orelse continue;
+            // The name is later an argument of cancel, lp, cupsenable...: one that looks like an option is not a printer.
+            if (rest[0] == '-') continue;
             const after = rest[space + 1 ..];
             var p: Printer = .{ .name = rest[0..space] };
             const status = if (std.mem.startsWith(u8, after, "is ")) after[3..] else after;
@@ -68,7 +70,7 @@ pub fn parseDefault(text: []const u8) ?[]const u8 {
     const rest = text[at + key.len ..];
     const end = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
     const name = std.mem.trim(u8, rest[0..end], " \r");
-    return if (name.len == 0) null else name;
+    return if (name.len == 0 or name[0] == '-') null else name;
 }
 
 /// `lpstat -v`: "device for NAME: URI". The address of `printer`, or "".
@@ -102,6 +104,7 @@ pub fn parseJobs(allocator: std.mem.Allocator, text: []const u8) ![]Job {
         if (line.len == 0 or raw[0] == ' ' or raw[0] == '\t') continue;
         var words = std.mem.tokenizeAny(u8, line, " \t");
         const id = words.next() orelse continue;
+        if (id[0] == '-') continue; // would be taken for an option by `cancel`
         const dash = std.mem.lastIndexOfScalar(u8, id, '-') orelse continue;
         _ = std.fmt.parseInt(u32, id[dash + 1 ..], 10) catch continue;
         const user = words.next() orelse continue;
@@ -847,4 +850,16 @@ test "queue names" {
     try std.testing.expectEqualStrings("Printer", queueName(&buf, "---"));
     try std.testing.expectEqualStrings("a_b", queueName(&buf, "  a  b  "));
     try std.testing.expectEqualStrings("Out of paper", alertText("media-empty-error"));
+}
+
+test "a name that would be an option is not a printer or a job" {
+    const a = std.testing.allocator;
+    const printers = try parsePrinters(a, "printer -h is idle.  enabled since today\nprinter Real is idle.  enabled since today\n");
+    defer a.free(printers);
+    try std.testing.expectEqual(@as(usize, 1), printers.len);
+    try std.testing.expectEqualStrings("Real", printers[0].name);
+    const jobs = try parseJobs(a, "-h-12  ann  1024  Mon\nReal-13  ann  1024  Mon\n");
+    defer a.free(jobs);
+    try std.testing.expectEqual(@as(usize, 1), jobs.len);
+    try std.testing.expect(parseDefault("system default destination: -x\n") == null);
 }

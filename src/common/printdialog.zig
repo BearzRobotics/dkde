@@ -94,6 +94,8 @@ const Dialog = struct {
     data: *anyopaque,
     options: Options,
     answered: bool = false,
+    /// A copy of `options.file_name`, which the caller only lends.
+    file_name_copy: ?[:0]u8 = null,
     /// The open "Save as PDF" question, so it is told when this window goes first.
     file_ctx: ?*FileCtx = null,
     printer_names: std.ArrayList([:0]u8) = .empty,
@@ -143,6 +145,7 @@ const Dialog = struct {
             .callback = callback,
             .data = data,
             .options = o,
+            .file_name_copy = a.dupeSentinel(u8, o.file_name, 0) catch null,
             .printer_labels = names,
             .printer = gtk.DropDown.new(names.as(gio.ListModel), null),
             .status = gtk.Label.new(""),
@@ -342,6 +345,7 @@ const Dialog = struct {
         for (self.printer_names.items) |n| a.free(n);
         self.printer_names.deinit(a);
         if (self.wanted) |w| a.free(w);
+        if (self.file_name_copy) |n| a.free(n);
         a.destroy(self);
     }
 
@@ -390,7 +394,7 @@ const Dialog = struct {
             if (self.file_ctx) |old| old.dialog = null;
             self.file_ctx = ctx;
             ctx.* = .{ .dialog = self, .settings = @ptrCast(settings.as(gobject.Object).ref()), .setup = @ptrCast(setup.as(gobject.Object).ref()) };
-            filepicker.show(.{ .kind = .save, .parent = self.window, .title = tr("Save as PDF"), .initial_name = self.options.file_name }, FileCtx, onFileChosen, ctx);
+            filepicker.show(.{ .kind = .save, .parent = self.window, .title = tr("Save as PDF"), .initial_name = self.file_name_copy orelse "document.pdf" }, FileCtx, onFileChosen, ctx);
             return;
         }
         self.finish(.{ .settings = settings, .page_setup = setup, .use_page_setup = self.options.page_setup });

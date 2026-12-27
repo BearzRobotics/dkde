@@ -79,7 +79,7 @@ fn commentStart(lines: []const []const u8, i: usize) usize {
 
 /// Splits a (possibly quoted) key or table name at its start. Returns the name
 /// and the rest of the text after it.
-fn takeName(l: *Layout, text: []const u8) Error!struct { name: []const u8, rest: []const u8 } {
+fn takeName(l: *Layout, text: []const u8, dotted_ok: bool) Error!struct { name: []const u8, rest: []const u8 } {
     const t = std.mem.trimStart(u8, text, " \t");
     if (t.len == 0) return error.Unsupported;
     if (t[0] == '"' or t[0] == '\'') {
@@ -92,7 +92,8 @@ fn takeName(l: *Layout, text: []const u8) Error!struct { name: []const u8, rest:
         return .{ .name = t[1..i], .rest = t[i + 1 ..] };
     }
     var i: usize = 0;
-    while (i < t.len and (std.ascii.isAlphanumeric(t[i]) or t[i] == '_' or t[i] == '-' or t[i] == '.')) : (i += 1) {}
+    while (i < t.len and (std.ascii.isAlphanumeric(t[i]) or t[i] == '_' or t[i] == '-' or (dotted_ok and t[i] == '.'))) : (i += 1) {}
+    // A dotted key (`a.b = 1`) is a nested table in TOML; only table names here may hold a dot (`[event.id]`).
     if (i == 0) return error.Unsupported;
     _ = l;
     return .{ .name = t[0..i], .rest = t[i..] };
@@ -192,7 +193,7 @@ fn parse(a: std.mem.Allocator, text: []const u8) Error!Layout {
         if (t[0] == '[') {
             const arr = std.mem.startsWith(u8, t, "[[");
             const inner_start: usize = if (arr) 2 else 1;
-            const nm = try takeName(&l, t[inner_start..]);
+            const nm = try takeName(&l, t[inner_start..], true);
             const close = std.mem.trimStart(u8, nm.rest, " \t");
             const want: []const u8 = if (arr) "]]" else "]";
             if (!std.mem.startsWith(u8, close, want)) return error.Unsupported;
@@ -209,7 +210,7 @@ fn parse(a: std.mem.Allocator, text: []const u8) Error!Layout {
             continue;
         }
         // key = value
-        const nm = try takeName(&l, line);
+        const nm = try takeName(&l, line, false);
         const rest = std.mem.trimStart(u8, nm.rest, " \t");
         if (rest.len == 0 or rest[0] != '=') return error.Unsupported;
         const ve = try valueEnd(l.lines.items, i, rest[1..]);
@@ -493,4 +494,12 @@ test "missing keys come in with their comments" {
 
 test "unsupported layouts are reported, not mangled" {
     try std.testing.expectError(error.Unsupported, setKey(std.testing.allocator, "[[t]]\nk = 1\n[t2]\nx\n", "t2", "x", "x = 1"));
+}
+
+test "a dotted key is not read as one key" {
+    try std.testing.expectError(error.Unsupported, setKey(std.testing.allocator, "[t]\na.b = 1\n", "t", "x", "x = 1"));
+    // A dot in a table name is the way groups are named here.
+    const out = try setKey(std.testing.allocator, "[event.a1]\nx = 1\n", "event.a1", "y", "y = 2");
+    defer std.testing.allocator.free(out);
+    try std.testing.expect(std.mem.indexOf(u8, out, "y = 2") != null);
 }

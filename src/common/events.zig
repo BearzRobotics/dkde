@@ -473,8 +473,9 @@ pub fn sameUid(x: *const Event, y: *const Event) bool {
 pub fn carryOver(old: *const Event, new: *Event) void {
     new.uid = old.uid;
     new.recurrence = old.recurrence;
-    // The rule and the skipped days only mean something while the series starts and repeats as before.
-    if (old.repeat == new.repeat and old.date.eql(new.date)) {
+    // The rule and the skipped days belong to the series: moving its first day (DTSTART is only the first
+    // occurrence, RFC 5545) keeps them. Only a different kind of repeat makes them meaningless.
+    if (old.repeat == new.repeat) {
         new.rrule = old.rrule;
         new.except = old.except;
     }
@@ -738,6 +739,12 @@ test "an edit keeps what the editor does not show" {
     try std.testing.expectEqualStrings("u@x", daily.uid);
     try std.testing.expectEqualStrings("", daily.rrule);
     try std.testing.expectEqualStrings("", daily.except);
+    // Only the first day moved: the rule and the skipped days stay.
+    var moved = testEvent(.{ .year = 2026, .month = 11, .day = 4 }, .weekly, 10);
+    carryOver(&old, &moved);
+    try std.testing.expectEqualStrings("FREQ=WEEKLY;COUNT=4", moved.rrule);
+    try std.testing.expectEqualStrings("2026-11-10", moved.except);
+    try std.testing.expectEqualStrings("u@x", moved.uid);
 }
 
 test "an early reminder reaches back over midnight" {

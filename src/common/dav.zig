@@ -120,7 +120,9 @@ pub fn requestHead(allocator: std.mem.Allocator, req: Request, t: Target) Error!
     if (req.creds) |c| if (!clean(c.user) or std.mem.indexOfScalar(u8, c.user, ':') != null) return error.BadHeader;
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
-    try out.print(allocator, "{s} {s} HTTP/1.1\r\nHost: {s}", .{ req.method, t.path, t.host });
+    // An IPv6 address is written in brackets in a Host header.
+    const brackets = std.mem.indexOfScalar(u8, t.host, ':') != null;
+    try out.print(allocator, "{s} {s} HTTP/1.1\r\nHost: {s}{s}{s}", .{ req.method, t.path, if (brackets) "[" else "", t.host, if (brackets) "]" else "" });
     if ((t.tls and t.port != 443) or (!t.tls and t.port != 80)) try out.print(allocator, ":{d}", .{t.port});
     try out.appendSlice(allocator, "\r\nUser-Agent: dkde-calendar\r\nConnection: close\r\nAccept-Encoding: identity\r\n");
     if (req.creds) |c| {
@@ -217,13 +219,24 @@ fn exchange(allocator: std.mem.Allocator, io: std.Io, req: Request) Error!Respon
     // The head: lines up to an empty one.
     var head_text: std.ArrayList(u8) = .empty;
     defer head_text.deinit(allocator);
-    while (true) {
-        const line = r.takeDelimiterInclusive('\n') catch return error.BadResponse;
-        try head_text.appendSlice(allocator, line);
-        if (head_text.items.len > 64 * 1024) return error.BadResponse;
-        if (line.len <= 2 and (std.mem.eql(u8, line, "\r\n") or std.mem.eql(u8, line, "\n"))) break;
-    }
-    const head = parseHead(head_text.items) orelse return error.BadResponse;
+    var interim: u8 = 0;
+    const head = while (true) {
+        head_text.clearRetainingCapacity();
+        while (true) {
+            const line = r.takeDelimiterInclusive('\n') catch return error.BadResponse;
+            try head_text.appendSlice(allocator, line);
+            if (head_text.items.len > 64 * 1024) return error.BadResponse;
+            if (line.len <= 2 and (std.mem.eql(u8, line, "\r\n") or std.mem.eql(u8, line, "\n"))) break;
+        }
+        const h = parseHead(head_text.items) orelse return error.BadResponse;
+        // An interim answer (100 Continue, 102 Processing) is followed by the real one.
+        if (h.status >= 100 and h.status < 200 and h.status != 101) {
+            interim += 1;
+            if (interim > 8) return error.BadResponse;
+            continue;
+        }
+        break h;
+    };
     if (head.status >= 300 and head.status < 400) return error.Redirected;
     const etag = try allocator.dupe(u8, head.etag);
     errdefer allocator.free(etag);
@@ -292,6 +305,9 @@ test "request head: auth, depth, conditions, and refused line breaks" {
     defer a.free(head);
     try std.testing.expect(std.mem.startsWith(u8, head, "PUT /u/cal/ev.ics HTTP/1.1\r\nHost: 127.0.0.1:5232\r\n"));
     try std.testing.expect(std.mem.indexOf(u8, head, "Authorization: Basic YW5uOnMzY3JldA==\r\n") != null);
+    const v6 = try requestHead(a, .{ .method = "GET", .url = "" }, try target("http://[::1]:5232/x"));
+    defer a.free(v6);
+    try std.testing.expect(std.mem.indexOf(u8, v6, "Host: [::1]:5232\r\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, head, "If-Match: \"e1\"\r\n") != null);
     try std.testing.expect(std.mem.indexOf(u8, head, "Content-Length: 3\r\n") != null);
     try std.testing.expect(std.mem.endsWith(u8, head, "\r\n\r\n"));

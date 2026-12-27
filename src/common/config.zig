@@ -500,12 +500,12 @@ pub const Config = struct {
             },
         };
         var out: std.ArrayList([]u8) = .empty;
-        errdefer freeStringList(allocator, out.items);
+        errdefer dropStringList(allocator, &out);
         for (arr.items.items) |item| switch (item) {
             .string => |s| try out.append(allocator, try allocator.dupe(u8, s)),
             else => {
                 self.wrongType(group, key, "an array of strings", item);
-                freeStringList(allocator, out.items);
+                dropStringList(allocator, &out);
                 return null;
             },
         };
@@ -661,7 +661,7 @@ pub const Config = struct {
     /// order. Free with `freeStringList`.
     pub fn groupsWithPrefix(self: *const Config, allocator: std.mem.Allocator, prefix: []const u8) ![][]u8 {
         var out: std.ArrayList([]u8) = .empty;
-        errdefer freeStringList(allocator, out.items);
+        errdefer dropStringList(allocator, &out);
         for (self.doc.root.entries.keys(), self.doc.root.entries.values()) |name, v| {
             if (v != .table) continue;
             if (std.mem.startsWith(u8, name, prefix)) try out.append(allocator, try allocator.dupe(u8, name[prefix.len..]));
@@ -672,7 +672,7 @@ pub const Config = struct {
     /// The keys of `group`, in file order. Free with `freeStringList`.
     pub fn groupKeys(self: *const Config, allocator: std.mem.Allocator, group: []const u8) ![][]u8 {
         var out: std.ArrayList([]u8) = .empty;
-        errdefer freeStringList(allocator, out.items);
+        errdefer dropStringList(allocator, &out);
         if (self.doc.root.getTable(group)) |table| for (table.entries.keys()) |key| {
             try out.append(allocator, try allocator.dupe(u8, key));
         };
@@ -1244,6 +1244,12 @@ fn mergeDefaults(allocator: std.mem.Allocator, system: [:0]const u8, user: [:0]c
     var link_buf_merged: [std.fs.max_path_bytes]u8 = undefined;
     fsio.writeFileAtomic(fsio.linkTarget(user, &link_buf_merged), merged) catch return error.SaveFailed;
     return .merged;
+}
+
+/// Frees a list that is still being built (its buffer may be larger than its length).
+fn dropStringList(allocator: std.mem.Allocator, list: *std.ArrayList([]u8)) void {
+    for (list.items) |item| allocator.free(item);
+    list.deinit(allocator);
 }
 
 pub fn freeStringList(allocator: std.mem.Allocator, list: [][]u8) void {

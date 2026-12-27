@@ -164,6 +164,7 @@ pub fn parse(value: []const u8) ?Rule {
             if (rule.interval == 0 or rule.interval > max_interval) return null;
         } else if (std.ascii.eqlIgnoreCase(key, "COUNT")) {
             rule.count = std.fmt.parseInt(u32, val, 10) catch return null;
+            if (rule.count.? == 0) return null; // RFC 5545: COUNT is a positive number
         } else if (std.ascii.eqlIgnoreCase(key, "UNTIL")) {
             rule.until = parseUntil(val) orelse return null;
         } else if (std.ascii.eqlIgnoreCase(key, "BYDAY")) {
@@ -345,13 +346,13 @@ pub fn occurrences(
                 const months = @as(i64, first.month - 1) + k * rule.interval;
                 const year: i32 = first.year + @as(i32, @intCast(@divFloor(months, 12)));
                 const month: u8 = @intCast(@mod(months, 12) + 1);
-                if (year > first.year + 400) return; // cannot happen with a sane window; stops runaway rules
+                if (year > 9999) return; // stops runaway rules
                 earliest = civil.daysFromCivil(year, month, 1);
                 if (hasMonth(rule, month)) addMonth(&period, rule, first, year, month, null);
             },
             .yearly => {
                 const year: i32 = first.year + @as(i32, @intCast(k * rule.interval));
-                if (year > first.year + 400) return;
+                if (year > 9999) return; // past the years a date may have (a long interval skips 400 years at once)
                 earliest = civil.daysFromCivil(year, 1, 1);
                 const by_monthday = rule.monthdays != 0 or rule.monthdays_back != 0;
                 const by_weekday = rule.byday != 0 or rule.nth_count != 0;
@@ -573,4 +574,14 @@ test "fuzz: whatever parses formats and parses again to the same days" {
             try std.testing.expectEqualSlices(i64, x.items, y.items);
         }
     }.run, .{ .corpus = &.{ "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO,WE", "FREQ=MONTHLY;BYDAY=2TU;COUNT=5", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29" } });
+}
+
+test "COUNT=0 is refused, and a yearly rule with a long interval goes on" {
+    try std.testing.expect(parse("FREQ=DAILY;COUNT=0") == null);
+    const rule = parse("FREQ=YEARLY;INTERVAL=500").?;
+    var days: std.ArrayList(i64) = .empty;
+    defer days.deinit(std.testing.allocator);
+    const first: Date = .{ .year = 1600, .month = 3, .day = 1 };
+    try occurrences(std.testing.allocator, rule, first, first.days(), (Date{ .year = 2700, .month = 1, .day = 1 }).days(), &days);
+    try std.testing.expectEqual(@as(usize, 3), days.items.len);
 }

@@ -698,6 +698,8 @@ pub const DisplayPage = struct {
         defer script.deinit(gpa);
         script.appendSlice(gpa, "#!/bin/sh\n# Written by dkde-settings (Display). The session's autostart runs this.\n") catch return;
         for (self.desktop.outputs()) |o| {
+            // The name goes between single quotes into a script that runs at login.
+            if (!np.safeOutputName(o.name)) continue;
             const line = if (!o.enabled)
                 std.fmt.allocPrint(gpa, "{s} --output '{s}' --off\n", .{ if (x11) "xrandr" else "wlr-randr", o.name }) catch return
             else blk: {
@@ -719,7 +721,7 @@ pub const DisplayPage = struct {
         }
         if (x11) if (self.savedPrimary()) |name| {
             defer gpa.free(name);
-            if (name.len > 0) {
+            if (name.len > 0 and np.safeOutputName(name)) {
                 const line = std.fmt.allocPrint(gpa, "xrandr --output '{s}' --primary\n", .{name}) catch return;
                 defer gpa.free(line);
                 script.appendSlice(gpa, line) catch return;
@@ -745,6 +747,8 @@ pub const DisplayPage = struct {
 pub const NetworkPage = struct {
     window: *SettingsWindow,
     guard: *hw.Guard(NetworkPage) = undefined,
+    /// The page is gone: an administrator command still waiting must not touch it.
+    closed: bool = false,
     content: *gtk.Box,
     status: *gtk.Label,
     wifi_switch: *gtk.Switch,
@@ -916,7 +920,7 @@ pub const NetworkPage = struct {
         \\new=$f.dkde-new
         \\trap 'rm -f "$tmp" "$new"' EXIT
         \\if [ -f "$f" ]; then
-        \\  awk -v b="# dkde-static begin $iface" -v e="# dkde-static end $iface" '$0==b{if(s)bad=1; s=1; next} $0==e{if(!s)bad=1; s=0; next} !s; END{exit (s||bad) ? 3 : 0}' "$f" > "$tmp" || {
+        \\  awk -v b="# dkde-static begin $iface" -v e="# dkde-static end $iface" '{l=$0; sub(/^[ \t]+/,"",l); sub(/[ \t\r]+$/,"",l)} l==b{if(s)bad=1; s=1; next} l==e{if(!s)bad=1; s=0; next} !s; END{exit (s||bad) ? 3 : 0}' "$f" > "$tmp" || {
         \\    echo "Nothing was changed: the dkde-static begin and end lines for $iface in $f do not pair up, or it could not be read." >&2; exit 1; }
         \\  mkdir -p "$keep" && chmod 700 "$keep" || exit 1
         \\  [ -f "$keep/dhcpcd.conf" ] || cp -p "$f" "$keep/dhcpcd.conf" || { echo "Nothing was changed: the old file could not be kept." >&2; exit 1; }
@@ -943,6 +947,8 @@ pub const NetworkPage = struct {
             .{ .before = "one\n# dkde-static begin eth0\nold\n# dkde-static end eth0\ntwo\n", .after = "one\ntwo\nNEW\n", .status = 0 },
             // A begin without its end would take everything after it along.
             .{ .before = "one\n# dkde-static begin eth0\ntwo\n", .after = "one\n# dkde-static begin eth0\ntwo\n", .status = 1 },
+            // Marker lines the form reads (it trims blanks and a carriage return) are found by the script too.
+            .{ .before = "one\n  # dkde-static begin eth0\r\nold\n# dkde-static end eth0 \r\ntwo\n", .after = "one\ntwo\nNEW\n", .status = 0 },
             .{ .before = "# dkde-static end eth0\ntwo\n", .after = "# dkde-static end eth0\ntwo\n", .status = 1 },
         };
         for (cases) |case| {
@@ -1004,6 +1010,7 @@ pub const NetworkPage = struct {
     }
 
     fn onStaticDone(self: *NetworkPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         switch (outcome) {
             .ok => {
                 self.static_msg.setText(common.tr("Saved in /etc/dhcpcd.conf. If the address does not change, restart the dhcpcd service."));
@@ -1018,7 +1025,14 @@ pub const NetworkPage = struct {
     }
 
     fn onDestroy(_: *gtk.Box, self: *NetworkPage) callconv(.c) void {
+        self.closed = true;
         self.guard.kill();
+        // An administrator command may still be waiting for the password with its callback pointing here.
+        common.elevate.whenIdle(freePage, self);
+    }
+
+    fn freePage(data: *anyopaque) void {
+        const self: *NetworkPage = @ptrCast(@alignCast(data));
         self.arena.deinit();
         if (self.pending_ssid) |s| gpa.free(s);
         for (self.ifaces.items) |n| gpa.free(n);
@@ -1726,6 +1740,12 @@ pub const DateTimePage = struct {
         zones: [][]u8,
         zone_text: []u8,
         status: *gtk.Label,
+        /// The row of the zone the system has now, to go back to when a change is cancelled or fails.
+        zone_index: u32 = 0,
+        /// Set while the box is put back, so that doing so asks for nothing.
+        zone_reverting: bool = false,
+        /// The "from the network" switch, cleared by GTK if it goes away first.
+        net_switch: ?*gtk.Switch = null,
     };
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -1784,7 +1804,10 @@ pub const DateTimePage = struct {
         if (now) |n| addZoneIfMissing(st, n);
         if (st.zones.len > 0) {
             const zone_drop = dropdownOf(@ptrCast(st.zones));
-            if (now) |n| for (st.zones, 0..) |z, i| if (std.mem.eql(u8, z, n)) zone_drop.setSelected(@intCast(i));
+            if (now) |n| for (st.zones, 0..) |z, i| if (std.mem.eql(u8, z, n)) {
+                zone_drop.setSelected(@intCast(i));
+                st.zone_index = @intCast(i);
+            };
             _ = gobject.Object.signals.notify.connect(zone_drop, *State, &onZone, st, .{ .detail = "selected" });
             common.elevate.gate(zone_drop.as(gtk.Widget));
             win.SettingsWindow.addRowDesc(page, common.tr("Time zone"), common.tr("Changing it asks for the administrator password."), zone_drop.as(gtk.Widget));
@@ -1794,6 +1817,8 @@ pub const DateTimePage = struct {
             const net = gtk.Switch.new();
             net.setActive(@intFromBool(TimeService.running()));
             _ = gtk.Switch.signals.state_set.connect(net, *SettingsWindow, &onNetworkTime, window, .{});
+            st.net_switch = net;
+            net.as(gobject.Object).addWeakPointer(@ptrCast(&st.net_switch));
             common.elevate.gate(net.as(gtk.Widget));
             win.SettingsWindow.addRowDesc(page, common.tr("Set the time from the network"), common.tr("A time service keeps the clock right. When off, the clock runs from the computer's hardware clock and you set it below."), net.as(gtk.Widget));
         }
@@ -1964,13 +1989,35 @@ pub const DateTimePage = struct {
         if (outcome == .failed) showError(window.window.as(gtk.Window), common.tr("The change could not be made"), message);
     }
 
+    const ZoneAsk = struct { st: *State, drop: *gtk.DropDown, index: u32 };
+
     fn onZone(dd: *gtk.DropDown, _: *gobject.ParamSpec, st: *State) callconv(.c) void {
+        if (st.zone_reverting) return;
         const i = dd.getSelected();
-        if (i >= st.zones.len) return;
+        if (i >= st.zones.len or i == st.zone_index) return;
+        const asked = gpa.create(ZoneAsk) catch return;
+        asked.* = .{ .st = st, .drop = dd, .index = i };
+        _ = dd.as(gobject.Object).ref();
         // The zone is a positional parameter, never part of the script.
         common.elevate.run(st.window.window.as(gtk.Window), common.tr("Change the time zone."), &.{
             "sh", "-c", "case \"$1\" in ''|*..*|/*) echo \"not a zone name\" >&2; exit 1;; esac; [ -f \"/usr/share/zoneinfo/$1\" ] || { echo \"no such zone: $1\" >&2; exit 1; }; ln -sf \"/usr/share/zoneinfo/$1\" /etc/localtime.dkde-new && mv -f /etc/localtime.dkde-new /etc/localtime && echo \"$1\" > /etc/timezone", "sh", st.zones[i],
-        }, "", SettingsWindow, done, st.window);
+        }, "", ZoneAsk, zoneDone, asked);
+    }
+
+    fn zoneDone(asked: *ZoneAsk, outcome: common.elevate.Outcome, message: []const u8) void {
+        defer {
+            asked.drop.as(gobject.Object).unref();
+            gpa.destroy(asked);
+        }
+        done(asked.st.window, outcome, message);
+        if (outcome == .ok) {
+            asked.st.zone_index = asked.index;
+        } else {
+            // Cancelled or failed: the box shows the zone the system still has.
+            asked.st.zone_reverting = true;
+            asked.drop.setSelected(asked.st.zone_index);
+            asked.st.zone_reverting = false;
+        }
     }
 
     /// The program that keeps the clock right from the network, and the service manager that runs it.
@@ -2057,6 +2104,12 @@ pub const DateTimePage = struct {
         if (outcome != .ok) asked.sw.setActive(@intFromBool(TimeService.running()));
     }
 
+    /// After "Set date and time": the script may have stopped the time service, so the switch is read again.
+    fn timeSet(st: *State, outcome: common.elevate.Outcome, message: []const u8) void {
+        done(st.window, outcome, message);
+        if (st.net_switch) |sw| sw.setActive(@intFromBool(TimeService.running()));
+    }
+
     fn onSetTime(_: *gtk.Button, st: *State) callconv(.c) void {
         openForm(State, st.window.window.as(gtk.Window), st, common.tr("Set date and time"), common.tr("Set"), &.{
             .{ .label = common.tr("Date and time as YYYY-MM-DD HH:MM or YYYY-MM-DD HH:MM:SS") },
@@ -2088,7 +2141,7 @@ pub const DateTimePage = struct {
         const script = std.fmt.bufPrint(&script_buf, "{s}{s}{s}", .{ off orelse "", if (off != null) "; " else "", set }) catch set;
         common.elevate.run(st.window.window.as(gtk.Window), common.tr("Set the system clock."), &.{
             "sh", "-c", script, "sh", values[0],
-        }, "", SettingsWindow, done, st.window);
+        }, "", State, timeSet, st);
     }
 };
 

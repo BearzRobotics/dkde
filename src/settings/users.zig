@@ -174,10 +174,10 @@ pub const default_groups = "video render audio input cdrom plugdev dialout lp lp
 /// `sh -c <script> sh $1=user $2=groups to join $3=groups to leave`, each
 /// a space-separated list of validated group names.
 pub const groups_script =
-    \\set -e
-    \\u="$1"
-    \\for g in $2; do usermod -aG "$g" -- "$u"; done
-    \\for g in $3; do gpasswd -d "$u" "$g" >/dev/null; done
+    \\u="$1"; rc=0
+    \\for g in $2; do usermod -aG "$g" -- "$u" || rc=$?; done
+    \\for g in $3; do gpasswd -d "$u" "$g" >/dev/null || rc=$?; done
+    \\exit $rc
 ;
 
 /// `sh -c <script> sh $1=name`; stdin carries the new password.
@@ -372,10 +372,11 @@ test "joining a group adds to a person's groups and never replaces them" {
     try testing.expectEqualStrings("gpasswd[-d]gpasswd[alice]gpasswd[games]\n", ran.result.stderr);
 }
 
-test "the group script stops at the first failure" {
+test "the group script goes on after a failure and reports it" {
     const ran = try runScript(groups_script, "FAIL_MOD=6", "", &.{ "alice", "audio video", "games" });
     defer ran.deinit();
     try testing.expectEqual(@as(u8, 6), ran.result.term.exited);
-    try testing.expectEqualStrings("usermod[-aG]usermod[audio]usermod[--]usermod[alice]\n", ran.result.stdout);
-    try testing.expectEqualStrings("", ran.result.stderr);
+    // A group that changed meanwhile does not keep the others from being changed.
+    try testing.expectEqualStrings("usermod[-aG]usermod[audio]usermod[--]usermod[alice]\nusermod[-aG]usermod[video]usermod[--]usermod[alice]\n", ran.result.stdout);
+    try testing.expectEqualStrings("gpasswd[-d]gpasswd[alice]gpasswd[games]\n", ran.result.stderr);
 }

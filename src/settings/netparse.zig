@@ -235,6 +235,20 @@ pub fn parseSettings(a: std.mem.Allocator, text: []const u8) !Settings {
     return s;
 }
 
+/// Whether a display output name (HDMI-A-1, eDP-1, DP-2) is safe to put between single quotes in a shell script.
+pub fn safeOutputName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 64) return false;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '_' and c != ':' and c != '-') return false;
+    return true;
+}
+
+test "output names that cannot break out of quotes" {
+    try std.testing.expect(safeOutputName("HDMI-A-1"));
+    try std.testing.expect(safeOutputName("eDP-1"));
+    try std.testing.expect(!safeOutputName("x'; rm -rf ~; '"));
+    try std.testing.expect(!safeOutputName(""));
+}
+
 // ---- values typed in the forms ------------------------------------------------------------------
 
 pub const CheckError = error{ BadAddress, BadPrefix, BadGateway, BadDns, AddressNeeded, OneAddress };

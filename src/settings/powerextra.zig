@@ -83,6 +83,8 @@ pub const Panel = struct {
     lid_power: *gtk.DropDown,
     power_key: *gtk.DropDown,
     status: *gtk.Label,
+    /// The page is gone: an administrator command still running must not touch it.
+    closed: bool = false,
 
     const labels = [_]?[*:0]const u8{ "System default", "Sleep", "Hibernate", "Power off", "Do nothing", null };
 
@@ -133,6 +135,13 @@ pub const Panel = struct {
 
     fn release(data: ?*anyopaque) callconv(.c) void {
         const self: *Panel = @ptrCast(@alignCast(data.?));
+        self.closed = true;
+        // A command waiting for the password still points here: freed when none is.
+        common.elevate.whenIdle(freePanel, self);
+    }
+
+    fn freePanel(data: *anyopaque) void {
+        const self: *Panel = @ptrCast(@alignCast(data));
         gpa.destroy(self);
     }
 
@@ -154,6 +163,7 @@ pub const Panel = struct {
     }
 
     fn onDone(self: *Panel, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         var buf: [300]u8 = undefined;
         switch (outcome) {
             .ok => self.status.setText(t("Saved. The login manager was asked to read it; if a setting does not take effect, sign out or restart.")),

@@ -347,7 +347,13 @@ pub fn runInput(
         callback(guard.page, false, "");
         return;
     };
-    const job = a.create(Run) catch return;
+    const job = a.create(Run) catch {
+        // No room to track it: stop the program, release it, and say that it failed.
+        proc.forceExit();
+        proc.as(gobject.Object).unref();
+        if (!guard.dead) callback(guard.page, false, "");
+        return;
+    };
     job.* = .{ .callback = Thunk.call, .target = @ptrCast(callback), .data = guard, .alive = Thunk.dead(guard), .release = Thunk.release, .line = a.dupe(u8, line) catch &.{} };
     var found: [8][]const u8 = undefined;
     const count = secretsOf(&found, argv, input);

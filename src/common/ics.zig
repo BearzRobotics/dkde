@@ -44,6 +44,7 @@ pub fn line(list: *std.ArrayList(u8), a: std.mem.Allocator, text: []const u8) !v
         }
         var cut: usize = limit;
         while (cut > 0 and (rest[cut] & 0xC0) == 0x80) cut -= 1; // not inside a UTF-8 sequence
+        if (cut == 0) cut = limit; // nothing but continuation bytes (invalid UTF-8): cut anyway, so the loop advances
         if (!first) try list.append(a, ' ');
         try list.appendSlice(a, rest[0..cut]);
         try list.appendSlice(a, "\r\n");
@@ -78,7 +79,7 @@ fn zoneName(tz: []const u8) ?[]const u8 {
 }
 
 fn dateTimeStamp(buf: []u8, d: Date, minute: u16) []const u8 {
-    return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}00", .{ @as(u32, @intCast(d.year)), d.month, d.day, minute / 60, minute % 60 }) catch "";
+    return std.fmt.bufPrint(buf, "{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}00", .{ std.math.cast(u32, d.year) orelse 0, d.month, d.day, minute / 60, minute % 60 }) catch "";
 }
 
 fn trigger(buf: []u8, minutes: i32) []const u8 {
@@ -342,6 +343,9 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
     defer arena.deinit();
     const a = arena.allocator();
     for (list) |ev| {
+        // A changed occurrence whose day cannot be read would be written as a second plain event with the
+        // series' UID, and replace the series on a server: leave it out.
+        if (ev.recurrence.len > 0 and events.parseDate(ev.recurrence) == null) continue;
         _ = arena.reset(.retain_capacity);
         try line(&out, allocator, "BEGIN:VEVENT");
         const uid = if (ev.uid.len > 0) ev.uid else try std.fmt.allocPrint(a, "{s}{s}", .{ ev.id, uid_suffix });
@@ -619,6 +623,7 @@ fn parseSpan(text: []const u8) ?Span {
             else => return null,
         }
     }
+    if (have) return null; // a number with no unit ("PT5")
     return .{ .negative = negative, .total = total };
 }
 
@@ -663,6 +668,8 @@ const Draft = struct {
     category_list: std.ArrayList(u8) = .empty,
     exdates: std.ArrayList(i64) = .empty,
     written_exdates: std.ArrayList(i64) = .empty,
+    /// The UTC moment (minutes) of each EXDATE written in UTC, or null: the series' own day is worked out from it.
+    exdate_utc: std.ArrayList(?i64) = .empty,
     /// Set on an event that replaces one occurrence of another event of the same UID.
     recurrence_id: ?Stamp = null,
     cancelled: bool = false,
@@ -796,6 +803,18 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             } else if (std.ascii.eqlIgnoreCase(value, "VEVENT") and in_event) {
                 in_event = false;
                 const start = draft.start orelse continue; // no start, no event
+                // An EXDATE in UTC on a series in a zone names a day on the series' clock, which the UTC date may not be.
+                if (start.zone) |zone| if (!std.mem.eql(u8, zone, "UTC")) for (draft.exdate_utc.items, 0..) |moment, i| {
+                    const m = moment orelse continue;
+                    const base = @divFloor(m, 1440);
+                    var day = base - 1;
+                    while (day <= base + 1) : (day += 1) {
+                        if (convert.utcIn(zone, day * 1440 + start.written_minute) == m) {
+                            draft.written_exdates.items[i] = day;
+                            break;
+                        }
+                    }
+                };
                 // DURATION stands in for a DTEND that is not there.
                 if (draft.end == null) if (draft.duration) |minutes| {
                     draft.end = endAfter(start, minutes);
@@ -910,6 +929,8 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             } else if (parseStamp(one, zoneOf(head), convert)) |st| {
                 try draft.exdates.append(a, st.date.days());
                 try draft.written_exdates.append(a, st.written_date.days());
+                const is_utc = !st.all_day and one.len > 0 and one[one.len - 1] == 'Z';
+                try draft.exdate_utc.append(a, if (is_utc) st.written_date.days() * 1440 + st.written_minute else null);
             };
         } else if (std.ascii.eqlIgnoreCase(name, "RECURRENCE-ID")) {
             if (parseStamp(value, zoneOf(head), convert)) |st| draft.recurrence_id = st;
@@ -919,7 +940,7 @@ pub fn parseWith(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local
             draft.color = events.Color.parse(lower(a, value));
         } else if (std.ascii.eqlIgnoreCase(name, "CATEGORIES")) {
             // Several lines add up; each is a comma list.
-            var parts = std.mem.splitScalar(u8, value, ',');
+            var parts = ListSplit{ .rest = value };
             // Added to in place: a copy of the whole list for every line would be quadratic.
             const joined = &draft.category_list;
             while (parts.next()) |c| {
@@ -979,6 +1000,24 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
     }
     return false;
 }
+
+/// The items of an iCalendar list, split at commas that are not escaped ("a\\,b" is one item).
+const ListSplit = struct {
+    rest: ?[]const u8,
+
+    fn next(self: *ListSplit) ?[]const u8 {
+        const text = self.rest orelse return null;
+        var i: usize = 0;
+        while (i < text.len) : (i += 1) {
+            if (text[i] == '\\') i += 1 else if (text[i] == ',') {
+                self.rest = text[i + 1 ..];
+                return text[0..i];
+            }
+        }
+        self.rest = null;
+        return text;
+    }
+};
 
 fn addDay(list: *std.ArrayList(u8), a: std.mem.Allocator, day: i64) !void {
     var buf: [16]u8 = undefined;
@@ -1520,4 +1559,49 @@ test "an event in a named zone is written with its TZID, and a bad name is not" 
     const bad = try write(a, &.{ev}, "20261201T000000Z");
     defer a.free(bad);
     try std.testing.expect(std.mem.indexOf(u8, bad, "TZID") == null);
+}
+
+test "an EXDATE in UTC on a series in a zone removes the series' own day" {
+    const a = std.testing.allocator;
+    // East is five hours ahead: Nov 11, 00:30 there is Nov 10, 19:30 UTC.
+    const text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:v\r\nSUMMARY:s\r\nDTSTART;TZID=East:20261104T003000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nEXDATE:20261110T193000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const window: Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 12, .day = 31 } };
+    const same = struct {
+        fn local(utc: i64) i64 {
+            return utc;
+        }
+    }.local;
+    var east = try parseWith(a, text, same, .{ .window = window, .zones = testZone });
+    defer east.deinit();
+    // Nov 4, 11 and 18 (East), the 11th taken out; shown on the UTC clock the day before.
+    try std.testing.expectEqual(@as(usize, 2), east.events.len);
+}
+
+test "list, line and duration edge cases" {
+    const a = std.testing.allocator;
+    // A folded line made of continuation bytes still ends.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(a);
+    const bytes: [300]u8 = @splat(0x80);
+    try line(&out, a, &bytes);
+    try std.testing.expect(out.items.len > 300);
+    // A year before 1 is written as 0000, not a trap.
+    var buf: [24]u8 = undefined;
+    try std.testing.expectEqualStrings("00000101T000000", dateTimeStamp(&buf, .{ .year = -5, .month = 1, .day = 1 }, 0));
+    // "PT5" has no unit.
+    try std.testing.expect(parseSpan("PT5") == null);
+    try std.testing.expect(parseSpan("PT5M") != null);
+    // An escaped comma is not a list separator.
+    var split = ListSplit{ .rest = "a\\,b,c" };
+    try std.testing.expectEqualStrings("a\\,b", split.next().?);
+    try std.testing.expectEqualStrings("c", split.next().?);
+    try std.testing.expect(split.next() == null);
+}
+
+test "a changed occurrence with an unreadable day is not written as a second series" {
+    const a = std.testing.allocator;
+    const ev: Event = .{ .id = "o", .uid = "s", .title = "Once", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .recurrence = "garbage" };
+    const text = try write(a, &.{ev}, "20261201T000000Z");
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "BEGIN:VEVENT") == null);
 }

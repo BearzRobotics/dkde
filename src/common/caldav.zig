@@ -160,7 +160,11 @@ const Session = struct {
         defer reply.unref();
         const p = reply.getChildValue(1);
         defer p.unref();
-        const path = try allocator.dupeSentinel(u8, std.mem.span(p.getString(null)), 0);
+        const path = allocator.dupeSentinel(u8, std.mem.span(p.getString(null)), 0) catch {
+            // The session was opened; do not leave it open on the service.
+            if (connection.callSync(ss_name, std.mem.span(p.getString(null)), "org.freedesktop.Secret.Session", "Close", null, null, .{}, 2000, null, null)) |r| r.unref();
+            return error.OutOfMemory;
+        };
         return .{ .connection = connection, .path = path };
     }
 

@@ -442,13 +442,35 @@ fn makeJob(
         }
     };
 
-    const owned_argv = a.alloc([:0]u8, argv.len) catch return null;
-    for (argv, 0..) |arg, i| owned_argv[i] = a.dupeSentinel(u8, arg, 0) catch return null;
+    // A failed allocation frees what was made before it.
+    const reason_copy = a.dupeSentinel(u8, reason, 0) catch {
+        a.destroy(job);
+        return null;
+    };
+    const data_copy = a.dupe(u8, stdin_data) catch {
+        a.free(reason_copy);
+        a.destroy(job);
+        return null;
+    };
+    const owned_argv = a.alloc([:0]u8, argv.len) catch {
+        a.free(data_copy);
+        a.free(reason_copy);
+        a.destroy(job);
+        return null;
+    };
+    for (argv, 0..) |arg, i| owned_argv[i] = a.dupeSentinel(u8, arg, 0) catch {
+        for (owned_argv[0..i]) |done| a.free(done);
+        a.free(owned_argv);
+        a.free(data_copy);
+        a.free(reason_copy);
+        a.destroy(job);
+        return null;
+    };
     job.* = .{
         .parent = parent,
-        .reason = a.dupeSentinel(u8, reason, 0) catch return null,
+        .reason = reason_copy,
         .argv = owned_argv,
-        .stdin_data = a.dupe(u8, stdin_data) catch return null,
+        .stdin_data = data_copy,
         .callback = Thunk.call,
         .target = @ptrCast(callback),
         .data = data,
@@ -763,14 +785,19 @@ fn readTail(fd: c_int, buf: []u8) []const u8 {
 /// Whether `sudo -n` gave up, without running the command, because it needs to
 /// authenticate. Both sudo and sudo-rs say so on a line of their own.
 fn wantsPassword(errors: []const u8) bool {
+    // When sudo refuses, the command never ran, so everything on stderr is sudo's. A line of the command's own
+    // (it ran, and said something first) means this is not sudo asking.
+    var asks = false;
     var lines = std.mem.splitScalar(u8, errors, '\n');
-    while (lines.next()) |line| {
-        if (!std.mem.startsWith(u8, line, "sudo:") and !std.mem.startsWith(u8, line, "sudo-rs:")) continue;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0) continue;
+        if (!std.mem.startsWith(u8, line, "sudo:") and !std.mem.startsWith(u8, line, "sudo-rs:")) return false;
         for ([_][]const u8{ "a password is required", "authentication is required", "a terminal is required" }) |phrase| {
-            if (std.mem.find(u8, line, phrase) != null) return true;
+            if (std.mem.find(u8, line, phrase) != null) asks = true;
         }
     }
-    return false;
+    return asks;
 }
 
 fn onChildExit(pid: glib.Pid, status: c_int, data: ?*anyopaque) callconv(.c) void {
@@ -1004,6 +1031,7 @@ test "a command that fails without a password is not run twice" {
     try std.testing.expect(wantsPassword("sudo: a password is required"));
     try std.testing.expect(wantsPassword("sudo-rs: interactive authentication is required"));
     try std.testing.expect(!wantsPassword("tool: a password is required"));
+    try std.testing.expect(!wantsPassword("output of the command\nsudo: a password is required"));
 }
 
 test "a wrong password is reported once attempts run out" {

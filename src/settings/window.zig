@@ -1669,7 +1669,10 @@ pub const SettingsWindow = struct {
                 defer std.crypto.secureZero(u8, &stdin_buf);
                 var reason_buf: [160]u8 = undefined;
                 const reason = std.fmt.bufPrint(&reason_buf, "Create the account {s}", .{name}) catch return;
-                const group = users.adminGroup(group_file) orelse "sudo";
+                const admin_group = users.adminGroup(group_file);
+                // An administrator needs a group to join; do not let useradd fail on one that is not there.
+                if (std.mem.eql(u8, admin, "yes") and admin_group == null) return fail(ctx, common.tr("No administrator group found. Expected a group named sudo, wheel or admin."));
+                const group = admin_group orelse "sudo";
                 ctx.dialog.as(gtk.Widget).setVisible(0);
                 self.elevated(reason, &.{ "sh", "-c", users.add_script, "dkde-adduser", name, full, admin, group, if (devices) users.default_groups else "" }, stdin_data);
             },
