@@ -675,7 +675,6 @@ pub const TermWindow = struct {
 
     /// The window is going: its size, and the tabs when it is the last one.
     fn finish(self: *TermWindow) void {
-        for (self.tabs.items) |t| for (t.panes.items) |p| p.view.stopLookCommands();
         const w = self.window.as(gtk.Widget);
         if (!self.dropdown and self.window.as(gtk.Window).isMaximized() == 0 and self.window.as(gtk.Window).isFullscreen() == 0 and w.getWidth() > 0) {
             common.winmemory.save(self.config.allocator, .term, w.getWidth(), w.getHeight(), null);

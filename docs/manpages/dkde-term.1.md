@@ -31,11 +31,8 @@ Programs can show pictures with the Kitty graphics protocol (as kitten icat, cha
 
 The default colour scheme, **linux**, is the Linux console's own palette (black, red `AA0000`, brown, light grey `AAAAAA`, bright colours at `55` and `FF`), so programs look as they do on a text console. A profile's `color-scheme` picks another (campbell, solarized, dracula and others; see Settings), and `color-background`, `color-foreground` and `color-0` to `color-15` (each `#rrggbb`) change single colours of it; Settings > Terminal > Custom colours edits them.
 
-A profile with `mode = "dkconsole"` (**Mode** in Settings) looks and works as **dkconsole**(1) does, from dkconsole's own settings: *~/.config/dkconsole/config.toml* over */etc/dkconsole/config.toml*. Normal mode is the default. The settings used are the font and font size, colours, padding, cursor, scrollback, the status bar and corner clock, the background picture, the scroll bar, the `bind-*` keys and the `[commands]` table. The profile's font, colour scheme, cursor, padding and opacity are then not used.
 
-By default Shift+F1 or Ctrl+Alt+H shows the keys, and Ctrl+Shift+Space or Ctrl+Shift+X starts copy mode (arrows or h j k l move, v selects, y or Enter copies, Esc leaves). An `app` command opens its program as an ordinary window. A `run` command runs as you, in your desktop session's environment, starting in your home folder; if it fails a box says so. Commands still running are ended when their tab or window closes. A key the window already uses (such as Ctrl+Alt+S) does not reach dkconsole's table.
 
-Zoom moves a bitmap font one size at a time. Not in this mode: dkconsole's screenshots, recording, screen blanking and its own drop-down terminal, which are the desktop's; right-to-left text; characters that neither its fonts nor dkconsole can draw show as boxes. The mode applies to new tabs, and a tab falls back to normal mode, with a log line, if it cannot start. The terminal panel in other programs is always normal.
 
 **--dropdown** shows or hides the drop-down terminal, which slides down from the top of the screen, as tall as its share of the monitor it appears on (bound to **F12** in dkde's labwc settings).
 
@@ -104,9 +101,6 @@ $XDG_DATA_DIRS/dkde/style.css
 
 ~/.config/dkde/dkde.toml
 : Shared appearance (dark mode, accent colour, font).
-
-~/.config/dkconsole/config.toml, /etc/dkconsole/config.toml
-: Read only by profiles with **mode = "dkconsole"**.
 
 # ENVIRONMENT
 SHELL
@@ -222,7 +216,7 @@ directory = "/srv"
 * Not unique: every start creates a window (no D-Bus service).
 * Fonts and colour schemes apply to new tabs; opacity and the background picture change in open tabs at once.
 * **Copy mode** (Ctrl+Shift+Space, or **copy-mode** in `[shortcuts]`): select and copy with the keyboard alone. A cursor appears where the program's cursor is. The arrows or **h j k l** move it (at the top or bottom of the screen they scroll the history), **w** and **b** go by words, **0** or Home and **$** or End to the start and end of the row, **g** and **G** to the top and bottom of the history, PageUp and PageDown by a screen. **v** or Space starts a selection (and ends it when pressed again), **V** selects whole lines, and **y** or Enter copies it and leaves; Esc or **q** leaves without copying. The letters are the ones the keys type, so they follow your layout. A mouse click or a change of the window's size also ends copy mode. Keys with Ctrl or Alt are not taken by it.
-* **Background picture:** Settings, Terminal, Appearance has **Background picture** (a path), **Picture fit** (cover, contain, stretch, center, tile) and **Picture strength**. The picture is drawn over the background colour and under the text; it is not drawn in dkconsole mode. See `background-image` in term.toml(5).
+* **Background picture:** Settings, Terminal, Appearance has **Background picture** (a path), **Picture fit** (cover, contain, stretch, center, tile) and **Picture strength**. The picture is drawn over the background colour and under the text; See `background-image` in term.toml(5).
 * Not verified: behaviour with more than one monitor for the drop-down (the first monitor is used).
 * The terminal emulation is provided by libghostty-vt; features it lacks are lacking here.
 * A web address that runs to the last column of a row is not opened by Ctrl+click without asking, because the screen may have wrapped it and only the row is read; the question shows the address as read so it can be checked.
@@ -252,7 +246,7 @@ A shortcut does not work
 : "[shortcuts] ACTION = "..." is not a shortcut; using the default" is logged for an invalid GTK accelerator string (e.g. "<Control><Shift>d").
 
 # SEE ALSO
-**term.toml**(5), dkde-settings(1), dkde-help(1), dkconsole(1)
+**term.toml**(5), dkde-settings(1), dkde-help(1)
 
 # VERSION
 Describes dkde-term from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

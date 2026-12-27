@@ -102,8 +102,8 @@ no Settings page for `snip.toml`.
   dkde is GPL-2.0-or-later. That licensing question is the owner's and is not settled.
 - Compositor shortcuts do not work under `--kiosk`: test them in an ordinary headless session. After
   any headless run, search the compositor's log for `Assertion` (rc8 aborted at every exit).
-- dkconsole mode in dkde-term (opt-in per profile; `src/term/look.zig`, `consolelook.zig`) awaits the
-  owner's testing. A later idea, not decided: dkconsole lends one monitor (DRM lease) to the compositor.
+- dkconsole mode in dkde-term was removed 2026-12-26 (docs/decisions/0004). A later idea, not decided: dkconsole lends one
+  monitor (DRM lease) to the compositor.
 - **Windows apps** (`docs/roadmap/windows-apps.md`: PDF viewer, calculator, hex editor, in that order):
   `src/winui` and a first Windows PDF viewer (`zig build winpdf`) exist, tried under Wine only. Say
   "start" before doing more. The Rosquin calendar's open questions (day-code column for moon phases
@@ -134,7 +134,6 @@ no Settings page for `snip.toml`.
   size (dkde-wm); `dkde-run --inline` rotates its log; Files lists unmounted online accounts under "Online accounts".
   Still open: the quick-settings flyout overlap (no reproduction here), IPv6 on the dhcpcd path, GOA contacts and mail
   (decided 2026-12-26: not planned. No dkde mail or contacts program: Thunderbird, which the owner builds, does both; Settings only hands off to the default email program).
-- dkconsole mode in dkde-term: the owner has used it on every boot of the test machine (2026-12-26).
 - Real-printer paper and maintenance output is unchecked.
 - Open against pdfrender-zig when last looked at: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.
 

@@ -11,8 +11,6 @@ const common = @import("common");
 const window_mod = @import("window.zig");
 const TermWindow = window_mod.TermWindow;
 const dropdown = @import("dropdown.zig");
-const look = @import("look.zig");
-const consolelook = @import("consolelook.zig");
 
 const App = struct {
     /// No window could be made: the program ends saying so.
@@ -80,7 +78,6 @@ fn termLog(comptime level: std.log.Level, comptime scope: @EnumLiteral(), compti
 }
 
 pub fn main(init: std.process.Init.Minimal) !void {
-    look.open = consolelook.open;
     cli.handle(init.args, .{
         .name = "dkde-term",
         .summary = "Terminal emulator",
@@ -174,7 +171,6 @@ test {
     _ = @import("status.zig");
     _ = @import("finder.zig");
     _ = @import("safety.zig");
-    _ = @import("consolelook.zig");
     _ = @import("session.zig");
     _ = @import("arrange.zig");
     _ = @import("dropdown.zig");

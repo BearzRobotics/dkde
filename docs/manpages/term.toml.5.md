@@ -76,7 +76,6 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 |---|---|---|---|
 | command | string | "" | Program and arguments, split as a shell would (quotes allowed): "ssh myserver". Empty runs $SHELL (/bin/sh if unset). If the text cannot be split it is run as one program name. |
 | directory | string | "" | Starting folder; a leading `~` is the home folder. Empty is the home folder; a folder that does not exist is replaced by it, with a line in the log. New tabs and splits made from a tab use that tab's current folder instead. |
-| mode | string | "normal" | "normal", or "dkconsole" to look and work as dkconsole(1) does (its own settings files); any other text means normal. |
 | font | string | "Monospace 11" | Pango font description. |
 | color-scheme | string | "linux" | linux, campbell, one-half-dark, one-half-light, solarized-dark, solarized-light, tango-dark, tango-light, breeze, xterm, dracula, gruvbox-dark, nord, monokai, tomorrow-night, catppuccin-mocha. Case-insensitive; an unknown name gives linux. |
 | color-background | string | "" | Override of the scheme's background. |
@@ -96,7 +95,7 @@ NAME is shown in the profile menu. Keys left out use the defaults.
 | osc52-read | boolean | false | Programs may read the clipboard (OSC 52 "?", Kitty OSC 5522), only while the pane is in view, with a notice each time. |
 | allow-resize-requests | boolean | false | Programs may resize the window (CSI 8 ; rows ; columns t). |
 | opacity | integer | 100 | Percent, clamped to 20-100; below 100 the background is see-through. |
-| background-image | string | "" | A picture (PNG, JPEG or anything gdk-pixbuf reads; `~/` is the home folder) drawn behind the text, over the background colour. Empty: none. A picture that cannot be read is left out, with a line in the log; the file must be a regular file of at most 64 MiB, and is decoded no larger than 3840 pixels on a side. Not drawn in dkconsole mode (which has its own `background-image`). |
+| background-image | string | "" | A picture (PNG, JPEG or anything gdk-pixbuf reads; `~/` is the home folder) drawn behind the text, over the background colour. Empty: none. A picture that cannot be read is left out, with a line in the log; the file must be a regular file of at most 64 MiB, and is decoded no larger than 3840 pixels on a side. |
 | background-image-fit | string | "cover" | How the picture fills the pane: **cover** (fills it, the overflow is cut), **contain** (all of it, bars at the sides), **stretch**, **center** (its own size) or **tile**. Anything else is cover. |
 | background-image-opacity | integer | 40 | Percent, clamped to 0-100: how strongly the picture shows over the background colour. Multiplied by `opacity`, so a see-through terminal shows the picture see-through too. |
 | columns, rows | integer | 0 | Start size in character cells (clamped 0-500 and 0-300); both must be above 0 to apply. |
@@ -142,4 +141,4 @@ tab-color = "orange"
 command and environment are executed as you; the file lives in your home. Do not enable osc52-read unless needed: any program in the pane (including a remote one) could read the clipboard.
 
 # SEE ALSO
-dkde-term(1), dkde-settings(1), dkconsole(1)
+dkde-term(1), dkde-settings(1)

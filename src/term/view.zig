@@ -22,7 +22,6 @@ const common = @import("common");
 const keymap = @import("termcore").keymap;
 const glue = @import("termcore").glue;
 const profile_mod = @import("profile.zig");
-const look_mod = @import("look.zig");
 const urls = @import("urls.zig");
 const finder_mod = @import("finder.zig");
 const safety = @import("safety.zig");
@@ -554,19 +553,6 @@ pub const TerminalView = struct {
 
     cols: u16 = 80,
     rows: u16 = 24,
-    /// Set for a pane in dkconsole mode, with the screen scale it was made
-    /// for and the cursor as it is drawn into the surface now.
-    look: ?look_mod.Look = null,
-    look_scale: u32 = 1,
-    painted_cursor: ?look_mod.Cursor = null,
-    look_place: look_mod.Place = .{ .cols = 80, .rows = 24, .x = 0, .y = 0 },
-    /// The place in the history the pane was last drawn at.
-    look_history: look_mod.History = .{ .total = 0, .offset = 0, .len = 0 },
-    look_timer: c_uint = 0,
-    /// The look's own scroll bar is being dragged.
-    bar_dragging: bool = false,
-    /// Keys the look took, whose release is not the program's either.
-    look_keys: std.StaticBitSet(768) = .empty,
     cell_w: f64 = 8,
     cell_h: f64 = 16,
     ascent: f64 = 12,
@@ -710,22 +696,16 @@ pub const TerminalView = struct {
         };
 
         images.installPngDecoder();
-        self.openLook();
-        errdefer if (self.look) |l| l.deinit();
         self.term = try vt.Terminal.init(self.tiny_io.io(), allocator, .{
             // Room for the pictures programs show (the library's default is 10 MB).
             // Zero turns the protocol off (profile `images = false`).
             .kitty_image_storage_limit = if (profile.images) 128 * 1000 * 1000 else 0,
             .cols = self.cols,
             .rows = self.rows,
-            .max_scrollback_lines = if (self.look) |l| l.scrollback_lines else scrollback_lines,
+            .max_scrollback_lines = scrollback_lines,
             // The scheme's 16 colours too, not only its background and text.
             .colors = try glue.terminalColors(allocator, self.colors),
-            .default_cursor_style = if (self.look) |l| switch (l.cursor_shape) {
-                .block => .block,
-                .bar => .bar,
-                .underline => .underline,
-            } else switch (profile.cursor) {
+            .default_cursor_style = switch (profile.cursor) {
                 .block => .block,
                 .bar => .bar,
                 .underline => .underline,
@@ -829,7 +809,6 @@ pub const TerminalView = struct {
         self.box.append(self.scrollbar.as(gtk.Widget));
         self.area.setDrawFunc(onDraw, self, null);
         _ = gtk.DrawingArea.signals.resize.connect(self.area, *TerminalView, &onResize, self, .{});
-        if (self.look != null) _ = gobject.Object.signals.notify.connect(self.area, *TerminalView, &onScaleFactor, self, .{ .detail = "scale-factor" });
         self.installControllers();
         _ = gtk.Widget.signals.destroy.connect(self.area, *TerminalView, &onWidgetDestroy, self, .{});
 
@@ -840,7 +819,6 @@ pub const TerminalView = struct {
         self.child_watch = glib.childWatchAdd(self.pty.pid, onChildExit, self);
         // Last, when nothing can fail any more: a timer left behind by a failed
         // spawn would run on freed memory (R3-TRM-002).
-        if (self.look != null) self.look_timer = glib.timeoutAdd(500, onLookTick, self);
         self.watchClipboards();
         if (profile.images) {
             // Nothing after this can fail, so a listed view is always taken off the list again.
@@ -857,7 +835,6 @@ pub const TerminalView = struct {
         // The window, tab or panel that made the view may be freed before the widgets are: nothing it
         // gave as a callback may be called from here on.
         self.callbacks = detached;
-        self.stopLookCommands();
         if (self.search_source != 0) _ = glib.Source.remove(self.search_source);
         if (self.bell_source != 0) _ = glib.Source.remove(self.bell_source);
         if (self.silence_source != 0) _ = glib.Source.remove(self.silence_source);
@@ -877,17 +854,10 @@ pub const TerminalView = struct {
         self.animation_source = 0;
         self.cancelFinishNotice();
         if (self.blink_source != 0) _ = glib.Source.remove(self.blink_source);
-        if (self.look_timer != 0) _ = glib.Source.remove(self.look_timer);
-        self.look_timer = 0;
         self.read_source = 0;
         self.child_watch = 0;
         self.refresh_source = 0;
         self.blink_source = 0;
-    }
-
-    /// Ends what keys of dkconsole mode started: the pane is closing.
-    pub fn stopLookCommands(self: *TerminalView) void {
-        if (self.look) |l| l.vtable.stop(l.context);
     }
 
     fn onWidgetDestroy(_: *gtk.DrawingArea, self: *TerminalView) callconv(.c) void {
@@ -926,7 +896,6 @@ pub const TerminalView = struct {
         self.render.deinit(self.allocator);
         self.term.deinit(self.allocator);
         if (self.surface) |s| s.destroy();
-        if (self.look) |l| l.deinit();
         for (self.fonts) |f| f.free();
         self.layout.as(gobject.Object).unref();
         self.profile.deinit(self.allocator);
@@ -1161,11 +1130,6 @@ pub const TerminalView = struct {
     fn onTitleChanged(handler: *vt.TerminalStream.Handler) void {
         const self = fromHandler(handler);
         self.callbacks.title_changed(self.callbacks.data, self);
-        // dkconsole mode's status bar names it too.
-        if (self.look != null) {
-            self.needs_full_repaint = true;
-            self.scheduleRefresh();
-        }
     }
 
     fn clipIndex(self: *TerminalView, c: *gdk.Clipboard) usize {
@@ -1258,13 +1222,9 @@ pub const TerminalView = struct {
                 // The window around the text area (title bar, menu, tabs, scroll bar) stays as it is.
                 const extra_w = w.getWidth() - area.getWidth();
                 const extra_h = w.getHeight() - area.getHeight();
-                // The room beside the cells: the padding, and in dkconsole mode the status bar.
-                var margin_w = 2 * self.pad();
-                var margin_h = 2 * self.pad();
-                if (self.look != null) {
-                    margin_w = @max(0, @as(f64, @floatFromInt(area.getWidth())) - @as(f64, @floatFromInt(self.cols)) * self.cell_w);
-                    margin_h = @max(0, @as(f64, @floatFromInt(area.getHeight())) - @as(f64, @floatFromInt(self.rows)) * self.cell_h);
-                }
+                // The room beside the cells: the padding.
+                const margin_w = 2 * self.pad();
+                const margin_h = 2 * self.pad();
                 const new_w: f64 = @as(f64, @floatFromInt(cols)) * self.cell_w + margin_w + @as(f64, @floatFromInt(extra_w));
                 const new_h: f64 = @as(f64, @floatFromInt(rows)) * self.cell_h + margin_h + @as(f64, @floatFromInt(extra_h));
                 window.setDefaultSize(@intFromFloat(@min(new_w, 8000)), @intFromFloat(@min(new_h, 6000)));
@@ -1394,41 +1354,14 @@ pub const TerminalView = struct {
         self.layout = self.area.as(gtk.Widget).createPangoLayout(null);
     }
 
-    /// For a profile in dkconsole mode: its renderer, at the screen's scale
-    /// and the pane's zoom, and its colours.
-    fn openLook(self: *TerminalView) void {
-        if (self.profile.mode != .dkconsole) return;
-        const open = look_mod.open orelse return;
-        const scale: u32 = @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
-        const opened = open(self.allocator, scale, self.zoom) orelse return;
-        self.look = opened;
-        self.look_scale = scale;
-        self.colors = opened.colors;
-    }
-
     /// Fonts and cell size again, after the zoom or the screen's scale changed.
     fn rebuildCells(self: *TerminalView) void {
-        if (self.look) |*l| {
-            // In place: the help, copy mode and running commands stay.
-            self.look_scale = @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
-            l.vtable.rezoom(l, self.look_scale, self.zoom);
-        }
         self.measureCells();
         const w = self.area.as(gtk.Widget);
         self.resizeTo(w.getWidth(), w.getHeight(), true);
     }
 
-    fn onScaleFactor(_: *gtk.DrawingArea, _: *gobject.ParamSpec, self: *TerminalView) callconv(.c) void {
-        if (@as(u32, @intCast(@max(1, self.area.as(gtk.Widget).getScaleFactor()))) != self.look_scale) self.rebuildCells();
-    }
-
     fn measureCells(self: *TerminalView) void {
-        if (self.look) |l| {
-            const scale: f64 = @floatFromInt(self.look_scale);
-            self.cell_w = @as(f64, @floatFromInt(l.cell_w)) / scale;
-            self.cell_h = @as(f64, @floatFromInt(l.cell_h)) / scale;
-            return;
-        }
         const context = self.layout.getContext();
         const metrics = context.getMetrics(self.fonts[0], null);
         defer metrics.unref();
@@ -1454,12 +1387,10 @@ pub const TerminalView = struct {
 
     /// The top-left corner of the grid of cells.
     fn padX(self: *const TerminalView) f64 {
-        if (self.look != null) return @as(f64, @floatFromInt(self.look_place.x)) / @as(f64, @floatFromInt(self.look_scale));
         return self.pad();
     }
 
     fn padY(self: *const TerminalView) f64 {
-        if (self.look != null) return @as(f64, @floatFromInt(self.look_place.y)) / @as(f64, @floatFromInt(self.look_scale));
         return self.pad();
     }
 
@@ -1482,19 +1413,9 @@ pub const TerminalView = struct {
 
     fn resizeTo(self: *TerminalView, width: c_int, height: c_int, force: bool) void {
         if (width <= 0 or height <= 0) return;
-        var cols: u16 = @intFromFloat(@max(2, @floor((@as(f64, @floatFromInt(width)) - 2 * self.pad()) / self.cell_w)));
-        var rows: u16 = @intFromFloat(@max(1, @floor((@as(f64, @floatFromInt(height)) - 2 * self.pad()) / self.cell_h)));
-        // dkconsole mode centres its grid, so any change of size redraws it.
-        var same = true;
-        if (self.look) |l| {
-            const scale: c_int = @intCast(self.look_scale);
-            self.look_place = l.vtable.place(l.context, @intCast(width * scale), @intCast(height * scale));
-            cols = self.look_place.cols;
-            rows = self.look_place.rows;
-            same = width == self.surface_w and height == self.surface_h;
-        }
-        if (!force and same and cols == self.cols and rows == self.rows and self.surface != null) return;
-        if (cols != self.cols or rows != self.rows) if (self.look) |l| l.vtable.cancel(l.context, &self.term);
+        const cols: u16 = @intFromFloat(@max(2, @floor((@as(f64, @floatFromInt(width)) - 2 * self.pad()) / self.cell_w)));
+        const rows: u16 = @intFromFloat(@max(1, @floor((@as(f64, @floatFromInt(height)) - 2 * self.pad()) / self.cell_h)));
+        if (!force and cols == self.cols and rows == self.rows and self.surface != null) return;
         self.cols = cols;
         self.rows = rows;
 
@@ -1510,12 +1431,7 @@ pub const TerminalView = struct {
         if (self.surface) |s| s.destroy();
         self.surface_w = width;
         self.surface_h = height;
-        if (self.look != null) {
-            const scale: c_int = @intCast(self.look_scale);
-            self.surface = cairo.Surface.imageCreate(.rgb24, width * scale, height * scale);
-            self.surface.?.setDeviceScale(@floatFromInt(scale), @floatFromInt(scale));
-            self.painted_cursor = null;
-        } else self.surface = cairo.Surface.imageCreate(.argb32, width, height);
+        self.surface = cairo.Surface.imageCreate(.argb32, width, height);
         self.needs_full_repaint = true;
         self.scheduleRefresh();
     }
@@ -1598,10 +1514,8 @@ pub const TerminalView = struct {
         self.scheduleRefresh();
     }
 
-    /// Applies a changed colour scheme to a terminal that is already open (Settings changed it). A
-    /// profile in dkconsole mode gets its colours from that renderer and is left as it is.
+    /// Applies a changed colour scheme to a terminal that is already open (Settings changed it).
     pub fn setColors(self: *TerminalView, scheme: profile_mod.Scheme) void {
-        if (self.look != null) return;
         if (std.meta.eql(self.colors, scheme)) return;
         self.colors = scheme;
         self.profile.colors = scheme;
@@ -1616,7 +1530,6 @@ pub const TerminalView = struct {
 
     /// The profile's background picture, fitted to the pane (null: none, or not readable).
     fn backgroundPicture(self: *TerminalView) ?*cairo.Surface {
-        if (self.look != null) return null;
         return self.backdrop.get(self.allocator, self.profile.background_image, self.profile.background_fit, self.surface_w, self.surface_h);
     }
 
@@ -1669,14 +1582,8 @@ pub const TerminalView = struct {
         const dirty = row_data.items(.dirty);
         const cells = row_data.items(.cells);
         const selection = row_data.items(.selection);
-        var full = self.needs_full_repaint or self.render.dirty != .false;
-        if (self.look != null) {
-            // The look's scroll bar goes when the view returns to the bottom.
-            const history = self.lookHistory();
-            if (!std.meta.eql(history, self.look_history)) full = true;
-            self.look_history = history;
-            self.refreshLook(surface, full, dirty);
-        } else if (full) {
+        const full = self.needs_full_repaint or self.render.dirty != .false;
+        if (full) {
             // The margins around the cell grid carry the background too.
             const bg = self.render.colors.background;
             cr.setOperator(.source);
@@ -1693,118 +1600,14 @@ pub const TerminalView = struct {
             }
         }
         if (full) self.saw_blink = false;
-        if (self.look == null) for (0..self.render.rows) |y| {
+        for (0..self.render.rows) |y| {
             if (!full and !dirty[y]) continue;
             self.paintRow(cr, y, cells[y], selection[y]);
-        };
+        }
         self.needs_full_repaint = false;
         self.render.clean();
         self.syncScrollbar();
         self.area.as(gtk.Widget).queueDraw();
-    }
-
-    /// The pixels of the pane's surface, for the look to draw into.
-    fn lookPixels(surface: *cairo.Surface, width: c_int, height: c_int) ?look_mod.Pixels {
-        const data = surface.imageGetData() orelse return null;
-        const pitch: u32 = @intCast(surface.imageGetStride());
-        return .{ .bytes = @alignCast(data[0 .. @as(usize, pitch) * @as(usize, @intCast(height))]), .pitch = pitch, .width = @intCast(width), .height = @intCast(height) };
-    }
-
-    fn deviceSize(self: *const TerminalView) struct { w: c_int, h: c_int } {
-        const scale: c_int = @intCast(self.look_scale);
-        return .{ .w = self.surface_w * scale, .h = self.surface_h * scale };
-    }
-
-    /// One row of a pane in dkconsole mode; the surface is flushed.
-    fn drawLookRow(self: *TerminalView, surface: *cairo.Surface, y: usize, cursor: ?look_mod.Cursor) void {
-        const l = self.look.?;
-        const size = self.deviceSize();
-        const out = lookPixels(surface, size.w, size.h) orelse return;
-        l.vtable.drawRow(l.context, out, &self.render, y, cursor);
-    }
-
-    fn lookHistory(self: *const TerminalView) look_mod.History {
-        const sb = self.term.screens.active.pages.scrollbar();
-        return .{ .total = sb.total, .offset = sb.offset, .len = sb.len };
-    }
-
-    /// The status bar, clock, scroll bar and boxes, over the rows.
-    fn decorateLook(self: *TerminalView, surface: *cairo.Surface) void {
-        const l = self.look.?;
-        const size = self.deviceSize();
-        surface.flush();
-        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.decorate(l.context, out, &self.render, self.lookHistory(), self.title() orelse "");
-        surface.markDirty();
-    }
-
-    fn refreshLook(self: *TerminalView, surface: *cairo.Surface, full: bool, dirty: []const bool) void {
-        const size = self.deviceSize();
-        surface.flush();
-        const l = self.look.?;
-        if (lookPixels(surface, size.w, size.h)) |out| l.vtable.prepare(l.context, out, &self.render, full);
-        if (full) self.painted_cursor = null;
-        for (0..self.render.rows) |y| {
-            if (!full and !dirty[y]) continue;
-            self.drawLookRow(surface, y, null);
-            if (self.painted_cursor) |c| if (c.y == y) {
-                self.painted_cursor = null;
-            };
-        }
-        surface.markDirty();
-        if (self.finder.matches.items.len > 0) self.tintMatches(surface, full, dirty);
-        self.decorateLook(surface);
-    }
-
-    /// Search matches, tinted over text the look has drawn.
-    fn tintMatches(self: *TerminalView, surface: *cairo.Surface, full: bool, dirty: []const bool) void {
-        const cr = cairo.Context.create(surface);
-        defer cr.destroy();
-        cr.setSourceRgba(@as(f64, @floatFromInt(search_bg.r)) / 255.0, @as(f64, @floatFromInt(search_bg.g)) / 255.0, @as(f64, @floatFromInt(search_bg.b)) / 255.0, 0.4);
-        const selection = self.render.row_data.slice().items(.selection);
-        for (0..self.render.rows) |y| {
-            if (!full and !dirty[y]) continue;
-            for (0..self.cols) |x| {
-                if (isSelected(selection[y], x) or !self.finder.covers(self.view_top + @as(u32, @intCast(y)), @intCast(x))) continue;
-                cr.rectangle(self.padX() + @as(f64, @floatFromInt(x)) * self.cell_w, self.padY() + @as(f64, @floatFromInt(y)) * self.cell_h, self.cell_w, self.cell_h);
-            }
-        }
-        cr.fill();
-    }
-
-    /// The look draws the cursor as part of its row, so the rows it left and
-    /// came to are drawn again when it moves or blinks.
-    fn syncLookCursor(self: *TerminalView, surface: *cairo.Surface) void {
-        const l = self.look.?;
-        const state = self.render.cursor;
-        var wanted: ?look_mod.Cursor = null;
-        if (state.visible and !(state.blinking and !self.cursor_visible and self.focused)) {
-            if (state.viewport) |pos| wanted = .{
-                .x = pos.x,
-                .y = pos.y,
-                .shape = if (!self.focused) .hollow else switch (state.visual_style) {
-                    .block => .block,
-                    .block_hollow => .hollow,
-                    .bar => .bar,
-                    .underline => .underline,
-                },
-                .color = self.render.colors.cursor orelse l.cursor_color orelse self.render.colors.foreground,
-            };
-        }
-        // The keyboard's copy mode has its own cursor, which does not blink.
-        if (l.vtable.copyCursor(l.context, &self.render)) |c| wanted = c;
-        if (std.meta.eql(wanted, self.painted_cursor)) return;
-        surface.flush();
-        const rows = self.render.rows;
-        if (self.painted_cursor) |old| if (old.y < rows) self.drawLookRow(surface, old.y, null);
-        if (wanted) |c| if (c.y < rows) self.drawLookRow(surface, c.y, c);
-        surface.markDirty();
-        self.decorateLook(surface);
-        self.painted_cursor = wanted;
-        // Rows drawn again lose their tint.
-        if (self.finder.matches.items.len > 0) {
-            self.needs_full_repaint = true;
-            self.scheduleRefresh();
-        }
     }
 
     /// Mirrors the scrollback position into the scroll bar.
@@ -1821,8 +1624,7 @@ pub const TerminalView = struct {
             @floatFromInt(@max(sb.len, 1)),
             @floatFromInt(@max(sb.len, 1)),
         );
-        // dkconsole mode draws its own.
-        self.scrollbar.as(gtk.Widget).setVisible(@intFromBool(self.look == null and sb.total > sb.len));
+        self.scrollbar.as(gtk.Widget).setVisible(@intFromBool(sb.total > sb.len));
     }
 
     fn onScrollbarMoved(adj: *gtk.Adjustment, self: *TerminalView) callconv(.c) void {
@@ -2088,7 +1890,6 @@ pub const TerminalView = struct {
     /// Bold text in the default colour turns bright white, as on the Linux console, when the scheme is
     /// that console's (its default colour is its white, ANSI 7). Other schemes keep it as it is, as xterm does.
     fn boldDefaultIsBright(self: *const TerminalView) bool {
-        if (self.look != null) return false;
         return std.ascii.eqlIgnoreCase(self.profile.scheme_name, "linux");
     }
 
@@ -2145,13 +1946,12 @@ pub const TerminalView = struct {
     fn onDraw(_: *gtk.DrawingArea, cr: *cairo.Context, _: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
         const self: *TerminalView = @ptrCast(@alignCast(data.?));
         if (self.surface) |surface| {
-            if (self.look != null and self.render.rows > 0) self.syncLookCursor(surface);
             cr.setSourceSurface(surface, 0, 0);
             cr.paint();
         }
         // Also with none left to show, so that deleted pictures' surfaces are freed.
         if (!self.image_cache.empty() or self.image_cache.map.count() > 0) self.image_cache.draw(self.allocator, cr, &self.term, self.padX(), self.padY(), self.cell_w, self.cell_h);
-        if (self.look == null) self.drawCursor(cr);
+        self.drawCursor(cr);
         if (self.copy.active) self.drawCopyCursor(cr);
         self.updateImCursor();
         self.drawPreedit(cr);
@@ -2256,23 +2056,11 @@ pub const TerminalView = struct {
     fn installControllers(self: *TerminalView) void {
         const widget_ = self.area.as(gtk.Widget);
 
-        // Before the input method: in copy mode and over the key help, letters
-        // are not text to be typed.
-        if (self.look != null) {
-            const first = gtk.EventControllerKey.new();
-            first.as(gtk.EventController).setPropagationPhase(.capture);
-            _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onLookKey, self, .{});
-            _ = gtk.EventControllerKey.signals.key_released.connect(first, *TerminalView, &onLookKeyReleased, self, .{});
-            widget_.addController(first.as(gtk.EventController));
-        }
-
         // Copy mode takes the keys before the input method: its letters are not text to be typed.
-        if (self.look == null) {
-            const first = gtk.EventControllerKey.new();
-            first.as(gtk.EventController).setPropagationPhase(.capture);
-            _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onCopyKey, self, .{});
-            widget_.addController(first.as(gtk.EventController));
-        }
+        const first = gtk.EventControllerKey.new();
+        first.as(gtk.EventController).setPropagationPhase(.capture);
+        _ = gtk.EventControllerKey.signals.key_pressed.connect(first, *TerminalView, &onCopyKey, self, .{});
+        widget_.addController(first.as(gtk.EventController));
 
         const keys = gtk.EventControllerKey.new();
         // Keys go through the input method first; what it does not take comes to onKeyPressed.
@@ -2454,7 +2242,7 @@ pub const TerminalView = struct {
 
     /// Starts copy mode at the program's cursor (when it is in view), else at the bottom left.
     pub fn startCopyMode(self: *TerminalView) void {
-        if (self.look != null or self.copy.active) return;
+        if (self.copy.active) return;
         self.copy.start(&self.term, if (self.render.cursor.viewport) |pos| .{ .x = pos.x, .y = pos.y } else null);
         self.needs_full_repaint = true;
         self.scheduleRefresh();
@@ -2476,78 +2264,8 @@ pub const TerminalView = struct {
         cr.fill();
     }
 
-    /// The keys of dkconsole mode: its commands, help, copy mode and bindings.
-    fn onLookKey(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) c_int {
-        const l = self.look orelse return 0;
-        // GTK counts keys from 8 above the kernel's codes.
-        if (keycode < 8 or keycode - 8 >= self.look_keys.capacity()) return 0;
-        const code: u16 = @intCast(keycode - 8);
-        const action = l.vtable.key(l.context, &self.term, &self.render, .{
-            .code = code,
-            .unshifted = @intCast(gdk.keyvalToUnicode(gdk.keyvalToLower(keyval))),
-            .ctrl = state.control_mask,
-            .shift = state.shift_mask,
-            .alt = state.alt_mask,
-            .super = state.super_mask,
-        });
-        switch (action) {
-            .pass => return 0,
-            .done => {},
-            .copy => self.copySelection(),
-            .copy_and_leave => {
-                self.copySelection();
-                l.vtable.endCopy(l.context, &self.term);
-            },
-            .paste => self.pasteClipboard(false, "the paste key"),
-            .scroll => |to| {
-                const page: isize = @as(isize, self.rows) - 1;
-                self.term.scrollViewport(switch (to) {
-                    .up => .{ .delta = -page },
-                    .down => .{ .delta = page },
-                    .top => .top,
-                    .bottom => .bottom,
-                });
-            },
-            .type_line => |text| {
-                self.scrollToBottom();
-                self.typeText(text);
-                self.typeText("\r");
-            },
-        }
-        self.look_keys.set(code);
-        self.needs_full_repaint = true;
-        self.scheduleRefresh();
-        return 1;
-    }
-
-    fn onLookKeyReleased(_: *gtk.EventControllerKey, _: c_uint, keycode: c_uint, _: gdk.ModifierType, self: *TerminalView) callconv(.c) void {
-        if (keycode >= 8 and keycode - 8 < self.look_keys.capacity()) self.look_keys.unset(keycode - 8);
-    }
-
-    fn onLookTick(data: ?*anyopaque) callconv(.c) c_int {
-        const self: *TerminalView = @ptrCast(@alignCast(data.?));
-        const l = self.look orelse return 1;
-        if (l.vtable.tick(l.context)) {
-            self.needs_full_repaint = true;
-            self.scheduleRefresh();
-        }
-        return 1;
-    }
-
-    /// Scrolls to where a pointer on the look's scroll bar asks. False off it.
-    fn dragLookScrollbar(self: *TerminalView, x: f64, y: f64, held: bool) bool {
-        const l = self.look orelse return false;
-        const scale: f64 = @floatFromInt(self.look_scale);
-        const row = l.vtable.scrollbarLine(l.context, &self.render, @intFromFloat(std.math.clamp(x * scale, -1e6, 1e6)), @intFromFloat(std.math.clamp(y * scale, -1e6, 1e6)), self.lookHistory(), held) orelse return false;
-        self.term.screens.active.scroll(.{ .row = row });
-        self.needs_full_repaint = true;
-        self.scheduleRefresh();
-        return true;
-    }
-
     fn onKeyReleased(_: *gtk.EventControllerKey, keyval: c_uint, keycode: c_uint, state: gdk.ModifierType, self: *TerminalView) callconv(.c) void {
         if (self.read_only) return;
-        if (keycode >= 8 and keycode - 8 < self.look_keys.capacity() and self.look_keys.isSet(keycode - 8)) return;
         _ = self.sendKey(.release, keyval, keycode, state);
     }
 
@@ -2797,10 +2515,6 @@ pub const TerminalView = struct {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
 
-        if (button == 1 and self.dragLookScrollbar(x, y, false)) {
-            self.bar_dragging = true;
-            return;
-        }
         // Ctrl+click opens a link: one a program marked (OSC 8), or an
         // address in the text.
         if (button == 1 and state.control_mask) {
@@ -2900,10 +2614,6 @@ pub const TerminalView = struct {
     fn onReleased(gesture: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *TerminalView) callconv(.c) void {
         const button = gesture.as(gtk.GestureSingle).getCurrentButton();
         const state = gesture.as(gtk.EventController).getCurrentEventState();
-        if (self.bar_dragging) {
-            self.bar_dragging = false;
-            return;
-        }
         const was_tracking = self.selecting and self.mouseTracking() and !state.shift_mask;
         const was_selecting = self.selecting;
         self.selecting = false;
@@ -2937,11 +2647,6 @@ pub const TerminalView = struct {
         const state = ctrl.as(gtk.EventController).getCurrentEventState();
         self.pointer_x = x;
         self.pointer_y = y;
-        if (self.bar_dragging) {
-            // A release lost to another window must not leave the bar held.
-            if (state.button1_mask) _ = self.dragLookScrollbar(x, y, true) else self.bar_dragging = false;
-            return;
-        }
         if (!self.selecting) self.updateHover(x, y);
         if (self.mouseTracking() and !state.shift_mask) {
             if (self.term.flags.mouse_event == .any or (self.term.flags.mouse_event == .button and self.selecting))

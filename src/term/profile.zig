@@ -9,11 +9,6 @@ const schemes = @import("schemes.zig");
 const background = @import("background.zig");
 
 pub const CursorStyle = enum { block, bar, underline };
-pub const Mode = enum { normal, dkconsole };
-
-pub fn parseMode(text: []const u8) Mode {
-    return if (std.ascii.eqlIgnoreCase(text, "dkconsole")) .dkconsole else .normal;
-}
 pub const Startup = enum { windowed, maximized, fullscreen };
 /// What happens to a tab when its program ends.
 pub const CloseOnExit = enum { always, never, success };
@@ -79,8 +74,6 @@ pub const Profile = struct {
     /// A notice when a command ends after this many seconds while you are looking elsewhere
     /// (needs a shell that marks commands with OSC 133); 0 turns it off.
     notify_after: u16 = 10,
-    /// Who draws the text: dkde-term itself, or dkconsole's renderer.
-    mode: Mode = .normal,
     /// Teach bash and zsh to mark prompts and report long commands (see
     /// data/term-shell/).
     shell_integration: bool = true,
@@ -177,8 +170,10 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
     defer allocator.free(startup_text);
     const close_text = try cfg.getString(allocator, group, "close-on-exit", "always");
     defer allocator.free(close_text);
+    // dkconsole mode is gone (see docs/decisions/0004): a profile that still asks for it is an ordinary one.
     const mode_text = try cfg.getString(allocator, group, "mode", "normal");
     defer allocator.free(mode_text);
+    if (std.ascii.eqlIgnoreCase(mode_text, "dkconsole")) std.log.scoped(.term_profile).warn("{s}: mode = \"dkconsole\" is no longer supported; using the normal terminal (copy mode is Ctrl+Shift+Space)", .{group});
 
     return .{
         .name = display_name,
@@ -204,7 +199,6 @@ pub fn load(allocator: std.mem.Allocator, cfg: *const common.Config, name: []con
         .rows = @intCast(std.math.clamp(cfg.getInt(group, "rows", 0), 0, 300)),
         .startup = parseStartup(startup_text),
         .close_on_exit = parseCloseOnExit(close_text),
-        .mode = parseMode(mode_text),
         .padding = @intCast(std.math.clamp(cfg.getInt(group, "padding", 4), 0, 40)),
         .copy_on_select = cfg.getBool(group, "copy-on-select", false),
         .paste_warning = cfg.getBool(group, "paste-warning", true),

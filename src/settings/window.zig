@@ -3045,7 +3045,6 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             addRow(inner, common.tr("Font"), self.fontRow(&self.term, group, "font", "Monospace 11", true));
             addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, termschemes.default_scheme).as(gtk.Widget));
             inner.append(self.customColours(group));
-            addRowDesc(inner, common.tr("Mode"), "dkconsole looks and works like the console, from dkconsole's settings; new tabs use it", self.choice(&self.term, group, "mode", &.{ "normal", "dkconsole" }, "normal").as(gtk.Widget));
             addRow(inner, common.tr("Cursor"), self.choice(&self.term, group, "cursor-style", &.{ "block", "bar", "underline" }, "block").as(gtk.Widget));
             addRow(inner, common.tr("Background opacity (%)"), self.spin(&self.term, group, "opacity", 20, 100, 100).as(gtk.Widget));
             addRowDesc(inner, common.tr("Background picture"), common.tr("The path of a picture (PNG, JPEG and others) shown behind the text; empty for none"), self.textEntry(&self.term, group, "background-image", "").as(gtk.Widget));
