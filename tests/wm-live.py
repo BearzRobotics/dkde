@@ -235,8 +235,8 @@ def main(bindir):
         print(f"FAIL wm: {wm} is not built")
         return 1
     if not shutil.which("Xvfb"):
-        print("     wm: Xvfb is not installed, nothing checked")
-        return 0
+        print("     wm: Xvfb is not installed, nothing checked, SKIPPED")
+        return 77
     with tempfile.TemporaryDirectory(prefix="dkde-wm-") as work:
         work = Path(work)
         (work / "compositor.toml").write_text("[effects]\ngroups = true\n")

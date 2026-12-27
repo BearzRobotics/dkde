@@ -164,8 +164,8 @@ def main():
     bindir = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out" / "bin").resolve()
     for tool in ("labwc", "dbus-run-session"):
         if not shutil.which(tool):
-            print(f"     term-session: {tool} is not installed, nothing checked")
-            return 0
+            print(f"     term-session: {tool} is not installed, nothing checked, SKIPPED")
+            return 77
     if not (bindir / "dkde-term").exists():
         print(f"term-session: {bindir}/dkde-term is missing (zig build -Dapp=term)")
         return 1

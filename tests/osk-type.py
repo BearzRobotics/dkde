@@ -10,6 +10,7 @@ checked by tests/term-session.py. Skipped, and said so, when Xvfb, xev or xdotoo
 Exit status: 0 passed or skipped, 1 failed.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,8 +25,8 @@ def main():
     bindir = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out" / "bin").resolve()
     for tool in ("Xvfb", "xev", "xdotool"):
         if not shutil.which(tool):
-            print(f"     osk-type: {tool} is not installed, nothing checked")
-            return 0
+            print(f"     osk-type: {tool} is not installed, nothing checked, SKIPPED")
+            return 77
     osk = bindir / "dkde-osk"
     if not osk.exists():
         print(f"osk-type: {osk} is missing (zig build -Dapp=osk)")
@@ -63,8 +64,9 @@ def main():
     for need in ("Control_L", "Shift_L", "parenleft", "Return"):
         if need not in text:
             problems.append(f"xev saw no {need}")
-    # The 9 key must arrive with Control (0x4) and Shift (0x1) held: state 0x5, the lines before it say so.
-    if "state 0x5, keycode 18" not in seen.replace("\n", " ").replace("  ", " ") and "state 0x5" not in seen:
+    # The 9 key (keycode 18) must be pressed with Control (0x4) and Shift (0x1) held: state 0x5 on its KeyPress.
+    blocks = seen.split("KeyPress event")[1:]
+    if not any(re.search(r"state 0x5, keycode 18 ", b.split("KeyRelease event")[0]) for b in blocks):
         problems.append("the key did not arrive with Control and Shift held")
     if problems:
         print("FAIL osk-type")

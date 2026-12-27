@@ -205,6 +205,10 @@ class Desktop:
 CASES = []
 
 
+class Skipped(Exception):
+    """A case that cannot be run here (a tool is missing): reported as SKIP, never as passed."""
+
+
 def case(name, config="", env=None):
     def add(function):
         CASES.append((name, config, env, function))
@@ -460,8 +464,7 @@ def maximized_screen_gone(desktop):
 def dialog_stays_in_front(desktop):
     """Clicking a window must not put it over its own dialog ("save before closing?") (needs grim)."""
     if not shutil.which("grim"):
-        print("     dialog-stays-in-front: grim is not installed, nothing compared")
-        return
+        raise Skipped("grim is not installed")
     client = desktop.client()
     client.global_("wl_seat", 5)
     hand = Hand(client)
@@ -634,8 +637,7 @@ def shot(desktop, box):
 def turned_buffer(desktop):
     """R3-CMP-012: the composer draws a turned or flipped buffer as the scene does (needs grim)."""
     if not shutil.which("grim"):
-        print("     turned-buffer: grim is not installed, nothing compared")
-        return
+        raise Skipped("grim is not installed")
     client = desktop.client()
     width, height = 120, 80
     colours = [bytes((0, 0, 255, 0)), bytes((0, 255, 0, 0)), bytes((255, 0, 0, 0)), bytes((255, 255, 255, 0))]
@@ -674,6 +676,7 @@ def main(bindir, wanted):
         print(f"FAIL compositor robustness: {program} is not built")
         return 1
     failed = 0
+    skipped = 0
     for name, config, env, function in CASES:
         if wanted and name not in wanted:
             continue
@@ -684,6 +687,9 @@ def main(bindir, wanted):
                 function(desktop)
                 desktop.stop()
                 print(f"ok   compositor: {name}")
+            except Skipped as why:
+                skipped += 1
+                print(f"SKIP compositor: {name}: {why}")
             except (Failed, OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError) as why:
                 failed = 1
                 print(f"FAIL compositor: {name}: {why!r}")
@@ -692,6 +698,9 @@ def main(bindir, wanted):
             finally:
                 if desktop and desktop.process.poll() is None:
                     desktop.process.kill()
+    if skipped and not failed:
+        print(f"compositor robustness: {skipped} case(s) SKIPPED, not counted as passed")
+        return 77
     return failed
 
 

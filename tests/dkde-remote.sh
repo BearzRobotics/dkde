@@ -2,7 +2,7 @@
 # dkde-remote's arguments and what it refuses, with stand-ins: no real session is touched.
 set -u
 cd "$(dirname "$0")/.." || exit 1
-command -v dksh >/dev/null 2>&1 || { echo "skip: no dksh"; exit 0; }
+command -v dksh >/dev/null 2>&1 || { echo "SKIPPED: no dksh"; exit 77; }
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT INT TERM
 mkdir -m 700 "$tmp/run" "$tmp/bin"

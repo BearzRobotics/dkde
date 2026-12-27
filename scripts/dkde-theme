@@ -910,6 +910,19 @@ fn unsafeMember(names) {
 	return ""
 }
 
+# The first member of an archive that is not a plain file or folder, from the verbose listing
+# (tar -tv or zipinfo: the first letter of a line is the type), or "": a link, hard link or device
+# file is refused before anything is unpacked, as a link made early could redirect a later member.
+fn oddMember(verbose) {
+	for (line in text.split(verbose, "\n")) {
+		var first = text.slice(line, 0, 1)
+		if (first == "l" || first == "h" || first == "c" || first == "b" || first == "p" || first == "s") {
+			return text.trim(line)
+		}
+	}
+	return ""
+}
+
 fn installTheme(source, system, force) {
 	var full = path.abs(source)
 	var kind = ""
@@ -960,6 +973,12 @@ fn installFrom(full, kind, stage, system, force) {
 		var bad = unsafeMember(listing.out)
 		if (bad != "") {
 			printErr("dkde-theme: ${base} holds '${bad}', which would be written outside the theme's folder; nothing was installed\n")
+			return 1
+		}
+		var verbose = kind == "tar" ? capture(tar -tvzf $full) : capture(unzip -Z $full)
+		var odd = oddMember(verbose.out)
+		if (verbose.status != 0 || odd != "") {
+			printErr("dkde-theme: ${base} holds links or special files; nothing was installed\n")
 			return 1
 		}
 		var opened = kind == "tar" ? status(tar -xzf $full -C $stage --no-same-owner --no-same-permissions) : status(unzip -q -o $full -d $stage)

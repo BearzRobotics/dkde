@@ -30,6 +30,9 @@ Make one yourself from a clean checkout with `scripts/make-source-tarball.sh`.
 | gtk4-layer-shell | any | `gtk4-layer-shell-0` | `libgtk4-layer-shell-dev` |
 | fontconfig (dkde-pdf finds fonts to embed; GTK needs it too) | any | `fontconfig` | `libfontconfig-dev` |
 | libarchive (archives in the file manager) | 3.x | `libarchive` | `libarchive-dev` (run time: `libarchive13t64`) |
+| libX11 and libXtst (**dkde-osk** types through XTEST) | any | `x11`, `xtst` | `libx11-dev`, `libxtst-dev` |
+| xkbcommon (**dkde-osk**, the compositor, dkde-wm) | any | `xkbcommon` | `libxkbcommon-dev` |
+| OpenSSL (**dkde-pdf** signatures; headers and `libcrypto`) | 3.5 or newer | `openssl` | `libssl-dev` (run time: `libssl3t64`) |
 | Wayland client library | any | `wayland-client` | `libwayland-dev` |
 | wayland-protocols | any | | `wayland-protocols` |
 | pkg-config | any | | `pkg-config` |

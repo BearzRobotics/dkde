@@ -146,5 +146,14 @@ mkdir "$T/evil" && echo x > "$T/evil/x" && ( cd "$T/evil" && tar -czf ../bad.tar
 HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/bad.tar.gz" >/dev/null 2>&1 && fail "install took an archive that climbs out of its folder"
 mkdir -p "$T/sl/Sym" && cp "$T/Fenrir/theme.toml" "$T/sl/Sym/" && ln -s /etc/passwd "$T/sl/Sym/link" && ( cd "$T/sl" && tar -czf ../sym.tar.gz Sym )
 HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/sym.tar.gz" >/dev/null 2>&1 && fail "install took an archive with a link"
+# A link followed by a file written through it: refused before anything is unpacked.
+mkdir -p "$T/lf/Tricky" "$T/lf/outside" && cp "$T/Fenrir/theme.toml" "$T/lf/Tricky/" && echo x > "$T/lf/Tricky/f"
+( cd "$T/lf" && ln -s "$T/lf/outside" Tricky/x && tar -czf ../linkfirst.tar.gz Tricky/x Tricky/theme.toml )
+HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/linkfirst.tar.gz" >/dev/null 2>&1 && fail "install took an archive with a link member"
+[ -z "$(ls "$T/lf/outside")" ] || fail "a link member was unpacked before it was refused"
+if command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1; then
+	( cd "$T/lf" && zip -qry ../linkfirst.zip Tricky )
+	HOME="$H" XDG_DATA_HOME="$H/data" dksh "$S" install "$T/linkfirst.zip" >/dev/null 2>&1 && fail "install took a .zip with a link member"
+fi
 
 echo "ok   dkde-theme"

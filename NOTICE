@@ -76,5 +76,51 @@ libarchive (reads RAR comics, inside ebook-zig; in dkde-pdf)
   OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
   SUCH DAMAGE.
 
+Compiled-in dependencies, with the versions this release pins (build.zig.zon; zig-pkg/ and
+third_party/ hold the sources and each package's own licence file, which the source tarball
+carries). Versions are those of the packages as fetched; the licence is the one in each
+package's LICENSE file.
+
+  Name (version)                     Licence
+  toml-zig 0.3.0                     MIT, Copyright (c) 2026 Dakota James Owen Keeler
+  yaml-zig 0.3.1                     MIT, Copyright (c) 2026 Dakota James Owen Keeler
+  zigimg 0.1.0 (third_party/zigimg)  MIT, Copyright (c) 2019-2021 zigimg developers
+  zig-wayland 0.7.0-dev (27dda01)    MIT, Copyright 2020 Isaac Freund
+  ghostty / libghostty-vt 1.4.0      MIT, Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors
+  uucode 0.2.0 (via ghostty)         MIT, Copyright (c) 2026 Jacob Sandlund
+  libxev 0.0.0 (via dkterm)          MIT, Copyright (c) 2023 Mitchell Hashimoto
+  vaxis 0.6.0 (via dkterm)           MIT, Copyright (c) 2023 Tim Culverhouse
+  xml-zig 0.5.0                      LGPL-2.1-or-later with the Simple Library Usage exception,
+                                     Copyright (c) 2026 Dakota James Owen Keeler
+  dkterm 0.5.0                       same licence and copyright as xml-zig
+  md-zig 0.8.0, gtroff-zig 0.7.1,
+  regex-zig 0.8.0 and 0.9.0 (via dkman) same licence and copyright as xml-zig
+  pdf-zig 0.14.0                     LGPL-2.1-or-later with the Simple Library Usage exception
+  pdfrender-zig 0.3.0-rc.9           (see above)
+  ebook-zig 0.1.0-rc.9               (see above)
+  dkman 0.7.7                        GPL-2.0-or-later, Copyright (c) 2026 Dakota James Owen Keeler
+  z2d 0.13.0 (Windows build only)    MPL-2.0, Copyright (c) 2024-2026 Chris Marchesi
+  zig-gobject 0.3.2 (gobject)        its package carries no licence file; see its upstream
+                                     (ghostty-org/zig-gobject, from ianprime0509/zig-gobject)
+  OpenSSL 3.5 or later               Apache-2.0; a system library, linked dynamically by dkde-pdf
+  GTK 4, gtk4-layer-shell            LGPL; system libraries, linked dynamically
+
+The MIT licence of the packages marked MIT:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+  and associated documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+  BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 dkde itself is GPL-2.0-or-later (see LICENSE). Other parts and their licences
 are listed in README.md under "License".

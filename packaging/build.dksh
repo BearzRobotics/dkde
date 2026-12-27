@@ -97,7 +97,9 @@ fn check() {
 	const version = $($zig version)
 	if (version != "0.17.1") { die("Zig ${version} found, but dkde needs exactly 0.17.1.") }
 	if (sys.which("pkg-config") == null) { die("pkg-config is required.") }
-	var missing = missingModules(["gtk4", "gtk4-layer-shell-0", "wayland-client", "libarchive", "fontconfig"])
+	var missing = missingModules(["gtk4", "gtk4-layer-shell-0", "wayland-client", "libarchive", "fontconfig", "x11", "xtst", "xkbcommon"])
+	# dkde-pdf signs and verifies with OpenSSL 3.5 or later (pdf-zig's pdf_openssl module).
+	if (status(pkg-config --atleast-version=3.5 openssl 2>/dev/null) != 0) { missing += " openssl>=3.5" }
 	if (missing != "") { die("missing development files for:${missing} (see packaging/PACKAGING.md)") }
 	if (withCompositor == "yes") {
 		if (wlroots == "") {

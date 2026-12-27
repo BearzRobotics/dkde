@@ -146,6 +146,7 @@ test "the region key follows the compositor in use" {
 fn pressRegionKey(region: usize, delay_ms: [:0]const u8) void {
     var key_buf: [64]u8 = undefined;
     const key = regionKey(&key_buf, region, ownCompositor());
+    if (key.len == 0) return; // a region with no key (13 and up): nothing to press
     var chord_buf: [96]u8 = undefined;
     const chord = chordOf(&chord_buf, key) orelse return;
     var chord_z: [96]u8 = undefined;

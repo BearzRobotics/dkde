@@ -6,6 +6,9 @@
 #   tests/all.sh [--quick]      --quick leaves out the fresh install and the
 #                               lesson answers, the slow ones
 #
+# DKDE_ZIG_ARGS="-Dwlroots=0.20" is added to every root zig build line (not dkde-xcomp; word-split,
+# so no spaces inside one argument); the default wlroots is 0.19.
+#
 # XCB_PREFIX=DIR gives dkde-xcomp the xcb libraries when they are not installed
 # system-wide.
 set -u
@@ -16,6 +19,15 @@ quick=
 [ "${1:-}" = --quick ] && quick=yes
 failed=
 skipped=
+nskipped=0
+sandbox_home=
+prefix=
+trap 'rm -rf "$sandbox_home" "$prefix"' EXIT
+trap 'exit 1' INT TERM
+
+# zig build with the caller's extra options.
+# shellcheck disable=SC2086
+zb() { zig build ${DKDE_ZIG_ARGS:-} "$@"; }
 
 check() {
     name=$1
@@ -24,7 +36,7 @@ check() {
     "$@"
     case $? in
         0) ;;
-        77) skipped="$skipped
+        77) nskipped=$((nskipped + 1)); skipped="$skipped
   $name: see the reason above" ;;
         *) failed="$failed
   $name" ;;
@@ -33,14 +45,15 @@ check() {
 
 skip() {
     echo "== $1: SKIPPED, $2"
+    nskipped=$((nskipped + 1))
     skipped="$skipped
   $1: $2"
 }
 
-check "build" zig build
-check "tests" zig build test
+check "build" zb
+check "tests" zb test
 check "every test file is run" python3 -I tests/test-reach.py
-check "windows calendar (cross-compiled)" zig build wincal
+check "windows calendar (cross-compiled)" zb wincal
 check "session scripts" sh tests/session-scripts.sh
 check "dkde-run profiles" sh tests/dkde-run-profiles.sh
 check "dkde-theme" sh tests/dkde-theme.sh
@@ -57,7 +70,7 @@ check "dkde-osk type on X11" python3 -I tests/osk-type.py
 
 # The compositor again with the socket tests look through, in a folder of its
 # own so that zig-out/bin stays as a release is built.
-check "build with the test socket" zig build -Dapp=compositor -Dtest-ipc --prefix zig-out/test-ipc
+check "build with the test socket" zb -Dapp=compositor -Dtest-ipc --prefix zig-out/test-ipc
 check "compositor test socket" python3 -B tests/compositor-ipc.py zig-out/test-ipc/bin
 check "compositor robustness" python3 -B tests/compositor-robust.py zig-out/test-ipc/bin
 
@@ -66,7 +79,7 @@ echo "== login screen"
 python3 -I tests/greeter.py
 case $? in
     0) ;;
-    77) skipped="$skipped
+    77) nskipped=$((nskipped + 1)); skipped="$skipped
   login screen: see the reason above" ;;
     *) failed="$failed
   login screen" ;;
@@ -80,7 +93,7 @@ sandbox_home=$(mktemp -d)
 env -i PATH=/usr/bin:/bin HOME="$sandbox_home" zig-out/bin/dkde-pdf --check-sandbox
 case $? in
     0) ;;
-    77) skipped="$skipped
+    77) nskipped=$((nskipped + 1)); skipped="$skipped
   pdf page helper sandbox: no Landlock in this kernel" ;;
     *) failed="$failed
   pdf page helper sandbox" ;;
@@ -99,8 +112,7 @@ if [ -n "$quick" ]; then
     skip "lesson answers" "--quick"
 else
     prefix=$(mktemp -d) || exit 1
-    trap 'rm -rf "$prefix"' EXIT
-    check "install into an empty folder" zig build --prefix "$prefix"
+    check "install into an empty folder" zb --prefix "$prefix"
     check "command-line contract" sh tests/cli-contract.sh "$prefix/bin"
     check "documentation covers every program" python3 -I tests/doc-coverage.py "$prefix/bin"
     if python3 -c 'import sympy, mpmath' 2>/dev/null; then
@@ -114,9 +126,13 @@ skip "per-app build and install (tests/build-isolation.sh)" "it builds from a cl
 skip "graphical start-up (tests/runtime-independence.sh)" "run it in a Wayland session of its own"
 
 echo
-[ -z "$skipped" ] || echo "Skipped:$skipped"
+[ -z "$skipped" ] || echo "Skipped ($nskipped, NOT counted as passed):$skipped"
 if [ -n "$failed" ]; then
     echo "FAILED:$failed"
     exit 1
 fi
-echo "Everything that was run passed."
+if [ "$nskipped" -gt 0 ]; then
+    echo "Everything that was run passed; $nskipped check(s) were skipped (see above)."
+else
+    echo "Everything passed."
+fi

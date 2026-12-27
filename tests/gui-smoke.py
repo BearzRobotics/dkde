@@ -140,8 +140,8 @@ kill $LABWC_PID
 def main(bindir, only):
     for tool in ("labwc", "grim", "dbus-run-session"):
         if not shutil.which(tool):
-            print(f"     gui-smoke: {tool} is not installed, nothing checked")
-            return 0
+            print(f"     gui-smoke: {tool} is not installed, nothing checked, SKIPPED")
+            return 77
     failed = 0
     for name, (args, extra) in APPS.items():
         if only and name not in only:

@@ -17,11 +17,15 @@ Nothing of the person's own is touched: no real HOME, keyring, bus or power comm
 Mouse positions are for the 1280x800 screen and the window places dkde-wm gives these programs; if a toolbar moves
 the scenario fails with "no dialog" and its picture shows where the click went.
 
-Exit status: 0 passed (or a tool is missing, said so), 1 failed.
+A scenario with no title is reported "ALIVE-ONLY": it proves only that the program survived the clicks, not that a
+dialog opened.
+
+Exit status: 0 passed, 1 failed, 77 nothing could be run (a tool is missing, or every program is not built).
 """
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -57,8 +61,8 @@ SCENARIOS = {
 def need(*tools):
     missing = [t for t in tools if shutil.which(t) is None]
     if missing:
-        print("dialogs-x11: skipped, missing: " + ", ".join(missing))
-        sys.exit(0)
+        print("dialogs-x11: SKIPPED, missing: " + ", ".join(missing))
+        sys.exit(77)
 
 
 def run_one(name, program, steps, title, bindir, out, expect=None):
@@ -70,9 +74,18 @@ def run_one(name, program, steps, title, bindir, out, expect=None):
     (home / "a.txt").write_text("hi\n")
     (home / "notes.md").write_text("x\n")
     (home / "p.ppm").write_bytes(b"P6\n2 2\n255\n" + bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]))
-    display = ":%d" % (200 + os.getpid() % 700)
-    xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x800x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1)
+    # Xvfb picks a free display number itself and says it (on the pipe) once it is ready.
+    rfd, wfd = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0", "1280x800x24"], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, pass_fds=(wfd,))
+    os.close(wfd)
+    with os.fdopen(rfd) as pipe:
+        number = pipe.readline().strip()
+    if not number:
+        xvfb.kill()
+        xvfb.wait()
+        return ["Xvfb did not start"], work
+    display = ":" + number
     env = {
         "HOME": str(home), "XDG_RUNTIME_DIR": str(rt), "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_STATE_HOME": str(home / ".state"), "XDG_CACHE_HOME": str(home / ".cache"),
@@ -99,11 +112,17 @@ kill -0 $AP 2>/dev/null && echo alive > {work}/alive
 kill $AP $WM 2>/dev/null
 sleep 1
 """
+    # A group of its own, so that a timeout stops the program and dkde-wm too, not only the shell.
+    runner = subprocess.Popen(["dbus-run-session", "--", "sh", "-c", script], env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        subprocess.run(["dbus-run-session", "--", "sh", "-c", script], env=env, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=120)
+        runner.wait(timeout=120)
     except subprocess.TimeoutExpired:
-        pass
+        try:
+            os.killpg(runner.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        runner.wait()
     xvfb.terminate()
     xvfb.wait()
     problems = []
@@ -135,6 +154,8 @@ def main():
     need("Xvfb", "xdotool", "import", "dbus-run-session")
     out = Path(tempfile.mkdtemp(prefix="dkde-dialogs-"))
     failed = 0
+    ran = 0
+    alive_only = []
     for name in names:
         if name not in SCENARIOS:
             print("unknown scenario", name)
@@ -145,14 +166,28 @@ def main():
         if not (Path(bindir) / program).exists():
             print("SKIP %-20s %s is not built" % (name, program))
             continue
+        ran += 1
         problems, work = run_one(name, program, steps, title, bindir, out, expect)
         if problems:
             failed += 1
             print("FAIL %-20s %s" % (name, "; ".join(problems)))
         else:
-            print("ok   %-20s%s" % (name, "" if title else " (no title to check: look at the picture)"))
+            if title:
+                print("ok   %-20s" % name)
+            elif expect:
+                print("ok   %-20s no title; the file %s was written" % (name, expect))
+            else:
+                alive_only.append(name)
+                print("ALIVE-ONLY %-14s no title to check: the program survived, nothing shows a dialog opened" % name)
     print("pictures in", out)
-    sys.exit(1 if failed else 0)
+    if alive_only:
+        print("%d scenario(s) are alive-only, not counted as dialog checks: %s" % (len(alive_only), ", ".join(alive_only)))
+    if failed:
+        sys.exit(1)
+    if ran == 0:
+        print("dialogs-x11: SKIPPED, no scenario could run")
+        sys.exit(77)
+    sys.exit(0)
 
 
 main()

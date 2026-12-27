@@ -383,3 +383,22 @@ windows, and the panel's meter against a real microphone (it worked for the owne
   `dkde-no-shadow` case).
 - **Disk:** `/` filled up (the repo's `.zig-cache` had grown to 25 GB). The caches of dkde and dksh were deleted with the owner's
   consent; the first full build after that is slow. Others: `dkconsole/.zig-cache` 3.9 GB, `~/.cache/zig` 1.1 GB.
+
+## Added 2026-12-27 (night): the R5 audit of the whole tree
+
+Twelve read-only audits (reports in `docs/bugs/R5-*.md`, git-ignored, so they live only on this machine) found
+no critical defect. The confirmed ones, and the plausible ones that were real and small, are fixed (see the
+Unreleased entries in `CHANGELOG.md`): the calculator's echo recursion (the one High), `LineWatch` use after free
+in the panel, hex save/merge and fsync results, store signature handling, davsync delete threshold, elevate stdin
+marker, picker lifetimes, compositor integer maths and shutdown order, xcomp memory budget, Files inline-edit use
+after free, the greeter's symlink-following writes, and the test scripts that passed when a tool was missing.
+
+Left open on purpose (design work or not confirmed): man pages are not installed (R5-BLD-001; the available
+md2man drops tables and leaks the `%` header), PDF text/search/forms run unsandboxed (R5-PDF-002) and page drawing
+still runs on the GTK thread with a 30 s deadline (R5-PDF-001), SET-003 (replayed licences.json needs a serial from
+dkbuild), TSK-001 (thread-id reuse in the root renice script), panel `Command` open to any session-bus client
+(by design, documented), plus the unread parts each report lists. `tests/all.sh` takes `DKDE_ZIG_ARGS` (for
+`-Dwlroots=0.20`); tests that cannot run now exit 77 and are counted as skipped, scenarios without a window
+title print ALIVE-ONLY. Lesson: the audit fix for the pickers (disconnecting the selection in `onDestroy`)
+crashed every file dialog because the model was already gone; `tests/dialogs-x11.py` caught it. Pickers now set
+`dead` and free in an idle. Not run for real: anything GUI beyond the dialogs script, the compositor on a screen.

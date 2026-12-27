@@ -72,7 +72,7 @@ folders shown are whatever was on that machine.
 
 | What | Version | How |
 |---|---|---|
-| Zig | **0.17.1** exactly (set as `.minimum_zig_version`; upgrading is a deliberate, separate change) | `zvm`: `curl https://www.zvm.app/install.sh \| bash`, then `zvm i 0.17.1` |
+| Zig | **0.17.1** exactly (`.minimum_zig_version` is the floor; `packaging/build.sh` enforces exactly 0.17.1; upgrading is a deliberate, separate change) | `zvm`: `curl https://www.zvm.app/install.sh \| bash`, then `zvm i 0.17.1` |
 | git, curl | any | apt |
 | pkg-config | any | apt |
 
@@ -84,7 +84,7 @@ Ubuntu 26.04 package names:
 sudo apt install libgtk-4-dev libgtk4-layer-shell-dev libwayland-dev libxcb1-dev \
     libarchive-dev wayland-protocols pkg-config git curl \
     libwlroots-0.19-dev libwayland-bin libxkbcommon-dev libpixman-1-dev libinput-dev \
-    libgles-dev libegl-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev libpango1.0-dev
+    libgles-dev libegl-dev libx11-dev libxtst-dev libssl-dev libxcb-composite0-dev libxcb-damage0-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev libpango1.0-dev
 ```
 
 | Library | Used for |
@@ -140,9 +140,10 @@ below for the full list and one install command.
 | zig-wayland | `deps.files.ghostty.org`, from ifreund/zig-wayland |
 | pdfrender-zig | `github.com/BearzRobotics/pdfrender-zig` releases: draws PDF pages |
 | z2d (2D drawing, MPL-2.0) | `deps.files.ghostty.org`, from vancluever/z2d: draws the Windows PDF pages |
+| ebook-zig 0.1.0-rc.9 | `github.com/BearzRobotics/ebook-zig` releases: ebooks and comics |
 | libghostty-vt | Ghostty tag `v1.4.0` (needs Zig 0.17.1), through DKTermCore |
 
-Vendored in the repo: `protocols/` holds the protocol XML files that
+Vendored in the repo: `third_party/zigimg` (image decoding, MIT, 0.1.0) and `protocols/` holds the protocol XML files that
 `wayland-protocols` does not ship or the build must not depend on:
 `wlr-foreign-toplevel-management` (taskbar), `wlr-screencopy` (screenshots),
 `wlr-virtual-pointer` (scrolling screenshots, `dkde-pointer`),
@@ -475,7 +476,7 @@ MIT License.
 Libraries linked into dkde's programs include
 DKTermCore (dkterm, LGPL-2.0-or-later; in dkde-term, dkde-files, dkde-edit and
 dkde-settings); **pdf-zig** (in dkde-pdf and dkde-pdfcheck) and **pdfrender-zig** (in dkde-pdf), both
-LGPL-2.1-or-later with the Simple Library Usage exception; their copyright notices are in
+LGPL-2.1-or-later with the Simple Library Usage exception; their copyright notices, and a list of every compiled-in package with its version and licence, are in
 [NOTICE](NOTICE), which is installed to `share/doc/dkde/`.
 
 dkde-calendar has fonts built in that keep their own licenses
