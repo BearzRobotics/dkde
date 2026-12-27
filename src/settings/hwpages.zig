@@ -765,6 +765,10 @@ pub const NetworkPage = struct {
     addr: *gtk.Entry,
     gateway: *gtk.Entry,
     dns: *gtk.Entry,
+    /// IPv6 (dhcpcd.conf has no static IPv6 gateway option: the router comes from router advertisements).
+    method6_dd: *gtk.DropDown,
+    addr6: *gtk.Entry,
+    dns6: *gtk.Entry,
     static_msg: *gtk.Label,
     ifaces: std.ArrayList([]u8) = .empty,
 
@@ -790,6 +794,9 @@ pub const NetworkPage = struct {
             .addr = gtk.Entry.new(),
             .gateway = gtk.Entry.new(),
             .dns = gtk.Entry.new(),
+            .method6_dd = dropdownOf(&.{ "Automatic", "Fixed address" }),
+            .addr6 = gtk.Entry.new(),
+            .dns6 = gtk.Entry.new(),
             .static_msg = gtk.Label.new(""),
         };
         self.iface_dd = gtk.DropDown.new(self.iface_model.as(gio.ListModel), null);
@@ -827,6 +834,18 @@ pub const NetworkPage = struct {
         page.append(self.addr.as(gtk.Widget));
         page.append(self.gateway.as(gtk.Widget));
         page.append(self.dns.as(gtk.Widget));
+
+        const h6 = gtk.Label.new(common.tr("Fixed address (IPv6)"));
+        h6.setXalign(0);
+        h6.as(gtk.Widget).addCssClass("title-4");
+        h6.as(gtk.Widget).setMarginTop(14);
+        page.append(h6.as(gtk.Widget));
+        _ = note(page, common.tr("Automatic takes the address from router advertisements (and DHCPv6). A fixed address is written with its prefix length; the router is still found from router advertisements, as dhcpcd has no setting for a fixed IPv6 gateway. Apply saves both families together."));
+        win.SettingsWindow.addRow(page, common.tr("IPv6 address"), self.method6_dd.as(gtk.Widget));
+        self.addr6.setPlaceholderText("fd00::20/64");
+        self.dns6.setPlaceholderText(common.tr("IPv6 DNS servers, for example 2001:4860:4860::8888"));
+        page.append(self.addr6.as(gtk.Widget));
+        page.append(self.dns6.as(gtk.Widget));
         const apply = button(NetworkPage, self, common.tr("Apply"), onApplyStatic, "", "");
         common.elevate.gate(apply.as(gtk.Widget));
         apply.as(gtk.Widget).setHalign(.start);
@@ -864,19 +883,28 @@ pub const NetworkPage = struct {
     /// Fills the form from the block in dhcpcd.conf for the chosen interface, if there is one.
     fn loadStatic(self: *NetworkPage) void {
         const iface = self.selectedIface() orelse return;
-        var ip: np.Ip = .{ .method = "auto" };
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        var fixed: np.DhcpcdFixed = .{};
         var contents: [*]u8 = undefined;
         var len: usize = 0;
         var err: ?*glib.Error = null;
         if (glib.fileGetContents("/etc/dhcpcd.conf", &contents, &len, &err) != 0) {
             defer glib.free(contents);
-            if (np.parseDhcpcdBlock(contents[0..len], iface)) |found| ip = found;
+            if (np.parseDhcpcdFixed(arena.allocator(), contents[0..len], iface) catch null) |found| fixed = found;
         } else if (err) |e| e.free();
-        var buf: [200]u8 = undefined;
-        self.method_dd.setSelected(if (std.mem.eql(u8, ip.method, "manual")) 1 else 0);
-        self.addr.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{ip.address}, 0) catch "");
-        self.gateway.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{ip.gateway}, 0) catch "");
-        self.dns.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{ip.dns}, 0) catch "");
+        self.method_dd.setSelected(if (std.mem.eql(u8, fixed.v4.method, "manual")) 1 else 0);
+        setEntry(self.addr, fixed.v4.address);
+        setEntry(self.gateway, fixed.v4.gateway);
+        setEntry(self.dns, fixed.v4.dns);
+        self.method6_dd.setSelected(if (std.mem.eql(u8, fixed.v6.method, "manual")) 1 else 0);
+        setEntry(self.addr6, fixed.v6.address);
+        setEntry(self.dns6, fixed.v6.dns);
+    }
+
+    fn setEntry(entry: *gtk.Entry, text: []const u8) void {
+        var buf: [400]u8 = undefined;
+        entry.as(gtk.Editable).setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch "");
     }
 
     /// Replaces dkde's block for the interface in dhcpcd.conf with the one on stdin (nothing on
@@ -946,17 +974,26 @@ pub const NetworkPage = struct {
         const iface = self.selectedIface() orelse return self.static_msg.setText(common.tr("There is no interface to configure."));
         if (!np.validIface(iface)) return;
         const manual = self.method_dd.getSelected() == 1;
+        const manual6 = self.method6_dd.getSelected() == 1;
         const ip: np.Ip = .{
             .method = if (manual) "manual" else "auto",
             .address = std.mem.trim(u8, std.mem.span(self.addr.as(gtk.Editable).getText()), " "),
             .gateway = std.mem.trim(u8, std.mem.span(self.gateway.as(gtk.Editable).getText()), " "),
             .dns = std.mem.trim(u8, std.mem.span(self.dns.as(gtk.Editable).getText()), " "),
         };
+        const ip6: np.Ip = .{
+            .method = if (manual6) "manual" else "auto",
+            .address = std.mem.trim(u8, std.mem.span(self.addr6.as(gtk.Editable).getText()), " "),
+            .dns = std.mem.trim(u8, std.mem.span(self.dns6.as(gtk.Editable).getText()), " "),
+        };
+        var buf: [300]u8 = undefined;
         np.checkIp(ip, false) catch |e| {
-            var buf: [200]u8 = undefined;
             return self.static_msg.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{np.describeCheck(e)}, 0) catch "");
         };
-        const block = if (manual) np.dhcpcdBlock(gpa, iface, ip) catch return else gpa.dupe(u8, "") catch return;
+        np.checkFixedV6(ip6) catch |e| {
+            return self.static_msg.setText(std.fmt.bufPrintSentinel(&buf, "IPv6: {s}", .{np.describeCheck6(e)}, 0) catch "");
+        };
+        const block = if (manual or manual6) np.dhcpcdBlockBoth(gpa, iface, ip, ip6) catch return else gpa.dupe(u8, "") catch return;
         defer gpa.free(block);
         self.static_msg.setText(common.tr("Waiting for your password\u{2026}"));
         common.elevate.run(self.window.window.as(gtk.Window), common.tr("Change the network address."), &.{ "sh", "-c", static_script, "sh", iface }, block, NetworkPage, onStaticDone, self);

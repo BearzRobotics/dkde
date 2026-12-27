@@ -62,7 +62,7 @@ fails in the compositor, the error is in this list: fix it and cut rc32. `anim.z
 
 **Waiting on others:** Orca is not packaged; the owner asked dkbuild. Then run it against each program with
 `NO_AT_BRIDGE` removed (spec 10.4). Release gates still open: DKDE-014 (clean-cache build isolation for two or more
-dissimilar apps) and DKDE-075 (classify legacy features). Also open: dhcpcd IPv6, quick-settings flyout overlap.
+dissimilar apps) and DKDE-075 (classify legacy features). Also open: quick-settings flyout overlap. (dhcpcd IPv6: built 2026-12-27, not tried with a real dhcpcd.)
 
 **Next, in order:** (1) wait for the FenirOS rebuild, install the dev packages; (2) full build and `zig build test`,
 compiling the compositor; (3) an audit of the desktop (the audit method and past reports are described below; the
@@ -115,7 +115,7 @@ mouse.
 **Open from the fourth audit** (reports `docs/bugs/R4-*.md`, git-ignored, only in the clone `~/dkde-audit`):
 
 - CAL-04: fixed 2026-12-26 for events (the server's attendees, links and the like are merged back into a push); to-do items (VTODO) too since 2026-12-26 (a server's percent-complete is dropped).
-- CAL-05, in part: with the sync state lost, items are not matched by UID.
+- CAL-05: fixed 2026-12-27 (`davsync.zig`, "items with no state that the server already has"): with the state lost, the server's resources that the state does not list are fetched once and matched to local items by UID; same content is adopted, different content keeps the server's version (ours saved in a file, counted as a conflict), and no second resource is put. Three loopback tests (state lost: same UID same/different, one side only). Not tried against a real server; a calendar of thousands of items costs one GET each at that one sync.
 - SET-02: fixed 2026-12-26 for the calendar-server page (adding an account and forgetting its password run away from the window); other keyring callers were not looked for. TRM-012, FIL-012.
 - CAL-15: decided and built 2026-12-26: discovery follows another host only inside icloud.com or fastmail.com (same https port); not tried on a real iCloud account. Open: the design of FIL-005. (Store catalog signing: built 2026-12-26 as `catalog.json.sig`, same key as licenses.json; dkbuild must publish the signature.)
 - Most audit fixes were unit-tested or driven headless, not clicked through; most compositor medium findings were not
@@ -193,7 +193,7 @@ no Settings page for `snip.toml`.
   runs); `scripts/dkde-session`'s `seatCheck` handles an elogind login with no seat; the VPN, hidden Wi-Fi and wired-profile
   parts of the Network page exist. Changed, not tried on a real session: a snapped window is remembered at its pre-snap
   size (dkde-wm); `dkde-run --inline` rotates its log; Files lists unmounted online accounts under "Online accounts".
-  Still open: the quick-settings flyout overlap (no reproduction here), IPv6 on the dhcpcd path, GOA contacts and mail
+  Still open: the quick-settings flyout overlap (no reproduction here), GOA contacts and mail (IPv6 on the dhcpcd path was added 2026-12-27: `static ip6_address=`, no gateway, untried on a real dhcpcd)
   (decided 2026-12-26: not planned. No dkde mail or contacts program: Thunderbird, which the owner builds, does both; Settings only hands off to the default email program).
 - Real-printer paper and maintenance output is unchecked.
 - Open against pdfrender-zig when last looked at: 1x2-sampled JPEG corruption, interlaced PNG, CMYK JPEG.

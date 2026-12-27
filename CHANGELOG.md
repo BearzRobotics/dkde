@@ -4,6 +4,9 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
+- **Files: no blank space below the last entry of the right-click menu.** The menu was measured before it had its style sheet (buttons at GTK's height, not ours) and the popup was sized from that; it is now measured inside the popover. Seen on screen on X11 for a file, a folder, several items and empty space.
+- **CalDAV: a lost sync state no longer duplicates events.** Items with no state that the server already has are matched by UID (adopted when equal; when different the server's is kept and ours saved in a file) instead of being put on the server a second time under another name. Tested against the loopback server only.
+- **Network without NetworkManager: a fixed IPv6 address.** The dhcpcd page has a Fixed address (IPv6) section: an address with its prefix length and IPv6 DNS servers, written into the same marked block of /etc/dhcpcd.conf as `static ip6_address=` (the servers join the one `static domain_name_servers=` line). There is no gateway field: dhcpcd.conf has no static IPv6 router option. Checked and unit tested; not tried against a real dhcpcd (none here).
 - **Dialogs of our own:** message and confirmation windows, the colour chooser and the font chooser no longer come from GTK (Open, Save and Select Folder already did). The Print window is ours too (printer or PDF file, copies, pages, paper, sides, colour). `tests/dialogs-x11.py` opens them in a private X11 session.
 - **A file picker of our own** (`common.filepicker`) instead of GTK's stock dialog; every program's Open, Save and Select Folder windows use it. Seen open and close in a headless session; not clicked through.
 - **Files: drag with the right button (or Alt) to choose.** Letting go shows Copy Here / Move Here / Cancel; the plain drag still moves, Ctrl copies. Compiles; not click-tested (a headless run cannot drag).

@@ -385,11 +385,51 @@ pub fn run(
     var pushed_hrefs: std.StringHashMapUnmanaged(void) = .empty;
     for (remote.keys()) |k| try taken_names.put(a, std.fs.path.basename(k), {});
 
+    // -- items with no state that the server already has (a lost or new state file, or a calendar kept
+    // elsewhere first): the same UID is the same item. Without this, such an item would be put on the server
+    // a second time under a name of its own, and every other client would then show it twice.
+    var adopted: std.StringHashMapUnmanaged(void) = .empty;
+    {
+        var unknown_here = false;
+        for (groups.keys()) |uid| {
+            if (!state.contains(uid)) {
+                unknown_here = true;
+                break;
+            }
+        }
+        var known: std.StringHashMapUnmanaged(void) = .empty;
+        var sit = state.iterator();
+        while (sit.next()) |e| try known.put(a, e.value_ptr.href, {});
+        if (unknown_here) for (remote.values()) |r| {
+            if (known.contains(r.href)) continue;
+            const url = try urlFor(a, acct.url, r.href);
+            var res = try dav.send(a, io, .{ .method = "GET", .url = url, .creds = creds });
+            defer res.deinit();
+            // Anything not fetched or not understood is left to the ordinary steps below.
+            if (res.status != 200) continue;
+            const peek = (try peekRemote(a, gpa, res.body, utc_to_local)) orelse continue;
+            const g = groups.getPtr(peek.uid) orelse continue;
+            if (state.contains(peek.uid) or adopted.contains(peek.uid)) continue;
+            const fp = try fingerprintOf(a, ev_list.items, td_list.items, g);
+            if (fp == peek.fp) {
+                // Same on both sides: remember it, change nothing.
+                try state.put(a, try a.dupe(u8, peek.uid), .{ .href = r.href, .etag = r.etag, .fp = fp });
+            } else {
+                // Different: the server's version is kept, as for any conflict, and ours is saved in a file.
+                try keepLocal(a, state_path, std.fs.path.basename(r.href), try bodyOf(a, ev_list.items, td_list.items, g, stamp));
+                result.conflicts += 1;
+                try to_pull.put(a, r.href, {});
+            }
+            try adopted.put(a, try a.dupe(u8, peek.uid), {});
+        };
+    }
+
     // -- here -> there
     for (groups.values()) |*g| {
         const fp = try fingerprintOf(a, ev_list.items, td_list.items, g);
         const seen = state.get(g.uid);
         if (seen == null) {
+            if (adopted.contains(g.uid)) continue; // the server has it (see above)
             // New here.
             const name = blk: {
                 var n = try nameFor(a, g.uid);
@@ -645,6 +685,26 @@ fn onlyCancelled(text: []const u8) bool {
         if (std.ascii.eqlIgnoreCase(l, "BEGIN:VTODO")) return false;
     }
     return total > 0 and off >= total;
+}
+
+/// The UID of the item in a fetched resource and the fingerprint it would have as a local copy, or null when
+/// it is not a calendar with a UID (the same rules as `pullOne`).
+fn peekRemote(a: std.mem.Allocator, gpa: std.mem.Allocator, text: []const u8, utc_to_local: ?ics.UtcToLocal) !?struct { uid: []const u8, fp: u64 } {
+    if (std.mem.indexOf(u8, text, "BEGIN:VCALENDAR") == null) return null;
+    var pe = ics.parse(gpa, text, utc_to_local) catch return null;
+    defer pe.deinit();
+    var pt = todos.parse(gpa, text, utc_to_local) catch return null;
+    defer pt.deinit();
+    if (pe.events.len == 0 and pt.todos.len == 0) return null;
+    for (pe.events) |*ev| {
+        if (ev.uid.len == 0) return null;
+    }
+    const uid: []const u8 = if (pe.events.len > 0) try groupUid(a, &pe.events[0]) else pt.todos[0].uid;
+    if (uid.len == 0 or hasControl(uid)) return null;
+    var g: Group = .{ .uid = uid };
+    for (pe.events, 0..) |_, i| try g.ev.append(a, i);
+    for (pt.todos, 0..) |_, i| try g.td.append(a, i);
+    return .{ .uid = try a.dupe(u8, uid), .fp = try fingerprintOf(a, pe.events, pt.todos, &g) };
 }
 
 /// Reads a resource fetched from the server and queues it as the local copy. `skipped` when it is not a
@@ -1030,6 +1090,82 @@ test "a server item with a personal event's id does not take it over" {
     const title = (try f.titleOf("ab12")).?;
     defer testing.allocator.free(title);
     try testing.expectEqualStrings("Private", title);
+}
+
+/// A fresh state file: what a deleted or lost one leaves.
+fn loseState(f: *Fixture) !void {
+    f.state = try std.fmt.allocPrint(f.arena.allocator(), "{s}.lost", .{f.state});
+}
+
+test "state lost: the same UID on both sides is one item, nothing is put again" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    // The server names its resource as it likes; the UID is what makes it the same item.
+    try f.server.seed("server-chose-this-name.ics", remote_event);
+    _ = try f.sync();
+    try testing.expectEqual(@as(usize, 1), try f.eventCount());
+    const puts_before = f.server.puts;
+    try loseState(&f);
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r.pushed);
+    try testing.expectEqual(@as(usize, 0), r.conflicts);
+    try testing.expectEqual(puts_before, f.server.puts);
+    try testing.expectEqual(@as(usize, 1), f.server.store.count());
+    try testing.expectEqual(@as(usize, 1), try f.eventCount());
+    // And it is a known item again: a change made here travels as an edit, not as a second resource.
+    var l = try events.load(testing.allocator, &f.cfg);
+    var ev = l.items[0];
+    ev.title = "Edited after the loss";
+    try events.save(testing.allocator, &f.cfg, ev);
+    l.deinit();
+    const r2 = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r2.pushed);
+    try testing.expectEqual(@as(usize, 1), f.server.store.count());
+    try testing.expect(std.mem.indexOf(u8, f.server.get("server-chose-this-name.ics").?, "SUMMARY:Edited after the loss") != null);
+}
+
+test "state lost: the same UID changed here and there keeps the server's, and puts nothing" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.server.seed("server-chose-this-name.ics", remote_event);
+    _ = try f.sync();
+    var l = try events.load(testing.allocator, &f.cfg);
+    var ev = l.items[0];
+    ev.title = "Changed here";
+    try events.save(testing.allocator, &f.cfg, ev);
+    l.deinit();
+    const puts_before = f.server.puts;
+    try loseState(&f);
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r.conflicts);
+    try testing.expectEqual(@as(usize, 0), r.pushed);
+    try testing.expectEqual(puts_before, f.server.puts);
+    try testing.expectEqual(@as(usize, 1), f.server.store.count());
+    try testing.expectEqual(@as(usize, 1), try f.eventCount());
+    var l2 = try events.load(testing.allocator, &f.cfg);
+    defer l2.deinit();
+    try testing.expectEqualStrings("From the server", l2.items[0].title);
+}
+
+test "state lost: a UID on one side only still syncs, and nothing is deleted" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try f.addEvent("ab12", "Only here");
+    try f.server.seed("remote-1.ics", remote_event);
+    const r = try f.sync();
+    try testing.expectEqual(@as(usize, 1), r.pushed);
+    try testing.expectEqual(@as(usize, 1), r.pulled);
+    try testing.expectEqual(@as(usize, 2), f.server.store.count());
+    try testing.expectEqual(@as(usize, 2), try f.eventCount());
+    // Lose the state: both items are on both sides, so nothing is sent, fetched or removed.
+    const puts_before = f.server.puts;
+    try loseState(&f);
+    const r2 = try f.sync();
+    try testing.expectEqual(@as(usize, 0), r2.pushed + r2.deleted_remote + r2.deleted_local + r2.conflicts);
+    try testing.expectEqual(puts_before, f.server.puts);
+    try testing.expectEqual(@as(usize, 0), f.server.deletes);
+    try testing.expectEqual(@as(usize, 2), f.server.store.count());
+    try testing.expectEqual(@as(usize, 2), try f.eventCount());
 }
 
 test "a cancelled event removes the local copy and is not fetched again" {

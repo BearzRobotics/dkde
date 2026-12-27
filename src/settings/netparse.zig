@@ -192,7 +192,7 @@ pub fn vpnUsername(data: []const u8) []const u8 {
     return "";
 }
 
-pub const UserError = error{ BadUserName };
+pub const UserError = error{BadUserName};
 
 /// A user name nmcli can write into `vpn.data`: "," and "=" would start another key, and a control
 /// character or a very long name is not one.
@@ -396,6 +396,17 @@ pub fn describeCheck(e: CheckError) []const u8 {
     };
 }
 
+/// `describeCheck` for the IPv6 form (the prefix example is an IPv6 one).
+pub fn describeCheck6(e: CheckError) []const u8 {
+    return switch (e) {
+        error.BadAddress => "That is not a usable IPv6 address (no zone id, IPv4 form, loopback or multicast).",
+        error.BadPrefix => "Write the address with its prefix length (1 to 128), for example fd00::20/64.",
+        error.BadGateway => "The gateway is not a valid address.",
+        error.BadDns => "A DNS server is not a plain IPv6 address.",
+        error.AddressNeeded => "A fixed address needs an address to use.",
+    };
+}
+
 // ---- dhcpcd.conf (without NetworkManager) -----------------------------------------------------
 
 /// The settings in dkde's marked block for `iface` in dhcpcd.conf, or null when there is none
@@ -423,24 +434,114 @@ pub fn parseDhcpcdBlock(text: []const u8, iface: []const u8) ?Ip {
     return if (found) ip else null;
 }
 
-/// The block that makes `iface` use the fixed address in `ip` (checked by `checkIp`).
+/// What dkde's block for `iface` holds, per family. `v4`/`v6` are "manual" with an address when that
+/// family is fixed, "auto" when the block says nothing of it. For IPv6 `gateway` is never set: dhcpcd.conf(5)
+/// has no static IPv6 router option (the router comes from router advertisements).
+pub const DhcpcdFixed = struct {
+    v4: Ip = .{ .method = "auto" },
+    v6: Ip = .{ .method = "auto" },
+};
+
+/// The block for `iface`, both families; null when there is none (DHCP, and router advertisements).
+/// Slices point into `text`, except `v4.dns` and `v6.dns`, which are cut from one line in two and
+/// allocated with `a` (the caller frees both, or uses an arena).
+pub fn parseDhcpcdFixed(a: std.mem.Allocator, text: []const u8, iface: []const u8) !?DhcpcdFixed {
+    const old = parseDhcpcdBlock(text, iface) orelse return null;
+    var out: DhcpcdFixed = .{};
+    var begin_buf: [96]u8 = undefined;
+    const begin = std.fmt.bufPrint(&begin_buf, "# dkde-static begin {s}", .{iface}) catch return null;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    var inside = false;
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (std.mem.eql(u8, line, begin)) {
+            inside = true;
+            continue;
+        }
+        if (inside and std.mem.startsWith(u8, line, "# dkde-static end")) break;
+        if (inside and std.mem.startsWith(u8, line, "static ip6_address=")) {
+            out.v6 = .{ .method = "manual", .address = line["static ip6_address=".len..] };
+        }
+    }
+    if (old.address.len > 0) out.v4 = .{ .method = "manual", .address = old.address, .gateway = old.gateway };
+    // One line holds the servers of both families.
+    var v4dns: std.ArrayList(u8) = .empty;
+    var v6dns: std.ArrayList(u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, old.dns, " ,");
+    while (it.next()) |tok| {
+        const list = if (std.mem.indexOfScalar(u8, tok, ':') != null) &v6dns else &v4dns;
+        if (list.items.len > 0) try list.append(a, ' ');
+        try list.appendSlice(a, tok);
+    }
+    out.v4.dns = try v4dns.toOwnedSlice(a);
+    out.v6.dns = try v6dns.toOwnedSlice(a);
+    return out;
+}
+
+/// The block that makes `iface` use the fixed IPv4 address in `ip` (checked by `checkIp`).
 pub fn dhcpcdBlock(a: std.mem.Allocator, iface: []const u8, ip: Ip) ![]u8 {
+    return dhcpcdBlockBoth(a, iface, ip, .{});
+}
+
+/// The block for a fixed IPv4 address, a fixed IPv6 address, or both (each one only when its `method`
+/// is "manual"; check them with `checkIp` and `checkFixedV6` first). dhcpcd.conf(5) names: `static
+/// ip_address=`, `static routers=` and `static ip6_address=ADDRESS/PREFIX`; the DNS servers of both
+/// families go on the one `static domain_name_servers=` line. There is no static IPv6 gateway option, so
+/// none is written. A family that is not fixed keeps what dhcpcd gets for it (DHCP, router advertisements).
+pub fn dhcpcdBlockBoth(a: std.mem.Allocator, iface: []const u8, v4: Ip, v6: Ip) ![]u8 {
+    const fixed4 = std.mem.eql(u8, v4.method, "manual");
+    const fixed6 = std.mem.eql(u8, v6.method, "manual");
     var out: std.ArrayList(u8) = .empty;
-    try out.print(a, "# dkde-static begin {s}\ninterface {s}\nstatic ip_address={s}\n", .{ iface, iface, ip.address });
-    if (ip.gateway.len > 0) try out.print(a, "static routers={s}\n", .{ip.gateway});
-    if (ip.dns.len > 0) {
-        try out.appendSlice(a, "static domain_name_servers=");
-        var first = true;
-        var it = std.mem.tokenizeAny(u8, ip.dns, " ,");
+    errdefer out.deinit(a);
+    try out.print(a, "# dkde-static begin {s}\ninterface {s}\n", .{ iface, iface });
+    if (fixed4) try out.print(a, "static ip_address={s}\n", .{v4.address});
+    if (fixed6) try out.print(a, "static ip6_address={s}\n", .{v6.address});
+    if (fixed4 and v4.gateway.len > 0) try out.print(a, "static routers={s}\n", .{v4.gateway});
+    var first = true;
+    for ([_]struct { on: bool, dns: []const u8 }{ .{ .on = fixed4, .dns = v4.dns }, .{ .on = fixed6, .dns = v6.dns } }) |fam| {
+        if (!fam.on) continue;
+        var it = std.mem.tokenizeAny(u8, fam.dns, " ,");
         while (it.next()) |tok| {
-            if (!first) try out.append(a, ' ');
+            try out.appendSlice(a, if (first) "static domain_name_servers=" else " ");
             try out.appendSlice(a, tok);
             first = false;
         }
-        try out.append(a, '\n');
     }
+    if (!first) try out.append(a, '\n');
     try out.print(a, "# dkde-static end {s}\n", .{iface});
     return out.toOwnedSlice(a);
+}
+
+/// An IPv6 address that can be an interface's own fixed address: well formed (no zone id, no IPv4 tail),
+/// not unspecified, loopback, multicast or IPv4-mapped.
+pub fn plainV6(s: []const u8) bool {
+    if (!validV6(s)) return false;
+    if (std.mem.indexOfScalar(u8, s, '.') != null) return false;
+    const addr = std.Io.net.Ip6Address.parse(s, 0) catch return false;
+    const b = addr.bytes;
+    if (b[0] == 0xff) return false;
+    // ::ffff:a.b.c.d written in hex groups is an IPv4 address too.
+    if (std.mem.allEqual(u8, b[0..10], 0) and b[10] == 0xff and b[11] == 0xff) return false;
+    var zero_to_14 = true;
+    for (b[0..15]) |x| if (x != 0) {
+        zero_to_14 = false;
+        break;
+    };
+    if (zero_to_14 and (b[15] == 0 or b[15] == 1)) return false;
+    return true;
+}
+
+/// The IPv6 form for dhcpcd.conf: a fixed address (one address, with its prefix) and DNS servers, all
+/// plain IPv6. Nothing else is written, so nothing else is accepted.
+pub fn checkFixedV6(ip: Ip) CheckError!void {
+    if (std.mem.eql(u8, ip.method, "manual")) {
+        if (ip.address.len == 0) return error.AddressNeeded;
+        try checkAddress(ip.address, true);
+        const slash = std.mem.indexOfScalar(u8, ip.address, '/').?;
+        if (!plainV6(ip.address[0..slash])) return error.BadAddress;
+    }
+    var it = std.mem.tokenizeAny(u8, ip.dns, " ,");
+    while (it.next()) |tok| if (!plainV6(tok)) return error.BadDns;
 }
 
 /// An interface name that is safe to put in a file and on a command line.
@@ -537,6 +638,77 @@ test "dhcpcd block round trip and iface names" {
     try testing.expect(!validIface("a b"));
     try testing.expect(!validIface("../x"));
     try testing.expect(!validIface(""));
+}
+
+test "dhcpcd block with both families" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v4: Ip = .{ .method = "manual", .address = "192.168.1.20/24", .gateway = "192.168.1.1", .dns = "1.1.1.1" };
+    const v6: Ip = .{ .method = "manual", .address = "fd00::20/64", .dns = "2001:4860:4860::8888, fd00::1" };
+    const block = try dhcpcdBlockBoth(a, "eth0", v4, v6);
+    try testing.expectEqualStrings("# dkde-static begin eth0\ninterface eth0\nstatic ip_address=192.168.1.20/24\nstatic ip6_address=fd00::20/64\nstatic routers=192.168.1.1\nstatic domain_name_servers=1.1.1.1 2001:4860:4860::8888 fd00::1\n# dkde-static end eth0\n", block);
+    const got = (try parseDhcpcdFixed(a, block, "eth0")).?;
+    try testing.expectEqualStrings("192.168.1.20/24", got.v4.address);
+    try testing.expectEqualStrings("192.168.1.1", got.v4.gateway);
+    try testing.expectEqualStrings("1.1.1.1", got.v4.dns);
+    try testing.expectEqualStrings("fd00::20/64", got.v6.address);
+    try testing.expectEqualStrings("2001:4860:4860::8888 fd00::1", got.v6.dns);
+    try testing.expectEqualStrings("manual", got.v6.method);
+    try testing.expectEqualStrings("", got.v6.gateway);
+
+    // IPv6 only: the IPv4 side stays automatic (no ip_address line, no routers).
+    const only6 = try dhcpcdBlockBoth(a, "eth0", .{ .method = "auto", .address = "10.0.0.1/8", .gateway = "10.0.0.2", .dns = "9.9.9.9" }, v6);
+    try testing.expectEqualStrings("# dkde-static begin eth0\ninterface eth0\nstatic ip6_address=fd00::20/64\nstatic domain_name_servers=2001:4860:4860::8888 fd00::1\n# dkde-static end eth0\n", only6);
+    const back = (try parseDhcpcdFixed(a, only6, "eth0")).?;
+    try testing.expectEqualStrings("auto", back.v4.method);
+    try testing.expectEqualStrings("manual", back.v6.method);
+
+    // An old IPv4-only block is read back as before, and the IPv6 side is automatic.
+    const old = "# dkde-static begin eth0\ninterface eth0\nstatic ip_address=192.168.1.20/24\nstatic routers=192.168.1.1\nstatic domain_name_servers=1.1.1.1 8.8.8.8\n# dkde-static end eth0\n";
+    const o = (try parseDhcpcdFixed(a, old, "eth0")).?;
+    try testing.expectEqualStrings("manual", o.v4.method);
+    try testing.expectEqualStrings("1.1.1.1 8.8.8.8", o.v4.dns);
+    try testing.expectEqualStrings("auto", o.v6.method);
+    try testing.expectEqualStrings("", o.v6.dns);
+    try testing.expect((try parseDhcpcdFixed(a, old, "wlan0")) == null);
+}
+
+test "fixed IPv6 form" {
+    try checkFixedV6(.{ .method = "auto" });
+    try checkFixedV6(.{ .method = "manual", .address = "fd00::20/64" });
+    try checkFixedV6(.{ .method = "manual", .address = "2001:db8:0:1:0:0:0:5/128", .dns = "2001:4860:4860::8888 ::2" });
+    try checkFixedV6(.{ .method = "manual", .address = "FD00::A/64" });
+    // Missing or bad prefix.
+    try testing.expectError(error.AddressNeeded, checkFixedV6(.{ .method = "manual" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/0" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/129" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/6 4" }));
+    // Zone ids, IPv4 tails and mapped addresses, the IPv4 form, junk.
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "fe80::1%eth0/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "::ffff:192.168.1.1/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "::ffff:c0a8:101/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "64:ff9b::1.2.3.4/96" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "192.168.1.5/24" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "fd00:::1/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "fd00::1::2/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "fd00::g/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "::/64" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "::1/128" }));
+    try testing.expectError(error.BadAddress, checkFixedV6(.{ .method = "manual", .address = "ff02::1/64" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/64\nstatic routers=1.2.3.4" }));
+    try testing.expectError(error.BadPrefix, checkFixedV6(.{ .method = "manual", .address = "fd00::20/64, fd00::21/64" }));
+    // DNS: only plain IPv6.
+    try testing.expectError(error.BadDns, checkFixedV6(.{ .method = "manual", .address = "fd00::20/64", .dns = "1.1.1.1" }));
+    try testing.expectError(error.BadDns, checkFixedV6(.{ .method = "manual", .address = "fd00::20/64", .dns = "::ffff:1.1.1.1" }));
+    try testing.expectError(error.BadDns, checkFixedV6(.{ .method = "manual", .address = "fd00::20/64", .dns = "fe80::1%eth0" }));
+    try testing.expectError(error.BadDns, checkFixedV6(.{ .method = "auto", .dns = "dns.example" }));
+    // Compressed and expanded forms are both fine.
+    try testing.expect(plainV6("2001:db8::1"));
+    try testing.expect(plainV6("2001:0db8:0000:0000:0000:0000:0000:0001"));
+    try testing.expect(!plainV6("1:2:3:4:5:6:7:8:9"));
 }
 
 test "signs and half addresses are refused" {

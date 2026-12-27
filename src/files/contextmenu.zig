@@ -95,12 +95,17 @@ pub fn showContextMenu(self: *FilesWindow, parent: *gtk.Widget, x: f64, y: f64, 
         self.menuItem(box, popover, entry.label, action_id, entry.enabled);
         shown += 1;
     }
+    // The box goes into the popover first and is measured there: measured alone it has no style sheet
+    // (buttons at GTK's 34 px, not ours), and the popup was sized from that taller figure and left a
+    // blank tail below the last entry.
+    popover.setChild(box.as(gtk.Widget));
     // A popover taller than its window is not shown at all on X11 (a blank box appears
     // below the window): when the menu is longer than the window, keep it inside and scroll.
     const room = @max(160, self.window.as(gtk.Widget).getHeight() - 48);
     var natural: c_int = 0;
     box.as(gtk.Widget).measure(.vertical, -1, null, &natural, null, null);
     if (natural > room) {
+        popover.setChild(null);
         const scroller = gtk.ScrolledWindow.new();
         scroller.setPolicy(.never, .automatic);
         scroller.setPropagateNaturalWidth(1);
@@ -108,8 +113,6 @@ pub fn showContextMenu(self: *FilesWindow, parent: *gtk.Widget, x: f64, y: f64, 
         scroller.setMaxContentHeight(room);
         scroller.setChild(box.as(gtk.Widget));
         popover.setChild(scroller.as(gtk.Widget));
-    } else {
-        popover.setChild(box.as(gtk.Widget));
     }
     log.debug("context menu: {d} entries, popping up", .{shown});
     popover.popup();
