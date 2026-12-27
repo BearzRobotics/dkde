@@ -356,7 +356,8 @@ windows, and the panel's meter against a real microphone (it worked for the owne
 - `src/common/filepicker.zig`: DKDE's own Open / Open several / Save / Select Folder window, to replace `gtk.FileDialog`
   (about 30 call sites; `grep -rn "gtk.FileDialog" src`). API: `common.filepicker.show(options, Data, callback, data)`;
   the callback gets the chosen files, an empty slice when cancelled. **Only dkde-edit (open, save as) is converted**; it
-  compiles, and has **never been seen on a screen**. The other callers still use GTK's dialog. Not done in the picker:
+  compiles and was seen in a private X11 session (Ctrl+O and Ctrl+Shift+S draw, Escape closes cleanly, no GTK critical);
+  **not clicked through** (navigating, choosing, replace prompt, filters, multi-select). The other callers still use GTK's dialog. Not done in the picker:
   Files' bookmarks in the sidebar, mounted drives, type-ahead search, a path bar of buttons.
 - No `grim` or `wtype` on this machine. For a screenshot use the private X11 recipe under "How to work and test" (Xvfb,
   `dkde-wm`, `xdotool`, `import`).

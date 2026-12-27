@@ -128,11 +128,12 @@ const Picker = struct {
 
         // Model chain: DirectoryList -> filter (hidden, kind, chosen file filter) -> sort -> selection.
         const filter = gtk.CustomFilter.new(&matchRow, self, null);
+        // These constructors take over the references they are given ("transfer full"), so the chain
+        // (list, filter, sort, selection, view) is owned by the window's widgets and goes with it; the
+        // pointers kept here are only used while the window exists.
         self.shown = gtk.FilterListModel.new(self.list.as(gio.ListModel), filter.as(gtk.Filter));
-        filter.as(gobject.Object).unref();
         const sorter = gtk.CustomSorter.new(&compareRows, null, null);
         const sorted = gtk.SortListModel.new(self.shown.as(gio.ListModel), sorter.as(gtk.Sorter));
-        sorter.as(gobject.Object).unref();
         self.selection = gtk.MultiSelection.new(sorted.as(gio.ListModel));
 
         const factory = gtk.SignalListItemFactory.new();
@@ -146,7 +147,7 @@ const Picker = struct {
         _ = gtk.Widget.signals.destroy.connect(window.as(gtk.Widget), *Picker, &onDestroyW, self, .{});
 
         buildLayout(self, o);
-        self.go(start);
+        self.go(@ptrCast(start.as(gobject.Object).ref()));
         if (o.filters) |f| self.setFilters(f, o.default_filter);
 
         // A name to offer, or the file to preselect.
@@ -736,7 +737,6 @@ const Picker = struct {
         self.answer(&.{});
         self.folder.as(gobject.Object).unref();
         if (self.filters) |f| f.as(gobject.Object).unref();
-        self.list.as(gobject.Object).unref();
         a.destroy(self);
     }
 };
