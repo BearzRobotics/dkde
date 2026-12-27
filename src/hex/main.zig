@@ -1877,6 +1877,14 @@ const HexEditor = struct {
         dlg.editor.allocator.destroy(dlg);
     }
 
+    fn folderHasEntries(path: []const u8) bool {
+        const io = common.fsio.io();
+        var d = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return false;
+        defer d.close(io);
+        var it = d.iterate();
+        return (it.next(io) catch return true) != null;
+    }
+
     fn onGetDownload(_: *gtk.Button, dlg: *GetFormats) callconv(.c) void {
         const self = dlg.editor;
         const src = sourceFor(dlg.kind);
@@ -1888,15 +1896,11 @@ const HexEditor = struct {
             defer self.allocator.free(z);
             _ = glib.mkdirWithParents(z, 0o755);
         }
-        if (self.library) |l| {
-            var have: usize = 0;
-            for (l.entries.items) |e| if (e.kind == dlg.kind) {
-                have += 1;
-            };
-            if (have > 0) {
-                dlg.note.setText(common.tr("There are already files in that folder. Remove it first, or choose another folder."));
-                return;
-            }
+        // The folder itself is looked at, not the library: that may not be scanned yet, and tar would
+        // overwrite same-named files of any kind.
+        if (folderHasEntries(dir)) {
+            dlg.note.setText(common.tr("There are already files in that folder. Remove it first, or choose another folder."));
+            return;
         }
         const argv: []const []const u8 = switch (downloadTool()) {
             .git => &.{ "git", "clone", "--depth", "1", src.git, dir },
@@ -2066,9 +2070,14 @@ const HexEditor = struct {
         const got = d.handle.readAt(d.origin + start, bytes) catch {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot read the disk"), common.tr("Reading failed at that position."));
         };
-        self.buffer.load(bytes[0..got]) catch return;
+        // The reference copy first: without it a later write would compare against the wrong window.
+        const original = self.allocator.dupe(u8, bytes[0..got]) catch return;
+        self.buffer.load(bytes[0..got]) catch {
+            self.allocator.free(original);
+            return;
+        };
         self.allocator.free(d.original);
-        d.original = self.allocator.dupe(u8, bytes[0..got]) catch &.{};
+        d.original = original;
         d.window_start = start;
         self.view.base_offset = d.origin + start;
         self.view.cursor = 0;
@@ -2199,8 +2208,11 @@ const HexEditor = struct {
             self.closing_after_save = false;
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The write failed"), common.tr("The device did not accept the changes."));
         };
-        self.allocator.free(d.original);
-        d.original = self.allocator.dupe(u8, data) catch &.{};
+        // When the copy cannot be made the old one stays: the next write then re-sends sectors, never skips them.
+        if (self.allocator.dupe(u8, data)) |copy| {
+            self.allocator.free(d.original);
+            d.original = copy;
+        } else |_| {}
         self.buffer.markSaved();
         self.updateAll();
         self.status.setText(common.tr("Written."));

@@ -127,8 +127,11 @@ pub const Buffer = struct {
         errdefer self.allocator.free(removed);
         const inserted = try self.allocator.dupe(u8, insert);
         errdefer self.allocator.free(inserted);
+        // Room for the record first: an edit that is applied but not tracked would leave the buffer changed
+        // while `isModified` can say it is not.
+        try self.undo_stack.ensureUnusedCapacity(self.allocator, 1);
         try self.apply(offset, remove, insert);
-        try self.undo_stack.append(self.allocator, .{ .offset = offset, .removed = removed, .inserted = inserted, .mergeable = mergeable });
+        self.undo_stack.appendAssumeCapacity(.{ .offset = offset, .removed = removed, .inserted = inserted, .mergeable = mergeable });
 
         for (self.redo_stack.items) |e| self.freeEdit(e);
         self.redo_stack.clearRetainingCapacity();
@@ -145,16 +148,23 @@ pub const Buffer = struct {
 
     /// Undoes the last edit; returns the offset to show, or null if none.
     pub fn undo(self: *Buffer) !?usize {
-        const e = self.undo_stack.pop() orelse return null;
+        if (self.undo_stack.items.len == 0) return null;
+        // Reserve and apply before popping, so a failure leaves the edit where it was.
+        try self.redo_stack.ensureUnusedCapacity(self.allocator, 1);
+        const e = self.undo_stack.items[self.undo_stack.items.len - 1];
         try self.apply(e.offset, e.inserted.len, e.removed);
-        try self.redo_stack.append(self.allocator, e);
+        _ = self.undo_stack.pop();
+        self.redo_stack.appendAssumeCapacity(e);
         return e.offset;
     }
 
     pub fn redo(self: *Buffer) !?usize {
-        const e = self.redo_stack.pop() orelse return null;
+        if (self.redo_stack.items.len == 0) return null;
+        try self.undo_stack.ensureUnusedCapacity(self.allocator, 1);
+        const e = self.redo_stack.items[self.redo_stack.items.len - 1];
         try self.apply(e.offset, e.removed.len, e.inserted);
-        try self.undo_stack.append(self.allocator, e);
+        _ = self.redo_stack.pop();
+        self.undo_stack.appendAssumeCapacity(e);
         return e.offset;
     }
 

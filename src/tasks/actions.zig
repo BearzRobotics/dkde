@@ -760,6 +760,9 @@ fn readOrNote(gpa: std.mem.Allocator, pid: u32, what: []const u8) []u8 {
     return Sampler.readFile(gpa, path) orelse (gpa.dupe(u8, "Only the process's owner (or an administrator) can see this.") catch &.{});
 }
 
+/// The most descriptors Properties lists.
+const max_open_listed = 20000;
+
 /// What each open descriptor points to.
 fn openFiles(gpa: std.mem.Allocator, pid: u32) []u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -775,8 +778,14 @@ fn openFiles(gpa: std.mem.Allocator, pid: u32) []u8 {
         for (lines.items) |l| gpa.free(l);
         lines.deinit(gpa);
     }
+    // Properties reads this on the main thread: a process with a million descriptors must not freeze the window.
+    var truncated = false;
     while (children.nextFile(null, null)) |info| {
         defer info.as(gobject.Object).unref();
+        if (lines.items.len >= max_open_listed) {
+            truncated = true;
+            break;
+        }
         const fd_name = std.mem.span(info.getName());
         var lb: [96]u8 = undefined;
         const link = std.fmt.bufPrintSentinel(&lb, "{s}/{s}", .{ dir_path, fd_name }, 0) catch continue;
@@ -792,7 +801,7 @@ fn openFiles(gpa: std.mem.Allocator, pid: u32) []u8 {
             return xa < ya;
         }
     }.lt);
-    out.print(gpa, "{d} open\n\n", .{lines.items.len}) catch {};
+    out.print(gpa, "{d} open{s}\n\n", .{ lines.items.len, if (truncated) " (more not listed)" else "" }) catch {};
     for (lines.items) |l| out.print(gpa, "{s}\n", .{l}) catch {};
     return out.toOwnedSlice(gpa) catch &.{};
 }

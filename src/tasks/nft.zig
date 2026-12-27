@@ -5,6 +5,7 @@
 //! validated here and passed to `nft` as separate arguments, never as shell text.
 
 const std = @import("std");
+const firewall = @import("firewall.zig");
 
 pub const Kind = enum { chain, rule };
 
@@ -325,18 +326,7 @@ fn validPortList(text: []const u8) bool {
 }
 
 fn validAddress(text: []const u8) bool {
-    if (text.len == 0 or text.len > 49) return false;
-    var slashes: usize = 0;
-    var colons: usize = 0;
-    var dots: usize = 0;
-    for (text) |c| switch (c) {
-        '0'...'9', 'a'...'f', 'A'...'F' => {},
-        ':' => colons += 1,
-        '.' => dots += 1,
-        '/' => slashes += 1,
-        else => return false,
-    };
-    return slashes <= 1 and (dots == 3 or colons >= 2);
+    return firewall.validAddress(text);
 }
 
 /// Arguments of `nft add rule`, written into `argv` (the strings in `a`): returns how many.

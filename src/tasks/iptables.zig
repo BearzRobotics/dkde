@@ -5,6 +5,7 @@
 //! passed as separate arguments, never as shell text.
 
 const std = @import("std");
+const firewall = @import("firewall.zig");
 const nft = @import("nft.zig");
 
 pub const Row = nft.Row;
@@ -366,18 +367,7 @@ pub fn addRuleArgs(spec: RuleSpec, argv: *[20][]const u8) SpecError!usize {
 }
 
 fn validAddressText(text: []const u8) bool {
-    if (text.len == 0 or text.len > 49) return false;
-    var slashes: usize = 0;
-    var colons: usize = 0;
-    var dots: usize = 0;
-    for (text) |c| switch (c) {
-        '0'...'9', 'a'...'f', 'A'...'F' => {},
-        ':' => colons += 1,
-        '.' => dots += 1,
-        '/' => slashes += 1,
-        else => return false,
-    };
-    return slashes <= 1 and (dots == 3 or colons >= 2);
+    return firewall.validAddress(text);
 }
 
 /// A rule is removed by its whole text, never by its number: numbers move when

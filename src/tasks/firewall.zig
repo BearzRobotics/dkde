@@ -185,23 +185,26 @@ pub fn validPort(text: []const u8) bool {
     return count > 0 and count <= 15;
 }
 
-/// An IPv4 or IPv6 address, optionally with /prefix. Loose on purpose (ufw checks it too); strict about characters.
+/// An IPv4 or IPv6 address, optionally with /prefix. Parsed, not just character-checked: nft and iptables
+/// resolve text that is not an address (`ab.cd.ef.12`) as a host name, as root, and the rule would then be
+/// for an address the user never typed.
 pub fn validAddress(text: []const u8) bool {
     if (text.len == 0 or text.len > 49) return false;
-    var slashes: usize = 0;
-    var colons: usize = 0;
-    var dots: usize = 0;
-    for (text) |ch| {
-        switch (ch) {
-            '0'...'9', 'a'...'f', 'A'...'F' => {},
-            ':' => colons += 1,
-            '.' => dots += 1,
-            '/' => slashes += 1,
-            else => return false,
-        }
+    const slash = std.mem.indexOfScalar(u8, text, '/');
+    const host = if (slash) |s| text[0..s] else text;
+    var max_prefix: u8 = 32;
+    if (std.Io.net.Ip4Address.parse(host, 0)) |_| {} else |_| {
+        if (std.Io.net.Ip6Address.parse(host, 0)) |_| {
+            max_prefix = 128;
+        } else |_| return false;
     }
-    if (slashes > 1) return false;
-    return dots == 3 or colons >= 2;
+    if (slash) |s| {
+        const digits = text[s + 1 ..];
+        if (digits.len == 0 or digits.len > 3) return false;
+        for (digits) |c| if (c < '0' or c > '9') return false;
+        if ((std.fmt.parseInt(u8, digits, 10) catch return false) > max_prefix) return false;
+    }
+    return true;
 }
 
 /// The arguments of `ufw`: `ufw allow in proto tcp from 10.0.0.0/8 to any port 22`. Written into `buf`,
@@ -464,6 +467,14 @@ test "ports and addresses are checked before anything is run" {
     try std.testing.expect(!validAddress("host.example"));
     try std.testing.expect(!validAddress("1.2.3.4 or any"));
     try std.testing.expect(!validAddress("$(id)"));
+    try std.testing.expect(!validAddress("ab.cd.ef.12"));
+    try std.testing.expect(!validAddress("bad.dad.de.ad"));
+    try std.testing.expect(!validAddress("10.0.0.0/33"));
+    try std.testing.expect(!validAddress("10.0.0.0/"));
+    try std.testing.expect(!validAddress("1.2.3.4/8/8"));
+    try std.testing.expect(validAddress("fe80::/64"));
+    try std.testing.expect(validAddress("::1"));
+    try std.testing.expect(!validAddress("fe80::/129"));
 }
 
 test "ufw arguments" {

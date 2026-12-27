@@ -594,7 +594,11 @@ pub const Handle = struct {
     /// as a device, so imaging can never write over a disk.
     pub fn createFile(path: [:0]const u8, source: Handle) CreateError!Handle {
         // No truncation yet: the file might be the source.
-        const fd = open(path.ptr, O_WRONLY | O_CREAT | O_CLOEXEC, @as(c_uint, 0o600));
+        // O_NONBLOCK: a FIFO with no reader must fail here, not freeze the window; O_NOCTTY: a terminal
+        // must not become ours. Both are cleared again once the file is known to be a regular one.
+        const o_nonblock: c_int = 0o4000;
+        const o_noctty: c_int = 0o400;
+        const fd = open(path.ptr, O_WRONLY | O_CREAT | O_CLOEXEC | o_nonblock | o_noctty, @as(c_uint, 0o600));
         if (fd < 0) return if (std.c._errno().* == 13 or std.c._errno().* == 1) error.AccessDenied else error.Failed;
         // By identity, not by name: a hard link or a second mount is the same file.
         const out = statFd(fd);
@@ -616,6 +620,8 @@ pub const Handle = struct {
             _ = close(fd);
             return error.SameFile;
         }
+        const flags = fcntl(fd, 3);
+        if (flags >= 0) _ = fcntl(fd, 4, flags & ~o_nonblock);
         if (ftruncate(fd, 0) != 0) {
             _ = close(fd);
             return error.Failed;

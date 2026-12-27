@@ -95,6 +95,8 @@ const Interp = struct {
     data: []const u8,
     nodes: usize = 0,
     steps: usize = 0,
+    /// Bytes made by `+` and `reverse`: the step limit alone does not bound `d + d + d` run on every repeat.
+    made_bytes: usize = 0,
     depth: usize = 0,
     /// The instances being worked out, so that two that need each other end.
     working: std.ArrayList(struct { obj: *const Obj, id: []const u8 }) = .empty,
@@ -131,6 +133,14 @@ const Interp = struct {
     fn tick(self: *Interp, obj: ?*Obj, at: usize) Error!void {
         self.steps += 1;
         if (self.steps > max_steps) return self.fail(obj, at, "stopped: the format needs too much work here", .{});
+    }
+
+    const max_made_value = 16 << 20;
+    const max_made_all = 64 << 20;
+
+    fn chargeBytes(self: *Interp, obj: *Obj, n: usize) Error!void {
+        self.made_bytes +|= n;
+        if (n > max_made_value or self.made_bytes > max_made_all) return self.fail(obj, obj.io.abs(), "the format builds too many bytes", .{});
     }
 
     // -- stream reads -----------------------------------------------------------
@@ -318,7 +328,10 @@ const Interp = struct {
         }
         if (l == .bytes and r == .bytes) {
             switch (op) {
-                .add => return .{ .bytes = try std.mem.concat(self.arena, u8, &.{ l.bytes, r.bytes }) },
+                .add => return .{ .bytes = blk: {
+                    try self.chargeBytes(obj, l.bytes.len +| r.bytes.len);
+                    break :blk try std.mem.concat(self.arena, u8, &.{ l.bytes, r.bytes });
+                } },
                 .lt => return .{ .boolean = std.mem.order(u8, l.bytes, r.bytes) == .lt },
                 .le => return .{ .boolean = std.mem.order(u8, l.bytes, r.bytes) != .gt },
                 .gt => return .{ .boolean = std.mem.order(u8, l.bytes, r.bytes) == .gt },
@@ -402,6 +415,7 @@ const Interp = struct {
                 if (b.len > 0 and eq(u8, name, "last")) return .{ .int = b[b.len - 1] };
                 if (eq(u8, name, "to_s")) return target;
                 if (eq(u8, name, "reverse")) {
+                    try self.chargeBytes(obj, b.len);
                     const out = try self.arena.dupe(u8, b);
                     std.mem.reverse(u8, out);
                     return .{ .bytes = out };
@@ -1050,4 +1064,26 @@ test "instances that need each other end with a message" {
     defer t.f.deinit();
     defer t.r.deinit();
     try std.testing.expect(t.r.message != null);
+}
+
+test "bytes built over and over stop at a limit" {
+    const a = std.testing.allocator;
+    const zeros = try a.alloc(u8, 1048576 + 100);
+    defer a.free(zeros);
+    @memset(zeros, 0);
+    const t = try runText(a,
+        \\meta:
+        \\  id: t
+        \\seq:
+        \\  - id: d
+        \\    size: 1048576
+        \\  - id: x
+        \\    type: u1
+        \\    repeat: until
+        \\    repeat-until: (d + d + d + d).length == 0
+    , zeros);
+    defer t.f.deinit();
+    defer t.r.deinit();
+    try std.testing.expect(t.r.message != null);
+    try std.testing.expect(std.mem.indexOf(u8, t.r.message.?, "too many bytes") != null);
 }

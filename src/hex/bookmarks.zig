@@ -58,7 +58,7 @@ pub const List = struct {
 
     /// The first bookmark that covers `offset`.
     pub fn at(self: *const List, offset: u64) ?usize {
-        for (self.items.items, 0..) |b, i| if (offset >= b.start and offset < b.start + @max(b.len, 1)) return i;
+        for (self.items.items, 0..) |b, i| if (offset >= b.start and offset - b.start < @max(b.len, 1)) return i;
         return null;
     }
 };
@@ -124,4 +124,13 @@ test "the file key is stable and differs by path" {
     try std.testing.expect(!std.mem.eql(u8, k1, k2));
     var c: [32]u8 = undefined;
     try std.testing.expectEqualStrings(k1, fileKey(&c, "/x/y"));
+}
+
+test "a bookmark near the end of the number range does not overflow" {
+    const a = std.testing.allocator;
+    var l: List = .{};
+    defer l.deinit(a);
+    try l.add(a, std.math.maxInt(u64) - 1, std.math.maxInt(u64), "edge", "");
+    try std.testing.expectEqual(@as(?usize, 0), l.at(std.math.maxInt(u64)));
+    try std.testing.expectEqual(@as(?usize, null), l.at(5));
 }
