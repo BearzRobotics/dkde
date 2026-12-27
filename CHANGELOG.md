@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc31 (2026-12-26)
 
 - **Removed: dkconsole mode in dkde-term** (`mode = "dkconsole"`, the Mode row in Settings, the dkconsole build dependency). Its keyboard copy mode and background picture are now part of the normal terminal; what is gone is the PSF bitmap-font look, dkconsole's `app` and `run` commands and key help, and its shared config file. A profile that still has `mode = "dkconsole"` loads as a normal one, with a line in the log. See docs/decisions/0004.
 - dkde-term: keyboard copy mode in the normal terminal (Ctrl+Shift+Space; `copy-mode` in `[shortcuts]`, listed on the Terminal shortcuts page): move with the arrows or h j k l, w/b, 0/$, g/G, PageUp/PageDown; v or Space marks, V marks lines, y or Enter copies, Esc or q leaves. Ported from dkconsole's selector, which it no longer needs for this. Tested on a terminal without a window (words, lines, edges); the key handling and the cursor drawing were not tried by hand.
