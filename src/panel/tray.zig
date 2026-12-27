@@ -17,6 +17,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 const common = @import("common");
+const iconfile = @import("iconfile.zig");
 
 /// More icons than a bar could show.
 const most_items = 64;
@@ -491,7 +492,7 @@ pub const Tray = struct {
                 if (name.len > 0) {
                     // A path comes from the program (any program on the bus): only a plain file of sane size.
                     if (name[0] == '/') {
-                        if (common.fsio.isPlainFileUnder(name, 4 * 1024 * 1024)) image.setFromFile(name) else image.setFromIconName("application-x-executable");
+                        if (iconfile.safe(name)) image.setFromFile(name) else image.setFromIconName("application-x-executable");
                     } else image.setFromIconName(name);
                 }
             }

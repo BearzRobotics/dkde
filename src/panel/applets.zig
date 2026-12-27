@@ -16,6 +16,7 @@ const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
 const common = @import("common");
+const iconfile = @import("iconfile.zig");
 const applet = @import("applet.zig");
 
 const log = std.log.scoped(.applets);
@@ -457,7 +458,7 @@ pub const Applets = struct {
         s.label.as(gtk.Widget).setVisible(@intFromBool(has_text and !(vertical and has_icon)));
         s.image.as(gtk.Widget).setVisible(@intFromBool(has_icon));
         if (has_icon) {
-            if (it.icon[0] == '/') s.image.setFromFile(it.icon.ptr) else s.image.setFromIconName(it.icon.ptr);
+            if (it.icon[0] == '/') (if (iconfile.safe(it.icon)) s.image.setFromFile(it.icon.ptr) else s.image.setFromIconName("application-x-executable")) else s.image.setFromIconName(it.icon.ptr);
         }
         s.button.as(gtk.Widget).setTooltipText(if (it.tooltip.len > 0) it.tooltip.ptr else null);
     }

@@ -258,14 +258,14 @@ pub const Quick = struct {
         // the CPU can batch with other wake-ups, is only for systems where one of
         // the sources of events is missing.
         self.poll_source = glib.timeoutAddSeconds(60, onPoll, self);
-        if (proc.hasProgram("ip")) self.watches[0] = LineWatch.start("ip monitor link address", linewatch.anyLine, onNetChanged, self);
+        if (proc.hasProgram("ip")) LineWatch.start("ip monitor link address", linewatch.anyLine, onNetChanged, self, &self.watches[0]);
         if (proc.hasProgram("pactl")) {
-            self.watches[1] = LineWatch.start("pactl subscribe", linewatch.pactlLine, onSoundChanged, self);
+            LineWatch.start("pactl subscribe", linewatch.pactlLine, onSoundChanged, self, &self.watches[1]);
         } else if (proc.hasProgram("pw-mon")) {
-            self.watches[1] = LineWatch.start("pw-mon", linewatch.pwMonLine, onSoundChanged, self);
+            LineWatch.start("pw-mon", linewatch.pwMonLine, onSoundChanged, self, &self.watches[1]);
             // Its output is held back in a pipe without stdbuf.
             if (proc.hasProgram("pw-metadata") and proc.hasProgram("stdbuf"))
-                self.watches[2] = LineWatch.start("stdbuf -oL pw-metadata -m", linewatch.pwMetadataLine, onSoundChanged, self);
+                LineWatch.start("stdbuf -oL pw-metadata -m", linewatch.pwMetadataLine, onSoundChanged, self, &self.watches[2]);
         }
         self.kernel.uevents(onKernel, self);
         self.resumed.clockSet(onResumed, self);

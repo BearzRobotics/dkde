@@ -16,6 +16,7 @@ const gtk = @import("gtk4");
 const gdk = @import("gdk4");
 
 const common = @import("common");
+const iconfile = @import("iconfile.zig");
 
 const surface = @import("surface.zig");
 const log = @import("notifylog.zig");
@@ -283,7 +284,6 @@ pub const Notifications = struct {
         const id_for_history = if (replaces != 0) replaces else self.next_id;
         self.history.add(id_for_history, app, title, plain, icon, now) catch {};
         if (self.centre != null) self.fillCentre();
-        if (self.centre != null) self.fillCentre();
         const loaded = self.loadRules();
         defer self.freeRules(loaded);
         if (log.decide(loaded.rules, app, urgent) == .quiet) {
@@ -417,12 +417,11 @@ pub const Notifications = struct {
     /// session bus can send a path, and a pipe, a device or a huge picture would stop the whole panel while
     /// GTK opens or decodes it.
     fn setFileIcon(image: *gtk.Image, path: []const u8) void {
-        const st = std.Io.Dir.cwd().statFile(common.fsio.io(), path, .{}) catch return image.setFromIconName("dialog-information");
-        if (st.kind != .file or st.size > 4 * 1024 * 1024) return image.setFromIconName("dialog-information");
         var buf: [4096:0]u8 = undefined;
         if (path.len >= buf.len) return image.setFromIconName("dialog-information");
         @memcpy(buf[0..path.len], path);
         buf[path.len] = 0;
+        if (!iconfile.safe(buf[0..path.len :0])) return image.setFromIconName("dialog-information");
         image.setFromFile(&buf);
     }
 

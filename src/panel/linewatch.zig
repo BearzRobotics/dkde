@@ -68,9 +68,12 @@ pub const LineWatch = struct {
     window_matches: u32 = 0,
     filter: Filter,
     state: State = .{},
+    /// The owner's pointer to this watch; cleared when the watch frees itself.
+    slot: ?*?*LineWatch = null,
 
     /// `command` is a shell command that prints a line for each change.
-    pub fn start(comptime command: []const u8, filter: Filter, on_change: *const fn (?*anyopaque) void, ctx: ?*anyopaque) ?*LineWatch {
+    pub fn start(comptime command: []const u8, filter: Filter, on_change: *const fn (?*anyopaque) void, ctx: ?*anyopaque, slot: *?*LineWatch) void {
+        slot.* = null;
         const a = std.heap.c_allocator;
         // The shell keeps the program running while our end of its input is open and
         // ends it when that closes, which also happens if the panel is killed.
@@ -81,15 +84,15 @@ pub const LineWatch = struct {
         const sub = gio.Subprocess.newv(@ptrCast(&argv), .{ .stdout_pipe = true, .stdin_pipe = true, .stderr_silence = true }, &err) orelse {
             log.debug("a monitor did not start: {s}", .{if (err) |e| std.mem.span(e.f_message orelse "?") else "?"});
             if (err) |e| e.free();
-            return null;
+            return;
         };
         const out = sub.getStdoutPipe() orelse {
             sub.as(gobject.Object).unref();
-            return null;
+            return;
         };
         const self = a.create(LineWatch) catch {
             sub.as(gobject.Object).unref();
-            return null;
+            return;
         };
         self.* = .{
             .sub = sub,
@@ -98,14 +101,17 @@ pub const LineWatch = struct {
             .on_change = on_change,
             .filter = filter,
             .ctx = ctx,
+            .slot = slot,
         };
+        slot.* = self;
         self.readNext();
-        return self;
     }
 
     /// Call once; the pointer is not used afterwards.
     pub fn stop(self: *LineWatch) void {
         self.dead = true;
+        // The owner may be gone before the cancelled read ends and frees this.
+        self.slot = null;
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
         self.timer = 0;
         self.cancel.cancel();
@@ -121,7 +127,10 @@ pub const LineWatch = struct {
         var err: ?*glib.Error = null;
         var len: usize = 0;
         const line = self.lines.readLineFinishUtf8(result, &len, &err);
+        // A line that is not UTF-8 (a device name with odd bytes) is dropped; the watch goes on.
+        const bad_line = if (err) |e| e.matches(gio.ioErrorQuark(), @backingInt(gio.IOErrorEnum.invalid_data)) != 0 else false;
         if (err) |e| e.free();
+        if (line == null and bad_line and !self.dead) return self.readNext();
         const matched = if (line) |l| self.filter(&self.state, std.mem.span(l)) else false;
         if (line) |l| glib.free(l);
         // End of output (the program stopped) or cancelled: no more events.
@@ -152,6 +161,7 @@ pub const LineWatch = struct {
     fn finish(self: *LineWatch) void {
         if (self.timer != 0) _ = glib.Source.remove(self.timer);
         self.timer = 0;
+        if (self.slot) |slot| slot.* = null;
         // Letting go of the subprocess closes its input, which ends the shell and `ip monitor`.
         self.lines.as(gobject.Object).unref();
         self.cancel.as(gobject.Object).unref();

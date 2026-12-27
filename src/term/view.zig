@@ -1455,6 +1455,8 @@ pub const TerminalView = struct {
                 .would_block => break,
                 .closed => {
                     self.read_source = 0;
+                    // What came before the end still has to be painted.
+                    if (rounds > 0) self.scheduleRefresh();
                     return 0;
                 },
             }
