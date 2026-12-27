@@ -4,7 +4,7 @@ All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit lo
 
 ## Unreleased
 
-- **Terminal: dkterm 0.5.0, and colour schemes of your own.** The sixteen built-in schemes now all come from termcore (dkde-term no longer keeps a list of its own). A scheme can also be a file, `NAME.toml` in `~/.config/dkterm/schemes` (or under `$XDG_CONFIG_HOME`), `/etc/dkterm/schemes` or `/usr/share/dkterm/schemes`, with `background`, `foreground` and sixteen `ansi` colours; name it in `color-scheme`. A file named like a built-in scheme replaces it, and yours wins over the system's. A file over 4096 bytes or of the wrong shape is ignored. The Settings drop-down lists only the built-in names, but its preview follows a file scheme typed into the profile.
+- **Terminal: dkterm 0.5.0, and colour schemes of your own.** The sixteen built-in schemes now all come from termcore (dkde-term no longer keeps a list of its own). A scheme can also be a file, `NAME.toml` in `~/.config/dkterm/schemes` (or under `$XDG_CONFIG_HOME`), `/etc/dkterm/schemes` or `/usr/share/dkterm/schemes`, with `background`, `foreground` and sixteen `ansi` colours; name it in `color-scheme`. A file named like a built-in scheme replaces it, and yours wins over the system's. A file over 4096 bytes or of the wrong shape is ignored. The Settings colour-scheme drop-down lists the files too, and Terminal > Custom colours has a name box and **Save as scheme**, which writes the colours shown to `~/.config/dkterm/schemes/NAME.toml` and chooses it (an existing file is replaced only after asking). Not yet seen on a screen.
 - **Packaging:** `make-source-tarball` tries a Zig dependency fetch up to six times.
 
 ## 0.3.9-rc31 (2026-12-26)

@@ -3043,7 +3043,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
             self.term_previews.append(self.allocator, preview) catch preview.destroy();
             inner.append(preview.widget());
             addRow(inner, common.tr("Font"), self.fontRow(&self.term, group, "font", "Monospace 11", true));
-            addRow(inner, common.tr("Colour scheme"), self.choice(&self.term, group, "color-scheme", &termschemes.names, termschemes.default_scheme).as(gtk.Widget));
+            addRow(inner, common.tr("Colour scheme"), self.schemeChoice(group).as(gtk.Widget));
             inner.append(self.customColours(group));
             addRow(inner, common.tr("Cursor"), self.choice(&self.term, group, "cursor-style", &.{ "block", "bar", "underline" }, "block").as(gtk.Widget));
             addRow(inner, common.tr("Background opacity (%)"), self.spin(&self.term, group, "opacity", 20, 100, 100).as(gtk.Widget));
@@ -3144,8 +3144,137 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
         } else |_| {}
         reset.as(gtk.Widget).setHalign(.start);
         box.append(reset.as(gtk.Widget));
+
+        // Save what is shown as a scheme file of its own.
+        const save_row = gtk.Box.new(.horizontal, 6);
+        const name_entry = gtk.Entry.new();
+        name_entry.setPlaceholderText(common.tr("Name for a new scheme"));
+        name_entry.as(gtk.Widget).setHexpand(1);
+        name_entry.setMaxLength(48);
+        const save = gtk.Button.newWithLabel(common.tr("Save as scheme"));
+        save.as(gtk.Widget).setTooltipText(common.tr("Writes these colours to a file in ~/.config/dkterm/schemes and chooses it for this profile"));
+        if (self.allocator.create(SaveSchemeCtx)) |ctx| {
+            ctx.* = .{ .window = self, .group = group, .entry = name_entry };
+            _ = gtk.Button.signals.clicked.connect(save, *SaveSchemeCtx, &onSaveScheme, ctx, .{});
+            _ = gtk.Widget.signals.destroy.connect(save, *SaveSchemeCtx, &onSaveSchemeDestroy, ctx, .{});
+        } else |_| {}
+        save_row.append(name_entry.as(gtk.Widget));
+        save_row.append(save.as(gtk.Widget));
+        box.append(save_row.as(gtk.Widget));
         expander.setChild(box.as(gtk.Widget));
         return expander.as(gtk.Widget);
+    }
+
+    /// The colour-scheme drop-down: the built-in names, then the scheme files of the user and the system.
+    fn schemeChoice(self: *SettingsWindow, group: [:0]const u8) *gtk.DropDown {
+        const listed = termschemes.allNames(self.allocator, common.fsio.io()) catch null;
+        defer if (listed) |l| {
+            for (l) |n| self.allocator.free(n);
+            self.allocator.free(l);
+        };
+        const count = if (listed) |l| l.len else termschemes.names.len;
+        const terminated = self.allocator.alloc(?[*:0]const u8, count + 1) catch @panic("OOM");
+        defer self.allocator.free(terminated);
+        for (0..count) |i| terminated[i] = if (listed) |l| l[i].ptr else termschemes.names[i].ptr;
+        terminated[count] = null;
+        const dropdown = gtk.DropDown.newFromStrings(@ptrCast(terminated.ptr));
+
+        const current = self.term.getString(self.allocator, group, "color-scheme", termschemes.default_scheme) catch null;
+        defer if (current) |c| self.allocator.free(c);
+        for (0..count) |i| {
+            const n: []const u8 = std.mem.span(terminated[i].?);
+            if (std.ascii.eqlIgnoreCase(current orelse termschemes.default_scheme, n)) dropdown.setSelected(@intCast(i));
+        }
+        _ = gobject.Object.signals.notify.connect(dropdown, *Binding, &onSchemePicked, self.bind(&self.term, group, "color-scheme"), .{ .detail = "selected" });
+        return dropdown;
+    }
+
+    fn onSchemePicked(dropdown: *gtk.DropDown, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
+        const item = dropdown.getSelectedItem() orelse return;
+        const text: *gtk.StringObject = @ptrCast(@alignCast(item));
+        b.config.setString(b.group, b.key, std.mem.span(text.getString())) catch {};
+    }
+
+    const SaveSchemeCtx = struct { window: *SettingsWindow, group: [:0]const u8, entry: *gtk.Entry };
+
+    fn onSaveSchemeDestroy(_: *gtk.Button, ctx: *SaveSchemeCtx) callconv(.c) void {
+        ctx.window.allocator.destroy(ctx);
+    }
+
+    /// A scheme file waiting to be written (it may ask first, when the file exists).
+    const SaveJob = struct { window: *SettingsWindow, group: [:0]u8, name: [:0]u8, dir: []u8, path: [:0]u8, text: []u8 };
+
+    fn freeSaveJob(job: *SaveJob) void {
+        const a = std.heap.c_allocator;
+        a.free(job.group);
+        a.free(job.name);
+        a.free(job.dir);
+        a.free(job.path);
+        a.free(job.text);
+        a.destroy(job);
+    }
+
+    fn onSaveScheme(button: *gtk.Button, ctx: *SaveSchemeCtx) callconv(.c) void {
+        const self = ctx.window;
+        const parent = self.window.as(gtk.Window);
+        const raw = std.mem.trim(u8, std.mem.span(ctx.entry.as(gtk.Editable).getText()), " ");
+        if (!termschemes.validFileName(raw)) {
+            common.dialogs.showError(parent, common.tr("That name cannot be used"), common.tr("Use letters, digits, - and _ (up to 48), for example my-scheme."));
+            return;
+        }
+        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const dir = termschemes.userDir(&dir_buf) orelse {
+            common.dialogs.showError(parent, common.tr("Cannot find your configuration folder"), common.tr("HOME is not set."));
+            return;
+        };
+        // What the profile shows now: the chosen scheme with the custom colours over it.
+        const chosen = self.term.getString(self.allocator, ctx.group, "color-scheme", termschemes.default_scheme) catch null;
+        defer if (chosen) |c| self.allocator.free(c);
+        var shown = termschemes.schemeWithFiles(self.allocator, common.fsio.io(), chosen orelse termschemes.default_scheme);
+        for (termschemes.override_keys, 0..) |key, i| {
+            const v = self.term.getString(self.allocator, ctx.group, key, "") catch continue;
+            defer self.allocator.free(v);
+            if (v.len > 0) termschemes.applyOverride(&shown, i, v);
+        }
+        const a = std.heap.c_allocator;
+        const text = termschemes.render(a, raw, shown) catch return;
+        const job = a.create(SaveJob) catch {
+            a.free(text);
+            return;
+        };
+        job.* = .{
+            .window = self,
+            .group = a.dupeSentinel(u8, ctx.group, 0) catch return,
+            .name = a.dupeSentinel(u8, raw, 0) catch return,
+            .dir = a.dupe(u8, dir) catch return,
+            .path = std.fmt.allocPrintSentinel(a, "{s}/{s}.toml", .{ dir, raw }, 0) catch return,
+            .text = text,
+        };
+        _ = button;
+        if (common.fsio.exists(job.path)) {
+            common.dialogs.choose(parent, common.tr("A scheme with that name exists"), common.tr("Replace it with these colours?"), &.{ "Cancel", "Replace" }, 0, SaveJob, onSaveAnswer, job);
+        } else {
+            finishSave(job);
+        }
+    }
+
+    fn onSaveAnswer(job: *SaveJob, index: c_int) void {
+        if (index != 1) return freeSaveJob(job);
+        finishSave(job);
+    }
+
+    fn finishSave(job: *SaveJob) void {
+        defer freeSaveJob(job);
+        const self = job.window;
+        common.fsio.makePath(job.dir) catch {};
+        if (!common.fsio.tryWrite(job.path, job.text)) {
+            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write the scheme"), job.path);
+            return;
+        }
+        // The file holds the colours now: choose it and drop the single-colour changes.
+        self.term.setString(job.group, "color-scheme", job.name) catch {};
+        for (termschemes.override_keys) |key| self.term.removeKey(job.group, key) catch {};
+        _ = glib.idleAdd(rebuildProfilesIdle, self);
     }
 
     const RemoveProfileCtx = struct { window: *SettingsWindow, group: [:0]u8 };

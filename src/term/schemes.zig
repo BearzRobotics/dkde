@@ -36,6 +36,59 @@ pub fn schemeWithFiles(gpa: std.mem.Allocator, io: std.Io, name: []const u8) Sch
     return catalog.scheme(name);
 }
 
+/// Where the user's own scheme files live: `$XDG_CONFIG_HOME/dkterm/schemes` or `~/.config/dkterm/schemes`.
+pub fn userDir(buf: []u8) ?[]const u8 {
+    const home = if (std.c.getenv("HOME")) |h| std.mem.span(h) else null;
+    const xdg = if (std.c.getenv("XDG_CONFIG_HOME")) |x| std.mem.span(x) else null;
+    return termcore.schemefiles.userDir(buf, home, xdg);
+}
+
+/// A name a scheme file can be saved under: 1 to 48 of letters, digits, `-`, `_` and `.` (not first), so that it is
+/// one plain file name inside the folder and can never reach out of it.
+pub fn validFileName(name: []const u8) bool {
+    if (name.len == 0 or name.len > termcore.schemefiles.max_name_len) return false;
+    if (name[0] == '.') return false;
+    for (name) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '-' or c == '_' or c == '.')) return false;
+    }
+    return true;
+}
+
+/// The text of a scheme file for `s`, in the shape dkterm reads back.
+pub fn render(gpa: std.mem.Allocator, name: []const u8, s: Scheme) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(gpa);
+    try out.print(gpa, "name = \"{s}\"\nbackground = \"#{x:0>6}\"\nforeground = \"#{x:0>6}\"\nansi = [\n", .{ name, s.background, s.foreground });
+    for (0..2) |row| {
+        try out.appendSlice(gpa, "  ");
+        for (0..8) |i| try out.print(gpa, "\"#{x:0>6}\",{s}", .{ s.ansi[row * 8 + i], if (i == 7) "" else " " });
+        try out.append(gpa, '\n');
+    }
+    try out.appendSlice(gpa, "]\n");
+    return out.toOwnedSlice(gpa);
+}
+
+/// Every scheme name for a menu: the built-in ones, then the files' that are not the same name in another case.
+/// The caller frees each name and the list.
+pub fn allNames(gpa: std.mem.Allocator, io: std.Io) ![][:0]u8 {
+    var list: std.ArrayList([:0]u8) = .empty;
+    errdefer {
+        for (list.items) |n| gpa.free(n);
+        list.deinit(gpa);
+    }
+    for (names) |n| try list.append(gpa, try gpa.dupeSentinel(u8, n, 0));
+    var catalog = termcore.schemefiles.Catalog.init(gpa);
+    defer catalog.deinit();
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    _ = catalog.loadStandard(io, userDir(&buf));
+    for (catalog.items.items) |*c| {
+        var seen = false;
+        for (list.items) |n| seen = seen or std.ascii.eqlIgnoreCase(n, c.name());
+        if (!seen) try list.append(gpa, try gpa.dupeSentinel(u8, c.name(), 0));
+    }
+    return list.toOwnedSlice(gpa);
+}
+
 /// Profile keys that override one colour of the chosen scheme: `color-background`,
 /// `color-foreground` and `color-0` to `color-15` (the ANSI colours). Empty or missing keeps the scheme's.
 pub const override_keys = [18][:0]const u8{
@@ -128,4 +181,28 @@ test "a scheme file is found by its name and replaces a built-in one" {
     try std.testing.expectEqual(@as(u24, 0x101020), catalog.scheme("dracula").background);
     // Unknown names still give the default.
     try std.testing.expectEqual(@as(u24, 0x000000), catalog.scheme("no-such").background);
+}
+
+test "a scheme is written in a shape that reads back" {
+    const gpa = std.testing.allocator;
+    const text = try render(gpa, "Mine-2", scheme("dracula"));
+    defer gpa.free(text);
+    var catalog = termcore.schemefiles.Catalog.init(gpa);
+    defer catalog.deinit();
+    try catalog.addSource(text, null, null);
+    const back = catalog.scheme("mine-2");
+    const want = scheme("dracula");
+    try std.testing.expectEqual(want.background, back.background);
+    try std.testing.expectEqual(want.foreground, back.foreground);
+    try std.testing.expectEqualSlices(u24, &want.ansi, &back.ansi);
+}
+
+test "only plain file names are accepted" {
+    try std.testing.expect(validFileName("my-scheme_2.1"));
+    try std.testing.expect(!validFileName(""));
+    try std.testing.expect(!validFileName("../x"));
+    try std.testing.expect(!validFileName("a/b"));
+    try std.testing.expect(!validFileName(".hidden"));
+    try std.testing.expect(!validFileName("two words"));
+    try std.testing.expect(!validFileName(&@as([49]u8, @splat('a'))));
 }
