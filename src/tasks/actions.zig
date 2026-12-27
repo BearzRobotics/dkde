@@ -37,7 +37,7 @@ const IOPRIO_CLASS_SHIFT = 13;
 pub const IoClass = enum(u3) { none = 0, realtime = 1, best_effort = 2, idle = 3 };
 
 pub fn ioprio(class: IoClass, level: u3) usize {
-    return (@as(usize, @intFromEnum(class)) << IOPRIO_CLASS_SHIFT) | level;
+    return (@as(usize, @backingInt(class)) << IOPRIO_CLASS_SHIFT) | level;
 }
 
 /// Priority, disk priority and processor choice belong to each thread on
@@ -174,7 +174,6 @@ test "a priority reaches every thread of a process" {
         _ = onEvery(threads, ioprio(.none, 0), ioApply);
     }
 }
-
 
 pub fn ioprioGet(pid: u32) ?usize {
     const r = linux.syscall2(.ioprio_get, IOPRIO_WHO_PROCESS, pid);
@@ -579,17 +578,12 @@ pub const Actions = struct {
     }
 
     fn onBrowse(_: *gtk.Button, st: *RunTask) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.open(st.window, null, onBrowsed, st);
+        common.filepicker.show(.{ .kind = .open, .parent = st.window }, RunTask, onBrowsed, st);
     }
 
-    fn onBrowsed(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const st: *RunTask = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.openFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onBrowsed(st: *RunTask, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         const quoted = glib.shellQuote(path);
         defer glib.free(quoted);

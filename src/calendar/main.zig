@@ -1281,14 +1281,14 @@ pub const CalendarApp = struct {
         };
         inline for (items) |item| {
             if (!item.only_rosquin or rosq) {
-            const job = self.allocator.create(CopyJob) catch return;
-            job.* = .{ .app = self, .date = date, .kind = item.kind, .popover = popover };
-            const b = gtk.Button.newWithLabel(common.tr(item.label));
-            b.as(gtk.Widget).addCssClass("flat");
-            // Freed with its button, when the menu closes.
-            b.as(gobject.Object).setDataFull("dkde-copy-job", job, &freeCopyJob);
-            _ = gtk.Button.signals.clicked.connect(b, *CopyJob, &onCopyPick, job, .{});
-            box.append(b.as(gtk.Widget));
+                const job = self.allocator.create(CopyJob) catch return;
+                job.* = .{ .app = self, .date = date, .kind = item.kind, .popover = popover };
+                const b = gtk.Button.newWithLabel(common.tr(item.label));
+                b.as(gtk.Widget).addCssClass("flat");
+                // Freed with its button, when the menu closes.
+                b.as(gobject.Object).setDataFull("dkde-copy-job", job, &freeCopyJob);
+                _ = gtk.Button.signals.clicked.connect(b, *CopyJob, &onCopyPick, job, .{});
+                box.append(b.as(gtk.Widget));
             }
         }
         popover.setChild(box.as(gtk.Widget));
@@ -1985,31 +1985,21 @@ pub const CalendarApp = struct {
 
     fn onFileButton(_: *gtk.Button, ctx: *FileCtx) callconv(.c) void {
         const app = ctx.app;
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        switch (ctx.mode) {
-            .load_file => dialog.setTitle(common.tr("Import a calendar file")),
-            .save_file => dialog.setTitle(common.tr("Export the calendar")),
-            .set_sync => dialog.setTitle(common.tr("Choose the file to keep in sync")),
-        }
-        if (ctx.mode != .load_file) dialog.setInitialName("dkde-calendar.ics");
-        if (ctx.mode == .load_file) {
-            dialog.open(app.window.as(gtk.Window), null, onFileChosen, ctx);
-        } else {
-            dialog.save(app.window.as(gtk.Window), null, onFileChosen, ctx);
-        }
+        common.filepicker.show(.{
+            .kind = if (ctx.mode == .load_file) .open else .save,
+            .parent = app.window.as(gtk.Window),
+            .title = switch (ctx.mode) {
+                .load_file => common.tr("Import a calendar file"),
+                .save_file => common.tr("Export the calendar"),
+                .set_sync => common.tr("Choose the file to keep in sync"),
+            },
+            .initial_name = if (ctx.mode != .load_file) "dkde-calendar.ics" else null,
+        }, FileCtx, onFileChosen, ctx);
     }
 
-    fn onFileChosen(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
-        const ctx: *FileCtx = @ptrCast(@alignCast(raw.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = (if (ctx.mode == .load_file) dialog.openFinish(result, &err) else dialog.saveFinish(result, &err)) orelse {
-            if (err) |e| e.free(); // cancelled
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onFileChosen(ctx: *FileCtx, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         const app = ctx.app;
         const p = std.mem.span(path);

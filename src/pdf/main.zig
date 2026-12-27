@@ -904,7 +904,6 @@ const DocView = struct {
         self.scrollToPage(page);
     }
 
-
     fn onScrollEvent(ctrl: *gtk.EventControllerScroll, _: f64, dy: f64, self: *DocView) callconv(.c) c_int {
         if (!ctrl.as(gtk.EventController).getCurrentEventState().control_mask) return 0;
         self.setZoom(layout_mod.stepZoom(self.zoom, dy < 0));
@@ -2732,15 +2731,9 @@ const DocView = struct {
 
     // ---- menu -----------------------------------------------------------------------------------------
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *DocView = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.saveFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
+    fn onSaveChosen(self: *DocView, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         const s = self.session orelse return;
@@ -2923,9 +2916,7 @@ const DocView = struct {
         if (eql(u8, action, "organise")) return self.organisePages();
         if (eql(u8, action, "save-as")) {
             if (self.session == null) return;
-            const dialog = gtk.FileDialog.new();
-            defer dialog.as(gobject.Object).unref();
-            return dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
+            return common.filepicker.show(.{ .kind = .save, .parent = self.window.as(gtk.Window) }, DocView, onSaveChosen, self);
         }
         if (eql(u8, action, "reload")) return self.askReload();
         if (eql(u8, action, "find")) return self.focusSearch();
@@ -3630,15 +3621,9 @@ const Window = struct {
         self.window.as(gtk.Window).close();
     }
 
-    fn onOpenChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Window = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
+    fn onOpenChosen(self: *Window, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         self.openFile(std.mem.span(path));
@@ -3651,9 +3636,7 @@ const Window = struct {
             return;
         }
         if (eql(u8, action, "open")) {
-            const dialog = gtk.FileDialog.new();
-            defer dialog.as(gobject.Object).unref();
-            return dialog.open(self.window.as(gtk.Window), null, onOpenChosen, self);
+            return common.filepicker.show(.{ .kind = .open, .parent = self.window.as(gtk.Window) }, Window, onOpenChosen, self);
         }
         if (eql(u8, action, "close")) return self.window.as(gtk.Window).close();
         if (eql(u8, action, "close-tab")) {
@@ -3860,7 +3843,7 @@ const OcrJob = struct {
         // An interrupt, as from Ctrl+C, lets OCRmyPDF stop its workers and
         // clean up; a kill would leave them running. It is killed only if it
         // has not stopped a few seconds later. `onDone` then frees the job.
-        sub.sendSignal(@intFromEnum(std.posix.SIG.INT));
+        sub.sendSignal(@backingInt(std.posix.SIG.INT));
         job.kill_timer = glib.timeoutAdd(if (quitting) 1500 else 5000, onKillTimer, job);
     }
 

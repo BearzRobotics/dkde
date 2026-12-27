@@ -256,18 +256,12 @@ pub fn extractFile(self: *FilesWindow, file: *gio.File, into: ?*gio.File) void {
 
 /// Extract To...: asks for the folder to put the unpacked folder in.
 pub fn extractTo(self: *FilesWindow) void {
-    const dialog = gtk.FileDialog.new();
-    defer dialog.as(gobject.Object).unref();
-    dialog.setTitle(common.tr("Extract to"));
-    dialog.selectFolder(self.window.as(gtk.Window), null, onExtractFolder, self);
+    common.filepicker.show(.{ .kind = .select_folder, .parent = self.window.as(gtk.Window), .title = common.tr("Extract to") }, FilesWindow, onExtractFolder, self);
 }
 
-pub fn onExtractFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-    const self: *FilesWindow = @ptrCast(@alignCast(data.?));
-    const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-    const folder = dialog.selectFolderFinish(result, null) orelse return;
-    defer folder.as(gobject.Object).unref();
-    self.extractSelected(folder);
+pub fn onExtractFolder(self: *FilesWindow, files: []const *gio.File) void {
+    if (files.len == 0) return;
+    self.extractSelected(files[0]);
 }
 
 /// Packs the selection into one archive in the folder being shown.

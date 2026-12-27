@@ -304,24 +304,15 @@ const Organiser = struct {
     // ---- adding a file ------------------------------------------------------------------------
 
     fn onAdd(_: *gtk.Button, self: *Organiser) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         self.waiting += 1;
-        dialog.open(self.window, null, onAddChosen, self);
+        common.filepicker.show(.{ .kind = .open, .parent = self.window }, Organiser, onAddChosen, self);
     }
 
-    fn onAddChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Organiser = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const chosen = dialog.openFinish(result, &err);
-        if (err) |e| e.free();
-        if (!self.answered()) {
-            if (chosen) |file| file.as(gobject.Object).unref();
-            return;
-        }
-        const file = chosen orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onAddChosen(self: *Organiser, files: []const *gio.File) void {
+        // `answered` counts the answer even when nothing was chosen.
+        if (!self.answered()) return;
+        if (files.len == 0) return;
+        const file = files[0];
         const raw = file.getPath() orelse return;
         defer glib.free(raw);
         const path: [:0]const u8 = std.mem.span(raw);
@@ -360,12 +351,13 @@ const Organiser = struct {
             if (std.mem.indexOfScalar(bool, marked, true) == null) return self.say("{s}", .{"Select one or more pages first."});
         }
         self.saving = what;
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(if (what == .parts) common.tr("Name for the parts (a number is added)") else common.tr("Save as a new PDF"));
-        dialog.setInitialName("pages.pdf");
         self.waiting += 1;
-        dialog.save(self.window, null, onSaveChosen, self);
+        common.filepicker.show(.{
+            .kind = .save,
+            .parent = self.window,
+            .title = if (what == .parts) common.tr("Name for the parts (a number is added)") else common.tr("Save as a new PDF"),
+            .initial_name = "pages.pdf",
+        }, Organiser, onSaveChosen, self);
     }
 
     fn onSaveAll(_: *gtk.Button, self: *Organiser) callconv(.c) void {
@@ -378,18 +370,10 @@ const Organiser = struct {
         self.askSave(.parts);
     }
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Organiser = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const chosen = dialog.saveFinish(result, &err);
-        if (err) |e| e.free();
-        if (!self.answered()) {
-            if (chosen) |file| file.as(gobject.Object).unref();
-            return;
-        }
-        const file = chosen orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onSaveChosen(self: *Organiser, files: []const *gio.File) void {
+        if (!self.answered()) return;
+        if (files.len == 0) return;
+        const file = files[0];
         const raw = file.getPath() orelse return;
         defer glib.free(raw);
         self.saveTo(std.mem.span(raw));

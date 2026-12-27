@@ -826,22 +826,15 @@ const HexEditor = struct {
     }
 
     fn saveAsDialog(self: *HexEditor) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
+        common.filepicker.show(.{ .kind = .save, .parent = self.window.as(gtk.Window) }, HexEditor, onSaveChosen, self);
     }
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.saveFinish(result, &err) orelse {
-            if (err) |e| e.free();
+    fn onSaveChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) {
             self.closing_after_save = false;
             return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+        }
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         // With a disk open the window holds only a part of it: saving that is a
         // copy. The disk's edits stay unwritten, and the file does not become
@@ -868,17 +861,10 @@ const HexEditor = struct {
         self.status.setText(common.tr("Saved a copy of the part shown. The disk itself is unchanged."));
     }
 
-    fn onOpenChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
+    fn onOpenChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) return;
         const tab = self.host.tabFor(self);
-        tab.loadFile(file);
+        tab.loadFile(files[0]);
     }
 
     // ---- unsaved changes -------------------------------------------------------------------
@@ -892,7 +878,8 @@ const HexEditor = struct {
             common.tr("Save changes?"),
             common.tr("Your changes will be lost if you don't save them."),
             &.{ "Cancel", "Discard", "Save" },
-            0, 2,
+            0,
+            2,
             HexEditor,
             onDiscardAnswer,
             self,
@@ -915,9 +902,7 @@ const HexEditor = struct {
         self.pending = null;
         switch (what) {
             .open => {
-                const dialog = gtk.FileDialog.new();
-                defer dialog.as(gobject.Object).unref();
-                dialog.open(self.window.as(gtk.Window), null, onOpenChosen, self);
+                common.filepicker.show(.{ .kind = .open, .parent = self.window.as(gtk.Window) }, HexEditor, onOpenChosen, self);
             },
             .close => {
                 // The changes are saved or dropped: closing does not ask again.
@@ -1128,21 +1113,12 @@ const HexEditor = struct {
     fn imageDialog(self: *HexEditor) void {
         if (self.disk == null) return self.status.setText(common.tr("Open a disk, partition or process first."));
         if (self.copier != null) return self.status.setText(common.tr("An image is already being written."));
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Save image as"));
-        dialog.save(self.window.as(gtk.Window), null, onImageChosen, self);
+        common.filepicker.show(.{ .kind = .save, .parent = self.window.as(gtk.Window), .title = common.tr("Save image as") }, HexEditor, onImageChosen, self);
     }
 
-    fn onImageChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.saveFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
+    fn onImageChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const d = self.disk orelse return;
         const path = file.getPath() orelse return;
         defer glib.free(path);
@@ -1482,17 +1458,20 @@ const HexEditor = struct {
     }
 
     fn loadDefinitionDialog(self: *HexEditor) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Load a Kaitai format or ImHex pattern"));
+        var opts: common.filepicker.Options = .{
+            .kind = .open,
+            .parent = self.window.as(gtk.Window),
+            .title = common.tr("Load a Kaitai format or ImHex pattern"),
+        };
+        var folder: ?*gio.File = null;
+        defer if (folder) |f| f.as(gobject.Object).unref();
         // Start where the downloaded formats and patterns are, not in the home folder.
         if (self.definitionsFolder()) |dir| {
             defer self.allocator.free(dir);
             if (self.allocator.dupeSentinel(u8, dir, 0)) |z| {
                 defer self.allocator.free(z);
-                const folder = gio.File.newForPath(z);
-                defer folder.as(gobject.Object).unref();
-                dialog.setInitialFolder(folder);
+                folder = gio.File.newForPath(z);
+                opts.initial_folder = folder;
             } else |_| {}
         }
         // Only the two kinds of file this takes.
@@ -1503,8 +1482,8 @@ const HexEditor = struct {
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         filters.append(filter.as(gobject.Object));
-        dialog.setFilters(filters.as(gio.ListModel));
-        dialog.open(self.window.as(gtk.Window), null, onDefinitionChosen, self);
+        opts.filters = filters.as(gio.ListModel);
+        common.filepicker.show(opts, HexEditor, onDefinitionChosen, self);
     }
 
     /// The folder to start Load definition in: the ImHex `patterns/` folder or
@@ -1541,38 +1520,25 @@ const HexEditor = struct {
         return null;
     }
 
-    fn onDefinitionChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onDefinitionChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.applyPath(std.mem.span(path));
     }
 
     fn formatsFolderDialog(self: *HexEditor, kind: structure.Kind) void {
         self.folder_kind = kind;
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(if (kind == .ksy) common.tr("Folder of Kaitai .ksy files") else common.tr("ImHex-Patterns folder"));
-        dialog.selectFolder(self.window.as(gtk.Window), null, onFolderChosen, self);
+        common.filepicker.show(.{
+            .kind = .select_folder,
+            .parent = self.window.as(gtk.Window),
+            .title = if (kind == .ksy) common.tr("Folder of Kaitai .ksy files") else common.tr("ImHex-Patterns folder"),
+        }, HexEditor, onFolderChosen, self);
     }
 
-    fn onFolderChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onFolderChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.config.setString("hex", if (self.folder_kind == .ksy) "formats-dir" else "patterns-dir", std.mem.span(path)) catch {};
         self.rescanLibrary();
@@ -2018,7 +1984,8 @@ const HexEditor = struct {
                     common.tr("Administrator rights needed"),
                     common.tr("Reading a disk needs administrator rights. dkde-hex can open it in a second window running as administrator; it asks for your password."),
                     &.{ "Cancel", "Open as administrator" },
-                    0, 1,
+                    0,
+                    1,
                     HexEditor,
                     onAdminChoice,
                     self,
@@ -2733,21 +2700,13 @@ const HexEditor = struct {
     // Comparing with another file.
 
     fn compareDialog(self: *HexEditor) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Compare with"));
-        dialog.open(self.window.as(gtk.Window), null, onCompareChosen, self);
+        common.filepicker.show(.{ .kind = .open, .parent = self.window.as(gtk.Window), .title = common.tr("Compare with") }, HexEditor, onCompareChosen, self);
     }
 
-    fn onCompareChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *HexEditor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
+    fn onCompareChosen(self: *HexEditor, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
         const path = file.getPath() orelse return;
         defer glib.free(path);
         // Asked first: a pipe freezes the window and /dev/zero never ends (R3-VWR-011).

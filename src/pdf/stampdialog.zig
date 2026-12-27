@@ -68,26 +68,18 @@ const Dialog = struct {
     }
 
     fn onChoose(_: *gtk.Button, self: *Dialog) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         self.waiting += 1;
-        dialog.open(self.window, null, onChosen, self);
+        common.filepicker.show(.{ .kind = .open, .parent = self.window }, Dialog, onChosen, self);
     }
 
-    fn onChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Dialog = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const chosen = dialog.openFinish(result, &err);
-        if (err) |e| e.free();
-        defer if (chosen) |file| file.as(gobject.Object).unref();
+    fn onChosen(self: *Dialog, files: []const *gio.File) void {
         self.waiting -= 1;
         if (self.closed) {
             if (self.waiting == 0) self.allocator.destroy(self);
             return;
         }
-        const file = chosen orelse return;
-        const path = file.getPath() orelse return;
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.image.as(gtk.Editable).setText(path);
     }

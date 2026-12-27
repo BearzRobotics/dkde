@@ -4111,8 +4111,6 @@ const Calc = struct {
     // ---- sessions saved to a file ---------------------------------------------------------
 
     fn sessionDialog(self: *Calc, saving: bool) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         const filter = gtk.FileFilter.new();
@@ -4120,20 +4118,16 @@ const Calc = struct {
         filter.addPattern("*.dkcalc");
         filters.append(filter.as(gobject.Object));
         filter.as(gobject.Object).unref();
-        dialog.setFilters(filters.as(gio.ListModel));
         const parent = self.window.as(gtk.Window);
         if (saving) {
-            dialog.setInitialName("session.dkcalc");
-            dialog.save(parent, null, onSessionSaved, self);
+            common.filepicker.show(.{ .kind = .save, .parent = parent, .initial_name = "session.dkcalc", .filters = filters.as(gio.ListModel) }, Calc, onSessionSaved, self);
         } else {
-            dialog.open(parent, null, onSessionOpened, self);
+            common.filepicker.show(.{ .kind = .open, .parent = parent, .filters = filters.as(gio.ListModel) }, Calc, onSessionOpened, self);
         }
     }
 
     /// File > Save Figure… / Open Figure…: the Geometry figure as a lesson file (TOML), which Learn can also list.
     fn figureDialog(self: *Calc, saving: bool) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         const filter = gtk.FileFilter.new();
@@ -4141,21 +4135,17 @@ const Calc = struct {
         filter.addPattern("*.toml");
         filters.append(filter.as(gobject.Object));
         filter.as(gobject.Object).unref();
-        dialog.setFilters(filters.as(gio.ListModel));
         const parent = self.window.as(gtk.Window);
         if (saving) {
-            dialog.setInitialName("figure.toml");
-            dialog.save(parent, null, onFigureSaved, self);
+            common.filepicker.show(.{ .kind = .save, .parent = parent, .initial_name = "figure.toml", .filters = filters.as(gio.ListModel) }, Calc, onFigureSaved, self);
         } else {
-            dialog.open(parent, null, onFigureOpened, self);
+            common.filepicker.show(.{ .kind = .open, .parent = parent, .filters = filters.as(gio.ListModel) }, Calc, onFigureOpened, self);
         }
     }
 
-    fn onFigureSaved(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Calc = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onFigureSaved(self: *Calc, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         var arena = std.heap.ArenaAllocator.init(self.gpa);
@@ -4169,11 +4159,9 @@ const Calc = struct {
         self.preview.setText(t("Figure saved."));
     }
 
-    fn onFigureOpened(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Calc = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.openFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onFigureOpened(self: *Calc, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         const text = (common.fsio.readFile(self.gpa, std.mem.span(path), 4 << 20) catch null) orelse return self.preview.setText(t("The figure could not be read."));
@@ -4192,8 +4180,6 @@ const Calc = struct {
 
     /// File > Export Session…: the history, variables and functions as plain text or HTML.
     fn exportDialog(self: *Calc) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         inline for (.{ .{ "Plain text", "*.txt" }, .{ "HTML page", "*.html" } }) |f| {
@@ -4203,16 +4189,12 @@ const Calc = struct {
             filters.append(filter.as(gobject.Object));
             filter.as(gobject.Object).unref();
         }
-        dialog.setFilters(filters.as(gio.ListModel));
-        dialog.setInitialName("session.txt");
-        dialog.save(self.window.as(gtk.Window), null, onExportSaved, self);
+        common.filepicker.show(.{ .kind = .save, .parent = self.window.as(gtk.Window), .initial_name = "session.txt", .filters = filters.as(gio.ListModel) }, Calc, onExportSaved, self);
     }
 
-    fn onExportSaved(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Calc = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onExportSaved(self: *Calc, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         var arena = std.heap.ArenaAllocator.init(self.gpa);
@@ -4262,11 +4244,9 @@ const Calc = struct {
         };
     }
 
-    fn onSessionSaved(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Calc = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onSessionSaved(self: *Calc, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         var arena = std.heap.ArenaAllocator.init(self.gpa);
@@ -4279,11 +4259,9 @@ const Calc = struct {
         self.preview.setText(t("Session saved."));
     }
 
-    fn onSessionOpened(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Calc = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.openFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onSessionOpened(self: *Calc, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         const text = (common.fsio.readFile(self.gpa, std.mem.span(path), max_state_read) catch null) orelse return self.preview.setText(t("The session could not be read."));

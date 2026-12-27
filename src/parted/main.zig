@@ -1537,22 +1537,12 @@ const Parted = struct {
     }
 
     fn openImageDialog(self: *Parted) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Open a disk image"));
-        dialog.open(self.window.as(gtk.Window), null, onImageChosen, self);
+        common.filepicker.show(.{ .kind = .open, .parent = self.window.as(gtk.Window), .title = common.tr("Open a disk image") }, Parted, onImageChosen, self);
     }
 
-    fn onImageChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Parted = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onImageChosen(self: *Parted, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.addImage(std.mem.span(path));
     }

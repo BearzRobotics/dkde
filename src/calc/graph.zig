@@ -1034,9 +1034,6 @@ pub const Graph = struct {
     extern fn cairo_svg_surface_create(filename: [*:0]const u8, width: f64, height: f64) ?*cairo.Surface;
 
     fn onSave(button: *gtk.Button, self: *Graph) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setInitialName("graph.png");
         // The file name decides the format: .svg is a scalable drawing, .csv the points, anything else a PNG.
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
@@ -1047,9 +1044,8 @@ pub const Graph = struct {
             filters.append(filter.as(gobject.Object));
             filter.as(gobject.Object).unref();
         }
-        dialog.setFilters(filters.as(gio.ListModel));
         const root = button.as(gtk.Widget).getRoot() orelse return;
-        dialog.save(@ptrCast(@alignCast(root)), null, onSaveChosen, self);
+        common.filepicker.show(.{ .kind = .save, .parent = @ptrCast(@alignCast(root)), .initial_name = "graph.png", .filters = filters.as(gio.ListModel) }, Graph, onSaveChosen, self);
     }
 
     /// The curves as a table: x, then one column per function, a row for each of
@@ -1098,11 +1094,9 @@ pub const Graph = struct {
         return true;
     }
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Graph = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
+    fn onSaveChosen(self: *Graph, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         if (std.ascii.endsWithIgnoreCase(std.mem.span(path), ".csv")) {

@@ -639,34 +639,26 @@ const Viewer = struct {
     // ---- what to show ------------------------------------------------------------------
 
     fn openDialog(self: *Viewer) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
         const filter = gtk.FileFilter.new();
         defer filter.as(gobject.Object).unref();
         filter.setName(t("Pictures"));
         filter.addPixbufFormats();
         filter.addMimeType("image/*");
-        dialog.setDefaultFilter(filter);
-        if (self.folder) |f| dialog.setInitialFolder(f);
-        dialog.openMultiple(self.window.as(gtk.Window), null, onOpenChosen, self);
+        const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
+        defer filters.as(gobject.Object).unref();
+        filters.append(filter.as(gobject.Object));
+        common.filepicker.show(.{
+            .kind = .open_multiple,
+            .parent = self.window.as(gtk.Window),
+            .initial_folder = self.folder,
+            .filters = filters.as(gio.ListModel),
+            .default_filter = filter,
+        }, Viewer, onOpenChosen, self);
     }
 
-    fn onOpenChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Viewer = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const list = dialog.openMultipleFinish(result, null) orelse return;
-        defer list.as(gobject.Object).unref();
-        var files: std.ArrayList(*gio.File) = .empty;
-        defer {
-            for (files.items) |f| f.as(gobject.Object).unref();
-            files.deinit(self.gpa);
-        }
-        var i: c_uint = 0;
-        while (list.getItem(i)) |obj| : (i += 1) files.append(self.gpa, @ptrCast(@alignCast(obj))) catch {
-            const o: *gobject.Object = @ptrCast(@alignCast(obj));
-            o.unref();
-        };
-        self.openFiles(files.items);
+    fn onOpenChosen(self: *Viewer, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        self.openFiles(files);
     }
 
     fn onDrop(_: *gtk.DropTarget, value: *gobject.Value, _: f64, _: f64, self: *Viewer) callconv(.c) c_int {
@@ -1432,33 +1424,32 @@ const Viewer = struct {
     fn saveAs(self: *Viewer) void {
         const p = self.picture orelse return;
         if (p.pixels == null) return self.flash(t("Moving pictures cannot be saved here."));
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
+        var opts: common.filepicker.Options = .{ .kind = .save, .parent = self.window.as(gtk.Window) };
         const file = gio.File.newForUri(p.uri);
         defer file.as(gobject.Object).unref();
-        if (file.getParent()) |parent| {
-            dialog.setInitialFolder(parent);
-            parent.as(gobject.Object).unref();
-        }
+        const parent = file.getParent();
+        defer if (parent) |pa| pa.as(gobject.Object).unref();
+        opts.initial_folder = parent;
+        // The name offered is built here, so the picker is given `initial_name`, not the file.
+        var buf: [512]u8 = undefined;
         if (file.getBasename()) |b| {
             defer glib.free(b);
-            var buf: [512]u8 = undefined;
             const name = std.mem.span(b);
             // An SVG or GIF is saved as a PNG unless another name is chosen.
             const fallback = pure.saveType(name) == null;
-            dialog.setInitialName(if (fallback) std.fmt.bufPrintSentinel(&buf, "{s}.png", .{std.fs.path.stem(name)}, 0) catch b else b);
+            opts.initial_name = if (fallback) std.fmt.bufPrintSentinel(&buf, "{s}.png", .{std.fs.path.stem(name)}, 0) catch name else name;
+            common.filepicker.show(opts, Viewer, onSaveChosen, self);
+            return;
         }
-        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
+        common.filepicker.show(opts, Viewer, onSaveChosen, self);
     }
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Viewer = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const file = dialog.saveFinish(result, null) orelse {
+    fn onSaveChosen(self: *Viewer, files: []const *gio.File) void {
+        if (files.len == 0) {
             self.setPending(.none);
             return;
-        };
-        defer file.as(gobject.Object).unref();
+        }
+        const file = files[0];
         const base = file.getBasename() orelse return self.setPending(.none);
         defer glib.free(base);
         const name = std.mem.span(base);
@@ -2124,10 +2115,9 @@ const Viewer = struct {
         const paused = if (self.slideshow_timer != 0 and self.slideshow_paused) "   Paused" else "";
         const text = if (self.picture) |p|
             std.fmt.bufPrintSentinel(&buf, "{s}   {d} × {d}   {s}   {s}   {d}%   {d} / {d}{s}{s}", .{
-                it.name,                         p.width,                p.height, p.formatName(),
-                pure.humanSize(&size_buf, it.size), zoom, self.index + 1, self.items.items.len,
-                if (self.modified()) "   Edited" else "",
-                paused,
+                it.name,                                  p.width, p.height,       p.formatName(),
+                pure.humanSize(&size_buf, it.size),       zoom,    self.index + 1, self.items.items.len,
+                if (self.modified()) "   Edited" else "", paused,
             }, 0) catch ""
         else
             std.fmt.bufPrintSentinel(&buf, "{s}   {d} / {d}", .{ it.name, self.index + 1, self.items.items.len }, 0) catch "";

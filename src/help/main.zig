@@ -677,23 +677,13 @@ const Help = struct {
 
     fn onAddFolder(_: *gtk.Button, self: *Help) callconv(.c) void {
         self.folder_menu.popdown();
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Add a folder to search"));
-        dialog.selectFolder(self.window.as(gtk.Window), null, onFolderChosen, self);
+        common.filepicker.show(.{ .kind = .select_folder, .parent = self.window.as(gtk.Window), .title = common.tr("Add a folder to search") }, Help, onFolderChosen, self);
     }
 
-    fn onFolderChosen(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free(); // cancelled
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onFolderChosen(self: *Help, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
-        const self: *Help = @ptrCast(@alignCast(raw.?));
         if (help_instance != self) return;
         const chosen = std.mem.span(path);
         // The settings file holds text.

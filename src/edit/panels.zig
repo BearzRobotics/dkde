@@ -424,22 +424,19 @@ pub const GrepPanel = struct {
     }
 
     fn onPickFolder(_: *gtk.Button, self: *GrepPanel) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
+        var opts: common.filepicker.Options = .{ .kind = .select_folder, .parent = self.editor.window.as(gtk.Window) };
+        var initial: ?*gio.File = null;
+        defer if (initial) |f| f.as(gobject.Object).unref();
         if (self.folder) |f| {
-            const file = gio.File.newForPath(f);
-            defer file.as(gobject.Object).unref();
-            dialog.setInitialFolder(file);
+            initial = gio.File.newForPath(f);
+            opts.initial_folder = initial;
         }
-        dialog.selectFolder(self.editor.window.as(gtk.Window), null, onFolderChosen, self);
+        common.filepicker.show(opts, GrepPanel, onFolderChosen, self);
     }
 
-    fn onFolderChosen(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *GrepPanel = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source_obj.?));
-        const file = dialog.selectFolderFinish(result, null) orelse return;
-        defer file.as(gobject.Object).unref();
-        const p = file.getPath() orelse return;
+    fn onFolderChosen(self: *GrepPanel, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const p = files[0].getPath() orelse return;
         defer glib.free(p);
         self.setFolder(std.mem.span(p));
     }

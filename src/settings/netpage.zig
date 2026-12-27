@@ -511,25 +511,15 @@ pub const NmPage = struct {
     }
 
     fn onImportVpn(self: *NmPage, _: []const u8, _: []const u8) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a VPN file (.conf or .ovpn)"));
         self.guard.hold();
-        dialog.open(self.window.window.as(gtk.Window), null, onVpnFileChosen, self);
+        common.filepicker.show(.{ .kind = .open, .parent = self.window.window.as(gtk.Window), .title = common.tr("Choose a VPN file (.conf or .ovpn)") }, NmPage, onVpnFileChosen, self);
     }
 
-    fn onVpnFileChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *NmPage = @ptrCast(@alignCast(data.?));
+    fn onVpnFileChosen(self: *NmPage, files: []const *gio.File) void {
         defer self.guard.release();
         if (self.guard.dead) return;
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path_c = file.getPath() orelse return;
+        if (files.len == 0) return;
+        const path_c = files[0].getPath() orelse return;
         defer glib.free(path_c);
         const path = std.mem.span(path_c);
         // A configuration is a few kilobytes (with its certificates inside, a few tens): a big file is not one.

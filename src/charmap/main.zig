@@ -304,9 +304,6 @@ const Charmap = struct {
     // ---- Add font ---------------------------------------------------------------------------
 
     fn onAddFont(_: *gtk.Button, self: *Charmap) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Add a font file"));
         const filter = gtk.FileFilter.new();
         filter.setName(common.tr("Fonts (TTF, OTF)"));
         filter.addPattern("*.ttf");
@@ -316,20 +313,17 @@ const Charmap = struct {
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         filters.append(filter.as(gobject.Object));
-        dialog.setFilters(filters.as(gio.ListModel));
-        dialog.open(self.window.as(gtk.Window), null, onFontFile, self);
+        common.filepicker.show(.{
+            .kind = .open,
+            .parent = self.window.as(gtk.Window),
+            .title = common.tr("Add a font file"),
+            .filters = filters.as(gio.ListModel),
+        }, Charmap, onFontFile, self);
     }
 
-    fn onFontFile(source: ?*gobject.Object, result: *gio.AsyncResult, raw: ?*anyopaque) callconv(.c) void {
-        const self: *Charmap = @ptrCast(@alignCast(raw.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free(); // cancelled
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onFontFile(self: *Charmap, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.addFont(std.mem.span(path));
     }

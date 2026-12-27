@@ -854,7 +854,7 @@ pub const SettingsWindow = struct {
                 const connector = monitor.getConnector() orelse continue;
                 var buf: [160]u8 = undefined;
                 const model = if (monitor.getModel()) |m| std.mem.span(m) else "";
-const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len > 0) " - " else "", model }) catch continue;
+                const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len > 0) " - " else "", model }) catch continue;
                 list.append(@ptrCast(text.ptr));
                 if (current) |c| if (std.mem.eql(u8, c, std.mem.span(connector))) {
                     selected = i + 1;
@@ -1047,45 +1047,27 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn onAddThemeFolder(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a theme folder (it holds theme.toml)"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = dropdown.as(gobject.Object).ref();
-        dialog.selectFolder(parent, null, onThemeFolder, dropdown);
+        common.filepicker.show(.{ .kind = .select_folder, .parent = parent, .title = common.tr("Choose a theme folder (it holds theme.toml)") }, gtk.DropDown, onThemeFolder, dropdown);
     }
 
     fn onAddThemeFile(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a packed theme (.tar.gz or .zip)"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = dropdown.as(gobject.Object).ref();
-        dialog.open(parent, null, onThemeFile, dropdown);
+        common.filepicker.show(.{ .kind = .open, .parent = parent, .title = common.tr("Choose a packed theme (.tar.gz or .zip)") }, gtk.DropDown, onThemeFile, dropdown);
     }
 
-    fn onThemeFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+    fn onThemeFolder(dropdown: *gtk.DropDown, files: []const *gio.File) void {
         defer dropdown.as(gobject.Object).unref();
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        installTheme(dropdown, file);
+        if (files.len == 0) return;
+        installTheme(dropdown, @ptrCast(files[0].as(gobject.Object).ref()));
     }
 
-    fn onThemeFile(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+    fn onThemeFile(dropdown: *gtk.DropDown, files: []const *gio.File) void {
         defer dropdown.as(gobject.Object).unref();
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        installTheme(dropdown, file);
+        if (files.len == 0) return;
+        installTheme(dropdown, @ptrCast(files[0].as(gobject.Object).ref()));
     }
 
     /// Installs with `dkde-theme install`, which checks the theme, then picks the one that is new. Takes `file`.
@@ -1225,60 +1207,37 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn onBrowseWallpaper(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a wallpaper"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         // Kept until the answer, though Revert may build the page again meanwhile.
         _ = entry.as(gobject.Object).ref();
-        dialog.open(parent, null, onWallpaperChosen, entry);
+        common.filepicker.show(.{ .kind = .open, .parent = parent, .title = common.tr("Choose a wallpaper") }, gtk.Entry, onWallpaperChosen, entry);
     }
 
     fn onBrowseStartIcon(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose an icon"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = entry.as(gobject.Object).ref();
-        dialog.open(parent, null, onWallpaperChosen, entry);
+        common.filepicker.show(.{ .kind = .open, .parent = parent, .title = common.tr("Choose an icon") }, gtk.Entry, onWallpaperChosen, entry);
     }
 
     fn onBrowseFolder(button: *gtk.Button, entry: *gtk.Entry) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a folder"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = entry.as(gobject.Object).ref();
-        dialog.selectFolder(parent, null, onFolderChosen, entry);
+        common.filepicker.show(.{ .kind = .select_folder, .parent = parent, .title = common.tr("Choose a folder") }, gtk.Entry, onFolderChosen, entry);
     }
 
-    fn onFolderChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const entry: *gtk.Entry = @ptrCast(@alignCast(data.?));
+    fn onFolderChosen(entry: *gtk.Entry, files: []const *gio.File) void {
         defer entry.as(gobject.Object).unref();
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         // The box stores what it is given, and shows it.
         entry.as(gtk.Editable).setText(path);
     }
 
-    fn onWallpaperChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const entry: *gtk.Entry = @ptrCast(@alignCast(data.?));
+    fn onWallpaperChosen(entry: *gtk.Entry, files: []const *gio.File) void {
         defer entry.as(gobject.Object).unref();
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         // The box stores what it is given, and shows it.
         entry.as(gtk.Editable).setText(path);
@@ -1383,23 +1342,13 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn onChoosePicture(button: *gtk.Button, ctx: *PictureCtx) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a profile picture"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        dialog.open(parent, null, onPictureChosen, ctx);
+        common.filepicker.show(.{ .kind = .open, .parent = parent, .title = common.tr("Choose a profile picture") }, PictureCtx, onPictureChosen, ctx);
     }
 
-    fn onPictureChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const ctx: *PictureCtx = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.openFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onPictureChosen(ctx: *PictureCtx, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         ctx.window.shared.setString("user", "picture", std.mem.span(path)) catch return;
         ctx.window.showPicture(ctx.image);
@@ -2036,7 +1985,7 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
 
         const kinds = [_]?[*:0]const u8{ "Main window and stack", "Columns", "Rows", "Main window on top", "Grid", "One at a time (monocle)", null };
         const kind_drop = gtk.DropDown.newFromStrings(@ptrCast(&kinds));
-        kind_drop.setSelected(@intFromEnum(cfg.options.kind));
+        kind_drop.setSelected(@backingInt(cfg.options.kind));
         _ = gobject.Object.signals.notify.connect(kind_drop, *SettingsWindow, &onTileKindPicked, self, .{ .detail = "selected" });
         addRowDesc(page, common.tr("How tiled windows are arranged"), common.tr("Super+Shift+T switches between these while you work; Super+H, J, K, L moves focus, with Shift swaps places, Super+Shift+Return makes a window the main one, Super+Ctrl+H and L resize it."), kind_drop.as(gtk.Widget));
 
@@ -3375,25 +3324,16 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn onAddPointerTheme(button: *gtk.Button, dropdown: *gtk.DropDown) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a pointer theme folder (it holds a folder named cursors)"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
         _ = dropdown.as(gobject.Object).ref();
-        dialog.selectFolder(parent, null, onPointerFolder, dropdown);
+        common.filepicker.show(.{ .kind = .select_folder, .parent = parent, .title = common.tr("Choose a pointer theme folder (it holds a folder named cursors)") }, gtk.DropDown, onPointerFolder, dropdown);
     }
 
     /// Copies the chosen theme into ~/.icons, where both X11 and Wayland programs look, and selects it.
-    fn onPointerFolder(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const dropdown: *gtk.DropDown = @ptrCast(@alignCast(data.?));
+    fn onPointerFolder(dropdown: *gtk.DropDown, files: []const *gio.File) void {
         defer dropdown.as(gobject.Object).unref();
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
+        if (files.len == 0) return;
+        const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
         const name_z = file.getBasename() orelse return;
@@ -4047,23 +3987,13 @@ const text = std.fmt.bufPrint(&buf, "{s}{s}{s}\x00", .{ connector, if (model.len
     }
 
     fn onAddBookmark(button: *gtk.Button, self: *SettingsWindow) callconv(.c) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Choose a folder"));
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        dialog.selectFolder(parent, null, onBookmarkChosen, self);
+        common.filepicker.show(.{ .kind = .select_folder, .parent = parent, .title = common.tr("Choose a folder") }, SettingsWindow, onBookmarkChosen, self);
     }
 
-    fn onBookmarkChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const file = dialog.selectFolderFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer file.as(gobject.Object).unref();
-        const path = file.getPath() orelse return;
+    fn onBookmarkChosen(self: *SettingsWindow, files: []const *gio.File) void {
+        if (files.len == 0) return;
+        const path = files[0].getPath() orelse return;
         defer glib.free(path);
         self.editBookmarks(std.mem.span(path), null) catch |e| log.warn("cannot save the sidebar folders: {s}", .{@errorName(e)});
         self.fillBookmarks();

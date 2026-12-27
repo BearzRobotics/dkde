@@ -1680,23 +1680,17 @@ pub const TermWindow = struct {
     // ---- saving output ------------------------------------------------------------
 
     fn saveOutput(self: *TermWindow) void {
-        const dialog = gtk.FileDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setInitialName("terminal-output.txt");
         // The tab whose output was asked for, not whichever is current when the dialog is answered.
         self.save_tab = self.currentTab();
-        dialog.save(self.window.as(gtk.Window), null, onSaveChosen, self);
+        common.filepicker.show(.{ .kind = .save, .parent = self.window.as(gtk.Window), .initial_name = "terminal-output.txt" }, TermWindow, onSaveChosen, self);
     }
 
-    fn onSaveChosen(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *TermWindow = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FileDialog = @ptrCast(@alignCast(source.?));
-        const chosen = dialog.saveFinish(result, null);
+    fn onSaveChosen(self: *TermWindow, files: []const *gio.File) void {
+        const chosen: ?*gio.File = if (files.len > 0) files[0] else null;
         // Whatever the answer, the question is over (a cancelled one must not leave a tab pointer behind).
         const asked_tab = if (windowAlive(self)) self.save_tab else null;
         if (windowAlive(self)) self.save_tab = null;
         const file = chosen orelse return;
-        defer file.as(gobject.Object).unref();
         if (!windowAlive(self)) return;
         const path = file.getPath() orelse return;
         defer glib.free(path);
