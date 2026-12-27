@@ -64,6 +64,9 @@ pub fn fittingRatio(w: f64, h: f64, wanted: f64) f64 {
     return @min(wanted, side, area);
 }
 
+/// The largest document the helper is given (R5-PDF-007).
+const max_document = 1 << 30;
+
 const Kind = enum(u32) { open = 1, render = 2, open_book = 3, render_book = 4 };
 
 const Request = extern struct {
@@ -293,6 +296,11 @@ pub const Helper = struct {
             diag.note("helper-size", "");
             return false;
         }
+        // The helper takes at most this much, and the request holds the length in 32 bits.
+        if (doc.bytes.len > max_document or doc.password.len > 4096) {
+            diag.note("helper-size", "");
+            return false;
+        }
         var m: cairo.Matrix = undefined;
         cr.getMatrix(&m);
         // One retry: a helper that died while idle is replaced.
@@ -421,13 +429,16 @@ const audit_arch: u32 = switch (@import("builtin").cpu.arch) {
 /// Syscalls that make or use a socket. The helper talks over the pipes it was
 /// started with and needs no other; Landlock does not cover UDP or AF_UNIX
 /// (R2-PDF-002), so these are refused for good. io_uring goes with them: a ring
-/// makes and connects sockets without any of those calls (R3-VWR-001).
-const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg, .io_uring_setup, .io_uring_enter, .io_uring_register };
+/// makes and connects sockets without any of those calls (R3-VWR-001). The
+/// calls that reach other processes or the kernel's tracing go too (R5-PDF-005);
+/// kill and tgkill stay, which a drawing library may use on itself.
+const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg, .io_uring_setup, .io_uring_enter, .io_uring_register, .ptrace, .process_vm_readv, .process_vm_writev, .pidfd_open, .pidfd_getfd, .pidfd_send_signal, .kcmp, .perf_event_open, .bpf, .userfaultfd };
 
 /// Installs a seccomp filter that fails every socket syscall with EPERM (and
 /// kills the helper on a foreign ABI). False when it could not be installed.
 fn denySockets() bool {
     if (audit_arch == 0) return false;
+    _ = prctl(4, @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0), @as(c_ulong, 0)); // PR_SET_DUMPABLE: not traceable by its own user
     const n = denied_syscalls.len;
     var prog: [6 + 2 * n + 1]SockFilter = undefined;
     prog[0] = .{ .code = bpf_ld_w_abs, .jt = 0, .jf = 0, .k = 4 }; // seccomp_data.arch
@@ -554,7 +565,7 @@ pub fn runHelper() u8 {
                 if (novel) |b| b.close();
                 novel = null;
                 var status: u32 = 2;
-                if (req.a > 0 and req.a <= 1 << 30 and req.b <= 4096) blk: {
+                if (req.a > 0 and req.a <= max_document and req.b <= 4096) blk: {
                     const bytes = gpa.alloc(u8, req.a) catch return 1;
                     defer gpa.free(bytes);
                     const password = gpa.alloc(u8, req.b) catch return 1;

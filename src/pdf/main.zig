@@ -42,6 +42,9 @@ const session_mod = @import("session.zig");
 const signatures = @import("signatures.zig");
 const Session = session_mod.Session;
 
+/// Matches a search keeps; more would only grow memory (R5-PDF-008).
+const max_search_matches = 10_000;
+
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
 const gap = 12.0;
@@ -169,6 +172,8 @@ const DocView = struct {
     path: ?[:0]u8 = null,
     pages: usize = 0,
     page_points: []layout_mod.Size = &.{},
+    /// The note/field dialog that is open, closed with the tab (R5-PDF-004).
+    text_dialog: ?*TextDialog = null,
     layout: ?layout_mod.Layout = null,
     zoom: f64 = 1.0,
     fit: Fit = .width,
@@ -478,6 +483,8 @@ const DocView = struct {
 
     /// Frees everything the tab owns (its widgets go with the notebook page).
     fn deinit(self: *DocView) void {
+        // The dialog holds this viewer: it goes first (its destroy handler clears the field).
+        if (self.text_dialog) |td| td.dialog.destroy();
         if (self.resize_idle != 0) _ = glib.Source.remove(self.resize_idle);
         self.resize_idle = 0;
         self.closeDocument();
@@ -1384,10 +1391,14 @@ const DocView = struct {
         var found: std.ArrayList([2]u32) = .empty;
         defer found.deinit(self.allocator);
         for (0..self.pages) |i| {
+            if (self.matches.items.len >= max_search_matches) break;
             const lay = s.layout(i) catch continue;
             found.clearRetainingCapacity();
             lay.find(self.allocator, text, &found) catch continue;
-            for (found.items) |r| self.matches.append(self.allocator, .{ .page = i, .start = r[0], .end = r[1] }) catch {};
+            for (found.items) |r| {
+                if (self.matches.items.len >= max_search_matches) break;
+                self.matches.append(self.allocator, .{ .page = i, .start = r[0], .end = r[1] }) catch {};
+            }
         }
         self.updateStatus();
         if (self.matches.items.len > 0) {
@@ -1978,6 +1989,9 @@ const DocView = struct {
         dialog: *gtk.Window,
         view: *gtk.TextView,
         field_name: ?[:0]u8 = null,
+        /// The document's generation when the dialog opened: OCR or a reload
+        /// renumbers objects, and `num` then names another one.
+        generation: u32 = 0,
     };
 
     fn openTextDialog(self: *DocView, act: *Act, title: [:0]const u8, initial: []const u8, deletable: bool) void {
@@ -2008,7 +2022,8 @@ const DocView = struct {
         const ok = gtk.Button.newWithLabel(common.tr("OK"));
         ok.as(gtk.Widget).addCssClass("suggested-action");
         const td = self.allocator.create(TextDialog) catch return;
-        td.* = .{ .act = act, .dialog = dialog, .view = view };
+        td.* = .{ .act = act, .dialog = dialog, .view = view, .generation = if (self.session) |s| s.generation else 0 };
+        self.text_dialog = td;
         if (act.text) |t| td.field_name = t;
         if (deletable) {
             const del = gtk.Button.newWithLabel(common.tr("Delete"));
@@ -2026,12 +2041,17 @@ const DocView = struct {
         _ = view.as(gtk.Widget).grabFocus();
     }
 
+    fn staleDialog(self: *DocView) void {
+        common.dialogs.showError(self.window.as(gtk.Window), common.tr("Not applied"), common.tr("The document changed while this was open (text recognition finished). Do it again."));
+    }
+
     fn onTextCancel(_: *gtk.Button, td: *TextDialog) callconv(.c) void {
         td.dialog.destroy();
     }
 
     fn onTextDestroy(_: *gtk.Window, td: *TextDialog) callconv(.c) void {
         const v = td.act.viewer;
+        if (v.text_dialog == td) v.text_dialog = null;
         if (td.act.text) |t| v.allocator.free(t);
         v.allocator.destroy(td.act);
         v.allocator.destroy(td);
@@ -2053,7 +2073,9 @@ const DocView = struct {
         // Destroying the dialog frees `td` and the act: copy what is needed first.
         const page = td.act.page;
         const num = td.act.num;
+        const stale = td.generation != s.generation;
         td.dialog.destroy();
+        if (stale) return v.staleDialog();
         s.removeAnnotation(page, num) catch |e| return v.editFailed(e);
         v.changed();
     }
@@ -2071,9 +2093,11 @@ const DocView = struct {
         const num = td.act.num;
         const box_w = td.act.w;
         const box_h = td.act.h;
+        const stale = td.generation != s.generation;
         const field_name: ?[]u8 = if (td.act.text) |t| v.allocator.dupe(u8, t) catch null else null;
         defer if (field_name) |f| v.allocator.free(f);
         td.dialog.destroy();
+        if (stale) return v.staleDialog();
         var date: [20]u8 = undefined;
         switch (action) {
             .add_note => s.addNote(page, x, y, v.meta(&date, text, .{ 1, 0.92, 0.2 })) catch |e| return v.editFailed(e),

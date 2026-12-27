@@ -212,6 +212,13 @@ pub const BookView = struct {
         const o = self.viewOptions() orelse return null;
         const pages = self.book.show(self.chapter, o, self.measure) catch return null;
         const count: u32 = @intCast(pages.pageCount());
+        // A chapter with no pages (empty or unreadable): nothing to point at.
+        if (count == 0) {
+            self.page = 0;
+            self.pending = null;
+            self.shown = .{ .chapter = self.chapter, .options = o };
+            return pages;
+        }
         if (self.pending) |pending| {
             self.page = switch (pending) {
                 .offset => |at| @intCast(pages.pageOf(at)),

@@ -6,6 +6,7 @@ const std = @import("std");
 const common = @import("common");
 const gtk = @import("gtk4");
 const gobject = @import("gobject2");
+const glib = @import("glib2");
 const main = @import("main.zig");
 const calendars = @import("calendars.zig");
 
@@ -18,10 +19,14 @@ const Manager = struct {
     app: *App,
     window: *gtk.Window,
     list: *gtk.Box,
+    /// Set when the window is destroyed; its rows are destroyed after that and
+    /// their handlers still run, so the state is freed later, in an idle.
+    dead: bool = false,
 };
 
 const Row = struct {
     manager: *Manager,
+    gpa: std.mem.Allocator,
     id: []u8,
     name: *gtk.Entry,
     color: *gtk.DropDown,
@@ -68,7 +73,14 @@ pub fn open(app: *App) void {
 
 fn onDestroy(_: *gtk.Window, m: *Manager) callconv(.c) void {
     open_manager = null;
+    m.dead = true;
+    _ = glib.idleAdd(freeManager, m);
+}
+
+fn freeManager(data: ?*anyopaque) callconv(.c) c_int {
+    const m: *Manager = @ptrCast(@alignCast(data.?));
     m.app.allocator.destroy(m);
+    return 0;
 }
 
 fn colorIndex(c: events.Color) u32 {
@@ -93,7 +105,7 @@ fn fill(m: *Manager) void {
         const del = gtk.Button.newFromIconName("user-trash-symbolic");
         del.as(gtk.Widget).setTooltipText(common.tr("Remove this calendar (its events are kept)"));
         const r = m.app.allocator.create(Row) catch continue;
-        r.* = .{ .manager = m, .id = m.app.allocator.dupe(u8, cal.id) catch continue, .name = entry, .color = color };
+        r.* = .{ .manager = m, .gpa = m.app.allocator, .id = m.app.allocator.dupe(u8, cal.id) catch continue, .name = entry, .color = color };
         _ = gtk.Entry.signals.activate.connect(entry, *Row, &onChanged, r, .{});
         _ = gtk.Widget.signals.destroy.connect(row, *Row, &onRowGone, r, .{});
         _ = gobject.Object.signals.notify.connect(color, *Row, &onColor, r, .{ .detail = "selected" });
@@ -125,11 +137,12 @@ fn colorLabel(c: events.Color) [:0]const u8 {
 }
 
 fn onRowGone(_: *gtk.Box, r: *Row) callconv(.c) void {
-    r.manager.app.allocator.free(r.id);
-    r.manager.app.allocator.destroy(r);
+    r.gpa.free(r.id);
+    r.gpa.destroy(r);
 }
 
 fn store(r: *Row) void {
+    if (r.manager.dead) return;
     const app = r.manager.app;
     const typed = std.mem.trim(u8, std.mem.span(r.name.as(gtk.Editable).getText()), " ");
     if (typed.len == 0) return;
@@ -152,6 +165,7 @@ fn onColor(_: *gtk.DropDown, _: *gobject.ParamSpec, r: *Row) callconv(.c) void {
 
 fn onDelete(_: *gtk.Button, r: *Row) callconv(.c) void {
     const m = r.manager;
+    if (m.dead) return;
     calendars.remove(m.app.allocator, &m.app.cfg, r.id) catch return;
     m.app.calendarsEdited();
     fill(m);
