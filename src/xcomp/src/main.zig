@@ -55,6 +55,8 @@ const Win = struct {
     tw: i32 = 0,
     th: i32 = 0,
     has_alpha: bool = false,
+    /// Its pictures are not 32 bits per pixel (a 16-bit visual): not drawn, and not fetched again.
+    unsupported: bool = false,
     /// The whole picture must be fetched again (it was just mapped or resized).
     full: bool = true,
     /// The part damaged since the last fetch, in window coordinates; empty when dw is 0.
@@ -131,7 +133,8 @@ var bg_tex: c.GLuint = 0;
 // Effect state.
 var ws_current: usize = 0;
 var ws_count: usize = 4;
-var cube_turn: ?struct { from: usize, to: usize, start_ms: u32 } = null;
+/// `count` is the number of desktops when the turn began: the cube keeps that many faces to its end, whatever happens meanwhile.
+var cube_turn: ?struct { from: usize, to: usize, start_ms: u32, count: usize } = null;
 /// Window animations made just before a workspace change (the window manager unmapping and mapping windows) are
 /// not shown when the cube turns instead.
 var quiet_until: u32 = 0;
@@ -438,8 +441,14 @@ fn maskShape(rects: []const c.xcb_rectangle_t, border: i32, rx: i32, ry: i32, rw
 /// Fetches what changed of a window's picture and puts it in its texture.
 fn refresh(w: *Win) void {
     if (!w.mapped or w.w <= 0 or w.h <= 0) return;
+    if (w.unsupported) {
+        _ = c.xcb_damage_subtract(conn, w.damage, c.XCB_NONE, c.XCB_NONE);
+        w.dw = 0;
+        return;
+    }
     const side = renderer.maxTextureSize();
-    if (w.w > side or w.h > side or @as(u64, @intCast(w.w)) * @as(u64, @intCast(w.h)) > most_copied_pixels) {
+    const pixels = @as(u64, @intCast(w.w)) * @as(u64, @intCast(w.h));
+    if (w.w > side or w.h > side or pixels > most_copied_pixels or texturePixels(w) + pixels > most_texture_pixels) {
         // Not drawn, and its damage taken so that it is not tried at every frame.
         _ = c.xcb_damage_subtract(conn, w.damage, c.XCB_NONE, c.XCB_NONE);
         w.dw = 0;
@@ -478,10 +487,12 @@ fn refresh(w: *Win) void {
     const need: usize = @as(usize, @intCast(rw)) * @as(usize, @intCast(rh)) * 4;
     if (len != need) {
         warn("window {x}: a {d}-bit picture is not handled", .{ w.id, reply.*.depth });
-        // Said once: tried again only when the window next changes, not at every frame.
-        w.full = false;
-        w.tw = w.w;
-        w.th = w.h;
+        // Said once, and the window is not drawn: its texture has no picture (it would show black).
+        w.unsupported = true;
+        renderer.deleteTexture(w.tex);
+        w.tex = 0;
+        w.tw = 0;
+        w.th = 0;
         return;
     }
     const data = c.xcb_get_image_data(reply)[0..len];
@@ -495,12 +506,13 @@ fn refresh(w: *Win) void {
         }
     }
     if (w.full) {
-        renderer.setImage(gpa, w.tex, rw, rh, data);
+        // A failed upload leaves the window to be fetched whole again at its next change.
+        if (!renderer.setImage(gpa, w.tex, rw, rh, data)) return;
         w.tw = rw;
         w.th = rh;
         w.full = false;
-    } else {
-        renderer.subImage(gpa, w.tex, rx, ry, rw, rh, data);
+    } else if (!renderer.subImage(gpa, w.tex, rx, ry, rw, rh, data)) {
+        w.full = true;
     }
 }
 
@@ -519,6 +531,20 @@ fn screenResized(width: u16, height: u16) void {
 /// megabytes at a time, and a program may make a window of any size.
 const most_copied_pixels = 8192 * 8192;
 
+/// The most pixels all the window textures together may hold (384 MiB): a program that maps many large
+/// windows would otherwise take all the memory of the machine.
+const most_texture_pixels: u64 = 96 * 1024 * 1024;
+
+/// The pixels the textures of the windows other than `except` hold.
+fn texturePixels(except: *const Win) u64 {
+    var sum: u64 = 0;
+    for (wins.items) |o| {
+        if (o == except or o.tex == 0 or o.tw <= 0 or o.th <= 0) continue;
+        sum += @as(u64, @intCast(o.tw)) * @as(u64, @intCast(o.th));
+    }
+    return sum;
+}
+
 fn loadBackground() void {
     renderer.deleteTexture(bg_tex);
     bg_tex = 0;
@@ -534,7 +560,7 @@ fn loadBackground() void {
     const len: usize = @intCast(c.xcb_get_image_data_length(reply));
     if (len != @as(usize, geo.*.width) * geo.*.height * 4) return;
     bg_tex = renderer.newTexture();
-    renderer.setImage(gpa, bg_tex, geo.*.width, geo.*.height, c.xcb_get_image_data(reply)[0..len]);
+    _ = renderer.setImage(gpa, bg_tex, geo.*.width, geo.*.height, c.xcb_get_image_data(reply)[0..len]);
 }
 
 // ---- effects ----------------------------------------------------------------------------------------------
@@ -733,9 +759,9 @@ fn currentCube(now: u32) ?gl.Cube {
         return null;
     }
     return .{
-        .pos = cube_mod.position(turn.from, turn.to, ws_count, anim.easeOut(f)),
+        .pos = cube_mod.position(turn.from, turn.to, turn.count, anim.easeOut(f)),
         .tilt = if (flat == null) 0.28 * @sin(std.math.pi * f) else 0,
-        .count = ws_count,
+        .count = turn.count,
         .from = turn.from,
         .to = turn.to,
         .style = flat,
@@ -776,7 +802,7 @@ fn onDesktopChanged() void {
         }
     }
     for (wins.items) |w| w.open = null;
-    cube_turn = .{ .from = from, .to = now_ws, .start_ms = now };
+    cube_turn = .{ .from = from, .to = now_ws, .start_ms = now, .count = ws_count };
     need_paint = true;
 }
 
@@ -1045,7 +1071,7 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         // Waiting: only requests, and the desktop being tracked for the cube's sake.
         if (kind == c.XCB_CLIENT_MESSAGE) {
             const e: *c.xcb_client_message_event_t = @ptrCast(ev);
-            if (e.type == a_request and e.format == 32) perform(@enumFromInt(e.data.data32[0]));
+            if (e.type == a_request and e.format == 32) perform(@fromBackingInt(@intCast(e.data.data32[0])));
         } else if (kind == c.XCB_PROPERTY_NOTIFY) {
             const e: *c.xcb_property_notify_event_t = @ptrCast(ev);
             if (e.window == root and e.atom == a_current_desktop) ws_current = @min(cardinal(root, a_current_desktop) orelse 0, 8);
@@ -1120,7 +1146,7 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         },
         c.XCB_CLIENT_MESSAGE => {
             const e: *c.xcb_client_message_event_t = @ptrCast(ev);
-            if (e.type == a_request and e.format == 32) perform(@enumFromInt(e.data.data32[0]));
+            if (e.type == a_request and e.format == 32) perform(@fromBackingInt(@intCast(e.data.data32[0])));
         },
         c.XCB_PROPERTY_NOTIFY => {
             const e: *c.xcb_property_notify_event_t = @ptrCast(ev);
@@ -1309,6 +1335,8 @@ fn selectionOwner(selection: c.xcb_atom_t) c.xcb_window_t {
 
 fn activate() void {
     if (active or gl_failed) return;
+    // The focus may have moved while compositing was off: work out the glow and dim again.
+    focus_dirty = true;
     const comp_v = c.xcb_composite_query_version_reply(conn, c.xcb_composite_query_version(conn, 0, 4), null) orelse {
         gl_failed = true;
         warn("the X server has no Composite extension: not compositing", .{});

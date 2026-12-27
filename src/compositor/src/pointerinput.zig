@@ -784,7 +784,7 @@ pub fn processCursorMotion(time: u32) void {
                 }
                 c.wlr_scene_node_set_position(&t.tree.*.node, new_left, new_top);
                 if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, new_right - new_left, new_bottom - new_top);
-                if (t.xs) |x| c.wlr_xwayland_surface_configure(x, @intCast(new_left), @intCast(new_top), @intCast(@max(new_right - new_left, 1)), @intCast(@max(new_bottom - new_top, 1)));
+                if (t.xs) |x| main.configureX(x, new_left, new_top, new_right - new_left, new_bottom - new_top);
                 titlebar.sync(t);
             }
             return;

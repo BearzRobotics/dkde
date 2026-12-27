@@ -327,9 +327,13 @@ const Stream = struct {
     fn show(self: *Stream) void {
         self.last_shown_at = nowMs();
         const src = self.map orelse return;
-        const w = self.buf_w;
-        const h = self.buf_h;
-        const swap = switch (self.buf_format) {
+        // The shape of what is mapped, not of the newest `buffer` event: that may be for a frame not yet copied.
+        const w = self.buffer_shape[0];
+        const h = self.buffer_shape[1];
+        const stride = self.buffer_shape[2];
+        if (@as(usize, stride) * h > self.map_len or stride < @as(usize, w) * 4) return;
+        const format: @TypeOf(self.buf_format) = @fromBackingInt(@intCast(self.buffer_shape[3]));
+        const swap = switch (format) {
             .argb8888, .xrgb8888 => true, // memory order B G R A
             .abgr8888, .xbgr8888 => false,
             else => return,
@@ -350,7 +354,7 @@ const Stream = struct {
         var y: usize = 0;
         while (y < h) : (y += 1) {
             const sy = if (self.y_invert) h - 1 - y else y;
-            const row_in = src[sy * self.buf_stride ..][0 .. w * 4];
+            const row_in = src[sy * stride ..][0 .. w * 4];
             const row_out = dst[y * w * 4 ..][0 .. w * 4];
             const px_in: [*]align(1) const u32 = @ptrCast(row_in.ptr);
             const px_out: [*]align(1) u32 = @ptrCast(row_out.ptr);

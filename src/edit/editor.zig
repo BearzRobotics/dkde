@@ -2725,7 +2725,7 @@ pub const Editor = struct {
         self.bulk = false;
         // The many small changes were not followed one by one: the status and the draft catch up now.
         onBufferChanged(self.cur.buffer, self.cur);
-        const n = result catch return self.flash(tr("Nothing was replaced"));
+        const n = result catch |err| return self.flash(if (err == error.MatchFailed) tr("The pattern is too complex: nothing was replaced") else tr("Nothing was replaced"));
         self.refind(false);
         var buf: [64]u8 = undefined;
         self.flash(std.fmt.bufPrintSentinel(&buf, "{d} replaced", .{n}, 0) catch "");

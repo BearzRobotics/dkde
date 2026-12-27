@@ -197,8 +197,37 @@ pub const Message = union(enum) {
     ignored,
 };
 
+/// The deepest nesting of `[` and `{` a message may have: the JSON parser recurses, and a server's message is
+/// not to be able to use up the stack.
+const max_json_depth = 128;
+
+/// True when `body` nests arrays or objects deeper than `limit` (text inside strings does not count).
+fn tooDeep(body: []const u8, limit: usize) bool {
+    var depth: usize = 0;
+    var in_string = false;
+    var i: usize = 0;
+    while (i < body.len) : (i += 1) {
+        const ch = body[i];
+        if (in_string) {
+            if (ch == '\\') i += 1 else if (ch == '"') in_string = false;
+            continue;
+        }
+        switch (ch) {
+            '"' => in_string = true,
+            '[', '{' => {
+                depth += 1;
+                if (depth > limit) return true;
+            },
+            ']', '}' => depth -|= 1,
+            else => {},
+        }
+    }
+    return false;
+}
+
 /// Reads one message; everything it returns lives in `arena`.
 pub fn parseMessage(arena: std.mem.Allocator, body: []const u8) !Message {
+    if (tooDeep(body, max_json_depth)) return error.BadMessage;
     const root = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{}) catch return error.BadMessage;
     if (root != .object) return .ignored;
     const obj = root.object;
@@ -221,6 +250,17 @@ pub fn parseMessage(arena: std.mem.Allocator, body: []const u8) !Message {
         return .{ .response = .{ .id = n, .result = obj.get("result") orelse .null, .failed = false } };
     }
     return .ignored;
+}
+
+test "a message nested too deeply is refused" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const deep = try a.alloc(u8, 1 << 20);
+    @memset(deep, '[');
+    try std.testing.expectError(error.BadMessage, parseMessage(a, deep));
+    try std.testing.expect(!tooDeep("{\"a\": \"[[[[\\\"[[\", \"b\": [1, [2]]}", 4));
+    try std.testing.expect(tooDeep("[[[[[1]]]]]", 4));
 }
 
 fn num(v: ?std.json.Value) u32 {
@@ -256,7 +296,7 @@ pub fn diagnostics(arena: std.mem.Allocator, params: std.json.Value, max: usize)
                 .column = num(field(s, "character")),
                 .end_line = num(field(e, "line")),
                 .end_column = num(field(e, "character")),
-                .severity = if (sev_n >= 1 and sev_n <= 4) @enumFromInt(sev_n) else .err,
+                .severity = if (sev_n >= 1 and sev_n <= 4) @fromBackingInt(@intCast(sev_n)) else .err,
                 .message = msg,
             });
         }

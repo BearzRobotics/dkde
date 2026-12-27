@@ -247,6 +247,21 @@ pub fn applyFile(text: []const u8, rel_path: []const u8, s: *Settings) bool {
     return root;
 }
 
+/// True when `path` (after links) is a regular file, found without opening it.
+fn isRegularFile(path: []const u8) bool {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return false;
+    var st: std.os.linux.Statx = undefined;
+    const rc = std.os.linux.statx(std.c.AT.FDCWD, z, 0, .{ .TYPE = true }, &st);
+    return std.os.linux.errno(rc) == .SUCCESS and (st.mode & 0o170000) == 0o100000;
+}
+
+test "only a regular file counts as an .editorconfig" {
+    try std.testing.expect(!isRegularFile("/dev/null"));
+    try std.testing.expect(!isRegularFile("/nonexistent/.editorconfig"));
+    try std.testing.expect(isRegularFile("/etc/passwd"));
+}
+
 /// The settings for the file at absolute `path`, reading `.editorconfig` files from its folder upward. Files nearer
 /// the file win over those above them.
 pub fn forPath(gpa: std.mem.Allocator, path: []const u8) Settings {
@@ -263,7 +278,8 @@ pub fn forPath(gpa: std.mem.Allocator, path: []const u8) Settings {
     while (depth < 40) : (depth += 1) {
         const file = std.fmt.allocPrint(gpa, "{s}/.editorconfig", .{if (dir.len == 0) "" else dir}) catch break;
         defer gpa.free(file);
-        const text = @import("common").fsio.readFile(gpa, file, 256 * 1024) catch null;
+        // Only a regular file is read: opening a pipe would wait for ever.
+        const text = if (isRegularFile(file)) @import("common").fsio.readFile(gpa, file, 256 * 1024) catch null else null;
         if (text) |t| {
             found.append(gpa, t) catch {
                 gpa.free(t);

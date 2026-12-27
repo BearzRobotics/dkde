@@ -213,8 +213,14 @@ pub fn replaceText(gpa: std.mem.Allocator, re: *glib.Regex, text: []const u8, re
     var count: usize = 0;
     var last: usize = 0;
     var info: *glib.MatchInfo = undefined;
-    _ = re.matchFull(@ptrCast(z.ptr), @intCast(z.len), 0, .{}, &info, null);
+    var match_err: ?*glib.Error = null;
+    _ = re.matchFull(@ptrCast(z.ptr), @intCast(z.len), 0, .{}, &info, &match_err);
     defer info.free();
+    // A pattern that gives up (the match limit) must not look like "no more matches": that would replace only a part.
+    if (match_err) |e| {
+        e.free();
+        return error.MatchFailed;
+    }
     while (info.matches() != 0) {
         var s: c_int = 0;
         var e: c_int = 0;
@@ -225,7 +231,13 @@ pub fn replaceText(gpa: std.mem.Allocator, re: *glib.Regex, text: []const u8, re
         try out.appendSlice(gpa, new);
         last = @intCast(e);
         count += 1;
-        if (info.next(null) == 0) break;
+        if (info.next(&match_err) == 0) {
+            if (match_err) |err| {
+                err.free();
+                return error.MatchFailed;
+            }
+            break;
+        }
     }
     try out.appendSlice(gpa, text[last..]);
     return .{ .text = try out.toOwnedSlice(gpa), .count = count };
@@ -249,8 +261,13 @@ pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Reg
         const text = std.mem.span(raw);
         var counter: CharCounter = .{ .text = text };
         var info: *glib.MatchInfo = undefined;
-        _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), 0, .{}, &info, null);
+        var match_err: ?*glib.Error = null;
+        _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), 0, .{}, &info, &match_err);
         defer info.free();
+        if (match_err) |e| {
+            e.free();
+            return error.MatchFailed;
+        }
         while (info.matches() != 0) {
             var s: c_int = 0;
             var e: c_int = 0;
@@ -264,7 +281,13 @@ pub fn replaceAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Reg
                     return err;
                 };
             }
-            if (info.next(null) == 0) break;
+            if (info.next(&match_err) == 0) {
+                if (match_err) |err| {
+                    err.free();
+                    return error.MatchFailed;
+                }
+                break;
+            }
         }
     }
     if (changes.items.len == 0) return 0;

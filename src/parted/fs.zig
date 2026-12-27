@@ -56,7 +56,8 @@ pub const table = [_]Fs{
     .{ .id = "vfat", .name = "FAT32", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "32" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .grow = "fatresize -s max \"$DEV\"", .shrink = "fatresize -s {B} \"$DEV\"", .package = "dosfstools (fatresize to resize)" },
     .{ .id = "vfat16", .name = "FAT16", .mkfs = "mkfs.vfat", .mkfs_flags = &.{ "-F", "16" }, .label_flag = "-n", .check = &.{ "fsck.vfat", "-n" }, .relabel = "fatlabel \"$DEV\" $LABEL", .package = "dosfstools" },
     .{ .id = "exfat", .name = "exFAT", .mkfs = "mkfs.exfat", .label_flag = "-L", .check = &.{ "fsck.exfat", "-n" }, .relabel = "exfatlabel \"$DEV\" $LABEL", .package = "exfatprogs" },
-    .{ .id = "ntfs", .name = "NTFS", .mkfs = "mkfs.ntfs", .mkfs_flags = &.{"-Q"}, .label_flag = "-L", .check = &.{ "ntfsfix", "-n" }, .relabel = "ntfslabel \"$DEV\" $LABEL", .grow = "ntfsresize -f \"$DEV\"", .shrink = "ntfsresize -f -s {B} \"$DEV\"", .package = "ntfs-3g" },
+    // No -f: ntfsresize then refuses a volume flagged for a check (Windows fast start), which must be shut down properly first. It asks to proceed, hence the "y".
+    .{ .id = "ntfs", .name = "NTFS", .mkfs = "mkfs.ntfs", .mkfs_flags = &.{"-Q"}, .label_flag = "-L", .check = &.{ "ntfsfix", "-n" }, .relabel = "ntfslabel \"$DEV\" $LABEL", .grow = "echo y | ntfsresize \"$DEV\"", .shrink = "echo y | ntfsresize -s {B} \"$DEV\"", .package = "ntfs-3g" },
     .{ .id = "f2fs", .name = "F2FS", .mkfs = "mkfs.f2fs", .mkfs_flags = &.{"-f"}, .label_flag = "-l", .check = &.{ "fsck.f2fs", "--dry-run" }, .grow = "resize.f2fs \"$DEV\"", .no_resize_reason = "F2FS can only grow.", .package = "f2fs-tools", .owned = true },
     .{ .id = "jfs", .name = "JFS", .mkfs = "mkfs.jfs", .mkfs_flags = &.{"-q"}, .label_flag = "-L", .check = &.{ "jfs_fsck", "-n" }, .relabel = "jfs_tune -L $LABEL \"$DEV\"", .package = "jfsutils", .owned = true },
     .{ .id = "reiserfs", .name = "ReiserFS", .mkfs = "mkfs.reiserfs", .mkfs_flags = &.{ "-f", "-q" }, .label_flag = "-l", .check = &.{ "reiserfsck", "--check" }, .relabel = "reiserfstune -l $LABEL \"$DEV\"", .grow = "resize_reiserfs \"$DEV\"", .shrink = "resize_reiserfs -s {B} \"$DEV\"", .package = "reiserfsprogs", .owned = true },
@@ -122,10 +123,10 @@ fn replaceAll(arena: Allocator, text: []const u8, needle: []const u8, with: []co
 pub fn partScript(arena: Allocator, image: ?[]const u8, number: u32, dev: []const u8, body: []const u8) Allocator.Error![]const []const u8 {
     var s: std.ArrayList(u8) = .empty;
     if (image) |img| {
-        try s.print(arena, "set -e; L=$(losetup --show -fP {s}); trap 'losetup -d \"$L\"' EXIT; i=0; while [ ! -b \"${{L}}p{d}\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; DEV=\"${{L}}p{d}\"; {s}", .{ try quote(arena, img), number, number, body });
+        try s.print(arena, "set -e; L=$(losetup --show -fP {s}); trap 'losetup -d \"$L\"' EXIT; i=0; while [ ! -b \"${{L}}p{d}\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; DEV=\"${{L}}p{d}\"; [ -b \"$DEV\" ] || {{ echo \"$DEV did not appear\" >&2; exit 1; }}; {s}", .{ try quote(arena, img), number, number, body });
     } else {
         // A partition created a moment ago may need a moment to appear.
-        try s.print(arena, "set -e; DEV={s}; udevadm settle 2>/dev/null || true; i=0; while [ ! -b \"$DEV\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; {s}", .{ try quote(arena, dev), body });
+        try s.print(arena, "set -e; DEV={s}; udevadm settle 2>/dev/null || true; i=0; while [ ! -b \"$DEV\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; [ -b \"$DEV\" ] || {{ echo \"$DEV did not appear\" >&2; exit 1; }}; {s}", .{ try quote(arena, dev), body });
     }
     return arena.dupe([]const u8, &.{ "sh", "-c", s.items });
 }
@@ -275,7 +276,7 @@ pub fn newImage(arena: Allocator, path: []const u8, size_mib: u64, table_kind: [
     return arena.dupe([]const u8, &.{
         // An empty file (the self-test's placeholder) may be filled; anything with content, a device or a
         // link is refused: truncate would resize it and mklabel would replace its partition table.
-        "sh", "-c", "if [ -L \"$1\" ] || { [ -e \"$1\" ] && { [ -s \"$1\" ] || [ ! -f \"$1\" ]; }; }; then echo \"$1 already exists: choose a name that is not in use\" >&2; exit 1; fi; truncate -s \"$2\" \"$1\" && { [ \"$3\" = none ] || parted -s \"$1\" mklabel \"$3\"; }", "sh",
+        "sh", "-c",                                               "if [ -L \"$1\" ] || { [ -e \"$1\" ] && { [ -s \"$1\" ] || [ ! -f \"$1\" ]; }; }; then echo \"$1 already exists: choose a name that is not in use\" >&2; exit 1; fi; truncate -s \"$2\" \"$1\" && { [ \"$3\" = none ] || parted -s \"$1\" mklabel \"$3\"; }", "sh",
         path, try std.fmt.allocPrint(arena, "{d}M", .{size_mib}), table_kind,
     });
 }

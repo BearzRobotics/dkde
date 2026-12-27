@@ -68,7 +68,15 @@ pub fn plan(gpa: std.mem.Allocator, paths: []const []const u8, re: *glib.Regex, 
             skipped += 1;
             continue;
         }
-        const r = try search.replaceText(gpa, re, text, replacement, opts);
+        const r = search.replaceText(gpa, re, text, replacement, opts) catch |e| switch (e) {
+            // The pattern gave up on this file: it is left as it is, and counted as skipped.
+            error.MatchFailed => {
+                gpa.free(text);
+                skipped += 1;
+                continue;
+            },
+            else => return e,
+        };
         if (r.count == 0 or std.mem.eql(u8, r.text, text)) {
             gpa.free(r.text);
             gpa.free(text);

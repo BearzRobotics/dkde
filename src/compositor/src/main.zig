@@ -699,11 +699,18 @@ fn publishOutputs() void {
 
 /// Applies (or only tests) what a client asked for. True when every output accepted it.
 fn applyOutputConfig(cfg: *c.wlr_output_configuration_v1, test_only: bool) bool {
+    // Every head is tested first, so one that fails leaves the others as they were.
+    if (!test_only and !applyOutputConfig(cfg, true)) return false;
     var ok = true;
     var node: *c.struct_wl_list = @ptrCast(cfg.heads.next);
     while (node != &cfg.heads) : (node = @ptrCast(node.next)) {
         const head: *c.wlr_output_configuration_head_v1 = @fieldParentPtr("link", node);
         const output = head.state.output;
+        // A position far outside any screen would overflow the layout's sums (the client chooses it).
+        if (head.state.enabled and (@abs(head.state.x) > 1 << 20 or @abs(head.state.y) > 1 << 20)) {
+            ok = false;
+            continue;
+        }
         var state: c.wlr_output_state = undefined;
         c.wlr_output_state_init(&state);
         c.wlr_output_head_v1_state_apply(&head.state, &state);
@@ -1578,7 +1585,7 @@ pub fn place(t: *Toplevel, frame: layout.Rect) void {
     c.wlr_scene_node_set_position(&t.tree.*.node, r.x, r.y);
     // A panel with a large exclusive zone can leave no room at all: a size below zero aborts wlroots.
     if (t.xdg) |x| _ = c.wlr_xdg_toplevel_set_size(x, @max(r.w, 0), @max(r.h, 0));
-    if (t.xs) |x| c.wlr_xwayland_surface_configure(x, @intCast(r.x), @intCast(r.y), @intCast(@max(r.w, 1)), @intCast(@max(r.h, 1)));
+    if (t.xs) |x| configureX(x, r.x, r.y, r.w, r.h);
 }
 
 /// Places a window in a tiling cell and tells it so (clients then draw square, shadowless windows).
@@ -1896,6 +1903,12 @@ fn onXSceneDestroy(listener: ?*c.wl_listener, _: ?*anyopaque) callconv(.c) void 
 }
 
 /// The program asks to move or resize itself. Floating windows may; a tiled one is put back in its cell.
+/// Sends an X window its place. X11 positions are 16 bits: a layout offset plus a position, or a size a client
+/// asked for, can be beyond that, and an out-of-range cast would abort the compositor.
+pub fn configureX(xs: *c.wlr_xwayland_surface, x: anytype, y: anytype, w: anytype, h: anytype) void {
+    c.wlr_xwayland_surface_configure(xs, std.math.lossyCast(i16, x), std.math.lossyCast(i16, y), std.math.lossyCast(u16, @max(w, 1)), std.math.lossyCast(u16, @max(h, 1)));
+}
+
 fn onXRequestConfigure(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     const t: *Toplevel = @fieldParentPtr("x_request_configure", listener.?);
     const ev: *c.wlr_xwayland_surface_configure_event = @ptrCast(@alignCast(data));
@@ -1909,7 +1922,7 @@ fn onXRequestConfigure(listener: ?*c.wl_listener, data: ?*anyopaque) callconv(.c
     const bar = titlebar.barHeight(t);
     if (t.cell) |cell| {
         const r = decor.content(cell, bar);
-        c.wlr_xwayland_surface_configure(xs, @intCast(r.x), @intCast(r.y), @intCast(@max(r.w, 1)), @intCast(@max(r.h, 1)));
+        configureX(xs, r.x, r.y, r.w, r.h);
         return;
     }
     // A program may ask for the top of the screen: its title bar stays below the panel.
@@ -4074,17 +4087,19 @@ pub fn main(init: std.process.Init.Minimal) !void {
     unlisten(&server.start_drag);
     extras.finish();
     inputmethod.finish();
-    // Shut down in the order wlroots wants: clients, then the scene, then the rest.
+    // Shut down in the order wlroots wants: clients, then the backend (each output's destroy handler still
+    // looks its scene output up, so the scene must outlive it), then the scene, then the rest.
     c.wl_display_destroy_clients(display);
+    if (!backend_gone) {
+        unlisten(&backend_destroy);
+        c.wlr_backend_destroy(backend);
+        backend_gone = true;
+    }
     c.wlr_scene_node_destroy(&scene.*.tree.node);
     // Settings may have replaced the one made at the start.
     c.wlr_xcursor_manager_destroy(server.cursor_mgr);
     c.wlr_cursor_destroy(cursor);
     c.wlr_allocator_destroy(allocator);
     c.wlr_renderer_destroy(renderer);
-    if (!backend_gone) {
-        unlisten(&backend_destroy);
-        c.wlr_backend_destroy(backend);
-    }
     c.wl_display_destroy(display);
 }

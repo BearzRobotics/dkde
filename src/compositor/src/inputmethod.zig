@@ -306,6 +306,18 @@ fn surfaceOrigin(surface: *c.wlr_surface) ?[2]c_int {
     return .{ x - xdg.*.geometry.x, y - xdg.*.geometry.y };
 }
 
+/// The text field's rectangle comes from the client: far outside any screen is as good as at the edge.
+const rect_limit: c_int = 1 << 20;
+
+fn clampRect(r: c.wlr_box) c.wlr_box {
+    return .{
+        .x = std.math.clamp(r.x, -rect_limit, rect_limit),
+        .y = std.math.clamp(r.y, -rect_limit, rect_limit),
+        .width = std.math.clamp(r.width, 0, rect_limit),
+        .height = std.math.clamp(r.height, 0, rect_limit),
+    };
+}
+
 /// Puts each candidate window under the cursor of the text field, above it when there is no
 /// room below, and inside the screen; tells it where the cursor is.
 fn placePopups() void {
@@ -313,19 +325,19 @@ fn placePopups() void {
     const surface = input.focused_surface orelse return;
     const origin = surfaceOrigin(surface) orelse return;
     var rect: c.wlr_box = std.mem.zeroes(c.wlr_box);
-    if (input.current.features & c.WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE != 0) rect = input.current.cursor_rectangle;
+    if (input.current.features & c.WLR_TEXT_INPUT_V3_FEATURE_CURSOR_RECTANGLE != 0) rect = clampRect(input.current.cursor_rectangle);
     for (popups.items) |p| {
         var sbox = rect;
         c.wlr_input_popup_surface_v2_send_text_input_rectangle(p.popup, &sbox);
-        const w = p.popup.surface.*.current.width;
-        const h = p.popup.surface.*.current.height;
-        var x = origin[0] + rect.x;
-        var y = origin[1] + rect.y + rect.height;
+        const w = std.math.clamp(p.popup.surface.*.current.width, 0, rect_limit);
+        const h = std.math.clamp(p.popup.surface.*.current.height, 0, rect_limit);
+        var x = origin[0] +| rect.x;
+        var y = origin[1] +| rect.y +| rect.height;
         if (c.wlr_output_layout_output_at(layout, @floatFromInt(x), @floatFromInt(y))) |output| {
             var area: c.wlr_box = std.mem.zeroes(c.wlr_box);
             c.wlr_output_layout_get_box(layout, output, &area);
-            if (y + h > area.y + area.height) y = origin[1] + rect.y - h;
-            if (x + w > area.x + area.width) x = area.x + area.width - w;
+            if (y +| h > area.y +| area.height) y = origin[1] +| rect.y -| h;
+            if (x +| w > area.x +| area.width) x = area.x +| area.width -| w;
             if (x < area.x) x = area.x;
             if (y < area.y) y = area.y;
         }

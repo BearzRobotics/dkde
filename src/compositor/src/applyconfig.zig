@@ -635,7 +635,20 @@ pub fn loadConfig() void {
 pub const max_settings_bytes = 1024 * 1024;
 
 pub fn readFile(path: [:0]const u8) ?[]u8 {
-    const file = c.fopen(path.ptr, "rb") orelse return null;
+    // Opened without waiting (a pipe at this path would block the compositor until something wrote to it) and
+    // only taken when it is a regular file.
+    const fd = c.open(path.ptr, c.O_RDONLY | c.O_NONBLOCK | c.O_CLOEXEC);
+    if (fd < 0) return null;
+    var st: std.os.linux.Statx = undefined;
+    const rc = std.os.linux.statx(fd, "", std.os.linux.AT.EMPTY_PATH, .{ .TYPE = true }, &st);
+    if (std.os.linux.errno(rc) != .SUCCESS or (st.mode & 0o170000) != 0o100000) {
+        _ = c.close(fd);
+        return null;
+    }
+    const file = c.fdopen(fd, "rb") orelse {
+        _ = c.close(fd);
+        return null;
+    };
     defer _ = c.fclose(file);
     var list: std.ArrayList(u8) = .empty;
     var buf: [4096]u8 = undefined;
@@ -826,7 +839,8 @@ pub const default_autostart =
     "[ -f \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" ] && sh \"${XDG_CONFIG_HOME:-$HOME/.config}/dkde/display.sh\" &\n" ++
     "(n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null && [ $n -lt 5 ]; do t=$(date +%s); dkde-idle; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; sleep 2; done\n" ++
     " [ $n -ge 5 ] && command -v notify-send >/dev/null 2>&1 && notify-send -u critical 'Screen lock' 'dkde-idle keeps ending: the screen will not lock by itself.') &\n" ++
-    "command -v pkexec >/dev/null 2>&1 && dkde-polkit &\n" ++
+    // The authentication agent is started again when it ends (it ends when logind has no session for it yet).
+    "command -v pkexec >/dev/null 2>&1 && (n=0; while kill -0 \"$DKDE_SESSION_PID\" 2>/dev/null; do t=$(date +%s); dkde-polkit; if [ $(($(date +%s) - t)) -lt 10 ]; then n=$((n + 1)); else n=0; fi; if [ $n -ge 5 ]; then sleep 30; else sleep 2; fi; done) &\n" ++
     // Sound: the audio server, its session manager and the PulseAudio socket. Left alone when something else
     // already runs it (the socket is there: systemd user units, a dinit user service); the other two wait for
     // the first one's socket, which they connect to.
@@ -871,8 +885,13 @@ pub fn runAutostart() void {
     const script_path = std.fmt.bufPrintSentinel(&path_buf, "{s}/dkde-autostart.XXXXXX", .{dir}, 0) catch return;
     const fd = c.mkstemp(script_path.ptr);
     if (fd < 0) return;
-    _ = c.write(fd, default_autostart.ptr, default_autostart.len);
+    // A cut-off script must not run: a short write ends it.
+    const wrote = c.write(fd, default_autostart.ptr, default_autostart.len);
     _ = c.close(fd);
+    if (wrote != default_autostart.len) {
+        _ = c.unlink(script_path.ptr);
+        return;
+    }
     var cmd_buf: [1100]u8 = undefined;
     const cmd = std.fmt.bufPrint(&cmd_buf, "sh '{s}'; rm -f '{s}'", .{ script_path, script_path }) catch return;
     runCommand(cmd);

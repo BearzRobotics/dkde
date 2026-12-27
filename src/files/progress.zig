@@ -389,6 +389,10 @@ const Entry = struct {
             } else if (!cancelled and final.failed == 0 and final.skipped == 0) {
                 if (self.indicator.when_done) |done| done.call(done.data, plan) else plan.deinit(allocator);
             } else plan.deinit(allocator);
+        } else if (!cancelled and final.files_done > 0) {
+            // No plan (a name was taken, so something may have been replaced, or it is not on this computer):
+            // the older entries may name files that are now different, so the journal is cleared too.
+            if (self.indicator.when_done) |done| done.call(done.data, .{ .kind = .move, .pairs = &.{} });
         }
         var title_buf: [512]u8 = undefined;
         const verb = if (final.mode == .copy) "Copied" else "Moved";

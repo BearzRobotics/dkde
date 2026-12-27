@@ -89,7 +89,23 @@ pub const Problem = enum {
     twice,
     /// A file that is not being renamed has this name.
     taken,
+    /// The old or the new name is not UTF-8: GIO cannot rename through such a name, so the file would be left under a temporary one.
+    not_utf8,
 };
+
+/// Overwrites every byte that is not part of valid UTF-8 with '?', in place, so the text can go to GTK.
+pub fn scrubUtf8(text: []u8) void {
+    var i: usize = 0;
+    while (i < text.len) {
+        const n: usize = std.unicode.utf8ByteSequenceLength(text[i]) catch 0;
+        if (n > 0 and i + n <= text.len and std.unicode.utf8ValidateSlice(text[i..][0..n])) {
+            i += n;
+        } else {
+            text[i] = '?';
+            i += 1;
+        }
+    }
+}
 
 pub const Plan = struct {
     new_names: [][]u8,
@@ -148,6 +164,8 @@ pub fn plan(a: std.mem.Allocator, old_names: []const []const u8, others: []const
             .not_a_name
         else if (n.len > name_max)
             .too_long
+        else if (!std.unicode.utf8ValidateSlice(n) or (!std.mem.eql(u8, n, old_names[i]) and !std.unicode.utf8ValidateSlice(old_names[i])))
+            .not_utf8
         else
             .none;
         if (problems[i] != .none) continue;
@@ -214,6 +232,8 @@ test "a plan names what is wrong, and what needs a temporary name" {
     try expectProblems(&.{"a.txt"}, &.{}, .{ .pattern = ".." }, &.{.not_a_name}, &.{false});
     // A shift: file1 becomes file2, file2 becomes file3: the first two want a name another one has now.
     try expectProblems(&.{ "file1", "file2", "file3" }, &.{}, .{ .pattern = "file[C]", .start = 2 }, &.{ .none, .none, .none }, &.{ true, true, false });
+    // A name that is not UTF-8 cannot be renamed through GIO.
+    try expectProblems(&.{"caf\xe9.txt"}, &.{}, .{ .pattern = "x[E]" }, &.{.not_utf8}, &.{false});
     // Nothing changes: fine, but there is nothing to do.
     const a = std.testing.allocator;
     const p = try plan(a, &.{"a"}, &.{}, .{});
@@ -278,7 +298,7 @@ fn fuzzBulk(_: void, smith: *std.testing.Smith) anyerror!void {
         .start = if (tail.len > 0) tail[0] else 1,
         .step = if (tail.len > 1) tail[1] % 4 else 1,
         .digits = if (tail.len > 2) tail[2] % 6 else 1,
-        .case = if (tail.len > 4) @enumFromInt(tail[4] % 3) else .keep,
+        .case = if (tail.len > 4) @fromBackingInt(@intCast(tail[4] % 3)) else .keep,
     };
     const p = try plan(a, old[0..count], &.{}, o);
     defer p.deinit(a);
@@ -327,4 +347,13 @@ test "fuzz: a plan without problems loses and replaces nothing, swaps included" 
         "a1ab1.b.1a.[C]\x02\x01\x02\x00",
         "aaa.a.b.ba[N]x[E]ab\x00",
     } });
+}
+
+test "scrubUtf8 leaves valid text and masks the rest" {
+    var ok = "caf\xc3\xa9".*;
+    scrubUtf8(&ok);
+    try std.testing.expectEqualStrings("caf\xc3\xa9", &ok);
+    var bad = "caf\xe9.txt".*;
+    scrubUtf8(&bad);
+    try std.testing.expectEqualStrings("caf?.txt", &bad);
 }

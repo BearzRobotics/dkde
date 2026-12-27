@@ -236,6 +236,8 @@ fn die(c: *Client) void {
     c.dead = true;
     const self = c.editor;
     c.cancellable.cancel();
+    // A server that hung, or that sent something unusable, must not stay running (GLib reaps it when it ends).
+    c.sub.forceExit();
     for (self.docs.items) |d| if (d.lsp_client == c) {
         d.lsp_client = null;
         clearDiagnostics(d);

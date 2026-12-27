@@ -2229,23 +2229,26 @@ pub const FilesWindow = struct {
         if (edit.finished) return;
         edit.finished = true;
         const self = edit.window;
+        // The record is freed when the entry is finalised, which `remove` may do: copy what is needed first.
+        const label = edit.label;
+        const ctx = edit.ctx;
         if (self.inline_edit == edit) self.inline_edit = null;
         const typed = self.allocator.dupeSentinel(u8, std.mem.span(edit.entry.as(gtk.Editable).getText()), 0) catch null;
         defer if (typed) |t| self.allocator.free(t);
         edit.box.remove(edit.entry.as(gtk.Widget));
-        edit.label.as(gtk.Widget).setVisible(1);
+        label.as(gtk.Widget).setVisible(1);
         // The list gets the keyboard back, so the arrow keys and F2 work again.
         _ = self.view_stack.as(gtk.Widget).grabFocus();
 
-        const name = typed orelse return onRenameText(edit.ctx, null);
-        if (!accept) return onRenameText(edit.ctx, null);
+        const name = typed orelse return onRenameText(ctx, null);
+        if (!accept) return onRenameText(ctx, null);
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null) {
             const empty = name.len == 0;
-            onRenameText(edit.ctx, null);
+            onRenameText(ctx, null);
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Not a name"), if (empty) common.tr("A name cannot be empty.") else common.tr("A name cannot contain a slash (/)."));
             return;
         }
-        onRenameText(edit.ctx, name);
+        onRenameText(ctx, name);
     }
 
     /// The record lives as long as the text box: its signals can still arrive after the edit is over.

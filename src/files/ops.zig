@@ -114,7 +114,11 @@ fn removeAt(dirfd: c_int, name: [*:0]const u8, shown: []const u8, failures: *Fai
         return failures.note(shown, errnoText());
     }
     const fd = openat(dirfd, name, 0 | o_directory | o_nofollow | o_cloexec);
-    if (fd < 0) return failures.note(shown, errnoText());
+    if (fd < 0) {
+        // EPERM from a file is the answer (immutable, append-only, a sticky folder), not the "not a folder" of the second try.
+        if (first == @backingInt(e.PERM) and std.c._errno().* == @backingInt(e.NOTDIR)) return failures.note(shown, std.mem.span(strerror(first)));
+        return failures.note(shown, errnoText());
+    }
     const dir = fdopendir(fd) orelse {
         _ = close(fd);
         return failures.note(shown, errnoText());

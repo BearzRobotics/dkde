@@ -213,9 +213,11 @@ fn refresh(d: *Dialog) void {
             .too_long => "   (too long)",
             .twice => "   (same name as another)",
             .taken => "   (already there)",
+            .not_utf8 => "   (name is not UTF-8)",
         };
         text.print(a, "{s}  \u{2192}  {s}{s}\n", .{ old, new, note }) catch break;
     }
+    bulk.scrubUtf8(text.items);
     text.append(a, 0) catch return;
     d.preview.setText(@ptrCast(text.items.ptr));
     d.ok.as(gtk.Widget).setSensitive(@intFromBool(p.ok(@ptrCast(d.names))));

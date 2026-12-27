@@ -110,39 +110,70 @@ fn isRule(t: []const u8) bool {
     return true;
 }
 
+/// Remembers where a search over a line ended, so that the next search from a later place need not scan the same
+/// text again: many unmatched openers on one long line would otherwise cost the square of its length.
+const Finder = struct {
+    from: usize = 0,
+    result: ?usize = null,
+    valid: bool = false,
+
+    fn known(self: *const Finder, from: usize) bool {
+        return self.valid and from >= self.from and (self.result == null or from <= self.result.?);
+    }
+
+    fn scalar(self: *Finder, text: []const u8, from: usize, ch: u8) ?usize {
+        if (self.known(from)) return self.result;
+        self.* = .{ .from = from, .result = std.mem.indexOfScalarPos(u8, text, from, ch), .valid = true };
+        return self.result;
+    }
+
+    fn pair(self: *Finder, text: []const u8, from: usize, pat: []const u8) ?usize {
+        if (self.known(from)) return self.result;
+        self.* = .{ .from = from, .result = std.mem.indexOfPos(u8, text, from, pat), .valid = true };
+        return self.result;
+    }
+};
+
 /// Splits one line into runs for `code`, **bold**, *italic*, __bold__, _italic_ and [text](url); `base` is the
 /// style around them.
 fn inline_runs(arena: std.mem.Allocator, out: *std.ArrayList(Run), text: []const u8, base: Style) !void {
     var i: usize = 0;
     var start: usize = 0;
+    var tick: Finder = .{};
+    var star2: Finder = .{};
+    var under2: Finder = .{};
+    var star1: Finder = .{};
+    var under1: Finder = .{};
+    var bracket: Finder = .{};
+    var paren: Finder = .{};
     while (i < text.len) {
         const c = text[i];
         var consumed: usize = 0;
         var style: Style = base;
         var inner: []const u8 = "";
         if (c == '`') {
-            if (std.mem.indexOfScalarPos(u8, text, i + 1, '`')) |e| {
+            if (tick.scalar(text, i + 1, '`')) |e| {
                 style = .code;
                 inner = text[i + 1 .. e];
                 consumed = e + 1 - i;
             }
         } else if ((c == '*' or c == '_') and i + 1 < text.len and text[i + 1] == c) {
             const pat = text[i .. i + 2];
-            if (std.mem.indexOfPos(u8, text, i + 2, pat)) |e| if (e > i + 2) {
+            if ((if (c == '*') &star2 else &under2).pair(text, i + 2, pat)) |e| if (e > i + 2) {
                 style = .bold;
                 inner = text[i + 2 .. e];
                 consumed = e + 2 - i;
             };
         } else if (c == '*' or (c == '_' and (i == 0 or !std.ascii.isAlphanumeric(text[i - 1])))) {
-            if (std.mem.indexOfScalarPos(u8, text, i + 1, c)) |e| if (e > i + 1 and text[i + 1] != ' ') {
+            if ((if (c == '*') &star1 else &under1).scalar(text, i + 1, c)) |e| if (e > i + 1 and text[i + 1] != ' ') {
                 style = .italic;
                 inner = text[i + 1 .. e];
                 consumed = e + 1 - i;
             };
         } else if (c == '[') {
-            if (std.mem.indexOfScalarPos(u8, text, i + 1, ']')) |close| {
+            if (bracket.scalar(text, i + 1, ']')) |close| {
                 if (close + 1 < text.len and text[close + 1] == '(') {
-                    if (std.mem.indexOfScalarPos(u8, text, close + 2, ')')) |e| {
+                    if (paren.scalar(text, close + 2, ')')) |e| {
                         style = .link;
                         inner = text[i + 1 .. close];
                         consumed = e + 1 - i;
@@ -204,6 +235,18 @@ test "unclosed markers stay as text" {
     const runs = try render(a, "a *b and `c and [d](e and snake_case_name");
     const all = try plain(a, runs);
     try std.testing.expectEqualStrings("a *b and `c and [d](e and snake_case_name\n", all);
+}
+
+test "a long line of unmatched markers is not quadratic" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const n = 400_000;
+    for ([_][]const u8{ "[", "`", "*", "_a", "**", "[a](" }) |piece| {
+        const src = try a.alloc(u8, piece.len * n);
+        for (0..n) |k| @memcpy(src[k * piece.len ..][0..piece.len], piece);
+        _ = try render(a, src);
+    }
 }
 
 test "fuzz: rendering never crashes" {

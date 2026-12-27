@@ -242,7 +242,9 @@ pub fn parsePartedMachine(arena: Allocator, path: []const u8, text: []const u8, 
             _ = f.next();
             const table = f.next() orelse "";
             d.size = std.fmt.parseInt(u64, std.mem.trimEnd(u8, size_b, "B"), 10) catch fallback_size;
-            d.sector = std.fmt.parseInt(u32, log, 10) catch 512;
+            // A sector size of 0 (or anything that is not a power of two) would divide by zero below.
+            const sec = std.fmt.parseInt(u32, log, 10) catch 512;
+            d.sector = if (sec >= 512 and std.math.isPowerOfTwo(sec)) sec else 512;
             d.table = try arena.dupe(u8, if (std.mem.eql(u8, table, "unknown")) "" else table);
             continue;
         }
@@ -609,6 +611,14 @@ test "parted machine output becomes an image disk" {
     try std.testing.expectEqual(@as(usize, 0), gaps.len);
 }
 
+test "a logical sector size of 0 becomes 512" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const d = try parsePartedMachine(arena.allocator(), "/tmp/z.img", "BYT;\n/tmp/z.img:67108864B:file:0:0:gpt:;\n1:1048576B:34603007B:33554432B:ext4:data:;\n", 0);
+    try std.testing.expectEqual(@as(u32, 512), d.sector);
+    _ = try freeSpace(arena.allocator(), d);
+}
+
 test "an image without a table is plain free space" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -735,4 +745,3 @@ test "a queue is applied only to the same disk, still free" {
     turned_readonly.readonly = true;
     try expect("This disk is read-only.", applyRefusal(then, &.{turned_readonly}).?);
 }
-

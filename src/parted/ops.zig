@@ -357,7 +357,7 @@ fn expectCommand(a: Allocator, op: Op, want: []const []const u8) !void {
 }
 
 /// How a script for partition 2 begins.
-const on_part_2 = "set -e; DEV='/dev/sdb2'; udevadm settle 2>/dev/null || true; i=0; while [ ! -b \"$DEV\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; ";
+const on_part_2 = "set -e; DEV='/dev/sdb2'; udevadm settle 2>/dev/null || true; i=0; while [ ! -b \"$DEV\" ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i+1)); done; [ -b \"$DEV\" ] || { echo \"$DEV did not appear\" >&2; exit 1; }; ";
 
 test "every operation becomes exactly its command" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

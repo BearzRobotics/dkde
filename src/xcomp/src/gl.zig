@@ -382,25 +382,37 @@ pub const Renderer = struct {
     }
 
     /// Makes a texture hold a w by h picture of 4-byte pixels in the X server's order (blue, green, red, other).
-    pub fn setImage(self: *Renderer, allocator: std.mem.Allocator, tex: c.GLuint, w: i32, h: i32, data: []const u8) void {
+    /// False when there was no memory to prepare it.
+    pub fn setImage(self: *Renderer, allocator: std.mem.Allocator, tex: c.GLuint, w: i32, h: i32, data: []const u8) bool {
         c.glBindTexture(c.GL_TEXTURE_2D, tex);
         if (self.bgra) {
             c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_BGRA_EXT, w, h, 0, c.GL_BGRA_EXT, c.GL_UNSIGNED_BYTE, data.ptr);
         } else {
-            const px = self.swapped(allocator, data) orelse return;
+            const px = self.swapped(allocator, data) orelse return false;
             c.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGBA, w, h, 0, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
+            self.trimScratch(allocator);
         }
+        return true;
     }
 
     /// Replaces a part of a texture's picture.
-    pub fn subImage(self: *Renderer, allocator: std.mem.Allocator, tex: c.GLuint, x: i32, y: i32, w: i32, h: i32, data: []const u8) void {
+    pub fn subImage(self: *Renderer, allocator: std.mem.Allocator, tex: c.GLuint, x: i32, y: i32, w: i32, h: i32, data: []const u8) bool {
         c.glBindTexture(c.GL_TEXTURE_2D, tex);
         if (self.bgra) {
             c.glTexSubImage2D(c.GL_TEXTURE_2D, 0, x, y, w, h, c.GL_BGRA_EXT, c.GL_UNSIGNED_BYTE, data.ptr);
         } else {
-            const px = self.swapped(allocator, data) orelse return;
+            const px = self.swapped(allocator, data) orelse return false;
             c.glTexSubImage2D(c.GL_TEXTURE_2D, 0, x, y, w, h, c.GL_RGBA, c.GL_UNSIGNED_BYTE, px.ptr);
+            self.trimScratch(allocator);
         }
+        return true;
+    }
+
+    /// A big picture's copy is not kept: the scratch would stay as large as the largest window ever seen.
+    fn trimScratch(self: *Renderer, allocator: std.mem.Allocator) void {
+        if (self.scratch.len <= 16 << 20) return;
+        allocator.free(self.scratch);
+        self.scratch = &.{};
     }
 
     fn swapped(self: *Renderer, allocator: std.mem.Allocator, data: []const u8) ?[]const u8 {
@@ -484,8 +496,8 @@ pub const Renderer = struct {
 
     fn quad(p0: [2]f32, p1: [2]f32, v_top: f32, v_bottom: f32) [6]Vertex {
         return .{
-            .{ .x = p0[0], .y = p1[1], .u = 0, .v = v_top },    .{ .x = p1[0], .y = p1[1], .u = 1, .v = v_top },    .{ .x = p0[0], .y = p0[1], .u = 0, .v = v_bottom },
-            .{ .x = p1[0], .y = p1[1], .u = 1, .v = v_top },    .{ .x = p1[0], .y = p0[1], .u = 1, .v = v_bottom }, .{ .x = p0[0], .y = p0[1], .u = 0, .v = v_bottom },
+            .{ .x = p0[0], .y = p1[1], .u = 0, .v = v_top }, .{ .x = p1[0], .y = p1[1], .u = 1, .v = v_top },    .{ .x = p0[0], .y = p0[1], .u = 0, .v = v_bottom },
+            .{ .x = p1[0], .y = p1[1], .u = 1, .v = v_top }, .{ .x = p1[0], .y = p0[1], .u = 1, .v = v_bottom }, .{ .x = p0[0], .y = p0[1], .u = 0, .v = v_bottom },
         };
     }
 
@@ -689,7 +701,7 @@ pub const Renderer = struct {
         const fx1: f32 = @floatFromInt(x1);
         const fy1: f32 = @floatFromInt(y1);
         const q = [_]Vertex{
-            .{ .x = fx0, .y = fy0, .u = 0, .v = 0 }, .{ .x = fx1, .y = fy0, .u = hu1, .v = 0 }, .{ .x = fx0, .y = fy1, .u = 0, .v = hv1 },
+            .{ .x = fx0, .y = fy0, .u = 0, .v = 0 },   .{ .x = fx1, .y = fy0, .u = hu1, .v = 0 },   .{ .x = fx0, .y = fy1, .u = 0, .v = hv1 },
             .{ .x = fx1, .y = fy0, .u = hu1, .v = 0 }, .{ .x = fx1, .y = fy1, .u = hu1, .v = hv1 }, .{ .x = fx0, .y = fy1, .u = 0, .v = hv1 },
         };
         draw(&q);
