@@ -615,6 +615,8 @@ pub const GrepPanel = struct {
         window.setTitle(common.tr("Replace in Files"));
         window.setModal(1);
         window.setTransientFor(self.editor.window.as(gtk.Window));
+        // It holds this panel: it goes when the editor does.
+        window.setDestroyWithParent(1);
         window.setDefaultSize(820, 560);
         const box = gtk.Box.new(.vertical, 8);
         common.widgets.margins(box.as(gtk.Widget), 12);

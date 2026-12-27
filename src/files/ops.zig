@@ -62,7 +62,8 @@ pub fn deleteTreeNoting(file: *gio.File, failures: *Failures) void {
     deleteTreeGio(file, failures);
 }
 
-const dirent_name_offset = 19;
+// The layout of the entry `readdir` returns is the target's own (`std.c.dirent`, as the standard library reads it).
+const dirent_name_offset = @offsetOf(std.c.dirent, "name");
 extern fn openat(dirfd: c_int, path: [*:0]const u8, flags: c_int, ...) c_int;
 extern fn unlinkat(dirfd: c_int, path: [*:0]const u8, flags: c_int) c_int;
 extern fn fdopendir(fd: c_int) ?*anyopaque;
@@ -119,6 +120,11 @@ fn removeAt(dirfd: c_int, name: [*:0]const u8, shown: []const u8, failures: *Fai
         if (first == @backingInt(e.PERM) and std.c._errno().* == @backingInt(e.NOTDIR)) return failures.note(shown, std.mem.span(strerror(first)));
         return failures.note(shown, errnoText());
     }
+    // A mount point below the item (a drive, a share, a bind mount) is not the item's own content: it is left alone.
+    if (differentDevice(dirfd, fd)) {
+        _ = close(fd);
+        return failures.note(shown, "another drive is mounted here, left as it is");
+    }
     const dir = fdopendir(fd) orelse {
         _ = close(fd);
         return failures.note(shown, errnoText());
@@ -138,6 +144,17 @@ fn removeAt(dirfd: c_int, name: [*:0]const u8, shown: []const u8, failures: *Fai
     for (names.items) |child| removeAt(fd, child.ptr, child, failures);
     _ = closedir(dir); // closes fd
     if (unlinkat(dirfd, name, at_removedir) != 0 and failures.count == before) failures.note(shown, errnoText());
+}
+
+/// Whether the two open folders are on different devices.
+fn differentDevice(parent: c_int, child: c_int) bool {
+    const linux = std.os.linux;
+    var a: linux.Statx = undefined;
+    var b: linux.Statx = undefined;
+    const mask: linux.STATX = .{ .TYPE = true };
+    if (linux.errno(linux.statx(parent, "", linux.AT.EMPTY_PATH, mask, &a)) != .SUCCESS) return false;
+    if (linux.errno(linux.statx(child, "", linux.AT.EMPTY_PATH, mask, &b)) != .SUCCESS) return false;
+    return a.dev_major != b.dev_major or a.dev_minor != b.dev_minor;
 }
 
 fn deleteTreeGio(file: *gio.File, failures: *Failures) void {
@@ -1780,6 +1797,17 @@ test "deleting a tree deletes its links, never what they point to" {
     }
     try expectContent(base, "precious/keep.txt", "keep");
     try expectContent(base, "precious/inner/deep.txt", "deep");
+}
+
+test "a folder on another device is told apart, and the name of an entry is found" {
+    try std.testing.expectEqual(@as(usize, 19), dirent_name_offset);
+    const root = openat(-100, "/", o_directory | o_cloexec);
+    const proc = openat(-100, "/proc", o_directory | o_cloexec);
+    if (root < 0 or proc < 0) return error.SkipZigTest;
+    defer _ = close(root);
+    defer _ = close(proc);
+    try std.testing.expect(differentDevice(root, proc));
+    try std.testing.expect(!differentDevice(root, root));
 }
 
 test "a tree that cannot be emptied says what stayed" {

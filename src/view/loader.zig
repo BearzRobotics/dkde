@@ -519,15 +519,20 @@ fn thumbnail(uri: [:0]const u8) ?*gdkpixbuf.Pixbuf {
     // opened, and gdk-pixbuf decodes a PNG in full before scaling it (R3-VWR-006).
     const readable = info.getFileType() == .regular and @as(u64, @intCast(@max(info.getSize(), 0))) <= max_file_bytes;
     const mtime = info.getAttributeUint64("time::modified");
+    const size: u64 = @intCast(@max(info.getSize(), 0));
     info.as(gobject.Object).unref();
     var mbuf: [24]u8 = undefined;
     const mtext = std.fmt.bufPrintSentinel(&mbuf, "{d}", .{mtime}, 0) catch return null;
+    var sbuf: [24]u8 = undefined;
+    const stext = std.fmt.bufPrintSentinel(&sbuf, "{d}", .{size}, 0) catch return null;
 
     var tbuf: [1024]u8 = undefined;
     const cached = thumbPath(&tbuf, uri);
     if (cached) |c| {
         if (gdkpixbuf.Pixbuf.newFromFile(c, null)) |pb| {
-            if (pb.getOption("tEXt::Thumb::MTime")) |m| if (std.mem.eql(u8, std.mem.span(m), mtext)) return pb;
+            // A file replaced within the same second keeps its time: the size is checked too (when the thumbnail says it).
+            const same_size = if (pb.getOption("tEXt::Thumb::Size")) |z| std.mem.eql(u8, std.mem.span(z), stext) else true;
+            if (pb.getOption("tEXt::Thumb::MTime")) |m| if (same_size and std.mem.eql(u8, std.mem.span(m), mtext)) return pb;
             pb.as(gobject.Object).unref();
         }
     }
@@ -538,22 +543,29 @@ fn thumbnail(uri: [:0]const u8) ?*gdkpixbuf.Pixbuf {
     const upright = scaled.applyEmbeddedOrientation() orelse return null;
     // The cache's own files are not thumbnailed into it.
     const cache_dir = std.mem.span(glib.getUserCacheDir());
-    if (cached) |c| if (!std.mem.startsWith(u8, std.mem.span(path), cache_dir)) save(upright, c, uri, mtext);
+    if (cached) |c| if (!std.mem.startsWith(u8, std.mem.span(path), cache_dir)) save(upright, c, uri, mtext, stext);
     return upright;
 }
 
-fn save(pb: *gdkpixbuf.Pixbuf, path: [:0]const u8, uri: [:0]const u8, mtime: [:0]const u8) void {
+fn save(pb: *gdkpixbuf.Pixbuf, path: [:0]const u8, uri: [:0]const u8, mtime: [:0]const u8, size: [:0]const u8) void {
     const dir = std.fs.path.dirname(path) orelse return;
     var dbuf: [1024]u8 = undefined;
     const dirz = std.fmt.bufPrintSentinel(&dbuf, "{s}", .{dir}, 0) catch return;
     _ = glib.mkdirWithParents(dirz, 0o700);
     var tmp_buf: [1100]u8 = undefined;
     const tmp = std.fmt.bufPrintSentinel(&tmp_buf, "{s}.dkde-view.tmp", .{path}, 0) catch return;
-    var keys = [_:null]?[*:0]const u8{ "tEXt::Thumb::URI", "tEXt::Thumb::MTime", "tEXt::Software" };
-    var values = [_:null]?[*:0]const u8{ uri.ptr, mtime.ptr, "dkde-view" };
-    if (pb.savev(tmp, "png", @ptrCast(&keys), @ptrCast(&values), null) == 0) return;
-    // Thumbnails are private (they show what is in private folders).
-    _ = std.c.chmod(tmp.ptr, 0o600);
+    var keys = [_:null]?[*:0]const u8{ "tEXt::Thumb::URI", "tEXt::Thumb::MTime", "tEXt::Thumb::Size", "tEXt::Software" };
+    var values = [_:null]?[*:0]const u8{ uri.ptr, mtime.ptr, size.ptr, "dkde-view" };
+    // Thumbnails are private (they show what is in private folders): the file is made for this user only
+    // before any byte goes in (the writer keeps the permissions of a file that is there).
+    _ = std.c.unlink(tmp.ptr);
+    const fd = std.c.open(tmp.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+    if (fd < 0) return;
+    _ = std.c.close(fd);
+    if (pb.savev(tmp, "png", @ptrCast(&keys), @ptrCast(&values), null) == 0) {
+        _ = std.c.unlink(tmp.ptr);
+        return;
+    }
     _ = std.c.rename(tmp.ptr, path.ptr);
 }
 

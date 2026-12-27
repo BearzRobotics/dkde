@@ -115,7 +115,8 @@ pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, x: f64, y: f6
     // Alt held, asks: Copy Here, Move Here, Cancel.
     const drop = target.getCurrentDrop();
     if (drop) |d| {
-        if (d.getDrag() != null and (right_drag or altHeld(self))) {
+        // Alt asks for a drag from another Files process too (its right button cannot be known here).
+        if ((d.getDrag() != null and right_drag) or altHeld(self)) {
             right_drag = false;
             return @intFromBool(askDropMode(self, target, files.items, dest, x, y));
         }
@@ -230,7 +231,9 @@ fn onDropMenuClosed(popover: *gtk.Popover, pending: *PendingDrop) callconv(.c) v
 
 fn dropMenuIdle(data: ?*anyopaque) callconv(.c) c_int {
     const pending: *PendingDrop = @ptrCast(@alignCast(data.?));
-    if (pending.choice) |mode| _ = pending.window.dropInto(pending.files.items, pending.dest, mode);
+    if (pending.choice) |mode| {
+        if (!pending.window.closing) _ = pending.window.dropInto(pending.files.items, pending.dest, mode);
+    }
     pending.finish();
     return 0;
 }
@@ -337,6 +340,8 @@ pub fn onRightDragEnd(_: *gtk.DragSource, _: *gdk.Drag, _: c_int, ctx: *ItemMenu
 
 pub fn onDragPrepare(_: *gtk.DragSource, _: f64, _: f64, ctx: *ItemMenuCtx) callconv(.c) ?*gdk.ContentProvider {
     const self = ctx.window;
+    // A right-button drag that never began leaves no drag-end behind: this plain drag is not one.
+    right_drag = false;
     // Dragging an unselected item selects just it; a selected one drags the whole selection.
     const position = ctx.item.getPosition();
     const model = self.selection.as(gtk.SelectionModel);

@@ -85,11 +85,22 @@ pub fn simulate(arena: Allocator, d: model.Disk, op: Op) Allocator.Error!model.D
             }.less);
         },
         .delete => |o| if (partIndex(d, o.number)) |i| {
-            _ = parts.orderedRemove(i);
+            const gone = parts.orderedRemove(i);
+            const msdos = std.mem.eql(u8, d.table, "msdos") or std.mem.eql(u8, d.table, "dos");
+            // Deleting the extended partition takes the logical partitions inside it with it (the model has no
+            // type for it: a primary one with logical partitions lying within its span is the container).
+            if (msdos and gone.number <= 4) {
+                const end = gone.start + gone.size / d.sector;
+                var k: usize = 0;
+                while (k < parts.items.len) {
+                    const q = parts.items[k];
+                    if (q.number >= 5 and q.start >= gone.start and q.start < end) _ = parts.orderedRemove(k) else k += 1;
+                }
+            }
             // On an msdos table the kernel and parted number the logical partitions (5 and up) in order, so
             // those after the deleted one move down by one: the next queued step must meet the numbers the
             // disk will really have by then (Delete 5, then Format 6 would otherwise format the old 7).
-            if (o.number >= 5 and (std.mem.eql(u8, d.table, "msdos") or std.mem.eql(u8, d.table, "dos"))) {
+            if (o.number >= 5 and msdos) {
                 for (parts.items) |*p| {
                     if (p.number <= o.number) continue;
                     p.number -= 1;
@@ -520,4 +531,23 @@ test "deleting a logical partition on an msdos table renumbers the ones after it
     g.parts = &logicals;
     g = try simulate(a, g, .{ .delete = .{ .number = 5 } });
     try std.testing.expectEqual(@as(u32, 6), g.parts[0].number);
+}
+
+test "deleting the extended partition takes its logical partitions out of the prediction" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var d = sampleDisk();
+    d.table = "msdos";
+    d.path = "/dev/sdz";
+    const parts = [_]model.Part{
+        .{ .path = "/dev/sdz1", .number = 1, .start = 2048, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+        .{ .path = "/dev/sdz2", .number = 2, .start = 4096, .size = 1 << 30, .fstype = "", .label = "", .mounts = &.{} },
+        .{ .path = "/dev/sdz5", .number = 5, .start = 6144, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+        .{ .path = "/dev/sdz6", .number = 6, .start = 12288, .size = 1 << 20, .fstype = "ext4", .label = "", .mounts = &.{} },
+    };
+    d.parts = &parts;
+    const after = try simulate(a, d, .{ .delete = .{ .number = 2 } });
+    try std.testing.expectEqual(@as(usize, 1), after.parts.len);
+    try std.testing.expectEqual(@as(u32, 1), after.parts[0].number);
 }

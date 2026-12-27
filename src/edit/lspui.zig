@@ -144,11 +144,17 @@ fn start(self: *Editor, lang: []const u8, cmd: []const u8, doc: *Doc) ?*Client {
         self.flash(std.fmt.bufPrintSentinel(&buf, "The language server \"{s}\" could not be started.", .{parts.strings[0][0..@min(parts.strings[0].len, 80)]}, 0) catch "");
         return null;
     };
-    const c = gpa.create(Client) catch return null;
+    const c = gpa.create(Client) catch {
+        sub.forceExit();
+        sub.as(gobject.Object).unref();
+        return null;
+    };
     c.* = .{
         .editor = self,
         .gpa = gpa,
         .language = gpa.dupe(u8, lang) catch {
+            sub.forceExit();
+            sub.as(gobject.Object).unref();
             gpa.destroy(c);
             return null;
         },
@@ -158,20 +164,33 @@ fn start(self: *Editor, lang: []const u8, cmd: []const u8, doc: *Doc) ?*Client {
         .cancellable = gio.Cancellable.new(),
         .reader = lsp.Reader.init(gpa),
     };
-    self.lsp_clients.append(gpa, c) catch return null;
-    // initialize
+    self.lsp_clients.append(gpa, c) catch {
+        // Nothing else knows this client yet: the server is stopped and the record freed.
+        sub.forceExit();
+        c.reader.deinit();
+        c.cancellable.as(gobject.Object).unref();
+        gpa.free(c.language);
+        gpa.destroy(c);
+        return null;
+    };
+    // initialize. From here on a failure ends the client (and its server) the usual way.
     var rootbuf: [4200]u8 = undefined;
     const root = projectRoot(&rootbuf, doc.path orelse "/");
-    const root_uri = lsp.pathToUri(gpa, root) catch return null;
+    const root_uri = lsp.pathToUri(gpa, root) catch return startFailed(c);
     defer gpa.free(root_uri);
     const id = c.next_id;
     c.next_id += 1;
-    const body = lsp.initializeRequest(gpa, id, root_uri, std.c.getpid()) catch return null;
+    const body = lsp.initializeRequest(gpa, id, root_uri, std.c.getpid()) catch return startFailed(c);
     defer gpa.free(body);
-    c.pending.append(gpa, .{ .id = id, .kind = .initialize, .doc = doc }) catch return null;
+    c.pending.append(gpa, .{ .id = id, .kind = .initialize, .doc = doc }) catch return startFailed(c);
     send(c, body);
     c.stdout.readBytesAsync(65536, glib.PRIORITY_DEFAULT, c.cancellable, onRead, c);
     return c;
+}
+
+fn startFailed(c: *Client) ?*Client {
+    die(c);
+    return null;
 }
 
 // ---- writing --------------------------------------------------------------------
@@ -236,6 +255,13 @@ fn die(c: *Client) void {
     c.dead = true;
     const self = c.editor;
     c.cancellable.cancel();
+    // What the dead client held is let go; the record stays (a read or write that was already started
+    // still ends in its callbacks) until the editor closes.
+    c.reader.deinit();
+    c.reader = lsp.Reader.init(c.gpa);
+    c.pending.clearAndFree(c.gpa);
+    for (c.outq.items) |m| c.gpa.free(m);
+    c.outq.clearAndFree(c.gpa);
     // A server that hung, or that sent something unusable, must not stay running (GLib reaps it when it ends).
     c.sub.forceExit();
     for (self.docs.items) |d| if (d.lsp_client == c) {

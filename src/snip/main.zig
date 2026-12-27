@@ -402,8 +402,7 @@ const Snip = struct {
 
     /// No memory or no thread for a job: the old way, on this thread.
     fn pngSavedHere(self: *Snip, texture: *gdk.Texture, path: [:0]const u8, kind: PngJob.Kind) void {
-        const ok = texture.saveToPng(path) != 0;
-        if (ok) _ = std.c.chmod(path.ptr, 0o600);
+        const ok = writePng(texture, path);
         self.pngSaved(path, kind, ok);
     }
 
@@ -417,8 +416,7 @@ const Snip = struct {
     };
 
     fn pngThread(job: *PngJob) void {
-        job.ok = job.texture.saveToPng(job.path) != 0;
-        if (job.ok) _ = std.c.chmod(job.path.ptr, 0o600); // a screenshot may show a password: for this user only
+        job.ok = writePng(job.texture, job.path);
         _ = glib.idleAdd(&pngDone, job);
     }
 
@@ -1114,6 +1112,30 @@ fn acrossScreens(x: i32, y: i32, out_w: i32, out_h: i32) [4]u32 {
     return .{ @intCast(@max(px, 0)), @intCast(@max(py, 0)), @intCast(@max(right - left, 1)), @intCast(@max(bottom - top, 1)) };
 }
 
+/// Writes the picture as a PNG into `path`, which is made for this user only from the first byte (a screenshot may
+/// show a password); `freeName` made the empty file, so its permissions are kept. A failed write leaves no file.
+fn writePng(texture: *gdk.Texture, path: [:0]const u8) bool {
+    const bytes = texture.saveToPngBytes();
+    defer bytes.unref();
+    var n: usize = 0;
+    const data: [*]const u8 = @ptrCast(bytes.getData(&n) orelse return false);
+    const fd = std.c.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+    if (fd < 0) return false;
+    var done: usize = 0;
+    var ok = true;
+    while (done < n) {
+        const w = std.c.write(fd, data + done, n - done);
+        if (w <= 0) {
+            ok = false;
+            break;
+        }
+        done += @intCast(w);
+    }
+    if (std.c.close(fd) != 0) ok = false;
+    if (!ok) _ = std.c.unlink(path.ptr);
+    return ok;
+}
+
 /// `dir`/`name`, or with a number before the ".png" when that is taken: two
 /// screenshots in one second must both be kept.
 fn freeName(allocator: std.mem.Allocator, dir: []const u8, name: []const u8) ?[:0]u8 {
@@ -1124,7 +1146,14 @@ fn freeName(allocator: std.mem.Allocator, dir: []const u8, name: []const u8) ?[:
             std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ dir, name }, 0)
         else
             std.fmt.allocPrintSentinel(allocator, "{s}/{s} ({d}).png", .{ dir, stem, n }, 0)) catch return null;
-        if (glib.fileTest(path, .{ .exists = true }) == 0) return path;
+        // The name is taken by making the file (for this user only), so two captures cannot choose one name.
+        const fd = std.c.open(path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+        if (fd >= 0) {
+            _ = std.c.close(fd);
+            return path;
+        }
+        // Anything but "taken" (no such folder, no room): the caller's save says what is wrong.
+        if (std.c._errno().* != @backingInt(std.posix.E.EXIST)) return path;
         allocator.free(path);
     }
     return null;
@@ -1138,6 +1167,9 @@ test "a second screenshot of one second gets its own name" {
     defer a.free(first);
     try std.testing.expect(std.mem.endsWith(u8, first, "/shot.png"));
     _ = glib.fileSetContents(first, "x", 1, null);
+    var st: std.os.linux.Statx = undefined;
+    try std.testing.expectEqual(std.os.linux.E.SUCCESS, std.os.linux.errno(std.os.linux.statx(std.c.AT.FDCWD, first.ptr, 0, .{ .MODE = true }, &st)));
+    try std.testing.expectEqual(@as(u32, 0o600), @as(u32, st.mode) & 0o777);
     const second = freeName(a, std.mem.span(dir), "shot.png").?;
     defer a.free(second);
     try std.testing.expect(std.mem.endsWith(u8, second, "/shot (2).png"));

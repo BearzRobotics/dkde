@@ -121,6 +121,7 @@ extern fn _exit(code: c_int) noreturn;
 extern fn alarm(seconds: c_uint) c_uint;
 extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
 extern fn dup2(old: c_int, new: c_int) c_int;
+extern fn setrlimit(resource: c_int, limit: *const [2]u64) c_int;
 extern fn mmap(addr: ?*anyopaque, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) ?*anyopaque;
 extern fn munmap(addr: *anyopaque, len: usize) c_int;
 
@@ -133,6 +134,27 @@ const shared_oom: u32 = 3;
 
 /// Longest a decoding child may run, in seconds.
 const child_seconds = 120;
+
+/// Caps the child's address space at what it uses now (read from /proc) plus room for the pixels it may make: a
+/// decoder that wants far more than its header promised then fails to allocate instead of using the machine's memory.
+/// Left alone when the current size cannot be read.
+fn limitMemory(claimed: u64) void {
+    const fd = open("/proc/self/statm", 0);
+    if (fd < 0) return;
+    defer _ = close(fd);
+    var buf: [128]u8 = undefined;
+    const n = read(fd, &buf, buf.len);
+    if (n <= 0) return;
+    const text = buf[0..@intCast(n)];
+    const end = std.mem.indexOfScalar(u8, text, ' ') orelse return;
+    const pages = std.fmt.parseInt(u64, text[0..end], 10) catch return;
+    const now = std.math.mul(u64, pages, std.heap.pageSize()) catch return;
+    // The shared pixels are in `now` already; the decoder's own copies come on top (a wide format, the conversion).
+    const room = std.math.add(u64, std.math.mul(u64, claimed, 16) catch return, 256 << 20) catch return;
+    const cap = std.math.add(u64, now, room) catch return;
+    const rlimit_as = 9;
+    _ = setrlimit(rlimit_as, &.{ cap, cap });
+}
 
 /// zigimg ends the program (a panic) on some damaged files: a chunk length near
 /// 2^32 in a PNG, an ASCII PPM whose largest value is 0, and in JPEG
@@ -158,6 +180,7 @@ fn decodeIsolated(allocator: std.mem.Allocator, bytes: []const u8, claimed: u64)
     if (pid == 0) {
         // The child: nothing here returns, or runs the parent's exit handlers.
         _ = alarm(child_seconds);
+        limitMemory(claimed);
         // A panic's stack trace is not for the user; the parent says what happened.
         const null_fd = open("/dev/null", 1);
         if (null_fd >= 0) _ = dup2(null_fd, 2);

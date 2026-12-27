@@ -279,6 +279,12 @@ pub const Editor = struct {
         if (self.dark_handler != 0) if (gtk.Settings.getDefault()) |s| gobject.signalHandlerDisconnect(s.as(gobject.Object), self.dark_handler);
         if (self.autosave_source != 0) _ = glib.Source.remove(self.autosave_source);
         self.joinDrafts();
+        // Destroyed without a close request (the session ended, the application quit): the text typed since the
+        // last timer tick is kept too, as the close would have kept it.
+        if (!self.finished) {
+            self.finished = true;
+            _ = self.writeSession(false);
+        }
         if (self.refind_source != 0) _ = glib.Source.remove(self.refind_source);
         if (self.focus_source != 0) _ = glib.Source.remove(self.focus_source);
         if (self.flash_source != 0) _ = glib.Source.remove(self.flash_source);
@@ -1793,6 +1799,14 @@ pub const Editor = struct {
     /// `.failed` when it failed for good; `.asked` when the person has been asked how to write it (the
     /// answer finishes the job). With `rename` the tab takes `path` as its name once the file is written.
     fn writeDoc(self: *Editor, doc: *Doc, path: [:0]const u8, rename: bool) SaveResult {
+        // A save that fails must not leave the tab tagged with the settings of the place it did not reach.
+        const before = doc.ec;
+        const result = self.writeDocTo(doc, path, rename);
+        if (result == .failed) doc.ec = before;
+        return result;
+    }
+
+    fn writeDocTo(self: *Editor, doc: *Doc, path: [:0]const u8, rename: bool) SaveResult {
         const win = self.window.as(gtk.Window);
         // The project's .editorconfig for the place it is going to (a Save As may move it into another project).
         if (rename) doc.ec = editorconfig.forPath(self.allocator, path);
@@ -1898,7 +1912,12 @@ pub const Editor = struct {
     fn offerAdminSave(self: *Editor, doc: *Doc, target: []const u8, bytes: []const u8, rename_to: ?[:0]const u8) void {
         const a = std.heap.c_allocator;
         const ctx = a.create(AdminCtx) catch return;
-        ctx.* = .{ .editor = self, .doc = doc, .target = a.dupeSentinel(u8, target, 0) catch return, .bytes = a.dupe(u8, bytes) catch return, .path = if (rename_to) |r| a.dupeSentinel(u8, r, 0) catch null else null };
+        const target_copy = a.dupeSentinel(u8, target, 0) catch return a.destroy(ctx);
+        const bytes_copy = a.dupe(u8, bytes) catch {
+            a.free(target_copy);
+            return a.destroy(ctx);
+        };
+        ctx.* = .{ .editor = self, .doc = doc, .target = target_copy, .bytes = bytes_copy, .path = if (rename_to) |r| a.dupeSentinel(u8, r, 0) catch null else null };
         var buf: [300]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "You do not have permission to change \u{201c}{s}\u{201d}.", .{std.fs.path.basename(target)}, 0) catch "";
         common.dialogs.chooseWithDefault(self.window.as(gtk.Window), tr("Cannot save the file"), msg, &.{ "Cancel", "Save As…", "Save as Administrator" }, 0, 1, AdminCtx, onAdminAnswer, ctx);
@@ -3155,6 +3174,8 @@ pub const Editor = struct {
         defer op.as(gobject.Object).unref();
         const job = self.allocator.create(PrintJob) catch return;
         job.* = .{ .editor = self };
+        // The job lives as long as the operation: a print that fails before it begins never says end_print.
+        op.as(gobject.Object).setDataFull("dkde-print-job", job, @ptrCast(&freePrintJob));
         var buf: [300]u8 = undefined;
         op.setJobName(std.fmt.bufPrintSentinel(&buf, "{s}", .{self.cur.name()}, 0) catch "Text");
         _ = gtk.PrintOperation.signals.begin_print.connect(op, *PrintJob, &onBeginPrint, job, .{});
@@ -3218,6 +3239,7 @@ pub const Editor = struct {
         if (job.printer) |p| return p.draw(ctx, page);
         const layout = job.layout orelse return;
         const cr = ctx.getCairoContext();
+        if (page < 0 or @as(usize, @intCast(page)) >= job.page_starts.items.len) return;
         const first = job.page_starts.items[@intCast(page)];
         const last = if (@as(usize, @intCast(page)) + 1 < job.page_starts.items.len) job.page_starts.items[@intCast(page + 1)] else layout.getLineCount();
         var y: f64 = 0;
@@ -3235,8 +3257,20 @@ pub const Editor = struct {
     }
 
     fn onEndPrint(_: *gtk.PrintOperation, _: *gtk.PrintContext, job: *PrintJob) callconv(.c) void {
+        releasePrintJob(job);
+    }
+
+    /// The printer and the layout; safe to say twice.
+    fn releasePrintJob(job: *PrintJob) void {
         if (job.printer) |p| p.deinit();
+        job.printer = null;
         if (job.layout) |l| l.as(gobject.Object).unref();
+        job.layout = null;
+    }
+
+    fn freePrintJob(data: ?*anyopaque) callconv(.c) void {
+        const job: *PrintJob = @ptrCast(@alignCast(data.?));
+        releasePrintJob(job);
         job.page_starts.deinit(job.editor.allocator);
         job.editor.allocator.destroy(job);
     }

@@ -794,6 +794,11 @@ pub const FilesWindow = struct {
         const file: *gio.File = @ptrCast(@alignCast(source.?));
         var err: ?*glib.Error = null;
         _ = file.mountEnclosingVolumeFinish(result, &err);
+        // The window may have been closed while the server was being asked (a phone, a password).
+        if (ctx.window.closing) {
+            if (err) |e| e.free();
+            return;
+        }
         if (err) |e| {
             defer e.free();
             // Already mounted is not a failure.
@@ -1967,6 +1972,7 @@ pub const FilesWindow = struct {
             return;
         };
         defer stream.as(gobject.Object).unref();
+        if (self.closing) return;
 
         // Read without blocking: when the files were copied in this program,
         // GTK writes them into the stream from this same main loop, so a
@@ -1993,6 +1999,7 @@ pub const FilesWindow = struct {
             if (err) |e| e.free();
             return;
         }
+        if (ctx.window.closing) return;
         const size = ctx.sink.getDataSize();
         const ptr: [*]const u8 = @ptrCast(ctx.sink.getData() orelse return);
         ctx.window.pasteText(ctx.clipboard, ptr[0..size]);
