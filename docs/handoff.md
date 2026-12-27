@@ -8,12 +8,12 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-27: rc31 released, rc32 half done)
+## Start here (2026-12-27: rc31 released; no rc32 until a full build and an audit)
 
 **State of the tree.** `v0.3.9-rc31` is tagged and published (pre-release, tarball + `.sha256`, built by
 `scripts/make-source-tarball.dksh`). Three commits sit on `master` after it and are **not pushed**: `adc65769`
 (tarball script retries a Zig fetch up to six times), `1f93e775` (dkterm 0.5.0), `49e52277` (Settings "Save as
-scheme"). `CHANGELOG.md` has them under `## Unreleased`. **rc32 is not cut.** To cut it: bump the version in
+scheme"). `CHANGELOG.md` has them under `## Unreleased`. **Owner's decision (2026-12-27): no rc32 until the whole desktop, the compositor included, builds here and has been audited.** Do not cut one before that. When it is time: bump the version in
 `build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`, `src/xwm/src/main.zig`, rename the CHANGELOG
 heading, run `zig build test --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
 tag, `gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
@@ -66,9 +66,10 @@ fails in the compositor, the error is in this list: fix it and cut rc32. `anim.z
 `NO_AT_BRIDGE` removed (spec 10.4). Release gates still open: DKDE-014 (clean-cache build isolation for two or more
 dissimilar apps) and DKDE-075 (classify legacy features). Also open: dhcpcd IPv6, quick-settings flyout overlap.
 
-**Next, in order:** (1) wait for the FenirOS rebuild, install the dev packages; (2) full build and test, compile the
-compositor; (3) push, cut rc32; (4) check the unseen list above on a screen; (5) the owner's list under "Next, in the
-owner's order" below.
+**Next, in order:** (1) wait for the FenirOS rebuild, install the dev packages; (2) full build and `zig build test`,
+compiling the compositor; (3) an audit of the desktop (the audit method and past reports are described below; the
+unseen list above is part of it); (4) only then cut rc32 and push; (5) the owner's list under "Next, in the owner's
+order" below.
 
 ## Before that (v0.3.9-rc30 released 2026-12-24)
 
