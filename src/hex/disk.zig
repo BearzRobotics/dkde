@@ -650,9 +650,9 @@ pub const Handle = struct {
         const n = pread(self.fd, buf.ptr, buf.len, @intCast(offset));
         if (n >= 0) return .{ .bytes = @intCast(n) };
         return switch (std.c._errno().*) {
-            @intFromEnum(std.c.E.INTR), @intFromEnum(std.c.E.AGAIN) => .again,
+            @backingInt(std.c.E.INTR), @backingInt(std.c.E.AGAIN) => .again,
             // The ways a disk (or a hole in a process's memory) says a place cannot be read.
-            @intFromEnum(std.c.E.IO), @intFromEnum(std.c.E.NODATA), @intFromEnum(std.c.E.ILSEQ), @intFromEnum(std.c.E.REMOTEIO) => .medium,
+            @backingInt(std.c.E.IO), @backingInt(std.c.E.NODATA), @backingInt(std.c.E.ILSEQ), @backingInt(std.c.E.REMOTEIO) => .medium,
             else => .broken,
         };
     }
@@ -678,8 +678,9 @@ pub const Handle = struct {
         }
     }
 
-    pub fn flush(self: *const Handle) void {
-        _ = fsync(self.fd);
+    /// Forces the data to the device; a late write-back error shows up here.
+    pub fn flush(self: *const Handle) error{FlushFailed}!void {
+        if (fsync(self.fd) != 0) return error.FlushFailed;
     }
 };
 

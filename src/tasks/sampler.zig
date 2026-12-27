@@ -676,20 +676,6 @@ pub const Sampler = struct {
     pub fn startTime(self: *const Sampler, p: *const Process) i64 {
         return self.boot_time + @as(i64, @intFromFloat(@as(f64, @floatFromInt(p.start_ticks)) / self.clock_ticks));
     }
-
-    /// `pid` and every process below it, children first (for ending a tree).
-    pub fn tree(self: *const Sampler, gpa: std.mem.Allocator, pid: u32) ![]u32 {
-        var out: std.ArrayList(u32) = .empty;
-        try self.collect(gpa, pid, &out, 0);
-        return out.toOwnedSlice(gpa);
-    }
-
-    fn collect(self: *const Sampler, gpa: std.mem.Allocator, pid: u32, out: *std.ArrayList(u32), depth: usize) !void {
-        if (depth > 64) return;
-        var it = self.processes.valueIterator();
-        while (it.next()) |p| if (p.ppid == pid and p.pid != pid) try self.collect(gpa, p.pid, out, depth + 1);
-        try out.append(gpa, pid);
-    }
 };
 
 fn readSmall(path: [:0]const u8, buf: []u8) ?[]const u8 {

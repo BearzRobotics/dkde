@@ -1045,8 +1045,9 @@ const HexEditor = struct {
         const d = self.disk orelse return false;
         if (d.process != null) return false;
         const lba = parseOffset(text) orelse return false;
-        if (@as(u64, lba) * d.sector >= d.handle.size) return false;
-        self.diskGoto(@as(u64, lba) * d.sector);
+        const at = std.math.mul(u64, lba, d.sector) catch return false;
+        if (at >= d.handle.size) return false;
+        self.diskGoto(at);
         return true;
     }
 
@@ -2194,7 +2195,10 @@ const HexEditor = struct {
                 return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The write failed"), common.tr("Part of the changes may have been written."));
             };
         }
-        d.handle.flush();
+        d.handle.flush() catch {
+            self.closing_after_save = false;
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("The write failed"), common.tr("The device did not accept the changes."));
+        };
         self.allocator.free(d.original);
         d.original = self.allocator.dupe(u8, data) catch &.{};
         self.buffer.markSaved();
@@ -2984,14 +2988,18 @@ const HexEditor = struct {
         // objdump reads a file: write the bytes to a temporary one.
         const tmp_dir = glib.Dir.makeTmp("dkde-hex-XXXXXX", null) orelse return;
         defer glib.free(tmp_dir);
-        const path = std.fmt.allocPrintSentinel(self.allocator, "{s}/code.bin", .{std.mem.span(tmp_dir)}, 0) catch return;
+        // Recorded first, so every way out below removes the folder.
+        self.disasm_dir = self.allocator.dupe(u8, std.mem.span(tmp_dir)) catch {
+            _ = std.c.rmdir(tmp_dir);
+            return;
+        };
+        const path = std.fmt.allocPrintSentinel(self.allocator, "{s}/code.bin", .{std.mem.span(tmp_dir)}, 0) catch return self.removeDisasmDir();
         defer self.allocator.free(path);
         const bytes = self.buffer.slice()[s[0]..s[1]];
-        if (glib.fileSetContents(path, bytes.ptr, @intCast(bytes.len), null) == 0) return;
+        if (glib.fileSetContents(path, bytes.ptr, @intCast(bytes.len), null) == 0) return self.removeDisasmDir();
         const base = s[0] + @as(usize, @intCast(self.diskBase()));
-        const vma = std.fmt.allocPrint(self.allocator, "--adjust-vma=0x{X}", .{base}) catch return;
+        const vma = std.fmt.allocPrint(self.allocator, "--adjust-vma=0x{X}", .{base}) catch return self.removeDisasmDir();
         defer self.allocator.free(vma);
-        self.disasm_dir = self.allocator.dupe(u8, std.mem.span(tmp_dir)) catch null;
         common.proc.run(HexEditor, self.proc_guard, &.{ "objdump", "-D", "-b", "binary", "-m", arches[idx], vma, path }, onDisasmDone);
     }
 

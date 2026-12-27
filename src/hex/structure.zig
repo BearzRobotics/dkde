@@ -73,7 +73,7 @@ fn writeIndex(a: std.mem.Allocator, entries: []const Entry) void {
     defer out.deinit(a);
     out.appendSlice(a, index_header ++ "\n") catch return;
     for (entries) |e| {
-        out.print(a, "{d}\t{d}\t{d}\t{d}\t", .{ @intFromEnum(e.kind), e.mtime, e.size, e.magic_offset }) catch return;
+        out.print(a, "{d}\t{d}\t{d}\t{d}\t", .{ @backingInt(e.kind), e.mtime, e.size, e.magic_offset }) catch return;
         for ([_][]const u8{ e.path, e.id, e.title }) |f| {
             cleanField(&out, a, f) catch return;
             out.append(a, '\t') catch return;
@@ -109,7 +109,11 @@ fn splitList(a: std.mem.Allocator, text: []const u8) ![][]u8 {
     }
     if (text.len > 0) {
         var it = std.mem.splitScalar(u8, text, sep_list);
-        while (it.next()) |part| try list.append(a, try a.dupe(u8, part));
+        while (it.next()) |part| {
+            const copy = try a.dupe(u8, part);
+            errdefer a.free(copy);
+            try list.append(a, copy);
+        }
     }
     return list.toOwnedSlice(a);
 }
@@ -128,19 +132,32 @@ fn parseIndexLine(a: std.mem.Allocator, line: []const u8) ?Entry {
     const mimes_t = it.next() orelse return null;
     const magic_t = it.next() orelse return null;
     if (magic_t.len % 2 != 0) return null;
-    const magic = a.alloc(u8, magic_t.len / 2) catch return null;
+    return buildEntry(a, @fromBackingInt(@intCast(kind_n)), mtime, size, moff, path, id, title, exts_t, mimes_t, magic_t) catch null;
+}
+
+/// Allocates one entry; on failure nothing it allocated is left behind.
+fn buildEntry(a: std.mem.Allocator, kind: Kind, mtime: i64, size: u64, moff: usize, path: []const u8, id: []const u8, title: []const u8, exts_t: []const u8, mimes_t: []const u8, magic_t: []const u8) !Entry {
+    const magic = try a.alloc(u8, magic_t.len / 2);
     errdefer a.free(magic);
-    _ = std.fmt.hexToBytes(magic, magic_t) catch {
-        a.free(magic);
-        return null;
-    };
-    const p = a.dupeSentinel(u8, path, 0) catch return null;
-    const i_d = a.dupe(u8, id) catch return null;
-    const t = a.dupe(u8, title) catch return null;
-    const exts = splitList(a, exts_t) catch return null;
-    const mimes = splitList(a, mimes_t) catch return null;
+    _ = try std.fmt.hexToBytes(magic, magic_t);
+    const p = try a.dupeSentinel(u8, path, 0);
+    errdefer a.free(p);
+    const i_d = try a.dupe(u8, id);
+    errdefer a.free(i_d);
+    const t = try a.dupe(u8, title);
+    errdefer a.free(t);
+    const exts = try splitList(a, exts_t);
+    errdefer {
+        for (exts) |x| a.free(x);
+        a.free(exts);
+    }
+    const mimes = try splitList(a, mimes_t);
+    errdefer {
+        for (mimes) |x| a.free(x);
+        a.free(mimes);
+    }
     return .{
-        .kind = @enumFromInt(kind_n),
+        .kind = kind,
         .path = p,
         .id = i_d,
         .title = t,
@@ -164,10 +181,11 @@ fn readIndex(a: std.mem.Allocator, map: *std.StringHashMapUnmanaged(Entry)) void
     while (lines.next()) |line| {
         if (line.len == 0) continue;
         const e = parseIndexLine(a, line) orelse continue;
-        map.put(a, e.path, e) catch {
+        // A duplicate line in a damaged index replaces the earlier entry.
+        if (map.fetchPut(a, e.path, e) catch {
             freeEntry(a, e);
             return;
-        };
+        }) |old| freeEntry(a, old.value);
     }
 }
 
@@ -905,6 +923,17 @@ fn onScrollTick(data: ?*anyopaque) callconv(.c) c_int {
         return 0;
     }
     return 0;
+}
+
+test "a failed allocation while reading an index line leaks nothing" {
+    const line = "1\t123\t52\t4\t/x/png.hexpat\tpng\tPNG file\tpng\x1fapng\timage/png\t89504e47";
+    const Run = struct {
+        fn run(a: std.mem.Allocator) !void {
+            const e = parseIndexLine(a, line) orelse return error.OutOfMemory;
+            freeEntry(a, e);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, Run.run, .{});
 }
 
 test "paths read like Kaitai expressions" {

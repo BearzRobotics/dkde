@@ -95,6 +95,8 @@ pub const Buffer = struct {
     }
 
     pub fn markSaved(self: *Buffer) void {
+        // A half-typed byte must not merge into the saved state.
+        if (self.undo_stack.items.len > 0) self.undo_stack.items[self.undo_stack.items.len - 1].mergeable = false;
         self.saved_at = self.undo_stack.items.len;
     }
 
@@ -250,6 +252,18 @@ test "typing two nibbles is one undo step, and a new edit drops redo" {
     try std.testing.expectEqualSlices(u8, "\x00\x00", b.slice());
     try b.setByte(1, 9, false);
     try std.testing.expect(try b.redo() == null);
+}
+
+test "saving between two nibbles keeps the second one modified" {
+    const a = std.testing.allocator;
+    var b = Buffer.init(a);
+    defer b.deinit();
+    try b.load("abc");
+    try b.setByte(0, 0x40, true);
+    b.markSaved();
+    try b.setByte(0, 0x41, true);
+    try std.testing.expect(b.isModified());
+    try std.testing.expectEqual(@as(u8, 0x41), b.slice()[0]);
 }
 
 test "saved state tracking" {

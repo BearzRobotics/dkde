@@ -344,8 +344,8 @@ pub const Actions = struct {
                 .none => "0",
             };
             const l = std.fmt.bufPrint(&lb, "{d}", .{level}) catch return;
-            if (class == .idle) return self.asRoot(id, &.{ "ionice", "-c", c, "-p" }, "Change a process's disk priority");
-            return self.asRoot(id, &.{ "ionice", "-c", c, "-n", l, "-p" }, "Change a process's disk priority");
+            if (class == .idle) return self.asRootFor(id, &.{ "ionice", "-c", c, "-p" }, threads, "Change a process's disk priority");
+            return self.asRootFor(id, &.{ "ionice", "-c", c, "-n", l, "-p" }, threads, "Change a process's disk priority");
         }
         self.refreshed(self.owner);
     }

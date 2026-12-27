@@ -34,7 +34,6 @@ pub const Copier = struct {
     pub fn deinit(self: *Copier, a: Allocator) void {
         a.free(self.buf);
         self.src.closeHandle();
-        self.dest.flush();
         self.dest.closeHandle();
     }
 
@@ -44,14 +43,20 @@ pub const Copier = struct {
     }
 
     pub fn step(self: *Copier) Step {
-        if (self.pos >= self.total) return .done;
+        if (self.pos >= self.total) return self.finish();
         const want: usize = @intCast(@min(chunk_bytes, self.total - self.pos));
         const chunk = self.buf[0..want];
         // Bad sectors are zeros and the copy goes on; any other failure ends it.
         self.unreadable += self.src.readAround(self.origin + self.pos, chunk) catch return .read_failed;
         self.dest.writeAt(self.pos, chunk) catch return .write_failed;
         self.pos += want;
-        return if (self.pos >= self.total) .done else .more;
+        return if (self.pos >= self.total) self.finish() else .more;
+    }
+
+    /// The copy is done only once the destination has reached the device.
+    fn finish(self: *Copier) Step {
+        self.dest.flush() catch return .write_failed;
+        return .done;
     }
 };
 
