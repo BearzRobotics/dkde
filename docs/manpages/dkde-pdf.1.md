@@ -66,7 +66,7 @@ A menu bar (**File**, **Edit**, **Annotate**, **View**, **Go**), a toolbar (page
 | Save As | Ctrl+Shift+S | Write a copy under another name (PDFs only) |
 | Organise Pages | | The page organiser (see **ORGANISING PAGES**) |
 | Signatures | | Report on the document's digital signatures |
-| Print | Ctrl+P | Print through the GTK print dialog |
+| Print | Ctrl+P | Print through DKDE's own print window |
 | Recognise Text (OCR) | | Make scanned pages searchable (see **OCR**) |
 | Reload | F5 | Read the file again; asks first when changes would be lost |
 | Close Tab | Ctrl+W | Close the tab; asks when there are unsaved changes |
@@ -91,7 +91,7 @@ Links: the pointer turns into a hand over a link and a tooltip shows where it go
 
 An encrypted PDF asks for its password in a dialog. Only password-protected documents the underlying library can decrypt open; others show **This document uses encryption that is not supported.** The password is wiped from memory after use. Encrypted documents can be read and printed but not edited in place.
 
-**Print** uses the GTK print dialog (any printer, or print to file). Pages are drawn by the page helper as pictures at up to four times the paper resolution (bounded to about 3000 pixels on a side) and placed on the paper, scaled to fit. Printing therefore does not produce a vector PDF and large pages print as bitmaps. Print settings are remembered until the program exits.
+**Print** uses DKDE's own print window (any printer, or print to a PDF file, with copies, collate, page ranges, sides and colour). Pages are drawn by the page helper as pictures at up to four times the paper resolution (bounded to about 3000 pixels on a side) and placed on the paper, scaled to fit. Printing therefore does not produce a vector PDF and large pages print as bitmaps. Print settings are remembered until the program exits.
 
 # MARKING UP A DOCUMENT
 Text can be highlighted (**Ctrl+H**), underlined (**Ctrl+U**) or struck out from the toolbar buttons, the **Annotate** menu or the right-click menu (a right click on a word with nothing selected selects that word first). **Draw** lets you drag freehand on a page; **Text Box** lets you drag out a box (or click) and type; **Add note** (**Ctrl+M**) places a sticky note; **Annotation Colour** chooses the colour. A drawing tool stays on until you press **Escape**. Right-click an annotation to **Edit note** (notes) or **Delete annotation**. **Add bookmark here** (**Ctrl+D**) adds an entry to the document's outline at the current position; bookmarks you added can be removed from the sidebar. The status line says what is expected next.
