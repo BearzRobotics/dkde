@@ -31,11 +31,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BAD = re.compile(r"panic|CRITICAL|General protection|Segmentation|Gtk-ERROR|assertion .* failed", re.I)
 
-# name: (program, [xdotool argument strings, one per step], title regular expression or None)
+# name: (program, [xdotool argument strings, one per step], title regular expression or None[, a file that must exist
+# in the throwaway HOME afterwards])
 SCENARIOS = {
     "files-delete": ("dkde-files", ["mousemove 300 201 click 1 key shift+Delete"], r"Delete permanently"),
     "edit-open": ("dkde-edit", ["key ctrl+o"], r"^Open$"),
+    "edit-save-click": ("dkde-edit", ["key ctrl+shift+s", "mousemove 860 624 click 1"], None, "Untitled.txt"),
     "edit-saveas": ("dkde-edit", ["key ctrl+shift+s"], r"^Save As$"),
+    "edit-print": ("dkde-edit", ["key ctrl+p"], r"^Print$"),
+    "edit-print-pdf": ("dkde-edit", ["key ctrl+p", "key Return", "mousemove 892 656 click 1"], None, "document.pdf"),
+    "pdf-print": ("dkde-pdf", ["key ctrl+p"], None),
     "view-open": ("dkde-view", ["key ctrl+o"], r"^Open"),
     "pdf-open": ("dkde-pdf", ["key ctrl+o"], r"^Open"),
     "hex-open": ("dkde-hex", ["key ctrl+o"], r"^Open"),
@@ -56,7 +61,7 @@ def need(*tools):
         sys.exit(0)
 
 
-def run_one(name, program, steps, title, bindir, out):
+def run_one(name, program, steps, title, bindir, out, expect=None):
     work = Path(tempfile.mkdtemp(prefix=name + "-", dir=out))
     home = work / "home"
     (home / "Documents").mkdir(parents=True)
@@ -72,7 +77,7 @@ def run_one(name, program, steps, title, bindir, out):
         "HOME": str(home), "XDG_RUNTIME_DIR": str(rt), "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_STATE_HOME": str(home / ".state"), "XDG_CACHE_HOME": str(home / ".cache"),
         "PATH": "%s:/usr/bin:/bin" % bindir, "DISPLAY": display, "GIO_USE_VFS": "local", "GDK_DEBUG": "no-portals",
-        "GSK_RENDERER": "cairo", "DKDE_SESSION_COMPOSITOR": "dkde-wm", "DKDE_NO_AUTOSTART": "1", "GTK_A11Y": "none",
+        "GSK_RENDERER": "cairo", "G_MESSAGES_DEBUG": os.environ.get("G_MESSAGES_DEBUG", ""), "DKDE_SESSION_COMPOSITOR": "dkde-wm", "DKDE_NO_AUTOSTART": "1", "GTK_A11Y": "none",
     }
     app_log = work / "app.log"
     shot = work / "dialog.png"
@@ -108,6 +113,8 @@ sleep 1
         problems.append("Escape did not close it")
     if not (work / "alive").exists():
         problems.append("the program ended")
+    if expect and not (home / expect).exists():
+        problems.append("the file %s was not made" % expect)
     log = app_log.read_text(errors="replace") if app_log.exists() else ""
     for line in log.splitlines():
         if BAD.search(line):
@@ -132,11 +139,12 @@ def main():
             print("unknown scenario", name)
             failed += 1
             continue
-        program, steps, title = SCENARIOS[name]
+        program, steps, title, *rest = SCENARIOS[name]
+        expect = rest[0] if rest else None
         if not (Path(bindir) / program).exists():
             print("SKIP %-20s %s is not built" % (name, program))
             continue
-        problems, work = run_one(name, program, steps, title, bindir, out)
+        problems, work = run_one(name, program, steps, title, bindir, out, expect)
         if problems:
             failed += 1
             print("FAIL %-20s %s" % (name, "; ".join(problems)))

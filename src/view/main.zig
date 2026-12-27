@@ -1754,6 +1754,13 @@ const Viewer = struct {
 
     fn print(self: *Viewer) void {
         if (self.stillLoading() or self.picture == null) return;
+        // Each picture is fitted to the paper by `onPrintSetup`, so paper and orientation are not asked.
+        common.printdialog.show(.{ .parent = self.window.as(gtk.Window), .n_pages = 1, .page_setup = false, .file_name = "picture.pdf" }, Viewer, onPrintAnswer, self);
+    }
+
+    fn onPrintAnswer(self: *Viewer, answer: ?common.printdialog.Answer) void {
+        const chosen = answer orelse return;
+        if (self.stillLoading() or self.picture == null) return;
         const op = gtk.PrintOperation.new();
         defer op.as(gobject.Object).unref();
         op.setNPages(1);
@@ -1765,7 +1772,7 @@ const Viewer = struct {
         _ = gtk.PrintOperation.signals.request_page_setup.connect(op, *Viewer, &onPrintSetup, self, .{});
         _ = gtk.PrintOperation.signals.draw_page.connect(op, *Viewer, &onPrintPage, self, .{});
         var err: ?*glib.Error = null;
-        _ = op.run(.print_dialog, self.window.as(gtk.Window), &err);
+        _ = chosen.run(op, self.window.as(gtk.Window), &err);
         if (err != null) self.showGError(t("Cannot print"), err);
     }
 

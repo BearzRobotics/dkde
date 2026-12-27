@@ -113,21 +113,45 @@ var job_allocator: std.mem.Allocator = std.heap.c_allocator;
 
 /// Opens the print dialog for `markup` (taking ownership of it). `parent` is the window it belongs to.
 pub fn print(parent: *gtk.Window, name: [:0]const u8, markup: []u8) void {
-    const op = gtk.PrintOperation.new();
-    defer op.as(gobject.Object).unref();
-    const job = job_allocator.create(Job) catch {
+    const ask = job_allocator.create(Ask) catch {
         job_allocator.free(markup);
         return;
     };
-    job.* = .{ .markup = markup };
-    op.setJobName(name);
+    ask.* = .{ .parent = parent, .markup = markup, .name = job_allocator.dupeSentinel(u8, name, 0) catch {
+        job_allocator.destroy(ask);
+        job_allocator.free(markup);
+        return;
+    } };
+    common.printdialog.show(.{ .parent = parent, .file_name = "calendar.pdf" }, Ask, onAnswer, ask);
+}
+
+/// What waits for the print window's answer.
+const Ask = struct { parent: *gtk.Window, markup: []u8, name: [:0]u8 };
+
+fn onAnswer(ask: *Ask, answer: ?common.printdialog.Answer) void {
+    defer {
+        job_allocator.free(ask.name);
+        job_allocator.destroy(ask);
+    }
+    const chosen = answer orelse {
+        job_allocator.free(ask.markup);
+        return;
+    };
+    const op = gtk.PrintOperation.new();
+    defer op.as(gobject.Object).unref();
+    const job = job_allocator.create(Job) catch {
+        job_allocator.free(ask.markup);
+        return;
+    };
+    job.* = .{ .markup = ask.markup };
+    op.setJobName(ask.name);
     _ = gtk.PrintOperation.signals.begin_print.connect(op, *Job, &onBeginPrint, job, .{});
     _ = gtk.PrintOperation.signals.draw_page.connect(op, *Job, &onDrawPage, job, .{});
     _ = gtk.PrintOperation.signals.end_print.connect(op, *Job, &onEndPrint, job, .{});
     var err: ?*glib.Error = null;
-    _ = op.run(.print_dialog, parent, &err);
+    _ = chosen.run(op, ask.parent, &err);
     if (err) |e| {
-        common.dialogs.showError(parent, common.tr("Cannot print"), std.mem.span(e.f_message orelse "unknown error"));
+        common.dialogs.showError(ask.parent, common.tr("Cannot print"), std.mem.span(e.f_message orelse "unknown error"));
         e.free();
     }
 }

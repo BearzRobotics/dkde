@@ -67,6 +67,7 @@ pub const colorpicker = @import("colorpicker.zig");
 pub const filepicker = @import("filepicker.zig");
 pub const fontpicker = @import("fontpicker.zig");
 pub const header = @import("header.zig");
+pub const printdialog = @import("printdialog.zig");
 pub const menubar = @import("menubar.zig");
 pub const runapp = @import("runapp.zig");
 pub const style = @import("style.zig");

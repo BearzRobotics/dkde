@@ -3146,6 +3146,11 @@ pub const Editor = struct {
     };
 
     fn print(self: *Editor) void {
+        common.printdialog.show(.{ .parent = self.window.as(gtk.Window), .file_name = "document.pdf" }, Editor, onPrintAnswer, self);
+    }
+
+    fn onPrintAnswer(self: *Editor, answer: ?common.printdialog.Answer) void {
+        const chosen = answer orelse return;
         const op = gtk.PrintOperation.new();
         defer op.as(gobject.Object).unref();
         const job = self.allocator.create(PrintJob) catch return;
@@ -3157,7 +3162,7 @@ pub const Editor = struct {
         _ = gtk.PrintOperation.signals.draw_page.connect(op, *PrintJob, &onDrawPage, job, .{});
         _ = gtk.PrintOperation.signals.end_print.connect(op, *PrintJob, &onEndPrint, job, .{});
         var err: ?*glib.Error = null;
-        _ = op.run(.print_dialog, self.window.as(gtk.Window), &err);
+        _ = chosen.run(op, self.window.as(gtk.Window), &err);
         if (err) |e| {
             common.dialogs.showError(self.window.as(gtk.Window), tr("Cannot print"), std.mem.span(e.f_message orelse "unknown error"));
             e.free();

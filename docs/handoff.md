@@ -362,13 +362,17 @@ windows, and the panel's meter against a real microphone (it worked for the owne
 - No `grim` or `wtype` on this machine. For a screenshot use the private X11 recipe under "How to work and test" (Xvfb,
   `dkde-wm`, `xdotool`, `import`).
 
-## Added 2026-12-27 (evening): no stock GTK dialogs, except printing
+## Added 2026-12-27 (evening): no stock GTK dialogs
 
 - Own windows replace GTK's: `common/filepicker.zig` (Open, Save, Select Folder), `common/dialogs.zig` (message and confirmation
   windows; was `gtk.AlertDialog`; the window title is the message), `common/colorpicker.zig` (`show`, and `Button` for
   `gtk.ColorDialogButton`), `common/fontpicker.zig` (`show`, and `button` for `gtk.FontButton`). `grep -rnE "gtk\.(FileDialog|AlertDialog|ColorDialog|FontDialog|FontButton)" src` finds nothing.
-- **Still GTK's: the print dialog** (`gtk.PrintOperation` in edit, view, pdf, calendar). A replacement has to build the
-  `GtkPrintSettings` and page setup that CUPS gets; not started. `gtk.FileLauncher` (view, "show in folder") draws no dialog.
+- **Printing** (2026-12-27, later): `common/printdialog.zig` is our own print window (printer or Print to File, copies, collate, pages,
+  paper, orientation, sides, colour); GTK still lays out and sends the pages. Callers build their `gtk.PrintOperation` in the answer
+  and run it with `answer.run(op, parent, &err)`: a printer job runs as `.print`, a PDF goes through GTK's `.export` action
+  (a `.print` job to "Print to File" never finishes). Seen: the window, and an editor print to a valid PDF file. **Not tried:**
+  a real printer (this machine has no CUPS), view/pdf/calendar printing, page ranges, duplex. The printer list is read in the
+  background; CUPS discovery here logs an Avahi error and is slow. `gtk.FileLauncher` (view, "show in folder") draws no dialog.
 - `tests/dialogs-x11.py` (in `tests/all.sh`): opens 13 of these dialogs in a private Xvfb + dkde-wm session with xdotool, checks the
   title, that Escape closes it, that the program lives and that its log is clean, and prints a folder of screenshots (it deletes
   nothing: remove the folder). Mouse positions are for a 1280x800 screen; if a toolbar moves, the scenario fails with "no dialog".

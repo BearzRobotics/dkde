@@ -2823,36 +2823,46 @@ const DocView = struct {
     // ---- printing -------------------------------------------------------------------------------
 
     /// Prints the document as it is on screen, with the annotations and form
-    /// values added (saved or not), through GTK's print dialog: a printer,
+    /// values added (saved or not), through our own print window: a printer,
     /// a PDF file, page ranges, copies. Each page is fitted to the paper and
     /// centred; landscape pages turn the paper.
     fn printDocument(self: *DocView) void {
-        const s = self.session orelse return;
-        _ = s;
+        if (self.session == null) return;
+        // Each page sets its own paper (`onPrintPageSetup`), so paper and orientation are not asked.
+        common.printdialog.show(.{
+            .parent = self.window.as(gtk.Window),
+            .n_pages = @intCast(self.pages),
+            .settings = print_settings,
+            .page_setup = false,
+            .file_name = "document.pdf",
+        }, DocView, onPrintAnswer, self);
+    }
+
+    fn onPrintAnswer(self: *DocView, answer: ?common.printdialog.Answer) void {
+        const chosen = answer orelse return;
+        if (self.session == null) return;
         const op = gtk.PrintOperation.new();
         defer op.as(gobject.Object).unref();
         op.setNPages(@intCast(self.pages));
         op.setUnit(.points);
-        op.setEmbedPageSetup(1);
-        if (print_settings) |ps| op.setPrintSettings(ps);
         if (self.path) |p| {
             var buf: [256]u8 = undefined;
             op.setJobName(std.fmt.bufPrintSentinel(&buf, "{s}", .{std.fs.path.basename(p)}, 0) catch "PDF");
         }
         _ = gtk.PrintOperation.signals.request_page_setup.connect(op, *DocView, &onPrintPageSetup, self, .{});
         _ = gtk.PrintOperation.signals.draw_page.connect(op, *DocView, &onPrintPage, self, .{});
-        // Not asynchronous: the dialog is modal and the pages are drawn
-        // before run returns, so the tab (and its document) stay open.
+        // Not asynchronous: the pages are drawn before run returns, so the tab (and its document) stay open.
         var err: ?*glib.Error = null;
-        const result = op.run(.print_dialog, self.window.as(gtk.Window), &err);
+        const result = chosen.run(op, self.window.as(gtk.Window), &err);
         if (err) |e| {
             defer e.free();
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot print"), if (e.f_message) |m| std.mem.span(m) else "");
             return;
         }
         if (result == .apply) {
+            // What was chosen is offered again at the next print.
             if (print_settings) |old| old.as(gobject.Object).unref();
-            print_settings = if (op.getPrintSettings()) |ps| @ptrCast(ps.as(gobject.Object).ref()) else null;
+            print_settings = @ptrCast(chosen.settings.as(gobject.Object).ref());
         }
     }
 
