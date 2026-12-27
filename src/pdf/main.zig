@@ -1168,25 +1168,14 @@ const DocView = struct {
     }
 
     fn choosePenColor(self: *DocView) void {
-        const dialog = gtk.ColorDialog.new();
-        defer dialog.as(gobject.Object).unref();
-        dialog.setTitle(common.tr("Annotation colour"));
-        dialog.setWithAlpha(0);
         const c = self.pen_color;
-        var rgba: gdk.RGBA = .{ .f_red = @floatCast(c[0]), .f_green = @floatCast(c[1]), .f_blue = @floatCast(c[2]), .f_alpha = 1 };
-        dialog.chooseRgba(self.window.as(gtk.Window), &rgba, null, onPenColor, self);
+        const rgba: gdk.RGBA = .{ .f_red = @floatCast(c[0]), .f_green = @floatCast(c[1]), .f_blue = @floatCast(c[2]), .f_alpha = 1 };
+        common.colorpicker.show(.{ .parent = self.window.as(gtk.Window), .title = common.tr("Annotation colour"), .initial = rgba }, DocView, onPenColor, self);
     }
 
-    fn onPenColor(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *DocView = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.ColorDialog = @ptrCast(@alignCast(source.?));
-        var err: ?*glib.Error = null;
-        const chosen = dialog.chooseRgbaFinish(result, &err) orelse {
-            if (err) |e| e.free();
-            return;
-        };
-        defer chosen.free();
-        self.pen_color = .{ chosen.f_red, chosen.f_green, chosen.f_blue };
+    fn onPenColor(self: *DocView, chosen: ?gdk.RGBA) void {
+        const c = chosen orelse return;
+        self.pen_color = .{ c.f_red, c.f_green, c.f_blue };
     }
 
     fn rotate(self: *DocView, clockwise: bool) void {

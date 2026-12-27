@@ -982,14 +982,13 @@ pub const SettingsWindow = struct {
         addRowDesc(page, common.tr("Theme"), common.tr("A complete look: colours, icons, fonts and wallpaper. Choosing one replaces your own choices for the things it sets"), self.themeRow());
         addRowDesc(page, common.tr("Dark mode"), common.tr("Use a dark colour scheme for dkde apps"), self.toggle(&self.shared, "appearance", "dark", false).as(gtk.Widget));
 
-        const accent = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
-        var rgba: gdk.RGBA = undefined;
+        var rgba: gdk.RGBA = .{ .f_red = 0, .f_green = 0, .f_blue = 0, .f_alpha = 1 };
         const current = self.shared.getString(self.allocator, "appearance", "accent", common.style.default_accent) catch null;
         defer if (current) |c| self.allocator.free(c);
         var cbuf: [64]u8 = undefined;
         const current_z = std.fmt.bufPrintSentinel(&cbuf, "{s}", .{current orelse common.style.default_accent}, 0) catch common.style.default_accent;
-        if (rgba.parse(current_z) != 0) accent.setRgba(&rgba);
-        _ = gobject.Object.signals.notify.connect(accent, *Binding, &onAccent, self.bind(&self.shared, "appearance", "accent"), .{ .detail = "rgba" });
+        _ = rgba.parse(current_z);
+        const accent = common.colorpicker.Button.new(rgba, false, common.tr("Accent colour"), Binding, onAccent, self.bind(&self.shared, "appearance", "accent"));
         addRowDesc(page, common.tr("Accent colour"), common.tr("Used for the Start button, selections and highlights"), accent.as(gtk.Widget));
 
         addSection(page, common.tr("Icons"));
@@ -1200,8 +1199,8 @@ pub const SettingsWindow = struct {
         b.config.setString(b.group, b.key, value) catch {};
     }
 
-    fn onAccent(button: *gtk.ColorDialogButton, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
-        const text = button.getRgba().toString();
+    fn onAccent(b: *Binding, rgba: gdk.RGBA) void {
+        const text = rgba.toString();
         defer glib.free(text);
         b.config.setString(b.group, b.key, std.mem.span(text)) catch {};
     }
@@ -3021,9 +3020,8 @@ pub const SettingsWindow = struct {
     }
 
     /// One colour button for a profile's `color-*` key; it shows the scheme's colour until the user picks one.
-    fn colourButton(self: *SettingsWindow, group: [:0]const u8, index: usize) *gtk.ColorDialogButton {
+    fn colourButton(self: *SettingsWindow, group: [:0]const u8, index: usize) *gtk.Button {
         const key = termschemes.override_keys[index];
-        const button = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
         const name = self.term.getString(self.allocator, group, "color-scheme", termschemes.default_scheme) catch null;
         defer if (name) |n| self.allocator.free(n);
         var shown = termschemes.schemeWithFiles(self.allocator, common.fsio.io(), name orelse termschemes.default_scheme);
@@ -3035,15 +3033,12 @@ pub const SettingsWindow = struct {
             1 => shown.foreground,
             else => shown.ansi[index - 2],
         };
-        var rgba: gdk.RGBA = .{ .f_red = @as(f32, @floatFromInt(c >> 16 & 255)) / 255.0, .f_green = @as(f32, @floatFromInt(c >> 8 & 255)) / 255.0, .f_blue = @as(f32, @floatFromInt(c & 255)) / 255.0, .f_alpha = 1.0 };
-        button.setRgba(&rgba);
-        _ = gobject.Object.signals.notify.connect(button, *Binding, &onTermColour, self.bind(&self.term, group, key), .{ .detail = "rgba" });
-        return button;
+        const rgba: gdk.RGBA = .{ .f_red = @as(f32, @floatFromInt(c >> 16 & 255)) / 255.0, .f_green = @as(f32, @floatFromInt(c >> 8 & 255)) / 255.0, .f_blue = @as(f32, @floatFromInt(c & 255)) / 255.0, .f_alpha = 1.0 };
+        return common.colorpicker.Button.new(rgba, false, common.tr("Terminal colour"), Binding, onTermColour, self.bind(&self.term, group, key));
     }
 
     /// GTK writes "rgb(r,g,b)"; the profile file keeps "#rrggbb", which is easier to read and edit.
-    fn onTermColour(button: *gtk.ColorDialogButton, _: *gobject.ParamSpec, b: *Binding) callconv(.c) void {
-        const rgba = button.getRgba();
+    fn onTermColour(b: *Binding, rgba: gdk.RGBA) void {
         var buf: [8]u8 = undefined;
         const r: u8 = @intFromFloat(std.math.clamp(rgba.f_red, 0, 1) * 255 + 0.5);
         const g: u8 = @intFromFloat(std.math.clamp(rgba.f_green, 0, 1) * 255 + 0.5);
@@ -3360,10 +3355,8 @@ pub const SettingsWindow = struct {
     }
 
     fn pointerFailed(dropdown: *gtk.DropDown, message: [*:0]const u8) void {
-        const alert = gtk.AlertDialog.new("%s", message);
-        defer alert.as(gobject.Object).unref();
         const parent: ?*gtk.Window = if (dropdown.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        alert.show(parent);
+        common.dialogs.showError(parent, std.mem.span(message), null);
     }
 
     fn keyboardPage(self: *SettingsWindow) *gtk.Box {

@@ -361,3 +361,21 @@ windows, and the panel's meter against a real microphone (it worked for the owne
   Files' bookmarks in the sidebar, mounted drives, type-ahead search, a path bar of buttons.
 - No `grim` or `wtype` on this machine. For a screenshot use the private X11 recipe under "How to work and test" (Xvfb,
   `dkde-wm`, `xdotool`, `import`).
+
+## Added 2026-12-27 (evening): no stock GTK dialogs, except printing
+
+- Own windows replace GTK's: `common/filepicker.zig` (Open, Save, Select Folder), `common/dialogs.zig` (message and confirmation
+  windows; was `gtk.AlertDialog`; the window title is the message), `common/colorpicker.zig` (`show`, and `Button` for
+  `gtk.ColorDialogButton`), `common/fontpicker.zig` (`show`, and `button` for `gtk.FontButton`). `grep -rnE "gtk\.(FileDialog|AlertDialog|ColorDialog|FontDialog|FontButton)" src` finds nothing.
+- **Still GTK's: the print dialog** (`gtk.PrintOperation` in edit, view, pdf, calendar). A replacement has to build the
+  `GtkPrintSettings` and page setup that CUPS gets; not started. `gtk.FileLauncher` (view, "show in folder") draws no dialog.
+- `tests/dialogs-x11.py` (in `tests/all.sh`): opens 13 of these dialogs in a private Xvfb + dkde-wm session with xdotool, checks the
+  title, that Escape closes it, that the program lives and that its log is clean, and prints a folder of screenshots (it deletes
+  nothing: remove the folder). Mouse positions are for a 1280x800 screen; if a toolbar moves, the scenario fails with "no dialog".
+  Seen: Open (view, pdf, hex, calc, edit), Save As (edit), delete confirmation (files), Add font (charmap), Run new task, Help
+  Folders, Partitions More, Settings accent colour. Not clicked through: choosing in any of them, the Replace prompt, the font picker
+  size spinner and the calendar font button.
+- X11 note: popup menus (Help Folders, Partitions More) show a black strip at the top without a compositing manager (the known
+  `dkde-no-shadow` case).
+- **Disk:** `/` filled up (the repo's `.zig-cache` had grown to 25 GB). The caches of dkde and dksh were deleted with the owner's
+  consent; the first full build after that is slow. Others: `dkconsole/.zig-cache` 3.9 GB, `~/.cache/zig` 1.1 GB.

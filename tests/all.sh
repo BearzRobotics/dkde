@@ -50,6 +50,7 @@ check "config defaults" python3 -I scripts/check-config-defaults.py
 check "compositor protocols and sandboxes" python3 -I tests/protocols.py
 check "window manager on Xvfb" python3 -I tests/wm-live.py
 check "window programs start and draw" python3 -I tests/gui-smoke.py
+check "own dialogs open and close" python3 -I tests/dialogs-x11.py
 check "dkde-session --inline" python3 -I tests/inline-session.py
 check "terminal session saved and restored" python3 -I tests/term-session.py
 check "dkde-osk type on X11" python3 -I tests/osk-type.py

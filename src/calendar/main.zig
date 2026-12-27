@@ -505,10 +505,8 @@ pub const CalendarApp = struct {
         const font_row = gtk.Box.new(.horizontal, 6);
         const font_caption = gtk.Label.new(common.tr("Native font"));
         font_row.append(font_caption.as(gtk.Widget));
-        const font_button = gtk.FontButton.new();
+        const font_button = common.fontpicker.button(if (self.native_font_len > 0) zstr(self.native_font[0..self.native_font_len]) else null, false, CalendarApp, onNativeFont, self);
         font_button.as(gtk.Widget).setTooltipText(common.tr("A font of your own for the native names. Without one, the program uses the open-source fonts it carries (Noto Sans Hebrew, Ethiopic and Coptic, Droid Sans Fallback)"));
-        if (self.native_font_len > 0) font_button.as(gtk.FontChooser).setFont(zstr(self.native_font[0..self.native_font_len]));
-        _ = gtk.FontButton.signals.font_set.connect(font_button, *CalendarApp, &onNativeFont, self, .{});
         font_row.append(font_button.as(gtk.Widget));
         const font_reset = gtk.Button.newWithLabel(common.tr("Built-in"));
         font_reset.as(gtk.Widget).setTooltipText(common.tr("Go back to the fonts the program carries"));
@@ -1651,12 +1649,10 @@ pub const CalendarApp = struct {
         self.showDay();
     }
 
-    fn onNativeFont(button: *gtk.FontButton, self: *CalendarApp) callconv(.c) void {
+    fn onNativeFont(self: *CalendarApp, name: [:0]const u8) void {
         // What has been typed is saved before the day is shown again.
         self.flush();
-        const name = button.as(gtk.FontChooser).getFont() orelse return;
-        defer glib.free(name);
-        const desc = pango.FontDescription.fromString(name);
+        const desc = pango.FontDescription.fromString(name.ptr);
         defer desc.free();
         const fam = desc.getFamily() orelse return;
         const fam_text = std.mem.span(fam);

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Opens DKDE's own dialogs (Open, Save, Select Folder, message windows) in a private X11 session and checks them.
+
+Per scenario: a private Xvfb, dkde-wm and one program under its own session bus with a throwaway HOME, then
+xdotool clicks and keys the program into a dialog. Passes when a window with the expected title is visible, the
+screenshot of it is taken, Escape closes it again, the program is still running and its output has no panic,
+GTK critical or general protection fault. A scenario without a title only checks the last three (a window whose
+title is not fixed); look at its picture with --keep.
+
+    tests/dialogs-x11.py [--keep] [--bindir DIR] [NAME ...]
+
+Pictures go to a new folder under $TMPDIR (default /tmp) that is printed at the end; the script deletes nothing,
+so remove the folder when you have looked (--keep is accepted and changes nothing). Needs Xvfb, xdotool, ImageMagick `import`, dbus-run-session.
+Nothing of the person's own is touched: no real HOME, keyring, bus or power commands.
+
+Mouse positions are for the 1280x800 screen and the window places dkde-wm gives these programs; if a toolbar moves
+the scenario fails with "no dialog" and its picture shows where the click went.
+
+Exit status: 0 passed (or a tool is missing, said so), 1 failed.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BAD = re.compile(r"panic|CRITICAL|General protection|Segmentation|Gtk-ERROR|assertion .* failed", re.I)
+
+# name: (program, [xdotool argument strings, one per step], title regular expression or None)
+SCENARIOS = {
+    "files-delete": ("dkde-files", ["mousemove 300 201 click 1 key shift+Delete"], r"Delete permanently"),
+    "edit-open": ("dkde-edit", ["key ctrl+o"], r"^Open$"),
+    "edit-saveas": ("dkde-edit", ["key ctrl+shift+s"], r"^Save As$"),
+    "view-open": ("dkde-view", ["key ctrl+o"], r"^Open"),
+    "pdf-open": ("dkde-pdf", ["key ctrl+o"], r"^Open"),
+    "hex-open": ("dkde-hex", ["key ctrl+o"], r"^Open"),
+    "calc-open": ("dkde-calc", ["key ctrl+o"], r"^Open"),
+    "charmap-addfont": ("dkde-charmap", ["mousemove 680 114 click 1"], r"font"),
+    "tasks-run": ("dkde-tasks", ["mousemove 402 114 click 1"], None),
+    "help-folders": ("dkde-help", ["mousemove 186 196 click 1"], None),
+    "parted-more": ("dkde-parted", ["mousemove 820 108 click 1"], None),
+    "settings-accent": ("dkde-settings", ["mousemove 410 170 click 1", "mousemove 1104 420 click 1"], r"Accent colour"),
+    "settings-appearance": ("dkde-settings", ["mousemove 410 170 click 1"], None),
+}
+
+
+def need(*tools):
+    missing = [t for t in tools if shutil.which(t) is None]
+    if missing:
+        print("dialogs-x11: skipped, missing: " + ", ".join(missing))
+        sys.exit(0)
+
+
+def run_one(name, program, steps, title, bindir, out):
+    work = Path(tempfile.mkdtemp(prefix=name + "-", dir=out))
+    home = work / "home"
+    (home / "Documents").mkdir(parents=True)
+    rt = work / "rt"
+    rt.mkdir(mode=0o700)
+    (home / "a.txt").write_text("hi\n")
+    (home / "notes.md").write_text("x\n")
+    (home / "p.ppm").write_bytes(b"P6\n2 2\n255\n" + bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]))
+    display = ":%d" % (200 + os.getpid() % 700)
+    xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x800x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    env = {
+        "HOME": str(home), "XDG_RUNTIME_DIR": str(rt), "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_STATE_HOME": str(home / ".state"), "XDG_CACHE_HOME": str(home / ".cache"),
+        "PATH": "%s:/usr/bin:/bin" % bindir, "DISPLAY": display, "GIO_USE_VFS": "local", "GDK_DEBUG": "no-portals",
+        "GSK_RENDERER": "cairo", "DKDE_SESSION_COMPOSITOR": "dkde-wm", "DKDE_NO_AUTOSTART": "1", "GTK_A11Y": "none",
+    }
+    app_log = work / "app.log"
+    shot = work / "dialog.png"
+    pre = "\n".join("sleep 2; xdotool %s;" % s for s in steps)
+    check = "xdotool search --onlyvisible --name '%s' >/dev/null 2>&1 && echo found > %s/found" % (title, work) if title else "true"
+    gone = "xdotool search --onlyvisible --name '%s' >/dev/null 2>&1 || echo gone > %s/gone" % (title, work) if title else "true"
+    script = f"""
+dkde-wm >{work}/wm.log 2>&1 & WM=$!
+{program} >{app_log} 2>&1 & AP=$!
+sleep 5
+{pre}
+sleep 3
+{check}
+import -window root {shot}
+xdotool key Escape
+sleep 2
+{gone}
+kill -0 $AP 2>/dev/null && echo alive > {work}/alive
+kill $AP $WM 2>/dev/null
+sleep 1
+"""
+    try:
+        subprocess.run(["dbus-run-session", "--", "sh", "-c", script], env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=120)
+    except subprocess.TimeoutExpired:
+        pass
+    xvfb.terminate()
+    xvfb.wait()
+    problems = []
+    if title and not (work / "found").exists():
+        problems.append("no dialog titled /%s/" % title)
+    if title and not (work / "gone").exists():
+        problems.append("Escape did not close it")
+    if not (work / "alive").exists():
+        problems.append("the program ended")
+    log = app_log.read_text(errors="replace") if app_log.exists() else ""
+    for line in log.splitlines():
+        if BAD.search(line):
+            problems.append("log: " + line.strip()[:120])
+            break
+    return problems, work
+
+
+def main():
+    args = sys.argv[1:]
+    bindir = str(ROOT / "zig-out" / "bin")
+    if "--bindir" in args:
+        i = args.index("--bindir")
+        bindir = args[i + 1]
+        del args[i:i + 2]
+    names = [a for a in args if not a.startswith("--")] or list(SCENARIOS)
+    need("Xvfb", "xdotool", "import", "dbus-run-session")
+    out = Path(tempfile.mkdtemp(prefix="dkde-dialogs-"))
+    failed = 0
+    for name in names:
+        if name not in SCENARIOS:
+            print("unknown scenario", name)
+            failed += 1
+            continue
+        program, steps, title = SCENARIOS[name]
+        if not (Path(bindir) / program).exists():
+            print("SKIP %-20s %s is not built" % (name, program))
+            continue
+        problems, work = run_one(name, program, steps, title, bindir, out)
+        if problems:
+            failed += 1
+            print("FAIL %-20s %s" % (name, "; ".join(problems)))
+        else:
+            print("ok   %-20s%s" % (name, "" if title else " (no title to check: look at the picture)"))
+    print("pictures in", out)
+    sys.exit(1 if failed else 0)
+
+
+main()

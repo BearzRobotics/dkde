@@ -3122,22 +3122,13 @@ pub const Editor = struct {
     // ---- fonts ---------------------------------------------------------------------
 
     fn chooseFont(self: *Editor) void {
-        const dialog = gtk.FontDialog.new();
-        defer dialog.as(gobject.Object).unref();
         var buf: [160]u8 = undefined;
-        const initial = pango.FontDescription.fromString(self.fontName(&buf));
-        defer initial.free();
-        dialog.chooseFont(self.window.as(gtk.Window), initial, null, onFontChosen, self);
+        common.fontpicker.show(.{ .parent = self.window.as(gtk.Window), .initial = self.fontName(&buf) }, Editor, onFontChosen, self);
     }
 
-    fn onFontChosen(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
-        const self: *Editor = @ptrCast(@alignCast(data.?));
-        const dialog: *gtk.FontDialog = @ptrCast(@alignCast(source_obj.?));
-        const desc = dialog.chooseFontFinish(result, null) orelse return;
-        defer desc.free();
-        const text = desc.toString();
-        defer glib.free(text);
-        self.setFontName(std.mem.span(text));
+    fn onFontChosen(self: *Editor, description: ?[:0]const u8) void {
+        const text = description orelse return;
+        self.setFontName(text);
         self.zoom = 1.0;
         self.applyFont();
         var buf: [160]u8 = undefined;

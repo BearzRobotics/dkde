@@ -67,7 +67,11 @@ pub const LoginPage = struct {
     }
 
     fn workPath() [:0]u8 {
-        const dir = std.fmt.allocPrint(gpa, "{s}/dkde", .{std.mem.span(glib.getUserCacheDir())}, ) catch @panic("OOM");
+        const dir = std.fmt.allocPrint(
+            gpa,
+            "{s}/dkde",
+            .{std.mem.span(glib.getUserCacheDir())},
+        ) catch @panic("OOM");
         defer gpa.free(dir);
         const dir_z = gpa.dupeSentinel(u8, dir, 0) catch @panic("OOM");
         defer gpa.free(dir_z);
@@ -215,23 +219,20 @@ pub const LoginPage = struct {
     const Colour = struct { page: *LoginPage, key: [:0]const u8 };
 
     fn colourRow(self: *LoginPage, label: [:0]const u8, key: [:0]const u8, desc: [:0]const u8) void {
-        const button = gtk.ColorDialogButton.new(gtk.ColorDialog.new());
-        const dialog = button.getDialog();
-        if (dialog) |d| d.setWithAlpha(1);
         const current = self.cfg.getString(gpa, "colors", key, "") catch null;
         defer if (current) |c| gpa.free(c);
         var buf: [96]u8 = undefined;
         const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{current orelse ""}, 0) catch "";
-        var rgba: gdk.RGBA = undefined;
-        if (rgba.parse(z) != 0) button.setRgba(&rgba);
+        var rgba: gdk.RGBA = .{ .f_red = 0, .f_green = 0, .f_blue = 0, .f_alpha = 1 };
+        _ = rgba.parse(z);
         const ctx = gpa.create(Colour) catch @panic("OOM");
         ctx.* = .{ .page = self, .key = key };
-        _ = gobject.Object.signals.notify.connect(button, *Colour, &onColour, ctx, .{ .detail = "rgba" });
+        const button = common.colorpicker.Button.new(rgba, true, label, Colour, onColour, ctx);
         SettingsWindow.addRowDesc(self.body, label, if (desc.len > 0) desc else null, button.as(gtk.Widget));
     }
 
-    fn onColour(button: *gtk.ColorDialogButton, _: *gobject.ParamSpec, c: *Colour) callconv(.c) void {
-        const text = button.getRgba().toString();
+    fn onColour(c: *Colour, rgba: gdk.RGBA) void {
+        const text = rgba.toString();
         defer glib.free(text);
         c.page.cfg.setString("colors", c.key, std.mem.span(text)) catch |err| log.warn("cannot save {s}: {s}", .{ c.key, @errorName(err) });
         c.page.status.setText(common.tr("Not applied yet."));
