@@ -442,3 +442,12 @@ now only the fallback), R5-PNL-004/005 (by design), SET-003 (needs dkbuild). Fil
 the "not read" sections of the reports (mostly test bodies, compositor layout/place/overview/keys/render/
 workspaces, hex disk/image/devsearch/buffer/bookmarks/patternrun read only in context, calc uncertain/evaljob/
 export). Do not call the desktop fully audited yet.
+
+Fourth pass (R8 reports, the files still unread): `common/dialogs.zig` windows now stop calling back when the
+window they are transient for is destroyed first (R8-APPS-017; the callback's context leaks instead of being used
+after free). Still never read by any audit: most of edit/editor.zig, doc.zig and other edit files, snip/main.zig
+after line 800, stream overlay/font, help main/find, view canvas/gallery/keep/pure, files/window.zig (about
+2000 lines), tests/compositor-robust.py lines 330-600, the layer-shell protocol XML (no upstream copy), the
+Euclid/networking/statistics lessons, and the prose of the man pages beyond keys and defaults. R8-SHELL-404
+(panel layer-shell windows may dangle after the compositor closes the surface) and R8-SHELL-605 (MOVERESIZE
+cancel) need a real screen to confirm.

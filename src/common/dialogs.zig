@@ -17,6 +17,10 @@ const Ask = struct {
     callback: ?*const fn (*anyopaque, c_int) void,
     data: ?*anyopaque,
     answered: bool = false,
+    /// The window this one is transient for, while it exists: when it is destroyed first, the caller's data may be
+    /// gone with it, so this window no longer calls back (a context the callback would have freed leaks instead).
+    parent: ?*gtk.Window = null,
+    parent_handler: c_ulong = 0,
 };
 
 /// Builds the message window (DKDE's own: GTK's stock AlertDialog looks out of place, see
@@ -46,7 +50,13 @@ fn present(
     window.setResizable(0);
     window.setDefaultSize(420, -1);
     window.setTitle(message.ptr);
-    if (parent) |p| window.setTransientFor(p);
+    if (parent) |p| {
+        window.setTransientFor(p);
+        if (callback != null) {
+            ask.parent = p;
+            ask.parent_handler = gtk.Widget.signals.destroy.connect(p.as(gtk.Widget), *Ask, &onParentDestroy, ask, .{});
+        }
+    }
 
     const box = gtk.Box.new(.vertical, 12);
     box.as(gtk.Widget).setMarginTop(18);
@@ -121,8 +131,16 @@ fn onClose(_: *gtk.Window, ask: *Ask) callconv(.c) c_int {
     return 0;
 }
 
+/// The window this one belongs to is going: nothing may be called back into its owner any more.
+fn onParentDestroy(_: *gtk.Widget, ask: *Ask) callconv(.c) void {
+    ask.callback = null;
+    ask.parent = null;
+    ask.parent_handler = 0;
+}
+
 fn onAskDestroy(_: *gtk.Widget, ask: *Ask) callconv(.c) void {
     answer(ask, ask.cancel_index);
+    if (ask.parent) |p| gobject.signalHandlerDisconnect(p.as(gobject.Object), ask.parent_handler);
     std.heap.c_allocator.destroy(ask);
 }
 
