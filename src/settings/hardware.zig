@@ -335,12 +335,33 @@ pub fn parseBtDevices(allocator: std.mem.Allocator, text: []const u8) ![]BtDevic
         const rest = line[at + 7 ..];
         const space = std.mem.indexOfScalar(u8, rest, ' ') orelse continue;
         const address = rest[0..space];
-        if (address.len != 17) continue;
+        // The address goes to bluetoothctl as an argument: a device's name can hold a line break and so a line
+        // that looks like a listing, and an address that is not hex pairs could pass as an option.
+        if (!isMac(address)) continue;
         const name = std.mem.trim(u8, rest[space..], " ");
         if (name.len == 0) continue;
         try list.append(allocator, .{ .address = address, .name = name });
     }
     return list.toOwnedSlice(allocator);
+}
+
+/// "AA:BB:CC:DD:EE:FF".
+fn isMac(text: []const u8) bool {
+    if (text.len != 17) return false;
+    for (text, 0..) |c, i| {
+        if (i % 3 == 2) {
+            if (c != ':') return false;
+        } else if (!std.ascii.isHex(c)) return false;
+    }
+    return true;
+}
+
+test "a bluetooth address that is not one is not listed" {
+    const a = std.testing.allocator;
+    const found = try parseBtDevices(a, "Device AA:BB:CC:DD:EE:FF Phone\nDevice -hhhhhhhhhhhhhhhh Fake\nDevice AA:BB:CC:DD:EE:GG Bad\n");
+    defer a.free(found);
+    try std.testing.expectEqual(@as(usize, 1), found.len);
+    try std.testing.expectEqualStrings("AA:BB:CC:DD:EE:FF", found[0].address);
 }
 
 pub fn btContains(set: []const BtDevice, address: []const u8) bool {

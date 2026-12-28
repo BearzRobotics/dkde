@@ -372,7 +372,10 @@ fn mergeKeys(a: std.mem.Allocator, old: []const u8, ours: []const u8) std.mem.Al
 }
 
 fn kvantumInstalled() bool {
-    if (glib.findProgramInPath("kvantummanager") != null) return true;
+    if (glib.findProgramInPath("kvantummanager")) |found| {
+        glib.free(found);
+        return true;
+    }
     return fsio.exists("/usr/share/Kvantum");
 }
 

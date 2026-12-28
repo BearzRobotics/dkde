@@ -92,7 +92,10 @@ pub fn systemDataFile(allocator: std.mem.Allocator, file: []const u8) !?[:0]u8 {
 /// (the themes) and not one file.
 pub fn systemDataDirs(allocator: std.mem.Allocator) ![][]u8 {
     var out: std.ArrayList([]u8) = .empty;
-    errdefer freeDirs(allocator, out.items);
+    errdefer {
+        for (out.items) |d| allocator.free(d);
+        out.deinit(allocator);
+    }
     if (comptime is_windows) return out.toOwnedSlice(allocator);
     if (glib.getenv(data_dir_env)) |dir| try out.append(allocator, try allocator.dupe(u8, std.mem.span(dir)));
     if (comptime builtin.os.tag == .linux) {

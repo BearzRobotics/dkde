@@ -34,14 +34,22 @@ fn quitCallback(data: ?*anyopaque) callconv(.c) c_int {
 /// Closes every window the way the user does (the close button): handlers that
 /// ask to save run, and the windows are destroyed, which frees what they own.
 pub fn closeWindows(app: *gtk.Application) void {
+    // The application's own list, not a copy: closing a window can destroy others (a dialog goes
+    // with its parent), which would free the node a walk of the list is about to step to. So the
+    // windows are held first, and closed from that.
+    var held: [64]*gtk.Window = undefined;
+    var count: usize = 0;
     var node: ?*glib.List = app.getWindows();
-    while (node) |n| {
-        const next = n.f_next;
-        if (n.f_data) |d| {
-            const w: *gtk.Window = @ptrCast(@alignCast(d));
-            w.close();
-        }
-        node = next;
+    while (node) |n| : (node = n.f_next) {
+        if (count == held.len) break;
+        const d = n.f_data orelse continue;
+        const w: *gtk.Window = @ptrCast(@alignCast(d));
+        held[count] = @ptrCast(w.as(gobject.Object).ref());
+        count += 1;
+    }
+    for (held[0..count]) |w| {
+        w.close();
+        w.as(gobject.Object).unref();
     }
 }
 

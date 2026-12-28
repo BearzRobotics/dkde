@@ -367,6 +367,8 @@ pub fn parse(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?*
     var cur: ?Todo = null;
     var cats: std.ArrayList(u8) = .empty;
     var seq: u32 = 0;
+    // Inside a VALARM the SUMMARY and DESCRIPTION are the alarm's, not the to-do's.
+    var in_alarm = false;
     var lines = std.mem.splitScalar(u8, unfolded.items, '\n');
     while (lines.next()) |l| {
         if (l.len == 0) continue;
@@ -387,10 +389,12 @@ pub fn parse(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?*
             if (std.ascii.eqlIgnoreCase(value, "VTODO")) {
                 cur = .{ .id = "", .title = "" };
                 cats = .empty;
-            }
+                in_alarm = false;
+            } else if (std.ascii.eqlIgnoreCase(value, "VALARM")) in_alarm = true;
             continue;
         }
         if (std.ascii.eqlIgnoreCase(name, "END")) {
+            if (std.ascii.eqlIgnoreCase(value, "VALARM")) in_alarm = false;
             if (std.ascii.eqlIgnoreCase(value, "VTODO")) if (cur) |done_todo| {
                 var t = done_todo;
                 cur = null;
@@ -404,6 +408,7 @@ pub fn parse(allocator: std.mem.Allocator, text_in: []const u8, utc_to_local: ?*
             continue;
         }
         const t = if (cur) |*c| c else continue;
+        if (in_alarm) continue;
         if (std.ascii.eqlIgnoreCase(name, "UID")) {
             t.uid = try ics.unescape(a, value);
         } else if (std.ascii.eqlIgnoreCase(name, "SUMMARY")) {
@@ -479,6 +484,14 @@ test "overdue and matches" {
     try std.testing.expect(matches(&t, "CLIENT"));
     try std.testing.expect(!matches(&t, "invoice bob"));
     try std.testing.expect(matches(&t, ""));
+}
+
+test "an alarm's text does not replace the to-do's" {
+    var p = try parse(std.testing.allocator, "BEGIN:VTODO\r\nUID:x1\r\nSUMMARY:Pay rent\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nDESCRIPTION:Real notes\r\nEND:VTODO\r\n", null);
+    defer p.deinit();
+    try std.testing.expectEqual(@as(usize, 1), p.todos.len);
+    try std.testing.expectEqualStrings("Pay rent", p.todos[0].title);
+    try std.testing.expectEqualStrings("Real notes", p.todos[0].notes);
 }
 
 test "priority numbers" {

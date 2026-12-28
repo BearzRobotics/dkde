@@ -176,6 +176,8 @@ pub const Appearance = struct {
     applied_icons: ?[]u8 = null,
 
     pub fn create(allocator: std.mem.Allocator) !*Appearance {
+        // Before anything is made: no later step can fail, so no provider is left behind.
+        const display = gdk.Display.getDefault() orelse return error.NoDisplay;
         const self = try allocator.create(Appearance);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -195,7 +197,6 @@ pub const Appearance = struct {
             }
         }
 
-        const display = gdk.Display.getDefault() orelse return error.NoDisplay;
         gtk.StyleContext.addProviderForDisplay(display, self.provider.as(gtk.StyleProvider), appearance_priority);
         gtk.StyleContext.addProviderForDisplay(display, self.theme_provider.as(gtk.StyleProvider), theme_priority);
         gtk.StyleContext.addProviderForDisplay(display, self.access_provider.as(gtk.StyleProvider), access_priority);

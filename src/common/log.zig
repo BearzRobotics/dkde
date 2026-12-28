@@ -50,7 +50,9 @@ const Settings = struct {
 };
 
 var settings: Settings = .{};
-var read_env = false;
+/// 0: not read, 1: being read by some thread, 2: read. Two threads logging first would open the log twice.
+var env_state: std.atomic.Value(u8) = .init(0);
+threadlocal var in_init = false;
 
 fn levelFromName(name: []const u8) ?std.log.Level {
     if (std.mem.eql(u8, name, "debug")) return .debug;
@@ -168,8 +170,21 @@ fn showGlibDebug() void {
     set(&all);
 }
 
-fn init() void {
-    read_env = true;
+/// Reads the settings once; a thread that finds another doing it waits (a message from inside `initOnce`
+/// itself goes on with the defaults).
+fn ensureInit() void {
+    if (env_state.load(.acquire) == 2 or in_init) return;
+    if (env_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
+        in_init = true;
+        initOnce();
+        in_init = false;
+        env_state.store(2, .release);
+        return;
+    }
+    while (env_state.load(.acquire) != 2) std.atomic.spinLoopHint();
+}
+
+fn initOnce() void {
     const dev = readDeveloper();
     if (dev.level) |l| settings.level = l;
     if (getenv("DKDE_LOG")) |v| {
@@ -301,7 +316,7 @@ pub fn logFn(
     comptime format: []const u8,
     args: anytype,
 ) void {
-    if (!read_env) init();
+    ensureInit();
     // A log file always says what started; a terminal is not told unless asked.
     const header = scope == startup_scope and settings.fd >= 0;
     if (!header and @backingInt(level) > @backingInt(settings.level)) {
@@ -352,7 +367,7 @@ test "a long message is cut and nothing unwritten is shown" {
 
 /// Whether debug messages are being written.
 pub fn wantsDebug() bool {
-    if (!read_env) init();
+    ensureInit();
     return settings.level == .debug;
 }
 

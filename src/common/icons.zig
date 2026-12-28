@@ -63,7 +63,10 @@ extern "c" fn readlink(path: [*:0]const u8, buf: [*]u8, size: usize) isize;
 /// `<program folder>/../share/icons`. Free with `free`.
 pub fn bundledDirs(a: std.mem.Allocator) std.mem.Allocator.Error![][]u8 {
     var out: std.ArrayList([]u8) = .empty;
-    errdefer free(a, out.items);
+    errdefer {
+        for (out.items) |n| a.free(n);
+        out.deinit(a);
+    }
     if (glib.getenv("DKDE_DATA_DIR")) |dir| {
         try out.append(a, try std.fmt.allocPrint(a, "{s}/../icons", .{std.mem.span(dir)}));
     }
@@ -117,7 +120,10 @@ pub fn writeComposite(a: std.mem.Allocator, ui: []const u8, app: []const u8) !bo
 /// Names of the installed icon themes, sorted. Free with `free`.
 pub fn list(a: std.mem.Allocator) std.mem.Allocator.Error![][]u8 {
     var out: std.ArrayList([]u8) = .empty;
-    errdefer free(a, out.items);
+    errdefer {
+        for (out.items) |n| a.free(n);
+        out.deinit(a);
+    }
     var buf: [512]u8 = undefined;
     const bundled = try bundledDirs(a);
     defer free(a, bundled);

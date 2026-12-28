@@ -18,7 +18,8 @@ pub const Spec = struct {
 /// A rule has to name a program and say at least one thing about it.
 pub fn valid(s: Spec) bool {
     if (std.mem.trim(u8, s.app_id, " \t").len == 0) return false;
-    for (s.app_id) |c| if (c == '"' or c == '\\' or c == '\n') return false;
+    // Written inside a basic string: a quote, a backslash or any control character (a tab is fine) would break it.
+    for (s.app_id) |c| if (c == '"' or c == '\\' or (c < 0x20 and c != '\t') or c == 0x7f) return false;
     return s.width != null or s.height != null or s.position.len > 0 or s.x != null or s.y != null or s.maximized or s.workspace != null;
 }
 
@@ -140,4 +141,6 @@ test "valid needs a program and something to say" {
     try std.testing.expect(!valid(.{ .app_id = "x" }));
     try std.testing.expect(valid(.{ .app_id = "x", .width = 300 }));
     try std.testing.expect(!valid(.{ .app_id = "a\"b", .width = 300 }));
+    try std.testing.expect(!valid(.{ .app_id = "a\rb", .width = 300 }));
+    try std.testing.expect(!valid(.{ .app_id = "a\x01b", .width = 300 }));
 }

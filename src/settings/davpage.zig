@@ -36,6 +36,8 @@ pub const Section = struct {
     searching: ?*Find = null,
     /// The keyring call of an account being added, if one is under way.
     keying: ?*KeyJob = null,
+    /// The question about removing an account, while it is open: told (`page = null`) when this page goes first.
+    asking: ?*Ask = null,
 
     /// Builds the section at the end of `page`. The section frees itself with the page.
     pub fn build(page: *gtk.Box) void {
@@ -104,8 +106,11 @@ pub const Section = struct {
         // A search still running finishes by freeing itself, touching nothing of the page.
         if (self.searching) |f| f.job.abandoned = true;
         if (self.keying) |k| k.job.abandoned = true;
+        if (self.asking) |ask| ask.page = null;
         gpa.destroy(self);
     }
+
+    const Ask = struct { page: ?*Section, id: [:0]u8 };
 
     // ---- finding the calendars of an address --------------------------------------------------------
 
@@ -253,6 +258,18 @@ pub const Section = struct {
         };
     }
 
+    fn makeFind(page: *Section, url: []const u8, user: []const u8, password: []const u8) !*Find {
+        const f = try gpa.create(Find);
+        errdefer gpa.destroy(f);
+        const url_z = try gpa.dupeSentinel(u8, url, 0);
+        errdefer gpa.free(url_z);
+        const user_z = try gpa.dupeSentinel(u8, user, 0);
+        errdefer gpa.free(user_z);
+        const password_z = try gpa.dupeSentinel(u8, password, 0);
+        f.* = .{ .page = page, .url = url_z, .user = user_z, .password = password_z };
+        return f;
+    }
+
     fn onFind(_: *gtk.Button, self: *Section) callconv(.c) void {
         if (self.searching != null) return;
         const url = (caldav.normalizeUrl(gpa, std.mem.span(self.url_entry.as(gtk.Editable).getText())) catch null) orelse
@@ -262,13 +279,7 @@ pub const Section = struct {
         if (user.len == 0) return self.say("Enter the user name.");
         const password = std.mem.span(self.pass_entry.as(gtk.Editable).getText());
         if (password.len == 0) return self.say("Enter the password.");
-        const f = gpa.create(Find) catch return;
-        f.* = .{
-            .page = self,
-            .url = gpa.dupeSentinel(u8, url, 0) catch return gpa.destroy(f),
-            .user = gpa.dupeSentinel(u8, user, 0) catch return gpa.destroy(f),
-            .password = gpa.dupeSentinel(u8, password, 0) catch return gpa.destroy(f),
-        };
+        const f = makeFind(self, url, user, password) catch return self.say("Out of memory.");
         self.searching = f;
         self.find_button.as(gtk.Widget).setSensitive(0);
         self.clearFound();
@@ -287,11 +298,12 @@ pub const Section = struct {
         self.say(if (list.len == 1) "Found 1 calendar. Choose it, then Add calendar server." else "Found these calendars. Choose one, then Add calendar server (add the others the same way).");
         for (list) |item| {
             const ctx = gpa.create(FoundCtx) catch return;
-            ctx.* = .{
-                .page = self,
-                .name = gpa.dupeSentinel(u8, item.name, 0) catch return gpa.destroy(ctx),
-                .url = gpa.dupeSentinel(u8, item.url, 0) catch return gpa.destroy(ctx),
+            const name_z = gpa.dupeSentinel(u8, item.name, 0) catch return gpa.destroy(ctx);
+            const url_z = gpa.dupeSentinel(u8, item.url, 0) catch {
+                gpa.free(name_z);
+                return gpa.destroy(ctx);
             };
+            ctx.* = .{ .page = self, .name = name_z, .url = url_z };
             var buf: [300]u8 = undefined;
             const button = gtk.Button.newWithLabel(std.fmt.bufPrintSentinel(&buf, "{s}   {s}", .{ item.name, item.url }, 0) catch "calendar");
             button.as(gtk.Widget).setHalign(.start);
@@ -393,30 +405,31 @@ pub const Section = struct {
         return 0;
     }
 
-    fn onRemove(button: *gtk.Button, ctx: *RowCtx) callconv(.c) void {
-        const Ask = struct {
-            page: *Section,
-            id: [:0]u8,
+    fn answeredRemove(ask: *Ask, index: c_int) void {
+        defer gpa.destroy(ask);
+        defer gpa.free(ask.id);
+        if (ask.page) |page| page.asking = null;
+        if (index != 1) return;
+        var cfg = common.Config.load(gpa, "dkde.toml") catch return;
+        defer cfg.deinit();
+        // The page may have gone while the question was open (`page` is null then): the account is still removed.
+        caldav.removeAccountKeepingPassword(gpa, &cfg, ask.id) catch |e| return if (ask.page) |page| page.say(@errorName(e));
+        forgetLater(ask.id);
+        const page = ask.page orelse return;
+        page.say("Removed. The events already synced stay in your calendar; delete the calendar there to remove them.");
+        page.reload();
+    }
 
-            fn answered(ask: *@This(), index: c_int) void {
-                defer gpa.destroy(ask);
-                defer gpa.free(ask.id);
-                if (index != 1) return;
-                var cfg = common.Config.load(gpa, "dkde.toml") catch return;
-                defer cfg.deinit();
-                caldav.removeAccountKeepingPassword(gpa, &cfg, ask.id) catch |e| return ask.page.say(@errorName(e));
-                forgetLater(ask.id);
-                ask.page.say("Removed. The events already synced stay in your calendar; delete the calendar there to remove them.");
-                ask.page.reload();
-            }
-        };
+    fn onRemove(button: *gtk.Button, ctx: *RowCtx) callconv(.c) void {
+        if (ctx.page.asking != null) return;
         const ask = gpa.create(Ask) catch return;
         ask.* = .{ .page = ctx.page, .id = gpa.dupeSentinel(u8, ctx.id, 0) catch {
             gpa.destroy(ask);
             return;
         } };
+        ctx.page.asking = ask;
         const parent: ?*gtk.Window = if (button.as(gtk.Widget).getRoot()) |root| @ptrCast(@alignCast(root)) else null;
-        common.dialogs.choose(parent, common.tr("Remove this calendar server?"), common.tr("Its password is removed from the keyring. Events already synced stay in your calendar."), &.{ "Cancel", "Remove" }, 0, Ask, Ask.answered, ask);
+        common.dialogs.choose(parent, common.tr("Remove this calendar server?"), common.tr("Its password is removed from the keyring. Events already synced stay in your calendar."), &.{ "Cancel", "Remove" }, 0, Ask, answeredRemove, ask);
     }
 
     fn onAdd(_: *gtk.Button, self: *Section) callconv(.c) void {

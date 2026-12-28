@@ -366,24 +366,33 @@ pub fn runInput(
         job.secrets = copies[0..kept];
     } else |_| {};
     guard.pending += 1;
-    var stdin_z: ?[]u8 = null;
-    if (input) |text| {
-        const buf = a.alloc(u8, text.len + 1) catch null;
-        if (buf) |b| {
-            @memcpy(b[0..text.len], text);
-            b[text.len] = 0;
-            stdin_z = b;
+    // The bytes GIO writes are the buffer itself, not a copy: g_bytes_new would leave a copy of a password in the
+    // GLib heap. The buffer is wiped and freed when the last reference to the Bytes goes.
+    var stdin_bytes: ?*glib.Bytes = null;
+    if (input) |text| if (a.alloc(u8, text.len + 1)) |buf| {
+        @memcpy(buf[0..text.len], text);
+        buf[text.len] = 0;
+        if (a.create(WipeOnFree)) |wipe| {
+            wipe.* = .{ .buf = buf };
+            stdin_bytes = glib.Bytes.newWithFreeFunc(buf.ptr, text.len, wipeOnFree, wipe);
+        } else |_| {
+            std.crypto.secureZero(u8, buf);
+            a.free(buf);
         }
-    }
-    // GIO copies nothing it keeps beyond the call; the buffer is wiped and freed after queuing.
-    const stdin_bytes: ?*glib.Bytes = if (stdin_z) |zz| glib.Bytes.new(zz.ptr, zz.len - 1) else null;
+    } else |_| {};
     // Bytes, not text: one byte that is not UTF-8 would fail the whole call and lose all of the output.
     proc.communicateAsync(stdin_bytes, null, &onDone, job);
     if (stdin_bytes) |bytes| bytes.unref();
-    if (stdin_z) |zz| {
-        std.crypto.secureZero(u8, zz);
-        a.free(zz);
-    }
+}
+
+const WipeOnFree = struct { buf: []u8 };
+
+/// The free function of the Bytes that carry input to a program.
+fn wipeOnFree(data: ?*anyopaque) callconv(.c) void {
+    const wipe: *WipeOnFree = @ptrCast(@alignCast(data.?));
+    std.crypto.secureZero(u8, wipe.buf);
+    std.heap.c_allocator.free(wipe.buf);
+    std.heap.c_allocator.destroy(wipe);
 }
 
 /// What a program printed, as text: a byte that is not valid UTF-8 (or a NUL) becomes '?'. From the C

@@ -142,6 +142,7 @@ pub fn openForm(
     const dialog = gtk.Window.new();
     dialog.setTitle(title);
     dialog.setTransientFor(parent);
+    dialog.setDestroyWithParent(1); // `page` goes with the window it belongs to
     dialog.setModal(1);
     common.dialogs.closeOnEscape(dialog);
     dialog.setDefaultSize(380, -1);
@@ -380,9 +381,31 @@ pub const DisplayPage = struct {
         if (count < 1 or count > 16) return;
         const l = gpa.create(Layout) catch return;
         l.page = self;
-        l.ids = gpa.alloc(u64, count) catch return;
-        l.names = gpa.alloc([:0]u8, count) catch return;
+        l.ids = gpa.alloc(u64, count) catch {
+            gpa.destroy(l);
+            return;
+        };
+        l.names = gpa.alloc([:0]u8, count) catch {
+            gpa.free(l.ids);
+            gpa.destroy(l);
+            return;
+        };
+        // Until the card is made, `l` is freed here (after that, `onLayoutDestroy` does it).
+        var filled: usize = 0;
+        var attached = false;
+        defer if (!attached) {
+            gpa.free(l.ids);
+            for (l.names[0..filled]) |n| gpa.free(n);
+            gpa.free(l.names);
+            gpa.destroy(l);
+        };
         l.canvas = dcanvas.Canvas.create(onCanvasChange, l);
+        // Not yet in a card: the new widget is released here (it frees the canvas).
+        defer if (!attached) {
+            const widget = l.canvas.area.as(gobject.Object);
+            _ = widget.refSink();
+            widget.unref();
+        };
         const saved = self.savedPrimary();
         defer if (saved) |sv| gpa.free(sv);
         var i: usize = 0;
@@ -392,6 +415,7 @@ pub const DisplayPage = struct {
             if (!(o.enabled and o.width > 0) or i >= count) continue;
             l.ids[i] = o.id;
             l.names[i] = gpa.dupeSentinel(u8, o.name, 0) catch return;
+            filled = i + 1;
             const scale: f32 = if (o.scale > 0) o.scale else 1;
             l.canvas.add(o.id, o.name, .{
                 .x = o.x,
@@ -443,6 +467,7 @@ pub const DisplayPage = struct {
         bar.as(gtk.Widget).setVisible(@intFromBool(count > 1));
         card.append(bar.as(gtk.Widget));
         _ = gtk.Widget.signals.destroy.connect(card, *Layout, &onLayoutDestroy, l, .{});
+        attached = true;
         self.content.append(card.as(gtk.Widget));
     }
 
@@ -508,6 +533,13 @@ pub const DisplayPage = struct {
 
     fn addOutput(self: *DisplayPage, output: common.desktop.Output) void {
         const card = gtk.Box.new(.vertical, 8);
+        // A card that never reaches the stack is released here (its destroy handler frees `row`).
+        var attached = false;
+        defer if (!attached) {
+            const widget = card.as(gobject.Object);
+            _ = widget.refSink();
+            widget.unref();
+        };
         var title_buf: [256]u8 = undefined;
         const has_description = output.description.len > 0 and !std.mem.eql(u8, output.description, output.name);
         const title = std.fmt.bufPrintSentinel(&title_buf, "{s}{s}{s}", .{ output.name, if (has_description) " \u{2014} " else "", if (has_description) output.description else "" }, 0) catch "Display";
@@ -519,8 +551,12 @@ pub const DisplayPage = struct {
         const row = gpa.create(Row) catch return;
         row.page = self;
         row.id = output.id;
-        row.modes = gpa.dupe(common.desktop.Mode, output.modes) catch return;
+        row.modes = gpa.dupe(common.desktop.Mode, output.modes) catch {
+            gpa.destroy(row);
+            return;
+        };
         row.scale_drop = null;
+        _ = gtk.Widget.signals.destroy.connect(card, *Row, &onRowDestroyAny, row, .{});
 
         var names: std.ArrayList([]const u8) = .empty;
         defer {
@@ -553,10 +589,10 @@ pub const DisplayPage = struct {
         apply.as(gtk.Widget).setHalign(.end);
         _ = gtk.Button.signals.clicked.connect(apply, *Row, &onApply, row, .{});
         card.append(apply.as(gtk.Widget));
-        _ = gtk.Widget.signals.destroy.connect(card, *Row, &onRowDestroyAny, row, .{});
         var name_buf: [32]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&name_buf, "out{d}", .{output.id}, 0) catch return;
         _ = self.stack.?.addNamed(card.as(gtk.Widget), name);
+        attached = true;
     }
 
     fn currentOf(self: *DisplayPage, id: u64) ?common.desktop.Output {
@@ -1323,6 +1359,11 @@ pub const BluetoothPage = struct {
         self.keep(2, out);
     }
 
+    fn forgetDrawn(self: *BluetoothPage) void {
+        if (self.drawn) |d| gpa.free(d);
+        self.drawn = null;
+    }
+
     fn draw(self: *BluetoothPage) void {
         var key: std.ArrayList(u8) = .empty;
         defer key.deinit(gpa);
@@ -1338,9 +1379,10 @@ pub const BluetoothPage = struct {
         clear(self.content);
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
-        const all = hw.parseBtDevices(a, self.outputs[0] orelse "") catch return;
-        const paired = hw.parseBtDevices(a, self.outputs[1] orelse "") catch return;
-        const connected = hw.parseBtDevices(a, self.outputs[2] orelse "") catch return;
+        // A parse that fails is tried again on the next answer.
+        const all = hw.parseBtDevices(a, self.outputs[0] orelse "") catch return self.forgetDrawn();
+        const paired = hw.parseBtDevices(a, self.outputs[1] orelse "") catch return self.forgetDrawn();
+        const connected = hw.parseBtDevices(a, self.outputs[2] orelse "") catch return self.forgetDrawn();
         if (all.len == 0) _ = note(self.content, common.tr("No devices yet. Put a device in pairing mode and choose Scan for devices."));
         for (all) |d| {
             const name = a.dupeSentinel(u8, d.name, 0) catch continue;
@@ -1446,6 +1488,8 @@ pub const SoundDevices = struct {
     poll: Poll = undefined,
     /// Set while the pickers are changed by the page itself, which must not set the default device.
     syncing: bool = false,
+    /// The page is being destroyed: GTK may still notify while it takes the pickers apart. Freed in an idle.
+    dead: bool = false,
 
     /// Adds the output and input pickers and the speaker test to `page`.
     pub fn add(window: *SettingsWindow, page: *gtk.Box, backend: common.audio.Backend) void {
@@ -1518,6 +1562,7 @@ pub const SoundDevices = struct {
                 const dsink = std.mem.trim(u8, parts.next() orelse "", "\n ");
                 const dsource = std.mem.trim(u8, parts.next() orelse "", "\n ");
                 var all: std.ArrayList(u8) = .empty;
+                defer all.deinit(gpa);
                 all.appendSlice(gpa, psinks) catch return;
                 const split = all.items.len;
                 all.appendSlice(gpa, psources) catch return;
@@ -1573,11 +1618,19 @@ pub const SoundDevices = struct {
     fn onDestroy(_: *gtk.Box, self: *SoundDevices) callconv(.c) void {
         self.poll.stop();
         self.guard.kill();
+        self.dead = true;
+        // The pickers are taken apart after this handler and may notify: the struct goes in an idle.
+        _ = glib.idleAdd(freeIdle, self);
+    }
+
+    fn freeIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *SoundDevices = @ptrCast(@alignCast(data.?));
         gpa.free(self.sinks);
         gpa.free(self.sources);
         gpa.free(self.text);
         for ([_]?[:0]u8{ self.left_wav, self.right_wav, self.both_wav }) |w| if (w) |path| gpa.free(path);
         gpa.destroy(self);
+        return 0;
     }
 
     fn capture(argv: []const []const u8) ?[]u8 {
@@ -1638,13 +1691,13 @@ pub const SoundDevices = struct {
     }
 
     fn onSinkPicked(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *SoundDevices) callconv(.c) void {
-        if (self.syncing) return;
+        if (self.syncing or self.dead) return;
         const i = dd.getSelected();
         if (i < self.sinks.len) self.setDefault(self.sinks[i], true);
     }
 
     fn onSourcePicked(dd: *gtk.DropDown, _: *gobject.ParamSpec, self: *SoundDevices) callconv(.c) void {
-        if (self.syncing) return;
+        if (self.syncing or self.dead) return;
         const i = dd.getSelected();
         if (i < self.sources.len) self.setDefault(self.sources[i], false);
     }
@@ -1746,6 +1799,8 @@ pub const DateTimePage = struct {
         zone_reverting: bool = false,
         /// The "from the network" switch, cleared by GTK if it goes away first.
         net_switch: ?*gtk.Switch = null,
+        /// The page has been destroyed; `st` is freed once no administrator command answers to it.
+        dead: bool = false,
     };
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -1837,6 +1892,16 @@ pub const DateTimePage = struct {
     }
 
     fn onDestroy(_: *gtk.Box, st: *State) callconv(.c) void {
+        // The switch is still alive here (its parent is going); when it is finalized later it would write
+        // null into `st`, which is freed below.
+        if (st.net_switch) |sw| sw.as(gobject.Object).removeWeakPointer(@ptrCast(&st.net_switch));
+        st.net_switch = null;
+        st.dead = true;
+        common.elevate.whenIdle(freeState, st);
+    }
+
+    fn freeState(raw: *anyopaque) void {
+        const st: *State = @ptrCast(@alignCast(raw));
         for (st.zones) |z| gpa.free(z);
         gpa.free(st.zones);
         gpa.destroy(st);
@@ -1986,6 +2051,7 @@ pub const DateTimePage = struct {
     }
 
     fn done(window: *SettingsWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (window.closed) return;
         if (outcome == .failed) showError(window.window.as(gtk.Window), common.tr("The change could not be made"), message);
     }
 
@@ -2010,6 +2076,7 @@ pub const DateTimePage = struct {
             gpa.destroy(asked);
         }
         done(asked.st.window, outcome, message);
+        if (asked.st.dead) return;
         if (outcome == .ok) {
             asked.st.zone_index = asked.index;
         } else {
@@ -2101,12 +2168,14 @@ pub const DateTimePage = struct {
             gpa.destroy(asked);
         }
         done(asked.window, outcome, message);
+        if (asked.window.closed) return;
         if (outcome != .ok) asked.sw.setActive(@intFromBool(TimeService.running()));
     }
 
     /// After "Set date and time": the script may have stopped the time service, so the switch is read again.
     fn timeSet(st: *State, outcome: common.elevate.Outcome, message: []const u8) void {
         done(st.window, outcome, message);
+        if (st.dead) return;
         if (st.net_switch) |sw| sw.setActive(@intFromBool(TimeService.running()));
     }
 

@@ -10,6 +10,8 @@ const glib = @import("glib2");
 const gobject = @import("gobject2");
 const gtk = @import("gtk4");
 
+extern fn g_object_set_data_full(object: *anyopaque, key: [*:0]const u8, data: ?*anyopaque, destroy: ?*const fn (?*anyopaque) callconv(.c) void) void;
+
 pub const Item = struct {
     label: [:0]const u8,
     /// Name passed to the callback; also the action's name under `win.`.
@@ -71,6 +73,11 @@ pub fn build(
         name: [:0]const u8,
         toggle: bool,
 
+        /// Runs when the action is finalized, which is after its signal can no longer fire.
+        fn free(raw: ?*anyopaque) callconv(.c) void {
+            std.heap.c_allocator.destroy(@as(*@This(), @ptrCast(@alignCast(raw.?))));
+        }
+
         fn onActivate(action: *gio.SimpleAction, _: ?*glib.Variant, ctx: *@This()) callconv(.c) void {
             if (ctx.toggle) {
                 // A check item: flip its state, then tell the app.
@@ -115,6 +122,8 @@ pub fn build(
                 const ctx = std.heap.c_allocator.create(Ctx) catch continue;
                 ctx.* = .{ .callback = callback, .data = data, .name = it.action, .toggle = it.toggle != null };
                 _ = gio.SimpleAction.signals.activate.connect(action, *Ctx, &Ctx.onActivate, ctx, .{});
+                // The context used to live for the rest of the program; it goes with its action now.
+                g_object_set_data_full(action, "dkde-menu-ctx", ctx, &Ctx.free);
                 window.as(gio.ActionMap).addAction(action.as(gio.Action));
                 action.as(gobject.Object).unref();
 

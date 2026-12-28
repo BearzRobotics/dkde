@@ -7,6 +7,7 @@
 const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
+const gobject = @import("gobject2");
 
 pub fn send(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8) void {
     sendTimed(summary, body, icon, -1);
@@ -48,6 +49,8 @@ fn deliver(summary: [:0]const u8, body: [:0]const u8, icon: [:0]const u8, timeou
         }
         return false;
     };
+    // busGetSync gives a new reference to the shared connection each time; a call in flight holds its own.
+    defer connection.as(gobject.Object).unref();
     const no_actions = [_]?[*:0]const u8{};
     // Text from a calendar feed, a drive's label or the command line may not be
     // UTF-8, and GLib then makes no value at all: the tuple below crashed the

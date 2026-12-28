@@ -106,7 +106,11 @@ const Picker = struct {
             .save => tr("Save As"),
             .select_folder => tr("Select Folder"),
         });
-        if (o.parent) |parent| window.setTransientFor(parent);
+        if (o.parent) |parent| {
+            window.setTransientFor(parent);
+            // What asked may be freed with its window: the picker answers "nothing chosen" and goes too.
+            window.setDestroyWithParent(1);
+        }
         dialogs.closeOnEscape(window);
 
         const start = startFolder(o);

@@ -36,7 +36,7 @@ pub fn saveList(allocator: std.mem.Allocator, file: []const u8, group: [:0]const
 
     const dir = glib.pathGetDirname(path);
     defer glib.free(dir);
-    _ = glib.mkdirWithParents(dir, 0o755);
+    _ = glib.mkdirWithParents(dir, 0o700);
 
     const z = try allocator.alloc(?[*:0]const u8, items.len + 1);
     defer allocator.free(z);

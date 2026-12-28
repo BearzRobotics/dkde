@@ -381,6 +381,8 @@ pub fn keyTakenByOther(xml: []const u8, key: []const u8, except: Keybind) bool {
 /// Rebinds `k` to `new_key`: the existing block's key is changed, or the
 /// entry is added when it was not bound.
 pub fn setKey(allocator: std.mem.Allocator, xml_in: []const u8, k: Keybind, new_key: []const u8) ![]u8 {
+    // The key is written into an attribute as it is: a quote or a bracket would break rc.xml.
+    if (new_key.len == 0 or std.mem.indexOfAny(u8, new_key, "\"'<>&\r\n") != null) return error.InvalidKey;
     if (findBlock(xml_in, k)) |b| {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
@@ -808,6 +810,12 @@ test "finding and changing a binding" {
     const added = try setKey(a, xml, dkde_keybinds[2], "C-A-k");
     defer a.free(added);
     try std.testing.expectEqualStrings("C-A-k", currentKey(added, dkde_keybinds[2]).?);
+}
+
+test "a key that cannot go into an attribute is refused" {
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.InvalidKey, setKey(a, "<labwc_config></labwc_config>", dkde_keybinds[1], "a\"b"));
+    try std.testing.expectError(error.InvalidKey, setKey(a, "<labwc_config></labwc_config>", dkde_keybinds[1], ""));
 }
 
 test "conflicts and merging respect the user's keys" {

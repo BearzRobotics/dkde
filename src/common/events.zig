@@ -119,6 +119,8 @@ pub const max_remind: i32 = 7 * 24 * 60;
 
 pub fn parseDate(text: []const u8) ?Date {
     if (text.len != 10 or text[4] != '-' or text[7] != '-') return null;
+    // Digits only: parseInt would take a sign ("+123-01-01").
+    for (text, 0..) |c, i| if (i != 4 and i != 7 and !std.ascii.isDigit(c)) return null;
     const y = std.fmt.parseInt(i32, text[0..4], 10) catch return null;
     const m = std.fmt.parseInt(u8, text[5..7], 10) catch return null;
     const d = std.fmt.parseInt(u8, text[8..10], 10) catch return null;
@@ -132,6 +134,7 @@ pub fn formatDate(buf: []u8, date: Date) []const u8 {
 
 pub fn parseTime(text: []const u8) ?u16 {
     if (text.len != 5 or text[2] != ':') return null;
+    for (text, 0..) |c, i| if (i != 2 and !std.ascii.isDigit(c)) return null;
     const h = std.fmt.parseInt(u16, text[0..2], 10) catch return null;
     const m = std.fmt.parseInt(u16, text[3..5], 10) catch return null;
     if (h > 23 or m > 59) return null;
@@ -527,7 +530,7 @@ pub fn removeMany(allocator: std.mem.Allocator, cfg: *config_mod.Config, ids: []
 
 /// A new id from the clock: unique enough for one person's calendar.
 pub fn newId(buf: []u8, micros: i64) []const u8 {
-    return std.fmt.bufPrint(buf, "{x}", .{@as(u64, @intCast(micros))}) catch "0";
+    return std.fmt.bufPrint(buf, "{x}", .{std.math.cast(u64, micros) orelse 0}) catch "0";
 }
 
 // ---- tests -----------------------------------------------------------------------------------
@@ -554,6 +557,11 @@ test "text forms" {
     try std.testing.expect(parseDate("2028-02-29") != null);
     try std.testing.expectEqual(@as(?u16, 615), parseTime("10:15"));
     try std.testing.expect(parseTime("24:00") == null);
+    // A sign is not a digit.
+    try std.testing.expect(parseDate("+123-01-01") == null);
+    try std.testing.expect(parseDate("-123-01-01") == null);
+    try std.testing.expect(parseDate("2026-+1-01") == null);
+    try std.testing.expect(parseTime("+1:30") == null);
     var b: [16]u8 = undefined;
     try std.testing.expectEqualStrings("0999-01-05", formatDate(&b, .{ .year = 999, .month = 1, .day = 5 }));
 }

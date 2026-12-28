@@ -192,6 +192,9 @@ pub const SettingsWindow = struct {
     current_cat: usize = 0,
     /// Set while the code selects a sidebar row itself.
     nav_busy: bool = false,
+    /// The window has been destroyed; administrator commands may still answer to this struct, so it is freed
+    /// (`freeWindow`) only once none is waiting, and the answers leave the window alone.
+    closed: bool = false,
     search_text: [64]u8 = undefined,
     search_len: usize = 0,
     account_names: std.ArrayList([:0]u8) = .empty,
@@ -527,6 +530,23 @@ pub const SettingsWindow = struct {
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *SettingsWindow) callconv(.c) void {
         self.flushSpeed();
+        self.closed = true;
+        // A command waiting for the password still calls back into this struct: free it afterwards.
+        common.elevate.whenIdle(freeWindowLater, self);
+    }
+
+    /// Idle callbacks queued earlier still look at `closed`, so the struct goes in an idle of its own, after them.
+    fn freeWindowLater(raw: *anyopaque) void {
+        _ = glib.idleAdd(freeWindowIdle, raw);
+    }
+
+    fn freeWindowIdle(data: ?*anyopaque) callconv(.c) c_int {
+        freeWindow(data.?);
+        return 0;
+    }
+
+    fn freeWindow(raw: *anyopaque) void {
+        const self: *SettingsWindow = @ptrCast(@alignCast(raw));
         for (self.font_rows.items) |r| {
             for (r.names) |n| self.allocator.free(n);
             self.allocator.free(r.names);
@@ -1455,6 +1475,7 @@ pub const SettingsWindow = struct {
     }
 
     fn onElevated(self: *SettingsWindow, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         if (outcome == .failed) {
             var buf: [512]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{message}, 0) catch "";
@@ -1495,10 +1516,13 @@ pub const SettingsWindow = struct {
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("This account cannot be deleted"), common.tr("You cannot delete the account you are signed in with, or root."));
             return;
         }
-        const ctx = std.heap.c_allocator.create(DeleteCtx) catch return;
-        ctx.* = .{ .window = self, .name = std.heap.c_allocator.dupeSentinel(u8, name, 0) catch return };
         var buf: [160]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "Delete the account \"{s}\"?", .{name}, 0) catch return;
+        const ctx = std.heap.c_allocator.create(DeleteCtx) catch return;
+        ctx.* = .{ .window = self, .name = std.heap.c_allocator.dupeSentinel(u8, name, 0) catch {
+            std.heap.c_allocator.destroy(ctx);
+            return;
+        } };
         common.dialogs.choose(
             self.window.as(gtk.Window),
             message,
@@ -1880,10 +1904,13 @@ pub const SettingsWindow = struct {
     const ConfirmGroupDelete = struct { window: *SettingsWindow, name: [:0]u8 };
 
     fn onDeleteGroup(_: *gtk.Button, ctx: *DeleteGroupCtx) callconv(.c) void {
-        const confirm = std.heap.c_allocator.create(ConfirmGroupDelete) catch return;
-        confirm.* = .{ .window = ctx.groups.window, .name = std.heap.c_allocator.dupeSentinel(u8, ctx.name, 0) catch return };
         var buf: [128]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "Delete the group \"{s}\"?", .{ctx.name}, 0) catch return;
+        const confirm = std.heap.c_allocator.create(ConfirmGroupDelete) catch return;
+        confirm.* = .{ .window = ctx.groups.window, .name = std.heap.c_allocator.dupeSentinel(u8, ctx.name, 0) catch {
+            std.heap.c_allocator.destroy(confirm);
+            return;
+        } };
         common.dialogs.choose(
             ctx.groups.window.window.as(gtk.Window),
             message,
@@ -2463,6 +2490,7 @@ pub const SettingsWindow = struct {
         const text = std.mem.span(entry.as(gtk.Editable).getText());
         // Only a whole, valid time is written: HH:MM, hours 00 to 23, minutes 00 to 59.
         if (text.len != 5 or text[2] != ':') return;
+        for (text, 0..) |c, i| if (i != 2 and !std.ascii.isDigit(c)) return; // parseInt would take a sign
         const h = std.fmt.parseInt(u8, text[0..2], 10) catch return;
         const m = std.fmt.parseInt(u8, text[3..5], 10) catch return;
         if (h > 23 or m > 59) return;
@@ -2843,6 +2871,8 @@ pub const SettingsWindow = struct {
         const self = ctx.window;
         const list = &self.pinned;
         const i = ctx.index;
+        // The rows are drawn again when idle: a second click before then still holds the old position.
+        if (i >= list.items.len) return;
         if (std.mem.eql(u8, ctx.action, "remove")) {
             self.allocator.free(list.orderedRemove(i));
         } else if (std.mem.eql(u8, ctx.action, "up") and i > 0) {
@@ -2857,6 +2887,7 @@ pub const SettingsWindow = struct {
 
     fn rebuildPinnedIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
+        if (self.closed) return 0;
         self.rebuildPinned();
         return 0;
     }
@@ -2962,7 +2993,10 @@ pub const SettingsWindow = struct {
 
             // Group names must outlive the bindings: keep them with the window.
             const group = std.fmt.allocPrintSentinel(self.allocator, "profile:{s}", .{name}, 0) catch continue;
-            self.strings.append(self.allocator, group) catch continue;
+            self.strings.append(self.allocator, group) catch {
+                self.allocator.free(group);
+                continue;
+            };
 
             const sub = struct {
                 fn section(target: *gtk.Box, text: [:0]const u8) void {
@@ -3161,6 +3195,22 @@ pub const SettingsWindow = struct {
         a.destroy(job);
     }
 
+    /// A job that owns copies of everything but `text`, which it takes only when it succeeds.
+    fn makeSaveJob(window: *SettingsWindow, group_name: []const u8, raw: []const u8, dir: []const u8, text: []u8) !*SaveJob {
+        const a = std.heap.c_allocator;
+        const job = try a.create(SaveJob);
+        errdefer a.destroy(job);
+        const group = try a.dupeSentinel(u8, group_name, 0);
+        errdefer a.free(group);
+        const name = try a.dupeSentinel(u8, raw, 0);
+        errdefer a.free(name);
+        const dir_copy = try a.dupe(u8, dir);
+        errdefer a.free(dir_copy);
+        const path = try std.fmt.allocPrintSentinel(a, "{s}/{s}.toml", .{ dir, raw }, 0);
+        job.* = .{ .window = window, .group = group, .name = name, .dir = dir_copy, .path = path, .text = text };
+        return job;
+    }
+
     fn onSaveScheme(button: *gtk.Button, ctx: *SaveSchemeCtx) callconv(.c) void {
         const self = ctx.window;
         const parent = self.window.as(gtk.Window);
@@ -3185,17 +3235,9 @@ pub const SettingsWindow = struct {
         }
         const a = std.heap.c_allocator;
         const text = termschemes.render(a, raw, shown) catch return;
-        const job = a.create(SaveJob) catch {
+        const job = makeSaveJob(self, ctx.group, raw, dir, text) catch {
             a.free(text);
             return;
-        };
-        job.* = .{
-            .window = self,
-            .group = a.dupeSentinel(u8, ctx.group, 0) catch return,
-            .name = a.dupeSentinel(u8, raw, 0) catch return,
-            .dir = a.dupe(u8, dir) catch return,
-            .path = std.fmt.allocPrintSentinel(a, "{s}/{s}.toml", .{ dir, raw }, 0) catch return,
-            .text = text,
         };
         _ = button;
         if (common.fsio.exists(job.path)) {
@@ -3213,6 +3255,7 @@ pub const SettingsWindow = struct {
     fn finishSave(job: *SaveJob) void {
         defer freeSaveJob(job);
         const self = job.window;
+        if (self.closed) return;
         common.fsio.makePath(job.dir) catch {};
         if (!common.fsio.tryWrite(job.path, job.text)) {
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write the scheme"), job.path);
@@ -3237,6 +3280,7 @@ pub const SettingsWindow = struct {
 
     fn rebuildProfilesIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
+        if (self.closed) return 0;
         self.rebuildProfiles();
         return 0;
     }
@@ -4080,6 +4124,7 @@ pub const SettingsWindow = struct {
 
     fn rebuildFilesIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *SettingsWindow = @ptrCast(@alignCast(data.?));
+        if (self.closed) return 0;
         const old = self.stack.getChildByName("files") orelse return 0;
         const shown = self.stack.getVisibleChild() == old;
         self.stack.remove(old);

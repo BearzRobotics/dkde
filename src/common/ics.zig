@@ -979,7 +979,7 @@ fn keepSeries(a: std.mem.Allocator, raws: []const Raw, overrides: *const Overrid
             var text = try shiftRule(a, r.draft_rrule, r.start.date.days() - r.start.written_date.days());
             // An UNTIL in UTC is a moment, and the date alone is inclusive: the last day is the one of
             // the last occurrence that is not after it, on the local clock, as a window works it out.
-            if (r.start.zone != null) if (untilMoment(r.draft_rrule)) |moment| {
+            if (r.start.zone != null or !r.start.all_day) if (untilMoment(r.draft_rrule)) |moment| {
                 const last = @divFloor(convert.to_local(moment) - r.start.minute, 1440);
                 text = try withUntilDay(a, text, last);
             };
@@ -1069,6 +1069,14 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Over
             until_utc = moment;
             rule.?.until = Date.fromDays(@divFloor(moment, 1440) + 1);
         };
+        // A floating series (no zone) with an UNTIL in UTC: the moment on this computer's clock, so a later
+        // occurrence on the same day is out too.
+        var until_local: ?i64 = null;
+        if (zone == null and !r.start.all_day) if (untilMoment(r.draft_rrule)) |moment| {
+            const at = convert.to_local(moment);
+            until_local = at;
+            rule.?.until = Date.fromDays(@divFloor(at, 1440));
+        };
         const first = if (zone != null) r.start.written_date else r.ev.date;
         // How long each occurrence lasts, from the first.
         const length = (r.ev.end_date.days() * 1440 + r.ev.end) - (r.ev.date.days() * 1440 + r.ev.start);
@@ -1083,6 +1091,7 @@ fn expandRepeats(a: std.mem.Allocator, raws: []const Raw, overrides: *const Over
             if (skipped.contains(day)) continue;
             if (replaced_days) |taken| if (taken.contains(day)) continue;
             if (result.items.len >= max_events) return true;
+            if (until_local) |end| if (day * 1440 + r.ev.start > end) continue;
             var ev = r.ev;
             ev.repeat = .none;
             ev.date = Date.fromDays(day);
@@ -1349,6 +1358,24 @@ test "an import keeps a series, its changed day and its removed day, through a w
     try std.testing.expect(std.mem.indexOf(u8, written, "RECURRENCE-ID:20261117T100000") != null);
     try std.testing.expect(std.mem.indexOf(u8, written, "EXDATE:20261117") == null);
     try std.testing.expect(std.mem.indexOf(u8, written, "EXDATE:20261110T100000") != null);
+}
+
+test "a floating series ends at an UNTIL in UTC, not at the end of its day" {
+    const a = std.testing.allocator;
+    const window: Window = .{ .from = .{ .year = 2026, .month = 11, .day = 1 }, .to = .{ .year = 2026, .month = 12, .day = 31 } };
+    // 10:00 daily; the rule ends at 00:00 on the 5th, so the last occurrence is the 4th (with an UNTIL at 12:00 the 5th counts).
+    const early = "BEGIN:VEVENT\r\nUID:u\r\nSUMMARY:x\r\nDTSTART:20261102T100000\r\nRRULE:FREQ=DAILY;UNTIL=20261105T000000Z\r\nEND:VEVENT\r\n";
+    const late = "BEGIN:VEVENT\r\nUID:u\r\nSUMMARY:x\r\nDTSTART:20261102T100000\r\nRRULE:FREQ=DAILY;UNTIL=20261105T120000Z\r\nEND:VEVENT\r\n";
+    var one = try parseWith(a, early, null, .{ .window = window });
+    defer one.deinit();
+    try std.testing.expectEqual(@as(usize, 3), one.events.len);
+    var two = try parseWith(a, late, null, .{ .window = window });
+    defer two.deinit();
+    try std.testing.expectEqual(@as(usize, 4), two.events.len);
+    // An import keeps the rule, with the last day the same.
+    var kept = try parse(a, early, null);
+    defer kept.deinit();
+    try std.testing.expect(std.mem.indexOf(u8, kept.events[0].rrule, "UNTIL=20261104") != null);
 }
 
 test "ids made here come back from their own UID" {

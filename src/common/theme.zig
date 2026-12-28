@@ -176,7 +176,10 @@ pub const Theme = struct {
 /// Where themes are looked for, best first (each owned; free with `freeDirs`).
 pub fn searchDirs(allocator: std.mem.Allocator) ![][]u8 {
     var out: std.ArrayList([]u8) = .empty;
-    errdefer freeDirs(allocator, out.items);
+    errdefer {
+        for (out.items) |d| allocator.free(d);
+        out.deinit(allocator);
+    }
     if (glib.getenv("DKDE_THEME_PATH")) |dirs_text| {
         var parts = std.mem.splitScalar(u8, std.mem.span(dirs_text), ':');
         while (parts.next()) |part| if (part.len > 0) try out.append(allocator, try allocator.dupe(u8, part));
@@ -259,7 +262,15 @@ pub const Info = struct {
 /// Free with `freeList`.
 pub fn list(allocator: std.mem.Allocator) ![]Info {
     var out: std.ArrayList(Info) = .empty;
-    errdefer freeList(allocator, out.items);
+    errdefer {
+        for (out.items) |i| {
+            allocator.free(i.id);
+            allocator.free(i.name);
+            allocator.free(i.description);
+            allocator.free(i.dir);
+        }
+        out.deinit(allocator);
+    }
     const dirs = try searchDirs(allocator);
     defer freeDirs(allocator, dirs);
     for (dirs) |parent| {

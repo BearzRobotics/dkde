@@ -236,9 +236,8 @@ pub const Config = struct {
         if (self.staged_callback) |cb| cb(self.staged_data.?);
     }
 
-    fn clearOps(self: *Config) void {
-        const a = self.allocator;
-        for (self.ops.items) |op| switch (op) {
+    fn freeOp(a: std.mem.Allocator, op: Op) void {
+        switch (op) {
             .string => |o| {
                 a.free(o.group);
                 a.free(o.key);
@@ -263,7 +262,11 @@ pub const Config = struct {
                 a.free(o.group);
                 a.free(o.key);
             },
-        };
+        }
+    }
+
+    fn clearOps(self: *Config) void {
+        for (self.ops.items) |op| freeOp(self.allocator, op);
         self.ops.clearRetainingCapacity();
     }
 
@@ -283,9 +286,22 @@ pub const Config = struct {
         }
     }
 
+    const Names = struct { group: [:0]u8, key: [:0]u8 };
+
+    /// Owned copies of a group and a key, both or neither.
+    fn dupeNames(self: *Config, group: []const u8, key: []const u8) !Names {
+        const g = try self.allocator.dupeSentinel(u8, group, 0);
+        errdefer self.allocator.free(g);
+        return .{ .group = g, .key = try self.allocator.dupeSentinel(u8, key, 0) };
+    }
+
     /// Queues `op` and shows its effect in memory.
+    /// Takes `op` (its strings are owned): freed again when it cannot be queued.
     fn queue(self: *Config, op: Op) !void {
-        try self.ops.append(self.allocator, op);
+        self.ops.append(self.allocator, op) catch |e| {
+            freeOp(self.allocator, op);
+            return e;
+        };
         applyOp(&self.doc, op);
         self.notifyStaged();
     }
@@ -527,11 +543,15 @@ pub const Config = struct {
             .string => |s| if (std.mem.eql(u8, s, value)) return,
             else => {},
         };
-        if (self.staged) return self.queue(.{ .string = .{
-            .group = try self.allocator.dupeSentinel(u8, group, 0),
-            .key = try self.allocator.dupeSentinel(u8, key, 0),
-            .value = try self.allocator.dupeSentinel(u8, value, 0),
-        } });
+        if (self.staged) {
+            const n = try self.dupeNames(group, key);
+            const v = self.allocator.dupeSentinel(u8, value, 0) catch |e| {
+                self.allocator.free(n.group);
+                self.allocator.free(n.key);
+                return e;
+            };
+            return self.queue(.{ .string = .{ .group = n.group, .key = n.key, .value = v } });
+        }
         var user = try self.beginWrite();
         defer user.end();
         try setValue(&user.doc, group, key, .{ .string = try user.doc.dupe(value) });
@@ -544,11 +564,10 @@ pub const Config = struct {
             .integer => |i| if (i == value) return,
             else => {},
         };
-        if (self.staged) return self.queue(.{ .int = .{
-            .group = try self.allocator.dupeSentinel(u8, group, 0),
-            .key = try self.allocator.dupeSentinel(u8, key, 0),
-            .value = value,
-        } });
+        if (self.staged) {
+            const n = try self.dupeNames(group, key);
+            return self.queue(.{ .int = .{ .group = n.group, .key = n.key, .value = value } });
+        }
         var user = try self.beginWrite();
         defer user.end();
         try setValue(&user.doc, group, key, .{ .integer = value });
@@ -561,11 +580,10 @@ pub const Config = struct {
             .boolean => |b| if (b == value) return,
             else => {},
         };
-        if (self.staged) return self.queue(.{ .boolean = .{
-            .group = try self.allocator.dupeSentinel(u8, group, 0),
-            .key = try self.allocator.dupeSentinel(u8, key, 0),
-            .value = value,
-        } });
+        if (self.staged) {
+            const n = try self.dupeNames(group, key);
+            return self.queue(.{ .boolean = .{ .group = n.group, .key = n.key, .value = value } });
+        }
         var user = try self.beginWrite();
         defer user.end();
         try setValue(&user.doc, group, key, .{ .boolean = value });
@@ -576,19 +594,18 @@ pub const Config = struct {
         if (self.staged) {
             const copy = try self.allocator.alloc([:0]u8, values.len);
             var made: usize = 0;
-            errdefer {
-                for (copy[0..made]) |c| self.allocator.free(c);
-                self.allocator.free(copy);
-            }
-            for (values, 0..) |v, i| {
-                copy[i] = try self.allocator.dupeSentinel(u8, v, 0);
-                made += 1;
-            }
-            return self.queue(.{ .list = .{
-                .group = try self.allocator.dupeSentinel(u8, group, 0),
-                .key = try self.allocator.dupeSentinel(u8, key, 0),
-                .values = copy,
-            } });
+            const n = blk: {
+                errdefer {
+                    for (copy[0..made]) |c| self.allocator.free(c);
+                    self.allocator.free(copy);
+                }
+                for (values, 0..) |v, i| {
+                    copy[i] = try self.allocator.dupeSentinel(u8, v, 0);
+                    made += 1;
+                }
+                break :blk try self.dupeNames(group, key);
+            };
+            return self.queue(.{ .list = .{ .group = n.group, .key = n.key, .values = copy } });
         }
         var user = try self.beginWrite();
         defer user.end();
@@ -624,10 +641,10 @@ pub const Config = struct {
 
     /// Removes one key from the user's file, then reloads. Staged, it is queued like a change.
     pub fn removeKey(self: *Config, group: [:0]const u8, key: [:0]const u8) !void {
-        if (self.staged) return self.queue(.{ .remove_key = .{
-            .group = try self.allocator.dupeSentinel(u8, group, 0),
-            .key = try self.allocator.dupeSentinel(u8, key, 0),
-        } });
+        if (self.staged) {
+            const n = try self.dupeNames(group, key);
+            return self.queue(.{ .remove_key = .{ .group = n.group, .key = n.key } });
+        }
         var user = try self.beginWrite();
         defer user.end();
         if (user.doc.root.entries.get(group)) |v| if (v == .table) {

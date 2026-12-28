@@ -14,6 +14,14 @@ pub const Layout = enum {
 /// Converts a shm buffer to tightly packed opaque RGBA. `flip` mirrors it
 /// vertically for compositors that report `y_invert`.
 pub fn toRgba(dst: []u8, src: []const u8, width: usize, height: usize, stride: usize, layout: Layout, flip: bool) void {
+    // The numbers come from a compositor or X server: a stride shorter than a row, or a buffer shorter than
+    // its rows, would index outside `src`. Such a frame is blank, not a crash.
+    const need = std.math.mul(usize, stride, height) catch std.math.maxInt(usize);
+    const row = std.math.mul(usize, width, 4) catch std.math.maxInt(usize);
+    if (stride < row or src.len < need or dst.len < row *| height) {
+        @memset(dst, 0);
+        return;
+    }
     for (0..height) |y| {
         const src_row = src[(if (flip) height - 1 - y else y) * stride ..][0 .. width * 4];
         const dst_row = dst[y * width * 4 ..][0 .. width * 4];
@@ -42,6 +50,16 @@ test "bgra to rgba swaps red and blue and forces opaque" {
     var dst: [8]u8 = undefined;
     toRgba(&dst, &src, 2, 1, 8, .bgra, false);
     try std.testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 30, 20, 10, 255 }, &dst);
+}
+
+test "a frame whose numbers do not fit its buffer is blank" {
+    const src = [_]u8{ 1, 2, 3, 0 };
+    var dst: [8]u8 = @splat(7);
+    toRgba(&dst, &src, 2, 1, 4, .bgra, false); // stride shorter than the row
+    try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(0)), &dst);
+    var dst2: [4]u8 = @splat(7);
+    toRgba(&dst2, &src, 1, 2, 4, .bgra, false); // two rows in one row of bytes
+    try std.testing.expectEqualSlices(u8, &@as([4]u8, @splat(0)), &dst2);
 }
 
 test "rgba layout keeps channel order" {
