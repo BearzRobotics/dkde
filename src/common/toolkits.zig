@@ -77,14 +77,21 @@ fn paletteFor(dark: bool) Palette {
     };
 }
 
+/// Whether `text` can be one INI value: a line break (or any control byte) would start another key, and
+/// a theme file or a config may be someone else's. A value that is not plain is left out.
+fn plain(text: []const u8) bool {
+    for (text) |c| if (c < 0x20 or c == 0x7f) return false;
+    return true;
+}
+
 /// GTK's `settings.ini`, shared by GTK 3 and 4.
 pub fn gtkSettings(a: std.mem.Allocator, t: Theme) std.mem.Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(a);
     try out.print(a, "[Settings]\ngtk-application-prefer-dark-theme={d}\ngtk-decoration-layout=:minimize,maximize,close\n", .{@intFromBool(t.dark)});
-    if (t.icon_theme.len > 0) try out.print(a, "gtk-icon-theme-name={s}\n", .{t.icon_theme});
-    if (t.font.len > 0) try out.print(a, "gtk-font-name={s}\n", .{t.font});
-    if (t.cursor_theme.len > 0) try out.print(a, "gtk-cursor-theme-name={s}\n", .{t.cursor_theme});
+    if (t.icon_theme.len > 0 and plain(t.icon_theme)) try out.print(a, "gtk-icon-theme-name={s}\n", .{t.icon_theme});
+    if (t.font.len > 0 and plain(t.font)) try out.print(a, "gtk-font-name={s}\n", .{t.font});
+    if (t.cursor_theme.len > 0 and plain(t.cursor_theme)) try out.print(a, "gtk-cursor-theme-name={s}\n", .{t.cursor_theme});
     if (t.cursor_size > 0) try out.print(a, "gtk-cursor-theme-size={d}\n", .{t.cursor_size});
     return out.toOwnedSlice(a);
 }
@@ -183,8 +190,11 @@ pub fn qtConf(a: std.mem.Allocator, t: Theme, scheme: []const u8, kvantum: bool)
     try out.print(a, "[Appearance]\ncolor_scheme_path={s}\ncustom_palette=true\nstyle={s}\nstandard_dialogs=default\n", .{
         scheme, if (kvantum) "kvantum" else "Fusion",
     });
-    if (t.icon_theme.len > 0) try out.print(a, "icon_theme={s}\n", .{t.icon_theme});
-    if (t.font.len > 0) try out.print(a, "\n[Fonts]\ngeneral=\"{s}\"\nfixed=\"{s}\"\n", .{ t.font, if (t.mono_font.len > 0) t.mono_font else t.font });
+    if (t.icon_theme.len > 0 and plain(t.icon_theme)) try out.print(a, "icon_theme={s}\n", .{t.icon_theme});
+    // The fonts sit in quotes: a quote or a line break would end the value early.
+    const mono = if (t.mono_font.len > 0 and plain(t.mono_font) and std.mem.indexOfScalar(u8, t.mono_font, '"') == null) t.mono_font else t.font;
+    if (t.font.len > 0 and plain(t.font) and std.mem.indexOfScalar(u8, t.font, '"') == null)
+        try out.print(a, "\n[Fonts]\ngeneral=\"{s}\"\nfixed=\"{s}\"\n", .{ t.font, mono });
     return out.toOwnedSlice(a);
 }
 
@@ -522,6 +532,19 @@ test "the person's toolkit settings are kept" {
     try tmp.dir.writeFile(io, .{ .sub_path = "gtk-4.0/gtk.css", .data = written_mark ++ " from ~/.config/dkde/dkde.toml; edits are overwritten. */\n@define-color x #000;\n" });
     writeAll(a, home, theme);
     try std.testing.expectEqualStrings(new_gtk_css, try tmp.dir.readFile(io, "gtk-4.0/gtk.css", &read));
+}
+
+test "a value with a line break does not become another key" {
+    const a = std.testing.allocator;
+    const t: Theme = .{ .dark = false, .accent = "#3584e4", .font = "Sans 11\ngtk-modules=evil", .icon_theme = "X\r\nkey=1", .cursor_theme = "ok", .mono_font = "M\"\n" };
+    const ini = try gtkSettings(a, t);
+    defer a.free(ini);
+    try std.testing.expect(std.mem.indexOf(u8, ini, "evil") == null);
+    try std.testing.expect(std.mem.indexOf(u8, ini, "key=1") == null);
+    try std.testing.expect(std.mem.indexOf(u8, ini, "gtk-cursor-theme-name=ok\n") != null);
+    const conf = try qtConf(a, .{ .dark = false, .accent = "#3584e4", .font = "Sans 11", .mono_font = "M\" x" }, "/s", false);
+    defer a.free(conf);
+    try std.testing.expect(std.mem.indexOf(u8, conf, "fixed=\"Sans 11\"") != null);
 }
 
 test "the monospace font becomes fontconfig's monospace alias" {

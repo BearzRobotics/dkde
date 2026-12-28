@@ -1455,7 +1455,9 @@ test "wrong types use the default instead of failing" {
     defer cfg.deinit();
     try std.testing.expectEqual(@as(i32, 7), cfg.getInt("g", "num", 7));
     try std.testing.expectEqual(true, cfg.getBool("g", "flag", true));
+    try std.testing.expectEqual(false, cfg.getBool("g", "flag", false)); // 3 is not "true"
     try std.testing.expectEqual(@as(i32, 7), cfg.getInt("g", "big", 7));
+    try std.testing.expectEqual(@as(i32, -1), cfg.getInt("g", "num", -1));
     const text = try cfg.getString(a, "g", "text", "d");
     defer a.free(text);
     try std.testing.expectEqualStrings("5", text); // an integer reads as text
