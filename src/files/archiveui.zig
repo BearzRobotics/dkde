@@ -109,7 +109,13 @@ pub fn openArchive(self: *FilesWindow, file: *gio.File, mode: OpenMode) void {
     var hash = std.hash.Wyhash.init(0);
     hash.update(path);
     hash.update(std.mem.asBytes(&info.getSize()));
-    hash.update(std.mem.asBytes(&info.getModificationDateTime().?.toUnix()));
+    // A file system with no modified time still opens; the date is a new reference to give back.
+    var modified: i64 = 0;
+    if (info.getModificationDateTime()) |when| {
+        defer when.unref();
+        modified = when.toUnix();
+    }
+    hash.update(std.mem.asBytes(&modified));
     const cache = self.archiveCache() orelse return;
     defer self.allocator.free(cache);
     const dir = std.fmt.allocPrint(self.allocator, "{s}/{x}", .{ cache, hash.final() }) catch return;

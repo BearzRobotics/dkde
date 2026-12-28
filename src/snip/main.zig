@@ -369,11 +369,12 @@ const Snip = struct {
 
         const dir = self.screenshotDir() orelse return self.fail(common.tr("Cannot create the Screenshots folder."));
         defer self.allocator.free(dir);
-        const now = glib.DateTime.newNowLocal() orelse return;
+        // Nothing saved is said, not left for the person to find out (the picture is on the clipboard).
+        const now = glib.DateTime.newNowLocal() orelse return self.fail(common.tr("Could not save the screenshot."));
         defer now.unref();
         var name_buf: [96]u8 = undefined;
         const name = pure.fileName(&name_buf, now.getYear(), now.getMonth(), now.getDayOfMonth(), now.getHour(), now.getMinute(), now.getSecond());
-        const path = freeName(self.allocator, dir, name) orelse return;
+        const path = freeName(self.allocator, dir, name) orelse return self.fail(common.tr("Could not save the screenshot."));
         defer self.allocator.free(path);
 
         self.savePng(texture, path, .window);
@@ -500,11 +501,19 @@ const Snip = struct {
             return self.lingerForClipboard();
         };
         defer self.allocator.free(dir);
-        const now = glib.DateTime.newNowLocal() orelse return self.lingerForClipboard();
+        const unsaved_title = common.tr("Screenshot not saved");
+        const unsaved_body = common.tr("The file could not be written. The picture is on the clipboard.");
+        const now = glib.DateTime.newNowLocal() orelse {
+            common.notify.send(unsaved_title, unsaved_body, "dialog-warning");
+            return self.lingerForClipboard();
+        };
         defer now.unref();
         var name_buf: [96]u8 = undefined;
         const name = pure.fileName(&name_buf, now.getYear(), now.getMonth(), now.getDayOfMonth(), now.getHour(), now.getMinute(), now.getSecond());
-        const path = freeName(self.allocator, dir, name) orelse return self.lingerForClipboard();
+        const path = freeName(self.allocator, dir, name) orelse {
+            common.notify.send(unsaved_title, unsaved_body, "dialog-warning");
+            return self.lingerForClipboard();
+        };
         defer self.allocator.free(path);
         self.savePng(texture, path, .background);
     }

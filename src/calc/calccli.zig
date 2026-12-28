@@ -406,8 +406,12 @@ fn cmdCheck(args: []const []const u8) u8 {
             for (step.graph) |line| {
                 _ = arena.reset(.retain_capacity);
                 var p: eval.Problem = .{};
-                _ = eval.run(arena.allocator(), &session, "x = 1", .{}, &p) catch {};
-                _ = eval.run(arena.allocator(), &session, line, .{}, &p) catch |e| {
+                // On a copy: the window does not give `x` a value for a graph, and a lesson's calculator
+                // lines after it (`integral(x^2,x)`) must be read as they are in the window.
+                var scratch = session.clone(gpa) catch continue;
+                defer scratch.deinit();
+                _ = eval.run(arena.allocator(), &scratch, "x = 1", .{}, &p) catch {};
+                _ = eval.run(arena.allocator(), &scratch, line, .{}, &p) catch |e| {
                     err("{s} step {d}: graph \"{s}\": {s}\n", .{ lesson.id, si + 1, line, @errorName(e) });
                     problems += 1;
                 };

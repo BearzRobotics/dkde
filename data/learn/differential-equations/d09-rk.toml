@@ -19,7 +19,7 @@ calc = ["1 + 0.1 + 0.1^2/2 + 0.1^3/6 + 0.1^4/24"]
 
 [[step]]
 text = "Its error after one step is e^0.1 - 1.1051708333 = 0.000000085. Euler's was sixty thousand times larger. A whole run to x = 1 in 10 steps ends at 1.1051708333^10 = 2.718279, off by only 0.0000021."
-calc = ["e^0.1 - 1.1051708333", "1.1051708333^10", "e - 1.1051708333^10"]
+calc = ["e^0.1 - 1.1051708333", "1.1051708333^10", "round(e - 1.1051708333^10, 8)"]
 
 [[step]]
 text = "Cost against accuracy: RK4 does four slope readings per step against Euler's one, so a step costs four times as much, but its error shrinks like h^4. Halve the step and the error falls sixteen-fold. That is why RK4 is the standard choice."

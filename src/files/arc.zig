@@ -603,6 +603,7 @@ fn readTestFile(dir: []const u8, name: []const u8) ![]u8 {
 test "every format packs and unpacks again, keeping folders and file contents" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const src = try std.fmt.allocPrint(std.testing.allocator, "{s}/src", .{base});
     defer std.testing.allocator.free(src);
@@ -635,6 +636,7 @@ test "names that are not ASCII survive every format, and a zip says they are UTF
     const alloc = std.testing.allocator;
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const src = try std.fmt.allocPrint(alloc, "{s}/src", .{base});
     defer alloc.free(src);
@@ -675,6 +677,7 @@ extern fn mkfifo(path: [*:0]const u8, mode: c_uint) c_int;
 test "a fifo (zip) and a file that cannot be read are left out and named, the rest is packed" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const src = try std.fmt.allocPrint(std.testing.allocator, "{s}/proj", .{base});
     defer std.testing.allocator.free(src);
@@ -711,6 +714,7 @@ test "a fifo (zip) and a file that cannot be read are left out and named, the re
 test "sparse files come out of every format byte for byte" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const alloc = std.testing.allocator;
     const io = std.testing.io;
@@ -752,6 +756,7 @@ test "sparse files come out of every format byte for byte" {
 test "a missing or damaged archive fails and leaves nothing behind" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const bad = try std.fmt.allocPrint(std.testing.allocator, "{s}/bad.zip", .{base});
     defer std.testing.allocator.free(bad);
@@ -776,6 +781,7 @@ fn countIn(dir: []const u8) !usize {
 test "files that happen to be named like work files are left alone" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const alloc = std.testing.allocator;
     const src = try std.fmt.allocPrintSentinel(alloc, "{s}/bob's", .{base}, 0);
@@ -811,6 +817,7 @@ test "files that happen to be named like work files are left alone" {
 test "an item named like the archive is packed, and the archive never is" {
     const root = glib.Dir.makeTmp("dkde-arc-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer removeWork(root);
     const base = std.mem.span(root);
     const alloc = std.testing.allocator;
     const src = try std.fmt.allocPrintSentinel(alloc, "{s}/sub", .{base}, 0);

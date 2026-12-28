@@ -18,7 +18,7 @@ text = "The catch is loading. Whatever you connect to Vout is in parallel with R
 calc = ["5000*5000/(5000+5000)", "9 * 2500 / (10000 + 2500)"]
 
 [[step]]
-text = "Rule: keep the load at least ten times R2, or accept the error. A 50 k load on R2 = 5 k gives 4.545 k and Vout = 2.9 V, within 3% of ideal."
+text = "Rule: keep the load at least ten times R2, or accept the error. A 50 k load on R2 = 5 k gives 4.545 k and Vout = 2.81 V, about 6% below the ideal 3 V."
 calc = ["5000*50000/(5000+50000)", "9 * 4545.5 / (10000 + 4545.5)"]
 
 [[step]]

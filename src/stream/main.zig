@@ -78,7 +78,19 @@ fn nowMs() u64 {
     return @as(u64, @intCast(spec.sec)) * 1000 + @as(u64, @intCast(spec.nsec)) / 1_000_000;
 }
 
+/// What `fail` puts back when it ends the program after the terminal was taken over (raw, the picture screen,
+/// the mouse reports): the shell must not be left in them.
+var screen_taken: bool = false;
+var saved_termios: Termios = .{};
+var have_saved: bool = false;
+var saved_tty: c_int = -1;
+
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    if (screen_taken) {
+        screen_taken = false;
+        _ = write(saved_tty, Stream.leave.ptr, Stream.leave.len);
+    }
+    if (have_saved) _ = tcsetattr(saved_tty, 2, &saved_termios);
     std.debug.print("dkde-stream: " ++ fmt ++ "\n", args);
     std.process.exit(1);
 }
@@ -693,6 +705,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
     var saved: Termios = .{};
     const have_termios = tcgetattr(tty, &saved) == 0;
     var raw = saved;
+    saved_termios = saved;
+    have_saved = have_termios;
+    saved_tty = tty;
     if (have_termios) {
         cfmakeraw(&raw);
         _ = tcsetattr(tty, 2, &raw); // TCSAFLUSH
@@ -706,10 +721,12 @@ pub fn main(init: std.process.Init.Minimal) !void {
         if (have_termios) _ = tcsetattr(tty, 2, &saved);
         fail("this terminal does not show pictures from shared memory (kitty graphics t=s); dkconsole 0.7.0-rc5 or kitty is needed", .{});
     }
+    screen_taken = true;
     self.emit(Stream.enter);
     self.run();
     self.overlay.hide();
     self.forgetAll();
+    screen_taken = false;
     self.emit(Stream.leave);
     if (have_termios) _ = tcsetattr(tty, 2, &saved);
 }

@@ -7,7 +7,7 @@ statement = "An object's temperature moves towards its surroundings at a rate pr
 
 [[step]]
 text = "Idea: coffee at 80 C in a 20 C room cools fastest at first, when the gap is large. Write T' = -k (T - 20). With k = 0.1 per minute this is T' = -0.1 T + 2."
-calc = ["-0.1 * 20"]
+calc = ["0.1 * 20"]
 
 [[step]]
 text = "Solve it with the initial value T(0) = 80. The difference from the room, T - 20, decays exponentially: T = 20 + 60 e^(-0.1 t)."

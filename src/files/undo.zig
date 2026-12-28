@@ -164,7 +164,7 @@ pub const Journal = struct {
                 };
                 for (entry.pairs) |p| {
                     var moved = false;
-                    for (worked.items) |w| if (w.from.ptr == p.from.ptr) {
+                    for (worked.items) |w| if (w.from.ptr == p.from.ptr and w.to.ptr == p.to.ptr) {
                         moved = true;
                     };
                     if (!moved) {

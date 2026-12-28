@@ -22,5 +22,5 @@ prompt = "What is 1 + 1 + 1/2 + 1/6 + 1/24 + 1/120?"
 answer = "1 + 1 + 1/2 + 1/6 + 1/24 + 1/120"
 
 [[exercise]]
-prompt = "What is 5! (the denominator of the fifth term)?"
+prompt = "What is 5! (the denominator of the last term, 1/5!)?"
 answer = "5!"

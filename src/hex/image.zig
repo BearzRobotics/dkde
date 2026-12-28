@@ -67,6 +67,14 @@ fn tmpPath(a: Allocator, name: []const u8) ![:0]u8 {
     return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ std.mem.span(dir), name }, 0);
 }
 
+/// Removes the (by then empty) folder `tmpPath` made for `path`.
+fn dropDir(path: []const u8) void {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir = std.fs.path.dirname(path) orelse return;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return;
+    _ = std.c.rmdir(z);
+}
+
 test "an image is a byte-for-byte copy and the source is never the destination" {
     const glib = @import("glib2");
     const a = std.testing.allocator;
@@ -76,6 +84,7 @@ test "an image is a byte-for-byte copy and the source is never the destination" 
     for (content, 0..) |*b, i| b.* = @truncate(i *% 31);
     const src_path = try tmpPath(a, "src.img");
     defer a.free(src_path);
+    defer dropDir(src_path);
     _ = glib.fileSetContents(src_path, content.ptr, @intCast(size), null);
     defer _ = std.c.unlink(src_path);
     var src = try disk.Handle.openPath(src_path, false);
@@ -89,10 +98,13 @@ test "an image is a byte-for-byte copy and the source is never the destination" 
     defer _ = std.c.unlink(other.ptr);
     try std.testing.expectError(error.SameFile, disk.Handle.createFile(other, src));
     // Refusing must leave the source intact.
-    try std.testing.expectEqual(@as(u64, size), (try disk.Handle.openPath(src_path, false)).size);
+    var again = try disk.Handle.openPath(src_path, false);
+    defer again.closeHandle();
+    try std.testing.expectEqual(@as(u64, size), again.size);
 
     const out_path = try tmpPath(a, "out.img");
     defer a.free(out_path);
+    defer dropDir(out_path);
     defer _ = std.c.unlink(out_path);
     const dest = try disk.Handle.createFile(out_path, src);
     var c = try Copier.init(a, src, 0, dest);
@@ -114,6 +126,7 @@ test "a device node is refused as a destination" {
     const a = std.testing.allocator;
     const src_path = try tmpPath(a, "s.img");
     defer a.free(src_path);
+    defer dropDir(src_path);
     const glib = @import("glib2");
     _ = glib.fileSetContents(src_path, "x", 1, null);
     defer _ = std.c.unlink(src_path);
@@ -131,6 +144,7 @@ test "closing or replacing the source's handle does not reach a copy under way" 
     for (content, 0..) |*b, i| b.* = @truncate(i *% 7 + 3);
     const src_path = try tmpPath(a, "src.img");
     defer a.free(src_path);
+    defer dropDir(src_path);
     _ = glib.fileSetContents(src_path, content.ptr, @intCast(size), null);
     defer _ = std.c.unlink(src_path);
     var src = try disk.Handle.openPath(src_path, false);

@@ -352,7 +352,7 @@ pub const LoadError = dkman.source.Error || dkman.render.Error;
 pub fn load(gpa: Allocator, io: Io, path: []const u8, dirs: []const []const u8) LoadError!render.Rendered {
     var content = try dkman.source.load(gpa, io, path);
     defer gpa.free(content);
-    var shown = path;
+    var fmt = dkman.format.detect(path, content);
 
     if (dkman.paths.soTarget(content)) |target| {
         var arena_state: std.heap.ArenaAllocator = .init(gpa);
@@ -361,11 +361,11 @@ pub fn load(gpa: Allocator, io: Io, path: []const u8, dirs: []const []const u8) 
             const redirected = try dkman.source.load(gpa, io, real);
             gpa.free(content);
             content = redirected;
-            shown = real;
+            // `real` lives in the arena, which goes at the end of this block: the format is read now.
+            fmt = dkman.format.detect(real, content);
         }
     }
 
-    const fmt = dkman.format.detect(shown, content);
     if (fmt == .plain) {
         return .{ .text = try gpa.dupe(u8, content), .spans = try gpa.alloc(render.Span, 0) };
     }

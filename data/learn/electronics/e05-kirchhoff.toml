@@ -26,7 +26,7 @@ text = "Check: total resistance is 100 x 300 / 400 = 75 ohms, and 12 / 75 = 0.16
 calc = ["100*300/400", "12 / 75"]
 
 [[step]]
-text = "Use of the current divider: an ammeter shunt. A meter that reads 50 mA full scale with 2 ohms inside, shunted by 0.1 ohm, passes only 2 / 2.1 of the current round the shunt side, extending its range about 21 times."
+text = "Use of the current divider: an ammeter shunt. A meter that reads 50 mA full scale with 2 ohms inside, shunted by 0.1 ohm, sends 2 / 2.1 of the current round the shunt and only 0.1 / 2.1 through the meter, extending its range about 21 times."
 calc = ["(2 + 0.1) / 0.1", "50 * (2+0.1)/0.1"]
 
 [[exercise]]

@@ -16,7 +16,7 @@ work = ["7/8 * 4/9"]
 [[step]]
 text = "Division: 3/4 divided by 2/5 is 3/4 times 5/2 = 15/8."
 calc = ["(3/4) / (2/5)"]
-work = ["3/4 / 2/5"]
+work = ["(3/4) / (2/5)"]
 
 [[exercise]]
 prompt = "What is 2/3 times 9/10? Give the answer as a number."

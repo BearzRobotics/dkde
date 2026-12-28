@@ -26,7 +26,7 @@ text = "Going backwards: to earn an effective 8% with monthly compounding you ne
 calc = ["12 * (1.08^(1/12) - 1) * 100"]
 
 [[step]]
-text = "Fees and rounding matter too: a 3% fee on a 100 loan that you repay after one month is a 36% effective annual cost. A short loan makes a small fee huge as an annual rate."
+text = "Fees and rounding matter too: a 3% fee on a 100 loan that you repay after one month is a 36% annual rate (42.6% once it is compounded). A short loan makes a small fee huge as an annual rate."
 calc = ["3 / 100 * 12 * 100", "((1 + 0.03)^12 - 1) * 100"]
 
 [[exercise]]

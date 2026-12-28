@@ -114,27 +114,34 @@ pub fn list(a: Allocator) Allocator.Error![]Info {
         defer a.free(base);
         const sectors = readNumberF(a, "{s}/size", .{base}) orelse 0;
         if (sectors == 0) continue;
-        const sector_size: u32 = @intCast(readNumberF(a, "{s}/queue/logical_block_size", .{base}) orelse 512);
-        const model = readSmallF(a, "{s}/device/model", .{base}) orelse try a.dupe(u8, "");
-        errdefer a.free(model);
+        // A size the kernel would never give (0, or over 32 bits) is taken as 512: sector sums divide by it.
+        const reported = std.math.cast(u32, readNumberF(a, "{s}/queue/logical_block_size", .{base}) orelse 512) orelse 512;
+        const sector_size: u32 = if (reported == 0) 512 else reported;
         const removable = (readNumberF(a, "{s}/removable", .{base}) orelse 0) != 0;
-        const path = try std.fmt.allocPrint(a, "/dev/{s}", .{disk});
-        errdefer a.free(path);
-        var disk_mounted = false;
-        for (mounted) |m| if (std.mem.eql(u8, m, path)) {
-            disk_mounted = true;
-        };
-        try out.append(a, .{
-            .path = path,
-            .name = try a.dupe(u8, disk),
-            .model = model,
-            // /sys reports 512-byte units whatever the device's sector size.
-            .size_bytes = sectors * 512,
-            .sector_size = sector_size,
-            .is_partition = false,
-            .mounted = disk_mounted,
-            .removable = removable,
-        });
+        // Its own block: the `errdefer`s end with it, so a failure further down does not free what `out` now holds.
+        {
+            const model = readSmallF(a, "{s}/device/model", .{base}) orelse try a.dupe(u8, "");
+            errdefer a.free(model);
+            const path = try std.fmt.allocPrint(a, "/dev/{s}", .{disk});
+            errdefer a.free(path);
+            const name = try a.dupe(u8, disk);
+            errdefer a.free(name);
+            var disk_mounted = false;
+            for (mounted) |m| if (std.mem.eql(u8, m, path)) {
+                disk_mounted = true;
+            };
+            try out.append(a, .{
+                .path = path,
+                .name = name,
+                .model = model,
+                // /sys reports 512-byte units whatever the device's sector size.
+                .size_bytes = sectors * 512,
+                .sector_size = sector_size,
+                .is_partition = false,
+                .mounted = disk_mounted,
+                .removable = removable,
+            });
+        }
 
         // Its partitions: subdirectories that have a `partition` file.
         const bz = try a.dupeSentinel(u8, base, 0);
@@ -173,9 +180,11 @@ pub fn list(a: Allocator) Allocator.Error![]Info {
             };
             const pmodel = try a.dupe(u8, "");
             errdefer a.free(pmodel);
+            const pshort = try a.dupe(u8, pname);
+            errdefer a.free(pshort);
             try out.append(a, .{
                 .path = ppath,
-                .name = try a.dupe(u8, pname),
+                .name = pshort,
                 .model = pmodel,
                 .size_bytes = psectors * 512,
                 .sector_size = sector_size,
@@ -633,6 +642,14 @@ pub const Handle = struct {
         _ = close(self.fd);
     }
 
+    /// Whether both handles are open on the same file or device node. Opening a path again can give another
+    /// one: a stick pulled out and another put in under the same name has a new node.
+    pub fn sameFile(self: *const Handle, other: *const Handle) bool {
+        const x = statFd(self.fd) orelse return false;
+        const y = statFd(other.fd) orelse return false;
+        return x.kind == y.kind and std.meta.eql(x.on, y.on) and x.ino == y.ino and std.meta.eql(x.device, y.device) and self.size == other.size;
+    }
+
     /// A handle of one's own to the same open file. A copy or a search keeps
     /// reading through it when the window closes its handle or opens another
     /// (turning writing on does), and the number is not given to another file.
@@ -782,6 +799,7 @@ pub fn regionsOf(a: Allocator, pid: u32) Allocator.Error![]Region {
 pub fn changedSectors(a: Allocator, original: []const u8, now: []const u8, sector_size: usize) Allocator.Error![]usize {
     var out: std.ArrayList(usize) = .empty;
     errdefer out.deinit(a);
+    if (sector_size == 0) return out.toOwnedSlice(a);
     const n = @min(original.len, now.len);
     var s: usize = 0;
     while (s * sector_size < n) : (s += 1) {
@@ -814,6 +832,10 @@ test "changed sectors" {
     defer a.free(s);
     try std.testing.expectEqual(@as(usize, 2), s.len);
     try std.testing.expectEqual(@as(usize, 2), s[1]);
+    // A sector size of 0 must not loop forever.
+    const none = try changedSectors(a, &orig, &now, 0);
+    defer a.free(none);
+    try std.testing.expectEqual(@as(usize, 0), none.len);
 }
 
 test "any mounted partition makes the disk mounted" {
@@ -829,6 +851,7 @@ test "reading and writing sectors of an image file" {
     const a = std.testing.allocator;
     const dir = glib.Dir.makeTmp("dkde-disk-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(dir);
+    defer _ = std.c.rmdir(dir); // runs after the file is unlinked, below
     const path = try std.fmt.allocPrintSentinel(a, "{s}/disk.img", .{std.mem.span(dir)}, 0);
     defer a.free(path);
     var image: [4096]u8 = @splat(0);
@@ -851,6 +874,11 @@ test "reading and writing sectors of an image file" {
     var again: [5]u8 = undefined;
     _ = try ro.readAt(1024, &again);
     try std.testing.expectEqualStrings("HELLO", &again);
+    // The same file under two handles; another file is not it.
+    try std.testing.expect(ro.sameFile(&rw));
+    const other = try Handle.openPath("/dev/null", false);
+    defer @constCast(&other).closeHandle();
+    try std.testing.expect(!ro.sameFile(&other));
 }
 
 test "readable regions are read from a maps file" {

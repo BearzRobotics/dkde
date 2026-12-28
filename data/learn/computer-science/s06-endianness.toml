@@ -10,8 +10,8 @@ text = "Idea: the 32-bit value 0x12345678 has four bytes: 12, 34, 56, 78. Big-en
 calc = ["0x12345678", "0x12*2^24 + 0x34*2^16 + 0x56*2^8 + 0x78"]
 
 [[step]]
-text = "Pick bytes out with shift and mask (the calculator is now in Hex, 32 bits, so results show as hex digits): the lowest byte is x & 0xFF. The next is shift(x, -8) & 0xFF, then shift(x, -16) & 0xFF."
-calc = ["0x12345678 & 0xFF", "shift(0x12345678,-8) & 0xFF", "shift(0x12345678,-16) & 0xFF"]
+text = "Pick bytes out with shift and mask (the calculator is now in Hex, 32 bits, so results show as hex digits): the lowest byte is x & 0xFF. The next is shift(x, -0x8) & 0xFF, then shift(x, -0x10) & 0xFF (in Hex a bare 16 would mean 0x16, so the counts are written with 0x)."
+calc = ["0x12345678 & 0xFF", "shift(0x12345678,-0x8) & 0xFF", "shift(0x12345678,-0x10) & 0xFF"]
 mode = "programmer"
 base = 16
 bits = 32

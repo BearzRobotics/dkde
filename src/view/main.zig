@@ -92,6 +92,16 @@ const Pending = union(enum) { none, show: usize, close, open: []*gio.File };
 
 const max_cached = 4;
 
+/// The viewers that have a window. Questions, pickers and dialogs answer later, and the window may have
+/// gone by then (closed from the taskbar while a question was open): an answer checks here before it
+/// touches the viewer.
+var live: std.ArrayList(*Viewer) = .empty;
+
+fn isAlive(v: *const Viewer) bool {
+    for (live.items) |l| if (l == v) return true;
+    return false;
+}
+
 const Viewer = struct {
     gpa: std.mem.Allocator,
     app: *gtk.Application,
@@ -254,6 +264,7 @@ const Viewer = struct {
         self.loadRecent();
         self.updateStatus();
         self.updateMenus();
+        live.append(c_alloc, self) catch {};
         return self;
     }
 
@@ -470,6 +481,10 @@ const Viewer = struct {
     }
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Viewer) callconv(.c) void {
+        for (live.items, 0..) |l, i| if (l == self) {
+            _ = live.swapRemove(i);
+            break;
+        };
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         inline for (.{ "poll_timer", "rescan_timer", "reload_timer", "anim_timer", "vector_timer", "slideshow_timer", "cursor_timer", "banner_timer" }) |name| {
             if (@field(self, name) != 0) _ = glib.Source.remove(@field(self, name));
@@ -657,7 +672,7 @@ const Viewer = struct {
     }
 
     fn onOpenChosen(self: *Viewer, files: []const *gio.File) void {
-        if (files.len == 0) return;
+        if (!isAlive(self) or files.len == 0) return;
         self.openFiles(files);
     }
 
@@ -1295,8 +1310,8 @@ const Viewer = struct {
 
     fn undoEdit(self: *Viewer) void {
         const p = self.picture orelse return;
-        var entry = self.undo.pop() orelse return;
         const d = p.pixels orelse return;
+        var entry = self.undo.pop() orelse return;
         if (entry.before) |b| {
             p.pixels = null;
             d.deinit(c_alloc);
@@ -1396,6 +1411,7 @@ const Viewer = struct {
     }
 
     fn onLossAnswer(self: *Viewer, answer: c_int) void {
+        if (!isAlive(self)) return;
         switch (answer) {
             1 => self.saveAs(),
             2 => self.saveOver(),
@@ -1445,6 +1461,7 @@ const Viewer = struct {
     }
 
     fn onSaveChosen(self: *Viewer, files: []const *gio.File) void {
+        if (!isAlive(self)) return;
         if (files.len == 0) {
             self.setPending(.none);
             return;
@@ -1581,6 +1598,7 @@ const Viewer = struct {
             c_alloc.free(asked.uri);
             c_alloc.destroy(asked);
         }
+        if (!isAlive(self)) return;
         self.asking -|= 1;
         if (answer != 1) return;
         const p = self.picture orelse return;
@@ -1620,6 +1638,7 @@ const Viewer = struct {
     }
 
     fn onSaveAnswer(self: *Viewer, answer: c_int) void {
+        if (!isAlive(self)) return;
         // Save is second, so Enter saves.
         switch (answer) {
             1 => {
@@ -1759,6 +1778,7 @@ const Viewer = struct {
     }
 
     fn onPrintAnswer(self: *Viewer, answer: ?common.printdialog.Answer) void {
+        if (!isAlive(self)) return;
         const chosen = answer orelse return;
         if (self.stillLoading() or self.picture == null) return;
         const op = gtk.PrintOperation.new();
@@ -1957,6 +1977,7 @@ const Viewer = struct {
             c_alloc.free(asked.uri);
             c_alloc.destroy(asked);
         }
+        if (!isAlive(self)) return;
         self.asking -|= 1;
         if (answer != 1) return;
         const f = gio.File.newForUri(asked.uri);
@@ -2082,6 +2103,7 @@ const Viewer = struct {
     }
 
     fn onContextChosen(self: *Viewer, id: usize) void {
+        if (!isAlive(self)) return;
         const actions = [_][]const u8{ "copy", "copy-path", "rotate-right", "rotate-left", "show-folder", "trash", "properties", "wallpaper" };
         if (id >= actions.len) return;
         if (id == 6) {
@@ -2322,6 +2344,7 @@ const RenameDialog = struct {
     }
 
     fn onOk(_: *gtk.Button, self: *RenameDialog) callconv(.c) void {
+        if (!isAlive(self.viewer)) return self.window.destroy();
         const text = std.mem.span(self.entry.as(gtk.Editable).getText());
         const name = std.mem.trim(u8, text, " ");
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
@@ -2338,7 +2361,7 @@ const RenameDialog = struct {
     }
 
     fn onDestroy(_: *gtk.Window, self: *RenameDialog) callconv(.c) void {
-        self.viewer.asking -|= 1;
+        if (isAlive(self.viewer)) self.viewer.asking -|= 1;
         c_alloc.free(self.uri);
         c_alloc.destroy(self);
     }
@@ -2426,6 +2449,7 @@ const ResizeDialog = struct {
     }
 
     fn onOk(_: *gtk.Button, self: *ResizeDialog) callconv(.c) void {
+        if (!isAlive(self.viewer)) return self.window.destroy();
         const w: u32 = @intCast(self.width.getValueAsInt());
         const h: u32 = @intCast(self.height.getValueAsInt());
         const viewer = self.viewer;

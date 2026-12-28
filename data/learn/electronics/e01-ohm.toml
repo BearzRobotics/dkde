@@ -14,7 +14,7 @@ text = "Power is P = V x I = 12 x 0.05 = 0.6 W. The same answer comes from I^2 R
 calc = ["12 * 0.05", "0.05^2 * 240", "12^2 / 240"]
 
 [[step]]
-text = "That power becomes heat, so the resistor must be rated for it. A common 1/4 W (0.25 W) resistor would burn out at 0.6 W; you need a 1 W part, and a safety margin of 2x is wise."
+text = "That power becomes heat, so the resistor must be rated for it. A common 1/4 W (0.25 W) resistor would burn out at 0.6 W; you need a 1 W part at the least, and a safety margin of 2x (1.2 W, so a 2 W part) is wise."
 calc = ["0.6 / 0.25", "0.6 * 2"]
 
 [[step]]

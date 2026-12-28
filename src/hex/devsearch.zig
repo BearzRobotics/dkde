@@ -154,6 +154,10 @@ test "whole-device search goes both ways, wraps, and finds across chunk edges" {
     defer {
         t.h.closeHandle();
         _ = std.c.unlink(t.path);
+        if (std.fs.path.dirname(t.path)) |d| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            if (std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0)) |z| _ = std.c.rmdir(z) else |_| {}
+        }
         a.free(t.path);
     }
     var bytes = "abc".*;
@@ -185,6 +189,10 @@ test "whole-device search with no match, and a pattern longer than the device" {
     defer {
         t.h.closeHandle();
         _ = std.c.unlink(t.path);
+        if (std.fs.path.dirname(t.path)) |d| {
+            var buf: [std.fs.max_path_bytes]u8 = undefined;
+            if (std.fmt.bufPrintSentinel(&buf, "{s}", .{d}, 0)) |z| _ = std.c.rmdir(z) else |_| {}
+        }
         a.free(t.path);
     }
     var bytes = "zzz".*;

@@ -18,7 +18,6 @@ pub const Session = struct {
 
 pub const Format = enum { text, html };
 
-/// The format a file name asks for: .html and .htm are HTML, anything else text.
 /// Whether `data` is a saved session (.dkcalc): at least one record, and no
 /// line that is anything else. A record is a kind (history, variable, rich
 /// variable, function, own formula, last answer, memory), a tab and its fields.
@@ -43,6 +42,7 @@ test "only a saved session is taken for one" {
     try std.testing.expect(!isSessionFile("\x7fELF\x02\x01"));
 }
 
+/// The format a file name asks for: .html and .htm are HTML, anything else text.
 pub fn formatOf(path: []const u8) Format {
     if (std.ascii.endsWithIgnoreCase(path, ".html") or std.ascii.endsWithIgnoreCase(path, ".htm")) return .html;
     return .text;

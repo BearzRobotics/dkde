@@ -836,7 +836,11 @@ const HexEditor = struct {
             self.closing_after_save = false;
             return;
         }
-        const path = files[0].getPath() orelse return;
+        const path = files[0].getPath() orelse {
+            // Not a local file: nothing is saved, and the tab must not close on a later save.
+            self.closing_after_save = false;
+            return;
+        };
         defer glib.free(path);
         // With a disk open the window holds only a part of it: saving that is a
         // copy. The disk's edits stay unwritten, and the file does not become
@@ -2017,7 +2021,7 @@ const HexEditor = struct {
         var sector: u32 = 512;
         if (disk_mod.list(self.allocator)) |infos| {
             defer disk_mod.freeInfos(self.allocator, infos);
-            for (infos) |i| if (std.mem.eql(u8, i.path, path)) {
+            for (infos) |i| if (std.mem.eql(u8, i.path, path) and i.sector_size > 0) {
                 sector = i.sector_size;
             };
         } else |_| {}
@@ -2137,7 +2141,11 @@ const HexEditor = struct {
         }
         if (d.writing) {
             // Back to read-only. The new handle first: a failure must not leave a closed one.
-            const ro = disk_mod.Handle.openPath(d.path, false) catch return self.status.setText(common.tr("The disk could not be opened again; writing is still on."));
+            var ro = disk_mod.Handle.openPath(d.path, false) catch return self.status.setText(common.tr("The disk could not be opened again; writing is still on."));
+            if (!ro.sameFile(&d.handle)) {
+                ro.closeHandle();
+                return self.status.setText(common.tr("The device is no longer the one that was opened; writing is still on. Open the disk again."));
+            }
             var h = d.handle;
             h.closeHandle();
             d.handle = ro;
@@ -2162,9 +2170,15 @@ const HexEditor = struct {
         const d = &(self.disk orelse return);
         if (index != 1) return;
         var h = d.handle;
-        const rw = disk_mod.Handle.openPath(d.path, true) catch {
+        var rw = disk_mod.Handle.openPath(d.path, true) catch {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write to this disk"), common.tr("Writing needs administrator rights. Open the disk as administrator (Disk \u{25B8} Open disk\u{2026}, then choose Open as administrator)."));
         };
+        // The name may now lead to another device (a stick pulled out and another put in): the window shown
+        // was read from the first, and its sectors must not be written to the second.
+        if (!rw.sameFile(&d.handle)) {
+            rw.closeHandle();
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write to this disk"), common.tr("The device is no longer the one that was opened. Open the disk again."));
+        }
         h.closeHandle();
         d.handle = rw;
         d.writing = true;
@@ -2381,6 +2395,9 @@ const HexEditor = struct {
         const d = self.disk orelse return;
         const win = self.window.as(gtk.Window);
         // Checked again here: the confirmation may have been open for a while.
+        if (disk_mod.sameDisk(target, d.path) or disk_mod.sameStorage(self.allocator, target, d.path)) {
+            return common.dialogs.showError(win, common.tr("Cannot clone onto the source"), common.tr("That is the disk being copied, or a partition of it (or the other way round)."));
+        }
         const dest = disk_mod.Handle.openTarget(target) catch |err| {
             return common.dialogs.showError(win, common.tr("Cannot write to the target"), if (err == error.Busy)
                 common.tr("The target, or something on it, is in use. Unmount or close it first. Nothing was written.")

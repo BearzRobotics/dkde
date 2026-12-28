@@ -304,7 +304,6 @@ pub fn dropInto(self: *FilesWindow, files: []const *gio.File, dest: *gio.File, m
     var all_here = true;
     for (files) |f| {
         if (f.equal(dest) != 0) return false;
-        if (f.hasPrefix(dest) != 0 and mode == .move) {} // still check the parent below
         if (f.getParent()) |p| {
             defer p.as(gobject.Object).unref();
             if (p.equal(dest) == 0) all_here = false;
