@@ -89,12 +89,9 @@ pub fn uriToPath(gpa: std.mem.Allocator, uri: []const u8) !?[]u8 {
     errdefer out.deinit(gpa);
     var i: usize = 0;
     while (i < rest.len) : (i += 1) {
-        if (rest[i] == '%' and i + 2 < rest.len + 0 and i + 2 <= rest.len - 1) {
-            const b = std.fmt.parseInt(u8, rest[i + 1 .. i + 3], 16) catch {
-                try out.append(gpa, rest[i]);
-                continue;
-            };
-            try out.append(gpa, b);
+        // Exactly two hex digits: parseInt would also take a sign ("%+1").
+        if (rest[i] == '%' and i + 2 < rest.len and std.ascii.isHex(rest[i + 1]) and std.ascii.isHex(rest[i + 2])) {
+            try out.append(gpa, std.fmt.parseInt(u8, rest[i + 1 .. i + 3], 16) catch unreachable);
             i += 2;
         } else try out.append(gpa, rest[i]);
     }

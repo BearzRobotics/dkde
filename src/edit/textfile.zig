@@ -151,6 +151,9 @@ fn finish(gpa: std.mem.Allocator, utf8_in: []u8, format_in: Format) Error!Decode
     var format = format_in;
     errdefer gpa.free(utf8);
     format.newline = firstNewline(utf8);
+    // "\r\r\n" cannot survive the change to "\n" and back (the buffer would hold "\r\n", which saving writes as one
+    // CR): such a file is kept byte for byte, its CRs showing in the text, rather than altered by a save.
+    if (format.newline == .crlf and std.mem.indexOf(u8, utf8, "\r\r\n") != null) format.newline = .lf;
     const text = switch (format.newline) {
         .lf => utf8,
         .crlf => blk: {
@@ -251,6 +254,11 @@ fn roundTrip(bytes: []const u8, want_text: []const u8, want: Format) !void {
     const back = try encode(gpa, d.text, d.format);
     defer gpa.free(back);
     try std.testing.expectEqualSlices(u8, bytes, back);
+}
+
+test "a doubled CR before a line feed is kept, not collapsed" {
+    try roundTrip("a\r\r\nb\r\n", "a\r\r\nb\r\n", .{});
+    try roundTrip("a\r\nb\r\r\nc", "a\r\nb\r\r\nc", .{});
 }
 
 test "files keep their format through opening and saving" {

@@ -192,6 +192,8 @@ pub const Doc = struct {
     /// Frees what the tab owns; its widgets go with the notebook page.
     pub fn destroy(doc: *Doc) void {
         const gpa = doc.editor.allocator;
+        // Something else (a completion provider, the spell checker) may still hold the buffer and emit signals.
+        _ = gobject.signalHandlersDisconnectMatched(doc.buffer.as(gobject.Object), .{ .data = true }, 0, 0, null, null, doc);
         doc.stopWatching();
         if (doc.check_source != 0) _ = glib.Source.remove(doc.check_source);
         if (doc.scroll_source != 0) _ = glib.Source.remove(doc.scroll_source);

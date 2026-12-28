@@ -297,10 +297,22 @@ pub fn forPath(gpa: std.mem.Allocator, path: []const u8) Settings {
     while (i > 0) {
         i -= 1;
         const base = dirs.items[i];
-        const rel = if (path.len > base.len + 1) path[base.len + 1 ..] else path;
+        const rel = relativeTo(path, base);
         _ = applyFile(found.items[i], rel, &s);
     }
     return s;
+}
+
+/// `path` below the folder `base` (no leading slash); the folder "/" already ends in one.
+fn relativeTo(path: []const u8, base: []const u8) []const u8 {
+    const skip = base.len + @intFromBool(!std.mem.endsWith(u8, base, "/"));
+    return if (path.len > skip) path[skip..] else path;
+}
+
+test "the path below a folder, also below the root" {
+    try std.testing.expectEqualStrings("b/c.zig", relativeTo("/a/b/c.zig", "/a"));
+    try std.testing.expectEqualStrings("a/c.zig", relativeTo("/a/c.zig", "/"));
+    try std.testing.expectEqualStrings("c.zig", relativeTo("/c.zig", "/"));
 }
 
 fn rootOf(text: []const u8) bool {

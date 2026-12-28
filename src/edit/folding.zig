@@ -53,7 +53,18 @@ fn lineEnd(buffer: *gtk.TextBuffer, line: c_int, it: *gtk.TextIter) void {
 fn headLine(doc: *Doc, f: Fold) c_int {
     var it: gtk.TextIter = undefined;
     doc.buffer.getIterAtMark(&it, f.start);
-    return it.getLine() - 1;
+    return headOf(it.getLine());
+}
+
+/// The head line for the line where the hidden text starts: never negative (a start mark that collapsed to the
+/// top of the buffer, as when the head text was deleted).
+fn headOf(start_line: c_int) c_int {
+    return @max(0, start_line - 1);
+}
+
+test "a fold's head line is never negative" {
+    try std.testing.expectEqual(@as(c_int, 4), headOf(5));
+    try std.testing.expectEqual(@as(c_int, 0), headOf(0));
 }
 
 fn isFolded(doc: *Doc, head_line: c_int) bool {

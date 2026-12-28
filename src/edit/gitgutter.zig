@@ -22,6 +22,8 @@ const Job = struct {
     editor: *Editor,
     doc: *Doc,
     kind: enum { hunks, branch },
+    /// Cancelled by `Editor.onDestroy`; checked before `editor` is touched, because the Editor may be freed.
+    cancel: *gio.Cancellable,
 };
 
 /// Starts the two questions for the document; the answers arrive later.
@@ -71,15 +73,23 @@ fn ask(self: *Editor, doc: *Doc, kind: @FieldType(Job, "kind"), argv: []const []
         sub.as(gobject.Object).unref();
         return;
     };
-    job.* = .{ .editor = self, .doc = doc, .kind = kind };
-    sub.communicateUtf8Async(null, null, onDone, job);
+    const cancel = self.git_cancel orelse blk: {
+        self.git_cancel = gio.Cancellable.new();
+        break :blk self.git_cancel.?;
+    };
+    _ = cancel.as(gobject.Object).ref();
+    job.* = .{ .editor = self, .doc = doc, .kind = kind, .cancel = cancel };
+    sub.communicateUtf8Async(null, cancel, onDone, job);
 }
 
 fn onDone(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
     const job: *Job = @ptrCast(@alignCast(data.?));
     defer std.heap.c_allocator.destroy(job);
+    defer job.cancel.as(gobject.Object).unref();
     const sub: *gio.Subprocess = @ptrCast(@alignCast(source_obj.?));
     defer sub.as(gobject.Object).unref();
+    // The Editor was destroyed (and may be freed) while git ran: touch nothing of it.
+    if (job.cancel.isCancelled() != 0) return;
     var out_raw: [*:0]u8 = undefined;
     var err: ?*glib.Error = null;
     if (sub.communicateUtf8Finish(result, &out_raw, null, &err) == 0) {
@@ -108,9 +118,11 @@ fn onDone(source_obj: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopa
                 const staged = if (std.mem.startsWith(u8, text, "\xEF\xBB\xBF")) text[3..] else text;
                 const old = std.mem.replaceOwned(u8, self.allocator, staged, "\r\n", "\n") catch return;
                 defer self.allocator.free(old);
-                const lines = diff.lineDiff(self.allocator, old, std.mem.span(now)) catch return;
-                defer self.allocator.free(lines);
-                hunks = diff.hunks(self.allocator, lines, max_hunks) catch return;
+                // Too large to compare: show no bars rather than bars at stale lines.
+                if (diff.lineDiff(self.allocator, old, std.mem.span(now))) |lines| {
+                    defer self.allocator.free(lines);
+                    hunks = diff.hunks(self.allocator, lines, max_hunks) catch &.{};
+                } else |_| {}
             }
             self.allocator.free(doc.git_hunks);
             doc.git_hunks = hunks;

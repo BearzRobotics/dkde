@@ -203,6 +203,24 @@ fn send(c: *Client, body: []const u8) void {
     pump(c);
 }
 
+/// A document larger than this (in characters) is not sent to the language server again after it opens.
+const max_sync_chars = 4 << 20;
+
+/// Each didChange carries the whole text, so when the server reads slowly (or not at all) the queued ones for this
+/// document are replaced by the newest instead of piling up. The message being written is left alone.
+fn dropStaleChanges(c: *Client, uri: []const u8) void {
+    if (c.outq.items.len <= 8) return;
+    const gpa = c.editor.allocator;
+    var i: usize = 0;
+    while (i < c.outq.items.len) {
+        // Only the head is searched: the method and the uri come first, and the text may hold any string.
+        const m = c.outq.items[i][0..@min(c.outq.items[i].len, uri.len * 2 + 256)];
+        if (std.mem.indexOf(u8, m, "\"textDocument/didChange\"") != null and std.mem.indexOf(u8, m, uri) != null) {
+            gpa.free(c.outq.orderedRemove(i));
+        } else i += 1;
+    }
+}
+
 fn pump(c: *Client) void {
     if (c.writing != null or c.outq.items.len == 0 or c.dead) return;
     const msg = c.outq.orderedRemove(0);
@@ -379,11 +397,14 @@ fn onChangeTimer(data: ?*anyopaque) callconv(.c) c_int {
     const self = c.editor;
     const uri = uriFor(self, doc) orelse return 0;
     defer self.allocator.free(uri);
+    // A huge buffer is not mirrored on every pause in typing (the server keeps the last text it was sent).
+    if (doc.buffer.getCharCount() > max_sync_chars) return 0;
     const text = doc.text(self.allocator) catch return 0;
     defer self.allocator.free(text);
     doc.lsp_version += 1;
     const body = lsp.didChange(self.allocator, uri, doc.lsp_version, text) catch return 0;
     defer self.allocator.free(body);
+    dropStaleChanges(c, uri);
     send(c, body);
     return 0;
 }
@@ -485,7 +506,21 @@ fn applyDiagnostics(doc: *Doc, list: []const lsp.Diagnostic) void {
             else => {},
         }
     }
-    doc.diags = gpa.realloc(owned, made) catch owned[0..made];
+    if (gpa.realloc(owned, made)) |shorter| {
+        doc.diags = shorter;
+    } else |_| {
+        // Never store a slice shorter than its allocation (the free would be sized wrong): copy it instead.
+        if (gpa.dupe(Diag, owned[0..made])) |copy| {
+            gpa.free(owned);
+            doc.diags = copy;
+        } else |_| {
+            for (owned[0..made]) |d| gpa.free(d.message);
+            gpa.free(owned);
+            doc.diags = &.{};
+            doc.diag_errors = 0;
+            doc.diag_warnings = 0;
+        }
+    }
     if (doc == self.cur) @import("gitgutter.zig").showBranch(self);
 }
 
@@ -571,6 +606,7 @@ pub fn definition(self: *Editor) void {
 
 fn showText(self: *Editor, doc: *Doc, text: []const u8) void {
     _ = self;
+    dropHover(doc);
     const pop = gtk.Popover.new();
     const gpa = doc.editor.allocator;
     const z = gpa.dupeSentinel(u8, textfile.cut(text, 4000), 0) catch return;
@@ -583,6 +619,7 @@ fn showText(self: *Editor, doc: *Doc, text: []const u8) void {
     label.as(gtk.Widget).addCssClass("monospace");
     pop.setChild(label.as(gtk.Widget));
     pop.as(gtk.Widget).setParent(doc.focused.as(gtk.Widget));
+    doc.focused.as(gobject.Object).setData(hover_key, pop);
     var it: gtk.TextIter = undefined;
     doc.buffer.getIterAtMark(&it, doc.buffer.getInsert());
     var r: gdk.Rectangle = undefined;
@@ -597,6 +634,23 @@ fn showText(self: *Editor, doc: *Doc, text: []const u8) void {
     pop.popup();
 }
 
-fn onPopoverClosed(_: *gtk.Popover, pop: *gtk.Popover) callconv(.c) void {
+/// The hover popover of a text view is remembered on the view under this key, so that closing the tab can remove it
+/// (GTK warns about a text view finalized with children).
+const hover_key = "dkde-hover";
+
+/// Removes the hover popover of the tab, if one is showing. Called before the tab's page is removed.
+pub fn dropHover(doc: *Doc) void {
+    const view = doc.focused.as(gobject.Object);
+    const p = view.getData(hover_key) orelse return;
+    view.setData(hover_key, null);
+    const pop: *gtk.Popover = @ptrCast(@alignCast(p));
     pop.as(gtk.Widget).unparent();
+}
+
+fn onPopoverClosed(_: *gtk.Popover, pop: *gtk.Popover) callconv(.c) void {
+    const w = pop.as(gtk.Widget);
+    const parent = w.getParent() orelse return;
+    // Only if it is still the remembered one (a newer popover may have replaced it).
+    if (parent.as(gobject.Object).getData(hover_key) == @as(?*anyopaque, pop)) parent.as(gobject.Object).setData(hover_key, null);
+    w.unparent();
 }

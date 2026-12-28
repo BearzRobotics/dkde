@@ -80,7 +80,15 @@ pub const Recording = struct {
                 if (n == 0) {
                     self.gpa.free(t.*);
                     _ = self.steps.pop();
-                } else t.* = self.gpa.realloc(t.*, n) catch t.*[0..n];
+                } else if (self.gpa.realloc(t.*, n)) |shorter| {
+                    t.* = shorter;
+                } else |_| {
+                    // A slice shorter than its allocation must never be stored (the free would be sized wrong):
+                    // copy, or leave the text alone and say nothing was taken back.
+                    const copy = self.gpa.dupe(u8, t.*[0..n]) catch return false;
+                    self.gpa.free(t.*);
+                    t.* = copy;
+                }
                 return true;
             },
             else => return false,

@@ -106,8 +106,14 @@ pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex,
     const text = std.mem.span(raw);
     var counter: CharCounter = .{ .text = text };
     var info: *glib.MatchInfo = undefined;
-    _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), 0, .{}, &info, null);
+    var err: ?*glib.Error = null;
+    _ = re.matchFull(@ptrCast(text.ptr), @intCast(text.len), 0, .{}, &info, &err);
     defer info.free();
+    // A pattern that exceeds PCRE2's backtracking or match limits is an error, not "no matches".
+    if (err) |e| {
+        e.free();
+        return error.PatternTooComplex;
+    }
     while (info.matches() != 0) {
         var s: c_int = 0;
         var e: c_int = 0;
@@ -119,9 +125,18 @@ pub fn findAll(gpa: std.mem.Allocator, buffer: *gtk.TextBuffer, re: *glib.Regex,
             try out.append(gpa, .{ .start = cs, .end = ce });
             if (out.items.len >= limit) break;
         }
-        if (info.next(null) == 0) break;
+        if (info.next(&err) == 0) {
+            if (err) |next_err| {
+                next_err.free();
+                return error.PatternTooComplex;
+            }
+            break;
+        }
     }
 }
+
+/// The most matches that get the highlight tag.
+pub const max_highlighted = 5000;
 
 /// Puts the highlight tag on `matches` (and takes it off everything else).
 pub fn highlight(buffer: *gtk.TextBuffer, matches: []const Match) void {
@@ -131,7 +146,9 @@ pub fn highlight(buffer: *gtk.TextBuffer, matches: []const Match) void {
     var end: gtk.TextIter = undefined;
     buffer.getBounds(&start, &end);
     buffer.removeTag(tag, &start, &end);
-    for (matches) |m| {
+    // Tagging costs three buffer calls a match on the GTK thread: past this many the rest stay unmarked (the
+    // count and the stepping still cover them all).
+    for (matches[0..@min(matches.len, max_highlighted)]) |m| {
         buffer.getIterAtOffset(&start, @intCast(m.start));
         buffer.getIterAtOffset(&end, @intCast(m.end));
         buffer.applyTag(tag, &start, &end);
