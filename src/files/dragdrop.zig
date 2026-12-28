@@ -118,7 +118,10 @@ pub fn onDropFiles(target: *gtk.DropTarget, value: *gobject.Value, x: f64, y: f6
         // Alt asks for a drag from another Files process too (its right button cannot be known here).
         if ((d.getDrag() != null and right_drag) or altHeld(self)) {
             right_drag = false;
-            return @intFromBool(askDropMode(self, target, files.items, dest, x, y));
+            const shown = askDropMode(self, target, files.items, dest, x, y);
+            // A drop that is "taken" lets another program delete what it gave, even if the person picks Cancel.
+            // The menu does the work later (and moves itself when Move is chosen), so a foreign drag is told "not taken".
+            return @intFromBool(shown and d.getDrag() != null);
         }
     }
     var mode: ops.Mode = .copy;

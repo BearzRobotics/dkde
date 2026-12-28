@@ -45,6 +45,7 @@ pub fn recordTrashed(self: *FilesWindow, done: *removal.Removal) void {
     const a = std.heap.c_allocator;
     var pairs: std.ArrayList(undo.Pair) = .empty;
     defer pairs.deinit(a);
+    if (done.gone.len != done.files.items.len) return;
     for (done.files.items, done.gone) |f, gone| {
         if (!gone) continue;
         const p = f.getPath() orelse continue;
@@ -116,6 +117,7 @@ pub fn renameMany(self: *FilesWindow) void {
 
 pub fn onManyRenamed(data: *anyopaque, old_paths: []const []const u8, new_paths: []const []const u8) void {
     const self: *FilesWindow = @ptrCast(@alignCast(data));
+    if (self.closing) return;
     const a = std.heap.c_allocator;
     const pairs = a.alloc(undo.Pair, old_paths.len) catch return;
     var made: usize = 0;

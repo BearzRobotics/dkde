@@ -613,14 +613,16 @@ pub const FilesWindow = struct {
 
     /// Navigates to `file` (takes no ownership; a reference is kept).
     pub fn go(self: *FilesWindow, file: *gio.File, push_history: bool) void {
-        if (push_history and self.current != file) {
-            self.back.append(self.allocator, self.current) catch {};
+        // Targets built from text are new GFile objects: the same place is not a new history entry.
+        const same = self.current == file or self.current.equal(file) != 0;
+        if (push_history and !same) {
+            self.back.append(self.allocator, self.current) catch self.current.as(gobject.Object).unref();
             for (self.forward.items) |f| f.as(gobject.Object).unref();
             self.forward.clearRetainingCapacity();
-        } else if (self.current != file) {
+        } else if (!same) {
             self.current.as(gobject.Object).unref();
         }
-        if (self.current != file) self.current = @ptrCast(file.as(gobject.Object).ref());
+        if (!same) self.current = @ptrCast(file.as(gobject.Object).ref());
         self.afterNavigate();
     }
 
@@ -683,12 +685,16 @@ pub const FilesWindow = struct {
         self.go(parent, true);
     }
 
+    /// What a person typed: spaces round it are not part of it, and ~ is the home folder.
     pub fn goPath(self: *FilesWindow, typed: []const u8) void {
-        // ~ is the home folder, and spaces round the address are not part of it.
         const home = std.mem.span(glib.getHomeDir());
         const expanded = pure.typedPath(self.allocator, typed, home) catch return;
         defer self.allocator.free(expanded);
-        const path: []const u8 = expanded;
+        self.goLocation(expanded);
+    }
+
+    /// An exact location (a crumb, a sidebar place, a bookmark): used as it is.
+    pub fn goLocation(self: *FilesWindow, path: []const u8) void {
         // ftp:, samba:, ssh: and friends connect to the server.
         if (pure.normalizeRemote(self.allocator, path) catch return) |uri| {
             defer self.allocator.free(uri);
@@ -829,6 +835,7 @@ pub const FilesWindow = struct {
         window.setTitle(common.tr("Connect to Server"));
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
+        window.setDestroyWithParent(1);
         common.dialogs.closeOnEscape(window);
         window.setDefaultSize(420, -1);
         window.as(gtk.Widget).addCssClass("dkde");
@@ -1986,6 +1993,8 @@ pub const FilesWindow = struct {
                 paths.appendSlice(self.allocator, std.mem.span(p)) catch return;
             } else paths.appendSlice(self.allocator, uris.items[uris.items.len - 1]) catch return;
         }
+        // Text slots must be UTF-8; the URI formats are percent-encoded already.
+        @import("bulk.zig").scrubUtf8(paths.items);
         const gnome = clipboard.gnomeText(self.allocator, cut, uris.items) catch return;
         defer self.allocator.free(gnome);
         const list = clipboard.uriListText(self.allocator, uris.items) catch return;
@@ -2141,7 +2150,8 @@ pub const FilesWindow = struct {
         const self = guard.page;
         guard.release();
         if (dead) return;
-        if (done.kind != .restore) {
+        // `gone` is empty when its allocation failed (the failure is reported below).
+        if (done.kind != .restore and done.gone.len == done.files.items.len) {
             for (done.files.items, done.gone) |f, gone| if (gone) self.forgetFile(f);
         }
         if (done.kind == .trash) self.recordTrashed(done);
@@ -2279,6 +2289,8 @@ pub const FilesWindow = struct {
     /// Clicking elsewhere keeps what was typed, as in other file managers, unless it is not a name.
     pub fn onInlineLeave(_: *gtk.EventControllerFocus, edit: *InlineEdit) callconv(.c) void {
         if (edit.finished) return;
+        // Focus left the window (another window was activated): the box stays as it is, like the path bar.
+        if (edit.window.closing or edit.window.window.as(gtk.Window).isActive() == 0) return;
         const text = std.mem.span(edit.entry.as(gtk.Editable).getText());
         finishInlineEdit(edit, text.len > 0 and std.mem.indexOfScalar(u8, text, '/') == null);
     }
@@ -2291,6 +2303,8 @@ pub const FilesWindow = struct {
         const label = edit.label;
         const ctx = edit.ctx;
         if (self.inline_edit == edit) self.inline_edit = null;
+        // The widgets and the journal are being taken down: only let go of what the edit owns.
+        if (self.closing) return onRenameText(ctx, null);
         const typed = self.allocator.dupeSentinel(u8, std.mem.span(edit.entry.as(gtk.Editable).getText()), 0) catch null;
         defer if (typed) |t| self.allocator.free(t);
         edit.box.remove(edit.entry.as(gtk.Widget));
@@ -2464,6 +2478,7 @@ pub const FilesWindow = struct {
         if (files.items.len == 0) self.appendLocation(&text, self.current) else for (files.items) |f| self.appendLocation(&text, f);
         if (text.items.len == 0) return;
         _ = text.pop(); // the last line break
+        @import("bulk.zig").scrubUtf8(text.items);
         text.append(self.allocator, 0) catch return;
         self.window.as(gtk.Widget).getClipboard().setText(@ptrCast(text.items.ptr));
         self.status.setText(common.tr("Location copied"));
@@ -2501,7 +2516,9 @@ pub const FilesWindow = struct {
                 const name = pure.linkName(self.allocator, std.mem.span(base_c), n) catch return;
                 defer self.allocator.free(name);
                 if (nameTaken(parent, name)) continue;
-                const link = parent.getChild(@ptrCast(name.ptr));
+                const namez = self.allocator.dupeSentinel(u8, name, 0) catch return;
+                defer self.allocator.free(namez);
+                const link = parent.getChild(namez);
                 defer link.as(gobject.Object).unref();
                 var err: ?*glib.Error = null;
                 if (link.makeSymbolicLink(target_c, null, &err) == 0) self.fileFailed(common.tr("Cannot create the link"), err) else self.recordOne(.create_link, file, link);
@@ -2694,6 +2711,11 @@ pub const FilesWindow = struct {
                 return 0;
             }
             fn onDestroy(_: *gtk.Window, p: *@This()) callconv(.c) void {
+                // Gone without an answer (its parent was destroyed): the owner frees its context; no widget is touched.
+                if (!p.answered) {
+                    p.answered = true;
+                    p.callback(p.data, null);
+                }
                 std.heap.c_allocator.destroy(p);
             }
         };
@@ -2702,6 +2724,7 @@ pub const FilesWindow = struct {
         window.setTitle(title);
         window.setTransientFor(self.window.as(gtk.Window));
         window.setModal(1);
+        window.setDestroyWithParent(1);
         common.dialogs.closeOnEscape(window);
         window.setDefaultSize(340, -1);
         window.as(gtk.Widget).addCssClass("dkde");
@@ -3325,7 +3348,7 @@ pub const FilesWindow = struct {
     }
 
     pub fn onCrumbClicked(_: *gtk.Button, ctx: *CrumbCtx) callconv(.c) void {
-        ctx.window.goPath(ctx.path);
+        ctx.window.goLocation(ctx.path);
     }
 
     pub fn onPathEntryActivate(entry: *gtk.Entry, self: *FilesWindow) callconv(.c) void {
@@ -3487,7 +3510,7 @@ pub const FilesWindow = struct {
         if (self.sidebar_paths.items[index]) |path| {
             if (std.mem.eql(u8, path, connect_row)) return self.connectDialog();
             if (std.mem.startsWith(u8, path, volume_prefix)) return self.mountVolume(path[volume_prefix.len..]);
-            self.goPath(path);
+            self.goLocation(path);
         }
     }
 
@@ -3524,7 +3547,7 @@ pub const FilesWindow = struct {
         ctx.popover.popdown();
         const path: []const u8 = ctx.path;
         switch (ctx.kind) {
-            .open => self.goPath(path),
+            .open => self.goLocation(path),
             .new_tab => {
                 const file = if (isRemote(path)) gio.File.newForUri(ctx.path.ptr) else gio.File.newForPath(ctx.path.ptr);
                 defer file.as(gobject.Object).unref();

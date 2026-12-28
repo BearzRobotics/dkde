@@ -266,7 +266,7 @@ pub fn extractTo(self: *FilesWindow) void {
 }
 
 pub fn onExtractFolder(self: *FilesWindow, files: []const *gio.File) void {
-    if (files.len == 0) return;
+    if (self.closing or files.len == 0) return;
     self.extractSelected(files[0]);
 }
 
@@ -382,8 +382,12 @@ pub fn perform(self: *FilesWindow, action: []const u8, app: ?*gio.AppInfo) void 
     if (eql(u8, action, "open-tab")) {
         var files = self.selectedFiles() catch return;
         defer freeFiles(self.allocator, &files);
-        for (files.items) |f| {
-            if (self.isDirectory(f)) self.addTab(f) else if (self.archiveName(f) != null) self.openArchive(f, .tab);
+        // Decide first: addTab replaces the window's selection with the new tab's (empty) one.
+        const kinds = self.allocator.alloc(bool, files.items.len) catch return;
+        defer self.allocator.free(kinds);
+        for (files.items, kinds) |f, *dir| dir.* = self.isDirectory(f);
+        for (files.items, kinds) |f, dir| {
+            if (dir) self.addTab(f) else if (self.archiveName(f) != null) self.openArchive(f, .tab);
         }
         return;
     }

@@ -252,9 +252,11 @@ pub fn onUdisksMounted(self: *FilesWindow, ok: bool, out: []const u8) void {
     if (!ok) return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Could not mount the drive"), common.proc.lastErrorDetail());
     // "Mounted /dev/sdb1 at /run/media/user/LABEL"
     const at = std.mem.indexOf(u8, out, " at ") orelse return;
-    const path = std.mem.trim(u8, out[at + 4 ..], " \n\r.");
+    // udisks ends the sentence with one full stop; a label may end in one too.
+    var path = std.mem.trimEnd(u8, out[at + 4 ..], "\r\n");
+    if (path.len > 0 and path[path.len - 1] == '.') path = path[0 .. path.len - 1];
     self.rebuildSidebar();
-    self.goPath(path);
+    self.goLocation(path);
 }
 
 pub fn onElevatedMount(self: *FilesWindow, outcome: common.elevate.Outcome, message: []const u8) void {
@@ -342,6 +344,7 @@ pub fn closeNow(data: *anyopaque) void {
 
 pub fn onWindowDestroy(_: *gtk.ApplicationWindow, self: *FilesWindow) callconv(.c) void {
     self.closing = true;
+    if (self.inline_edit) |e| FilesWindow.finishInlineEdit(e, false);
     if (self.opening) |o| self.allocator.free(o.dest);
     if (self.volumes_source != 0) _ = glib.Source.remove(self.volumes_source);
     self.freeVolumes();
