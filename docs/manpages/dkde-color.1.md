@@ -1,4 +1,4 @@
-% DKDE-COLOR(1)
+% DKDE-COLOR(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -55,7 +55,7 @@ None. Operands given are ignored.
 
 **Copy buttons.** Each box has a copy icon that puts exactly that box's text on the clipboard (for example **#3584e4**). On Wayland the clipboard may be lost when the program closes unless a clipboard manager keeps it; paste before closing.
 
-**Pick from screen.** Hides the window, captures the primary screen after a moment (0.3 s), and shows the capture full screen and frozen. A magnifier (an 11 by 11 pixel patch drawn large, the centre pixel outlined) follows the pointer; click to take the colour of the pixel under the pointer, press **Esc** to give up. The window comes back and the colour, if any, is applied. The colour is the pixel of the captured picture as the compositor rendered it (including any scaling; not colour managed). Only the first screen is captured. The picker needs the **wlr-screencopy** protocol on Wayland (labwc, sway, dkde-compositor, other wlroots compositors; not GNOME or KDE) or an X11 session; otherwise the button's tooltip says **This compositor does not support screen capture (wlr-screencopy).** and nothing else happens. If a capture fails the window simply returns.
+**Pick from screen.** Hides the window, captures the primary screen after a moment (0.3 s), and shows the capture full screen and frozen. A magnifier (an 11 by 11 pixel patch drawn large, the centre pixel outlined) follows the pointer; click to take the colour of the pixel under the pointer, press **Esc** to give up. The window comes back and the colour, if any, is applied. The colour is the pixel of the captured picture as the compositor rendered it (including any scaling; not colour managed). Only the first screen is captured. The picker needs the **wlr-screencopy** protocol on Wayland (labwc, sway, dkde-compositor, other wlroots compositors; not GNOME or KDE) or an X11 session; otherwise the window's tooltip (hover over the window, not the button) says **This compositor does not support screen capture (wlr-screencopy).** and nothing else happens. If a capture fails the window simply returns.
 
 # EXIT STATUS
 | Status | Meaning |
@@ -90,7 +90,7 @@ Convert a hex code to hsl(): paste **#ff8800** (or **ff8800**) into **Hex**; the
 Use the three-digit form: typing **f80** is the colour **#ff8800**.
 
 # DIAGNOSTICS
-The program prints no messages for bad input: an invalid hex text is ignored. The only message is the tooltip on **Pick from screen** when screen capture is not available (**This compositor does not support screen capture (wlr-screencopy).**).
+The program prints no messages for bad input: an invalid hex text is ignored. The only message is a tooltip on the window (set when you press **Pick from screen**) when screen capture is not available (**This compositor does not support screen capture (wlr-screencopy).**).
 
 # SECURITY CONSIDERATIONS
 The eye dropper captures the whole screen into memory, shows it back to you and discards it when you finish; nothing is written to disk and nothing is sent anywhere. The capture protocol is privileged; a sandboxed program may be refused it by dkde-compositor.
@@ -118,4 +118,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-color 0.3.9-rc13.
+This manual describes dkde-color 0.3.9-rc31.

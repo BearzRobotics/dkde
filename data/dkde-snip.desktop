@@ -6,5 +6,5 @@ Comment=Capture the screen or a region
 Exec=dkde-snip
 Icon=applets-screenshooter
 Categories=Utility;Graphics;
-Keywords=screenshot;capture;snip;
+Keywords=capture;snip;
 StartupWMClass=org.dkde.snip

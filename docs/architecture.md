@@ -24,9 +24,10 @@ Programs (`src/<name>/main.zig` → `dkde-<name>`):
 
 | Imports | Programs |
 |---|---|
-| `core` only (no GTK linked) | `notify`, `setup`, `idle` |
-| `common` (GTK4) | `panel`, `files`, `settings`, `edit`, `view`, `calc`, `calendar`, `clock`, `charmap`, `color`, `parted`, `pdf`, `snip`, `tasks`, `term`, `greeter`, `polkit-ui` |
-| neither | `polkit` (GIO only), `pdfcheck`, `pointer` |
+| `core` only (no GTK linked) | `notify`, `setup`, `idle`, `polkit` (GIO only), `pdfcheck` |
+| `core` and GTK, not `common` | `pointer`, `stream` |
+| `common` (GTK4) | `panel`, `files`, `settings`, `edit`, `view`, `calc`, `calendar`, `clock`, `charmap`, `color`, `parted`, `pdf`, `snip`, `snap`, `tasks`, `term`, `greeter`, `polkit-ui`, `help`, `hex`, `osk`, `store` |
+| packages of their own | `compositor`, `xwm`, `xcomp` (see below) |
 
 No program imports another program's source. They start each other only as optional actions, through `PATH`.
 

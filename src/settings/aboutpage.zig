@@ -97,12 +97,12 @@ pub const AboutPage = struct {
         defer if (meminfo) |m| gpa.free(m);
         if (meminfo) |m| if (info.memTotalKb(m)) |kb| {
             var mb: [24]u8 = undefined;
-            self.row(page, "Memory", info.formatBytes(&mb, kb * 1024));
+            self.row(page, "Memory", info.formatBytes(&mb, kb *| 1024));
         };
 
         if (meminfo) |m| if (info.memKb(m, "SwapTotal")) |kb| if (kb > 0) {
             var mb: [24]u8 = undefined;
-            self.row(page, "Swap", info.formatBytes(&mb, kb * 1024));
+            self.row(page, "Swap", info.formatBytes(&mb, kb *| 1024));
         };
 
         self.graphicsRows(page);
@@ -115,7 +115,7 @@ pub const AboutPage = struct {
         defer if (up) |u| gpa.free(u);
         if (up) |u| {
             const secs = std.fmt.parseFloat(f64, std.mem.sliceTo(u, ' ')) catch 0;
-            const s: u64 = @intFromFloat(secs);
+            const s: u64 = if (std.math.isFinite(secs) and secs >= 0 and secs < 1e12) @intFromFloat(secs) else 0;
             self.row(page, "Up time", std.fmt.bufPrint(&buf, "{d} days, {d} hours, {d} minutes", .{ s / 86400, s % 86400 / 3600, s % 3600 / 60 }) catch "");
         }
 
@@ -135,7 +135,7 @@ pub const AboutPage = struct {
     fn graphicsRows(self: *AboutPage, page: *gtk.Box) void {
         const ids = readText("/usr/share/hwdata/pci.ids") orelse readText("/usr/share/misc/pci.ids");
         defer if (ids) |i| gpa.free(i);
-        var seen: [4][9]u8 = undefined;
+        var seen: [4][8]u8 = undefined;
         var n_seen: usize = 0;
         var card: u8 = 0;
         while (card < 8) : (card += 1) {
@@ -151,7 +151,8 @@ pub const AboutPage = struct {
             const did = std.mem.trim(u8, d, " \n");
             if (vid.len != 6 or did.len != 6) continue; // "0x8086"
             // One line for each different adapter (a card and its render node would repeat).
-            var key: [9]u8 = undefined;
+            // Exactly the eight digits: a spare byte would be compared while still undefined.
+            var key: [8]u8 = undefined;
             _ = std.fmt.bufPrint(&key, "{s}{s}", .{ vid[2..], did[2..] }) catch continue;
             var dup = false;
             for (seen[0..n_seen]) |k| if (std.mem.eql(u8, &k, &key)) {

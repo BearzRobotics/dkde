@@ -101,6 +101,13 @@ fn readSetting(source, wanted) {
 	return found
 }
 
+# DKDE_SESSION_TYPE=x11 (or --x11, or `type=x11` in ~/.config/dkde/session.conf) starts the X11 session instead.
+if (sessionType == "") {
+	sessionType = readSetting("${configHome}/dkde/session.conf", "type") orelse ""
+}
+env.XDG_SESSION_TYPE = sessionType == "x11" ? "x11" : "wayland"
+const x11Session = sessionType == "x11"
+
 # --inline: the terminal is measured now, while this still has it (the log takes the output below).
 if (inline) {
 	if (sessionType == "x11") {
@@ -126,13 +133,6 @@ if (inline) {
 	env.WLR_LIBINPUT_NO_DEVICES = "1"
 	env.DKDE_SESSION_LOG = "1"
 }
-
-# DKDE_SESSION_TYPE=x11 (or --x11, or `type=x11` in ~/.config/dkde/session.conf) starts the X11 session instead.
-if (sessionType == "") {
-	sessionType = readSetting("${configHome}/dkde/session.conf", "type") orelse ""
-}
-env.XDG_SESSION_TYPE = sessionType == "x11" ? "x11" : "wayland"
-const x11Session = sessionType == "x11"
 
 # This session's own messages go to ~/.local/state/dkde/session.log, and the
 # session before it is kept as session.previous.log: after a crash or a freeze,

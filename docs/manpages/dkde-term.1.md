@@ -1,4 +1,4 @@
-% DKDE-TERM(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-TERM(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -17,7 +17,7 @@ Panes work as in Konsole. **Ctrl+Shift+(** (or **Alt+Shift+Plus**) splits the ac
 
 Keys for the program: the menu titles (File, Edit, View, Panes, Tabs) have no Alt mnemonics by default, so **Alt+letter** is not taken by the window (Settings > Terminal > Alt menu shortcuts, or `menu-mnemonics = true` in term.toml(5), turns them on: Alt+F, E, V, P and T then open the menus); it is passed on to the program (vim's `<A-p>`-style mappings, readline's `M-f`, emacs). Only the shortcuts listed in term.toml(5) (Ctrl+Shift+letters, Alt+Shift+arrows and the few Ctrl+Alt keys) are the window's. To paste use **Ctrl+Shift+V** (or Edit > Paste, or the middle button); Ctrl+Alt+V is not bound, but `[shortcuts] paste` in term.toml(5) can move it.
 
-Tabs: **Ctrl+Shift+T** opens one in the current folder; the arrow next to it lists the profiles and any toolbox or distrobox containers. Double-click a tab (or **Ctrl+Alt+S**) to rename it; drag it to reorder, onto another dkde-term window, or out of the window into a window of its own (Tabs > Detach Tab). A tab whose bell rings while it is not showing is marked. When started without a command, the windows, tabs, splits and folders of the last session come back (at most 8 windows, 32 tabs in a window and 16 panes in a tab; a folder that is gone is replaced by the home folder). Ending the program in its last tab (typing `exit`) keeps that tab in the session.
+Tabs: **Ctrl+Shift+T** opens one in the current folder; the arrow next to it lists the profiles and any toolbox or distrobox containers. Double-click a tab (or **Ctrl+Alt+S**) to rename it; drag it to reorder, onto another dkde-term window, or out of the window into a window of its own (Tabs > Detach Tab). A tab whose bell rings while it is not showing is marked. With **restore-session = true** (off by default) and no command, the windows, tabs, splits and folders of the last session come back (at most 8 windows, 32 tabs in a window and 16 panes in a tab; a folder that is gone is replaced by the home folder). Ending the program in its last tab (typing `exit`) keeps that tab in the session.
 
 Selecting: double-click selects a word (a path or an address is one word), triple-click a line; dragging above or below the text scrolls it. In a full-screen program that does not use the mouse (less, man, vim), the mouse wheel moves with the arrow keys.
 
@@ -75,7 +75,7 @@ There is no option to choose a profile, a directory or a configuration file: tho
    window across top of screen  <------------+  (show / hide), then exit
    listens on the socket
 ```
-The first **--dropdown** starts itself again with **libgtk4-layer-shell.so.0** preloaded (searched in /usr/lib/x86_64-linux-gnu, /usr/lib64, /usr/lib, /usr/local/lib and /usr/lib/aarch64-linux-gnu). On Wayland compositors that support the layer-shell protocol it becomes an undecorated surface anchored to the top, left and right edges, as high as the **dropdown-height** percent of the first monitor, in the top layer, taking the keyboard on demand. Without the library or the protocol it is an ordinary undecorated window of that size. Pressing the shortcut when it is visible and active hides it; otherwise it is shown. The preload environment is removed again before shells are started. A stale socket file is deleted at start. Bind the command to a key in your compositor (F12 in DKDE's compositor and labwc settings).
+The first **--dropdown** starts itself again with **libgtk4-layer-shell.so.0** preloaded (searched in /usr/lib/x86_64-linux-gnu, /usr/lib64, /usr/lib, /usr/local/lib, /usr/lib/aarch64-linux-gnu, /lib and /lib64). On Wayland compositors that support the layer-shell protocol it becomes an undecorated surface anchored to the top, left and right edges, as high as the **dropdown-height** percent of the first monitor, in the top layer, taking the keyboard on demand. Without the library or the protocol it is an ordinary undecorated window of that size. Pressing the shortcut when it is visible and active hides it; otherwise it is shown. The preload environment is removed again before shells are started. A stale socket file is deleted at start. Bind the command to a key in your compositor (F12 in DKDE's compositor and labwc settings).
 
 # FILES
 ~/.config/dkde/term.toml
@@ -249,4 +249,4 @@ A shortcut does not work
 **term.toml**(5), dkde-settings(1), dkde-help(1)
 
 # VERSION
-Describes dkde-term from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-term from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

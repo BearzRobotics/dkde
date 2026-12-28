@@ -190,6 +190,8 @@ pub fn eachDinitFile(gpa: std.mem.Allocator, user: bool, ctx: anytype, comptime 
     var db: [6][256]u8 = undefined;
     var ds: [6][]const u8 = undefined;
     for (dinitDirs(user, &db, &ds)) |dir| {
+        // A folder name that did not fit is empty, and an empty path is the current folder.
+        if (dir.len == 0) continue;
         var zb: [256]u8 = undefined;
         const zdir = std.fmt.bufPrintSentinel(&zb, "{s}", .{dir}, 0) catch continue;
         const file = gio.File.newForPath(zdir);
@@ -200,7 +202,8 @@ pub fn eachDinitFile(gpa: std.mem.Allocator, user: bool, ctx: anytype, comptime 
             defer info.as(gobject.Object).unref();
             if (info.getFileType() != .regular) continue;
             const name = std.mem.span(info.getName());
-            if (name.len == 0 or name[0] == '.' or name[name.len - 1] == '~') continue;
+            // A leading dash would be taken for an option when the name is passed to dinitctl.
+            if (name.len == 0 or name[0] == '.' or name[0] == '-' or name[name.len - 1] == '~') continue;
             // Copies that earlier versions of dkde kept beside the service.
             if (std.mem.endsWith(u8, name, ".dkde-backup")) continue;
             if (seen.contains(name)) continue;

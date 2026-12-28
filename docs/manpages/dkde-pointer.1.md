@@ -1,4 +1,4 @@
-% DKDE-POINTER(1)
+% DKDE-POINTER(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -30,7 +30,7 @@ Key names are lower case.
 : Print the program name and version to standard output and exit with status 0.
 
 --size WxH
-: The size in pixels of the output that the coordinates of **move** refer to, written **WIDTHxHEIGHT** with decimal integers (**1920x1080**). The value is given as the next argument. It applies to **move** commands that come **after** it and can be repeated to change it. The compositor scales the position to the real output, so the numbers need not be the true resolution; they only set the fraction of the screen. Default: 1280x720. An invalid value gives **dkde-pointer: bad --size**, exit status 1. **--size=WxH** is refused ("unknown option '--size=WxH'", exit status 2).
+: The size in pixels of the output that the coordinates of **move** refer to, written **WIDTHxHEIGHT** with decimal integers (**1920x1080**). The value is given as the next argument. It applies to **move** commands that come **after** it and can be repeated to change it. The compositor scales the position to the real output, so the numbers need not be the true resolution; they only set the fraction of the screen. Default: 1280x720. An invalid value, or a width or height of 0, gives **dkde-pointer: bad --size**, exit status 1. **--size=WxH** is refused ("unknown option '--size=WxH'", exit status 2).
 
 # COMMANDS
 Commands are the operands; they run left to right and each waits for the compositor to take the previous one. Arguments are never interpreted by a shell.
@@ -48,7 +48,7 @@ release [left | right | middle]
 : Release a held button.
 
 scroll N
-: Turn the vertical wheel by N notches (each 15 units). Positive N scrolls down, negative N scrolls up (**scroll -3**). N is a decimal integer. A bare negative number is an operand, not an option.
+: Turn the vertical wheel by N notches (each 15 units). Positive N scrolls down, negative N scrolls up (**scroll -3**). N is a decimal integer from -10000 to 10000 (more gives **bad scroll**). A bare negative number is an operand, not an option.
 
 chord KEYS
 : Press keys on the virtual keyboard. KEYS is one or more key names joined by **+**. All but the last are held down (modifiers are reported to the compositor as pressed), the last is pressed for 50 ms and released, then the held keys are released in reverse order. A single key name taps that key. Example: **ctrl+shift+escape**, **super+z**, **f11**.
@@ -63,16 +63,16 @@ letgo
 : Releases the modifiers that **hold** kept down. Does nothing when none are.
 
 sleep MS
-: Wait MS milliseconds (a decimal integer) after the compositor has taken the earlier commands. Use it to let animations or program starts finish between commands.
+: Wait MS milliseconds (a decimal integer, at most 3600000) after the compositor has taken the earlier commands. Use it to let animations or program starts finish between commands.
 
-**Key names**: modifiers **ctrl**, **shift**, **alt**, **super**; **escape**, **tab**, **return**, **space**, **equal** (the + key), **minus**, **delete**, **backspace**, **home**, **end**; **left**, **right**, **up**, **down**; **f1** to **f12**; letters **a** to **z**; digits **0** to **9**. Names are lower case and exact; others give **unknown key: NAME** and exit status 1. Only keys of a US layout are produced (the keymap is **pc+us+inet(evdev)**), so other punctuation and other layouts cannot be typed. A key command with no virtual keyboard support gives **no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**.
+**Key names**: modifiers **ctrl**, **shift**, **alt**, **super**; **escape**, **tab**, **return**, **space**, **equal** (the + key), **minus**, **delete**, **backspace**, **home**, **end**; **left**, **right**, **up**, **down**; **f1** to **f12**; letters **a** to **z**; digits **0** to **9**. Names are written in lower case (capitals are accepted as the same key); others give **unknown key: NAME** and exit status 1. Only keys of a US layout are produced (the keymap is **pc+us+inet(evdev)**), so other punctuation and other layouts cannot be typed. A key command with no virtual keyboard support gives **no virtual keyboard: the compositor lacks zwp_virtual_keyboard_v1**.
 
 # EXIT STATUS
 | Status | Meaning |
 |---|---|
 | 0 | All commands ran |
 | 1 | A command failed or the compositor does not provide what is needed: **cannot connect to the compositor**, **no answer from the compositor**, **the compositor has no wlr-virtual-pointer**, **no seat**, **no virtual keyboard**, **unknown command**, **unknown key**, or a bad number. Commands before the failure have already acted. |
-| 2 | An option the program does not know, for example **--bogus** or a negative scroll such as **-3** |
+| 2 | An option the program does not know, for example **--bogus** (a bare negative number such as **-3** is an operand, not an option) |
 
 # ENVIRONMENT
 WAYLAND_DISPLAY, XDG_RUNTIME_DIR
@@ -166,4 +166,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-pointer 0.3.9-rc13.
+This manual describes dkde-pointer 0.3.9-rc31.

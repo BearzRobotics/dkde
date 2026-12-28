@@ -1,4 +1,4 @@
-% DKDE-GREETER(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-GREETER(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -132,10 +132,10 @@ The first line is something like **dkde.desktop**. Deleting these files only res
 
 It appears the next time the greeter starts (the list is read at start). An X11 entry in */usr/share/xsessions/* is listed only when its **Exec** starts its own server, for example **Exec=dkde-session --x11** or **Exec=startx /usr/bin/MYWM**.
 
-**Finding out why the login screen does not come up.** Switch to another console (Ctrl+Alt+F2), log in, and read the greeter's log (*UID* is the numeric user id of the greeter account; **id -u _greetd** shows it):
+**Finding out why the login screen does not come up.** Switch to another console (Ctrl+Alt+F2), log in, and read, as root (the log is mode 0600), the greeter's log (*UID* is the numeric user id of the greeter account; **id -u _greetd** shows it):
 
     id -u _greetd
-    less /tmp/dkde-greeter-UID.log
+    sudo less /tmp/dkde-greeter-UID.log
 
 # DIAGNOSTICS
 "login failed: *error*"
@@ -160,7 +160,7 @@ It appears the next time the greeter starts (the list is read at start). An X11 
 The greeter runs as an unprivileged account (for example **_greetd** or **greeter**) in a compositor that offers no shortcuts or other programs. It never reads home folders: backgrounds come from the administrator's folder and from files in the shared cache, and a cached picture is used only if it is a plain file (not a link) owned by the account it is for, with one name and at most 16 MB, because every account can write to that folder. Account names containing **/** are never used as file names, and names that are not valid UTF-8 are not listed. Only colours from the theme reach the stylesheet. Passwords are held only for the time of the exchange with greetd, in a buffer wiped afterwards, and are never logged. The password field is emptied when another account is chosen, so what was typed for one account is never sent to another. **Escape** ends a sign-in that is waiting for the sign-in system (a fingerprint reader, a slow module) and makes the window ready again (there is no time limit, since a finger may be on its way; after 20 seconds without an answer the line under the password says "Still waiting for the login service. Press Escape to cancel."); the connection to greetd is not inherited by the power commands. The power menu closes when Restart or Shut Down is pressed, and the line under the password says "Restarting..." or "Shutting down...", or that **loginctl** could not be started. A picture shared for an account is shown only when its header says it is at most 40 million pixels. With many accounts the list scrolls. A logo that cannot be read is left out. Slowing down repeated wrong passwords is up to PAM: add **pam_faillock** or **pam_faildelay** to */etc/pam.d/greetd* if the distribution does not already do so in its system files. The session list is read from system folders only.
 
 # LIMITATIONS
-Local accounts only (user ids 1000 to 59999). No "other user" entry for typing an arbitrary name. No on-screen keyboard. The theme is read at start; there is no reload.
+Local accounts only (user ids 1000 to 59999). No "other user" entry for typing an arbitrary name. No keyboard of its own: the **keyboard** indicator starts **dkde-osk**(1) when that is installed. The theme is read at start; there is no reload.
 
 # TROUBLESHOOTING
 Black screen, then the greeter restarts
@@ -179,4 +179,4 @@ The login screen's look (a flat dark box with the account's name and password fi
 dkde-greeter-session(8), dkde-greeter-start(8), dkde-guest(8), dkde-session(1), dkde-settings(1), greeter.toml(5), dkde.toml(5), greetd(1), greetd-ipc(7)
 
 # VERSION
-Describes dkde-greeter from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-greeter from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

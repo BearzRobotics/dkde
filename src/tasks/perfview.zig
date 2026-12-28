@@ -474,7 +474,9 @@ pub const Perf = struct {
 
     fn onRowSelected(_: *gtk.ListBox, row: ?*gtk.ListBoxRow, self: *Perf) callconv(.c) void {
         const r = row orelse return;
-        const index: usize = @intCast(r.getIndex());
+        const row_index = r.getIndex();
+        if (row_index < 0) return;
+        const index: usize = @intCast(row_index);
         if (index >= self.resources.items.len) return;
         var buf: [16]u8 = undefined;
         self.stack.setVisibleChildName(std.fmt.bufPrintSentinel(&buf, "{d}", .{index}, 0) catch return);
@@ -772,11 +774,11 @@ pub const Perf = struct {
             const size = perf.parseCacheSize(readSmall(std.fmt.bufPrint(&p, "/sys/devices/system/cpu/cpu0/cache/index{d}/size", .{index}) catch break, &b3) orelse continue) orelse continue;
             const shared = perf.countCpuList(readSmall(std.fmt.bufPrint(&p, "/sys/devices/system/cpu/cpu0/cache/index{d}/shared_cpu_list", .{index}) catch break, &b3) orelse "0");
             const instances = @max(1, self.cpu_count / @max(1, shared));
-            const total = size * instances;
+            const total = size *| instances;
             switch (level[0]) {
-                '1' => l1 += total,
-                '2' => l2 += total,
-                '3' => l3 += total,
+                '1' => l1 +|= total,
+                '2' => l2 +|= total,
+                '3' => l3 +|= total,
                 else => {},
             }
         }
@@ -806,7 +808,7 @@ pub const Perf = struct {
         });
         setSlice(d.model, self.cpu_model[0..self.cpu_model_len]);
 
-        const cores_per = if (self.cpuinfo.cores_per_socket > 0) self.cpuinfo.cores_per_socket * self.cpuinfo.sockets else @as(u32, @intCast(self.cpu_count));
+        const cores_per = if (self.cpuinfo.cores_per_socket > 0) self.cpuinfo.cores_per_socket *| self.cpuinfo.sockets else @as(u32, @intCast(self.cpu_count));
         var buf: [48]u8 = undefined;
         if (self.base_mhz > 0) setText(d.info[0].?, "{d:.2} GHz", .{self.base_mhz / 1000.0});
         setText(d.info[1].?, "{d}", .{self.cpuinfo.sockets});
@@ -1211,7 +1213,7 @@ pub const Perf = struct {
         }
         for (online[0..online_n]) |i| {
             if (readInt("/sys/devices/system/cpu/cpu{d}/cpufreq/scaling_cur_freq", .{i})) |khz| {
-                sum_khz += khz;
+                sum_khz +|= khz;
                 cores_read += 1;
             }
         }
@@ -1247,7 +1249,7 @@ pub const Perf = struct {
         setSlice(d.big[0].?, perf.fmtKb(&b[0], used));
         setSlice(d.big[1].?, perf.fmtKb(&b[1], m.available));
         setText(d.big[2].?, "{s}/{s}", .{ perf.fmtKb(&b[2], m.committed), perf.fmtKb(&b[3], m.commit_limit) });
-        setSlice(d.big[3].?, perf.fmtKb(&b[0], m.cached + m.buffers));
+        setSlice(d.big[3].?, perf.fmtKb(&b[0], m.cached +| m.buffers));
         setSlice(d.big[4].?, perf.fmtKb(&b[1], m.reclaimable));
         setSlice(d.big[5].?, perf.fmtKb(&b[2], m.unreclaimable));
         setSlice(d.info[0].?, perf.fmtKb(&b[0], m.total));
@@ -1256,7 +1258,7 @@ pub const Perf = struct {
         setSlice(d.info[3].?, perf.fmtKb(&b[0], m.buffers));
         if (d.mem_bar) |bar| {
             bar.in_use = fraction;
-            bar.cached = @as(f64, @floatFromInt(m.cached + m.buffers)) / total;
+            bar.cached = @as(f64, @floatFromInt(m.cached +| m.buffers)) / total;
             bar.area.as(gtk.Widget).queueDraw();
         }
         setText(r.row_sub, "{s}/{s} ({d:.0}%)", .{ perf.fmtKb(&b[1], used), perf.fmtKb(&b[2], m.total), fraction * 100 });
@@ -1274,8 +1276,8 @@ pub const Perf = struct {
         if (dt <= 0) return;
         const d = r.detail;
         const active = std.math.clamp(@as(f64, @floatFromInt(now.io_ms -| prev.io_ms)) / (dt * 1000), 0, 1);
-        const ios = (now.reads -| prev.reads) + (now.writes -| prev.writes);
-        const ms = (now.read_ms -| prev.read_ms) + (now.write_ms -| prev.write_ms);
+        const ios = (now.reads -| prev.reads) +| (now.writes -| prev.writes);
+        const ms = (now.read_ms -| prev.read_ms) +| (now.write_ms -| prev.write_ms);
         const response: f64 = if (ios > 0) @as(f64, @floatFromInt(ms)) / @as(f64, @floatFromInt(ios)) else 0;
         const read_bps = @as(f64, @floatFromInt(now.read_sectors -| prev.read_sectors)) * 512 / dt;
         const write_bps = @as(f64, @floatFromInt(now.write_sectors -| prev.write_sectors)) * 512 / dt;

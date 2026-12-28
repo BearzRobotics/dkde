@@ -124,7 +124,8 @@ Work in dkde itself, in the order that matters most:
 ## 6. Autostart, in one place
 
 What `~/.config/labwc/autostart` would hold with everything above, in order
-(the first two are already in `data/labwc/autostart`):
+(`data/labwc/autostart` already starts the panel, `dkde-idle` and `dkde-polkit`, each with a loop that restarts it, and
+the sound server; the lines below are the shortest form):
 
 ```sh
 dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP

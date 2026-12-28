@@ -178,7 +178,7 @@ pub const SimpleList = struct {
         var buf: [512]u8 = undefined;
         var zb: [512]u8 = undefined;
         const text = self.source.text(self.source.owner, row, cell.col, &buf);
-        cell.label.setText(std.fmt.bufPrintSentinel(&zb, "{s}", .{text[0..@min(text.len, 500)]}, 0) catch "");
+        cell.label.setText(std.fmt.bufPrintSentinel(&zb, "{s}", .{text[0..cutAt(text, 500)]}, 0) catch "");
         if (self.source.heat) |h| @import("columns.zig").applyHeat(cell.label.as(gtk.Widget), h(self.source.owner, row, cell.col));
         if (cell.icon) |img| if (self.source.icon) |f| {
             const name = f(self.source.owner, row);
@@ -290,6 +290,22 @@ pub fn cellAt(view: *gtk.Widget, x: f64, y: f64) ?*anyopaque {
     return null;
 }
 
+/// How much of `text` fits in `max` bytes without ending inside a multi-byte character.
+pub fn cutAt(text: []const u8, max: usize) usize {
+    if (text.len <= max) return text.len;
+    var n = max;
+    while (n > 0 and (text[n] & 0xC0) == 0x80) n -= 1;
+    return n;
+}
+
+test "text is cut between characters" {
+    try std.testing.expectEqual(@as(usize, 3), cutAt("abc", 10));
+    try std.testing.expectEqual(@as(usize, 2), cutAt("abcd", 2));
+    // "é" is two bytes: a cut in the middle of it backs up.
+    try std.testing.expectEqual(@as(usize, 1), cutAt("a\xc3\xa9b", 2));
+    try std.testing.expectEqual(@as(usize, 0), cutAt("\xc3\xa9", 1));
+}
+
 /// A key for a row from its name.
 pub fn hashKey(text: []const u8) u64 {
     return std.hash.Wyhash.hash(0, text);
@@ -310,11 +326,14 @@ pub fn popupMenu(parent: *gtk.Widget, menu: *gio.MenuModel, x: f64, y: f64) void
 }
 
 fn onClosed(popover: *gtk.Popover, _: ?*anyopaque) callconv(.c) void {
+    // Held until the idle runs: the window may be gone by then and take the popover with it.
+    _ = popover.as(gobject.Object).ref();
     _ = glib.idleAdd(unparentLater, popover);
 }
 
 fn unparentLater(data: ?*anyopaque) callconv(.c) c_int {
     const w: *gtk.Widget = @ptrCast(@alignCast(data.?));
-    w.unparent();
+    if (w.getParent() != null) w.unparent();
+    w.as(gobject.Object).unref();
     return 0;
 }

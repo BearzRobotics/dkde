@@ -142,7 +142,7 @@ pub const Table = struct {
             var ab: [48]u8 = undefined;
             const detailed = std.fmt.bufPrintSentinel(&ab, "table.col-{s}", .{@tagName(c)}, 0) catch continue;
             header_menu.append(c.title(), detailed);
-            const action = gio.SimpleAction.newStateful(detailed["table.".len..], null, glib.Variant.newBoolean(@intFromBool(self.visible[@intFromEnum(c)])));
+            const action = gio.SimpleAction.newStateful(detailed["table.".len..], null, glib.Variant.newBoolean(@intFromBool(self.visible[@backingInt(c)])));
             _ = gio.SimpleAction.signals.change_state.connect(action, *Table, &onColumnToggled, self, .{});
             self.action_group.as(gio.ActionMap).addAction(action.as(gio.Action));
             action.as(gobject.Object).unref();
@@ -156,19 +156,19 @@ pub const Table = struct {
             _ = gtk.SignalListItemFactory.signals.bind.connect(factory, *ColumnCtx, &onBind, ctx, .{});
             _ = gtk.SignalListItemFactory.signals.teardown.connect(factory, *ColumnCtx, &onTeardown, ctx, .{});
             const column = gtk.ColumnViewColumn.new(c.title(), factory.as(gtk.ListItemFactory));
-            column.setVisible(@intFromBool(self.visible[@intFromEnum(c)]));
+            column.setVisible(@intFromBool(self.visible[@backingInt(c)]));
             column.setResizable(1);
             column.setSorter(gtk.CustomSorter.new(null, null, null).as(gtk.Sorter));
             column.setHeaderMenu(header_menu.as(gio.MenuModel));
             column.as(gobject.Object).setData("dkde-ctx", ctx);
             if (self.savedWidth(c)) |w| column.setFixedWidth(w) else if (c == .name) column.setFixedWidth(260) else if (c == .command) column.setFixedWidth(420);
-            self.cols[@intFromEnum(c)] = column;
+            self.cols[@backingInt(c)] = column;
             view.appendColumn(column);
         }
         simplelist.SimpleList.addFiller(view);
         header_menu.as(gobject.Object).unref();
         if (view.getSorter()) |sorter| _ = gtk.Sorter.signals.changed.connect(sorter, *Table, &onSortChanged, self, .{});
-        if (self.cols[@intFromEnum(self.sort_by)]) |c| view.sortByColumn(c, if (self.sort_reverse == self.sort_by.bigFirst()) .ascending else .descending);
+        if (self.cols[@backingInt(self.sort_by)]) |c| view.sortByColumn(c, if (self.sort_reverse == self.sort_by.bigFirst()) .ascending else .descending);
 
         // The row menu.
         self.buildMenu();
@@ -202,7 +202,7 @@ pub const Table = struct {
 
     fn freeLater(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Table = @ptrCast(@alignCast(data.?));
-        for (self.offered) |c| if (self.cols[@intFromEnum(c)]) |col| {
+        for (self.offered) |c| if (self.cols[@backingInt(c)]) |col| {
             if (col.as(gobject.Object).getData("dkde-ctx")) |raw| self.gpa.destroy(@as(*ColumnCtx, @ptrCast(@alignCast(raw))));
         };
         for (self.cells.items) |cell| self.gpa.destroy(cell);
@@ -221,14 +221,14 @@ pub const Table = struct {
         var saved = common.state.loadList(self.gpa, "tasks.state", self.name, "columns") catch std.ArrayList([]u8).empty;
         defer common.state.freeList(self.gpa, &saved);
         for (self.offered) |c| {
-            const i = @intFromEnum(c);
+            const i = @backingInt(c);
             if (saved.items.len == 0) {
                 self.visible[i] = std.mem.indexOfScalar(Column, defaults, c) != null;
             } else for (saved.items) |n| {
                 if (std.mem.eql(u8, n, @tagName(c))) self.visible[i] = true;
             }
         }
-        self.visible[@intFromEnum(Column.name)] = true;
+        self.visible[@backingInt(Column.name)] = true;
         // Columns added to the defaults after a choice was saved show once;
         // hidden again, they stay hidden.
         var added = common.state.loadList(self.gpa, "tasks.state", self.name, "defaults-applied") catch std.ArrayList([]u8).empty;
@@ -239,7 +239,7 @@ pub const Table = struct {
                 if (std.mem.eql(u8, n, @tagName(c))) break true;
             } else false;
             if (done) continue;
-            self.visible[@intFromEnum(c)] = true;
+            self.visible[@backingInt(c)] = true;
             added.append(self.gpa, self.gpa.dupe(u8, @tagName(c)) catch continue) catch continue;
             changed = true;
         }
@@ -281,8 +281,8 @@ pub const Table = struct {
             widths.deinit(a);
         }
         for (self.offered) |c| {
-            if (self.visible[@intFromEnum(c)]) names.append(a, @constCast(@tagName(c))) catch return;
-            const col = self.cols[@intFromEnum(c)] orelse continue;
+            if (self.visible[@backingInt(c)]) names.append(a, @constCast(@tagName(c))) catch return;
+            const col = self.cols[@backingInt(c)] orelse continue;
             const w = col.getFixedWidth();
             if (w > 0) widths.append(a, std.fmt.allocPrint(a, "{s}={d}", .{ @tagName(c), w }) catch continue) catch {};
         }
@@ -297,8 +297,8 @@ pub const Table = struct {
     /// Shows or hides a column (from the View menu, or the header's menu).
     pub fn setColumn(self: *Table, c: Column, on: bool) void {
         if (c == .name) return;
-        self.visible[@intFromEnum(c)] = on;
-        if (self.cols[@intFromEnum(c)]) |col| col.setVisible(@intFromBool(on));
+        self.visible[@backingInt(c)] = on;
+        if (self.cols[@backingInt(c)]) |col| col.setVisible(@intFromBool(on));
         var ab: [48]u8 = undefined;
         const name = std.fmt.bufPrintSentinel(&ab, "col-{s}", .{@tagName(c)}, 0) catch return;
         if (self.action_group.as(gio.ActionMap).lookupAction(name)) |found| {
@@ -323,8 +323,8 @@ pub const Table = struct {
         for (self.offered) |c| {
             if (c == .name) continue;
             const on = std.mem.indexOfScalar(columns.Column, level.columns(), c) != null;
-            self.visible[@intFromEnum(c)] = on;
-            if (self.cols[@intFromEnum(c)]) |col| col.setVisible(@intFromBool(on));
+            self.visible[@backingInt(c)] = on;
+            if (self.cols[@backingInt(c)]) |col| col.setVisible(@intFromBool(on));
             var ab: [48]u8 = undefined;
             const name = std.fmt.bufPrintSentinel(&ab, "col-{s}", .{@tagName(c)}, 0) catch continue;
             if (self.action_group.as(gio.ActionMap).lookupAction(name)) |found| {
@@ -477,11 +477,11 @@ pub const Table = struct {
                         } else false;
                         if (!any) continue;
                     }
-                    by_kind[@intFromEnum(p.kind)].append(arena, p.pid) catch return;
+                    by_kind[@backingInt(p.kind)].append(arena, p.pid) catch return;
                 }
                 for (&by_kind, 0..) |*list, k| {
                     if (list.items.len == 0) continue;
-                    const kind: Kind = @enumFromInt(k);
+                    const kind: Kind = @fromBackingInt(@intCast(k));
                     var count: u32 = 0;
                     for (list.items) |pid| count += 1 + if (members.get(pid)) |m| @as(u32, @intCast(m.items.len)) else 0;
                     rows.append(self.gpa, .{ .header = true, .kind = kind, .count = if (kind == .app) @intCast(list.items.len) else count }) catch return;
@@ -573,10 +573,10 @@ pub const Table = struct {
         const s = self.sampler;
         var b: [64]u8 = undefined;
         var rb: [32]u8 = undefined;
-        if (self.cols[@intFromEnum(Column.cpu)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{d:.0}%\n{s}", .{ s.cpu_total, t("CPU") }, 0) catch "CPU");
-        if (self.cols[@intFromEnum(Column.memory)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{d:.0}%\n{s}", .{ s.mem_used_fraction * 100, t("Memory") }, 0) catch "Memory");
-        if (self.cols[@intFromEnum(Column.disk)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{s}\n{s}", .{ perf.fmtByteRate(&rb, s.disk_total_rate), t("Disk") }, 0) catch "Disk");
-        if (self.cols[@intFromEnum(Column.gpu)]) |c| {
+        if (self.cols[@backingInt(Column.cpu)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{d:.0}%\n{s}", .{ s.cpu_total, t("CPU") }, 0) catch "CPU");
+        if (self.cols[@backingInt(Column.memory)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{d:.0}%\n{s}", .{ s.mem_used_fraction * 100, t("Memory") }, 0) catch "Memory");
+        if (self.cols[@backingInt(Column.disk)]) |c| c.setTitle(std.fmt.bufPrintSentinel(&b, "{s}\n{s}", .{ perf.fmtByteRate(&rb, s.disk_total_rate), t("Disk") }, 0) catch "Disk");
+        if (self.cols[@backingInt(Column.gpu)]) |c| {
             var best: ?f64 = null;
             for (s.loads.items) |*l| best = @max(best orelse 0, l.busy(s.load_elapsed_ns));
             if (best) |v| {
@@ -749,7 +749,7 @@ pub const Table = struct {
         const column = view_sorter.getPrimarySortColumn() orelse return;
         const ascending = view_sorter.getPrimarySortOrder() == .ascending;
         for (self.offered) |c| {
-            if (self.cols[@intFromEnum(c)] != column) continue;
+            if (self.cols[@backingInt(c)] != column) continue;
             self.sort_by = c;
             // Figures list the biggest first, names and ids the smallest.
             self.sort_reverse = if (c.bigFirst()) ascending else !ascending;
@@ -901,13 +901,16 @@ pub const Table = struct {
     }
 
     fn onMenuClosed(popover: *gtk.Popover, _: ?*anyopaque) callconv(.c) void {
-        // After the chosen action has run.
+        // After the chosen action has run. Closing the window closes the menu
+        // and frees the popover with it, so the idle holds its own reference.
+        _ = popover.as(gobject.Object).ref();
         _ = glib.idleAdd(unparentLater, popover);
     }
 
     fn unparentLater(data: ?*anyopaque) callconv(.c) c_int {
         const popover: *gtk.Widget = @ptrCast(@alignCast(data.?));
-        popover.unparent();
+        popover.unparent(); // does nothing when the popover has no parent any more
+        popover.as(gobject.Object).unref();
         return 0;
     }
 

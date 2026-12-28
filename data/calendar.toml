@@ -1,6 +1,6 @@
 # The calendar and its reminders (dkde-calendar, and the panel's reminders).
 # Every key is listed with its default. Events live in this file too, in
-# [event:...] groups the calendar writes; leave those alone.
+# [event.<id>] groups the calendar writes; leave those alone.
 [view]
 # What the window shows: month, week, day or agenda. Set by the buttons on the toolbar.
 mode = "month"

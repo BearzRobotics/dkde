@@ -1,4 +1,4 @@
-% DKDE-REMOTE(1) Version 0.3.9-rc29 | DKDE Manual
+% DKDE-REMOTE(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-24
 
@@ -28,7 +28,7 @@ Run it on the machine to be reached, in an SSH login or in a terminal there. It 
 
 # OPTIONS
 --size WIDTHxHEIGHT
-: The size of the screen of a **new** session. The default is 1280x720.
+: The size of the screen of a **new** session. The default is 1280x720. Each side has 3 to 5 digits and does not start with 0; anything else is refused (exit status 2). With **share** the option is accepted and has no effect.
 
 -h, --help
 : Print help and exit with status 0.
@@ -61,9 +61,22 @@ ssh -L 5900:/run/user/1000/dkde-remote.sock sam@desk
 
 then a VNC viewer at **localhost:5900**.
 
+# ENVIRONMENT
+XDG_RUNTIME_DIR
+: Where the socket is made. It must be a folder that only you can enter, or the command stops. **share** takes it, **WAYLAND_DISPLAY**, **DISPLAY** and **XAUTHORITY** from the environment of your running **dkde-panel** when it finds one (a **new** session's panel is skipped), not from the SSH login.
+
+WAYLAND_DISPLAY, DISPLAY
+: Decide whether **share** uses **wayvnc** (Wayland) or **x11vnc** (X11).
+
 # FILES
 $XDG_RUNTIME_DIR/dkde-remote.sock, dkde-remote-new.sock
 : The sockets of **share** and **new**; removed when the command ends.
+
+$XDG_RUNTIME_DIR/dkde-remote-log.XXXXXX
+: The output of the compositor of a **new** session; removed when the command ends.
+
+/tmp/dkde-remote-UID.XXXXXX
+: Made by **new** (mode 0700) only when **XDG_RUNTIME_DIR** is not set and **/run/user/UID** is not usable; removed when the session ends.
 
 # SECURITY CONSIDERATIONS
 No network port is opened. The VNC server has no password: the socket is in a folder that only you (and root) can enter, and SSH authenticates whoever forwards it. Whoever reaches the socket controls the session.

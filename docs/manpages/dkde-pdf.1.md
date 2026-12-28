@@ -1,4 +1,4 @@
-% DKDE-PDF(1)
+% DKDE-PDF(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -138,7 +138,7 @@ The result is always a **new file**, written by assembling the chosen pages into
 **File > Signatures** shows a text report about the signatures of the open PDF; nothing is written. The program never says a signature is "valid". It reports separately: whether the signed bytes are unchanged, who signed (a claim anyone can write into a file), whether the certificate was revoked (reported as not checked: nothing is fetched from the network), and what was changed after signing. Who signed is checked only against certificates **you** place in the trust folder (see **FILES**); a certificate carried by the file itself is never trusted, and with no trust folder the signer is reported as not checked. Files larger than 512 MiB are not checked, because each signature opens and hashes the file again. The check runs on a separate thread.
 
 # EBOOKS AND COMICS
-EPUB, MOBI, AZW3, FictionBook 2 and DAISY books and comic archives (CBZ, CBT, CB7) open in a tab. CBR (RAR) comics are supported in the source tree and build configuration of this version but are **unreleased**: they are not in releases up to 0.3.9-rc13. The table of contents is at the side (**F9**). A page fills the window: the arrow keys, **Page Up**, **Page Down**, **Space** (**Shift+Space** goes back), **Enter** and the wheel turn pages, and **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** change the text size (or the picture size for a comic). The page box counts the pages of the current chapter; the status line names the chapter. A click on a link follows it (**Backspace** goes back) and a footnote pops up where it is called for. Text can be selected and copied and searched through the whole book (ASCII letters match in either case; at most 2000 matches). Each book opens where it was left, and **View > Night Mode** applies. A comic's page is its picture, as large as the window allows, without margins. Files larger than 512 MiB are not opened.
+EPUB, MOBI, AZW3, FictionBook 2 and DAISY books and comic archives (CBZ, CBT, CB7) open in a tab. CBR (RAR) comics are supported in the source tree and build configuration of this version but are **unreleased**: they are not in releases up to 0.3.9-rc31. The table of contents is at the side (**F9**). A page fills the window: the arrow keys, **Page Up**, **Page Down**, **Space** (**Shift+Space** goes back), **Enter** and the wheel turn pages, and **Ctrl+Plus**, **Ctrl+Minus** and **Ctrl+0** change the text size (or the picture size for a comic). The page box counts the pages of the current chapter; the status line names the chapter. A click on a link follows it (**Backspace** goes back) and a footnote pops up where it is called for. Text can be selected and copied and searched through the whole book (ASCII letters match in either case; at most 2000 matches). Each book opens where it was left, and **View > Night Mode** applies. A comic's page is its picture, as large as the window allows, without margins. Files larger than 512 MiB are not opened.
 
 Limits: books cannot be marked up or printed (**Ebooks cannot be marked up yet.**). The reader's serif, sans or fixed-width font is used, not the book's own. There is no right-to-left layout and no fallback font, so Hebrew, Arabic and some other scripts show as boxes or in the wrong order. Tables are only spaced apart, SVG pictures show their description, and books protected by DRM do not open (**This book is protected (DRM), or is a kind of ebook that is not supported.**). Documents are held in memory.
 
@@ -348,4 +348,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-pdf 0.3.9-rc13 plus the unreleased changes of the working tree (CBR comics). It is updated with each release.
+This manual describes dkde-pdf 0.3.9-rc31 plus the unreleased changes of the working tree (CBR comics). It is updated with each release.

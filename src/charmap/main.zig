@@ -214,6 +214,11 @@ const Charmap = struct {
 
     fn onDestroy(_: *gtk.ApplicationWindow, self: *Charmap) callconv(.c) void {
         const a = self.allocator;
+        // The drop-downs and the search entry change their own state while they are taken apart; their
+        // handlers must not find a freed Charmap.
+        inline for (.{ self.chooser, self.font_chooser, self.search }) |w| {
+            _ = gobject.signalHandlersDisconnectMatched(w.as(gobject.Object), .{ .data = true }, 0, 0, null, null, self);
+        }
         for (self.block_names) |n| a.free(n);
         a.free(self.block_names);
         for (self.families) |n| a.free(n);
@@ -492,10 +497,12 @@ const Charmap = struct {
         self.render();
     }
 
-    const Cell = struct { owner: *Charmap, cp: u21 };
+    /// `allocator` is a copy: the cells are destroyed after the window's own destroy handler has freed the
+    /// Charmap, so a cell must not look at `owner` to free itself.
+    const Cell = struct { owner: *Charmap, allocator: std.mem.Allocator, cp: u21 };
 
     fn onCellDestroy(_: *gtk.Button, cell: *Cell) callconv(.c) void {
-        cell.owner.allocator.destroy(cell);
+        cell.allocator.destroy(cell);
     }
 
     /// The text to draw for `cp`: combining marks get a dotted circle to sit on.
@@ -513,7 +520,7 @@ const Charmap = struct {
         button.setHasFrame(0);
         button.as(gtk.Widget).addCssClass("dkde-charmap-cell");
         const cell = self.allocator.create(Cell) catch return null;
-        cell.* = .{ .owner = self, .cp = cp };
+        cell.* = .{ .owner = self, .allocator = self.allocator, .cp = cp };
         _ = gtk.Button.signals.clicked.connect(button, *Cell, &onCell, cell, .{});
         _ = gtk.Widget.signals.destroy.connect(button, *Cell, &onCellDestroy, cell, .{});
         const motion = gtk.EventControllerMotion.new();

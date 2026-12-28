@@ -8,6 +8,7 @@ const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
+const common = @import("common");
 
 pub const Result = struct {
     files: u64 = 0,
@@ -115,6 +116,7 @@ fn touch(dir: []const u8, rel: []const u8, text: []const u8) !void {
 test "a folder is counted once, with its files and folders, and links are not followed" {
     const root = glib.Dir.makeTmp("dkde-size-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer common.testtmp.wipe(root);
     const base = std.mem.span(root);
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     for ([_][]const u8{ "a", "a/b", "a/b/c", "empty" }) |d| {

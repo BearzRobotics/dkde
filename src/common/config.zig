@@ -32,6 +32,7 @@ const gobject = @import("gobject2");
 const paths = @import("paths.zig");
 const migrate = @import("migrate.zig");
 const fsio = @import("fsio.zig");
+const testtmp = @import("testtmp.zig");
 const tomltext = @import("tomltext.zig");
 
 const log = std.log.scoped(.config);
@@ -1283,10 +1284,17 @@ fn errMessage(err: anytype) [*:0]const u8 {
 
 // ---- tests ---------------------------------------------------------------------------------
 
+extern fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
+
 fn tmpPath(a: std.mem.Allocator, name: []const u8) ![:0]u8 {
-    const dir = glib.Dir.makeTmp("dkde-config-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(dir);
-    return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ std.mem.span(dir), name }, 0);
+    // Under the build's own cache, not /tmp: a test run leaves nothing outside the project (the folders are
+    // removed with `zig-cache` or `rm -rf .zig-cache/dkde-config-*`).
+    var template = ".zig-cache/dkde-config-XXXXXX".*;
+    const dir = mkdtemp(&template) orelse return error.NoTmp;
+    // Absolute: a test makes a symbolic link to one of these paths, and a relative target is read from the link's folder.
+    var real_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const real = std.c.realpath(dir, &real_buf) orelse return error.NoTmp;
+    return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ std.mem.span(real), name }, 0);
 }
 
 fn fileText(a: std.mem.Allocator, path: [:0]const u8) ![]u8 {
@@ -1791,6 +1799,7 @@ test "a theme sits between the system defaults and the user's own file" {
     const a = std.testing.allocator;
     const made = glib.Dir.makeTmp("dkde-themecfg-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(made);
+    defer testtmp.wipe(made);
     const root = std.mem.span(made);
     const theme_file = try std.fmt.allocPrintSentinel(a, "{s}/night/theme.toml", .{root}, 0);
     defer a.free(theme_file);

@@ -647,7 +647,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\memory (kitty; dkconsole 0.7.0-rc5 or later).
         \\
         \\  --fps N     at most N pictures a second, 1 to 120 (default 30;
-        \\              write it as two words, --fps=N is ignored)
+        \\              write it as two words, --fps=N is refused)
         \\  --stats     print, every 60 frames, how long a frame takes
         \\  --measure   print the terminal's picture area, WIDTHxHEIGHT in
         \\              pixels, and exit; no compositor needed

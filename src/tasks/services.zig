@@ -187,6 +187,19 @@ pub fn scanDinit(gpa: std.mem.Allocator, out: *std.ArrayList(Service), user: boo
     initsys.eachDinitFile(gpa, user, &scan, DirScan.found);
 }
 
+/// A service name that is safe as a plain argument of systemctl or dinitctl:
+/// not empty, and not an option ("-x" would be read as one).
+pub fn argName(name: []const u8) bool {
+    return name.len > 0 and name[0] != '-';
+}
+
+test "a service name starting with a dash is not passed as an argument" {
+    try std.testing.expect(argName("sshd.service"));
+    try std.testing.expect(!argName("--user"));
+    try std.testing.expect(!argName("-x.service"));
+    try std.testing.expect(!argName(""));
+}
+
 const Col = enum { name, pid, description, status, startup, kind };
 
 /// Services, timers and sockets: the unit types the page can list.
@@ -572,7 +585,7 @@ pub const Page = struct {
     fn text(owner: *anyopaque, row: usize, col: usize, buf: []u8) []const u8 {
         const self: *Page = @ptrCast(@alignCast(owner));
         const s = self.at(row);
-        return switch (@as(Col, @enumFromInt(col))) {
+        return switch (@as(Col, @fromBackingInt(@intCast(col)))) {
             .name => s.nameSlice(),
             .pid => if (s.pid == 0) "" else std.fmt.bufPrint(buf, "{d}", .{s.pid}) catch "",
             .description => Service.get(&s.description),
@@ -586,7 +599,7 @@ pub const Page = struct {
         const self: *Page = @ptrCast(@alignCast(owner));
         const x = self.at(a);
         const y = self.at(b);
-        if (@as(Col, @enumFromInt(col)) == .pid) return x.pid < y.pid;
+        if (@as(Col, @fromBackingInt(@intCast(col))) == .pid) return x.pid < y.pid;
         var ba: [256]u8 = undefined;
         var bb: [256]u8 = undefined;
         const ta = text(owner, a, col, &ba);
@@ -703,6 +716,7 @@ pub const Page = struct {
         const s = self.selected() orelse return;
         var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
+        if (!argName(name)) return;
         const tool: []const u8 = if (s.dinit) "dinitctl" else "systemctl";
         if (s.user) {
             common.proc.run(Page, self.guard, &.{ tool, "--user", verb, name }, onControlled);
@@ -745,6 +759,7 @@ pub const Page = struct {
     fn read(self: *Page, what: @TypeOf(self.reading_what)) void {
         if (self.read_pending) return;
         const s = self.selected() orelse return;
+        if (!argName(s.nameSlice())) return;
         self.read_pending = true;
         self.reading = s.*;
         self.reading_what = what;
@@ -1123,6 +1138,7 @@ pub const Page = struct {
         if (s.dinit) return;
         var nb: [256]u8 = undefined;
         const name = std.fmt.bufPrint(&nb, "{s}", .{s.nameSlice()}) catch return;
+        if (!argName(name)) return;
         if (s.user) return common.proc.run(Page, self.guard, &.{ "systemctl", "--user", "reset-failed", name }, onControlled);
         common.elevate.run(self.window, "Clear a failed state", &.{ "systemctl", "reset-failed", name }, "", Page, onElevated, self);
     }

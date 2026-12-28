@@ -1,4 +1,4 @@
-% THEME.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% THEME.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -6,7 +6,7 @@
 theme.toml - a DKDE theme
 
 # DESCRIPTION
-A theme is a folder NAME holding theme.toml and, optionally, style.css and the pictures theme.toml names. It lives in **~/.local/share/dkde/themes/NAME** (one user) or **PREFIX/share/dkde/themes/NAME** (everyone; also each **XDG_DATA_DIRS** folder). The theme in use is **theme** under **[appearance]** in **dkde.toml**(5), which Settings > Appearance sets. **dkde-theme**(1) makes an empty theme, checks one and tries one.
+A theme is a folder NAME holding theme.toml and, optionally, style.css and the pictures theme.toml names. It lives in **~/.local/share/dkde/themes/NAME** (one user; **$XDG_DATA_HOME/dkde/themes/NAME**) or **PREFIX/share/dkde/themes/NAME** (everyone; also each **XDG_DATA_DIRS** folder). Folders named in **DKDE_THEME_PATH** (colon-separated, each holding theme folders) are searched first, to try a theme without installing it; the first folder that holds the name wins. NAME is the theme's id: letters, digits, dot, dash and underscore, at most 64 characters, not starting with a dot. A theme.toml larger than 256 KiB is not read. The theme in use is **theme** under **[appearance]** in **dkde.toml**(5), which Settings > Appearance sets. **dkde-theme**(1) makes an empty theme, checks one and tries one.
 
 Every group and key is optional. What a theme does not set stays as the built-in look gives it. The values go in this order, later ones winning:
 
@@ -26,7 +26,7 @@ name
 : The name shown in Settings; the folder name when empty.
 
 description, author, license, version, url
-: For people: shown by **dkde-theme list** and kept with the theme.
+: For people, kept with the theme. Settings shows the **name**; **dkde-theme list** prints the id, name, folder and description.
 
 # [appearance]
 The keys of **[appearance]** in **dkde.toml**(5): **accent**, **dark**, **font**, **monospace-font**, **icon-theme**, **ui-icon-theme**, **cursor-theme** (the mouse pointer; its size is the user's own, under **[accessibility]**). **export-toolkits** is about the machine and cannot be set by a theme. Icon themes and fonts a theme names must be installed (under **share/icons** and **share/fonts**); the theme folder holds only what is named by path.

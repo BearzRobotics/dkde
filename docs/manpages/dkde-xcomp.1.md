@@ -1,4 +1,4 @@
-% DKDE-XCOMP(1)
+% DKDE-XCOMP(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -52,6 +52,9 @@ Any other argument is reported as **dkde-xcomp: unknown option ARG** on standard
 **DKDE_DEBUG**
 : Any value: debug log (window pictures fetched, windows seen).
 
+**DKDE_XCOMP_DUMP**, **XDG_RUNTIME_DIR**
+: Where the SIGUSR1 frame picture is written (see SIGNALS).
+
 **XDG_CONFIG_HOME**, **XDG_STATE_HOME**, **HOME**
 : Where the settings and the log file live.
 
@@ -61,6 +64,9 @@ The EGL and Mesa environment variables (for example **LIBGL_ALWAYS_SOFTWARE**, *
 **~/.config/dkde/compositor.toml**
 : The same file as dkde-compositor and dkde-wm read, watched: a change applies at once. A missing or unreadable file at startup means all effects off; later, the settings in use stay. The **[effects]**, **[windows]** (**inactive-opacity**) and **[[rules]]** (**opacity**) keys matter here; see **compositor.toml**(5) for their meaning, ranges and defaults. A problem in the file is logged as **PATH: MESSAGE**.
 
+**~/.config/dkde/dkde.toml**
+: Read for **[accessibility] reduce-motion**, which the effects follow.
+
 **~/.config/dkde/developer.toml**
 : **[developer]** **log-level**, **log-files**; with log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-xcomp.log**.
 
@@ -68,7 +74,7 @@ The EGL and Mesa environment variables (for example **LIBGL_ALWAYS_SOFTWARE**, *
 | Status | Meaning |
 |---|---|
 | 0 | Normal exit: SIGTERM or SIGINT, the X connection ended, **--help** or **--version**, or another compositing manager took over (**another compositing manager took over; ending**). |
-| 1 | Could not start: no X server (**cannot connect to the X server**), a missing extension (**the X server has no Composite extension**, **Composite is older than 0.2 (no overlay window)**, **the X server has no Damage extension**, **the X server has no XFixes extension**), or another compositing manager owns the screen (**another compositing manager is already running**, **another compositing manager took the screen**). |
+| 1 | Could not start: no X server (**cannot connect to the X server**), a missing extension (**the X server has no Composite extension**, **Composite is older than 0.2 (no overlay window)**, **the X server has no Damage extension**, **the X server has no XFixes extension**), or another compositing manager owns the screen (**another compositing manager is already running**, **dkde-xcomp is already running**, **another dkde-xcomp took the screen**). |
 | 2 | An argument that is not **--help**, **-h**, **--version** or **-V**. |
 
 When GL cannot be started later (for example **cannot start GLES2 drawing on the overlay window: not compositing**) the program does not exit: it stays running without compositing and tries again after the next settings change.
@@ -77,6 +83,7 @@ When GL cannot be started later (for example **cannot start GLES2 drawing on the
 | Signal | Behavior |
 |---|---|
 | SIGTERM, SIGINT | Stop: compositing is switched off cleanly (windows are un-redirected, the overlay released) and the program exits with status 0. |
+| SIGUSR1 | A test aid: while compositing, the next finished frame is written as a PPM picture of the screen to **$DKDE_XCOMP_DUMP**, or else **$XDG_RUNTIME_DIR/dkde-xcomp-frame.ppm** (mode 0600, never through a symbolic link). |
 
 # DIAGNOSTICS
 Messages go to standard error with a time stamp and **dkde-xcomp:**; under **dkde-session --x11** that is **~/.local/state/dkde/session.log**.
@@ -113,7 +120,7 @@ DISPLAY=:77 dkde-xcomp &
 ```
 
 # SECURITY CONSIDERATIONS
-The compositing manager sees the pixels of every window (it fetches them with GetImage); like any X11 program it needs no extra permission to do so. It reads the settings file only.
+The compositing manager sees the pixels of every window (it fetches them with GetImage); like any X11 program it needs no extra permission to do so. It reads the settings files only; the one thing it writes is the SIGUSR1 test picture of the screen, into the user's own runtime folder.
 
 # RESOURCE USAGE
 Idle: no GL, no redirection. Active: every window picture is fetched with GetImage when Damage reports a change (only the damaged rectangle after the first full fetch) and uploaded to a texture, so the cost grows with window size and the rate of change; frames are drawn at most every 8 ms and only when something changed or an animation runs. Not measured.
@@ -147,4 +154,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-xcomp 0.3.9-rc13 and the unreleased work after it.
+This manual describes dkde-xcomp 0.3.9-rc31 and the unreleased work after it.

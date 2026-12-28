@@ -350,6 +350,7 @@ const Help = struct {
 
     fn findStep(ctx: *anyopaque, forward: bool) void {
         const self: *Help = @ptrCast(@alignCast(ctx));
+        self.find.cancelPending();
         const view = self.currentView();
         const r = find_mod.step(view, self.find.query(), forward);
         self.find.setCount(r[0], r[1], r[2]);

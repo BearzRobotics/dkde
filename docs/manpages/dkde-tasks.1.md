@@ -1,4 +1,4 @@
-% dkde-tasks(1) Version 0.3.9-rc13 | DKDE Manual
+% dkde-tasks(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -17,13 +17,12 @@ Only one Task Manager runs at a time: starting it again (Ctrl+Shift+Esc in a DKD
 
 ```text
 +------+---------------------------------------------+
-| rail | search (Processes and Details only)         |
+| rail | search (Processes page only)                |
 |      +---------------------------------------------+
 | Proc | command bar: Run new task, End task, View   |
 | Perf +---------------------------------------------+
 | Start|                                             |
 | Users|   the page                                  |
-| Det. |                                             |
 | Serv.|                                             |
 | Sec. |   (Security and Firewall only appear when   |
 | Fire.|    AppArmor/SELinux or a firewall is found) |
@@ -64,7 +63,7 @@ Delete
 : End the selected task (not while typing in the search box).
 
 Ctrl+F or Ctrl+E
-: Search processes (Processes and Details).
+: Search processes (Processes page).
 
 Ctrl+1 ... Ctrl+7
 : Show the page at that place in the rail (from the top); a number beyond the last rail page shows Settings.
@@ -96,12 +95,12 @@ The system's services and your own, from systemd (systemctl) or dinit (dinitctl)
 ## Security (--page security)
 Only where the kernel runs **AppArmor** or **SELinux** (the page is not in the list otherwise). **Load…** reads the state; reading the profiles and the log of refused actions needs the administrator password, as does every change. **Recent refusals** lists what the kernel and the audit log say was refused, repeats collapsed, and selecting one tells it in words: which program tried what to which file, as which profile or domain, and whether it was only logged (complain or permissive mode). **Allow…** then shows the rule or policy module that would allow it and, once you confirm, installs it. For an AppArmor child profile or hat (**parent//child**) no rule is offered: the added file is read by the parent only, so use **Edit profile…**.
 
-AppArmor: the profiles with their mode and processes (**aa-status --json**); **Enforce**, **Complain** and **Disable** change the selected profile; **Edit profile…** shows its file, and saving checks that it parses, keeps one copy of the old file (.dkde-backup) and reloads it; **New profile…** starts a profile for a program in complain mode (**aa-autodep**); **Allow…** adds the rule to the profile's local override file (/etc/apparmor.d/local/NAME) and reloads the profile, and says when the profile does not include that file.
+AppArmor: the profiles with their mode and processes (**aa-status --json**); **Enforce**, **Complain** and **Disable** change the selected profile; **Edit profile…** shows its file, and saving checks that it parses, keeps the first original under /var/lib/dkde/backups/apparmor and reloads it; **New profile…** starts a profile for a program in complain mode (**aa-autodep**); **Allow…** adds the rule to the profile's local override file (/etc/apparmor.d/local/NAME) and reloads the profile, and says when the profile does not include that file.
 
 SELinux: whether it enforces (**getenforce**), **Make permissive** or **Make enforcing** for the running system, **At boot…** for /etc/selinux/config (the old file is kept once), **Relabel at next boot**, and the settings (**getsebool**), which **Turn on** and **Turn off** change permanently. **Allow…** builds a policy module from the refusal with **audit2allow** (the rules are shown first) and installs it with **semodule**, under a name of its own (**dkde_**…), so allowing one thing never takes back an earlier one; **Make domain permissive** (**semanage permissive**) relaxes only that program. The **Policy modules** tab lists, removes, disables and enables modules; **Ports** lists the port labels set on this machine and adds or removes them (**semanage port**); **File labels** shows a path's label, puts the default back (**restorecon**) or gives a folder a label permanently (**semanage fcontext**). Names, paths and types are checked before anything runs and reach the tools as arguments or on standard input, never as shell text.
 
 ## Firewall (--page firewall)
-Backends, in the order used when none is running: **firewalld**, **nftables**, then the fallbacks **ufw** and **iptables**; a running firewalld or ufw is used first. Nothing needs the command line. **firewalld**: the zones and what each opens (services, ports, custom rules), readable without a password; **Add rule…** adds a service from firewalld's list or a port, **Remove** takes the selected one away after asking (changes are made permanent and reloaded), and **Turn off/on** stops or starts the daemon. **ufw**: the numbered rules in plain words, the default for incoming and outgoing traffic, **Add rule…** (allow, block, reject or rate-limit; direction; TCP, UDP or either; port, list or range; source address) and **Remove**. Ports and addresses are checked before anything runs and are passed to the tool as arguments, never as shell text. **nftables** and **iptables**: every chain with its rules in plain words (allow, drop, reject, jump; ports, addresses, interfaces, connection state), **Add rule…** to a chosen chain (allow, drop or reject; TCP, UDP or either; port, list or range; source address), **Remove**, **Policy: allow** and **Policy: drop** for a base chain, and **Save for restart**, which writes the rules where the system loads them at boot (/etc/nftables.conf, or iptables' rule files; the old file is kept once as .dkde-backup). Chains that firewalld or ufw created are shown read-only, since their manager would put them back. The **Raw ruleset** tab shows the rules as the tool prints them. When both ufw and firewalld are on, the page warns that they can undo each other. Reading ufw and nftables and every change need the administrator password.
+Backends, in the order used when none is running: **firewalld**, **nftables**, then the fallbacks **ufw** and **iptables**; a running firewalld or ufw is used first. Nothing needs the command line. **firewalld**: the zones and what each opens (services, ports, custom rules), readable without a password; **Add rule…** adds a service from firewalld's list or a port, **Remove** takes the selected one away after asking (changes are made permanent and reloaded), and **Turn off/on** stops or starts the daemon. **ufw**: the numbered rules in plain words, the default for incoming and outgoing traffic, **Add rule…** (allow, block, reject or rate-limit; direction; TCP, UDP or either; port, list or range; source address) and **Remove**. Ports and addresses are checked before anything runs and are passed to the tool as arguments, never as shell text. **nftables** and **iptables**: every chain with its rules in plain words (allow, drop, reject, jump; ports, addresses, interfaces, connection state), **Add rule…** to a chosen chain (allow, drop or reject; TCP, UDP or either; port, list or range; source address), **Remove**, **Policy: allow** and **Policy: drop** for a base chain, and **Save for restart**, which writes the rules where the system loads them at boot (/etc/nftables.conf, or iptables' rule files, or netfilter-persistent where it is installed; a dated copy of the old file is first kept in /var/lib/dkde/backups/firewall). Chains that firewalld or ufw created are shown read-only, since their manager would put them back. The **Raw ruleset** tab shows the rules as the tool prints them. When both ufw and firewalld are on, the page warns that they can undo each other. Reading ufw and nftables and every change need the administrator password.
 
 ## What can be done to a process
 From the row's menu (right-click): End task (an app ends with its helpers), End process tree, Force quit, Suspend and Resume, Efficiency mode (the lowest CPU priority and idle disk priority), Set priority, Set disk priority, Set processors, Open file location, Go to service, Properties (general facts, open files, environment, memory maps, limits) and Copy. Lowering your own programs' priority is always allowed; raising it, or changing another user's program, asks for the administrator password. **Run new task** opens a program, folder or file, optionally as administrator.
@@ -134,7 +133,7 @@ XDG_RUNTIME_DIR
 : Group **[tasks]**. **update-speed**: high (every 0.5 s), normal (1 s, default), low (4 s) or paused. **start-page**: processes (default), performance, startup, users, services, security or firewall (settings is not used as a start page). **firewall-backend**: auto (default), firewalld, ufw, nft, iptables or none; **security-module**: auto (default), apparmor, selinux or none; these replace what Task Manager detects, none hides the page, and a change applies at once. **rail-collapsed** (false), **width** (980), **height** (680), **maximized** (false): the size to start at; Task Manager never writes them, and unset the window opens as it was last left (see **[window-memory]** in dkde.toml(5)). The Settings page writes them; other keys are kept.
 
 ~/.local/state/dkde/tasks.state
-: The columns shown on Processes and Details, their widths, the sort order and the grouping.
+: The columns shown on Processes, their widths, the sort order and the grouping.
 
 ~/.config/autostart/
 : Your startup apps, and your copies of system entries that you turned off (Hidden=true).
@@ -146,7 +145,7 @@ $XDG_RUNTIME_DIR/dkde-tasks.sock
 : How a second start reaches the open Task Manager (the line "show PAGE"). It is removed and re-made at start.
 
 /var/lib/dkde/backups
-: The first original of a dinit service file you edit as administrator.
+: Copies kept before Task Manager changes a system file as administrator: the first original of a dinit service file (dinit/) or an AppArmor profile (apparmor/) you edit, and dated copies of the firewall rule files you save for restart (firewall/).
 
 $XDG_DATA_DIRS/dkde/style.css
 : The stylesheet shared by every DKDE program. Anything in it can be overridden in ~/.config/dkde/style.css.
@@ -190,7 +189,7 @@ dinit tells the state of system services only to the administrator
 : Use **Show states...** and give the password.
 
 # SECURITY CONSIDERATIONS
-Reading is done as you. Anything that changes another user's process, a system service, the firewall or the security policy runs through the administrator dialog (sudo; the password is held in this program's memory only, never on a command line, with three attempts per request). The padlock-like dialog is per program. Names, ports, addresses, paths and policy types are validated and passed to tools as separate arguments or on standard input, never as shell text. Destructive acts ask first: ending process 1 or this program's own session, and Force quit. The firewall and the security module can lock you out of the network or of a program: **Policy: drop**, **Turn off**, **Disable** a profile and **Make enforcing** are immediate; remote sessions are at risk. Saving a rule set for restart overwrites /etc/nftables.conf or iptables' rule files (the old file is kept once as .dkde-backup).
+Reading is done as you. Anything that changes another user's process, a system service, the firewall or the security policy runs through the administrator dialog (sudo; the password is held in this program's memory only, never on a command line, with three attempts per request). The padlock-like dialog is per program. Names, ports, addresses, paths and policy types are validated and passed to tools as separate arguments or on standard input, never as shell text. Destructive acts ask first: ending process 1 or this program's own session, and Force quit. The firewall and the security module can lock you out of the network or of a program: **Policy: drop**, **Turn off**, **Disable** a profile and **Make enforcing** are immediate; remote sessions are at risk. Saving a rule set for restart overwrites /etc/nftables.conf or iptables' rule files (a dated copy of the old file is kept in /var/lib/dkde/backups/firewall).
 
 # LIMITATIONS
 - `--page=PAGE` and `--resource=NAME` (equals form) are refused with exit status 2; use a separate argument.
@@ -216,4 +215,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-tasks as of DKDE 0.3.9-rc13 (with later unreleased changes).
+This manual describes dkde-tasks as of DKDE 0.3.9-rc31 (with later unreleased changes).

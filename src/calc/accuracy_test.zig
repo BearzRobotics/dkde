@@ -171,7 +171,11 @@ test "statements in a row, solve and simplify" {
     defer t.deinit();
     try runShows(&t, "-2; 2", "solve(x^2 = 4, x)");
     try runShows(&t, "-2; 2", "solve(x^2 - 4)");
+    try runShows(&t, "-2; 2", "solve(x² = 4, x)");
+    try runShows(&t, "2", "solve(2x = 4, x)");
     try runShows(&t, "5x", "simplify(2x + 3x)");
+    // The minus sign the calculator prints is also a minus in an exponent.
+    try runShows(&t, "0.0015", "1.5e\u{2212}3");
 }
 
 test "which entries can be drawn as graphs" {

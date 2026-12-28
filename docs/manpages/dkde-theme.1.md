@@ -1,4 +1,4 @@
-% DKDE-THEME(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-THEME(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -33,7 +33,7 @@ palette [FILE]
 : Writes a colour worksheet, one picture to work out a palette on with an artist before any theme file is written. It lists every colour a theme can set (the interface for light and for dark, the desktop, the login screen, the terminal) with its normal value, a box to fill and a box for the hex value, and then the parts of a theme that are not colours. FILE is **dkde-palette.svg** by default. A name ending in **.svg** gives an SVG, to edit in a drawing program such as Inkscape; one ending in **.png** gives a picture for a paint program and needs ImageMagick. An existing file is not overwritten. The values are not read back: copy them into theme.toml.
 
 check THEME-DIR
-: Reads THEME-DIR/theme.toml and reports each unknown group or key, each colour that is not a colour, each file it names that is missing and a folder name that is not a theme name. Exit status 0 means no problems.
+: Reads THEME-DIR/theme.toml and reports each unknown group or key, each colour that is not a colour, each file it names that is missing a folder name that is not a theme name, and a style.css that begins with an **@import**. Exit status 0 means no problems.
 
 pack THEME-DIR [FILE]
 : Checks the theme (as **check**) and puts it in one archive to share: **NAME.tar.gz** in the current folder by default, or FILE, whose name ends in .tar.gz, .tgz or .zip (a .zip needs **zip**). The archive holds one folder, NAME. An existing file is not overwritten.
@@ -59,10 +59,10 @@ try THEME-DIR [COMMAND [ARGUMENT...]]
 : Done, or the theme has no problems.
 
 1
-: **check** found problems, **new** found the folder already there, **palette** found the file already there or could not write it, or **try** found no theme.toml.
+: **check** found problems, **new** found the folder already there or could not write it, **palette** found the file already there or could not write it, **pack** found no theme.toml, problems in the theme, or an existing archive, **install** refused or could not install the theme (a missing source, an unsafe or oversized archive, problems in the theme, a theme of that name already there without **--force**, an unwritable folder), or **try** found no theme.toml.
 
 2
-: An unknown option or command, a missing argument, or a name that is not a theme name.
+: An unknown option or command, a missing argument, a name that is not a theme name, a **palette** file name not ending in .svg or .png, a **pack** archive name not ending in .tar.gz, .tgz or .zip, or an **install** source that is neither a theme folder nor such an archive.
 
 # ENVIRONMENT
 DKDE_THEME_PATH

@@ -1,4 +1,4 @@
-% DKDE-OSK(1) Version 0.3.9-rc26 | DKDE Manual
+% DKDE-OSK(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-23
 
@@ -23,7 +23,6 @@ Only one runs at a time: starting it again acts on the running one. A first star
 Bold represents literal commands, options, buttons and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; a | b means alternatives.
--- ends option processing: everything after it is an operand, never an option.
 
 # THE KEYBOARD
 The top row has the layout button (see LAYOUTS), **Esc**, **F1** to **F12**, **Home**, **End**, **Del** and a button that hides the keyboard. Below are the five rows of a PC keyboard, drawn with what the layout types on each key.
@@ -58,9 +57,6 @@ The keyboard builds a keymap of its own for such a file, so the characters are t
 -V, --version
 : Print "dkde-osk VERSION" to standard output and exit with status 0.
 
---
-: End option processing.
-
 ## Options and commands
 **toggle**
 : Show the keyboard, or hide it when it is showing. The default when one is already running.
@@ -75,7 +71,7 @@ The keyboard builds a keymap of its own for such a file, so the characters are t
 : Use this layout: an xkb name such as **us**, **de** or **de(nodeadkeys)**, or **custom:NAME**. On a running keyboard it switches layout. A name that is not a layout name is ignored.
 
 # OPERANDS
-The words **toggle**, **show** and **hide** (one of them), or **type** followed by chords. Any other operand is a usage error.
+The words **toggle**, **show** and **hide** (one of them), or **type** followed by chords. Any other operand, including a lone **--**, is a usage error (the message **usage: dkde-osk [toggle|show|hide] [--layout ID]** on standard error, status 2).
 
 # OUTPUT
 Nothing on standard output. Messages go to standard error and to the DKDE log.
@@ -156,4 +152,4 @@ GPL-2.0-or-later. The version 2 text is in the LICENSE file of the source code.
 Source code: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-osk 0.3.9-rc26.
+This manual describes dkde-osk 0.3.9-rc31.

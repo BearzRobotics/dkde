@@ -50,7 +50,7 @@ fn availableMemory() ?u64 {
     const at = std.mem.indexOf(u8, text, key) orelse return null;
     var it = std.mem.tokenizeAny(u8, text[at + key.len ..], " \n");
     const kb = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
-    return kb * 1024;
+    return kb *| 1024;
 }
 
 const App = struct {
@@ -1917,9 +1917,10 @@ const HexEditor = struct {
             return;
         }
         const argv: []const []const u8 = switch (downloadTool()) {
-            .git => &.{ "git", "clone", "--depth", "1", src.git, dir },
-            .curl => &.{ "sh", "-c", "mkdir -p \"$1\" && curl -fsSL \"$2\" | tar -xz -C \"$1\" --strip-components=1", "sh", dir, src.tarball },
-            .wget => &.{ "sh", "-c", "mkdir -p \"$1\" && wget -qO- \"$2\" | tar -xz -C \"$1\" --strip-components=1", "sh", dir, src.tarball },
+            // `--` and `mkdir -p --`: a folder name from hex.toml that starts with "-" is not an option.
+            .git => &.{ "git", "clone", "--depth", "1", "--", src.git, dir },
+            .curl => &.{ "sh", "-c", "mkdir -p -- \"$1\" && curl -fsSL \"$2\" | tar -xz -C \"$1\" --strip-components=1", "sh", dir, src.tarball },
+            .wget => &.{ "sh", "-c", "mkdir -p -- \"$1\" && wget -qO- \"$2\" | tar -xz -C \"$1\" --strip-components=1", "sh", dir, src.tarball },
             .none => return,
         };
         self.status.setText(common.tr("Downloading\u{2026}"));
@@ -2139,6 +2140,9 @@ const HexEditor = struct {
             common.menubar.setChecked(self.window, "disk-writing", false);
             return self.status.setText(common.tr("Process memory is read-only."));
         }
+        // The search and the imaging hold a copy of the handle that is closed below.
+        if (self.copier != null) return self.status.setText(common.tr("Wait for the copy to finish, or cancel it, before changing writing."));
+        self.cancelScan();
         if (d.writing) {
             // Back to read-only. The new handle first: a failure must not leave a closed one.
             var ro = disk_mod.Handle.openPath(d.path, false) catch return self.status.setText(common.tr("The disk could not be opened again; writing is still on."));
@@ -2169,6 +2173,8 @@ const HexEditor = struct {
     fn onEnableWritingAnswer(self: *HexEditor, index: c_int) void {
         const d = &(self.disk orelse return);
         if (index != 1) return;
+        if (self.copier != null) return self.status.setText(common.tr("Wait for the copy to finish, or cancel it, before changing writing."));
+        self.cancelScan();
         var h = d.handle;
         var rw = disk_mod.Handle.openPath(d.path, true) catch {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot write to this disk"), common.tr("Writing needs administrator rights. Open the disk as administrator (Disk \u{25B8} Open disk\u{2026}, then choose Open as administrator)."));
@@ -2861,7 +2867,7 @@ const HexEditor = struct {
             if (pick == null) pick = self.diffs[self.diffs.len - 1];
         }
         const d = pick.?;
-        self.view.select(d.start, @min(d.len, self.buffer.len() - d.start));
+        self.view.select(d.start, @min(d.len, self.buffer.len() -| d.start));
     }
 
     fn clearComparison(self: *HexEditor) void {
@@ -3133,7 +3139,10 @@ const HexEditor = struct {
             var length: usize = 0;
             if (glib.fileGetContents(path, &contents, &length, null) != 0) {
                 defer glib.free(contents);
-                if (bookmarks_mod.fromJson(self.allocator, contents[0..length])) |l| self.bookmarks = l else |_| {}
+                // A state file is small; a huge one is not read into a list.
+                if (length <= 8 << 20) {
+                    if (bookmarks_mod.fromJson(self.allocator, contents[0..length])) |l| self.bookmarks = l else |_| {}
+                }
             }
         }
         self.refreshMarks();
@@ -3329,7 +3338,7 @@ const HexEditor = struct {
     }
 
     fn onBookmarkJump(_: *gtk.ListBox, row: *gtk.ListBoxRow, ctx: *BookmarkList) callconv(.c) void {
-        const i: usize = @intCast(row.getIndex());
+        const i: usize = std.math.cast(usize, row.getIndex()) orelse return;
         const items = ctx.editor.bookmarks.items.items;
         if (i >= items.len) return;
         const b = items[i];
@@ -3341,13 +3350,13 @@ const HexEditor = struct {
 
     fn onBookmarkEdit(_: *gtk.Button, ctx: *BookmarkList) callconv(.c) void {
         const row = ctx.list.getSelectedRow() orelse return;
-        ctx.editor.bookmarkDialog(@intCast(row.getIndex()));
+        ctx.editor.bookmarkDialog(std.math.cast(usize, row.getIndex()) orelse return);
         ctx.window.destroy();
     }
 
     fn onBookmarkDelete(_: *gtk.Button, ctx: *BookmarkList) callconv(.c) void {
         const row = ctx.list.getSelectedRow() orelse return;
-        const i: usize = @intCast(row.getIndex());
+        const i: usize = std.math.cast(usize, row.getIndex()) orelse return;
         if (i >= ctx.editor.bookmarks.items.items.len) return;
         ctx.editor.bookmarks.remove(ctx.editor.allocator, i);
         ctx.editor.saveBookmarks();
@@ -3364,8 +3373,10 @@ const HexEditor = struct {
         if (eql(u8, action, "revert")) return if (self.path != null) self.confirmDiscard(.revert);
         if (eql(u8, action, "undo")) return self.view.undo();
         if (eql(u8, action, "redo")) return self.view.redo();
-        if (eql(u8, action, "copy")) return self.view.copy(false);
-        if (eql(u8, action, "copy-text")) return self.view.copy(true);
+        if (eql(u8, action, "copy") or eql(u8, action, "copy-text")) {
+            if (self.view.selection()) |sel| if (sel[1] - sel[0] > View.max_copy_bytes) return self.status.setText(common.tr("Too much to copy: select 32 MiB or less."));
+            return self.view.copy(eql(u8, action, "copy-text"));
+        }
         if (eql(u8, action, "cut")) return self.view.cutSelection();
         if (eql(u8, action, "paste")) return self.view.pasteClipboard();
         if (eql(u8, action, "select-all")) return self.view.selectAll();
@@ -3479,10 +3490,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\
         \\Options:
         \\  --device DEVICE  open a disk or partition (/dev/sdb1) read-only in disk
-        \\                   mode, a window at a time. Give it first
-        \\                   (--device /dev/sdb1 or --device=/dev/sdb1); needs
-        \\                   administrator rights, the program offers to reopen
-        \\                   itself as administrator.
+        \\                   mode, a window at a time. Give it first, as two
+        \\                   words (--device /dev/sdb1; --device=/dev/sdb1 is
+        \\                   refused); needs administrator rights, the program
+        \\                   offers to reopen itself as administrator.
         \\
         \\Examples:
         \\  dkde-hex firmware.bin
@@ -3502,7 +3513,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     var app: App = .{ .allocator = allocator, .file = null };
     defer if (app.appearance) |a| a.destroy();
-    // One optional file name; GTK sees only the program name.
+    // One optional file name; GTK sees only the program name. `--device=X` never gets here:
+    // cli.handle refuses it as an unknown option.
     const operands = cli.operands(init.args.vector);
     if (!cli.hasTerminator(init.args.vector) and operands.len > 0 and std.mem.eql(u8, std.mem.span(operands[0]), "--device")) {
         if (operands.len < 2) {
@@ -3510,13 +3522,6 @@ pub fn main(init: std.process.Init.Minimal) !void {
             std.process.exit(2);
         }
         app.device = std.mem.span(operands[1]);
-    } else if (!cli.hasTerminator(init.args.vector) and operands.len > 0 and std.mem.startsWith(u8, std.mem.span(operands[0]), "--device=")) {
-        const path = std.mem.span(operands[0])["--device=".len..];
-        if (path.len == 0) {
-            std.debug.print("dkde-hex: --device needs a device, e.g. --device=/dev/sdb1\n", .{});
-            std.process.exit(2);
-        }
-        app.device = std.mem.span(operands[0] + "--device=".len);
     } else if (operands.len > 0) app.file = std.mem.span(operands[0]);
 
     const gtk_app = gtk.Application.new("org.dkde.hex", .{ .non_unique = true });

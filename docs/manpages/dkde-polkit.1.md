@@ -1,4 +1,4 @@
-% DKDE-POLKIT(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-POLKIT(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -13,7 +13,7 @@ dkde-polkit [**--process-subject**]
 # DESCRIPTION
 **dkde-polkit** is a Polkit authentication agent. When a program that Polkit guards (GParted, udisks, NetworkManager, **pkexec**) needs the user to prove who they are, **polkitd** calls the agent registered for the login session. This program is that agent. It speaks only D-Bus, links GLib and GIO but not GTK, and so uses a few megabytes while idle. For each request it starts **dkde-polkit-ui**(1), which shows the dialog and talks to Polkit's authentication helper, waits for it, and answers **polkitd** with how that went. It does not check passwords itself and keeps none; the cookie that identifies the request is passed to the dialog on standard input, never on a command line.
 
-DKDE's own tools do not use it: they run privileged commands through their own padlock dialog (sudo). A system without Polkit therefore needs no agent; the session starts it only when **pkexec** is installed (the same condition as in the autostart: **command -v pkexec && dkde-polkit &**), see **dkde-session**(1). It runs until the session ends.
+DKDE's own tools do not use it: they run privileged commands through their own padlock dialog (sudo). A system without Polkit therefore needs no agent; the session starts it only when **pkexec** is installed (the autostart tests **command -v pkexec** and then runs **dkde-polkit** in a loop that starts it again after it ends, two seconds later, or thirty after five quick ends in a row), see **dkde-session**(1). It runs until the session ends.
 
 Requests are handled one at a time, in the order they arrive; the others wait in a queue.
 
@@ -55,7 +55,7 @@ Any other option: the line "usage: dkde-polkit [--process-subject]" with the opt
 
 **A request.** **BeginAuthentication** carries a message, an icon name, details, a cookie and the identities that may authenticate. A cookie that is not 1 to 256 printable ASCII characters is refused ("invalid cookie"). The dialog is started as **dkde-polkit-ui --message** *TEXT* **--icon** *NAME* [**--program** *TEXT*] **--uid** *N*... where *TEXT* is polkit's message, *NAME* its icon, **--program** is the **command_line** detail when polkit gives one, else the **program** detail (pkexec supplies them), and each **--uid** is a user that may authenticate: a **unix-user** identity gives that uid, a **unix-group** identity gives every member of the group; duplicates are dropped. The dialog is taken from the directory of the running **dkde-polkit** if it is there (so an uninstalled build finds its own), else from **PATH**.
 
-**The answer.** The dialog's exit status becomes the answer: 0 authenticated; 2 cancelled (also when polkit cancels the request: the dialog is sent SIGTERM and the answer is **org.freedesktop.PolicyKit1.Error.Cancelled**); anything else, or a dialog that cannot be started, is **org.freedesktop.PolicyKit1.Error.Failed** ("authentication failed" or "cannot start the dialog"). A request still waiting in the queue that polkit cancels is answered Cancelled at once. The real verdict that authentication worked is told to polkitd by Polkit's own helper, not by this program.
+**The answer.** The dialog's exit status becomes the answer: 0 authenticated; 2 cancelled (also when polkit cancels the request: the dialog is sent SIGTERM and the answer is **org.freedesktop.PolicyKit1.Error.Cancelled**); anything else, or a dialog that cannot be started, is **org.freedesktop.PolicyKit1.Error.Failed** ("authentication failed" or "cannot start the dialog"). A request still waiting in the queue that polkit cancels is answered Cancelled at once. When polkitd goes away, every waiting request is answered Cancelled ("polkitd went away") and an open dialog is closed (SIGTERM) and answered Cancelled; the agent registers again when polkitd returns. The real verdict that authentication worked is told to polkitd by Polkit's own helper, not by this program.
 
 # ENVIRONMENT
 **XDG_SESSION_ID**
@@ -80,14 +80,14 @@ Status	Meaning
 1	No system bus ("no system bus: *reason*"), the interface or object could not be set up, or no login session was found ("no login session found: polkit would send this agent nothing. Is logind or elogind running, and was this started from the session? (--process-subject registers for testing)").
 2	An unrecognised option or operand.
 
-If polkit refuses the registration ("polkit refused the registration: *reason*") the error is logged and the agent keeps running without being registered.
+If polkit refuses the registration ("polkit refused the registration: *reason*") the error is logged. If polkitd is running the agent tries again every 3 seconds, at most 5 more times, and after that keeps running without being registered.
 
 # EXAMPLES
-**As the session starts it.** The built-in autostart of **dkde-session**(1) runs the agent only when **pkexec** is installed:
+**As the session starts it.** The built-in autostart of **dkde-session**(1) runs the agent only when **pkexec** is installed, and starts it again when it ends (the shipped autostart file has the whole loop):
 
     command -v pkexec >/dev/null 2>&1 && dkde-polkit &
 
-The same line belongs in a personal *~/.config/dkde/autostart* script, because that file replaces the built-in one. Another desktop's session can start the agent the same way, or through an XDG autostart entry, for instance *~/.config/autostart/dkde-polkit.desktop*:
+The line above is the short form of that. It belongs in a personal *~/.config/dkde/autostart* script, because that file replaces the built-in one. Another desktop's session can start the agent the same way, or through an XDG autostart entry, for instance *~/.config/autostart/dkde-polkit.desktop*:
 
     [Desktop Entry]
     Type=Application
@@ -151,4 +151,4 @@ Linux with polkit (checked against polkit 127's behaviour), D-Bus, and logind or
 dkde-polkit-ui(1), dkde-session(1), dkde-settings(1), pkexec(1), polkit(8), pkcheck(1)
 
 # VERSION
-Describes dkde-polkit from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-polkit from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

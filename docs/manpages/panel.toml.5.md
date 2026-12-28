@@ -1,4 +1,4 @@
-% PANEL.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% PANEL.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -15,7 +15,7 @@ $XDG_DATA_DIRS/dkde/panel.toml (system defaults, shipped as data/panel.toml)
 # DESCRIPTION
 panel.toml holds the settings of **dkde-panel**(1) and of **dkde-idle**(1), and the power commands used by the Log Off, Restart, Shut Down, Lock and Sleep buttons. It is TOML. The Taskbar, Personalization, Power and lock, and Session pages of **dkde-settings**(1) write it; it can also be edited by hand. Search terms: taskbar position, top or bottom or side panel, autohide, clock format, date and time on the panel, 12-hour or 24-hour clock, other calendars on the clock, taskbar buttons, group windows, show labels, pinned apps, Start menu pinned apps, quick settings, wallpaper, background picture, slideshow, desktop icons, lock screen timeout, screen off, sleep after, dim screen, battery warnings, low battery, shutdown command, startup apps, input method, Chinese Japanese Korean typing.
 
-The file is organised in tables: **[panel]**, **[desktop]**, **[wallpaper]**, **[menu]**, **[session]** and **[power]**. Every key is optional; the value written next to it below is the one the shipped defaults file sets (and the programs use when the file is missing altogether).
+The file is organised in tables: **[panel]**, **[notifications]**, **[desktop]**, **[wallpaper]**, **[menu]**, **[session]** and **[power]**, and optional **["applet:NAME"]** tables. Every key is optional; the value written next to it below is the one the shipped defaults file sets (and the programs use when the file is missing altogether).
 
 # FILE LOCATION AND PRECEDENCE
 ```text
@@ -234,4 +234,4 @@ The table names and keys are stable; keys are only added. A file written for an 
 dkde-panel(1), dkde-idle(1), dkde-settings(1), dkde-notify(1), compositor.toml(5)
 
 # VERSION
-This manual describes dkde 0.3.9-rc13 and the work after it. The file format has no version number of its own.
+This manual describes dkde 0.3.9-rc31 and the work after it. The file format has no version number of its own.

@@ -234,6 +234,21 @@ pub const DeveloperPage = struct {
         return std.fmt.bufPrintSentinel(&S.buf, "{s}/dkde", .{std.mem.span(glib.getUserStateDir())}, 0) catch "";
     }
 
+    /// The last bytes of the plain file at `path` (a link is not followed), or null.
+    fn readTail(path: []const u8, tail: []u8) ?usize {
+        const io = common.fsio.io();
+        const file = std.Io.Dir.cwd().openFile(io, path, .{ .follow_symlinks = false }) catch return null;
+        defer file.close(io);
+        const st = file.stat(io) catch return null;
+        if (st.kind != .file) return null;
+        return file.readPositionalAll(io, tail, st.size -| tail.len) catch null;
+    }
+
+    /// Whatever the bytes are, the report stays text.
+    fn appendText(text: *std.ArrayList(u8), shown: []const u8) void {
+        if (std.unicode.utf8ValidateSlice(shown)) text.appendSlice(gpa, shown) catch return else for (shown) |c| text.append(gpa, if (c == '\n' or (c >= 0x20 and c < 0x7f)) c else '?') catch return;
+    }
+
     /// The login screen runs as another user and logs to /tmp (see
     /// dkde-greeter-session). /tmp is anyone's to write in, so only a plain file
     /// is read, never what a link there leads to.
@@ -253,8 +268,7 @@ pub const DeveloperPage = struct {
             const got = file.readPositionalAll(io, &tail, from) catch continue;
             text.print(gpa, "\n---- {s}/{s} (the login screen{s}) ----\n", .{ folder, entry.name, if (from > 0) "; its end" else "" }) catch return;
             const shown = tail[0..got];
-            // Whatever the bytes are, the report stays text.
-            if (std.unicode.utf8ValidateSlice(shown)) text.appendSlice(gpa, shown) catch return else for (shown) |c| text.append(gpa, if (c == '\n' or (c >= 0x20 and c < 0x7f)) c else '?') catch return;
+            appendText(text, shown);
         }
     }
 
@@ -333,15 +347,15 @@ pub const DeveloperPage = struct {
             if (!std.mem.endsWith(u8, n, ".log")) continue;
             var buf: [600]u8 = undefined;
             const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ logDir(), n }, 0) catch continue;
-            var contents: [*]u8 = undefined;
-            var length: usize = 0;
-            if (glib.fileGetContents(path, &contents, &length, null) == 0) continue;
-            defer glib.free(contents);
+            // Only the end of the file is read: a log can be large, and this runs on the GTK thread.
+            var tail: [6144]u8 = undefined;
+            const got = readTail(path, &tail) orelse continue;
+            const contents = tail[0..got];
             // The last 40 lines, at most 6 KB.
-            var start = length -| 6144;
+            var start: usize = 0;
             var lines: usize = 0;
-            var k = length;
-            while (k > start) {
+            var k = contents.len;
+            while (k > 0) {
                 k -= 1;
                 if (contents[k] == '\n') {
                     lines += 1;
@@ -351,7 +365,9 @@ pub const DeveloperPage = struct {
                     }
                 }
             }
-            text.print(gpa, "--- {s} (last lines)\n{s}\n", .{ n, contents[start..length] }) catch {};
+            text.print(gpa, "--- {s} (last lines)\n", .{n}) catch {};
+            appendText(&text, contents[start..]);
+            text.append(gpa, '\n') catch {};
         }
         return text;
     }

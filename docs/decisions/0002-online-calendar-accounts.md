@@ -1,6 +1,7 @@
 # 0002 — Optional online calendars (read-only .ics subscriptions)
 
 **Status:** IMPLEMENTED 2026-11-12 on `build-and-apps`.
+**Since:** CalDAV (read and write) was added later (`src/common/dav.zig`, `davdiscover.zig`; see dkde-calendar(1)); the sections below describe the decision as it was made on 2026-11-12, so "CalDAV" in them means the state of that day.
 **Requested by:** the project owner: online accounts may sync to dkde-calendar if they are an optional add-on, never intrusive, and managed in the system settings app for all dkde apps.
 
 ## 1. Problem

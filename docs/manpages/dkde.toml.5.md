@@ -1,4 +1,4 @@
-% DKDE.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% DKDE.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -27,10 +27,6 @@ A program that loads *NAME* (for example **dkde.toml**) builds its settings in t
 ```text
    highest precedence
    +---------------------------------------------------------------+
-   | built-in default of the program (when a key is in no file)     |
-   +---------------------------------------------------------------+
-        ^ used when the key is missing, has the wrong type or is out of range
-   +---------------------------------------------------------------+
    | 1. user file   $XDG_CONFIG_HOME/dkde/NAME   (default            |
    |                ~/.config/dkde/NAME)         per-key override    |
    +-------------------------------+-------------------------------+
@@ -44,6 +40,11 @@ A program that loads *NAME* (for example **dkde.toml**) builds its settings in t
    |      b. <program's directory>/../share/dkde/NAME                |
    |      c. each directory of $XDG_DATA_DIRS in order, as           |
    |         DIR/dkde/NAME   (default /usr/local/share:/usr/share)   |
+   +-------------------------------+-------------------------------+
+                                   | used when the key is missing,
+                                   | has the wrong type or is out of range
+   +-------------------------------v-------------------------------+
+   | built-in default of the program (when a key is in no file)     |
    +---------------------------------------------------------------+
    lowest precedence
 ```
@@ -123,7 +124,7 @@ picture	string (path)	""	Picture for your account card in Settings, the Start me
 
 Set on **Settings > Accessibility**. Changes apply to running programs at once.
 
-# [osk]
+### [osk]
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | layouts | list of strings | [] | The layouts the on-screen keyboard (**dkde-osk**(1)) lists first, by xkb name (**us**, **de(nodeadkeys)**) or **custom:NAME** for **~/.config/dkde/osk/NAME.layout**. Empty uses the layouts the real keyboard is set to. |
@@ -131,7 +132,7 @@ Set on **Settings > Accessibility**. Changes apply to running programs at once.
 | key-height | integer | 48 | Height of a key in pixels, 24 to 120. |
 | reserve-space | boolean | true | Other windows stay clear of the keyboard while it shows. |
 
-# [greeter]
+### [greeter]
 Controls what the panel copies for the login screen, which runs as another account and never reads home folders (see **dkde-greeter**(1)).
 
 Key	Type	Default	Meaning
@@ -279,4 +280,4 @@ DKDE_DATA_DIR=$PWD/data zig-out/bin/dkde-calendar
 dkde-settings(1), dkde-panel(1), dkde-session(1), dkde-greeter(1), dkde-run(1), dkde-setup(1), greeter.toml(5), panel.toml(5), compositor.toml(5), calendar.toml(5), term.toml(5)
 
 # VERSION
-Describes the configuration of DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes the configuration of DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

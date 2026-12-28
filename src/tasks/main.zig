@@ -925,6 +925,7 @@ test {
     _ = @import("sampler.zig");
     _ = @import("columns.zig");
     _ = @import("listorder.zig");
+    _ = @import("simplelist.zig");
     _ = @import("procid.zig");
     _ = @import("services.zig");
     _ = @import("users.zig");

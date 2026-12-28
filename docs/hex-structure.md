@@ -15,10 +15,10 @@ mixed licences. Clone it, or any folder of `.ksy` files, and point dkde at it:
 
 `~/.local/share/dkde/formats` is where dkde looks by default. To use another
 folder, choose **Structure ▸ Formats folder…**, or set it in
-`~/.config/dkde/hex.conf`:
+`~/.config/dkde/hex.toml`:
 
     [hex]
-    formats-dir=/path/to/kaitai_struct_formats
+    formats-dir = "/path/to/kaitai_struct_formats"
 
 Subfolders are searched. Imports between formats (`meta: imports:`) are resolved
 from the same folder.
@@ -95,7 +95,7 @@ collection, or the ImHex documentation, and load your file with
 work as well. They are licensed under the GPL and are not included with dkde.
 **Structure ▸ Get ImHex patterns…** downloads the collection (git, or curl/wget
 with tar) into `~/.local/share/dkde/patterns`, or set `[hex] patterns-dir` in
-`hex.conf` to a clone (the folder with `patterns/` and `includes/` inside).
+`hex.toml` to a clone (the folder with `patterns/` and `includes/` inside).
 
 They appear in **Choose format…** together with the Kaitai formats. A pattern is
 chosen automatically from its `#pragma magic` (when it is at offset 0) or when

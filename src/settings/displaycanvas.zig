@@ -95,14 +95,15 @@ pub const Canvas = struct {
         for (self.items.items) |it| {
             lo_x = @min(lo_x, it.rect.x);
             lo_y = @min(lo_y, it.rect.y);
-            hi_x = @max(hi_x, it.rect.x + it.rect.w);
-            hi_y = @max(hi_y, it.rect.y + it.rect.h);
+            hi_x = @max(hi_x, it.rect.x +| it.rect.w);
+            hi_y = @max(hi_y, it.rect.y +| it.rect.h);
             biggest_w = @max(biggest_w, it.rect.w);
             biggest_h = @max(biggest_h, it.rect.h);
         }
-        const bw: f64 = @floatFromInt(hi_x - lo_x + biggest_w);
-        const bh: f64 = @floatFromInt(hi_y - lo_y + biggest_h);
-        self.scale = @min((w - 16) / bw, (h - 16) / bh);
+        // A zero-sized or tiny area must not make the scale zero, negative or infinite (a drag divides by it).
+        const bw: f64 = @max(1, @as(f64, @floatFromInt(hi_x)) - @as(f64, @floatFromInt(lo_x)) + @as(f64, @floatFromInt(biggest_w)));
+        const bh: f64 = @max(1, @as(f64, @floatFromInt(hi_y)) - @as(f64, @floatFromInt(lo_y)) + @as(f64, @floatFromInt(biggest_h)));
+        self.scale = @max(1e-4, @min((w - 16) / bw, (h - 16) / bh));
         const cx: f64 = @as(f64, @floatFromInt(lo_x + hi_x)) / 2;
         const cy: f64 = @as(f64, @floatFromInt(lo_y + hi_y)) / 2;
         self.off_x = w / 2 - cx * self.scale;
@@ -207,8 +208,10 @@ pub const Canvas = struct {
         var buf: [32]layout.Rect = undefined;
         const all = self.rects(&buf);
         if (i >= all.len) return;
-        const want_x: i32 = self.drag_start.x + @as(i32, @intFromFloat(dx / self.scale));
-        const want_y: i32 = self.drag_start.y + @as(i32, @intFromFloat(dy / self.scale));
+        // Clamped first: a float out of the integer range is not a number to convert.
+        const limit = 1.0e6;
+        const want_x: i32 = self.drag_start.x +| @as(i32, @intFromFloat(std.math.clamp(dx / self.scale, -limit, limit)));
+        const want_y: i32 = self.drag_start.y +| @as(i32, @intFromFloat(std.math.clamp(dy / self.scale, -limit, limit)));
         const spot = layout.place(all, i, want_x, want_y);
         self.items.items[i].rect.x = spot.x;
         self.items.items[i].rect.y = spot.y;

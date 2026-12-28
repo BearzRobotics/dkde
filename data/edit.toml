@@ -16,7 +16,7 @@ auto-indent = true
 auto-close-brackets = true
 # Thin vertical lines at each indent step.
 indent-guides = true
-# The git branch in the status bar and bars in the margin beside lines changed since the last commit.
+# The git branch in the status bar and bars in the margin beside lines changed against the staged copy.
 git-integration = true
 # A line above the text naming the function, type or section the first visible line is in.
 sticky-scroll = true

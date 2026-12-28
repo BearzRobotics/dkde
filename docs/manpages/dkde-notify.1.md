@@ -1,4 +1,4 @@
-% DKDE-NOTIFY(1)
+% DKDE-NOTIFY(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -46,7 +46,7 @@ The icon of a drive notification is **drive-removable-media**. Control character
 : Icon: a name from the icon theme (for example **drive-removable-media**, **dialog-warning**) or a file path. Default: **dialog-information**. Ignored by the drive forms.
 
 **-t** *MILLISECONDS*
-: How long the notification stays. **-1** (the default) lets the notification daemon decide (the panel's own shows it for about six seconds); **0** keeps it until it is dismissed; a positive number is a time in milliseconds. A daemon may ignore it. Must be an integer of at least -1; otherwise the error **-t takes a number of milliseconds: -1, 0 or more** is shown and the status is 2. Also applies to the drive forms.
+: How long the notification stays. **-1** (the default) lets the notification daemon decide (the panel's own shows it for about six seconds); **0** keeps it until it is dismissed; a positive number is a time in milliseconds. A daemon may ignore it. Must be an integer of at least -1; otherwise the error **-t takes a number of milliseconds: -1, 0 or more** is shown and the status is 2. Also applies to the drive forms (**-u** and **-a** are accepted with them but not used: the urgency is the daemon's default and the program name is **dkde-notify**).
 
 **-u** *LEVEL*, **--urgency** *LEVEL*
 : **low**, **normal** or **critical**. A critical notification stays until it is dismissed and, in the panel's daemon, pops up even in Do Not Disturb. Anything else is the error **-u takes low, normal or critical** with status 2.
@@ -94,7 +94,7 @@ Option values must be given as a separate word (**-t 0**); the form **-t=0** is 
 : Read by **--mounted** (the mount point of the device).
 
 # DIAGNOSTICS
-**usage: dkde-notify [-i ICON] [-t MILLISECONDS] SUMMARY [BODY]** (and the drive forms)
+**usage: dkde-notify [-i ICON] [-t MILLISECONDS] [-u URGENCY] [-a APP] SUMMARY [BODY]** (and the drive forms)
 : Printed to standard error with status 2. Compare your command with the synopsis.
 
 **-t takes a number of milliseconds: -1, 0 or more**
@@ -150,10 +150,10 @@ The drive forms are made for hooks that run with input chosen by whoever made th
 Each run sends one independent message; several may run at once. There is no queue or rate limit in dkde-notify itself; the daemon shows at most five toasts at a time in dkde-panel.
 
 # COMPATIBILITY
-Implements the sending side of the Desktop Notifications Specification (the **Notify** method with no actions and no hints). It does not read the daemon's capabilities, close notifications later, or wait for a click. Linux only.
+Implements the sending side of the Desktop Notifications Specification (the **Notify** method with no actions and no hints other than the **urgency** one that **-u** sets). It does not read the daemon's capabilities, close notifications later, or wait for a click. Linux only.
 
 # LIMITATIONS
-No actions, no urgency level, no replacing an earlier notification (always a new one), no stdin input, no delivery confirmation.
+No actions, no replacing an earlier notification (always a new one), no stdin input, no delivery confirmation.
 
 # SEE ALSO
 dkde-panel(1), dkde-help(1), notify-send(1)
@@ -165,4 +165,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-notify 0.3.9-rc13 and the unreleased work after it.
+This manual describes dkde-notify 0.3.9-rc31 and the unreleased work after it.

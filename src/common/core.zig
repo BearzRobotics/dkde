@@ -39,6 +39,7 @@ pub const labwc = @import("labwc.zig");
 pub const termkeys = @import("termkeys.zig");
 pub const log = @import("log.zig");
 pub const migrate = @import("migrate.zig");
+pub const testtmp = @import("testtmp.zig");
 pub const notify = @import("notify.zig");
 pub const paths = @import("paths.zig");
 pub const perf = @import("perf.zig");

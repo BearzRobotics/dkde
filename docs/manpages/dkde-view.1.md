@@ -1,4 +1,4 @@
-% DKDE-VIEW(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-VIEW(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -47,7 +47,7 @@ There are no other options; the behaviour is set in **view.toml**(5) and from th
 
 # OPERANDS
 FILE | FOLDER | URI
-: What to show, zero or more. One file: that picture, and the other pictures of its folder follow (in the order of the **Go** menu). One folder: its pictures. Several operands: just those pictures. Without operands an empty window opens (use File > Open or drop pictures on it). URIs such as sftp:// or smb:// work when GVfs can reach them. Operands are taken as file names, never as shell text. The viewer itself skips any operand that starts with **-**: for such a name write **./-name**.
+: What to show, zero or more. One file: that picture, and the other pictures of its folder follow (in the order of the **Go** menu). One folder: its pictures. Several operands: just those pictures. Without operands an empty window opens (use File > Open or drop pictures on it). URIs such as sftp:// or smb:// work when GVfs can reach them. Operands are taken as file names, never as shell text. The viewer itself skips any operand that starts with **-** unless it comes after **--**: write **-- -name** or **./-name** for such a name.
 
 # KEYBOARD
 | Keys | Action |
@@ -189,4 +189,4 @@ dkde-view --no-such-option; echo "status $?"
 **view.toml**(5), dkde-files(1), dkde-snip(1), dkde-help(1)
 
 # VERSION
-Describes dkde-view from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-view from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

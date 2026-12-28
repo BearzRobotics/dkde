@@ -80,7 +80,7 @@ fn rotateLog(current, previous) {
 	# in the gap is replaced, not followed (a write through the name would follow it).
 	const made = capture(mktemp ${current}.XXXXXX)
 	if (made.status != 0) { return false }
-	chmod 644 ${made.out}
+	chmod 600 ${made.out}
 	if (status(mv -fT ${made.out} $current) != 0) {
 		rm -f ${made.out}
 		return false

@@ -1,4 +1,4 @@
-% DKDE-CALC-GUIDE(7) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-CALC-GUIDE(7) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -9,7 +9,7 @@ dkde-calc-guide - how to use the DKDE calculator: numbers, the order of operatio
 This guide explains what you can type into dkde-calc(1) and how it is worked out. Everything here can also be done with the keys; the keys only type text into the entry. **Enter** (or the blue **⏎** key) works the entry out; **=** is something you type, for equations.
 
 # NUMBERS
-**12**, **3.75**, **.5**, **1.5e3** (1500), **2e−4** (0.0002)
+**12**, **3.75**, **.5**, **1.5e3** (1500), **2e-4** (0.0002; write the exponent's minus as a hyphen: with the true minus sign **−** the entry is read as 2e − 4)
 : Decimal numbers. They are read exactly: **0.1** is one tenth, not the nearest binary fraction, so **0.1 + 0.2** is exactly **0.3**.
 
 **0x1F**, **0b1011**, **0o17**
@@ -314,7 +314,7 @@ Areas, volumes and surface areas: **circle(r)** (area), **circumference(r)**, **
 **if(condition, a, b)** gives a when the condition holds (**if(x > 3, 1, 0)**); **xor(a, b)**; **shift(x, n)** (bits); **parallel(a, b, …)** (resistors in parallel); **multifactorial(n, k)** (7 ×× 2 is 105); **divisors(n)** and **primes(n)** (lists); **week(date)** and **yearday(date)**. Random numbers: **randuniform(a, b)**, **randbetween(a, b)**, **randnorm(mean, sd)**, **randexp(rate)**, **randrayleigh(σ)**, **randpoisson(λ)**.
 
 # LESS COMMON FUNCTIONS AND ALIASES
-Worked out in this version (each was tried): **hypot(a, b)**, **exp2(x)**, **exp10(x)**, **sqrtpi(x)**, **sgn(x)** (same as **sign**), **odd(n)**; the aliases **arcsin**, **arccos**, **arctan**, **arccot** (and **acot**), **arctan2**, **avg**, **comb** and **binomial** (same as **nCr**), **perm** (same as **nPr**), **modinverse**, **power_mod**; **modinv(a, m)** and **powmod(b, e, m)**; **stdevp** and **varp** (population standard deviation and variance); **heaviside**, **ramp**, **rectangular**, **kronecker**, **logit**, **probit**, **wblinv**, **gammainc** (lower incomplete gamma); bits: **popcount** (also **bitcount**), **bitlen**, **parity**, **nand**, **xnor**, **tobcd**, **frombcd**; matrices: **cofactor**, **hadamard** (element-wise product), **horzcat**, **elements**, **triple_product**; angle: **deftorad** and **radtodef** (default angle unit to and from radians); money: **compound**, **continuous**, **ispmt**, **zero_coupon**. The Functions pane (**Ctrl+Shift+Y**) is the full list, with the arguments of each; it follows Qalculate's names, and the engine knows them all (**average**, **variations**, **psi** and **productlog** are other names for **avg**, **perm**, **digamma** and **lambertw**).
+Worked out in this version (each was tried): **hypot(a, b)**, **exp2(x)**, **exp10(x)**, **sqrtpi(x)**, **sgn(x)** (same as **sign**), **odd(n)**; the aliases **arcsin**, **arccos**, **arctan**, **arccot** (and **acot**), **avg**, **comb** and **binomial** (same as **nCr**), **perm** (same as **nPr**), **modinverse**; **modinv(a, m)** and **powmod(b, e, m)**; **stdevp** and **varp** (population standard deviation and variance); **heaviside**, **ramp**, **rectangular**, **kronecker**, **logit**, **probit**, **wblinv**, **gammainc** (lower incomplete gamma); bits: **popcount** (also **bitcount**), **bitlen**, **parity**, **nand**, **xnor**, **tobcd**, **frombcd**; matrices: **cofactor**, **hadamard** (element-wise product), **horzcat**, **elements**, **triple_product**; angle: **deftorad** and **radtodef** (default angle unit to and from radians); money: **compound**, **continuous**, **ispmt**, **zero_coupon**. The Functions pane (**Ctrl+Shift+Y**) is the full list, with the arguments of each; it follows Qalculate's names, and the engine knows them all (**average**, **variations**, **psi** and **productlog** are other names for **avg**, **perm**, **digamma** and **lambertw**).
 
 # FROM THE COMMAND LINE
 **dkde-calc eval** works entries out without a window, with the same language as this guide: **dkde-calc eval 'x = 3' 'x^2 + 1'** prints 3 and 10. Entries share one session (**ans**, variables, functions), so each one is a separate argument and must be quoted for the shell. **dkde-calc steps** prints the Show Work lines of one entry. See dkde-calc(1) for the options (**--rad**, **--grad**, **--decimals**, **--programmer**, **--base**, **--bits**, **--solve**) and the exit status. Date entries work: **today** is the date on this machine. Currency entries use the rates cached by the window.
@@ -398,4 +398,4 @@ Each row of the Graph pane is a function of x: **x²/4 − 1**, **sin(x)**, **f*
 dkde-calc(1), calc.toml(5), dkde-calendar(1), dkde-help(1)
 
 # VERSION
-This guide describes dkde-calc 0.3.9-rc13.
+This guide describes dkde-calc 0.3.9-rc31.

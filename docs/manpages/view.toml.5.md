@@ -1,4 +1,4 @@
-% VIEW.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% VIEW.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 

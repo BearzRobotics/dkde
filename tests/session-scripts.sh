@@ -93,6 +93,15 @@ for p in dkde-idle dkde-polkit dkde-xcomp; do
     [ "$seen" = "dkde-wm alive" ] || fail "the X11 session told $p: '${seen:-nothing, it never started}'"
 done
 
+# --inline is for Wayland: refused when type=x11 comes only from session.conf, not just the environment.
+mkdir -p "$T/x11/home/.config/dkde"
+echo "type=x11" > "$T/x11/home/.config/dkde/session.conf"
+env -i PATH="$T/x11/bin:/usr/bin:/bin" HOME="$T/x11/home" XDG_RUNTIME_DIR="$T/x11/run" \
+    dksh "$T/x11/bin/dkde-session" --inline > "$T/x11/inline.out" 2>&1
+[ $? -eq 2 ] || fail "--inline with type=x11 in session.conf was not refused with status 2"
+grep -q "not X11" "$T/x11/inline.out" || fail "--inline with type=x11 in session.conf gave no reason"
+rm -f "$T/x11/home/.config/dkde/session.conf"
+
 # Signing in again keeps the log of the session before. DKDE_SESSION_LOG=1 makes
 # the script log wherever its output goes.
 run_session() {
@@ -266,7 +275,7 @@ file.write("${d}/log", "old messages\n")
 check(rotateLog("${d}/log", "${d}/previous"), "rotating a plain log failed")
 check(file.read("${d}/previous") == "old messages\n", "the log before was not kept")
 check(file.read("${d}/log") == "", "the new log is not empty")
-check(text.startsWith(capture(ls -l ${d}/log).out, "-rw-r--r--"), "the new log is not readable by others")
+check(text.startsWith(capture(ls -l ${d}/log).out, "-rw-------"), "the new log is not private to its owner")
 check(len(glob("${d}/log.*")) == 0, "a temporary file was left behind")
 ln -s ${d}/target ${d}/linked
 check(!rotateLog("${d}/linked", "${d}/previous2"), "a link was taken as the log")

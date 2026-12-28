@@ -9,9 +9,10 @@ const security = @import("security.zig");
 
 pub const Error = error{ BadName, BadPath, BadRule, Unsupported, OutOfMemory };
 
-/// A profile, module, type or domain name: letters, digits and . _ - only.
+/// A profile, module, type or domain name: letters, digits and . _ - only, and not starting with "-"
+/// (a name is passed to tools as an argument, where a leading dash would be taken for an option).
 pub fn validName(name: []const u8) bool {
-    if (name.len == 0 or name.len > 80) return false;
+    if (name.len == 0 or name.len > 80 or name[0] == '-') return false;
     // "." and ".." name folders.
     if (std.mem.allEqual(u8, name, '.')) return false;
     for (name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '.' or c == '_' or c == '-')) return false;
@@ -161,6 +162,7 @@ test "the profile's file is the one that declares it" {
 
 fn aaMask(a: std.mem.Allocator, mask: []const u8) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
     var want_x = false;
     // Letters AppArmor knows; create and delete are writes.
     for ("rwalkm") |letter| {
@@ -171,7 +173,7 @@ fn aaMask(a: std.mem.Allocator, mask: []const u8) Error![]u8 {
     }
     if (std.mem.indexOfScalar(u8, mask, 'x') != null) want_x = true;
     if (want_x) try out.appendSlice(a, "ix");
-    return out.items;
+    return out.toOwnedSlice(a);
 }
 
 /// The profile line that would allow what was refused, or null when no simple rule does.
@@ -187,7 +189,10 @@ pub fn appArmorRule(a: std.mem.Allocator, d: security.Denial) Error!?[]u8 {
     }
     if (d.target.len == 0 or d.target[0] != '/') return null;
     if (!validPath(d.target)) return error.BadPath;
+    // A comma ends a rule and "#" starts a comment, so either would change what the written line means.
+    if (std.mem.indexOfAny(u8, d.target, ",#") != null) return error.BadPath;
     const letters: []u8 = if (std.mem.eql(u8, d.op, "exec")) try a.dupe(u8, "ix") else try aaMask(a, d.mask);
+    defer a.free(letters);
     if (letters.len == 0) return null;
     // A path with spaces is quoted.
     if (std.mem.indexOfScalar(u8, d.target, ' ') != null) return try std.fmt.allocPrint(a, "\"{s}\" {s},", .{ d.target, letters });
@@ -283,6 +288,7 @@ pub const allow_script =
 /// or installing one would take back the one before it. The same rule gets the same name again.
 pub fn moduleName(a: std.mem.Allocator, d: security.Denial) Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
     try out.appendSlice(a, "dkde_");
     for ([_][]const u8{ d.confinement, d.target_type, d.class }) |part| {
         if (part.len == 0) continue;
@@ -298,7 +304,7 @@ pub fn moduleName(a: std.mem.Allocator, d: security.Denial) Error![]u8 {
     // Long type names are cut; the hash still tells the rules apart.
     out.shrinkRetainingCapacity(@min(out.items.len, 55));
     try out.print(a, "_{x:0>8}", .{@as(u32, @truncate(hash.final()))});
-    return out.items;
+    return out.toOwnedSlice(a);
 }
 
 pub fn validType(t: []const u8) bool {
@@ -312,6 +318,14 @@ pub const Port = struct { type_name: []const u8, proto: []const u8, ports: []con
 /// `semanage port -l`: "http_port_t   tcp   80, 81, 443, 488".
 pub fn parsePorts(a: std.mem.Allocator, text: []const u8) ![]Port {
     var list: std.ArrayList(Port) = .empty;
+    errdefer {
+        for (list.items) |p| {
+            a.free(p.type_name);
+            a.free(p.proto);
+            a.free(p.ports);
+        }
+        list.deinit(a);
+    }
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         if (raw.len == 0 or raw[0] == ' ' or std.mem.startsWith(u8, raw, "SELinux")) continue;
@@ -321,9 +335,15 @@ pub fn parsePorts(a: std.mem.Allocator, text: []const u8) ![]Port {
         const proto = it.next() orelse continue;
         const rest = std.mem.trim(u8, it.rest(), " ");
         if (rest.len == 0) continue;
-        try list.append(a, .{ .type_name = try a.dupe(u8, name), .proto = try a.dupe(u8, proto), .ports = try a.dupe(u8, rest) });
+        const type_name = try a.dupe(u8, name);
+        errdefer a.free(type_name);
+        const proto_copy = try a.dupe(u8, proto);
+        errdefer a.free(proto_copy);
+        const ports = try a.dupe(u8, rest);
+        errdefer a.free(ports);
+        try list.append(a, .{ .type_name = type_name, .proto = proto_copy, .ports = ports });
     }
-    return list.items;
+    return list.toOwnedSlice(a);
 }
 
 pub const Module = struct { name: []const u8, version: []const u8, disabled: bool };
@@ -331,6 +351,13 @@ pub const Module = struct { name: []const u8, version: []const u8, disabled: boo
 /// `semodule -l --full` or `-l`: "name version" or "100 name pp".
 pub fn parseModules(a: std.mem.Allocator, text: []const u8) ![]Module {
     var list: std.ArrayList(Module) = .empty;
+    errdefer {
+        for (list.items) |m| {
+            a.free(m.name);
+            a.free(m.version);
+        }
+        list.deinit(a);
+    }
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");
@@ -343,13 +370,18 @@ pub fn parseModules(a: std.mem.Allocator, text: []const u8) ![]Module {
         const version = if (numeric != null) "" else (it.next() orelse "");
         const disabled = std.mem.indexOf(u8, line, "Disabled") != null;
         if (!validName(name)) continue;
-        try list.append(a, .{ .name = try a.dupe(u8, name), .version = try a.dupe(u8, version), .disabled = disabled });
+        const name_copy = try a.dupe(u8, name);
+        errdefer a.free(name_copy);
+        const version_copy = try a.dupe(u8, version);
+        errdefer a.free(version_copy);
+        try list.append(a, .{ .name = name_copy, .version = version_copy, .disabled = disabled });
     }
-    return list.items;
+    return list.toOwnedSlice(a);
 }
 
 test "names and paths are checked" {
     try std.testing.expect(validName("usr.bin.evince") and validName("dkde_httpd_t") and !validName("a b") and !validName("") and !validName("x;y"));
+    try std.testing.expect(!validName("-x") and !validName("--help") and validName("x-y"));
     try std.testing.expect(validPath("/etc/shadow") and validPath("/home/me/My Docs/a.txt"));
     try std.testing.expect(!validPath("etc/x") and !validPath("/a/../b") and !validPath("/a\"b") and !validPath("/a$b") and !validPath("/a\nb") and !validPath("/a/*"));
     try std.testing.expect(validType("httpd_sys_content_t") and !validType("a b") and !validType("a;b"));
@@ -377,6 +409,9 @@ test "AppArmor rules from refusals" {
     const evil = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=\"/x\\\" } /etc/** rw,\" comm=\"c\" requested_mask=\"r\"", &buf, &tb);
     // The line must be read, or nothing is checked.
     try std.testing.expectError(error.BadPath, appArmorRule(a, evil.?));
+    // A comma would end the rule early and "#" would start a comment.
+    const comma = security.parseAppArmor("apparmor=\"DENIED\" operation=\"open\" class=\"file\" profile=\"p\" name=\"/x,/etc/shadow\" comm=\"c\" requested_mask=\"r\"", &buf, &tb);
+    try std.testing.expectError(error.BadPath, appArmorRule(a, comma.?));
     try std.testing.expectEqualStrings("usr.bin.evince", try profileFile(a, "/usr/bin/evince"));
     try std.testing.expectEqualStrings("firefox", try profileFile(a, "firefox"));
     try std.testing.expectError(error.BadName, profileFile(a, "/usr/bin/a b"));

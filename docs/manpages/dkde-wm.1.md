@@ -1,4 +1,4 @@
-% DKDE-WM(1)
+% DKDE-WM(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -100,7 +100,7 @@ Any other argument, whether or not it starts with a dash, is reported as **dkde-
 |---|---|
 | SIGTERM, SIGINT | End the session: windows hidden on other workspaces or minimized are shown again so the next window manager can find them, then dkde-wm exits. Settings' Log Off sends SIGTERM to **DKDE_SESSION_PID**. |
 | SIGCHLD | Ignored (children are never waited for, so they do not become zombies). |
-| SIGHUP | Not handled: it ends the program. Settings are re-read by the file watch, not by a signal. |
+| SIGHUP | Re-read **compositor.toml** and the look (**dkde.toml**) now, as **dkde-reload**(1) asks; it works also when the file cannot be watched. The program keeps running. |
 
 # MONITORS AND FRAMES
 With RandR each monitor has its own work area (a panel reduces only the monitor it stands on), new windows open on the monitor the pointer is on, and tiling, maximize, fullscreen and snap act per monitor. Dragging a window onto another monitor moves it there. The screen follows XRandR changes: windows are laid out again and floating windows pulled back onto their monitor. Workspaces are shared by all monitors.
@@ -165,7 +165,7 @@ Linux with an X server that has the RandR extension (without it a single screen 
 : dkde-wm only sets _NET_WM_WINDOW_OPACITY; **dkde-xcomp** (or picom) must be running to apply it.
 
 # SEE ALSO
-dkde-compositor(1), dkde-xcomp(1), dkde-session(1), dkde-panel(1), dkde-snap(1), compositor.toml(5)
+dkde-compositor(1), dkde-xcomp(1), dkde-reload(1), dkde-session(1), dkde-panel(1), dkde-snap(1), compositor.toml(5)
 
 # COPYRIGHT
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -174,4 +174,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-wm 0.3.9-rc13 and the unreleased work after it.
+This manual describes dkde-wm 0.3.9-rc31 and the unreleased work after it.

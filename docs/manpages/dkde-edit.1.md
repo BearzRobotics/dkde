@@ -1,4 +1,4 @@
-% DKDE-EDIT(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-EDIT(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -25,7 +25,7 @@ Writing helpers: typing **(**, **[**, **{**, a quote or a backtick types its par
 
 **Find in Files** has a second row: type a replacement and press **Replace in Files…** to see every change as a diff first. Nothing is written until you press Replace; a file that has changed on disk since the search, or that is open with unsaved changes, or that is read-only, is left alone and counted in the message. Files that are not UTF-8 or too large are not changed, and the review says how many. Open files that were written are reloaded.
 
-**Code folding**: **View > Fold at Cursor** hides the more-indented lines under a line (for Markdown, the section under a heading) and leaves a small box that opens it again when clicked; the cursor moving into hidden text opens it. **Bookmarks** (**Search** menu) mark lines to step between. **Snippets**: the built-in ones (fn, if, for, while, test, main, todo, lorem, shebang) work in files with a language set; write your own in **~/.config/dkde/edit-snippets.txt** as blocks headed **[trigger]**, with **${1:default}** or **$1** for places to fill in, **$0** for where the cursor ends and **$$** for a dollar sign. A **macro** records the keys typed and the menu commands used (Tools > Record Macro), plays them again (Play Macro), or plays them down the rest of the file, stopping when a round gets no nearer to the end. **View > Markdown Preview** shows the rendered text beside a Markdown file (headings, lists, quotes, code, bold, italic, links; not tables). **Git**: the branch shows in the status bar and bars in the margin mark lines added, changed or removed since the last commit, when the file is in a git repository (git must be installed; **View > Git Changes in the Margin** turns it off).
+**Code folding**: **View > Fold at Cursor** hides the more-indented lines under a line (for Markdown, the section under a heading) and leaves a small box that opens it again when clicked; the cursor moving into hidden text opens it. **Bookmarks** (**Search** menu) mark lines to step between. **Snippets**: the built-in ones (fn, if, for, while, test, main, todo, lorem, shebang) work in files with a language set; write your own in **~/.config/dkde/edit-snippets.txt** as blocks headed **[trigger]**, with **${1:default}** or **$1** for places to fill in, **$0** for where the cursor ends and **$$** for a dollar sign. A **macro** records the keys typed and the menu commands used (Tools > Record Macro), plays them again (Play Macro), or plays them down the rest of the file, stopping when a round gets no nearer to the end. **View > Markdown Preview** shows the rendered text beside a Markdown file (headings, lists, quotes, code, bold, italic, links; not tables). **Git**: the branch shows in the status bar and bars in the margin mark lines added, changed or removed compared with the copy git has staged (the index), when the file is in a git repository (git must be installed; **View > Git Changes in the Margin** turns it off).
 
 **.editorconfig** files are read for each file (from its folder upward, until one says **root = true**): **indent_style**, **indent_size**, **tab_width**, **end_of_line**, **trim_trailing_whitespace** and **insert_final_newline** apply to that tab; the line ending, trimming and final newline are applied when the file is saved. Choosing a width or tabs/spaces by hand in the status bar wins for that tab.
 
@@ -270,4 +270,4 @@ Files are never interpreted as shell text. Git integration runs **git** in the f
 **edit.toml**(5), **term.toml**(5), dkde-files(1), dkde-hex(1), dkde-help(1)
 
 # VERSION
-Describes dkde-edit from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-edit from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

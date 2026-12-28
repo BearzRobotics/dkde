@@ -14,6 +14,9 @@ const tr = common.tr;
 /// The most matches marked on one page; a one-letter search of a long manual page stops here.
 pub const max_marks = 5000;
 
+/// How long the box waits after a key before the page is searched: each search walks the whole page.
+pub const typing_delay_ms = 150;
+
 pub const Bar = struct {
     box: *gtk.Box,
     entry: *gtk.SearchEntry,
@@ -23,6 +26,11 @@ pub const Bar = struct {
     on_change: *const fn (*anyopaque) void,
     on_step: *const fn (*anyopaque, bool) void,
     on_close: *const fn (*anyopaque) void,
+    /// The pending search after typing (a GLib source id), or 0.
+    timer: c_uint = 0,
+    /// The bar's widgets are being destroyed: no timer may call back. The `Bar` itself lives on (it is a few bytes),
+    /// so a late call still reads valid memory.
+    dead: bool = false,
 
     pub fn create(
         ctx: *anyopaque,
@@ -61,6 +69,7 @@ pub const Bar = struct {
         self.box.append(prev.as(gtk.Widget));
         self.box.append(next.as(gtk.Widget));
         self.box.append(close.as(gtk.Widget));
+        _ = gtk.Widget.signals.destroy.connect(self.box.as(gtk.Widget), *Bar, &onBoxDestroy, self, .{});
         _ = gtk.SearchEntry.signals.search_changed.connect(self.entry, *Bar, &onChanged, self, .{});
         _ = gtk.SearchEntry.signals.activate.connect(self.entry, *Bar, &onActivate, self, .{});
         _ = gtk.SearchEntry.signals.stop_search.connect(self.entry, *Bar, &onStop, self, .{});
@@ -94,6 +103,7 @@ pub const Bar = struct {
     }
 
     pub fn hide(self: *Bar) void {
+        self.cancelPending();
         self.box.as(gtk.Widget).setVisible(0);
     }
 
@@ -115,26 +125,56 @@ pub const Bar = struct {
         self.count.setText(text.ptr);
     }
 
+    /// Typing only arms the timer (restarting it); the search runs when the person pauses.
     fn onChanged(_: *gtk.SearchEntry, self: *Bar) callconv(.c) void {
+        if (self.dead) return;
+        self.cancelPending();
+        self.timer = glib.timeoutAdd(typing_delay_ms, onTimer, self);
+    }
+
+    fn onTimer(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Bar = @ptrCast(@alignCast(data.?));
+        self.timer = 0;
+        if (self.dead) return 0;
         self.on_change(self.ctx);
+        return 0;
+    }
+
+    pub fn cancelPending(self: *Bar) void {
+        if (self.timer != 0) _ = glib.Source.remove(self.timer);
+        self.timer = 0;
+    }
+
+    /// Only the timer is touched: the children are being destroyed too, and their pointers are not to be used.
+    fn onBoxDestroy(_: *gtk.Widget, self: *Bar) callconv(.c) void {
+        self.dead = true;
+        self.cancelPending();
+    }
+
+    /// A step does its own search from the text as it is now, so a search still waiting for the pause is dropped.
+    fn step(self: *Bar, forward: bool) void {
+        self.cancelPending();
+        self.on_step(self.ctx, forward);
     }
     fn onActivate(_: *gtk.SearchEntry, self: *Bar) callconv(.c) void {
-        self.on_step(self.ctx, true);
+        self.step(true);
     }
     fn onStop(_: *gtk.SearchEntry, self: *Bar) callconv(.c) void {
+        self.cancelPending();
         self.on_close(self.ctx);
     }
     fn onPrev(_: *gtk.Button, self: *Bar) callconv(.c) void {
-        self.on_step(self.ctx, false);
+        self.step(false);
     }
     fn onNext(_: *gtk.Button, self: *Bar) callconv(.c) void {
-        self.on_step(self.ctx, true);
+        self.step(true);
     }
     fn onCloseClicked(_: *gtk.Button, self: *Bar) callconv(.c) void {
+        self.cancelPending();
         self.on_close(self.ctx);
     }
     fn shiftEnter(_: *gtk.Widget, _: ?*glib.Variant, self: *Bar) callconv(.c) c_int {
-        self.on_step(self.ctx, false);
+        self.step(false);
         return 1;
     }
 };

@@ -460,3 +460,14 @@ R9-APP-024 ('Y' glyph, no Spleen source), R9-MSC-009/010 and the animation check
 on a real screen: the two grim-dependent compositor cases, the Files foreign-drag change (R9-FIL-008), and the
 view gallery/loader changes. Still only partly read: snip/main.zig is now read, but man page prose and the unread
 tails listed in docs/bugs/R8-*.md remain.
+
+Sixth pass (R10, 2026-12-27): every source file not named in an earlier report was read (settings pages, store
+backends, notify/mounts, imgcodec/pcx, common appimage/appinfo/davdiscover, hex, tasks, charmap, snip/annot, the
+unread calc tests, all 58 man pages, data, docs and spec files, po/dkde.pot regenerated) and confirmed bugs fixed.
+Reports: docs/bugs/R10-*.md. The test suites now clean up after themselves (src/common/testtmp.zig, defer cleanup in
+the tests, tests/dialogs-x11.py); after a full run /tmp holds only the live session's dkde-* entries. config.zig's
+tmpPath still leaves small folders under .zig-cache. Still open: HEX-017 and the hex strings scan on the GTK thread,
+R9-EDT-017, R5-COM-015, R7-TSK-005 (common/elevate), R9-APP-024 (glyph 'Y', no Spleen source), the grim-dependent
+compositor cases, and everything that needs a real screen, greetd, polkit, a printer or a GPU. Decide: src/setup says
+"no D-Bus/AT-SPI" but ai/DKDE-SPEC.md 10.4/12.5 say otherwise; the spec still calls -Dapp= "proposed" and lists labwc
+tests. tests/build-dksh.sh is mode 644 in git (run it with bash).

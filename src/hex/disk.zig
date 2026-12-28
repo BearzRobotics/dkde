@@ -135,7 +135,7 @@ pub fn list(a: Allocator) Allocator.Error![]Info {
                 .name = name,
                 .model = model,
                 // /sys reports 512-byte units whatever the device's sector size.
-                .size_bytes = sectors * 512,
+                .size_bytes = sectors *| 512,
                 .sector_size = sector_size,
                 .is_partition = false,
                 .mounted = disk_mounted,
@@ -186,7 +186,7 @@ pub fn list(a: Allocator) Allocator.Error![]Info {
                 .path = ppath,
                 .name = pshort,
                 .model = pmodel,
-                .size_bytes = psectors * 512,
+                .size_bytes = psectors *| 512,
                 .sector_size = sector_size,
                 .is_partition = true,
                 .mounted = pm,
@@ -670,7 +670,8 @@ pub const Handle = struct {
     }
 
     fn preadOnce(self: *const Handle, offset: u64, buf: []u8) Read {
-        const n = pread(self.fd, buf.ptr, buf.len, @intCast(offset));
+        const at = std.math.cast(i64, offset) orelse return .broken;
+        const n = pread(self.fd, buf.ptr, buf.len, at);
         if (n >= 0) return .{ .bytes = @intCast(n) };
         return switch (std.c._errno().*) {
             @backingInt(std.c.E.INTR), @backingInt(std.c.E.AGAIN) => .again,
@@ -684,7 +685,8 @@ pub const Handle = struct {
     pub fn readAt(self: *const Handle, offset: u64, buf: []u8) !usize {
         var done: usize = 0;
         while (done < buf.len) {
-            const n = pread(self.fd, buf.ptr + done, buf.len - done, @intCast(offset + done));
+            const at = std.math.cast(i64, offset +| done) orelse return error.ReadFailed;
+            const n = pread(self.fd, buf.ptr + done, buf.len - done, at);
             if (n < 0) return error.ReadFailed;
             if (n == 0) break;
             done += @intCast(n);
@@ -695,7 +697,8 @@ pub const Handle = struct {
     pub fn writeAt(self: *const Handle, offset: u64, data: []const u8) !void {
         var done: usize = 0;
         while (done < data.len) {
-            const n = pwrite(self.fd, data.ptr + done, data.len - done, @intCast(offset + done));
+            const at = std.math.cast(i64, offset +| done) orelse return error.WriteFailed;
+            const n = pwrite(self.fd, data.ptr + done, data.len - done, at);
             if (n <= 0) return error.WriteFailed;
             done += @intCast(n);
         }
@@ -808,6 +811,15 @@ pub fn changedSectors(a: Allocator, original: []const u8, now: []const u8, secto
         if (!std.mem.eql(u8, original[lo..hi], now[lo..hi])) try out.append(a, s);
     }
     return out.toOwnedSlice(a);
+}
+
+test "offsets past the signed range fail instead of trapping" {
+    const h = try Handle.openPath("/dev/null", false);
+    var hh = h;
+    defer hh.closeHandle();
+    var b: [4]u8 = undefined;
+    try std.testing.expectError(error.ReadFailed, h.readAt(std.math.maxInt(u64) - 1, &b));
+    try std.testing.expectError(error.ReadFailed, h.readAround(std.math.maxInt(u64) - 1, &b));
 }
 
 test "mounted device nodes are read from /proc/self/mounts" {
@@ -961,6 +973,10 @@ extern fn symlink(target: [*:0]const u8, path: [*:0]const u8) c_int;
 test "storage built on a partition overlaps it and its disk, and nothing else" {
     const tmp = glib.Dir.makeTmp("dkde-sys-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(tmp);
+    defer {
+        var threaded: std.Io.Threaded = .init_single_threaded;
+        std.Io.Dir.cwd().deleteTree(threaded.io(), std.mem.span(tmp)) catch {};
+    }
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

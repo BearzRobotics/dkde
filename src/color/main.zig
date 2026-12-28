@@ -182,10 +182,11 @@ const ColorTool = struct {
         return self.desktop.has(.screenshot_output);
     }
 
-    fn onPickScreen(_: *gtk.Button, self: *ColorTool) callconv(.c) void {
+    fn onPickScreen(button: *gtk.Button, self: *ColorTool) callconv(.c) void {
         if (self.dropper != null) return;
         if (!self.openDesktop()) {
-            self.window.as(gtk.Widget).setTooltipText(common.tr("This compositor does not support screen capture (wlr-screencopy)."));
+            // On the button that was pressed, where the person is looking.
+            button.as(gtk.Widget).setTooltipText(common.tr("This compositor does not support screen capture (wlr-screencopy)."));
             return;
         }
         // Out of the picture first, then give the compositor a moment to drop us.

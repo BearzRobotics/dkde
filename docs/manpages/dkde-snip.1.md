@@ -1,4 +1,4 @@
-% DKDE-SNIP(1)
+% DKDE-SNIP(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -51,7 +51,7 @@ The modes are chosen by one option; if several are given the **last** one wins.
 : Shows the frozen screen and lets you drag a rectangle with no tools; on release the area is cropped, saved and copied, and the small window shows it. **Esc** cancels (**Capture cancelled.**). A click without a drag keeps waiting.
 
 **--window**
-: Opens the small control window instead of capturing at once. It has **Full screen**, **Region** and **Scrolling** buttons, a **Delay (s)** box (0 to 30), the **File** menu (**Full Screen** with **Print**, **Region** with **Shift+Print**, **Scrolling Region**, **Close** with **Ctrl+W**) and a preview. The window hides itself while capturing so that it is not in the picture. The name is historical: it does not capture a window.
+: Opens the small control window instead of capturing at once. It has **Full screen**, **Region** and **Scrolling** buttons, a **Delay (s)** box (0 to 60), the **File** menu (**Full Screen** with **Print**, **Region** with **Shift+Print**, **Scrolling Region**, **Close** with **Ctrl+W**) and a preview. The window hides itself while capturing so that it is not in the picture. The name is historical: it does not capture a window.
 
 **--scroll-region X,Y,W,H**
 : Scrolling capture of that rectangle, without asking for it on screen (see **SCROLLING CAPTURE**). Invalid coordinates are ignored, and the mode stays what it was.
@@ -79,7 +79,7 @@ The modes are chosen by one option; if several are given the **last** one wins.
 : Start the editor with this area already chosen. X and Y are the area's left and top, W and H its width and height, as decimal integers in **pixels of the captured picture** (not scaled points). W and H must be greater than zero. A value that does not parse is **ignored without a message**. It is used only by the editor; the other modes ignore it. The area can still be resized and moved.
 
 --delay SECONDS
-: Wait this many seconds before the capture, so that you can open a menu or tooltip. A non-negative decimal integer; the program accepts up to 60 but the control window's box holds only 0 to 30, so the value used is at most 30. Invalid values mean 0. Default: 0. The program always waits at least 0.3 seconds so that the compositor has removed its own window.
+: Wait this many seconds before the capture, so that you can open a menu or tooltip. A non-negative decimal integer; the program accepts up to 60 (a larger number is used as 60), the same as the control window's box. Invalid values mean 0 (and override the **delay** key of snip.toml(5)). Default: 0, or the **delay** key of snip.toml when it is set. The program always waits at least 0.3 seconds so that the compositor has removed its own window.
 
 --scroll-region X,Y,W,H
 : Scrolling capture of this rectangle, in pixels of the captured picture; W and H greater than zero.
@@ -127,7 +127,7 @@ Use it for a long web page or document that does not fit the screen. dkde-snip c
 The pointer is moved over the middle of the area and must not be touched, and the window under it must scroll with the wheel. Programs that animate heavily may fail to match; the message **Nothing could be captured from that region.** means the area was outside the screen.
 
 # OUTPUT
-Saved pictures are PNG files, written into the **Screenshots** folder of the user's Pictures directory (**XDG_PICTURES_DIR** as set in **~/.config/user-dirs.dirs**, for example **~/Pictures/Screenshots**; the home directory is used if no Pictures directory is set), created if missing. The file name is **Screenshot-YYYY-MM-DD-HH-MM-SS.png** in local time. If the name exists, **Screenshot-... (2).png**, **(3).png**, and so on are used (up to 999), so two shots in one second are both kept. If the file cannot be written a notification (or the status line in the control window) says **The file could not be written. The picture is on the clipboard.** and the clipboard still holds it.
+Saved pictures are PNG files, written into the folder named by the **save-folder** key of snip.toml(5) when it is set, otherwise into the **Screenshots** folder of the user's Pictures directory (**XDG_PICTURES_DIR** as set in **~/.config/user-dirs.dirs**, for example **~/Pictures/Screenshots**; the home directory is used if no Pictures directory is set), created if missing. The file name is **Screenshot-YYYY-MM-DD-HH-MM-SS.png** in local time. If the name exists, **Screenshot-... (2).png**, **(3).png**, and so on are used (up to 999), so two shots in one second are both kept. If the file cannot be written a notification (or the status line in the control window) says **The file could not be written. The picture is on the clipboard.** and the clipboard still holds it.
 
 The program writes nothing to standard output or standard error except log lines (see **ENVIRONMENT**) and the unknown-option message.
 
@@ -259,4 +259,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-snip 0.3.9-rc13, including the movable toolbar and in-window button names added after rc12.
+This manual describes dkde-snip 0.3.9-rc31, including the movable toolbar and in-window button names added after rc12.

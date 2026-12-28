@@ -1,4 +1,4 @@
-% DKDE-PDFCHECK(1)
+% DKDE-PDFCHECK(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -33,7 +33,6 @@ The renderer runs inside this process (not in the sandboxed page helper that dkd
 Bold represents literal commands, options, and keywords.
 Italic or uppercase placeholders represent values supplied by the user.
 [item] means optional; item... means repeatable; a | b means alternatives.
--- ends option processing: everything after it is an operand, never an option.
 Operands are file names and are never interpreted as shell text.
 Options that take a value take it from the **next** argument.
 
@@ -57,7 +56,7 @@ Options that take a value take it from the **next** argument.
 : Also save every drawn page as a PNG. Files are named **DIR/NUMBER-FILENAME-pPAGE.png**, where NUMBER is the file's position in this run (1 for the first file checked, so equal file names in different folders do not collide), FILENAME is the PDF's base name and PAGE counts from 1. DIR is created (with parents) if missing; a failure to create it is not reported. A path that already exists as a symbolic link is never written through. Existing files are overwritten. Default: no pictures.
 
 --report FILE
-: Write the JSON lines to FILE instead of standard output. FILE is **appended to** (created if missing, mode 0644), never truncated: remove it first for a fresh report. If it cannot be opened, **cannot write FILE** is printed and the program ends without processing anything (status 0).
+: Write the JSON lines to FILE instead of standard output. FILE is **appended to** (created if missing, mode 0644), never truncated: remove it first for a fresh report. If it cannot be opened, **cannot write FILE** is printed and the program ends without processing anything (status 1).
 
 --trail FILE
 : Record progress in FILE (appended, created mode 0644): **BEGIN TAB PATH** before a file is drawn and **END TAB PATH** after its report line is written.
@@ -169,17 +168,18 @@ List the files that could not be opened:
 jq -r 'select(.error != null) | "\(.path)\t\(.error)"' report.jsonl
 ```
 
-A file whose name starts with a dash:
+A file whose name starts with a dash (give it a path, or end the options with **--**):
 ```text
+dkde-pdfcheck ./-weird.pdf
 dkde-pdfcheck -- -weird.pdf
 ```
 
 # DIAGNOSTICS
-**unknown option --x** and the usage text
+**dkde-pdfcheck: unknown option 'X'** and **Try 'dkde-pdfcheck --help'.**
 : Printed, with exit status 2, for an option that is not accepted, including an option given in **--opt=value** form.
 
 **usage: dkde-pdfcheck [options] PATH...**
-: Printed with status 0 for a missing PATH, a missing or non-numeric value, or an invalid **--shard**. Fix the command line.
+: Printed on standard error with status 2 for a missing PATH, a missing or non-numeric value, or an invalid **--shard**. Fix the command line.
 
 **cannot write FILE**
 : The **--report** file could not be opened (permission, missing folder). Nothing was checked.
@@ -220,4 +220,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-pdfcheck 0.3.9-rc13.
+This manual describes dkde-pdfcheck 0.3.9-rc31.

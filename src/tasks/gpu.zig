@@ -68,15 +68,15 @@ pub fn parseFdinfo(text: []const u8) ?Client {
             c.engines[c.engine_count] = e;
             c.engine_count += 1;
         } else if (std.mem.startsWith(u8, key, "drm-resident-")) {
-            if (memoryKb(value)) |kb| resident_kb = (resident_kb orelse 0) + kb;
+            if (memoryKb(value)) |kb| resident_kb = (resident_kb orelse 0) +| kb;
         } else if (std.mem.startsWith(u8, key, "drm-memory-")) {
             // The older name for what is resident; drivers that write both
             // (amdgpu) would otherwise be counted twice.
-            if (memoryKb(value)) |kb| legacy_kb = (legacy_kb orelse 0) + kb;
+            if (memoryKb(value)) |kb| legacy_kb = (legacy_kb orelse 0) +| kb;
         } else if (std.mem.startsWith(u8, key, "drm-shared-")) {
-            if (memoryKb(value)) |kb| shared_kb += kb;
+            if (memoryKb(value)) |kb| shared_kb +|= kb;
         } else if (std.mem.startsWith(u8, key, "drm-total-")) {
-            if (memoryKb(value)) |kb| total_kb += kb;
+            if (memoryKb(value)) |kb| total_kb +|= kb;
         }
     }
     if (!is_drm) return null;
@@ -95,8 +95,8 @@ fn memoryKb(value: []const u8) ?u64 {
     const n = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
     const unit = it.next() orelse return n / 1024;
     if (std.mem.eql(u8, unit, "KiB")) return n;
-    if (std.mem.eql(u8, unit, "MiB")) return n * 1024;
-    if (std.mem.eql(u8, unit, "GiB")) return n * 1024 * 1024;
+    if (std.mem.eql(u8, unit, "MiB")) return n *| 1024;
+    if (std.mem.eql(u8, unit, "GiB")) return n *| 1024 *| 1024;
     return n / 1024;
 }
 
@@ -125,7 +125,7 @@ pub const Load = struct {
     pub fn add(self: *Load, engine: []const u8, ns: u64) void {
         for (self.engines[0..self.engine_count]) |*e| {
             if (std.mem.eql(u8, e.nameSlice(), engine)) {
-                e.ns += ns;
+                e.ns +|= ns;
                 return;
             }
         }
@@ -198,6 +198,16 @@ test "an i915 client and a file that is not a GPU's" {
     try std.testing.expectEqualStrings("render", c.engines[0].nameSlice());
     try std.testing.expectEqual(@as(u64, 12 * 1024), c.memory_kb);
     try std.testing.expect(parseFdinfo("pos:\t0\nflags:\t0100002\n") == null);
+}
+
+test "huge numbers in a stats file saturate instead of overflowing" {
+    const text = "drm-driver:\tx\ndrm-resident-a:\t18446744073709551615 GiB\ndrm-resident-b:\t5 MiB\ndrm-shared-a:\t18446744073709551615 MiB\n";
+    const c = parseFdinfo(text).?;
+    try std.testing.expectEqual(@as(u64, 0), c.memory_kb);
+    var l: Load = .{};
+    l.add("gfx", std.math.maxInt(u64));
+    l.add("gfx", 5);
+    try std.testing.expectEqual(std.math.maxInt(u64), l.engines[0].ns);
 }
 
 test "a GPU's load is its busiest engine" {

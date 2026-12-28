@@ -15,13 +15,15 @@ fn printable(c: u8) bool {
 pub fn extract(allocator: std.mem.Allocator, data: []const u8, min_len: usize, max_hits: usize) ![]Hit {
     var out: std.ArrayList(Hit) = .empty;
     errdefer out.deinit(allocator);
+    // A run of no characters would be "found" at every offset without moving on.
+    const min = @max(min_len, 1);
 
     var i: usize = 0;
     while (i < data.len and out.items.len < max_hits) {
         // ASCII.
         var j = i;
         while (j < data.len and printable(data[j])) j += 1;
-        if (j - i >= min_len) {
+        if (j - i >= min) {
             try out.append(allocator, .{ .offset = i, .len = j - i, .wide = false });
             i = j;
             continue;
@@ -29,7 +31,7 @@ pub fn extract(allocator: std.mem.Allocator, data: []const u8, min_len: usize, m
         // UTF-16LE.
         var k = i;
         while (k + 1 < data.len and printable(data[k]) and data[k + 1] == 0) k += 2;
-        if ((k - i) / 2 >= min_len) {
+        if ((k - i) / 2 >= min) {
             try out.append(allocator, .{ .offset = i, .len = k - i, .wide = true });
             i = k;
             continue;
@@ -72,6 +74,14 @@ test "finds ascii and wide strings" {
     try std.testing.expect(hits[1].wide);
     var buf: [32]u8 = undefined;
     try std.testing.expectEqualStrings("ABCDE", text(data, hits[1], &buf));
+}
+
+test "a minimum of zero does not loop or flood" {
+    const a = std.testing.allocator;
+    const hits = try extract(a, "\x00ab\x00", 0, 1000);
+    defer a.free(hits);
+    try std.testing.expectEqual(@as(usize, 1), hits.len);
+    try std.testing.expectEqual(@as(usize, 2), hits[0].len);
 }
 
 test "short runs are ignored" {

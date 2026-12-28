@@ -1,4 +1,4 @@
-% DKDE-RUN(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-RUN(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -58,7 +58,7 @@ Options are read only from the first argument (or the first after **--inline**);
 : Draw the program as a picture inside this terminal instead of taking over the display (see INLINE). It must be the first argument; the next argument is then *PROGRAM*, **-p**, **-h**, **-V**, **--list-profiles** or **--**.
 
 **--list-profiles**
-: Print the profiles found, one per line: the name (padded to 20 columns) and its description when it has one. A name found in an earlier folder hides the same name in later folders. Exit 0.
+: Print the profiles found, one per line: the name (padded to 21 columns, at least one space) and its description when it has one. A name found in an earlier folder hides the same name in later folders. Exit 0.
 
 **--**
 : End of options: *PROGRAM* may begin with a dash.
@@ -148,7 +148,7 @@ cwd	string	Folder to start in. A leading **~/** (or **~**) is the home folder. I
 description	string	Shown by **--list-profiles**.
 [env]	table of strings	Each *NAME* = "*value*" is exported for the program (and the compositor). *NAME* must be letters, digits and underscore, not starting with a digit.
 
-Strings are "double quoted" (with **\"** and **\\** the only escapes) or 'single quoted' (as written). Comments start with **#**. Only an **[env]** table is known, values are strings only, and unknown keys are errors. A mistake in a profile ends **dkde-run** with status 2 and "dkde-run: *FILE*: line *N*: *problem*" where the problem is one of: "a string is not closed, or has an escape other than \" and \\", "unexpected text after the string", "arrays hold strings only", "an array is not closed", "expected , or ] in the array", "a value must be a "string" or an array of strings", "only an [env] table is known", "expected key = value", "not a variable name: *NAME*", "*KEY* must be a string", "args must be an array of strings", "unknown key: *KEY*". A profile with no *command*: "dkde-run: *FILE*: no command = "..." line". A missing profile: "dkde-run: no profile called '*NAME*'; looked for *NAME*.toml in:" followed by the folders above, exit 2.
+Strings are "double quoted" (with **\"** and **\\** the only escapes) or 'single quoted' (as written). Comments start with **#**. Only an **[env]** table is known, values are strings only, and unknown keys are errors. A mistake in a profile ends **dkde-run** with status 2 and "dkde-run: *FILE*: line *N*: *problem*" where the problem is one of: "a string is not closed, or has an escape other than \" and \\", "unexpected text after the string", "unexpected text after the array", "arrays hold strings only", "an array is not closed", "expected , or ] in the array", "a value must be a "string" or an array of strings", "only an [env] table is known", "expected key = value", "not a variable name: *NAME*", "*KEY* must be a string", "args must be an array of strings", "unknown key: *KEY*". A profile with no *command*: "dkde-run: *FILE*: no command = "..." line". A missing profile: "dkde-run: no profile called '*NAME*'; looked for *NAME*.toml in:" followed by the folders above, exit 2.
 
 # ENVIRONMENT
 **XDG_RUNTIME_DIR**
@@ -172,7 +172,7 @@ Strings are "double quoted" (with **\"** and **\\** the only escapes) or 'single
 **DKDE_STREAM_FPS**, **DKDE_STREAM_STATS**, **DKDE_STREAM_KEYLOG**
 : Inline mode only; passed through to **dkde-stream**(1).
 
-Variables **dkde-run** sets for its children: **DKDE_RUN_STATUS** (the status file), **XDG_SESSION_TYPE**, **XDG_CURRENT_DESKTOP**; with **--inline** also **DKDE_TTY**, **DKDE_OUTPUT_SIZE**, **WLR_BACKENDS=headless**, **WLR_LIBINPUT_NO_DEVICES=1** and **DKDE_RUN_LOG**. The compositor sets **WAYLAND_DISPLAY**, **DKDE_SESSION_COMPOSITOR** and **DKDE_SESSION_PID** for the program.
+Variables **dkde-run** sets for its children: **DKDE_RUN_STATUS** (the status file), **XDG_SESSION_TYPE**, **XDG_CURRENT_DESKTOP**; with **--inline** also **DKDE_TTY**, **DKDE_OUTPUT_SIZE**, **WLR_BACKENDS=headless**, **WLR_LIBINPUT_NO_DEVICES=1**, **DKDE_RUN_LOG**, **DKDE_RUN_ERRLOG** and, when a log file is used and **DKDE_LOG_FILE** is not already set, **DKDE_LOG_FILE** (the same log). The compositor sets **WAYLAND_DISPLAY**, **DKDE_SESSION_COMPOSITOR** and **DKDE_SESSION_PID** for the program.
 
 # FILES
 *~/.config/dkde/run/*, */etc/dkde/run/*, */usr/local/share/dkde/run/*, */usr/share/dkde/run/*
@@ -269,4 +269,4 @@ dkde-stream(1), dkde-compositor(1), dkde-session(1), dkde-seatd(8), dkde.toml(5)
 *docs/dkde-run-ubuntu.md* and *docs/dkde-run-resources.md* in the source tree describe group setup on Ubuntu and the resources a run uses.
 
 # VERSION
-Describes dkde-run from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).
+Describes dkde-run from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).

@@ -26,6 +26,7 @@ pub fn current(text: []const u8) Choice {
 /// The file's text with the two lines set for `choice`; other lines (and their order) are kept.
 pub fn set(a: std.mem.Allocator, text: []const u8, choice: Choice) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const line = std.mem.trim(u8, raw, " \t\r");

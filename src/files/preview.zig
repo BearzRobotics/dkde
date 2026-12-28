@@ -232,6 +232,7 @@ fn headerOnlyPng(out: *[45]u8, w: u32, h: u32) void {
 test "a small file that claims a huge picture is not previewed" {
     const root = glib.Dir.makeTmp("dkde-preview-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer common.testtmp.wipe(root);
     var header: [45]u8 = undefined;
     for ([_]struct { w: u32, h: u32, too_big: bool }{ .{ .w = 20, .h = 10, .too_big = false }, .{ .w = 40_000, .h = 40_000, .too_big = true } }) |case| {
         headerOnlyPng(&header, case.w, case.h);

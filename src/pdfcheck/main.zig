@@ -351,11 +351,16 @@ pub fn main(init: std.process.Init.Minimal) !void {
 
     const argv = init.args.vector;
     var i: usize = 1;
+    var ended_options = false; // after a bare `--` every argument is a path, even one starting with a dash
     while (i < argv.len) : (i += 1) {
         const arg: [:0]const u8 = std.mem.span(argv[i]);
         const eql = std.mem.eql;
         const next: ?[:0]const u8 = if (i + 1 < argv.len) std.mem.span(argv[i + 1]) else null;
-        if (eql(u8, arg, "--pages")) {
+        if (ended_options) {
+            paths.append(a, arg) catch return;
+        } else if (eql(u8, arg, "--")) {
+            ended_options = true;
+        } else if (eql(u8, arg, "--pages")) {
             opt.pages = std.fmt.parseInt(usize, next orelse return usage(), 10) catch return usage();
             i += 1;
         } else if (eql(u8, arg, "--scale")) {

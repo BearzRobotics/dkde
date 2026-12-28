@@ -645,7 +645,8 @@ const Parser = struct {
         // An exponent only when digits follow, so "2e" is 2·e.
         if (end + 1 < r.len and (r[end] == 'e' or r[end] == 'E')) {
             var look = end + 1;
-            if (look < r.len and (r[look] == '+' or r[look] == '-')) look += 1;
+            // The minus sign the calculator itself prints (U+2212) counts as the ASCII one.
+            if (look < r.len and (r[look] == '+' or r[look] == '-')) look += 1 else if (std.mem.startsWith(u8, r[look..], "\u{2212}")) look += "\u{2212}".len;
             if (look < r.len and std.ascii.isDigit(r[look])) {
                 end = look;
                 while (end < r.len and std.ascii.isDigit(r[end])) end += 1;
@@ -666,7 +667,11 @@ const Parser = struct {
             }
             break :blk plain[0..kept];
         };
-        const n = num.parseDecimal(self.a, digits) catch |e| return self.fail(e);
+        const ascii_digits = if (std.mem.indexOf(u8, digits, "\u{2212}")) |at| blk: {
+            const joined = try std.mem.concat(self.a, u8, &.{ digits[0..at], "-", digits[at + "\u{2212}".len ..] });
+            break :blk joined;
+        } else digits;
+        const n = num.parseDecimal(self.a, ascii_digits) catch |e| return self.fail(e);
         if (self.mode.programmer and !n.isInteger()) return self.fail(error.NotInteger);
         return try self.node(.{ .number = n });
     }
@@ -2305,6 +2310,35 @@ fn hasWord(text: []const u8, word: []const u8) bool {
     return false;
 }
 
+/// Whether `text` uses the unknown `word`. A one-letter unknown also counts when a number sits
+/// before it (`2x`, implicit multiplication) or a superscript digit after it (`x²`), which
+/// `hasWord` does not accept since there the letter would be part of a longer name.
+fn mentionsUnknown(text: []const u8, word: []const u8) bool {
+    if (hasWord(text, word)) return true;
+    if (word.len != 1 or !std.ascii.isAlphabetic(word[0])) return false;
+    var i: usize = 0;
+    while (i < text.len) : (i += 1) {
+        if (text[i] != word[0]) continue;
+        // Before: a run of digits that itself starts a number (not a name such as `a2`).
+        var start = i;
+        while (start > 0 and (std.ascii.isDigit(text[start - 1]) or text[start - 1] == '.')) start -= 1;
+        const named = start > 0 and (std.ascii.isAlphabetic(text[start - 1]) or text[start - 1] == '_' or text[start - 1] >= 0x80);
+        const before = if (start < i) !named else start == 0 or !(std.ascii.isAlphanumeric(text[start - 1]) or text[start - 1] == '_' or text[start - 1] >= 0x80);
+        if (!before) continue;
+        const rest = text[i + 1 ..];
+        const after = rest.len == 0 or !(std.ascii.isAlphanumeric(rest[0]) or rest[0] == '_') and (rest[0] < 0x80 or isSuperscriptStart(rest));
+        if (after) return true;
+    }
+    return false;
+}
+
+/// Whether `s` starts with a superscript digit: ⁰ ¹ ² ³ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹.
+fn isSuperscriptStart(s: []const u8) bool {
+    if (std.mem.startsWith(u8, s, "\u{B2}") or std.mem.startsWith(u8, s, "\u{B3}") or std.mem.startsWith(u8, s, "\u{B9}")) return true;
+    for ([_][]const u8{ "\u{2070}", "\u{2074}", "\u{2075}", "\u{2076}", "\u{2077}", "\u{2078}", "\u{2079}" }) |sup| if (std.mem.startsWith(u8, s, sup)) return true;
+    return false;
+}
+
 /// How deep solve(, expand(, factor( and simplify( may be nested in one entry.
 const max_wrap = 16;
 
@@ -2322,7 +2356,7 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
             const args = try splitTop(a, inner, ',');
             if (args.len < 1 or args.len > 2) return error.WrongArguments;
             // solve(equation, y): the answer is for y, so y has to be in the equation.
-            if (args.len == 2 and !hasWord(args[0], std.mem.trim(u8, args[1], " "))) return error.WrongArguments;
+            if (args.len == 2 and !mentionsUnknown(args[0], std.mem.trim(u8, args[1], " "))) return error.WrongArguments;
             const eq = if (std.mem.indexOfScalar(u8, args[0], '=') == null) try std.fmt.allocPrint(a, "{s} = 0", .{args[0]}) else args[0];
             inner_mode.solve_only = true;
             return run(a, session, eq, inner_mode, problem);

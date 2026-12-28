@@ -21,6 +21,7 @@ for app in panel term files settings calc edit view tasks snip snap setup greete
 done
 
 for prog in "$bindir"/dkde-*; do
+    case $prog in *.exe) continue ;; esac   # Windows builds cannot run here
     name=$(basename "$prog")
     # No display, no bus, nothing of the user's: a program that wrongly went on
     # to start would find only empty folders. stdin closed so nothing waits.

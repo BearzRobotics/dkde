@@ -52,6 +52,8 @@ test "elf describes /bin/ls" {
     defer r.deinit();
     std.debug.print("elf: message={?s} top-level nodes={d}\n", .{ r.message, r.root.children.items.len });
     for (r.root.children.items) |n| std.debug.print("  {s} [{d}+{d}] {s}\n", .{ n.name, n.start, n.len, n.text });
+    // /bin/ls must be described as something, or the format ran over nothing.
+    try std.testing.expect(r.root.children.items.len > 0);
 }
 
 test "every format loads and runs on junk without crashing" {
@@ -85,4 +87,6 @@ test "every format loads and runs on junk without crashing" {
         if (r.message == null) ran_ok += 1;
     }
     std.debug.print("{d} formats, {d} loaded, {d} parsed /bin/ls without error\n", .{ total, loaded, ran_ok });
+    try std.testing.expect(total > 0);
+    try std.testing.expect(loaded > 0);
 }

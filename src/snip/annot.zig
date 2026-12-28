@@ -254,11 +254,14 @@ pub fn pixelBlock(width: f64) i32 {
 /// "pixelate" tool. `px` holds rows of `channels` bytes per pixel (3 or 4;
 /// an alpha channel is averaged like the others), `stride` bytes apart.
 pub fn pixelate(px: []u8, stride: usize, channels: usize, width: i32, height: i32, rect: RectI, block: i32) void {
-    if (block < 1 or channels < 3) return;
+    // `sum` holds four channels; a picture the buffer cannot hold is left alone rather than read past its end.
+    if (block < 1 or channels < 3 or channels > 4 or width <= 0 or height <= 0) return;
+    if (@as(usize, @intCast(width)) * channels > stride) return;
+    if ((@as(usize, @intCast(height)) - 1) * stride + @as(usize, @intCast(width)) * channels > px.len) return;
     const x0 = std.math.clamp(rect.x, 0, width);
     const y0 = std.math.clamp(rect.y, 0, height);
-    const x1 = std.math.clamp(rect.x + rect.w, 0, width);
-    const y1 = std.math.clamp(rect.y + rect.h, 0, height);
+    const x1 = std.math.clamp(rect.x +| rect.w, 0, width);
+    const y1 = std.math.clamp(rect.y +| rect.h, 0, height);
     var by = y0;
     while (by < y1) : (by += block) {
         var bx = x0;
@@ -458,6 +461,15 @@ test "pixelate is safe on boxes outside or partly outside the picture" {
     pixelate(&px, 9, 3, 3, 3, .{ .x = 10, .y = 10, .w = 5, .h = 5 }, 2);
     pixelate(&px, 9, 3, 3, 3, .{ .x = 1, .y = 1, .w = 0, .h = 0 }, 2);
     try testing.expectEqual(@as(u8, 7), px[0]);
+}
+
+test "pixelate refuses a buffer too small for the picture and huge boxes" {
+    var px: [3 * 3 * 3]u8 = @splat(7);
+    // Claims a taller picture than the buffer holds, a stride too short, and a box that would overflow.
+    pixelate(&px, 9, 3, 3, 30, .{ .x = 0, .y = 0, .w = 3, .h = 30 }, 2);
+    pixelate(&px, 4, 3, 3, 3, .{ .x = 0, .y = 0, .w = 3, .h = 3 }, 2);
+    pixelate(&px, 9, 3, 3, 3, .{ .x = std.math.maxInt(i32), .y = 0, .w = std.math.maxInt(i32), .h = 3 }, 2);
+    for (px) |b| try testing.expectEqual(@as(u8, 7), b);
 }
 
 test "block size follows thickness" {

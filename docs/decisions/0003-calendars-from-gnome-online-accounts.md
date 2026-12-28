@@ -1,6 +1,7 @@
 # 0003 — Calendars from GNOME Online Accounts (Google first, read-only)
 
 **Status:** IMPLEMENTED 2026-11-12 on `build-and-apps`. Extends 0002.
+**Since:** `src/common/dav.zig` sends PROPFIND and REPORT by hand, so CalDAV exists (see 0002); "Why not CalDAV" below is the reasoning of 2026-11-12.
 **Requested by:** the project owner: one place to set up online accounts, built on GOA; all of it optional.
 
 ## Decision

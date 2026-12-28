@@ -31,6 +31,8 @@ pub const LoginPage = struct {
     /// The login screen's file exists and could not be read: the copy lacks what it holds, so it must
     /// not replace the file.
     unreadable: bool = false,
+    /// The page was destroyed: an administrator command that finishes later must not touch its widgets.
+    closed: bool = false,
 
     /// The page lives as long as the window: the controls keep pointers to `cfg`.
     pub fn build(window: *SettingsWindow) *gtk.Box {
@@ -43,6 +45,7 @@ pub const LoginPage = struct {
             .body = gtk.Box.new(.vertical, 12),
             .status = gtk.Label.new(""),
         };
+        _ = gtk.Widget.signals.destroy.connect(page, *LoginPage, &onDestroy, self, .{});
         self.copyCurrent();
         self.cfg = common.Config.load(gpa, "greeter.toml") catch @panic("greeter.toml");
         self.reloadCopy();
@@ -64,6 +67,11 @@ pub const LoginPage = struct {
         page.append(bar.as(gtk.Widget));
         self.fill();
         return page;
+    }
+
+    /// Only the flag: the children are going away in this same call.
+    fn onDestroy(_: *gtk.Box, self: *LoginPage) callconv(.c) void {
+        self.closed = true;
     }
 
     fn workPath() [:0]u8 {
@@ -295,6 +303,7 @@ pub const LoginPage = struct {
     }
 
     fn onApplied(self: *LoginPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         switch (outcome) {
             .ok => self.status.setText(common.tr("Applied. The login screen shows it the next time it appears.")),
             .cancelled => self.status.setText(common.tr("Not applied.")),
@@ -313,6 +322,7 @@ pub const LoginPage = struct {
     }
 
     fn onResetDone(self: *LoginPage, outcome: common.elevate.Outcome, message: []const u8) void {
+        if (self.closed) return;
         if (outcome == .failed) {
             var buf: [400]u8 = undefined;
             const text = std.fmt.bufPrintSentinel(&buf, "{s}", .{message}, 0) catch "";

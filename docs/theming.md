@@ -45,7 +45,12 @@ of fixed colours, so your changes follow dark mode and the accent too.
 | `@dkde_bg`, `@dkde_fg` | window background and text (they swap in dark mode) |
 | `@dkde_warning`, `@dkde_caution`, `@dkde_danger` | yellow, orange, red: fixed, not themed, used for heat maps and "full" bars |
 | `@dkde_osd` | the dark pill behind the volume and brightness display |
-| `@dkde_close` | the window close button's hover red |
+| `@dkde_chrome_alt` | a second chrome shade: title bars, toolbars, status bars |
+| `@dkde_surface`, `@dkde_surface_dim`, `@dkde_container` | what content sits on (lists, fields, cards, menus), a sunken area inside it, a raised area |
+| `@dkde_fg_dim` | secondary text: hints, descriptions, timestamps |
+| `@dkde_outline`, `@dkde_outline_strong` | a quiet border, a border that has to be seen |
+| `@dkde_selection` | a selected row or cell |
+| `@dkde_primary`, `@dkde_success` | the colour under white text on filled buttons; done, connected, healthy |
 
 ## Overriding things: examples
 

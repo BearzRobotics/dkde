@@ -71,6 +71,8 @@ pub fn validRepository(line: []const u8) bool {
     if (rest[0] == '@') {
         const space = std.mem.indexOfAny(u8, rest, " \t") orelse return false;
         if (space == 1) return false;
+        // The tag is written to the file as it is: no newline or other control byte may ride in it.
+        for (rest[0..space]) |c| if (c < ' ' or c == 0x7f) return false;
         rest = std.mem.trim(u8, rest[space..], " \t");
     }
     if (rest.len == 0) return false;
@@ -143,6 +145,7 @@ test "what may be added" {
     try std.testing.expect(!validRepository("http://x/a\nhttp://evil/b"));
     try std.testing.expect(!validRepository("@ http://x/Packages.adb"));
     try std.testing.expect(!validRepository("@tag"));
+    try std.testing.expect(!validRepository("@a\nhttp://evil/b http://x/Packages.adb"));
     try std.testing.expect(validRemoteName("flathub"));
     try std.testing.expect(validRemoteName("my-remote_2.beta"));
     try std.testing.expect(!validRemoteName(""));

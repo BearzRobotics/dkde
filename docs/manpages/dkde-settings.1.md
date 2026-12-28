@@ -1,4 +1,4 @@
-% dkde-settings(1) Version 0.3.9-rc13 | DKDE Manual
+% dkde-settings(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -142,7 +142,7 @@ Taskbar: **Position on screen** (panel.position: bottom, top, left, right; defau
 
 Start menu: the pinned apps list (add with **Pin** from the installed apps; panel.toml [menu] pinned), **Recent apps shown** (menu.recent-count, 0 to 15, default 5) and the **Shut Down command**, **Restart command** and **Log Off command** (menu.shutdown-command, restart-command, logoff-command; empty uses the detected command, shown beside the entry).
 
-Terminal: **Default profile** (terminal.default-profile, default dksh), **Scrollback (lines)** (terminal.scrollback-lines, 0 to 1000000, default 10000), **Reopen last tabs** (terminal.restore-session, default off), **Alt menu shortcuts** (terminal.menu-mnemonics, default off) and one card per profile (groups [profile:NAME] in term.toml, with live preview): command, starting directory, environment (NAME=value;NAME=value), when the program ends (close-on-exit: always, success, never), columns and rows (0 = default), open as (startup: windowed, maximized, fullscreen), title, icon, tab colour, font (default Monospace 11), colour scheme, cursor (block, bar, underline), background opacity (20 to 100, default 100), background picture (background-image, a path), picture fit (cover, contain, stretch, center, tile) and picture strength (0 to 100, default 40), padding (0 to 40, default 4), copy on select (default on) and allow programs to set the clipboard (osc52, default on) and tell me when they do (osc52-notice, default on) and show pictures (images, default on). See term.toml(5) and dkde-term(1).
+Terminal: **Default profile** (terminal.default-profile, default dksh), **Scrollback (lines)** (terminal.scrollback-lines, 0 to 1000000, default 10000), **Reopen last tabs** (terminal.restore-session, default off), **Alt menu shortcuts** (terminal.menu-mnemonics, default off) and one card per profile (groups [profile:NAME] in term.toml, with live preview): command, starting directory, environment (NAME=value;NAME=value), when the program ends (close-on-exit: always, success, never), columns and rows (0 = default), open as (startup: windowed, maximized, fullscreen), title, icon, tab colour, font (default Monospace 11), colour scheme, cursor (block, bar, underline), background opacity (20 to 100, default 100), background picture (background-image, a path), picture fit (cover, contain, stretch, center, tile) and picture strength (0 to 100, default 40), padding (0 to 40, default 4), copy on select (default off) and allow programs to set the clipboard (osc52, default on) and tell me when they do (osc52-notice, default on) and show pictures (images, default on). See term.toml(5) and dkde-term(1).
 
 
 ## Keyboard, Mouse, Sound, Bluetooth and Language
@@ -330,4 +330,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-settings as of DKDE 0.3.9-rc13 (with later unreleased changes).
+This manual describes dkde-settings as of DKDE 0.3.9-rc31 (with later unreleased changes).

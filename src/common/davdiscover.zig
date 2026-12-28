@@ -104,7 +104,14 @@ pub fn find(allocator: std.mem.Allocator, io: std.Io, url: []const u8, creds: da
     const a = arena_state.allocator();
 
     var out: std.ArrayList(Found) = .empty;
-    errdefer freeFound(allocator, out.items);
+    // Not freeFound(out.items): that frees a slice shorter than the list's capacity, which the allocator rejects.
+    errdefer {
+        for (out.items) |f| {
+            allocator.free(f.url);
+            allocator.free(f.name);
+        }
+        out.deinit(allocator);
+    }
 
     // 1. What is at the address itself?
     const first = try propfind(a, io, url, creds, 0, davxml.propfind_discover);
@@ -153,9 +160,31 @@ fn add(allocator: std.mem.Allocator, out: *std.ArrayList(Found), url: []u8, disp
         const trimmed = std.mem.trimEnd(u8, url, "/");
         name = trimmed[(std.mem.lastIndexOfScalar(u8, trimmed, '/') orelse 0) + 1 ..];
     }
-    const copy = try allocator.dupe(u8, name[0..@min(name.len, 80)]);
+    // At most 80 bytes, not through the middle of a character: the name is shown in a label.
+    var cut = @min(name.len, 80);
+    while (cut > 0 and cut < name.len and (name[cut] & 0xC0) == 0x80) cut -= 1;
+    const copy = try allocator.dupe(u8, name[0..cut]);
     errdefer allocator.free(copy);
     try out.append(allocator, .{ .url = url, .name = copy });
+}
+
+test "a long name is cut at a character" {
+    const a = std.testing.allocator;
+    var out: std.ArrayList(Found) = .empty;
+    defer {
+        for (out.items) |f| {
+            a.free(f.url);
+            a.free(f.name);
+        }
+        out.deinit(a);
+    }
+    // 79 ASCII bytes, then a two-byte character that would straddle byte 80.
+    var long: [83]u8 = undefined;
+    @memset(long[0..79], 'a');
+    @memcpy(long[79..], "\u{e9}\u{e9}");
+    try add(a, &out, try a.dupe(u8, "https://h.example/c/"), &long);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(out.items[0].name));
+    try std.testing.expectEqual(@as(usize, 79), out.items[0].name.len);
 }
 
 test "addresses are resolved against where they came from" {

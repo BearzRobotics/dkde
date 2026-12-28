@@ -1,6 +1,6 @@
 # dkde-term audit roadmap
 
-Source: the read-through audit of `src/term/` (rc30). Nothing here has been fixed yet.
+Source: the read-through audit of `src/term/` (rc30). This was written before the fixes; the status line at the end of each phase says what was done (phases 1-6), and the test counts quoted there are the counts of that day (src/term now has more).
 Findings marked **(unverified)** were reasoned from the code, not reproduced: write the failing test or
 reproduction first, and drop the item if it does not fail.
 

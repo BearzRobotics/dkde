@@ -117,7 +117,7 @@ const Snip = struct {
             .window = gtk.ApplicationWindow.new(app),
             .preview = gtk.Picture.new(),
             .status = gtk.Label.new(common.tr("Choose what to capture")),
-            .delay = gtk.SpinButton.newWithRange(0, 30, 1),
+            .delay = gtk.SpinButton.newWithRange(0, 60, 1),
         };
         if (!wayland_display) {
             self.desktop = x11desktop.X11.create(allocator, ignoreChange, ignoreChange, self, null);
@@ -988,7 +988,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
         \\                  the wheel is turned for you; one tall picture
         \\Modifiers (a value goes in the next argument, not --opt=value):
         \\  --area X,Y,W,H  editor starts with this area (pixels) chosen
-        \\  --delay SECONDS wait before capturing, 0-30 (default 0)
+        \\  --delay SECONDS wait before capturing, 0-60 (default 0)
         \\
         \\Bad coordinates or numbers are ignored without a message.
         \\Needs wlr-screencopy (Wayland) or X11. Exit 0; 2 unknown option.
@@ -1185,6 +1185,7 @@ test "a second screenshot of one second gets its own name" {
     const a = std.testing.allocator;
     const dir = glib.Dir.makeTmp("dkde-snip-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(dir);
+    defer common.testtmp.wipe(dir);
     const first = freeName(a, std.mem.span(dir), "shot.png").?;
     defer a.free(first);
     try std.testing.expect(std.mem.endsWith(u8, first, "/shot.png"));

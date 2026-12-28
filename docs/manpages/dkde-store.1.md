@@ -1,4 +1,4 @@
-% dkde-store(1) Version 0.3.9-rc13 | DKDE Manual
+% dkde-store(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-18
 
@@ -25,7 +25,7 @@ The window has three parts: on the left the **sidebar** (Home, All apps, the cat
 
 Searching: type words; every word must occur (any case) in the app's name, summary or ID. The list is sorted by name, ignoring case; during a search, what you typed comes first (the exact name, then names that start with it, then names that contain it).
 
-**Show everything (libraries and tools too)** (check box at the bottom): by default only things people start (apps) are listed; with the box ticked libraries, command-line tools and add-on packages are listed too. How "app" is decided is described under APK; for Flatpak every application is an app.
+**Show libraries and tools** (check box at the bottom): by default only things people start (apps) are listed; with the box ticked libraries, command-line tools and add-on packages are listed too. How "app" is decided is described under APK; for Flatpak every application is an app.
 
 The **Output** button at the bottom shows what the package commands printed: each command line ("$ apk ...") and its output, including why it failed. Long output keeps its first and last 12000 bytes.
 
@@ -72,7 +72,7 @@ Repositories: with none named in store.toml, apk's own list (/etc/apk/repositori
 
 **Free and non-free software.** A repository can publish `licenses.json` and `licenses.json.sig` beside `catalog.json`: one row per package with `license` (an SPDX expression), `status` (**free**, **nonfree** or **unknown**) and a `reason`. The file counts only when its signature (the base64 of an RSA SHA-256 signature, made with the key apk checks `Packages.adb` with) matches a key in */etc/apk/keys*; otherwise it is ignored and nothing is badged. dkde does not decide what is free: it shows the repository's verdict. A non-free package gets a **Not free software** badge in the list (the reason is its tooltip) and the reason on its page; **unknown** means not reviewed yet and is never shown as non-free. The drop-down under the list chooses *Free and non-free*, *Only free software* or *Hide non-free software* and is remembered in store.toml (`[view] freedom = "all" | "free_only" | "hide_nonfree"`). A package page also has **About the licence**: in plain words what each licence in the package's licence expression permits, requires and forbids (for the common licences; a custom licence says its terms are the package's own), with a link to the full text. A summary, not legal advice.
 
-**What is an app.** apk's index does not say. A repository can publish a *catalog*, `catalog.json` beside `Packages.adb`: a JSON array of objects with `package`, and optionally `name`, `summary`, `categories` (freedesktop.org categories of the desktop entry) and `icon`. When the catalogs of all repositories were read, the apps are exactly the packages they list, with their names, summaries, categories and icons. If only some could be read, packages listed by a catalog and those that look like apps are shown. Without any catalog a guess is made: not a name ending in -dev, -devel, -doc, -static, -lang, -libs, -openrc, -dinit, -dbg, -pyc, -common, -data or a completion package; not starting with "lib"; provides a command (`cmd:`) and depends on a GUI library (GTK, libadwaita, Qt 5/6 Widgets or Gui, SDL2/3, X11, Wayland client). The guess misses apps that bundle their toolkit and admits some tools, so with no catalog the list can be noisy; tick Show everything to see the rest. A package that is installed but offered by no repository is listed (as not an app). **Signature.** A repository can publish `catalog.json.sig` beside it: the base64 of an RSA SHA-256 signature of the file, made with a key whose public half is in /etc/apk/keys (the same as for `licenses.json.sig`). A catalog whose signature does not match is ignored, and the list falls back to guessing for it. A catalog with no signature is used (a note is logged), unless store.toml has `require-signed-catalog = true` under `[apk]`, which refuses it. The catalog only decides names, summaries, categories, icons and what counts as an app; apk checks the packages themselves against its own signed index.
+**What is an app.** apk's index does not say. A repository can publish a *catalog*, `catalog.json` beside `Packages.adb`: a JSON array of objects with `package`, and optionally `name`, `summary`, `categories` (freedesktop.org categories of the desktop entry) and `icon`. When the catalogs of all repositories were read, the apps are exactly the packages they list, with their names, summaries, categories and icons. If only some could be read, packages listed by a catalog and those that look like apps are shown. Without any catalog a guess is made: not a name ending in -dev, -devel, -doc, -static, -lang, -libs, -openrc, -dinit, -dbg, -pyc, -common, -data or a completion package; not starting with "lib"; provides a command (`cmd:`) and depends on a GUI library (GTK, libadwaita, Qt 5/6 Widgets or Gui, SDL2/3, X11, Wayland client). The guess misses apps that bundle their toolkit and admits some tools, so with no catalog the list can be noisy; tick Show libraries and tools to see the rest. A package that is installed but offered by no repository is listed (as not an app). **Signature.** A repository can publish `catalog.json.sig` beside it: the base64 of an RSA SHA-256 signature of the file, made with a key whose public half is in /etc/apk/keys (the same as for `licenses.json.sig`). A catalog whose signature does not match is ignored, and the list falls back to guessing for it. A catalog with no signature is used (a note is logged), unless store.toml has `require-signed-catalog = true` under `[apk]`, which refuses it. The catalog only decides names, summaries, categories, icons and what counts as an app; apk checks the packages themselves against its own signed index.
 
 Categories without a catalog are guessed from words in the name and summary; with one, from the first catalog category that maps (Network, WebBrowser, Email to Internet; Office; Graphics; AudioVideo, Audio, Video to Audio and video; Game; Development; System, Settings; Utility); otherwise Utilities or Other.
 
@@ -108,7 +108,7 @@ Descriptions, developers, licenses, websites, categories, screenshot addresses a
 
 # DATA FLOW
 ```text
- sidebar view + search words + "Show everything"
+ sidebar view + search words + "Show libraries and tools"
                   |
  apk / flatpak  --+--> reading commands (no root) --> parsed list --> app list
                                                                         |
@@ -233,7 +233,7 @@ Only the apk package-changing commands run as root, through sudo, and only when 
 One change at a time; the install buttons are disabled during it. Closing the window while a read is running stops the commands it started; closing during a change hides the window until the change has ended (see DESCRIPTION). Running two stores at once, or a store beside `apk` in a terminal, is allowed, but apk's own database lock may make one of them fail with a message in Output.
 
 # COMPATIBILITY
-Linux with GTK 4 on Wayland or X11. apk 3 (the JSON query format) is required for the apk provider; the interface was developed with apk-tools 3.0.11 (per docs/appstore.md). Flatpak: any version with `remote-ls --columns`. Other package systems (apt, pacman) are not supported: a provider for them would need adding to the program.
+Linux with GTK 4 on Wayland or X11. apk 3 (the JSON query format) is required for the apk provider; the interface was developed with apk-tools 3.0.11 (per docs/appstore.md). Flatpak: any version with `remote-ls --columns`. apt needs apt-get, apt-cache and dpkg-query. Other package systems (pacman, dnf) are not supported: a provider for them would need adding to the program.
 
 # LIMITATIONS
 - No ratings, reviews or per-app permissions; no Snap or AppImage support. One screenshot, for Flathub apps only.
@@ -269,4 +269,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-store as of DKDE 0.3.9-rc13 (with later unreleased changes). The design notes are in docs/appstore.md in the source tree.
+This manual describes dkde-store as of DKDE 0.3.9-rc31 (with later unreleased changes). The design notes are in docs/appstore.md in the source tree.

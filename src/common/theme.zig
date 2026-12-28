@@ -17,6 +17,7 @@ const glib = @import("glib2");
 const toml = @import("toml");
 
 const fsio = @import("fsio.zig");
+const testtmp = @import("testtmp.zig");
 const paths = @import("paths.zig");
 
 const log = std.log.scoped(.theme);
@@ -417,6 +418,7 @@ test "the folder search finds an installed theme and lists it once" {
     const a = std.testing.allocator;
     const made = glib.Dir.makeTmp("dkde-theme-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(made);
+    defer testtmp.wipe(made);
     const root = std.mem.span(made);
     // A themes folder with two themes, one of them broken.
     try put(a, root, "one/theme.toml", "[theme]\nname = \"Zed\"\ndescription = \"d\"\n");

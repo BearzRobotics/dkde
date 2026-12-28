@@ -29,8 +29,8 @@ pub fn parseCoreTimes(content: []const u8, out: []CpuTimes) usize {
         var i: usize = 0;
         while (fields.next()) |field| : (i += 1) {
             const value = std.fmt.parseInt(u64, field, 10) catch break;
-            if (i < 8) total += value;
-            if (i == 3 or i == 4) idle += value;
+            if (i < 8) total +|= value;
+            if (i == 3 or i == 4) idle +|= value;
         }
         if (i < 4) continue;
         out[n] = .{ .total = total, .idle = idle };
@@ -93,10 +93,10 @@ pub fn countCpuList(list: []const u8) u32 {
         if (std.mem.indexOfScalar(u8, part, '-')) |dash| {
             const lo = std.fmt.parseInt(u32, part[0..dash], 10) catch continue;
             const hi = std.fmt.parseInt(u32, part[dash + 1 ..], 10) catch continue;
-            if (hi >= lo) n += hi - lo + 1;
+            if (hi >= lo) n +|= (hi - lo) +| 1;
         } else {
             _ = std.fmt.parseInt(u32, part, 10) catch continue;
-            n += 1;
+            n +|= 1;
         }
     }
     return n;
@@ -135,8 +135,8 @@ pub fn parseCacheSize(text: []const u8) ?u64 {
     const value = std.fmt.parseInt(u64, t[0 .. t.len - 1], 10) catch return null;
     return switch (t[t.len - 1]) {
         'K' => value,
-        'M' => value * 1024,
-        'G' => value * 1024 * 1024,
+        'M' => value *| 1024,
+        'G' => value *| (1024 * 1024),
         else => null,
     };
 }
@@ -226,7 +226,7 @@ pub fn parseWirelessQuality(content: []const u8, name: []const u8) ?u32 {
         _ = it.next() orelse return null; // status
         const link = std.mem.trimEnd(u8, it.next() orelse return null, ".");
         const q = std.fmt.parseInt(u32, link, 10) catch return null;
-        return @min(100, q * 100 / 70);
+        return @intCast(@min(@as(u64, 100), @as(u64, q) * 100 / 70));
     }
     return null;
 }
@@ -236,7 +236,9 @@ pub fn parseUptime(content: []const u8) ?u64 {
     var it = std.mem.tokenizeAny(u8, content, " \n");
     const text = it.next() orelse return null;
     const secs = std.fmt.parseFloat(f64, text) catch return null;
-    return @intFromFloat(@max(0, secs));
+    // "nan", "inf" and values past u64 parse as floats but cannot be converted.
+    if (std.math.isNan(secs)) return null;
+    return @intFromFloat(std.math.clamp(secs, 0, 1e18));
 }
 
 pub const PciNames = struct { vendor: ?[]const u8 = null, device: ?[]const u8 = null };
@@ -416,6 +418,19 @@ test "net dev and wireless" {
     try std.testing.expect(parseNetDev(dev, "wlan0") == null);
     const wl = "Inter-| sta-|\n face | tus | link\n wlan0: 0000   35.  -60.  -256   0 0 0 0 0 0\n";
     try std.testing.expectEqual(@as(?u32, 50), parseWirelessQuality(wl, "wlan0"));
+}
+
+test "numbers from /proc and /sys that are huge or odd do not overflow" {
+    var out: [2]CpuTimes = undefined;
+    const big = "cpu0 18446744073709551615 18446744073709551615 0 0 0 0 0 0\n";
+    try std.testing.expectEqual(@as(usize, 1), parseCoreTimes(big, &out));
+    try std.testing.expectEqual(@as(u64, std.math.maxInt(u64)), out[0].total);
+    try std.testing.expectEqual(@as(u32, std.math.maxInt(u32)), countCpuList("0-4294967295,1"));
+    try std.testing.expectEqual(@as(?u64, std.math.maxInt(u64)), parseCacheSize("18446744073709551615G"));
+    try std.testing.expectEqual(@as(?u32, 100), parseWirelessQuality(" w: 0 4294967295. -1 -1\n", "w"));
+    try std.testing.expect(parseUptime("nan 1") == null);
+    try std.testing.expect(parseUptime("inf 1").? > 0);
+    try std.testing.expectEqual(@as(?u64, 0), parseUptime("-5 1"));
 }
 
 test "uptime" {

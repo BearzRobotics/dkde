@@ -10,8 +10,8 @@ screen changed after the clicks, and the last three; a scenario with neither a t
 
     tests/dialogs-x11.py [--keep] [--bindir DIR] [NAME ...]
 
-Pictures go to a new folder under $TMPDIR (default /tmp) that is printed at the end; the script deletes nothing,
-so remove the folder when you have looked (--keep is accepted and changes nothing). Needs Xvfb, xdotool, ImageMagick `import`, dbus-run-session.
+Pictures go to a new folder under $TMPDIR (default /tmp). The folder is deleted when the script ends, also after
+a failure; with --keep it stays and its path is printed. Needs Xvfb, xdotool, ImageMagick `import`, dbus-run-session.
 Nothing of the person's own is touched: no real HOME, keyring, bus or power commands.
 
 Mouse positions are for the 1280x800 screen and the window places dkde-wm gives these programs; if a toolbar moves
@@ -22,6 +22,7 @@ dialog opened.
 
 Exit status: 0 passed, 1 failed, 77 nothing could be run (a tool is missing, or every program is not built).
 """
+import atexit
 import os
 import re
 import shutil
@@ -162,9 +163,12 @@ def main():
         i = args.index("--bindir")
         bindir = args[i + 1]
         del args[i:i + 2]
+    keep = "--keep" in args
     names = [a for a in args if not a.startswith("--")] or list(SCENARIOS)
     need("Xvfb", "xdotool", "import", "dbus-run-session")
     out = Path(tempfile.mkdtemp(prefix="dkde-dialogs-"))
+    if not keep:
+        atexit.register(shutil.rmtree, out, True)
     failed = 0
     ran = 0
     alive_only = []
@@ -193,7 +197,8 @@ def main():
             else:
                 alive_only.append(name)
                 print("ALIVE-ONLY %-14s no title to check: the program survived, nothing shows a dialog opened" % name)
-    print("pictures in", out)
+    if keep:
+        print("pictures in", out)
     if alive_only:
         print("%d scenario(s) are alive-only, not counted as dialog checks: %s" % (len(alive_only), ", ".join(alive_only)))
     if failed:

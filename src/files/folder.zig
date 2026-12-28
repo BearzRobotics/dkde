@@ -16,6 +16,7 @@ const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
+const common = @import("common");
 
 const log = std.log.scoped(.files);
 const allocator = std.heap.c_allocator;
@@ -567,6 +568,7 @@ fn touch(dir: []const u8, name: []const u8) !void {
 test "a folder lists its files, then follows files being added and removed" {
     const root = glib.Dir.makeTmp("dkde-folder-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer common.testtmp.wipe(root);
     const base = std.mem.span(root);
     var i: usize = 0;
     while (i < 300) : (i += 1) {
@@ -614,6 +616,7 @@ test "a folder lists its files, then follows files being added and removed" {
 test "a folder that cannot be watched is looked at again, so files still come and go" {
     const root = glib.Dir.makeTmp("dkde-folder-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer common.testtmp.wipe(root);
     const base = std.mem.span(root);
     var i: usize = 0;
     while (i < 20) : (i += 1) {

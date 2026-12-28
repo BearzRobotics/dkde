@@ -294,6 +294,10 @@ pub fn openUri(uri: [*:0]const u8) void {
     }
 }
 
+test "nothing to start is not started" {
+    try std.testing.expect(!trySpawn(std.testing.allocator, &.{}, null));
+}
+
 test "only dkde's programs keep our log" {
     try std.testing.expect(isOurs("/usr/bin/dkde-files"));
     try std.testing.expect(!isOurs("firefox"));
@@ -308,6 +312,7 @@ pub fn spawnIn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]c
 
 /// `spawnIn`, saying whether the program could be started.
 pub fn trySpawn(allocator: std.mem.Allocator, argv: []const []const u8, cwd: ?[]const u8) bool {
+    if (argv.len == 0) return false;
     // dkde binaries sit next to each other; this also covers uninstalled builds.
     const sibling = siblingBinary(allocator, argv[0]);
     defer if (sibling) |path| allocator.free(path);
@@ -501,8 +506,14 @@ pub fn commandArgv(allocator: std.mem.Allocator, info: *gio.AppInfo) ?[][]u8 {
     if (glib.shellParseArgv(commandline, &argc, &argv, null) == 0) return null;
     defer glib.strfreev(argv);
 
+    // The return type is optional, so an errdefer would never run: the arguments made so far are freed here
+    // when a later one fails (and the list itself, whose capacity is larger than its length).
     var out: std.ArrayList([]u8) = .empty;
-    errdefer freeArgv(allocator, out.items);
+    var done = false;
+    defer if (!done) {
+        for (out.items) |a| allocator.free(a);
+        out.deinit(allocator);
+    };
     for (argv[0..@intCast(argc)]) |arg| {
         const copy = (expandCodes(allocator, std.mem.span(arg.?)) catch return null) orelse continue;
         out.append(allocator, copy) catch {
@@ -510,7 +521,9 @@ pub fn commandArgv(allocator: std.mem.Allocator, info: *gio.AppInfo) ?[][]u8 {
             return null;
         };
     }
-    return out.toOwnedSlice(allocator) catch null;
+    const owned = out.toOwnedSlice(allocator) catch return null;
+    done = true;
+    return owned;
 }
 
 pub fn freeArgv(allocator: std.mem.Allocator, argv: [][]u8) void {

@@ -1,4 +1,4 @@
-% DKDE-FILES(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-FILES(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -33,7 +33,7 @@ There are no other public options. **--service** is a background mode: it answer
 
 # OPERANDS
 DIRECTORY
-: A folder to show first, as a path or a URI (a relative path is relative to the current directory); the home folder when omitted. Only the first operand is used and it must be the first argument. If it names an archive file (see ARCHIVES), the folder containing it is shown and the archive is opened. What happens for a path that does not exist is not verified. Only one location is opened per start; use tabs for more. To open a name that starts with **-**, give an absolute or **./** path.
+: A folder to show first, as a path or a URI (a relative path is relative to the current directory); the home folder when omitted. Only the first operand is used and it must be the first argument. If it names an archive file (see ARCHIVES), the folder containing it is shown and the archive is opened. If it names any other file that is on this computer, the folder holding it is shown with the file chosen. Only one location is opened per start; use tabs for more. To open a name that starts with **-**, give an absolute or **./** path.
 
 # KEYBOARD
 | Keys | Action |
@@ -244,10 +244,9 @@ Check the exit status in a script: 0 after a normal close, 2 for an unknown opti
 * The administrator password goes only to sudo's standard input; it is not stored.
 
 # LIMITATIONS
-* Not unique: each start makes a new window (no D-Bus service); tabs and Open in New Window are inside one process.
+* Not unique: each start makes a new window (the application is not single-instance, because the session has no session D-Bus for it); tabs and Open in New Window are inside one process.
 * Network locations need gvfs; phones and cameras need the gvfs MTP, gphoto2 or afc backends.
 * Changes in an opened archive are not written back.
-* Not verified: behaviour when the DIRECTORY operand is a plain file that is not an archive.
 
 # TROUBLESHOOTING
 The Trash is missing on a USB drive
@@ -260,4 +259,4 @@ Phone does not show files
 **files.toml**(5), **term.toml**(5), dkde-settings(1), dkde-edit(1), dkde-help(1)
 
 # VERSION
-Describes dkde-files from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-files from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -1579,7 +1579,7 @@ test "copied folders keep their permissions, and merging leaves the target's alo
 
 test "copying a directory tree copies every file and keeps the source" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
 
     const src_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/src", .{base}, 0);
@@ -1610,7 +1610,7 @@ test "copying a directory tree copies every file and keeps the source" {
 
 test "moving a directory removes the source" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
 
     const src_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/src", .{base}, 0);
@@ -1636,7 +1636,7 @@ test "moving a directory removes the source" {
 
 test "copying into the folder the items are in makes copies instead of asking" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
 
     const sub_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/sub", .{base}, 0);
@@ -1668,7 +1668,7 @@ test "copying into the folder the items are in makes copies instead of asking" {
 
 test "a local copy counts its files and bytes first and ends with all of them done" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     const src_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/src/deeper", .{base}, 0);
     defer std.testing.allocator.free(src_path);
@@ -1720,7 +1720,7 @@ fn inodeOf(f: *gio.File) !u64 {
 
 test "a move within one disk renames at once" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     const dest_path = try std.fmt.allocPrintSentinel(std.testing.allocator, "{s}/dest", .{base}, 0);
     defer std.testing.allocator.free(dest_path);
@@ -1778,7 +1778,7 @@ fn expectContent(base: []const u8, name: []const u8, content: []const u8) !void 
 
 test "deleting a tree deletes its links, never what they point to" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     try makeFolder(base, "precious/inner");
     try writeFile(base, "precious/keep.txt", "keep");
@@ -1812,7 +1812,7 @@ test "a folder on another device is told apart, and the name of an entry is foun
 
 test "a tree that cannot be emptied says what stayed" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     try makeFolder(base, "tree/locked");
     try writeFile(base, "tree/locked/stays.txt", "x");
@@ -1835,7 +1835,7 @@ test "a tree that cannot be emptied says what stayed" {
 
 test "moving onto the same files through a linked folder leaves them alone" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     try makeFolder(base, "docs/folder");
     try writeFile(base, "docs/report.txt", "report");
@@ -1861,7 +1861,7 @@ test "moving onto the same files through a linked folder leaves them alone" {
 
 test "a folder is not copied into itself by way of a link" {
     const root = glib.Dir.makeTmp("dkde-ops-XXXXXX", null) orelse return error.NoTmp;
-    defer glib.free(root);
+    defer removeScratch(root);
     const base = std.mem.span(root);
     try makeFolder(base, "src/sub");
     try writeFile(base, "src/a.txt", "a");

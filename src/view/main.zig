@@ -105,6 +105,38 @@ fn isAlive(v: *const Viewer) bool {
     return false;
 }
 
+/// Each viewer gets a number nobody else has had. A closed viewer's memory is soon given to the next one, so an
+/// answer that arrives late (a picker, a portal, a question) is checked against the number it was asked with as
+/// well as the address (R9-APP-012).
+var next_serial: u64 = 1;
+
+/// True when `v` is a live viewer and the very one that was given `serial`.
+fn isCurrent(v: *const Viewer, serial: u64) bool {
+    return v.serial == serial and isAlive(v);
+}
+
+/// What a question or picker keeps of the viewer that asked it: the viewer and its number.
+const Ticket = struct {
+    viewer: *Viewer,
+    serial: u64,
+
+    fn make(v: *Viewer) ?*Ticket {
+        const k = c_alloc.create(Ticket) catch return null;
+        k.* = .{ .viewer = v, .serial = v.serial };
+        return k;
+    }
+
+    /// Frees the ticket; the viewer if it is still the one that asked.
+    fn redeem(k: *Ticket) ?*Viewer {
+        defer c_alloc.destroy(k);
+        return if (isCurrent(k.viewer, k.serial)) k.viewer else null;
+    }
+
+    fn release(k: *Ticket) void {
+        c_alloc.destroy(k);
+    }
+};
+
 const Viewer = struct {
     gpa: std.mem.Allocator,
     app: *gtk.Application,
@@ -147,6 +179,8 @@ const Viewer = struct {
     loading: bool = false,
     /// Questions open about a file: the slideshow waits for them.
     asking: u32 = 0,
+    /// Never the same for two viewers; see `isCurrent`.
+    serial: u64 = 0,
 
     anim_iter: ?*gdkpixbuf.PixbufAnimationIter = null,
     anim_timer: c_uint = 0,
@@ -177,6 +211,10 @@ const Viewer = struct {
         self.* = .{
             .gpa = gpa,
             .app = app,
+            .serial = blk: {
+                next_serial += 1;
+                break :blk next_serial - 1;
+            },
             .window = gtk.ApplicationWindow.new(app),
             .config = try common.Config.load(gpa, "view.toml"),
             .menu_bar = undefined,
@@ -669,17 +707,19 @@ const Viewer = struct {
         const filters = gio.ListStore.new(gtk.FileFilter.getGObjectType());
         defer filters.as(gobject.Object).unref();
         filters.append(filter.as(gobject.Object));
+        const ticket = Ticket.make(self) orelse return;
         common.filepicker.show(.{
             .kind = .open_multiple,
             .parent = self.window.as(gtk.Window),
             .initial_folder = self.folder,
             .filters = filters.as(gio.ListModel),
             .default_filter = filter,
-        }, Viewer, onOpenChosen, self);
+        }, Ticket, onOpenChosen, ticket);
     }
 
-    fn onOpenChosen(self: *Viewer, files: []const *gio.File) void {
-        if (!isAlive(self) or files.len == 0) return;
+    fn onOpenChosen(ticket: *Ticket, files: []const *gio.File) void {
+        const self = ticket.redeem() orelse return;
+        if (files.len == 0) return;
         self.openFiles(files);
     }
 
@@ -1445,11 +1485,12 @@ const Viewer = struct {
         var buf: [500]u8 = undefined;
         const detail = std.fmt.bufPrintSentinel(&buf, "The file would lose {s}. A copy under another name keeps the original as it is.", .{lost}, 0) catch return self.setPending(.none);
         // Enter saves the copy: nothing is lost by it.
-        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), t("Save over the original?"), detail, &.{ t("Cancel"), t("Save a Copy\u{2026}"), t("Save Over It") }, 0, 1, Viewer, onLossAnswer, self);
+        const ticket = Ticket.make(self) orelse return self.setPending(.none);
+        common.dialogs.chooseOwned(self.window.as(gtk.Window), t("Save over the original?"), detail, &.{ t("Cancel"), t("Save a Copy\u{2026}"), t("Save Over It") }, 0, 1, Ticket, onLossAnswer, ticket, Ticket.release);
     }
 
-    fn onLossAnswer(self: *Viewer, answer: c_int) void {
-        if (!isAlive(self)) return;
+    fn onLossAnswer(ticket: *Ticket, answer: c_int) void {
+        const self = ticket.redeem() orelse return;
         switch (answer) {
             1 => self.saveAs(),
             2 => self.saveOver(),
@@ -1478,6 +1519,7 @@ const Viewer = struct {
     fn saveAs(self: *Viewer) void {
         const p = self.picture orelse return;
         if (p.pixels == null) return self.flash(t("Moving pictures cannot be saved here."));
+        const ticket = Ticket.make(self) orelse return self.setPending(.none);
         var opts: common.filepicker.Options = .{ .kind = .save, .parent = self.window.as(gtk.Window) };
         const file = gio.File.newForUri(p.uri);
         defer file.as(gobject.Object).unref();
@@ -1492,14 +1534,14 @@ const Viewer = struct {
             // An SVG or GIF is saved as a PNG unless another name is chosen.
             const fallback = pure.saveType(name) == null;
             opts.initial_name = if (fallback) std.fmt.bufPrintSentinel(&buf, "{s}.png", .{std.fs.path.stem(name)}, 0) catch name else name;
-            common.filepicker.show(opts, Viewer, onSaveChosen, self);
+            common.filepicker.show(opts, Ticket, onSaveChosen, ticket);
             return;
         }
-        common.filepicker.show(opts, Viewer, onSaveChosen, self);
+        common.filepicker.show(opts, Ticket, onSaveChosen, ticket);
     }
 
-    fn onSaveChosen(self: *Viewer, files: []const *gio.File) void {
-        if (!isAlive(self)) return;
+    fn onSaveChosen(ticket: *Ticket, files: []const *gio.File) void {
+        const self = ticket.redeem() orelse return;
         if (files.len == 0) {
             self.setPending(.none);
             return;
@@ -1619,15 +1661,20 @@ const Viewer = struct {
         return true;
     }
 
-    const OverwriteAsk = struct { viewer: *Viewer, uri: [:0]u8 };
+    const OverwriteAsk = struct { viewer: *Viewer, serial: u64, uri: [:0]u8 };
 
     /// The file is not the one the picture was read from: say so before
     /// writing over it (R3-VWR-005).
     fn askOverwrite(self: *Viewer, uri: [:0]const u8) void {
         const asked = c_alloc.create(OverwriteAsk) catch return;
-        asked.* = .{ .viewer = self, .uri = c_alloc.dupeSentinel(u8, uri, 0) catch return c_alloc.destroy(asked) };
+        asked.* = .{ .viewer = self, .serial = self.serial, .uri = c_alloc.dupeSentinel(u8, uri, 0) catch return c_alloc.destroy(asked) };
         self.asking += 1;
-        common.dialogs.choose(self.window.as(gtk.Window), t("The file has changed"), t("Another program changed it since it was opened here. Saving writes the old picture over those changes."), &.{ t("Cancel"), t("Overwrite") }, 0, OverwriteAsk, onOverwriteAnswer, asked);
+        common.dialogs.chooseOwned(self.window.as(gtk.Window), t("The file has changed"), t("Another program changed it since it was opened here. Saving writes the old picture over those changes."), &.{ t("Cancel"), t("Overwrite") }, 0, 0, OverwriteAsk, onOverwriteAnswer, asked, releaseOverwrite);
+    }
+
+    fn releaseOverwrite(asked: *OverwriteAsk) void {
+        c_alloc.free(asked.uri);
+        c_alloc.destroy(asked);
     }
 
     fn onOverwriteAnswer(asked: *OverwriteAsk, answer: c_int) void {
@@ -1636,7 +1683,7 @@ const Viewer = struct {
             c_alloc.free(asked.uri);
             c_alloc.destroy(asked);
         }
-        if (!isAlive(self)) return;
+        if (!isCurrent(self, asked.serial)) return;
         self.asking -|= 1;
         if (answer != 1) return;
         const p = self.picture orelse return;
@@ -1672,11 +1719,12 @@ const Viewer = struct {
         var buf: [600]u8 = undefined;
         const name = if (self.picture) |p| std.fs.path.basename(p.uri) else "";
         const message = std.fmt.bufPrintSentinel(&buf, "Save the changes to “{s}”?", .{name}, 0) catch "Save the changes?";
-        common.dialogs.chooseWithDefault(self.window.as(gtk.Window), message, t("Otherwise the rotation and edits are lost."), &.{ t("Cancel"), t("Save"), t("Discard") }, 0, 1, Viewer, onSaveAnswer, self);
+        const ticket = Ticket.make(self) orelse return self.setPending(.none);
+        common.dialogs.chooseOwned(self.window.as(gtk.Window), message, t("Otherwise the rotation and edits are lost."), &.{ t("Cancel"), t("Save"), t("Discard") }, 0, 1, Ticket, onSaveAnswer, ticket, Ticket.release);
     }
 
-    fn onSaveAnswer(self: *Viewer, answer: c_int) void {
-        if (!isAlive(self)) return;
+    fn onSaveAnswer(ticket: *Ticket, answer: c_int) void {
+        const self = ticket.redeem() orelse return;
         // Save is second, so Enter saves.
         switch (answer) {
             1 => {
@@ -1812,11 +1860,13 @@ const Viewer = struct {
     fn print(self: *Viewer) void {
         if (self.stillLoading() or self.picture == null) return;
         // Each picture is fitted to the paper by `onPrintSetup`, so paper and orientation are not asked.
-        common.printdialog.show(.{ .parent = self.window.as(gtk.Window), .n_pages = 1, .page_setup = false, .file_name = "picture.pdf" }, Viewer, onPrintAnswer, self);
+        const ticket = Ticket.make(self) orelse return;
+        common.printdialog.show(.{ .parent = self.window.as(gtk.Window), .n_pages = 1, .page_setup = false, .file_name = "picture.pdf" }, Ticket, onPrintAnswer, ticket);
     }
 
-    fn onPrintAnswer(self: *Viewer, answer: ?common.printdialog.Answer) void {
-        if (!isAlive(self)) return;
+    fn onPrintAnswer(ticket: *Ticket, answer: ?common.printdialog.Answer) void {
+        const serial = ticket.serial;
+        const self = ticket.redeem() orelse return;
         const chosen = answer orelse return;
         if (self.stillLoading() or self.picture == null) return;
         const op = gtk.PrintOperation.new();
@@ -1832,7 +1882,7 @@ const Viewer = struct {
         var err: ?*glib.Error = null;
         _ = chosen.run(op, self.window.as(gtk.Window), &err);
         // The nested loop of the print job can outlive the window.
-        if (!isAlive(self)) {
+        if (!isCurrent(self, serial)) {
             if (err) |e| e.free();
             return;
         }
@@ -2004,7 +2054,7 @@ const Viewer = struct {
         }
     }
 
-    const DeleteAsk = struct { viewer: *Viewer, uri: [:0]u8 };
+    const DeleteAsk = struct { viewer: *Viewer, serial: u64, uri: [:0]u8 };
 
     fn deletePermanently(self: *Viewer) void {
         if (self.stillLoading() or self.index >= self.items.items.len) return;
@@ -2012,9 +2062,14 @@ const Viewer = struct {
         var buf: [600]u8 = undefined;
         const message = std.fmt.bufPrintSentinel(&buf, "Delete “{s}” permanently?", .{item.name}, 0) catch return;
         const asked = c_alloc.create(DeleteAsk) catch return;
-        asked.* = .{ .viewer = self, .uri = c_alloc.dupeSentinel(u8, item.uri, 0) catch return c_alloc.destroy(asked) };
+        asked.* = .{ .viewer = self, .serial = self.serial, .uri = c_alloc.dupeSentinel(u8, item.uri, 0) catch return c_alloc.destroy(asked) };
         self.asking += 1;
-        common.dialogs.choose(self.window.as(gtk.Window), message, t("It does not go to the Trash and cannot be brought back."), &.{ t("Cancel"), t("Delete") }, 0, DeleteAsk, onDeleteAnswer, asked);
+        common.dialogs.chooseOwned(self.window.as(gtk.Window), message, t("It does not go to the Trash and cannot be brought back."), &.{ t("Cancel"), t("Delete") }, 0, 0, DeleteAsk, onDeleteAnswer, asked, releaseDelete);
+    }
+
+    fn releaseDelete(asked: *DeleteAsk) void {
+        c_alloc.free(asked.uri);
+        c_alloc.destroy(asked);
     }
 
     /// Deletes the file the question named: what is on screen may have changed
@@ -2025,7 +2080,7 @@ const Viewer = struct {
             c_alloc.free(asked.uri);
             c_alloc.destroy(asked);
         }
-        if (!isAlive(self)) return;
+        if (!isCurrent(self, asked.serial)) return;
         self.asking -|= 1;
         if (answer != 1) return;
         const f = gio.File.newForUri(asked.uri);
@@ -2348,6 +2403,7 @@ const Viewer = struct {
 /// Asks for a new name, with the part before the extension selected.
 const RenameDialog = struct {
     viewer: *Viewer,
+    serial: u64,
     window: *gtk.Window,
     entry: *gtk.Entry,
     /// The file being renamed.
@@ -2357,7 +2413,7 @@ const RenameDialog = struct {
         const self = c_alloc.create(RenameDialog) catch return;
         const owned_uri = c_alloc.dupeSentinel(u8, uri, 0) catch return c_alloc.destroy(self);
         viewer.asking += 1;
-        self.* = .{ .viewer = viewer, .window = gtk.Window.new(), .entry = gtk.Entry.new(), .uri = owned_uri };
+        self.* = .{ .viewer = viewer, .serial = viewer.serial, .window = gtk.Window.new(), .entry = gtk.Entry.new(), .uri = owned_uri };
         const win = self.window;
         win.setTitle(t("Rename"));
         win.setTransientFor(viewer.window.as(gtk.Window));
@@ -2399,7 +2455,7 @@ const RenameDialog = struct {
     }
 
     fn onOk(_: *gtk.Button, self: *RenameDialog) callconv(.c) void {
-        if (!isAlive(self.viewer)) return self.window.destroy();
+        if (!isCurrent(self.viewer, self.serial)) return self.window.destroy();
         const text = std.mem.span(self.entry.as(gtk.Editable).getText());
         const name = std.mem.trim(u8, text, " ");
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) {
@@ -2416,7 +2472,7 @@ const RenameDialog = struct {
     }
 
     fn onDestroy(_: *gtk.Window, self: *RenameDialog) callconv(.c) void {
-        if (isAlive(self.viewer)) self.viewer.asking -|= 1;
+        if (isCurrent(self.viewer, self.serial)) self.viewer.asking -|= 1;
         c_alloc.free(self.uri);
         c_alloc.destroy(self);
     }
@@ -2425,6 +2481,7 @@ const RenameDialog = struct {
 /// Asks for a new size, keeping the proportions unless told not to.
 const ResizeDialog = struct {
     viewer: *Viewer,
+    serial: u64,
     window: *gtk.Window,
     width: *gtk.SpinButton,
     height: *gtk.SpinButton,
@@ -2437,6 +2494,7 @@ const ResizeDialog = struct {
         const self = c_alloc.create(ResizeDialog) catch return;
         self.* = .{
             .viewer = viewer,
+            .serial = viewer.serial,
             .window = gtk.Window.new(),
             .width = gtk.SpinButton.newWithRange(1, 65535, 1),
             .height = gtk.SpinButton.newWithRange(1, 65535, 1),
@@ -2504,7 +2562,7 @@ const ResizeDialog = struct {
     }
 
     fn onOk(_: *gtk.Button, self: *ResizeDialog) callconv(.c) void {
-        if (!isAlive(self.viewer)) return self.window.destroy();
+        if (!isCurrent(self.viewer, self.serial)) return self.window.destroy();
         const w: u32 = @intCast(self.width.getValueAsInt());
         const h: u32 = @intCast(self.height.getValueAsInt());
         const viewer = self.viewer;

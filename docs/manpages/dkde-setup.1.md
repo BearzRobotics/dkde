@@ -1,4 +1,4 @@
-% dkde-setup(1) Version 0.3.9-rc13 | DKDE Manual
+% dkde-setup(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -47,7 +47,7 @@ Paths such as ~/.config follow XDG: $XDG_CONFIG_HOME defaults to ~/.config and $
 : The first-login run: apply the user-level fixes without questions and without the checklist (only the `wrote PATH` and `created PATH` lines are printed), skip every system-level fix, then record that setup has run for this user. If the record exists already, do nothing at all. dkde-session(1) runs `dkde-setup --once` at the start of a session with its output discarded. **--once** is evaluated before **--check**, so `--once --check` still applies fixes.
 
 --write-config
-: Write each of dkde.toml, panel.toml, term.toml, files.toml, edit.toml and calendar.toml in ~/.config/dkde/ with every default in it, so you can edit by hand. A missing file becomes a copy of the system defaults, with their comments; an existing file only gains the keys it lacks (your values and comments stay). The term.toml file also gets a complete example terminal profile. It prints one line per file: "written with every default", "missing defaults added", "already complete", or the error. Runs nothing else; wins over **--migrate-config** and the check options.
+: Write each of dkde.toml, panel.toml, term.toml, files.toml, edit.toml and calendar.toml in ~/.config/dkde/ with every default in it, so you can edit by hand. A missing file becomes a copy of the system defaults, with their comments; an existing file only gains the keys it lacks (your values and comments stay). The term.toml file also gets a complete example terminal profile. It prints one line per file (**NAME.toml: written with every default**, **missing defaults added**, **already complete**, or the error name), then a closing line saying where the files are. Runs nothing else; wins over **--migrate-config** and the check options.
 
 --migrate-config
 : Convert old `*.conf` (INI) files in ~/.config/dkde/ to TOML. The files looked at are dkde, panel, term, files, edit, calendar and desktop. For each existing `NAME.conf` it writes `NAME.toml`, then renames the original to `NAME.conf.migrated` (or `.migrated.2` and so on if that exists). A `NAME.toml` that already exists is never overwritten: that file is "left alone". Comments in the old file are not carried over (they stay in the `.migrated` copy). No program converts files by itself. Exit status 1 if any file could not be converted.
@@ -236,4 +236,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-setup as of DKDE 0.3.9-rc13 (with later unreleased changes).
+This manual describes dkde-setup as of DKDE 0.3.9-rc31 (with later unreleased changes).

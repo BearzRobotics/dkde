@@ -39,6 +39,7 @@ pub const termkeys = core.termkeys;
 pub const settingspages = @import("settingspages.zig");
 pub const log = core.log;
 pub const migrate = core.migrate;
+pub const testtmp = core.testtmp;
 pub const notify = core.notify;
 pub const paths = core.paths;
 pub const theme = core.theme;

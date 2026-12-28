@@ -1,4 +1,4 @@
-% DKDE-CALC(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-CALC(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -171,10 +171,10 @@ Typing anywhere in the window goes into the entry.
 Any other option starting with **-** is reported on standard error and the program exits 2 (toolkit options such as **--gtk-…** and **--gapplication-…** are passed on to the toolkit). **--** ends option processing.
 
 Options of **eval**
-: **-v** prints each answer as **EXPR**, a tab, **= ANSWER**. **--decimals N** is the greatest number of digits after the point (default 10; a value that is not a whole number from 0 to 255 is refused: "--decimals: N is not a number from 0 to 255" on standard error and status 2). **--rad** and **--grad** choose radians or gradians for the entries after them (the default is degrees; there is no option to go back, but **eval** is a new session each time). **--solve** makes an entry of the form **A = expression** an equation to solve for its unknown rather than a variable to store, as the Formulas pane does; it turns off systems of equations and simplification of unknown letters for the entries after it. **--programmer** works in whole numbers in a fixed-size word, as the Programmer mode; **--base N** (2, 8, 10 or 16; anything not a number gives 10) and **--bits N** (8, 16, 32 or 64; a non-number gives 64) choose the base numbers are typed in and the word size. **--base** and **--bits** have an effect only with **--programmer**. In programmer mode digits are read in the base chosen, so **--base 2 5+3** is a syntax error. An option that needs a value but is the last argument is taken as an expression and fails.
+: **-v** prints each answer as **EXPR**, a tab, **= ANSWER**. **--decimals N** is the greatest number of digits after the point (default 10; a value that is not a whole number from 0 to 255 is refused: "--decimals: N is not a number from 0 to 255" on standard error and status 2). **--rad** and **--grad** choose radians or gradians for the entries after them (the default is degrees; there is no option to go back, but **eval** is a new session each time). **--solve** makes an entry of the form **A = expression** an equation to solve for its unknown rather than a variable to store, as the Formulas pane does; it turns off systems of equations and simplification of unknown letters for the entries after it. **--programmer** works in whole numbers in a fixed-size word, as the Programmer mode; **--base N** (2, 8, 10 or 16; any other number is refused with status 2, and the default is 10) and **--bits N** (8, 16, 32 or 64; any other number is refused with status 2; the default is 64) choose the base numbers are typed in and the word size. A value that is not a whole number from 0 to 255 is refused with status 2 for **--base**, **--bits** and **--decimals** alike. **--base** and **--bits** have an effect only with **--programmer**. In programmer mode digits are read in the base chosen, so **--base 2 5+3** is a syntax error. **--decimals**, **--base** or **--bits** as the last argument, with no value, is refused (**--base needs a number**, status 2).
 
 Options of **render**
-: **-o FILE** (required) names the output: **.svg** gives SVG, anything else a PNG. **--step N** draws the figure as of step N (default: all steps; N larger than the number of steps means all). **--each** writes one file per step. **--size WxH** sets the picture in pixels (default 640x480; text that is not two numbers with an **x** is ignored). Without **-o** the status is 2.
+: **-o FILE** (required) names the output: **.svg** gives SVG, anything else a PNG. **--step N** draws the figure as of step N (default: all steps; N larger than the number of steps means all). **--each** writes one file per step. **--size WxH** sets the picture in pixels (default 640x480; text that is not two numbers with an **x**, or a side below 1 or above 16384, is ignored). **-o**, **--step** and **--size** as the last argument, with no value, are taken as the lesson file name; a **--step** value that is not a whole number is ignored. Without **-o** the status is 2.
 
 # OPERANDS
 The window takes no operands. See COMMANDS for the operands of the subcommands: **eval** takes one or more expressions, **steps** one expression, **render** one lesson file, **check-lessons** zero or more folders. An operand of a subcommand that starts with **-** is read as an option or, if it is not one, as an expression; there is no **--** for the subcommands, so a negative number is best written in brackets, **(-5)**.
@@ -387,4 +387,4 @@ GPL-2.0-or-later. The version 2 text is in the LICENSE file of the source code.
 Source code: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-calc 0.3.9-rc13.
+This manual describes dkde-calc 0.3.9-rc31.

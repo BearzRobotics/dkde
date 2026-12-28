@@ -1,4 +1,4 @@
-% ROSQUIN-CALENDAR(1) Version 0.3.9-rc13 | DKDE Manual
+% ROSQUIN-CALENDAR(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -23,7 +23,7 @@ Dates are written year-month-day (**2026-11-06**), Gregorian, unless a calendar 
 Paths use Windows syntax; **%APPDATA%** is the usual per-user application-data folder.
 
 # OPTIONS
-None. The program has no command line: every argument is ignored, **--help** and **--version** included (they do not print anything and the window opens as usual), and **--** has no meaning. Everything is set in the window (Calendar and View menus) or in **%APPDATA%\dkde\calendar.toml**, whose keys are in calendar.toml(5).
+None. The program has no command line: every argument is ignored, **--help** and **--version** included (they do not print anything and the window opens as usual), and **--** has no meaning. Everything is set in the window (Calendar and Options menus) or in **%APPDATA%\dkde\calendar.toml**, whose keys are in calendar.toml(5).
 
 # THE WINDOW
 ```text
@@ -67,7 +67,7 @@ APPDATA
 : Where the settings folder is: **%APPDATA%\dkde\calendar.toml**. Without it the settings file cannot be located and the program runs on the built-in defaults, saving nothing (not verified).
 
 ROSQUIN_SHOT, ROSQUIN_SYS, ROSQUIN_DATE, ROSQUIN_NATIVE, ROSQUIN_SHOW
-: Test hooks, not for normal use. **ROSQUIN_SHOT=FILE.bmp** writes the first painted frame to FILE.bmp (it is overwritten) and then the program carries on running. **ROSQUIN_SYS=0..9** chooses the calendar system by number (in the order of the Calendar menu). **ROSQUIN_DATE=YYYY-MM-DD** selects a day. **ROSQUIN_NATIVE=1** turns the native script on. **ROSQUIN_SHOW=1..7** turns on liturgical calendars by bits (1 Novus Ordo, 2 Traditional 1962, 4 Russian Orthodox).
+: Test hooks, not for normal use. **ROSQUIN_SHOT=FILE.bmp** writes the first painted frame to FILE.bmp (it is overwritten) and then the program exits at once with status 0. **ROSQUIN_SYS=0..9** chooses the calendar system by number (in the order of the Calendar menu). **ROSQUIN_DATE=YYYY-MM-DD** selects a day. **ROSQUIN_NATIVE=1** turns the native script on. **ROSQUIN_SHOW=1..7** turns on liturgical calendars by bits (1 Novus Ordo, 2 Traditional 1962, 4 Russian Orthodox).
 
 # FILES
 %APPDATA%\dkde\calendar.toml
@@ -149,4 +149,4 @@ GPL-2.0-or-later. The version 2 text is in the LICENSE file of the source code. 
 Source code: https://github.com/BearzRobotics/dkde. Build: `zig build wincal`.
 
 # VERSION
-This manual describes rosquin-calendar 0.3.9-rc13 (the version of the source tree it is built from).
+This manual describes rosquin-calendar 0.3.9-rc31 (the version of the source tree it is built from).

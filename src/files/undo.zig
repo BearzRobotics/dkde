@@ -12,6 +12,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const glib = @import("glib2");
+const common = @import("common");
 
 pub const Kind = enum {
     /// from = the old path, to = the new one; the same folder or another on the same drive.
@@ -422,10 +423,17 @@ fn scratch(comptime prefix: []const u8) ![]u8 {
     return std.testing.allocator.dupe(u8, std.mem.span(root));
 }
 
+fn wipe(dir: []const u8) void {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return;
+    common.testtmp.wipe(z);
+}
+
 test "a rename is undone and redone, and never over a name that is taken" {
     const a = std.testing.allocator;
     const dir = try scratch("dkde-undo");
     defer a.free(dir);
+    defer wipe(dir);
     const old = try joined(dir, "old");
     defer a.free(old);
     const new = try joined(dir, "new");
@@ -464,6 +472,7 @@ test "undoing a copy or a creation trashes it, and a copy is not made again" {
     const a = std.testing.allocator;
     const dir = try scratch("dkde-undo");
     defer a.free(dir);
+    defer wipe(dir);
     const trash_dir = try joined(dir, "trash");
     defer a.free(trash_dir);
     var mk: [std.fs.max_path_bytes]u8 = undefined;
@@ -499,6 +508,7 @@ test "an item put in the Trash comes back, unless its place is taken" {
     const a = std.testing.allocator;
     const dir = try scratch("dkde-undo");
     defer a.free(dir);
+    defer wipe(dir);
     const trash_dir = try joined(dir, "trash");
     defer a.free(trash_dir);
     var mk: [std.fs.max_path_bytes]u8 = undefined;
@@ -538,6 +548,7 @@ fn fuzzJournal(_: void, smith: *std.testing.Smith) anyerror!void {
     const a = std.testing.allocator;
     const dir = try scratch("dkde-undo-fuzz");
     defer a.free(dir);
+    defer wipe(dir);
     var mk: [std.fs.max_path_bytes]u8 = undefined;
     const sub = try joined(dir, "sub");
     defer a.free(sub);

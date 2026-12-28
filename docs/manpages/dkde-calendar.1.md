@@ -1,4 +1,4 @@
-% DKDE-CALENDAR(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-CALENDAR(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -39,7 +39,7 @@ To use a copied glyph elsewhere:
 Copy menu (a right-click on any day and the Copy date button; in the Windows build also Edit, Copy and Ctrl+C, which copies the text form; the GTK calendar has no keyboard shortcut for it, not verified beyond the absence of one in the source): Copy date as text ("18309/47  Yr 50  Gleaning 47  Harrow (2026-11-06)", in the layout that is on screen), Copy day code (18309), Copy glyph (needs the Rosquin font), Copy glyph and text, and Copy date as 2026-11-06. In the other calendar systems the first form is the day written out, and only it and the ISO date are offered.
 
 # OPTIONS
-**--date** *YYYY-MM-DD*
+**--date** *YYYY-MM-DD*, **--date=***YYYY-MM-DD*
 : Open on that day, with it selected. A date that is not a real day (a 30th of February, a year outside 1 to 9999, extra text) is ignored and the window opens on today. This is what the clock's **Open in Calendar** button in dkde-panel sends.
 
 ## Global options
@@ -583,4 +583,4 @@ Events: New event (the button, File, or Ctrl+N), or Edit and Del beside an event
 Source code: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-calendar version 0.3.9-rc13.
+This manual describes dkde-calendar version 0.3.9-rc31.

@@ -1,4 +1,4 @@
-% dkde-help(1) Version 0.3.9-rc13 | DKDE Manual
+% dkde-help(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -190,7 +190,7 @@ Platforms: Linux with Wayland or X11 (it is a GTK 4 program). Markdown: GitHub-f
 - A page file larger than 2 MB, or a compressed page that expands to more than 8 MB, is refused: laying out a page takes about fifty times its size in memory. At most four pages are read at once; choosing another while four are busy shows "Still loading other pages".
 - Moving through the list with the arrow keys opens each page it passes and opens or closes each group heading it lands on; use the mouse or **Enter** for a deliberate choice.
 - A page that is not valid UTF-8 is shown with a replacement mark for each bad byte, and the styling of the rest of such a page can be a few characters off.
-- There is no history, back/forward or find-in-page.
+- There is no history or back/forward.
 - Pages are read and laid out by libraries inside the program: a defect in one that crashes on a hostile page would end the program (the PDF viewer, by contrast, uses a separate process).
 - The list is not refreshed while the program runs.
 - The window's size and layout are not saved.
@@ -222,4 +222,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-help as of DKDE 0.3.9-rc13 (with later unreleased changes). It is installed with the program of the same version.
+This manual describes dkde-help as of DKDE 0.3.9-rc31 (with later unreleased changes). It is installed with the program of the same version.

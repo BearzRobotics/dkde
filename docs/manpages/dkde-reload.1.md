@@ -1,4 +1,4 @@
-% DKDE-RELOAD(1) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-RELOAD(1) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -98,6 +98,12 @@ dkde-reload styles
 **PROGRAM: could not ask it: TEXT (run it from the desktop session ...)**
 : **dkde-panel msg reload** failed; TEXT is its reply, when it gave one. The usual cause is a shell that is not part of the desktop session (an ssh login, for instance): the panel is found through the session's XDG_RUNTIME_DIR, so set it to the session's value or run the command from a terminal in the session.
 
+**PROGRAM: could not ask it: no answer within 10 seconds**
+: The panel did not answer **dkde-panel msg reload** in 10 seconds (when **timeout**(1) is installed; otherwise dkde-reload waits for it). Exit status 1.
+
+**styles: could not send the signal**
+: Neither **gdbus** nor **dbus-send** is installed, or there is no session bus (an ssh login, for instance). Exit status 1.
+
 **PROGRAM (process N): could not signal it**
 : The signal was refused, which means the process went away or belongs to someone else.
 
@@ -128,7 +134,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-reload 0.3.9-rc13.
-
-**styles: could not send the signal**
-: Neither **gdbus** nor **dbus-send** is installed, or there is no session bus (an ssh login, for instance). Exit status 1.
+This manual describes dkde-reload 0.3.9-rc31.

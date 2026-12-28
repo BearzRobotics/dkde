@@ -20,6 +20,7 @@ const glib = @import("glib2");
 const fsio = @import("fsio.zig");
 
 const paths = @import("paths.zig");
+const testtmp = @import("testtmp.zig");
 
 const log = std.log.scoped(.migrate);
 
@@ -286,6 +287,7 @@ test "migrating keeps the original, and a second run changes nothing" {
     const a = std.testing.allocator;
     const dir = try tmpDir();
     defer a.free(dir);
+    defer testtmp.wipe(dir);
     const original = "# mine\n[panel]\nheight=48\n";
     try put(a, dir, "panel.conf", original);
 
@@ -305,6 +307,7 @@ test "an existing toml file is never overwritten" {
     const a = std.testing.allocator;
     const dir = try tmpDir();
     defer a.free(dir);
+    defer testtmp.wipe(dir);
     try put(a, dir, "files.conf", "[files]\nview=list\n");
     try put(a, dir, "files.toml", "[files]\nview = \"small\"\n");
     try std.testing.expectEqual(Outcome.toml_exists, try migrateFile(a, dir, "files"));
@@ -320,6 +323,7 @@ test "a file that is not INI is left alone" {
     const a = std.testing.allocator;
     const dir = try tmpDir();
     defer a.free(dir);
+    defer testtmp.wipe(dir);
     try put(a, dir, "edit.conf", "garbage without a group\n");
     try std.testing.expectError(error.NotIni, migrateFile(a, dir, "edit"));
     const left = (try slurp(a, dir, "edit.conf")).?;

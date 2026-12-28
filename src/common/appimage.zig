@@ -67,6 +67,8 @@ pub fn squashfsOffset(header: []const u8) ?u64 {
 }
 
 fn readHeader(path: [:0]const u8, buf: *[64]u8) []const u8 {
+    // A pipe named *.AppImage would make fopen wait for ever: only a plain file is opened.
+    if (!fsio.isPlainFileUnder(path, std.math.maxInt(u64))) return buf[0..0];
     const f = std.c.fopen(path.ptr, "rb") orelse return buf[0..0];
     defer _ = std.c.fclose(f);
     const n = std.c.fread(buf, 1, buf.len, f);
@@ -321,7 +323,8 @@ pub fn integrate(gpa: std.mem.Allocator, path: [:0]const u8) !void {
             defer glib.free(target_c);
             const target = std.mem.span(target_c);
             // Inside the image only: an absolute or escaping link is not followed.
-            if (target.len == 0 or target[0] == '/' or std.mem.indexOf(u8, target, "..") != null) break;
+            // Nor one that unsquashfs would read as an option.
+            if (target.len == 0 or target[0] == '/' or target[0] == '-' or std.mem.indexOf(u8, target, "..") != null) break;
             const dir = std.fs.path.dirname(rel) orelse "";
             const next = if (dir.len > 0) try std.fmt.allocPrint(gpa, "{s}/{s}", .{ dir, target }) else try gpa.dupe(u8, target);
             gpa.free(rel);
@@ -402,7 +405,7 @@ fn removeEntry(gpa: std.mem.Allocator, entry: []const u8) void {
     if (fsio.readFile(gpa, entry, 64 << 10) catch null) |text| {
         defer gpa.free(text);
         if (field(text, "Icon")) |icon| {
-            if (std.mem.indexOf(u8, icon, "/icons/dkde-appimage/") != null) std.Io.Dir.cwd().deleteFile(fsio.io(), icon) catch {};
+            if (std.mem.indexOf(u8, icon, "/icons/dkde-appimage/") != null and std.mem.indexOf(u8, icon, "..") == null) std.Io.Dir.cwd().deleteFile(fsio.io(), icon) catch {};
         }
     }
     std.Io.Dir.cwd().deleteFile(fsio.io(), entry) catch {};

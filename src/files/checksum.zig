@@ -7,6 +7,7 @@ const std = @import("std");
 const gio = @import("gio2");
 const glib = @import("glib2");
 const gobject = @import("gobject2");
+const common = @import("common");
 
 const Md5 = std.crypto.hash.Md5;
 const Sha1 = std.crypto.hash.Sha1;
@@ -166,6 +167,7 @@ test "hashes of the published test vectors" {
 test "a file is hashed as it reads, and a missing one fails" {
     const root = glib.Dir.makeTmp("dkde-sum-XXXXXX", null) orelse return error.NoTmp;
     defer glib.free(root);
+    defer common.testtmp.wipe(root);
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const path = try std.fmt.bufPrintSentinel(&buf, "{s}/f", .{std.mem.span(root)}, 0);
     if (glib.fileSetContents(path, "abc", 3, null) == 0) return error.WriteFailed;

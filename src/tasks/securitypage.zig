@@ -534,6 +534,8 @@ pub const Page = struct {
     /// AppArmor: enforce or complain. SELinux: boolean on or off, kept across restarts.
     fn change(self: *Page, first: bool) void {
         const name = self.selectedName() orelse return;
+        // A name read from a tool's output must not become an option of the next one.
+        if (!services.argName(name)) return;
         if (self.kind == .apparmor) {
             if (first) {
                 common.elevate.run(self.window, "Change an AppArmor profile's mode", &.{ "aa-enforce", name }, "", Page, onChanged, self);
@@ -632,7 +634,14 @@ pub const Page = struct {
         const view = gtk.TextView.new();
         view.setMonospace(1);
         view.setEditable(@intFromBool(editable));
-        view.getBuffer().setText(z.ptr, @intCast(body.len));
+        // A profile or log that is not UTF-8 would be refused by the text buffer.
+        if (glib.utf8Validate(z.ptr, @intCast(z.len), null) != 0) {
+            view.getBuffer().setText(z.ptr, @intCast(z.len));
+        } else {
+            const fixed = glib.utf8MakeValid(z.ptr, @intCast(z.len));
+            defer glib.free(fixed);
+            view.getBuffer().setText(fixed, -1);
+        }
         const scroll = gtk.ScrolledWindow.new();
         scroll.setChild(view.as(gtk.Widget));
         scroll.as(gtk.Widget).setVexpand(1);
@@ -1028,7 +1037,9 @@ pub const Page = struct {
 
     fn selectedModule(self: *Page) ?[]const u8 {
         const row = self.modules.list.selectedRow() orelse return null;
-        return if (row < self.modules.rows.len) self.modules.rows[row][0] else null;
+        if (row >= self.modules.rows.len) return null;
+        const name = self.modules.rows[row][0];
+        return if (services.argName(name)) name else null;
     }
 
     fn onModuleRemove(_: *gtk.Button, self: *Page) callconv(.c) void {
@@ -1079,6 +1090,7 @@ pub const Page = struct {
         if (!edit.validType(type_name)) return self.fail("A type has letters, digits and underscores only.");
         if (!std.mem.eql(u8, proto, "tcp") and !std.mem.eql(u8, proto, "udp")) return self.fail("The protocol is tcp or udp.");
         for (port) |ch| if (!(std.ascii.isDigit(ch) or ch == '-')) return self.fail("The port is a number or a range such as 8000-8100.");
+        if (!std.ascii.isDigit(port[0])) return self.fail("The port is a number or a range such as 8000-8100.");
         self.runArgs("Give a port an SELinux label", &.{ "semanage", "port", "-a", "-t", type_name, "-p", proto, port }, "");
     }
 
@@ -1087,9 +1099,12 @@ pub const Page = struct {
         if (row >= self.ports.rows.len) return;
         const r = self.ports.rows[row];
         if (!edit.validType(r[0])) return;
+        if (!std.mem.eql(u8, r[1], "tcp") and !std.mem.eql(u8, r[1], "udp")) return;
         // The ports column can hold several; remove them one by one with the first, then reload.
         var it = std.mem.tokenizeAny(u8, r[2], ", ");
         const first = it.next() orelse return;
+        // The port is a number or a range; anything else (an option) is not passed on.
+        if (!std.ascii.isDigit(first[0])) return;
         var label_buf: [160]u8 = undefined;
         const label = std.fmt.bufPrint(&label_buf, "{s} {s} {s}", .{ r[0], r[1], first }) catch return;
         self.ask(t("Remove this port label?"), "{s}: programs that are only allowed ports with this label can no longer use it.", label, t("Remove"), "Remove an SELinux port label", &.{ "semanage", "port", "-d", "-t", r[0], "-p", r[1], first });

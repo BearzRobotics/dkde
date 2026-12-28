@@ -6,7 +6,7 @@
 # rpn = false
 # "standard", "scientific" or "programmer".
 mode = "standard"
-# The pane on the right: "none", "history", "units", "currency", "dates", "graph" or "formulas".
+# The pane on the right: "none", "history", "units", "currency", "dates", "graph", "geometry", "formulas", "steps" or "functions".
 pane = "none"
 # "degrees", "radians" or "gradians".
 angle = "degrees"

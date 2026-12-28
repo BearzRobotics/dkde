@@ -1,4 +1,4 @@
-% DKDE-SEATD(8) Version 0.3.9-rc13 | DKDE Manual
+% DKDE-SEATD(8) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -63,4 +63,4 @@ Session or login screen reports "no seat", "does not exist, so seatd is not runn
 dkde-session(1), dkde-greeter-session(8), dkde-setup(1), seatd(1)
 
 # VERSION
-Describes dkde-seatd from DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-seatd from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -44,9 +44,16 @@ pub fn keyFor(user: []const keys.Entry, action: []const u8, default_key: []const
     return if (std.mem.eql(u8, owner, action)) default_key else null;
 }
 
+fn plain(s: []const u8) bool {
+    for (s) |c| if (c < ' ' or c == 0x7f or c == '"' or c == '\\') return false;
+    return true;
+}
+
 /// `compositor.toml` text with `action` moved to `new_key`. The old binding is dropped, and so is the
 /// built-in one when it differs; setting the built-in key again removes the overrides.
 pub fn rebind(a: std.mem.Allocator, text: []const u8, user: []const keys.Entry, action: []const u8, default_key: []const u8, new_key: []const u8) ![]u8 {
+    // The strings go inside TOML quotes: a quote, backslash or control byte would write other lines.
+    if (!plain(new_key) or !plain(action) or !plain(default_key)) return error.InvalidKey;
     var out = try a.dupe(u8, text);
     errdefer a.free(out);
     // Entries of this action under any other key go.
@@ -135,6 +142,12 @@ test "rebinding writes the new key and turns the old one off" {
     defer shared.config.free(a, again);
     try std.testing.expectEqualStrings("C-A-t", keyFor(again.keys, "exec dkde-term", "C-A-t").?);
     try std.testing.expect(ownerOf(again.keys, "W-F10") == null);
+}
+
+test "a key or action that would break the quoting is refused" {
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.InvalidKey, rebind(a, "", &.{}, "close", "A-F4", "C-q\"\n[evil]"));
+    try std.testing.expectError(error.InvalidKey, rebind(a, "", &.{}, "exec x\"", "A-F4", "C-q"));
 }
 
 test "moving a shortcut twice leaves one binding" {

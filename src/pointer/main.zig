@@ -244,6 +244,23 @@ fn letGo(kb: *zwp.VirtualKeyboardV1, display: *wl.Display) void {
     _ = display.roundtrip();
 }
 
+/// `WIDTHxHEIGHT`: exactly two whole numbers, both above 0 (the compositor divides by them).
+fn parseSize(text: []const u8) ?[2]u32 {
+    var parts = std.mem.splitScalar(u8, text, 'x');
+    const w = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;
+    const h = std.fmt.parseInt(u32, parts.next() orelse return null, 10) catch return null;
+    if (parts.next() != null or w == 0 or h == 0) return null;
+    return .{ w, h };
+}
+
+test "a size is exactly WIDTHxHEIGHT" {
+    try std.testing.expectEqual([2]u32{ 1920, 1080 }, parseSize("1920x1080").?);
+    try std.testing.expect(parseSize("1920x1080x5") == null);
+    try std.testing.expect(parseSize("1920") == null);
+    try std.testing.expect(parseSize("0x10") == null);
+    try std.testing.expect(parseSize("10x") == null);
+}
+
 pub fn main(init: std.process.Init.Minimal) !void {
     cli.handle(init.args, .{
         .name = "dkde-pointer",
@@ -299,11 +316,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         const word = std.mem.span(args[i]);
         if (std.mem.eql(u8, word, "--size") and i + 1 < args.len) {
             i += 1;
-            var parts = std.mem.splitScalar(u8, std.mem.span(args[i]), 'x');
-            width = std.fmt.parseInt(u32, parts.next() orelse "", 10) catch fail("bad --size", .{});
-            height = std.fmt.parseInt(u32, parts.next() orelse "", 10) catch fail("bad --size", .{});
-            // The compositor divides by these.
-            if (width == 0 or height == 0) fail("bad --size: both must be above 0", .{});
+            const size = parseSize(std.mem.span(args[i])) orelse fail("bad --size: use WIDTHxHEIGHT, both above 0, e.g. 1920x1080", .{});
+            width = size[0];
+            height = size[1];
         } else if (std.mem.eql(u8, word, "move") and i + 2 < args.len) {
             const x = std.fmt.parseInt(u32, std.mem.span(args[i + 1]), 10) catch fail("bad x", .{});
             const y = std.fmt.parseInt(u32, std.mem.span(args[i + 2]), 10) catch fail("bad y", .{});

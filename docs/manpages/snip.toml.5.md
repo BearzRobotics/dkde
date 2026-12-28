@@ -1,4 +1,4 @@
-% SNIP.TOML(5) Version 0.3.9-rc26 | DKDE Manual
+% SNIP.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-23
 
@@ -18,7 +18,7 @@ snip.toml holds the settings of **dkde-snip**(1). Both keys are in one table, **
   built-in default < system snip.toml ($DKDE_DATA_DIR, <prefix>/share/dkde,
                      or first $XDG_DATA_DIRS/dkde) < ~/.config/dkde/snip.toml
 ```
-Keys missing from your file take the system value and then the default below. A wrong-typed value is ignored. A syntax error means the defaults are used. Values are read when a capture starts.
+Keys missing from your file take the system value and then the default below. A wrong-typed value is ignored. A syntax error means the defaults are used. **delay** is read when dkde-snip starts; **save-folder** each time a screenshot is saved.
 
 # [snip]
 | Key | Type | Default | Meaning |

@@ -16,6 +16,9 @@ const Ask = struct {
     /// null for a plain notice.
     callback: ?*const fn (*anyopaque, c_int) void,
     data: ?*anyopaque,
+    /// Frees `data` when the window is dropped without calling back (its parent went first); null when the
+    /// caller owns `data` some other way.
+    release: ?*const fn (*anyopaque) void = null,
     answered: bool = false,
     /// The window this one is transient for, while it exists: when it is destroyed first, the caller's data may be
     /// gone with it, so this window no longer calls back (a context the callback would have freed leaks instead).
@@ -35,6 +38,7 @@ fn present(
     default_index: c_int,
     callback: ?*const fn (*anyopaque, c_int) void,
     data: ?*anyopaque,
+    release: ?*const fn (*anyopaque) void,
 ) void {
     const a = std.heap.c_allocator;
     const ask = a.create(Ask) catch {
@@ -43,7 +47,7 @@ fn present(
         return;
     };
     const window = gtk.Window.new();
-    ask.* = .{ .window = window, .cancel_index = cancel_index, .callback = callback, .data = data };
+    ask.* = .{ .window = window, .cancel_index = cancel_index, .callback = callback, .data = data, .release = release };
     window.as(gtk.Widget).addCssClass("dkde");
     window.as(gtk.Widget).addCssClass("dkde-message");
     window.setModal(1);
@@ -133,6 +137,9 @@ fn onClose(_: *gtk.Window, ask: *Ask) callconv(.c) c_int {
 
 /// The window this one belongs to is going: nothing may be called back into its owner any more.
 fn onParentDestroy(_: *gtk.Widget, ask: *Ask) callconv(.c) void {
+    if (!ask.answered and ask.callback != null) {
+        if (ask.release) |r| r(ask.data.?);
+    }
     ask.callback = null;
     ask.parent = null;
     ask.parent_handler = 0;
@@ -148,7 +155,7 @@ fn onAskDestroy(_: *gtk.Widget, ask: *Ask) callconv(.c) void {
 pub fn showError(parent: ?*gtk.Window, message: [:0]const u8, detail: ?[:0]const u8) void {
     // What the person saw, so a report can say it too.
     std.log.scoped(.dialog).err("shown: {s}{s}{s}", .{ message, if (detail != null) ": " else "", detail orelse "" });
-    present(parent, message, detail, &.{"OK"}, 0, 0, null, null);
+    present(parent, message, detail, &.{"OK"}, 0, 0, null, null, null);
 }
 
 /// Asks the user to pick one of `buttons`; `callback(data, index)` runs with
@@ -181,7 +188,24 @@ pub fn chooseWithDefault(
     callback: *const fn (*Data, c_int) void,
     data: *Data,
 ) void {
-    present(parent, message, detail, buttons, cancel_index, default_index, @ptrCast(callback), data);
+    present(parent, message, detail, buttons, cancel_index, default_index, @ptrCast(callback), data, null);
+}
+
+/// `chooseWithDefault` for a `data` that the callback frees: when the parent window is destroyed first the callback
+/// never runs, and `release` frees it instead. (Also when no window could be built: then the callback runs, as ever.)
+pub fn chooseOwned(
+    parent: ?*gtk.Window,
+    message: [:0]const u8,
+    detail: ?[:0]const u8,
+    buttons: []const [*:0]const u8,
+    cancel_index: c_int,
+    default_index: c_int,
+    comptime Data: type,
+    callback: *const fn (*Data, c_int) void,
+    data: *Data,
+    release: *const fn (*Data) void,
+) void {
+    present(parent, message, detail, buttons, cancel_index, default_index, @ptrCast(callback), data, @ptrCast(release));
 }
 
 /// Makes Escape close a dialog window (GTK windows do not do this by themselves).

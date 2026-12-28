@@ -1,4 +1,4 @@
-% HELP.TOML(5) Version 0.3.9-rc27 | DKDE Manual
+% HELP.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-24
 

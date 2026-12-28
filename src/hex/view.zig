@@ -85,6 +85,9 @@ pub const View = struct {
 
     const pad = 8.0;
 
+    /// The most `copy` takes: its text is three times the bytes, held again for the clipboard.
+    pub const max_copy_bytes = 32 << 20;
+
     pub fn create(
         allocator: std.mem.Allocator,
         buffer: *Buffer,
@@ -683,6 +686,7 @@ pub const View = struct {
     /// The selection as text: hex digits by default, or the text pane's characters.
     pub fn copy(self: *View, as_text: bool) void {
         const sel = self.selectionRange() orelse return;
+        if (sel[1] - sel[0] > max_copy_bytes) return;
         const bytes = self.buffer.slice()[sel[0]..sel[1]];
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(self.allocator);

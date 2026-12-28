@@ -25,8 +25,14 @@ fn available() bool {
     return common.proc.hasProgram("flatpak");
 }
 
+/// The remote named in store.toml, or flathub. A name flatpak could not have (it would be read as an option
+/// of `remote-ls`, or reach outside the appstream folder) is not used.
 fn remoteOf(repositories: []const []const u8) []const u8 {
-    return if (repositories.len > 0) repositories[0] else "flathub";
+    if (repositories.len == 0) return "flathub";
+    const name = repositories[0];
+    if (name.len == 0 or !std.ascii.isAlphanumeric(name[0])) return "flathub";
+    for (name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or c == '.')) return "flathub";
+    return name;
 }
 
 /// The remote the list is read from, kept for the icon lookup (its appstream data is under its name).
@@ -164,6 +170,13 @@ test "sizes" {
     try std.testing.expectEqual(@as(u64, 1_100_000), parseSize("1.1 GB"));
     try std.testing.expectEqual(@as(u64, 12_300), parseSize("12.3\u{a0}MB"));
     try std.testing.expectEqual(@as(u64, 0), parseSize(""));
+}
+
+test "a remote name that is not a name is not used" {
+    try std.testing.expectEqualStrings("other", remoteOf(&.{"other"}));
+    try std.testing.expectEqualStrings("flathub", remoteOf(&.{"--user"}));
+    try std.testing.expectEqualStrings("flathub", remoteOf(&.{"../x"}));
+    try std.testing.expectEqualStrings("flathub", remoteOf(&.{""}));
 }
 
 test "the lists" {

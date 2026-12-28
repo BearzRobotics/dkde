@@ -72,9 +72,6 @@ pub const write_system_script =
     \\systemctl daemon-reload
 ;
 
-/// Writes dinit's service file from standard input ($1 = the file). The first original is kept under
-/// /var/lib/dkde, not beside it, where it would be read as a service of its own; without a copy nothing
-/// is changed.
 /// Where an edited dinit service file is saved: the administrator's folder
 /// (or your own), which dinit reads first, so a packaged file stays as it is.
 pub fn dinitSavePath(buf: []u8, name: []const u8, user: bool, config_dir: []const u8) ?[]const u8 {
@@ -88,6 +85,9 @@ test "an edited dinit service is saved where dinit reads it first" {
     try std.testing.expectEqualStrings("/home/a/.config/dinit.d/pipewire", dinitSavePath(&b, "pipewire", true, "/home/a/.config").?);
 }
 
+/// Writes dinit's service file from standard input ($1 = the file). The first original is kept under
+/// /var/lib/dkde, not beside it, where it would be read as a service of its own; without a copy nothing
+/// is changed.
 pub const write_dinit_script =
     \\f="$1"; keep=/var/lib/dkde/backups/dinit; name=$(basename "$f")
     \\mkdir -p "$(dirname "$f")" || exit 1

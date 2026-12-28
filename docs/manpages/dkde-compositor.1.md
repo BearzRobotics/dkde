@@ -1,4 +1,4 @@
-% DKDE-COMPOSITOR(1)
+% DKDE-COMPOSITOR(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -95,6 +95,9 @@ Options are read left to right; **--help** or **--version** end processing at on
 **DKDE_DEBUG**
 : Any value: log at debug level (the same as Settings > For developers).
 
+**DKDE_DEBUG_AREAS**
+: Comma or space separated area names (**pointer, keyboard, windows, compositing, startmenu, login**): extra detail messages for just those parts, instead of the **debug-areas** list in **developer.toml**. Re-read every couple of seconds.
+
 **DKDE_NO_AUTOSTART**
 : Any value: start no session programs (used by tests).
 
@@ -132,7 +135,7 @@ Options are read left to right; **--help** or **--version** end processing at on
 : The built-in script, written under a new name at each start (the X's are made up by **mkstemp**; falls back to **/tmp** when XDG_RUNTIME_DIR is unset or has a quote in it) and removed when it has run. Nothing to edit: put your own script in *~/.config/dkde/autostart* to replace it.
 
 **~/.config/dkde/developer.toml**
-: **[developer]** **log-level** (**error, warn, info, debug**) and **log-files**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (at 4 MiB, checked every minute, the newest part goes to **.1** and the file is emptied). Written by Settings > For developers.
+: **[developer]** **log-level** (**error, warn, info, debug**), **log-files** and **debug-areas**. With log files on, standard error also goes to **$XDG_STATE_HOME/dkde/dkde-compositor.log** (at 4 MiB, checked every minute, the newest part goes to **.1** and the file is emptied). Written by Settings > For developers.
 
 **~/.local/state/dkde/window-geometry**
 : Remembered window sizes and places (see **[windows] remember-geometry**).
@@ -288,4 +291,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde (releases and issues are under it).
 
 # VERSION
-This manual describes dkde-compositor 0.3.9-rc13 and the unreleased work after it.
+This manual describes dkde-compositor 0.3.9-rc31 and the unreleased work after it.

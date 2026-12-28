@@ -37,11 +37,13 @@ test "real patterns on real files" {
         .{ "patterns/png.hexpat", "/opt/google/chrome/product_logo_256.png" },
         .{ "patterns/elf.hexpat", "/bin/ls" },
     };
+    var ran: usize = 0;
     for (cases) |c| {
         var pb: [1024]u8 = undefined;
         const src = try readAbs(env, a, try std.fmt.bufPrint(&pb, "{s}/{s}", .{ env.root, c[0] }), 1 << 22);
         defer a.free(src);
-        const data = try readAbs(env, a, c[1], 1 << 26);
+        // The sample is a file of this machine; without it the case cannot say anything.
+        const data = readAbs(env, a, c[1], 1 << 26) catch continue;
         defer a.free(data);
         var failure: ?eval.LoadFailure = null;
         const p = (try eval.load(a, src, loader, &failure)) orelse {
@@ -52,6 +54,7 @@ test "real patterns on real files" {
         defer p.deinit();
         const r = try eval.run(a, p, data);
         defer r.deinit();
+        ran += 1;
         std.debug.print("{s}: message={?s}\n", .{ c[0], r.message });
         for (r.root.children.items, 0..) |n, i| {
             if (i > 12) break;
@@ -62,6 +65,8 @@ test "real patterns on real files" {
             }
         }
     }
+    // At least one pattern must have parsed and run, or the test checked nothing.
+    try std.testing.expect(ran > 0);
 }
 
 test "every pattern parses and runs without crashing" {
@@ -100,4 +105,6 @@ test "every pattern parses and runs without crashing" {
         if (r.message == null) ran_clean += 1;
     }
     std.debug.print("{d} patterns, {d} parsed, {d} ran to the end on a sample\n", .{ total, parsed, ran_clean });
+    try std.testing.expect(total > 0);
+    try std.testing.expect(parsed > 0);
 }

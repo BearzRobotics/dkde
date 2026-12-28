@@ -191,6 +191,10 @@ fn cmdEval(args: []const []const u8) u8 {
                 err("--bits: {d} is not 8, 16, 32 or 64\n", .{n});
                 return 2;
             }
+            if (std.mem.eql(u8, arg, "--base") and n != 2 and n != 8 and n != 10 and n != 16) {
+                err("--base: {d} is not 2, 8, 10 or 16\n", .{n});
+                return 2;
+            }
             if (std.mem.eql(u8, arg, "--base")) mode.base = n else if (std.mem.eql(u8, arg, "--bits")) mode.bits = n else decimals = n;
         } else {
             any = true;
@@ -467,4 +471,9 @@ test "eval has ans and conversions as the window does" {
     try std.testing.expectEqualStrings("0xFF", try evalOne(a, &session, .{}, 10, "255 to hex", &more));
     try std.testing.expectEqualStrings("333/1000", try evalOne(a, &session, .{}, 10, "0.333 to fraction", &more));
     try std.testing.expectEqualStrings("2³ × 3² × 5", try evalOne(a, &session, .{}, 10, "360 to factors", &more));
+}
+
+test "eval refuses a programmer base other than 2, 8, 10 or 16" {
+    try std.testing.expectEqual(@as(u8, 2), cmdEval(&.{ "--programmer", "--base", "7", "1" }));
+    try std.testing.expectEqual(@as(u8, 2), cmdEval(&.{ "--base", "0", "1" }));
 }

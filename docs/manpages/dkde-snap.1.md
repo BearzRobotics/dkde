@@ -1,4 +1,4 @@
-% DKDE-SNAP(1)
+% DKDE-SNAP(1) Version 0.3.9-rc31 | DKDE Manual
 % dkde
 % 2026
 
@@ -13,7 +13,7 @@ dkde-snap
 dkde-snap --assist LAYOUT,ZONE,X,Y,W,H
 
 # DESCRIPTION
-dkde-snap shows the usual window arrangements over the screen (halves, two-thirds and a third, thirds, quarters, a half beside two quarters, top and bottom) and puts the active window in the zone you click. It is bound to **Super+Z** by the DKDE compositor, window manager and labwc setups. Use it to tile windows with the mouse; the keyboard shortcuts **Super+Left**, **Super+Right**, **Super+Up** and **Super+Down** snap to halves without it in dkde-compositor's default key set.
+dkde-snap shows window arrangements over the screen (halves, two-thirds and a third, thirds, quarters, a half beside two quarters, top and bottom; by default four of the eight, see **FILES**) and puts the active window in the zone you click. It is bound to **Super+Z** by the DKDE compositor, window manager and labwc setups. Use it to tile windows with the mouse; the keyboard shortcuts **Super+Left**, **Super+Right**, **Super+Up** and **Super+Down** snap to halves without it in dkde-compositor's default key set.
 
 The program does not move windows itself. A zone stands for one of 13 named **regions** (screen areas given in percent), and the program asks the window manager to put the active window in that region by pressing the region's own key chord (**Super+Ctrl+Alt+Shift+A**, **B**, ...) through the virtual keyboard of dkde-pointer(1), once the overlay has gone and focus has returned to the window. The key chords are the window manager's interface for this.
 
@@ -96,7 +96,7 @@ DKDE_LOG, DKDE_LOG_FILE
 : With labwc, holds the **&lt;regions&gt;** block (written by dkde-setup(1) and by dkde-settings(1) under Keyboard shortcuts > take over) and the **SnapToRegion** key bindings. If you rebind a region's key, dkde-snap follows it.
 
 **compositor.toml**
-: With dkde-compositor and dkde-wm, the keys **W-C-A-S-a** to **W-C-A-S-m** are bound to **snap REGION** here; see compositor.toml(5). dkde-snap does not read this file; it presses the fixed keys, so they must stay as they are.
+: With dkde-compositor and dkde-wm, the keys **W-C-A-S-a** to **W-C-A-S-m** are bound to **snap REGION** here; see compositor.toml(5). dkde-snap reads only **[windows] snap-layout-choices** from this file, to decide which of the eight layouts the card shows: a list of numbers 1 to 8 in the order of the LAYOUTS table (default **[1, 5, 6, 7]**; numbers outside 1 to 8 are skipped; an empty list or one with no valid number shows all eight). It does not read the keys: it presses the fixed keys, so they must stay as they are.
 
 **libgtk4-layer-shell.so.0**
 : Optional library. When present and the compositor supports layer shell, the overlay is a layer-shell surface above everything including the panel, anchored to all four edges. Otherwise it is an ordinary undecorated window (900 by 560 pixels, or the size of the work area for **--assist**).
@@ -140,7 +140,7 @@ Wayland (dkde-compositor, labwc; layer shell recommended) and X11 (dkde-wm). Dra
 
 # LIMITATIONS
 - Works on the active window only; the overlay covers the output it is shown on.
-- Layouts are fixed; there is no way to edit them.
+- Layouts are fixed; there is no way to edit them, only to choose which are shown.
 - With labwc, the regions must exist in rc.xml.
 
 # SEE ALSO
@@ -158,4 +158,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-snap 0.3.9-rc13.
+This manual describes dkde-snap 0.3.9-rc31.

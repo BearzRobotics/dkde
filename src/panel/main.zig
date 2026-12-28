@@ -1051,7 +1051,7 @@ fn syncAppImages() void {
 
 fn sendMessage(init: std.process.Init.Minimal) !void {
     if (init.args.vector.len != 3) {
-        std.log.err("usage: dkde-panel msg <toggle-menu|power|lock|sleep|volume-up|volume-down|volume-mute|brightness-up|brightness-down|reload>", .{});
+        std.log.err("usage: dkde-panel msg <toggle-menu|power|lock|sleep|volume-up|volume-down|volume-mute|brightness-up|brightness-down|notifications|dnd-on|dnd-off|dnd-toggle|reload>", .{});
         std.process.exit(2);
     }
     // The session bus first (spec 12.5); the socket when there is no bus or no panel on it, so the keys work

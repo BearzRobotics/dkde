@@ -1,4 +1,4 @@
-% TERM.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% TERM.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -26,7 +26,7 @@ The file has a **[terminal]** table for the whole program, a **[shortcuts]** tab
 ```
 Keys missing from your file take the system value, then the built-in default shown below. The system file deliberately lists no profiles, because a profile defined there could not be deleted by you. A profile that does not exist is simply a profile with every default; the default profile name is "dksh" and needs no table.
 
-Validation: a value of the wrong type is ignored with a warning in the log ("term.toml: [group] key: expected an integer, found string; using default"); integers outside 32 bits are ignored; most numbers are clamped (ranges below). A quoted number or boolean is **not** accepted for numeric or boolean keys. A malformed file (syntax error) is reported with file, line and column, the defaults are used and the file is never overwritten until it is fixed. Unknown keys are kept and ignored. The file is watched: changes made by Settings or by hand are noticed at once, but only opacity changes reach open tabs; fonts, colours and the rest apply to new tabs. dkde-term itself writes **width** and **height** back when its window closes.
+Validation: a value of the wrong type is ignored with a warning in the log ("term.toml: [group] key: expected an integer, found string; using default"); integers outside 32 bits are ignored; most numbers are clamped (ranges below). A quoted number or boolean is **not** accepted for numeric or boolean keys. A malformed file (syntax error) is reported with file, line and column, the defaults are used and the file is never overwritten until it is fixed. Unknown keys are kept and ignored. The file is watched: changes made by Settings or by hand are noticed at once, but only opacity changes reach open tabs; fonts, colours and the rest apply to new tabs. dkde-term never writes **width** or **height** to this file; the size a window was left at is kept in *$XDG_STATE_HOME/dkde/window-term* (see **[window-memory]** in dkde.toml(5)).
 
 # [terminal]
 | Key | Type | Default | Meaning |

@@ -1,4 +1,4 @@
-% FILES.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% FILES.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -45,7 +45,7 @@ The right-click menu is built from lists of ids separated by ";". "--" is a sepa
 | Key | Default |
 |---|---|
 | quick | "cut;copy;paste;rename;trash" (the row of buttons at the top) |
-| item | "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;copy-location;link;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties" |
+| item | "open;open-tab;open-window;open-with-choose;run;run-admin;exec;appimage-menu;wallpaper;bookmark;copy-location;link;rename-many;compare;--;extract;extract-to;compress-zip;compress-targz;compress-7z;restore;delete-permanent;--;properties" |
 | folder | "new-folder;new-file;new-from-template;open-window;terminal-here;open-admin;toggle-hidden;bookmark;copy-location;empty-trash;--;properties" (on empty space) |
 
 Ids: cut, copy, paste, rename, trash, delete-permanent (shown only in the Trash), restore, open, open-tab, open-window, open-with-choose, properties, new-folder, run, run-admin (needs administrator rights), exec, appimage-menu, wallpaper, terminal-here, bookmark (on a folder: that folder; on empty space: the open one), copy-location (the path of the selection, or of the open folder), link (a symbolic link beside each selected item), rename-many (the Rename Many dialog; shown for two or more items), compare (a diff of the two selected files, shown in dkde-edit), new-file (an empty file), new-from-template (one entry per file in the Templates folder), toggle-hidden, empty-trash, open-admin, extract, extract-to, compress-zip, compress-targz, compress-7z, compress-tarxz, compress-tarzst. The last two are available but not in the default list.
@@ -60,7 +60,7 @@ Checksum = "sha256sum %F | dkde-edit"
 [context]
 item = "open;open-tab;--;cmd:Checksum;--;properties"
 ```
-The command runs through a shell as you, so it can do anything you can: do not paste commands you do not understand. Not verified: where its output goes if it does not open a program.
+The command runs through a shell as you, so it can do anything you can: do not paste commands you do not understand. It is started with **sh -c** in the folder being shown and is not waited for; its output is not shown by dkde-files (it goes where dkde-files' own standard output goes), so make it open a program, as the example does.
 
 # SECURITY
 Commands in [context-commands] run with your rights. Keep the file private to your account (it is in your home folder).

@@ -47,7 +47,7 @@ pub fn sums(data: []const u8) Sums {
 /// Shannon entropy of `data` in bits per byte, 0 to 8.
 pub fn entropy(data: []const u8) f64 {
     if (data.len == 0) return 0;
-    var counts: [256]u32 = @splat(0);
+    var counts: [256]u64 = @splat(0);
     for (data) |b| counts[b] += 1;
     const n: f64 = @floatFromInt(data.len);
     var h: f64 = 0;

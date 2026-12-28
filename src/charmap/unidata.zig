@@ -48,11 +48,12 @@ pub const Db = struct {
                 else => {},
             }
         }
-        return .{
-            .blocks = try blocks.toOwnedSlice(allocator),
-            .chars = try chars.toOwnedSlice(allocator),
-            .runs = try runs.toOwnedSlice(allocator),
-        };
+        // Each slice is owned as soon as it is made, so a later failure does not leak the earlier ones.
+        const block_slice = try blocks.toOwnedSlice(allocator);
+        errdefer allocator.free(block_slice);
+        const char_slice = try chars.toOwnedSlice(allocator);
+        errdefer allocator.free(char_slice);
+        return .{ .blocks = block_slice, .chars = char_slice, .runs = try runs.toOwnedSlice(allocator) };
     }
 
     pub fn deinit(self: *Db, allocator: Allocator) void {
@@ -96,8 +97,10 @@ pub const Db = struct {
 
     /// The assigned characters of `block`, appended to `out`.
     pub fn fillBlock(self: *const Db, allocator: Allocator, block: Block, out: *std.ArrayList(u21)) Allocator.Error!void {
+        // Stops at the last code point there is, so a block ending at the top of u21 cannot overflow the counter.
+        const last = @min(block.last, 0x10FFFF);
         var cp = block.first;
-        while (cp <= block.last) : (cp += 1) {
+        while (cp <= last) : (cp += 1) {
             if (self.isAssigned(cp)) try out.append(allocator, cp);
         }
     }
@@ -213,6 +216,19 @@ test "search by name, code point and character" {
     r.clearRetainingCapacity();
     try db.search(a, "face", 5, &r);
     try std.testing.expect(r.items.len == 5);
+}
+
+test "the names are in code point order, which the lookup relies on" {
+    const a = std.testing.allocator;
+    var db = try Db.load(a);
+    defer db.deinit(a);
+    try std.testing.expect(db.chars.len > 30000);
+    for (db.chars[1..], 0..) |c, i| try std.testing.expect(db.chars[i].cp < c.cp);
+    for (db.blocks) |b| try std.testing.expect(b.last <= 0x10FFFF);
+    var cells: std.ArrayList(u21) = .empty;
+    defer cells.deinit(a);
+    // A block that claims the top of the number range is cut at the last code point.
+    try db.fillBlock(a, .{ .name = "all", .first = 0x10FFFE, .last = std.math.maxInt(u21) }, &cells);
 }
 
 test "private use blocks are listed but empty" {

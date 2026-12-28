@@ -101,7 +101,7 @@ pub const Level = enum {
             var same = true;
             for (std.enums.values(Column)) |c| {
                 const want = std.mem.indexOfScalar(Column, lv.columns(), c) != null;
-                if (visible[@intFromEnum(c)] != want) same = false;
+                if (visible[@backingInt(c)] != want) same = false;
             }
             if (same) return lv;
         }
@@ -111,11 +111,11 @@ pub const Level = enum {
 
 test "a column set is told back as its level" {
     var vis: [std.enums.values(Column).len]bool = @splat(false);
-    for (basic) |c| vis[@intFromEnum(c)] = true;
+    for (basic) |c| vis[@backingInt(c)] = true;
     try std.testing.expectEqual(Level.basic, Level.of(&vis));
-    vis[@intFromEnum(Column.swap)] = true;
+    vis[@backingInt(Column.swap)] = true;
     try std.testing.expectEqual(Level.custom, Level.of(&vis));
-    for (std.enums.values(Column)) |c| vis[@intFromEnum(c)] = true;
+    for (std.enums.values(Column)) |c| vis[@backingInt(c)] = true;
     try std.testing.expectEqual(Level.everything, Level.of(&vis));
 }
 
@@ -175,7 +175,8 @@ pub fn text(buf: []u8, s: *const Sampler, p: *const Process, c: Column) []const 
         .threads => std.fmt.bufPrint(buf, "{d}", .{p.threads}) catch "",
         .priority => priorityText(buf, p.nice),
         .cpu_time => blk: {
-            const secs: u64 = @intFromFloat(@as(f64, @floatFromInt(p.ticks)) / s.clock_ticks);
+            // Capped: a float past the range of u64 cannot be converted.
+            const secs: u64 = @intFromFloat(@min(@as(f64, @floatFromInt(p.ticks)) / s.clock_ticks, 1e15));
             break :blk std.fmt.bufPrint(buf, "{d}:{d:0>2}:{d:0>2}", .{ secs / 3600, (secs / 60) % 60, secs % 60 }) catch "";
         },
         .started => blk: {

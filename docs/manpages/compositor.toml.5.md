@@ -1,4 +1,4 @@
-% COMPOSITOR.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% COMPOSITOR.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -404,7 +404,7 @@ Reports appear in the compositor's log (standard error, or **~/.local/state/dkde
 : A number outside its range. The same shape is used for **repeat_rate, repeat_delay, count, animation-ms, master_ratio, pointer_speed** (that one says "ignored").
 
 **[windows] layout = "dwindle": expected "floating" or "tiling"; using floating**
-: An unknown word. Likewise for **placement**, **focus**, **switcher** (**expected off, strip or ring**) and **filter** (**not a filter; using none**).
+: An unknown word. Likewise for **placement**, **focus**, **switcher** (**expected off, strip, ring or coverflow**) and **filter** (**not a filter; using none**).
 
 **[windows] snap-windows: expected true or false; using true**
 : A boolean written as text (**"true"**) or a number. Booleans must be bare **true** or **false**.
@@ -449,4 +449,4 @@ A file larger than 1 MiB is not read (the programs behave as if it were not ther
 dkde-compositor(1), dkde-wm(1), dkde-xcomp(1), dkde-settings(1), dkde-snap(1), panel.toml(5)
 
 # VERSION
-This manual describes dkde 0.3.9-rc13 and the work after it. The file format has no version number of its own.
+This manual describes dkde 0.3.9-rc31 and the work after it. The file format has no version number of its own.

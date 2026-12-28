@@ -49,8 +49,7 @@ step, or every step as its own file) to PNG or SVG with the same code as the win
 
 ## Checking a lesson in the window
 
-`DKDE_LEARN_LESSON=I.2 DKDE_LEARN_STEPS=7 dkde-calc` (with `learn = true` and `pane = "geometry"` in
-calc.toml) opens that lesson with that many steps drawn, for a screenshot.
+`DKDE_LEARN_LESSON=I.2 DKDE_LEARN_STEPS=7 dkde-calc` (setting the variable opens the Learn view) opens that lesson with that many steps drawn, for a screenshot.
 
 ## 3D
 

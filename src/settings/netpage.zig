@@ -79,6 +79,11 @@ pub const NmPage = struct {
     /// What the list of connections said last: a look that finds the same leaves the rows alone, so a button
     /// is not replaced while the pointer is on it.
     last_saved: ?[]u8 = null,
+    /// A timer look has not been answered yet (devices, connections): the next tick waits instead of starting
+    /// more nmcli processes behind one that hangs. After `max_waits` ticks it asks again anyway.
+    tick_waiting: u8 = 0,
+
+    const max_waits = 12;
 
     pub fn build(window: *SettingsWindow) *gtk.Box {
         const page = win.SettingsWindow.newPage(common.tr("Network"));
@@ -177,6 +182,11 @@ pub const NmPage = struct {
     /// strength under the pointer, and which has its own button).
     fn onTick(data: *anyopaque) void {
         const self: *NmPage = @ptrCast(@alignCast(data));
+        if (self.tick_waiting > 0 and self.tick_waiting < max_waits) {
+            self.tick_waiting += 1;
+            return;
+        }
+        self.tick_waiting = 1;
         hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status" }), onDevices);
         hw.run(NmPage, self.guard, &(c_locale ++ [_][]const u8{ "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show" }), onSaved);
     }
@@ -407,6 +417,7 @@ pub const NmPage = struct {
     // ---- saved connections -----------------------------------------------------------------
 
     fn onSaved(self: *NmPage, ok: bool, out: []const u8) void {
+        self.tick_waiting = 0;
         if (ok) {
             if (self.last_saved) |old| {
                 if (std.mem.eql(u8, old, out)) return;

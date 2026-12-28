@@ -844,7 +844,7 @@ fn memoryMaps(gpa: std.mem.Allocator, pid: u32) []u8 {
         const key = if (std.mem.trim(u8, name, " ").len == 0) "[anonymous]" else std.mem.trim(u8, name, " ");
         const e = sizes.getOrPut(gpa, key) catch continue;
         if (!e.found_existing) e.value_ptr.* = 0;
-        e.value_ptr.* += hi - lo;
+        e.value_ptr.* +|= hi -| lo;
     }
     const Ctx = struct {
         values: []u64,

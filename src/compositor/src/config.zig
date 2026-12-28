@@ -627,7 +627,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
             .string => |sw| {
                 if (std.meta.stringToEnum(Switcher, sw)) |e| {
                     config.effects.switcher = e;
-                } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] switcher = \"{s}\": expected off, strip or ring; using off", .{sw}));
+                } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] switcher = \"{s}\": expected off, strip, ring or coverflow; using off", .{sw}));
             },
             else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] switcher: expected a string; using off")),
         };

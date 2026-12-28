@@ -1,4 +1,4 @@
-% GREETER.TOML(5) Version 0.3.9-rc13 | DKDE Manual
+% GREETER.TOML(5) Version 0.3.9-rc31 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -25,22 +25,29 @@ Unlike other DKDE files the user layer is not *~/.config/dkde/greeter.toml*. The
 ```text
    highest precedence
    +--------------------------------------------------------------+
-   | built-in default of dkde-greeter (key missing everywhere)     |
-   +--------------------------------------------------------------+
-        ^
-   +--------------------------------------------------------------+
    | 1. $DKDE_GREETER_THEME    if set: this file INSTEAD of        |
    |    /etc/dkde/greeter.toml (a missing file is not an error:    |
-   |    the shipped values stay)                                   |
+   |    the values below stay)                                     |
    |    otherwise  /etc/dkde/greeter.toml       key-by-key override|
    +------------------------------+-------------------------------+
                                   | merged over
    +------------------------------v-------------------------------+
-   | 2. shipped greeter.toml: first of $DKDE_DATA_DIR/,           |
+   | 2. the chosen DKDE theme's [greeter] background and logo and  |
+   |    [greeter-colors] (see theme.toml(5)), if a theme is chosen |
+   +------------------------------+-------------------------------+
+                                  | merged over
+   +------------------------------v-------------------------------+
+   | 3. shipped greeter.toml: first of $DKDE_DATA_DIR/,           |
    |    <program dir>/../share/dkde/, $XDG_DATA_DIRS entries /dkde/|
+   +------------------------------+-------------------------------+
+                                  | merged over
+   +------------------------------v-------------------------------+
+   | built-in default of dkde-greeter (key missing everywhere)     |
    +--------------------------------------------------------------+
    lowest precedence
 ```
+
+The theme in step 2 is the one named by **$DKDE_THEME** or by **[appearance] theme** in the **dkde.toml** of the account the greeter runs as, else in the system **dkde.toml** (normally the only one, since no one is signed in).
 
 The file is read once, when the login screen starts; there is no live reload. Restart the login screen (log out, or restart greetd) to see changes. To try a theme without touching */etc*, set **DKDE_GREETER_THEME** to a file in the environment of the greeter (for example in a test run of **dkde-greeter-session**(8)). The file should be readable by the greeter's account; if it cannot be opened the shipped theme is used and a warning is logged.
 
@@ -77,7 +84,7 @@ show-avatar	boolean	false	The account picture (the account's **USER.face.png** c
 
 ### [indicators]
 Key	Type	Default	Meaning
-items	array of strings	["session", "keyboard", "power", "clock"]	What the right side of the top bar shows, left to right, in the order written: **session** (the desktop drop-down; used only with **style = "card"**, in list style the session button sits beside the chosen account), **keyboard** (a button that shows or hides the on-screen keyboard, **dkde-osk**(1); omitted when that program is not installed), **power** (shutdown and restart menu; shown only where logind runs, otherwise omitted), **clock**. Unknown names are skipped; **session** is placed once; repeating the other names is not supported. An empty list shows nothing. If the key is missing the default is used; a value that is not an array of strings is ignored with a warning.
+items	array of strings	["session", "keyboard", "power", "clock"]	What the right side of the top bar shows, left to right, in the order written: **session** (the desktop drop-down; used only with **style = "card"**, in list style the session button sits beside the chosen account), **keyboard** (a drop-down to choose the keyboard layout, offered under **dkde-compositor** when the list of layouts can be read, and a button that shows or hides the on-screen keyboard, **dkde-osk**(1), omitted when that program is not installed), **power** (shutdown and restart menu; shown only where logind runs, otherwise omitted), **clock**. Unknown names are skipped; **session** is placed once; repeating the other names is not supported. An empty list shows nothing. If the key is missing the default is used; a value that is not an array of strings is ignored with a warning.
 clock-format	string	"%H:%M"	The clock, as **strftime**/GLib date format: for example **%H:%M** or **%I:%M %p**. The clock updates every 5 seconds.
 
 ### [guest]
@@ -149,7 +156,7 @@ DKDE_GREETER_THEME=/tmp/theme.toml dkde-greeter
 The login screen handles passwords. Only colour values are passed to the stylesheet (never other text from the file); wallpapers are read only from the administrator's folder and from the plain-file copies in **user-cache**, never from home folders; account names containing **/** are not looked up. Keep */etc/dkde/greeter.toml* and **user-wallpapers** writable by the administrator only, since they decide what appears on the screen where credentials are typed.
 
 # SEE ALSO
-dkde-greeter(1), dkde-greeter-session(8), dkde-settings(1), dkde.toml(5)
+dkde-greeter(1), dkde-greeter-session(8), dkde-settings(1), dkde.toml(5), theme.toml(5)
 
 # VERSION
-Describes the greeter theme of DKDE 0.3.9-rc13 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes the greeter theme of DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
