@@ -255,6 +255,7 @@ fn select(date: Date) void {
 
 fn shiftPage(delta: i32) void {
     var m: i32 = @as(i32, st.month) + delta;
+    const prev_year = st.year;
     const count: i32 = calsys.monthsIn(st.sys, st.year);
     if (m < 1) {
         st.year -= 1;
@@ -262,6 +263,13 @@ fn shiftPage(delta: i32) void {
     } else if (m > count) {
         m = 1;
         st.year += 1;
+    }
+    // Paging on without end would leave the civil years 1 to 9999, which the native
+    // numerals (the Hebrew thousands) cannot name.
+    const probe = calsys.toCivil(st.sys, .{ .year = st.year, .month = @intCast(m), .day = 1 });
+    if (probe.year < 1 or probe.year > 9999) {
+        st.year = prev_year;
+        return;
     }
     st.month = @intCast(m);
     st.ox = 0;
@@ -870,6 +878,11 @@ fn gotoGo() void {
     const len: usize = @intCast(ui.GetWindowTextW(st.goto_edit, &buf, 64));
     var u8buf: [200]u8 = undefined;
     if (parseGoto(wtext.fromWide(&u8buf, buf[0..len]))) |d| {
+        // As in the GTK calendar: a day is kept under a four-digit year (its note key is ten characters).
+        if (d.year < 1 or d.year > 9999) {
+            _ = ui.SetWindowTextW(st.goto_note, ui.lit("The calendar covers the civil years 1 to 9999."));
+            return;
+        }
         select(d);
         _ = ui.DestroyWindow(st.goto);
     } else {
@@ -1429,8 +1442,9 @@ fn paint(hdc: ui.HDC, w: i32, h: i32) void {
     } else {
         ch = @max(@divTrunc(gh, rows), 56);
     }
-    st.view_w = gw;
-    st.view_h = gh;
+    // A window dragged very small makes these negative, and a scroll bar's page is unsigned.
+    st.view_w = @max(gw, 1);
+    st.view_h = @max(gh, 1);
     st.content_w = cw * cols;
     st.content_h = ch * rows;
     updateScrollBars(w, h);

@@ -97,6 +97,8 @@ const TimeGrid = struct {
     strip_h: f64 = strip_row + 4,
     hits: std.ArrayList(Hit) = .empty,
     scrolled: bool = false,
+    /// The pending `scrollToMorning` timer, removed in `destroy` so that it never runs on freed memory.
+    morning_source: c_uint = 0,
     drag: ?Drag = null,
     /// Set when a press turned into a drag, so that its release does not also open the editor.
     dragged: bool = false,
@@ -127,6 +129,7 @@ const TimeGrid = struct {
     }
 
     fn destroy(self: *TimeGrid) void {
+        if (self.morning_source != 0) _ = glib.Source.remove(self.morning_source);
         self.hits.deinit(self.views.allocator);
         self.views.allocator.destroy(self);
     }
@@ -157,7 +160,7 @@ const TimeGrid = struct {
         if (!self.scrolled) {
             self.scrolled = true;
             // Start at the morning, where the day is, once the area has its size.
-            _ = glib.timeoutAdd(80, scrollToMorning, self);
+            self.morning_source = glib.timeoutAdd(80, scrollToMorning, self);
         }
     }
 
@@ -167,6 +170,7 @@ const TimeGrid = struct {
 
     fn scrollToMorning(data: ?*anyopaque) callconv(.c) c_int {
         const self: *TimeGrid = @ptrCast(@alignCast(data.?));
+        self.morning_source = 0;
         self.scroll.getVadjustment().setValue(head_h + self.strip_h + 7 * hour_h);
         return 0;
     }
@@ -716,7 +720,7 @@ pub const Views = struct {
         box.append(l.as(gtk.Widget));
     }
 
-    const RowCtx = struct { views: *Views, id: []u8, date: Date, go: bool };
+    const RowCtx = struct { views: *Views, allocator: std.mem.Allocator, id: []u8, date: Date, go: bool };
 
     fn pieceRow(self: *Views, box: *gtk.Box, ev: *const Event, date: Date, all_day: bool, start: u16, end: u16, go: bool) void {
         const b = gtk.Button.new();
@@ -752,7 +756,7 @@ pub const Views = struct {
         row.append(tl.as(gtk.Widget));
         b.setChild(row.as(gtk.Widget));
         const ctx = self.allocator.create(RowCtx) catch return;
-        ctx.* = .{ .views = self, .id = self.allocator.dupe(u8, ev.id) catch {
+        ctx.* = .{ .views = self, .allocator = self.allocator, .id = self.allocator.dupe(u8, ev.id) catch {
             self.allocator.destroy(ctx);
             return;
         }, .date = date, .go = go };
@@ -762,8 +766,10 @@ pub const Views = struct {
     }
 
     fn onRowGone(_: *gtk.Button, ctx: *RowCtx) callconv(.c) void {
-        ctx.views.allocator.free(ctx.id);
-        ctx.views.allocator.destroy(ctx);
+        // `ctx.views` may already be freed: the window's destroy handler runs before its children are taken apart.
+        const allocator = ctx.allocator;
+        allocator.free(ctx.id);
+        allocator.destroy(ctx);
     }
 
     fn onRow(_: *gtk.Button, ctx: *RowCtx) callconv(.c) void {

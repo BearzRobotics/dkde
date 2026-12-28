@@ -62,6 +62,78 @@ var print_settings: ?*gtk.PrintSettings = null;
 /// One occurrence of the searched text: a byte range in the page's layout text.
 const Match = struct { page: usize, start: u32, end: u32 };
 
+/// A thumbnail asked for: its page and size, and the drawing area to redraw (a reference is held).
+const ThumbWant = struct { page: usize, width: c_int, height: c_int, area: *gtk.Widget };
+
+/// One page or thumbnail drawn by the page helper on a thread of its own, so a slow or hung
+/// page never freezes the window (R5-PDF-001). It owns its surface and context until it finishes.
+const RenderJob = struct {
+    job: common.background.Job = .{ .work = work, .finish = finish },
+    owner: *DocView,
+    /// The document as it was; the session keeps it alive until `unpin`.
+    doc: *render.Document,
+    generation: u32,
+    epoch: u32,
+    index: usize,
+    scale: f64,
+    ratio: f64,
+    surface: ?*cairo.Surface,
+    cr: *cairo.Context,
+    diag: render.Diag,
+    kind: Kind,
+    /// Set (window thread) to end the draw soon.
+    cancel: std.atomic.Value(bool) = .init(false),
+    outcome: isolate.Helper.Outcome = .failed,
+
+    const PageKey = struct { zoom: f64, dpr: f64 };
+    const Kind = union(enum) { page: PageKey, thumb: struct { area: *gtk.Widget } };
+
+    fn work(job: *common.background.Job) void {
+        const self: *RenderJob = @fieldParentPtr("job", job);
+        self.outcome = isolate.renderPageJob(self.doc, self.index, self.cr, self.scale, &self.diag, &self.cancel);
+        if (self.surface) |sf| sf.flush();
+    }
+
+    fn finish(job: *common.background.Job) void {
+        const self: *RenderJob = @fieldParentPtr("job", job);
+        defer self.destroy();
+        // The tab is closing: nothing of it may be touched.
+        if (job.abandoned) return;
+        const view = self.owner;
+        view.render_job = null;
+        if (view.session) |s| s.unpin();
+        view.renderDone(self);
+    }
+
+    fn destroy(self: *RenderJob) void {
+        const gpa = std.heap.c_allocator;
+        self.cr.destroy();
+        if (self.surface) |sf| sf.destroy();
+        self.diag.deinit();
+        switch (self.kind) {
+            .thumb => |t| t.area.as(gobject.Object).unref(),
+            .page => {},
+        }
+        gpa.destroy(self);
+    }
+};
+
+/// The program's allocator, for what is freed when a widget goes, which may be after the tab (and
+/// the window) it came from: the tab's own copy of it is then gone.
+var app_allocator: std.mem.Allocator = std.heap.c_allocator;
+
+/// A popover over the page column (a menu, choices, or a field being typed in): it is a child of
+/// the page area, so it must be unparented before the area goes.
+const Popup = struct {
+    /// Null once the tab is gone with the window: nothing of it may be touched then.
+    viewer: ?*DocView,
+    /// One reference is ours.
+    pop: *gtk.Popover,
+    closed_handler: c_ulong = 0,
+    idle: c_uint = 0,
+    field: ?*DocView.FieldEdit = null,
+};
+
 const CacheEntry = struct { page: usize = std.math.maxInt(usize), zoom: f64 = 0, surface: ?*cairo.Surface = null, generation: u32 = 0, dpr: f64 = 1 };
 
 /// A bookmark row of the sidebar.
@@ -98,6 +170,19 @@ const Act = struct {
 
 /// What a drag on the page does.
 const Tool = enum { select, ink, text_box };
+
+/// A pixel count from a number that came from a file: NaN is 0, and the rest stays within a quarter of a c_int.
+fn pixels(v: f64) c_int {
+    if (std.math.isNan(v)) return 0;
+    return @intFromFloat(std.math.clamp(v, -5.0e8, 5.0e8));
+}
+
+test "pixels of absurd numbers" {
+    try std.testing.expectEqual(@as(c_int, 0), pixels(std.math.nan(f64)));
+    try std.testing.expectEqual(@as(c_int, 500_000_000), pixels(1e300));
+    try std.testing.expectEqual(@as(c_int, -500_000_000), pixels(-std.math.inf(f64)));
+    try std.testing.expectEqual(@as(c_int, 12), pixels(12.9));
+}
 
 /// How many bytes of `text`, at most `max`, end on a whole UTF-8 character.
 fn utf8Prefix(text: []const u8, max: usize) usize {
@@ -154,6 +239,8 @@ const DocView = struct {
     over_link: bool = false,
     /// The pending `onResizeIdle`, or 0.
     resize_idle: c_uint = 0,
+    /// The pending `rebuildIdle`, or 0.
+    rebuild_idle: c_uint = 0,
     /// The colour of new ink and text boxes.
     pen_color: [3]f64 = .{ 0.85, 0.1, 0.1 },
     /// The stroke being drawn (page points), on `ink_page`.
@@ -183,6 +270,15 @@ const DocView = struct {
     mode: layout_mod.Mode = .{},
     cache: [cache_size]CacheEntry = @splat(.{}),
     next_slot: usize = 0,
+    /// The page or thumbnail being drawn by the helper away from the window: one at a time.
+    render_job: ?*RenderJob = null,
+    /// Bumped when `cache` / `thumb_cache` are dropped: a draw begun before is stale.
+    page_epoch: u32 = 0,
+    thumb_epoch: u32 = 0,
+    /// The popovers over the page column that are open or just closed.
+    popups: std.ArrayList(*Popup) = .empty,
+    /// Thumbnails asked for while another draw ran, newest last.
+    thumb_wanted: std.ArrayList(ThumbWant) = .empty,
 
     needle: ?[:0]u8 = null,
     matches: std.ArrayList(Match) = .empty,
@@ -485,8 +581,13 @@ const DocView = struct {
     fn deinit(self: *DocView) void {
         // The dialog holds this viewer: it goes first (its destroy handler clears the field).
         if (self.text_dialog) |td| td.dialog.destroy();
+        // Not touching their widgets (the window may be going): they just forget this tab.
+        for (self.popups.items) |pu| pu.viewer = null;
+        self.popups.deinit(self.allocator);
         if (self.resize_idle != 0) _ = glib.Source.remove(self.resize_idle);
         self.resize_idle = 0;
+        if (self.rebuild_idle != 0) _ = glib.Source.remove(self.rebuild_idle);
+        self.rebuild_idle = 0;
         self.closeDocument();
         if (self.path) |p| self.allocator.free(p);
         if (self.needle) |n| self.allocator.free(n);
@@ -498,8 +599,11 @@ const DocView = struct {
         if (self.outline_arena) |*a| a.deinit();
         if (self.field_arena) |*a| a.deinit();
         self.dropThumbs();
+        self.thumb_wanted.deinit(self.allocator);
         self.thumb_cache.deinit(self.allocator);
         self.thumb_model.as(gobject.Object).unref();
+        // The list view holds its own reference; this is the one `SingleSelection.new` gave (R6-PDF-006).
+        self.thumb_sel.as(gobject.Object).unref();
         self.diag.deinit();
         self.allocator.destroy(self);
     }
@@ -537,6 +641,13 @@ const DocView = struct {
             self.ocr_job = null;
             job.detach();
         }
+        // Ends the draw under way (it holds the document) before the session goes.
+        if (self.render_job) |rj| {
+            self.render_job = null;
+            rj.cancel.store(true, .release);
+            rj.job.abandoned = true;
+            rj.job.finishNow();
+        }
         self.dropCache();
         self.dropThumbs();
         if (self.layout) |*l| l.deinit(self.allocator);
@@ -566,6 +677,7 @@ const DocView = struct {
     }
 
     fn dropCache(self: *DocView) void {
+        self.page_epoch +%= 1;
         for (&self.cache) |*e| {
             if (e.surface) |s| s.destroy();
             e.* = .{};
@@ -613,14 +725,22 @@ const DocView = struct {
             }
             return .failed;
         };
+        // Made before anything of the old document goes: if it fails, the tab still holds the old file
+        // and its own path (a session of one file under the path of another would save over it).
+        const owned = self.allocator.dupeSentinel(u8, path, 0) catch {
+            session.close();
+            return .failed;
+        };
         self.rememberPlace();
         self.removeBookPage();
+        self.closePopups();
         self.closeDocument();
         self.session = session;
         const count = session.pageCount();
         const points = self.allocator.alloc(layout_mod.Size, count) catch {
             // The session is installed but would have no page table: close it again.
             self.closeDocument();
+            self.allocator.free(owned);
             return .failed;
         };
         self.pages = count;
@@ -629,7 +749,6 @@ const DocView = struct {
             const size = render.pageSize(session.doc, i);
             self.page_points[i] = if (size) |sz| layout_mod.usableSize(sz.w, sz.h) else .{ .w = 612, .h = 792 };
         }
-        const owned = self.allocator.dupeSentinel(u8, path, 0) catch return .failed;
         if (self.path) |old| self.allocator.free(old);
         self.path = owned;
         self.disk = common.fsio.stamp(owned);
@@ -703,6 +822,7 @@ const DocView = struct {
         };
         self.rememberPlace();
         self.removeBookPage();
+        self.closePopups();
         self.closeDocument();
         if (self.path) |old| self.allocator.free(old);
         self.path = owned;
@@ -772,6 +892,9 @@ const DocView = struct {
     const Ask = struct { viewer: *DocView, dialog: *gtk.Window, entry: *gtk.PasswordEntry, path: [:0]u8 };
 
     fn askPassword(self: *DocView, path: [:0]const u8) void {
+        // Out of memory: no dialog (nothing is made before this).
+        const ask = self.allocator.create(Ask) catch return;
+        const path_copy = self.allocator.dupeSentinel(u8, path, 0) catch return self.allocator.destroy(ask);
         const dialog = gtk.Window.new();
         dialog.setTitle(common.tr("Password required"));
         dialog.setTransientFor(self.window.as(gtk.Window));
@@ -798,8 +921,7 @@ const DocView = struct {
         row.append(ok.as(gtk.Widget));
         box.append(row.as(gtk.Widget));
 
-        const ask = self.allocator.create(Ask) catch return;
-        ask.* = .{ .viewer = self, .dialog = dialog, .entry = entry, .path = self.allocator.dupeSentinel(u8, path, 0) catch return };
+        ask.* = .{ .viewer = self, .dialog = dialog, .entry = entry, .path = path_copy };
         _ = gtk.Button.signals.clicked.connect(cancel, *Ask, &onAskCancel, ask, .{});
         _ = gtk.Button.signals.clicked.connect(ok, *Ask, &onAskOk, ask, .{});
         _ = gtk.PasswordEntry.signals.activate.connect(entry, *Ask, &onAskActivate, ask, .{});
@@ -812,18 +934,21 @@ const DocView = struct {
     }
 
     fn onAskDestroy(_: *gtk.Window, ask: *Ask) callconv(.c) void {
-        ask.viewer.allocator.free(ask.path);
-        ask.viewer.allocator.destroy(ask);
+        // The window may be going, and the viewer with it: not its allocator.
+        app_allocator.free(ask.path);
+        app_allocator.destroy(ask);
     }
 
     fn submitPassword(ask: *Ask) void {
-        const password = ask.viewer.allocator.dupeSentinel(u8, std.mem.span(ask.entry.as(gtk.Editable).getText()), 0) catch return;
+        const viewer = ask.viewer;
+        // `ask` is freed by the dialog's destroy handler below: nothing after that may read it.
+        const allocator = viewer.allocator;
+        const password = allocator.dupeSentinel(u8, std.mem.span(ask.entry.as(gtk.Editable).getText()), 0) catch return;
         defer {
             // Do not leave the password lying around in freed memory.
             @memset(password, 0);
-            ask.viewer.allocator.free(password);
+            allocator.free(password);
         }
-        const viewer = ask.viewer;
         const path = viewer.allocator.dupeSentinel(u8, ask.path, 0) catch return;
         defer viewer.allocator.free(path);
         ask.dialog.destroy();
@@ -867,8 +992,10 @@ const DocView = struct {
         for (sizes, 0..) |*sz, i| sz.* = self.viewSize(i);
         self.layout = layout_mod.computeMode(self.allocator, sizes, self.scale(), gap, margin, self.mode) catch null;
         if (self.layout) |l| {
-            self.area.setContentWidth(@intFromFloat(l.max_width + 2 * margin));
-            self.area.setContentHeight(@intFromFloat(l.total_height));
+            // A long document of tall pages at a high zoom is more than a c_int holds.
+            const limit: f64 = 1.0e9;
+            self.area.setContentWidth(@intFromFloat(std.math.clamp(l.max_width + 2 * margin, 0, limit)));
+            self.area.setContentHeight(@intFromFloat(std.math.clamp(l.total_height, 0, limit)));
         }
         if (self.isActive()) {
             var buf: [16]u8 = undefined;
@@ -959,9 +1086,12 @@ const DocView = struct {
     const thumb_width = 120;
 
     fn dropThumbs(self: *DocView) void {
+        self.thumb_epoch +%= 1;
         var it = self.thumb_cache.valueIterator();
         while (it.next()) |sf| sf.*.destroy();
         self.thumb_cache.clearRetainingCapacity();
+        for (self.thumb_wanted.items) |w| w.area.as(gobject.Object).unref();
+        self.thumb_wanted.clearRetainingCapacity();
     }
 
     /// One row per page, all drawn again (after opening a file or an edit).
@@ -1033,7 +1163,7 @@ const DocView = struct {
         const page = tag - 1;
         const w: f64 = @floatFromInt(width);
         const h: f64 = @floatFromInt(height);
-        if (self.thumbSurface(page, width, height)) |sf| {
+        if (self.thumbSurface(area, page, width, height)) |sf| {
             cr.setSourceSurface(sf, 0, 0);
             cr.paint();
         } else {
@@ -1048,25 +1178,111 @@ const DocView = struct {
         cr.stroke();
     }
 
-    fn thumbSurface(self: *DocView, page: usize, width: c_int, height: c_int) ?*cairo.Surface {
+    /// The thumbnail of `page` if it is drawn. If not, it is asked for (drawn by the helper away from
+    /// the window, R5-PDF-001) and `area` is redrawn when it is there.
+    fn thumbSurface(self: *DocView, area: *gtk.DrawingArea, page: usize, width: c_int, height: c_int) ?*cairo.Surface {
         if (self.thumb_cache.get(page)) |sf| return sf;
-        const s = self.session orelse return null;
-        if (page >= self.page_points.len) return null;
-        // Keep memory bounded on very long documents: start over past 400.
-        if (self.thumb_cache.count() > 400) self.dropThumbs();
-        const sf = cairo.Surface.imageCreate(.argb32, width, height);
-        const cr = cairo.Context.create(sf);
-        defer cr.destroy();
-        cr.setSourceRgb(1, 1, 1);
-        cr.paint();
-        const scale_ = @as(f64, @floatFromInt(width)) / @max(self.page_points[page].w, 1);
-        _ = isolate.renderPage(s.doc, page, cr, scale_, &self.diag);
-        sf.flush();
-        self.thumb_cache.put(self.allocator, page, sf) catch {
+        if (self.session == null or page >= self.page_points.len or width <= 0 or height <= 0) return null;
+        for (self.thumb_wanted.items) |w| if (w.page == page and w.width == width and w.height == height) return null;
+        // Few at a time: the ones in view are the newest.
+        if (self.thumb_wanted.items.len >= 24) {
+            self.thumb_wanted.items[0].area.as(gobject.Object).unref();
+            _ = self.thumb_wanted.orderedRemove(0);
+        }
+        const aw = area.as(gtk.Widget);
+        self.thumb_wanted.append(self.allocator, .{ .page = page, .width = width, .height = height, .area = aw }) catch return null;
+        _ = aw.as(gobject.Object).ref();
+        // Pages first: the page column starts the next draw, and hands over to the thumbnails.
+        self.area.as(gtk.Widget).queueDraw();
+        return null;
+    }
+
+    /// Starts the draw of the newest wanted thumbnail, when the helper is not drawing a page.
+    fn startThumb(self: *DocView) void {
+        if (self.render_job != null) return;
+        const s = self.session orelse return;
+        while (self.thumb_wanted.pop()) |w| {
+            if (self.thumb_cache.contains(w.page) or w.page >= self.page_points.len) {
+                w.area.as(gobject.Object).unref();
+                continue;
+            }
+            // Keep memory bounded on very long documents: start over past 400.
+            if (self.thumb_cache.count() > 400) self.dropThumbs();
+            const sf = cairo.Surface.imageCreate(.argb32, w.width, w.height);
+            const cr = cairo.Context.create(sf);
+            cr.setSourceRgb(1, 1, 1);
+            cr.paint();
+            const scale_ = @as(f64, @floatFromInt(w.width)) / @max(self.page_points[w.page].w, 1);
+            // The job takes over the reference the list of wanted ones held.
+            if (!self.beginRender(s, sf, cr, w.page, scale_, .{ .thumb = .{ .area = w.area } }, 1)) w.area.as(gobject.Object).unref();
+            return;
+        }
+    }
+
+    /// Hands a drawing to the background. Takes `sf` and `cr`. False when none could be started.
+    fn beginRender(self: *DocView, s: *Session, sf: *cairo.Surface, cr: *cairo.Context, index: usize, scale_: f64, kind: RenderJob.Kind, ratio: f64) bool {
+        const gpa = std.heap.c_allocator;
+        const rj = gpa.create(RenderJob) catch {
+            cr.destroy();
             sf.destroy();
-            return null;
+            return false;
         };
-        return sf;
+        rj.* = .{
+            .owner = self,
+            .doc = s.pin(),
+            .generation = s.generation,
+            .epoch = switch (kind) {
+                .page => self.page_epoch,
+                .thumb => self.thumb_epoch,
+            },
+            .index = index,
+            .scale = scale_,
+            .ratio = ratio,
+            .surface = sf,
+            .cr = cr,
+            .diag = render.Diag.init(gpa),
+            .kind = kind,
+        };
+        self.render_job = rj;
+        _ = rj.job.start(0);
+        return true;
+    }
+
+    /// A background draw has ended (window thread). `rj` is freed by the caller.
+    fn renderDone(self: *DocView, rj: *RenderJob) void {
+        const s = self.session orelse return;
+        const fresh = rj.generation == s.generation and rj.outcome != .aborted;
+        switch (rj.kind) {
+            .page => |p| if (fresh and rj.epoch == self.page_epoch) self.cachePage(s, rj, p),
+            .thumb => |t| if (fresh and rj.epoch == self.thumb_epoch) {
+                if (rj.surface) |sf| {
+                    if (self.thumb_cache.put(self.allocator, rj.index, sf)) {
+                        rj.surface = null;
+                    } else |_| {}
+                }
+                t.area.queueDraw();
+            },
+        }
+        self.area.as(gtk.Widget).queueDraw();
+    }
+
+    fn cachePage(self: *DocView, s: *Session, rj: *RenderJob, p: RenderJob.PageKey) void {
+        const index = rj.index;
+        const surface = rj.surface.?;
+        surface.setDeviceScale(rj.ratio, rj.ratio);
+        // The blank page stays cached on purpose: drawing it again at once would hang the same way.
+        if (rj.outcome == .failed) {
+            var buf: [96]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d} could not be drawn.", .{index + 1}, 0) catch "");
+        } else if (rj.diag.incomplete) {
+            var buf: [96]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
+        }
+        const slot = &self.cache[self.next_slot];
+        self.next_slot = (self.next_slot + 1) % cache_size;
+        if (slot.surface) |old| old.destroy();
+        slot.* = .{ .page = index, .zoom = p.zoom, .surface = surface, .generation = s.generation, .dpr = p.dpr };
+        rj.surface = null;
     }
 
     fn onScrolled(_: *gtk.Adjustment, self: *DocView) callconv(.c) void {
@@ -1210,40 +1426,28 @@ const DocView = struct {
 
     // ---- drawing -------------------------------------------------------------------------------------
 
+    /// The drawn page, or null: then it is being drawn by the helper away from the window (R5-PDF-001)
+    /// and the area is redrawn when it is there.
     fn cached(self: *DocView, index: usize) ?*cairo.Surface {
         const s = self.session orelse return null;
         // On a scaled screen (2x, 3x) the page is drawn with that many pixels per
         // point of layout, or its text would be a soft picture stretched up.
         const dpr: f64 = @floatFromInt(@max(1, self.area.as(gtk.Widget).getScaleFactor()));
         for (self.cache) |e| if (e.page == index and e.zoom == self.zoom and e.generation == s.generation and e.dpr == dpr) return e.surface;
+        if (self.render_job != null) return null;
         const l = self.layout orelse return null;
         const size = l.sizes[index];
         // Fewer pixels than the screen's when the page is too large for them.
         const ratio = isolate.fittingRatio(size.w, size.h, dpr);
         const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(size.w * ratio), @intFromFloat(size.h * ratio));
         const cr = cairo.Context.create(surface);
-        defer cr.destroy();
         cr.setSourceRgb(1, 1, 1);
         cr.paint();
         // In the matrix, which the helper is given; a device scale is not.
         cr.scale(ratio, ratio);
         self.rotateContext(cr, index);
-        const drawn = isolate.renderPage(s.doc, index, cr, self.scale(), &self.diag);
-        surface.setDeviceScale(ratio, ratio);
-        // The blank page stays cached on purpose: drawing it again at once would hang the same way.
-        if (!drawn) {
-            var buf: [96]u8 = undefined;
-            self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d} could not be drawn.", .{index + 1}, 0) catch "");
-        } else if (self.diag.incomplete) {
-            var buf: [96]u8 = undefined;
-            self.status.setText(std.fmt.bufPrintSentinel(&buf, "Page {d}: part of this page cannot be shown.", .{index + 1}, 0) catch "");
-        }
-
-        const slot = &self.cache[self.next_slot];
-        self.next_slot = (self.next_slot + 1) % cache_size;
-        if (slot.surface) |old| old.destroy();
-        slot.* = .{ .page = index, .zoom = self.zoom, .surface = surface, .generation = s.generation, .dpr = dpr };
-        return surface;
+        _ = self.beginRender(s, surface, cr, index, self.scale(), .{ .page = .{ .zoom = self.zoom, .dpr = dpr } }, ratio);
+        return null;
     }
 
     fn onDraw(_: *gtk.DrawingArea, cr: *cairo.Context, width: c_int, _: c_int, data: ?*anyopaque) callconv(.c) void {
@@ -1260,7 +1464,13 @@ const DocView = struct {
             cr.setSourceRgba(0, 0, 0, 0.25);
             cr.rectangle(x + 2, y + 2, size.w, size.h);
             cr.fill();
-            const surface = self.cached(i) orelse continue;
+            const surface = self.cached(i) orelse {
+                // Being drawn: a blank page meanwhile.
+                cr.setSourceRgb(1, 1, 1);
+                cr.rectangle(x, y, size.w, size.h);
+                cr.fill();
+                continue;
+            };
             cr.setSourceSurface(surface, x, y);
             cr.paint();
             if (self.host.night) {
@@ -1279,6 +1489,8 @@ const DocView = struct {
             self.drawOverlays(cr, i, 0, 0);
             cr.restore();
         }
+        // The helper is free for thumbnails when every page in view is drawn.
+        self.startThumb();
     }
 
     /// Search matches, the selection and fillable fields, on top of a page.
@@ -1708,7 +1920,8 @@ const DocView = struct {
         if (self.sel_start == self.sel_end) return null;
         const lay = s.layout(page) catch return null;
         const hi = @min(self.sel_end, lay.text.len);
-        return std.mem.trimEnd(u8, lay.text[self.sel_start..hi], "\n");
+        const lo = @min(self.sel_start, hi);
+        return std.mem.trimEnd(u8, lay.text[lo..hi], "\n");
     }
 
     fn copySelection(self: *DocView) void {
@@ -1833,19 +2046,40 @@ const DocView = struct {
         job.dir = self.allocator.dupeSentinel(u8, std.mem.span(dir), 0) catch return job.finish();
         const in_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/in.pdf", .{job.dir.?}, 0) catch return job.finish();
         defer self.allocator.free(in_path);
-        const out_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/out.pdf", .{job.dir.?}, 0) catch return job.finish();
-        defer self.allocator.free(out_path);
         // The document as it is now, unsaved changes included.
         common.fsio.writeFileAtomic(in_path, s.bytes()) catch {
             common.dialogs.showError(win, failed, common.tr("The document could not be written to a temporary file."));
             return job.finish();
         };
+        // Which languages Tesseract has is asked away from the window (it can take a moment).
+        const list_argv = [_:null]?[*:0]const u8{ "tesseract", "--list-langs" };
+        const lister = gio.Subprocess.newv(@ptrCast(&list_argv), .{ .stdout_pipe = true, .stderr_silence = true }, &gerr) orelse {
+            if (gerr) |e| e.free();
+            return self.ocrRun(job, "");
+        };
+        job.sub = lister;
+        lister.communicateUtf8Async(null, null, OcrJob.onLanguages, job);
+        self.status.setText(common.tr("Looking for scanned pages\u{2026}"));
+    }
+
+    /// Starts OCRmyPDF. `list` is what `tesseract --list-langs` printed (empty when unknown).
+    fn ocrRun(self: *DocView, job: *OcrJob, list: []const u8) void {
+        const s = self.session orelse return job.finish();
+        const failed = common.tr("Text recognition failed");
+        const win = self.window.as(gtk.Window);
+        var gerr: ?*glib.Error = null;
+        const dir = job.dir orelse return job.finish();
+        const in_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/in.pdf", .{dir}, 0) catch return job.finish();
+        defer self.allocator.free(in_path);
+        const out_path = std.fmt.allocPrintSentinel(self.allocator, "{s}/out.pdf", .{dir}, 0) catch return job.finish();
+        defer self.allocator.free(out_path);
         const pages = ocr.pageList(self.allocator, job.scanned.items) catch return job.finish();
         defer self.allocator.free(pages);
         const pages_z = self.allocator.dupeSentinel(u8, pages, 0) catch return job.finish();
         defer self.allocator.free(pages_z);
         var lang_buf: [64]u8 = undefined;
-        const langs = self.allocator.dupeSentinel(u8, ocrLanguages(&lang_buf), 0) catch return job.finish();
+        const locale = std.mem.span(glib.getenv("LC_ALL") orelse glib.getenv("LC_MESSAGES") orelse glib.getenv("LANG") orelse "C");
+        const langs = self.allocator.dupeSentinel(u8, ocr.languages(&lang_buf, locale, list), 0) catch return job.finish();
         defer self.allocator.free(langs);
 
         // --redo-ocr keeps the text a page has (a stamped header, a typed
@@ -1857,6 +2091,7 @@ const DocView = struct {
             common.dialogs.showError(win, failed, common.tr("OCRmyPDF could not be started."));
             return job.finish();
         };
+        if (job.sub) |old| old.as(gobject.Object).unref();
         job.sub = sub;
         job.generation = s.generation;
         sub.communicateUtf8Async(null, null, OcrJob.onDone, job);
@@ -1995,6 +2230,10 @@ const DocView = struct {
     };
 
     fn openTextDialog(self: *DocView, act: *Act, title: [:0]const u8, initial: []const u8, deletable: bool) void {
+        // Out of memory: the action is dropped, with what it owns (nothing is on screen yet).
+        const z = self.allocator.dupeSentinel(u8, initial, 0) catch return self.dropAct(act);
+        defer self.allocator.free(z);
+        const td = self.allocator.create(TextDialog) catch return self.dropAct(act);
         const dialog = gtk.Window.new();
         dialog.setTitle(title);
         dialog.setTransientFor(self.window.as(gtk.Window));
@@ -2008,8 +2247,6 @@ const DocView = struct {
 
         const view = gtk.TextView.new();
         view.setWrapMode(.word_char);
-        const z = self.allocator.dupeSentinel(u8, initial, 0) catch return;
-        defer self.allocator.free(z);
         view.getBuffer().setText(z, -1);
         const scroller = gtk.ScrolledWindow.new();
         scroller.setChild(view.as(gtk.Widget));
@@ -2021,7 +2258,6 @@ const DocView = struct {
         const cancel = gtk.Button.newWithLabel(common.tr("Cancel"));
         const ok = gtk.Button.newWithLabel(common.tr("OK"));
         ok.as(gtk.Widget).addCssClass("suggested-action");
-        const td = self.allocator.create(TextDialog) catch return;
         td.* = .{ .act = act, .dialog = dialog, .view = view, .generation = if (self.session) |s| s.generation else 0 };
         self.text_dialog = td;
         if (act.text) |t| td.field_name = t;
@@ -2039,6 +2275,11 @@ const DocView = struct {
         _ = gtk.Widget.signals.destroy.connect(dialog, *TextDialog, &onTextDestroy, td, .{});
         dialog.present();
         _ = view.as(gtk.Widget).grabFocus();
+    }
+
+    fn dropAct(self: *DocView, act: *Act) void {
+        if (act.text) |t| self.allocator.free(t);
+        self.allocator.destroy(act);
     }
 
     fn staleDialog(self: *DocView) void {
@@ -2275,19 +2516,27 @@ const DocView = struct {
         const w = @abs(vb.x - va.x);
         const h = @abs(vb.y - va.y);
 
+        const value = self.allocator.dupeSentinel(u8, f.value, 0) catch return;
+        defer self.allocator.free(value);
         const fe = self.allocator.create(FieldEdit) catch return;
-        fe.* = .{ .viewer = self, .name = self.allocator.dupe(u8, f.name) catch {
+        fe.* = .{ .name = self.allocator.dupe(u8, f.name) catch {
             self.allocator.destroy(fe);
             return;
         }, .pop = gtk.Popover.new() };
         const pop = fe.pop;
         pop.as(gtk.Widget).setParent(self.area.as(gtk.Widget));
-        var rect: gdk.Rectangle = .{ .f_x = @intFromFloat(left), .f_y = @intFromFloat(top), .f_width = @intFromFloat(@max(w, 1)), .f_height = @intFromFloat(@max(h, 1)) };
+        const popup = self.registerPopup(pop) orelse {
+            pop.as(gtk.Widget).unparent();
+            self.allocator.free(fe.name);
+            self.allocator.destroy(fe);
+            return;
+        };
+        popup.field = fe;
+        // The field's rectangle is the file's: it may be NaN or far beyond what a c_int holds.
+        var rect: gdk.Rectangle = .{ .f_x = pixels(left), .f_y = pixels(top), .f_width = pixels(@max(w, 1)), .f_height = pixels(@max(h, 1)) };
         pop.setPointingTo(&rect);
         pop.setPosition(.bottom);
         pop.setHasArrow(0);
-        const value = self.allocator.dupeSentinel(u8, f.value, 0) catch return;
-        defer self.allocator.free(value);
         const width: c_int = @intFromFloat(std.math.clamp(w, 160, 900));
         if (f.multiline) {
             const view = gtk.TextView.new();
@@ -2312,13 +2561,11 @@ const DocView = struct {
         keys.as(gtk.EventController).setPropagationPhase(.capture);
         _ = gtk.EventControllerKey.signals.key_pressed.connect(keys, *FieldEdit, &FieldEdit.onKey, fe, .{});
         pop.as(gtk.Widget).addController(keys.as(gtk.EventController));
-        _ = gtk.Popover.signals.closed.connect(pop, *FieldEdit, &FieldEdit.onClosed, fe, .{});
         pop.popup();
         if (fe.entry) |e| _ = e.as(gtk.Widget).grabFocus() else if (fe.view) |v| _ = v.as(gtk.Widget).grabFocus();
     }
 
     const FieldEdit = struct {
-        viewer: *DocView,
         name: []u8,
         pop: *gtk.Popover,
         entry: ?*gtk.Entry = null,
@@ -2342,28 +2589,28 @@ const DocView = struct {
             return 0;
         }
 
-        /// Closing keeps the text (Enter, or a click elsewhere) unless Escape
-        /// was pressed; the popover goes once it is done closing.
-        fn onClosed(pop: *gtk.Popover, fe: *FieldEdit) callconv(.c) void {
-            const v = fe.viewer;
+        /// Closing keeps the text (Enter, or a click elsewhere) unless Escape was pressed. `v` is null
+        /// when the tab is gone. Frees `fe`.
+        fn finish(fe: *FieldEdit, v: ?*DocView) void {
+            const a = app_allocator;
             defer {
-                _ = glib.idleAdd(unparentIdle, pop);
-                v.allocator.free(fe.name);
-                v.allocator.destroy(fe);
+                a.free(fe.name);
+                a.destroy(fe);
             }
+            const view = v orelse return;
             if (fe.cancelled) return;
-            const s = v.session orelse return;
+            const s = view.session orelse return;
             const text: []u8 = if (fe.entry) |e|
-                v.allocator.dupe(u8, std.mem.span(e.as(gtk.Editable).getText())) catch return
+                view.allocator.dupe(u8, std.mem.span(e.as(gtk.Editable).getText())) catch return
             else
-                v.bufferText(fe.view.?) orelse return;
-            defer v.allocator.free(text);
-            v.ensureFields();
-            for (v.fields) |f| if (std.mem.eql(u8, f.name, fe.name)) {
+                view.bufferText(fe.view.?) orelse return;
+            defer view.allocator.free(text);
+            view.ensureFields();
+            for (view.fields) |f| if (std.mem.eql(u8, f.name, fe.name)) {
                 if (std.mem.eql(u8, f.value, text)) return; // unchanged: no new revision
-                s.fillText(f, text) catch |e| return v.editFailed(e);
-                v.changed();
-                v.warnShaping(text);
+                s.fillText(f, text) catch |e| return view.editFailed(e);
+                view.changed();
+                view.warnShaping(text);
                 return;
             };
         }
@@ -2404,22 +2651,62 @@ const DocView = struct {
     fn newPopover(self: *DocView, x: f64, y: f64) *gtk.Popover {
         const pop = gtk.Popover.new();
         pop.as(gtk.Widget).setParent(self.area.as(gtk.Widget));
-        var rect: gdk.Rectangle = .{ .f_x = @intFromFloat(x), .f_y = @intFromFloat(y), .f_width = 1, .f_height = 1 };
+        var rect: gdk.Rectangle = .{ .f_x = pixels(x), .f_y = pixels(y), .f_width = 1, .f_height = 1 };
         pop.setPointingTo(&rect);
         pop.setHasArrow(0);
-        _ = gtk.Popover.signals.closed.connect(pop, *DocView, &onPopoverClosed, self, .{});
+        _ = self.registerPopup(pop);
         return pop;
     }
 
-    fn onPopoverClosed(pop: *gtk.Popover, _: *DocView) callconv(.c) void {
-        // Unparent once the popover is done closing, not from inside its own signal.
-        _ = glib.idleAdd(unparentIdle, pop);
+    /// Lets the tab know the popover, so that closing the tab takes it off the area first.
+    fn registerPopup(self: *DocView, pop: *gtk.Popover) ?*Popup {
+        const popup = app_allocator.create(Popup) catch return null;
+        self.popups.append(self.allocator, popup) catch {
+            app_allocator.destroy(popup);
+            return null;
+        };
+        popup.* = .{ .viewer = self, .pop = @ptrCast(pop.as(gobject.Object).ref()) };
+        popup.closed_handler = gtk.Popover.signals.closed.connect(pop, *Popup, &onPopoverClosed, popup, .{});
+        return popup;
     }
 
-    fn unparentIdle(data: ?*anyopaque) callconv(.c) c_int {
-        const pop: *gtk.Popover = @ptrCast(@alignCast(data.?));
-        pop.as(gtk.Widget).unparent();
+    fn onPopoverClosed(_: *gtk.Popover, popup: *Popup) callconv(.c) void {
+        if (popup.idle != 0) return;
+        if (popup.field) |fe| {
+            popup.field = null;
+            fe.finish(popup.viewer);
+        }
+        // Unparent once the popover is done closing, not from inside its own signal.
+        popup.idle = glib.idleAdd(popupIdle, popup);
+    }
+
+    fn popupIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const popup: *Popup = @ptrCast(@alignCast(data.?));
+        popup.idle = 0;
+        const gpa = app_allocator;
+        if (popup.viewer) |v| {
+            // The tab is alive, so is its area.
+            if (std.mem.indexOfScalar(*Popup, v.popups.items, popup)) |i| _ = v.popups.swapRemove(i);
+            if (popup.pop.as(gtk.Widget).getParent() != null) popup.pop.as(gtk.Widget).unparent();
+        }
+        popup.pop.as(gobject.Object).unref();
+        gpa.destroy(popup);
         return 0;
+    }
+
+    /// Takes every popover off the page area before the tab's widgets go (not for a closing
+    /// window, which tears them down itself).
+    fn closePopups(self: *DocView) void {
+        for (self.popups.items) |popup| {
+            if (popup.idle != 0) _ = glib.Source.remove(popup.idle);
+            gobject.signalHandlerDisconnect(popup.pop.as(gobject.Object), popup.closed_handler);
+            if (popup.field) |fe| fe.finish(null);
+            popup.pop.popdown();
+            if (popup.pop.as(gtk.Widget).getParent() != null) popup.pop.as(gtk.Widget).unparent();
+            popup.pop.as(gobject.Object).unref();
+            app_allocator.destroy(popup);
+        }
+        self.popups.clearRetainingCapacity();
     }
 
     fn menuButton(self: *DocView, box: *gtk.Box, pop: *gtk.Popover, label: [:0]const u8, act_value: Act) void {
@@ -2438,8 +2725,9 @@ const DocView = struct {
     }
 
     fn onMenuButtonDestroy(_: *gtk.Button, act: *Act) callconv(.c) void {
-        if (act.text) |t| act.viewer.allocator.free(t);
-        act.viewer.allocator.destroy(act);
+        // The tab may be gone already: not its allocator.
+        if (act.text) |t| app_allocator.free(t);
+        app_allocator.destroy(act);
     }
 
     fn onMenuButton(button: *gtk.Button, act: *Act) callconv(.c) void {
@@ -2500,7 +2788,7 @@ const DocView = struct {
         }
 
         fn onGone(_: *gtk.Box, pick: *MultiPick) callconv(.c) void {
-            const a = pick.viewer.allocator;
+            const a = app_allocator;
             pick.checks.deinit(a);
             a.free(pick.name);
             a.destroy(pick);
@@ -2641,7 +2929,7 @@ const DocView = struct {
     }
 
     fn onToggleDestroy(_: *gtk.Button, t: *RowToggle) callconv(.c) void {
-        t.viewer.allocator.destroy(t);
+        app_allocator.destroy(t);
     }
 
     fn onToggleRow(_: *gtk.Button, t: *RowToggle) callconv(.c) void {
@@ -2651,11 +2939,12 @@ const DocView = struct {
             _ = v.expanded.remove(t.num);
         } else v.expanded.put(v.allocator, t.num, {}) catch {};
         // Rebuild after this handler returns: it is the button being replaced.
-        _ = glib.idleAdd(rebuildIdle, v);
+        if (v.rebuild_idle == 0) v.rebuild_idle = glib.idleAdd(rebuildIdle, v);
     }
 
     fn rebuildIdle(data: ?*anyopaque) callconv(.c) c_int {
         const v: *DocView = @ptrCast(@alignCast(data.?));
+        v.rebuild_idle = 0;
         v.rebuildSidebar();
         return 0;
     }
@@ -2736,7 +3025,7 @@ const DocView = struct {
     }
 
     fn onBookmarkDestroy(_: *gtk.Window, ask: *BookmarkAsk) callconv(.c) void {
-        ask.viewer.allocator.destroy(ask);
+        app_allocator.destroy(ask);
     }
 
     fn submitBookmark(ask: *BookmarkAsk) void {
@@ -3093,10 +3382,13 @@ const Window = struct {
     saved_zoom: f64 = 1.0,
     sidebar_was_visible: bool = false,
     restore_page: usize = 0,
+    /// The pending `onRestoreLayout`, or 0.
+    restore_timer: c_uint = 0,
 
     const Screen = enum { normal, full, presentation };
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application) !*Window {
+        app_allocator = allocator;
         const self = try allocator.create(Window);
         errdefer allocator.destroy(self);
         self.* = .{
@@ -3413,6 +3705,7 @@ const Window = struct {
         if (self.recent_handler != 0) gobject.signalHandlerDisconnect(gtk.RecentManager.getDefault().as(gobject.Object), self.recent_handler);
         for (self.recent.items) |p| self.allocator.free(p);
         self.recent.deinit(self.allocator);
+        if (self.restore_timer != 0) _ = glib.Source.remove(self.restore_timer);
         OcrJob.quitting = true;
         for (self.tabs.items) |t| t.deinit();
         OcrJob.waitForStopped();
@@ -3502,11 +3795,13 @@ const Window = struct {
         // The last tab is emptied, not removed: the window always shows something.
         if (self.tabs.items.len == 1) {
             if (doc.isEmpty()) return;
+            doc.closePopups();
             self.dropTab(i);
             doc.deinit();
             _ = self.newTab() catch return;
             return;
         }
+        doc.closePopups();
         self.dropTab(i);
         doc.deinit();
     }
@@ -3723,7 +4018,8 @@ const Window = struct {
             // Lay out again once the window is back to its size (it is still
             // full screen here), on the page the presentation ended on.
             self.restore_page = doc.currentPage();
-            _ = glib.timeoutAdd(150, onRestoreLayout, self);
+            if (self.restore_timer != 0) _ = glib.Source.remove(self.restore_timer);
+            self.restore_timer = glib.timeoutAdd(150, onRestoreLayout, self);
         };
         const chrome = screen == .normal;
         self.menu_bar.setVisible(@intFromBool(chrome));
@@ -3751,6 +4047,7 @@ const Window = struct {
 
     fn onRestoreLayout(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Window = @ptrCast(@alignCast(data.?));
+        self.restore_timer = 0;
         if (self.active()) |doc| {
             doc.relayout();
             doc.scrollToPage(@min(self.restore_page, doc.pages -| 1));
@@ -3863,6 +4160,21 @@ const OcrJob = struct {
         return 0;
     }
 
+    /// `tesseract --list-langs` has answered (or failed): OCRmyPDF is started with what it says.
+    fn onLanguages(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const job: *OcrJob = @ptrCast(@alignCast(data.?));
+        const sub: *gio.Subprocess = @ptrCast(@alignCast(source.?));
+        var out_buf: ?[*:0]u8 = null;
+        var gerr: ?*glib.Error = null;
+        const finished = sub.communicateUtf8Finish(result, @ptrCast(&out_buf), null, &gerr) != 0;
+        defer if (out_buf) |b| glib.free(b);
+        if (gerr) |e| e.free();
+        // The tab let go meanwhile: `detach` has signalled this process; the job ends here.
+        const v = job.viewer orelse return job.finish();
+        const list: []const u8 = if (finished and sub.getSuccessful() != 0) (if (out_buf) |b| std.mem.span(b) else "") else "";
+        v.ocrRun(job, list);
+    }
+
     fn onDone(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const job: *OcrJob = @ptrCast(@alignCast(data.?));
         const sub: *gio.Subprocess = @ptrCast(@alignCast(source.?));
@@ -3930,17 +4242,6 @@ const OcrJob = struct {
         job.gpa.destroy(job);
     }
 };
-
-/// The languages to recognise: the desktop's own when Tesseract has them.
-fn ocrLanguages(buf: []u8) []const u8 {
-    var out: ?[*:0]u8 = null;
-    var status: c_int = 0;
-    if (glib.spawnCommandLineSync("tesseract --list-langs", @ptrCast(&out), null, &status, null) == 0) return "eng";
-    defer if (out) |o| glib.free(o);
-    const list = if (out) |o| std.mem.span(o) else "";
-    const locale = std.mem.span(glib.getenv("LC_ALL") orelse glib.getenv("LC_MESSAGES") orelse glib.getenv("LANG") orelse "C");
-    return ocr.languages(buf, locale, list);
-}
 
 // ---- where documents were left ----------------------------------------------------------------
 

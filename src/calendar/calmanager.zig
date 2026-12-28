@@ -17,6 +17,8 @@ const color_names = std.enums.values(events.Color);
 
 const Manager = struct {
     app: *App,
+    /// Its own: the state is freed in an idle, which may follow the app's end.
+    allocator: std.mem.Allocator,
     window: *gtk.Window,
     list: *gtk.Box,
     /// Set when the window is destroyed; its rows are destroyed after that and
@@ -41,7 +43,7 @@ pub fn open(app: *App) void {
     }
     const a = app.allocator;
     const m = a.create(Manager) catch return;
-    m.* = .{ .app = app, .window = gtk.Window.new(), .list = gtk.Box.new(.vertical, 8) };
+    m.* = .{ .app = app, .allocator = a, .window = gtk.Window.new(), .list = gtk.Box.new(.vertical, 8) };
     open_manager = m;
     const w = m.window;
     w.setTitle(common.tr("Calendars"));
@@ -79,7 +81,7 @@ fn onDestroy(_: *gtk.Window, m: *Manager) callconv(.c) void {
 
 fn freeManager(data: ?*anyopaque) callconv(.c) c_int {
     const m: *Manager = @ptrCast(@alignCast(data.?));
-    m.app.allocator.destroy(m);
+    m.allocator.destroy(m);
     return 0;
 }
 

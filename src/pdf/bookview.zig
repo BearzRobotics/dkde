@@ -66,6 +66,10 @@ pub const BookView = struct {
     shown: ?struct { chapter: u32, options: book_mod.Options } = null,
     /// The page as drawn, and what it was drawn for.
     picture: ?struct { surface: *cairo.Surface, chapter: u32, page: u32, options: book_mod.Options, night: bool } = null,
+    /// The page being drawn by the helper away from the window (R5-PDF-001).
+    render: ?*Render = null,
+    /// What the helper could not draw: not asked again until something changes.
+    failed: ?Key = null,
     sync_idle: c_uint = 0,
     scrolled: f64 = 0,
     /// Places left by following a link or the contents.
@@ -154,6 +158,13 @@ pub const BookView = struct {
 
     pub fn deinit(self: *BookView) void {
         if (self.sync_idle != 0) _ = glib.Source.remove(self.sync_idle);
+        // The draw holds the book: it ends first.
+        if (self.render) |r| {
+            self.render = null;
+            r.cancel.store(true, .release);
+            r.job.abandoned = true;
+            r.job.finishNow();
+        }
         self.dropPopover();
         self.area.setDrawFunc(null, null, null);
         self.area.as(gobject.Object).unref();
@@ -364,6 +375,8 @@ pub const BookView = struct {
         const o = self.shown.?.options;
         const x = self.left(width);
         const surface = self.drawn(o, night) orelse {
+            // Still being drawn: the paper meanwhile.
+            if (self.render != null) return;
             cr.setSourceRgb(0.6, 0.2, 0.2);
             cr.selectFontFace("sans-serif", .normal, .normal);
             cr.setFontSize(14);
@@ -393,24 +406,75 @@ pub const BookView = struct {
         }
     }
 
+    /// The page's picture, or null: being drawn (the area is redrawn when it is there) or not drawable.
     fn drawn(self: *BookView, o: book_mod.Options, night: bool) ?*cairo.Surface {
         if (self.picture) |p| {
             if (p.chapter == self.chapter and p.page == self.page and p.night == night and std.meta.eql(p.options, o)) return p.surface;
             p.surface.destroy();
             self.picture = null;
         }
+        if (self.render != null) return null;
+        const key: Key = .{ .chapter = self.chapter, .page = self.page, .options = o, .night = night };
+        if (self.failed) |f| if (std.meta.eql(f, key)) return null;
         const dpr = o.pixel_scale;
-        const surface = cairo.Surface.imageCreate(.argb32, @intFromFloat(o.width * dpr), @intFromFloat(o.height * dpr));
-        const cr = cairo.Context.create(surface);
-        defer cr.destroy();
-        if (!isolate.shared().drawBook(self.book, self.chapter, self.page, o, night, cr)) {
-            surface.destroy();
-            return null;
-        }
-        surface.setDeviceScale(dpr, dpr);
-        self.picture = .{ .surface = surface, .chapter = self.chapter, .page = self.page, .options = o, .night = night };
-        return surface;
+        const w: c_int = @intFromFloat(@max(1, o.width * dpr));
+        const h: c_int = @intFromFloat(@max(1, o.height * dpr));
+        const gpa = std.heap.c_allocator;
+        const r = gpa.create(Render) catch return null;
+        const surface = cairo.Surface.imageCreate(.argb32, w, h);
+        r.* = .{ .owner = self, .book = self.book, .key = key, .surface = surface, .cr = cairo.Context.create(surface) };
+        self.render = r;
+        _ = r.job.start(0);
+        return null;
     }
+
+    const Key = struct { chapter: u32, page: u32, options: book_mod.Options, night: bool };
+
+    /// One page drawn by the helper on a thread of its own. It owns its surface until it finishes.
+    const Render = struct {
+        job: common.background.Job = .{ .work = work, .finish = finish },
+        owner: *BookView,
+        book: *Book,
+        key: Key,
+        surface: ?*cairo.Surface,
+        cr: *cairo.Context,
+        cancel: std.atomic.Value(bool) = .init(false),
+        outcome: isolate.Helper.Outcome = .failed,
+
+        fn work(job: *common.background.Job) void {
+            const self: *Render = @fieldParentPtr("job", job);
+            const k = self.key;
+            self.outcome = isolate.shared().drawBookCancellable(self.book, k.chapter, k.page, k.options, k.night, self.cr, &self.cancel);
+        }
+
+        fn finish(job: *common.background.Job) void {
+            const self: *Render = @fieldParentPtr("job", job);
+            const gpa = std.heap.c_allocator;
+            defer {
+                self.cr.destroy();
+                if (self.surface) |sf| sf.destroy();
+                gpa.destroy(self);
+            }
+            // The reader is closing: nothing of it may be touched.
+            if (job.abandoned) return;
+            const view = self.owner;
+            view.render = null;
+            const k = self.key;
+            // Drawn for a page that is no longer the one shown: the next draw asks again.
+            const current = k.chapter == view.chapter and k.page == view.page;
+            switch (self.outcome) {
+                .drawn => if (current) if (self.surface) |sf| {
+                    sf.setDeviceScale(k.options.pixel_scale, k.options.pixel_scale);
+                    if (view.picture) |old| old.surface.destroy();
+                    view.picture = .{ .surface = sf, .chapter = k.chapter, .page = k.page, .options = k.options, .night = k.night };
+                    self.surface = null;
+                },
+                .failed => view.failed = k,
+                .aborted => {},
+            }
+            view.area.as(gtk.Widget).queueDraw();
+        }
+    };
 
     fn onResize(_: *gtk.DrawingArea, _: c_int, _: c_int, self: *BookView) callconv(.c) void {
         self.queueSync();

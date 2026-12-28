@@ -57,6 +57,8 @@ const ampm = [_]struct { label: [:0]const u8, pm: bool }{
 };
 
 const Editor = struct {
+    /// Its own: the window may be closed after the calendar window (and the app) is gone.
+    allocator: std.mem.Allocator,
     twelve: bool,
     start_ampm: *gtk.DropDown,
     end_ampm: *gtk.DropDown,
@@ -164,6 +166,11 @@ pub fn openAt(app: *App, date: Date, minute: u16) void {
 fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) void {
     const a = app.allocator;
     const self = a.create(Editor) catch return;
+    // An edit that cannot keep the event's id would save a copy: not started then.
+    const kept_id: ?[:0]u8 = if (existing) |e| (a.dupeSentinel(u8, e.id, 0) catch {
+        a.destroy(self);
+        return;
+    }) else null;
     const ev: events.Event = if (existing) |e| e.* else .{
         .id = "",
         .title = "",
@@ -173,9 +180,10 @@ fn openWith(app: *App, existing: ?*const events.Event, date: Date, first: u16) v
         .end = @min(first + 60, 23 * 60 + 59),
     };
     self.* = .{
+        .allocator = a,
         .app = app,
         .window = gtk.Window.new(),
-        .id = if (existing) |e| a.dupeSentinel(u8, e.id, 0) catch null else null,
+        .id = kept_id,
         .title = gtk.Entry.new(),
         .location = gtk.Entry.new(),
         .all_day = gtk.CheckButton.newWithLabel(common.tr("All day")),
@@ -409,8 +417,8 @@ fn onCancel(_: *gtk.Button, self: *Editor) callconv(.c) void {
 }
 
 fn onDestroy(_: *gtk.Window, self: *Editor) callconv(.c) void {
-    if (self.id) |id| self.app.allocator.free(id);
-    self.app.allocator.destroy(self);
+    if (self.id) |id| self.allocator.free(id);
+    self.allocator.destroy(self);
 }
 
 fn fail(self: *Editor, comptime message: [:0]const u8) void {
@@ -589,13 +597,8 @@ fn onSave(_: *gtk.Button, self: *Editor) callconv(.c) void {
         .remind = if (self.remind.getSelected() == reminders.len and self.kept_remind >= 0) self.kept_remind else reminders[@min(self.remind.getSelected(), reminders.len - 1)].minutes,
     };
     if (self.id) |existing| if (self.app.list.find(existing)) |old| {
+        // Keeps the rule and the skipped days when only the first day moved (tested in events.zig).
         events.carryOver(old, &ev);
-        // Moving the first day keeps the rule and the skipped days (RFC 5545: DTSTART is only the
-        // first occurrence); carryOver drops them then, which would lose BYDAY, COUNT, UNTIL and EXDATE.
-        if (old.repeat == ev.repeat and !old.date.eql(ev.date)) {
-            ev.rrule = old.rrule;
-            ev.except = old.except;
-        }
     };
     const cal_pick = self.calendar.getSelected();
     ev.calendar = if (cal_pick >= 1 and cal_pick - 1 < self.app.cals.items.len) self.app.cals.items[cal_pick - 1].id else "";

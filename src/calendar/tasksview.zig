@@ -41,11 +41,12 @@ fn groupTitle(g: Group) [:0]const u8 {
     };
 }
 
-const Ctx = struct { app: *App, id: []u8 };
+/// `allocator` is its own: the row goes after the app, when the window is destroyed.
+const Ctx = struct { app: *App, allocator: std.mem.Allocator, id: []u8 };
 
 fn ctxFor(app: *App, id: []const u8) ?*Ctx {
     const c = app.allocator.create(Ctx) catch return null;
-    c.* = .{ .app = app, .id = app.allocator.dupe(u8, id) catch {
+    c.* = .{ .app = app, .allocator = app.allocator, .id = app.allocator.dupe(u8, id) catch {
         app.allocator.destroy(c);
         return null;
     } };
@@ -53,8 +54,8 @@ fn ctxFor(app: *App, id: []const u8) ?*Ctx {
 }
 
 fn ctxGone(_: *gtk.Widget, c: *Ctx) callconv(.c) void {
-    c.app.allocator.free(c.id);
-    c.app.allocator.destroy(c);
+    c.allocator.free(c.id);
+    c.allocator.destroy(c);
 }
 
 /// Fills `box` (cleared first) with the page. `query` narrows it to matching to-dos.
@@ -241,13 +242,7 @@ fn onNew(_: *gtk.Button, app: *App) callconv(.c) void {
 fn onShowDone(button: *gtk.CheckButton, app: *App) callconv(.c) void {
     app.show_done_todos = button.getActive() != 0;
     // Not now: this button is part of what is rebuilt.
-    _ = glib.idleAdd(laterRefresh, app);
-}
-
-fn laterRefresh(data: ?*anyopaque) callconv(.c) c_int {
-    const app: *App = @ptrCast(@alignCast(data.?));
-    app.views.refresh();
-    return 0;
+    app.refreshLater();
 }
 
 fn onToggle(button: *gtk.CheckButton, c: *Ctx) callconv(.c) void {
@@ -281,6 +276,8 @@ const priorities = [_]struct { label: [:0]const u8, value: todos.Priority }{
 
 const Editor = struct {
     app: *App,
+    /// The editor's window goes with the main one, after the app is freed: not the app's allocator.
+    allocator: std.mem.Allocator,
     window: *gtk.Window,
     id: ?[]u8,
     title: *gtk.Entry,
@@ -305,13 +302,19 @@ fn setText(a: std.mem.Allocator, e: *gtk.Entry, text: []const u8) !void {
 pub fn openEditor(app: *App, existing: ?*const todos.Todo) void {
     const a = app.allocator;
     const self = a.create(Editor) catch return;
+    // An edit that cannot keep its task's id would save a copy: not started then.
+    const kept_id: ?[]u8 = if (existing) |t| (a.dupe(u8, t.id) catch {
+        a.destroy(self);
+        return;
+    }) else null;
     var names: [5]?[*:0]const u8 = undefined;
     inline for (priorities, 0..) |p, i| names[i] = common.tr(p.label).ptr;
     names[priorities.len] = null;
     self.* = .{
         .app = app,
+        .allocator = a,
         .window = gtk.Window.new(),
-        .id = if (existing) |t| a.dupe(u8, t.id) catch null else null,
+        .id = kept_id,
         .title = gtk.Entry.new(),
         .due = gtk.Entry.new(),
         .time = gtk.Entry.new(),
@@ -411,8 +414,8 @@ pub fn openEditor(app: *App, existing: ?*const todos.Todo) void {
 }
 
 fn onDestroy(_: *gtk.Widget, self: *Editor) callconv(.c) void {
-    if (self.id) |id| self.app.allocator.free(id);
-    self.app.allocator.destroy(self);
+    if (self.id) |id| self.allocator.free(id);
+    self.allocator.destroy(self);
 }
 
 fn onCancel(_: *gtk.Button, self: *Editor) callconv(.c) void {

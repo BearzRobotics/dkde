@@ -14,7 +14,13 @@
 //! The helper sends back the pixels of the page; the window paints them. If the
 //! helper dies, or hangs, the page shows nothing and the window goes on. Where
 //! Landlock is missing the helper still runs, limited but not shut in, and says
-//! so once in the log.
+//! so once in the log (by design: docs/manpages/dkde-pdf.1.md).
+//!
+//! The boundary is the drawing only (R5-PDF-002). Parsing the document structure, text layout for
+//! search and copy, links, forms, annotations and the ebook parse run in the window's process:
+//! editing needs the parsed document there, and the helper protocol carries pixels, not glyph
+//! layouts. The drawing never runs on the window's thread: it is asked for from a job (main.zig
+//! `RenderJob`), which the window can cancel.
 //!
 //! Wire format: native-endian structs, over the helper's stdin and stdout.
 
@@ -30,6 +36,7 @@ extern fn read(fd: c_int, buf: [*]u8, n: usize) isize;
 extern fn write(fd: c_int, buf: [*]const u8, n: usize) isize;
 extern fn close(fd: c_int) c_int;
 extern fn open(path: [*:0]const u8, flags: c_int, ...) c_int;
+extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;
 extern fn kill(pid: c_int, sig: c_int) c_int;
 extern fn poll(fds: [*]PollFd, n: c_ulong, timeout: c_int) c_int;
 extern fn prctl(option: c_int, ...) c_int;
@@ -49,9 +56,19 @@ const pollin: c_short = 1;
 const o_path = 0o10000000;
 const o_cloexec = 0o2000000;
 const sigkill = 9;
+const eagain = 11;
+const eintr = 4;
+
+/// The last call failed only because it would block, or was interrupted.
+fn again() bool {
+    const e = std.c._errno().*;
+    return e == eagain or e == eintr;
+}
 
 /// Longest the window waits for one page.
 const page_timeout_ms: c_int = 30_000;
+/// How long one wait for the helper lasts before the cancel is looked at again.
+const poll_slice_ms: c_int = 100;
 /// Largest picture the helper is asked for: more than any screen or print.
 const max_side = 16384;
 const max_pixels: u64 = 128 * 1000 * 1000;
@@ -123,8 +140,67 @@ pub const Helper = struct {
     /// When the exchange under way must be over (`glib.getMonotonicTime`, microseconds), for the whole
     /// of it: a helper that trickles bytes does not get a fresh wait each time (R5-PDF-001).
     deadline: i64 = 0,
-    /// The last failure was the deadline: the page is not tried again, it would hang the same way.
+    /// The last failure was the deadline (or a cancel): the page is not tried again here.
     timed_out: bool = false,
+    /// One exchange at a time: the window thread and a background draw take turns (R5-PDF-001).
+    busy: std.atomic.Value(bool) = .init(false),
+    /// The window thread wants the helper: the draw in hand gives up.
+    abort: std.atomic.Value(bool) = .init(false),
+    /// Set by the owner of a background draw to end it soon (a tab closing).
+    cancel: ?*const std.atomic.Value(bool) = null,
+
+    /// What a draw came to.
+    pub const Outcome = enum { drawn, failed, aborted };
+
+    /// Takes the helper for one exchange. `cancel` null: the window thread, which has a draw running
+    /// in the background told to give up. Otherwise a background draw, which waits its turn.
+    pub fn acquire(self: *Helper, cancel: ?*const std.atomic.Value(bool)) bool {
+        var spins: u32 = 0;
+        while (self.busy.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) {
+            if (cancel) |c| {
+                if (c.load(.acquire)) return false;
+            } else {
+                // The deadline of the draw in hand bounds this; the extra is for a slow helper to notice.
+                if (spins > 4000) return false;
+                self.abort.store(true, .release);
+            }
+            spins += 1;
+            glib.usleep(1000);
+        }
+        self.abort.store(false, .release);
+        self.cancel = cancel;
+        return true;
+    }
+
+    pub fn release(self: *Helper) void {
+        self.cancel = null;
+        self.busy.store(false, .release);
+    }
+
+    fn aborted(self: *const Helper) bool {
+        if (self.abort.load(.acquire)) return true;
+        const c = self.cancel orelse return false;
+        return c.load(.acquire);
+    }
+
+    /// Waits for `fd`: false at the deadline, on a cancel, or on an error. Looks at the cancel often.
+    fn wait(self: *Helper, fd: c_int, events: c_short) bool {
+        while (true) {
+            if (self.aborted()) {
+                self.timed_out = true;
+                return false;
+            }
+            const ms = self.left();
+            if (ms == 0) {
+                self.timed_out = true;
+                return false;
+            }
+            var fds = [_]PollFd{.{ .fd = fd, .events = events, .revents = 0 }};
+            const ready = poll(&fds, 1, @min(ms, poll_slice_ms));
+            if (ready > 0) return true;
+            if (ready < 0) return false;
+        }
+    }
 
     /// Starts the clock of one exchange.
     fn arm(self: *Helper) void {
@@ -156,7 +232,13 @@ pub const Helper = struct {
             }
             return false;
         }
-        self.* = .{ .pid = pid, .to = in_fd, .from = out_fd, .told = self.told };
+        // A write to a helper that does not read would block past the deadline: wait with poll instead.
+        _ = fcntl(in_fd, 4, @as(c_int, 0o4000)); // F_SETFL, O_NONBLOCK
+        _ = fcntl(out_fd, 4, @as(c_int, 0o4000));
+        self.pid = pid;
+        self.to = in_fd;
+        self.from = out_fd;
+        self.loaded = 0;
         return true;
     }
 
@@ -175,13 +257,9 @@ pub const Helper = struct {
     fn sendAll(self: *Helper, data: []const u8) bool {
         var done: usize = 0;
         while (done < data.len) {
-            var fds = [_]PollFd{.{ .fd = self.to, .events = 4, .revents = 0 }}; // POLLOUT
-            const ready = poll(&fds, 1, self.left());
-            if (ready <= 0) {
-                self.timed_out = ready == 0;
-                return false;
-            }
+            if (!self.wait(self.to, 4)) return false; // POLLOUT
             const n = write(self.to, data[done..].ptr, data.len - done);
+            if (n < 0 and again()) continue;
             if (n <= 0) return false;
             done += @intCast(n);
         }
@@ -191,13 +269,9 @@ pub const Helper = struct {
     fn readAll(self: *Helper, buf: []u8) bool {
         var done: usize = 0;
         while (done < buf.len) {
-            var fds = [_]PollFd{.{ .fd = self.from, .events = pollin, .revents = 0 }};
-            const ready = poll(&fds, 1, self.left());
-            if (ready <= 0) {
-                self.timed_out = ready == 0;
-                return false;
-            }
+            if (!self.wait(self.from, pollin)) return false;
             const n = read(self.from, buf[done..].ptr, buf.len - done);
+            if (n < 0 and again()) continue;
             if (n <= 0) return false;
             done += @intCast(n);
         }
@@ -231,26 +305,34 @@ pub const Helper = struct {
     /// Draws page `page` of a chapter, laid out as `o` says, over the whole of
     /// the image surface `cr` draws on. False when it could not be done.
     pub fn drawBook(self: *Helper, b: *book.Book, chapter: u32, page: u32, o: book.Options, night: bool, cr: *cairo.Context) bool {
+        return self.drawBookCancellable(b, chapter, page, o, night, cr, null) == .drawn;
+    }
+
+    /// As `drawBook`; `cancel` as for `drawCancellable`.
+    pub fn drawBookCancellable(self: *Helper, b: *book.Book, chapter: u32, page: u32, o: book.Options, night: bool, cr: *cairo.Context, cancel: ?*const std.atomic.Value(bool)) Outcome {
+        if (!self.acquire(cancel)) return if (cancel != null) .aborted else .failed;
+        defer self.release();
         const target = cr.getTarget();
         const w = cairo_image_surface_get_width(target);
         const h = cairo_image_surface_get_height(target);
-        if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) return false;
+        if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) return .failed;
         const req: Request = .{ .kind = @backingInt(Kind.render_book), .a = chapter, .b = @intCast(w), .c = @intCast(h) };
         const bp: BookPage = .{ .width = o.width, .height = o.height, .margin = o.margin, .font_size = o.font_size, .pixel_scale = o.pixel_scale, .page = page, .night = @intFromBool(night), .comic = @intFromBool(b.isComic()) };
         for (0..2) |_| {
-            if (!self.alive() and !self.start()) return false;
+            if (!self.alive() and !self.start()) return .failed;
             self.arm();
             if (self.giveBook(b) and self.sendAll(std.mem.asBytes(&req)) and self.sendAll(std.mem.asBytes(&bp))) {
                 var reply: Reply = undefined;
                 if (self.readAll(std.mem.asBytes(&reply)) and reply.diag_len == 0) {
-                    if (reply.status != 0) return false;
-                    if (self.paintReply(w, h, cr)) return true;
+                    if (reply.status != 0) return .failed;
+                    if (self.paintReply(w, h, cr)) return .drawn;
                 }
             }
             self.stop();
-            if (self.timed_out) return false;
+            if (self.aborted()) return .aborted;
+            if (self.timed_out) return .failed;
         }
-        return false;
+        return .failed;
     }
 
     /// Reads the pixels that follow a reply and paints them.
@@ -289,36 +371,48 @@ pub const Helper = struct {
     /// there (the helper is not to be had, or died), with the reason noted in
     /// `diag`; the page is then left as it was.
     pub fn draw(self: *Helper, doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag) bool {
+        return self.drawCancellable(doc, index, cr, scale, diag, null) == .drawn;
+    }
+
+    /// As `draw`. With `cancel` it is for a thread of its own (it waits for its turn, and ends soon
+    /// once `cancel` is set); with null, for the window's thread.
+    pub fn drawCancellable(self: *Helper, doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag, cancel: ?*const std.atomic.Value(bool)) Outcome {
         const target = cr.getTarget();
         const w = cairo_image_surface_get_width(target);
         const h = cairo_image_surface_get_height(target);
         if (w <= 0 or h <= 0 or w > max_side or h > max_side or @as(u64, @intCast(w)) * @as(u64, @intCast(h)) > max_pixels) {
             diag.note("helper-size", "");
-            return false;
+            return .failed;
         }
         // The helper takes at most this much, and the request holds the length in 32 bits.
         if (doc.bytes.len > max_document or doc.password.len > 4096) {
             diag.note("helper-size", "");
-            return false;
+            return .failed;
         }
+        if (!self.acquire(cancel)) {
+            diag.note("helper-busy", "");
+            return if (cancel != null) .aborted else .failed;
+        }
+        defer self.release();
         var m: cairo.Matrix = undefined;
         cr.getMatrix(&m);
         // One retry: a helper that died while idle is replaced.
         for (0..2) |attempt| {
             if (!self.alive() and !self.start()) {
                 diag.note("helper-unavailable", "");
-                return false;
+                return .failed;
             }
             self.arm();
-            if (self.exchange(doc, index, scale, m, w, h, cr, diag)) return true;
+            if (self.exchange(doc, index, scale, m, w, h, cr, diag)) return .drawn;
             self.stop();
+            if (self.aborted()) return .aborted;
             if (self.timed_out) {
                 diag.note("helper-failed", "");
-                return false;
+                return .failed;
             }
             if (attempt == 1) diag.note("helper-failed", "");
         }
-        return false;
+        return .failed;
     }
 
     fn exchange(self: *Helper, doc: *render.Document, index: usize, scale: f64, m: cairo.Matrix, w: c_int, h: c_int, cr: *cairo.Context, diag: *render.Diag) bool {
@@ -366,6 +460,13 @@ pub fn renderPage(doc: *render.Document, index: usize, cr: *cairo.Context, scale
     if (shared().draw(doc, index, cr, scale, diag)) return true;
     std.log.warn("page {d} not drawn: the page helper did not answer", .{index + 1});
     return false;
+}
+
+/// `renderPage` for a thread of its own: it waits for the helper's turn and ends soon once `cancel` is set.
+pub fn renderPageJob(doc: *render.Document, index: usize, cr: *cairo.Context, scale: f64, diag: *render.Diag, cancel: *const std.atomic.Value(bool)) Helper.Outcome {
+    const outcome = shared().drawCancellable(doc, index, cr, scale, diag, cancel);
+    if (outcome == .failed) std.log.warn("page {d} not drawn: the page helper did not answer", .{index + 1});
+    return outcome;
 }
 
 // ---- the helper's side ------------------------------------------------------------------------
@@ -430,9 +531,10 @@ const audit_arch: u32 = switch (@import("builtin").cpu.arch) {
 /// started with and needs no other; Landlock does not cover UDP or AF_UNIX
 /// (R2-PDF-002), so these are refused for good. io_uring goes with them: a ring
 /// makes and connects sockets without any of those calls (R3-VWR-001). The
-/// calls that reach other processes or the kernel's tracing go too (R5-PDF-005);
-/// kill and tgkill stay, which a drawing library may use on itself.
-const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg, .io_uring_setup, .io_uring_enter, .io_uring_register, .ptrace, .process_vm_readv, .process_vm_writev, .pidfd_open, .pidfd_getfd, .pidfd_send_signal, .kcmp, .perf_event_open, .bpf, .userfaultfd };
+/// calls that reach other processes or the kernel's tracing go too (R5-PDF-005), signals
+/// among them: a compromised helper must not be able to kill the user's processes (Landlock
+/// scopes signals only from ABI 6). A crash still ends the helper: the parent sees it die.
+const denied_syscalls = [_]std.os.linux.SYS{ .socket, .socketpair, .connect, .bind, .listen, .accept, .accept4, .sendto, .sendmsg, .sendmmsg, .io_uring_setup, .io_uring_enter, .io_uring_register, .ptrace, .process_vm_readv, .process_vm_writev, .pidfd_open, .pidfd_getfd, .pidfd_send_signal, .kcmp, .perf_event_open, .bpf, .userfaultfd, .kill, .tkill, .tgkill, .rt_sigqueueinfo, .rt_tgsigqueueinfo };
 
 /// Installs a seccomp filter that fails every socket syscall with EPERM (and
 /// kills the helper on a foreign ABI). False when it could not be installed.
@@ -731,6 +833,23 @@ test "the shut-in helper cannot make a socket of any kind" {
     try std.testing.expectEqual(@as(c_int, 0), status);
 }
 
+test "the shut-in helper cannot signal another process" {
+    if (@import("builtin").cpu.arch != .x86_64 and @import("builtin").cpu.arch != .aarch64) return error.SkipZigTest;
+    const parent: c_int = @intCast(std.os.linux.getppid());
+    const own: c_int = @intCast(std.os.linux.getpid());
+    // Signal 0 only asks whether the process may be signalled: allowed unfiltered.
+    try std.testing.expectEqual(@as(c_int, 0), kill(own, 0));
+    const pid = fork();
+    try std.testing.expect(pid >= 0);
+    if (pid == 0) {
+        _ = denySockets();
+        _exit(if (kill(parent, 0) != 0 and kill(own, 0) != 0) 0 else 1);
+    }
+    var status: c_int = 0;
+    try std.testing.expectEqual(pid, waitpid(pid, &status, 0));
+    try std.testing.expectEqual(@as(c_int, 0), status);
+}
+
 test "a page too large for the helper is drawn with fewer pixels, not left blank" {
     // A4 at 600% on a 2x screen, an A0 drawing at 400%, and a strip.
     for ([_][3]f64{ .{ 4760, 6736, 2 }, .{ 13500, 19100, 1 }, .{ 100000, 40, 2 } }) |c| {
@@ -740,6 +859,24 @@ test "a page too large for the helper is drawn with fewer pixels, not left blank
         try std.testing.expect(r < c[2] and w <= max_side and h <= max_side and w * h <= max_pixels);
     }
     try std.testing.expectEqual(@as(f64, 2), fittingRatio(800, 1100, 2));
+}
+
+test "the helper is held by one exchange at a time, and a cancelled draw does not wait for it" {
+    var h: Helper = .{};
+    var cancel: std.atomic.Value(bool) = .init(false);
+    try std.testing.expect(h.acquire(&cancel));
+    // Held: a draw whose owner has gone away gives up at once.
+    var gone: std.atomic.Value(bool) = .init(true);
+    try std.testing.expect(!h.acquire(&gone));
+    // The holder's own cancel is seen by its waits.
+    try std.testing.expect(!h.aborted());
+    cancel.store(true, .release);
+    try std.testing.expect(h.aborted());
+    h.release();
+    try std.testing.expect(!h.aborted());
+    // Free again.
+    try std.testing.expect(h.acquire(null));
+    h.release();
 }
 
 test "the helper's deadline covers the whole exchange" {

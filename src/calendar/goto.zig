@@ -16,6 +16,8 @@ const App = main.CalendarApp;
 
 const Dialog = struct {
     app: *App,
+    /// Its own: the window may be closed after the calendar window (and the app) is gone.
+    allocator: std.mem.Allocator,
     window: *gtk.Window,
     calendar: *gtk.Calendar,
     code: *gtk.SpinButton,
@@ -106,7 +108,7 @@ fn onPrevEnd(_: *gtk.Button, d: *Dialog) callconv(.c) void {
 }
 
 fn onDestroy(_: *gtk.Window, d: *Dialog) callconv(.c) void {
-    d.app.allocator.destroy(d);
+    d.allocator.destroy(d);
 }
 
 fn row(label: [:0]const u8, widget: *gtk.Widget, button: ?*gtk.Button) *gtk.Box {
@@ -126,6 +128,7 @@ pub fn open(app: *App) void {
     const sel = app.selected;
     d.* = .{
         .app = app,
+        .allocator = app.allocator,
         .window = gtk.Window.new(),
         .calendar = gtk.Calendar.new(),
         .code = gtk.SpinButton.newWithRange(-999999, 999999, 1),

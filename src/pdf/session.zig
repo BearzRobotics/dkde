@@ -26,6 +26,9 @@ pub const Session = struct {
     doc: *render.Document,
     /// Text layouts of pages, made when first asked for and dropped when the file changes.
     layouts: std.AutoHashMapUnmanaged(usize, pdf.text.Layout) = .empty,
+    /// Most layouts kept: a search over a long book would otherwise hold every page's glyph boxes
+    /// (R5-PDF-008). A layout is valid until the next call of `layout`.
+    layout_limit: usize = 64,
     text_renderer: pdf.Renderer,
     /// The links of pages, kept like `layouts`; they live in `link_arena`.
     page_links: std.AutoHashMapUnmanaged(usize, []const pdf.link.Link) = .empty,
@@ -40,6 +43,10 @@ pub const Session = struct {
     /// edit), and whether the user has said that it may be changed anyway.
     signed: ?bool = null,
     changes_allowed: bool = false,
+    /// Background draws that hold `doc` (see `pin`).
+    inflight: u32 = 0,
+    /// Documents replaced while a background draw held one: closed when the last lets go.
+    retired: std.ArrayList(*render.Document) = .empty,
 
     pub fn open(gpa: Allocator, path: [:0]const u8, password: []const u8) !*Session {
         const doc = try render.Document.openWithPassword(gpa, path, password);
@@ -68,7 +75,32 @@ pub const Session = struct {
         self.text_renderer.deinit();
         self.history.deinit(self.gpa);
         self.doc.close();
+        self.closeRetired();
+        self.retired.deinit(self.gpa);
         self.gpa.destroy(self);
+    }
+
+    /// For a draw on a thread of its own, which reads the document's bytes while the window may edit:
+    /// the document stays alive, even if an edit replaces it, until `unpin` (window thread only).
+    pub fn pin(self: *Session) *render.Document {
+        self.inflight += 1;
+        return self.doc;
+    }
+
+    pub fn unpin(self: *Session) void {
+        self.inflight -= 1;
+        if (self.inflight == 0) self.closeRetired();
+    }
+
+    fn closeRetired(self: *Session) void {
+        for (self.retired.items) |d| d.close();
+        self.retired.clearRetainingCapacity();
+    }
+
+    fn retire(self: *Session, old: *render.Document) void {
+        if (self.inflight == 0) return old.close();
+        // Out of memory: the document is leaked rather than closed under a thread that reads it.
+        self.retired.append(self.gpa, old) catch {};
     }
 
     /// The file as it would be saved now.
@@ -127,7 +159,7 @@ pub const Session = struct {
         const fresh = try render.Document.openFromMemory(self.gpa, new_bytes);
         self.dropCaches();
         self.text_renderer.deinit();
-        self.doc.close();
+        self.retire(self.doc);
         self.doc = fresh;
         self.text_renderer = pdf.Renderer.init(&fresh.doc, .{ .graphics = false });
         self.generation +%= 1;
@@ -187,6 +219,11 @@ pub const Session = struct {
         defer dl.deinit();
         var lay = try pdf.text.layout(self.gpa, &dl);
         errdefer lay.deinit(self.gpa);
+        if (self.layouts.count() >= self.layout_limit) {
+            var it = self.layouts.valueIterator();
+            while (it.next()) |l| l.deinit(self.gpa);
+            self.layouts.clearRetainingCapacity();
+        }
         try self.layouts.put(self.gpa, index, lay);
         return self.layouts.getPtr(index).?;
     }
@@ -985,4 +1022,42 @@ test "a file that is not signed is changed at once" {
     defer s.close();
     try testing.expect(!s.isSigned());
     try s.addBookmark(0, "Start", 10);
+}
+
+test "a replaced document is kept while a background draw holds it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const original = try testPdf(arena.allocator());
+    const s = try Session.openBytes(testing.allocator, original);
+    defer s.close();
+    const held = s.pin();
+    const same = try testing.allocator.dupe(u8, s.bytes());
+    defer testing.allocator.free(same);
+    try s.reopen(same);
+    try testing.expect(s.doc != held);
+    try testing.expectEqual(@as(usize, 1), s.retired.items.len);
+    try testing.expect(held.bytes.len > 0);
+    s.unpin();
+    try testing.expectEqual(@as(usize, 0), s.retired.items.len);
+}
+
+test "the page layouts kept are limited" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const aa = arena.allocator();
+    const bodies = [_][]const u8{
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>",
+    };
+    const file = try buildPdf(aa, &bodies);
+    const s = try Session.openBytes(testing.allocator, file);
+    defer s.close();
+    s.layout_limit = 2;
+    for (0..3) |i| _ = try s.layout(i);
+    try testing.expect(s.layouts.count() <= 2);
+    _ = try s.layout(2);
+    try testing.expect(s.layouts.count() >= 1);
 }

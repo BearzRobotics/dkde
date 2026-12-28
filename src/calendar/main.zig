@@ -292,6 +292,7 @@ pub const CalendarApp = struct {
     todo_loaded: bool = false,
     show_done_todos: bool = false,
     todo_idle: c_uint = 0,
+    refresh_idle: c_uint = 0,
     cal_box: *gtk.Box = undefined,
     cal_popover: *gtk.Popover = undefined,
 
@@ -815,6 +816,11 @@ pub const CalendarApp = struct {
         self.startup_sync = 0;
         if (self.day_timer != 0) _ = glib.Source.remove(self.day_timer);
         self.day_timer = 0;
+        // Calls that would use the window and the views after they are gone.
+        if (self.todo_idle != 0) _ = glib.Source.remove(self.todo_idle);
+        self.todo_idle = 0;
+        if (self.refresh_idle != 0) _ = glib.Source.remove(self.refresh_idle);
+        self.refresh_idle = 0;
         if (self.open_ask) |ask| {
             self.allocator.free(ask.path);
             ask.app = null;
@@ -967,6 +973,9 @@ pub const CalendarApp = struct {
             m = 1;
             y += 1;
         }
+        // Paging stops where the calendar's years end (1 to 9999): beyond them the date maths (the Hebrew
+        // year, for one) leaves the range it is written for.
+        if (!supportedDate(calsys.toCivil(self.sys, .{ .year = y, .month = @intCast(m), .day = 1 }))) return;
         self.year = y;
         self.month = @intCast(m);
         self.rebuildGrid();
@@ -1087,15 +1096,16 @@ pub const CalendarApp = struct {
         self.calendarsChanged();
     }
 
-    const ShowCtx = struct { app: *CalendarApp, id: []u8 };
+    /// `allocator` is its own: the widget goes after the app, at the window's destruction.
+    const ShowCtx = struct { app: *CalendarApp, allocator: std.mem.Allocator, id: []u8 };
 
     fn onShowCalendar(button: *gtk.CheckButton, ctx: *ShowCtx) callconv(.c) void {
         ctx.app.setHidden(ctx.id, button.getActive() == 0);
     }
 
     fn onShowGone(_: *gtk.CheckButton, ctx: *ShowCtx) callconv(.c) void {
-        ctx.app.allocator.free(ctx.id);
-        ctx.app.allocator.destroy(ctx);
+        ctx.allocator.free(ctx.id);
+        ctx.allocator.destroy(ctx);
     }
 
     fn onManageCalendars(_: *gtk.Button, self: *CalendarApp) callconv(.c) void {
@@ -1120,7 +1130,10 @@ pub const CalendarApp = struct {
             };
             check.setActive(@intFromBool(!hidden));
             const ctx = self.allocator.create(ShowCtx) catch continue;
-            ctx.* = .{ .app = self, .id = self.allocator.dupe(u8, e.id) catch continue };
+            ctx.* = .{ .app = self, .allocator = self.allocator, .id = self.allocator.dupe(u8, e.id) catch {
+                self.allocator.destroy(ctx);
+                continue;
+            } };
             _ = gtk.CheckButton.signals.toggled.connect(check, *ShowCtx, &onShowCalendar, ctx, .{});
             _ = gtk.Widget.signals.destroy.connect(check, *ShowCtx, &onShowGone, ctx, .{});
             self.cal_box.append(check.as(gtk.Widget));
@@ -1245,6 +1258,19 @@ pub const CalendarApp = struct {
         self.todo_idle = glib.idleAdd(onTodoIdle, self);
     }
 
+    /// `views.refresh` once the click that asked for it is over.
+    pub fn refreshLater(self: *CalendarApp) void {
+        if (self.refresh_idle != 0) return;
+        self.refresh_idle = glib.idleAdd(onRefreshIdle, self);
+    }
+
+    fn onRefreshIdle(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *CalendarApp = @ptrCast(@alignCast(data.?));
+        self.refresh_idle = 0;
+        self.views.refresh();
+        return 0;
+    }
+
     fn onTodoIdle(data: ?*anyopaque) callconv(.c) c_int {
         const self: *CalendarApp = @ptrCast(@alignCast(data.?));
         self.todo_idle = 0;
@@ -1262,7 +1288,8 @@ pub const CalendarApp = struct {
     // ---- copying a date as text --------------------------------------------------------------
 
     const CopyKind = enum { text, code, glyph, both, iso };
-    const CopyJob = struct { app: *CalendarApp, date: Date, kind: CopyKind, popover: *gtk.Popover };
+    /// `allocator` is its own: the popover goes after the app, at the window's destruction.
+    const CopyJob = struct { app: *CalendarApp, allocator: std.mem.Allocator, date: Date, kind: CopyKind, popover: *gtk.Popover };
 
     /// What a copy puts on the clipboard. The glyph forms are the Rosquin glyph as
     /// characters of the font RosquinGlyphs.ttf, so they only show as the glyph in a
@@ -1293,7 +1320,7 @@ pub const CalendarApp = struct {
 
     fn freeCopyJob(data: ?*anyopaque) callconv(.c) void {
         const job: *CopyJob = @ptrCast(@alignCast(data.?));
-        job.app.allocator.destroy(job);
+        job.allocator.destroy(job);
     }
 
     fn onCopyPick(_: *gtk.Button, job: *CopyJob) callconv(.c) void {
@@ -1323,7 +1350,7 @@ pub const CalendarApp = struct {
         inline for (items) |item| {
             if (!item.only_rosquin or rosq) {
                 const job = self.allocator.create(CopyJob) catch return;
-                job.* = .{ .app = self, .date = date, .kind = item.kind, .popover = popover };
+                job.* = .{ .app = self, .allocator = self.allocator, .date = date, .kind = item.kind, .popover = popover };
                 const b = gtk.Button.newWithLabel(common.tr(item.label));
                 b.as(gtk.Widget).addCssClass("flat");
                 // Freed with its button, when the menu closes.
@@ -1955,7 +1982,7 @@ pub const CalendarApp = struct {
         del.as(gtk.Widget).setValign(.start);
         del.as(gtk.Widget).setTooltipText(common.tr("Delete"));
         const ctx = self.allocator.create(RowCtx) catch return row;
-        ctx.* = .{ .app = self, .id = id };
+        ctx.* = .{ .app = self, .allocator = self.allocator, .id = id };
         _ = gtk.Button.signals.clicked.connect(edit, *RowCtx, &onRowEdit, ctx, .{});
         _ = gtk.Button.signals.clicked.connect(del, *RowCtx, &onRowDelete, ctx, .{});
         // The row owns the context; it goes when the row does.
@@ -1965,11 +1992,11 @@ pub const CalendarApp = struct {
         return row;
     }
 
-    const RowCtx = struct { app: *CalendarApp, id: [:0]u8 };
+    const RowCtx = struct { app: *CalendarApp, allocator: std.mem.Allocator, id: [:0]u8 };
 
     fn onRowDestroy(_: *gtk.Box, ctx: *RowCtx) callconv(.c) void {
-        ctx.app.allocator.free(ctx.id);
-        ctx.app.allocator.destroy(ctx);
+        ctx.allocator.free(ctx.id);
+        ctx.allocator.destroy(ctx);
     }
 
     fn onRowEdit(_: *gtk.Button, ctx: *RowCtx) callconv(.c) void {

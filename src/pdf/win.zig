@@ -839,7 +839,8 @@ fn inSelection(at: ui.POINT) bool {
 fn copy() void {
     const selected = app.sel_page != null and app.sel_start != app.sel_end;
     const lay = pageText(if (selected) app.sel_page.? else currentPage()) orelse return;
-    const part = if (selected) lay.text[app.sel_start..@min(app.sel_end, lay.text.len)] else lay.text;
+    const hi = @min(app.sel_end, lay.text.len);
+    const part = if (selected) lay.text[@min(app.sel_start, hi)..hi] else lay.text;
     const text = std.mem.trimEnd(u8, part, "\n");
     const lines = std.mem.replaceOwned(u8, gpa, text, "\n", "\r\n") catch return;
     defer gpa.free(lines);
@@ -1361,10 +1362,10 @@ fn showMatch() void {
     lay.rectsFor(gpa, m.start, m.end, &rects) catch return;
     if (rects.items.len == 0) return repaint();
     const r = pageRect(m.page);
-    const top = r.top + @as(i32, @intFromFloat(rects.items[0].y0 * app.scale()));
-    const bottom = r.top + @as(i32, @intFromFloat(rects.items[0].y1 * app.scale()));
-    const left = r.left + @as(i32, @intFromFloat(rects.items[0].x0 * app.scale()));
-    const right = r.left + @as(i32, @intFromFloat(rects.items[0].x1 * app.scale()));
+    const top = r.top +| pixelsOf(rects.items[0].y0 * app.scale());
+    const bottom = r.top +| pixelsOf(rects.items[0].y1 * app.scale());
+    const left = r.left +| pixelsOf(rects.items[0].x0 * app.scale());
+    const right = r.left +| pixelsOf(rects.items[0].x1 * app.scale());
     // Only scroll when the match is out of view or under the find box.
     const under = if (app.find_open) findPanel().bottom else 0;
     const dy: i32 = if (top < under or bottom > app.view_h) top - @divTrunc(app.view_h, 3) else 0;
@@ -1519,6 +1520,12 @@ fn mayDiscard() bool {
 
 // ---- painting ----------------------------------------------------------------------------------
 
+/// A pixel count from a number out of the file's text positions: NaN is 0, and the rest stays within a c_int.
+fn pixelsOf(v: f64) i32 {
+    if (std.math.isNan(v)) return 0;
+    return @intFromFloat(std.math.clamp(v, -1.0e9, 1.0e9));
+}
+
 /// Tints a rectangle of a page as a marker pen would: dark text stays dark.
 fn tint(hdc: ui.HDC, page: ui.RECT, rects: []const pdf.text.Rect, color: u32) void {
     const brush = ui.CreateSolidBrush(color);
@@ -1527,10 +1534,10 @@ fn tint(hdc: ui.HDC, page: ui.RECT, rects: []const pdf.text.Rect, color: u32) vo
     defer _ = ui.SelectObject(hdc, old);
     const s = app.scale();
     for (rects) |r| {
-        const x: i32 = page.left + @as(i32, @intFromFloat(@floor(r.x0 * s)));
-        const y: i32 = page.top + @as(i32, @intFromFloat(@floor(r.y0 * s)));
-        const w: i32 = @intFromFloat(@ceil((r.x1 - r.x0) * s));
-        const h: i32 = @intFromFloat(@ceil((r.y1 - r.y0) * s));
+        const x: i32 = page.left +| pixelsOf(@floor(r.x0 * s));
+        const y: i32 = page.top +| pixelsOf(@floor(r.y0 * s));
+        const w: i32 = pixelsOf(@ceil((r.x1 - r.x0) * s));
+        const h: i32 = pixelsOf(@ceil((r.y1 - r.y0) * s));
         _ = ui.PatBlt(hdc, x, y, w, h, 0x00A000C9); // the brush AND what is there
     }
 }
