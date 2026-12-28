@@ -42,9 +42,18 @@ pub const Desktop = struct {
         const path = glib.getUserSpecialDir(.directory_desktop) orelse return null;
         if (glib.fileTest(path, .{ .is_dir = true }) == 0) return null;
         const self = allocator.create(Desktop) catch return null;
+        const dir_path = allocator.dupeSentinel(u8, std.mem.span(path), 0) catch {
+            allocator.destroy(self);
+            return null;
+        };
+        const positions = common.Config.load(allocator, "desktop.toml") catch {
+            allocator.free(dir_path);
+            allocator.destroy(self);
+            return null;
+        };
         self.allocator = allocator;
-        self.dir_path = allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return null;
-        self.positions = common.Config.load(allocator, "desktop.toml") catch return null;
+        self.dir_path = dir_path;
+        self.positions = positions;
         self.selected = null;
         self.click = null;
         self.config = config;

@@ -19,13 +19,22 @@ pub fn ids(allocator: std.mem.Allocator) ![][]u8 {
 pub fn idsIn(allocator: std.mem.Allocator, cfg: *const common.Config) ![][]u8 {
     if (try cfg.getStringList(allocator, "panel", "taskbar-pinned")) |list| {
         // Drop empty entries (an empty key reads as one).
+        // `list` is freed on every path; the half-built result only on failure.
+        defer common.config.freeStringList(allocator, list);
         var out: std.ArrayList([]u8) = .empty;
-        errdefer common.config.freeStringList(allocator, out.items);
+        errdefer {
+            for (out.items) |s| allocator.free(s);
+            out.deinit(allocator);
+        }
         for (list) |item| {
             const t = std.mem.trim(u8, item, " ");
-            if (t.len > 0) try out.append(allocator, try allocator.dupe(u8, t));
+            if (t.len == 0) continue;
+            const copy = try allocator.dupe(u8, t);
+            out.append(allocator, copy) catch |err| {
+                allocator.free(copy);
+                return err;
+            };
         }
-        common.config.freeStringList(allocator, list);
         return out.toOwnedSlice(allocator);
     }
     return allocator.alloc([]u8, 0);

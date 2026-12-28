@@ -2670,7 +2670,8 @@ fn onConfigureRequest(ev: *const c.xcb_configure_request_event_t) void {
     }
     var values: [7]u32 = undefined;
     var n: usize = 0;
-    const m = ev.value_mask;
+    // Only the seven defined bits: xcb reads one value for every bit set, and `values` holds seven.
+    const m = ev.value_mask & 0x7f;
     if (m & c.XCB_CONFIG_WINDOW_X != 0) {
         values[n] = @bitCast(@as(i32, ev.x));
         n += 1;

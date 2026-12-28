@@ -1711,7 +1711,11 @@ pub const TermWindow = struct {
         if (windowAlive(self)) self.save_tab = null;
         const file = chosen orelse return;
         if (!windowAlive(self)) return;
-        const path = file.getPath() orelse return;
+        const path = file.getPath() orelse {
+            // A place without a local path (a network share GVfs has not mounted): said, not dropped.
+            common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot save the output"), common.tr("The place chosen is not a local folder."));
+            return;
+        };
         defer glib.free(path);
         const tab = asked_tab orelse self.currentTab() orelse return;
         // A tab closed while the dialog was open is not saved from.

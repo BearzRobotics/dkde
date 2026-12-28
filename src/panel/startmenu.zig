@@ -71,6 +71,8 @@ pub const StartMenu = struct {
 
         const window = gtk.Window.new();
         window.as(gtk.Widget).addCssClass("dkde-menu-backdrop");
+        // Not yet shown: nothing else holds it, so a failure below must not leave it behind.
+        errdefer window.destroy();
         self.* = .{
             .allocator = allocator,
             .config = config,
@@ -161,24 +163,30 @@ pub const StartMenu = struct {
             const generic = if (desktop.getGenericName()) |g| try self.allocator.dupe(u8, std.mem.span(g)) else null;
             errdefer if (generic) |g| self.allocator.free(g);
 
+            // Room first, so nothing made below is lost when the list cannot grow.
+            try self.apps.ensureUnusedCapacity(self.allocator, 1);
             var keywords: std.ArrayList([]u8) = .empty;
-            errdefer common.config.freeStringList(self.allocator, keywords.items);
+            errdefer {
+                for (keywords.items) |k| self.allocator.free(k);
+                keywords.deinit(self.allocator);
+            }
             if (desktop.getKeywords()) |list| {
                 const terminated: [*:null]const ?[*:0]const u8 = @ptrCast(list);
                 var i: usize = 0;
                 while (terminated[i]) |kw| : (i += 1) try keywords.append(self.allocator, try self.allocator.dupe(u8, std.mem.span(kw)));
             }
 
+            const owned_keywords = try keywords.toOwnedSlice(self.allocator);
             app.* = .{
                 .menu = self,
                 .info = @ptrCast(info.as(gobject.Object).ref()),
                 .id = id,
                 .name = name,
                 .generic_name = generic,
-                .keywords = try keywords.toOwnedSlice(self.allocator),
+                .keywords = owned_keywords,
                 .category = common.apps.mainCategory(if (desktop.getCategories()) |c| std.mem.span(c) else null),
             };
-            try self.apps.append(self.allocator, app);
+            self.apps.appendAssumeCapacity(app);
         }
         std.mem.sort(*AppEntry, self.apps.items, {}, byName);
     }
@@ -664,8 +672,17 @@ pub const StartMenu = struct {
         defer cfg.deinit();
         if (try cfg.getStringList(self.allocator, "menu", "pinned")) |list| return list;
         var out: std.ArrayList([]u8) = .empty;
-        errdefer common.config.freeStringList(self.allocator, out.items);
-        for (default_pinned) |id| try out.append(self.allocator, try self.allocator.dupe(u8, id));
+        errdefer {
+            for (out.items) |s| self.allocator.free(s);
+            out.deinit(self.allocator);
+        }
+        for (default_pinned) |id| {
+            const copy = try self.allocator.dupe(u8, id);
+            out.append(self.allocator, copy) catch |err| {
+                self.allocator.free(copy);
+                return err;
+            };
+        }
         return try out.toOwnedSlice(self.allocator);
     }
 

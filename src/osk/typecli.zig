@@ -9,7 +9,7 @@ const state = @import("state.zig");
 
 /// The most events one chord makes: four modifiers down, the key down and up, four modifiers up, and the mask
 /// that goes with each change.
-pub const max_events = 16;
+pub const max_events = 18;
 
 const Name = struct { name: []const u8, code: u32 };
 
@@ -128,4 +128,7 @@ test "a bare key is two events; names are checked" {
     try std.testing.expect(chord("ctrl", &out) == null); // a modifier alone is not a chord
     try std.testing.expect(chord("a+b", &out) == null); // nothing may follow the key
     try std.testing.expect(chord("", &out) == null);
+    // All four modifiers: eight events to press them, two for the key, eight to let go.
+    try std.testing.expectEqual(@as(usize, 18), chord("ctrl+shift+alt+super+x", &out).?.len);
+    try std.testing.expect(chord("ctrl+shift+alt+super+ctrl+x", &out) == null);
 }

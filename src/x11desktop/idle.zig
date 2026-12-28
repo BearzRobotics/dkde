@@ -98,7 +98,10 @@ pub const Idle = struct {
         const data = c.xcb_get_extension_data(self.conn, &dpms_ext);
         if (data == null or data.?.*.present == 0) return false;
         // Forcing a level needs DPMS enabled.
-        if (self.dpmsEnabled()) |on| enabled_by_us = !on;
+        // Not asked again once we enabled it: it would read "on" and the original state would be forgotten.
+        if (!enabled_by_us) if (self.dpmsEnabled()) |on| {
+            enabled_by_us = !on;
+        };
         self.dpmsRequest(4, 1, 0); // Enable
         self.dpmsRequest(6, 2, 3); // ForceLevel: off
         _ = c.xcb_flush(self.conn);

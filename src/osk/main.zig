@@ -292,6 +292,8 @@ pub const Osk = struct {
     /// A key of the board in `grid`. `chars` are a custom layout's characters.
     fn addKey(self: *Osk, grid: *gtk.Grid, code: u16, col: c_int, row: c_int, w: c_int, chars: ?layout.CustomKey, height: c_int) void {
         _ = chars;
+        // The slot first: a view that could not be listed would stay on screen with a handler that reads it after it is freed.
+        self.keys.ensureUnusedCapacity(self.allocator, 1) catch return;
         const view = self.allocator.create(KeyView) catch return;
         const label = gtk.Label.new("");
         const cell = gtk.Box.new(.horizontal, 0);
@@ -309,10 +311,7 @@ pub const Osk = struct {
         _ = gtk.Gesture.signals.cancel.connect(click.as(gtk.Gesture), *KeyView, &onKeyCancelled, view, .{});
         cell.as(gtk.Widget).addController(click.as(gtk.EventController));
         grid.attach(cell.as(gtk.Widget), col, row, w, 1);
-        self.keys.append(self.allocator, view) catch {
-            self.allocator.destroy(view);
-            return;
-        };
+        self.keys.appendAssumeCapacity(view);
         self.setCap(view);
     }
 
@@ -416,8 +415,9 @@ pub const Osk = struct {
     /// A layout that cannot be shown: the first of the standard one.
     fn fallback(self: *Osk) void {
         if (std.mem.eql(u8, self.current, "us")) return;
+        const us = self.allocator.dupe(u8, "us") catch return;
         self.allocator.free(self.current);
-        self.current = self.allocator.dupe(u8, "us") catch return;
+        self.current = us;
         self.rebuild();
     }
 
@@ -758,6 +758,8 @@ const Runner = struct {
         const app = gtk_app.as(gio.Application);
         var argc: c_int = 0;
         const argv = cmdline.getArguments(&argc);
+        // The list is the caller's (transfer full); the strings are only read inside this call.
+        defer glib.strfreev(@ptrCast(argv));
         var args: std.ArrayList([]const u8) = .empty;
         defer args.deinit(self.allocator);
         var i: usize = 1;

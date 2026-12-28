@@ -62,7 +62,8 @@ const Dock = struct {
     xid: c_ulong = 0,
 };
 
-var dock: Dock = undefined;
+/// Set by `setupWindow`; until then no window (`xid` 0) is known, so `setInput` does nothing.
+var dock: Dock = .{ .window = undefined, .reserve = false };
 
 fn monitor() gdk.Rectangle {
     var rect: gdk.Rectangle = .{ .f_x = 0, .f_y = 0, .f_width = 1280, .f_height = 720 };

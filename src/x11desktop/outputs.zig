@@ -51,7 +51,7 @@ pub const Outputs = struct {
         var mhz: u64 = @as(u64, m.dot_clock) * 1000 / total;
         if (m.mode_flags & c.XCB_RANDR_MODE_FLAG_DOUBLE_SCAN != 0) mhz /= 2;
         if (m.mode_flags & c.XCB_RANDR_MODE_FLAG_INTERLACE != 0) mhz *= 2;
-        return @intCast(mhz);
+        return std.math.cast(u32, mhz) orelse std.math.maxInt(u32);
     }
 
     /// Re-reads everything. Strings and mode slices from the last call are freed.
@@ -170,7 +170,10 @@ pub const Outputs = struct {
 
     fn setScreenSize(self: *Outputs, w: u32, h: u32) void {
         // The millimetres of a typical 96 dpi display.
-        _ = c.xcb_randr_set_screen_size(self.conn, self.root, @intCast(w), @intCast(h), @intCast(w * 254 / 960), @intCast(h * 254 / 960));
+        // The protocol's sizes are 16 bits; a larger one is refused here, the CRTC change then fails and is undone.
+        const w16 = std.math.cast(u16, w) orelse return;
+        const h16 = std.math.cast(u16, h) orelse return;
+        _ = c.xcb_randr_set_screen_size(self.conn, self.root, w16, h16, @intCast(@as(u32, w16) * 254 / 960), @intCast(@as(u32, h16) * 254 / 960));
     }
 
     /// Applies the edits; returns whether the server accepted all of them.

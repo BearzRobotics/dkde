@@ -328,7 +328,11 @@ pub const Taskbar = struct {
             const first: ?*Toplevel = if (g.members.items.len > 0) g.members.items[0] else null;
             const entry = self.buttons.get(g.key) orelse (self.add(g.key, first) catch continue);
             entry.members.clearRetainingCapacity();
-            entry.members.appendSlice(a, g.members.items) catch continue;
+            entry.members.appendSlice(a, g.members.items) catch {
+                // The windows are not known: nothing may act on one that may be gone.
+                entry.toplevel = null;
+                continue;
+            };
             update(entry, opts);
             self.box.reorderChildAfter(entry.button.as(gtk.Widget), previous);
             previous = entry.button.as(gtk.Widget);
@@ -340,6 +344,11 @@ pub const Taskbar = struct {
         errdefer self.allocator.destroy(entry);
         const owned_key = try self.allocator.dupe(u8, key);
         errdefer self.allocator.free(owned_key);
+        // Everything that can fail on memory is done before the widgets exist: a button left on the bar
+        // without its entry would call into freed memory.
+        const pin_id: ?[]u8 = if (std.mem.startsWith(u8, key, "pin:")) try self.allocator.dupe(u8, key["pin:".len..]) else null;
+        errdefer if (pin_id) |p| self.allocator.free(p);
+        try self.buttons.ensureUnusedCapacity(self.allocator, 1);
 
         const content = gtk.Box.new(.horizontal, 6);
         const icon = gtk.Image.new();
@@ -405,7 +414,7 @@ pub const Taskbar = struct {
             .taskbar = self,
             .key = owned_key,
             .toplevel = first,
-            .pin_id = if (std.mem.startsWith(u8, key, "pin:")) try self.allocator.dupe(u8, key["pin:".len..]) else null,
+            .pin_id = pin_id,
             .open_item = open_item,
             .close_item = close,
             .pin_item = pin_item,
@@ -451,7 +460,7 @@ pub const Taskbar = struct {
         button.as(gtk.Widget).addController(keys.as(gtk.EventController));
 
         self.box.append(button.as(gtk.Widget));
-        try self.buttons.put(self.allocator, owned_key, entry);
+        self.buttons.putAssumeCapacity(owned_key, entry);
         return entry;
     }
 

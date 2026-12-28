@@ -180,7 +180,11 @@ fn readPicture(allocator: std.mem.Allocator, named: []const u8) !Picture {
 fn onPictureSize(loader: *gdkpixbuf.PixbufLoader, width: c_int, height: c_int, _: ?*anyopaque) callconv(.c) void {
     const longest = @max(width, height);
     if (longest <= picture_side) return;
-    loader.setSize(@max(1, @divTrunc(width * picture_side, longest)), @max(1, @divTrunc(height * picture_side, longest)));
+    // In i64: a header may claim a side of two billion, and the product with 3840 would overflow a c_int.
+    const w: i64 = width;
+    const h: i64 = height;
+    const l: i64 = longest;
+    loader.setSize(@intCast(@max(1, @divTrunc(w * picture_side, l))), @intCast(@max(1, @divTrunc(h * picture_side, l))));
 }
 
 /// A cairo surface of straight RGBA pixels.

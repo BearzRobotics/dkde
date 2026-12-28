@@ -289,6 +289,8 @@ const App = struct {
         for (self.bars.items) |bar| bar.keep_open = true;
         self.menu = StartMenu.open(self.allocator, &self.config, monitor, self.barHeight(), self.panelPosition(), onMenuClosed, self) catch |err| {
             std.log.err("cannot open start menu: {s}", .{@errorName(err)});
+            // The bars were told to stay open for a menu that never came.
+            for (self.bars.items) |bar| bar.menuClosed();
             return;
         };
     }
@@ -735,6 +737,8 @@ const App = struct {
     /// so the panel wakes once a minute rather than polling.
     fn updateClock(self: *App) void {
         if (self.clock_source != 0) _ = glib.Source.remove(self.clock_source);
+        // Not left naming a removed source when this returns early.
+        self.clock_source = 0;
 
         const now = glib.DateTime.newNowLocal() orelse return;
         defer now.unref();

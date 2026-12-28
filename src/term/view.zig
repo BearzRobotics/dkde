@@ -699,6 +699,14 @@ pub const TerminalView = struct {
             .fonts = undefined,
             .layout = undefined,
         };
+        // Nothing has put these in a window yet, so a failed start (no such program) must free them: they are
+        // new and still floating, and a bad profile command would leak them on every try.
+        errdefer {
+            for ([_]*gobject.Object{ self.box.as(gobject.Object), self.area.as(gobject.Object), self.adjustment.as(gobject.Object) }) |o| {
+                _ = o.refSink();
+                o.unref();
+            }
+        }
 
         images.installPngDecoder();
         self.term = try vt.Terminal.init(self.tiny_io.io(), allocator, .{
@@ -2694,7 +2702,10 @@ pub const TerminalView = struct {
             while (n > 0) : (n -= 1) self.sendMouse(.press, if (steps < 0) .four else .five, self.pointer_x, self.pointer_y, state);
             return 1;
         }
-        self.scroll_accum += dy * 3;
+        // As in `wheelSteps`: a NaN or infinite delta would stay in the sum (and `@intFromFloat` of it is
+        // illegal), a huge one overflows the conversion below.
+        if (!std.math.isFinite(dy)) return 1;
+        self.scroll_accum = std.math.clamp(self.scroll_accum + dy * 3, -100_000, 100_000);
         // A full-screen program that does not track the mouse (less, man, vim) gets arrow keys.
         if (self.term.screens.active_key == .alternate and self.term.modes.get(.mouse_alternate_scroll)) {
             const keys: isize = @intFromFloat(@trunc(std.math.clamp(self.scroll_accum, -30, 30)));

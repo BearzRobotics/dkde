@@ -111,6 +111,9 @@ pub const Answer = union(enum) {
 /// Asks a running panel over the bus.
 pub fn ask(allocator: std.mem.Allocator, command: []const u8) Answer {
     if (glib.getenv("DBUS_SESSION_BUS_ADDRESS") == null) return .unavailable;
+    // A D-Bus string is UTF-8: GLib makes no value of anything else, and the tuple below would hold a null.
+    // The socket takes any bytes, so that is where the command goes instead.
+    if (!std.unicode.utf8ValidateSlice(command)) return .unavailable;
     var buf: [128]u8 = undefined;
     const commandz = std.fmt.bufPrintSentinel(&buf, "{s}", .{command}, 0) catch return .unavailable;
     var err: ?*glib.Error = null;
