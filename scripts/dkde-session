@@ -578,7 +578,7 @@ if (x11Session) {
 	}
 }
 # Leaving the session.
-rm -f "${blank("XDG_STATE_HOME") ? env.HOME + "/.local/state" : env.XDG_STATE_HOME}/dkde/session.env" 2>/dev/null || true
+rm -f "${stateDir}/session.env" 2>/dev/null || true
 endLeftovers()
 say("${compositor} exited with status ${exitStatus} after ${time.now().unix - started} s")
 exit(exitStatus)

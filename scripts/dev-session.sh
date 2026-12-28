@@ -10,6 +10,9 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# The EXIT trap alone does not run in every sh when a signal ends the script (dev-session.dksh does the same).
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # Desktop entries so the pinned apps resolve without installing.
 mkdir -p "$work/data/applications"

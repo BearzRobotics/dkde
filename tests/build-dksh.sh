@@ -37,6 +37,13 @@ compare() {
     diff -r "$T/sh" "$T/dksh" > "$T/diff.txt" 2>&1 || fail "$name: the staged trees differ: $(head -5 "$T/diff.txt")"
     sed "s|$T/sh|STAGE|g" "$T/sh.log" > "$T/a.log"; sed "s|$T/dksh|STAGE|g" "$T/dksh.log" > "$T/b.log"
     cmp -s "$T/a.log" "$T/b.log" || fail "$name: the messages differ: $(diff "$T/a.log" "$T/b.log" | head -4)"
+    # Two implementations that both stop before installing anything are equal too: say so. The seeded
+    # greetd config is "my own", so a run that got as far as installing leaves the new one beside it.
+    case $name in
+    "an unknown PAM form") ;;
+    *) [ -f "$T/sh/etc/greetd/config.toml.dkde-new" ] && [ -f "$T/dksh/etc/greetd/config.toml.dkde-new" ] ||
+        fail "$name: nothing was installed ($(tail -1 "$T/sh.log"))" ;;
+    esac
 }
 
 compare "dinit, system PAM"

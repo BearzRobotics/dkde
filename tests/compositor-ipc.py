@@ -80,8 +80,10 @@ class Compositor:
                     break
                 except OSError:
                     pass
-            require(self.process.poll() is None and time.monotonic() < deadline,
-                    "the compositor did not start:\n" + self.log.read_text()[-2000:])
+            if self.process.poll() is not None or time.monotonic() >= deadline:
+                # The caller never gets this object to stop: a compositor that is still starting must not stay behind.
+                self.stop()
+                raise Failed("the compositor did not start:\n" + self.log.read_text()[-2000:])
             time.sleep(0.05)
         self.display = displays[0]
 

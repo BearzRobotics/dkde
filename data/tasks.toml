@@ -4,15 +4,15 @@
 
 [tasks]
 # Which firewall and which security system the pages manage: "auto" finds them.
-# firewall-backend: "auto", "ufw", "firewalld", "nft" or "iptables".
+# firewall-backend: "auto", "ufw", "firewalld", "nft", "iptables" or "none" (hides the Firewall page).
 # firewall-backend = "auto"
-# security-module: "auto", "apparmor" or "selinux".
+# security-module: "auto", "apparmor", "selinux" or "none" (hides the Security page).
 # security-module = "auto"
 # How often the figures are read again: "high" (twice a second),
 # "normal" (every second), "low" (every four seconds) or "paused".
 update-speed = "normal"
 # The page it opens on: "processes", "performance", "startup", "users",
-# "details" or "services".
+# "services", "security" or "firewall" ("details" is the old name of "processes").
 start-page = "processes"
 # The page rail shows icons only.
 rail-collapsed = false

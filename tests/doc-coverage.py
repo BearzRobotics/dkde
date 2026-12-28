@@ -112,7 +112,7 @@ for f in sorted(os.listdir(mandir)):
     if not f.endswith(".md") or f == "template.md":
         continue
     text = open(os.path.join(mandir, f), encoding="utf-8").read()
-    for ref, sec in re.findall(r"\b((?:dkde|rosquin)[-\w.]*|(?:dkde|panel|term|compositor|greeter|files|edit|hex|view|calc|calendar)\.toml)\((\d)\)", text):
+    for ref, sec in re.findall(r"\b((?:dkde|rosquin)[-\w.]*|[a-z]+\.toml)\((\d)\)", text):
         if "%s.%s" % (ref, sec) not in have:
             fail("%s: refers to %s(%s), which is not in docs/manpages" % (f, ref, sec))
 

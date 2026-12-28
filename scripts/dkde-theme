@@ -1051,12 +1051,24 @@ fn installFrom(full, kind, stage, system, force) {
 		return 1
 	}
 	chmod -R u+rwX,go+rX,go-w $fresh
-	rm -rf $dest
+	# The old theme is set aside, not deleted, until the new one is in place: a failed rename puts it back.
+	const aside = "${dest}.old"
+	const replacing = path.type(dest) != null
+	if (replacing) {
+		rm -rf $aside
+		if (status(mv $dest $aside) != 0) {
+			printErr("dkde-theme: cannot replace ${dest}\n")
+			rm -rf $fresh
+			return 1
+		}
+	}
 	if (status(mv $fresh $dest) != 0) {
 		printErr("dkde-theme: cannot put the theme in place\n")
 		rm -rf $fresh
+		if (replacing) { mv $aside $dest }
 		return 1
 	}
+	if (replacing) { rm -rf $aside }
 	print("Installed ${name} in ${dest}\n")
 	# Running programs read the theme's stylesheet again (a theme replaced with --force shows at once).
 	# Without a desktop session this finds nobody and says nothing.

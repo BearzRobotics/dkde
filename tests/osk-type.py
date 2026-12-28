@@ -7,7 +7,7 @@
 Starts Xvfb on a display of its own with `xev` in it (WAYLAND_DISPLAY is removed from the environment, so a
 live session is never typed into), types ctrl+shift+9 and Return, and reads what xev saw. The Wayland side is
 checked by tests/term-session.py. Skipped, and said so, when Xvfb, xev or xdotool is missing.
-Exit status: 0 passed or skipped, 1 failed.
+Exit status: 0 passed, 1 failed, 77 skipped.
 """
 import os
 import re
@@ -31,16 +31,34 @@ def main():
     if not osk.exists():
         print(f"osk-type: {osk} is missing (zig build -Dapp=osk)")
         return 1
-    display = f":{90 + os.getpid() % 9}"
-    env = {k: v for k, v in os.environ.items() if k not in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET")}
-    env["DISPLAY"] = display
     problems = []
     with tempfile.TemporaryDirectory(prefix="dkde-osk-type-") as tmp:
+        # Nothing of the person's own: a throwaway HOME, runtime folder and no session bus, and no Wayland.
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY")}
+        for name, sub in (("HOME", "home"), ("XDG_CONFIG_HOME", "cfg"), ("XDG_STATE_HOME", "state"),
+                          ("XDG_CACHE_HOME", "cache"), ("XDG_DATA_HOME", "data")):
+            env[name] = str(Path(tmp) / sub)
+            Path(env[name]).mkdir(parents=True, exist_ok=True)
+        env["XDG_RUNTIME_DIR"] = str(Path(tmp) / "run")
+        Path(env["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
         log = Path(tmp) / "xev"
-        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "800x600x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Xvfb picks a free display number itself and says it once it is ready: a fixed number could be
+        # a live X session of the person's, which would then be typed into.
+        rfd, wfd = os.pipe()
+        xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(wfd), "-screen", "0", "800x600x24"], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, pass_fds=(wfd,))
+        os.close(wfd)
+        with os.fdopen(rfd) as pipe:
+            number = pipe.readline().strip()
+        if not number:
+            xvfb.kill()
+            xvfb.wait()
+            print("FAIL osk-type: Xvfb did not start")
+            return 1
+        env["DISPLAY"] = ":" + number
         xev = None
         try:
-            time.sleep(2)
             xev = subprocess.Popen(["xev", "-geometry", "300x300+0+0", "-event", "keyboard"], env=env,
                                    stdout=open(log, "w"), stderr=subprocess.STDOUT)
             time.sleep(1)

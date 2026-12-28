@@ -48,7 +48,9 @@ for e in ["sin(1e6)", "cos(1e10)", "tan(1e8)", "exp(700)", "exp(-700)", "ln(1e-3
 pf = os.path.join(HERE, "fprobe.txt"); outf = os.path.join(HERE, "fprobe_out.txt")
 open(pf, "w").write("\n".join("rad:" + e for _, e in cases) + "\n")
 if os.path.exists(outf): os.remove(outf)
-subprocess.run([TEST_BIN], env=dict(os.environ, CALC_PROBE=pf, CALC_PROBE_OUT=outf), cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+done = subprocess.run([TEST_BIN], env=dict(os.environ, CALC_PROBE=pf, CALC_PROBE_OUT=outf), cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+if done.returncode != 0 or not os.path.exists(outf):
+    sys.exit(f"{TEST_BIN} failed (exit {done.returncode}) or answered nothing: is it calc's test binary?")
 ours = {}
 for ln in open(outf, encoding="utf-8").read().split("\n"):
     if "\t=> " in ln:
@@ -93,3 +95,5 @@ for cat, e in cases:
 print(f"{n} cases, {len(bad)} differ")
 for cat, e, o, q, err in bad:
     print(f"[{cat}] {e}\n    ours: {o}\n    qalc: {q}" + (f"   rel.err {err:.2e}" if err is not None else ""))
+# Each one listed wants a look: a run with differences must not end as a success.
+sys.exit(1 if bad or n == 0 else 0)

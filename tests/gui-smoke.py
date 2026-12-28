@@ -143,6 +143,9 @@ def main(bindir, only):
             print(f"     gui-smoke: {tool} is not installed, nothing checked, SKIPPED")
             return 77
     failed = 0
+    for name in sorted(only - set(APPS)):
+        print(f"FAIL gui-smoke: {name} is not one of the programs checked ({', '.join(APPS)})")
+        failed += 1
     for name, (args, extra) in APPS.items():
         if only and name not in only:
             continue

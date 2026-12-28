@@ -677,6 +677,11 @@ def main(bindir, wanted):
         return 1
     failed = 0
     skipped = 0
+    # A misspelt case name must not be a run of nothing that passes.
+    for name in wanted:
+        if name not in {case_name for case_name, *_ in CASES}:
+            print(f"FAIL compositor: no case called {name}")
+            failed = 1
     for name, config, env, function in CASES:
         if wanted and name not in wanted:
             continue
