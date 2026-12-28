@@ -1,6 +1,6 @@
 id = "I.17"
 book = 1
-order = 18
+order = 17
 title = "Two angles of a triangle"
 statement = "In any triangle two angles taken together in any manner are less than two right angles."
 proof = "Therefore in any triangle two angles taken together in any manner are less than two right angles. Q.E.D."

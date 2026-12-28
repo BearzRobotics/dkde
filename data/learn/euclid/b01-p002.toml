@@ -1,6 +1,6 @@
 id = "I.2"
 book = 1
-order = 5
+order = 2
 title = "A line equal to a given line, at a given point"
 statement = "To place at a given point (as an extremity) a straight line equal to a given straight line."
 proof = "Therefore at the given point A the straight line AL has been placed equal to the given straight line BC. (Being) what it was required to do."

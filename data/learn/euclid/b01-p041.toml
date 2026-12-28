@@ -1,6 +1,6 @@
 id = "I.41"
 book = 1
-order = 42
+order = 41
 title = "A parallelogram is double a triangle"
 statement = "If a parallelogram have the same base with a triangle and be in the same parallels, the parallelogram is double of the triangle."
 proof = "Therefore if a parallelogram have the same base with a triangle and be in the same parallels, the parallelogram is double of the triangle. Q.E.D."

@@ -1,6 +1,6 @@
 id = "I.30"
 book = 1
-order = 31
+order = 30
 title = "Parallel to the same line"
 statement = "Straight lines parallel to the same straight line are also parallel to one another."
 proof = "Therefore straight lines parallel to the same straight line are also parallel to one another. Q.E.D."

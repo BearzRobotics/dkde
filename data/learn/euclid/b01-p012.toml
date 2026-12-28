@@ -1,6 +1,6 @@
 id = "I.12"
 book = 1
-order = 13
+order = 12
 title = "A perpendicular from a point not on the line"
 statement = "To draw a straight line perpendicular to a given infinite straight line from a given point that is not on it."
 proof = "Therefore the straight line CH has been drawn perpendicular to the given infinite straight line AB from the given point C which is not on it. Being what it was required to do."

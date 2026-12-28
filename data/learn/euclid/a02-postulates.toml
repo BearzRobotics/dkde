@@ -20,7 +20,7 @@ draw = [
   "point A -3 -1",
   "point B 0 0.5",
   "segment A B blue",
-  "point C 4.5 1.75",
+  "point C 4.5 2.75",
   "segment B C red",
 ]
 

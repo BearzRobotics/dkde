@@ -6,7 +6,7 @@ statement = "To construct an octahedron and comprehend it in a sphere, as in the
 proof = "Therefore the figure has been constructed and comprehended in the given sphere, and the stated relation proved. Being what it was required to do."
 
 [[step]]
-text = "Construction. The figure shows the the octahedron inside the sphere that touches all its vertices (the sphere is drawn as three great circles)."
+text = "Construction. The figure shows the octahedron inside the sphere that touches all its vertices (the sphere is drawn as three great circles)."
 draw = [
   "clear",
   "view3d",

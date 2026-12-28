@@ -1,6 +1,6 @@
 id = "I.5"
 book = 1
-order = 6
+order = 5
 title = "Base angles of an isosceles triangle"
 statement = "In isosceles triangles the angles at the base are equal to one another, and, if the equal straight lines be produced further, the angles under the base will be equal to one another."
 proof = "Therefore in isosceles triangles the angles at the base are equal to one another, and, if the equal straight lines be produced further, the angles under the base will be equal to one another. Q.E.D."

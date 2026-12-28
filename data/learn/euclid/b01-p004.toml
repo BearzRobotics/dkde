@@ -1,6 +1,6 @@
 id = "I.4"
 book = 1
-order = 7
+order = 4
 title = "Side, angle, side"
 statement = "If two triangles have the two sides equal to two sides respectively, and have the angles contained by the equal straight lines equal, they will also have the base equal to the base, the triangle will be equal to the triangle, and the remaining angles will be equal to the remaining angles respectively, namely those which the equal sides subtend."
 proof = "Therefore, if two triangles have the two sides equal to two sides respectively, and have the angles contained by the equal straight lines equal, they will also have the base equal to the base, the triangle equal to the triangle, and the remaining angles equal to the remaining angles respectively, namely those which the equal sides subtend. (Being) what it was required to prove."

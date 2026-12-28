@@ -10,8 +10,8 @@ text = "Idea: measure 36 page loads: mean 50 ms, standard deviation 12 ms. The s
 calc = ["12 / sqrt(36)", "12 / sqrt(144)"]
 
 [[step]]
-text = "A 95% confidence interval is the mean +/- 1.96 standard errors (large samples): 50 +/- 1.96 x 2 = 46.08 to 53.92 ms."
-calc = ["normdistinv(0.975,0,1)", "50 - 1.96*2", "50 + 1.96*2"]
+text = "A 95% confidence interval is the mean +/- 1.96 standard errors (large samples): 50 +/- 1.96 x 2 = 46.08 to 53.92 ms. With n = 36 and an estimated s this is borderline: Student's t with 35 degrees of freedom is 2.030, which gives 45.9 to 54.1 ms."
+calc = ["normdistinv(0.975,0,1)", "50 - 1.96*2", "50 + 1.96*2", "tdistinv(0.975,35)", "50 - 2.030*2", "50 + 2.030*2"]
 
 [[step]]
 text = "Meaning: if you repeated the experiment many times, 95% of such intervals would contain the true mean. It is not a 95% chance for this one interval."

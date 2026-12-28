@@ -1,6 +1,6 @@
 id = "I.3"
 book = 1
-order = 6
+order = 3
 title = "Cutting off a line equal to a shorter one"
 statement = "Given two unequal straight lines, to cut off from the greater a straight line equal to the less."
 proof = "Therefore, given the two unequal straight lines AB, C, there has been cut off from AB the greater a straight line AE equal to C the less. (Being) what it was required to do."

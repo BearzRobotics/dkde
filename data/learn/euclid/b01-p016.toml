@@ -1,6 +1,6 @@
 id = "I.16"
 book = 1
-order = 17
+order = 16
 title = "The exterior angle"
 statement = "In any triangle, if one of the sides be produced, the exterior angle is greater than either of the interior and opposite angles."
 proof = "Similarly, if BC be bisected, the angle BCG, that is the angle ACD, can be proved greater than the angle ABC as well. Therefore in any triangle, if one of the sides be produced, the exterior angle is greater than either of the interior and opposite angles. Q.E.D."

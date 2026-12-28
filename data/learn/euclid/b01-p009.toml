@@ -1,6 +1,6 @@
 id = "I.9"
 book = 1
-order = 10
+order = 9
 title = "To bisect an angle"
 statement = "To bisect a given rectilineal angle."
 proof = "Therefore the given rectilineal angle BAC has been bisected by the straight line AF. Being what it was required to do."

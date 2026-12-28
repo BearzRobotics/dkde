@@ -152,6 +152,15 @@ class Desktop:
         self.log = work / "compositor.log"
         with open(self.log, "w") as out:
             self.process = subprocess.Popen([str(program)], env=self.env, stdout=out, stderr=out)
+        try:
+            self._wait_ready(run)
+        except BaseException:
+            # A compositor that never became ready must not outlive the case.
+            self.process.kill()
+            self.process.wait()
+            raise
+
+    def _wait_ready(self, run):
         deadline = time.monotonic() + 20
         while True:
             displays = [p for p in glob.glob(f"{run}/wayland-*") if not p.endswith(".lock")]
@@ -160,7 +169,7 @@ class Desktop:
                 try:
                     Client(displays[0]).socket.close()
                     break
-                except OSError:
+                except (OSError, Failed):
                     pass
             require(self.process.poll() is None and time.monotonic() < deadline,
                     "the compositor did not start:\n" + self.log.read_text()[-2000:])
@@ -198,6 +207,7 @@ class Desktop:
             self.process.wait(10)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
         require(self.process.returncode == 0,
                 f"the compositor did not end cleanly ({self.process.returncode}):\n" + self.log.read_text()[-3000:])
 
@@ -473,11 +483,15 @@ def dialog_stays_in_front(desktop):
     client.window("ask", 200, 100, b"\0\0\xff\0" * (200 * 100), parent=parent)
     ask = desktop.windows()["ask"]
     at = desktop.windows()["editor"]
+    overlap = (ask["x"] < at["x"] + at["width"] and at["x"] < ask["x"] + ask["width"]
+               and ask["y"] < at["y"] + at["height"] and at["y"] < ask["y"] + ask["height"])
+    require(overlap, f"the dialog does not overlap its window, the test would prove nothing: {ask} {at}")
     hand.move(at["x"] + 5, at["y"] + 5)
     hand.button(True)
     hand.button(False)
     windows = desktop.windows()
     require(windows["editor"]["focused"], f"the click did not reach the window: {windows}")
+    ask = windows["ask"]
     pixel = shot(desktop, (ask["x"] + ask["width"] // 2, ask["y"] + ask["height"] // 2, 1, 1))[-3:]
     require(pixel == b"\xff\0\0", f"the dialog went behind its window: {pixel}")
     desktop.alive()
@@ -557,6 +571,7 @@ def unlock_exclusive(desktop):
     while not client.seen(held, 0):
         require(time.monotonic() - began < 3, "`locked` never came")
         client.sync(0.02)
+    require(keyboard_on(client, keyboard) != prompt, "the lock did not take the keyboard from the prompt")
     client.request(held, 2)  # unlock_and_destroy
     client.sync()
     require(keyboard_on(client, keyboard) == prompt, "the prompt did not get the keyboard back")
@@ -575,9 +590,10 @@ def layer_drag(desktop):
     require(client.seen(pointer, 0), "the pointer never entered")
     hand.button(True)
     left = len(client.seen(pointer, 1))
+    moved = len(client.seen(pointer, 2))
     hand.move(100, 100)
     require(len(client.seen(pointer, 1)) == left, "the pointer left the surface with the button held")
-    require(client.seen(pointer, 2), "no motion for the drag")
+    require(len(client.seen(pointer, 2)) > moved, "no motion for the drag")
     hand.button(False)
     desktop.alive()
 
@@ -627,7 +643,9 @@ def pointer_for_one_screen(desktop):
 def shot(desktop, box):
     """The pixels of a part of the screen, as grim sees it."""
     env = dict(desktop.env, WAYLAND_DISPLAY=os.path.basename(desktop.display))
-    ppm = subprocess.run(["grim", "-t", "ppm", "-g", "{},{} {}x{}".format(*box), "-"], env=env,
+    # The runner's PATH finds grim; the compositor's environment has a shorter one.
+    grim = shutil.which("grim") or "grim"
+    ppm = subprocess.run([grim, "-t", "ppm", "-g", "{},{} {}x{}".format(*box), "-"], env=env,
                          capture_output=True, timeout=20, check=True).stdout
     return ppm.split(b"\n", 3)[3]
 
@@ -635,7 +653,11 @@ def shot(desktop, box):
 @case("turned-buffer", config='[effects]\nanimations = true\nanimation-ms = 2000\n'
                              '[[rules]]\napp_id = "other"\nx = 900\ny = 600\n')
 def turned_buffer(desktop):
-    """R3-CMP-012: the composer draws a turned or flipped buffer as the scene does (needs grim)."""
+    """R3-CMP-012: the composer draws a turned or flipped buffer as the scene does (needs grim).
+
+    Known gap (R9-MSC-006, R9-MSC-009): the test socket does not report whether an animation is running, so
+    that the second shot really comes from the composer is not asserted; nor is that a minimize animation
+    started in rotated-minimize."""
     if not shutil.which("grim"):
         raise Skipped("grim is not installed")
     client = desktop.client()
@@ -654,6 +676,8 @@ def turned_buffer(desktop):
         at = desktop.windows()[name]
         box = (at["x"], at["y"], at["width"], at["height"])
         plain = shot(desktop, box)
+        seen = {plain[i:i + 3] for i in range(0, len(plain), 3)}
+        require(len(seen) >= 4, f"transform {transform}: the capture does not show the window ({len(seen)} colours)")
         # Another window growing into view has the whole frame drawn by the composer. It is far away.
         other = client.window("other", 10, 10)
         composed = shot(desktop, box)
@@ -695,7 +719,7 @@ def main(bindir, wanted):
             except Skipped as why:
                 skipped += 1
                 print(f"SKIP compositor: {name}: {why}")
-            except (Failed, OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError) as why:
+            except (Failed, OSError, ValueError, IndexError, KeyError, struct.error, subprocess.SubprocessError) as why:
                 failed = 1
                 print(f"FAIL compositor: {name}: {why!r}")
                 if desktop:
@@ -703,6 +727,7 @@ def main(bindir, wanted):
             finally:
                 if desktop and desktop.process.poll() is None:
                     desktop.process.kill()
+                    desktop.process.wait()
     if skipped and not failed:
         print(f"compositor robustness: {skipped} case(s) SKIPPED, not counted as passed")
         return 77

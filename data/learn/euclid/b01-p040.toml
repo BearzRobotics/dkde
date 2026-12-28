@@ -1,6 +1,6 @@
 id = "I.40"
 book = 1
-order = 41
+order = 40
 title = "Equal triangles on equal bases"
 statement = "Equal triangles which are on equal bases and on the same side are also in the same parallels."
 proof = "Therefore equal triangles which are on equal bases and on the same side are also in the same parallels. Q.E.D."

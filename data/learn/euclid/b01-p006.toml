@@ -1,6 +1,6 @@
 id = "I.6"
 book = 1
-order = 7
+order = 6
 title = "Equal angles, equal sides"
 statement = "If in a triangle two angles be equal to one another, the sides which subtend the equal angles will also be equal to one another."
 proof = "Therefore if in a triangle two angles be equal to one another, the sides which subtend the equal angles will also be equal to one another. Q.E.D."

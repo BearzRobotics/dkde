@@ -6,7 +6,7 @@ statement = "To construct a pyramid, to comprehend it in a given sphere, and to 
 proof = "Therefore the figure has been constructed and comprehended in the given sphere, and the stated relation proved. Being what it was required to do."
 
 [[step]]
-text = "Construction. The figure shows the the tetrahedron (pyramid) inside the sphere that touches all its vertices (the sphere is drawn as three great circles)."
+text = "Construction. The figure shows the tetrahedron (pyramid) inside the sphere that touches all its vertices (the sphere is drawn as three great circles)."
 draw = [
   "clear",
   "view3d",
@@ -173,6 +173,6 @@ draw = [
 ]
 
 [[step]]
-text = "Let the diameter AB of the given sphere be set out and cut at C so that AC is double CB. On AB let the semicircle ADB be described and CD drawn at right angles to AB; join DA. With centre F and distance FD let the circle EFG be described, and in it inscribe the equilateral triangle EFG (IV.2). Let H be the centre; from H set up HK at right angles to the plane of the circle and make it equal to AC. Join KE, KF, KG. Since KH is at right angles to the plane of the circle, each of the angles KHE, KHF, KHG is right, and the bases KE, KF, KG are equal to one another. Also each of EF, FG, GE equals KE by the proportions found, since the square on EF is triple the square on EH (XIII.12) and KE's square is the squares on KH, HE... Therefore the four triangles are equilateral and the pyramid EFGK is contained by four equal equilateral triangles. It remains to show that the sphere's diameter squared is 3/2 of the side squared: since AC is double CB, AB is 3/2 of AC, so the square on AB is 9/4 of the square on AC; and the square on DA is 3/2 of the square on AC (as AC is the height KH, and DA2 = AB·AC); hence the square on AB is 3/2 of the square on DA, which is the square on a side of the pyramid."
+text = "Let the diameter AB of the given sphere be set out and cut at C so that AC is double CB. On AB let the semicircle ADB be described and CD drawn at right angles to AB; join DA. Let the circle EFG be described with radius equal to DC, and in it inscribe the equilateral triangle EFG (IV.2). Let H be the centre; from H set up HK at right angles to the plane of the circle and make it equal to AC. Join KE, KF, KG. Since KH is at right angles to the plane of the circle, each of the angles KHE, KHF, KHG is right, and the bases KE, KF, KG are equal to one another. Also each of EF, FG, GE equals KE by the proportions found, since the square on EF is triple the square on EH (XIII.12) and KE's square is the squares on KH, HE... Therefore the four triangles are equilateral and the pyramid EFGK is contained by four equal equilateral triangles. It remains to show that the sphere's diameter squared is 3/2 of the side squared: since AC is double CB, AB is 3/2 of AC, so the square on AB is 9/4 of the square on AC; and the square on DA is 3/2 of the square on AC (as AC is the height KH, and DA² = AB·AC); hence the square on AB is 3/2 of the square on DA, which is the square on a side of the pyramid."
 draw = [
 ]

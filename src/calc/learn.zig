@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The Learn view of dkde-calc: lessons you step through while the Geometry pane (or any other pane)
-//! stays open beside it. Today these are Euclid's Elements (euclid.zig): each lesson states what is to
-//! be done in Euclid's words, then walks through it one step at a time, drawing each step on the
+//! stays open beside it. These are the lesson files in data/learn (Euclid's Elements, arithmetic,
+//! algebra, statistics, networking and others), read by lessonfile.zig: each lesson states what is to
+//! be done, then walks through it one step at a time, drawing each step on the
 //! canvas in colour, with the reason it works at the end.
 
 const std = @import("std");

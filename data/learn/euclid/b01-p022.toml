@@ -1,6 +1,6 @@
 id = "I.22"
 book = 1
-order = 23
+order = 22
 title = "A triangle from three lines"
 statement = "Out of three straight lines, which are equal to three given straight lines, to construct a triangle: thus it is necessary that two of the straight lines taken together in any manner should be greater than the remaining one (I.20)."
 proof = "Therefore out of three straight lines KF, FG, GK, which are equal to the three given straight lines A, B, C, the triangle KFG has been constructed. Being what it was required to do."

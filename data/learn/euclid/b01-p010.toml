@@ -1,6 +1,6 @@
 id = "I.10"
 book = 1
-order = 11
+order = 10
 title = "To bisect a line"
 statement = "To bisect a given finite straight line."
 proof = "Therefore the given finite straight line AB has been bisected at D. Being what it was required to do."

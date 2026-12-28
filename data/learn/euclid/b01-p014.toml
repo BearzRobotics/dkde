@@ -1,6 +1,6 @@
 id = "I.14"
 book = 1
-order = 15
+order = 14
 title = "Two straight lines making a straight line"
 statement = "If with any straight line, and at a point on it, two straight lines not lying on the same side make the adjacent angles equal to two right angles, the two straight lines will be in a straight line with one another."
 proof = "Therefore if with any straight line, and at a point on it, two straight lines not lying on the same side make the adjacent angles equal to two right angles, the two straight lines will be in a straight line with one another. Q.E.D."

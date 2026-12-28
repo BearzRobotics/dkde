@@ -1,6 +1,6 @@
 id = "I.48"
 book = 1
-order = 49
+order = 48
 title = "The converse of Pythagoras"
 statement = "If in a triangle the square on one of the sides be equal to the squares on the remaining two sides of the triangle, the angle contained by the remaining two sides of the triangle is right."
 proof = "Therefore if in a triangle the square on one of the sides be equal to the squares on the remaining two sides of the triangle, the angle contained by the remaining two sides of the triangle is right. Q.E.D."

@@ -451,3 +451,12 @@ after line 800, stream overlay/font, help main/find, view canvas/gallery/keep/pu
 Euclid/networking/statistics lessons, and the prose of the man pages beyond keys and defaults. R8-SHELL-404
 (panel layer-shell windows may dangle after the compositor closes the surface) and R8-SHELL-605 (MOVERESIZE
 cancel) need a real screen to confirm.
+
+Fifth pass (R9, 2026-12-27): the files still unread were audited (src/edit, src/files/window.zig, view, snip, stream,
+help, compositor-robust.py 330-715, xwm c.h, layer-shell XML, Euclid/networking/statistics lessons) and the confirmed
+findings fixed. Reports are in docs/bugs/R9-*.md. Not changed: R9-EDT-007 (save rules edit the text by design),
+R9-EDT-017 (LSP full-buffer sync needs a worker), R9-APP-008 (find debounce), R9-APP-012 (dialog serial, in common),
+R9-APP-024 ('Y' glyph, no Spleen source), R9-MSC-009/010 and the animation checks (testipc has no such key). Not run
+on a real screen: the two grim-dependent compositor cases, the Files foreign-drag change (R9-FIL-008), and the
+view gallery/loader changes. Still only partly read: snip/main.zig is now read, but man page prose and the unread
+tails listed in docs/bugs/R8-*.md remain.

@@ -1,6 +1,6 @@
 id = "I.1"
 book = 1
-order = 4
+order = 1
 title = "An equilateral triangle on a given line"
 statement = "On a given finite straight line to construct an equilateral triangle."
 proof = "Therefore the triangle ABC is equilateral, and it has been constructed on the given finite straight line AB. (Being) what it was required to do."

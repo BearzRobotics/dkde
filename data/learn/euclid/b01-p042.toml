@@ -1,6 +1,6 @@
 id = "I.42"
 book = 1
-order = 43
+order = 42
 title = "A parallelogram equal to a triangle"
 statement = "To construct, in a given rectilineal angle, a parallelogram equal to a given triangle."
 proof = "Therefore the parallelogram FECG has been constructed equal to the given triangle ABC, in the angle CEF which is equal to D. Being what it was required to do."

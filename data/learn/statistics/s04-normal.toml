@@ -22,12 +22,12 @@ text = "A score between 60 and 80 is within one standard deviation either side o
 calc = ["normdist(80,70,10,1) - normdist(60,70,10,1)"]
 
 [[step]]
-text = "Going backwards, normdistinv finds the value for a given percentile. The top 5% start at the 95th percentile: 70 + 1.645 x 10 = 86.4."
+text = "Going backwards, normdistinv finds the value for a given percentile. The top 5% start at the 95th percentile: 70 + 1.645 x 10 = 86.45 (about 86.4 with the exact 1.6449)."
 calc = ["normdistinv(0.95,0,1)", "normdistinv(0.95,70,10)", "70 + 1.645*10"]
 
 [[step]]
-text = "Six sigma quality: a process 6 standard deviations from its limit fails with probability about 2 in a billion (two-sided), which is the arithmetic behind the name."
-calc = ["1 - (normdist(6,0,1,1) - normdist(-6,0,1,1))"]
+text = "Six sigma quality: a process 6 standard deviations from its limit fails with probability about 2 in a billion (two-sided, no shift). Industry \"six sigma\" allows the mean to drift by 1.5 sigma, which leaves 4.5 sigma to the nearer limit and gives the quoted 3.4 per million."
+calc = ["1 - (normdist(6,0,1,1) - normdist(-6,0,1,1))", "1 - normdist(4.5,0,1,1)"]
 
 [[exercise]]
 prompt = "What is the z-score of 130 for mean 100 and standard deviation 15?"

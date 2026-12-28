@@ -1,6 +1,6 @@
 id = "I.47"
 book = 1
-order = 48
+order = 47
 title = "The theorem of Pythagoras"
 statement = "In right-angled triangles the square on the side subtending the right angle is equal to the squares on the sides containing the right angle."
 proof = "Therefore in right-angled triangles the square on the side subtending the right angle is equal to the squares on the sides containing the right angle. Q.E.D."

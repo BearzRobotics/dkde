@@ -1,6 +1,6 @@
 id = "I.15"
 book = 1
-order = 16
+order = 15
 title = "Vertical angles"
 statement = "If two straight lines cut one another, they make the vertical angles equal to one another."
 proof = "Therefore if two straight lines cut one another, they make the vertical angles equal to one another. Q.E.D."
@@ -9,10 +9,10 @@ proof = "Therefore if two straight lines cut one another, they make the vertical
 text = "Let the straight lines AB, CD cut one another at the point E. I say that the angle AEC is equal to the angle DEB, and the angle CEB to the angle AED."
 draw = [
   "clear",
-  "point A 3.172 1.479",
-  "point B -3.172 -1.479",
-  "point C -1.479 3.172",
-  "point D 1.479 -3.172",
+  "point A 3.2 0.8",
+  "point B -3.2 -0.8",
+  "point C 0.8 3.0",
+  "point D -0.8 -3.0",
   "point E 0 0",
   "segment A B blue",
   "segment C D red",

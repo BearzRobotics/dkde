@@ -1,6 +1,6 @@
 id = "I.8"
 book = 1
-order = 9
+order = 8
 title = "Side, side, side"
 statement = "If two triangles have the two sides equal to two sides respectively, and have also the base equal to the base, they will also have the angles equal which are contained by the equal straight lines."
 proof = "Therefore if two triangles have the two sides equal to two sides respectively, and have also the base equal to the base, they will also have the angles equal which are contained by the equal straight lines. Q.E.D."

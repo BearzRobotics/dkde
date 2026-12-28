@@ -1,6 +1,6 @@
 id = "I.44"
 book = 1
-order = 45
+order = 44
 title = "Applying a parallelogram to a line"
 statement = "To a given straight line to apply, in a given rectilineal angle, a parallelogram equal to a given triangle."
 proof = "Therefore the parallelogram LB has been applied to the given straight line AB, equal to the given triangle C, in the angle ABM which is equal to D. Being what it was required to do."

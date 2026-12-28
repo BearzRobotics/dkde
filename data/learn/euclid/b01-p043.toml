@@ -1,6 +1,6 @@
 id = "I.43"
 book = 1
-order = 44
+order = 43
 title = "The complements of a parallelogram"
 statement = "In any parallelogram the complements of the parallelograms about the diameter are equal to one another."
 proof = "Therefore in any parallelogram the complements of the parallelograms about the diameter are equal to one another. Q.E.D."

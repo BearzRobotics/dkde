@@ -1,6 +1,6 @@
 id = "I.21"
 book = 1
-order = 22
+order = 21
 title = "Lines inside a triangle"
 statement = "If on one of the sides of a triangle, from its extremities, there be constructed two straight lines meeting within the triangle, the straight lines so constructed will be less than the remaining two sides of the triangle, but will contain a greater angle."
 proof = "Therefore if on one of the sides of a triangle, from its extremities, two straight lines be constructed meeting within the triangle, they will be less than the remaining two sides of the triangle, but will contain a greater angle. Q.E.D."

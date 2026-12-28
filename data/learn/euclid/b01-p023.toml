@@ -1,6 +1,6 @@
 id = "I.23"
 book = 1
-order = 24
+order = 23
 title = "An angle equal to a given angle"
 statement = "On a given straight line and at a point on it, to construct a rectilineal angle equal to a given rectilineal angle."
 proof = "Therefore on the given straight line AB, and at the point A on it, the rectilineal angle FAG has been constructed equal to the given rectilineal angle DCE. Being what it was required to do."

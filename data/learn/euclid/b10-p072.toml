@@ -6,7 +6,7 @@ statement = "If two medial areas incommensurable with one another be added toget
 proof = "Q.E.D. (Lengths in the figure are drawn to scale with the rational line taken as 1.)"
 
 [[step]]
-text = "Let AB, CD be two medial areas incommensurable with one another, added together (here the square root of 2 and the square root of 3 square units; the side of their sum is 1.776). I say that the side of the area AD is either a second bimedial or the side of the sum of two medial areas."
+text = "Let AB, CD be two medial areas incommensurable with one another, added together (here the square root of 2 and the square root of 3 square units; the side of their sum is 1.774). I say that the side of the area AD is either a second bimedial or the side of the sum of two medial areas."
 draw = [
   "clear",
   "point AB 0 0",

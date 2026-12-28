@@ -1,6 +1,6 @@
 id = "I.35"
 book = 1
-order = 36
+order = 35
 title = "Parallelograms on the same base"
 statement = "Parallelograms which are on the same base and in the same parallels are equal to one another."
 proof = "Therefore parallelograms which are on the same base and in the same parallels are equal to one another. Q.E.D."

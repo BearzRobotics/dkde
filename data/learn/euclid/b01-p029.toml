@@ -1,6 +1,6 @@
 id = "I.29"
 book = 1
-order = 30
+order = 29
 title = "Parallels make equal angles"
 statement = "A straight line falling on parallel straight lines makes the alternate angles equal to one another, the exterior angle equal to the interior and opposite angle, and the interior angles on the same side equal to two right angles. (This is the first proof that uses postulate 5.)"
 proof = "Therefore a straight line falling on parallel straight lines makes the alternate angles equal to one another, the exterior angle equal to the interior and opposite angle, and the interior angles on the same side equal to two right angles. Q.E.D."

@@ -18,8 +18,8 @@ text = "Wi-Fi: a 20 MHz channel at 25 dB S/N. First convert: 10^(25/10) = 316. T
 calc = ["10^(25/10)", "20 * 10^6 * log2(1 + 10^(25/10)) / 10^6"]
 
 [[step]]
-text = "Two ways to gain: more bandwidth (linear: double B doubles C) or more signal (logarithmic: doubling S/N adds only B bits per second). Wider channels are the efficient route, which is why 80 and 160 MHz channels exist."
-calc = ["20*10^6 * log2(1 + 316)", "40*10^6 * log2(1 + 316)", "20*10^6 * log2(1 + 2*316)"]
+text = "Two ways to gain: more bandwidth (linear if the signal-to-noise ratio is kept: double B doubles C; at a fixed transmit power the noise grows with B too, so the gain is a little less) or more signal (logarithmic: doubling S/N adds only B bits per second). Wider channels are the efficient route, which is why 80 and 160 MHz channels exist."
+calc = ["20*10^6 * log2(1 + 316)", "40*10^6 * log2(1 + 316)", "20*10^6 * log2(1 + 2*316)", "40*10^6 * log2(1 + 316/2)"]
 
 [[step]]
 text = "A useful rule: each extra 3 dB of S/N is about one more bit per hertz at high S/N, since log2 of 2 is 1."

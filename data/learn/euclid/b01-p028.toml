@@ -1,6 +1,6 @@
 id = "I.28"
 book = 1
-order = 29
+order = 28
 title = "Corresponding or co-interior angles: parallel"
 statement = "If a straight line falling on two straight lines make the exterior angle equal to the interior and opposite angle on the same side, or the interior angles on the same side equal to two right angles, the straight lines will be parallel to one another."
 proof = "Therefore if a straight line falling on two straight lines make the exterior angle equal to the interior and opposite angle on the same side, or the interior angles on the same side equal to two right angles, the straight lines will be parallel to one another. Q.E.D."

@@ -1,6 +1,6 @@
 id = "I.45"
 book = 1
-order = 46
+order = 45
 title = "A parallelogram equal to any figure"
 statement = "To construct, in a given rectilineal angle, a parallelogram equal to a given rectilineal figure."
 proof = "Therefore the parallelogram FKML has been constructed equal to the given rectilineal figure ABCD, in the angle FKM which is equal to the given angle E. Being what it was required to do."

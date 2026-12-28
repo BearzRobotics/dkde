@@ -1,6 +1,6 @@
 id = "I.26"
 book = 1
-order = 27
+order = 26
 title = "Angle, side, angle"
 statement = "If two triangles have the two angles equal to two angles respectively, and one side equal to one side, namely, either the side adjoining the equal angles, or that subtending one of the equal angles, they will also have the remaining sides equal to the remaining sides and the remaining angle to the remaining angle."
 proof = "Therefore if two triangles have two angles equal to two angles respectively, and one side equal to one side, either the side adjoining the equal angles or that subtending one of the equal angles, they will also have the remaining sides equal to the remaining sides and the remaining angle to the remaining angle. Q.E.D."

@@ -1,6 +1,6 @@
 id = "I.11"
 book = 1
-order = 12
+order = 11
 title = "A perpendicular at a point on a line"
 statement = "To draw a straight line at right angles to a given straight line from a given point on it."
 proof = "Therefore the straight line CF has been drawn at right angles to the given straight line AB from the point C on it. Being what it was required to do."

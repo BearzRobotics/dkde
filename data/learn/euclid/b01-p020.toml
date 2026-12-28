@@ -1,6 +1,6 @@
 id = "I.20"
 book = 1
-order = 21
+order = 20
 title = "The triangle inequality"
 statement = "In any triangle two sides taken together in any manner are greater than the remaining one."
 proof = "Therefore in any triangle two sides taken together in any manner are greater than the remaining one. Q.E.D."

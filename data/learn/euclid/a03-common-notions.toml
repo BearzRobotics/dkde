@@ -43,7 +43,7 @@ draw = [
   "point B 0 1",
   "point C 3 1",
   "point D -4 -1",
-  "point E -1 -1",
+  "point E 0 -1",
   "point F 3 -1",
   "segment A B red",
   "segment B C red",

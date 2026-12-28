@@ -1,6 +1,6 @@
 id = "I.31"
 book = 1
-order = 32
+order = 31
 title = "A parallel through a point"
 statement = "Through a given point to draw a straight line parallel to a given straight line."
 proof = "Therefore through the given point A the straight line EAF has been drawn parallel to the given straight line BC. Being what it was required to do."

@@ -1,6 +1,6 @@
 id = "I.19"
 book = 1
-order = 20
+order = 19
 title = "The greater angle is subtended by the greater side"
 statement = "In any triangle the greater angle is subtended by the greater side."
 proof = "Therefore in any triangle the greater angle is subtended by the greater side. Q.E.D."
