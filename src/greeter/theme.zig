@@ -8,6 +8,7 @@ const gtk = @import("gtk4");
 const gdk = @import("gdk4");
 const gobject = @import("gobject2");
 const common = @import("common");
+const pictures = @import("pictures.zig");
 
 const log = std.log.scoped(.greeter);
 
@@ -31,25 +32,17 @@ const colours = [_]Colour{
     .{ .key = "input", .css = "greeter_input", .default = "rgba(255, 255, 255, 0.12)" },
 };
 
-/// The largest file, and the most pixels, of a picture another account left in the shared folder (the
-/// copies the panel makes are at most 1920 wide).
-const shared_bytes_max = 8 << 20;
-const shared_pixels_max = 3840 * 2160;
-
-fn pictureSizeOk(size: u64) bool {
-    return size <= shared_bytes_max;
+/// Whether `path` is a picture from the shared cache folder (another account's file), which is shown only
+/// through `pictures`.
+pub fn sharedPath(user_cache: []const u8, path: []const u8) bool {
+    return user_cache.len > 0 and path.len > user_cache.len + 1 and std.mem.startsWith(u8, path, user_cache) and path[user_cache.len] == '/';
 }
 
-fn pixelsOk(w: c_int, h: c_int) bool {
-    return w > 0 and h > 0 and @as(i64, w) * h <= shared_pixels_max;
-}
-
-test "a picture another account left is small, or it is not decoded" {
-    try std.testing.expect(pictureSizeOk(1 << 20));
-    try std.testing.expect(!pictureSizeOk(16 << 20));
-    try std.testing.expect(pixelsOk(1920, 1080));
-    try std.testing.expect(!pixelsOk(6000, 6000));
-    try std.testing.expect(!pixelsOk(0, 100));
+test "a path in the shared folder is told from another" {
+    try std.testing.expect(sharedPath("/var/cache/dkde-greeter/users", "/var/cache/dkde-greeter/users/a.jpg"));
+    try std.testing.expect(!sharedPath("/var/cache/dkde-greeter/users", "/var/cache/dkde-greeter/users2/a.jpg"));
+    try std.testing.expect(!sharedPath("", "/a.jpg"));
+    try std.testing.expect(!sharedPath("/x", "/usr/share/dkde/bg.jpg"));
 }
 
 pub const Theme = struct {
@@ -195,14 +188,12 @@ pub const Theme = struct {
         const rc = std.os.linux.statx(-100, path.ptr, 0x100, .{ .TYPE = true, .MODE = true, .UID = true, .NLINK = true, .SIZE = true }, &st); // AT_SYMLINK_NOFOLLOW
         if (std.os.linux.errno(rc) != .SUCCESS) return null;
         if (st.mode & 0o170000 != 0o100000) return null;
-        if (st.uid != owner.uid or st.nlink != 1 or !pictureSizeOk(st.size)) return null;
+        if (st.uid != owner.uid or st.nlink != 1 or st.size > pictures.bytes_max) return null;
         if (std.c.access(path.ptr, std.c.R_OK) != 0) return null;
-        // The picture is decoded here, by the greeter, and any account can put its own there: a small file
-        // can hold a huge picture. The panel shares copies scaled to 1920 pixels wide, so more than a screen's
-        // worth of pixels is not one of those.
-        var w: c_int = 0;
-        var h: c_int = 0;
-        if (@import("gdkpixbuf2").Pixbuf.getFileInfo(path.ptr, &w, &h) == null or !pixelsOk(w, h)) return null;
+        // The picture is shown by the greeter and any account can put its own there: a small file can hold a
+        // huge picture. The panel shares copies scaled to 1920 pixels wide, so more than a screen's worth of
+        // pixels is not one of those. Only the header is read here; `pictures` does the decoding.
+        if (!pictures.usable(std.heap.c_allocator, path)) return null;
         return path;
     }
 };

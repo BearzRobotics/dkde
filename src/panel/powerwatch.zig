@@ -189,19 +189,43 @@ fn readSmall(allocator: std.mem.Allocator, path: []const u8) ?[]u8 {
     return allocator.dupe(u8, contents[0..len]) catch null;
 }
 
+/// The most batteries read at once.
+const most_batteries = 8;
+
+extern fn g_dir_read_name(dir: *glib.Dir) ?[*:0]const u8;
+
+/// Whether a power supply of this name is a battery of the machine: `type` says "Battery" and `scope` does not
+/// say "Device" (a mouse's or a pad's battery must not shut the computer down). A name BAT0..BAT3 with no `type`
+/// file is taken as one, as it always was.
+fn isMachineBattery(allocator: std.mem.Allocator, name: []const u8) bool {
+    const kind = readAttribute(allocator, name, "type") orelse
+        return name.len == 4 and std.mem.startsWith(u8, name, "BAT") and name[3] >= '0' and name[3] <= '3';
+    defer allocator.free(kind);
+    if (!std.mem.eql(u8, std.mem.trim(u8, kind, " \n\r"), "Battery")) return false;
+    const scope = readAttribute(allocator, name, "scope") orelse return true;
+    defer allocator.free(scope);
+    return !std.mem.eql(u8, std.mem.trim(u8, scope, " \n\r"), "Device");
+}
+
 /// The batteries that report a level, as one.
 pub fn readBattery(allocator: std.mem.Allocator) ?Reading {
-    var cells: [4]Cell = undefined;
+    var cells: [most_batteries]Cell = undefined;
     var count: usize = 0;
-    var n: u8 = 0;
-    while (n < cells.len) : (n += 1) {
-        const cap = readAttribute(allocator, n, "capacity") orelse continue;
+    var dir_buf: [192]u8 = undefined;
+    const dir_path = std.fmt.bufPrintSentinel(&dir_buf, "{s}/class/power_supply", .{sysfsRoot()}, 0) catch return null;
+    const dir = glib.Dir.open(dir_path, 0, null) orelse return null;
+    defer dir.close();
+    while (g_dir_read_name(dir)) |entry| {
+        if (count == cells.len) break;
+        const name = std.mem.span(entry);
+        if (name.len > 64 or !isMachineBattery(allocator, name)) continue;
+        const cap = readAttribute(allocator, name, "capacity") orelse continue;
         defer allocator.free(cap);
-        const status = readAttribute(allocator, n, "status");
+        const status = readAttribute(allocator, name, "status");
         defer if (status) |st| allocator.free(st);
         const reading = parseReading(cap, status orelse "") orelse continue;
         cells[count] = .{ .reading = reading, .charging = std.mem.eql(u8, std.mem.trim(u8, status orelse "", " \n\r"), "Charging") };
-        const full = readAttribute(allocator, n, "energy_full") orelse readAttribute(allocator, n, "charge_full");
+        const full = readAttribute(allocator, name, "energy_full") orelse readAttribute(allocator, name, "charge_full");
         if (full) |text| {
             defer allocator.free(text);
             cells[count].full = std.fmt.parseInt(u64, std.mem.trim(u8, text, " \n\r"), 10) catch 0;
@@ -211,9 +235,9 @@ pub fn readBattery(allocator: std.mem.Allocator) ?Reading {
     return combine(cells[0..count]);
 }
 
-fn readAttribute(allocator: std.mem.Allocator, battery: u8, name: []const u8) ?[]u8 {
-    var buf: [192]u8 = undefined;
-    return readSmall(allocator, std.fmt.bufPrint(&buf, "{s}/class/power_supply/BAT{d}/{s}", .{ sysfsRoot(), battery, name }) catch return null);
+fn readAttribute(allocator: std.mem.Allocator, supply: []const u8, name: []const u8) ?[]u8 {
+    var buf: [256]u8 = undefined;
+    return readSmall(allocator, std.fmt.bufPrint(&buf, "{s}/class/power_supply/{s}/{s}", .{ sysfsRoot(), supply, name }) catch return null);
 }
 
 pub const PowerWatch = struct {
@@ -413,4 +437,35 @@ test "Action.parse" {
     try std.testing.expectEqual(Action.none, Action.parse("none"));
     try std.testing.expectEqual(Action.poweroff, Action.parse("PowerOff"));
     try std.testing.expectEqual(Action.poweroff, Action.parse("anything else"));
+}
+
+test "batteries are found by their type, and a peripheral's is left out" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const io = std.testing.io;
+    const files = [_]struct { path: []const u8, text: []const u8 }{
+        .{ .path = "class/power_supply/macsmc-battery/type", .text = "Battery\n" },
+        .{ .path = "class/power_supply/macsmc-battery/capacity", .text = "40\n" },
+        .{ .path = "class/power_supply/macsmc-battery/status", .text = "Discharging\n" },
+        .{ .path = "class/power_supply/hid-mouse/type", .text = "Battery\n" },
+        .{ .path = "class/power_supply/hid-mouse/scope", .text = "Device\n" },
+        .{ .path = "class/power_supply/hid-mouse/capacity", .text = "1\n" },
+        .{ .path = "class/power_supply/hid-mouse/status", .text = "Discharging\n" },
+        .{ .path = "class/power_supply/AC/type", .text = "Mains\n" },
+        .{ .path = "class/power_supply/AC/capacity", .text = "99\n" },
+    };
+    for (files) |f| {
+        try tmp.dir.createDirPath(io, std.fs.path.dirname(f.path).?);
+        try tmp.dir.writeFile(io, .{ .sub_path = f.path, .data = f.text });
+    }
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const rootz = try a.dupeSentinel(u8, root, 0);
+    defer a.free(rootz);
+    _ = glib.setenv("DKDE_SYSFS_ROOT", rootz, 1);
+    defer glib.unsetenv("DKDE_SYSFS_ROOT");
+    const r = readBattery(a).?;
+    try std.testing.expectEqual(@as(u32, 40), r.percent);
+    try std.testing.expect(r.discharging);
 }

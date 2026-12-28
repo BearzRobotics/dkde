@@ -1084,6 +1084,8 @@ test {
 test {
     _ = @import("notifications.zig");
     _ = @import("notifylog.zig");
+    _ = @import("iconfile.zig");
+    _ = @import("wallpaper.zig");
     _ = @import("calapp.zig");
     _ = @import("reminders.zig");
     _ = @import("powerwatch.zig");

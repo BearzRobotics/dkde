@@ -109,7 +109,7 @@ pub const Status = struct {
         }
         if (self.most(.@"error") != null or self.progress == .@"error") return std.fmt.bufPrint(buf, "\u{2716} ", .{}) catch null;
         if (self.most(.working)) |r| {
-            if (r.percent) |p| return std.fmt.bufPrint(buf, "{d}% ", .{p}) catch null;
+            if (r.percent) |p| return std.fmt.bufPrint(buf, "{d}% ", .{@min(p, 100)}) catch null;
             return std.fmt.bufPrint(buf, "\u{2699} ", .{}) catch null;
         }
         switch (self.progress) {
@@ -137,6 +137,10 @@ test "progress and records pick the most urgent mark" {
     try std.testing.expectEqualStrings("\u{2714} ", s.mark(&buf).?);
     try std.testing.expect(s.report("b", .working, null, 7));
     try std.testing.expectEqualStrings("7% ", s.mark(&buf).?);
+    // A program's own percentage is not trusted to be at most 100.
+    try std.testing.expect(s.report("b", .working, null, 255));
+    try std.testing.expectEqualStrings("100% ", s.mark(&buf).?);
+    try std.testing.expect(s.report("b", .working, null, 7));
     try std.testing.expect(s.report("b/c", .blocked, .permission, null));
     try std.testing.expectEqualStrings("\u{1F512} ", s.mark(&buf).?);
     // Done is dropped when seen; the rest stays.
@@ -168,17 +172,26 @@ test "the record table is bounded" {
 
 /// The text of a "command finished" notice: what ran, how long it took and
 /// how it ended. The command comes from the program's output, so control
-/// characters are replaced and a long one is cut between characters.
+/// characters and bad bytes are replaced and a long one is cut between characters.
 pub fn finishedText(buf: []u8, command: []const u8, took_s: i64, exit_code: ?i32) []const u8 {
     var cmd: [120]u8 = undefined;
     var n: usize = 0;
-    for (command) |c| {
-        if (n == cmd.len) break;
-        cmd[n] = if (c < 0x20 or c == 0x7f) ' ' else c;
-        n += 1;
+    var i: usize = 0;
+    while (i < command.len) {
+        // A character that is whole and valid is kept whole; any other byte becomes '?'.
+        const want = std.unicode.utf8ByteSequenceLength(command[i]) catch 1;
+        const whole = want > 1 and i + want <= command.len and std.unicode.utf8ValidateSlice(command[i .. i + want]);
+        const take: usize = if (whole) want else 1;
+        if (n + take > cmd.len) break;
+        if (whole) {
+            @memcpy(cmd[n .. n + take], command[i .. i + take]);
+        } else {
+            const c = command[i];
+            cmd[n] = if (c < 0x20 or c == 0x7f) ' ' else if (c >= 0x80) '?' else c;
+        }
+        n += take;
+        i += take;
     }
-    // Do not end inside a multi-byte character.
-    while (n > 0 and !std.unicode.utf8ValidateSlice(cmd[0..n])) n -= 1;
     const name: []const u8 = if (n == 0) "A command" else cmd[0..n];
     if (exit_code) |code| return std.fmt.bufPrint(buf, "{s} ({d}s, exit {d})", .{ name, took_s, code }) catch buf[0..0];
     return std.fmt.bufPrint(buf, "{s} ({d}s)", .{ name, took_s }) catch buf[0..0];
@@ -192,4 +205,6 @@ test "a finished command is described" {
     var long: [400]u8 = undefined;
     @memset(&long, 0xe2);
     try std.testing.expect(std.unicode.utf8ValidateSlice(finishedText(&b, &long, 5, 0)));
+    // A bad byte in the middle costs that byte only, not the rest of the command.
+    try std.testing.expectEqualStrings("echo ?hi é (3s)", finishedText(&b, "echo \xffhi \xc3\xa9", 3, null));
 }

@@ -118,9 +118,10 @@ fn place(data: ?*anyopaque) callconv(.c) c_int {
     _ = x.XMoveResizeWindow(d, self.xid, rect.f_x, rect.f_y + rect.f_height - h, @intCast(rect.f_width), @intCast(h));
     var strut: [12]c_ulong = @splat(0);
     if (self.reserve) {
-        strut[3] = @intCast(h);
-        strut[10] = @intCast(rect.f_x);
-        strut[11] = @intCast(rect.f_x + rect.f_width - 1);
+        strut[3] = @intCast(@max(h, 0));
+        // A monitor left of the origin has a negative x; the property holds unsigned numbers.
+        strut[10] = @intCast(@max(rect.f_x, 0));
+        strut[11] = @intCast(@max(rect.f_x + rect.f_width - 1, 0));
     }
     _ = x.XChangeProperty(d, self.xid, x.XInternAtom(d, "_NET_WM_STRUT_PARTIAL", 0), 6, 32, x.PropModeReplace, @ptrCast(&strut), 12);
     _ = x.XChangeProperty(d, self.xid, x.XInternAtom(d, "_NET_WM_STRUT", 0), 6, 32, x.PropModeReplace, @ptrCast(&strut), 4);

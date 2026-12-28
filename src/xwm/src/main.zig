@@ -233,6 +233,8 @@ var tab_sig: u64 = 0;
 var opacify_for: ?*Client = null;
 var gesture_on = false;
 var gesture_pts: std.ArrayList([2]f32) = .empty;
+/// The most points one gesture keeps (about a minute of pointer motion).
+const max_gesture_points = 8192;
 var running = true;
 
 const Binding = struct { mods: u8, sym: u32, keycode: u8, action: keys.Action };
@@ -2433,10 +2435,11 @@ fn leaveSnap(cl: *Client, root_x: i32) void {
     const u = cl.unsnapped orelse return;
     cl.unsnapped = null;
     if (cl.maximized or cl.w <= 0) return;
-    const held: f64 = @as(f64, @floatFromInt(root_x - cl.x)) / @as(f64, @floatFromInt(cl.w));
+    const dx: i64 = @as(i64, root_x) - cl.x;
+    const held: f64 = std.math.clamp(@as(f64, @floatFromInt(dx)) / @as(f64, @floatFromInt(cl.w)), 0.0, 1.0);
     cl.w = u.w;
     cl.h = u.h;
-    cl.x = root_x - @as(i32, @intFromFloat(held * @as(f64, @floatFromInt(u.w))));
+    cl.x = root_x - @as(i32, @intFromFloat(held * @as(f64, @floatFromInt(@max(u.w, 0)))));
 }
 
 /// Alt + button on a window: left moves, right resizes from the nearest corner.
@@ -2970,7 +2973,12 @@ fn handle(ev: *c.xcb_generic_event_t) void {
         c.XCB_MOTION_NOTIFY => {
             const m: *const c.xcb_motion_notify_event_t = @ptrCast(ev);
             if (gesture_on) {
-                gesture_pts.append(gpa, .{ @floatFromInt(m.root_x), @floatFromInt(m.root_y) }) catch {};
+                // A long drag must not grow the list without end: past the cap the last point just follows the
+                // pointer, so the end of the stroke still counts.
+                const pt: [2]f32 = .{ @floatFromInt(m.root_x), @floatFromInt(m.root_y) };
+                if (gesture_pts.items.len < max_gesture_points) {
+                    gesture_pts.append(gpa, pt) catch {};
+                } else gesture_pts.items[gesture_pts.items.len - 1] = pt;
             } else dragMotion(m.root_x, m.root_y);
         },
         c.XCB_MAPPING_NOTIFY => {

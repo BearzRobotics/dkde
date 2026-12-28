@@ -8,4 +8,5 @@ pub const menu_entry = false;
 
 pub fn configure(ctx: *const Ctx, mod: *std.Build.Module) void {
     ctx.gtk(mod);
+    mod.addImport("imgcodec", ctx.imgcodec); // pictures other accounts leave for the login screen
 }

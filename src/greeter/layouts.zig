@@ -13,6 +13,9 @@ pub fn plain(value: []const u8) bool {
     return true;
 }
 
+/// How many layouts the greeter keeps; xkeyboard-config has a few hundred at most.
+pub const most = 1024;
+
 /// The "! layout" section of xkb's rules/base.lst. Fills `out`; the slices point into `text`.
 pub fn parseList(text: []const u8, out: []Layout) []Layout {
     var n: usize = 0;

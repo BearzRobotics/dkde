@@ -215,10 +215,20 @@ pub const Osk = struct {
             old.as(gtk.Widget).unparent();
             _ = glib.idleAdd(unrefLater, old);
         }
-        for (self.keys.items) |k| self.allocator.destroy(k);
-        self.keys.clearRetainingCapacity();
+        // A key held down while the board is made again (a second finger chose a layout) is let go, and
+        // can no longer report anything. The key views are freed only after their widgets are gone: taking
+        // a widget away cancels its press, which asks the view.
+        for (self.keys.items) |k| if (k.down) {
+            k.down = false;
+            if (self.keyboard) |*kb| {
+                var out: [4]state.Event = undefined;
+                kb.send(self.st.finish(k.code, &out));
+            }
+        };
         const root = self.root.?;
         common.widgets.clear(root);
+        for (self.keys.items) |k| self.allocator.destroy(k);
+        self.keys.clearRetainingCapacity();
     }
 
     fn rebuild(self: *Osk) void {
@@ -637,14 +647,9 @@ pub const Osk = struct {
     }
 };
 
-/// Where custom layouts live: `~/.config/dkde/osk/NAME.layout`, then `osk/NAME.layout` in the data folders.
-fn readCustomFile(allocator: std.mem.Allocator, name: []const u8) ?[]u8 {
-    if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
+/// The folders custom layouts are looked for in, the user's first: the same for reading a file and listing the names.
+fn layoutDirs(allocator: std.mem.Allocator) std.ArrayList([]u8) {
     var dirs: std.ArrayList([]u8) = .empty;
-    defer {
-        for (dirs.items) |d| allocator.free(d);
-        dirs.deinit(allocator);
-    }
     if (std.fmt.allocPrint(allocator, "{s}/dkde/osk", .{std.mem.span(glib.getUserConfigDir())})) |d| dirs.append(allocator, d) catch allocator.free(d) else |_| {}
     if (glib.getenv("DKDE_DATA_DIR")) |env| {
         if (std.fmt.allocPrint(allocator, "{s}/osk", .{std.mem.span(env)})) |d| dirs.append(allocator, d) catch allocator.free(d) else |_| {}
@@ -654,6 +659,19 @@ fn readCustomFile(allocator: std.mem.Allocator, name: []const u8) ?[]u8 {
     while (system[i]) |dir| : (i += 1) {
         if (std.fmt.allocPrint(allocator, "{s}/dkde/osk", .{std.mem.span(dir)})) |d| dirs.append(allocator, d) catch allocator.free(d) else |_| {}
     }
+    return dirs;
+}
+
+fn freeDirs(allocator: std.mem.Allocator, dirs: *std.ArrayList([]u8)) void {
+    for (dirs.items) |d| allocator.free(d);
+    dirs.deinit(allocator);
+}
+
+/// Where custom layouts live: `~/.config/dkde/osk/NAME.layout`, then `osk/NAME.layout` in the data folders.
+fn readCustomFile(allocator: std.mem.Allocator, name: []const u8) ?[]u8 {
+    if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
+    var dirs = layoutDirs(allocator);
+    defer freeDirs(allocator, &dirs);
     for (dirs.items) |dir| {
         const path = std.fmt.allocPrintSentinel(allocator, "{s}/{s}.layout", .{ dir, name }, 0) catch continue;
         defer allocator.free(path);
@@ -671,17 +689,8 @@ extern fn g_dir_read_name(dir: *glib.Dir) ?[*:0]const u8;
 
 /// The names of the custom layouts there are: the files `*.layout` in the same folders.
 fn customNames(allocator: std.mem.Allocator, out: *std.ArrayList([]u8)) void {
-    var dirs: std.ArrayList([]u8) = .empty;
-    defer {
-        for (dirs.items) |d| allocator.free(d);
-        dirs.deinit(allocator);
-    }
-    if (std.fmt.allocPrint(allocator, "{s}/dkde/osk", .{std.mem.span(glib.getUserConfigDir())})) |d| dirs.append(allocator, d) catch allocator.free(d) else |_| {}
-    const system: [*]const ?[*:0]const u8 = @ptrCast(glib.getSystemDataDirs());
-    var i: usize = 0;
-    while (system[i]) |dir| : (i += 1) {
-        if (std.fmt.allocPrint(allocator, "{s}/dkde/osk", .{std.mem.span(dir)})) |d| dirs.append(allocator, d) catch allocator.free(d) else |_| {}
-    }
+    var dirs = layoutDirs(allocator);
+    defer freeDirs(allocator, &dirs);
     for (dirs.items) |dir| {
         const dir_z = allocator.dupeSentinel(u8, dir, 0) catch continue;
         defer allocator.free(dir_z);

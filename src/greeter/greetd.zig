@@ -119,7 +119,9 @@ pub fn parseReply(allocator: std.mem.Allocator, text: []const u8) !std.json.Pars
 extern fn socket(domain: c_int, kind: c_int, protocol: c_int) c_int;
 extern fn connect(fd: c_int, addr: *const anyopaque, len: u32) c_int;
 extern fn read(fd: c_int, buf: [*]u8, count: usize) isize;
-extern fn write(fd: c_int, buf: [*]const u8, count: usize) isize;
+const c_send = @extern(*const fn (c_int, [*]const u8, usize, c_int) callconv(.c) isize, .{ .name = "send" });
+/// Linux MSG_NOSIGNAL: a socket whose other end is gone gives an error, not SIGPIPE (which this program does not ignore).
+const msg_nosignal: c_int = 0x4000;
 extern fn close(fd: c_int) c_int;
 
 /// What to do about each of greetd's replies while someone is being signed in.
@@ -203,10 +205,16 @@ fn interrupted() bool {
     return __errno_location().* == 4; // EINTR
 }
 
+const PollFd = extern struct { fd: c_int, events: i16, revents: i16 };
+extern fn poll(fds: *PollFd, count: c_ulong, timeout: c_int) c_int;
+
 const SockaddrUn = extern struct { family: u16 = 1, path: [108]u8 = @splat(0) };
 
 pub const Connection = struct {
     fd: c_int,
+    /// How long greetd may stall in the middle of a message. Waiting for a message to begin has no limit: the
+    /// answer to a password can take as long as PAM does.
+    stall_ms: c_int = 5000,
 
     pub fn open(path: []const u8) !Connection {
         if (path.len >= 108) return error.PathTooLong;
@@ -228,16 +236,23 @@ pub const Connection = struct {
     fn writeAll(self: Connection, bytes: []const u8) !void {
         var done: usize = 0;
         while (done < bytes.len) {
-            const n = write(self.fd, bytes.ptr + done, bytes.len - done);
+            const n = c_send(self.fd, bytes.ptr + done, bytes.len - done, msg_nosignal);
             if (n < 0 and interrupted()) continue;
             if (n <= 0) return error.WriteFailed;
             done += @intCast(n);
         }
     }
 
-    fn readAll(self: Connection, buf: []u8) !void {
+    /// Reads exactly `buf.len` bytes. Once `midway` is true, or any byte has come, each wait is limited.
+    fn readAll(self: Connection, buf: []u8, midway: bool) !void {
         var done: usize = 0;
         while (done < buf.len) {
+            if (midway or done > 0) {
+                var p: PollFd = .{ .fd = self.fd, .events = 1, .revents = 0 }; // POLLIN
+                const ready = poll(&p, 1, self.stall_ms);
+                if (ready < 0 and interrupted()) continue;
+                if (ready <= 0) return error.Stalled;
+            }
             const n = read(self.fd, buf.ptr + done, buf.len - done);
             if (n < 0 and interrupted()) continue;
             if (n <= 0) return error.ReadFailed;
@@ -255,12 +270,12 @@ pub const Connection = struct {
     /// Returns the next message; the caller frees it.
     pub fn receive(self: Connection, allocator: std.mem.Allocator) ![]u8 {
         var header: [4]u8 = undefined;
-        try self.readAll(&header);
+        try self.readAll(&header, false);
         const len = std.mem.readInt(u32, &header, .native);
         if (len > 1 << 20) return error.MessageTooLarge;
         const buf = try allocator.alloc(u8, len);
         errdefer allocator.free(buf);
-        try self.readAll(buf);
+        try self.readAll(buf, true);
         return buf;
     }
 };
@@ -351,4 +366,29 @@ test "framing over a socket pair" {
     var parsed = try parseReply(a, reply);
     defer parsed.deinit();
     try std.testing.expectEqualStrings("success", parsed.value.type);
+}
+
+test "greetd stalling in the middle of a message is an error, not a hang" {
+    const a = std.testing.allocator;
+    var fds: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), socketpair(1, 1, 0, &fds));
+    const client: Connection = .{ .fd = fds[0], .stall_ms = 50 };
+    const server: Connection = .{ .fd = fds[1] };
+    defer client.deinit();
+    defer server.deinit();
+    // The header promises 10 bytes and only 3 come.
+    var header: [4]u8 = undefined;
+    std.mem.writeInt(u32, &header, 10, .native);
+    try server.writeAll(&header);
+    try server.writeAll("abc");
+    try std.testing.expectError(error.Stalled, client.receive(a));
+    // A header cut short stalls the same way.
+    var fds2: [2]c_int = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), socketpair(1, 1, 0, &fds2));
+    const c2: Connection = .{ .fd = fds2[0], .stall_ms = 50 };
+    const s2: Connection = .{ .fd = fds2[1] };
+    defer c2.deinit();
+    defer s2.deinit();
+    try s2.writeAll("ab");
+    try std.testing.expectError(error.Stalled, c2.receive(a));
 }

@@ -150,9 +150,11 @@ pub const StartMenu = struct {
             if (info.shouldShow() == 0) continue;
             const desktop: *giounix.DesktopAppInfo = @ptrCast(info);
 
+            // Before anything is made: a `continue` does not run the errdefers below.
+            const raw_id = info.getId() orelse continue;
             const app = try self.allocator.create(AppEntry);
             errdefer self.allocator.destroy(app);
-            const id = try self.allocator.dupe(u8, std.mem.span(info.getId() orelse continue));
+            const id = try self.allocator.dupe(u8, std.mem.span(raw_id));
             errdefer self.allocator.free(id);
             const name = try self.allocator.dupeSentinel(u8, std.mem.span(info.getDisplayName()), 0);
             errdefer self.allocator.free(name);

@@ -189,29 +189,16 @@ pub const Applets = struct {
                 max_chars = 24;
             }
             const stream = self.config.getBool(group, "stream", false);
-            const item = a.create(Applet) catch continue;
-            item.* = .{
-                .name = a.dupe(u8, name) catch {
-                    a.destroy(item);
-                    continue;
-                },
-                .argv = argv,
-                .click = if (click_text.len > 0) parseCommand(a, click_text) else null,
-                .right_click = if (right_text.len > 0) parseCommand(a, right_text) else null,
-                .interval = @intCast(interval),
-                .stream = stream,
-                .max_chars = @intCast(max_chars),
-                .text = a.dupeSentinel(u8, "", 0) catch continue,
-                .tooltip = a.dupeSentinel(u8, "", 0) catch continue,
-                .icon = a.dupeSentinel(u8, "", 0) catch continue,
+            const item = makeApplet(a, name, argv, click_text, right_text, @intCast(interval), stream, @intCast(max_chars)) catch {
+                freeArgv(a, argv);
+                continue;
             };
             specs.append(a, item) catch {
                 freeApplet(a, item);
                 continue;
             };
-            var line_buf: [4096]u8 = undefined;
-            const entry = std.fmt.bufPrint(&line_buf, "{s}\x00{s}\x00{s}\x00{s}\x00{d}\x00{any}\x00{d}\x01", .{ name, command, click_text, right_text, interval, stream, max_chars }) catch "";
-            sig.appendSlice(a, entry) catch {};
+            // The signature has no limit on a line's length, so a long command line still shows a change.
+            sig.print(a, "{s}\x00{s}\x00{s}\x00{s}\x00{d}\x00{any}\x00{d}\x01", .{ name, command, click_text, right_text, interval, stream, max_chars }) catch {};
         }
     }
 
@@ -380,12 +367,13 @@ pub const Applets = struct {
         };
         const current = run.generation == self.generation and run.index < self.items.items.len;
         const lived: u32 = @intCast(@max(0, @divTrunc(glib.getMonotonicTime() - run.started_us, 1_000_000)));
+        // Taken before the run is freed.
+        const index = run.index;
         end(run);
         run.sub.as(gobject.Object).unref();
         run.cancel.as(gobject.Object).unref();
         a.destroy(run);
         if (!current) return;
-        const index = run.index;
         const it = self.items.items[index];
         it.running = false;
         if (it.stream) {
@@ -506,6 +494,42 @@ fn parseCommand(a: std.mem.Allocator, command: []const u8) ?[][:0]u8 {
         made += 1;
     }
     return out;
+}
+
+fn freeArgv(a: std.mem.Allocator, argv: [][:0]u8) void {
+    for (argv) |x| a.free(x);
+    a.free(argv);
+}
+
+/// An applet from its settings; on failure everything made so far is freed, but not `argv`, which stays the caller's.
+fn makeApplet(a: std.mem.Allocator, name: []const u8, argv: [][:0]u8, click_text: []const u8, right_text: []const u8, interval: u32, stream: bool, max_chars: u32) !*Applet {
+    const item = try a.create(Applet);
+    errdefer a.destroy(item);
+    const own_name = try a.dupe(u8, name);
+    errdefer a.free(own_name);
+    const click = if (click_text.len > 0) parseCommand(a, click_text) else null;
+    errdefer if (click) |c| freeArgv(a, c);
+    const right = if (right_text.len > 0) parseCommand(a, right_text) else null;
+    errdefer if (right) |c| freeArgv(a, c);
+    const text = try a.dupeSentinel(u8, "", 0);
+    errdefer a.free(text);
+    const tooltip = try a.dupeSentinel(u8, "", 0);
+    errdefer a.free(tooltip);
+    const icon = try a.dupeSentinel(u8, "", 0);
+    errdefer a.free(icon);
+    item.* = .{
+        .name = own_name,
+        .argv = argv,
+        .click = click,
+        .right_click = right,
+        .interval = interval,
+        .stream = stream,
+        .max_chars = max_chars,
+        .text = text,
+        .tooltip = tooltip,
+        .icon = icon,
+    };
+    return item;
 }
 
 fn freeApplet(a: std.mem.Allocator, it: *Applet) void {

@@ -12,6 +12,7 @@ const gtk = @import("gtk4");
 const gdk = @import("gdk4");
 const common = @import("common");
 const safewrite = @import("safewrite.zig");
+const pictures = @import("pictures.zig");
 
 const greetd = @import("greetd.zig");
 const theme_mod = @import("theme.zig");
@@ -91,15 +92,19 @@ const Greeter = struct {
     /// The keyboard layout chooser; null when the compositor cannot be told.
     layout_drop: ?*gtk.DropDown = null,
     /// xkb's list of layouts (the entries point into its text, which is kept), filling `layout_count`.
-    layout_list: [256]layouts.Layout = undefined,
+    layout_list: [layouts.most]layouts.Layout = undefined,
     layout_count: usize = 0,
     session_parent: ?*gtk.Box = null,
+    /// Where each account's remembered session and layout are kept: a folder of the greeter's own, or empty
+    /// when it could not be had (the shared folder is used then). See `safewrite.ownFolderBeside`.
+    state_dir: ?[:0]u8 = null,
 
     fn destroy(self: *Greeter) void {
         // The widgets are gone by now: only the connection is closed.
         self.hangUp();
         if (self.clock_timer != 0) _ = glib.Source.remove(self.clock_timer);
         self.theme.deinit(self.allocator);
+        if (self.state_dir) |d| self.allocator.free(d);
         self.notes.deinit(self.allocator);
         for (self.names.items) |n| self.allocator.free(n);
         self.names.deinit(self.allocator);
@@ -139,6 +144,12 @@ const Greeter = struct {
             .button = gtk.Button.newWithLabel(common.tr("Sign in")),
         };
         self.theme = theme_mod.Theme.load(allocator);
+        if (self.theme.user_cache.len > 0) {
+            var state_buf: [std.fs.max_path_bytes]u8 = undefined;
+            if (safewrite.ownFolderBeside(&state_buf, self.theme.user_cache)) |dir| {
+                self.state_dir = allocator.dupeSentinel(u8, dir, 0) catch null;
+            } else std.log.warn("no folder of the greeter's own beside {s}: remembered sessions go in the shared folder", .{self.theme.user_cache});
+        }
         self.loadUsers();
         self.loadSessions();
 
@@ -239,12 +250,14 @@ const Greeter = struct {
         if (glib.fileGetContents(path.ptr, @ptrCast(&data), &len, null) == 0) return null;
         self.layout_count = layouts.parseList(data[0..len], &self.layout_list).len;
         if (self.layout_count == 0) return null;
+        if (self.layout_count == self.layout_list.len) std.log.warn("{s} lists more than {d} layouts; the rest are not offered", .{ path, self.layout_list.len });
         const names = gtk.StringList.new(null);
         var buf: [256]u8 = undefined;
         const system = std.mem.span(glib.getenv("XKB_DEFAULT_LAYOUT") orelse "us");
         if (std.fmt.bufPrintSentinel(&buf, "{s} ({s})", .{ common.tr("System"), system }, 0)) |label| names.append(label.ptr) else |_| names.append(common.tr("System"));
         for (self.layout_list[0..self.layout_count]) |l| {
-            const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{l.name}, 0) catch continue;
+            // Every layout takes one place in the list, whatever its name: the chosen index is used to find it.
+            const name = std.fmt.bufPrintSentinel(&buf, "{s}", .{l.name}, 0) catch (std.fmt.bufPrintSentinel(&buf, "{s}", .{l.code}, 0) catch @as([:0]const u8, ""));
             names.append(name.ptr);
         }
         const drop = gtk.DropDown.new(names.as(gio.ListModel), null);
@@ -278,7 +291,7 @@ const Greeter = struct {
     /// The layout `user` last signed in with, beside their remembered session.
     fn layoutFileOf(self: *Greeter, buf: []u8, user: []const u8) ?[:0]const u8 {
         if (self.theme.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
-        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.layout", .{ self.theme.user_cache, user }, 0) catch null;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.layout", .{ self.stateBase(), user }, 0) catch null;
     }
 
     fn showLayoutFor(self: *Greeter, user: []const u8) void {
@@ -525,11 +538,35 @@ const Greeter = struct {
         return scroller.as(gtk.Widget);
     }
 
+    /// A texture for a picture from the shared cache folder, decoded away from gdk-pixbuf (see `pictures`).
+    fn sharedTexture(self: *Greeter, path: [:0]const u8) ?*gdk.Texture {
+        const d = pictures.load(self.allocator, path) orelse return null;
+        defer d.deinit(self.allocator);
+        const bytes = glib.Bytes.new(d.rgba.ptr, d.rgba.len);
+        defer bytes.unref();
+        const texture = gdk.MemoryTexture.new(@intCast(d.width), @intCast(d.height), .r8g8b8a8, bytes, d.width * 4);
+        return texture.as(gdk.Texture);
+    }
+
+    /// Puts a wallpaper behind the login box; null for none. The administrator's and the theme's are files
+    /// of trusted origin; one from the shared folder goes through `sharedTexture`.
+    fn showWallpaper(self: *Greeter, path: ?[:0]const u8) void {
+        const file = path orelse return self.wallpaper.setFilename(null);
+        if (!theme_mod.sharedPath(self.theme.user_cache, file)) return self.wallpaper.setFilename(file);
+        const texture = self.sharedTexture(file) orelse return self.wallpaper.setFilename(null);
+        defer texture.as(gobject.Object).unref();
+        self.wallpaper.setPaintable(texture.as(gdk.Paintable));
+    }
+
     /// A picture button when the account's panel left a profile picture, else its initial.
     fn avatarFor(self: *Greeter, name: [:0]const u8) *gtk.Widget {
         var buf: [512]u8 = undefined;
         if (self.theme.show_avatar) if (self.theme.avatarFor(&buf, name)) |path| {
-            const picture = gtk.Image.newFromFile(path);
+            const picture = gtk.Image.new();
+            if (self.sharedTexture(path)) |texture| {
+                defer texture.as(gobject.Object).unref();
+                picture.setFromPaintable(texture.as(gdk.Paintable));
+            }
             picture.setPixelSize(48);
             picture.as(gtk.Widget).setHalign(.center);
             picture.as(gtk.Widget).setValign(.center);
@@ -672,7 +709,7 @@ const Greeter = struct {
         if (self.theme.style == .list) {
             self.selectRow(index);
             var wall: [512]u8 = undefined;
-            if (self.theme.wallpaperFor(&wall, name)) |path| self.wallpaper.setFilename(path) else self.wallpaper.setFilename(null);
+            self.showWallpaper(self.theme.wallpaperFor(&wall, name));
             return;
         }
         self.name_label.setText(self.shownName(index));
@@ -682,7 +719,7 @@ const Greeter = struct {
         if (n == 1) initial[0] = std.ascii.toUpper(initial[0]);
         self.initial.setText(@ptrCast(&initial));
         var buf: [512]u8 = undefined;
-        if (self.theme.wallpaperFor(&buf, name)) |path| self.wallpaper.setFilename(path) else self.wallpaper.setFilename(null);
+        self.showWallpaper(self.theme.wallpaperFor(&buf, name));
     }
 
     /// Local accounts: uid 1000 and up with a real shell.
@@ -795,7 +832,12 @@ const Greeter = struct {
     /// The file holding the session `user` chose last, beside the copies of the account's picture.
     fn sessionFileOf(self: *Greeter, buf: []u8, user: []const u8) ?[:0]const u8 {
         if (self.theme.user_cache.len == 0 or user.len == 0 or std.mem.indexOfScalar(u8, user, '/') != null) return null;
-        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.session", .{ self.theme.user_cache, user }, 0) catch null;
+        return std.fmt.bufPrintSentinel(buf, "{s}/{s}.session", .{ self.stateBase(), user }, 0) catch null;
+    }
+
+    /// The folder for what the greeter remembers: its own when it has one.
+    fn stateBase(self: *const Greeter) []const u8 {
+        return if (self.state_dir) |d| d else self.theme.user_cache;
     }
 
     fn indexOfSessionFile(self: *Greeter, path: []const u8) ?u32 {
@@ -1220,6 +1262,7 @@ test {
     _ = @import("greetd.zig");
     _ = @import("theme.zig");
     _ = @import("safewrite.zig");
+    _ = @import("pictures.zig");
 }
 
 /// What a file the greeter wrote itself holds. The account folder is writable by everyone, so anything

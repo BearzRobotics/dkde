@@ -163,10 +163,14 @@ fn startPicture(setting: [:0]const u8, size: c_int, alone: bool) *gtk.Widget {
     }
     var err: ?*glib.Error = null;
     const scaled = pixbuf.Pixbuf.newFromFileAtScale(setting.ptr, size, size, 1, &err) orelse {
+        if (err) |e| e.free();
         std.log.warn("panel.toml start-icon {s} cannot be read; the grid icon is shown", .{setting});
         return grid(glyph);
     };
-    const picture = gtk.Picture.newForPaintable(gdk.Texture.newForPixbuf(scaled).as(gdk.Paintable));
+    defer scaled.as(gobject.Object).unref();
+    const texture = gdk.Texture.newForPixbuf(scaled);
+    defer texture.as(gobject.Object).unref();
+    const picture = gtk.Picture.newForPaintable(texture.as(gdk.Paintable));
     picture.as(gtk.Widget).setSizeRequest(size, size);
     picture.setCanShrink(0);
     return picture.as(gtk.Widget);

@@ -213,6 +213,19 @@ pub const Desktop = struct {
     }
 
     fn addItem(self: *Desktop, info: *gio.FileInfo, pos: [2]f64) void {
+        // Everything that can fail on memory comes first, so nothing is half built (the widget frees both).
+        const item = self.allocator.create(Item) catch return;
+        const name = self.allocator.dupeSentinel(u8, std.mem.span(info.getName()), 0) catch {
+            self.allocator.destroy(item);
+            return;
+        };
+        item.* = .{
+            .desktop = self,
+            .name = name,
+            .is_dir = info.getFileType() == .directory,
+            .is_image = info.getFileType() == .regular and isImageType(info.getContentType()),
+            .widget = undefined,
+        };
         const box = gtk.Box.new(.vertical, 4);
         box.as(gtk.Widget).setSizeRequest(@intFromFloat(cell_w - 8), -1);
         box.as(gtk.Widget).addCssClass("dkde-desktop-item");
@@ -237,14 +250,7 @@ pub const Desktop = struct {
             label.setText(info.getDisplayName());
         }
 
-        const item = self.allocator.create(Item) catch return;
-        item.* = .{
-            .desktop = self,
-            .name = self.allocator.dupeSentinel(u8, std.mem.span(info.getName()), 0) catch return,
-            .is_dir = info.getFileType() == .directory,
-            .is_image = info.getFileType() == .regular and isImageType(info.getContentType()),
-            .widget = box,
-        };
+        item.widget = box;
         _ = gtk.Widget.signals.destroy.connect(box, *Item, &onItemDestroy, item, .{});
 
         const press = gtk.GestureClick.new();

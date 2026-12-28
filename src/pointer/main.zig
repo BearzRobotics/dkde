@@ -302,6 +302,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
             var parts = std.mem.splitScalar(u8, std.mem.span(args[i]), 'x');
             width = std.fmt.parseInt(u32, parts.next() orelse "", 10) catch fail("bad --size", .{});
             height = std.fmt.parseInt(u32, parts.next() orelse "", 10) catch fail("bad --size", .{});
+            // The compositor divides by these.
+            if (width == 0 or height == 0) fail("bad --size: both must be above 0", .{});
         } else if (std.mem.eql(u8, word, "move") and i + 2 < args.len) {
             const x = std.fmt.parseInt(u32, std.mem.span(args[i + 1]), 10) catch fail("bad x", .{});
             const y = std.fmt.parseInt(u32, std.mem.span(args[i + 2]), 10) catch fail("bad y", .{});

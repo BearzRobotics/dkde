@@ -388,6 +388,8 @@ test "OSC 52 clipboard writes need the profile, the focus and a sane size" {
 
 /// Adds a scroll delta and returns the whole notches now due (negative: up), keeping the remainder.
 fn wheelSteps(accum: *f64, dy: f64) isize {
+    // A NaN or infinite delta would stay in the sum for good and send a thousand notches with every event.
+    if (!std.math.isFinite(dy)) return 0;
     accum.* += dy;
     const whole: isize = @intFromFloat(@trunc(@max(-1000, @min(1000, accum.*))));
     accum.* -= @floatFromInt(whole);
@@ -404,6 +406,9 @@ test "wheelSteps sends one click per whole notch" {
     acc = 0;
     try std.testing.expectEqual(@as(isize, -2), wheelSteps(&acc, -2));
     try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, 0));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, std.math.nan(f64)));
+    try std.testing.expectEqual(@as(isize, 0), wheelSteps(&acc, std.math.inf(f64)));
+    try std.testing.expectEqual(@as(isize, 1), wheelSteps(&acc, 1));
 }
 
 /// Where the stretch of cells starting at `start` (within `end`) that share one style and selection state ends.
@@ -1245,6 +1250,11 @@ pub const TerminalView = struct {
             if (std.mem.eql(u8, c.mime, "text/plain")) break c;
         } else return;
         if (!clipboardWriteAllowed(self.profile.osc52, self.seen(), content.data.len)) return;
+        // GTK takes text as UTF-8 only; bytes that are not would give it a null string.
+        if (!std.unicode.utf8ValidateSlice(content.data)) {
+            std.log.info("a program's request to set the clipboard was refused: the text is not valid UTF-8", .{});
+            return;
+        }
         const text = self.allocator.dupeSentinel(u8, content.data, 0) catch return;
         defer self.allocator.free(text);
         // Say so, though not for every one of a stream of copies.
@@ -1346,7 +1356,7 @@ pub const TerminalView = struct {
             const desc = pango.FontDescription.fromString(base);
             const size = desc.getSize();
             const pts: f64 = if (size > 0) @as(f64, @floatFromInt(size)) / pango.SCALE else 11;
-            desc.setSize(@intFromFloat(@max(4, pts * self.zoom) * pango.SCALE));
+            desc.setSize(@intFromFloat(std.math.clamp(pts * self.zoom, 4, 2000) * pango.SCALE));
             if (i & 1 != 0) desc.setWeight(.bold);
             if (i & 2 != 0) desc.setStyle(.italic);
             slot.* = desc;

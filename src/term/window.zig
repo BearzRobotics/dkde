@@ -214,6 +214,8 @@ pub const TermWindow = struct {
     /// The drop-down terminal (dkde-term --dropdown): no menu bar, shown and
     /// hidden by the hotkey.
     dropdown: bool = false,
+    /// Counts the openings of the profile menu: a container list that answers after a later opening is stale.
+    container_gen: u32 = 0,
 
     pub fn create(allocator: std.mem.Allocator, app: *gtk.Application, config: *common.Config, command: ?[]const []const u8) !*TermWindow {
         const self = try createEmpty(allocator, app, config);
@@ -763,31 +765,45 @@ pub const TermWindow = struct {
     /// Ptyxis does (read each time the menu opens; they come and go).
     fn onProfileMenuShown(_: *gtk.Popover, self: *TermWindow) callconv(.c) void {
         common.widgets.clear(self.container_menu);
+        self.container_gen +%= 1;
         inline for (.{ .{ "distrobox", &[_][]const u8{ "distrobox", "list", "--no-color" } }, .{ "toolbox", &[_][]const u8{ "toolbox", "list", "--containers" } } }) |tool| {
             if (common.proc.hasProgram(tool[0])) self.listContainers(tool[0], tool[1]);
         }
     }
 
-    const ContainerJob = struct { window: *TermWindow, tool: []const u8 };
+    const ContainerJob = struct { window: *TermWindow, tool: []const u8, gen: u32, sub: *gio.Subprocess, timer: c_uint = 0 };
+
+    /// A tool that does not answer (a hung container service) is ended; its answer is then empty.
+    const container_wait_seconds = 5;
 
     fn listContainers(self: *TermWindow, tool: []const u8, argv: []const []const u8) void {
         var z: [8]?[*:0]const u8 = @splat(null);
         var bufs: [8][64]u8 = undefined;
         for (argv, 0..) |a, i| z[i] = (std.fmt.bufPrintSentinel(&bufs[i], "{s}", .{a}, 0) catch return).ptr;
         const job = std.heap.c_allocator.create(ContainerJob) catch return;
-        job.* = .{ .window = self, .tool = tool };
         var err: ?*glib.Error = null;
         const sub = gio.Subprocess.newv(@ptrCast(&z), .{ .stdout_pipe = true, .stderr_silence = true }, &err) orelse {
             if (err) |e| e.free();
             std.heap.c_allocator.destroy(job);
             return;
         };
+        job.* = .{ .window = self, .tool = tool, .gen = self.container_gen, .sub = sub };
+        job.timer = glib.timeoutAddSeconds(container_wait_seconds, onContainersLate, job);
         sub.communicateUtf8Async(null, null, onContainers, job);
+    }
+
+    /// Runs only while `onContainers` has not: the job is alive until it does.
+    fn onContainersLate(data: ?*anyopaque) callconv(.c) c_int {
+        const job: *ContainerJob = @ptrCast(@alignCast(data.?));
+        job.timer = 0;
+        job.sub.forceExit();
+        return 0;
     }
 
     fn onContainers(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
         const job: *ContainerJob = @ptrCast(@alignCast(data.?));
         defer std.heap.c_allocator.destroy(job);
+        if (job.timer != 0) _ = glib.Source.remove(job.timer);
         const sub: *gio.Subprocess = @ptrCast(@alignCast(source.?));
         defer sub.as(gobject.Object).unref();
         var out: ?[*:0]u8 = null;
@@ -797,6 +813,7 @@ pub const TermWindow = struct {
         // The window may have closed while the tool ran.
         if (std.mem.indexOfScalar(*TermWindow, all_windows.items, job.window) == null) return;
         const self = job.window;
+        if (job.gen != self.container_gen) return;
         var names: [16][]const u8 = undefined;
         const n = session.containerNames(text, &names);
         for (names[0..n]) |name| {
@@ -1000,11 +1017,13 @@ pub const TermWindow = struct {
         _ = tab.root.as(gobject.Object).ref();
         defer tab.button.as(gobject.Object).unref();
         defer tab.root.as(gobject.Object).unref();
+        // Taking out the last tab closes this window, and frees it: nothing of `self` is used after that.
+        const gpa = self.allocator;
         self.removeTab(tab);
         to.addTab(tab, index) catch {
             // Out of memory: the tab is in no window now, so it ends rather than run with nothing to show it.
             for (tab.panes.items) |p| p.view.shutdown();
-            freeTab(self.allocator, tab);
+            freeTab(gpa, tab);
             return;
         };
         // The panes keep their zoom; the new window may differ.
