@@ -10,13 +10,27 @@ gathered from code comments) and `CONTRIBUTING.md` first.
 
 ## Start here (2026-12-27: rc32 released)
 
-**State of the tree.** `v0.3.9-rc32` is tagged and published (pre-release, tarball + `.sha256`, built by
-`scripts/make-source-tarball.dksh`) at the owner's request after rounds R5 to R10 of the audit (reports in the
-git-ignored `docs/bugs/`; every source file has now been named in a report). `CHANGELOG.md` has the details under
-rc32. To cut the next one: bump the version in `build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`,
-`src/xwm/src/main.zig` and the `Version` stamps in `docs/manpages`, rename the CHANGELOG heading, run
-`zig build test -Dwlroots=0.20 --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
-tag, `gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
+**State of the tree.** `v0.3.9-rc32` is committed (`c7b34184`), tagged, pushed and published as a GitHub pre-release
+(https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc32, 2026-12-27) at the owner's request, after audit rounds
+R5 to R10 (reports in the git-ignored `docs/bugs/`; every source file is now named in a report). Assets:
+`dkde-v0.3.9-rc32.tar.gz` (194 MB) and its `.sha256` (`644e458a29e35b7f98f24256bcd2cbd1893ed4982db7b26d4f838049e1fb9a68`).
+The release notes are the CHANGELOG rc32 section. Nothing is unreleased: `CHANGELOG.md` has no `Unreleased` heading until the
+next change adds one.
+
+**How the rc32 tarball was made (differs from rc31).** `scripts/make-source-tarball.dksh` could not fetch `arocc` from
+codeberg (503, then Zig's git client got `ProtocolError` even after curl answered 200), so on the owner's say-so the tarball was
+built by hand with the script's own steps but with the checkout's `zig-pkg/` copied in instead of fetched: `git archive HEAD`,
+copy `zig-pkg/` (the rc31 package set plus `dkterm-0.5.0` and `dkconsole-0.7.0-rc11`), `zig build --fetch=all` in the staged
+tree and in `src/xcomp` with an empty global cache (it passed without network), then the script's reproducible `tar | gzip -9n`.
+The script itself is unchanged and deliberately never copies the checkout's `zig-pkg/`; if codeberg is healthy, use it.
+
+**Cutting the next one.** Bump the version in `build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`,
+`src/xwm/src/main.zig` and the `Version` stamps in `docs/manpages` (`sed` the old version), rename the CHANGELOG heading, run
+`zig build test -Dwlroots=0.20 --summary all`, run the tarball script (clean tree), tag, push master and the tag, then
+`gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
+**`gh` and `git push` need the desktop's D-Bus session**: from a shell outside it, export `DBUS_SESSION_BUS_ADDRESS` and
+`XDG_RUNTIME_DIR` from `/proc/<dkde-panel pid>/environ` first (see the `session.env` note below); otherwise `gh auth status`
+reports the token invalid and `git push` cannot prompt.
 
 **Open after rc32** (none of rc32's changes has run on a real screen, greetd, polkit, dinit, a GPU or a printer):
 PDF page layout for select/copy, links, forms and annotations still runs in the GUI process; the Files copy engine's
