@@ -93,12 +93,20 @@ pub fn freeAll(gpa: std.mem.Allocator, rules: []const Rule) void {
     gpa.free(rules);
 }
 
+/// Adds `text` (owned, from `gpa`) to `warnings`; when the list cannot grow, `text` is freed (nothing leaks on out-of-memory).
+pub fn warn(gpa: std.mem.Allocator, warnings: *std.ArrayList([]const u8), text: []const u8) !void {
+    warnings.append(gpa, text) catch |e| {
+        gpa.free(text);
+        return e;
+    };
+}
+
 fn boolField(t: *const toml.Table, key: []const u8, gpa: std.mem.Allocator, warnings: *std.ArrayList([]const u8)) !?bool {
     const v = t.get(key) orelse return null;
     switch (v) {
         .boolean => |b| return b,
         else => {
-            try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[[rules]] {s}: expected true or false; ignored", .{key}));
+            try warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[[rules]] {s}: expected true or false; ignored", .{key}));
             return null;
         },
     }
@@ -109,13 +117,13 @@ fn intField(t: *const toml.Table, key: []const u8, lo: i64, hi: i64, gpa: std.me
     switch (v) {
         .integer => |i| {
             if (i < lo or i > hi) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[[rules]] {s} = {d}: expected {d} to {d}; ignored", .{ key, i, lo, hi }));
+                try warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[[rules]] {s} = {d}: expected {d} to {d}; ignored", .{ key, i, lo, hi }));
                 return null;
             }
             return @intCast(i);
         },
         else => {
-            try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[[rules]] {s}: expected an integer; ignored", .{key}));
+            try warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[[rules]] {s}: expected an integer; ignored", .{key}));
             return null;
         },
     }
@@ -143,7 +151,7 @@ pub fn parse(gpa: std.mem.Allocator, root: *const toml.Table, warnings: *std.Arr
         if (t.getString("title")) |s| r.title = try gpa.dupe(u8, s);
         errdefer if (r.title) |x| gpa.free(x);
         if (r.app_id == null and r.title == null) {
-            try warnings.append(gpa, try gpa.dupe(u8, "[[rules]] needs an app_id or a title to match; ignored"));
+            try warn(gpa, warnings, try gpa.dupe(u8, "[[rules]] needs an app_id or a title to match; ignored"));
             continue;
         }
         r.floating = try boolField(t, "floating", gpa, warnings);
@@ -165,11 +173,11 @@ pub fn parse(gpa: std.mem.Allocator, root: *const toml.Table, warnings: *std.Arr
             };
             if (f != null and f.? >= 0.1 and f.? <= 1.0) {
                 r.opacity = @floatCast(f.?);
-            } else try warnings.append(gpa, try gpa.dupe(u8, "[[rules]] opacity: expected 0.1 to 1; ignored"));
+            } else try warn(gpa, warnings, try gpa.dupe(u8, "[[rules]] opacity: expected 0.1 to 1; ignored"));
         }
         if (t.getString("position")) |s| {
             r.position = place.parsePosition(s);
-            if (r.position == null) try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[[rules]] position = \"{s}\": not a position; ignored", .{s}));
+            if (r.position == null) try warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[[rules]] position = \"{s}\": not a position; ignored", .{s}));
         }
         try list.append(gpa, r);
     }

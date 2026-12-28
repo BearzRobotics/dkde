@@ -124,10 +124,17 @@ const Idle = struct {
             const m = self.minutes(w.key);
             if (m == 0) continue;
             const handle = notifier.getIdleNotification(std.math.cast(u32, @as(u64, m) * scale) orelse std.math.maxInt(u32), seat) catch continue;
-            const watch = self.allocator.create(Watch) catch continue;
+            const watch = self.allocator.create(Watch) catch {
+                handle.destroy();
+                continue;
+            };
             watch.* = .{ .owner = self, .kind = w.kind, .handle = handle };
+            self.notifications.append(self.allocator, watch) catch {
+                handle.destroy();
+                self.allocator.destroy(watch);
+                continue;
+            };
             handle.setListener(*Watch, onNotification, watch);
-            self.notifications.append(self.allocator, watch) catch {};
             log.info("{s} after {d} {s}", .{ @tagName(w.kind), m, if (self.fast) "seconds" else "minutes" });
         }
         _ = self.display.?.flush();

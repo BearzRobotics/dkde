@@ -308,15 +308,18 @@ pub const Gfx = struct {
             if (self.blur_fbo[i] != 0) c.glDeleteFramebuffers(1, &self.blur_fbo[i]);
         }
         self.blur_src = makeTexture(w, h);
+        var ok = true;
         for (0..2) |i| {
             self.blur_tex[i] = makeTexture(@divTrunc(w, 2) + 1, @divTrunc(h, 2) + 1);
             c.glGenFramebuffers(1, &self.blur_fbo[i]);
             c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.blur_fbo[i]);
             c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.blur_tex[i], 0);
+            if (c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) ok = false;
         }
-        self.blur_w = w;
-        self.blur_h = h;
-        return true;
+        // A size is only remembered when both targets work; otherwise the window is drawn without blur (R6-CMP-008).
+        self.blur_w = if (ok) w else 0;
+        self.blur_h = if (ok) h else 0;
+        return ok;
     }
 
     /// A white picture whose opacity follows `alpha_at(distance from the centre, 0..1)`.
@@ -802,6 +805,8 @@ fn drawSwitchImpl(self: *Gfx, painter: *Painter, lookup: render.Lookup, root: *c
 }
 
 fn drawCubeImpl(self: *Gfx, painter: *Painter, lookup: render.Lookup, root: *c.wlr_scene_tree, cb: Cube, target: c.GLuint, w: i32, h: i32) void {
+    // `cube_mod.faces` needs three faces or more; the workspace count can drop (a reloaded config) while a turn is on.
+    if (cb.style == null and cb.count < 3) return;
     if (cb.style != null) return drawSwitchImpl(self, painter, lookup, root, cb, target, w, h);
     var faces: [9]cube_mod.Face = undefined;
     const count = @min(cb.count, 9);
@@ -899,13 +904,20 @@ const Painter = struct {
         const g = self.gfx;
         const iw: i32 = @intFromFloat(self.w);
         const ih: i32 = @intFromFloat(self.h);
-        const x0: i32 = std.math.clamp(@as(i32, @intFromFloat(@floor(bx0))), 0, iw - 1);
-        const y0: i32 = std.math.clamp(@as(i32, @intFromFloat(@floor(by0))), 0, ih - 1);
-        const x1: i32 = std.math.clamp(@as(i32, @intFromFloat(@ceil(bx1))), 1, iw);
-        const y1: i32 = std.math.clamp(@as(i32, @intFromFloat(@ceil(by1))), 1, ih);
+        // Clamped as floats first: a window far off screen, or a wobble that went to infinity or NaN, must not
+        // overflow the integer conversion (a NaN clamps to the lower bound).
+        const x0: i32 = @intFromFloat(std.math.clamp(@floor(bx0), 0, self.w - 1));
+        const y0: i32 = @intFromFloat(std.math.clamp(@floor(by0), 0, self.h - 1));
+        const x1: i32 = @intFromFloat(std.math.clamp(@ceil(bx1), 1, self.w));
+        const y1: i32 = @intFromFloat(std.math.clamp(@ceil(by1), 1, self.h));
         const rw = x1 - x0;
         const rh = y1 - y0;
-        if (rw < 8 or rh < 8 or !g.ensureBlur(iw, ih)) return;
+        if (rw < 8 or rh < 8) return;
+        if (!g.ensureBlur(iw, ih)) {
+            // No blur on this driver at this size; `ensureBlur` left its own target bound, so go back to the frame.
+            c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.fbo);
+            return;
+        }
         c.glDisable(c.GL_BLEND);
         // The frame so far, into the copy.
         c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.fbo);

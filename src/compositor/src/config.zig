@@ -422,10 +422,21 @@ test "a broken file is told apart from an empty one" {
     try std.testing.expect(!isToml(std.testing.allocator, "[windows\n"));
 }
 
+/// Adds a copy of `key` and `action` to `list`; nothing is left over when memory runs out.
+fn addEntry(gpa: std.mem.Allocator, list: *std.ArrayList(keys.Entry), key: []const u8, action: []const u8) !void {
+    try list.ensureUnusedCapacity(gpa, 1);
+    const k = try gpa.dupe(u8, key);
+    errdefer gpa.free(k);
+    const a = try gpa.dupe(u8, action);
+    list.appendAssumeCapacity(.{ .key = k, .action = a });
+}
+
 pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList([]const u8)) !Config {
     var config: Config = .{};
+    // Out of memory part way: what was read so far is let go (the caller gets nothing and so frees nothing).
+    errdefer free(gpa, config);
     var doc = toml.Document.parse(gpa, text, .{}, null) catch {
-        try warnings.append(gpa, try gpa.dupe(u8, "compositor.toml is not valid TOML; using the defaults"));
+        try rules.warn(gpa, warnings, try gpa.dupe(u8, "compositor.toml is not valid TOML; using the defaults"));
         return config;
     };
     defer doc.deinit();
@@ -437,38 +448,38 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         if (t.getString("options")) |v| inp.options = try gpa.dupe(u8, v);
         if (t.getInt("repeat_rate")) |v| {
             if (v < 1 or v > 200) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] repeat_rate = {d}: expected 1 to 200; using 25", .{v}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[input] repeat_rate = {d}: expected 1 to 200; using 25", .{v}));
             } else inp.repeat_rate = @intCast(v);
         }
         if (t.getInt("repeat_delay")) |v| {
             if (v < 100 or v > 3000) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] repeat_delay = {d}: expected 100 to 3000; using 600", .{v}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[input] repeat_delay = {d}: expected 100 to 3000; using 600", .{v}));
             } else inp.repeat_delay = @intCast(v);
         }
         if (t.get("natural_scrolling")) |v| switch (v) {
             .boolean => |b| inp.natural_scrolling = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] natural_scrolling: expected true or false; ignored")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[input] natural_scrolling: expected true or false; ignored")),
         };
         if (t.get("tap_to_click")) |v| switch (v) {
             .boolean => |b| inp.tap_to_click = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] tap_to_click: expected true or false; ignored")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[input] tap_to_click: expected true or false; ignored")),
         };
         if (t.get("numlock")) |v| switch (v) {
             .boolean => |b| inp.numlock = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] numlock: expected true or false; using true")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[input] numlock: expected true or false; using true")),
         };
         if (t.get("shake_to_find")) |v| switch (v) {
             .boolean => |b| inp.shake_to_find = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[input] shake_to_find: expected true or false; using true")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[input] shake_to_find: expected true or false; using true")),
         };
         if (t.getInt("shake_size")) |v| {
             if (v != 0 and (v < 2 or v > 64)) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] shake_size = {d}: expected 0 or 2 to 64; using 0", .{v}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[input] shake_size = {d}: expected 0 or 2 to 64; using 0", .{v}));
             } else inp.shake_size = @intCast(v);
         }
         if (t.getFloat("pointer_speed")) |v| {
-            if (v < -1 or v > 1) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] pointer_speed = {d}: expected -1 to 1; ignored", .{v}));
+            if (!(v >= -1 and v <= 1)) {
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[input] pointer_speed = {d}: expected -1 to 1; ignored", .{v}));
             } else inp.pointer_speed = v;
         }
         // A value of the wrong kind (a number where text goes, text where a number goes) was passed over without a word.
@@ -488,54 +499,66 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 .integer => v == .integer,
                 .number => v == .integer or v == .float,
             };
-            if (!ok) try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[input] {s}: expected {s}; ignored", .{ k.key, k.say }));
+            if (!ok) try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[input] {s}: expected {s}; ignored", .{ k.key, k.say }));
         }
     }
     if (doc.root.getTable("keys")) |table| {
         var list: std.ArrayList(keys.Entry) = .empty;
-        errdefer list.deinit(gpa);
+        errdefer {
+            for (list.items) |e| {
+                gpa.free(e.key);
+                gpa.free(e.action);
+            }
+            list.deinit(gpa);
+        }
         var it = table.entries.iterator();
         while (it.next()) |entry| {
             const action = switch (entry.value_ptr.*) {
                 .string => |a| a,
                 else => {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[keys] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[keys] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
                     continue;
                 },
             };
             if (keys.parseKey(entry.key_ptr.*) == null) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[keys] \"{s}\" is not a key; ignored", .{entry.key_ptr.*}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[keys] \"{s}\" is not a key; ignored", .{entry.key_ptr.*}));
                 continue;
             }
             if (keys.parseAction(action) == null) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[keys] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[keys] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
                 continue;
             }
-            try list.append(gpa, .{ .key = try gpa.dupe(u8, entry.key_ptr.*), .action = try gpa.dupe(u8, action) });
+            try addEntry(gpa, &list, entry.key_ptr.*, action);
         }
         config.keys = try list.toOwnedSlice(gpa);
     }
     if (doc.root.getTable("gestures")) |table| {
         var list: std.ArrayList(keys.Entry) = .empty;
-        errdefer list.deinit(gpa);
+        errdefer {
+            for (list.items) |e| {
+                gpa.free(e.key);
+                gpa.free(e.action);
+            }
+            list.deinit(gpa);
+        }
         var it = table.entries.iterator();
         while (it.next()) |entry| {
             const action = switch (entry.value_ptr.*) {
                 .string => |a| a,
                 else => {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
                     continue;
                 },
             };
             if (!gesture.valid(entry.key_ptr.*)) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\" is not a gesture (one to six of L R U D); ignored", .{entry.key_ptr.*}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\" is not a gesture (one to six of L R U D); ignored", .{entry.key_ptr.*}));
                 continue;
             }
             if (keys.parseAction(action) == null) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[gestures] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
                 continue;
             }
-            try list.append(gpa, .{ .key = try gpa.dupe(u8, entry.key_ptr.*), .action = try gpa.dupe(u8, action) });
+            try addEntry(gpa, &list, entry.key_ptr.*, action);
         }
         config.gestures = try list.toOwnedSlice(gpa);
     }
@@ -554,29 +577,29 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 switch (entry.value_ptr.*) {
                     .integer => |i| {
                         if (i < 0 or i > 5000) {
-                            try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] delay-ms = {d}: expected 0 to 5000; using {d}", .{ i, config.corner_delay_ms }));
+                            try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[corners] delay-ms = {d}: expected 0 to 5000; using {d}", .{ i, config.corner_delay_ms }));
                         } else config.corner_delay_ms = @intCast(i);
                     },
-                    else => try warnings.append(gpa, try gpa.dupe(u8, "[corners] delay-ms: expected an integer; using the default")),
+                    else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[corners] delay-ms: expected an integer; using the default")),
                 }
                 continue;
             }
             const action = switch (entry.value_ptr.*) {
                 .string => |a| a,
                 else => {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[corners] \"{s}\": expected a string; ignored", .{entry.key_ptr.*}));
                     continue;
                 },
             };
             if (corners.Corner.fromKey(entry.key_ptr.*) == null) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" is not a corner (top-left, top-right, bottom-left, bottom-right); ignored", .{entry.key_ptr.*}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" is not a corner (top-left, top-right, bottom-left, bottom-right); ignored", .{entry.key_ptr.*}));
                 continue;
             }
             if (keys.parseAction(action) == null) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[corners] \"{s}\" = \"{s}\": not an action; ignored", .{ entry.key_ptr.*, action }));
                 continue;
             }
-            try list.append(gpa, .{ .key = try gpa.dupe(u8, entry.key_ptr.*), .action = try gpa.dupe(u8, action) });
+            try addEntry(gpa, &list, entry.key_ptr.*, action);
         }
         config.corners = try list.toOwnedSlice(gpa);
     }
@@ -584,46 +607,46 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         if (w.get("count")) |v| switch (v) {
             .integer => |i| {
                 if (i < 1 or i > 9) {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[workspaces] count = {d}: expected 1 to 9; using {d}", .{ i, config.workspaces }));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[workspaces] count = {d}: expected 1 to 9; using {d}", .{ i, config.workspaces }));
                 } else config.workspaces = @intCast(i);
             },
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[workspaces] count: expected an integer; using the default")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[workspaces] count: expected an integer; using the default")),
         };
     }
     config.rules = try rules.parse(gpa, doc.root, warnings);
     if (doc.root.getTable("effects")) |t| {
         if (t.get("animations")) |v| switch (v) {
             .boolean => |b| config.effects.animations = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] animations: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] animations: expected true or false; using false")),
         };
         if (t.get("scale")) |v| switch (v) {
             .boolean => |b| config.effects.scale = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] scale: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] scale: expected true or false; using false")),
         };
         if (t.get("switcher")) |v| switch (v) {
             .string => |sw| {
                 if (std.meta.stringToEnum(Switcher, sw)) |e| {
                     config.effects.switcher = e;
-                } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] switcher = \"{s}\": expected off, strip or ring; using off", .{sw}));
+                } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] switcher = \"{s}\": expected off, strip or ring; using off", .{sw}));
             },
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] switcher: expected a string; using off")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] switcher: expected a string; using off")),
         };
         if (t.get("filter")) |v| switch (v) {
             .string => |f| {
                 if (parseFilter(f)) |e| {
                     config.effects.filter = e;
-                } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] filter = \"{s}\": not a filter; using none", .{f}));
+                } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] filter = \"{s}\": not a filter; using none", .{f}));
             },
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] filter: expected a string; using none")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] filter: expected a string; using none")),
         };
         if (t.get("wobbly")) |v| switch (v) {
             .boolean => |b| config.effects.wobbly = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] wobbly: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] wobbly: expected true or false; using false")),
         };
         inline for (.{ .{ "trailfocus", "trailfocus" }, .{ "lens", "lens" }, .{ "water", "water" }, .{ "fire", "fire" }, .{ "paint", "paint" }, .{ "opacify", "opacify" }, .{ "motion-blur", "motion_blur" }, .{ "gestures", "gestures" }, .{ "shelf", "shelf" }, .{ "groups", "groups" } }) |pair| {
             if (t.get(pair[0])) |v| switch (v) {
                 .boolean => |b| @field(config.effects, pair[1]) = b,
-                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
+                else => try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s}: expected true or false; using false", .{pair[0]})),
             };
         }
         inline for (.{ .{ "workspace-switch", "workspace_switch", WorkspaceSwitch }, .{ "weather", "weather", Weather }, .{ "close-effect", "close_effect", CloseEffect }, .{ "open-style", "open_style", StyleChoice }, .{ "minimize-style", "minimize_style", StyleChoice }, .{ "pointer-trail", "pointer_trail", sparks.Trail }, .{ "click-effect", "click_effect", sparks.Click } }) |trio| {
@@ -631,88 +654,88 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 .string => |name| {
                     if (std.meta.stringToEnum(trio[2], name)) |e| {
                         @field(config.effects, trio[1]) = e;
-                    } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": not one of {s}; using the default", .{ trio[0], name, @typeName(trio[2]) }));
+                    } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": not one of {s}; using the default", .{ trio[0], name, @typeName(trio[2]) }));
                 },
-                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a string; using the default", .{trio[0]})),
+                else => try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a string; using the default", .{trio[0]})),
             };
         }
         if (t.get("snow")) |v| switch (v) {
             .boolean => |b| config.effects.snow = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] snow: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] snow: expected true or false; using false")),
         };
         if (t.get("cube")) |v| switch (v) {
             .boolean => |b| config.effects.cube = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] cube: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] cube: expected true or false; using false")),
         };
         if (t.get("blur")) |v| switch (v) {
             .boolean => |b| config.effects.blur = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] blur: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] blur: expected true or false; using false")),
         };
         if (t.get("zoom")) |v| switch (v) {
             .boolean => |b| config.effects.zoom = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] zoom: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] zoom: expected true or false; using false")),
         };
         if (t.get("expo")) |v| switch (v) {
             .boolean => |b| config.effects.expo = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] expo: expected true or false; using false")),
         };
         inline for (.{ .{ "wobble-stiffness", "wobble_stiffness", 25, 300 }, .{ "wobble-friction", "wobble_friction", 25, 300 }, .{ "switch-speed", "switch_speed", 25, 300 }, .{ "motion-blur-amount", "motion_blur_amount", 10, 90 }, .{ "zoom-step", "zoom_step", 10, 100 }, .{ "blur-strength", "blur_strength", 1, 4 }, .{ "dim-parent", "dim_parent", 0, 80 }, .{ "shadow-size", "shadow_size", 0, 60 }, .{ "shadow-strength", "shadow_strength", 5, 100 }, .{ "corner-radius", "corner_radius", 0, 30 } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
                 .integer => |i| {
                     if (i < spec[2] or i > spec[3]) {
-                        try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
+                        try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
                     } else @field(config.effects, spec[1]) = @intCast(i);
                 },
-                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
+                else => try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
             };
         }
         if (t.get("night-light")) |v| switch (v) {
             .boolean => |b| config.effects.night_light = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] night-light: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] night-light: expected true or false; using false")),
         };
         if (t.get("night-light-temperature")) |v| switch (v) {
             .integer => |i| {
                 if (i < 1000 or i > 6500) {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] night-light-temperature = {d}: expected 1000 to 6500; using {d}", .{ i, config.effects.night_temperature }));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] night-light-temperature = {d}: expected 1000 to 6500; using {d}", .{ i, config.effects.night_temperature }));
                 } else config.effects.night_temperature = @intCast(i);
             },
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] night-light-temperature: expected an integer; using the default")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] night-light-temperature: expected an integer; using the default")),
         };
         inline for (.{ .{ "night-light-start", "night_start" }, .{ "night-light-end", "night_end" } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
                 .string => |when| if (nightlight.parseTime(when)) |minutes| {
                     @field(config.effects, spec[1]) = minutes;
-                } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": expected a time like \"21:00\"; using the default", .{ spec[0], when })),
-                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a time like \"21:00\"; using the default", .{spec[0]})),
+                } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s} = \"{s}\": expected a time like \"21:00\"; using the default", .{ spec[0], when })),
+                else => try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s}: expected a time like \"21:00\"; using the default", .{spec[0]})),
             };
         }
         if (t.get("focus-glow")) |v| switch (v) {
             .boolean => |b| config.effects.focus_glow = b,
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] focus-glow: expected true or false; using false")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] focus-glow: expected true or false; using false")),
         };
         if (t.get("focus-glow-color")) |v| switch (v) {
             .string => |hex| if (parseHexColor(hex)) |rgb| {
                 config.effects.glow_color = rgb;
-            } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] focus-glow-color = \"{s}\": expected a colour like #4a90d9; using the default", .{hex})),
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] focus-glow-color: expected a string like \"#4a90d9\"; using the default")),
+            } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] focus-glow-color = \"{s}\": expected a colour like #4a90d9; using the default", .{hex})),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] focus-glow-color: expected a string like \"#4a90d9\"; using the default")),
         };
         inline for (.{ .{ "weather-amount", "weather_amount", 1, 100 }, .{ "weather-speed", "weather_speed", 25, 300 } }) |spec| {
             if (t.get(spec[0])) |v| switch (v) {
                 .integer => |i| {
                     if (i < spec[2] or i > spec[3]) {
-                        try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
+                        try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s} = {d}: expected {d} to {d}; using {d}", .{ spec[0], i, spec[2], spec[3], @field(config.effects, spec[1]) }));
                     } else @field(config.effects, spec[1]) = @intCast(i);
                 },
-                else => try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
+                else => try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] {s}: expected an integer; using the default", .{spec[0]})),
             };
         }
         if (t.get("animation-ms")) |v| switch (v) {
             .integer => |i| {
                 if (i < 50 or i > 2000) {
-                    try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[effects] animation-ms = {d}: expected 50 to 2000; using {d}", .{ i, config.effects.animation_ms }));
+                    try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[effects] animation-ms = {d}: expected 50 to 2000; using {d}", .{ i, config.effects.animation_ms }));
                 } else config.effects.animation_ms = @intCast(i);
             },
-            else => try warnings.append(gpa, try gpa.dupe(u8, "[effects] animation-ms: expected an integer; using the default")),
+            else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[effects] animation-ms: expected an integer; using the default")),
         };
     }
     const windows = doc.root.getTable("windows") orelse return config;
@@ -720,25 +743,25 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         .string => |s| {
             if (std.meta.stringToEnum(Placement, s)) |pl| {
                 config.placement = pl;
-            } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] placement = \"{s}\": expected cascade, center, smart or pointer; using cascade", .{s}));
+            } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] placement = \"{s}\": expected cascade, center, smart or pointer; using cascade", .{s}));
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] placement: expected a string; using cascade")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] placement: expected a string; using cascade")),
     };
     if (windows.get("rollup-height")) |v| switch (v) {
         .integer => |i| {
             if (i < 16 or i > 120) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] rollup-height = {d}: expected 16 to 120; using {d}", .{ i, config.rollup_height }));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] rollup-height = {d}: expected 16 to 120; using {d}", .{ i, config.rollup_height }));
             } else config.rollup_height = @intCast(i);
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] rollup-height: expected an integer; using the default")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] rollup-height: expected an integer; using the default")),
     };
     if (windows.get("remember-geometry")) |v| switch (v) {
         .boolean => |b| config.remember_geometry = b,
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] remember-geometry: expected true or false; using true")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] remember-geometry: expected true or false; using true")),
     };
     if (windows.get("snap-windows")) |v| switch (v) {
         .boolean => |b| config.snap_windows = b,
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-windows: expected true or false; using true")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] snap-windows: expected true or false; using true")),
     };
     if (windows.get("inactive-opacity")) |v| {
         const f: ?f64 = switch (v) {
@@ -748,7 +771,7 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
         };
         if (f != null and f.? >= 0.1 and f.? <= 1.0) {
             config.inactive_opacity = @floatCast(f.?);
-        } else try warnings.append(gpa, try gpa.dupe(u8, "[windows] inactive-opacity: expected 0.1 to 1; using 1"));
+        } else try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] inactive-opacity: expected 0.1 to 1; using 1"));
     }
     if (windows.get("layout")) |v| switch (v) {
         .string => |s| {
@@ -756,27 +779,27 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 config.policy = .floating;
             } else if (std.mem.eql(u8, s, "tiling")) {
                 config.policy = .tiling;
-            } else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] layout = \"{s}\": expected \"floating\" or \"tiling\"; using floating", .{s}));
+            } else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] layout = \"{s}\": expected \"floating\" or \"tiling\"; using floating", .{s}));
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] layout: expected a string; using floating")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] layout: expected a string; using floating")),
     };
     if (windows.get("focus")) |v| switch (v) {
         .string => |s| {
             if (std.mem.eql(u8, s, "follow")) {
                 config.focus_follows_mouse = true;
             } else if (!std.mem.eql(u8, s, "click")) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] focus = \"{s}\": expected \"click\" or \"follow\"; using click", .{s}));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] focus = \"{s}\": expected \"click\" or \"follow\"; using click", .{s}));
             }
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] focus: expected a string; using click")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] focus: expected a string; using click")),
     };
     if (windows.get("edge-snap")) |v| switch (v) {
         .boolean => |b| config.edge_snap = b,
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] edge-snap: expected true or false; using true")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] edge-snap: expected true or false; using true")),
     };
     if (windows.get("snap-layouts")) |v| switch (v) {
         .boolean => |b| config.snap_layouts = b,
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-layouts: expected true or false; using true")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] snap-layouts: expected true or false; using true")),
     };
     if (windows.get("snap-layout-choices")) |v| switch (v) {
         .array => |arr| {
@@ -794,31 +817,62 @@ pub fn parse(gpa: std.mem.Allocator, text: []const u8, warnings: *std.ArrayList(
                 else => bad = true,
             };
             config.snap_layout_choices = layout.choicesFrom(numbers[0..count]);
-            if (bad) try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] snap-layout-choices: expected numbers from 1 to {d}; the others are skipped", .{layout.snap_layouts.len}));
+            if (bad) try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] snap-layout-choices: expected numbers from 1 to {d}; the others are skipped", .{layout.snap_layouts.len}));
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] snap-layout-choices: expected a list of numbers such as [1, 5, 6, 7]; using the default")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] snap-layout-choices: expected a list of numbers such as [1, 5, 6, 7]; using the default")),
     };
     if (windows.get("gap")) |v| switch (v) {
         .integer => |i| {
             if (i < 0 or i > 200) {
-                try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] gap = {d}: expected 0 to 200; using {d}", .{ i, config.options.gap }));
+                try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] gap = {d}: expected 0 to 200; using {d}", .{ i, config.options.gap }));
             } else config.options.gap = @intCast(i);
         },
-        else => try warnings.append(gpa, try gpa.dupe(u8, "[windows] gap: expected an integer; using the default")),
+        else => try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] gap: expected an integer; using the default")),
     };
     if (windows.getString("tile_layout")) |name| {
-        if (layout.Kind.parse(name)) |k| config.options.kind = k else try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] tile_layout = \"{s}\": expected master-stack, columns, rows, bottom-stack, grid or monocle; using master-stack", .{name}));
+        if (layout.Kind.parse(name)) |k| config.options.kind = k else try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] tile_layout = \"{s}\": expected master-stack, columns, rows, bottom-stack, grid or monocle; using master-stack", .{name}));
     } else if (windows.get("tile_layout") != null) {
-        try warnings.append(gpa, try gpa.dupe(u8, "[windows] tile_layout: expected text; using master-stack"));
+        try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] tile_layout: expected text; using master-stack"));
     }
     if (windows.getFloat("master_ratio")) |r| {
-        if (r < 0.1 or r > 0.9) {
-            try warnings.append(gpa, try std.fmt.allocPrint(gpa, "[windows] master_ratio = {d}: expected 0.1 to 0.9; using {d}", .{ r, config.options.master_ratio }));
+        if (!(r >= 0.1 and r <= 0.9)) {
+            try rules.warn(gpa, warnings, try std.fmt.allocPrint(gpa, "[windows] master_ratio = {d}: expected 0.1 to 0.9; using {d}", .{ r, config.options.master_ratio }));
         } else config.options.master_ratio = @floatCast(r);
     } else if (windows.get("master_ratio") != null) {
-        try warnings.append(gpa, try gpa.dupe(u8, "[windows] master_ratio: expected a number; using the default"));
+        try rules.warn(gpa, warnings, try gpa.dupe(u8, "[windows] master_ratio: expected a number; using the default"));
     }
     return config;
+}
+
+test "a nan ratio or speed is refused, not stored" {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| std.testing.allocator.free(w);
+        warnings.deinit(std.testing.allocator);
+    }
+    const c = try parse(std.testing.allocator, "[windows]\nmaster_ratio = nan\n[input]\npointer_speed = nan\n", &warnings);
+    defer free(std.testing.allocator, c);
+    try std.testing.expectEqual(@as(usize, 2), warnings.items.len);
+    try std.testing.expectEqual(@as(f32, 0.55), c.options.master_ratio);
+    try std.testing.expect(c.input.pointer_speed == null);
+}
+
+fn parseWholeThing(gpa: std.mem.Allocator) !void {
+    var warnings: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (warnings.items) |w| gpa.free(w);
+        warnings.deinit(gpa);
+    }
+    const text = "[input]\nlayout = \"de\"\nrepeat_rate = 30\n[keys]\n\"W-Return\" = \"exec x\"\n\"W-q\" = \"close\"\n" ++
+        "[gestures]\n\"L\" = \"close\"\n[corners]\ntop-left = \"scale\"\n[[rules]]\napp_id = \"mpv\"\nfloating = true\n" ++
+        "[windows]\ngap = 9\nfocus = \"sloppy\"\n[effects]\nsnow = 3\n[[rules]]\nfloating = true\n";
+    const config = try parse(gpa, text, &warnings);
+    free(gpa, config);
+}
+
+// The text gives warnings too: each one is freed when the list cannot grow to hold it (R6-CMP-004).
+test "running out of memory in the middle of reading the settings leaks nothing" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, parseWholeThing, .{});
 }
 
 test "tile_layout is read, and a wrong name is reported" {

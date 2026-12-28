@@ -144,6 +144,11 @@ pub fn addKeyboard(device: *c.wlr_input_device, set_keymap: bool) void {
     const keyboard = c.wlr_keyboard_from_input_device(device);
     const k = gpa.create(Keyboard) catch return;
     k.* = .{ .keyboard = keyboard, .virtual = !set_keymap };
+    // Room in the list first: a keyboard that is not in it would never be asked about Alt, Super or the keys it holds.
+    server.keyboards.append(gpa, k) catch {
+        gpa.destroy(k);
+        return;
+    };
 
     // A virtual keyboard brings its own keymap; a real one gets ours.
     if (set_keymap) applyKeymap(keyboard);
@@ -152,7 +157,6 @@ pub fn addKeyboard(device: *c.wlr_input_device, set_keymap: bool) void {
     listen(&keyboard.*.events.key, &k.key, Keyboard.onKey);
     listen(&device.events.destroy, &k.destroy, Keyboard.onDestroy);
     c.wlr_seat_set_keyboard(server.seat, keyboard);
-    server.keyboards.append(gpa, k) catch {};
 }
 
 /// A real pointer, kept so that changed `[input]` settings reach it.

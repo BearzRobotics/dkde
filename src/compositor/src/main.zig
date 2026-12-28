@@ -552,12 +552,21 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
         return;
     };
     out.* = .{ .output = output };
+    // An output the compositor cannot keep track of is not left lit: the lock, the panels and the covers would miss it.
+    server.outputs.append(gpa, out) catch {
+        gpa.destroy(out);
+        var off: c.wlr_output_state = undefined;
+        c.wlr_output_state_init(&off);
+        c.wlr_output_state_set_enabled(&off, false);
+        _ = c.wlr_output_commit_state(output, &off);
+        c.wlr_output_state_finish(&off);
+        return;
+    };
     listen(&output.events.frame, &out.frame, Output.onFrame);
     listen(&output.events.request_state, &out.request_state, Output.onRequestState);
     listen(&output.events.destroy, &out.destroy, Output.onDestroy);
     listen(&output.events.present, &out.present, Output.onPresent);
 
-    server.outputs.append(gpa, out) catch {};
     const layout_output = if (saved != null and saved.?.placed) c.wlr_output_layout_add(server.output_layout, output, saved.?.x, saved.?.y) else c.wlr_output_layout_add_auto(server.output_layout, output);
     const scene_output = c.wlr_scene_output_create(server.scene, output);
     c.wlr_scene_output_layout_add_output(server.scene_layout, layout_output, scene_output);
@@ -2881,9 +2890,11 @@ pub fn focus(t: *Toplevel) void {
             if (other.surf() == prev) other.activate(false);
         }
     }
+    // Room first: a window taken out of the focus order and not put back would be unreachable by Alt+Tab and the stacking.
+    server.toplevels.ensureUnusedCapacity(gpa, 1) catch return;
     c.wlr_scene_node_raise_to_top(&t.tree.*.node);
     removeFromList(t);
-    server.toplevels.append(gpa, t) catch {};
+    server.toplevels.appendAssumeCapacity(t);
     t.activate(true);
     for (server.toplevels.items) |other| {
         if (other.handle) |h| c.wlr_foreign_toplevel_handle_v1_set_activated(h, other == t);
