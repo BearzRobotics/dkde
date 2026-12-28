@@ -274,6 +274,17 @@ pub const Geometry = struct {
     /// Carries out the operations of one lesson step.
     pub fn runOps(self: *Geometry, ops: []const figure.Op) void {
         self.scene.runOps(ops);
+        // A "clear" in the ops empties the points and shapes that these indexes refer to.
+        var k: usize = 0;
+        while (k < self.picks.items.len) {
+            if (self.picks.items[k] >= self.scene.points.items.len) _ = self.picks.orderedRemove(k) else k += 1;
+        }
+        if (self.first_shape) |s| if (s >= self.scene.shapes.items.len) {
+            self.first_shape = null;
+        };
+        if (self.dragging) |d| if (d >= self.scene.points.items.len) {
+            self.dragging = null;
+        };
         self.changed();
     }
 
@@ -345,6 +356,8 @@ pub const Geometry = struct {
         if (b.getActive() == 0) return;
         ctx.geo.tool = ctx.tool;
         ctx.geo.picks.clearRetainingCapacity();
+        // Shapes may be erased or cleared before Cross is used again: the shape it waited for is not there.
+        ctx.geo.first_shape = null;
         ctx.geo.hint();
         ctx.geo.area.as(gtk.Widget).queueDraw();
     }
@@ -607,6 +620,7 @@ pub const Geometry = struct {
         self.clearShapes();
         self.scene.points.clearRetainingCapacity();
         self.picks.clearRetainingCapacity();
+        self.first_shape = null;
         self.changed();
     }
 

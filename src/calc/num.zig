@@ -324,6 +324,13 @@ pub fn mod(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
 /// ((1 + 10⁻¹⁰)^(10¹⁰) is e), or too large.
 fn powBig(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
     if (!(x.toFloat() > 0)) return error.TooLarge;
+    // The logarithm is taken of x held to 256 bits: a base within 2^-200 of 1 has lost its distance from 1
+    // ((1 + 10^-300)^(10^300) is e, and would come out 1).
+    if (x == .exact) {
+        var off = try Big.init(a);
+        try off.sub(&x.exact.num, &x.exact.den);
+        if (!off.eqlZero() and @as(i64, @intCast(off.bitCountAbs())) - @as(i64, @intCast(x.exact.den.bitCountAbs())) < -200) return error.TooLarge;
+    }
     const r = bigreal.pow(a, try toReal(a, x), try toReal(a, y)) catch return error.TooLarge;
     return .{ .big = r };
 }
@@ -376,7 +383,11 @@ pub fn pow(a: std.mem.Allocator, x: Number, y: Number) Error!Number {
     }
     // Both exact or high precision, and a positive base: to full precision.
     if (x != .approx and y != .approx and xf > 0 and !y.isZero()) {
-        if (bigreal.pow(a, try toReal(a, x), try toReal(a, y))) |r| return .{ .big = r } else |_| {}
+        if (bigreal.pow(a, try toReal(a, x), try toReal(a, y))) |r| return .{ .big = r } else |e| if (e == error.OutOfMemory) return e;
+        // Past what a high-precision real holds the float has no digits either: 2^(-3000000.5) is not 0.
+        const f = std.math.pow(f64, xf, yf);
+        if (f == 0 or std.math.isInf(f)) return error.TooLarge;
+        return fromFloat(f);
     }
     return fromFloat(std.math.pow(f64, xf, yf));
 }
@@ -404,6 +415,9 @@ fn intRoot(a: std.mem.Allocator, v: Big, n: u32) Error!?Big {
     var k = g - 1;
     while (k <= g + 1) : (k += 1) {
         if (k < 0) continue;
+        // k^n is at least 2^(floor(log2 k)·n): once that reaches the size of v, k cannot be the root, and
+        // working the power out would build a number of 2^(10^9) bits (2^(1/4000000000)).
+        if (k >= 2 and @as(u64, std.math.log2_int(u64, @intCast(k))) * n >= abs_v.bitCountAbs()) continue;
         var c = try Big.initSet(a, k);
         var p = try Big.init(a);
         try p.pow(&c, n);
@@ -815,6 +829,20 @@ test "powers and roots" {
     try std.testing.expectEqualStrings("1", try testFormat(a, try pow(a, try fromInt(a, 1), try parseDecimal(a, "99999999999999"))));
 }
 
+test "a root with a huge index is not worked out by raising to it" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const tiny = try div(a, try fromInt(a, 1), try fromInt(a, 4_000_000_000));
+    const r = try pow(a, try fromInt(a, 2), tiny);
+    try std.testing.expectApproxEqRel(@as(f64, 1), r.toFloat(), 1e-8);
+    try std.testing.expect(r != .exact);
+    const r8 = try pow(a, try fromInt(a, 8), tiny);
+    try std.testing.expect(r8 != .exact);
+    // Whole roots are still found.
+    try std.testing.expectEqualStrings("1024", try testFormat(a, try pow(a, try fromInt(a, 1048576), try div(a, try fromInt(a, 1), try fromInt(a, 2)))));
+}
+
 test "mod and floor" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
@@ -874,6 +902,10 @@ test "a power too large to work out exactly is a float" {
     const p = try pow(a, base, try fromInt(a, 10_000_000_000));
     try std.testing.expectApproxEqRel(@as(f64, 2.718281828459045), p.toFloat(), 1e-9);
     try std.testing.expectError(error.TooLarge, pow(a, try fromInt(a, 7), try fromInt(a, 10_000_000_000)));
+    // Too close to 1 for the digits held, and past what a high-precision real holds: refused, not 1 or 0.
+    const near = try add(a, try fromInt(a, 1), try parseDecimal(a, "1e-300"));
+    try std.testing.expectError(error.TooLarge, pow(a, near, try parseDecimal(a, "1e300")));
+    try std.testing.expectError(error.TooLarge, pow(a, try fromInt(a, 2), try neg(a, try parseDecimal(a, "3000000.5"))));
 }
 
 test "a remainder of a huge inexact number is refused, not made up" {

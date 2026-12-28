@@ -132,6 +132,7 @@ pub fn expreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![3]f64
         ly[i] = @log(v);
     }
     const l = line(x, ly);
+    if (!std.math.isFinite(l.a)) return error.Domain; // every x alike: no slope
     return .{ @exp(l.b), @exp(l.a), l.r2 };
 }
 
@@ -145,6 +146,7 @@ pub fn powreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![3]f64
         ly[i] = @log(yv);
     }
     const l = line(lx, ly);
+    if (!std.math.isFinite(l.a)) return error.Domain;
     return .{ @exp(l.b), l.a, l.r2 };
 }
 
@@ -156,6 +158,7 @@ pub fn logreg(a: std.mem.Allocator, x: []const f64, y: []const f64) Error![3]f64
         lx[i] = @log(v);
     }
     const l = line(lx, y);
+    if (!std.math.isFinite(l.a)) return error.Domain;
     return .{ l.b, l.a, l.r2 };
 }
 
@@ -312,4 +315,13 @@ test "a small p-value is not lost to rounding" {
     const x = [_]f64{ 100, 101, 102, 100, 101, 102, 100, 101, 102, 100, 101, 102 };
     const r = try ttest(&x, 0);
     try std.testing.expectApproxEqRel(@as(f64, 2.26571732874897e-24), r[2], 1e-6);
+}
+
+test "a fit with every x alike has no slope" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try std.testing.expectError(error.Domain, expreg(a, &.{ 2, 2, 2 }, &.{ 1, 2, 3 }));
+    try std.testing.expectError(error.Domain, powreg(a, &.{ 2, 2, 2 }, &.{ 1, 2, 3 }));
+    try std.testing.expectError(error.Domain, logreg(a, &.{ 2, 2, 2 }, &.{ 1, 2, 3 }));
 }

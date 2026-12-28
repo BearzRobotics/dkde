@@ -76,6 +76,11 @@ fn opt(args: []const Number, i: usize, default: f64) f64 {
     return if (i < args.len) fl(args[i]) else default;
 }
 
+/// One step of a long loop: counted against the entry's time limit and Cancel (its only error is the time being up).
+fn tickStep() Error!void {
+    eval.countStep() catch return error.TooLarge;
+}
+
 fn int(x: Number) Error!i128 {
     return num.int128(x) orelse error.Domain;
 }
@@ -634,7 +639,10 @@ fn hyperfactorial(c: *const Ctx, a: []const Number) Error!Number {
     if (n > 3000) return error.TooLarge;
     var acc = try num.fromInt(c.a, 1);
     var k: i64 = 2;
-    while (k <= n) : (k += 1) acc = try num.mul(c.a, acc, try num.pow(c.a, try num.fromInt(c.a, k), try num.fromInt(c.a, k)));
+    while (k <= n) : (k += 1) {
+        try tickStep();
+        acc = try num.mul(c.a, acc, try num.pow(c.a, try num.fromInt(c.a, k), try num.fromInt(c.a, k)));
+    }
     return acc;
 }
 
@@ -646,6 +654,7 @@ fn superfactorial(c: *const Ctx, a: []const Number) Error!Number {
     var f = try num.fromInt(c.a, 1);
     var k: i64 = 2;
     while (k <= n) : (k += 1) {
+        try tickStep();
         f = try num.mul(c.a, f, try num.fromInt(c.a, k));
         acc = try num.mul(c.a, acc, f);
     }
@@ -660,6 +669,7 @@ fn derangements(c: *const Ctx, a: []const Number) Error!Number {
     var d = try num.fromInt(c.a, 1);
     var k: i64 = 1;
     while (k <= n) : (k += 1) {
+        try tickStep();
         const sign: i64 = if (@rem(k, 2) == 0) 1 else -1;
         d = try num.add(c.a, try num.mul(c.a, try num.fromInt(c.a, k), d), try num.fromInt(c.a, sign));
     }
@@ -680,6 +690,7 @@ fn bernoulli(c: *const Ctx, a: []const Number) Error!Number {
         row[j] = try num.div(c.a, try num.fromInt(c.a, 1), try num.fromInt(c.a, @as(i64, @intCast(j + 1))));
         var k = j;
         while (k >= 1) : (k -= 1) {
+            try tickStep();
             row[k - 1] = try num.mul(c.a, try num.fromInt(c.a, @as(i64, @intCast(k))), try num.sub(c.a, row[k - 1], row[k]));
         }
     }

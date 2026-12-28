@@ -242,7 +242,8 @@ pub fn toNumber(a: std.mem.Allocator, x: Sym) Error!Number {
 
 fn rootOf(a: std.mem.Allocator, r: u64) Error!Number {
     const bigreal = @import("bigreal.zig");
-    return num.fromReal(try bigreal.sqrt(a, try bigreal.fromInt(a, @intCast(r))));
+    // A radicand can pass 2⁶³ (it is a product of u64s), so it goes in as a big integer, not an i64.
+    return num.fromReal(try bigreal.sqrt(a, try bigreal.fromBig(a, try Big.initSet(a, r))));
 }
 
 pub fn piNumber(a: std.mem.Allocator) Error!Number {
@@ -397,8 +398,13 @@ fn twelfths(a: std.mem.Allocator, x: Sym) Error!?i64 {
     const t = x.terms[0];
     if (t.m.pi != 1 or t.m.e != 0 or t.m.rad != 1) return null;
     const k = try num.mul(a, t.c, try num.fromInt(a, 12));
-    // A whole turn is 24 of them.
-    return @mod(num.intValue(k) orelse return null, 24);
+    if (k != .exact or !k.isInteger()) return null;
+    // A whole turn is 24 of them. The count may pass an i64 (sin(10^30·π) is 0, not what a rounded π gives).
+    var q = try Big.init(a);
+    var r = try Big.init(a);
+    const turn = try Big.initSet(a, 24);
+    try q.divFloor(&r, &k.exact.num, &turn);
+    return r.toInt(i64) catch null;
 }
 
 /// An angle in the chosen unit as a multiple of π.
@@ -514,12 +520,35 @@ fn isFunction(name: []const u8) bool {
     return false;
 }
 
-/// The exact form of an entry, or null when it has none here.
+/// The exact form of an entry, or null when it has none here (or when its decimal value could not be
+/// trusted: see `losesDigits`).
 pub fn evaluate(ctx: Ctx, n: *const Node) Error!?Sym {
-    return ev(ctx, n) catch |e| switch (e) {
-        error.UnknownName, error.WrongArguments, error.Syntax => null,
-        else => e,
-    };
+    const found = (ev(ctx, n) catch |e| switch (e) {
+        error.UnknownName, error.WrongArguments, error.Syntax => return null,
+        else => return e,
+    }) orelse return null;
+    if (try losesDigits(ctx.a, found)) return null;
+    return found;
+}
+
+/// Whether the terms of `x` cancel so far that its value, worked out to 256 bits, has no digits left:
+/// (1/φ)^200 is a difference of two numbers near 10⁴¹, and the sum of their roundings is not the answer.
+/// Such an entry is left to the ordinary evaluator, which multiplies instead of subtracting.
+fn losesDigits(a: std.mem.Allocator, x: Sym) Error!bool {
+    if (x.terms.len < 2) return false;
+    var biggest: f64 = -std.math.inf(f64);
+    for (x.terms) |t| {
+        if (t.c != .exact) return false;
+        // log2 of |c · √r · π^a · e^b|, near enough.
+        const bits = @as(f64, @floatFromInt(t.c.exact.num.bitCountAbs())) - @as(f64, @floatFromInt(t.c.exact.den.bitCountAbs())) +
+            0.5 * std.math.log2(@as(f64, @floatFromInt(t.m.rad))) + 1.65 * @as(f64, @floatFromInt(t.m.pi)) + 1.45 * @as(f64, @floatFromInt(t.m.e));
+        biggest = @max(biggest, bits);
+    }
+    const total = (try toNumber(a, x)).toFloat();
+    if (!std.math.isFinite(total)) return false;
+    if (total == 0) return true;
+    // 256 bits are kept; below 2^-190 of the largest term fewer than twenty digits would be right.
+    return biggest - std.math.log2(@abs(total)) > 190;
 }
 
 fn ev(ctx: Ctx, n: *const Node) Error!?Sym {
@@ -718,4 +747,34 @@ test "values" {
     const s = try add(a, try surd(a, 1, 1, 2), try int(a, 1));
     const v = try toNumber(a, s);
     try std.testing.expectEqualStrings("2.4142135623730950488", try num.format(a, v, .{ .decimals = 20 }));
+}
+
+test "a radicand past 2^63 has a value, not a crash" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // 9699690 · 999999999989 is squarefree and about 9.7e18, over the i64 range.
+    const s = try surd(a, 1, 1, 9699690 * 999999999989);
+    const v = try toNumber(a, s);
+    try std.testing.expectApproxEqRel(@as(f64, 3114432532.564), v.toFloat(), 1e-9);
+}
+
+test "a whole number of turns too big for an i64 is still a whole number of turns" {
+    try shows("0", "sin(10^30*pi)", rmode);
+    try shows("1", "cos(10^30*pi)", rmode);
+    try shows("−√3/2", "sin(10^30*pi/3)", rmode);
+}
+
+test "a sum that cancels to nothing at 256 bits has no exact form to show" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var p: eval.Problem = .{};
+    const st = try eval.parse(a, "(1/phi)^200", rmode, &p);
+    try std.testing.expect((try evaluate(.{ .a = a, .session = &session, .mode = rmode }, st.expr)) == null);
+    // A short cancellation is still shown: φ² − φ is 1.
+    const ok = try eval.parse(a, "phi^2 - phi", rmode, &p);
+    try std.testing.expect((try evaluate(.{ .a = a, .session = &session, .mode = rmode }, ok.expr)) != null);
 }

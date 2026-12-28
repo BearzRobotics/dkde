@@ -32,13 +32,27 @@ extern fn cairo_svg_surface_create(filename: [*:0]const u8, width: f64, height: 
 
 const subcommands = [_][]const u8{ "eval", "steps", "render", "check-lessons" };
 
+/// Writes all of `text` (a pipe takes a long answer in pieces).
+fn writeAll(fd: c_int, text: []const u8) void {
+    var done: usize = 0;
+    while (done < text.len) {
+        const n = std.c.write(fd, text[done..].ptr, text.len - done);
+        if (n <= 0) return;
+        done += @intCast(n);
+    }
+}
+
 fn out(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
-    // What does not fit is cut, not dropped: a long input in an error message still gets its message.
     var w = std.Io.Writer.fixed(&buf);
-    w.print(fmt, args) catch {};
-    const text = w.buffered();
-    _ = std.c.write(1, text.ptr, text.len);
+    if (w.print(fmt, args)) {
+        writeAll(1, w.buffered());
+    } else |_| {
+        // An answer longer than the buffer (2^100000 has thirty thousand digits) is still written whole.
+        const text = std.fmt.allocPrint(std.heap.c_allocator, fmt, args) catch return writeAll(1, w.buffered());
+        defer std.heap.c_allocator.free(text);
+        writeAll(1, text);
+    }
 }
 
 fn err(comptime fmt: []const u8, args: anytype) void {
@@ -46,8 +60,7 @@ fn err(comptime fmt: []const u8, args: anytype) void {
     // What does not fit is cut, not dropped: a long input in an error message still gets its message.
     var w = std.Io.Writer.fixed(&buf);
     w.print(fmt, args) catch {};
-    const text = w.buffered();
-    _ = std.c.write(2, text.ptr, text.len);
+    writeAll(2, w.buffered());
 }
 
 /// If the first operand names a subcommand, runs it and returns the exit status; null for the window.
@@ -231,6 +244,8 @@ fn parseSize(text: []const u8) ?[2]c_int {
     const x = std.mem.indexOfScalar(u8, text, 'x') orelse return null;
     const w = std.fmt.parseInt(c_int, text[0..x], 10) catch return null;
     const h = std.fmt.parseInt(c_int, text[x + 1 ..], 10) catch return null;
+    // A picture with no size, or one of many gigabytes, is not asked for on purpose.
+    if (w < 1 or h < 1 or w > 16384 or h > 16384) return null;
     return .{ w, h };
 }
 
@@ -282,7 +297,9 @@ fn cmdRender(args: []const []const u8) u8 {
         var n: usize = 1;
         while (n <= lesson.steps.len) : (n += 1) {
             var name_buf: [512]u8 = undefined;
-            const dot = std.mem.lastIndexOfScalar(u8, dest, '.') orelse dest.len;
+            // The extension is the last dot of the file's name, not of a folder's ("pics.v2/out").
+            const slash = if (std.mem.lastIndexOfScalar(u8, dest, '/')) |k| k + 1 else 0;
+            const dot = if (std.mem.lastIndexOfScalar(u8, dest[slash..], '.')) |k| slash + k else dest.len;
             const name = std.fmt.bufPrint(&name_buf, "{s}-{d}{s}", .{ dest[0..dot], n, dest[dot..] }) catch {
                 err("render: the name for step {d} is too long\n", .{n});
                 return 1;
@@ -424,6 +441,14 @@ fn cmdCheck(args: []const []const u8) u8 {
     }
     out("{d} lessons, {d} problems\n", .{ loaded.lessons.len, problems });
     return if (problems == 0) 0 else 1;
+}
+
+test "a size is read only when it is a picture that can be made" {
+    try std.testing.expectEqual([2]c_int{ 640, 480 }, parseSize("640x480").?);
+    try std.testing.expect(parseSize("0x480") == null);
+    try std.testing.expect(parseSize("-5x5") == null);
+    try std.testing.expect(parseSize("100000x100000") == null);
+    try std.testing.expect(parseSize("640") == null);
 }
 
 test "eval has ans and conversions as the window does" {

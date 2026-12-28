@@ -53,6 +53,12 @@ const Parser = struct {
         return if (c < 0x80) 1 else if (c >> 5 == 0b110) 2 else if (c >> 4 == 0b1110) 3 else 4;
     }
 
+    /// Past the sequence that starts with `c`, but never past the end: the line may end in half a character
+    /// (a state file is not always valid text).
+    fn skip(self: *Parser, c: u8) void {
+        self.i = @min(self.i + seqLen(c), self.s.len);
+    }
+
     fn isSuperscript(self: *Parser) bool {
         // ⁰ ¹ ² ³ ⁴-⁹ ⁺ ⁻ and the like: U+2070..U+207F and ¹ ² ³ (U+00B9, B2, B3)
         const rest = self.s[self.i..];
@@ -89,7 +95,7 @@ const Parser = struct {
         const start = self.i;
         if (self.depth >= max_depth) {
             // Too deep to draw as a tree (and to walk without overflowing the stack): this much stays plain text.
-            self.i = @min(self.i + seqLen(c), self.s.len);
+            self.skip(c);
             return .{ .node = .{ .text = self.s[start..self.i] }, .kind = .other };
         }
         self.depth += 1;
@@ -121,7 +127,7 @@ const Parser = struct {
         // A name: letters, then digits and underscores that belong to it.
         while (self.peek()) |d| {
             if (isLetter(d) and !self.isSuperscript()) {
-                self.i += seqLen(d);
+                self.skip(d);
             } else if (std.ascii.isDigit(d) and self.i > start) {
                 self.i += 1;
             } else break;
@@ -228,7 +234,7 @@ const Parser = struct {
                 continue;
             }
             if (plain_start == null) plain_start = self.i;
-            self.i += seqLen(c);
+            self.skip(c);
         }
         try self.flush(&items, &plain_start, self.i);
         if (in_group and items.items.len == 0) return .empty;
@@ -365,6 +371,13 @@ test "powers, roots and function calls" {
     try std.testing.expectEqualStrings("√{2}", try shape(a, "√2"));
     try std.testing.expectEqualStrings("[sin(x)|2]", try shape(a, "sin(x)/2"));
     try std.testing.expectEqualStrings("x²", try shape(a, "x²"));
+}
+
+test "a line that ends in half a character does not crash" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "ab\xE2", "\xF0\x9F", "1/\xE2\x82", "x^\xCE", "\xE2\x82\xAC\xE2", "(\xF0", "\xC3" }) |text| _ = try shape(a, text);
 }
 
 test "a trailing slash or an odd paren does not crash" {

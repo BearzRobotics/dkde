@@ -1053,7 +1053,10 @@ fn expandable(ctx: Ctx, n: *const N) Error!bool {
     if (b.op == '^' and b.r.* == .num and b.r.num.isInteger() and !b.r.num.isNegative()) {
         const k = num.intValue(b.r.num) orelse return false;
         const base = (try polyOfN(ctx, b.l)) orelse return false;
-        return k >= 2 and termCount(base) > 1;
+        // Written out, (x + 1)^2000 is a few thousand pages of lines (and (x + 1)^100000000 never ends): past
+        // this, the power is expanded in one step, by the polynomial arithmetic, which has its own limit.
+        const t: i64 = @intCast(termCount(base));
+        return k >= 2 and t > 1 and k <= 100 and k * t * t <= 400;
     }
     return false;
 }
@@ -1867,12 +1870,20 @@ fn laplaceSteps(ctx_in: Ctx, inner: []const u8, forward: bool) Error!?[]Step {
     return steps.items;
 }
 
-pub fn explain(ctx: Ctx, text: []const u8) Error!?[]Step {
+/// How many expand( and simplify( may wrap an entry whose steps are shown (the answer allows 16 too).
+const max_wrappers = 16;
+
+pub fn explain(ctx: Ctx, text_in: []const u8) Error!?[]Step {
     const a = ctx.a;
-    prefer_decimals = std.mem.indexOfScalar(u8, text, '.') != null;
-    // expand(…) and simplify(…): the steps of what is inside.
-    inline for (.{ "expand", "simplify" }) |word| {
-        if (eval.unwrapCall(text, word)) |inner| return explain(ctx, inner);
+    prefer_decimals = std.mem.indexOfScalar(u8, text_in, '.') != null;
+    // expand(…) and simplify(…): the steps of what is inside. Taken off in a loop, so that a pasted
+    // "expand(expand(expand(…" cannot run the stack out.
+    var text = text_in;
+    var wrappers: usize = 0;
+    while (eval.unwrapCall(text, "expand") orelse eval.unwrapCall(text, "simplify")) |inner| {
+        wrappers += 1;
+        if (wrappers > max_wrappers) return null;
+        text = inner;
     }
     if (eval.unwrapCall(text, "factor")) |inner| return try factorSteps(ctx, inner);
     inline for (.{ "integral", "integrate" }) |word| {
@@ -2105,6 +2116,24 @@ test "a formula with numbers in it is worked out by hand" {
         "A = 2 × 185",
         "A = 370",
     }, "A = 2(2·5 + 2·25 + 5·25)");
+}
+
+test "the steps of a long run of expand( and of a huge power are bounded" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    const ctx: Ctx = .{ .a = a, .session = &session, .mode = .{} };
+    var deep: std.ArrayList(u8) = .empty;
+    for (0..20_000) |_| try deep.appendSlice(a, "expand(");
+    try deep.appendSlice(a, "x+1");
+    for (0..20_000) |_| try deep.append(a, ')');
+    try std.testing.expect((try explain(ctx, deep.items)) == null);
+    // Four levels are as good as one.
+    try std.testing.expect((try explain(ctx, "expand(simplify(expand((x+1)(x+2))))")) != null);
+    // (x + 1)^2000 is not written out a line at a time.
+    try std.testing.expectError(error.TooLarge, explain(ctx, "(x+1)^2000"));
 }
 
 test "zz print" {

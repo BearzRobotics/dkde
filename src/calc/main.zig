@@ -229,6 +229,11 @@ const Calc = struct {
     /// Up and Down in the entry go through the history.
     recall: ?usize = null,
     keys: std.ArrayList(*Key) = .empty,
+    /// How many of `keys` belong to the memory row, which is made once: `setMode` frees only the ones after them.
+    fixed_keys: usize = 0,
+    /// Idle callbacks that rebuild a list; their ids, so that closing the window can take them back.
+    vars_idle: c_uint = 0,
+    formulas_idle: c_uint = 0,
     bit_buttons: [64]*gtk.Button = undefined,
     base_labels: [4]*gtk.Label = undefined,
     finished: bool = false,
@@ -415,6 +420,7 @@ const Calc = struct {
             key.setVexpand(0);
             memory.attach(key, @intCast(i), 0, 1, 1);
         }
+        self.fixed_keys = self.keys.items.len;
 
         self.keypad.as(gtk.Widget).setVexpand(1);
         self.keypad.setHomogeneous(0);
@@ -683,10 +689,9 @@ const Calc = struct {
     fn setMode(self: *Calc, mode: Mode) void {
         self.mode = mode;
         common.widgets.clear(self.keypad);
-        for (self.keys.items) |key| self.gpa.destroy(key);
-        self.keys.clearRetainingCapacity();
-        // The memory row's keys were made before; keep them alive.
-        self.keepMemoryKeys();
+        // The memory row's keys were made before (the first `fixed_keys`): their buttons stay, so they stay.
+        for (self.keys.items[self.fixed_keys..]) |key| self.gpa.destroy(key);
+        self.keys.shrinkRetainingCapacity(self.fixed_keys);
         switch (mode) {
             .standard => {},
             .scientific => self.keypad.append(self.scientificPanel()),
@@ -706,11 +711,6 @@ const Calc = struct {
         self.window.as(gtk.Window).setDefaultSize(-1, -1);
         self.updateKeys();
         self.refreshPreview();
-    }
-
-    /// The memory keys are made once, in `create`; setMode only frees the keypad's.
-    fn keepMemoryKeys(self: *Calc) void {
-        _ = self;
     }
 
     fn scientificPanel(self: *Calc) *gtk.Widget {
@@ -864,8 +864,10 @@ const Calc = struct {
     }
 
     fn setEntry(self: *Calc, text: []const u8) void {
-        var buf: [4096]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch return;
+        // Whole, however long (2^100000 has 30,103 digits): an entry that showed a cut number would be edited and
+        // worked out as another number.
+        const z = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}", .{text}, 0) catch return;
+        defer std.heap.c_allocator.free(z);
         self.quiet = true;
         defer self.quiet = false;
         self.entry.as(gtk.Editable).setText(z);
@@ -883,8 +885,9 @@ const Calc = struct {
             self.setEntry(if (goes_on) (self.plain orelse "") else "");
             self.formula = null;
         }
-        var buf: [256]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch return;
+        // A long value (MR of a number of thousands of digits) goes in whole.
+        const z = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}", .{text}, 0) catch return;
+        defer std.heap.c_allocator.free(z);
         const editable = self.entry.as(gtk.Editable);
         var start: c_int = 0;
         var end: c_int = 0;
@@ -978,16 +981,19 @@ const Calc = struct {
         const text = if (self.fresh) (self.plain orelse "") else self.entryText();
         self.fresh = false;
         if (text.len == 0) return;
-        var buf: [4096]u8 = undefined;
+        // The entry is copied first: `text` may be the entry's own memory, which setEntry replaces.
+        var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
         if (toggle) {
-            if (std.mem.startsWith(u8, text, "−(") and std.mem.endsWith(u8, text, ")")) return self.setEntry(text["−(".len .. text.len - 1]);
+            if (std.mem.startsWith(u8, text, "−(") and std.mem.endsWith(u8, text, ")")) return self.setEntry(a.dupe(u8, text["−(".len .. text.len - 1]) catch return);
             if (isPlainNumber(text)) {
-                if (std.mem.startsWith(u8, text, "-")) return self.setEntry(text[1..]);
-                if (std.mem.startsWith(u8, text, "−")) return self.setEntry(text["−".len..]);
-                return self.setEntry(std.fmt.bufPrint(&buf, "-{s}", .{text}) catch return);
+                if (std.mem.startsWith(u8, text, "-")) return self.setEntry(a.dupe(u8, text[1..]) catch return);
+                if (std.mem.startsWith(u8, text, "−")) return self.setEntry(a.dupe(u8, text["−".len..]) catch return);
+                return self.setEntry(std.fmt.allocPrint(a, "-{s}", .{text}) catch return);
             }
         }
-        self.setEntry(std.fmt.bufPrint(&buf, "{s}{s}{s}", .{ before, text, after }) catch return);
+        self.setEntry(std.fmt.allocPrint(a, "{s}{s}{s}", .{ before, text, after }) catch return);
     }
 
     fn isPlainNumber(text: []const u8) bool {
@@ -1311,7 +1317,7 @@ const Calc = struct {
     }
 
     fn finishResultMarked(self: *Calc, expr: []const u8, shown_in: []const u8, value: ?num.Number, a: std.mem.Allocator, equals: bool, rounded: bool) void {
-        var line_buf: [4096]u8 = undefined;
+        var line_buf: [history_shown + 4]u8 = undefined;
         // "Results as fractions": an exact fraction is shown as 1/2 (stacked), not 0.5.
         var shown = shown_in;
         var as_fraction = false;
@@ -1332,7 +1338,9 @@ const Calc = struct {
         }
         const approx = rounded or (if (value) |v| !v.isExact() else false);
         const mark: []const u8 = if (!equals) "" else if (approx) " ≈" else " =";
-        self.expr_label.setText(std.fmt.bufPrintSentinel(&line_buf, "{s}{s}{s}", .{ expr, mark, tail }, 0) catch "");
+        // A long entry (or a long exact form) is cut, as the history rows cut it, not left blank.
+        const line = std.fmt.allocPrint(a, "{s}{s}{s}", .{ expr, mark, tail }) catch "";
+        self.expr_label.setText(shownText(&line_buf, line));
         self.preview.setText("");
         self.preview.as(gtk.Widget).removeCssClass("error");
         self.addHistory(expr, shown);
@@ -1347,6 +1355,18 @@ const Calc = struct {
         self.setEntry(shown);
         self.fresh = true;
         self.saveState();
+    }
+
+    /// The preview line: "= 42". A long result (1000! has 2,568 digits) is cut with an ellipsis, not left blank.
+    fn setPreviewLine(self: *Calc, mark: []const u8, text: []const u8) void {
+        const most = 1000;
+        const cut = if (text.len > most) blk: {
+            var n: usize = most;
+            while (n > 0 and (text[n] & 0xC0) == 0x80) n -= 1;
+            break :blk n;
+        } else text.len;
+        var buf: [most + 16]u8 = undefined;
+        self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}{s}", .{ mark, text[0..cut], if (cut < text.len) "\u{2026}" else "" }, 0) catch "");
     }
 
     fn showResultText(self: *Calc, v: i128) void {
@@ -1546,16 +1566,14 @@ const Calc = struct {
                     var rr = rich.Rich.init(&ev);
                     const rv = rr.value(n, null) catch return self.preview.setText("");
                     const text2 = rich.format(a, rv, self.style) catch return;
-                    var buf: [2048]u8 = undefined;
-                    return self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (rich.isExact(rv)) "=" else "≈", text2 }, 0) catch "");
+                    return self.setPreviewLine(if (rich.isExact(rv)) "=" else "≈", text2);
                 }
                 const v = ev.eval(n, null) catch |e| {
                     if (e == error.Domain and self.mode != .programmer) {
                         var rr = rich.Rich.init(&ev);
                         if (rr.value(n, null)) |rv| {
                             const text2 = rich.format(a, rv, self.style) catch return;
-                            var buf: [2048]u8 = undefined;
-                            return self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (rich.isExact(rv)) "=" else "≈", text2 }, 0) catch "");
+                            return self.setPreviewLine(if (rich.isExact(rv)) "=" else "≈", text2);
                         } else |_| {}
                     }
                     if (e == error.UnknownName and self.mode != .programmer) {
@@ -1566,8 +1584,7 @@ const Calc = struct {
                     return self.preview.setText("");
                 };
                 const shown = self.displayText(a, v) catch return;
-                var buf: [1024]u8 = undefined;
-                self.preview.setText(std.fmt.bufPrintSentinel(&buf, "{s} {s}", .{ if (v.isExact()) "=" else "≈", shown }, 0) catch "");
+                self.setPreviewLine(if (v.isExact()) "=" else "≈", shown);
                 if (self.mode == .programmer) if (num.int128(v)) |i| {
                     self.int_value = num.wrap(i, self.word);
                     self.showProgrammerValue();
@@ -1584,9 +1601,10 @@ const Calc = struct {
         if (std.mem.trim(u8, text, " ").len == 0) return null;
         const c = cleaned(a, text) catch return null;
         var p: eval.Problem = .{};
-        const st = eval.parse(a, c, self.evalMode(), &p) catch return null;
+        // On the window's thread: the short time limit, not the 8 seconds an Enter may take.
+        const st = eval.parse(a, c, self.windowMode(), &p) catch return null;
         if (st != .expr) return null;
-        var ev: eval.Eval = .{ .a = a, .session = &self.session, .mode = self.evalMode(), .problem = &p };
+        var ev: eval.Eval = .{ .a = a, .session = &self.session, .mode = self.windowMode(), .problem = &p };
         return ev.eval(st.expr, null) catch null;
     }
 
@@ -1790,16 +1808,35 @@ const Calc = struct {
         return mathview.MathView.create(std.heap.c_allocator, text, css);
     }
 
+    /// The most of a line a history row shows: a label of thirty thousand digits, wrapped at forty, is a window that freezes.
+    /// The row still holds the whole result (a click uses that).
+    const history_shown = 4095;
+
+    /// `text`, or its first 4095 bytes (whole characters) and an ellipsis.
+    fn shownText(buf: *[history_shown + 4]u8, text: []const u8) [:0]const u8 {
+        var n = @min(text.len, history_shown);
+        if (n < text.len) while (n > 0 and (text[n] & 0xC0) == 0x80) : (n -= 1) {};
+        @memcpy(buf[0..n], text[0..n]);
+        var end = n;
+        if (n < text.len) {
+            const dots = "\u{2026}";
+            @memcpy(buf[end..][0..dots.len], dots);
+            end += dots.len;
+        }
+        buf[end] = 0;
+        return buf[0..end :0];
+    }
+
     fn historyRow(h: HistoryItem) *gtk.Widget {
         const box = gtk.Box.new(.vertical, 0);
         box.as(gtk.Widget).setMarginTop(4);
         box.as(gtk.Widget).setMarginBottom(4);
-        var buf: [4096]u8 = undefined;
+        var buf: [history_shown + 4]u8 = undefined;
         // A line with a fraction, a power or a root in it is typeset; the rest stays a label.
         if (typesetLine(h.expr, "dim-label")) |w| {
             box.append(w);
         } else {
-            const e = gtk.Label.new(std.fmt.bufPrintSentinel(&buf, "{s}", .{h.expr}, 0) catch "");
+            const e = gtk.Label.new(shownText(&buf, h.expr));
             e.setXalign(1);
             e.setWrap(1);
             e.setMaxWidthChars(40);
@@ -1810,7 +1847,7 @@ const Calc = struct {
         if (typesetLine(h.result, "dkde-calc-history-result")) |w| {
             box.append(w);
         } else {
-            const r = gtk.Label.new(std.fmt.bufPrintSentinel(&buf, "{s}", .{h.result}, 0) catch "");
+            const r = gtk.Label.new(shownText(&buf, h.result));
             r.setXalign(1);
             r.setWrap(1);
             r.setMaxWidthChars(40);
@@ -2059,8 +2096,13 @@ const Calc = struct {
 
     fn varRow(self: *Calc, name: []const u8, text: []const u8) void {
         const box = gtk.Box.new(.horizontal, 6);
-        var buf: [1024]u8 = undefined;
-        const l = gtk.Label.new(std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch "");
+        // Names and bodies of any length (a name has no limit when typed): the widgets copy what they are given.
+        const gpa = std.heap.c_allocator;
+        const label_text = std.fmt.allocPrintSentinel(gpa, "{s}", .{text}, 0) catch return;
+        defer gpa.free(label_text);
+        const name_z = std.fmt.allocPrintSentinel(gpa, "{s}", .{name}, 0) catch return;
+        defer gpa.free(name_z);
+        const l = gtk.Label.new(label_text);
         l.setXalign(0);
         l.setEllipsize(.end);
         l.as(gtk.Widget).setHexpand(1);
@@ -2068,10 +2110,10 @@ const Calc = struct {
         const del = gtk.Button.newFromIconName("edit-delete-symbolic");
         del.setHasFrame(0);
         del.as(gtk.Widget).setTooltipText(t("Forget it"));
-        del.as(gtk.Widget).setName(std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch "");
+        del.as(gtk.Widget).setName(name_z);
         _ = gtk.Button.signals.clicked.connect(del, *Calc, &onForget, self, .{});
         box.append(del.as(gtk.Widget));
-        box.as(gtk.Widget).setName(std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch "");
+        box.as(gtk.Widget).setName(name_z);
         self.vars_list.append(box.as(gtk.Widget));
     }
 
@@ -2087,18 +2129,19 @@ const Calc = struct {
 
     fn onForget(button: *gtk.Button, self: *Calc) callconv(.c) void {
         const name = std.mem.span(button.as(gtk.Widget).getName());
-        var copy: [256]u8 = undefined;
-        const n = @min(name.len, copy.len);
-        @memcpy(copy[0..n], name[0..n]);
-        _ = self.session.remove(copy[0..n]);
+        // A copy: removing the entry frees the key this name may be read from, and the name may be of any length.
+        const copy = self.gpa.dupe(u8, name) catch return;
+        defer self.gpa.free(copy);
+        _ = self.session.remove(copy);
         self.saveState();
         // Rebuilding the list destroys this button: do it when idle.
-        _ = glib.idleAdd(refillVars, self);
+        if (self.vars_idle == 0) self.vars_idle = glib.idleAdd(refillVars, self);
         self.graph.refresh();
     }
 
     fn refillVars(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Calc = @ptrCast(@alignCast(data.?));
+        self.vars_idle = 0;
         self.fillVars();
         return 0;
     }
@@ -2212,9 +2255,11 @@ const Calc = struct {
         const a = arena.allocator();
         const text = cleaned(a, std.mem.span(self.unit_value.as(gtk.Editable).getText())) catch return;
         var p: eval.Problem = .{};
-        const st = eval.parse(a, text, .{ .angle = self.angle }, &p) catch return self.unit_result.setText("");
+        // Worked out at each key, on the window's thread: the short time limit.
+        const unit_mode: eval.Mode = .{ .angle = self.angle, .time_ms = 200 };
+        const st = eval.parse(a, text, unit_mode, &p) catch return self.unit_result.setText("");
         if (st != .expr) return self.unit_result.setText("");
-        var ev: eval.Eval = .{ .a = a, .session = &self.session, .mode = .{ .angle = self.angle }, .problem = &p };
+        var ev: eval.Eval = .{ .a = a, .session = &self.session, .mode = unit_mode, .problem = &p };
         const v = ev.eval(st.expr, null) catch return self.unit_result.setText("");
         const r = units.convert(ci, from, to, v.toFloat());
         const shown = num.format(a, num.fromFloat(r) catch return self.unit_result.setText("—"), self.style) catch return;
@@ -2334,7 +2379,11 @@ const Calc = struct {
         const x = std.fmt.parseFloat(f64, typed) catch return self.cur_status.setText(t("Type the rate as a number, for example 1.0842."));
         if (!(x > 0) or !std.math.isFinite(x)) return self.cur_status.setText(t("The rate must be a number above zero."));
         const to_usd = usdOf(to) orelse return self.cur_status.setText(std.fmt.bufPrintSentinel(&buf, "No rate for {s} yet: update the rates, or set {s} by hand first.", .{ to, to }, 0) catch "");
-        const usd = std.fmt.allocPrint(a, "{d}", .{x * to_usd}) catch return;
+        const product = x * to_usd;
+        if (!(product > 0) or !std.math.isFinite(product)) return self.cur_status.setText(t("The rate must be a number above zero."));
+        const usd = std.fmt.allocPrint(a, "{d}", .{product}) catch return;
+        // rates.zig reads only plain numbers of up to 40 characters: anything else would be dropped without a word.
+        if (usd.len > 40) return self.cur_status.setText(t("That rate is too large or too small to keep."));
         const when = rates.dateText(a, @divFloor(glib.getRealTime(), std.time.us_per_s)) catch "";
         self.putManual(from, usd, when) catch return;
         self.saveManualRates();
@@ -3240,13 +3289,14 @@ const Calc = struct {
                 self.showFormHint();
             };
             self.saveState();
-            _ = glib.idleAdd(refillFormulas, self);
+            if (self.formulas_idle == 0) self.formulas_idle = glib.idleAdd(refillFormulas, self);
             return;
         }
     }
 
     fn refillFormulas(data: ?*anyopaque) callconv(.c) c_int {
         const self: *Calc = @ptrCast(@alignCast(data.?));
+        self.formulas_idle = 0;
         self.fillFormulaList();
         return 0;
     }
@@ -4023,8 +4073,9 @@ const Calc = struct {
 
     fn copyResult(self: *Calc) void {
         const text = if (self.fresh) (self.plain orelse self.entryText()) else self.entryText();
-        var buf: [4096]u8 = undefined;
-        const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch return;
+        // The whole result, however long.
+        const z = std.fmt.allocPrintSentinel(std.heap.c_allocator, "{s}", .{text}, 0) catch return;
+        defer std.heap.c_allocator.free(z);
         self.window.as(gtk.Widget).getClipboard().setText(z);
     }
 
@@ -4270,6 +4321,8 @@ const Calc = struct {
 
     fn onSessionOpened(self: *Calc, files: []const *gio.File) void {
         if (files.len == 0) return;
+        // A calculation away from the window holds a copy of the variables that is about to be replaced.
+        self.cancelCalculation();
         const file = files[0];
         const path = file.getPath() orelse return;
         defer glib.free(path);
@@ -4553,6 +4606,8 @@ const Calc = struct {
         self.rpn_stack.deinit(self.gpa);
         if (self.tape_timer != 0) _ = glib.Source.remove(self.tape_timer);
         if (self.row_idle != 0) _ = glib.Source.remove(self.row_idle);
+        if (self.vars_idle != 0) _ = glib.Source.remove(self.vars_idle);
+        if (self.formulas_idle != 0) _ = glib.Source.remove(self.formulas_idle);
         if (self.row_popover) |p| if (p.as(gtk.Widget).getParent() != null) p.as(gtk.Widget).unparent();
         self.session.deinit();
         self.config.deinit();
@@ -4623,6 +4678,8 @@ test {
     _ = @import("evaljob.zig");
     _ = @import("calccli.zig");
     _ = @import("typeset.zig");
+    _ = @import("mathview.zig");
+    _ = @import("graph.zig");
     _ = @import("geom.zig");
     _ = @import("figure.zig");
     _ = @import("lessonfile.zig");

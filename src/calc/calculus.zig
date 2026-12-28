@@ -164,6 +164,8 @@ pub fn differentiate(a: std.mem.Allocator, ev: *eval.Eval, n: *const Node, x: []
 }
 
 fn differentiateOne(a: std.mem.Allocator, ev: *eval.Eval, n: *const Node, x: []const u8, memo: ?*Memo) Error!*Node {
+    // Counts against the time limit and the Cancel button when the caller has set `eval.ticker`.
+    try eval.countStep();
     if (!(if (memo) |m| try m.uses(n, x) else uses(n, x))) return int(a, 0);
     switch (n.*) {
         .number => return int(a, 0),
@@ -218,6 +220,10 @@ fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: 
     // A function of one's own: its body with the arguments put in.
     if (ev.session.funcs.get(name)) |f| {
         if (f.params.len != args.len) return error.WrongArguments;
+        // f(x) = x·f(x − 1) puts its own body back at every step: the same limit as calling it.
+        if (ev.depth >= 64) return error.Recursion;
+        ev.depth += 1;
+        defer ev.depth -= 1;
         var p: eval.Problem = .{};
         const parsed = try eval.parseExpr(a, f.body, ev.mode, &p);
         const body = try substituteAll(a, parsed, f.params, args);
@@ -267,13 +273,20 @@ fn callDerivative(a: std.mem.Allocator, ev: *eval.Eval, name: []const u8, args: 
 /// Replaces diff(f, x) with the derivative's tree, and diff(f, x, a) with
 /// it at x = a, everywhere in `n`.
 pub fn expand(a: std.mem.Allocator, ev: *eval.Eval, n: *Node) Error!*Node {
+    const outer = eval.ticker;
+    eval.ticker = ev;
+    defer eval.ticker = outer;
+    return expandNode(a, ev, n);
+}
+
+fn expandNode(a: std.mem.Allocator, ev: *eval.Eval, n: *Node) Error!*Node {
     switch (n.*) {
         .number, .name => return n,
-        .unary => |u| return mk(a, .{ .unary = .{ .op = u.op, .arg = try expand(a, ev, u.arg) } }),
-        .binary => |b| return bin(a, b.op, try expand(a, ev, b.l), try expand(a, ev, b.r)),
+        .unary => |u| return mk(a, .{ .unary = .{ .op = u.op, .arg = try expandNode(a, ev, u.arg) } }),
+        .binary => |b| return bin(a, b.op, try expandNode(a, ev, b.l), try expandNode(a, ev, b.r)),
         .call => |c| {
             var args = try a.alloc(*Node, c.args.len);
-            for (c.args, 0..) |arg, i| args[i] = try expand(a, ev, arg);
+            for (c.args, 0..) |arg, i| args[i] = try expandNode(a, ev, arg);
             if (std.ascii.eqlIgnoreCase(c.name, "diff") or std.ascii.eqlIgnoreCase(c.name, "derivative")) {
                 if (args.len < 2 or args.len > 4 or args[1].* != .name) {
                     ev.problem.* = .{ .pos = c.pos, .name = c.name };
@@ -684,4 +697,19 @@ test "limits that do not exist, and ones rounding used to spoil" {
         try std.testing.expectError(error.PlusInfinity, f.out(text, .radians));
     }
     try std.testing.expectError(error.MinusInfinity, f.out("limit(ln(x), x, 0)", .radians));
+}
+
+test "a function that calls itself has no derivative, and the work stops" {
+    var f = Fix.init();
+    defer f.deinit();
+    _ = try f.out("g(x) = x*g(x - 1)", .radians);
+    try std.testing.expectError(error.Recursion, f.out("diff(g(x), x)", .radians));
+}
+
+test "a high order of a product with many factors is cut off by the time limit" {
+    var f = Fix.init();
+    defer f.deinit();
+    const a = f.arena.allocator();
+    const o = eval.run(a, &f.session, "diff(sin(x)*cos(x)*exp(x)*ln(x), x, 14)", .{ .angle = .radians, .time_ms = 200 }, &f.problem);
+    try std.testing.expectError(error.TooLarge, o);
 }

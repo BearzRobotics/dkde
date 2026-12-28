@@ -23,6 +23,8 @@ const calculus = @import("calculus.zig");
 
 const t = common.tr;
 const max_curves = 6;
+/// The time one drawing may spend in functions of the user's own (a pointer move draws again).
+const draw_ms = 400;
 
 const colours = [max_curves][3]f64{
     .{ 0.11, 0.42, 0.85 },
@@ -222,8 +224,10 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var p: eval.Problem = .{};
-        const n = eval.parseExpr(a, std.mem.span(self.range[i].as(gtk.Editable).getText()), .{ .angle = .radians }, &p) catch return null;
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &p };
+        // Typed into a box and worked out on the window's thread: the short time limit.
+        const mode: eval.Mode = .{ .angle = .radians, .time_ms = eval.window_time_ms };
+        const n = eval.parseExpr(a, std.mem.span(self.range[i].as(gtk.Editable).getText()), mode, &p) catch return null;
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = mode, .problem = &p };
         const v = (ev.eval(n, null) catch return null).toFloat();
         return if (std.math.isFinite(v)) v else null;
     }
@@ -243,12 +247,25 @@ pub const Graph = struct {
         const y1 = self.rangeValue(3) orelse return;
         if (x1 <= x0 or y1 <= y0) return self.note("The end of a range must be past its start");
         const sz = self.size();
-        self.sx = (x1 - x0) / sz[0];
-        self.cx = (x0 + x1) / 2;
-        self.sy = (y1 - y0) / sz[1];
-        self.cy = (y0 + y1) / 2;
+        const view = rangeView(x0, x1, sz[0]) orelse return self.note("That range is too wide, or too narrow, to show");
+        const up = rangeView(y0, y1, sz[1]) orelse return self.note("That range is too wide, or too narrow, to show");
+        self.sx = view[0];
+        self.cx = view[1];
+        self.sy = up[0];
+        self.cy = up[1];
         if (self.same_scale.getActive() != 0) self.sy = self.sx;
         self.refresh();
+    }
+
+    /// Units per pixel and the middle for the range `lo` to `hi` over `pixels`; null when the width overflows (-1e308 to
+    /// 1e308), vanishes, or is so small next to the numbers that neighbouring pixels are the same number.
+    fn rangeView(lo: f64, hi: f64, pixels: f64) ?[2]f64 {
+        const per_pixel = (hi - lo) / pixels;
+        const middle = lo / 2 + hi / 2;
+        if (!std.math.isFinite(per_pixel) or !std.math.isFinite(middle)) return null;
+        if (per_pixel < 1e-290 or per_pixel > 1e290) return null;
+        if (@abs(middle) > per_pixel * 1e15) return null;
+        return .{ per_pixel, middle };
     }
 
     fn onSameScale(cb: *gtk.CheckButton, self: *Graph) callconv(.c) void {
@@ -268,7 +285,7 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var problem: eval.Problem = .{};
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &problem };
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians, .time_ms = draw_ms }, .float_limited = true, .problem = &problem };
         const parsed = self.parseCurves(a, &ev) catch return;
         const sz = self.size();
         var ymin = std.math.inf(f64);
@@ -289,8 +306,9 @@ pub const Graph = struct {
             ymax += 1;
         }
         const margin = (ymax - ymin) * 0.08;
-        self.sy = (ymax - ymin + 2 * margin) / sz[1];
-        self.cy = (ymin + ymax) / 2;
+        const up = rangeView(ymin - margin, ymax + margin, sz[1]) orelse return;
+        self.sy = up[0];
+        self.cy = up[1];
         self.same_scale.setActive(0);
         self.refresh();
         self.onScaleShownRefresh();
@@ -364,7 +382,7 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var problem: eval.Problem = .{};
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &problem };
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians, .time_ms = draw_ms }, .float_limited = true, .problem = &problem };
         const parsed = self.parseCurves(a, &ev) catch return;
         if (parsed[curve.index].kind != .cartesian) return self.fitParam(&ev, parsed[curve.index]);
         const n = parsed[curve.index].node orelse return;
@@ -407,10 +425,12 @@ pub const Graph = struct {
         }
         const sz = self.size();
         const margin = (ymax - ymin) * 0.08;
+        // A curve that reaches both ends of the doubles has no height that can be shown.
+        const up = rangeView(ymin - margin, ymax + margin, sz[1]) orelse return self.refresh();
         self.sx = (hi - lo) * 1.1 / sz[0];
         self.cx = (lo + hi) / 2;
-        self.sy = (ymax - ymin + 2 * margin) / sz[1];
-        self.cy = (ymin + ymax) / 2;
+        self.sy = up[0];
+        self.cy = up[1];
         self.refresh();
     }
 
@@ -488,7 +508,7 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var problem: eval.Problem = .{};
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &problem };
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians, .time_ms = draw_ms }, .float_limited = true, .problem = &problem };
         _ = self.parseCurves(a, &ev) catch return;
         for (self.curves.items) |c| {
             const text = std.mem.sliceTo(&c.problem, 0);
@@ -832,7 +852,7 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var problem: eval.Problem = .{};
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &problem };
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians, .time_ms = draw_ms }, .float_limited = true, .problem = &problem };
 
         // Paper.
         cr.setSourceRgb(1, 1, 1);
@@ -1056,7 +1076,7 @@ pub const Graph = struct {
         _ = self.arena.reset(.retain_capacity);
         const a = self.arena.allocator();
         var problem: eval.Problem = .{};
-        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians }, .problem = &problem };
+        var ev: eval.Eval = .{ .a = a, .session = self.session, .mode = .{ .angle = .radians, .time_ms = draw_ms }, .float_limited = true, .problem = &problem };
         const parsed = self.parseCurves(a, &ev) catch return false;
         var out: std.ArrayList(u8) = .empty;
         out.appendSlice(a, "x") catch return false;
@@ -1127,3 +1147,15 @@ pub const Graph = struct {
         if (surface.writeToPng(path) != .success) self.status.setText(t("The picture could not be saved.")) else self.status.setText(t("Saved."));
     }
 };
+
+test "a typed range that cannot be drawn is refused" {
+    const view = Graph.rangeView(-10, 10, 400).?;
+    try std.testing.expectApproxEqAbs(0.05, view[0], 1e-12);
+    try std.testing.expectEqual(@as(f64, 0), view[1]);
+    // A height of 1e20 over four hundred pixels is a plain curve (x^20).
+    try std.testing.expect(Graph.rangeView(-1e20, 1e20, 400) != null);
+    try std.testing.expect(Graph.rangeView(-1.7e308, 1.7e308, 400) == null);
+    try std.testing.expect(Graph.rangeView(0, 1e-300, 400) == null);
+    try std.testing.expect(Graph.rangeView(1e9, 1e9 + 1e-9, 400) == null);
+    try std.testing.expect(Graph.rangeView(0, std.math.inf(f64), 400) == null);
+}

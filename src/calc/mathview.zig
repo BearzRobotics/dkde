@@ -195,7 +195,12 @@ fn draw(ink: Ink, cr: *cairo.Context, n: Node, x: f64, base: f64, scale: f64) f6
     }
 }
 
+/// The longest line that is typeset; a longer one is shown as plain text.
+const max_typeset_bytes = 2048;
+
 pub const MathView = struct {
+    /// What made this (the widget's destroy handler frees with it).
+    gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
     text: []u8,
     tree: Node,
@@ -206,6 +211,8 @@ pub const MathView = struct {
 
     /// A widget that shows `text` typeset, or null when `text` has nothing to stack (use a label).
     pub fn create(gpa: std.mem.Allocator, text: []const u8, css_class: ?[:0]const u8) ?*gtk.Widget {
+        // Every redraw measures every piece of the line with Pango: a pasted page of text stays a plain label.
+        if (text.len > max_typeset_bytes) return null;
         var arena = std.heap.ArenaAllocator.init(gpa);
         const owned = arena.allocator().dupe(u8, text) catch {
             arena.deinit();
@@ -223,7 +230,7 @@ pub const MathView = struct {
             arena.deinit();
             return null;
         };
-        self.* = .{ .arena = arena, .text = owned, .tree = tree, .area = gtk.DrawingArea.new() };
+        self.* = .{ .gpa = gpa, .arena = arena, .text = owned, .tree = tree, .area = gtk.DrawingArea.new() };
         const widget = self.area.as(gtk.Widget);
         if (css_class) |c| widget.addCssClass(c);
         widget.setHalign(.end);
@@ -234,7 +241,7 @@ pub const MathView = struct {
     }
 
     fn onDestroy(_: *gtk.DrawingArea, self: *MathView) callconv(.c) void {
-        const gpa = std.heap.c_allocator;
+        const gpa = self.gpa;
         self.arena.deinit();
         gpa.destroy(self);
     }
@@ -285,3 +292,11 @@ pub const MathView = struct {
         _ = draw(k, cr, self.tree, 1, base, 1.0);
     }
 };
+
+test "a line past the length limit is left to a plain label" {
+    const long = try std.testing.allocator.alloc(u8, max_typeset_bytes + 1);
+    defer std.testing.allocator.free(long);
+    @memset(long, '1');
+    // No widget is made (and no GTK is touched) for it.
+    try std.testing.expect(MathView.create(std.testing.allocator, long, null) == null);
+}

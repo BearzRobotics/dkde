@@ -139,6 +139,12 @@ pub fn colourIndex(word: []const u8) ?Colour {
 
 pub const ParseError = error{ UnknownCommand, MissingWord, BadNumber, BadColour, OutOfMemory };
 
+/// A coordinate: a finite number ("inf" and "nan" parse as floats but would put the whole figure out of reach).
+fn coordinate(word: []const u8) ?f64 {
+    const v = std.fmt.parseFloat(f64, word) catch return null;
+    return if (std.math.isFinite(v)) v else null;
+}
+
 /// Reads one line of drawing text. The words are copied into `arena`.
 pub fn parseOp(arena: std.mem.Allocator, line: []const u8) ParseError!Op {
     var words: std.ArrayList([]const u8) = .empty;
@@ -152,8 +158,8 @@ pub fn parseOp(arena: std.mem.Allocator, line: []const u8) ParseError!Op {
     if (std.mem.eql(u8, cmd, "view3d")) return .view3d;
     if (std.mem.eql(u8, cmd, "point")) {
         if (args.len != 3 and args.len != 4) return error.MissingWord;
-        const z = if (args.len == 4) std.fmt.parseFloat(f64, args[3]) catch return error.BadNumber else 0;
-        return .{ .pt = .{ .n = args[0], .x = std.fmt.parseFloat(f64, args[1]) catch return error.BadNumber, .y = std.fmt.parseFloat(f64, args[2]) catch return error.BadNumber, .z = z } };
+        const z = if (args.len == 4) coordinate(args[3]) orelse return error.BadNumber else 0;
+        return .{ .pt = .{ .n = args[0], .x = coordinate(args[1]) orelse return error.BadNumber, .y = coordinate(args[2]) orelse return error.BadNumber, .z = z } };
     }
     if (std.mem.eql(u8, cmd, "segment") or std.mem.eql(u8, cmd, "line")) {
         if (args.len < 2 or args.len > 3) return error.MissingWord;
@@ -222,6 +228,8 @@ test "drawing lines are read" {
     try std.testing.expectError(error.UnknownCommand, parseOp(a, "blorp A"));
     try std.testing.expectError(error.BadColour, parseOp(a, "segment A B mauve"));
     try std.testing.expectError(error.BadNumber, parseOp(a, "point A x 1"));
+    try std.testing.expectError(error.BadNumber, parseOp(a, "point A inf 1"));
+    try std.testing.expectError(error.BadNumber, parseOp(a, "point A 1 2 nan"));
 }
 
 /// The point names an operation needs to exist already (the ones it only refers to).

@@ -114,6 +114,10 @@ fn expOf(a: std.mem.Allocator, k: []const u8) Error![]const u8 {
         const n = if (neg) k[3..s] else k[0..s];
         return std.fmt.allocPrint(a, "e^({s}{s}x/{s})", .{ if (neg) "−" else "", if (std.mem.eql(u8, n, "1")) "" else n, k[s + 1 ..] });
     }
+    // A bare root, "√2" or "−√2": the times sign keeps √2x from reading as √(2x), and both signs look alike.
+    if (std.mem.indexOf(u8, k, "√") != null and std.mem.indexOf(u8, k, " ") == null and std.mem.indexOfScalar(u8, k, '+') == null and
+        std.mem.indexOf(u8, k[if (std.mem.startsWith(u8, k, "−")) 3 else 0..], "−") == null)
+        return std.fmt.allocPrint(a, "e^({s}·x)", .{k});
     if (std.mem.indexOfAny(u8, k, "+−√") != null and !std.mem.startsWith(u8, k, "−") or std.mem.indexOf(u8, k, " ") != null)
         return std.fmt.allocPrint(a, "e^(({s})x)", .{k});
     return std.fmt.allocPrint(a, "e^({s}x)", .{k});
@@ -456,4 +460,6 @@ test "second order" {
     try gives("y = e^(−2x)", "y'' + 3y' + 2y = 0, y(0) = 1, y'(0) = -2");
     try gives("y = −e^(−2x) + 2·e^(−x)", "y'' + 3y' + 2y = 0, y(0) = 1, y'(0) = 0");
     try gives("y = cos(2x)", "y'' + 4y = 0, y(0) = 1, y'(0) = 0");
+    // Irrational roots read the same on both sides (before: e^(−√2x) and e^((√2)x)).
+    try gives("y = C1·e^(−√2·x) + C2·e^(√2·x)", "y'' − 2y = 0");
 }

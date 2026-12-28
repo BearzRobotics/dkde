@@ -56,6 +56,7 @@ fn pscale(a: std.mem.Allocator, x: []const Number, k: Number) Error!Poly {
 }
 
 fn pmul(a: std.mem.Allocator, x: []const Number, y: []const Number) Error!Poly {
+    try eval.countStep();
     if (x.len == 0 or y.len == 0) return try a.alloc(Number, 0);
     return algebra.mulDense(a, x, y);
 }
@@ -226,6 +227,17 @@ fn slope(ev: *eval.Eval, n: *const Node, t: []const u8) Error!?Number {
     return c[1];
 }
 
+/// The most powers of t in one term (t^12·t^12 is as far as the table goes).
+const max_power = 24;
+
+/// The most coefficients a rational function of s may have while it is worked on; bigger is not school work,
+/// and each product of two such costs their sizes multiplied.
+const max_terms = 64;
+
+fn small(r: Rat) bool {
+    return r.n.len <= max_terms and r.d.len <= max_terms;
+}
+
 const Kind = enum { plain, sin, cos, sinh, cosh };
 
 const Part = struct {
@@ -279,6 +291,7 @@ fn part(ev: *eval.Eval, n: *const Node, t: []const u8) Error!?Part {
         }
         if (isName(f, t)) {
             p.n += 1;
+            if (p.n > max_power) return null;
             continue;
         }
         if (f.* == .binary and f.binary.op == .pow) {
@@ -289,6 +302,7 @@ fn part(ev: *eval.Eval, n: *const Node, t: []const u8) Error!?Part {
                 const kv = num.intValue(k) orelse return null;
                 if (kv < 0 or kv > 12) return null;
                 p.n += @intCast(kv);
+                if (p.n > max_power) return null;
                 continue;
             }
             if (isName(bs, "e") and !have_exp) {
@@ -357,11 +371,16 @@ fn transform(ev: *eval.Eval, n: *const Node, t: []const u8) Error!?Rat {
     var g = try base(a, p.kind, p.b);
     if (!p.a.isZero()) g = try rshift(a, g, p.a);
     var k: u32 = 0;
-    while (k < p.n) : (k += 1) g = try rscale(a, try rderiv(a, g), try num.fromInt(a, -1));
+    // Each derivative squares the denominator; reduced, it stays one power higher (t^12 is 12!/s^13).
+    while (k < p.n) : (k += 1) g = try rreduce(a, try rscale(a, try rderiv(a, g), try num.fromInt(a, -1)));
     return try rscale(a, g, p.coef);
 }
 
 pub fn laplaceText(ev: *eval.Eval, f: *const Node, t: []const u8) Error!?[]const u8 {
+    // The polynomial work below counts against the entry's time limit and its Cancel button.
+    const outer = eval.ticker;
+    eval.ticker = ev;
+    defer eval.ticker = outer;
     const r = (try transform(ev, f, t)) orelse return null;
     return try ratText(ev.a, r);
 }
@@ -386,6 +405,9 @@ pub const Rule = struct { rule: []const u8, result: []const u8 };
 /// Which table entry and rules a single term uses, and its transform.
 pub fn termRule(ev: *eval.Eval, n: *const Node, t: []const u8) Error!?Rule {
     const a = ev.a;
+    const outer = eval.ticker;
+    eval.ticker = ev;
+    defer eval.ticker = outer;
     const p = (try part(ev, n, t)) orelse return null;
     const r = (try transform(ev, n, t)) orelse return null;
     var rule: std.ArrayList(u8) = .empty;
@@ -428,17 +450,20 @@ fn rationalOf(ev: *eval.Eval, n: *const Node, s: []const u8) Error!?Rat {
                 var i: i64 = 0;
                 while (i < @abs(e)) : (i += 1) acc = try rmul(a, acc, x);
                 if (e < 0) acc = .{ .n = acc.d, .d = acc.n };
+                // ((s + 1)^12)^12 … would grow without end.
+                if (!small(acc)) return null;
                 return acc;
             }
             const l = (try rationalOf(ev, b.l, s)) orelse return null;
             const r = (try rationalOf(ev, b.r, s)) orelse return null;
-            return switch (b.op) {
+            const out: Rat = switch (b.op) {
                 .add => try radd(a, l, r),
                 .sub => try radd(a, l, try rscale(a, r, try num.fromInt(a, -1))),
                 .mul => try rmul(a, l, r),
                 .div => try rdiv(a, l, r),
-                else => null,
+                else => return null,
             };
+            return if (small(out)) out else null;
         },
         else => return null,
     }
@@ -542,6 +567,9 @@ pub const Line = struct { note: []const u8, math: []const u8 };
 
 fn inverseImpl(ev: *eval.Eval, f: *const Node, s: []const u8, den_out: ?*[]const u8, decomp_out: ?*[]const u8) Error!?[]const u8 {
     const a = ev.a;
+    const outer = eval.ticker;
+    eval.ticker = ev;
+    defer eval.ticker = outer;
     const r0 = (try rationalOf(ev, f, s)) orelse return null;
     const r = try rreduce(a, r0);
     const nn = algebra.trimmed(r.n);
@@ -719,4 +747,18 @@ test "inverse laplace transforms" {
     try run("t·e^(−2t)", "ilaplace(1/(s+2)^2, s)");
     try run("e^t/3 + t·e^t − e^(−2t)/3", "ilaplace((2s+1)/((s-1)^2*(s+2)), s)");
     try run("e^(−t)·(cos(2t) + sin(2t))", "ilaplace((s+3)/(s^2+2s+5), s)");
+}
+
+test "high powers of t and nested powers stay small" {
+    // Each derivative used to square the denominator: t^12 never finished.
+    try run("479001600/s¹³", "laplace(t^12, t)");
+    try run("2432902008176640000/s²¹", "laplace(t*t*t*t*t*t*t*t*t*t*t*t*t*t*t*t*t*t*t*t, t)");
+    // Too much to work on: no answer, not a hang.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: eval.Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: eval.Problem = .{};
+    try std.testing.expectError(error.Domain, eval.run(a, &session, "ilaplace(1/((((s+1)^12)^12)^12), s)", .{ .angle = .radians }, &problem));
 }

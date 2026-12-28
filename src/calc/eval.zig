@@ -769,7 +769,7 @@ fn greekAt(r: []const u8) ?usize {
 fn isNameStart(r: []const u8) bool {
     if (r.len == 0) return false;
     if (std.ascii.isAlphabetic(r[0]) or r[0] == '_') return true;
-    if (unitMarkAt(r) != null) return true;
+    if (unitMarkAt(r) != null or std.mem.startsWith(u8, r, "∞")) return true;
     return greekAt(r) != null;
 }
 
@@ -784,6 +784,8 @@ fn isNameChar(c: u8) bool {
 }
 
 fn nameLength(r: []const u8) usize {
+    // "∞" is a name of its own, for the limit of a limit(…) (the guide says so).
+    if (std.mem.startsWith(u8, r, "∞")) return "∞".len;
     // A Greek letter is a name of its own (πr is π·r), with digits after it (θ1).
     if (greekAt(r)) |g| {
         var n = g;
@@ -921,7 +923,12 @@ pub const Stored = union(enum) {
     }
 
     pub fn fromText(gpa: std.mem.Allocator, t: []const u8) !Stored {
-        if (std.mem.startsWith(u8, t, "f:")) return .{ .approx = std.fmt.parseFloat(f64, t[2..]) catch return error.Domain };
+        if (std.mem.startsWith(u8, t, "f:")) {
+            // "f:inf" and "f:nan" parse, but no calculation makes them (a hand-edited state file might).
+            const f = std.fmt.parseFloat(f64, t[2..]) catch return error.Domain;
+            if (!std.math.isFinite(f)) return error.Domain;
+            return .{ .approx = f };
+        }
         if (std.mem.startsWith(u8, t, "b:")) {
             const at = std.mem.indexOfScalar(u8, t, '@') orelse return error.Domain;
             const mant = t[2..at];
@@ -1174,6 +1181,9 @@ pub const Eval = struct {
     until_ns: ?i128 = null,
     /// User-function calls made by the float evaluator for the point being worked out (see `float`).
     float_calls: u32 = 0,
+    /// Set by the graph: user-function calls in the float evaluator count against `mode.time_ms`, so that a drawing
+    /// of f(n) = f(n-1) + f(n-1) ends (the points left are blank). A search leaves it off: one cut short would look finished.
+    float_limited: bool = false,
     /// How many evaluations are open at once, across user-function calls (stack use).
     nest: u32 = 0,
     ticks: u32 = 0,
@@ -1368,8 +1378,10 @@ pub const Eval = struct {
         }
         if (is(name, "integral") or is(name, "integrate")) {
             if (args.len != 4 or args[1].* != .name) return self.wrongArgs(name, pos);
-            const lo = (try self.eval(args[2], b)).toFloat();
-            const hi = (try self.eval(args[3], b)).toFloat();
+            // Only finite limits are worked out: inf would be read as an unknown name and the entry echoed back.
+            const lo = try self.limitPoint(args[2], b);
+            const hi = try self.limitPoint(args[3], b);
+            if (std.math.isInf(lo) or std.math.isInf(hi)) return error.Domain;
             const r = try calculus.integrate(self, args[0], args[1].name.text, lo, hi);
             return try self.snap(supported(r), 1e-11);
         }
@@ -1678,7 +1690,8 @@ pub const Eval = struct {
         }
         if (eql(u8, f, "exp")) {
             if (x.isZero()) return one;
-            return num.fromReal(bigreal.exp(a, try num.toReal(a, x)) catch |e| return if (e == error.TooLarge) null else e);
+            // Out of range, a float would give inf or 0 (exp(-5000000) is not 0): refused.
+            return num.fromReal(try bigreal.exp(a, try num.toReal(a, x)));
         }
         if (eql(u8, f, "ln")) {
             if (x.isNegative() or x.isZero()) return error.Domain;
@@ -1762,6 +1775,10 @@ pub const Eval = struct {
         if (functions.find(f)) |def| {
             if (args.len < def.min or args.len > def.max) return error.WrongArguments;
             const fctx: functions.Ctx = .{ .a = a, .rad_per_unit = self.toRad(1) };
+            // Long ones (bernoulli(600) took a minute) count their steps against the time limit and Cancel.
+            const outer = ticker;
+            ticker = self;
+            defer ticker = outer;
             return def.run(&fctx, args);
         }
         const eql = std.mem.eql;
@@ -2072,6 +2089,7 @@ pub const Eval = struct {
                     self.float_calls += 1;
                     if (self.float_calls > max_float_calls) return error.TooLarge;
                     if (self.mode.cancel) |cancel| if (cancel.load(.monotonic)) return error.TooLarge;
+                    if (self.float_limited) try self.tick();
                     var chain = b;
                     for (f.params, c.args) |p, an| {
                         const bind = try self.a.create(FBind);
@@ -2378,6 +2396,11 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
                     } else |_| {}
                 }
                 const ctx: algebra.Ctx = .{ .a = a, .session = session };
+                // Its searches count against the entry's time limit and Cancel.
+                var timer: Eval = .{ .a = a, .session = session, .mode = mode, .problem = problem };
+                const outer_ticker = ticker;
+                ticker = &timer;
+                defer ticker = outer_ticker;
                 const answer: ?[]u8 = if (comptime std.mem.eql(u8, word, "expand"))
                     try algebra.expand(ctx, n)
                 else if (comptime std.mem.eql(u8, word, "factor"))
@@ -2404,6 +2427,10 @@ pub fn run(a: std.mem.Allocator, session: *Session, text: []const u8, mode: Mode
     if (!mode.programmer and !mode.solve_only) if (try systemOf(a, session, text, mode, problem)) |o| return o;
     const st = try parse(a, text, mode, problem);
     var ev: Eval = .{ .a = a, .session = session, .mode = mode, .problem = problem };
+    // Whatever counts its steps (the polynomial searches, matrices) answers to this entry's limit and Cancel.
+    const outer_ticker = ticker;
+    ticker = &ev;
+    defer ticker = outer_ticker;
     switch (st) {
         .expr => |n0| {
             if (!mode.programmer and rich.needs(n0, session)) return richOutcome(a, &ev, session, n0);
@@ -3675,4 +3702,59 @@ test "graphs evaluate sum and prod with their own index, and refuse integral and
     try std.testing.expectEqual(@as(f64, 25), ev.float(product, "x", 1));
     const integ = try parseExpr(a, "integral(t, t, 0, x)", .{}, &problem);
     try std.testing.expect(std.math.isNan(ev.float(integ, "x", 1)));
+}
+
+test "an integral with an infinite limit is refused, not echoed back; a stored float is finite" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: Problem = .{};
+    for ([_][]const u8{ "integral(exp(-x^2), x, -inf, inf)", "integral(x, x, 0, ∞)", "integral(x, x, 0, 10^400)" }) |text| {
+        try std.testing.expectError(error.Domain, run(a, &session, text, .{}, &problem));
+    }
+    try std.testing.expectEqual(@as(f64, 9), (try run(a, &session, "integral(x^2, x, 0, 3)", .{}, &problem)).value.toFloat());
+    for ([_][]const u8{ "f:inf", "f:-inf", "f:nan" }) |text| try std.testing.expectError(error.Domain, Stored.fromText(std.testing.allocator, text));
+}
+
+test "a long library function counts against the time limit and Cancel; exp and pow out of range are refused, not 0" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    var problem: Problem = .{};
+    var cancel: std.atomic.Value(bool) = .init(true);
+    try std.testing.expectError(error.TooLarge, run(a, &session, "bernoulli(600)", .{ .cancel = &cancel }, &problem));
+    try std.testing.expectError(error.TooLarge, run(a, &session, "bernoulli(600)", .{ .time_ms = 50 }, &problem));
+    try std.testing.expectEqual(@as(f64, -529.1242424242424), (try run(a, &session, "bernoulli(20)", .{}, &problem)).value.toFloat());
+    for ([_][]const u8{ "exp(-5000000)", "exp(16000000)", "2^(-3000000.5)" }) |text| {
+        try std.testing.expectError(error.TooLarge, run(a, &session, text, .{}, &problem));
+    }
+    try std.testing.expectEqual(@as(f64, 1), (try run(a, &session, "exp(0)", .{}, &problem)).value.toFloat());
+}
+
+test "a graph of a function that doubles its work with every level ends" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var session: Session = .{ .gpa = std.testing.allocator };
+    defer session.deinit();
+    try session.define("f", &.{"n"}, "if(n<=0, 1, f(n-1) + f(n-1))");
+    var p: Problem = .{};
+    const mode: Mode = .{ .angle = .radians, .time_ms = 100 };
+    const node = try parseExpr(a, "f(x)", mode, &p);
+    var ev: Eval = .{ .a = a, .session = &session, .mode = mode, .problem = &p, .float_limited = true };
+    const start = now();
+    // Eight hundred points at x = 40: each would be 2^40 calls.
+    var blank: usize = 0;
+    for (0..800) |_| {
+        if (std.math.isNan(ev.float(node, "x", 40))) blank += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 800), blank);
+    try std.testing.expect(now() - start < 2 * std.time.ns_per_s);
+    // A small one still has its value.
+    var ev2: Eval = .{ .a = a, .session = &session, .mode = mode, .problem = &p, .float_limited = true };
+    try std.testing.expectEqual(@as(f64, 1024), ev2.float(node, "x", 10));
 }

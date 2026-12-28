@@ -317,6 +317,13 @@ pub const Learn = struct {
         for (self.loaded.problems) |p| std.log.warn("lesson: {s}", .{p});
         self.current = null;
         self.shown = 0;
+        // What the old lessons put on show points into their memory, which has just been freed.
+        common.widgets.clear(self.steps_box);
+        common.widgets.clear(self.exercise_box);
+        self.exercise_box.as(gtk.Widget).setVisible(0);
+        self.proof.as(gtk.Widget).setVisible(0);
+        self.title.setText("");
+        self.statement.setText("");
         self.groups.clearRetainingCapacity();
         self.names.splice(0, self.names.as(@import("gio2").ListModel).getNItems(), null);
         for (self.lessons) |l| {
@@ -501,16 +508,17 @@ pub const Learn = struct {
 
     fn refresh(self: *Learn) void {
         const lesson = self.lessonAt(self.current orelse return);
-        var buf: [400]u8 = undefined;
-        self.title.setText(std.fmt.bufPrintSentinel(&buf, "{s}  {s}", .{ lesson.id, lesson.title }, 0) catch "");
-        var sbuf: [2048]u8 = undefined;
-        self.statement.setText(std.fmt.bufPrintSentinel(&sbuf, "{s}", .{lesson.statement}, 0) catch "");
+        // Text of any length (a lesson file of one's own may have long steps): the labels copy it.
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const za = arena.allocator();
+        self.title.setText(std.fmt.allocPrintSentinel(za, "{s}  {s}", .{ lesson.id, lesson.title }, 0) catch "");
+        self.statement.setText(std.fmt.allocPrintSentinel(za, "{s}", .{lesson.statement}, 0) catch "");
         common.widgets.clear(self.steps_box);
         for (lesson.steps, 0..) |step, i| {
             if (i >= self.shown) break;
-            var tb: [2048]u8 = undefined;
             // Euclid's own numbers are in the foundations' text; the propositions' steps are numbered here.
-            const text = (if (lesson.book == 0) std.fmt.bufPrintSentinel(&tb, "{s}", .{step.text}, 0) else std.fmt.bufPrintSentinel(&tb, "{d}.  {s}", .{ i + 1, step.text }, 0)) catch continue;
+            const text = (if (lesson.book == 0) std.fmt.allocPrintSentinel(za, "{s}", .{step.text}, 0) else std.fmt.allocPrintSentinel(za, "{d}.  {s}", .{ i + 1, step.text }, 0)) catch continue;
             const label = gtk.Label.new(text);
             label.setXalign(0);
             label.setWrap(1);
@@ -520,8 +528,7 @@ pub const Learn = struct {
             self.steps_box.append(label.as(gtk.Widget));
             // Calculator lines of the step: a click puts one in the entry.
             for (step.calc) |line| {
-                var cb: [300]u8 = undefined;
-                const shown = std.fmt.bufPrintSentinel(&cb, "\u{25B8} {s}", .{line}, 0) catch continue;
+                const shown = std.fmt.allocPrintSentinel(za, "\u{25B8} {s}", .{line}, 0) catch continue;
                 const b = gtk.Button.newWithLabel(shown);
                 b.setHasFrame(0);
                 if (b.getChild()) |child| {
@@ -542,8 +549,7 @@ pub const Learn = struct {
         self.all.as(gtk.Widget).setSensitive(@intFromBool(!done));
         self.back.as(gtk.Widget).setSensitive(@intFromBool(self.shown > 1));
         if (done and lesson.proof.len > 0) {
-            var pb: [2048]u8 = undefined;
-            self.proof.setText(std.fmt.bufPrintSentinel(&pb, "{s}", .{lesson.proof}, 0) catch "");
+            self.proof.setText(std.fmt.allocPrintSentinel(za, "{s}", .{lesson.proof}, 0) catch "");
             self.proof.as(gtk.Widget).setVisible(1);
         } else self.proof.as(gtk.Widget).setVisible(0);
         self.fillExercises(lesson, done);
@@ -609,10 +615,8 @@ pub const Learn = struct {
             entry.as(gtk.Widget).setHexpand(1);
             entry.setPlaceholderText(t("Your answer"));
             const check = gtk.Button.newWithLabel(t("Check"));
-            const hint = gtk.Button.newWithLabel(t("Hint"));
             row.append(entry.as(gtk.Widget));
             row.append(check.as(gtk.Widget));
-            if (ex.hint.len > 0) row.append(hint.as(gtk.Widget));
             self.exercise_box.append(row.as(gtk.Widget));
             const verdict = gtk.Label.new("");
             verdict.setXalign(0);
@@ -623,7 +627,12 @@ pub const Learn = struct {
             ctx.* = .{ .learn = self, .ex = ex, .entry = entry, .verdict = verdict };
             _ = gtk.Button.signals.clicked.connect(check, *Exercise, &onCheck, ctx, .{});
             _ = gtk.Entry.signals.activate.connect(entry, *Exercise, &onActivate, ctx, .{});
-            _ = gtk.Button.signals.clicked.connect(hint, *Exercise, &onHint, ctx, .{});
+            // A button that is never put in the row would never be freed.
+            if (ex.hint.len > 0) {
+                const hint = gtk.Button.newWithLabel(t("Hint"));
+                row.append(hint.as(gtk.Widget));
+                _ = gtk.Button.signals.clicked.connect(hint, *Exercise, &onHint, ctx, .{});
+            }
             _ = gtk.Widget.signals.destroy.connect(check, *Exercise, &onExerciseDestroy, ctx, .{});
         }
     }

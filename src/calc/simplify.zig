@@ -189,7 +189,8 @@ pub const Ctx = struct {
         var f = try self.a.alloc(Factor, x.factors.len);
         for (x.factors, 0..) |fac, i| f[i] = .{ .base = fac.base, .exp = try num.mul(self.a, fac.exp, e) };
         // 0^−1, or a root that is not real: left as written.
-        const coef = num.pow(self.a, x.coef, e) catch |err| switch (err) {
+        // 1 to any power is exactly 1 (num.pow gives an approximate 1 for 1^(2/3), which printed as "1x").
+        const coef = if (num.isOneNumber(x.coef)) x.coef else num.pow(self.a, x.coef, e) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return null,
         };
@@ -331,6 +332,13 @@ pub const Ctx = struct {
         return out.items;
     }
 
+    /// A number as it can stand beside other factors: written as d.ddd×10^n (a big or tiny one) it gets
+    /// brackets, or x/1×10^31 would read as x·10^31 and 1×10^40x as 10 to the power 40x.
+    fn bracketed(self: *Ctx, text: []const u8) ![]const u8 {
+        if (std.mem.indexOf(u8, text, "×10^") == null) return text;
+        return std.fmt.allocPrint(self.a, "({s})", .{text});
+    }
+
     fn printTerm(self: *Ctx, coef: Number, factors: []const Factor) ![]u8 {
         const a = self.a;
         if (factors.len == 0) return num.format(a, coef, .{});
@@ -338,18 +346,18 @@ pub const Ctx = struct {
         var bottom: std.ArrayList(u8) = .empty;
         var bottom_items: usize = 0;
         // The number's numerator in front, its denominator below.
-        var den_text: ?[]u8 = null;
+        var den_text: ?[]const u8 = null;
         // Fractions with short denominators (x/2, 2x/3) and those that have no
         // exact decimal (x/3000); the rest as decimals, every digit of them:
         // what is printed here is read back, so nothing may be rounded off.
         const whole_decimal = if (coef.isExact() and !coef.isInteger() and coef.exact.den.bitCountAbs() > 10) try exactDecimal(a, coef) else null;
         if (coef.isExact() and !coef.isInteger() and whole_decimal == null) {
-            const n = try num.format(a, .{ .exact = .{ .num = coef.exact.num, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{});
-            const d = try num.format(a, .{ .exact = .{ .num = coef.exact.den, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{});
+            const n = try self.bracketed(try num.format(a, .{ .exact = .{ .num = coef.exact.num, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{}));
+            const d = try self.bracketed(try num.format(a, .{ .exact = .{ .num = coef.exact.den, .den = try std.math.big.int.Managed.initSet(a, 1) } }, .{}));
             if (!std.mem.eql(u8, n, "1")) try top.appendSlice(a, n);
             den_text = d;
         } else if (!(coef.isExact() and coef.isInteger() and std.mem.eql(u8, try num.format(a, coef, .{}), "1"))) {
-            try top.appendSlice(a, whole_decimal orelse try num.format(a, coef, .{}));
+            try top.appendSlice(a, whole_decimal orelse try self.bracketed(try num.format(a, coef, .{})));
         }
         if (den_text) |d| {
             try bottom.appendSlice(a, d);
@@ -380,16 +388,18 @@ pub const Ctx = struct {
         var b = try self.print(base);
         const simple = base.* == .name or base.* == .call or base.* == .number;
         if (!simple) b = try std.fmt.allocPrint(a, "({s})", .{b});
-        if (e.isExact() and e.isInteger()) {
-            const ei = num.intValue(e) orelse 0;
+        // A whole exponent too big for an i64 (x^(10^30)) is written out below, not as 0.
+        if (e.isExact() and e.isInteger()) if (num.intValue(e)) |ei| {
             if (ei == 1) return b;
             if (ei == 2) return std.fmt.allocPrint(a, "{s}²", .{b});
             if (ei == 3) return std.fmt.allocPrint(a, "{s}³", .{b});
             return std.fmt.allocPrint(a, "{s}^{d}", .{ b, ei });
-        }
+        };
         // A half power is a square root.
         if (e.isExact() and std.mem.eql(u8, try num.format(a, e, .{}), "0.5")) return std.fmt.allocPrint(a, "√{s}", .{if (simple) b else b});
-        return std.fmt.allocPrint(a, "{s}^({s})", .{ b, try num.format(a, e, .{}) });
+        // 4/3, not 1.3333333333: what is printed is read back, and a rounded power is another number.
+        const e_text = (try num.fraction(a, e)) orelse try num.format(a, e, .{});
+        return std.fmt.allocPrint(a, "{s}^({s})", .{ b, e_text });
     }
 
     /// Any tree as text, with only the brackets it needs.
@@ -445,7 +455,10 @@ pub const Ctx = struct {
                     // Bracketed: the stroke must not take what stands beside it.
                     break :blk try std.fmt.allocPrint(a, "({s}/{s})", .{ try digitsOf(a, v.exact.num), try digitsOf(a, v.exact.den) });
                 }
-                break :blk try a.dupe(u8, try num.format(a, v, .{}));
+                const text = try num.format(a, v, .{});
+                // 1×10^40 beside an operator: x·(1×10^40), (1×10^40)^2.
+                if (outer > 0) break :blk try a.dupe(u8, try self.bracketed(text));
+                break :blk try a.dupe(u8, text);
             },
             .name => |nm| try a.dupe(u8, nm.text),
             .call => |c| blk: {
@@ -654,6 +667,10 @@ test "tidying" {
         .{ "x·x^-1", "1" },
         .{ "(2x)^3", "8x³" },
         .{ "(x^3)^2", "x^6" },
+        // A fractional power stays a fraction, and 1 to a power is 1 (not "1x^(0.6666666667)").
+        .{ "x^(1/3)·x", "x^(4/3)" },
+        .{ "x^(2/3)", "x^(2/3)" },
+        .{ "3/4·x^(4/3)", "3x^(4/3)/4" },
     };
     inline for (cases) |c| {
         const n = try eval.parseExpr(a, c[0], .{}, &p);
@@ -693,6 +710,16 @@ test "tidying" {
             }
         }
     }
+    // A big or tiny coefficient is bracketed, not left to read as a different product.
+    for ([_][2][]const u8{ .{ "x/10^31", "x/(1×10^31)" }, .{ "10^40 x", "(1×10^40)·x" }, .{ "x/(3·10^35)", "x/(3×10^35)" } }) |case| {
+        const n_big = try eval.parseExpr(a, case[0], .{}, &p);
+        try std.testing.expectEqualStrings(case[1], try simplify(a, &ev, n_big));
+    }
+    // A power too big for an i64 is not turned into x^0.
+    const huge = try eval.parseExpr(a, "x^(10^30)", .{}, &p);
+    const huge_text = try simplify(a, &ev, huge);
+    try std.testing.expect(!std.mem.eql(u8, huge_text, "x^0"));
+    try std.testing.expect(std.mem.indexOf(u8, huge_text, "x^") != null);
     try session.setVar("g", try num.fromInt(a, 10));
     const n = try eval.parseExpr(a, "m·g·h", .{}, &p);
     try std.testing.expectEqualStrings("10h·m", try simplify(a, &ev, n));

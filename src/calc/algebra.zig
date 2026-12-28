@@ -513,6 +513,7 @@ fn rationalRoot(a: std.mem.Allocator, c: []const Number) Error!?Coefs {
     const qs = (try divisors(a, pr.prim[pr.prim.len - 1])) orelse return null;
     if (ps.len * qs.len > 200_000) return null;
     for (qs) |q| for (ps) |p| {
+        try eval.countStep();
         var sign: i64 = 1;
         while (sign >= -1) : (sign -= 2) {
             const r = try num.div(a, try num.fromInt(a, sign * @as(i64, @intCast(p))), try num.fromInt(a, @as(i64, @intCast(q))));
@@ -569,6 +570,8 @@ fn quadraticFactor(a: std.mem.Allocator, poly: []const Number) Error!?[]Number {
         var size: i64 = 1;
         while (size <= last) : (size += 1) {
             if (@rem(last, size) != 0) continue;
+            // Up to 2000 trials each: counted against the time limit and Cancel.
+            try eval.countStep();
             for ([_]i64{ size, -size }) |qc| {
                 var qb: i64 = -reach;
                 while (qb <= reach) : (qb += 1) {

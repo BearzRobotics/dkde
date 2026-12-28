@@ -388,10 +388,50 @@ fn factors(a: std.mem.Allocator, v: Number) num.Error!Shown {
         }
         p += if (p == 2) 1 else 2;
         steps += 1;
+        // What is left may be one large prime (9223372036854775783): known at once, not after dividing up to its root.
+        if (steps % 4096 == 0 and isPrime(n)) break;
         if (steps > 200_000_000) return error.TooLarge;
     }
     if (n > 1) try appendFactor(a, &out, &first, n, 1);
     return .{ .text = try out.toOwnedSlice(a) };
+}
+
+fn mulMod(x: u64, y: u64, m: u64) u64 {
+    return @intCast((@as(u128, x) * y) % m);
+}
+
+/// Miller-Rabin with the twelve bases that decide every 64-bit number.
+fn isPrime(n: u64) bool {
+    if (n < 2) return false;
+    const bases = [_]u64{ 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 };
+    for (bases) |b| {
+        if (n == b) return true;
+        if (n % b == 0) return false;
+    }
+    var d = n - 1;
+    var r: u32 = 0;
+    while (d % 2 == 0) : (d /= 2) r += 1;
+    for (bases) |b| {
+        var x: u64 = 1;
+        var base = b % n;
+        var e = d;
+        while (e > 0) : (e >>= 1) {
+            if (e & 1 == 1) x = mulMod(x, base, n);
+            base = mulMod(base, base, n);
+        }
+        if (x == 1 or x == n - 1) continue;
+        var composite = true;
+        var k: u32 = 1;
+        while (k < r) : (k += 1) {
+            x = mulMod(x, x, n);
+            if (x == n - 1) {
+                composite = false;
+                break;
+            }
+        }
+        if (composite) return false;
+    }
+    return true;
 }
 
 fn appendFactor(a: std.mem.Allocator, out: *std.ArrayList(u8), first: *bool, p: u64, e: usize) !void {
@@ -415,6 +455,15 @@ fn expectShown(kind: Kind, input: []const u8, want: []const u8) !void {
     if (neg) v = try num.neg(a, v);
     const got = try apply(a, v, kind, .{});
     try std.testing.expectEqualStrings(want, got.text);
+}
+
+test "a large prime is named at once" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const v = try num.parseDecimal(a, "9223372036854775783");
+    try std.testing.expectEqualStrings("9223372036854775783", (try apply(a, v, .factors, .{})).text);
+    try std.testing.expect(isPrime(2147483647) and !isPrime(2147483647 * 3) and isPrime(97) and !isPrime(1) and !isPrime(561));
 }
 
 test "requests are recognised" {
