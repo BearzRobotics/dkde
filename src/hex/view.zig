@@ -312,7 +312,7 @@ pub const View = struct {
                         palette[range.color % palette.len];
                     cr.setSourceRgba(c[0], c[1], c[2], 0.30);
                     // Join with the next byte of the same field so a field reads as one strip.
-                    const joined = off + 1 < range.start + range.len and col + 1 < bpr and col % 8 != 7;
+                    const joined = off + 1 < range.start +| range.len and col + 1 < bpr and col % 8 != 7;
                     cr.rectangle(pad + self.hexColumn(col) * self.cell_w, y, if (joined) 3 * self.cell_w else 2 * self.cell_w, self.cell_h);
                     cr.fill();
                     cr.rectangle(pad + (self.textStart() + @as(f64, @floatFromInt(col))) * self.cell_w, y, self.cell_w, self.cell_h);
@@ -450,7 +450,7 @@ pub const View = struct {
         var i = lo;
         while (i > 0 and lo - i < 8) {
             i -= 1;
-            if (off < r[i].start + r[i].len) return r[i];
+            if (off < r[i].start +| r[i].len) return r[i];
         }
         return null;
     }
@@ -465,7 +465,7 @@ pub const View = struct {
         }
         if (lo == 0) return null;
         const cand = r[lo - 1];
-        return if (off < cand.start + cand.len) cand else null;
+        return if (off < cand.start +| cand.len) cand else null;
     }
 
     pub fn setBytesPerRow(self: *View, n: usize) void {
@@ -647,6 +647,8 @@ pub const View = struct {
         if (!self.deleteSelection()) {
             if (self.cursor >= self.buffer.len()) return;
             self.buffer.replace(self.cursor, 1, "", false) catch return;
+            // A half-typed byte belonged to the one that is gone.
+            self.nibble = 0;
             self.updateScrollRange();
         }
         self.notify();

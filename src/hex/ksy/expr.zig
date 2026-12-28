@@ -261,7 +261,10 @@ const Parser = struct {
 
     fn postfix(self: *Parser) ParseError!*const Expr {
         var e = try self.primary();
-        while (true) {
+        // `a.b.c.d...` makes a tree as deep as it is long, and the evaluator calls itself once per link.
+        var links: usize = 0;
+        while (true) : (links += 1) {
+            if (links > max_links) return error.BadExpression;
             if (self.isPunct(".")) {
                 try self.advance();
                 const name = switch (self.tok) {
@@ -412,6 +415,13 @@ test "an expression nested past all use is refused, not followed" {
         var text: std.ArrayList(u8) = .empty;
         for (0..100_000) |_| try text.appendSlice(a, case.piece);
         try text.appendSlice(a, case.end);
+        try std.testing.expectError(error.BadExpression, parse(a, text.items));
+    }
+    // A long chain of members and indexes, which `postfix` loops over.
+    for ([_][]const u8{ ".b", "[1]", ".as<u4>" }) |piece| {
+        var text: std.ArrayList(u8) = .empty;
+        try text.append(a, 'a');
+        for (0..100_000) |_| try text.appendSlice(a, piece);
         try std.testing.expectError(error.BadExpression, parse(a, text.items));
     }
 }

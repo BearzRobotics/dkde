@@ -392,7 +392,9 @@ pub const Actions = struct {
         const pid = std.fmt.bufPrint(&pb, "{d}", .{id.pid}) catch return;
         const start = std.fmt.bufPrint(&sb, "{d}", .{id.start}) catch return;
         var all: std.ArrayList([]const u8) = .empty;
+        const count = if (threads.len == 0) 1 else threads.len;
         all.appendSlice(a, &.{ "sh", "-c", procid.root_script, "sh", pid, start }) catch return;
+        all.append(a, std.fmt.allocPrint(a, "{d}", .{count}) catch return) catch return;
         all.appendSlice(a, argv) catch return;
         if (threads.len == 0) {
             all.append(a, pid) catch return;
@@ -426,6 +428,8 @@ pub const Actions = struct {
     // ---- CPU affinity -------------------------------------------------------------
 
     const Affinity = struct {
+        /// Kept apart: this window can outlive the main one (see `setDestroyWithParent`) and still be freed.
+        gpa: std.mem.Allocator,
         actions: *Actions,
         id: procid.Id,
         window: *gtk.Window,
@@ -442,11 +446,12 @@ pub const Actions = struct {
             return self.failed(t("Cannot read the process's CPUs"), t("It may already have ended."));
         }
         const st = self.gpa.create(Affinity) catch return;
-        st.* = .{ .actions = self, .id = id, .window = gtk.Window.new() };
+        st.* = .{ .gpa = self.gpa, .actions = self, .id = id, .window = gtk.Window.new() };
         const win = st.window;
         var title: [200]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&title, "Processor affinity: {s}", .{self.name(pid)}, 0) catch "Processor affinity");
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setModal(1);
         common.dialogs.closeOnEscape(win);
         win.as(gtk.Widget).addCssClass("dkde");
@@ -525,22 +530,24 @@ pub const Actions = struct {
     }
 
     fn onAffinityDestroy(_: *gtk.Window, st: *Affinity) callconv(.c) void {
-        st.checks.deinit(st.actions.gpa);
-        st.cpus.deinit(st.actions.gpa);
-        st.actions.gpa.destroy(st);
+        const gpa = st.gpa;
+        st.checks.deinit(gpa);
+        st.cpus.deinit(gpa);
+        gpa.destroy(st);
     }
 
     // ---- run a new task ------------------------------------------------------------------
 
-    const RunTask = struct { actions: *Actions, window: *gtk.Window, entry: *gtk.Entry, admin: *gtk.CheckButton };
+    const RunTask = struct { gpa: std.mem.Allocator, actions: *Actions, window: *gtk.Window, entry: *gtk.Entry, admin: *gtk.CheckButton };
 
     /// Windows' "Run new task": a command, optionally as administrator.
     pub fn runNewTask(self: *Actions) void {
         const st = self.gpa.create(RunTask) catch return;
-        st.* = .{ .actions = self, .window = gtk.Window.new(), .entry = gtk.Entry.new(), .admin = gtk.CheckButton.newWithLabel(t("Create this task with administrative privileges")) };
+        st.* = .{ .gpa = self.gpa, .actions = self, .window = gtk.Window.new(), .entry = gtk.Entry.new(), .admin = gtk.CheckButton.newWithLabel(t("Create this task with administrative privileges")) };
         const win = st.window;
         win.setTitle(t("Run new task"));
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setModal(1);
         common.dialogs.closeOnEscape(win);
         win.setResizable(0);
@@ -635,7 +642,7 @@ pub const Actions = struct {
     }
 
     fn onRunDestroy(_: *gtk.Window, st: *RunTask) callconv(.c) void {
-        st.actions.gpa.destroy(st);
+        st.gpa.destroy(st);
     }
 
     // ---- properties ---------------------------------------------------------------------
@@ -648,6 +655,7 @@ pub const Actions = struct {
         var title: [200]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&title, "{s} ({d}) Properties", .{ p.nameSlice(), pid }, 0) catch "Properties");
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setDefaultSize(620, 520);
         win.as(gtk.Widget).addCssClass("dkde");
         const notebook = gtk.Notebook.new();

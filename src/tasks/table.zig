@@ -71,6 +71,8 @@ const Cell = struct {
 
 pub const Table = struct {
     gpa: std.mem.Allocator,
+    /// Set by `destroy`: the list's own teardown still calls back after it.
+    dead: bool = false,
     sampler: *Sampler,
     actions: *Actions,
     /// The state file group its columns are remembered under.
@@ -188,8 +190,18 @@ pub const Table = struct {
 
     const ColumnCtx = struct { table: *Table, column: Column };
 
+    /// Called from a window's destroy handler, where GTK has not yet taken the
+    /// list apart: its teardown callbacks still use the contexts and cells, so
+    /// they are freed later, in an idle, and the callbacks do nothing meanwhile.
     pub fn destroy(self: *Table) void {
+        if (self.dead) return;
         self.saveState();
+        self.dead = true;
+        _ = glib.idleAdd(freeLater, self);
+    }
+
+    fn freeLater(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *Table = @ptrCast(@alignCast(data.?));
         for (self.offered) |c| if (self.cols[@intFromEnum(c)]) |col| {
             if (col.as(gobject.Object).getData("dkde-ctx")) |raw| self.gpa.destroy(@as(*ColumnCtx, @ptrCast(@alignCast(raw))));
         };
@@ -200,6 +212,7 @@ pub const Table = struct {
         self.expanded.deinit(self.gpa);
         self.menu.as(gobject.Object).unref();
         self.gpa.destroy(self);
+        return 0;
     }
 
     // ---- what is remembered -----------------------------------------------------------
@@ -656,6 +669,7 @@ pub const Table = struct {
 
     fn onSetup(_: *gtk.SignalListItemFactory, obj: *gobject.Object, ctx: *ColumnCtx) callconv(.c) void {
         const self = ctx.table;
+        if (self.dead) return;
         const item: *gtk.ListItem = @ptrCast(obj);
         const cell = self.gpa.create(Cell) catch return;
         const label = gtk.Label.new(null);
@@ -689,6 +703,7 @@ pub const Table = struct {
     }
 
     fn onBind(_: *gtk.SignalListItemFactory, obj: *gobject.Object, ctx: *ColumnCtx) callconv(.c) void {
+        if (ctx.table.dead) return;
         const item: *gtk.ListItem = @ptrCast(obj);
         const raw = item.as(gobject.Object).getData("dkde-cell") orelse return;
         ctx.table.renderCell(@ptrCast(@alignCast(raw)));
@@ -721,6 +736,7 @@ pub const Table = struct {
     }
 
     fn onActivate(_: *gtk.ColumnView, pos: c_uint, self: *Table) callconv(.c) void {
+        if (self.dead) return;
         if (pos >= self.rows.items.len) return;
         const row = self.rows.items[pos];
         if (row.expandable) return self.toggle(row);
@@ -728,6 +744,7 @@ pub const Table = struct {
     }
 
     fn onSortChanged(sorter: *gtk.Sorter, _: gtk.SorterChange, self: *Table) callconv(.c) void {
+        if (self.dead) return;
         const view_sorter: *gtk.ColumnViewSorter = @ptrCast(sorter);
         const column = view_sorter.getPrimarySortColumn() orelse return;
         const ascending = view_sorter.getPrimarySortOrder() == .ascending;
@@ -743,6 +760,7 @@ pub const Table = struct {
     }
 
     fn onSelectionChanged(_: *gtk.SelectionModel, _: c_uint, _: c_uint, self: *Table) callconv(.c) void {
+        if (self.dead) return;
         if (self.on_selection) |f| f(self.owner);
     }
 
@@ -850,6 +868,7 @@ pub const Table = struct {
     }
 
     fn onRightClick(_: *gtk.GestureClick, _: c_int, x: f64, y: f64, self: *Table) callconv(.c) void {
+        if (self.dead) return;
         const raw = @import("simplelist.zig").cellAt(self.view.as(gtk.Widget), x, y) orelse return;
         const cell: *Cell = @ptrCast(@alignCast(raw));
         const pos = cell.item.getPosition();

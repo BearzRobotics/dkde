@@ -833,6 +833,10 @@ pub const Page = struct {
     fn showText(self: *Page, out: []const u8, maybe_hidden: bool) void {
         // Some answers need no reading at all.
         self.read_pending = false;
+        // What can fail comes before the window exists, so nothing is left behind.
+        const shown = if (std.mem.trim(u8, out, " \n").len > 0) out else if (self.reading_what == .log) "The log is empty." else "No details were given.";
+        const z = self.gpa.dupeSentinel(u8, shown, 0) catch return;
+        defer self.gpa.free(z);
         const win = gtk.Window.new();
         var tb: [200]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&tb, "{s}: {s}", .{ switch (self.reading_what) {
@@ -843,6 +847,7 @@ pub const Page = struct {
             .cat => "Definition",
         }, self.reading.nameSlice() }, 0) catch "Service");
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setDefaultSize(860, 540);
         win.as(gtk.Widget).addCssClass("dkde");
         const box = gtk.Box.new(.vertical, 0);
@@ -870,9 +875,6 @@ pub const Page = struct {
         view.setMonospace(1);
         view.setLeftMargin(10);
         view.setTopMargin(8);
-        const shown = if (std.mem.trim(u8, out, " \n").len > 0) out else if (self.reading_what == .log) "The log is empty." else "No details were given.";
-        const z = self.gpa.dupeSentinel(u8, shown, 0) catch return;
-        defer self.gpa.free(z);
         if (glib.utf8Validate(z.ptr, @intCast(z.len), null) != 0) {
             view.getBuffer().setText(z, -1);
         } else {
@@ -989,11 +991,14 @@ pub const Page = struct {
 
     fn editDialog(self: *Page, body: []const u8) void {
         if (unitedit.editRefusal(body)) |why| return common.dialogs.showError(self.window, t("This file cannot be edited here"), why);
+        const z = self.gpa.dupeSentinel(u8, body, 0) catch return;
+        defer self.gpa.free(z);
         const d = std.heap.c_allocator.create(EditDialog) catch return;
         const win = gtk.Window.new();
         var tb: [300]u8 = undefined;
         win.setTitle(std.fmt.bufPrintSentinel(&tb, "{s}: {s}", .{ if (self.edit_kind == .dinit) "Service file" else "Override", self.edit_target[0..self.edit_len] }, 0) catch "Edit");
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setModal(1);
         common.dialogs.closeOnEscape(win);
         win.setDefaultSize(720, 480);
@@ -1009,8 +1014,6 @@ pub const Page = struct {
         box.append(intro.as(gtk.Widget));
         const view = gtk.TextView.new();
         view.setMonospace(1);
-        const z = self.gpa.dupeSentinel(u8, body, 0) catch return;
-        defer self.gpa.free(z);
         view.getBuffer().setText(z, -1);
         const scroller = gtk.ScrolledWindow.new();
         scroller.setChild(view.as(gtk.Widget));

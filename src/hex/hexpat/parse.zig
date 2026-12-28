@@ -170,6 +170,22 @@ const Lexer = struct {
     description: []const u8 = "",
     imports: std.ArrayList([]const u8) = .empty,
     failure: ?Failure = null,
+    /// Tokens made so far, by this lexer and the ones lexing macro bodies (a macro that uses earlier macros
+    /// twice doubles at each line, so the total needs a ceiling).
+    used: *usize,
+    /// Lexing the body of a `#define`: a `#` there is a plain token, not a directive.
+    in_macro: bool = false,
+
+    /// More tokens than any real pattern file has.
+    const max_tokens = 2_000_000;
+    /// Nested `#ifdef` blocks; every token pays for the depth in `live`.
+    const max_ifdef = 64;
+
+    fn emit(self: *Lexer, t: Tok) ParseError!void {
+        if (self.used.* >= max_tokens) return self.fail("the file has too many tokens", .{});
+        self.used.* += 1;
+        try self.out.append(self.arena, t);
+    }
 
     fn live(self: *const Lexer) bool {
         for (self.active.items) |a| if (!a) return false;
@@ -186,7 +202,7 @@ const Lexer = struct {
             self.skipSpace();
             if (self.pos >= self.src.len) break;
             const c = self.src[self.pos];
-            if (c == '#' and self.atLineStart()) {
+            if (c == '#' and !self.in_macro and self.atLineStart()) {
                 try self.directive();
                 continue;
             }
@@ -257,6 +273,7 @@ const Lexer = struct {
 
         if (eql(u8, name, "ifdef") or eql(u8, name, "ifndef")) {
             const defined = self.macros.contains(rest);
+            if (self.active.items.len >= max_ifdef) return self.fail("#ifdef blocks nest too deeply", .{});
             try self.active.append(self.arena, if (eql(u8, name, "ifdef")) defined else !defined);
             return;
         }
@@ -275,7 +292,7 @@ const Lexer = struct {
             // Function-like macros are not supported; their uses fail in the parser.
             if (std.mem.indexOfScalar(u8, macro, '(') != null) return;
             const body = std.mem.trim(u8, rest[macro.len..], " \t");
-            var sub: Lexer = .{ .arena = self.arena, .src = body, .line = self.line, .macros = self.macros };
+            var sub: Lexer = .{ .arena = self.arena, .src = body, .line = self.line, .macros = self.macros, .used = self.used, .in_macro = true };
             try sub.run();
             // Drop the end token.
             const toks = sub.out.items[0 .. sub.out.items.len - 1];
@@ -296,7 +313,7 @@ const Lexer = struct {
     }
 
     fn push(self: *Lexer, kind: Tok.Kind, text: []const u8, start: usize) ParseError!void {
-        try self.out.append(self.arena, .{ .kind = kind, .text = text, .line = self.line, .pos = @intCast(start) });
+        try self.emit(.{ .kind = kind, .text = text, .line = self.line, .pos = @intCast(start) });
     }
 
     fn token(self: *Lexer) ParseError!void {
@@ -310,7 +327,7 @@ const Lexer = struct {
                 for (body) |t| {
                     var copy = t;
                     copy.line = self.line;
-                    try self.out.append(self.arena, copy);
+                    try self.emit(copy);
                 }
             } else try self.push(.ident, word, start);
             return;
@@ -329,7 +346,7 @@ const Lexer = struct {
             } else if (self.pos < s.len) v = s[self.pos];
             self.pos += 1;
             if (self.pos < s.len and s[self.pos] == '\'') self.pos += 1;
-            try self.out.append(self.arena, .{ .kind = .char, .text = "", .line = self.line, .pos = @intCast(start), .int = v });
+            try self.emit(.{ .kind = .char, .text = "", .line = self.line, .pos = @intCast(start), .int = v });
             return;
         }
         const three = [_][]const u8{ "<<=", ">>=" };
@@ -418,7 +435,7 @@ const Lexer = struct {
             const f = std.fmt.parseFloat(f64, s[digits_start..self.pos]) catch return self.fail("bad number", .{});
             // Suffix (f, d).
             while (self.pos < s.len and std.ascii.isAlphabetic(s[self.pos])) self.pos += 1;
-            try self.out.append(self.arena, .{ .kind = .float, .text = "", .line = self.line, .pos = @intCast(start), .float = f });
+            try self.emit(.{ .kind = .float, .text = "", .line = self.line, .pos = @intCast(start), .float = f });
             return;
         }
         var v: u128 = 0;
@@ -429,7 +446,7 @@ const Lexer = struct {
         }
         // Integer suffixes: u, l, ll, ul ...
         while (self.pos < s.len and (s[self.pos] == 'u' or s[self.pos] == 'U' or s[self.pos] == 'l' or s[self.pos] == 'L')) self.pos += 1;
-        try self.out.append(self.arena, .{ .kind = .int, .text = "", .line = self.line, .pos = @intCast(start), .int = @bitCast(v) });
+        try self.emit(.{ .kind = .int, .text = "", .line = self.line, .pos = @intCast(start), .int = @bitCast(v) });
     }
 };
 
@@ -525,6 +542,9 @@ pub const Parser = struct {
     }
 
     fn assignment(self: *Parser) ParseError!*const Expr {
+        // `a = b = c = ...` and `a ? b ? ...` call themselves without passing through `expr`.
+        try self.deeper();
+        defer self.chain -= 1;
         const left = try self.ternary();
         const compound = [_]struct { p: []const u8, op: Op }{
             .{ .p = "+=", .op = .add },    .{ .p = "-=", .op = .sub },     .{ .p = "*=", .op = .mul },
@@ -544,6 +564,8 @@ pub const Parser = struct {
     }
 
     fn ternary(self: *Parser) ParseError!*const Expr {
+        try self.deeper();
+        defer self.chain -= 1;
         const cond = try self.binaryLevel(0);
         if (!self.isPunct("?")) return cond;
         self.i += 1;
@@ -607,7 +629,11 @@ pub const Parser = struct {
     /// One more level of something that parses by calling itself.
     fn deeper(self: *Parser) ParseError!void {
         self.chain += 1;
-        if (self.chain > 400) return self.fail("this nests too deeply", .{});
+        if (self.chain > 400) {
+            // The caller's `defer` is not registered when this fails, and `tryType` goes on after a failure.
+            self.chain -= 1;
+            return self.fail("this nests too deeply", .{});
+        }
     }
 
     fn unary(self: *Parser) ParseError!*const Expr {
@@ -647,6 +673,15 @@ pub const Parser = struct {
                 e = try self.make(.{ .assign = .{ .target = e, .op = op, .value = try self.make(.{ .int = 1 }) } });
             } else return e;
         }
+    }
+
+    /// Three `.` in a row, as in `1 ... 5`; fewer must not be stepped over (the end token is the last one).
+    fn atEllipsis(self: *const Parser) bool {
+        for (0..3) |k| {
+            const t = self.peekAt(k);
+            if (t.kind != .punct or !std.mem.eql(u8, t.text, ".")) return false;
+        }
+        return true;
     }
 
     /// `[[` begins an attribute list, never an index.
@@ -776,6 +811,9 @@ pub const Parser = struct {
     }
 
     fn parseType(self: *Parser) ParseError!*const TypeExpr {
+        // `A<A<A<...` nests through `tryType`.
+        try self.deeper();
+        defer self.chain -= 1;
         var endian: Endian = .default;
         if (self.isWord("be") and self.peekAt(1).kind == .ident) {
             endian = .big;
@@ -977,7 +1015,7 @@ pub const Parser = struct {
                     var hi: ?*const Expr = null;
                     if (self.acceptPunct("=")) {
                         value = try self.expr();
-                        if (self.isPunct(".") and self.peekAt(1).kind == .punct and std.mem.eql(u8, self.peekAt(1).text, ".")) {
+                        if (self.atEllipsis()) {
                             self.i += 3;
                             hi = try self.expr();
                         }
@@ -1201,7 +1239,7 @@ pub const Parser = struct {
                     var alts: std.ArrayList(*const Expr) = .empty;
                     const first = try self.binaryLevel(3);
                     var hi: ?*const Expr = null;
-                    if (self.isPunct(".") and self.peekAt(1).kind == .punct and std.mem.eql(u8, self.peekAt(1).text, ".")) {
+                    if (self.atEllipsis()) {
                         self.i += 3;
                         hi = try self.binaryLevel(3);
                     }
@@ -1224,7 +1262,8 @@ pub const Parser = struct {
 
 /// Parses `source`. On failure `failure` says where and why.
 pub fn parse(arena: Allocator, source: []const u8, failure: *?Failure) ParseError!Program {
-    var lexer: Lexer = .{ .arena = arena, .src = source };
+    var used: usize = 0;
+    var lexer: Lexer = .{ .arena = arena, .src = source, .used = &used };
     lexer.run() catch |e| {
         failure.* = lexer.failure;
         return e;
@@ -1369,4 +1408,28 @@ test "errors name the line" {
     try std.testing.expectError(error.Syntax, parse(arena.allocator(), "struct S {\n u8 a\n};", &failure));
     try std.testing.expect(failure != null);
     try std.testing.expectEqual(@as(u32, 3), failure.?.line);
+}
+
+test "hostile files fail instead of exhausting memory or stack" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var failure: ?Failure = null;
+    // Each macro uses the one before it twice: 2^40 tokens if nothing stops it.
+    var src: std.ArrayList(u8) = .empty;
+    try src.appendSlice(arena.allocator(), "#define M0 1\n");
+    for (1..41) |n| try src.print(arena.allocator(), "#define M{d} M{d} M{d}\n", .{ n, n - 1, n - 1 });
+    try std.testing.expectError(error.Syntax, parse(arena.allocator(), src.items, &failure));
+    // Chains that call themselves without brackets.
+    var chain: std.ArrayList(u8) = .empty;
+    try chain.appendSlice(arena.allocator(), "u8 x = ");
+    for (0..5000) |_| try chain.appendSlice(arena.allocator(), "1 ? ");
+    try std.testing.expectError(error.Syntax, parse(arena.allocator(), chain.items, &failure));
+    var types: std.ArrayList(u8) = .empty;
+    try types.appendSlice(arena.allocator(), "A");
+    for (0..5000) |_| try types.appendSlice(arena.allocator(), "<A");
+    try types.appendSlice(arena.allocator(), " x;");
+    try std.testing.expectError(error.Syntax, parse(arena.allocator(), types.items, &failure));
+    // `..` at the end of the file does not step past the last token.
+    try std.testing.expectError(error.Syntax, parse(arena.allocator(), "enum E : u8 { A = 1 ..", &failure));
+    try std.testing.expectError(error.Syntax, parse(arena.allocator(), "struct S { match (1) { (1 ..", &failure));
 }

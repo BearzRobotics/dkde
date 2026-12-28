@@ -570,7 +570,7 @@ const Interp = struct {
                     var tcx = inner;
                     if (self.resolveType(&tcx, te)) |rt| {
                         if (rt == .enum_) {
-                            if (self.enumName(&tcx, rt.enum_, @intCast(part))) |en_name| {
+                            if (self.enumName(&tcx, rt.enum_, @as(i128, @bitCast(part)))) |en_name| {
                                 fnode.text = try std.fmt.allocPrint(self.arena, "{s}::{s} ({d})", .{ rt.enum_.name, en_name, part });
                             }
                         }
@@ -624,7 +624,8 @@ const Interp = struct {
         if (attrOf(all, "sealed") != null) if (owned_node) {
             node.?.children.clearRetainingCapacity();
         };
-        return .{ .val = .{ .obj = obj }, .start = start, .size = self.cursor - start };
+        // A body may move the position back with `$ = ...`.
+        return .{ .val = .{ .obj = obj }, .start = start, .size = self.cursor -| start };
     }
 
     fn execBody(self: *Interp, ctx: *Ctx, def: *const parse.StructDef, obj: *Obj) Error!void {
@@ -857,6 +858,8 @@ const Interp = struct {
                         if (!try self.truthy(&cx, try self.eval(&cx, cond))) break;
                         self.cursor += 1;
                     }
+                    // The condition may have moved the position back with `$ = ...`.
+                    if (self.cursor < start) return self.fail(obj, "{s} ends before it starts", .{d.name});
                     const bytes = self.data[start..self.cursor];
                     try self.byteNode(ctx, parent, d, t, start, bytes);
                     return .{ .val = .{ .str = bytes }, .start = start, .size = bytes.len };
@@ -919,7 +922,7 @@ const Interp = struct {
         }
         _ = saved_index;
         if (holder) |h| {
-            h.len = self.cursor - start;
+            h.len = self.cursor -| start;
             h.type_name = try std.fmt.allocPrint(self.arena, "{s}[{d}]", .{ switch (t) {
                 .builtin => |b| typeLabel(b),
                 .strukt => |s| s.def.name,
@@ -939,7 +942,7 @@ const Interp = struct {
                 h.text = try std.fmt.allocPrint(self.arena, "{d} items: {s}", .{ items.items.len, pv.items });
             }
         }
-        return .{ .val = .{ .arr = items.items }, .start = start, .size = self.cursor - start };
+        return .{ .val = .{ .arr = items.items }, .start = start, .size = self.cursor -| start };
     }
 
     // -- expressions -----------------------------------------------------------------------
@@ -1598,6 +1601,7 @@ const Interp = struct {
                 else => try out.appendSlice(self.arena, try self.toText(v)),
             }
         }
+        try self.chargeText(ctx, out.items.len);
         return out.items;
     }
 };
@@ -1839,6 +1843,12 @@ test "patterns and data that once ended the program end in a message or a value"
         "u64 v = std::math::abs(1 << 127);",
         "u64 v = std::mem::align_to(1000, 0x7fffffffffffffffffffffffffffffff);",
         "enum E : u8 { Top = 0x7fffffffffffffffffffffffffffffff, Next }; E e @ 0;",
+        "enum E : u8 { A = 1 }; bitfield B { E all : 128; }; B b @ 0;",
+        "struct S { u8 a; $ = 0; }; S s @ 0;",
+        "struct S { u8 a; u8 b[2]; $ = 0; }; u8 x @ 0; S s @ 0;",
+        "struct S { u8 a; $ = 0; }; S s[2] @ 0;",
+        "struct S { u8 a; u8 rest[while(($ = 0) == 0)]; }; S s @ 0;",
+        "fn f() { str s = \"aaaaaaaa\"; for (u32 i = 0, i < 17, i += 1) { s = s + s; } return std::format(s, 1, 2, 3, 4, 5, 6, 7, 8); }; u32 y = f();",
         "u64 v = std::mem::read_unsigned(0x10000000000000000, 1);",
         "u64 v = std::mem::read_unsigned(19, 16);",
         "struct S { padding[16]; padding[16]; u8 rest[while(true)]; }; S s @ 0;",

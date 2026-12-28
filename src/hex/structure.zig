@@ -197,6 +197,7 @@ fn stamp(path: []const u8) ?struct { mtime: i64, size: u64 } {
 }
 
 const max_entries = 4000;
+const max_visited = 100_000;
 
 /// Pattern files installed with the program, in the data folder.
 const bundled_patterns = [_][]const u8{"pdf.hexpat"};
@@ -213,6 +214,9 @@ pub const Library = struct {
     cached: std.StringHashMapUnmanaged(Entry) = .empty,
     /// How many files had to be parsed in the last scan.
     reparsed: usize = 0,
+    /// Names looked at in the last scan, folders included: symlinks make a folder reachable many times,
+    /// and `max_entries` only counts the formats found.
+    visited: usize = 0,
 
     pub fn scan(allocator: std.mem.Allocator, dir: []const u8, pattern_dir: []const u8) !*Library {
         const self = try allocator.create(Library);
@@ -226,6 +230,7 @@ pub const Library = struct {
             self.cached.deinit(allocator);
             self.cached = .empty;
         }
+        self.visited = 0;
         try self.walk(self.dir, 0);
         if (self.pattern_dir.len > 0) {
             // Clone layout first (patterns/ inside), else the folder itself.
@@ -273,7 +278,8 @@ pub const Library = struct {
         };
         defer dir.close();
         while (@as(?[*:0]const u8, @ptrCast(dir.readName()))) |name_z| {
-            if (self.entries.items.len >= max_entries) return;
+            if (self.entries.items.len >= max_entries or self.visited >= max_visited) return;
+            self.visited += 1;
             const name = std.mem.span(name_z);
             if (name.len == 0 or name[0] == '.') continue;
             const full = try std.fs.path.joinZ(self.allocator, &.{ dir_path, name });
@@ -332,21 +338,24 @@ pub const Library = struct {
             exts[made] = try std.ascii.allocLowerString(a, x);
             made += 1;
         }
+        // Each piece is freed if a later one cannot be made.
+        const own_path = try a.dupeSentinel(u8, path, 0);
+        errdefer a.free(own_path);
+        const own_id = try a.dupe(u8, f.id);
+        errdefer a.free(own_id);
+        const own_title = try a.dupe(u8, if (f.title.len > 0) f.title else f.id);
+        errdefer a.free(own_title);
+        const own_magic = try a.dupe(u8, f.magic);
+        errdefer a.free(own_magic);
         const entry: Entry = .{
-            .path = try a.dupeSentinel(u8, path, 0),
-            .id = try a.dupe(u8, f.id),
-            .title = try a.dupe(u8, if (f.title.len > 0) f.title else f.id),
+            .path = own_path,
+            .id = own_id,
+            .title = own_title,
             .extensions = exts,
-            .magic = try a.dupe(u8, f.magic),
+            .magic = own_magic,
             .mtime = if (stamp(path)) |st| st.mtime else 0,
             .size = if (stamp(path)) |st| st.size else 0,
         };
-        errdefer {
-            a.free(entry.path);
-            a.free(entry.id);
-            a.free(entry.title);
-            a.free(entry.magic);
-        }
         try self.entries.append(a, entry);
     }
 
@@ -372,24 +381,26 @@ pub const Library = struct {
         errdefer a.free(exts);
         exts[0] = try std.ascii.allocLowerString(a, stem);
         errdefer a.free(exts[0]);
+        const own_path = try a.dupeSentinel(u8, path, 0);
+        errdefer a.free(own_path);
+        const own_id = try a.dupe(u8, stem);
+        errdefer a.free(own_id);
+        const own_title = try a.dupe(u8, if (info.description.len > 0) info.description else stem);
+        errdefer a.free(own_title);
+        const own_magic = try a.dupe(u8, info.magic);
+        errdefer a.free(own_magic);
         const entry: Entry = .{
             .kind = .hexpat,
-            .path = try a.dupeSentinel(u8, path, 0),
-            .id = try a.dupe(u8, stem),
-            .title = try a.dupe(u8, if (info.description.len > 0) info.description else stem),
+            .path = own_path,
+            .id = own_id,
+            .title = own_title,
             .extensions = exts,
-            .magic = try a.dupe(u8, info.magic),
+            .magic = own_magic,
             .magic_offset = info.magic_offset,
             .mimes = mimes,
             .mtime = if (stamp(path)) |st| st.mtime else 0,
             .size = if (stamp(path)) |st| st.size else 0,
         };
-        errdefer {
-            a.free(entry.path);
-            a.free(entry.id);
-            a.free(entry.title);
-            a.free(entry.magic);
-        }
         try self.entries.append(a, entry);
     }
 
@@ -398,7 +409,7 @@ pub const Library = struct {
     pub fn detect(self: *const Library, data: []const u8, path: ?[]const u8) ?*const Entry {
         var best: ?*const Entry = null;
         for (self.entries.items) |*e| {
-            if (e.magic.len < 2 or e.magic_offset + e.magic.len > data.len) continue;
+            if (e.magic.len < 2 or e.magic_offset +| e.magic.len > data.len) continue;
             if (!std.mem.eql(u8, data[e.magic_offset..][0..e.magic.len], e.magic)) continue;
             // A longer magic wins; on a tie a Kaitai format beats a pattern.
             if (best == null or e.magic.len > best.?.magic.len or (e.magic.len == best.?.magic.len and e.kind == .ksy and best.?.kind == .hexpat)) best = e;
@@ -453,7 +464,7 @@ pub const Library = struct {
                     if (std.mem.eql(u8, x, ext)) break true;
                 } else false;
                 if (!listed) continue;
-                if (e.magic.len >= 2 and e.magic_offset + e.magic.len <= data.len and !std.mem.eql(u8, data[e.magic_offset..][0..e.magic.len], e.magic)) continue;
+                if (e.magic.len >= 2 and e.magic_offset +| e.magic.len <= data.len and !std.mem.eql(u8, data[e.magic_offset..][0..e.magic.len], e.magic)) continue;
                 const seen = for (out.items) |o| {
                     if (o == e) break true;
                 } else false;
@@ -595,7 +606,7 @@ pub fn nodeAt(root: *Node, offset: usize) ?*Node {
     outer: while (true) {
         for (cur.children.items) |c| {
             if (c.kind == .err or c.kind == .virtual or c.len == 0) continue;
-            if (offset >= c.start and offset < c.start + c.len) {
+            if (offset >= c.start and offset - c.start < c.len) {
                 best = c;
                 cur = c;
                 continue :outer;
@@ -978,4 +989,16 @@ test "an index line gives back the entry it was written from" {
     try std.testing.expectEqualStrings("apng", e.extensions[1]);
     try std.testing.expectEqualSlices(u8, "\x89PNG", e.magic);
     try std.testing.expect(parseIndexLine(a, "9\tbroken") == null);
+}
+
+test "a magic offset near the top of the range matches nothing and does not trap" {
+    const a = std.testing.allocator;
+    var lib: Library = .{ .allocator = a, .dir = &.{}, .pattern_dir = &.{} };
+    defer lib.entries.deinit(a);
+    var magic = [_]u8{ 0x89, 0x50 };
+    try lib.entries.append(a, .{ .path = undefined, .id = &.{}, .title = &.{}, .extensions = &.{}, .magic = &magic, .magic_offset = std.math.maxInt(usize) - 1 });
+    try std.testing.expect(lib.detect("\x89Pxxxxxxxx", null) == null);
+    const found = try lib.candidates(a, "\x89Pxxxxxxxx", "/tmp/x.bin");
+    defer a.free(found);
+    try std.testing.expectEqual(@as(usize, 0), found.len);
 }

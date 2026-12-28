@@ -530,7 +530,14 @@ pub const Page = struct {
         if (outcome != .ok) return;
         const z = self.gpa.dupeSentinel(u8, out, 0) catch return;
         defer self.gpa.free(z);
-        self.raw.getBuffer().setText(z.ptr, @intCast(out.len));
+        // A name in a comment may not be UTF-8; GTK refuses (and cuts) such text.
+        if (glib.utf8Validate(z.ptr, @intCast(z.len), null) != 0) {
+            self.raw.getBuffer().setText(z.ptr, @intCast(out.len));
+        } else {
+            const fixed = glib.utf8MakeValid(z.ptr, @intCast(z.len));
+            defer glib.free(fixed);
+            self.raw.getBuffer().setText(fixed, -1);
+        }
     }
 
     // ---- the list ------------------------------------------------------------------------
@@ -872,10 +879,18 @@ pub const Page = struct {
 
     /// The add dialog's answer for nftables and iptables.
     fn addNetfilter(self: *Page, d: *Dialog, port_in: []const u8, from: []const u8) void {
-        const chain_index = d.chain.getSelected();
+        // The chain is found by the name the dialog shows, not by its place: the list may have been read again since.
         const chains = self.chainRows();
-        if (chain_index >= chains.len) return self.fail("Choose a chain.");
-        const chain = chains[chain_index];
+        const chain = blk: {
+            const item = d.chain.getSelectedItem() orelse return self.fail("Choose a chain.");
+            const label = std.mem.span(@as(*gtk.StringObject, @ptrCast(item)).getString());
+            for (chains) |c| {
+                var lb: [300]u8 = undefined;
+                const name = std.fmt.bufPrint(&lb, "{s} {s} {s}", .{ c.family, c.table, c.chain }) catch continue;
+                if (std.mem.eql(u8, name, label)) break :blk c;
+            }
+            return self.fail("The firewall's chains have changed. Close this window and choose again.");
+        };
         const verdict: nft.Verdict = @enumFromInt(@min(d.verdict.getSelected(), 2));
         const proto: nft.Proto = @enumFromInt(@min(d.proto.getSelected(), 2));
         const a = self.data.allocator();
@@ -957,6 +972,7 @@ pub const Page = struct {
         const dialog = gtk.Window.new();
         dialog.setTitle(t("Add a firewall rule"));
         dialog.setTransientFor(self.window);
+        dialog.setDestroyWithParent(1);
         dialog.setModal(1);
         common.dialogs.closeOnEscape(dialog);
         dialog.setDefaultSize(420, -1);
@@ -993,9 +1009,11 @@ pub const Page = struct {
                 labels.append(gpa_alloc, label) catch continue;
                 ptrs.append(gpa_alloc, label.ptr) catch continue;
             }
-            ptrs.append(gpa_alloc, null) catch {};
-            const model = gtk.StringList.new(@ptrCast(ptrs.items.ptr));
-            d.chain.setModel(model.as(gio.ListModel));
+            // The list must end with null: without it the model is not made.
+            if (ptrs.append(gpa_alloc, null)) |_| {
+                const model = gtk.StringList.new(@ptrCast(ptrs.items.ptr));
+                d.chain.setModel(model.as(gio.ListModel));
+            } else |_| {}
         }
         const is_ufw = self.backend == .ufw or is_netfilter;
         if (!is_ufw) d.proto = gtk.DropDown.newFromStrings(@ptrCast(&[_]?[*:0]const u8{ "TCP", "UDP", null }));

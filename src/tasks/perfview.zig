@@ -1066,7 +1066,7 @@ pub const Perf = struct {
                 const names = perf.pciNames(content, vendor, device);
                 // Keep copies: the content is freed at the end of this block.
                 if (names.vendor) |v| {
-                    const short = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, v, '[')) |b| v[b + 1 .. std.mem.indexOfScalar(u8, v, ']') orelse v.len] else v, " ");
+                    const short = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, v, '[')) |b| v[b + 1 .. std.mem.indexOfScalarPos(u8, v, b + 1, ']') orelse v.len] else v, " ");
                     const n = @min(short.len, 40);
                     @memcpy(name_buf[0..n], short[0..n]);
                     vendor_name = name_buf[0..n];

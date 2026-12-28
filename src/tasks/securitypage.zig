@@ -610,10 +610,14 @@ pub const Page = struct {
     };
 
     fn textDialog(self: *Page, title: [:0]const u8, intro: [:0]const u8, body: []const u8, editable: bool, apply_label: [:0]const u8, apply: *const fn (*Page, []const u8) void) void {
+        // Everything that can fail comes before the window and its record exist.
+        const z = std.heap.c_allocator.dupeSentinel(u8, body, 0) catch return;
+        defer std.heap.c_allocator.free(z);
         const d = std.heap.c_allocator.create(TextDialog) catch return;
         const dialog = gtk.Window.new();
         dialog.setTitle(title);
         dialog.setTransientFor(self.window);
+        dialog.setDestroyWithParent(1);
         dialog.setModal(1);
         common.dialogs.closeOnEscape(dialog);
         dialog.setDefaultSize(640, 420);
@@ -628,8 +632,6 @@ pub const Page = struct {
         const view = gtk.TextView.new();
         view.setMonospace(1);
         view.setEditable(@intFromBool(editable));
-        const z = std.heap.c_allocator.dupeSentinel(u8, body, 0) catch return;
-        defer std.heap.c_allocator.free(z);
         view.getBuffer().setText(z.ptr, @intCast(body.len));
         const scroll = gtk.ScrolledWindow.new();
         scroll.setChild(view.as(gtk.Widget));
@@ -673,6 +675,7 @@ pub const Page = struct {
         const dialog = gtk.Window.new();
         dialog.setTitle(title);
         dialog.setTransientFor(self.window);
+        dialog.setDestroyWithParent(1);
         dialog.setModal(1);
         common.dialogs.closeOnEscape(dialog);
         dialog.setDefaultSize(460, -1);

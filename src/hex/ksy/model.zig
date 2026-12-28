@@ -96,6 +96,10 @@ pub const Loader = struct {
 
 pub const LoadError = error{ BadFormat, OutOfMemory };
 
+/// Files one `load` may pull in through `meta.imports`, all levels together: the depth limit alone still lets
+/// a few files that each import many others multiply into millions of loads.
+const max_imports_total = 64;
+
 /// A loaded `.ksy`: owns everything reachable from `root`.
 pub const Format = struct {
     arena: std.heap.ArenaAllocator,
@@ -136,10 +140,11 @@ const Ctx = struct {
 pub fn load(gpa: Allocator, source: []const u8, loader: ?Loader) LoadError!*Format {
     var chain: std.ArrayList([]const u8) = .empty;
     defer chain.deinit(gpa);
-    return loadDepth(gpa, source, loader, 0, &chain);
+    var loaded: usize = 0;
+    return loadDepth(gpa, source, loader, 0, &chain, &loaded);
 }
 
-fn loadDepth(gpa: Allocator, source: []const u8, loader: ?Loader, depth: u8, chain: *std.ArrayList([]const u8)) LoadError!*Format {
+fn loadDepth(gpa: Allocator, source: []const u8, loader: ?Loader, depth: u8, chain: *std.ArrayList([]const u8), loaded: *usize) LoadError!*Format {
     const f = try gpa.create(Format);
     errdefer gpa.destroy(f);
     f.* = .{ .arena = std.heap.ArenaAllocator.init(gpa), .root = undefined };
@@ -187,6 +192,11 @@ fn loadDepth(gpa: Allocator, source: []const u8, loader: ?Loader, depth: u8, cha
                 if (std.mem.eql(u8, c, name)) break true;
             } else false;
             if (already) continue;
+            if (loaded.* >= max_imports_total) {
+                ctx.warn("import {s} skipped: too many imported files", .{name});
+                continue;
+            }
+            loaded.* += 1;
             const src = l.read(l.ctx, gpa, name) orelse {
                 ctx.warn("import {s} not found", .{name});
                 continue;
@@ -194,7 +204,7 @@ fn loadDepth(gpa: Allocator, source: []const u8, loader: ?Loader, depth: u8, cha
             defer gpa.free(src);
             try chain.append(gpa, name);
             defer _ = chain.pop();
-            const sub = loadDepth(gpa, src, loader, depth + 1, chain) catch |err| switch (err) {
+            const sub = loadDepth(gpa, src, loader, depth + 1, chain, loaded) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.BadFormat => {
                     ctx.warn("import {s} is not readable", .{name});
@@ -393,7 +403,8 @@ fn parseInt(s: []const u8) ?i64 {
         const d = std.fmt.charToDigit(c, base) catch return null;
         v = v *% base +% d;
     }
-    return if (neg) -v else v;
+    // `-0x8000000000000000` must not trap: the number wraps like the digits above do.
+    return if (neg) 0 -% v else v;
 }
 
 fn parseAttr(ctx: *Ctx, id: []const u8, v: Value) LoadError!Attr {
@@ -522,7 +533,8 @@ fn typeFromText(ctx: *Ctx, text_in: []const u8) TypeRef {
     var args: []const *const Expr = &.{};
     if (std.mem.indexOfScalar(u8, s, '(')) |p| {
         name = std.mem.trim(u8, s[0..p], " ");
-        const close = std.mem.lastIndexOfScalar(u8, s, ')') orelse s.len;
+        // A `)` before the `(` is not the end of the arguments.
+        const close = if (std.mem.lastIndexOfScalar(u8, s[p..], ')')) |c| p + c else s.len;
         const inner = std.fmt.allocPrint(ctx.arena, "[{s}]", .{s[p + 1 .. close]}) catch return .{ .builtin = .bytes };
         if (parseExpr(ctx, inner)) |e| {
             if (e.* == .array) args = e.array;
@@ -654,4 +666,37 @@ test "aliases are refused, even one that contains itself" {
     for ([_][]const u8{ "types: &a\n  x:\n    types: *a\n", "a: &x 1\nb: *x\n", "? &k a\n: 1\n*k : 2\n" }) |src| {
         try std.testing.expectError(error.BadFormat, load(std.testing.allocator, src, null));
     }
+}
+
+test "hostile descriptions do not trap" {
+    // A type with `)` before `(`, and the most negative number as an enum key.
+    const src =
+        \\seq:
+        \\  - id: a
+        \\    type: "x)(y"
+        \\enums:
+        \\  e:
+        \\    -0x8000000000000000: low
+        \\    -9223372036854775808: low2
+    ;
+    const f = try load(std.testing.allocator, src, null);
+    defer f.deinit();
+    try std.testing.expectEqual(@as(usize, 1), f.root.seq.len);
+}
+
+test "imports that fan out are cut off" {
+    const Fan = struct {
+        count: usize = 0,
+        fn read(ctx: *anyopaque, gpa: Allocator, name: []const u8) ?[]u8 {
+            _ = name;
+            const self: *@This() = @ptrCast(@alignCast(ctx));
+            self.count += 1;
+            // Every file imports ten others, which import ten others ...
+            return gpa.dupe(u8, "meta:\n  id: n\n  imports: [a, b, c, d, e, f, g, h, i, j]\n") catch null;
+        }
+    };
+    var fan: Fan = .{};
+    const f = try load(std.testing.allocator, "meta:\n  id: top\n  imports: [a, b, c, d, e, f, g, h, i, j]\n", .{ .ctx = &fan, .read = Fan.read });
+    defer f.deinit();
+    try std.testing.expect(fan.count <= max_imports_total);
 }

@@ -393,6 +393,8 @@ pub const Page = struct {
     // ---- adding an app or a command -------------------------------------------------
 
     const Add = struct {
+        /// Kept apart: the page may be gone when this window is destroyed.
+        gpa: std.mem.Allocator,
         page: *Page,
         window: *gtk.Window,
         name: *gtk.Entry,
@@ -410,6 +412,7 @@ pub const Page = struct {
     fn onAdd(_: *gtk.Button, self: *Page) callconv(.c) void {
         const st = self.gpa.create(Add) catch return;
         st.* = .{
+            .gpa = self.gpa,
             .page = self,
             .window = gtk.Window.new(),
             .name = gtk.Entry.new(),
@@ -421,6 +424,7 @@ pub const Page = struct {
         const win = st.window;
         win.setTitle(t("Add a startup app"));
         win.setTransientFor(self.window);
+        win.setDestroyWithParent(1);
         win.setModal(1);
         common.dialogs.closeOnEscape(win);
         win.setDefaultSize(520, 560);
@@ -586,8 +590,9 @@ pub const Page = struct {
 
     fn onAddDestroy(_: *gtk.Window, st: *Add) callconv(.c) void {
         for (st.infos.items) |i| i.as(gobject.Object).unref();
-        st.infos.deinit(st.page.gpa);
-        st.page.gpa.destroy(st);
+        const gpa = st.gpa;
+        st.infos.deinit(gpa);
+        gpa.destroy(st);
     }
 };
 

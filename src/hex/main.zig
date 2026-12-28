@@ -805,17 +805,18 @@ const HexEditor = struct {
     fn save(self: *HexEditor) void {
         if (self.disk != null) return self.diskWrite();
         const path = self.path orelse return self.saveAsDialog();
-        self.writeTo(path);
+        _ = self.writeTo(path);
     }
 
-    fn writeTo(self: *HexEditor, path: [:0]const u8) void {
+    /// Whether the file was written.
+    fn writeTo(self: *HexEditor, path: [:0]const u8) bool {
         // The file a link leads to is the one written; the link stays, as do
         // the file's mode, other names and attributes.
         var link_buf: [std.fs.max_path_bytes]u8 = undefined;
         common.fsio.saveDocument(common.fsio.linkTarget(path, &link_buf), self.buffer.slice()) catch |err| {
             self.closing_after_save = false;
             common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot save the file"), @errorName(err));
-            return;
+            return false;
         };
         self.buffer.markSaved();
         self.updateAll();
@@ -823,6 +824,7 @@ const HexEditor = struct {
             self.closing_after_save = false;
             self.proceed(self.pending orelse .close);
         }
+        return true;
     }
 
     fn saveAsDialog(self: *HexEditor) void {
@@ -841,9 +843,16 @@ const HexEditor = struct {
         // what this tab edits (Revert would put its bytes on the disk).
         if (self.disk != null) return self.exportPart(std.mem.span(path));
         const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch return;
-        if (self.path) |old| self.allocator.free(old);
+        // The tab takes the new name only when the file was written: after a failure it still has its old one.
+        const alloc = self.allocator;
+        const old = self.path;
         self.path = owned;
-        self.writeTo(owned);
+        if (self.writeTo(owned)) {
+            if (old) |o| alloc.free(o);
+        } else {
+            self.path = old;
+            alloc.free(owned);
+        }
     }
 
     fn exportPart(self: *HexEditor, path: [:0]const u8) void {
@@ -1586,7 +1595,8 @@ const HexEditor = struct {
 
         fn appendLabel(self: *Picker, e: *const structure.Entry, suggested: bool) void {
             var buf: [400]u8 = undefined;
-            const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}  \u{2014}  {s}   [{s}]", .{ if (suggested) "\u{2605} " else "", e.title, e.id, if (e.kind == .ksy) "Kaitai" else "ImHex" }, 0) catch return;
+            // A row for every entry in `shown`, or the rows no longer line up with it.
+            const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}  \u{2014}  {s}   [{s}]", .{ if (suggested) "\u{2605} " else "", clip(e.title, 150), clip(e.id, 100), if (e.kind == .ksy) "Kaitai" else "ImHex" }, 0) catch "\u{2026}";
             const label = gtk.Label.new(text);
             label.setXalign(0);
             label.setEllipsize(.end);
@@ -1942,6 +1952,9 @@ const HexEditor = struct {
         /// What the window held when it was read, to find the changed sectors.
         original: []u8 = &.{},
         writing: bool = false,
+        /// How many bytes of the window could not be read and are shown as
+        /// zeros. Writing the window is refused while there are any.
+        unreadable: u64 = 0,
         /// Process memory: the address of byte 0 of the region shown, and
         /// the process name. Zero and null for a disk.
         origin: u64 = 0,
@@ -2067,9 +2080,11 @@ const HexEditor = struct {
         const len: usize = @intCast(@min(window_bytes, d.handle.size - start));
         const bytes = self.allocator.alloc(u8, len) catch return;
         defer self.allocator.free(bytes);
-        const got = d.handle.readAt(d.origin + start, bytes) catch {
+        // Sector by sector around bad places: the readable part is shown, the rest as zeros.
+        const lost = d.handle.readAround(d.origin + start, bytes) catch {
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Cannot read the disk"), common.tr("Reading failed at that position."));
         };
+        const got = bytes.len;
         // The reference copy first: without it a later write would compare against the wrong window.
         const original = self.allocator.dupe(u8, bytes[0..got]) catch return;
         self.buffer.load(bytes[0..got]) catch {
@@ -2079,11 +2094,16 @@ const HexEditor = struct {
         self.allocator.free(d.original);
         d.original = original;
         d.window_start = start;
+        d.unreadable = lost;
         self.view.base_offset = d.origin + start;
         self.view.cursor = 0;
         self.view.adjustment.setValue(0);
         self.clearStructure();
         self.view.refresh();
+        if (lost > 0) {
+            var sb: [160]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&sb, "{d} bytes here could not be read and are shown as zeros.", .{lost}, 0) catch "");
+        }
     }
 
     /// Moves to absolute byte `abs` of the device, loading another window if needed.
@@ -2159,6 +2179,10 @@ const HexEditor = struct {
             self.closing_after_save = false;
             return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Writing is off"), common.tr("Turn on Disk \u{25B8} Enable writing first."));
         }
+        if (d.unreadable > 0) {
+            self.closing_after_save = false;
+            return common.dialogs.showError(self.window.as(gtk.Window), common.tr("Part of this window could not be read"), common.tr("Unreadable places are shown as zeros, and writing them back would put zeros on the disk. Writing is refused for this window."));
+        }
         const changed = disk_mod.changedSectors(self.allocator, d.original, self.buffer.slice(), d.sector) catch return;
         defer self.allocator.free(changed);
         if (changed.len == 0) {
@@ -2193,6 +2217,7 @@ const HexEditor = struct {
             self.closing_after_save = false;
             return;
         }
+        if (d.unreadable > 0) return;
         const changed = disk_mod.changedSectors(self.allocator, d.original, self.buffer.slice(), d.sector) catch return;
         defer self.allocator.free(changed);
         const data = self.buffer.slice();
@@ -2268,13 +2293,14 @@ const HexEditor = struct {
         for (infos) |i| {
             var buf: [320]u8 = undefined;
             const gib = @as(f64, @floatFromInt(i.size_bytes)) / (1024.0 * 1024.0 * 1024.0);
+            // A row for every disk: `onDiskPicked` goes by the row's position.
             const text = std.fmt.bufPrintSentinel(&buf, "{s}{s}   {d:.1} GiB   {s}{s}", .{
                 if (i.is_partition) "      " else "",
-                i.path,
+                clip(i.path, 120),
                 gib,
-                i.model,
+                clip(i.model, 100),
                 if (i.mounted) "   [mounted]" else "",
-            }, 0) catch continue;
+            }, 0) catch "\u{2026}";
             const label = gtk.Label.new(text);
             label.setXalign(0);
             label.as(gtk.Widget).setMarginTop(4);
@@ -2495,7 +2521,7 @@ const HexEditor = struct {
         dlg.title.setText(common.tr("Double-click a process. Its memory opens read-only."));
         for (dlg.procs) |p| {
             var buf: [160]u8 = undefined;
-            addRow(dlg.list, std.fmt.bufPrintSentinel(&buf, "{d: >8}   {s}", .{ p.pid, p.name }, 0) catch continue);
+            addRow(dlg.list, std.fmt.bufPrintSentinel(&buf, "{d: >8}   {s}", .{ p.pid, clip(p.name, 100) }, 0) catch "\u{2026}");
         }
     }
 
@@ -2514,7 +2540,8 @@ const HexEditor = struct {
             std.fmt.bufPrintSentinel(&tbuf, "{s} (pid {d}): {d} readable regions. Double-click one.", .{ p.name, p.pid, regions.len }, 0) catch "");
         for (regions) |r| {
             var buf: [400]u8 = undefined;
-            addRow(dlg.list, std.fmt.bufPrintSentinel(&buf, "{X:0>12}-{X:0>12}  {s}  {d: >10} KiB  {s}", .{ r.start, r.end, r.perms, (r.end - r.start) / 1024, r.name }, 0) catch continue);
+            // A path in the maps file can be long; a skipped row would shift every later one onto the wrong region.
+            addRow(dlg.list, std.fmt.bufPrintSentinel(&buf, "{X:0>12}-{X:0>12}  {s}  {d: >10} KiB  {s}", .{ r.start, r.end, &r.perms, (r.end - r.start) / 1024, clip(r.name, 200) }, 0) catch "\u{2026}");
         }
     }
 
@@ -2556,10 +2583,33 @@ const HexEditor = struct {
         return all;
     }
 
+    /// The most text one window's label shows.
+    const max_shown_text = 512 * 1024;
+
+    /// `text` as far as a label should show it: cut after a whole line when it is longer.
+    fn shownText(text: []const u8) []const u8 {
+        if (text.len <= max_shown_text) return text;
+        const cut = std.mem.lastIndexOfScalar(u8, text[0..max_shown_text], '\n') orelse max_shown_text;
+        return text[0..cut];
+    }
+
     /// A read-only text window with a Copy button.
     fn showText(self: *HexEditor, title: [:0]const u8, text: []const u8) void {
-        const z = self.allocator.dupeSentinel(u8, text, 0) catch return;
-        defer self.allocator.free(z);
+        // A label lays out all its text at once: a very long one freezes the window. The Copy button keeps all of it.
+        const shown = shownText(text);
+        const tail = if (shown.len < text.len)
+            std.fmt.allocPrint(self.allocator, "\n… {d} more bytes not shown here; Copy takes all of them.", .{text.len - shown.len}) catch return
+        else
+            self.allocator.dupe(u8, "") catch return;
+        defer self.allocator.free(tail);
+        const joined = std.mem.concat(self.allocator, u8, &.{ shown, tail }) catch return;
+        defer self.allocator.free(joined);
+        const zraw = self.allocator.dupeSentinel(u8, joined, 0) catch return;
+        defer self.allocator.free(zraw);
+        // Text that is not UTF-8 (objdump of odd bytes) would make GTK complain and cut it.
+        const fixed: ?[*:0]u8 = if (glib.utf8Validate(zraw.ptr, @intCast(zraw.len), null) != 0) null else glib.utf8MakeValid(zraw.ptr, @intCast(zraw.len));
+        defer if (fixed) |f| glib.free(f);
+        const z: [:0]const u8 = if (fixed) |f| std.mem.span(f) else zraw;
         const window = gtk.Window.new();
         self.adopt(window);
         window.setTitle(title);
@@ -2752,6 +2802,8 @@ const HexEditor = struct {
 
     /// Recomputes the differences against the other file.
     fn recompare(self: *HexEditor) void {
+        // The view must not keep pointing at the ranges freed below when a later step fails.
+        self.view.setOverlay(&.{});
         self.allocator.free(self.diff_view);
         self.diff_view = &.{};
         self.allocator.free(self.diffs);
@@ -2803,9 +2855,14 @@ const HexEditor = struct {
 
     // Copy as, transforms, following values.
 
+    const max_copy_bytes = 32 << 20;
+    const max_disasm_bytes = 4 << 20;
+
     fn copyAsKind(self: *HexEditor, kind: analyze.CopyAs) void {
         const bytes = self.selectedOrAll();
         if (bytes.len == 0) return;
+        // The text is several times the bytes, held twice more for the clipboard.
+        if (bytes.len > max_copy_bytes) return self.status.setText(common.tr("Too much to copy as text: select 32 MiB or less."));
         const text = analyze.copyAs(self.allocator, bytes, kind) catch return;
         defer self.allocator.free(text);
         const z = self.allocator.dupeSentinel(u8, text, 0) catch return;
@@ -2995,6 +3052,7 @@ const HexEditor = struct {
         const s = self.view.selection() orelse return;
         const idx: usize = @intCast(ctx.dropdown.getSelected());
         if (idx >= arches.len) return;
+        if (s[1] - s[0] > max_disasm_bytes) return self.status.setText(common.tr("Too much to disassemble: select 4 MiB or less."));
         // One at a time: a second would forget the first one's copy (R3-VWR-013).
         if (self.disasm_dir != null) return self.status.setText(common.tr("A disassembly is still running."));
         // objdump reads a file: write the bytes to a temporary one.
@@ -3084,11 +3142,15 @@ const HexEditor = struct {
         self.allocator.free(self.mark_view);
         self.mark_view = &.{};
         const base: u64 = self.diskBase();
+        const shown_end = base +| self.buffer.len();
         var list: std.ArrayList(view_mod.Range) = .empty;
         for (self.bookmarks.items.items) |b| {
-            if (b.start + b.len <= base or b.start >= base + self.buffer.len()) continue;
-            const start = if (b.start > base) b.start - base else 0;
-            list.append(self.allocator, .{ .start = @intCast(start), .len = @intCast(@max(b.len, 1)), .color = 0 }) catch {};
+            // Only the part inside the window; a bookmark file may hold any numbers.
+            const b_end = b.start +| @max(b.len, 1);
+            if (b_end <= base or b.start >= shown_end) continue;
+            const start = @max(b.start, base) - base;
+            const end = @min(b_end, shown_end) - base;
+            list.append(self.allocator, .{ .start = @intCast(start), .len = @intCast(end - start), .color = 0 }) catch {};
         }
         self.mark_view = list.toOwnedSlice(self.allocator) catch &.{};
         self.view.setMarks(self.mark_view);
@@ -3198,7 +3260,8 @@ const HexEditor = struct {
             self.list.removeAll();
             for (self.editor.bookmarks.items.items) |b| {
                 var buf: [400]u8 = undefined;
-                const text = std.fmt.bufPrintSentinel(&buf, "0x{X:0>8}  {d:>6} B   {s}{s}{s}", .{ b.start, b.len, b.name, if (b.comment.len > 0) "  \u{2014}  " else "", b.comment }, 0) catch continue;
+                // One row for each bookmark, whatever its length: Edit and Delete go by the row's position.
+                const text = std.fmt.bufPrintSentinel(&buf, "0x{X:0>8}  {d:>6} B   {s}{s}{s}", .{ b.start, b.len, clip(b.name, 120), if (b.comment.len > 0) "  \u{2014}  " else "", clip(b.comment, 120) }, 0) catch "\u{2026}";
                 const label = gtk.Label.new(text);
                 label.setXalign(0);
                 label.setEllipsize(.end);
@@ -3367,6 +3430,14 @@ const HexEditor = struct {
         }
     }
 };
+
+/// At most `max` bytes of `text`, cut at a character boundary, for a line that must fit its buffer.
+fn clip(text: []const u8, max: usize) []const u8 {
+    if (text.len <= max) return text;
+    var end = max;
+    while (end > 0 and (text[end] & 0xC0) == 0x80) end -= 1;
+    return text[0..end];
+}
 
 fn submitAsk(ctx: *HexEditor.Ask) void {
     const editor = ctx.editor;

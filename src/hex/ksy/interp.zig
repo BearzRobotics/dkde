@@ -69,7 +69,7 @@ const Stream = struct {
         return self.pos >= self.data.len and self.bits_left == 0;
     }
     fn abs(self: *const Stream) usize {
-        return self.base + self.pos - @as(usize, if (self.bits_left > 0) 1 else 0);
+        return self.base + self.pos -| @as(usize, if (self.bits_left > 0) 1 else 0);
     }
 };
 
@@ -487,8 +487,15 @@ const Interp = struct {
                 else => return self.fail(obj, obj.io.abs(), "{s}: io is not a stream", .{inst.id}),
             }
         }
+        // The place and the half-read byte come back together: a position without its bit state is corrupt.
         const saved = obj.io.pos;
-        defer obj.io.pos = saved;
+        const saved_bits = obj.io.bits_left;
+        const saved_cur = obj.io.cur;
+        defer {
+            obj.io.pos = saved;
+            obj.io.bits_left = saved_bits;
+            obj.io.cur = saved_cur;
+        }
         if (inst.pos) |pe| {
             const p = try self.asInt(obj, try self.eval(obj, pe));
             if (p < 0 or p > obj.io.data.len) return self.fail(obj, obj.io.abs(), "{s} points outside the data ({d})", .{ inst.id, p });
@@ -778,8 +785,9 @@ const Interp = struct {
         defer self.depth -= 1;
         const obj = try self.arena.create(Obj);
         obj.* = .{ .td = td, .parent = parent, .io = io, .little = true, .args = args, .node = node };
-        obj.little = try self.resolveEndian(td, parent, obj);
+        // First: an endianness that asks `_root` needs it.
         if (self.root_obj == null) self.root_obj = obj;
+        obj.little = try self.resolveEndian(td, parent, obj);
         if (node) |n| n.type_name = td.name;
 
         for (td.seq) |a| {
@@ -1086,4 +1094,38 @@ test "bytes built over and over stop at a limit" {
     defer t.r.deinit();
     try std.testing.expect(t.r.message != null);
     try std.testing.expect(std.mem.indexOf(u8, t.r.message.?, "too many bytes") != null);
+}
+
+test "a computed endianness that asks for _root, and an instance that reads bits, end in a message or a value" {
+    const a = std.testing.allocator;
+    const cases = [_][]const u8{
+        \\meta:
+        \\  id: t
+        \\  endian:
+        \\    switch-on: _root.x
+        \\    cases:
+        \\      1: le
+        \\      _: be
+        \\seq:
+        \\  - id: v
+        \\    type: u2
+        ,
+        \\meta:
+        \\  id: t
+        \\seq:
+        \\  - id: first
+        \\    type: u1
+        \\    if: peek == 1
+        \\instances:
+        \\  peek:
+        \\    pos: 2
+        \\    type: b3
+        \\  after:
+        \\    value: first
+    };
+    for (cases) |src| {
+        const t = try runText(a, src, "\x01\x02\x03\x04");
+        t.f.deinit();
+        t.r.deinit();
+    }
 }

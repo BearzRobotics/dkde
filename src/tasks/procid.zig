@@ -58,16 +58,33 @@ pub fn signal(id: Id, sig: u32) Sent {
     };
 }
 
-/// Run as root with the process number, its start time and the command: the
-/// command (which ends with the number) runs only if that process still has
-/// it, checked after the password has been typed.
+/// Run as root with the process number, its start time, how many thread ids
+/// end the command, and the command: it runs only if that process still has
+/// that start time, checked after the password has been typed, and only with
+/// the thread ids that still belong to the process.
 pub const root_script =
     \\now=$(tr '\n' ' ' < "/proc/$1/stat" 2>/dev/null | awk '{ sub(/^.*\) /, ""); print $20 }')
     \\if [ "$now" != "$2" ]; then
     \\    echo "That process has ended; nothing was done." >&2
     \\    exit 3
     \\fi
+    \\pid=$1
     \\shift 2
+    \\n=$1
+    \\shift
+    \\keep=$(( $# - n ))
+    \\total=$#
+    \\i=0
+    \\while [ "$i" -lt "$total" ]; do
+    \\    a=$1
+    \\    shift
+    \\    if [ "$i" -lt "$keep" ] || [ -d "/proc/$pid/task/$a" ]; then set -- "$@" "$a"; fi
+    \\    i=$(( i + 1 ))
+    \\done
+    \\if [ "$n" -gt 0 ] && [ "$#" -le "$keep" ]; then
+    \\    echo "That process has ended; nothing was done." >&2
+    \\    exit 3
+    \\fi
     \\exec "$@"
     \\
 ;
@@ -144,11 +161,40 @@ test "the root script runs its command only for the same process" {
         .{ .start = start, .ends = 0, .prints = "ran\n" },
     };
     for (cases) |c| {
-        const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, c.start, "echo", "ran" } });
+        const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, c.start, "0", "echo", "ran" } });
         defer gpa.free(result.stdout);
         defer gpa.free(result.stderr);
         try testing.expectEqual(c.ends, result.term.exited);
         try testing.expectEqualStrings(c.prints, result.stdout);
+    }
+}
+
+test "the root script drops thread ids that no longer belong to the process" {
+    const gpa = testing.allocator;
+    var child = try sleeper();
+    defer child.kill(testing.io);
+    const id = current(@intCast(child.id.?)).?;
+    var pid_buf: [16]u8 = undefined;
+    var start_buf: [24]u8 = undefined;
+    const pid = try std.fmt.bufPrint(&pid_buf, "{d}", .{id.pid});
+    const start = try std.fmt.bufPrint(&start_buf, "{d}", .{id.start});
+    const cases = [_]struct { ids: []const []const u8, ends: u8, prints: []const u8 }{
+        .{ .ids = &.{ "4194999", pid }, .ends = 0, .prints = "x\n" },
+        .{ .ids = &.{"4194999"}, .ends = 3, .prints = "" },
+    };
+    for (cases) |c| {
+        var argv: std.ArrayList([]const u8) = .empty;
+        defer argv.deinit(gpa);
+        var count: [4]u8 = undefined;
+        const n = try std.fmt.bufPrint(&count, "{d}", .{c.ids.len});
+        try argv.appendSlice(gpa, &.{ "/bin/sh", "-c", root_script, "sh", pid, start, n, "echo", "x" });
+        try argv.appendSlice(gpa, c.ids);
+        const result = try std.process.run(gpa, testing.io, .{ .argv = argv.items });
+        defer gpa.free(result.stdout);
+        defer gpa.free(result.stderr);
+        try testing.expectEqual(c.ends, result.term.exited);
+        // `echo x <ids>`: the surviving id is the process's own number.
+        if (c.ends == 0) try testing.expect(std.mem.startsWith(u8, result.stdout, "x ") and std.mem.indexOf(u8, result.stdout, "4194999") == null);
     }
 }
 
@@ -171,7 +217,7 @@ test "the root script finds a process whose name holds a newline" {
     var start_buf: [24]u8 = undefined;
     const pid = try std.fmt.bufPrint(&pid_buf, "{d}", .{id.pid});
     const start = try std.fmt.bufPrint(&start_buf, "{d}", .{id.start});
-    const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, start, "echo", "ran" } });
+    const result = try std.process.run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", root_script, "sh", pid, start, "0", "echo", "ran" } });
     defer gpa.free(result.stdout);
     defer gpa.free(result.stderr);
     try testing.expectEqual(@as(u8, 0), result.term.exited);
