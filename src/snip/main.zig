@@ -1127,9 +1127,11 @@ fn acrossScreens(x: i32, y: i32, out_w: i32, out_h: i32) [4]u32 {
         bottom = @max(bottom, box.f_y + box.f_height);
     }
     if (i < 2) return plain;
-    const px = first.f_x - left + @divTrunc(x * first.f_width, @max(out_w, 1));
-    const py = first.f_y - top + @divTrunc(y * first.f_height, @max(out_h, 1));
-    return .{ @intCast(@max(px, 0)), @intCast(@max(py, 0)), @intCast(@max(right - left, 1)), @intCast(@max(bottom - top, 1)) };
+    // 64-bit: a coordinate of up to a million times a screen's width does not fit in 32 bits.
+    const px: i64 = @as(i64, first.f_x) - left + @divTrunc(@as(i64, x) * first.f_width, @max(out_w, 1));
+    const py: i64 = @as(i64, first.f_y) - top + @divTrunc(@as(i64, y) * first.f_height, @max(out_h, 1));
+    const max_place: i64 = std.math.maxInt(i32);
+    return .{ @intCast(std.math.clamp(px, 0, max_place)), @intCast(std.math.clamp(py, 0, max_place)), @intCast(@max(right - left, 1)), @intCast(@max(bottom - top, 1)) };
 }
 
 /// Writes the picture as a PNG into `path`, which is made for this user only from the first byte (a screenshot may

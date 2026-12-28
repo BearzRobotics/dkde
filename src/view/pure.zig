@@ -332,6 +332,25 @@ pub fn webpFrames(bytes: []const u8) usize {
     return frames;
 }
 
+/// The canvas size of an animated WebP, from its VP8X chunk (the first chunk of an extended file).
+pub fn webpCanvas(bytes: []const u8) ?struct { w: u64, h: u64 } {
+    if (bytes.len < 30 or !std.mem.eql(u8, bytes[12..16], "VP8X")) return null;
+    const w = (@as(u64, bytes[24]) | @as(u64, bytes[25]) << 8 | @as(u64, bytes[26]) << 16) + 1;
+    const h = (@as(u64, bytes[27]) | @as(u64, bytes[28]) << 8 | @as(u64, bytes[29]) << 16) + 1;
+    return .{ .w = w, .h = h };
+}
+
+/// Whether the frames of a WebP, each kept at canvas size, fit in `limit` pixels. A still picture always
+/// does (the size of that is checked when it is read); an animation with no readable canvas does not.
+pub fn webpAnimationFits(bytes: []const u8, limit: u64) bool {
+    const frames = webpFrames(bytes);
+    if (frames == 0) return true;
+    if (frames > 4000) return false;
+    const c = webpCanvas(bytes) orelse return false;
+    // At most 4000 * 2^24 * 2^24 = 2^60: no overflow.
+    return frames * c.w * c.h <= limit;
+}
+
 test "the pictures in a GIF and a WebP are counted from their structure" {
     // A 2x2 GIF with a 2-colour table and two one-byte-data frames.
     const gif = "GIF89a" ++ "\x02\x00\x02\x00" ++ "\x80\x00\x00" ++ "\x00\x00\x00\xff\xff\xff" ++
@@ -348,6 +367,53 @@ test "the pictures in a GIF and a WebP are counted from their structure" {
     const webp = "RIFF\x00\x00\x00\x00WEBP" ++ "VP8X\x0a\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++ "ANMF\x02\x00\x00\x00ab" ++ "ANMF\x00\x00\x00\x00";
     try std.testing.expectEqual(@as(usize, 2), webpFrames(webp));
     try std.testing.expectEqual(@as(usize, 0), webpFrames("RIFF....WAVEfmt "));
+}
+
+/// `value` as text a label may show: bytes that are not UTF-8 (or are NUL) become U+FFFD, and a value that
+/// does not fit is cut. Returned slice is in `buf` and ends with a NUL after its length.
+pub fn displayable(buf: []u8, value: []const u8) [:0]const u8 {
+    std.debug.assert(buf.len >= 8);
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i < value.len and n + 4 < buf.len) {
+        const len = std.unicode.utf8ByteSequenceLength(value[i]) catch 0;
+        if (len > 0 and value[i] != 0 and i + len <= value.len and std.unicode.utf8ValidateSlice(value[i..][0..len])) {
+            @memcpy(buf[n..][0..len], value[i..][0..len]);
+            n += len;
+            i += len;
+        } else {
+            @memcpy(buf[n..][0..3], "\u{FFFD}");
+            n += 3;
+            i += 1;
+        }
+    }
+    buf[n] = 0;
+    return buf[0..n :0];
+}
+
+test "EXIF text that is not UTF-8 is made displayable" {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings("Can\u{FFFD}", displayable(&buf, "Can\xe9"));
+    try std.testing.expectEqualStrings("caf\u{e9}", displayable(&buf, "caf\u{e9}"));
+    try std.testing.expectEqualStrings("a\u{FFFD}b", displayable(&buf, "a\x00b"));
+    // A cut multi-byte sequence at the end, and a value longer than the buffer.
+    try std.testing.expectEqualStrings("\u{FFFD}", displayable(&buf, "\xc3"));
+    const long = @as([200]u8, @splat(@as(u8, 'x')));
+    try std.testing.expect(displayable(&buf, &long).len < buf.len);
+}
+
+test "an animated WebP is bounded by frames times canvas, and needs a canvas" {
+    // VP8X with a 4096 x 4096 canvas (width - 1 = 0x000fff, little endian) and two frames.
+    const head = "RIFF\x00\x00\x00\x00WEBP" ++ "VP8X\x0a\x00\x00\x00" ++ "\x02\x00\x00\x00" ++ "\xff\x0f\x00" ++ "\xff\x0f\x00";
+    const two = head ++ "ANMF\x00\x00\x00\x00" ++ "ANMF\x00\x00\x00\x00";
+    try std.testing.expectEqual(@as(u64, 4096), webpCanvas(two).?.w);
+    try std.testing.expect(webpAnimationFits(two, 2 * 4096 * 4096));
+    try std.testing.expect(!webpAnimationFits(two, 2 * 4096 * 4096 - 1));
+    // No VP8X chunk first: the animation cannot be sized, so it does not fit.
+    const bare = "RIFF\x00\x00\x00\x00WEBP" ++ "ANMF\x00\x00\x00\x00" ++ "ANMF\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00";
+    try std.testing.expect(!webpAnimationFits(bare, std.math.maxInt(u64)));
+    // A still picture is not an animation.
+    try std.testing.expect(webpAnimationFits("RIFF\x00\x00\x00\x00WEBPVP8 \x00\x00\x00\x00", 1));
 }
 
 test "image names" {

@@ -75,6 +75,9 @@ const Op = union(enum) {
     }
 };
 
+/// The most memory the undo copies of crops and resizes may hold together: 1 GiB.
+const undo_budget: usize = 1 << 30;
+
 const Edit = struct {
     op: Op,
     /// The pixels before a crop or resize (a turn is undone by turning back).
@@ -623,7 +626,11 @@ const Viewer = struct {
         const on = widget.getVisible() == 0;
         widget.setVisible(@intFromBool(on));
         self.config.setBool("view", key, on) catch {};
-        if (widget == self.gallery.widget() and on) self.gallery.shown();
+        if (widget == self.gallery.widget() and on) {
+            self.fillGallery();
+            self.gallery.select(self.index);
+            self.gallery.shown();
+        }
         if (widget == self.side.as(gtk.Widget) and on) self.fillProperties();
     }
 
@@ -855,7 +862,10 @@ const Viewer = struct {
         self.updateStatus();
     }
 
+    /// Fills the thumbnail strip, but only while it is shown (it costs two widgets a picture): it is
+    /// filled again when it is turned on or fullscreen is left.
     fn fillGallery(self: *Viewer) void {
+        if (self.gallery.widget().getVisible() == 0) return;
         var uris: std.ArrayList([:0]u8) = .empty;
         defer uris.deinit(self.gpa);
         var names: std.ArrayList([]const u8) = .empty;
@@ -942,7 +952,7 @@ const Viewer = struct {
                 return;
             };
         }
-        self.loader.forget(.preload);
+        self.outstanding -|= self.loader.forget(.preload);
         self.loading = true;
         self.ask(.show, uri, true);
         // Until it arrives the old picture stays, under a busy pointer.
@@ -951,7 +961,7 @@ const Viewer = struct {
     }
 
     fn ask(self: *Viewer, kind: loader_mod.Kind, uri: [:0]const u8, urgent: bool) void {
-        self.loader.ask(kind, uri, self.generation, urgent);
+        if (!self.loader.ask(kind, uri, self.generation, urgent)) return;
         self.outstanding += 1;
         if (self.poll_timer == 0) self.poll_timer = glib.timeoutAdd(15, onPoll, self);
     }
@@ -1031,13 +1041,14 @@ const Viewer = struct {
 
     fn display(self: *Viewer, p: *Picture) void {
         self.loading = false;
+        // Before the old picture can be freed: ending a crop reads the canvas's picture.
+        if (self.canvas.cropping) self.canvas.endCrop();
         self.dropPicture();
         self.picture = p;
         self.failed = false;
         self.clearEdits();
         self.turn = pure.Turn.fromExif(p.orientation);
         self.showMessage(null);
-        if (self.canvas.cropping) self.canvas.endCrop();
         self.canvas.show(p, self.slideshow_timer != 0);
         if (p.animation) |anim| self.startAnimation(anim);
         self.noteRecent(p.uri);
@@ -1141,7 +1152,7 @@ const Viewer = struct {
         const scale: f64 = @floatFromInt(self.canvas.widget().getScaleFactor());
         const w = @as(f64, @floatFromInt(p.width)) * self.canvas.zoom * scale;
         const h = @as(f64, @floatFromInt(p.height)) * self.canvas.zoom * scale;
-        if (w < 1 or h < 1 or w > 8192 or h > 8192) return 0;
+        if (w < 1 or h < 1 or w > 8192 or h > 8192 or w * h > 16_000_000) return 0;
         if (@abs(w - @as(f64, @floatFromInt(p.width))) < 1) {
             self.canvas.setFrame(null);
             return 0;
@@ -1164,6 +1175,10 @@ const Viewer = struct {
         self.gallery.widget().setVisible(@intFromBool(!on and self.config.getBool("view", "gallery", false)));
         self.side.as(gtk.Widget).setVisible(@intFromBool(!on and self.config.getBool("view", "properties", false)));
         self.canvas.dark = on;
+        if (!on and self.gallery.widget().getVisible() != 0) {
+            self.fillGallery();
+            self.gallery.select(self.index);
+        }
         if (!on) {
             if (self.slideshow_timer != 0) self.stopSlideshow();
             self.canvas.hideCursor(false);
@@ -1255,6 +1270,17 @@ const Viewer = struct {
         const p = self.picture orelse return;
         const d = p.pixels orelse return;
         var entry: Edit = .{ .op = op, .turn_before = self.turn, .lossy_before = self.lossy };
+        if (op.lossy()) {
+            // Each crop or resize keeps a full copy of the pixels to undo it: the copies are bounded.
+            var held: usize = 0;
+            for (self.undo.items) |e| if (e.before) |b| {
+                held += b.rgba.len;
+            };
+            if (held + d.rgba.len > undo_budget) {
+                self.flash(t("Too many large edits: save the picture or undo one first."));
+                return;
+            }
+        }
         if (op.lossy()) entry.before = .{ .width = d.width, .height = d.height, .rgba = c_alloc.dupe(u8, d.rgba) catch return };
         const result = transform(d, op) catch {
             entry.deinit();
@@ -1264,9 +1290,12 @@ const Viewer = struct {
         // `transform` consumed the old pixels, so they are replaced without freeing.
         p.pixels = null;
         p.setPixels(result) catch {
-            result.deinit(c_alloc);
-            entry.deinit();
-            return;
+            // Done in memory but it cannot be drawn: keep the pixels rather than lose the picture
+            // (the shown surface is stale until the next edit or reload). The edit is recorded as usual.
+            p.pixels = result;
+            p.width = @intCast(result.width);
+            p.height = @intCast(result.height);
+            self.flash(t("Not enough memory to draw the edited picture."));
         };
         switch (op) {
             .cw => self.turn = self.turn.clockwise(),
@@ -1315,7 +1344,12 @@ const Viewer = struct {
         if (entry.before) |b| {
             p.pixels = null;
             d.deinit(c_alloc);
-            p.setPixels(b) catch {};
+            p.setPixels(b) catch {
+                // Cannot be drawn: keep the pixels rather than lose them.
+                p.pixels = b;
+                p.width = @intCast(b.width);
+                p.height = @intCast(b.height);
+            };
             entry.before = null;
         } else {
             const back: Op = switch (entry.op) {
@@ -1325,7 +1359,11 @@ const Viewer = struct {
             };
             if (transform(d, back)) |r| {
                 p.pixels = null;
-                p.setPixels(r) catch r.deinit(c_alloc);
+                p.setPixels(r) catch {
+                    p.pixels = r;
+                    p.width = @intCast(r.width);
+                    p.height = @intCast(r.height);
+                };
             } else |_| {}
         }
         self.turn = entry.turn_before;
@@ -1793,16 +1831,23 @@ const Viewer = struct {
         _ = gtk.PrintOperation.signals.draw_page.connect(op, *Viewer, &onPrintPage, self, .{});
         var err: ?*glib.Error = null;
         _ = chosen.run(op, self.window.as(gtk.Window), &err);
+        // The nested loop of the print job can outlive the window.
+        if (!isAlive(self)) {
+            if (err) |e| e.free();
+            return;
+        }
         if (err != null) self.showGError(t("Cannot print"), err);
     }
 
     fn onPrintSetup(_: *gtk.PrintOperation, _: *gtk.PrintContext, _: c_int, setup: *gtk.PageSetup, self: *Viewer) callconv(.c) void {
+        if (!isAlive(self)) return;
         const p = self.picture orelse return;
         setup.setOrientation(if (p.width > p.height) .landscape else .portrait);
     }
 
     /// The picture as large as fits the page, centred.
     fn onPrintPage(_: *gtk.PrintOperation, context: *gtk.PrintContext, _: c_int, self: *Viewer) callconv(.c) void {
+        if (!isAlive(self)) return;
         const p = self.picture orelse return;
         const cr = context.getCairoContext();
         const pw = context.getWidth();
@@ -1905,6 +1950,9 @@ const Viewer = struct {
             const name = std.mem.span(info.getName());
             if (!std.mem.endsWith(u8, name, ".trashinfo")) continue;
             const when = info.getAttributeUint64("time::modified");
+            // The record of the file just trashed was written a moment ago: older ones are not read
+            // (a Trash of thousands of entries would otherwise cost thousands of opens at each Delete).
+            if (when + 60 < @as(u64, @intCast(@max(@divTrunc(glib.getRealTime(), 1_000_000), 0)))) continue;
             if (best != null and when < best_time) continue;
             const full = std.fmt.allocPrint(self.gpa, "{s}/{s}", .{ dir_path, name }) catch continue;
             defer self.gpa.free(full);
@@ -1997,9 +2045,12 @@ const Viewer = struct {
     fn removeCurrent(self: *Viewer) void {
         if (self.index >= self.items.items.len) return;
         self.clearEdits();
+        self.stopAnimation();
+        // The canvas only borrows the picture: let go of it before it is freed.
+        if (self.canvas.cropping) self.canvas.endCrop();
+        self.canvas.show(null, false);
         if (self.picture) |p| p.destroy();
         self.picture = null;
-        self.stopAnimation();
         self.items.orderedRemove(self.index).deinit(self.gpa);
         self.saved_at = glib.getMonotonicTime();
         self.fillGallery();
@@ -2031,7 +2082,6 @@ const Viewer = struct {
             const info: *gtk.RecentInfo = @ptrCast(@alignCast(n.f_data orelse continue));
             defer info.unref();
             if (!std.mem.startsWith(u8, std.mem.span(info.getMimeType()), "image/")) continue;
-            if (info.exists() == 0) continue;
             const uri = self.gpa.dupeSentinel(u8, std.mem.span(info.getUri()), 0) catch continue;
             found.append(self.gpa, .{ .uri = uri, .when = info.getModified().toUnix() }) catch self.gpa.free(uri);
         }
@@ -2043,10 +2093,14 @@ const Viewer = struct {
         const menu = common.menubar.submenu(self.window, "recent");
         if (menu) |m| m.removeAll();
         const m = menu orelse return;
-        for (found.items, 0..) |f, i| {
-            if (i >= 10) break;
+        // Only the ones that could be listed are looked for on disk (a stat can be slow on a mount that is down).
+        var shown: usize = 0;
+        for (found.items) |f| {
+            if (shown >= 10) break;
             const file = gio.File.newForUri(f.uri);
             defer file.as(gobject.Object).unref();
+            if (file.queryExists(null) == 0) continue;
+            shown += 1;
             const base = file.getBasename() orelse continue;
             defer glib.free(base);
             var buf: [300]u8 = undefined;
@@ -2243,7 +2297,8 @@ const Viewer = struct {
         key.setYalign(0);
         key.as(gtk.Widget).addCssClass("dim-label");
         var buf: [1024]u8 = undefined;
-        const v = gtk.Label.new(std.fmt.bufPrintSentinel(&buf, "{s}", .{value}, 0) catch "");
+        // Camera text is often Latin-1: GTK is only given what is valid UTF-8.
+        const v = gtk.Label.new(pure.displayable(&buf, value));
         v.setXalign(0);
         v.setWrap(1);
         v.setWrapMode(.word_char);

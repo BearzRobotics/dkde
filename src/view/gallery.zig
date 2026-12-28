@@ -77,10 +77,15 @@ pub const Gallery = struct {
         self.current = null;
     }
 
+    /// The most thumbnail places made, so that a folder of millions of files cannot build millions of widgets.
+    pub const max_thumbs: usize = 5000;
+
     /// Shows one thumbnail place per picture, in this order.
     pub fn fill(self: *Gallery, uris: []const [:0]u8, names: []const []const u8) void {
         self.clear();
-        for (uris, names, 0..) |uri, name, i| {
+        // Thumbnails for the first `max_thumbs` pictures only: place `i` always stands for picture `i`.
+        const count = @min(uris.len, max_thumbs);
+        for (uris[0..count], names[0..count], 0..) |uri, name, i| {
             const picture = gtk.Picture.new();
             picture.setContentFit(.contain);
             picture.setCanShrink(1);

@@ -51,6 +51,13 @@ pub const Rendered = struct {
     }
 };
 
+/// The most text a page may render to (a page this long is not readable anyway): output many times the size of
+/// the file (nested lists, a table padded to its widest cell) stops here as "not enough memory".
+pub const max_text: usize = 32 << 20;
+
+/// The most colour spans kept: past this a code block is left plain.
+const max_colour_spans: usize = 50_000;
+
 const Builder = struct {
     gpa: Allocator,
     text: std.ArrayList(u8) = .empty,
@@ -59,10 +66,18 @@ const Builder = struct {
     chars: u32 = 0,
 
     fn put(self: *Builder, s: []const u8) Allocator.Error!void {
+        if (s.len > max_text - @min(self.text.items.len, max_text)) return error.OutOfMemory;
         try self.text.appendSlice(self.gpa, s);
         // Invalid UTF-8 cannot come from the parsers, but count bytes then
         // rather than fail: GTK would reject the text first.
         self.chars += @intCast(std.unicode.utf8CountCodepoints(s) catch s.len);
+    }
+
+    /// `n` spaces in one step (not a call a space: a wide table would take minutes).
+    fn pad(self: *Builder, n: usize) Allocator.Error!void {
+        if (n > max_text - @min(self.text.items.len, max_text)) return error.OutOfMemory;
+        try self.text.appendNTimes(self.gpa, ' ', n);
+        self.chars += @intCast(n);
     }
 
     fn span(self: *Builder, start: u32, style: Style) Allocator.Error!void {
@@ -72,6 +87,8 @@ const Builder = struct {
     /// Colours the code of a block that starts at character `start` and was written in the language `info` names (or a
     /// shell session, when it begins with a prompt). A language not known is left plain.
     fn colour(self: *Builder, start: u32, info: []const u8, code: []const u8) Allocator.Error!void {
+        // Each span costs a tag call on the window's thread: a large block, or a page with many, stays plain.
+        if (code.len > 64 << 10 or self.spans.items.len > max_colour_spans) return;
         const lang = if (info.len == 0 and std.mem.startsWith(u8, code, "$ ")) "sh" else info;
         const toks = try highlight.tokens(self.gpa, lang, code);
         defer self.gpa.free(toks);
@@ -146,7 +163,7 @@ pub fn render(gpa: Allocator, doc: *const md.Document) Allocator.Error!Rendered 
                     try starts.append(gpa, b.chars);
                     try b.lineBreak();
                     const indent = lists.items.len -| 1;
-                    for (0..indent) |_| try b.put("    ");
+                    try b.pad(indent * 4);
                     const list = node.parent.?;
                     if (node.task != .none) {
                         try b.put(if (node.task == .checked) "\u{2611} " else "\u{2610} ");
@@ -305,10 +322,10 @@ fn renderTable(b: *Builder, table: *const md.Node) Allocator.Error!void {
                 .center => pad / 2,
                 else => 0,
             };
-            for (0..left) |_| try b.put(" ");
+            try b.pad(left);
             try b.put(cell);
             // No trailing spaces at the end of a line.
-            if (i + 1 < widths.items.len) for (0..pad - left) |_| try b.put(" ");
+            if (i + 1 < widths.items.len) try b.pad(pad - left);
         }
         if (row.header) try b.span(row_start, .bold);
         try b.put("\n");
@@ -472,4 +489,32 @@ test "a block without a language is plain, a shell prompt makes it shell" {
     const r2 = try render(t.allocator, &shell);
     defer r2.deinit(t.allocator);
     try t.expect(hasSpan(r2, .syn_comment, "# note"));
+}
+
+test "output many times the file is stopped, not built" {
+    const t = std.testing;
+    // A table with one very wide cell and many short rows: every row would be padded to the widest.
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(t.allocator);
+    try src.appendSlice(t.allocator, "| a | b |\n|---|---|\n| ");
+    try src.appendNTimes(t.allocator, 'x', 1 << 20);
+    try src.appendSlice(t.allocator, " | y |\n");
+    for (0..2000) |_| try src.appendSlice(t.allocator, "| z | w |\n");
+    var doc = try parseForTest(t.allocator, src.items);
+    defer doc.deinit();
+    try t.expectError(error.OutOfMemory, render(t.allocator, &doc));
+}
+
+test "a block of code too large to colour is left plain" {
+    const t = std.testing;
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(t.allocator);
+    try src.appendSlice(t.allocator, "```c\n");
+    for (0..20_000) |_| try src.appendSlice(t.allocator, "if 1 \"s\" ");
+    try src.appendSlice(t.allocator, "\n```\n");
+    var doc = try parseForTest(t.allocator, src.items);
+    defer doc.deinit();
+    const r = try render(t.allocator, &doc);
+    defer r.deinit(t.allocator);
+    try t.expect(!hasSpan(r, .syn_keyword, "if"));
 }

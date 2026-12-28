@@ -7,9 +7,6 @@
 const std = @import("std");
 const font = @import("font.zig");
 
-extern fn popen(cmd: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
-extern fn pclose(f: *anyopaque) c_int;
-extern fn fread(buf: [*]u8, size: usize, n: usize, f: *anyopaque) usize;
 const Timespec = extern struct { sec: i64, nsec: i64 };
 extern fn clock_gettime(clock: c_int, spec: *Timespec) c_int;
 extern fn usleep(us: c_uint) c_int;
@@ -299,6 +296,10 @@ pub const Overlay = struct {
     level: u32 = 0,
     /// `wpctl status` while it runs, and what it has said; the commands (volume, mute, default) in flight.
     status: Child = .{},
+    /// The shell snippet that lists the cameras, while it runs, and what it has said.
+    camera_job: Child = .{},
+    camera_buf: [2048]u8 = undefined,
+    camera_len: usize = 0,
     status_buf: [32768]u8 = undefined,
     status_len: usize = 0,
     commands: [4]Child = @splat(.{}),
@@ -350,7 +351,7 @@ pub const Overlay = struct {
 
     /// True while something runs, so the main loop should look again soon.
     pub fn busy(self: *const Overlay) bool {
-        if (self.status.running() or self.refresh_wanted) return true;
+        if (self.status.running() or self.camera_job.running() or self.refresh_wanted) return true;
         for (self.commands) |c| if (c.running()) return true;
         return false;
     }
@@ -383,6 +384,17 @@ pub const Overlay = struct {
             },
             else => {},
         }
+        switch (self.camera_job.service(now, &self.camera_buf, &self.camera_len)) {
+            .done => {
+                self.camera_count = parseCameras(self.camera_buf[0..self.camera_len], &self.cameras);
+                changed = true;
+            },
+            .failed => {
+                self.camera_count = 0;
+                changed = true;
+            },
+            else => {},
+        }
         // The devices are read again once the commands have ended.
         var commands_running = false;
         for (self.commands) |c| commands_running = commands_running or c.running();
@@ -390,17 +402,14 @@ pub const Overlay = struct {
         return changed;
     }
 
-    /// The cameras: every /dev/video that can capture (index 0), by the name the kernel gives it.
+    /// Starts listing the cameras: every /dev/video that can capture (index 0), by the name the kernel gives it.
+    /// Run as a child, like `wpctl`: a camera whose sysfs file hangs must not stop the picture or the keys.
     pub fn readCameras(self: *Overlay) void {
-        var buf: [2048]u8 = undefined;
+        if (self.camera_job.running()) return;
         const script = "for d in /sys/class/video4linux/video*; do [ \"$(cat $d/index 2>/dev/null)\" = 0 ] && echo \"${d##*/}|$(cat $d/name 2>/dev/null)\"; done 2>/dev/null";
-        const pipe_file = popen(script, "r") orelse {
-            self.camera_count = 0;
-            return;
-        };
-        const n = fread(&buf, 1, buf.len, pipe_file);
-        _ = pclose(pipe_file);
-        self.camera_count = parseCameras(buf[0..n], &self.cameras);
+        const argv = [_:null]?[*:0]const u8{ "sh", "-c", script, null };
+        self.camera_len = 0;
+        if (!self.camera_job.spawn(&argv, true, nowMs())) self.camera_count = 0;
     }
 
     /// Starts recording the chosen input at 8 kHz, mono, only to read its loudness: nothing is kept.
@@ -480,6 +489,7 @@ pub const Overlay = struct {
         self.open = false;
         self.stopMeter();
         self.status.stop();
+        self.camera_job.stop();
         for (&self.commands) |*c| c.stop();
         self.refresh_wanted = false;
     }
@@ -582,18 +592,33 @@ fn rowCount(ov: *const Overlay) usize {
     return 11 + @max(1, ov.model.outputs.len) + @max(1, ov.model.inputs.len) + @max(1, ov.camera_count);
 }
 
+const Rect = struct { x: usize, y: usize, w: usize, h: usize, scale: usize };
+
+/// Where the panel is drawn on a picture of `w` x `h`, or null when it does not fit (then nothing is drawn).
+pub fn panelRect(ov: *const Overlay, w: usize, h: usize) ?Rect {
+    const scale: usize = if (h >= 1000) 2 else 1;
+    const pad = 12 * scale;
+    const pw = cols * font.width * scale + 2 * pad;
+    const ph = rowCount(ov) * font.height * scale + 2 * pad;
+    if (pw + 8 > w or ph + 8 > h) return null;
+    return .{ .x = (w - pw) / 2, .y = (h - ph) / 2, .w = pw, .h = ph, .scale = scale };
+}
+
+/// Whether the panel can be drawn on a picture of `w` x `h`: when it cannot, it must not take the keys.
+pub fn fits(ov: *const Overlay, w: usize, h: usize) bool {
+    return panelRect(ov, w, h) != null;
+}
+
 /// Draws the overlay onto an RGBA picture of `w` x `h`.
 pub fn draw(ov: *const Overlay, px: [*]u8, w: usize, h: usize) void {
-    const scale: usize = if (h >= 1000) 2 else 1;
-    const cell_w = font.width * scale;
-    const cell_h = font.height * scale;
+    const r = panelRect(ov, w, h) orelse return;
+    const scale = r.scale;
     const rows = rowCount(ov);
     const pad = 12 * scale;
-    const pw = cols * cell_w + 2 * pad;
-    const ph = rows * cell_h + 2 * pad;
-    if (pw + 8 > w or ph + 8 > h) return;
-    const px0 = (w - pw) / 2;
-    const py0 = (h - ph) / 2;
+    const pw = r.w;
+    const ph = r.h;
+    const px0 = r.x;
+    const py0 = r.y;
     const cv: Canvas = .{ .px = px, .w = w, .h = h };
     cv.rect(px0, py0, pw, ph, panel_bg, 238);
     cv.rect(px0, py0, pw, scale, border, 255);
@@ -753,6 +778,25 @@ test "keys move the choice, ask for volume, mute and default, and close" {
     try std.testing.expectEqual(Action.close, ov.key(1));
 }
 
+/// Every byte outside the panel is still 0, and the panel itself was drawn on.
+fn expectOnlyInside(ov: *const Overlay, buf: []const u8, w: usize, h: usize) !void {
+    const r = panelRect(ov, w, h).?;
+    var inside = false;
+    for (0..h) |y| for (0..w) |x| {
+        const px = buf[(y * w + x) * 4 ..][0..4];
+        if (x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h) {
+            for (px) |b| inside = inside or b != 0;
+        } else try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, px);
+    };
+    try std.testing.expect(inside);
+}
+
+test "a panel that does not fit is not opened, and one that fits is" {
+    const ov: Overlay = .{};
+    try std.testing.expect(!fits(&ov, 400, 300));
+    try std.testing.expect(fits(&ov, 1360, 742));
+}
+
 test "drawing puts pixels inside the panel and nothing outside it" {
     var ov: Overlay = .{ .open = true };
     ov.model = parseStatus("Audio\n ├─ Sinks:\n │  *   85. A [vol: 1.00]\n ├─ Sources:\n");
@@ -762,10 +806,7 @@ test "drawing puts pixels inside the panel and nothing outside it" {
     defer std.testing.allocator.free(buf);
     @memset(buf, 0);
     draw(&ov, buf.ptr, w, h);
-    try std.testing.expectEqual(@as(u8, 0), buf[0]); // the corner is untouched
-    var lit = false;
-    for (buf[(h / 2 * w + w / 2) * 4 ..][0..4]) |b| lit = lit or b != 0;
-    try std.testing.expect(lit); // the middle is inside the panel
+    try expectOnlyInside(&ov, buf, w, h);
 }
 
 test "cameras come from the sysfs lines, and only the capture ones are listed" {
@@ -802,8 +843,7 @@ test "drawing with cameras and the meter on stays inside the panel" {
     defer std.testing.allocator.free(buf);
     @memset(buf, 0);
     draw(&ov, buf.ptr, w, h);
-    try std.testing.expectEqual(@as(u8, 0), buf[0]);
-    try std.testing.expectEqual(@as(u8, 0), buf[(h * w - 1) * 4]);
+    try expectOnlyInside(&ov, buf, w, h);
     ov.meter_pid = -1; // not a real process: nothing to stop
 }
 

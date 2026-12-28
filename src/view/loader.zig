@@ -131,7 +131,7 @@ pub const Loader = struct {
     /// Stops the worker (after the picture it is reading) and drops what
     /// was not collected.
     pub fn stop(self: *Loader) void {
-        self.ask(.quit, "", 0, true);
+        _ = self.ask(.quit, "", 0, true);
         if (self.thread) |t| t.join();
         while (self.jobs.tryPop()) |j| freeJob(@ptrCast(@alignCast(j)));
         while (self.done.tryPop()) |r| @as(*Result, @ptrCast(@alignCast(r))).destroy();
@@ -139,31 +139,48 @@ pub const Loader = struct {
         self.done.unref();
     }
 
-    /// Queues work; `urgent` work goes before everything waiting.
-    pub fn ask(self: *Loader, kind: Kind, uri: []const u8, generation: u64, urgent: bool) void {
-        const job = c_alloc.create(Job) catch return;
+    /// Queues work; `urgent` work goes before everything waiting. True when a result will come back
+    /// through `poll` (false when the job could not be made, or for `.quit`), so the caller's count of
+    /// waiting results stays right.
+    pub fn ask(self: *Loader, kind: Kind, uri: []const u8, generation: u64, urgent: bool) bool {
+        const job = c_alloc.create(Job) catch return false;
         job.* = .{ .kind = kind, .uri = c_alloc.dupeSentinel(u8, uri, 0) catch {
             c_alloc.destroy(job);
-            return;
+            return false;
         }, .generation = generation };
         if (self.thread == null and kind != .quit) {
             // No thread could be started: do it here.
-            if (run(job)) |r| self.done.push(r);
+            var answered = false;
+            if (run(job)) |r| {
+                self.done.push(r);
+                answered = true;
+            }
             freeJob(job);
-            return;
+            return answered;
         }
         if (urgent) self.jobs.pushFront(job) else self.jobs.push(job);
+        return kind != .quit;
     }
 
-    /// Drops queued work of `kind` (when the user has moved on).
-    pub fn forget(self: *Loader, kind: Kind) void {
+    /// Drops queued work of `kind` (when the user has moved on). Returns how many jobs were dropped:
+    /// none of them will bring a result, which the caller must stop waiting for.
+    pub fn forget(self: *Loader, kind: Kind) usize {
+        var dropped: usize = 0;
         var keep: std.ArrayList(*Job) = .empty;
         defer keep.deinit(c_alloc);
         while (self.jobs.tryPop()) |raw| {
             const j: *Job = @ptrCast(@alignCast(raw));
-            if (j.kind == kind) freeJob(j) else keep.append(c_alloc, j) catch freeJob(j);
+            if (j.kind == kind) {
+                freeJob(j);
+                dropped += 1;
+            } else keep.append(c_alloc, j) catch {
+                // A job that is lost brings no result either.
+                if (j.kind != .quit) dropped += 1;
+                freeJob(j);
+            };
         }
         for (keep.items) |j| self.jobs.push(j);
+        return dropped;
     }
 
     /// One finished piece of work, if any.
@@ -228,8 +245,17 @@ pub fn load(uri: [:0]const u8) LoadError!*Picture {
     var contents: [*]u8 = undefined;
     var len: usize = 0;
     if (file.loadContents(null, &contents, &len, null, null) == 0) return error.Read;
-    defer glib.free(contents);
-    const bytes = try c_alloc.dupe(u8, contents[0..len]);
+    // The size asked for above may be missing or old: the length read is checked too, and glib's copy is
+    // let go before the decode, so the file is not held three times.
+    if (len > max_file_bytes) {
+        glib.free(contents);
+        return error.Read;
+    }
+    const bytes = c_alloc.dupe(u8, contents[0..len]) catch {
+        glib.free(contents);
+        return error.OutOfMemory;
+    };
+    glib.free(contents);
     errdefer c_alloc.free(bytes);
     const p = try fromBytes(uri, bytes);
     p.stamp = stamp;
@@ -262,11 +288,11 @@ pub fn fromBytes(uri: [:0]const u8, bytes: []u8) LoadError!*Picture {
     // A moving picture keeps every frame in memory: the pictures it holds, each as large as the screen it
     // draws, must fit in what a still one may use (read from the file's structure, before anything is made).
     if (std.mem.eql(u8, kind, "GIF")) {
-        if (pure.gifFrames(bytes)) |g| if (g.frames * g.width * g.height > imgcodec.pixelLimit()) return error.TooBig;
+        // A GIF whose blocks cannot be followed cannot be counted, so it is not played.
+        const g = pure.gifFrames(bytes) orelse return error.Unsupported;
+        if (g.frames * g.width * g.height > imgcodec.pixelLimit()) return error.TooBig;
     } else if (std.mem.eql(u8, kind, "WebP")) {
-        const frames = pure.webpFrames(bytes);
-        // The size is in the header the loader reads next; without it, the frame count alone is bounded.
-        if (frames > 4000) return error.TooBig;
+        if (!pure.webpAnimationFits(bytes, imgcodec.pixelLimit())) return error.TooBig;
     }
     return fromPixbuf(uri, bytes, orientation);
 }
@@ -600,4 +626,25 @@ test "a picture declaring more pixels than the limit gets no thumbnail" {
     try std.testing.expect(!smallEnough(path));
     _ = std.c.unlink(path);
     _ = std.c.rmdir(root);
+}
+
+test "forgetting queued preloads reports how many results will never come" {
+    // No worker thread: the jobs stay queued, as when the worker is busy with a large picture.
+    var l: Loader = .{ .jobs = glib.AsyncQueue.new(), .done = glib.AsyncQueue.new() };
+    defer {
+        while (l.jobs.tryPop()) |j| freeJob(@ptrCast(@alignCast(j)));
+        l.jobs.unref();
+        l.done.unref();
+    }
+    for ([_]Kind{ .preload, .thumb, .preload, .show }) |kind| {
+        const job = try c_alloc.create(Job);
+        job.* = .{ .kind = kind, .uri = try c_alloc.dupeSentinel(u8, "file:///x", 0), .generation = 1 };
+        l.jobs.push(job);
+    }
+    try std.testing.expectEqual(@as(usize, 2), l.forget(.preload));
+    try std.testing.expectEqual(@as(usize, 0), l.forget(.preload));
+    // What is kept stays in its order.
+    const first: *Job = @ptrCast(@alignCast(l.jobs.tryPop().?));
+    defer freeJob(first);
+    try std.testing.expectEqual(Kind.thumb, first.kind);
 }

@@ -875,7 +875,8 @@ const Help = struct {
         buffer.setText(text, @intCast(text.len));
         var start: gtk.TextIter = undefined;
         var end: gtk.TextIter = undefined;
-        for (rendered.spans) |s| {
+        // Each tag call splits the text tree: a bound keeps the window answering on a page made to have millions.
+        for (rendered.spans[0..@min(rendered.spans.len, 200_000)]) |s| {
             buffer.getIterAtOffset(&start, @intCast(s.start));
             buffer.getIterAtOffset(&end, @intCast(s.end));
             buffer.applyTagByName(@tagName(s.style), &start, &end);

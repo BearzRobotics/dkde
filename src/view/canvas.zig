@@ -528,6 +528,8 @@ pub const Canvas = struct {
         const surface = self.frame orelse p.surface;
         // An animation changes too often to be worth it.
         if (p.animation != null) return 0;
+        // Scaling a huge picture here would stop the window for seconds: the cheap scaling of the draw serves.
+        if (@as(u64, @intCast(surface.imageGetWidth())) * @as(u64, @intCast(surface.imageGetHeight())) > 60_000_000) return 0;
         const scale: f64 = @floatFromInt(self.area.as(gtk.Widget).getScaleFactor());
         const iw = @as(f64, @floatFromInt(p.width)) * self.zoom;
         const ih = @as(f64, @floatFromInt(p.height)) * self.zoom;

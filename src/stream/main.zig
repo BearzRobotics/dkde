@@ -84,8 +84,12 @@ var screen_taken: bool = false;
 var saved_termios: Termios = .{};
 var have_saved: bool = false;
 var saved_tty: c_int = -1;
+/// The running stream, so that `fail` can remove the shared-memory pictures the terminal may not have taken
+/// (they are memory, and stay until reboot).
+var current: ?*Stream = null;
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    if (current) |s| s.forgetAll();
     if (screen_taken) {
         screen_taken = false;
         _ = write(saved_tty, Stream.leave.ptr, Stream.leave.len);
@@ -271,6 +275,8 @@ const Stream = struct {
                 self.buf_w = b.width;
                 self.buf_h = b.height;
                 self.buf_stride = b.stride;
+                // `buffer_done` exists from version 3 on: an older compositor sends no more than this.
+                if (self.screencopy_version < 3) self.copy(frame);
             },
             .flags => |f| self.y_invert = f.flags.y_invert,
             .buffer_done => self.copy(frame),
@@ -429,7 +435,9 @@ const Stream = struct {
                 // Shift+F8 opens and closes the sound overlay; while it is open it has every key.
                 if (k.code == 66 and k.mods.shift and !k.mods.ctrl and !k.mods.alt) {
                     if (k.state == .press) {
-                        if (self.overlay.open) self.overlay.hide() else {
+                        if (self.overlay.open) self.overlay.hide() else if (self.buffer_shape[1] > 0 and !sound.fits(&self.overlay, self.buffer_shape[0], self.buffer_shape[1])) {
+                            // Too small to draw: the keys stay with the program, not with a panel nobody can see.
+                        } else {
                             self.overlay.open = true;
                             self.overlay.refresh();
                             self.releaseAll(t); // the panel takes the keys, so their releases would not reach the program
@@ -684,6 +692,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     if (tty < 0) tty = open("/dev/tty", O_RDWR);
     if (tty < 0) fail("no terminal to draw on (DKDE_TTY and /dev/tty cannot be opened)", .{});
     var self: Stream = .{ .tty = tty, .display = undefined, .min_interval_ms = 1000 / fps, .stats = stats };
+    current = &self;
     self.measure();
     if (getenv("DKDE_STREAM_KEYLOG")) |path| self.keylog = open(path, O_RDWR | O_CREAT | 0o2000, @as(c_uint, 0o600));
     if (measure_only) {

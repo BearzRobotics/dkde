@@ -117,6 +117,8 @@ fn functionalCode(final: u8, number: u32) ?u32 {
 pub const Parser = struct {
     buf: [64]u8 = undefined,
     len: usize = 0,
+    /// Set when a sequence outgrew `buf`: its remaining bytes are dropped up to its final byte, not typed.
+    skipping: bool = false,
     /// Mods of the plain-byte fallback are released again after each tap.
     pub const max_events = 8;
 
@@ -125,11 +127,15 @@ pub const Parser = struct {
         for (bytes) |b| self.byte(b, ctx, sink);
     }
 
-    /// A lone Escape that nothing followed is the Escape key.
+    /// A lone Escape that nothing followed is the Escape key. A half sequence (cut by the terminal) is dropped
+    /// after the same pause, or the next letter typed would be taken for its end.
     pub fn flushEscape(self: *Parser, ctx: anytype, comptime sink: anytype) void {
         if (self.len == 1 and self.buf[0] == 27) {
             self.len = 0;
             tap(1, .{}, ctx, sink);
+        } else {
+            self.len = 0;
+            self.skipping = false;
         }
     }
 
@@ -144,6 +150,10 @@ pub const Parser = struct {
     }
 
     fn byte(self: *Parser, b: u8, ctx: anytype, comptime sink: anytype) void {
+        if (self.skipping) {
+            if (b >= 0x40 and b <= 0x7e) self.skipping = false;
+            return;
+        }
         if (self.len == 0) {
             if (b == 27) {
                 self.buf[0] = 27;
@@ -170,6 +180,7 @@ pub const Parser = struct {
         }
         if (self.len >= self.buf.len) {
             self.len = 0;
+            self.skipping = !(b >= 0x40 and b <= 0x7e);
             return;
         }
         self.buf[self.len] = b;
@@ -325,6 +336,34 @@ test "garbage does not crash and does not wedge the parser" {
     var p: Parser = .{};
     var got: Collect = .{};
     p.feed("\x1b[\x1b[1;2;3;4;5;6;7u\x1b[<1;2;3;4M\xff\xfe\x1b[99999999999999u", &got, Collect.add);
+    // Whatever the garbage made, the parser is not left inside a sequence: `a` is exactly press and release.
+    try std.testing.expect(!p.pending());
+    got.n = 0;
     p.feed("a", &got, Collect.add);
-    try std.testing.expect(got.n >= 2);
+    try std.testing.expectEqual(@as(usize, 2), got.n);
+    try std.testing.expectEqual(@as(u32, 30), got.events[0].key.code);
+    try std.testing.expectEqual(KeyState.press, got.events[0].key.state);
+    try std.testing.expectEqual(@as(u32, 30), got.events[1].key.code);
+    try std.testing.expectEqual(KeyState.release, got.events[1].key.state);
+}
+
+test "a half sequence is dropped by the pause, and an overlong one is not typed" {
+    var p: Parser = .{};
+    var got: Collect = .{};
+    p.feed("\x1b[1;", &got, Collect.add);
+    p.flushEscape(&got, Collect.add);
+    try std.testing.expect(!p.pending());
+    p.feed("a", &got, Collect.add);
+    try std.testing.expectEqual(@as(usize, 2), got.n);
+    try std.testing.expectEqual(@as(u32, 30), got.events[0].key.code);
+
+    // 100 parameter bytes: the part past the buffer is swallowed up to the final byte, then keys work again.
+    var q: Parser = .{};
+    var more: Collect = .{};
+    q.feed("\x1b[" ++ @as([100]u8, @splat(@as(u8, '1'))) ++ "u", &more, Collect.add);
+    try std.testing.expectEqual(@as(usize, 0), more.n);
+    const before = more.n;
+    q.feed("a", &more, Collect.add);
+    try std.testing.expectEqual(before + 2, more.n);
+    try std.testing.expectEqual(@as(u32, 30), more.events[more.n - 1].key.code);
 }
