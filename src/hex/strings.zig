@@ -13,13 +13,24 @@ fn printable(c: u8) bool {
 /// ASCII runs and UTF-16LE runs (ASCII characters followed by a zero byte) of
 /// at least `min_len` characters, in file order, at most `max_hits` of them.
 pub fn extract(allocator: std.mem.Allocator, data: []const u8, min_len: usize, max_hits: usize) ![]Hit {
+    return (try extractCancellable(allocator, data, min_len, max_hits, null)).?;
+}
+
+/// As `extract`; null (nothing allocated) when `cancel` was set meanwhile.
+pub fn extractCancellable(allocator: std.mem.Allocator, data: []const u8, min_len: usize, max_hits: usize, cancel: ?*const std.atomic.Value(bool)) !?[]Hit {
     var out: std.ArrayList(Hit) = .empty;
     errdefer out.deinit(allocator);
     // A run of no characters would be "found" at every offset without moving on.
     const min = @max(min_len, 1);
 
     var i: usize = 0;
+    var steps: usize = 0;
     while (i < data.len and out.items.len < max_hits) {
+        steps +%= 1;
+        if (cancel) |c| if (steps % 4096 == 0 and c.load(.acquire)) {
+            out.deinit(allocator);
+            return null;
+        };
         // ASCII.
         var j = i;
         while (j < data.len and printable(data[j])) j += 1;
@@ -43,7 +54,7 @@ pub fn extract(allocator: std.mem.Allocator, data: []const u8, min_len: usize, m
             return a.offset < b.offset;
         }
     }.less);
-    return out.toOwnedSlice(allocator);
+    return try out.toOwnedSlice(allocator);
 }
 
 /// The text of a hit, wide ones narrowed to ASCII, written into `buf`.
@@ -60,6 +71,19 @@ pub fn text(data: []const u8, hit: Hit, buf: []u8) []const u8 {
         @memcpy(buf[0..n], data[hit.offset..][0..n]);
     }
     return buf[0..n];
+}
+
+test "a cancelled scan returns nothing and leaks nothing" {
+    const a = std.testing.allocator;
+    const data = try a.alloc(u8, 1 << 20);
+    defer a.free(data);
+    @memset(data, 0);
+    var stop = std.atomic.Value(bool).init(true);
+    try std.testing.expect((try extractCancellable(a, data, 4, 100, &stop)) == null);
+    var go = std.atomic.Value(bool).init(false);
+    const hits = (try extractCancellable(a, data, 4, 100, &go)).?;
+    defer a.free(hits);
+    try std.testing.expectEqual(@as(usize, 0), hits.len);
 }
 
 test "finds ascii and wide strings" {

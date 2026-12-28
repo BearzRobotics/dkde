@@ -16,11 +16,15 @@
 //! Landlock is missing the helper still runs, limited but not shut in, and says
 //! so once in the log (by design: docs/manpages/dkde-pdf.1.md).
 //!
-//! The boundary is the drawing only (R5-PDF-002). Parsing the document structure, text layout for
-//! search and copy, links, forms, annotations and the ebook parse run in the window's process:
-//! editing needs the parsed document there, and the helper protocol carries pixels, not glyph
-//! layouts. The drawing never runs on the window's thread: it is asked for from a job (main.zig
-//! `RenderJob`), which the window can cancel.
+//! The boundary (R5-PDF-002): the drawing, and the text layout of a page (`Kind.text`) that Find and
+//! the scan for pages without text (OCR) use, run in the helper. Neither runs on the window's thread:
+//! they are asked for from jobs (main.zig `RenderJob`, `SearchJob`, `ScanJob`), which the window can
+//! cancel. What still runs in the window's process: the parse of the document structure (editing
+//! needs the parsed document there), the layout of a page for selecting, copying and showing a match
+//! (the window asks for it one page at a time, and adopts the helper's layouts of the pages a search
+//! found), links, forms, annotations, and the ebook parse (`book.Book.open`, `find`). Moving those
+//! needs the helper to answer many small questions in the middle of editing, which the one-request,
+//! one-reply protocol here cannot do without being redesigned.
 //!
 //! Wire format: native-endian structs, over the helper's stdin and stdout.
 
@@ -29,6 +33,7 @@ const glib = @import("glib2");
 const cairo = @import("cairo1");
 const render = @import("pdfrender");
 const imgcodec = @import("imgcodec");
+const pdf = @import("pdf");
 const book = @import("book.zig");
 const shaper = @import("shaper.zig");
 
@@ -84,7 +89,7 @@ pub fn fittingRatio(w: f64, h: f64, wanted: f64) f64 {
 /// The largest document the helper is given (R5-PDF-007).
 const max_document = 1 << 30;
 
-const Kind = enum(u32) { open = 1, render = 2, open_book = 3, render_book = 4 };
+const Kind = enum(u32) { open = 1, render = 2, open_book = 3, render_book = 4, text = 5 };
 
 const Request = extern struct {
     kind: u32,
@@ -118,6 +123,23 @@ const BookPage = extern struct {
     /// Nonzero: a comic page (see `book.options`).
     comic: u32,
 };
+
+/// The helper's answer to `Kind.text` (a: the page): when `status` is 0, `text_len` bytes of text and `box_count`
+/// `WireBox`es follow.
+const TextReply = extern struct {
+    /// 0: laid out. 1: the page could not be laid out.
+    status: u32,
+    box_count: u32,
+    text_len: u32,
+    sandbox: u32,
+};
+
+/// `pdf.text.Box` on the wire.
+const WireBox = extern struct { start: u32, end: u32, x0: f64, y0: f64, x1: f64, y1: f64 };
+
+/// The most text and glyph boxes one page's answer may hold; a larger one is a helper gone wrong.
+const max_page_text = 32 << 20;
+const max_page_boxes = 1 << 20;
 
 const Reply = extern struct {
     /// 0: drawn. 1: the page could not be drawn. 2: the file could not be opened.
@@ -415,6 +437,61 @@ pub const Helper = struct {
         return .failed;
     }
 
+    /// What `pageText` came to: `.drawn` means the layout is there (the name is shared with drawing).
+    pub const TextAnswer = struct { outcome: Outcome, layout: ?pdf.text.Layout = null };
+
+    /// The text of page `index` with the position of every glyph, laid out in the helper (R5-PDF-002). The
+    /// layout is allocated from `a`; the caller frees it. For a thread of its own, as `drawCancellable`:
+    /// `.aborted` is a cancel, or the window thread taking the helper (the caller may ask again).
+    pub fn pageText(self: *Helper, a: std.mem.Allocator, doc: *render.Document, index: usize, cancel: ?*const std.atomic.Value(bool)) TextAnswer {
+        if (doc.bytes.len > max_document or doc.password.len > 4096) return .{ .outcome = .failed };
+        if (!self.acquire(cancel)) return .{ .outcome = if (cancel != null) .aborted else .failed };
+        defer self.release();
+        for (0..2) |_| {
+            if (!self.alive() and !self.start()) return .{ .outcome = .failed };
+            self.arm();
+            switch (self.textExchange(a, doc, index)) {
+                .layout => |l| return .{ .outcome = .drawn, .layout = l },
+                .page_failed => return .{ .outcome = .failed },
+                .broken => {},
+            }
+            self.stop();
+            if (self.aborted()) return .{ .outcome = .aborted };
+            if (self.timed_out) return .{ .outcome = .failed };
+        }
+        return .{ .outcome = .failed };
+    }
+
+    const TextResult = union(enum) { layout: pdf.text.Layout, page_failed, broken };
+
+    fn textExchange(self: *Helper, a: std.mem.Allocator, doc: *render.Document, index: usize) TextResult {
+        if (!self.give(doc)) return .broken;
+        const req: Request = .{ .kind = @backingInt(Kind.text), .a = @intCast(index), .b = 0, .c = 0 };
+        if (!self.sendAll(std.mem.asBytes(&req))) return .broken;
+        var reply: TextReply = undefined;
+        if (!self.readAll(std.mem.asBytes(&reply))) return .broken;
+        self.noteSandbox(reply.sandbox);
+        if (reply.status != 0) return .page_failed;
+        if (reply.text_len > max_page_text or reply.box_count > max_page_boxes) return .broken;
+        // `errdefer` does not run for a `.broken` result: these are freed unless the layout is returned.
+        var handed_over = false;
+        const text = a.alloc(u8, reply.text_len) catch return .broken;
+        defer if (!handed_over) a.free(text);
+        if (!self.readAll(text)) return .broken;
+        const wire = a.alloc(WireBox, reply.box_count) catch return .broken;
+        defer a.free(wire);
+        if (!self.readAll(std.mem.sliceAsBytes(wire))) return .broken;
+        const boxes = a.alloc(pdf.text.Box, reply.box_count) catch return .broken;
+        defer if (!handed_over) a.free(boxes);
+        for (wire, boxes) |w, *b| {
+            // The helper is the part that reads hostile files: its offsets are not trusted.
+            if (w.start > w.end or w.end > text.len) return .broken;
+            b.* = .{ .start = w.start, .end = w.end, .rect = .{ .x0 = w.x0, .y0 = w.y0, .x1 = w.x1, .y1 = w.y1 } };
+        }
+        handed_over = true;
+        return .{ .layout = .{ .text = text, .boxes = boxes } };
+    }
+
     fn exchange(self: *Helper, doc: *render.Document, index: usize, scale: f64, m: cairo.Matrix, w: c_int, h: c_int, cr: *cairo.Context, diag: *render.Diag) bool {
         if (!self.give(doc)) return false;
         const req: Request = .{ .kind = @backingInt(Kind.render), .a = @intCast(index), .b = @intCast(w), .c = @intCast(h) };
@@ -646,7 +723,12 @@ pub fn runHelper() u8 {
     imgcodec.isolate_decoding = false;
     const level = shutIn();
     var doc: ?*render.Document = null;
-    defer if (doc) |d| d.close();
+    // The text layout's renderer reads `doc`: it goes first.
+    var text_renderer: ?pdf.Renderer = null;
+    defer {
+        if (text_renderer) |*t| t.deinit();
+        if (doc) |d| d.close();
+    }
     var diag = render.Diag.init(gpa);
     defer diag.deinit();
     // At most one of `doc` and `novel` is held.
@@ -662,6 +744,8 @@ pub fn runHelper() u8 {
         if (!fdRead(std.mem.asBytes(&req))) return 0;
         switch (req.kind) {
             @backingInt(Kind.open) => {
+                if (text_renderer) |*t| t.deinit();
+                text_renderer = null;
                 if (doc) |d| d.close();
                 doc = null;
                 if (novel) |b| b.close();
@@ -715,7 +799,36 @@ pub fn runHelper() u8 {
                     for (0..h) |y| if (!fdWrite(data[y * stride ..][0 .. w * 4])) return 0;
                 }
             },
+            @backingInt(Kind.text) => {
+                const d = doc orelse return 1;
+                var status: u32 = 1;
+                var lay: ?pdf.text.Layout = null;
+                defer if (lay) |*l| l.deinit(gpa);
+                if (text_renderer == null) text_renderer = pdf.Renderer.init(&d.doc, .{ .graphics = false });
+                if (pdf.pages.page(&d.doc, d.pages, req.a)) |p| {
+                    if (text_renderer.?.render(gpa, p)) |list| {
+                        var dl = list;
+                        defer dl.deinit();
+                        if (pdf.text.layout(gpa, &dl)) |l| {
+                            lay = l;
+                            status = 0;
+                        } else |_| {}
+                    } else |_| {}
+                }
+                if (status == 0 and (lay.?.text.len > max_page_text or lay.?.boxes.len > max_page_boxes)) status = 1;
+                const reply: TextReply = .{ .status = status, .box_count = if (lay) |l| @intCast(l.boxes.len) else 0, .text_len = if (lay) |l| @intCast(l.text.len) else 0, .sandbox = level };
+                if (!fdWrite(std.mem.asBytes(&reply))) return 0;
+                if (status == 0) {
+                    if (!fdWrite(lay.?.text)) return 0;
+                    for (lay.?.boxes) |b| {
+                        const w: WireBox = .{ .start = b.start, .end = b.end, .x0 = b.rect.x0, .y0 = b.rect.y0, .x1 = b.rect.x1, .y1 = b.rect.y1 };
+                        if (!fdWrite(std.mem.asBytes(&w))) return 0;
+                    }
+                }
+            },
             @backingInt(Kind.open_book) => {
+                if (text_renderer) |*t| t.deinit();
+                text_renderer = null;
                 if (doc) |d| d.close();
                 doc = null;
                 if (novel) |b| b.close();
@@ -885,4 +998,73 @@ test "the helper's deadline covers the whole exchange" {
     try std.testing.expect(h.left() > 0 and h.left() <= page_timeout_ms);
     h.deadline = glib.getMonotonicTime() - 1;
     try std.testing.expectEqual(@as(c_int, 0), h.left());
+}
+
+extern fn pipe(fds: *[2]c_int) c_int;
+
+/// A helper whose two ends are pipes the test holds: `request` reads what the parent sent, `reply` is where the
+/// helper's answer is written. The document is already "loaded", so only the text request goes out.
+const FakeHelper = struct {
+    h: Helper = .{},
+    doc: *render.Document,
+    request: c_int,
+    reply: c_int,
+
+    fn init(doc: *render.Document) !FakeHelper {
+        var to: [2]c_int = undefined;
+        var from: [2]c_int = undefined;
+        try std.testing.expectEqual(@as(c_int, 0), pipe(&to));
+        try std.testing.expectEqual(@as(c_int, 0), pipe(&from));
+        var f: FakeHelper = .{ .doc = doc, .request = to[0], .reply = from[1] };
+        f.h.to = to[1];
+        f.h.from = from[0];
+        f.h.loaded = doc.serial;
+        f.h.arm();
+        return f;
+    }
+
+    fn deinit(self: *FakeHelper) void {
+        _ = close(self.h.to);
+        _ = close(self.h.from);
+        _ = close(self.request);
+        _ = close(self.reply);
+    }
+
+    fn answer(self: *FakeHelper, status: u32, text: []const u8, boxes: []const WireBox) void {
+        const head: TextReply = .{ .status = status, .box_count = @intCast(boxes.len), .text_len = @intCast(text.len), .sandbox = 2 };
+        _ = write(self.reply, std.mem.asBytes(&head).ptr, @sizeOf(TextReply));
+        if (text.len > 0) _ = write(self.reply, text.ptr, text.len);
+        if (boxes.len > 0) _ = write(self.reply, std.mem.sliceAsBytes(boxes).ptr, boxes.len * @sizeOf(WireBox));
+    }
+};
+
+test "a page's text comes back from the helper with its boxes, and a bad offset is refused" {
+    const gpa = std.testing.allocator;
+    const doc = try render.Document.openFromMemory(gpa, @embedFile("testdata/unsigned.pdf"));
+    defer doc.close();
+    var f = try FakeHelper.init(doc);
+    defer f.deinit();
+
+    f.answer(0, "Hi", &.{ .{ .start = 0, .end = 1, .x0 = 1, .y0 = 2, .x1 = 3, .y1 = 4 }, .{ .start = 1, .end = 2, .x0 = 3, .y0 = 2, .x1 = 5, .y1 = 4 } });
+    switch (f.h.textExchange(gpa, doc, 0)) {
+        .layout => |l| {
+            var lay = l;
+            defer lay.deinit(gpa);
+            try std.testing.expectEqualStrings("Hi", lay.text);
+            try std.testing.expectEqual(@as(usize, 2), lay.boxes.len);
+            try std.testing.expectEqual(@as(f64, 5), lay.boxes[1].rect.x1);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    // The request that went out names the text kind and the page.
+    var req: Request = undefined;
+    try std.testing.expectEqual(@as(isize, @sizeOf(Request)), read(f.request, std.mem.asBytes(&req).ptr, @sizeOf(Request)));
+    try std.testing.expectEqual(@backingInt(Kind.text), req.kind);
+
+    // A box that reaches past the text is the helper gone wrong, not a layout.
+    f.answer(0, "Hi", &.{.{ .start = 1, .end = 9, .x0 = 0, .y0 = 0, .x1 = 1, .y1 = 1 }});
+    try std.testing.expect(f.h.textExchange(gpa, doc, 0) == .broken);
+    // A page the helper could not lay out is not a broken helper.
+    f.answer(1, "", &.{});
+    try std.testing.expect(f.h.textExchange(gpa, doc, 0) == .page_failed);
 }

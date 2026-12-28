@@ -1007,19 +1007,27 @@ pub fn betaI(a: f64, b: f64, x: f64) f64 {
 }
 
 /// The x where an increasing function `cdf` reaches `p`, found by bracketing and bisection.
-pub fn invert(comptime cdf: fn (f64, f64, f64, f64) f64, p: f64, a: f64, b: f64, c: f64, lo0: f64, hi0: f64) f64 {
+/// Each step is counted against the entry's time limit and Cancel (R7-CALC-015: chisqdistinv(0.5, 1e14) ran 4.8 s unstoppable).
+pub fn invert(comptime cdf: fn (f64, f64, f64, f64) f64, p: f64, a: f64, b: f64, c: f64, lo0: f64, hi0: f64) Error!f64 {
     var lo = lo0;
     var hi = hi0;
     if (std.math.isInf(hi)) {
         hi = 1;
-        while (cdf(hi, a, b, c) < p and hi < 1e300) hi *= 2;
+        while (cdf(hi, a, b, c) < p and hi < 1e300) {
+            try tickStep();
+            hi *= 2;
+        }
     }
     if (std.math.isInf(lo)) {
         lo = -1;
-        while (cdf(lo, a, b, c) > p and lo > -1e300) lo *= 2;
+        while (cdf(lo, a, b, c) > p and lo > -1e300) {
+            try tickStep();
+            lo *= 2;
+        }
     }
     var i: usize = 0;
     while (i < 400) : (i += 1) {
+        try tickStep();
         const mid = lo + (hi - lo) / 2;
         if (mid == lo or mid == hi) break;
         if (cdf(mid, a, b, c) < p) lo = mid else hi = mid;
@@ -1168,7 +1176,7 @@ fn chisqdistinv(_: *const Ctx, a: []const Number) Error!Number {
     if (k <= 0) return error.Domain;
     if (p == 0) return res(0);
     if (p == 1) return error.Domain;
-    return res(invert(cdfChi, p, k, 0, 0, 0, std.math.inf(f64)));
+    return res(try invert(cdfChi, p, k, 0, 0, 0, std.math.inf(f64)));
 }
 
 fn weibulldist(_: *const Ctx, a: []const Number) Error!Number {
@@ -1212,7 +1220,7 @@ fn tdistinv(_: *const Ctx, a: []const Number) Error!Number {
     if (v <= 0) return error.Domain;
     if (p <= 0 or p >= 1) return error.Domain;
     if (p == 0.5) return res(0);
-    return res(invert(cdfT, p, v, 0, 0, -std.math.inf(f64), std.math.inf(f64)));
+    return res(try invert(cdfT, p, v, 0, 0, -std.math.inf(f64), std.math.inf(f64)));
 }
 
 fn fdist(_: *const Ctx, a: []const Number) Error!Number {
@@ -1234,7 +1242,7 @@ fn fdistinv(_: *const Ctx, a: []const Number) Error!Number {
     if (d1 <= 0 or d2 <= 0) return error.Domain;
     if (p == 0) return res(0);
     if (p == 1) return error.Domain;
-    return res(invert(cdfF, p, d1, d2, 0, 0, std.math.inf(f64)));
+    return res(try invert(cdfF, p, d1, d2, 0, 0, std.math.inf(f64)));
 }
 
 fn cauchydist(_: *const Ctx, a: []const Number) Error!Number {

@@ -25,19 +25,46 @@ fn hex(out: []u8, bytes: []const u8) void {
 }
 
 pub fn sums(data: []const u8) Sums {
+    return sumsCancellable(data, null).?;
+}
+
+/// How much is hashed between two looks at the cancel flag.
+const chunk = 1 << 20;
+
+pub const Cancel = std.atomic.Value(bool);
+
+fn cancelled(cancel: ?*const Cancel) bool {
+    return if (cancel) |c| c.load(.acquire) else false;
+}
+
+/// As `sums`, a megabyte at a time, so that another thread can stop it: null
+/// when `cancel` was set.
+pub fn sumsCancellable(data: []const u8, cancel: ?*const Cancel) ?Sums {
+    var md5 = std.crypto.hash.Md5.init(.{});
+    var sha1 = std.crypto.hash.Sha1.init(.{});
+    var sha256 = std.crypto.hash.sha2.Sha256.init(.{});
+    var crc = std.hash.Crc32.init();
+    var at: usize = 0;
+    while (at < data.len) : (at += chunk) {
+        if (cancelled(cancel)) return null;
+        const piece = data[at..@min(data.len, at + chunk)];
+        md5.update(piece);
+        sha1.update(piece);
+        sha256.update(piece);
+        crc.update(piece);
+    }
     var s: Sums = undefined;
-    var md5: [16]u8 = undefined;
-    std.crypto.hash.Md5.hash(data, &md5, .{});
-    hex(&s.md5, &md5);
-    var sha1: [20]u8 = undefined;
-    std.crypto.hash.Sha1.hash(data, &sha1, .{});
-    hex(&s.sha1, &sha1);
-    var sha256: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data, &sha256, .{});
-    hex(&s.sha256, &sha256);
-    const crc = std.hash.Crc32.hash(data);
+    var md5_out: [16]u8 = undefined;
+    md5.final(&md5_out);
+    hex(&s.md5, &md5_out);
+    var sha1_out: [20]u8 = undefined;
+    sha1.final(&sha1_out);
+    hex(&s.sha1, &sha1_out);
+    var sha256_out: [32]u8 = undefined;
+    sha256.final(&sha256_out);
+    hex(&s.sha256, &sha256_out);
     var crc_bytes: [4]u8 = undefined;
-    std.mem.writeInt(u32, &crc_bytes, crc, .big);
+    std.mem.writeInt(u32, &crc_bytes, crc.final(), .big);
     hex(&s.crc32, &crc_bytes);
     return s;
 }
@@ -62,12 +89,38 @@ pub fn entropy(data: []const u8) f64 {
 /// Entropy of each `block`-byte block (the last may be shorter), at most `max` blocks;
 /// when there are more, blocks grow so that the whole file is covered.
 pub fn entropyMap(allocator: Allocator, data: []const u8, max: usize) Allocator.Error!struct { values: []f64, block: usize } {
+    const map = try entropyMapCancellable(allocator, data, max, null);
+    return .{ .values = map.?.values, .block = map.?.block };
+}
+
+pub const EntropyMap = struct { values: []f64, block: usize };
+
+/// As `entropyMap`; null (nothing allocated) when `cancel` was set.
+pub fn entropyMapCancellable(allocator: Allocator, data: []const u8, max: usize, cancel: ?*const Cancel) Allocator.Error!?EntropyMap {
     var block: usize = 256;
     while (data.len / block > max) block *= 2;
     const n = (data.len + block - 1) / block;
     const out = try allocator.alloc(f64, n);
-    for (out, 0..) |*v, i| v.* = entropy(data[i * block ..][0..@min(block, data.len - i * block)]);
+    errdefer allocator.free(out);
+    for (out, 0..) |*v, i| {
+        if (cancelled(cancel)) {
+            allocator.free(out);
+            return null;
+        }
+        v.* = entropy(data[i * block ..][0..@min(block, data.len - i * block)]);
+    }
     return .{ .values = out, .block = block };
+}
+
+/// Counts of each byte value; null when `cancel` was set.
+pub fn histogramCancellable(data: []const u8, cancel: ?*const Cancel) ?[256]u64 {
+    var h: [256]u64 = @splat(0);
+    var at: usize = 0;
+    while (at < data.len) : (at += chunk) {
+        if (cancelled(cancel)) return null;
+        for (data[at..@min(data.len, at + chunk)]) |b| h[b] += 1;
+    }
+    return h;
 }
 
 pub fn histogram(data: []const u8) [256]u64 {
@@ -392,4 +445,31 @@ test "transforms" {
     try std.testing.expectEqualSlices(u8, &.{ 2, 1, 4, 3, 5 }, &e);
     reverse(&e);
     try std.testing.expectEqual(@as(u8, 5), e[0]);
+}
+
+test "cancellable sums equal the plain ones, across chunks, and stop when asked" {
+    const a = std.testing.allocator;
+    const data = try a.alloc(u8, chunk * 2 + 77);
+    defer a.free(data);
+    for (data, 0..) |*b, i| b.* = @truncate(i *% 31);
+    var go = Cancel.init(false);
+    const got = sumsCancellable(data, &go).?;
+    var md5: [16]u8 = undefined;
+    std.crypto.hash.Md5.hash(data, &md5, .{});
+    var want: [32]u8 = undefined;
+    hex(&want, &md5);
+    try std.testing.expectEqualStrings(&want, &got.md5);
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &sha, .{});
+    var want2: [64]u8 = undefined;
+    hex(&want2, &sha);
+    try std.testing.expectEqualStrings(&want2, &got.sha256);
+    var stop = Cancel.init(true);
+    try std.testing.expect(sumsCancellable(data, &stop) == null);
+    try std.testing.expect(histogramCancellable(data, &stop) == null);
+    try std.testing.expect((try entropyMapCancellable(a, data, 10, &stop)) == null);
+    const h = histogramCancellable(data, &go).?;
+    var total: u64 = 0;
+    for (h) |c| total += c;
+    try std.testing.expectEqual(@as(u64, data.len), total);
 }

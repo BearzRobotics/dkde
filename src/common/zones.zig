@@ -7,6 +7,7 @@
 const std = @import("std");
 const glib = @import("glib2");
 const civil = @import("civil.zig");
+const fsio = @import("fsio.zig");
 
 /// The zone a TZID names, or null for one GLib does not know. Some programs
 /// put a path before the name ("/mozilla.org/.../America/New_York").
@@ -90,4 +91,39 @@ test "wallToLocal with the real zone database" {
     const utc = toUtc("Asia/Tokyo", day * 1440 + 23 * 60).?;
     try std.testing.expectEqual(day * 1440 + 14 * 60, utc);
     _ = local;
+}
+
+/// The POSIX TZ rule of zone `name` ("CET-1CEST,M3.5.0,M10.5.0/3"), as the footer of its TZif file in the system's
+/// zone database (RFC 9636 section 3.3), or null when there is no such file or no footer. Copied into `a`.
+/// `name` must already be a plain zone name (letters, digits, `/ _ + -`), so it cannot leave the folder.
+pub fn posixRule(a: std.mem.Allocator, name: []const u8) ?[]const u8 {
+    if (name.len == 0 or std.mem.indexOf(u8, name, "..") != null) return null;
+    var path_buf: [256]u8 = undefined;
+    const dir = std.c.getenv("TZDIR");
+    const base: []const u8 = if (dir) |d| std.mem.span(d) else "/usr/share/zoneinfo";
+    const path = std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ base, name }) catch return null;
+    const data = (fsio.readFile(a, path, 1 << 20) catch return null) orelse return null;
+    defer a.free(data);
+    return footer(a, data);
+}
+
+/// The footer line of the bytes of a TZif file of version 2 or later.
+fn footer(a: std.mem.Allocator, data: []const u8) ?[]const u8 {
+    if (data.len < 6 or !std.mem.eql(u8, data[0..4], "TZif") or data[4] < '2') return null;
+    var end = data.len;
+    if (data[end - 1] != '\n') return null;
+    end -= 1;
+    const start = (std.mem.lastIndexOfScalar(u8, data[0..end], '\n') orelse return null) + 1;
+    const text = data[start..end];
+    if (text.len == 0) return null;
+    return a.dupe(u8, text) catch null;
+}
+
+test "the footer of a TZif file" {
+    const a = std.testing.allocator;
+    const got = footer(a, "TZif2\x00\x00binary\n" ++ "CET-1CEST,M3.5.0,M10.5.0/3\n").?;
+    defer a.free(got);
+    try std.testing.expectEqualStrings("CET-1CEST,M3.5.0,M10.5.0/3", got);
+    try std.testing.expect(footer(a, "TZif2\x00binary\n\n") == null);
+    try std.testing.expect(footer(a, "TZif\x00\x00\x00\n") == null);
 }

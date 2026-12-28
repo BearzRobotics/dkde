@@ -1379,6 +1379,8 @@ pub const Editor = struct {
 
     /// Files larger than this are asked about before they are read.
     const big_file: u64 = 64 << 20;
+    /// The most a file opened on the GTK thread may be (a bigger one is refused with a message, not read).
+    const max_open_bytes: usize = 256 << 20;
 
     const BigCtx = struct { editor: *Editor, path: [:0]u8, place: ?memory.Place };
 
@@ -1439,11 +1441,11 @@ pub const Editor = struct {
             }
             seen = .{ .mtime = st.mtime.nanoseconds, .size = st.size };
         } else |_| {}
-        const bytes = (common.fsio.readFile(self.allocator, path, 512 << 20) catch |e| {
+        const bytes = (common.fsio.readFile(self.allocator, path, max_open_bytes) catch |e| {
             var buf: [200]u8 = undefined;
             const msg = std.fmt.bufPrintSentinel(&buf, "{s}", .{switch (e) {
                 error.AccessDenied, error.PermissionDenied => "You do not have permission to read it.",
-                error.StreamTooLong => "It is larger than 512 MB.",
+                error.StreamTooLong => "It is larger than 256 MB.",
                 error.IsDir => "It is a folder.",
                 else => @errorName(e),
             }}, 0) catch "";

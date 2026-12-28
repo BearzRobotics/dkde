@@ -329,9 +329,206 @@ test "a changed occurrence takes only its own lines; a new item is untouched" {
     try std.testing.expectEqualStrings(local, same);
 }
 
+// ---- time zones ------------------------------------------------------------------------------
+
+/// A POSIX TZ rule (IEEE 1003.1 section 8.3) of the form "std offset [dst [offset] ,start[/time],end[/time]]" with
+/// month-week-day dates (`Mm.w.d`), which is what the zone database's footers use. Offsets are seconds east of UTC.
+const PosixZone = struct {
+    std_name: []const u8,
+    std_offset: i32,
+    dst: ?struct {
+        name: []const u8,
+        offset: i32,
+        start: Switch,
+        end: Switch,
+    } = null,
+
+    /// `week` 1..5 (5 is the last), `weekday` 0 = Sunday, `time` seconds after midnight, local to the time before the switch.
+    const Switch = struct { month: u8, week: u8, weekday: u8, time: u32 };
+};
+
+fn takeName(s: []const u8, pos: *usize) ?[]const u8 {
+    if (pos.* >= s.len) return null;
+    if (s[pos.*] == '<') {
+        const close = std.mem.indexOfScalarPos(u8, s, pos.*, '>') orelse return null;
+        const name = s[pos.* + 1 .. close];
+        pos.* = close + 1;
+        return if (name.len == 0) null else name;
+    }
+    const start = pos.*;
+    while (pos.* < s.len and std.ascii.isAlphabetic(s[pos.*])) pos.* += 1;
+    return if (pos.* - start < 3) null else s[start..pos.*];
+}
+
+/// [+-]hh[:mm[:ss]] as seconds (not yet turned east).
+fn takeHms(s: []const u8, pos: *usize) ?i32 {
+    var sign: i32 = 1;
+    if (pos.* < s.len and (s[pos.*] == '+' or s[pos.*] == '-')) {
+        if (s[pos.*] == '-') sign = -1;
+        pos.* += 1;
+    }
+    var parts: [3]i32 = .{ 0, 0, 0 };
+    var i: usize = 0;
+    while (i < 3) : (i += 1) {
+        const start = pos.*;
+        while (pos.* < s.len and std.ascii.isDigit(s[pos.*])) pos.* += 1;
+        if (pos.* == start or pos.* - start > 3) return null;
+        parts[i] = std.fmt.parseInt(i32, s[start..pos.*], 10) catch return null;
+        if (pos.* < s.len and s[pos.*] == ':' and i < 2) pos.* += 1 else break;
+    }
+    return sign * (parts[0] * 3600 + parts[1] * 60 + parts[2]);
+}
+
+fn takeSwitch(s: []const u8, pos: *usize) ?PosixZone.Switch {
+    if (pos.* + 1 >= s.len or s[pos.*] != 'M') return null;
+    pos.* += 1;
+    var nums: [3]u8 = undefined;
+    for (&nums, 0..) |*n, i| {
+        const start = pos.*;
+        while (pos.* < s.len and std.ascii.isDigit(s[pos.*])) pos.* += 1;
+        if (pos.* == start or pos.* - start > 2) return null;
+        n.* = std.fmt.parseInt(u8, s[start..pos.*], 10) catch return null;
+        if (i < 2) {
+            if (pos.* >= s.len or s[pos.*] != '.') return null;
+            pos.* += 1;
+        }
+    }
+    if (nums[0] < 1 or nums[0] > 12 or nums[1] < 1 or nums[1] > 5 or nums[2] > 6) return null;
+    var time: i32 = 7200;
+    if (pos.* < s.len and s[pos.*] == '/') {
+        pos.* += 1;
+        time = takeHms(s, pos) orelse return null;
+    }
+    // A switch outside its own day (the footers of some zones say "/-1" or "/26") is not written.
+    if (time < 0 or time >= 86400) return null;
+    return .{ .month = nums[0], .week = nums[1], .weekday = nums[2], .time = @intCast(time) };
+}
+
+fn parsePosix(s: []const u8) ?PosixZone {
+    var pos: usize = 0;
+    const std_name = takeName(s, &pos) orelse return null;
+    const west = takeHms(s, &pos) orelse return null;
+    var zone: PosixZone = .{ .std_name = std_name, .std_offset = -west };
+    if (pos == s.len) return zone;
+    const dst_name = takeName(s, &pos) orelse return null;
+    var dst_offset = zone.std_offset + 3600;
+    if (pos < s.len and s[pos] != ',') dst_offset = -(takeHms(s, &pos) orelse return null);
+    // Without dates POSIX means the United States' rule, which the database never leaves to a default.
+    if (pos >= s.len or s[pos] != ',') return null;
+    pos += 1;
+    const start = takeSwitch(s, &pos) orelse return null;
+    if (pos >= s.len or s[pos] != ',') return null;
+    pos += 1;
+    const end = takeSwitch(s, &pos) orelse return null;
+    if (pos != s.len) return null;
+    zone.dst = .{ .name = dst_name, .offset = dst_offset, .start = start, .end = end };
+    return zone;
+}
+
+fn offsetText(buf: *[8]u8, seconds: i32) []const u8 {
+    const abs: u32 = @intCast(@abs(seconds));
+    const h = abs / 3600;
+    const m = abs % 3600 / 60;
+    const sec = abs % 60;
+    const sign: u8 = if (seconds < 0) '-' else '+';
+    return (if (sec == 0)
+        std.fmt.bufPrint(buf, "{c}{d:0>2}{d:0>2}", .{ sign, h, m })
+    else
+        std.fmt.bufPrint(buf, "{c}{d:0>2}{d:0>2}{d:0>2}", .{ sign, h, m, sec })) catch "+0000";
+}
+
+const weekday_codes = [_][]const u8{ "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
+
+/// One STANDARD or DAYLIGHT observance whose onset is the switch `sw` of `year` (local time before the switch).
+fn observance(out: *std.ArrayList(u8), allocator: std.mem.Allocator, a: std.mem.Allocator, kind: []const u8, sw: PosixZone.Switch, year: i32, from: i32, to: i32, name: []const u8) !void {
+    const first = civil.daysFromCivil(year, sw.month, 1);
+    const wd_first = civil.weekdayOfDays(first);
+    const day: i64 = if (sw.week == 5) blk: {
+        const last = first + civil.daysInMonth(year, sw.month) - 1;
+        const wd_last: i64 = civil.weekdayOfDays(last);
+        break :blk last - @mod(wd_last - sw.weekday, 7);
+    } else first + @mod(@as(i64, sw.weekday) - wd_first, 7) + (@as(i64, sw.week) - 1) * 7;
+    const date = civil.civilFromDays(day);
+    var b1: [8]u8 = undefined;
+    var b2: [8]u8 = undefined;
+    try line(out, allocator, try std.fmt.allocPrint(a, "BEGIN:{s}", .{kind}));
+    try line(out, allocator, try std.fmt.allocPrint(a, "DTSTART:{d:0>4}{d:0>2}{d:0>2}T{d:0>2}{d:0>2}00", .{ @as(u32, @intCast(date.year)), date.month, date.day, sw.time / 3600, sw.time % 3600 / 60 }));
+    try line(out, allocator, try std.fmt.allocPrint(a, "TZOFFSETFROM:{s}", .{offsetText(&b1, from)}));
+    try line(out, allocator, try std.fmt.allocPrint(a, "TZOFFSETTO:{s}", .{offsetText(&b2, to)}));
+    try line(out, allocator, try std.fmt.allocPrint(a, "TZNAME:{s}", .{name}));
+    const nth: []const u8 = if (sw.week == 5) "-1" else switch (sw.week) {
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        else => "4",
+    };
+    try line(out, allocator, try std.fmt.allocPrint(a, "RRULE:FREQ=YEARLY;BYMONTH={d};BYDAY={s}{s}", .{ sw.month, nth, weekday_codes[sw.weekday] }));
+    try line(out, allocator, try std.fmt.allocPrint(a, "END:{s}", .{kind}));
+}
+
+/// A VTIMEZONE for `name` from the POSIX rule `posix`, its observances starting in `year`. False when the rule is not
+/// one that can be written (nothing is appended then).
+fn writeTimezone(out: *std.ArrayList(u8), allocator: std.mem.Allocator, a: std.mem.Allocator, name: []const u8, posix: []const u8, year: i32) !bool {
+    const zone = parsePosix(posix) orelse return false;
+    try line(out, allocator, "BEGIN:VTIMEZONE");
+    try line(out, allocator, try std.fmt.allocPrint(a, "TZID:{s}", .{name}));
+    if (zone.dst) |dst| {
+        try observance(out, allocator, a, "DAYLIGHT", dst.start, year, zone.std_offset, dst.offset, dst.name);
+        try observance(out, allocator, a, "STANDARD", dst.end, year, dst.offset, zone.std_offset, zone.std_name);
+    } else {
+        var b: [8]u8 = undefined;
+        try line(out, allocator, "BEGIN:STANDARD");
+        try line(out, allocator, try std.fmt.allocPrint(a, "DTSTART:{d:0>4}0101T000000", .{@as(u32, @intCast(year))}));
+        try line(out, allocator, try std.fmt.allocPrint(a, "TZOFFSETFROM:{s}", .{offsetText(&b, zone.std_offset)}));
+        try line(out, allocator, try std.fmt.allocPrint(a, "TZOFFSETTO:{s}", .{offsetText(&b, zone.std_offset)}));
+        try line(out, allocator, try std.fmt.allocPrint(a, "TZNAME:{s}", .{zone.std_name}));
+        try line(out, allocator, "END:STANDARD");
+    }
+    try line(out, allocator, "END:VTIMEZONE");
+    return true;
+}
+
+/// A VTIMEZONE for each zone the timed events name, once. The observances start in the year of the zone's first
+/// event (not before 1970): the rule is the zone's current one, so an older date in a zone whose rule has changed
+/// is placed by today's rule, not its own.
+fn writeTimezones(out: *std.ArrayList(u8), allocator: std.mem.Allocator, a: std.mem.Allocator, list: []const Event, rule_of: RuleOf) !void {
+    var seen: std.ArrayList([]const u8) = .empty;
+    defer seen.deinit(allocator);
+    for (list) |ev| {
+        if (ev.all_day) continue;
+        const name = zoneName(ev.tz) orelse continue;
+        var done = false;
+        for (seen.items) |n| if (std.mem.eql(u8, n, name)) {
+            done = true;
+        };
+        if (done) continue;
+        try seen.append(allocator, name);
+        var year: i32 = 9999;
+        for (list) |other| {
+            if (other.all_day) continue;
+            const o = zoneName(other.tz) orelse continue;
+            if (std.mem.eql(u8, o, name)) year = @min(year, other.date.year);
+        }
+        year = std.math.clamp(year, 1970, 9998);
+        const rule = rule_of(a, name) orelse continue;
+        _ = try writeTimezone(out, allocator, a, name, rule, year);
+    }
+}
+
 /// The whole calendar as an iCalendar document. `stamp` is the current UTC
 /// time as "20261031T120000Z".
 pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u8) ![]u8 {
+    const system_rule: ?RuleOf = if (comptime builtin.os.tag == .windows) null else @import("zones.zig").posixRule;
+    return writeWith(allocator, list, stamp, system_rule);
+}
+
+/// The POSIX TZ rule of a zone ("CET-1CEST,M3.5.0,M10.5.0/3"), allocated from `a`, or null when it is not known.
+pub const RuleOf = *const fn (a: std.mem.Allocator, zone: []const u8) ?[]const u8;
+
+/// `write` with the zone rules given: each zone named by a TZID gets a VTIMEZONE (RFC 5545 section 3.6.5) built from
+/// its rule, so a client that does not know the IANA name still places the event right. A zone whose rule is not
+/// known, or is not one this can express, is written with the TZID alone, as before.
+pub fn writeWith(allocator: std.mem.Allocator, list: []const Event, stamp: []const u8, rule_of: ?RuleOf) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     try line(&out, allocator, "BEGIN:VCALENDAR");
@@ -342,6 +539,7 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
+    if (rule_of) |rule_fn| try writeTimezones(&out, allocator, a, list, rule_fn);
     for (list) |ev| {
         // A changed occurrence whose day cannot be read would be written as a second plain event with the
         // series' UID, and replace the series on a server: leave it out.
@@ -392,7 +590,11 @@ pub fn write(allocator: std.mem.Allocator, list: []const Event, stamp: []const u
             };
             if (series.all_day) {
                 try line(&out, allocator, try std.fmt.allocPrint(a, "RECURRENCE-ID;VALUE=DATE:{s}", .{dateStamp(&b1, day)}));
-            } else try line(&out, allocator, try std.fmt.allocPrint(a, "RECURRENCE-ID:{s}", .{dateTimeStamp(&b1, day, series.start)}));
+            } else {
+                // In the series' zone, as its DTSTART is.
+                const tzp = if (zoneName(series.tz)) |z| try std.fmt.allocPrint(a, ";TZID={s}", .{z}) else "";
+                try line(&out, allocator, try std.fmt.allocPrint(a, "RECURRENCE-ID{s}:{s}", .{ tzp, dateTimeStamp(&b1, day, series.start) }));
+            }
         }
         if (ev.location.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "LOCATION:{s}", .{try escaped(a, ev.location)}));
         if (ev.notes.len > 0) try line(&out, allocator, try std.fmt.allocPrint(a, "DESCRIPTION:{s}", .{try escaped(a, ev.notes)}));
@@ -1631,4 +1833,85 @@ test "a changed occurrence with an unreadable day is not written as a second ser
     const text = try write(a, &.{ev}, "20261201T000000Z");
     defer a.free(text);
     try std.testing.expect(std.mem.indexOf(u8, text, "BEGIN:VEVENT") == null);
+}
+
+fn testRule(a: std.mem.Allocator, zone: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, zone, "Europe/Paris")) return a.dupe(u8, "CET-1CEST,M3.5.0,M10.5.0/3") catch null;
+    if (std.mem.eql(u8, zone, "America/New_York")) return a.dupe(u8, "EST5EDT,M3.2.0,M11.1.0") catch null;
+    if (std.mem.eql(u8, zone, "Asia/Tokyo")) return a.dupe(u8, "JST-9") catch null;
+    if (std.mem.eql(u8, zone, "Odd/Zone")) return a.dupe(u8, "XXX-1YYY,J60,J300") catch null;
+    return null;
+}
+
+test "POSIX rules of the zone database are read" {
+    const p = parsePosix("CET-1CEST,M3.5.0,M10.5.0/3").?;
+    try std.testing.expectEqual(@as(i32, 3600), p.std_offset);
+    try std.testing.expectEqual(@as(i32, 7200), p.dst.?.offset);
+    try std.testing.expectEqual(@as(u32, 7200), p.dst.?.start.time);
+    try std.testing.expectEqual(@as(u32, 10800), p.dst.?.end.time);
+    const b = parsePosix("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1");
+    try std.testing.expect(b == null); // a switch before its own midnight is not written
+    const half = parsePosix("<+0530>-5:30").?;
+    try std.testing.expectEqual(@as(i32, 19800), half.std_offset);
+    try std.testing.expect(half.dst == null);
+    try std.testing.expect(parsePosix("EST5EDT") == null);
+    try std.testing.expect(parsePosix("") == null);
+    try std.testing.expect(parsePosix("CET-1CEST,M13.5.0,M10.5.0") == null);
+}
+
+test "a zone gets a VTIMEZONE built from its rule, and the file still reads back" {
+    const a = std.testing.allocator;
+    var evs = [_]Event{
+        .{ .id = "p", .title = "Call", .date = .{ .year = 2026, .month = 7, .day = 1 }, .end_date = .{ .year = 2026, .month = 7, .day = 1 }, .start = 480, .end = 540, .tz = "Europe/Paris", .repeat = .weekly },
+        .{ .id = "q", .title = "Again", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .start = 600, .end = 660, .tz = "Europe/Paris" },
+        .{ .id = "n", .title = "NY", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .start = 600, .end = 660, .tz = "America/New_York" },
+        .{ .id = "t", .title = "Tokyo", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .start = 600, .end = 660, .tz = "Asia/Tokyo" },
+        .{ .id = "o", .title = "Odd", .date = .{ .year = 2026, .month = 12, .day = 30 }, .end_date = .{ .year = 2026, .month = 12, .day = 30 }, .start = 600, .end = 660, .tz = "Odd/Zone" },
+    };
+    const text = try writeWith(a, &evs, "20261201T000000Z", testRule);
+    defer a.free(text);
+    // One VTIMEZONE per zone that has a usable rule (Paris once, though two events use it); the odd one has none.
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, text, "BEGIN:VTIMEZONE"));
+    try std.testing.expect(std.mem.indexOf(u8, text, "TZID:Europe/Paris\r\nBEGIN:DAYLIGHT\r\nDTSTART:20260329T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nTZNAME:CEST\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20261025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nTZNAME:CET\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD") != null);
+    // New York: second Sunday of March 2026 is the 8th, first Sunday of November the 1st.
+    try std.testing.expect(std.mem.indexOf(u8, text, "DTSTART:20260308T020000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0400\r\nTZNAME:EDT\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "DTSTART:20261101T020000\r\nTZOFFSETFROM:-0400\r\nTZOFFSETTO:-0500") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "TZID:Asia/Tokyo\r\nBEGIN:STANDARD\r\nDTSTART:20260101T000000\r\nTZOFFSETFROM:+0900\r\nTZOFFSETTO:+0900\r\nTZNAME:JST") != null);
+    // The event lines are as they were.
+    try std.testing.expect(std.mem.indexOf(u8, text, "DTSTART;TZID=Odd/Zone:20261230T100000") != null);
+    // Read back (the VTIMEZONE is not an event). Tokyo is nine hours ahead and the local clock is UTC: 10:00 there is 01:00.
+    const window: Window = .{ .from = .{ .year = 2026, .month = 1, .day = 1 }, .to = .{ .year = 2027, .month = 12, .day = 31 } };
+    const same = struct {
+        fn local(utc: i64) i64 {
+            return utc;
+        }
+    }.local;
+    var back = try parseWith(a, text, same, .{ .window = window, .zones = fixedZones });
+    defer back.deinit();
+    var titles: usize = 0;
+    for (back.events) |e| {
+        if (std.mem.eql(u8, e.title, "Tokyo")) {
+            try std.testing.expectEqual(@as(u16, 60), e.start);
+            titles += 1;
+        }
+        try std.testing.expect(std.mem.indexOf(u8, e.title, "TZ") == null);
+    }
+    try std.testing.expectEqual(@as(usize, 1), titles);
+    // Without rules: the TZID alone.
+    const bare = try writeWith(a, &evs, "20261201T000000Z", null);
+    defer a.free(bare);
+    try std.testing.expect(std.mem.indexOf(u8, bare, "VTIMEZONE") == null);
+    // A changed occurrence of a series in a zone names its day in that zone.
+    var occ = [_]Event{
+        .{ .id = "s", .uid = "s", .title = "S", .date = .{ .year = 2026, .month = 7, .day = 1 }, .end_date = .{ .year = 2026, .month = 7, .day = 1 }, .start = 480, .end = 540, .tz = "Europe/Paris", .repeat = .weekly },
+        .{ .id = "s2", .uid = "s", .title = "S2", .date = .{ .year = 2026, .month = 7, .day = 8 }, .end_date = .{ .year = 2026, .month = 7, .day = 8 }, .start = 600, .end = 660, .tz = "Europe/Paris", .recurrence = "2026-07-08" },
+    };
+    const o = try writeWith(a, &occ, "20261201T000000Z", testRule);
+    defer a.free(o);
+    try std.testing.expect(std.mem.indexOf(u8, o, "RECURRENCE-ID;TZID=Europe/Paris:20260708T080000") != null);
+}
+
+fn fixedZones(name: []const u8, wall: i64) ?i64 {
+    // Tokyo is nine hours ahead all year; the other test zones are left unknown.
+    return if (std.mem.eql(u8, name, "Asia/Tokyo")) wall - 540 else null;
 }

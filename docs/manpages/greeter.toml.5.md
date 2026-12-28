@@ -1,4 +1,4 @@
-% GREETER.TOML(5) Version 0.3.9-rc31 | DKDE Manual
+% GREETER.TOML(5) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -159,4 +159,4 @@ The login screen handles passwords. Only colour values are passed to the stylesh
 dkde-greeter(1), dkde-greeter-session(8), dkde-settings(1), dkde.toml(5), theme.toml(5)
 
 # VERSION
-Describes the greeter theme of DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes the greeter theme of DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

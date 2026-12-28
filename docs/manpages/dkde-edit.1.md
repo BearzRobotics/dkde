@@ -1,4 +1,4 @@
-% DKDE-EDIT(1) Version 0.3.9-rc31 | DKDE Manual
+% DKDE-EDIT(1) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -246,7 +246,7 @@ Find a word in every file of a project: open any file of it, press **Ctrl+Shift+
 "Cannot open the file: It could not be read as text in that encoding."
 : Conversion failed (the file is not valid in the encoding chosen with Read again as).
 
-"Cannot open the file: It is larger than 512 MB."
+"Cannot open the file: It is larger than 256 MB."
 : Larger files are refused; up to that size, files over 64 MB are asked about first.
 
 "Cannot open the file: The place does not answer."
@@ -270,4 +270,4 @@ Files are never interpreted as shell text. Git integration runs **git** in the f
 **edit.toml**(5), **term.toml**(5), dkde-files(1), dkde-hex(1), dkde-help(1)
 
 # VERSION
-Describes dkde-edit from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-edit from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

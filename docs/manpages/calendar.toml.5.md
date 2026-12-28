@@ -1,4 +1,4 @@
-% CALENDAR.TOML(5) Version 0.3.9-rc31 | DKDE Manual
+% CALENDAR.TOML(5) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -175,4 +175,4 @@ An event does not show
 dkde-calendar(1), rosquin-calendar(1), dkde-settings(1), dkde-panel(1)
 
 # VERSION
-This manual describes the file as written by DKDE 0.3.9-rc31.
+This manual describes the file as written by DKDE 0.3.9-rc32.

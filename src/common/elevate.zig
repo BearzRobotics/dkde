@@ -37,10 +37,51 @@ const dialogs = @import("dialogs.zig");
 
 pub const Outcome = enum { ok, cancelled, failed };
 
+/// A `Data` type that is freed together with the window that asked (a page of
+/// it, or the window itself) says so with `pub const dies_with_window = true;`.
+/// If that window has been closed when the command ends, or the question or
+/// password prompt is answered, the callback is not called: its pointer is
+/// dangling, and there is nobody left to show a result to. Without the
+/// declaration the callback is always called, as `data` may be owned by the
+/// request alone (a small struct the callback frees) and `.cancelled` or
+/// `.failed` is then how it learns of the end.
+fn diesWithWindow(comptime Data: type) bool {
+    return switch (@typeInfo(Data)) {
+        .@"struct", .@"union", .@"enum", .@"opaque" => @hasDecl(Data, "dies_with_window") and Data.dies_with_window,
+        else => false,
+    };
+}
+
+/// Whether the callback is to be called. `asked_with_window`: the job was given
+/// a window; `window_alive`: that window still exists (the weak pointer has not
+/// been cleared). A job with no window (`null` from the start) is never "closed".
+fn deliver(asked_with_window: bool, window_alive: bool, dies_with_window: bool) bool {
+    return !(dies_with_window and asked_with_window and !window_alive);
+}
+
+test "a callback of something freed with its window is dropped once the window has gone" {
+    try std.testing.expect(deliver(true, true, true));
+    try std.testing.expect(!deliver(true, false, true));
+    // No window was ever given: nothing was closed.
+    try std.testing.expect(deliver(false, false, true));
+    // Data the request owns still hears of the end.
+    try std.testing.expect(deliver(true, false, false));
+    const Page = struct {
+        pub const dies_with_window = true;
+    };
+    const Own = struct { x: u8 };
+    try std.testing.expect(diesWithWindow(Page));
+    try std.testing.expect(!diesWithWindow(Own));
+}
+
 const max_attempts = 3;
 
 const Job = struct {
     parent: ?*gtk.Window,
+    /// A window was given. With `parent` now null, that window has been closed (the weak pointer cleared it).
+    had_parent: bool = false,
+    /// The caller's `Data` is freed with that window: see `diesWithWindow`.
+    dies_with_window: bool = false,
     reason: [:0]u8,
     argv: [][:0]u8,
     stdin_data: []u8,
@@ -351,6 +392,12 @@ pub fn runAsked(
         callback: *const fn (*Data, Outcome, []const u8) void,
         data: *Data,
 
+        /// The window went while the question was open: the callback is not called (the dialog says so), and this is freed.
+        fn released(q: *@This()) void {
+            var arena = q.arena;
+            arena.deinit();
+        }
+
         fn answered(q: *@This(), button: c_int) void {
             defer {
                 var arena = q.arena;
@@ -371,7 +418,7 @@ pub fn runAsked(
     const shown = a.dupeSentinel(u8, detail, 0) catch return arena.deinit();
     q.* = .{ .arena = undefined, .parent = parent, .reason = owned_reason, .argv = words, .stdin_data = owned_input, .callback = callback, .data = data };
     q.arena = arena;
-    dialogs.choose(parent, question, shown, &.{ tr("Cancel"), yes.ptr }, 0, Question, Question.answered, q);
+    dialogs.chooseOwned(parent, question, shown, &.{ tr("Cancel"), yes.ptr }, 0, 0, Question, Question.answered, q, Question.released);
 }
 
 /// Like `run`, for a command whose output is wanted (a list, a log): on
@@ -468,6 +515,8 @@ fn makeJob(
     };
     job.* = .{
         .parent = parent,
+        .had_parent = parent != null,
+        .dies_with_window = diesWithWindow(Data),
         .reason = reason_copy,
         .argv = owned_argv,
         .stdin_data = data_copy,
@@ -509,6 +558,9 @@ fn finish(job: *Job, outcome: Outcome, message: []const u8) void {
         .cancelled => log.info("cancelled: {s}", .{job.reason}),
         .failed => log.warn("failed: {s}: {s}", .{ job.reason, message }),
     }
+    // Read before `unwatchParent`, which stops the weak pointer from being cleared.
+    const wanted = deliver(job.had_parent, job.parent != null, job.dies_with_window);
+    if (!wanted) log.info("the window that asked has been closed: {s}", .{job.reason});
     unwatchParent(job);
     if (job.window) |w| w.destroy();
     forgetSecret(job);
@@ -520,7 +572,7 @@ fn finish(job: *Job, outcome: Outcome, message: []const u8) void {
     a.free(job.reason);
     const counted = job.counted;
     a.destroy(job);
-    callback(data, target, outcome, message);
+    if (wanted) callback(data, target, outcome, message);
     // After the callback, which may ask for another command.
     if (counted) jobEnded();
 }

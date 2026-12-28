@@ -118,6 +118,170 @@ const RenderJob = struct {
     }
 };
 
+/// Find over the whole document, with each page laid out by the page helper (R5-PDF-002) on a thread of its
+/// own: a page that hangs the helper costs its 30 s deadline on that thread, not a frozen window. It owns
+/// everything it touches; the window reads the result in `finish`.
+const SearchJob = struct {
+    job: common.background.Job = .{ .work = work, .finish = finish },
+    owner: *DocView,
+    /// The document as it was (pinned until `finish`).
+    doc: *render.Document,
+    generation: u32,
+    needle: []u8,
+    pages: usize,
+    /// Set (window thread) to end the search soon.
+    cancel: std.atomic.Value(bool) = .init(false),
+    /// Set (window thread) when the result is no longer wanted.
+    stale: bool = false,
+    matches: std.ArrayList(Match) = .empty,
+    /// The layouts of the first pages with a match, which the window would otherwise lay out itself to
+    /// scroll to and mark the match.
+    kept: std.ArrayList(Kept) = .empty,
+    /// Pages the helper could not lay out.
+    failed: usize = 0,
+
+    const Kept = struct { page: usize, layout: pdf.text.Layout };
+    const keep_layouts = 8;
+    /// This many pages in a row the helper cannot lay out: it is not going to, and the search ends.
+    const give_up_after = 3;
+
+    fn work(job: *common.background.Job) void {
+        const self: *SearchJob = @fieldParentPtr("job", job);
+        const gpa = std.heap.c_allocator;
+        var found: std.ArrayList([2]u32) = .empty;
+        defer found.deinit(gpa);
+        var in_a_row: usize = 0;
+        var page: usize = 0;
+        var retries: usize = 0;
+        while (page < self.pages) {
+            if (self.cancel.load(.acquire) or self.matches.items.len >= max_search_matches) break;
+            const answer = isolate.shared().pageText(gpa, self.doc, page, &self.cancel);
+            switch (answer.outcome) {
+                // A cancel ends the search; the window thread taking the helper for a moment does not.
+                .aborted => {
+                    if (self.cancel.load(.acquire) or retries >= 100) break;
+                    retries += 1;
+                    glib.usleep(20_000);
+                    continue;
+                },
+                .failed => {
+                    self.failed += 1;
+                    in_a_row += 1;
+                    if (in_a_row >= give_up_after) break;
+                },
+                .drawn => in_a_row = 0,
+            }
+            retries = 0;
+            page += 1;
+            var lay = answer.layout orelse continue;
+            found.clearRetainingCapacity();
+            lay.find(gpa, self.needle, &found) catch {
+                lay.deinit(gpa);
+                continue;
+            };
+            for (found.items) |r| {
+                if (self.matches.items.len >= max_search_matches) break;
+                self.matches.append(gpa, .{ .page = page - 1, .start = r[0], .end = r[1] }) catch {};
+            }
+            if (found.items.len > 0 and self.kept.items.len < keep_layouts) {
+                self.kept.append(gpa, .{ .page = page - 1, .layout = lay }) catch lay.deinit(gpa);
+            } else lay.deinit(gpa);
+        }
+    }
+
+    fn finish(job: *common.background.Job) void {
+        const self: *SearchJob = @fieldParentPtr("job", job);
+        defer self.destroy();
+        // The tab is closing: nothing of it may be touched.
+        if (job.abandoned) return;
+        const view = self.owner;
+        if (view.search_job == self) view.search_job = null;
+        const s = view.session orelse return;
+        s.unpin();
+        if (self.stale or self.generation != s.generation) return view.updateStatus();
+        view.searchDone(self, s);
+    }
+
+    fn destroy(self: *SearchJob) void {
+        const gpa = std.heap.c_allocator;
+        for (self.kept.items) |*k| k.layout.deinit(gpa);
+        self.kept.deinit(gpa);
+        self.matches.deinit(gpa);
+        gpa.free(self.needle);
+        gpa.destroy(self);
+    }
+};
+
+/// The scan for pages without text that OCR begins with, each page laid out by the page helper on a thread of
+/// its own (R5-PDF-002). `OcrJob` owns it; a tab letting go of the OCR waits for it (`OcrJob.detach`).
+const ScanJob = struct {
+    job: common.background.Job = .{ .work = work, .finish = finish },
+    owner: *OcrJob,
+    doc: *render.Document,
+    total: usize,
+    cancel: std.atomic.Value(bool) = .init(false),
+    /// Pages with too little text, in order.
+    scanned: std.ArrayList(usize) = .empty,
+    /// The scan was cut short (a page the helper could not lay out three times in a row, or a cancel).
+    incomplete: bool = false,
+
+    fn work(job: *common.background.Job) void {
+        const self: *ScanJob = @fieldParentPtr("job", job);
+        const gpa = std.heap.c_allocator;
+        var in_a_row: usize = 0;
+        var retries: usize = 0;
+        var page: usize = 0;
+        while (page < self.total) {
+            if (self.cancel.load(.acquire)) return;
+            var answer = isolate.shared().pageText(gpa, self.doc, page, &self.cancel);
+            var amount: usize = 0;
+            switch (answer.outcome) {
+                .aborted => {
+                    if (self.cancel.load(.acquire) or retries >= 100) return;
+                    retries += 1;
+                    glib.usleep(20_000);
+                    continue;
+                },
+                // A page that cannot be laid out counts as having no text, as before.
+                .failed => {
+                    in_a_row += 1;
+                    if (in_a_row >= SearchJob.give_up_after) {
+                        self.incomplete = true;
+                        return;
+                    }
+                },
+                .drawn => in_a_row = 0,
+            }
+            retries = 0;
+            if (answer.layout) |*lay| {
+                amount = Session.countInk(lay.text);
+                lay.deinit(gpa);
+            }
+            if (amount < ocr.scanned_below) self.scanned.append(gpa, page) catch {};
+            page += 1;
+        }
+    }
+
+    fn finish(job: *common.background.Job) void {
+        const self: *ScanJob = @fieldParentPtr("job", job);
+        defer self.destroy();
+        // The tab let go: `OcrJob.detach` frees the rest.
+        if (job.abandoned) return;
+        const ocr_job = self.owner;
+        ocr_job.scan = null;
+        const v = ocr_job.viewer orelse return ocr_job.finish();
+        if (v.session) |s| s.unpin();
+        for (self.scanned.items) |p| ocr_job.scanned.append(ocr_job.gpa, p) catch {};
+        v.ocrScanned(ocr_job);
+    }
+
+    fn destroy(self: *ScanJob) void {
+        const gpa = std.heap.c_allocator;
+        self.scanned.deinit(gpa);
+        gpa.destroy(self);
+    }
+};
+
 /// The program's allocator, for what is freed when a widget goes, which may be after the tab (and
 /// the window) it came from: the tab's own copy of it is then gone.
 var app_allocator: std.mem.Allocator = std.heap.c_allocator;
@@ -272,6 +436,8 @@ const DocView = struct {
     next_slot: usize = 0,
     /// The page or thumbnail being drawn by the helper away from the window: one at a time.
     render_job: ?*RenderJob = null,
+    /// The search under way, laid out by the page helper away from the window.
+    search_job: ?*SearchJob = null,
     /// Bumped when `cache` / `thumb_cache` are dropped: a draw begun before is stale.
     page_epoch: u32 = 0,
     thumb_epoch: u32 = 0,
@@ -640,6 +806,13 @@ const DocView = struct {
         if (self.ocr_job) |job| {
             self.ocr_job = null;
             job.detach();
+        }
+        // A search under way holds the document too.
+        if (self.search_job) |sj| {
+            self.search_job = null;
+            sj.cancel.store(true, .release);
+            sj.job.abandoned = true;
+            sj.job.finishNow();
         }
         // Ends the draw under way (it holds the document) before the session goes.
         if (self.render_job) |rj| {
@@ -1297,7 +1470,9 @@ const DocView = struct {
 
     fn updateStatus(self: *DocView) void {
         var buf: [160]u8 = undefined;
-        if (self.needle != null) {
+        if (self.search_job != null) {
+            self.status.setText(common.tr("Searching\u{2026}"));
+        } else if (self.needle != null) {
             self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d} match(es)", .{self.matches.items.len}, 0) catch "");
         } else self.status.setText("");
     }
@@ -1593,6 +1768,9 @@ const DocView = struct {
     }
 
     fn runSearch(self: *DocView, text: []const u8) void {
+        // A search still running is not wanted any more: it is told to stop and waited for (it ends within
+        // the helper's 100 ms look at the cancel), so that only one holds the document and the helper.
+        self.stopSearch();
         self.matches.clearRetainingCapacity();
         if (self.needle) |n| self.allocator.free(n);
         self.needle = null;
@@ -1600,19 +1778,35 @@ const DocView = struct {
         const s = self.session orelse return;
         if (text.len == 0) return self.area.as(gtk.Widget).queueDraw();
         self.needle = self.allocator.dupeSentinel(u8, text, 0) catch return;
-        var found: std.ArrayList([2]u32) = .empty;
-        defer found.deinit(self.allocator);
-        for (0..self.pages) |i| {
-            if (self.matches.items.len >= max_search_matches) break;
-            const lay = s.layout(i) catch continue;
-            found.clearRetainingCapacity();
-            lay.find(self.allocator, text, &found) catch continue;
-            for (found.items) |r| {
-                if (self.matches.items.len >= max_search_matches) break;
-                self.matches.append(self.allocator, .{ .page = i, .start = r[0], .end = r[1] }) catch {};
-            }
-        }
-        self.updateStatus();
+        const gpa = std.heap.c_allocator;
+        const sj = gpa.create(SearchJob) catch return;
+        const copy = gpa.dupe(u8, text) catch {
+            gpa.destroy(sj);
+            return;
+        };
+        sj.* = .{ .owner = self, .doc = s.pin(), .generation = s.generation, .needle = copy, .pages = self.pages };
+        self.search_job = sj;
+        self.status.setText(common.tr("Searching\u{2026}"));
+        _ = sj.job.start(0);
+    }
+
+    /// Ends the search under way, if any, and drops what it found.
+    fn stopSearch(self: *DocView) void {
+        const sj = self.search_job orelse return;
+        sj.stale = true;
+        sj.cancel.store(true, .release);
+        // `finish` runs here, unpins the document and clears `search_job`.
+        sj.job.finishNow();
+    }
+
+    /// The search is done (window thread): `sj` holds what it found, for this version of the file.
+    fn searchDone(self: *DocView, sj: *SearchJob, s: *Session) void {
+        for (sj.matches.items) |m| self.matches.append(self.allocator, m) catch {};
+        for (sj.kept.items) |k| s.adoptLayout(k.page, k.layout);
+        if (sj.failed > 0) {
+            var buf: [96]u8 = undefined;
+            self.status.setText(std.fmt.bufPrintSentinel(&buf, "{d} match(es); {d} page(s) could not be searched", .{ self.matches.items.len, sj.failed }, 0) catch "");
+        } else self.updateStatus();
         if (self.matches.items.len > 0) {
             // Start from the first match at or after the current page.
             const here = self.currentPage();
@@ -1621,6 +1815,10 @@ const DocView = struct {
                 break;
             };
             self.showMatch();
+            if (sj.failed > 0) {
+                var buf: [96]u8 = undefined;
+                self.status.setText(std.fmt.bufPrintSentinel(&buf, "Match {d} of {d}; {d} page(s) could not be searched", .{ self.match_index + 1, self.matches.items.len, sj.failed }, 0) catch "");
+            }
         } else self.area.as(gtk.Widget).queueDraw();
     }
 
@@ -2023,8 +2221,15 @@ const DocView = struct {
         job.* = .{ .viewer = self, .gpa = self.allocator, .total = self.pages };
         OcrJob.live += 1;
         self.ocr_job = job;
-        job.idle = glib.idleAdd(OcrJob.onScanIdle, job);
+        const gpa = std.heap.c_allocator;
+        const sj = gpa.create(ScanJob) catch {
+            self.ocr_job = null;
+            return job.finish();
+        };
+        sj.* = .{ .owner = job, .doc = s.pin(), .total = self.pages };
+        job.scan = sj;
         self.status.setText(common.tr("Looking for scanned pages\u{2026}"));
+        _ = sj.job.start(0);
     }
 
     /// Run when the scan for pages without text is done.
@@ -2137,6 +2342,11 @@ const DocView = struct {
     /// The matches of a search, and the word they were for: the same word
     /// then searches again instead of stepping through nothing (R3-VWR-014).
     fn dropMatches(self: *DocView) void {
+        // A search under way would bring its matches back: its answer is not wanted.
+        if (self.search_job) |sj| {
+            sj.stale = true;
+            sj.cancel.store(true, .release);
+        }
         self.matches.clearRetainingCapacity();
         if (self.needle) |n| self.allocator.free(n);
         self.needle = null;
@@ -4125,7 +4335,8 @@ const OcrJob = struct {
     total: usize,
     next: usize = 0,
     scanned: std.ArrayList(usize) = .empty,
-    idle: c_uint = 0,
+    /// The scan for pages without text, while it runs (away from the window, in the page helper).
+    scan: ?*ScanJob = null,
     /// After asking OCRmyPDF to stop, the moment to make it.
     kill_timer: c_uint = 0,
     sub: ?*gio.Subprocess = null,
@@ -4133,32 +4344,6 @@ const OcrJob = struct {
     dir: ?[:0]u8 = null,
     /// The document's generation when OCR started: a later edit voids the result.
     generation: u32 = 0,
-
-    fn onScanIdle(data: ?*anyopaque) callconv(.c) c_int {
-        const job: *OcrJob = @ptrCast(@alignCast(data.?));
-        const v = job.viewer.?;
-        const s = v.session orelse {
-            job.idle = 0;
-            job.finish();
-            return 0;
-        };
-        // Some pages per turn, so the window stays responsive.
-        const start = glib.getMonotonicTime();
-        while (job.next < job.total) {
-            const amount = s.textAmount(job.next) catch 0;
-            if (amount < ocr.scanned_below) job.scanned.append(job.gpa, job.next) catch {};
-            job.next += 1;
-            if (glib.getMonotonicTime() - start > 40_000) break;
-        }
-        if (job.next < job.total) {
-            var buf: [96]u8 = undefined;
-            v.status.setText(std.fmt.bufPrintSentinel(&buf, "Looking for scanned pages\u{2026} {d} of {d}", .{ job.next, job.total }, 0) catch "");
-            return 1;
-        }
-        job.idle = 0;
-        v.ocrScanned(job);
-        return 0;
-    }
 
     /// `tesseract --list-langs` has answered (or failed): OCRmyPDF is started with what it says.
     fn onLanguages(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
@@ -4191,12 +4376,18 @@ const OcrJob = struct {
 
     /// The tab lets go: the scan stops, OCRmyPDF is stopped.
     fn detach(job: *OcrJob) void {
-        job.viewer = null;
-        if (job.idle != 0) {
-            _ = glib.Source.remove(job.idle);
-            job.idle = 0;
+        if (job.scan) |sj| {
+            // The scan holds the document: it is told to stop and waited for (a look at the cancel every
+            // 100 ms), then the document is let go of, before the session can be closed.
+            job.scan = null;
+            sj.cancel.store(true, .release);
+            sj.job.abandoned = true;
+            sj.job.finishNow();
+            if (job.viewer) |v| if (v.session) |s| s.unpin();
+            job.viewer = null;
             return job.finish();
         }
+        job.viewer = null;
         const sub = job.sub orelse return job.finish();
         // An interrupt, as from Ctrl+C, lets OCRmyPDF stop its workers and
         // clean up; a kill would leave them running. It is killed only if it

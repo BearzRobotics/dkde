@@ -58,6 +58,9 @@ pub fn parseUsers(text: []const u8, out: []User) usize {
 const Col = enum { user, status, cpu, memory, disk, gpu, processes };
 
 pub const Page = struct {
+    /// Freed with the window that asks for administrator commands: `common.elevate` drops the answer once that window has gone.
+    pub const dies_with_window = true;
+
     gpa: std.mem.Allocator,
     window: *gtk.Window,
     sampler: *Sampler,

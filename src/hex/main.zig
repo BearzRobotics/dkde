@@ -23,6 +23,7 @@ const disk_mod = @import("disk.zig");
 const devsearch = @import("devsearch.zig");
 const image = @import("image.zig");
 const analyze = @import("analyze.zig");
+const analysisjob = @import("analysisjob.zig");
 const bookmarks_mod = @import("bookmarks.zig");
 const cairo = @import("cairo1");
 const ksy_model = @import("ksy/model.zig");
@@ -374,6 +375,10 @@ const HexEditor = struct {
     /// The pattern run the window waits for, and every one still running.
     pattern_run: ?*patternrun.Run = null,
     pattern_runs: std.ArrayList(*patternrun.Run) = .empty,
+    /// Checksums, entropy and strings being worked out away from the window; `checksum_task` and `entropy_task` are the ones a menu item waits for.
+    analysis_tasks: std.ArrayList(*analysisjob.Task) = .empty,
+    checksum_task: ?*analysisjob.Task = null,
+    entropy_task: ?*analysisjob.Task = null,
     /// A search through the whole device, running one chunk per idle tick.
     scan: ?devsearch.Scan = null,
     scan_source: c_uint = 0,
@@ -539,6 +544,13 @@ const HexEditor = struct {
         }
         self.pattern_runs.deinit(self.allocator);
         self.pattern_run = null;
+        // Same for the analyses: told to stop (they look at the flag a megabyte at a time), waited for, and not shown.
+        while (self.analysis_tasks.items.len > 0) {
+            const task = self.analysis_tasks.items[0];
+            task.abandon();
+            task.job.finishNow();
+        }
+        self.analysis_tasks.deinit(self.allocator);
         self.panel.destroy();
         self.allocator.free(self.ranges);
         if (self.library) |l| l.deinit();
@@ -1688,15 +1700,33 @@ const HexEditor = struct {
         list: *gtk.ListBox,
         note: *gtk.Label,
         hits: []strings.Hit = &.{},
+        /// The scan the list waits for, if any.
+        task: ?*analysisjob.Task = null,
 
+        /// Starts a scan of a copy of the bytes; the list is filled when it is done.
         fn fill(self: *StringsDialog) void {
             const a = self.editor.allocator;
+            if (self.task) |t| t.abandon();
+            self.task = null;
             a.free(self.hits);
             self.hits = &.{};
             self.list.removeAll();
-            const data = self.editor.buffer.slice();
-            const min: usize = @intCast(@max(2, self.min_len.getValueAsInt()));
-            self.hits = strings.extract(a, data, min, strings_cap) catch return;
+            const task = self.editor.newTask(.strings, self.editor.buffer.slice()) orelse return self.note.setText(common.tr("There is not enough memory to search."));
+            task.min_len = @intCast(@max(2, self.min_len.getValueAsInt()));
+            task.max_hits = strings_cap;
+            task.target = self;
+            self.task = task;
+            self.note.setText(common.tr("Searching\u{2026}"));
+            self.editor.startTask(task);
+        }
+
+        /// The scan ended (not abandoned: the dialog is still here).
+        fn filled(self: *StringsDialog, task: *analysisjob.Task) void {
+            if (self.task == task) self.task = null else return; // an older scan than the one now asked for
+            const a = self.editor.allocator;
+            const found = task.hits orelse return self.note.setText(common.tr("There is not enough memory to search."));
+            self.hits = a.dupe(strings.Hit, found) catch return self.note.setText(common.tr("There is not enough memory to search."));
+            const data = task.data;
             for (self.hits) |hit| {
                 var text_buf: [120]u8 = undefined;
                 var line: [200]u8 = undefined;
@@ -1715,6 +1745,48 @@ const HexEditor = struct {
             self.note.setText(std.fmt.bufPrintSentinel(&nb, "{d} strings{s}. Double-click one to select it.", .{ self.hits.len, if (capped) " (the first ones)" else "" }, 0) catch "");
         }
     };
+
+    // ---- analyses away from the window ------------------------------------------------------
+
+    fn newTask(self: *HexEditor, kind: analysisjob.Kind, data: []const u8) ?*analysisjob.Task {
+        const task = analysisjob.Task.create(self, onAnalysisDone, kind, data) catch return null;
+        self.analysis_tasks.append(self.allocator, task) catch {
+            task.destroy();
+            return null;
+        };
+        return task;
+    }
+
+    /// Runs the task; it may be finished (and gone) when this returns.
+    fn startTask(self: *HexEditor, task: *analysisjob.Task) void {
+        if (task.job.start(quick_ms) == .running) {
+            task.quick = false;
+            self.status.setText(common.tr("Working\u{2026}"));
+        }
+    }
+
+    /// On the window's thread, once. `abandoned`: whoever asked has gone, so only the job is freed.
+    fn onAnalysisDone(job: *common.background.Job) void {
+        const task: *analysisjob.Task = @fieldParentPtr("job", job);
+        defer task.destroy();
+        const self: *HexEditor = @ptrCast(@alignCast(task.owner));
+        for (self.analysis_tasks.items, 0..) |other, i| if (other == task) {
+            _ = self.analysis_tasks.swapRemove(i);
+            break;
+        };
+        if (self.checksum_task == task) self.checksum_task = null;
+        if (self.entropy_task == task) self.entropy_task = null;
+        if (job.abandoned) return;
+        if (!task.quick) self.updateStatus();
+        switch (task.kind) {
+            .checksums => self.showSums(task),
+            .entropy => self.showGraph(task),
+            .strings => {
+                const dlg: *StringsDialog = @ptrCast(@alignCast(task.target.?));
+                dlg.filled(task);
+            },
+        }
+    }
 
     fn showStrings(self: *HexEditor) void {
         const dlg = self.allocator.create(StringsDialog) catch return;
@@ -1763,6 +1835,8 @@ const HexEditor = struct {
     }
 
     fn onStringsDestroy(_: *gtk.Window, dlg: *StringsDialog) callconv(.c) void {
+        // Only the flag: the scan is freed when it ends, and never looks at the dialog again.
+        if (dlg.task) |t| t.abandon();
         dlg.editor.allocator.free(dlg.hits);
         dlg.editor.allocator.destroy(dlg);
     }
@@ -2678,12 +2752,19 @@ const HexEditor = struct {
     // Checksums.
 
     fn showChecksums(self: *HexEditor) void {
-        const data = self.selectedOrAll();
-        const s = analyze.sums(data);
+        if (self.checksum_task != null) return self.status.setText(common.tr("The checksums are still being worked out."));
+        const task = self.newTask(.checksums, self.selectedOrAll()) orelse return self.status.setText(common.tr("There is not enough memory for that."));
+        task.selection = self.view.selection() != null;
+        self.checksum_task = task;
+        self.startTask(task);
+    }
+
+    fn showSums(self: *HexEditor, task: *analysisjob.Task) void {
+        const s = task.sums orelse return;
         var buf: [600]u8 = undefined;
         const text = std.fmt.bufPrint(&buf, "{s} ({d} bytes)\n\nMD5     {s}\nSHA-1   {s}\nSHA-256 {s}\nCRC-32  {s}\n", .{
-            if (self.view.selection() != null) "Selection" else "Whole file",
-            data.len,
+            if (task.selection) "Selection" else "Whole file",
+            task.data.len,
             s.md5,
             s.sha1,
             s.sha256,
@@ -2705,9 +2786,18 @@ const HexEditor = struct {
     };
 
     fn showEntropy(self: *HexEditor) void {
+        if (self.entropy_task != null) return self.status.setText(common.tr("The entropy is still being worked out."));
         const data = self.buffer.slice();
         if (data.len == 0) return;
-        const map = analyze.entropyMap(self.allocator, data, 640) catch return;
+        const task = self.newTask(.entropy, data) orelse return self.status.setText(common.tr("There is not enough memory for that."));
+        self.entropy_task = task;
+        self.startTask(task);
+    }
+
+    fn showGraph(self: *HexEditor, task: *analysisjob.Task) void {
+        const found = task.map orelse return self.status.setText(common.tr("There is not enough memory for that."));
+        // The task's copy is freed with it; the window keeps its own.
+        const map = .{ .values = self.allocator.dupe(f64, found.values) catch return, .block = found.block };
         const ctx = self.allocator.create(GraphCtx) catch {
             self.allocator.free(map.values);
             return;
@@ -2731,7 +2821,7 @@ const HexEditor = struct {
         area.as(gtk.Widget).setVexpand(1);
         area.as(gtk.Widget).setHexpand(1);
         box.append(area.as(gtk.Widget));
-        const hist = analyze.histogram(data);
+        const hist = task.histogram;
         var max_count: u64 = 1;
         for (hist) |c| max_count = @max(max_count, c);
         ctx.* = .{ .editor = self, .window = window, .area = area, .values = map.values, .block = map.block, .histogram = hist, .max_count = max_count };
@@ -3542,6 +3632,7 @@ test {
     _ = @import("ksy/interp.zig");
     _ = @import("structure.zig");
     _ = @import("patternrun.zig");
+    _ = @import("analysisjob.zig");
     _ = @import("hexpat/parse.zig");
     _ = @import("hexpat/eval.zig");
     _ = @import("hexpat/coverage_test.zig");

@@ -267,6 +267,10 @@ PAM
     # The greeter remembers the last session here (writable by the greeter's account).
     install -d -m 755 "$DESTDIR/var/cache/dkde-greeter"
     chown "$GREETD_USER" "$DESTDIR/var/cache/dkde-greeter" 2>/dev/null || true
+    # The greeter's own folder for each account's last session and layout (R5-BLD-009): made here, mode 0700 and the
+    # greeter's, so the greeter never falls back to keeping them in the world-writable `users` folder below.
+    install -d -m 700 "$DESTDIR/var/cache/dkde-greeter/state"
+    chown "$GREETD_USER" "$DESTDIR/var/cache/dkde-greeter/state" 2>/dev/null || true
     # Each account's panel leaves a scaled copy of its wallpaper and picture here for the login screen
     # (common/greetersync.zig). Anyone may add a file; sticky, so only its owner may remove or replace it.
     install -d -m 1777 "$DESTDIR/var/cache/dkde-greeter/users"

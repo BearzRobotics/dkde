@@ -8,15 +8,25 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-27: rc31 released; no rc32 until a full build and an audit)
+## Start here (2026-12-27: rc32 released)
 
-**State of the tree.** `v0.3.9-rc31` is tagged and published (pre-release, tarball + `.sha256`, built by
-`scripts/make-source-tarball.dksh`). Three commits sit on `master` after it and are **not pushed**: `adc65769`
-(tarball script retries a Zig fetch up to six times), `1f93e775` (dkterm 0.5.0), `49e52277` (Settings "Save as
-scheme"). `CHANGELOG.md` has them under `## Unreleased`. **Owner's decision (2026-12-27): no rc32 until the whole desktop, the compositor included, builds here and has been audited.** Do not cut one before that. When it is time: bump the version in
-`build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`, `src/xwm/src/main.zig`, rename the CHANGELOG
-heading, run `zig build test --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
+**State of the tree.** `v0.3.9-rc32` is tagged and published (pre-release, tarball + `.sha256`, built by
+`scripts/make-source-tarball.dksh`) at the owner's request after rounds R5 to R10 of the audit (reports in the
+git-ignored `docs/bugs/`; every source file has now been named in a report). `CHANGELOG.md` has the details under
+rc32. To cut the next one: bump the version in `build.zig.zon`, `src/compositor/src/main.zig`, `src/xcomp/src/main.zig`,
+`src/xwm/src/main.zig` and the `Version` stamps in `docs/manpages`, rename the CHANGELOG heading, run
+`zig build test -Dwlroots=0.20 --summary all`, run `scripts/make-source-tarball.dksh` (clean tree), push master and the
 tag, `gh release create --prerelease` with the tarball and its `.sha256`. Push, tag and release only when the owner says.
+
+**Open after rc32** (none of rc32's changes has run on a real screen, greetd, polkit, dinit, a GPU or a printer):
+PDF page layout for select/copy, links, forms and annotations still runs in the GUI process; the Files copy engine's
+per-item queryInfo, `archiveui.nameTaken`, trash and Properties writes are on the GTK thread; hex checksums, entropy and
+strings now run in background jobs but have no cancel button or progress bar; `exp(1000000)`/`sinh(1000000)` have no time
+limit; the Secret Service session is plain (the dh-ietf1024 algorithm was judged not testable here); the greeter
+`users` folder is still mode 1777; R9-APP-024 (glyph 'Y', no Spleen source); R8-SHELL-404 and 605 need a screen; the two
+`grim` compositor cases are compile-checked only. The owner decides: src/setup says "no D-Bus/AT-SPI" while
+`ai/DKDE-SPEC.md` 10.4/12.5 say otherwise, and the spec still calls `-Dapp=` "proposed". `tests/build-dksh.sh` is mode
+644 in git (run it with bash).
 
 **Build machine (updated 2026-12-27, later).** The rebuilt FenrirOS package set now has `wlroots0.20-devel` (0.20.3):
 `zig build -Dwlroots=0.20` builds the **whole desktop, the compositor included**, with no errors, and
@@ -431,14 +441,10 @@ hung helper before trusting it. Also not run for real: the compositor output/shu
 pictures, osk touch fix, Files async windows, parted dialogs, stream overlay, anything needing a printer, greetd,
 polkit, dinit, a GPU or a real screen.
 
-Still open, with reasons: R5-PDF-002 (text layout, search and forms run in the GUI process: the helper protocol
-carries pixels only; needs pdf-zig), R6-FIL-007 (copy engine's own stat/queryInfo calls, archive name checks, trash:
+Round 11: Find and the OCR scan now lay pages out in the page helper (R5-PDF-002 partly), the compositor's hot-plug lock edge (R5-CMP-014), `to factors` of two large primes (R7-CALC-014) and the stoppable inverses (R7-CALC-015 partly) are fixed; the packaged `state` folder (R5-BLD-009 partly). Still open, with reasons: R5-PDF-002 (layout for select/copy, links, forms, ebook parse stay in the GUI process), R6-FIL-007 (copy engine's own stat/queryInfo calls, archive name checks, trash:
 engine state machine, needs a network mount to test), HEX-017 (checksums/entropy on the GTK thread), R7-TSK-005
 (`elevate.complete` cannot tell "window closed" from "no window"; settings guards its own callbacks), R5-COM-015
-(TZID written without VTIMEZONE), R5-COM-024 (Secret Service plain session), R5-CMP-014 (lock_wait=null edge for an
-output plugged in while a lock is pending: one frame wide, the test socket cannot reach it), R7-CALC-014/015
-(two large prime factors; two stats/bigreal calls cannot be ticked), R5-BLD-009 (greeter cache folder mode 1777:
-now only the fallback), R5-PNL-004/005 (by design), SET-003 (needs dkbuild). Files never read by any audit: see
+(TZID written without VTIMEZONE), R5-COM-024 (Secret Service plain session), R7-CALC-015 (exp/sinh of a million cannot be ticked), R5-BLD-009 (the `users` folder stays mode 1777: needs a root helper), R5-PNL-004/005 (by design), SET-003 (needs dkbuild). Files never read by any audit: see
 the "not read" sections of the reports (mostly test bodies, compositor layout/place/overview/keys/render/
 workspaces, hex disk/image/devsearch/buffer/bookmarks/patternrun read only in context, calc uncertain/evaljob/
 export). Do not call the desktop fully audited yet.

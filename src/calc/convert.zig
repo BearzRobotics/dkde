@@ -374,26 +374,101 @@ fn factors(a: std.mem.Allocator, v: Number) num.Error!Shown {
     if (n < 2) return error.Domain;
     var out: std.ArrayList(u8) = .empty;
     if (i < 0) try out.appendSlice(a, "−1 × ");
-    var first = true;
+    // Small factors by trial division, then what is left is split by Pollard's rho (R7-CALC-014: a product of two
+    // 31-bit primes took more than the old 200,000,000 trial divisions). `found` holds primes, repeated, sorted last.
+    var found: std.ArrayList(u64) = .empty;
     var p: u64 = 2;
-    var steps: u64 = 0;
-    while (p * p <= n) {
-        if (n % p == 0) {
-            var e: usize = 0;
-            while (n % p == 0) {
-                n /= p;
-                e += 1;
-            }
-            try appendFactor(a, &out, &first, p, e);
+    while (p <= trial_limit and p * p <= n) {
+        while (n % p == 0) {
+            n /= p;
+            try found.append(a, p);
         }
         p += if (p == 2) 1 else 2;
-        steps += 1;
-        // What is left may be one large prime (9223372036854775783): known at once, not after dividing up to its root.
-        if (steps % 4096 == 0 and isPrime(n)) break;
-        if (steps > 200_000_000) return error.TooLarge;
     }
-    if (n > 1) try appendFactor(a, &out, &first, n, 1);
+    try splitPrimes(a, &found, n, 0);
+    std.mem.sort(u64, found.items, {}, std.sort.asc(u64));
+    var first = true;
+    var k: usize = 0;
+    while (k < found.items.len) {
+        var e: usize = 1;
+        while (k + e < found.items.len and found.items[k + e] == found.items[k]) e += 1;
+        try appendFactor(a, &out, &first, found.items[k], e);
+        k += e;
+    }
     return .{ .text = try out.toOwnedSlice(a) };
+}
+
+/// Trial division stops here; every prime factor below it is already out of the number.
+const trial_limit: u64 = 1 << 20;
+
+/// Appends the prime factors of `n` (no factor below `trial_limit`, or 1) to `found`.
+fn splitPrimes(a: std.mem.Allocator, found: *std.ArrayList(u64), n: u64, depth: u32) num.Error!void {
+    if (n == 1) return;
+    if (isPrime(n)) return found.append(a, n);
+    // Not prime, no factor below 2^20: at most three factors, so the recursion is shallow; the depth is a guard.
+    if (depth > 64) return error.TooLarge;
+    const d = rhoFactor(n) orelse return error.TooLarge;
+    try splitPrimes(a, found, d, depth + 1);
+    try splitPrimes(a, found, n / d, depth + 1);
+}
+
+fn absDiff(x: u64, y: u64) u64 {
+    return if (x > y) x - y else y - x;
+}
+
+fn rhoStep(y: u64, c: u64, n: u64) u64 {
+    return @intCast((@as(u128, y) * y + c) % n);
+}
+
+/// A proper divisor of the odd composite `n`, by Brent's variant of Pollard's rho (Brent 1980, "An improved Monte
+/// Carlo factorization algorithm"); null when no constant finds one within the step budget.
+fn rhoFactor(n: u64) ?u64 {
+    // A square of a prime is the case the cycle can miss.
+    const root: u64 = std.math.sqrt(n);
+    var r0: u64 = root -| 1;
+    while (r0 <= root + 1) : (r0 += 1) {
+        if (r0 > 1 and r0 * r0 == n) return r0;
+    }
+    var c: u64 = 1;
+    while (c < 32) : (c += 1) {
+        var y: u64 = 2;
+        var x: u64 = 2;
+        var ys: u64 = 2;
+        var q: u64 = 1;
+        var g: u64 = 1;
+        var r: u64 = 1;
+        var spent: u64 = 0;
+        while (g == 1) {
+            x = y;
+            var i: u64 = 0;
+            while (i < r) : (i += 1) y = rhoStep(y, c, n);
+            var done: u64 = 0;
+            while (done < r and g == 1) {
+                ys = y;
+                const batch = @min(@as(u64, 128), r - done);
+                i = 0;
+                while (i < batch) : (i += 1) {
+                    y = rhoStep(y, c, n);
+                    q = mulMod(q, absDiff(x, y), n);
+                }
+                g = std.math.gcd(q, n);
+                done += batch;
+            }
+            r *= 2;
+            spent += r;
+            if (spent > 200_000_000) return null;
+        }
+        if (g == n) {
+            // The batch overshot (several factors at once): redo it one step at a time.
+            g = 1;
+            while (g == 1) {
+                ys = rhoStep(ys, c, n);
+                g = std.math.gcd(absDiff(x, ys), n);
+            }
+        }
+        if (g != n) return g;
+    }
+    return null;
 }
 
 fn mulMod(x: u64, y: u64, m: u64) u64 {
@@ -464,6 +539,15 @@ test "a large prime is named at once" {
     const v = try num.parseDecimal(a, "9223372036854775783");
     try std.testing.expectEqualStrings("9223372036854775783", (try apply(a, v, .factors, .{})).text);
     try std.testing.expect(isPrime(2147483647) and !isPrime(2147483647 * 3) and isPrime(97) and !isPrime(1) and !isPrime(561));
+}
+
+test "two large prime factors are found (R7-CALC-014)" {
+    try expectShown(.factors, "4611686014132420609", "2147483647²");
+    try expectShown(.factors, "4611686018427387903", "3 × 715827883 × 2147483647");
+    try expectShown(.factors, "9223371994482243049", "3037000493²");
+    try expectShown(.factors, "1000036000099", "1000003 × 1000033");
+    try expectShown(.factors, "360", "2³ × 3² × 5");
+    try expectShown(.factors, "-12", "−1 × 2² × 3");
 }
 
 test "requests are recognised" {

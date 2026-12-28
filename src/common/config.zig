@@ -1287,14 +1287,22 @@ fn errMessage(err: anytype) [*:0]const u8 {
 extern fn mkdtemp(template: [*:0]u8) ?[*:0]u8;
 
 fn tmpPath(a: std.mem.Allocator, name: []const u8) ![:0]u8 {
-    // Under the build's own cache, not /tmp: a test run leaves nothing outside the project (the folders are
-    // removed with `zig-cache` or `rm -rf .zig-cache/dkde-config-*`).
+    // Under the build's own cache, not /tmp: a test run leaves nothing outside the project (each test removes its folder with `dropTmp`).
     var template = ".zig-cache/dkde-config-XXXXXX".*;
     const dir = mkdtemp(&template) orelse return error.NoTmp;
     // Absolute: a test makes a symbolic link to one of these paths, and a relative target is read from the link's folder.
     var real_buf: [std.fs.max_path_bytes]u8 = undefined;
     const real = std.c.realpath(dir, &real_buf) orelse return error.NoTmp;
     return std.fmt.allocPrintSentinel(a, "{s}/{s}", .{ std.mem.span(real), name }, 0);
+}
+
+/// Frees a path made by `tmpPath` and removes the folder it was made in.
+fn dropTmp(a: std.mem.Allocator, path: [:0]u8) void {
+    if (std.fs.path.dirname(path)) |dir| if (a.dupeSentinel(u8, dir, 0)) |z| {
+        defer a.free(z);
+        testtmp.wipe(z);
+    } else |_| {};
+    a.free(path);
 }
 
 fn fileText(a: std.mem.Allocator, path: [:0]const u8) ![]u8 {
@@ -1342,7 +1350,7 @@ test "user values overlay system defaults" {
 test "writing a value keeps the rest of the user file and reads back" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     writeText(path, "[panel]\nheight = 48\nclock-format = \"%H\"\nfuture-key = [1, 2]\n");
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
@@ -1375,9 +1383,9 @@ test "writing a value keeps the rest of the user file and reads back" {
 test "a linked config is watched where it points" {
     const a = std.testing.allocator;
     const real = try tmpPath(a, "real.toml");
-    defer a.free(real);
+    defer dropTmp(a, real);
     const linked = try tmpPath(a, "user.toml");
-    defer a.free(linked);
+    defer dropTmp(a, linked);
     writeText(real, "[panel]\nheight = 48\n");
     try std.testing.expectEqual(@as(c_int, 0), std.c.symlink(real, linked));
     var cfg = try testConfig(a, linked);
@@ -1405,7 +1413,7 @@ test "a linked config is watched where it points" {
 test "a value already in effect is not written, and a file is not created for nothing" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
 
@@ -1430,7 +1438,7 @@ test "a value already in effect is not written, and a file is not created for no
 test "a malformed user file is not overwritten" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     const broken = "[panel]\nheight = 48\nheight = 49\n"; // duplicate key
     writeText(path, broken);
     var cfg = try testConfig(a, path);
@@ -1457,7 +1465,7 @@ test "a malformed user file is not overwritten" {
 test "wrong types use the default instead of failing" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     writeText(path, "[g]\nnum = \"abc\"\nflag = 3\nbig = 99999999999\ntext = 5\nlist = \"x\"\n");
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
@@ -1476,7 +1484,7 @@ test "wrong types use the default instead of failing" {
 test "group names with a colon and prefix listing" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
     try cfg.setString("profile:Work", "font", "Mono 10");
@@ -1492,7 +1500,7 @@ test "group names with a colon and prefix listing" {
 test "setGroup replaces a whole group in one write" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     writeText(path, "[context-commands]\nOld = \"x\"\n[keep]\nk = 1\n");
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
@@ -1507,7 +1515,7 @@ test "setGroup replaces a whole group in one write" {
 test "staged changes show at once and are written only on apply" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     const initial = "[panel]\nheight = 48\n";
     writeText(path, initial);
     var cfg = try testConfig(a, path);
@@ -1574,7 +1582,7 @@ test "changes that cannot be written stay pending" {
 test "two configs saving different keys do not lose each other's change" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     var first = try testConfig(a, path);
     defer first.deinit();
     var second = try testConfig(a, path);
@@ -1639,7 +1647,7 @@ test "a lock goes in the runtime folder, or a private one under /tmp" {
 test "setting a value to what it already is does not write the file" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
     try cfg.setInt("panel", "height", 52);
@@ -1658,7 +1666,7 @@ test "setting a value to what it already is does not write the file" {
 test "defaults fill a missing file, then only add what is missing" {
     const a = std.testing.allocator;
     const dirfile = try tmpPath(a, "system.toml");
-    defer a.free(dirfile);
+    defer dropTmp(a, dirfile);
     const dir = std.fs.path.dirname(dirfile).?;
     const user = try std.fmt.allocPrintSentinel(a, "{s}/sub/user.toml", .{dir}, 0);
     defer a.free(user);
@@ -1683,7 +1691,7 @@ test "defaults fill a missing file, then only add what is missing" {
 test "saving a setting keeps the file's comments" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     writeText(path, "# mine\n[a]\n# the x\nx = \"old\" # why\n\n# the y\ny = 2\n");
     var cfg = try testConfig(a, path);
     defer cfg.deinit();
@@ -1699,7 +1707,7 @@ test "saving a setting keeps the file's comments" {
 test "a layout the text editor does not handle still keeps comments (rewritten from the document)" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     // An array of tables makes tomltext give up, so the document is written back.
     writeText(path, "# mine\n[a]\n# the x\nx = 1 # why\n\n# first\n[[items]]\nn = 1\n");
     var cfg = try testConfig(a, path);
@@ -1716,7 +1724,7 @@ test "a layout the text editor does not handle still keeps comments (rewritten f
 test "nothing is saved that could not be read back" {
     const a = std.testing.allocator;
     const path = try tmpPath(a, "user.toml");
-    defer a.free(path);
+    defer dropTmp(a, path);
     writeText(path, "[g]\nkeep = \"me\"\n");
     var cfg = try testConfig(a, path);
     defer cfg.deinit();

@@ -106,15 +106,63 @@ fn label(text: [*:0]const u8, class: ?[*:0]const u8) *gtk.Widget {
 }
 
 /// One side of the comparison: its icon, what it is, its size (a folder: how much it holds) and when it changed.
+/// A file on a server is asked about without waiting for the server (R6-FIL-007): the row is shown at once and filled
+/// in when the answer comes. The two widgets are held by a reference of their own until then, so the answer arriving
+/// after the dialog closed writes into widgets that are still valid memory (no destroy handler touches them).
 fn side(file: *gio.File, title: [*:0]const u8) *gtk.Widget {
     const row = gtk.Box.new(.horizontal, 12);
-    const info = file.queryInfo("standard::icon,standard::type,standard::size,time::modified", .{ .nofollow_symlinks = true }, null, null);
-    defer if (info) |i| i.as(gobject.Object).unref();
     const icon = gtk.Image.newFromIconName("text-x-generic");
-    if (info) |i| if (i.getIcon()) |gicon| icon.setFromGicon(gicon);
     icon.setPixelSize(48);
     row.append(icon.as(gtk.Widget));
+    const text = gtk.Box.new(.vertical, 2);
+    text.append(label(title, "heading"));
+    const detail = gtk.Label.new("");
+    detail.setXalign(0);
+    detail.setWrap(1);
+    detail.setMaxWidthChars(56);
+    detail.as(gtk.Widget).addCssClass("dim-label");
+    text.append(detail.as(gtk.Widget));
+    row.append(text.as(gtk.Widget));
 
+    const attributes = "standard::icon,standard::type,standard::size,time::modified";
+    if (file.isNative() != 0) {
+        const info = file.queryInfo(attributes, .{ .nofollow_symlinks = true }, null, null);
+        defer if (info) |i| i.as(gobject.Object).unref();
+        describe(file, icon, detail, info);
+    } else {
+        describe(file, icon, detail, null);
+        const ctx = std.heap.c_allocator.create(SideAsk) catch return row.as(gtk.Widget);
+        ctx.* = .{
+            .file = @ptrCast(file.as(gobject.Object).ref()),
+            .icon = @ptrCast(icon.as(gobject.Object).ref()),
+            .detail = @ptrCast(detail.as(gobject.Object).ref()),
+        };
+        file.queryInfoAsync(attributes, .{ .nofollow_symlinks = true }, glib.PRIORITY_DEFAULT, null, onSideInfo, ctx);
+    }
+    return row.as(gtk.Widget);
+}
+
+const SideAsk = struct { file: *gio.File, icon: *gtk.Image, detail: *gtk.Label };
+
+fn onSideInfo(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    const ctx: *SideAsk = @ptrCast(@alignCast(data.?));
+    defer {
+        ctx.file.as(gobject.Object).unref();
+        ctx.icon.as(gobject.Object).unref();
+        ctx.detail.as(gobject.Object).unref();
+        std.heap.c_allocator.destroy(ctx);
+    }
+    var err: ?*glib.Error = null;
+    const info = ctx.file.queryInfoFinish(result, &err);
+    if (err) |e| e.free();
+    const got = info orelse return;
+    defer got.as(gobject.Object).unref();
+    describe(ctx.file, ctx.icon, ctx.detail, got);
+}
+
+/// Sets the icon and the "size · changed date" line from `info` (null: nothing known yet).
+fn describe(file: *gio.File, icon: *gtk.Image, detail: *gtk.Label, info: ?*gio.FileInfo) void {
+    if (info) |i| if (i.getIcon()) |gicon| icon.setFromGicon(gicon);
     var size_buf: [64]u8 = undefined;
     var size_text: []const u8 = "";
     var date: ?[*:0]u8 = null;
@@ -138,14 +186,10 @@ fn side(file: *gio.File, title: [*:0]const u8) *gtk.Widget {
             }
         }
     }
-    const text = gtk.Box.new(.vertical, 2);
-    text.append(label(title, "heading"));
     var buf: [192]u8 = undefined;
-    text.append(label(std.fmt.bufPrintSentinel(&buf, "{s}  \u{00B7}  {s} {s}", .{
+    detail.setText(std.fmt.bufPrintSentinel(&buf, "{s}  \u{00B7}  {s} {s}", .{
         size_text, common.tr("changed"), if (date) |d| std.mem.span(d) else "?",
-    }, 0) catch "", "dim-label"));
-    row.append(text.as(gtk.Widget));
-    return row.as(gtk.Widget);
+    }, 0) catch "");
 }
 
 fn button(box: *gtk.Box, text: [*:0]const u8, self: *Dialog, comptime handler: fn (*gtk.Button, *Dialog) callconv(.c) void) *gtk.Button {
@@ -165,9 +209,14 @@ pub fn ask(
     done: *const fn (*anyopaque, Answer) void,
 ) void {
     const a = std.heap.c_allocator;
-    const info = target.queryInfo("standard::display-name", .{ .nofollow_symlinks = true }, null, null);
+    // A file on a server is named by its own name: asking for its display name would wait for the server.
+    const info = if (target.isNative() != 0) target.queryInfo("standard::display-name", .{ .nofollow_symlinks = true }, null, null) else null;
     defer if (info) |i| i.as(gobject.Object).unref();
-    const shown: []const u8 = if (info) |i| std.mem.span(i.getDisplayName()) else "?";
+    const base = if (info == null) target.getBasename() else null;
+    defer if (base) |bn| glib.free(bn);
+    const base_shown = if (base) |bn| glib.filenameDisplayName(bn) else null;
+    defer if (base_shown) |bs| glib.free(bs);
+    const shown: []const u8 = if (info) |i| std.mem.span(i.getDisplayName()) else if (base_shown) |bs| std.mem.span(bs) else "?";
     const self = a.create(Dialog) catch return done(data, .{ .action = .cancel });
     const original = a.dupeSentinel(u8, shown, 0) catch {
         a.destroy(self);

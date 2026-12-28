@@ -573,6 +573,15 @@ fn onNewOutput(_: ?*c.wl_listener, data: ?*anyopaque) callconv(.c) void {
     // Which should be off is decided when all that are coming have come.
     queueSettle();
     publishOutputs();
+    // R5-CMP-014: a screen plugged in while a lock waits for blank screens is waited for as well, or `locked`
+    // could be sent before this one shows black. Same sentinel `awaitBlankScreens` uses; the lock's own timer
+    // (still armed while the lock has not told) ends the wait if the screen never presents.
+    if (server.lock) |lock| {
+        if (!lock.told and out.output.enabled) {
+            out.lock_wait = out.output.commit_seq +% (1 << 30);
+            c.wlr_output_schedule_frame(out.output);
+        }
+    }
 }
 
 /// An output's setup, as output management (Settings > Display, wlr-randr) last left it.
@@ -3831,7 +3840,7 @@ fn stepSnap(t: *Toplevel, step: layout.Step) void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc31";
+const version = "0.3.9-rc32";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

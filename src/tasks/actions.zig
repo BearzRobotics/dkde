@@ -198,6 +198,9 @@ pub fn ioprioText(value: usize) []const u8 {
 }
 
 pub const Actions = struct {
+    /// Freed with the window that asks for administrator commands: `common.elevate` drops the answer once that window has gone.
+    pub const dies_with_window = true;
+
     gpa: std.mem.Allocator,
     window: *gtk.Window,
     sampler: *Sampler,

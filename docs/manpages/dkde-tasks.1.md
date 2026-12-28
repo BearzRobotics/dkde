@@ -1,4 +1,4 @@
-% dkde-tasks(1) Version 0.3.9-rc31 | DKDE Manual
+% dkde-tasks(1) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -215,4 +215,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-tasks as of DKDE 0.3.9-rc31 (with later unreleased changes).
+This manual describes dkde-tasks as of DKDE 0.3.9-rc32 (with later unreleased changes).

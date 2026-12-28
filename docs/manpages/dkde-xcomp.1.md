@@ -1,4 +1,4 @@
-% DKDE-XCOMP(1) Version 0.3.9-rc31 | DKDE Manual
+% DKDE-XCOMP(1) Version 0.3.9-rc32 | DKDE Manual
 % dkde
 % 2026
 
@@ -154,4 +154,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-xcomp 0.3.9-rc31 and the unreleased work after it.
+This manual describes dkde-xcomp 0.3.9-rc32 and the unreleased work after it.

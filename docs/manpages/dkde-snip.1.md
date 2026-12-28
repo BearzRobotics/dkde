@@ -1,4 +1,4 @@
-% DKDE-SNIP(1) Version 0.3.9-rc31 | DKDE Manual
+% DKDE-SNIP(1) Version 0.3.9-rc32 | DKDE Manual
 % dkde
 % 2026
 
@@ -259,4 +259,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-snip 0.3.9-rc31, including the movable toolbar and in-window button names added after rc12.
+This manual describes dkde-snip 0.3.9-rc32, including the movable toolbar and in-window button names added after rc12.

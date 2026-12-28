@@ -12,6 +12,9 @@ const diff = @import("diff.zig");
 const fsio = common.fsio;
 
 pub const max_file = 16 * 1024 * 1024;
+/// All the files of one plan together: the plan keeps both the old and the new text of each, and it is built on
+/// the GTK thread, so it is bounded as a whole (not 2000 x 16 MB). Files past the budget are counted as skipped.
+pub const max_total = 128 * 1024 * 1024;
 
 pub const FileChange = struct {
     path: []u8,
@@ -52,17 +55,23 @@ pub fn plan(gpa: std.mem.Allocator, paths: []const []const u8, re: *glib.Regex, 
         out.deinit(gpa);
     }
     var skipped: usize = 0;
+    var budget: usize = max_total;
     for (paths) |path| {
-        const stamp = fsio.stamp(path);
-        if (stamp) |st| if (st.size > max_file) {
+        // Without a stamp `apply` could not tell that the file changed since it was read, so it is not planned.
+        const stamp = fsio.stamp(path) orelse {
             skipped += 1;
             continue;
         };
+        if (stamp.size > max_file or stamp.size > budget) {
+            skipped += 1;
+            continue;
+        }
         const text = (fsio.readFile(gpa, path, max_file) catch null) orelse {
             skipped += 1;
             continue;
         };
         errdefer gpa.free(text);
+        budget -|= text.len;
         if (!std.unicode.utf8ValidateSlice(text) or std.mem.indexOfScalar(u8, text, 0) != null) {
             gpa.free(text);
             skipped += 1;
@@ -136,7 +145,7 @@ pub fn apply(p: Plan, ctx: anytype, comptime busy: fn (@TypeOf(ctx), []const u8)
         }
         // Still the file that was read?
         const now = fsio.stamp(c.path);
-        if (c.stamp != null and (now == null or !c.stamp.?.eql(now.?))) {
+        if (c.stamp == null or now == null or !c.stamp.?.eql(now.?)) {
             o.changed_since += 1;
             continue;
         }

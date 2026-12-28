@@ -1,4 +1,4 @@
-% dkde-help(1) Version 0.3.9-rc31 | DKDE Manual
+% dkde-help(1) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -222,4 +222,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-help as of DKDE 0.3.9-rc31 (with later unreleased changes). It is installed with the program of the same version.
+This manual describes dkde-help as of DKDE 0.3.9-rc32 (with later unreleased changes). It is installed with the program of the same version.

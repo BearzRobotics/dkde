@@ -1,4 +1,4 @@
-% DKDE-TERM(1) Version 0.3.9-rc31 | DKDE Manual
+% DKDE-TERM(1) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -249,4 +249,4 @@ A shortcut does not work
 **term.toml**(5), dkde-settings(1), dkde-help(1)
 
 # VERSION
-Describes dkde-term from DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-term from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -19,7 +19,7 @@
 const std = @import("std");
 const functions = @import("functions.zig");
 
-pub const Error = error{ Domain, WrongArguments, OutOfMemory };
+pub const Error = error{ Domain, WrongArguments, OutOfMemory, TooLarge };
 
 pub fn mean(x: []const f64) f64 {
     var s: f64 = 0;
@@ -192,7 +192,7 @@ pub fn ttest2(x: []const f64, y: []const f64) Error![3]f64 {
 pub fn tinterval(x: []const f64, level: f64) Error![2]f64 {
     if (x.len < 2 or level <= 0 or level >= 1) return error.Domain;
     const n: f64 = @floatFromInt(x.len);
-    const q = functions.invert(functions.cdfT, 1 - (1 - level) / 2, n - 1, 0, 0, -std.math.inf(f64), std.math.inf(f64));
+    const q = functions.invert(functions.cdfT, 1 - (1 - level) / 2, n - 1, 0, 0, -std.math.inf(f64), std.math.inf(f64)) catch return error.TooLarge; // its only failure is the time limit or Cancel
     const half = q * @sqrt(variance(x) / n);
     return .{ mean(x) - half, mean(x) + half };
 }

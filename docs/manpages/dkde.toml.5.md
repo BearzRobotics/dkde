@@ -1,4 +1,4 @@
-% DKDE.TOML(5) Version 0.3.9-rc31 | DKDE Manual
+% DKDE.TOML(5) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -280,4 +280,4 @@ DKDE_DATA_DIR=$PWD/data zig-out/bin/dkde-calendar
 dkde-settings(1), dkde-panel(1), dkde-session(1), dkde-greeter(1), dkde-run(1), dkde-setup(1), greeter.toml(5), panel.toml(5), compositor.toml(5), calendar.toml(5), term.toml(5)
 
 # VERSION
-Describes the configuration of DKDE 0.3.9-rc31 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes the configuration of DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

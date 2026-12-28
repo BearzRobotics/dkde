@@ -278,10 +278,11 @@ pub const Results = struct {
             }
         }
         // The folder searched counts as seen, so a bind mount of it is not read again.
-        if (root.queryInfo("id::file", .{}, null, null)) |info| {
+        // Only for a folder of this computer: a server is not asked on the window's thread (R6-FIL-007).
+        if (root.isNative() != 0) if (root.queryInfo("id::file", .{}, null, null)) |info| {
             defer info.as(gobject.Object).unref();
             _ = self.remember(info);
-        }
+        };
         self.queue.append(allocator, .{ .folder = @ptrCast(root.as(gobject.Object).ref()), .depth = 0 }) catch {
             root.as(gobject.Object).unref();
             return self.finish();
@@ -616,7 +617,8 @@ pub const Results = struct {
         for (sources) |source| {
             if (!isAtOrBelow(info, source)) continue;
             const own = fileOf(info).?;
-            if (own.queryExists(null) == 0) self.removed(own);
+            // A listed file on a server is kept (not asked on the window's thread); a refresh drops it if it is gone.
+            if (own.isNative() != 0 and own.queryExists(null) == 0) self.removed(own);
             return;
         }
     }

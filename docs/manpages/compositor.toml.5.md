@@ -1,4 +1,4 @@
-% COMPOSITOR.TOML(5) Version 0.3.9-rc31 | DKDE Manual
+% COMPOSITOR.TOML(5) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -449,4 +449,4 @@ A file larger than 1 MiB is not read (the programs behave as if it were not ther
 dkde-compositor(1), dkde-wm(1), dkde-xcomp(1), dkde-settings(1), dkde-snap(1), panel.toml(5)
 
 # VERSION
-This manual describes dkde 0.3.9-rc31 and the work after it. The file format has no version number of its own.
+This manual describes dkde 0.3.9-rc32 and the work after it. The file format has no version number of its own.

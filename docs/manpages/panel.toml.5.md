@@ -1,4 +1,4 @@
-% PANEL.TOML(5) Version 0.3.9-rc31 | DKDE Manual
+% PANEL.TOML(5) Version 0.3.9-rc32 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -234,4 +234,4 @@ The table names and keys are stable; keys are only added. A file written for an 
 dkde-panel(1), dkde-idle(1), dkde-settings(1), dkde-notify(1), compositor.toml(5)
 
 # VERSION
-This manual describes dkde 0.3.9-rc31 and the work after it. The file format has no version number of its own.
+This manual describes dkde 0.3.9-rc32 and the work after it. The file format has no version number of its own.

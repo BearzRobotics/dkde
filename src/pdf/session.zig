@@ -219,13 +219,34 @@ pub const Session = struct {
         defer dl.deinit();
         var lay = try pdf.text.layout(self.gpa, &dl);
         errdefer lay.deinit(self.gpa);
+        try self.store(index, lay);
+        return self.layouts.getPtr(index).?;
+    }
+
+    fn store(self: *Session, index: usize, lay: pdf.text.Layout) Allocator.Error!void {
         if (self.layouts.count() >= self.layout_limit) {
             var it = self.layouts.valueIterator();
             while (it.next()) |l| l.deinit(self.gpa);
             self.layouts.clearRetainingCapacity();
         }
         try self.layouts.put(self.gpa, index, lay);
-        return self.layouts.getPtr(index).?;
+    }
+
+    /// Keeps a copy of a layout the page helper made (R5-PDF-002) for page `index`, so the window does not
+    /// lay the page out in its own process; nothing is kept if memory is short or the page has one already.
+    /// `lay` stays the caller's, whatever allocator made it. The caller checks that it was made for this
+    /// version of the file (`generation`).
+    pub fn adoptLayout(self: *Session, index: usize, lay: pdf.text.Layout) void {
+        if (self.layouts.contains(index)) return;
+        const text = self.gpa.dupe(u8, lay.text) catch return;
+        const boxes = self.gpa.dupe(pdf.text.Box, lay.boxes) catch {
+            self.gpa.free(text);
+            return;
+        };
+        self.store(index, .{ .text = text, .boxes = boxes }) catch {
+            self.gpa.free(text);
+            self.gpa.free(boxes);
+        };
     }
 
     /// How many visible characters (spaces aside) page `index` has, to tell a
@@ -240,7 +261,8 @@ pub const Session = struct {
         return countInk(lay.text);
     }
 
-    fn countInk(text: []const u8) usize {
+    /// The visible characters (spaces aside) of a page's text.
+    pub fn countInk(text: []const u8) usize {
         var n: usize = 0;
         for (text) |c| {
             if (!std.ascii.isWhitespace(c)) n += 1;
@@ -652,8 +674,8 @@ pub fn pdfDate(buf: *[20]u8, unix_seconds: i64) []const u8 {
     const md = ymd.calculateMonthDay();
     const ds = es.getDaySeconds();
     return std.fmt.bufPrint(buf, "D:{d:0>4}{d:0>2}{d:0>2}{d:0>2}{d:0>2}{d:0>2}Z", .{
-        ymd.year,                   md.month.numeric(),         md.day_index + 1,
-        ds.getHoursIntoDay(),       ds.getMinutesIntoHour(),    ds.getSecondsIntoMinute(),
+        ymd.year,             md.month.numeric(),      md.day_index + 1,
+        ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute(),
     }) catch "";
 }
 

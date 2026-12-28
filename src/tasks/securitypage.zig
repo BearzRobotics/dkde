@@ -60,6 +60,9 @@ const denial_specs = [_]simplelist.ColumnSpec{
 };
 
 pub const Page = struct {
+    /// Freed with the window that asks for administrator commands: `common.elevate` drops the answer once that window has gone.
+    pub const dies_with_window = true;
+
     gpa: std.mem.Allocator,
     window: *gtk.Window,
     kind: security.Kind,

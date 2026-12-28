@@ -182,6 +182,9 @@ fn deleteTreeGio(file: *gio.File, failures: *Failures) void {
 
 /// Whether the filesystem holding `file` says it is a remote one.
 fn onNetwork(file: *gio.File) bool {
+    // A file reached through a gvfs backend (sftp, smb, ftp, MTP) is remote by being there: no question is put to
+    // the server, which could wait on the window's thread (R6-FIL-007).
+    if (file.isNative() == 0) return true;
     const info = file.queryFilesystemInfo("filesystem::remote", null, null) orelse return false;
     defer info.as(gobject.Object).unref();
     return info.getAttributeBoolean("filesystem::remote") != 0;
