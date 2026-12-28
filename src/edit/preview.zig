@@ -106,7 +106,8 @@ fn render(self: *Editor, doc: *Doc) void {
     defer gpa.free(text);
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
-    const runs = markdown.render(arena_state.allocator(), @import("textfile.zig").cut(text, 2 * 1024 * 1024)) catch return;
+    const limit = 2 * 1024 * 1024;
+    const runs = markdown.render(arena_state.allocator(), @import("textfile.zig").cut(text, limit)) catch return;
     const buffer = p.view.getBuffer();
     // Keep the reader's place.
     const adj = p.scroller.getVadjustment();
@@ -124,6 +125,18 @@ fn render(self: *Editor, doc: *Doc) void {
             buffer.getEndIter(&b);
             buffer.applyTagByName(name, &a, &b);
         }
+    }
+    // Said, not left out in silence: a long file is shown only in part.
+    if (text.len > limit or runs.len >= markdown.max_runs) {
+        var end: gtk.TextIter = undefined;
+        buffer.getEndIter(&end);
+        const from = end.getOffset();
+        const note = tr("\n[The preview shows only the first part of this file.]\n");
+        buffer.insert(&end, note.ptr, @intCast(note.len));
+        var a: gtk.TextIter = undefined;
+        buffer.getIterAtOffset(&a, from);
+        buffer.getEndIter(&end);
+        buffer.applyTagByName("md-quote", &a, &end);
     }
     adj.setValue(pos);
 }

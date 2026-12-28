@@ -67,6 +67,28 @@ test "a search for text that looks like an option is passed whole" {
     try std.testing.expect(args.argv[args.argv.len - 1] == null);
 }
 
+/// True when `path`, as grep printed it for a search of `folder`, lies under that folder and does not climb out.
+fn hitInside(folder: []const u8, path: []const u8) bool {
+    if (folder.len == 0 or !std.mem.startsWith(u8, path, folder) or path.len <= folder.len) return false;
+    const rest = path[folder.len..];
+    // "/a/b" and "/a/b/" both name the folder; the next piece must start a name.
+    if (rest[0] != '/' and folder[folder.len - 1] != '/') return false;
+    var parts = std.mem.splitScalar(u8, rest, '/');
+    while (parts.next()) |p| if (std.mem.eql(u8, p, "..")) return false;
+    return true;
+}
+
+test "a hit must be under the searched folder" {
+    try std.testing.expect(hitInside("/home/u/p", "/home/u/p/src/a.zig"));
+    try std.testing.expect(hitInside("/home/u/p/", "/home/u/p/a.zig"));
+    try std.testing.expect(!hitInside("/home/u/p", "/home/u/p"));
+    try std.testing.expect(!hitInside("/home/u/p", "/home/u/pp/a.zig"));
+    try std.testing.expect(!hitInside("/home/u/p", "/etc/passwd"));
+    try std.testing.expect(!hitInside("/home/u/p", "/home/u/p/../../.bashrc"));
+    try std.testing.expect(hitInside("/home/u/p", "/home/u/p/..a/b"));
+    try std.testing.expect(!hitInside("", "/etc/passwd"));
+}
+
 const Editor = @import("editor.zig").Editor;
 
 const attributes = "standard::name,standard::display-name,standard::type,standard::icon,standard::is-hidden";
@@ -282,6 +304,8 @@ pub const GrepPanel = struct {
     folder: ?[:0]u8 = null,
     results: std.ArrayList(Hit) = .empty,
     job: ?*Job = null,
+    /// The Replace in Files window while it is open (it can outlive this panel when the editor is destroyed).
+    review: ?*Review = null,
 
     const Hit = struct { path: [:0]u8, line: u32 };
     const max_hits = 2000;
@@ -366,6 +390,8 @@ pub const GrepPanel = struct {
 
     pub fn destroy(self: *GrepPanel) void {
         self.stop();
+        // The review window may be destroyed after this: it must not look at the panel then.
+        if (self.review) |r| r.panel = null;
         // The list widget is already gone when the window is destroyed: only free the results.
         for (self.results.items) |h| self.editor.allocator.free(h.path);
         self.results.deinit(self.editor.allocator);
@@ -466,7 +492,11 @@ pub const GrepPanel = struct {
             self.status.setText(common.tr("grep could not be started."));
             return;
         };
-        const job = std.heap.c_allocator.create(Job) catch return;
+        const job = std.heap.c_allocator.create(Job) catch {
+            sub.forceExit();
+            sub.as(gobject.Object).unref();
+            return;
+        };
         job.* = .{
             .panel = self,
             .sub = sub,
@@ -483,7 +513,11 @@ pub const GrepPanel = struct {
         const stream: *gio.DataInputStream = @ptrCast(@alignCast(source_obj.?));
         var len: usize = 0;
         const line = stream.readLineFinish(result, &len, null);
-        const self = job.panel orelse return finishJob(job);
+        const self = job.panel orelse {
+            // Cancelled, but a line had arrived.
+            if (line) |l| glib.free(l);
+            return finishJob(job);
+        };
         if (line == null) {
             self.job = null;
             // grep has closed its output, so this does not wait long. Status 2 and up is an error.
@@ -525,6 +559,9 @@ pub const GrepPanel = struct {
         const gpa = self.editor.allocator;
         const nul = std.mem.indexOfScalar(u8, raw, 0) orelse return;
         const path = raw[0..nul];
+        // A file name with a line break in it can make grep print a line that looks like a hit in some other
+        // file: only paths under the searched folder, with no ".." in them, are taken.
+        if (!hitInside(self.folder orelse "", path)) return;
         const rest = raw[nul + 1 ..];
         const colon = std.mem.indexOfScalar(u8, rest, ':') orelse return;
         const line = std.fmt.parseInt(u32, rest[0..colon], 10) catch return;
@@ -556,7 +593,9 @@ pub const GrepPanel = struct {
 
     /// What the dialog that shows the change holds until it is closed.
     const Review = struct {
-        panel: *GrepPanel,
+        /// Null once the panel has gone (the editor was destroyed with the window still open).
+        panel: ?*GrepPanel,
+        gpa: std.mem.Allocator,
         plan: replacefiles.Plan,
         window: *gtk.Window,
     };
@@ -611,7 +650,8 @@ pub const GrepPanel = struct {
             return;
         };
         const window = gtk.Window.new();
-        review.* = .{ .panel = self, .plan = plan, .window = window };
+        review.* = .{ .panel = self, .gpa = gpa, .plan = plan, .window = window };
+        self.review = review;
         window.setTitle(common.tr("Replace in Files"));
         window.setModal(1);
         window.setTransientFor(self.editor.window.as(gtk.Window));
@@ -661,9 +701,9 @@ pub const GrepPanel = struct {
     }
 
     fn onReviewDestroy(_: *gtk.Window, review: *Review) callconv(.c) void {
-        const gpa = review.panel.editor.allocator;
-        review.plan.deinit(gpa);
-        gpa.destroy(review);
+        if (review.panel) |p| p.review = null;
+        review.plan.deinit(review.gpa);
+        review.gpa.destroy(review);
     }
 
     fn busyPath(self: *GrepPanel, path: []const u8) bool {
@@ -676,7 +716,7 @@ pub const GrepPanel = struct {
     }
 
     fn onReviewAccept(_: *gtk.Button, review: *Review) callconv(.c) void {
-        const self = review.panel;
+        const self = review.panel orelse return;
         const o = replacefiles.apply(review.plan, self, busyPath, wrotePath);
         var buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrintSentinel(&buf, "Changed {d} files. Skipped: {d} open with unsaved changes, {d} changed on disk meanwhile, {d} read-only, {d} failed.", .{ o.written, o.left_open, o.changed_since, o.read_only, o.failed }, 0) catch "";

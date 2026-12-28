@@ -149,7 +149,8 @@ pub fn selection(x0: f64, y0: f64, x1: f64, y1: f64, w: u32, h: u32) ?Rect {
 pub fn keepRatio(changed: u32, from: u32, other: u32) u32 {
     if (from == 0) return other;
     const v = @as(f64, @floatFromInt(changed)) * @as(f64, @floatFromInt(other)) / @as(f64, @floatFromInt(from));
-    return @max(1, @as(u32, @intFromFloat(@round(v))));
+    // A very thin picture can ask for more than a u32 holds.
+    return @max(1, @as(u32, @intFromFloat(@min(@round(v), @as(f64, std.math.maxInt(u32))))));
 }
 
 // ---- orientation -----------------------------------------------------------------
@@ -217,11 +218,14 @@ pub fn trashInfoPath(gpa: std.mem.Allocator, text: []const u8) !?[]u8 {
         var i: usize = 0;
         while (i < v.len) : (i += 1) {
             if (v[i] == '%' and i + 2 < v.len) {
-                if (std.fmt.parseInt(u8, v[i + 1 .. i + 3], 16)) |c| {
-                    try out.append(gpa, c);
-                    i += 2;
-                    continue;
-                } else |_| {}
+                // Two hex digits; `parseInt` alone would take "%+1" too.
+                if (std.ascii.isHex(v[i + 1]) and std.ascii.isHex(v[i + 2])) {
+                    if (std.fmt.parseInt(u8, v[i + 1 .. i + 3], 16)) |c| {
+                        try out.append(gpa, c);
+                        i += 2;
+                        continue;
+                    } else |_| {}
+                }
             }
             try out.append(gpa, v[i]);
         }
@@ -405,6 +409,7 @@ test "selections" {
     try std.testing.expectEqual(Rect{ .x = 2, .y = 20, .w = 9, .h = 20 }, r);
     try std.testing.expect(selection(5, 5, 5, 9, 100, 100) == null);
     try std.testing.expectEqual(@as(u32, 300), keepRatio(600, 800, 400));
+    try std.testing.expectEqual(@as(u32, std.math.maxInt(u32)), keepRatio(65535, 1, 1_000_000));
 }
 
 test "turns compose like EXIF orientations" {
@@ -427,6 +432,9 @@ test "trash records" {
     defer gpa.free(p);
     try std.testing.expectEqualStrings("/home/u/My Pics/a.jpg", p);
     try std.testing.expect((try trashInfoPath(gpa, "nothing")) == null);
+    const odd = (try trashInfoPath(gpa, "Path=/a%+1b\n")).?;
+    defer gpa.free(odd);
+    try std.testing.expectEqualStrings("/a%+1b", odd);
 }
 
 test "words" {

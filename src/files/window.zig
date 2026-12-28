@@ -275,7 +275,7 @@ pub const FilesWindow = struct {
         var archive_to_open: ?*gio.File = null;
         if (start_file.getBasename()) |n| {
             defer glib.free(n);
-            if (archive.kindOf(std.mem.span(n)) != null and start_file.queryFileType(.{}, null) != .directory) {
+            if (archive.kindOf(std.mem.span(n)) != null and start_file.isNative() != 0 and start_file.queryFileType(.{}, null) != .directory) {
                 if (start_file.getParent()) |parent| {
                     archive_to_open = start_file;
                     start_file = parent;
@@ -286,7 +286,8 @@ pub const FilesWindow = struct {
         // Any other file as the argument: show its folder with the file chosen.
         var file_to_reveal: ?*gio.File = null;
         if (archive_to_open == null) {
-            const kind = start_file.queryFileType(.{}, null);
+            // A server address is not asked before the window exists: it is shown as a folder.
+            const kind: gio.FileType = if (start_file.isNative() != 0) start_file.queryFileType(.{}, null) else .directory;
             if (kind != .directory and kind != .unknown) {
                 if (start_file.getParent()) |parent| {
                     file_to_reveal = start_file;
@@ -1039,6 +1040,36 @@ pub const FilesWindow = struct {
         self.showContextMenu(w, @as(f64, @floatFromInt(w.getWidth())) / 2, @floatFromInt(w.getHeight()), false);
     }
 
+    const RootAsk = struct { window: *FilesWindow, uri: []u8 };
+
+    fn onRootName(source: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+        const ask: *RootAsk = @ptrCast(@alignCast(data.?));
+        defer {
+            std.heap.c_allocator.free(ask.uri);
+            std.heap.c_allocator.destroy(ask);
+        }
+        const file: *gio.File = @ptrCast(@alignCast(source.?));
+        var err: ?*glib.Error = null;
+        const info = file.queryInfoFinish(result, &err);
+        if (err) |e| e.free();
+        const got = info orelse return;
+        defer got.as(gobject.Object).unref();
+        const self = ask.window;
+        if (self.closing) return;
+        // Still the server the cache stands for?
+        if (!std.mem.eql(u8, self.root_cache_uri[0..self.root_cache_uri_len], ask.uri)) return;
+        const shown = std.mem.span(got.getDisplayName());
+        if (shown.len == 0 or shown.len >= self.root_cache_name.len) return;
+        @memcpy(self.root_cache_name[0..shown.len], shown);
+        self.root_cache_name[shown.len] = 0;
+        // Draw the crumbs again with the name, unless the address is being typed (that would replace the text).
+        const typing = std.mem.eql(u8, std.mem.span(self.path_stack.getVisibleChildName() orelse ""), "entry");
+        if (typing or self.current.hasUriScheme("file") != 0) return;
+        const cur = self.current.getUri();
+        defer glib.free(cur);
+        if (std.mem.startsWith(u8, std.mem.span(cur), ask.uri)) self.rebuildCrumbs();
+    }
+
     /// Breadcrumbs for a location with no local path (a server): the server
     /// first, then each folder down to the current one.
     pub fn rebuildRemoteCrumbs(self: *FilesWindow) void {
@@ -1072,20 +1103,26 @@ pub const FilesWindow = struct {
             // gives it ("Windows Network", "sftp as me on host"), else the URI.
             // Asked once per server: a dead one must not stop the window at every step.
             const root = i == chain.items.len - 1;
-            const cached = root and std.mem.eql(u8, self.root_cache_uri[0..self.root_cache_uri_len], std.mem.span(target));
-            const info = if (root and !cached) f.queryInfo("standard::display-name", .{}, null, null) else null;
-            defer if (info) |x| x.as(gobject.Object).unref();
-            if (info) |x| {
-                const shown = std.mem.span(x.getDisplayName());
+            var cached = root and std.mem.eql(u8, self.root_cache_uri[0..self.root_cache_uri_len], std.mem.span(target));
+            // The server's name is asked in the background, once: until it answers (or when it never does) the
+            // address stands in for it, so a dead server cannot hold the window at any step (R5-FIL-005).
+            if (root and !cached) {
                 const uri = std.mem.span(target);
-                if (uri.len <= self.root_cache_uri.len and shown.len < self.root_cache_name.len) {
+                if (uri.len <= self.root_cache_uri.len and uri.len < self.root_cache_name.len) {
                     @memcpy(self.root_cache_uri[0..uri.len], uri);
                     self.root_cache_uri_len = uri.len;
-                    @memcpy(self.root_cache_name[0..shown.len], shown);
-                    self.root_cache_name[shown.len] = 0;
+                    @memcpy(self.root_cache_name[0..uri.len], uri);
+                    self.root_cache_name[uri.len] = 0;
+                    cached = true;
+                    if (std.heap.c_allocator.create(RootAsk)) |ask| {
+                        if (std.heap.c_allocator.dupe(u8, uri)) |copy| {
+                            ask.* = .{ .window = self, .uri = copy };
+                            f.queryInfoAsync("standard::display-name", .{}, glib.PRIORITY_DEFAULT, null, onRootName, ask);
+                        } else |_| std.heap.c_allocator.destroy(ask);
+                    } else |_| {}
                 }
             }
-            const name: [*:0]const u8 = if (cached) @ptrCast(&self.root_cache_name) else if (info) |x| x.getDisplayName() else if (base == null or base.?[0] == '/') target else base.?;
+            const name: [*:0]const u8 = if (cached) @ptrCast(&self.root_cache_name) else if (base == null or base.?[0] == '/') target else base.?;
             _ = self.appendCrumb(std.mem.span(name), std.mem.span(target), if (root) "folder-remote-symbolic" else null, i == 0, root);
         }
     }
@@ -1138,7 +1175,7 @@ pub const FilesWindow = struct {
             for (list) |path| {
                 const base = (if (labels) |l| pure.bookmarkLabel(@ptrCast(l), path) else null) orelse std.fs.path.basename(path);
                 var buf: [256]u8 = undefined;
-                const label = std.fmt.bufPrintSentinel(&buf, "{s}", .{base}, 0) catch continue;
+                const label = std.fmt.bufPrintSentinel(&buf, "{s}", .{pure.cutName(base, buf.len - 1)}, 0) catch continue;
                 self.addSidebarRow(label, "folder-symbolic", path, true);
             }
         }
@@ -1250,7 +1287,7 @@ pub const FilesWindow = struct {
                     var lbuf: [200]u8 = undefined;
                     const base = std.fs.path.basename(v.dev);
                     const text = if (v.label.len > 0)
-                        std.fmt.bufPrintSentinel(&lbuf, "{s} ({s})", .{ v.label, base }, 0) catch continue
+                        std.fmt.bufPrintSentinel(&lbuf, "{s} ({s})", .{ pure.cutName(v.label, 120), base }, 0) catch continue
                     else
                         std.fmt.bufPrintSentinel(&lbuf, "{s} ({s})", .{ base, v.fstype }, 0) catch continue;
                     var pbuf: [160]u8 = undefined;
@@ -1469,7 +1506,7 @@ pub const FilesWindow = struct {
                 icon.as(gtk.Widget).setVisible(0);
                 const is_dir = info.getFileType() == .directory;
                 var size_buf: [64]u8 = undefined;
-                const text = if (is_dir) "" else pure.formatSize(&size_buf, @intCast(info.getSize()));
+                const text = if (is_dir) "" else pure.formatSize(&size_buf, @intCast(@max(info.getSize(), 0)));
                 label.setText(std.fmt.bufPrintSentinel(&buf, "{s}", .{text}, 0) catch "");
             },
             .kind => {
@@ -1866,6 +1903,9 @@ pub const FilesWindow = struct {
     pub fn isDirectory(self: *FilesWindow, file: *gio.File) bool {
         // The list knows the type of what is in it: a server is not asked again.
         if (self.typeInList(file)) |t| return t == .directory;
+        // Not in the list: a local file answers at once. A server is not asked on this thread
+        // (`dropBookmarks` asks it in the background).
+        if (file.isNative() == 0) return false;
         const info = file.queryInfo("standard::type", .{}, null, null) orelse return false;
         defer info.as(gobject.Object).unref();
         return info.getFileType() == .directory;
@@ -1873,16 +1913,27 @@ pub const FilesWindow = struct {
 
     /// The type of `file` if it is one of the selected items of the list.
     pub fn typeInList(self: *FilesWindow, file: *gio.File) ?gio.FileType {
+        const info = self.infoInList(file) orelse return null;
+        defer info.as(gobject.Object).unref();
+        return info.getFileType();
+    }
+
+    /// What the list holds for `file` if it is one of the selected items (the caller unrefs it). Never asks
+    /// the file: a server could keep the window waiting (R5-FIL-005).
+    pub fn infoInList(self: *FilesWindow, file: *gio.File) ?*gio.FileInfo {
         const bits = self.selection.as(gtk.SelectionModel).getSelection();
         defer bits.unref();
         const model = self.selection.as(gio.ListModel);
         const n: usize = @intCast(bits.getSize());
         for (0..n) |i| {
             const obj: *gobject.Object = @ptrCast(@alignCast(model.getItem(bits.getNth(@intCast(i))) orelse continue));
-            defer obj.unref();
             const info: *gio.FileInfo = @ptrCast(obj);
-            const f = fileOf(info) orelse continue;
-            if (f.equal(file) != 0) return info.getFileType();
+            const f = fileOf(info) orelse {
+                obj.unref();
+                continue;
+            };
+            if (f.equal(file) != 0) return info;
+            obj.unref();
         }
         return null;
     }
@@ -2465,7 +2516,7 @@ pub const FilesWindow = struct {
         // The menu offers it for one item; the key must not quietly pick the first of several.
         if (files.items.len > 1) return;
         const file = if (files.items.len > 0) files.items[0] else self.current;
-        props.show(self.allocator, self.window.as(gtk.Window), file);
+        props.show(self.allocator, self.window.as(gtk.Window), file, &self.closing);
     }
 
     const AdminDone = struct { window: *FilesWindow };

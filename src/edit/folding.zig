@@ -63,9 +63,14 @@ fn isFolded(doc: *Doc, head_line: c_int) bool {
 
 /// Folds the block whose head is `head` (a line number), when there is one and it is not folded.
 fn foldLine(doc: *Doc, lines: []const []const u8, head: u32, md: bool) bool {
-    const gpa = doc.editor.allocator;
     if (isFolded(doc, @intCast(head))) return false;
     const r = fold.rangeAt(lines, head, md) orelse return false;
+    return foldRange(doc, r);
+}
+
+/// Hides the lines of `r`.
+fn foldRange(doc: *Doc, r: fold.Range) bool {
+    const gpa = doc.editor.allocator;
     var s: gtk.TextIter = undefined;
     var e: gtk.TextIter = undefined;
     _ = doc.buffer.getIterAtLine(&s, @intCast(r.head + 1));
@@ -149,10 +154,15 @@ pub fn foldAll(self: *Editor) void {
     const heads = fold.heads(gpa, lines.items, md, 5000) catch return;
     defer gpa.free(heads);
     // Outer folds first: an inner one inside a folded block is not needed, and would hide nothing new.
+    // What is folded already, asked once (asking per block is quadratic on a big file).
+    var folded: std.AutoHashMap(c_int, void) = .init(gpa);
+    defer folded.deinit();
+    for (doc.folds.items) |f| folded.put(headLine(doc, f), {}) catch return;
     var last_end: i64 = -1;
     for (heads) |r| {
         if (@as(i64, r.head) <= last_end) continue;
-        if (foldLine(doc, lines.items, r.head, md)) last_end = r.last;
+        if (folded.contains(@intCast(r.head))) continue;
+        if (foldRange(doc, r)) last_end = r.last;
     }
     cursorOutOfFolds(doc);
     doc.cursor_area.as(gtk.Widget).queueDraw();

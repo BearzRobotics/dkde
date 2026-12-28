@@ -160,6 +160,13 @@ fn lessThan(_: void, a: Entry, b: Entry) bool {
     return std.mem.lessThan(u8, a.section, b.section);
 }
 
+fn hasEntry(entries: []const Entry, name: []const u8, section: []const u8) bool {
+    for (entries) |e| {
+        if (std.mem.eql(u8, e.name, name) and std.mem.eql(u8, e.section, section)) return true;
+    }
+    return false;
+}
+
 /// All entries from both sources, sorted.
 pub fn all(arena: Allocator, io: Io, help_dir: ?[]const u8, manpath: ?[]const u8, folders: []const Folder) Allocator.Error![]Entry {
     const own = if (help_dir) |d| try dkdeEntries(arena, io, d) else &[_]Entry{};
@@ -167,7 +174,10 @@ pub fn all(arena: Allocator, io: Io, help_dir: ?[]const u8, manpath: ?[]const u8
     var list: std.ArrayList(Entry) = .empty;
     try list.appendSlice(arena, own);
     for (folders) |folder| try list.appendSlice(arena, try customEntries(arena, io, folder));
-    try list.appendSlice(arena, system);
+    // DKDE's pages are also installed as manual pages (share/man): they are listed once, as DKDE's own.
+    for (system) |e| {
+        if (!hasEntry(own, e.name, e.section)) try list.append(arena, e);
+    }
     const out = list.items;
     std.mem.sort(Entry, out, {}, lessThan);
     return out;
@@ -388,6 +398,13 @@ test "filter ignores case and matches any part of the name" {
     const everything = try filter(t.allocator, &entries, "");
     defer t.allocator.free(everything);
     try t.expectEqual(@as(usize, 3), everything.len);
+}
+
+test "a page installed both as DKDE's document and as a manual page is listed once" {
+    const own = [_]Entry{.{ .name = "dkde-term", .section = "1", .path = "", .source = .dkde }};
+    try std.testing.expect(hasEntry(&own, "dkde-term", "1"));
+    try std.testing.expect(!hasEntry(&own, "dkde-term", "5"));
+    try std.testing.expect(!hasEntry(&own, "dkde-files", "1"));
 }
 
 test "DKDE documents sort before system pages" {

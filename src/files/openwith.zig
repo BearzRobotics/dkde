@@ -67,7 +67,8 @@ pub fn openWithDialog(self: *FilesWindow) void {
     var selected = self.selectedFiles() catch return;
     defer freeFiles(self.allocator, &selected);
     if (selected.items.len == 0) return;
-    const info = selected.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return;
+    // From the list: asking a server here would freeze the window.
+    const info = self.infoInList(selected.items[0]) orelse return;
     defer info.as(gobject.Object).unref();
     const content_type = info.getContentType() orelse "application/octet-stream";
 
@@ -151,6 +152,7 @@ pub fn onOpenWithDestroy(_: *gtk.Window, dlg: *OpenWithDlg) callconv(.c) void {
 
 /// Launches `app` with all of `files`.
 pub fn launchWith(self: *FilesWindow, app: *gio.AppInfo, files: []const *gio.File) void {
+    if (files.len == 0) return;
     const nodes = self.allocator.alloc(glib.List, files.len) catch return;
     defer self.allocator.free(nodes);
     for (files, 0..) |f, i| nodes[i] = .{ .f_data = f, .f_next = if (i + 1 < files.len) &nodes[i + 1] else null, .f_prev = if (i > 0) &nodes[i - 1] else null };

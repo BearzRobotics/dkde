@@ -318,7 +318,8 @@ pub const Doc = struct {
                 std.fmt.bufPrint(&joined, "{s}", .{target}) catch return path
             else
                 std.fmt.bufPrint(&joined, "{s}/{s}", .{ std.fs.path.dirname(cur) orelse ".", target }) catch return path;
-            // Written to `buf` as it goes, so the answer outlives this call.
+            // Written to `buf` as it goes, so the answer outlives this call (and its end mark must fit).
+            if (next.len >= buf.len) return path;
             @memcpy(buf[0..next.len], next);
             buf[next.len] = 0;
             cur = buf[0..next.len];

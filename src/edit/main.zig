@@ -24,6 +24,20 @@ const App = struct {
     /// Files to open, one tab each, from the command line.
     files: []const [:0]const u8,
     editor: ?*Editor = null,
+    gtk_app: ?*gtk.Application = null,
+
+    /// SIGTERM (a logout, `kill`, a shutdown): the unsaved text is written as drafts now, as the 1.5 s timer
+    /// might not have run since the last typing, and the editor quits as it does when the session ends
+    /// (R5-APP-008).
+    fn onTerminate(data: ?*anyopaque) callconv(.c) c_int {
+        const self: *App = @ptrCast(@alignCast(data.?));
+        if (self.editor) |editor| {
+            editor.saveOnSignal();
+            editor.window.as(gtk.Window).destroy();
+        }
+        if (self.gtk_app) |a| a.as(gio.Application).quit();
+        return 0;
+    }
 
     fn activate(app: *gtk.Application, self: *App) callconv(.c) void {
         // A later launch with no file, handed to us: a new tab.
@@ -61,6 +75,8 @@ const App = struct {
         self.editor = null;
     }
 };
+
+extern fn g_unix_signal_add(signum: c_int, handler: *const fn (?*anyopaque) callconv(.c) c_int, user_data: ?*anyopaque) c_uint;
 
 pub const std_options: std.Options = .{ .logFn = common.log.logFn, .log_level = .debug };
 
@@ -123,6 +139,8 @@ pub fn main(init: std.process.Init.Minimal) !void {
     common.runapp.quitAfterEnv(gtk_app);
     _ = gio.Application.signals.activate.connect(gtk_app, *App, &App.activate, &app, .{});
     _ = gio.Application.signals.open.connect(gtk_app, *App, &App.open, &app, .{});
+    app.gtk_app = gtk_app;
+    _ = g_unix_signal_add(15, &App.onTerminate, &app); // SIGTERM, delivered on the main loop
 
     // GApplication only gets the program name; the file arguments are ours.
     var argv = [_]?[*:0]const u8{ init.args.vector[0], null };

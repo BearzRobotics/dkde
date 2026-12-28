@@ -148,8 +148,8 @@ pub fn describeSelection(self: *FilesWindow, on_item: bool) SelectionFacts {
     if (files.items.len != 1) return facts;
     const file = files.items[0];
     facts.single = @ptrCast(file.as(gobject.Object).ref());
-    const listed = self.singleSelectedInfo();
-    const info = listed orelse file.queryInfo("standard::type,standard::name,standard::content-type,unix::mode", .{}, null, null) orelse return facts;
+    // From the list, never from the file: asking a server here would freeze the window.
+    const info = self.infoInList(file) orelse return facts;
     defer info.as(gobject.Object).unref();
     facts.is_dir = info.getFileType() == .directory;
     facts.is_regular = info.getFileType() == .regular;
@@ -332,8 +332,8 @@ pub fn menuItem(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover, label:
 pub fn openWithItems(self: *FilesWindow, box: *gtk.Box, popover: *gtk.Popover) usize {
     var files = self.selectedFiles() catch return 0;
     defer freeFiles(self.allocator, &files);
-    const listed = self.singleSelectedInfo();
-    const info = listed orelse files.items[0].queryInfo("standard::content-type", .{}, null, null) orelse return 0;
+    if (files.items.len == 0) return 0;
+    const info = self.infoInList(files.items[0]) orelse return 0;
     defer info.as(gobject.Object).unref();
     const content_type = info.getContentType() orelse return 0;
     const apps = gio.AppInfo.getAllForType(content_type);
@@ -372,12 +372,15 @@ pub fn onMenuActionDestroy(_: *gtk.Button, ctx: *MenuAction) callconv(.c) void {
 
 pub fn onMenuClosed(popover: *gtk.Popover, _: *FilesWindow) callconv(.c) void {
     // Unparenting from inside the signal can crash GTK; do it when idle.
-    _ = glib.idleAdd(unparentIdle, popover);
+    // A reference keeps the popover alive until then: a window or list row that goes away first takes it
+    // down, and the idle must not find it freed.
+    _ = glib.idleAdd(unparentIdle, popover.as(gobject.Object).ref());
 }
 
 pub fn unparentIdle(data: ?*anyopaque) callconv(.c) c_int {
     const popover: *gtk.Popover = @ptrCast(@alignCast(data.?));
     popover.as(gtk.Widget).unparent();
+    popover.as(gobject.Object).unref();
     return 0;
 }
 

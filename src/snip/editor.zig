@@ -578,6 +578,7 @@ pub const Editor = struct {
     }
 
     fn onBegin(_: *gtk.GestureDrag, x: f64, y: f64, self: *Editor) callconv(.c) void {
+        if (self.closed) return;
         self.commitText();
         self.drag_start = .{ .x = x, .y = y };
         const p = self.toImage(x, y);
@@ -606,6 +607,7 @@ pub const Editor = struct {
     }
 
     fn onUpdate(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *Editor) callconv(.c) void {
+        if (self.closed) return;
         const p = self.toImage(self.drag_start.x + dx, self.drag_start.y + dy);
         const img = self.imageSize();
         switch (self.drag) {
@@ -619,6 +621,8 @@ pub const Editor = struct {
     }
 
     fn onEnd(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *Editor) callconv(.c) void {
+        // Destroying the window can end a drag still held; the editor is going away.
+        if (self.closed) return;
         const p = self.toImage(self.drag_start.x + dx, self.drag_start.y + dy);
         defer {
             self.drag = .none;

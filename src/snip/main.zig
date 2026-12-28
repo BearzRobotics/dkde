@@ -640,7 +640,10 @@ const ScrollJob = struct {
             const seat = snip.seat orelse return snip.fail(common.tr("No input seat found."));
             break :blk .{ .wl = manager.createVirtualPointer(seat) catch return snip.fail(common.tr("Could not create the virtual pointer.")) };
         };
-        const job = snip.allocator.create(ScrollJob) catch return snip.fail("Out of memory");
+        const job = snip.allocator.create(ScrollJob) catch {
+            wheel.release();
+            return snip.fail("Out of memory");
+        };
         job.* = .{ .snip = snip, .rect = rect, .out_w = out_w, .out_h = out_h, .pointer = wheel };
         snip.scroll = job;
         // A moment to let programs notice the new pointer before it moves; then it is put over the region so
@@ -825,6 +828,8 @@ const Picker = struct {
     end_x: f64 = 0,
     end_y: f64 = 0,
     dragging: bool = false,
+    /// Set as the window is destroyed: destroying it can end a drag still held, and that must not close the picker twice.
+    closing: bool = false,
 
     fn show(snip: *Snip, pixbuf: *gdkpixbuf.Pixbuf) !*Picker {
         const self = try snip.allocator.create(Picker);
@@ -853,6 +858,7 @@ const Picker = struct {
 
     fn close(self: *Picker, cropped: ?*gdkpixbuf.Pixbuf) void {
         const snip = self.snip;
+        self.closing = true;
         self.window.destroy();
         snip.picker = null;
         snip.allocator.destroy(self);
@@ -891,6 +897,7 @@ const Picker = struct {
     }
 
     fn onBegin(_: *gtk.GestureDrag, x: f64, y: f64, self: *Picker) callconv(.c) void {
+        if (self.closing) return;
         self.start_x = x;
         self.start_y = y;
         self.end_x = x;
@@ -900,12 +907,14 @@ const Picker = struct {
     }
 
     fn onUpdate(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *Picker) callconv(.c) void {
+        if (self.closing) return;
         self.end_x = self.start_x + dx;
         self.end_y = self.start_y + dy;
         self.area.as(gtk.Widget).queueDraw();
     }
 
     fn onEnd(_: *gtk.GestureDrag, dx: f64, dy: f64, self: *Picker) callconv(.c) void {
+        if (self.closing) return;
         self.end_x = self.start_x + dx;
         self.end_y = self.start_y + dy;
         self.dragging = false;
@@ -921,6 +930,7 @@ const Picker = struct {
             const out_w = self.pixbuf.getWidth();
             const out_h = self.pixbuf.getHeight();
             self.pixbuf.as(gobject.Object).unref();
+            self.closing = true;
             self.window.destroy();
             snip.picker = null;
             snip.allocator.destroy(self);
@@ -937,6 +947,7 @@ const Picker = struct {
 
     fn onKey(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, self: *Picker) callconv(.c) c_int {
         if (keyval == gdk.KEY_Escape) {
+            if (self.closing) return 1;
             self.pixbuf.as(gobject.Object).unref();
             self.close(null);
             return 1;

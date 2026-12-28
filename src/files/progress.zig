@@ -252,9 +252,12 @@ const Entry = struct {
 
     fn create(indicator: *Indicator, mode: ops.Mode, dest: *gio.File) ?*Entry {
         const self = allocator.create(Entry) catch return null;
-        const info = dest.queryInfo("standard::display-name", .{}, null, null);
+        // A server is not asked on the window's thread: its own basename stands in.
+        const info = if (dest.isNative() != 0) dest.queryInfo("standard::display-name", .{}, null, null) else null;
         defer if (info) |i| i.as(gobject.Object).unref();
-        const name: []const u8 = if (info) |i| std.mem.span(i.getDisplayName()) else "folder";
+        const base = if (info == null) dest.getBasename() else null;
+        defer if (base) |b| glib.free(b);
+        const name: []const u8 = if (info) |i| std.mem.span(i.getDisplayName()) else if (base) |b| std.mem.span(b) else "folder";
         self.* = .{
             .indicator = indicator,
             .mode = mode,

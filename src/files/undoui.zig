@@ -77,7 +77,7 @@ pub fn compareFiles(self: *FilesWindow) void {
     defer for (paths[0..got]) |p| glib.free(p);
     for (files.items) |f| {
         const p = f.getPath() orelse break;
-        if (f.queryFileType(.{}, null) == .directory) {
+        if (self.isDirectory(f)) {
             glib.free(p);
             break;
         }
@@ -101,7 +101,7 @@ pub fn compareFiles(self: *FilesWindow) void {
 pub fn quickPreview(self: *FilesWindow) void {
     const file = self.singleSelected() orelse return;
     defer file.as(gobject.Object).unref();
-    preview.show(self.window.as(gtk.Window), file);
+    preview.show(self.window.as(gtk.Window), file, &self.closing);
 }
 
 pub fn renameMany(self: *FilesWindow) void {

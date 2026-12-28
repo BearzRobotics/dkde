@@ -91,20 +91,36 @@ pub const Gallery = struct {
             button.as(gtk.Widget).addCssClass("dkde-view-thumb");
             var buf: [512]u8 = undefined;
             button.as(gtk.Widget).setTooltipText(std.fmt.bufPrintSentinel(&buf, "{s}", .{name}, 0) catch null);
-            const click = self.gpa.create(Click) catch continue;
+            // Out of memory: stop with the pictures so far. Skipping one would put every later
+            // thumbnail one place off from the picture it stands for (R6-APPS-009).
+            const click = self.gpa.create(Click) catch return self.dropUnplaced(button);
             click.* = .{ .gallery = self, .index = i };
-            self.clicks.append(self.gpa, click) catch {
+            const owned = self.gpa.dupeSentinel(u8, uri, 0) catch {
                 self.gpa.destroy(click);
-                continue;
+                return self.dropUnplaced(button);
             };
-            _ = gtk.Button.signals.clicked.connect(button, *Click, &onClicked, click, .{});
-            const owned = self.gpa.dupeSentinel(u8, uri, 0) catch continue;
             self.items.append(self.gpa, .{ .button = button, .picture = picture, .uri = owned }) catch {
                 self.gpa.free(owned);
-                continue;
+                self.gpa.destroy(click);
+                return self.dropUnplaced(button);
             };
+            self.clicks.append(self.gpa, click) catch {
+                _ = self.items.pop();
+                self.gpa.free(owned);
+                self.gpa.destroy(click);
+                return self.dropUnplaced(button);
+            };
+            _ = gtk.Button.signals.clicked.connect(button, *Click, &onClicked, click, .{});
             self.box.append(button.as(gtk.Widget));
         }
+        self.askVisible();
+    }
+
+    /// A button that never reached the strip is still floating: take and drop the reference so it is freed;
+    /// what was made so far is shown.
+    fn dropUnplaced(self: *Gallery, button: *gtk.Button) void {
+        _ = button.as(gobject.Object).refSink();
+        button.as(gobject.Object).unref();
         self.askVisible();
     }
 

@@ -47,6 +47,12 @@ const Dlg = struct {
     take: ?*gtk.CheckButton = null,
     /// How many rows of `dropdown` come before the filesystems.
     before_kinds: usize = 0,
+    /// What the dialog was opened for (R6-PAR-002): the disk, the partition
+    /// number and the free space it described. OK refuses when the selection
+    /// no longer matches, so a rescan that moved it cannot redirect the operation.
+    disk_path: []u8 = &.{},
+    part_number: ?u32 = null,
+    gap_start: ?u64 = null,
 };
 
 extern fn getuid() c_uint;
@@ -765,6 +771,8 @@ const Parted = struct {
         const w: f64 = @floatFromInt(width);
         const h: f64 = @floatFromInt(height);
         const total: f64 = @floatFromInt(d.size / d.sector);
+        // A disk smaller than one sector has nothing to draw.
+        if (total <= 0) return;
         const accent = common.style.accentOf(self.probe);
         var fg: gdk.RGBA = undefined;
         self.bar.as(gtk.Widget).getColor(&fg);
@@ -791,7 +799,8 @@ const Parted = struct {
                 },
             }
             const x = start / total * w;
-            const seg = @max(2.0, len / total * w);
+            // A table that reaches past the end of an image must not make the label width overflow below.
+            const seg = std.math.clamp(len / total * w, 2.0, @max(w, 2.0));
             if (free) cr.setSourceRgba(0.5, 0.5, 0.5, 0.18) else cr.setSourceRgba(color[0], color[1], color[2], 0.85);
             cr.rectangle(x, 0, seg, h);
             cr.fill();
@@ -827,7 +836,7 @@ const Parted = struct {
         const d = self.selectedDisk() orelse return;
         const w: f64 = @floatFromInt(self.bar.as(gtk.Widget).getWidth());
         if (w <= 0 or d.size == 0) return;
-        const sector: u64 = @intFromFloat(x / w * @as(f64, @floatFromInt(d.size / d.sector)));
+        const sector: u64 = @intFromFloat(std.math.clamp(x / w, 0.0, 1.0) * @as(f64, @floatFromInt(d.size / d.sector)));
         for (self.rows.items, 0..) |row, ri| {
             const lo: u64, const hi: u64 = switch (row) {
                 .part => |i| .{ d.parts[i].start, d.parts[i].start + d.parts[i].size / d.sector },
@@ -859,6 +868,9 @@ const Parted = struct {
         note.setXalign(0);
         box.append(note.as(gtk.Widget));
         dlg.* = .{ .app = self, .window = window, .action = action };
+        if (self.selectedDisk()) |sd| dlg.disk_path = self.allocator.dupe(u8, sd.path) catch &.{};
+        if (self.selectedPart()) |sp| dlg.part_number = sp.number;
+        if (self.selectedGap()) |sg| dlg.gap_start = sg.start;
         _ = gtk.Widget.signals.destroy.connect(window, *Dlg, &onDlgDestroy, dlg, .{});
         // The buttons are added by `finishDialog` after the form widgets.
         _ = ok_label;
@@ -910,7 +922,17 @@ const Parted = struct {
     }
 
     fn onDlgDestroy(_: *gtk.Window, dlg: *Dlg) callconv(.c) void {
+        dlg.app.allocator.free(dlg.disk_path);
         dlg.app.allocator.destroy(dlg);
+    }
+
+    /// True when the selection still names what the dialog was opened for.
+    fn dlgTargetUnchanged(dlg: *const Dlg, disk_path: []const u8, part: ?model.Part, gap: ?model.Gap) bool {
+        if (!std.mem.eql(u8, dlg.disk_path, disk_path)) return false;
+        const pn: ?u32 = if (part) |p| p.number else null;
+        if (dlg.part_number != pn) return false;
+        const gs: ?u64 = if (gap) |g| g.start else null;
+        return dlg.gap_start == gs;
     }
 
     fn onDlgCancel(_: *gtk.Button, dlg: *Dlg) callconv(.c) void {
@@ -1072,6 +1094,8 @@ const Parted = struct {
         defer dlg.window.destroy();
         const d = self.selectedDisk() orelse return;
         const a = self.arena.allocator();
+        if (dlg.action != .new_image and !dlgTargetUnchanged(dlg, d.path, self.selectedPart(), self.selectedGap()))
+            return self.status.setText(common.tr("The selection changed while the dialog was open. Nothing was queued; choose again."));
         switch (dlg.action) {
             .new_table => {
                 const kind: []const u8 = if (dlg.dropdown.?.getSelected() == 0) "gpt" else "msdos";
@@ -1651,4 +1675,17 @@ test {
     _ = @import("fs.zig");
     _ = @import("ops.zig");
     _ = @import("selftest.zig");
+}
+
+test "a dialog refuses when the selection moved while it was open" {
+    var path_buf = "/dev/sdb".*;
+    const dlg: Dlg = .{ .app = undefined, .window = undefined, .action = .format, .disk_path = &path_buf, .part_number = 2 };
+    const part = model.Part{ .path = "/dev/sdb2", .number = 2, .start = 2048, .size = 1, .fstype = "ext4", .label = "", .mounts = &.{} };
+    var other = part;
+    other.number = 3;
+    try std.testing.expect(Parted.dlgTargetUnchanged(&dlg, "/dev/sdb", part, null));
+    try std.testing.expect(!Parted.dlgTargetUnchanged(&dlg, "/dev/sdb", other, null));
+    try std.testing.expect(!Parted.dlgTargetUnchanged(&dlg, "/dev/sdb", null, null));
+    try std.testing.expect(!Parted.dlgTargetUnchanged(&dlg, "/dev/sdc", part, null));
+    try std.testing.expect(!Parted.dlgTargetUnchanged(&dlg, "/dev/sdb", part, .{ .start = 1, .end = 2 }));
 }

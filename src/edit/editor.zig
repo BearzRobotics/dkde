@@ -1330,6 +1330,17 @@ pub const Editor = struct {
         };
         defer glib.free(path_c);
         const path = std.mem.span(path_c);
+        // The same name: no question asked of the disk.
+        for (self.docs.items) |d| if (d.path) |p| if (std.mem.eql(u8, p, path)) {
+            self.showDoc(d);
+            if (place) |pl| self.placeCursor(d, pl);
+            return;
+        };
+        // A share that is down must not hold the window in the questions below (the size, the file's identity).
+        if (common.fsio.probe(path, 4000) == .unknown) {
+            common.dialogs.showError(self.window.as(gtk.Window), tr("Cannot open the file"), tr("The place does not answer. Is the network share connected?"));
+            return;
+        }
         // The tab that has this file, however its name was written (a link, "./a", a folder link).
         if (self.docFor(path)) |d| {
             self.showDoc(d);
@@ -1535,7 +1546,12 @@ pub const Editor = struct {
     pub fn reloadDoc(self: *Editor, doc: *Doc, encoding: ?textfile.Encoding) void {
         const path = doc.path orelse return;
         // A file that has gone is not an empty file: the text here may be the last copy.
-        if (!common.fsio.exists(path)) return doc.showBanner(.deleted);
+        switch (common.fsio.probe(path, 4000)) {
+            .exists => {},
+            .missing => return doc.showBanner(.deleted),
+            // Not the same as gone: the text here is kept, and the window was not held while waiting.
+            .unknown => return self.flash(tr("The place does not answer. Is the network share connected?")),
+        }
         const place = cursorPlace(doc);
         const copy = self.allocator.dupe(u8, path) catch return;
         defer self.allocator.free(copy);
@@ -1991,6 +2007,16 @@ pub const Editor = struct {
         }
     }
 
+    /// SIGTERM: keeps the unsaved text as drafts (written here and now) and the places, and marks the editor
+    /// finished so that the window's destruction does not write the session again.
+    pub fn saveOnSignal(self: *Editor) void {
+        if (self.finished) return;
+        self.joinDrafts();
+        self.finished = true;
+        for (self.docs.items) |d| self.rememberPlace(d);
+        _ = self.writeSession(false);
+    }
+
     /// The window is going: remember places and size, write the last session.
     fn finish(self: *Editor) void {
         if (self.finished) return;
@@ -2039,6 +2065,13 @@ pub const Editor = struct {
         var buf: [96]u8 = undefined;
         const rel = std.fmt.bufPrint(&buf, "edit-drafts/{s}", .{id}) catch return null;
         return self.stateFile(rel);
+    }
+
+    /// Whether the draft's file name can be made (the answer is not kept, so nothing is left to free).
+    fn hasDraftPath(self: *Editor, id: []const u8) bool {
+        const p = self.draftPath(id) orelse return false;
+        self.allocator.free(p);
+        return true;
     }
 
     fn dropDraft(self: *Editor, doc: *Doc) void {
@@ -2194,7 +2227,7 @@ pub const Editor = struct {
                     d.draft_dirty = true;
                 }
                 // Only text that changed is written again: a big file does not stutter every 1.5 seconds.
-                if (d.draft) |id| if (background and (d.draft_dirty or !d.draft_written) and self.draft_job == null and self.draftPath(id) != null) {
+                if (d.draft) |id| if (background and (d.draft_dirty or !d.draft_written) and self.draft_job == null and self.hasDraftPath(id)) {
                     // Copied here (the text belongs to the window's thread); written, then recorded, by the job.
                     const c = std.heap.c_allocator;
                     const p = self.draftPath(id).?;
@@ -2210,7 +2243,7 @@ pub const Editor = struct {
                             d.draft_dirty = false;
                         } else |_| item.free();
                     }
-                } else if (!background and (d.draft_dirty or !d.draft_written) and self.draftPath(id) != null) {
+                } else if (!background and (d.draft_dirty or !d.draft_written) and self.hasDraftPath(id)) {
                     const p = self.draftPath(id).?;
                     defer gpa.free(p);
                     if (std.fs.path.dirname(p)) |dir| common.fsio.makePath(dir) catch {};
@@ -2377,7 +2410,7 @@ pub const Editor = struct {
         if (t.base) |base| if (d.path != null) {
             const same = if (d.disk) |now| now.mtime == base.mtime and now.size == base.size else false;
             if (!same) {
-                const there = common.fsio.exists(t.path);
+                const there = common.fsio.probe(t.path, 1500) == .exists;
                 d.disk = .{ .mtime = base.mtime, .size = base.size };
                 d.showBanner(if (there) .changed else .deleted);
             }
@@ -2442,7 +2475,6 @@ pub const Editor = struct {
             defer glib.free(path);
             // A menu item carries the name as text, so one that is not UTF-8 cannot be listed.
             if (!std.unicode.utf8ValidateSlice(std.mem.span(path))) continue;
-            if (!common.fsio.exists(std.mem.span(path))) continue;
             const owned = self.allocator.dupeSentinel(u8, std.mem.span(path), 0) catch continue;
             const modified = info.getModified(); // Still the RecentInfo's: not ours to unref.
             found.append(self.allocator, .{ .path = owned, .when = modified.toUnix() }) catch self.allocator.free(owned);
@@ -2453,9 +2485,24 @@ pub const Editor = struct {
                 return a.when > b.when;
             }
         }.newer);
+        // Only the newest are asked about (a share that is down would hold the window for every old entry it has):
+        // the ones that are gone are left out, and after a few that do not answer the rest are not tried.
+        var silent: usize = 0;
+        var asked: usize = 0;
         for (found.items) |f| {
-            if (moved >= recent_shown) break;
-            self.recent.append(self.allocator, f.path) catch break;
+            if (moved >= recent_shown or silent >= 3 or asked >= 60) break;
+            asked += 1;
+            switch (common.fsio.probe(f.path, 400)) {
+                .exists => {},
+                .missing => continue,
+                .unknown => {
+                    silent += 1;
+                    continue;
+                },
+            }
+            // `moved` counts what was taken, and is also where the ones not taken start (they are freed above).
+            std.mem.swap(Found, &found.items[moved], &found.items[asked - 1]);
+            self.recent.append(self.allocator, found.items[moved].path) catch break;
             moved += 1;
         }
         if (common.menubar.submenu(self.window, "recent")) |menu| {

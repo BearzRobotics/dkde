@@ -98,6 +98,7 @@ pub fn findScroll(allocator: std.mem.Allocator, prev: []const u8, next: []const 
     var best_d: usize = 0;
     var best_matches: usize = 0;
     var best_total: usize = 1;
+    var strong: usize = 0;
     var d: usize = 1;
     while (d < band_end - band_start) : (d += 1) {
         // next row i shows what was at prev row i + d.
@@ -107,6 +108,9 @@ pub fn findScroll(allocator: std.mem.Allocator, prev: []const u8, next: []const 
         while (i + d < band_end) : (i += 1) {
             if (hn[i] == hp[i + d]) matches += 1;
         }
+        // A shift that agrees nearly everywhere counts as a candidate; a page of
+        // blank rows makes many of them (R6-APPS-007).
+        if (total > 0 and matches * 100 >= total * 97) strong += 1;
         // Compare fractions without division: matches/total > best.
         if (matches * best_total > best_matches * total) {
             best_d = d;
@@ -115,8 +119,20 @@ pub fn findScroll(allocator: std.mem.Allocator, prev: []const u8, next: []const 
         }
     }
     // Accept only a strong agreement (97% of the compared rows).
+    // More than one shift that fits is a guess, not a measurement: a near-uniform page cannot be stitched by matching rows.
+    if (strong > 1) return .unknown;
     if (best_d > 0 and best_matches * 100 >= best_total * 97) return .{ .moved = best_d };
     return .unknown;
+}
+
+test "a near-uniform page is not guessed at" {
+    const a = std.testing.allocator;
+    // 100 blank rows with one marked row: shifting by anything fits within 97%.
+    var prev: [4 * 4 * 100]u8 = @splat(255);
+    var next: [4 * 4 * 100]u8 = @splat(255);
+    @memset(prev[16 * 50 ..][0..16], 0);
+    @memset(next[16 * 49 ..][0..16], 0);
+    try std.testing.expectEqual(Scroll.unknown, try findScroll(a, &prev, &next, 4, 100));
 }
 
 test "a scrolling capture that stitched nothing has no rows" {

@@ -15,13 +15,43 @@ const checksum = @import("checksum.zig");
 
 const attributes = "standard::*,time::*,unix::mode,owner::user,owner::group";
 
-pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) void {
-    const info = file.queryInfo(attributes, .{}, null, null) orelse {
-        common.dialogs.showError(parent, common.tr("Cannot read the properties of this item"), null);
+const Ask = struct {
+    allocator: std.mem.Allocator,
+    parent: *gtk.Window,
+    file: *gio.File,
+    /// The Files window's own flag (the window outlives the main loop).
+    closing: *const bool,
+};
+
+/// Asks for the facts in the background (a server that does not answer must not freeze the window), then shows the dialog.
+pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File, closing: *const bool) void {
+    const ask = std.heap.c_allocator.create(Ask) catch return;
+    ask.* = .{ .allocator = allocator, .parent = parent, .file = @ptrCast(file.as(gobject.Object).ref()), .closing = closing };
+    file.queryInfoAsync(attributes, .{}, glib.PRIORITY_DEFAULT, null, onInfo, ask);
+}
+
+fn onInfo(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    const ask: *Ask = @ptrCast(@alignCast(data.?));
+    defer {
+        ask.file.as(gobject.Object).unref();
+        std.heap.c_allocator.destroy(ask);
+    }
+    var err: ?*glib.Error = null;
+    const info = ask.file.queryInfoFinish(result, &err);
+    if (err) |e| e.free();
+    if (ask.closing.*) {
+        if (info) |i| i.as(gobject.Object).unref();
+        return;
+    }
+    const got = info orelse {
+        common.dialogs.showError(ask.parent, common.tr("Cannot read the properties of this item"), null);
         return;
     };
-    defer info.as(gobject.Object).unref();
+    defer got.as(gobject.Object).unref();
+    showWithInfo(ask.allocator, ask.parent, ask.file, got);
+}
 
+fn showWithInfo(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File, info: *gio.FileInfo) void {
     const window = gtk.Window.new();
     window.setTitle(common.tr("Properties"));
     window.setTransientFor(parent);
@@ -67,7 +97,7 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
         edit.scan = dirsize.start(file, edit, onCounted);
         if (edit.scan == null) edit.size_label.?.setText("—");
     } else {
-        addRow(grid, &row, common.tr("Size"), pure.formatSize(&size_buf, @intCast(info.getSize())));
+        addRow(grid, &row, common.tr("Size"), pure.formatSize(&size_buf, @intCast(@max(info.getSize(), 0))));
         if (info.getFileType() == .regular) {
             // Not worked out until asked: a big file takes a while to read.
             const key = gtk.Label.new(common.tr("Checksums"));
@@ -114,6 +144,7 @@ pub fn show(allocator: std.mem.Allocator, parent: *gtk.Window, file: *gio.File) 
         const group = info.getAttributeString("owner::group");
         addRow(grid, &row, common.tr("Owner"), ownerText(&owner_buf, if (owner) |o| std.mem.span(o) else "?", if (group) |g| std.mem.span(g) else "?"));
         edit.original_mode = mode & 0o777;
+        edit.full_mode = mode;
         edit.has_mode = true;
         const perm = gtk.Grid.new();
         perm.setColumnSpacing(14);
@@ -180,6 +211,8 @@ const Edit = struct {
     checks: [9]*gtk.CheckButton = undefined,
     has_mode: bool = false,
     original_mode: u32 = 0,
+    /// The whole mode when the dialog opened (the type and special bits stay as they were).
+    full_mode: u32 = 0,
 };
 
 fn onCancel(_: *gtk.Button, edit: *Edit) callconv(.c) void {
@@ -268,10 +301,7 @@ fn onOk(_: *gtk.Button, edit: *Edit) callconv(.c) void {
             if (c.getActive() != 0) mode |= @as(u32, 1) << @intCast(8 - i);
         }
         if (mode != edit.original_mode) {
-            const info = edit.file.queryInfo("unix::mode", .{}, null, null);
-            const full: u32 = if (info) |i| i.getAttributeUint32("unix::mode") else 0;
-            if (info) |i| i.as(gobject.Object).unref();
-            if (edit.file.setAttributeUint32("unix::mode", (full & ~@as(u32, 0o777)) | mode, .{}, null, &err) == 0) {
+            if (edit.file.setAttributeUint32("unix::mode", (edit.full_mode & ~@as(u32, 0o777)) | mode, .{}, null, &err) == 0) {
                 return fail(edit, common.tr("Cannot change the permissions"), err);
             }
         }

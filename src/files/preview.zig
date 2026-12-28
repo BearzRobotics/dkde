@@ -12,6 +12,7 @@ const gdk = @import("gdk4");
 const common = @import("common");
 
 const pure = @import("pure.zig");
+const thumbs = @import("thumbs.zig");
 
 /// How much of a text file is shown.
 pub const text_bytes = 64 * 1024;
@@ -30,9 +31,36 @@ pub fn kindOf(content_type: []const u8, size: u64, pictures: []const []const u8)
     return .other;
 }
 
-pub fn show(parent: *gtk.Window, file: *gio.File) void {
-    const info = file.queryInfo("standard::display-name,standard::content-type,standard::size,standard::type,standard::icon", .{}, null, null) orelse return;
-    defer info.as(gobject.Object).unref();
+const Ask = struct {
+    parent: *gtk.Window,
+    file: *gio.File,
+    /// The Files window's own flag: it is read when the answer comes, and the window outlives the main loop.
+    closing: *const bool,
+};
+
+/// Asks for the facts in the background (a drive that does not answer must not freeze the window), then shows the preview.
+pub fn show(parent: *gtk.Window, file: *gio.File, closing: *const bool) void {
+    const ask = std.heap.c_allocator.create(Ask) catch return;
+    ask.* = .{ .parent = parent, .file = @ptrCast(file.as(gobject.Object).ref()), .closing = closing };
+    file.queryInfoAsync("standard::display-name,standard::content-type,standard::size,standard::type,standard::icon", .{}, glib.PRIORITY_DEFAULT, null, onInfo, ask);
+}
+
+fn onInfo(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    const ask: *Ask = @ptrCast(@alignCast(data.?));
+    defer {
+        ask.file.as(gobject.Object).unref();
+        std.heap.c_allocator.destroy(ask);
+    }
+    var err: ?*glib.Error = null;
+    const info = ask.file.queryInfoFinish(result, &err);
+    if (err) |e| e.free();
+    const got = info orelse return;
+    defer got.as(gobject.Object).unref();
+    if (ask.closing.*) return;
+    showWithInfo(ask.parent, ask.file, got);
+}
+
+fn showWithInfo(parent: *gtk.Window, file: *gio.File, info: *gio.FileInfo) void {
     const window = gtk.Window.new();
     window.setTransientFor(parent);
     window.setTitle(info.getDisplayName());
@@ -59,7 +87,9 @@ pub fn show(parent: *gtk.Window, file: *gio.File) void {
     const kind: Kind = if (local and is_file) kindOf(content_type, size, pictures.items) else .other;
 
     switch (kind) {
-        .picture => {
+        .picture => if (pictureTooBig(file, size)) {
+            showFacts(window, info, content_type, size, common.tr("This picture is too large to preview, or cannot be read."));
+        } else {
             const picture = gtk.Picture.newForFile(file);
             picture.setContentFit(.contain);
             picture.setCanShrink(1);
@@ -69,6 +99,18 @@ pub fn show(parent: *gtk.Window, file: *gio.File) void {
         .other => showFacts(window, info, content_type, size, null),
     }
     window.present();
+}
+
+/// A small file can still be a huge picture (a few kilobytes of PNG can stand for tens of gigabytes of
+/// pixels): the size in pixels is read from the header first, with the limit thumbnails have. True too
+/// when the header cannot be read.
+fn pictureTooBig(file: *gio.File, size: u64) bool {
+    const path = file.getPath() orelse return true;
+    defer glib.free(path);
+    var width: c_int = 0;
+    var height: c_int = 0;
+    if (@import("gdkpixbuf2").Pixbuf.getFileInfo(path, &width, &height) == null) return true;
+    return !thumbs.withinLimits(size, width, height, picture_bytes);
 }
 
 fn onSpace(_: *gtk.EventControllerKey, keyval: c_uint, _: c_uint, _: gdk.ModifierType, win: *gtk.Window) callconv(.c) c_int {
@@ -166,6 +208,41 @@ test "what a preview shows" {
     try std.testing.expectEqual(Kind.text, kindOf("application/json", 10, &pictures));
     try std.testing.expectEqual(Kind.other, kindOf("application/zip", 10, &pictures));
     try std.testing.expectEqual(Kind.other, kindOf("", 10, &.{}));
+}
+
+/// A PNG that is only its signature, header and an empty data chunk (what the loader needs to say how
+/// big the picture is), claiming `w` x `h` pixels.
+fn headerOnlyPng(out: *[45]u8, w: u32, h: u32) void {
+    @memcpy(out[0..8], "\x89PNG\r\n\x1a\n");
+    std.mem.writeInt(u32, out[8..12], 13, .big);
+    @memcpy(out[12..16], "IHDR");
+    std.mem.writeInt(u32, out[16..20], w, .big);
+    std.mem.writeInt(u32, out[20..24], h, .big);
+    out[24] = 8; // bit depth
+    out[25] = 2; // RGB
+    out[26] = 0;
+    out[27] = 0;
+    out[28] = 0;
+    std.mem.writeInt(u32, out[29..33], std.hash.Crc32.hash(out[12..29]), .big);
+    std.mem.writeInt(u32, out[33..37], 0, .big);
+    @memcpy(out[37..41], "IDAT");
+    std.mem.writeInt(u32, out[41..45], std.hash.Crc32.hash(out[37..41]), .big);
+}
+
+test "a small file that claims a huge picture is not previewed" {
+    const root = glib.Dir.makeTmp("dkde-preview-XXXXXX", null) orelse return error.NoTmp;
+    defer glib.free(root);
+    var header: [45]u8 = undefined;
+    for ([_]struct { w: u32, h: u32, too_big: bool }{ .{ .w = 20, .h = 10, .too_big = false }, .{ .w = 40_000, .h = 40_000, .too_big = true } }) |case| {
+        headerOnlyPng(&header, case.w, case.h);
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = try std.fmt.bufPrintSentinel(&buf, "{s}/p{d}.png", .{ std.mem.span(root), case.w }, 0);
+        try std.testing.expect(glib.fileSetContents(path, &header, header.len, null) != 0);
+        const file = gio.File.newForPath(path);
+        defer file.as(gobject.Object).unref();
+        try std.testing.expectEqual(case.too_big, pictureTooBig(file, header.len));
+        _ = std.c.unlink(path);
+    }
 }
 
 fn fuzzKind(_: void, smith: *std.testing.Smith) anyerror!void {

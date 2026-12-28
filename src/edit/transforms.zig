@@ -25,6 +25,12 @@ pub fn base64Decode(a: std.mem.Allocator, text: []const u8) Error![]u8 {
     return out;
 }
 
+/// The byte two hex digits stand for. `parseInt` alone would also take a sign ("+1") and let "%+1" through.
+fn hexByte(two: []const u8) ?u8 {
+    if (two.len != 2 or !std.ascii.isHex(two[0]) or !std.ascii.isHex(two[1])) return null;
+    return std.fmt.parseInt(u8, two, 16) catch null;
+}
+
 fn unreserved(c: u8) bool {
     return std.ascii.isAlphanumeric(c) or c == '-' or c == '_' or c == '.' or c == '~';
 }
@@ -44,7 +50,7 @@ pub fn urlDecode(a: std.mem.Allocator, text: []const u8) Error![]u8 {
     var i: usize = 0;
     while (i < text.len) : (i += 1) {
         if (text[i] == '%' and i + 2 < text.len + 0 and i + 2 <= text.len - 1) {
-            const b = std.fmt.parseInt(u8, text[i + 1 .. i + 3], 16) catch return error.InvalidInput;
+            const b = hexByte(text[i + 1 .. i + 3]) orelse return error.InvalidInput;
             try out.append(a, b);
             i += 2;
         } else if (text[i] == '+') {
@@ -91,7 +97,7 @@ pub fn unescape(a: std.mem.Allocator, text: []const u8) Error![]u8 {
             '\'' => try out.append(a, '\''),
             'x' => {
                 if (i + 2 >= text.len + 0 and i + 2 > text.len - 1) return error.InvalidInput;
-                const b = std.fmt.parseInt(u8, text[i + 1 .. i + 3], 16) catch return error.InvalidInput;
+                const b = hexByte(text[i + 1 .. i + 3]) orelse return error.InvalidInput;
                 try out.append(a, b);
                 i += 2;
             },
@@ -294,6 +300,9 @@ test "url coding" {
     try std.testing.expectEqualStrings("a b", plus);
     try std.testing.expectError(error.InvalidInput, urlDecode(a, "%zz"));
     try std.testing.expectError(error.InvalidInput, urlDecode(a, "%C3"));
+    // A sign is not a hex digit.
+    try std.testing.expectError(error.InvalidInput, urlDecode(a, "%+1"));
+    try std.testing.expectError(error.InvalidInput, unescape(a, "\\x+1"));
 }
 
 test "escapes and entities" {

@@ -246,6 +246,16 @@ pub fn dropBookmarks(self: *FilesWindow, value: *gobject.Value) bool {
     var node: ?*glib.SList = list.getFiles();
     while (node) |n| : (node = n.f_next) {
         const f: *gio.File = @ptrCast(@alignCast(n.f_data orelse continue));
+        // A server's folder is asked in the background; the drop is taken at once.
+        if (f.isNative() == 0 and self.typeInList(f) == null) {
+            const path_c = f.getPath() orelse continue;
+            glib.free(path_c);
+            const ask = std.heap.c_allocator.create(BookmarkAsk) catch continue;
+            ask.* = .{ .window = self, .file = @ptrCast(f.as(gobject.Object).ref()) };
+            f.queryInfoAsync("standard::type", .{}, glib.PRIORITY_DEFAULT, null, onBookmarkInfo, ask);
+            added = true;
+            continue;
+        }
         if (!self.isDirectory(f)) continue;
         const path_c = f.getPath() orelse continue;
         defer glib.free(path_c);
@@ -253,6 +263,25 @@ pub fn dropBookmarks(self: *FilesWindow, value: *gobject.Value) bool {
         added = true;
     }
     return added;
+}
+
+const BookmarkAsk = struct { window: *FilesWindow, file: *gio.File };
+
+fn onBookmarkInfo(_: ?*gobject.Object, result: *gio.AsyncResult, data: ?*anyopaque) callconv(.c) void {
+    const ask: *BookmarkAsk = @ptrCast(@alignCast(data.?));
+    defer {
+        ask.file.as(gobject.Object).unref();
+        std.heap.c_allocator.destroy(ask);
+    }
+    var err: ?*glib.Error = null;
+    const info = ask.file.queryInfoFinish(result, &err);
+    if (err) |e| e.free();
+    const got = info orelse return;
+    defer got.as(gobject.Object).unref();
+    if (ask.window.closing or got.getFileType() != .directory) return;
+    const path_c = ask.file.getPath() orelse return;
+    defer glib.free(path_c);
+    ask.window.addBookmarkPath(std.mem.span(path_c));
 }
 
 pub fn dropInto(self: *FilesWindow, files: []const *gio.File, dest: *gio.File, mode: ops.Mode) bool {

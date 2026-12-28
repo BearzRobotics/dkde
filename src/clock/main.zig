@@ -309,9 +309,7 @@ const Clock = struct {
 
     /// The moment the alarm is for, in the time zone as it is now.
     fn alarmDue(self: *const Clock) ?*glib.DateTime {
-        // A time the clocks skip (spring forward) does not exist: the alarm is for the minutes after the gap.
-        return glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1], 0) orelse
-            glib.DateTime.newLocal(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0] + 1, 0, 0);
+        return alarmMoment(self.al_day[0], self.al_day[1], self.al_day[2], self.al_time[0], self.al_time[1]);
     }
 
     fn onAlarmCheck(data: ?*anyopaque) callconv(.c) c_int {
@@ -386,6 +384,65 @@ pub fn main(init: std.process.Init.Minimal) !void {
         ,
     });
     try common.runapp.run("org.dkde.clock", Clock, init);
+}
+
+/// The local moment `hour:minute` on the given day. A time the clocks skip (spring forward) does not exist: the
+/// alarm is then for the first minute that does, which may be on the next day when the gap is at midnight
+/// (R6-APPS-012: "hour + 1" was 24 there, and the alarm was never set).
+fn alarmMoment(year: c_int, month: c_int, day: c_int, hour: c_int, minute: c_int) ?*glib.DateTime {
+    if (glib.DateTime.newLocal(year, month, day, hour, minute, 0)) |exact| return exact;
+    // Noon is never in a gap: the base for stepping to the next day.
+    const noon = glib.DateTime.newLocal(year, month, day, 12, 0, 0) orelse return null;
+    defer noon.unref();
+    const tomorrow = noon.addDays(1) orelse return null;
+    defer tomorrow.unref();
+    var step: c_int = 1;
+    while (step <= 180) : (step += 1) {
+        const total = hour * 60 + minute + step;
+        if (total < 24 * 60) {
+            if (glib.DateTime.newLocal(year, month, day, @divTrunc(total, 60), @rem(total, 60), 0)) |t| return t;
+        } else {
+            const rest = total - 24 * 60;
+            if (glib.DateTime.newLocal(tomorrow.getYear(), tomorrow.getMonth(), tomorrow.getDayOfMonth(), @divTrunc(rest, 60), @rem(rest, 60), 0)) |t| return t;
+        }
+    }
+    return null;
+}
+
+extern fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+extern fn unsetenv(name: [*:0]const u8) c_int;
+extern fn tzset() void;
+
+test "an alarm in a skipped hour rings after the gap, also at midnight" {
+    // POSIX rules, so no time zone database is needed. Spring forward at 02:00 on the second Sunday of March.
+    _ = setenv("TZ", "EST5EDT,M3.2.0/2,M11.1.0/2", 1);
+    tzset();
+    defer {
+        _ = unsetenv("TZ");
+        tzset();
+    }
+    const exact = alarmMoment(2025, 3, 9, 1, 30).?;
+    defer exact.unref();
+    try std.testing.expectEqual(@as(c_int, 1), exact.getHour());
+    const gap = alarmMoment(2025, 3, 9, 2, 30).?;
+    defer gap.unref();
+    try std.testing.expectEqual(@as(c_int, 3), gap.getHour());
+
+    // The clocks skip 00:00 to 01:00 on the third Sunday of October: 23:30 the day before is fine, 00:30 is in the gap.
+    _ = setenv("TZ", "AAA3BBB,M10.3.0/0,M2.3.0/0", 1);
+    tzset();
+    const night = alarmMoment(2025, 10, 19, 0, 30).?;
+    defer night.unref();
+    try std.testing.expectEqual(@as(c_int, 1), night.getHour());
+    try std.testing.expectEqual(@as(c_int, 19), night.getDayOfMonth());
+
+    // The gap reaches midnight (23:00 to 24:00): the next minute that exists is on the next day.
+    _ = setenv("TZ", "AAA3BBB,M10.3.0/23,M2.3.0/23", 1);
+    tzset();
+    const late = alarmMoment(2025, 10, 19, 23, 30).?;
+    defer late.unref();
+    try std.testing.expectEqual(@as(c_int, 20), late.getDayOfMonth());
+    try std.testing.expectEqual(@as(c_int, 0), late.getHour());
 }
 
 test {

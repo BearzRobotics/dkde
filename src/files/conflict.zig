@@ -122,11 +122,13 @@ fn side(file: *gio.File, title: [*:0]const u8) *gtk.Widget {
     if (info) |i| {
         if (i.getFileType() == .directory) {
             var count: u32 = 0;
-            if (file.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null)) |children| {
+            // A server's folder is not listed on the window's thread: the question would wait for the server.
+            const listable = file.isNative() != 0;
+            if (listable) if (file.enumerateChildren("standard::name", .{ .nofollow_symlinks = true }, null, null)) |children| {
                 defer children.as(gobject.Object).unref();
                 while (count < 10_000) : (count += 1) (children.nextFile(null, null) orelse break).as(gobject.Object).unref();
-            }
-            size_text = std.fmt.bufPrint(&size_buf, "{d} {s}", .{ count, if (count == 1) "item" else "items" }) catch "";
+            };
+            if (listable) size_text = std.fmt.bufPrint(&size_buf, "{d} {s}", .{ count, if (count == 1) "item" else "items" }) catch "";
         } else size_text = pure.formatSize(&size_buf, @intCast(@max(i.getSize(), 0)));
         if (i.getModificationDateTime()) |when| {
             defer when.unref();

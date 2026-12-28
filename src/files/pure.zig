@@ -652,6 +652,24 @@ pub fn trashOriginalPath(allocator: std.mem.Allocator, content: []const u8) !?[]
 /// The longest file name the file systems take, in bytes.
 const name_max = 255;
 
+/// `text` cut to at most `max` bytes, never inside a character: a name too long for a fixed buffer is
+/// shortened instead of leaving its row out.
+pub fn cutName(text: []const u8, max: usize) []const u8 {
+    var n = @min(text.len, max);
+    while (n > 0 and n < text.len and (text[n] & 0xC0) == 0x80) n -= 1;
+    return text[0..n];
+}
+
+test "cutName shortens on a character boundary" {
+    try std.testing.expectEqualStrings("abc", cutName("abc", 10));
+    try std.testing.expectEqualStrings("ab", cutName("abcd", 2));
+    // "é" is two bytes: a cut between them goes back before it.
+    try std.testing.expectEqualStrings("a", cutName("a\u{e9}b", 2));
+    try std.testing.expectEqualStrings("a\u{e9}", cutName("a\u{e9}b", 3));
+    try std.testing.expectEqualStrings("", cutName("\u{e9}", 1));
+    try std.testing.expectEqualStrings("", cutName("abc", 0));
+}
+
 /// How much of a name a rename selects, in characters (what GTK counts, not bytes): the name without its
 /// extension, or -1 (all of it) for a name with no extension or only one (".bashrc").
 pub fn stemChars(name: []const u8) c_int {

@@ -10,7 +10,9 @@ const font = @import("font.zig");
 extern fn popen(cmd: [*:0]const u8, mode: [*:0]const u8) ?*anyopaque;
 extern fn pclose(f: *anyopaque) c_int;
 extern fn fread(buf: [*]u8, size: usize, n: usize, f: *anyopaque) usize;
-extern fn system(cmd: [*:0]const u8) c_int;
+const Timespec = extern struct { sec: i64, nsec: i64 };
+extern fn clock_gettime(clock: c_int, spec: *Timespec) c_int;
+extern fn usleep(us: c_uint) c_int;
 extern fn pipe(fds: *[2]c_int) c_int;
 extern fn fork() c_int;
 extern fn dup2(old: c_int, new: c_int) c_int;
@@ -166,6 +168,111 @@ pub fn levelOf(bytes: []const u8) u32 {
     return @intFromFloat(@round(@min(100.0, @max(0.0, pct))));
 }
 
+fn nowMs() u64 {
+    var spec: Timespec = undefined;
+    _ = clock_gettime(1, &spec);
+    return @as(u64, @intCast(spec.sec)) * 1000 + @as(u64, @intCast(spec.nsec)) / 1_000_000;
+}
+
+/// A program run without waiting for it (R6-APPS-010: a `wpctl` that hangs must not stop the picture). Its
+/// output, when asked for, is collected as it arrives; `service` is called from the main loop, which sleeps in
+/// `poll` for at most `poll_ms` while one runs.
+pub const Child = struct {
+    pid: c_int = -1,
+    fd: c_int = -1,
+    started_ms: u64 = 0,
+
+    /// How long one may run before it is killed.
+    pub const limit_ms = 3000;
+    pub const poll_ms = 50;
+    pub const State = enum { idle, running, done, failed };
+
+    pub fn running(self: *const Child) bool {
+        return self.pid >= 0;
+    }
+
+    /// Starts `argv` (looked up in PATH), its input and errors going nowhere; its output is kept when `capture`.
+    pub fn spawn(self: *Child, argv: [*:null]const ?[*:0]const u8, capture: bool, now: u64) bool {
+        if (self.pid >= 0) return false;
+        var fds: [2]c_int = .{ -1, -1 };
+        if (capture and pipe(&fds) != 0) return false;
+        const pid = fork();
+        if (pid < 0) {
+            if (capture) {
+                _ = close(fds[0]);
+                _ = close(fds[1]);
+            }
+            return false;
+        }
+        if (pid == 0) {
+            const null_fd = open("/dev/null", 2);
+            if (capture) _ = dup2(fds[1], 1) else if (null_fd >= 0) _ = dup2(null_fd, 1);
+            if (null_fd >= 0) {
+                _ = dup2(null_fd, 0);
+                _ = dup2(null_fd, 2);
+            }
+            // Nothing else of this process (the terminal, the compositor's socket) may stay open in the child.
+            var fd: c_int = 3;
+            while (fd < 256) : (fd += 1) _ = close(fd);
+            _ = execvp(argv[0].?, argv);
+            _exit(127);
+        }
+        if (capture) {
+            _ = close(fds[1]);
+            _ = fcntl(fds[0], 4, @as(c_int, 0o4000)); // F_SETFL, O_NONBLOCK
+            self.fd = fds[0];
+        }
+        self.pid = pid;
+        self.started_ms = now;
+        return true;
+    }
+
+    /// Takes what the child has written so far into `out` (the rest is read and dropped).
+    fn drain(self: *Child, out: []u8, len: *usize) void {
+        if (self.fd < 0) return;
+        var scratch: [1024]u8 = undefined;
+        while (true) {
+            const room = out.len - len.*;
+            const n = if (room > 0) read(self.fd, out[len.*..].ptr, room) else read(self.fd, &scratch, scratch.len);
+            if (n <= 0) break;
+            if (room > 0) len.* += @intCast(n);
+        }
+    }
+
+    fn end(self: *Child) void {
+        if (self.fd >= 0) _ = close(self.fd);
+        self.fd = -1;
+        self.pid = -1;
+    }
+
+    /// Looks at the child without waiting: still running, finished well (`done`) or not (`failed`, also when
+    /// it ran too long and was killed).
+    pub fn service(self: *Child, now: u64, out: []u8, len: *usize) State {
+        if (self.pid < 0) return .idle;
+        self.drain(out, len);
+        var status: c_int = 0;
+        const r = waitpid(self.pid, &status, 1); // WNOHANG
+        if (r == 0) {
+            if (now -| self.started_ms <= limit_ms) return .running;
+            _ = kill(self.pid, 9);
+            _ = waitpid(self.pid, null, 0);
+            self.end();
+            return .failed;
+        }
+        self.drain(out, len);
+        self.end();
+        return if (r > 0 and status == 0) .done else .failed;
+    }
+
+    /// Stops it now.
+    pub fn stop(self: *Child) void {
+        if (self.pid < 0) return;
+        _ = kill(self.pid, 9);
+        _ = waitpid(self.pid, null, 0);
+        self.end();
+    }
+};
+
 pub const Focus = enum { output, input };
 
 /// What a key asks for besides redrawing; `Overlay.perform` carries it out.
@@ -190,6 +297,13 @@ pub const Overlay = struct {
     meter_fd: c_int = -1,
     meter_id: u32 = 0,
     level: u32 = 0,
+    /// `wpctl status` while it runs, and what it has said; the commands (volume, mute, default) in flight.
+    status: Child = .{},
+    status_buf: [32768]u8 = undefined,
+    status_len: usize = 0,
+    commands: [4]Child = @splat(.{}),
+    /// The sound devices changed (or were asked to): read them again when the status child is free.
+    refresh_wanted: bool = false,
 
     fn list(self: *Overlay) *List {
         return if (self.focus == .output) &self.model.outputs else &self.model.inputs;
@@ -219,25 +333,61 @@ pub const Overlay = struct {
         return .none;
     }
 
-    /// Reads the sound devices again, keeping the selected rows where they still are.
+    /// Asks for the sound devices again; `service` takes the answer, keeping the selected rows where they still are.
     pub fn refresh(self: *Overlay) void {
         self.readCameras();
-        var buf: [32768]u8 = undefined;
-        const status = popen("wpctl status 2>/dev/null", "r") orelse {
-            self.model.ok = false;
-            return;
+        self.refresh_wanted = true;
+        self.startStatus(nowMs());
+    }
+
+    fn startStatus(self: *Overlay, now: u64) void {
+        if (!self.refresh_wanted or self.status.running()) return;
+        self.refresh_wanted = false;
+        self.status_len = 0;
+        const argv = [_:null]?[*:0]const u8{ "wpctl", "status", null };
+        if (!self.status.spawn(&argv, true, now)) self.model.ok = false;
+    }
+
+    /// True while something runs, so the main loop should look again soon.
+    pub fn busy(self: *const Overlay) bool {
+        if (self.status.running() or self.refresh_wanted) return true;
+        for (self.commands) |c| if (c.running()) return true;
+        return false;
+    }
+
+    /// Collects what the sound programs have done. True when the model changed and the picture should be drawn again.
+    pub fn service(self: *Overlay, now: u64) bool {
+        var changed = false;
+        var dump: [1]u8 = undefined;
+        var none: usize = 0;
+        for (&self.commands) |*c| switch (c.service(now, &dump, &none)) {
+            .done, .failed => self.refresh_wanted = true,
+            else => {},
         };
-        const n = fread(&buf, 1, buf.len, status);
-        _ = pclose(status);
-        if (n == 0) {
-            self.model.ok = false;
-            return;
+        switch (self.status.service(now, &self.status_buf, &self.status_len)) {
+            .done => {
+                if (self.status_len == 0) {
+                    self.model.ok = false;
+                } else {
+                    const old_out = self.model.outputs.selected;
+                    const old_in = self.model.inputs.selected;
+                    self.model = parseStatus(self.status_buf[0..self.status_len]);
+                    self.model.outputs.selected = @min(old_out, self.model.outputs.len -| 1);
+                    self.model.inputs.selected = @min(old_in, self.model.inputs.len -| 1);
+                }
+                changed = true;
+            },
+            .failed => {
+                self.model.ok = false;
+                changed = true;
+            },
+            else => {},
         }
-        const old_out = self.model.outputs.selected;
-        const old_in = self.model.inputs.selected;
-        self.model = parseStatus(buf[0..n]);
-        self.model.outputs.selected = @min(old_out, self.model.outputs.len -| 1);
-        self.model.inputs.selected = @min(old_in, self.model.inputs.len -| 1);
+        // The devices are read again once the commands have ended.
+        var commands_running = false;
+        for (self.commands) |c| commands_running = commands_running or c.running();
+        if (!commands_running) self.startStatus(now);
+        return changed;
     }
 
     /// The cameras: every /dev/video that can capture (index 0), by the name the kernel gives it.
@@ -329,11 +479,15 @@ pub const Overlay = struct {
     pub fn hide(self: *Overlay) void {
         self.open = false;
         self.stopMeter();
+        self.status.stop();
+        for (&self.commands) |*c| c.stop();
+        self.refresh_wanted = false;
     }
 
     pub fn perform(self: *Overlay, action: Action) void {
-        var cmd: [96]u8 = undefined;
-        const text = switch (action) {
+        var id_text: [16:0]u8 = undefined;
+        var level_text: [16:0]u8 = undefined;
+        const argv: [6:null]?[*:0]const u8 = switch (action) {
             .none, .close => return,
             .listen => {
                 if (self.meter_pid >= 0) {
@@ -343,12 +497,26 @@ pub const Overlay = struct {
                 }
                 return;
             },
-            .volume => |v| std.fmt.bufPrintSentinel(&cmd, "wpctl set-volume {d} 5%{s} -l 1.5 >/dev/null 2>&1", .{ v.id, if (v.up) "+" else "-" }, 0),
-            .mute => |id| std.fmt.bufPrintSentinel(&cmd, "wpctl set-mute {d} toggle >/dev/null 2>&1", .{id}, 0),
-            .make_default => |id| std.fmt.bufPrintSentinel(&cmd, "wpctl set-default {d} >/dev/null 2>&1", .{id}, 0),
-        } catch return;
-        _ = system(text.ptr);
-        self.refresh();
+            .volume => |v| blk: {
+                const id = std.fmt.bufPrintSentinel(&id_text, "{d}", .{v.id}, 0) catch return;
+                const step = std.fmt.bufPrintSentinel(&level_text, "5%{s}", .{if (v.up) "+" else "-"}, 0) catch return;
+                break :blk .{ "wpctl", "set-volume", id.ptr, step.ptr, "-l", "1.5" };
+            },
+            .mute => |id| blk: {
+                const text = std.fmt.bufPrintSentinel(&id_text, "{d}", .{id}, 0) catch return;
+                break :blk .{ "wpctl", "set-mute", text.ptr, "toggle", null, null };
+            },
+            .make_default => |id| blk: {
+                const text = std.fmt.bufPrintSentinel(&id_text, "{d}", .{id}, 0) catch return;
+                break :blk .{ "wpctl", "set-default", text.ptr, null, null, null };
+            },
+        };
+        // A key pressed while all four are busy is dropped: the command would only wait behind a hung one.
+        for (&self.commands) |*c| {
+            if (c.running()) continue;
+            _ = c.spawn(&argv, false, nowMs());
+            return;
+        }
     }
 };
 
@@ -437,7 +605,10 @@ pub fn draw(ov: *const Overlay, px: [*]u8, w: usize, h: usize) void {
 
     cv.text(ox, oy, scale, 0, 0, "Sound", text_color, cols);
     var row: usize = 2;
-    if (!ov.model.ok) {
+    if (!ov.model.ok and ov.status.running()) {
+        cv.text(ox, oy, scale, 0, row, "Asking the sound server...", dim_color, cols);
+        row += 2;
+    } else if (!ov.model.ok) {
         cv.text(ox, oy, scale, 0, row, "No sound server answered (is wpctl installed and PipeWire running?)", dim_color, cols);
         row += 2;
     } else {
@@ -634,4 +805,41 @@ test "drawing with cameras and the meter on stays inside the panel" {
     try std.testing.expectEqual(@as(u8, 0), buf[0]);
     try std.testing.expectEqual(@as(u8, 0), buf[(h * w - 1) * 4]);
     ov.meter_pid = -1; // not a real process: nothing to stop
+}
+
+test "a program that hangs is cut off and one that answers is read, without waiting" {
+    var out: [64]u8 = undefined;
+    var len: usize = 0;
+    var quick: Child = .{};
+    const echo = [_:null]?[*:0]const u8{ "sh", "-c", "echo hello", null };
+    try std.testing.expect(quick.spawn(&echo, true, 0));
+    var state: Child.State = .running;
+    var tries: usize = 0;
+    while (state == .running and tries < 400) : (tries += 1) {
+        state = quick.service(0, &out, &len);
+        if (state == .running) _ = usleep(5000);
+    }
+    try std.testing.expectEqual(Child.State.done, state);
+    try std.testing.expectEqualStrings("hello\n", out[0..len]);
+
+    // A hung one: still running before the limit, killed after it, and `service` returns at once each time.
+    var hung: Child = .{};
+    const sleeper = [_:null]?[*:0]const u8{ "sleep", "30", null };
+    try std.testing.expect(hung.spawn(&sleeper, true, 1000));
+    len = 0;
+    try std.testing.expectEqual(Child.State.running, hung.service(1000 + Child.limit_ms, &out, &len));
+    try std.testing.expectEqual(Child.State.failed, hung.service(1000 + Child.limit_ms + 1, &out, &len));
+    try std.testing.expect(!hung.running());
+
+    // One that is not there fails.
+    var missing: Child = .{};
+    const nothing = [_:null]?[*:0]const u8{ "dkde-no-such-program", null };
+    try std.testing.expect(missing.spawn(&nothing, false, 0));
+    state = .running;
+    tries = 0;
+    while (state == .running and tries < 400) : (tries += 1) {
+        state = missing.service(0, &out, &len);
+        if (state == .running) _ = usleep(5000);
+    }
+    try std.testing.expectEqual(Child.State.failed, state);
 }

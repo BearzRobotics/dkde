@@ -580,6 +580,8 @@ const Stream = struct {
                 const wait: c_int = @intCast(@max(1, oldest + stale_ms -| nowMs()));
                 timeout = if (timeout < 0) wait else @min(timeout, wait);
             }
+            // A sound program is running: look at it again soon (R6-APPS-010).
+            if (self.overlay.busy()) timeout = if (timeout < 0) sound.Child.poll_ms else @min(timeout, sound.Child.poll_ms);
             // Events the library already read are handled before sleeping.
             while (!self.display.prepareRead()) _ = self.display.dispatchPending();
             var fds = [3]Pollfd{
@@ -605,6 +607,7 @@ const Stream = struct {
                     if (self.overlay.open) self.show();
                 }
             }
+            if (self.overlay.service(nowMs()) and self.overlay.open) self.show();
             if (self.pending_escape_since != 0 and nowMs() - self.pending_escape_since >= 30) {
                 self.parser.flushEscape(self, sink);
                 self.pending_escape_since = 0;
@@ -705,7 +708,7 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
     self.emit(Stream.enter);
     self.run();
-    self.overlay.stopMeter();
+    self.overlay.hide();
     self.forgetAll();
     self.emit(Stream.leave);
     if (have_termios) _ = tcsetattr(tty, 2, &saved);
