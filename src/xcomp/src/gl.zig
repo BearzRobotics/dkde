@@ -182,6 +182,8 @@ pub const Renderer = struct {
     blur_src: c.GLuint = 0,
     blur_tex: [2]c.GLuint = .{ 0, 0 },
     blur_fbo: [2]c.GLuint = .{ 0, 0 },
+    /// The blur's buffers could not be made at this screen size.
+    blur_failed: bool = false,
     cap_tex: c.GLuint = 0,
     dark_tex: c.GLuint = 0,
     ring_tex: c.GLuint = 0,
@@ -467,29 +469,51 @@ pub const Renderer = struct {
         self.h = h;
         dropTarget(&self.scene);
         dropTarget(&self.mid);
-        for ([_]*c.GLuint{ &self.old_tex, &self.prev_tex, &self.blur_src }) |t| {
+        for ([_]*c.GLuint{ &self.old_tex, &self.prev_tex }) |t| {
             if (t.* != 0) c.glDeleteTextures(1, t);
             t.* = 0;
         }
+        self.dropBlur();
+        self.blur_failed = false;
+        self.prev_valid = false;
+    }
+
+    /// Makes the buffers the blur works in. False when the graphics driver cannot (a screen larger than its textures,
+    /// or an incomplete framebuffer): the blur is then skipped, not drawn as garbage, until the screen changes.
+    /// `back` is the framebuffer the frame is being drawn to; it is bound again before this returns.
+    fn ensureBlur(self: *Renderer, back: c.GLuint) bool {
+        if (self.blur_failed) return false;
+        if (self.blur_src != 0) return true;
+        defer c.glBindFramebuffer(c.GL_FRAMEBUFFER, back);
+        const side = self.maxTextureSize();
+        if (self.w > side or self.h > side) {
+            self.blur_failed = true;
+            return false;
+        }
+        self.blur_src = makeTexture(self.w, self.h);
+        var complete = true;
+        for (0..2) |i| {
+            self.blur_tex[i] = makeTexture(@divTrunc(self.w, 2) + 1, @divTrunc(self.h, 2) + 1);
+            c.glGenFramebuffers(1, &self.blur_fbo[i]);
+            c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.blur_fbo[i]);
+            c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.blur_tex[i], 0);
+            if (c.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) complete = false;
+        }
+        if (complete) return true;
+        self.dropBlur();
+        self.blur_failed = true;
+        return false;
+    }
+
+    fn dropBlur(self: *Renderer) void {
+        if (self.blur_src != 0) c.glDeleteTextures(1, &self.blur_src);
+        self.blur_src = 0;
         for (0..2) |i| {
             if (self.blur_tex[i] != 0) c.glDeleteTextures(1, &self.blur_tex[i]);
             if (self.blur_fbo[i] != 0) c.glDeleteFramebuffers(1, &self.blur_fbo[i]);
             self.blur_tex[i] = 0;
             self.blur_fbo[i] = 0;
         }
-        self.prev_valid = false;
-    }
-
-    fn ensureBlur(self: *Renderer) bool {
-        if (self.blur_src != 0) return true;
-        self.blur_src = makeTexture(self.w, self.h);
-        for (0..2) |i| {
-            self.blur_tex[i] = makeTexture(@divTrunc(self.w, 2) + 1, @divTrunc(self.h, 2) + 1);
-            c.glGenFramebuffers(1, &self.blur_fbo[i]);
-            c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.blur_fbo[i]);
-            c.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, self.blur_tex[i], 0);
-        }
-        return true;
     }
 
     // ---- drawing ---------------------------------------------------------------------------------------------
@@ -636,7 +660,7 @@ pub const Renderer = struct {
         const y1: i32 = std.math.clamp(@as(i32, @intFromFloat(@ceil(by1))), 1, ih);
         const rw = x1 - x0;
         const rh = y1 - y0;
-        if (rw < 8 or rh < 8 or !self.ensureBlur()) return;
+        if (rw < 8 or rh < 8 or !self.ensureBlur(fbo)) return;
         c.glDisable(c.GL_BLEND);
         c.glBindFramebuffer(c.GL_FRAMEBUFFER, fbo);
         c.glBindTexture(c.GL_TEXTURE_2D, self.blur_src);

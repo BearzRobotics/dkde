@@ -642,8 +642,9 @@ test "the card shows only the chosen layouts, side by side" {
     try std.testing.expectEqual(overlayCell(card, 4).x, card.x + overlay.pad + overlay.cell_w + overlay.gap);
     try std.testing.expectEqual(overlayCell(card, 4).y, overlayCell(card, 0).y);
     // A layout that is not shown is never hit.
-    const hidden_zone = regionRect(overlayCell(card, 1), .left_third);
-    _ = hidden_zone;
+    const hidden_zone = overlayZone(card, 1, 0);
+    const hit = overlayZoneAt(box, hidden_zone.x + 3, hidden_zone.y + 3);
+    try std.testing.expect(hit == null or hit.?.i != 1);
     // Five shown: a second row. One shown: a card one cell wide.
     choices = 0b0001_1111;
     try std.testing.expect(overlayCard(box).h > card.h);

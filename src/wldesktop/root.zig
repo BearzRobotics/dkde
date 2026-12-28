@@ -180,6 +180,7 @@ pub const Wayland = struct {
         if (self.workspaces) |w| w.destroy();
         if (self.outputs) |o| o.destroy();
         if (self.capturer) |c| c.destroy();
+        if (self.seat) |s| s.destroy();
         self.registry.destroy();
         self.allocator.destroy(self);
     }

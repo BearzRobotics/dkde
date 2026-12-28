@@ -48,9 +48,10 @@ pub const SleepWatch = struct {
             glib.Variant.newString("Lock the screen before sleeping"),
             glib.Variant.newString("delay"),
         };
-        var fds: *gio.UnixFDList = undefined;
+        // Null when the reply carries no descriptor: GIO then leaves it unset.
+        var fds: ?*gio.UnixFDList = null;
         var err: ?*glib.Error = null;
-        const reply = self.bus.callWithUnixFdListSync(bus_name, object_path, interface, "Inhibit", glib.Variant.newTuple(&args, args.len), null, .{}, 3000, null, &fds, null, &err) orelse {
+        const reply = self.bus.callWithUnixFdListSync(bus_name, object_path, interface, "Inhibit", glib.Variant.newTuple(&args, args.len), null, .{}, 3000, null, @ptrCast(&fds), null, &err) orelse {
             if (err) |e| {
                 log.warn("logind did not delay suspends, so the screen may lock only after waking: {s}", .{e.f_message orelse "unknown error"});
                 e.free();
@@ -58,9 +59,10 @@ pub const SleepWatch = struct {
             return;
         };
         defer reply.unref();
-        defer fds.unref();
+        const list = fds orelse return log.warn("logind sent no descriptor to delay a suspend with", .{});
+        defer list.unref();
         // The reply holds an index into the list; there is one descriptor.
-        const fd = fds.get(0, null);
+        const fd = list.get(0, null);
         if (fd < 0) return log.warn("logind sent no descriptor to delay a suspend with", .{});
         self.delay = fd;
     }

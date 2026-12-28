@@ -316,8 +316,10 @@ pub const Outputs = struct {
         a.destroy(h);
     }
 
+    /// A configuration that was applied and not answered yet. It must not lead back to `Outputs`: the answer may
+    /// arrive after `destroy` (a Settings page closed while it waited), so it keeps its own allocator.
     const Pending = struct {
-        outputs: *Outputs,
+        allocator: std.mem.Allocator,
         config: *zwlr.OutputConfigurationV1,
         done: desktop.ConfigDone,
         ctx: ?*anyopaque,
@@ -336,7 +338,7 @@ pub const Outputs = struct {
             config.destroy();
             return done(ctx, false);
         };
-        pending.* = .{ .outputs = self, .config = config, .done = done, .ctx = ctx };
+        pending.* = .{ .allocator = self.allocator, .config = config, .done = done, .ctx = ctx };
 
         for (self.heads.items) |h| {
             if (h.finished) continue;
@@ -369,7 +371,7 @@ pub const Outputs = struct {
         p.config.destroy();
         const done = p.done;
         const ctx = p.ctx;
-        p.outputs.allocator.destroy(p);
+        p.allocator.destroy(p);
         done(ctx, false);
     }
 
@@ -389,7 +391,7 @@ pub const Outputs = struct {
         p.config.destroy();
         const done = p.done;
         const ctx = p.ctx;
-        p.outputs.allocator.destroy(p);
+        p.allocator.destroy(p);
         done(ctx, ok);
     }
 };

@@ -1295,11 +1295,15 @@ fn configChanged() bool {
         if (n <= 0) break;
         var off: usize = 0;
         while (off < @as(usize, @intCast(n))) {
+            const head = @sizeOf(c.struct_inotify_event);
+            if (off + head > @as(usize, @intCast(n))) break;
             const ev: *const c.struct_inotify_event = @ptrCast(@alignCast(&buf[off]));
-            const name_ptr: [*]const u8 = @ptrCast(&buf[off + @sizeOf(c.struct_inotify_event)]);
-            if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), config_name)) changed = true;
-            if (ev.len > 0 and std.mem.eql(u8, std.mem.sliceTo(name_ptr[0..ev.len], 0), "dkde.toml")) changed = true;
-            off += @sizeOf(c.struct_inotify_event) + ev.len;
+            // An event without a name ends at its header; the name's bytes are looked at only when they were read.
+            if (ev.len > 0 and off + head + ev.len <= @as(usize, @intCast(n))) {
+                const name = std.mem.sliceTo(buf[off + head ..][0..ev.len], 0);
+                if (std.mem.eql(u8, name, config_name) or std.mem.eql(u8, name, "dkde.toml")) changed = true;
+            }
+            off += head + ev.len;
         }
     }
     return changed;
@@ -1572,6 +1576,10 @@ pub fn main(init: std.process.Init.Minimal) !void {
     _ = c.sigaddset(&blocked, c.SIGINT);
     _ = c.sigaddset(&blocked, c.SIGUSR1);
     _ = c.sigprocmask(c.SIG_BLOCK, &blocked, &wait_mask);
+    // What the program that started us had blocked stays blocked, but these must get through while it waits.
+    _ = c.sigdelset(&wait_mask, c.SIGTERM);
+    _ = c.sigdelset(&wait_mask, c.SIGINT);
+    _ = c.sigdelset(&wait_mask, c.SIGUSR1);
     _ = c.signal(c.SIGTERM, onSignal);
     _ = c.signal(c.SIGINT, onSignal);
     _ = c.signal(c.SIGUSR1, onDumpSignal);

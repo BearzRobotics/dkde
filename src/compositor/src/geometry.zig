@@ -33,7 +33,9 @@ pub const Memory = struct {
             return true;
         };
         if (self.names.items.len >= 500) return false; // a runaway program cannot fill the file
-        try self.names.append(gpa, try gpa.dupe(u8, name));
+        const copy = try gpa.dupe(u8, name);
+        errdefer gpa.free(copy);
+        try self.names.append(gpa, copy);
         errdefer _ = self.names.pop();
         try self.entries.append(gpa, e);
         return true;
