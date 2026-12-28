@@ -59,7 +59,7 @@ def main():
         sys.exit(f"{root}: not a fluentui-system-icons checkout (it has no assets folder)")
     if os.path.exists(out):
         index = os.path.join(out, "index.theme")
-        ours = os.path.isfile(index) and "dkde-ui" in open(index).read()
+        ours = os.path.isfile(index) and "dkde-ui" in open(index, encoding="utf-8").read()
         if not ours and (not os.path.isdir(out) or os.listdir(out)):
             sys.exit(f"{out}: not a dkde-ui icon folder, so it is left alone")
     shutil.rmtree(out, ignore_errors=True)
@@ -69,7 +69,7 @@ def main():
             p, real = src_svg(root, asset, size, "regular")
             if not p:
                 missing.append(f"{name} ({asset})"); break
-            svg = open(p).read()
+            svg = open(p, encoding="utf-8").read()
             # GTK recolours a symbolic icon by the fill on each drawing element, not
             # one inherited from <svg>, so every shape carries fill="#bebebe".
             head, rest = svg.split(">", 1)
@@ -81,10 +81,10 @@ def main():
             svg = head + ">" + rest
             d = f"{out}/{size}x{size}/actions"
             os.makedirs(d, exist_ok=True)
-            open(f"{d}/{name}-symbolic.svg", "w").write(svg)
+            open(f"{d}/{name}-symbolic.svg", "w", encoding="utf-8").write(svg)
             done += 1
     dirs = [f"{s}x{s}/actions" for s in SIZES]
-    with open(f"{out}/index.theme", "w") as f:
+    with open(f"{out}/index.theme", "w", encoding="utf-8") as f:
         f.write("[Icon Theme]\nName=dkde-ui\nComment=Microsoft Fluent UI System Icons for dkde's own controls\n"
                 "Inherits=Fluent,Adwaita,hicolor\nDirectories=" + ",".join(dirs) + "\n")
         for s in SIZES:

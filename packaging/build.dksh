@@ -146,6 +146,27 @@ fn build() {
 	umask 022
 	zigInstall()
 	fixModes()
+	fixExecPaths()
+}
+
+# The session entries and the "show in folder" D-Bus service start dkde programs by bare name, which
+# needs the install's bin folder in the PATH of the login manager and of D-Bus; name the installed program instead.
+fn fixExecPaths() {
+	const bin = "${prefix}/bin"
+	const share = "${destdir}${prefix}/share"
+	fixExec("${share}/wayland-sessions/dkde.desktop", "s|wayland dkde-session\$|wayland ${bin}/dkde-session|")
+	fixExec("${share}/wayland-sessions/dkde-labwc.desktop", "s|labwc dkde-session\$|labwc ${bin}/dkde-session|")
+	fixExec("${share}/xsessions/dkde-x11.desktop", "s|^Exec=dkde-session |Exec=${bin}/dkde-session |")
+	fixExec("${share}/dbus-1/services/dkde-files.FileManager1.service", "s|^Exec=/usr/bin/env dkde-files |Exec=${bin}/dkde-files |")
+}
+
+# Applies the sed expression to the file (when it was installed), keeping the file's mode.
+fn fixExec(file, expression) {
+	if (!isFile(file)) { return }
+	const edited = $(mktemp)
+	sed -e $expression $file > $edited
+	cat $edited > $file
+	rm -f $edited
 }
 
 # The words of FLAGS that dkde-xcomp's build takes: it is a package of its own

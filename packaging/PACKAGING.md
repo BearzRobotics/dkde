@@ -104,6 +104,7 @@ refuses to install without it).
 | `$PREFIX/share/applications/` | the apps' `.desktop` files |
 | `$PREFIX/share/wayland-sessions/dkde.desktop`, `dkde-labwc.desktop` | the login-manager session entries (dkde on dkde-compositor; the labwc backup) |
 | `$PREFIX/share/xsessions/dkde-x11.desktop` | the X11 session entry (dkde-wm) |
+| `$PREFIX/share/man/man1`, `man5`, `man7`, `man8` | the manual pages (`man dkde-term`), made from `docs/manpages/*.md` by `tools/md2roff.zig` during the build |
 | `$PREFIX/share/dkde/` | defaults (`*.toml`, `style.css`), labwc config and keybindings, the service-file templates |
 | `/etc/greetd/config.toml`, `/etc/pam.d/greetd` | login screen (from `packaging/build.sh install`) |
 | `/lib/dinit.d/` | `greetd`, `seatd`, `dbus`, `wpa_supplicant`, `bluetooth`, `cupsd` (with `INIT=dinit`) |

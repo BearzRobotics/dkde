@@ -111,6 +111,9 @@ def main(src, dst, chars):
         if gid == 0:
             print("missing:", ch)
             continue
+        if ord(ch) > 0xFFFF:
+            print("outside the BMP, skipped:", ch)  # the cmap written here is format 4
+            continue
         mapping[ord(ch)] = gid
         keep.add(gid)
     todo = list(keep)
@@ -155,7 +158,6 @@ def main(src, dst, chars):
     pow2 = 1
     while pow2 * 2 <= sc:
         pow2 *= 2
-    sub = struct.pack(">HHHHHHH", 4, 16 + 8 * sc, 0, 2 * sc, 2 * pow2, pow2.bit_length() - 1, 2 * sc - 2 * pow2)
     sub = struct.pack(">HHH", 4, 16 + 8 * sc, 0) + struct.pack(">HHHH", 2 * sc, 2 * pow2, pow2.bit_length() - 1, 2 * sc - 2 * pow2)
     sub += struct.pack(">%dH" % sc, *[s[1] for s in segs]) + b"\0\0" + struct.pack(">%dH" % sc, *[s[0] for s in segs])
     sub += struct.pack(">%dH" % sc, *[s[2] for s in segs]) + struct.pack(">%dH" % sc, *[0] * sc)

@@ -412,3 +412,33 @@ three dialogs-x11 scenarios. `events.carryOver` now keeps the rule when only the
 workaround is redundant and can go. Unread parts (see each report): config.zig, gfx.zig GL internals, effect files,
 qemu/, protocols/, files window.zig (~2000 lines), labwc.zig, todos.zig, several settings pages, hex view.zig and
 hexpat/parse.zig. Nothing from this pass has been run on a real screen, a real greetd/polkit/dinit, or a printer.
+
+## Added 2026-12-27 (late night): third audit pass, the unread parts, and the opens
+
+Reports `docs/bugs/R6-*.md` (every area; each lists files read and not read) and `R5-*.md` carry the dispositions;
+git-ignored, so they exist only on this machine. Highlights fixed: calculator memory keys used freed memory
+(R6-CALC-001), laplace/diff hangs and crashes, hexpat macro and recursion bombs, hex/bookmark/format lists that
+skipped rows on long names (Delete/Open hit the wrong entry), `%+1` decoded as a byte in URL/trash names,
+Bluetooth option injection through a device name, VALARM text overwriting task titles, many window-close
+use-after-frees (calendar, pdf, settings, snip, tasks lists), greeter pictures decoded in a forked child and
+remembered sessions kept in `/var/cache/dkde-greeter/state` (falls back to the shared folder), edit saves its
+drafts on SIGTERM, Files Properties/preview now ask asynchronously, man pages are installed by `tools/md2roff.zig`
+(`tests/man-install.sh PREFIX`), PDF page/thumbnail drawing runs in a background job (see below).
+
+Biggest unverified change: PDF drawing moved off the GTK thread (`RenderJob`, `isolate.drawCancellable`,
+`Session.pin/retire`). `tests/dialogs-x11.py` never opens a PDF: try real PDFs, close a tab while it draws, and a
+hung helper before trusting it. Also not run for real: the compositor output/shutdown changes, greeter stall and
+pictures, osk touch fix, Files async windows, parted dialogs, stream overlay, anything needing a printer, greetd,
+polkit, dinit, a GPU or a real screen.
+
+Still open, with reasons: R5-PDF-002 (text layout, search and forms run in the GUI process: the helper protocol
+carries pixels only; needs pdf-zig), R6-FIL-007 (copy engine's own stat/queryInfo calls, archive name checks, trash:
+engine state machine, needs a network mount to test), HEX-017 (checksums/entropy on the GTK thread), R7-TSK-005
+(`elevate.complete` cannot tell "window closed" from "no window"; settings guards its own callbacks), R5-COM-015
+(TZID written without VTIMEZONE), R5-COM-024 (Secret Service plain session), R5-CMP-014 (lock_wait=null edge for an
+output plugged in while a lock is pending: one frame wide, the test socket cannot reach it), R7-CALC-014/015
+(two large prime factors; two stats/bigreal calls cannot be ticked), R5-BLD-009 (greeter cache folder mode 1777:
+now only the fallback), R5-PNL-004/005 (by design), SET-003 (needs dkbuild). Files never read by any audit: see
+the "not read" sections of the reports (mostly test bodies, compositor layout/place/overview/keys/render/
+workspaces, hex disk/image/devsearch/buffer/bookmarks/patternrun read only in context, calc uncertain/evaljob/
+export). Do not call the desktop fully audited yet.

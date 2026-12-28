@@ -5,8 +5,8 @@
 Per scenario: a private Xvfb, dkde-wm and one program under its own session bus with a throwaway HOME, then
 xdotool clicks and keys the program into a dialog. Passes when a window with the expected title is visible, the
 screenshot of it is taken, Escape closes it again, the program is still running and its output has no panic,
-GTK critical or general protection fault. A scenario without a title only checks the last three (a window whose
-title is not fixed); look at its picture with --keep.
+GTK critical or general protection fault. A popover or a page has no window title: its scenario (CHANGES) checks that the
+screen changed after the clicks, and the last three; a scenario with neither a title nor CHANGES checks only the last three.
 
     tests/dialogs-x11.py [--keep] [--bindir DIR] [NAME ...]
 
@@ -35,6 +35,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BAD = re.compile(r"panic|CRITICAL|General protection|Segmentation|Gtk-ERROR|assertion .* failed", re.I)
 
+# A popover or a page is no window of its own, so it has no title to look for: the scenario checks that the screen
+# changed after the clicks (and that the program lives), which a click that hit nothing does not do.
+CHANGES = "<the screen changes>"
+
 # name: (program, [xdotool argument strings, one per step], title regular expression or None[, a file that must exist
 # in the throwaway HOME afterwards])
 SCENARIOS = {
@@ -52,10 +56,10 @@ SCENARIOS = {
     "calc-open": ("dkde-calc", ["key ctrl+o"], r"^Open"),
     "charmap-addfont": ("dkde-charmap", ["mousemove 680 114 click 1"], r"font"),
     "tasks-run": ("dkde-tasks", ["mousemove 402 114 click 1"], r"^Run new task$"),
-    "help-folders": ("dkde-help", ["mousemove 186 196 click 1"], None),
-    "parted-more": ("dkde-parted", ["mousemove 820 108 click 1"], None),
+    "help-folders": ("dkde-help", ["mousemove 186 196 click 1"], CHANGES),
+    "parted-more": ("dkde-parted", ["mousemove 820 108 click 1"], CHANGES),
     "settings-accent": ("dkde-settings", ["mousemove 410 170 click 1", "mousemove 1104 420 click 1"], r"Accent colour"),
-    "settings-appearance": ("dkde-settings", ["mousemove 410 170 click 1"], None),
+    "settings-appearance": ("dkde-settings", ["mousemove 410 170 click 1"], CHANGES),
 }
 
 
@@ -96,16 +100,21 @@ def run_one(name, program, steps, title, bindir, out, expect=None):
     app_log = work / "app.log"
     shot = work / "dialog.png"
     pre = "\n".join("sleep 2; xdotool %s;" % s for s in steps)
+    changes = title == CHANGES
+    if changes:
+        title = None
     check = "xdotool search --onlyvisible --name '%s' >/dev/null 2>&1 && echo found > %s/found" % (title, work) if title else "true"
     gone = "xdotool search --onlyvisible --name '%s' >/dev/null 2>&1 || echo gone > %s/gone" % (title, work) if title else "true"
     script = f"""
 dkde-wm >{work}/wm.log 2>&1 & WM=$!
 ( {os.environ.get("DKDE_TEST_WRAP", "")} {program} >{app_log} 2>&1; echo $? > {work}/exit ) & AP=$!
 sleep 5
+import -window root {work}/before.png
 {pre}
 sleep 3
 {check}
 import -window root {shot}
+cmp -s {work}/before.png {shot} || echo changed > {work}/changed
 xdotool key Escape
 sleep 2
 {gone}
@@ -131,6 +140,8 @@ sleep 1
         problems.append("no dialog titled /%s/" % title)
     if title and not (work / "gone").exists():
         problems.append("Escape did not close it")
+    if changes and not (work / "changed").exists():
+        problems.append("the screen did not change after the clicks (did the layout move?)")
     if not (work / "alive").exists():
         code = (work / "exit").read_text().strip() if (work / "exit").exists() else "?"
         problems.append("the program ended (exit status %s)" % code)
@@ -173,7 +184,9 @@ def main():
             failed += 1
             print("FAIL %-20s %s" % (name, "; ".join(problems)))
         else:
-            if title:
+            if title == CHANGES:
+                print("ok   %-20s the screen changed (no window title to look for)" % name)
+            elif title:
                 print("ok   %-20s" % name)
             elif expect:
                 print("ok   %-20s no title; the file %s was written" % (name, expect))

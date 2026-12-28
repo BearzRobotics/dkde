@@ -74,6 +74,27 @@ for impl in sh dksh; do
     [ "$(stat -c %a "$T/src/zig-out/stage$T/usr/bin/dkde-standin")" = 755 ] || fail "$impl: an installed file kept a group-writable mode"
 done
 
+# The session entries and the D-Bus service name the installed programs, under any prefix, alike in both.
+for impl in sh dksh; do
+    rm -rf "$T/x$impl"
+    for pair in wayland-sessions/dkde.desktop wayland-sessions/dkde-labwc.desktop xsessions/dkde-x11.desktop dbus-1/services/dkde-files.FileManager1.service; do
+        mkdir -p "$T/x$impl/opt/dkde/share/$(dirname "$pair")"
+        cp "$root/data/$(basename "$pair")" "$T/x$impl/opt/dkde/share/$pair"
+    done
+    case $impl in
+    sh) (cd "$root" && env DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/xsh" PREFIX=/opt/dkde sh -c '. ./packaging/build.sh; fix_exec_paths' packaging/build.sh) ;;
+    dksh) (cd "$root" && env DKDE_FUNCTIONS_ONLY=1 DESTDIR="$T/xdksh" PREFIX=/opt/dkde dksh -c 'source ./packaging/build.dksh
+fixExecPaths()') ;;
+    esac > "$T/exec-$impl.log" 2>&1 || fail "$impl: fixing the Exec lines: $(tail -2 "$T/exec-$impl.log")"
+done
+diff -r "$T/xsh" "$T/xdksh" > /dev/null 2>&1 || fail "the Exec lines differ between build.sh and build.dksh"
+for want in 'wayland-sessions/dkde.desktop:Exec=env DKDE_SESSION_TYPE=wayland /opt/dkde/bin/dkde-session' \
+    'wayland-sessions/dkde-labwc.desktop:Exec=env DKDE_SESSION_TYPE=wayland DKDE_COMPOSITOR=labwc /opt/dkde/bin/dkde-session' \
+    'xsessions/dkde-x11.desktop:Exec=/opt/dkde/bin/dkde-session --x11' \
+    'dbus-1/services/dkde-files.FileManager1.service:Exec=/opt/dkde/bin/dkde-files --service'; do
+    grep -qxF "${want#*:}" "$T/xsh/opt/dkde/share/${want%%:*}" || fail "${want%%:*} does not say: ${want#*:}"
+done
+
 # A relative DESTDIR is a folder under the caller's, for the main build and for dkde-xcomp.
 cp -R "$root/data" "$T/src/data"
 for impl in sh dksh; do

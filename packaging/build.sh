@@ -168,6 +168,26 @@ build() {
     umask 022
     zig_install
     fix_modes
+    fix_exec_paths
+}
+
+# The session entries and the "show in folder" D-Bus service start dkde programs by bare name, which
+# needs $PREFIX/bin in the PATH of the login manager and of D-Bus; name the installed program instead.
+fix_exec_paths() {
+    bin=$PREFIX/bin
+    share=$DESTDIR$PREFIX/share
+    fix_exec "$share/wayland-sessions/dkde.desktop" "s|wayland dkde-session\$|wayland $bin/dkde-session|"
+    fix_exec "$share/wayland-sessions/dkde-labwc.desktop" "s|labwc dkde-session\$|labwc $bin/dkde-session|"
+    fix_exec "$share/xsessions/dkde-x11.desktop" "s|^Exec=dkde-session |Exec=$bin/dkde-session |"
+    fix_exec "$share/dbus-1/services/dkde-files.FileManager1.service" "s|^Exec=/usr/bin/env dkde-files |Exec=$bin/dkde-files |"
+}
+
+# Applies the sed expression $2 to the file $1 (when it was installed), keeping the file's mode.
+fix_exec() {
+    [ -f "$1" ] || return 0
+    edited=$(mktemp) || die "cannot make a temporary file"
+    sed -e "$2" "$1" > "$edited" && cat "$edited" > "$1"
+    rm -f "$edited"
 }
 
 # The files take their modes from the build folder: they are made owner-writable and not writable by

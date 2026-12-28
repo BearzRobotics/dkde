@@ -250,27 +250,37 @@ pub fn build(b: *std.Build) void {
     if (randr_prefix) |prefix| x11desktop.addLibraryPath(.{ .cwd_relative = b.fmt("{s}/lib", .{prefix}) });
     x11desktop.linkSystemLibrary("xcb-randr", .{});
 
-    const zigimg = b.dependency("zigimg", .{ .target = target, .optimize = optimize });
-    const imgcodec = b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true });
-    imgcodec.addImport("zigimg", zigimg.module("zigimg"));
-
-    // The PDF page renderer (pdfrender-zig), here drawing with cairo.
-    // With pdf-zig's optional OpenSSL backend (OpenSSL 3.5 or later), which checks signatures.
-    const pdf_dep = b.dependency("pdf", .{ .target = target, .optimize = optimize, .openssl = true });
-    const pdf_mod = pdf_dep.module("pdf");
-    const pdf_openssl = pdf_dep.module("pdf_openssl");
-    const render_dep = b.dependency("pdfrender", .{ .target = target, .optimize = optimize });
-    const pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
-    pdfrender.linkSystemLibrary("cairo", .{});
-    // ebook-zig, the same release pdfrender-zig is written against.
-    // With CBR comics: ebook-zig compiles in the part of libarchive that reads RAR
-    // (C code; its notice is in NOTICE), and links libc, which the viewer does anyway.
-    const ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize, .cbr = true }).module("ebook");
-    const ebookrender = b.createModule(.{ .root_source_file = render_dep.path("src/ebook.zig"), .target = target, .optimize = optimize });
-    ebookrender.addImport("ebook", ebook_mod);
-    ebookrender.addImport("canvas", gobject.module("cairo1"));
-    ebookrender.addImport("imgcodec", imgcodec);
-    ebookrender.addImport("stb", render_dep.module("stb"));
+    // The picture decoder and the PDF and e-book libraries are configured only for the programs that use them
+    // (what the others get in their place is never imported: their build files name only what they need).
+    const need_images = selection.any(&.{ "view", "pdf", "pdfcheck", "greeter" });
+    const need_pdf = selection.any(&.{ "pdf", "pdfcheck" });
+    const unused = b.createModule(.{ .target = target, .optimize = optimize });
+    const imgcodec = if (need_images) b.createModule(.{ .root_source_file = b.path("src/imgcodec/root.zig"), .target = target, .optimize = optimize, .link_libc = true }) else unused;
+    var pdf_mod = unused;
+    var pdf_openssl = unused;
+    var pdfrender = unused;
+    var ebook_mod = unused;
+    var ebookrender = unused;
+    if (need_images) imgcodec.addImport("zigimg", b.dependency("zigimg", .{ .target = target, .optimize = optimize }).module("zigimg"));
+    if (need_pdf) {
+        // The PDF page renderer (pdfrender-zig), here drawing with cairo.
+        // With pdf-zig's optional OpenSSL backend (OpenSSL 3.5 or later), which checks signatures.
+        const pdf_dep = b.dependency("pdf", .{ .target = target, .optimize = optimize, .openssl = true });
+        pdf_mod = pdf_dep.module("pdf");
+        pdf_openssl = pdf_dep.module("pdf_openssl");
+        const render_dep = b.dependency("pdfrender", .{ .target = target, .optimize = optimize });
+        pdfrender = pdfRenderModule(b, target, optimize, render_dep, .{ .pdf = pdf_mod, .imgcodec = imgcodec, .canvas = gobject.module("cairo1") });
+        pdfrender.linkSystemLibrary("cairo", .{});
+        // ebook-zig, the same release pdfrender-zig is written against.
+        // With CBR comics: ebook-zig compiles in the part of libarchive that reads RAR
+        // (C code; its notice is in NOTICE), and links libc, which the viewer does anyway.
+        ebook_mod = b.dependency("ebook", .{ .target = target, .optimize = optimize, .cbr = true }).module("ebook");
+        ebookrender = b.createModule(.{ .root_source_file = render_dep.path("src/ebook.zig"), .target = target, .optimize = optimize });
+        ebookrender.addImport("ebook", ebook_mod);
+        ebookrender.addImport("canvas", gobject.module("cairo1"));
+        ebookrender.addImport("imgcodec", imgcodec);
+        ebookrender.addImport("stb", render_dep.module("stb"));
+    }
 
     const polkit_proto = b.createModule(.{ .root_source_file = b.path("src/polkit/proto.zig"), .target = target, .optimize = optimize });
 
@@ -321,6 +331,8 @@ pub fn build(b: *std.Build) void {
     }
     // The Windows front ends' text conversions are plain code: tested here, on this system.
     if (selection.any(&.{"calendar"})) _ = addTests(b, test_step, b.createModule(.{ .root_source_file = b.path("src/winui/wtext.zig"), .target = target, .optimize = optimize }));
+    // The manual-page converter (tools/md2roff.zig) runs on the build machine; its tests run on every `zig build test`.
+    _ = addTests(b, test_step, b.createModule(.{ .root_source_file = b.path("tools/md2roff.zig"), .target = b.graph.host, .optimize = optimize }));
     if (selection.any(&.{"panel"})) addTests(b, test_step, x11desktop).has_side_effects = true; // DKDE_X11_TEST is read from the environment
     if (selection.any(&.{ "polkit", "polkit-ui" })) _ = addTests(b, test_step, polkit_proto);
 
@@ -376,6 +388,8 @@ pub fn build(b: *std.Build) void {
         b.installDirectory(.{ .source_dir = b.path("data"), .install_dir = .prefix, .install_subdir = "share/dkde" });
     }
 
+    addManPages(b, selection);
+
     // The PDF libraries' licence asks that every copy says they are used.
     b.getInstallStep().dependOn(&b.addInstallFileWithDir(b.path("NOTICE"), .prefix, "share/doc/dkde/NOTICE").step);
 
@@ -406,6 +420,52 @@ pub fn build(b: *std.Build) void {
         // Its place icons (folders, home, trash), behind whatever icon theme is chosen.
         b.installDirectory(.{ .source_dir = b.path("icons/dkde-ui-places"), .install_dir = .prefix, .install_subdir = "share/icons/dkde-ui-places" });
     }
+}
+
+/// The manual pages (docs/manpages, Markdown) as roff under share/man/manN, so that `man dkde-term`
+/// works. tools/md2roff.zig does the conversion (it keeps tables, which dkman's does not). A
+/// one-program install carries that program's own pages (dkde-NAME.1 and NAME.toml.5).
+fn addManPages(b: *std.Build, selection: Selection) void {
+    const io = b.graph.io;
+    var dir = b.root.root_dir.handle.openDir(io, "docs/manpages", .{ .iterate = true }) catch return;
+    defer dir.close(io);
+
+    const tool = b.addExecutable(.{ .name = "md2roff", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/md2roff.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    }) });
+    const run = b.addRunArtifact(tool);
+    const out = run.addOutputDirectoryArg("man");
+    var pages: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(io) catch null) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.name, ".md")) continue;
+        if (std.mem.eql(u8, entry.name, "template.md")) continue;
+        // NAME.N.md: N is the section.
+        const stem = entry.name[0 .. entry.name.len - 3];
+        const dot = std.mem.lastIndexOfScalar(u8, stem, '.') orelse continue;
+        if (stem.len - dot != 2) continue;
+        if (selection.single() and !ownPage(selection.names[0], stem[0..dot])) continue;
+        pages.append(b.allocator, b.dupe(entry.name)) catch @panic("OOM");
+    }
+    if (pages.items.len == 0) return;
+    for (pages.items) |name| run.addFileArg(b.path(b.fmt("docs/manpages/{s}", .{name})));
+    for (pages.items) |name| {
+        const stem = name[0 .. name.len - 3];
+        const section = stem[stem.len - 1 ..];
+        b.getInstallStep().dependOn(&b.addInstallFileWithDir(out.path(b, b.fmt("man{s}/{s}", .{ section, stem })), .prefix, b.fmt("share/man/man{s}/{s}", .{ section, stem })).step);
+    }
+}
+
+/// Does the manual page `page` (file name without the section) belong to the program `app`?
+fn ownPage(app: []const u8, page: []const u8) bool {
+    var buf: [64]u8 = undefined;
+    const prog = std.fmt.bufPrint(&buf, "dkde-{s}", .{app}) catch return false;
+    if (std.mem.eql(u8, page, prog)) return true;
+    var buf2: [64]u8 = undefined;
+    const conf = std.fmt.bufPrint(&buf2, "{s}.toml", .{app}) catch return false;
+    return std.mem.eql(u8, page, conf);
 }
 
 /// dkde-compositor and dkde-wm, from their own packages. A package is

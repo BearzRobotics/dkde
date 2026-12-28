@@ -37,6 +37,8 @@ chmod 755 "$root"
 [ -d "$root/usr/bin" ] || die "the build installed nothing into usr/bin"
 install -d "$root/usr/share/doc/dkde"
 cat LICENSE NOTICE > "$root/usr/share/doc/dkde/copyright"
+# Debian policy: manual pages are compressed (the pages are plain files with no links between them).
+[ ! -d "$root/usr/share/man" ] || find "$root/usr/share/man" -type f -name '*.[1-9]' -exec gzip -9n {} +
 
 # The library dependencies, from what the programs are linked against.
 printf 'Source: dkde\n\nPackage: dkde\nArchitecture: %s\n' "$arch" > "$work/debian/control"
