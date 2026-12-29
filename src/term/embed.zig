@@ -40,7 +40,29 @@ pub const Panel = struct {
         widget_.setVisible(0);
         widget_.setSizeRequest(-1, 120);
         widget_.addCssClass("dkde-terminal-panel");
+        // GTK's window-wide F10 (open the menu bar) runs in the capture phase, before the terminal sees the key,
+        // so the host's own menu bar would take F10 from a program in the panel. While the focus is in the panel
+        // the host window gives that shortcut up; outside it F10 opens the menus as usual.
+        const focus = gtk.EventControllerFocus.new();
+        _ = gtk.EventControllerFocus.signals.enter.connect(focus, *gtk.Box, &onPanelFocusIn, self.box, .{});
+        _ = gtk.EventControllerFocus.signals.leave.connect(focus, *gtk.Box, &onPanelFocusOut, self.box, .{});
+        widget_.addController(focus.as(gtk.EventController));
         return self;
+    }
+
+    fn onPanelFocusIn(_: *gtk.EventControllerFocus, box: *gtk.Box) callconv(.c) void {
+        setMenubarAccel(box, false);
+    }
+
+    fn onPanelFocusOut(_: *gtk.EventControllerFocus, box: *gtk.Box) callconv(.c) void {
+        setMenubarAccel(box, true);
+    }
+
+    /// The data is the panel's box, which GTK keeps as long as the controller (the Panel struct may be gone).
+    fn setMenubarAccel(box: *gtk.Box, on: bool) void {
+        const root = box.as(gtk.Widget).getRoot() orelse return;
+        const window: *gtk.Window = @ptrCast(@alignCast(root));
+        window.setHandleMenubarAccel(@intFromBool(on));
     }
 
     /// Frees the panel. Call it from the host's destroy handler. The view is

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""dkde-term on X11: F10 reaches the program in the terminal, and so do the keys after it (issue #1).
+"""F10 reaches the program in dkde-term, and in the terminal panels of dkde-edit and dkde-files (issue #1).
 
     tests/term-f10.py [BINDIR]
 
@@ -55,6 +55,7 @@ def main():
         env["XDG_RUNTIME_DIR"] = str(Path(tmp) / "run")
         Path(env["XDG_RUNTIME_DIR"]).mkdir(mode=0o700)
         env["GDK_BACKEND"] = "x11"
+        env["SHELL"] = "/bin/sh"
         env["NO_AT_BRIDGE"] = "1"
         env["DBUS_SESSION_BUS_ADDRESS"] = "disabled:"  # no autolaunched bus, so no portal or gvfs mounts appear
         env["GIO_USE_VFS"] = "local"  # no gvfs daemon and fuse mount in the throwaway runtime folder
@@ -75,37 +76,56 @@ def main():
             print("FAIL term-f10: Xvfb did not start")
             return 1
         env["DISPLAY"] = ":" + number
-        proc = None
-        seen = b""
+        want = b"\x1b[21~a\x1bb"
+        # (name, program, its arguments, key that opens its terminal panel or None)
+        cases = [
+            ("dkde-term", "dkde-term", ["-e", sys.executable, "-I", str(reader), str(got)], None),
+            ("dkde-edit panel", "dkde-edit", [], "ctrl+grave"),
+            ("dkde-files panel", "dkde-files", [], "F4"),
+        ]
+        failures = []
         try:
-            proc = subprocess.Popen([str(term), "-e", sys.executable, "-I", str(reader), str(got)], env=env,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            deadline = time.time() + 20
-            while time.time() < deadline and not (got.exists() and b"ready" in got.read_bytes()):
-                time.sleep(0.2)
-            if not got.exists():
-                print("FAIL term-f10: the terminal never ran the reader")
-                return 1
-            time.sleep(1)
-            # No window manager: the key goes to the window under the pointer.
-            subprocess.run(["xdotool", "mousemove", "100", "100"], env=env, check=True)
-            time.sleep(0.5)
-            for key in ("F10", "a", "Escape", "b"):
-                subprocess.run(["xdotool", "key", key], env=env, check=True)
-                time.sleep(0.4)
-            time.sleep(1)
-            seen = got.read_bytes().split(b"ready\n", 1)[-1]
+            for name, prog, args, open_key in cases:
+                exe = bindir / prog
+                if not exe.exists():
+                    print(f"     term-f10: {exe} is missing, {name} not checked, SKIPPED")
+                    continue
+                got.unlink(missing_ok=True)
+                proc = subprocess.Popen([str(exe), *args], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                try:
+                    time.sleep(3 if open_key else 1)
+                    # No window manager: the key goes to the window under the pointer.
+                    subprocess.run(["xdotool", "mousemove", "100", "100"], env=env, check=True)
+                    time.sleep(0.5)
+                    if open_key:
+                        subprocess.run(["xdotool", "key", open_key], env=env, check=True)
+                        time.sleep(2)
+                        subprocess.run(["xdotool", "type", "--delay", "40", f"{sys.executable} -I {reader} {got}"], env=env, check=True)
+                        subprocess.run(["xdotool", "key", "Return"], env=env, check=True)
+                    deadline = time.time() + 20
+                    while time.time() < deadline and not (got.exists() and b"ready" in got.read_bytes()):
+                        time.sleep(0.2)
+                    if not got.exists():
+                        failures.append(f"{name}: the terminal never ran the reader")
+                        continue
+                    time.sleep(1)
+                    for key in ("F10", "a", "Escape", "b"):
+                        subprocess.run(["xdotool", "key", key], env=env, check=True)
+                        time.sleep(0.4)
+                    time.sleep(1)
+                    seen = got.read_bytes().split(b"ready\n", 1)[-1]
+                    if seen != want:
+                        failures.append(f"{name}: the program should have received {want!r} and received {seen!r}")
+                finally:
+                    proc.kill()
+                    proc.wait()
         finally:
-            if proc:
-                proc.kill()
-                proc.wait()
             xvfb.kill()
             xvfb.wait()
-    want = b"\x1b[21~a\x1bb"
-    if seen != want:
+    if failures:
         print("FAIL term-f10")
-        print(f"    the program should have received {want!r}")
-        print(f"    it received                      {seen!r}")
+        for f in failures:
+            print("   ", f)
         return 1
     print("ok   term-f10")
     return 0
