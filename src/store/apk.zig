@@ -62,8 +62,10 @@ fn stepsFor(a: std.mem.Allocator, repositories: []const []const u8, catalog_sour
     try available_argv.appendSlice(a, &.{ "--available", "query", "--format", "json", "--fields", "name,version,description,url,license,installed-size,provides,depends", "*" });
     try out.append(a, .{ .argv = try available_argv.toOwnedSlice(a), .parse = parseAvailable });
 
-    // 2. What is installed (the system's own database).
-    try out.append(a, .{ .argv = &.{ "apk", "query", "--format", "json", "--fields", "name,version", "*" }, .parse = parseInstalled });
+    // 2. What is installed (the system's own database). `--installed` is needed: `apk query '*'` alone also matches
+    // every package of the system's repositories (apk-tools 3.0.15: 7702 against the 1693 installed), and every one of
+    // them would then be shown as installed.
+    try out.append(a, .{ .argv = &.{ "apk", "query", "--installed", "--format", "json", "--fields", "name,version", "*" }, .parse = parseInstalled });
 
     // 3. What has a newer version in the repositories.
     var upgrade_argv: std.ArrayList([]const u8) = .empty;
@@ -623,6 +625,9 @@ test "the commands" {
     try std.testing.expectEqualStrings("--repository", s[0].argv[2]);
     try std.testing.expectEqualStrings(repos[0], s[0].argv[3]);
     try std.testing.expectEqualStrings("*", s[0].argv[s[0].argv.len - 1]);
+    // The installed list must be limited to installed packages, or the whole index shows as installed.
+    try std.testing.expectEqualStrings("query", s[1].argv[1]);
+    try std.testing.expectEqualStrings("--installed", s[1].argv[2]);
     try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json.sig", s[3].argv[s[3].argv.len - 1]);
     try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/catalog.json", s[4].argv[s[4].argv.len - 1]);
     try std.testing.expectEqualStrings("http://192.168.0.160:8080/x86_64/licenses.json.sig", s[5].argv[s[5].argv.len - 1]);
